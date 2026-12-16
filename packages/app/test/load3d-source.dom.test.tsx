@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { asLinkId, asNetId, asNodeId, asPortId, coreCommandRegistry, DocumentStore, importLitegraph, parseDinksterSchema } from '@dinkster/core'
+import { asGraphDefId, asLinkId, asNetId, asNodeId, asPortId, coreCommandRegistry, DocumentStore, importLitegraph, parseDinksterSchema } from '@dinkster/core'
 import type { CompileArtifact } from '@dinkster/core'
 import type { ExecutionState, ValueQuery } from '@dinkster/client'
 import type { AppState, Tab } from '../src/app-state.js'
@@ -35,7 +35,7 @@ it.each(['dinkster.3d.preview_point_cloud', 'dinkster.3d.save_point_cloud'])('op
     backendForTab: () => ({ protocol: 'dinkster', connection }),
   } as unknown as AppState
   const source = await openLoad3dSource(app, { store } as unknown as Tab,
-    { graphId: 'g0', nodeId: 'n1', parts: viewportParts('viewport_state') }, new AbortController().signal)
+    { graphId: 'g0', instancePath: [], nodeId: 'n1', parts: viewportParts('viewport_state') }, new AbortController().signal)
   expect(source.options.pointCloud).toBe(true)
   source.release()
 })
@@ -71,7 +71,7 @@ it.each(['stored', 'tap', 'broken-link', 'broken-net'] as const)('reads the mode
     registryForTab: () => ({ resolve: () => schema }),
     backendForTab: () => ({ protocol: 'dinkster', connection }),
   } as unknown as AppState
-  const opened = openLoad3dSource(app, { store } as unknown as Tab, { graphId: 'g0', nodeId: 'n1', parts: viewportParts('image') }, new AbortController().signal)
+  const opened = openLoad3dSource(app, { store } as unknown as Tab, { graphId: 'g0', instancePath: [], nodeId: 'n1', parts: viewportParts('image') }, new AbortController().signal)
   if (from.startsWith('broken')) {
     await expect(opened).rejects.toMatchObject({ problem: 'unavailable' })
     return
@@ -140,7 +140,7 @@ it.each(['valid', 'explicit-precedence', 'empty-gltf', 'empty-glb', 'empty-obj',
     backendForTab: () => ({ protocol: 'dinkster', connection }),
   } as unknown as AppState
   const opened = openLoad3dSource(app, { store } as unknown as Tab,
-    { graphId: 'g0', nodeId: 'n1', parts: viewportParts('viewport_state') }, new AbortController().signal)
+    { graphId: 'g0', instancePath: [], nodeId: 'n1', parts: viewportParts('viewport_state') }, new AbortController().signal)
   if (variant !== 'valid' && variant !== 'explicit-precedence' && variant !== 'local-source' && variant !== 'local-resource' && !(variant.startsWith('empty-') && variant !== 'empty-binding' && variant !== 'empty-unsupported')) {
     await expect(opened).rejects.toMatchObject({ problem: 'unavailable' })
     expect(reads).toEqual(variant === 'empty-unsupported' ? [primary.digest] : [])
@@ -177,7 +177,11 @@ it.each(['current', 'nested', 'stale', 'foreign', 'unknown-path', 'refused', 'no
   const cameraInfo = { ...camera, fov: 79, extension: 'linked-camera' }
   const models = [{ ...transform, position: { x: -8, y: 4, z: 1 }, extension: 'linked-model' }, { name: 'second-linked' }]
   const assetProducer = variant === 'asset-producer' || variant === 'malformed-asset' || variant === 'stored-manifest'
-  const store = new DocumentStore({ ...imported.document!, graphs: { g0: { ...graph,
+  const nested = variant === 'nested'
+  // Nested, the viewer's graph is a subgraph used twice from the root graph.
+  const instances = nested ? { root: { ...graph, id: asGraphDefId('root'), links: {}, nodes: Object.fromEntries(['instanceA', 'instanceB'].map((id) =>
+    [id, { id: asNodeId(id), type: '#g0', values: {} }])) } } : {}
+  const store = new DocumentStore({ ...imported.document!, ...(nested ? { root: asGraphDefId('root') } : {}), graphs: { ...instances, g0: { ...graph,
     nodes: { ...graph.nodes, n1: { ...graph.nodes.n1!, values: { viewport_state: initial, model_file: { ...primary, digest: `blake3:${'f'.repeat(64)}` },
       ...(variant === 'stored-manifest' ? { model_3d: { format: 'gltf', source: primary, resources: {} } } : {}) } },
       source: { id: asNodeId('source'), type: 'Source', values: {} } },
@@ -185,7 +189,6 @@ it.each(['current', 'nested', 'stale', 'foreign', 'unknown-path', 'refused', 'no
       id: asLinkId(port), from: { node: asNodeId('source'), port: asPortId(port) }, to: { node: asNodeId('n1'), port: asPortId(port) },
     }])),
   } } }, coreCommandRegistry())
-  const nested = variant === 'nested'
   const art = { snapshot: store.doc, schemaHash: 'schema', connection: 'owner',
     prompt: { current: { class_type: 'Source', inputs: { value: 3 } }, other: { class_type: 'Source', inputs: { value: 5 } } },
     provenance: { toSource: { current: nested ? 'instanceA.source' : 'source', other: nested ? 'instanceB.source' : 'source' },
@@ -251,7 +254,7 @@ it.each(['current', 'nested', 'stale', 'foreign', 'unknown-path', 'refused', 'no
     },
   } as unknown as AppState
   const abort = new AbortController()
-  const opened = openLoad3dSource(app, tab, { graphId: 'g0', nodeId: 'n1', parts: viewportParts('viewport_state') }, abort.signal)
+  const opened = openLoad3dSource(app, tab, { graphId: 'g0', instancePath: nested ? ['instanceA'] : [], nodeId: 'n1', parts: viewportParts('viewport_state') }, abort.signal)
   if (variant === 'values-invalidated') {
     await vi.waitFor(() => expect(renditionCount).toBeGreaterThan(0))
     values = { ...values }

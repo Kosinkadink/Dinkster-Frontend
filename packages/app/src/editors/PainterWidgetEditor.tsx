@@ -1,7 +1,7 @@
 import { canvasPaintTokens } from '@dinkster/canvas'
 import { Check, CircleX, Eraser, Images, X } from 'lucide-solid'
 import { defaultRenditionOf, RequestFailure } from '@dinkster/client'
-import { asNodeId, asPortId, buildRerouteIndex, companionSourcesOf, isAssetRefValue, occurrencesForView, portRefKey } from '@dinkster/core'
+import { asNodeId, asPortId, buildRerouteIndex, isAssetRefValue, occurrenceWalker, portRefKey, type CompanionSource } from '@dinkster/core'
 import { ProductColorInput, ProductScrollbar } from '@dinkster/ui'
 import { createSignal, onCleanup, onMount, Show, type Component } from 'solid-js'
 import { viewInstancePath } from '../app-state.js'
@@ -15,7 +15,8 @@ import { activeProjectId } from '../projects.js'
 import { useSignal } from '../solid-adapter.js'
 import { UploadDestination } from '../UploadDestination.js'
 import { readUploadDestination, saveUploadDestination } from '../upload-destination.js'
-import { partRow, WidgetEditorController, type WidgetEditorImplementationProps, type WidgetEditorProps } from '../WidgetEditorController.js'
+import { producerValue } from '../in-node-editor-source.js'
+import { editorPlace, partRow, WidgetEditorController, type WidgetEditorImplementationProps, type WidgetEditorProps } from '../WidgetEditorController.js'
 
 const PainterImplementation: Component<WidgetEditorImplementationProps> = (props) => {
   const message = useAppMessage()
@@ -54,15 +55,22 @@ const PainterImplementation: Component<WidgetEditorImplementationProps> = (props
   let sourceCurrent = (): boolean => true
   let point: { x: number; y: number } | undefined
   const abort = new AbortController()
+  const at = target.kind === 'input' ? editorPlace(ed, target) : undefined
+  // Where each row's value comes from in the painted node's own occurrence.
+  const sourcesNow = (): ((row: string) => CompanionSource | undefined) => {
+    const resolve = props.editor.app.registryForTab?.(ed.tab)?.resolve
+    const walker = at === undefined || resolve === undefined ? undefined : occurrenceWalker(ed.tab.store.doc, resolve)
+    return (row) => at === undefined ? undefined
+      : walker?.sourceOf({ ...at, endpoint: { node: asNodeId(at.nodeId), tap: asPortId(row) } })
+  }
   const inputState = (): string => {
     const currentGraph = ed.tab.store.doc.graphs[graphId]
     const currentNode = target.kind === 'input'
       ? currentGraph?.nodes[target.familyOwner?.nodeId ?? target.nodeId] : undefined
-    const sources = currentGraph && currentNode && companionSourcesOf(currentGraph, undefined, undefined,
-      props.editor.app.registryForTab?.(ed.tab)?.resolve).get(currentNode.id)
+    const sourceOf = sourcesNow()
     const keys = target.kind === 'input'
       ? [...new Set([target.valueKey, ...Object.values(target.parts?.reads ?? {}), ...Object.values(target.parts?.writes ?? {})])] : []
-    return JSON.stringify([currentNode?.type, keys.map((key) => [key, currentNode?.values[key], sources?.get(key)])])
+    return JSON.stringify([currentNode?.type, keys.map((key) => [key, currentNode?.values[key], sourceOf(key)])])
   }
   const inputsAtOpen = inputState()
   let checkedStore = ed.tab.store
@@ -100,18 +108,17 @@ const PainterImplementation: Component<WidgetEditorImplementationProps> = (props
   onMount(() => {
     void (async () => {
       if (backend.protocol !== 'dinkster' || !canvas.getContext('2d')) throw new Error(message('painterWidget.unavailable'))
-      const sources = graph && node && companionSourcesOf(graph, undefined, undefined,
-        props.editor.app.registryForTab?.(ed.tab)?.resolve).get(node.id)
+      const sourceOf = sourcesNow()
       const imageRow = rowOf('image')
       const colorRow = rowOf('bg_color')
-      const imageSource = imageRow === undefined ? undefined : sources?.get(imageRow)
-      const colorSource = colorRow === undefined ? undefined : sources?.get(colorRow)
+      const imageSource = imageRow === undefined ? undefined : sourceOf(imageRow)
+      const colorSource = colorRow === undefined ? undefined : sourceOf(colorRow)
       if (graph && node) {
         const index = buildRerouteIndex(graph)
         for (const input of [imageRow, colorRow]) {
           if (input === undefined) continue
           const key = portRefKey({ node: node.id, port: asPortId(input) })
-          if ((index.inputDriverOf.has(key) || index.netSourceOf.has(key)) && !sources?.has(input)) {
+          if ((index.inputDriverOf.has(key) || index.netSourceOf.has(key)) && sourceOf(input) === undefined) {
             throw new Error(message('painterWidget.sourceUnavailable'))
           }
         }
@@ -121,30 +128,24 @@ const PainterImplementation: Component<WidgetEditorImplementationProps> = (props
         : (colorRow === undefined ? undefined : node?.values[colorRow]) ?? canvasPaintTokens.editor.painter.backgroundColor
       if (source !== undefined) {
         const unavailable = (): Error => { return new Error(message('painterWidget.sourceUnavailable')) }
-        if (source.kind !== 'producer') throw unavailable()
-        const execution = props.editor.app.executionForTab(ed.tab)
         const compiled = props.editor.app.compileTabCached(ed.tab)
-        const path = viewInstancePath(ed.tab)
-        const ownerDepth = ed.tab.graphStack.get().lastIndexOf(graphId)
-        if (!execution || execution.status !== 'completed' || !execution.artifact || !compiled?.ok || !path || ownerDepth < 0
-          || execution.ref.connection !== backend.id || compiled.artifact.connection !== backend.id
-          || execution.artifact.snapshot.lineage !== ed.tab.store.doc.lineage) throw unavailable()
-        const runtimeIds = occurrencesForView({ instancePath: path.slice(0, ownerDepth),
-          runtimeIds: new Set([...Object.keys(execution.nodes), ...Object.keys(execution.outputs)]),
-          toSource: execution.artifact.provenance.toSource }).own.get(asNodeId(source.node)) ?? []
-        const runtimeId = runtimeIds.length === 1 ? runtimeIds[0] : undefined
-        if (!runtimeId || liveExactnessFor(compiled.artifact, execution.artifact)?.(runtimeId) !== true) throw unavailable()
-        const values = backend.connection.values()
+        const execution = props.editor.app.executionForTab(ed.tab)
+        const schemaHash = compiled?.ok ? compiled.artifact.schemaHash : undefined
+        const producer = source.kind !== 'producer' || at === undefined || schemaHash === undefined || !execution?.artifact ? undefined
+          : producerValue(props.editor.app, ed.tab, source, at, abort.signal, () => compiled)
+        if (producer === undefined) throw unavailable()
+        const { values, query } = producer
+        const ran = execution!.artifact!
+        const path = viewInstancePath(ed.tab) ?? []
+        // Later edits that leave the painted inputs alone keep the picture, while the run still matches them.
         sourceCurrent = () => {
           const navigation = viewInstancePath(ed.tab)
           const fresh = props.editor.app.compileTabCached(ed.tab)
-          return backend.connection.values() === values && props.editor.app.executionForTab(ed.tab)?.key === execution.key && fresh?.ok === true
-            && fresh.artifact.schemaHash === compiled.artifact.schemaHash && navigation?.length === path.length
+          return backend.connection.values() === values && props.editor.app.executionForTab(ed.tab)?.key === execution!.key && fresh?.ok === true
+            && fresh.artifact.schemaHash === schemaHash && navigation?.length === path.length
             && navigation.every((id, index) => id === path[index])
-            && liveExactnessFor(fresh.artifact, execution.artifact)?.(runtimeId) === true
+            && liveExactnessFor(fresh.artifact, ran)?.(query.nodeId) === true
         }
-        const outputId = execution.artifact.provenance.outputAliases?.[runtimeId]?.[source.output] ?? source.output
-        const query = { jobId: execution.ref.prompt, nodeId: runtimeId, outputId }
         const peek = await values.peek(query, { signal: abort.signal })
         if (!peek.available) throw unavailable()
         if (imageSource === undefined) {

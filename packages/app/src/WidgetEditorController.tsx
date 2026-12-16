@@ -28,6 +28,7 @@ import {
   type LookedState,
   type LookedWidgetField,
   type MaterializeFrame,
+  type OccurrencePlace,
   type SourceFilenameSpec,
   type TypeExpr,
   type WidgetParts,
@@ -104,6 +105,18 @@ export type EditorTarget =
  * that part name. Undefined when the widget's mapping lacks the part, which
  * the editor treats as absent.
  */
+/** The node an input editor writes, in the occurrence it was opened from. */
+export function editorPlace(
+  ed: WidgetEditorState,
+  target: Extract<EditorTarget, { kind: 'input' }>,
+): OccurrencePlace & { readonly nodeId: string } {
+  return {
+    graphId: target.familyOwner?.graphId ?? ed.graphId,
+    instancePath: ed.instancePath ?? [],
+    nodeId: target.familyOwner?.nodeId ?? target.nodeId,
+  }
+}
+
 export function partRow(target: EditorTarget, part: string): string | undefined {
   const parts = target.kind === 'input' ? target.parts : undefined
   if (parts === undefined) return undefined
@@ -213,6 +226,7 @@ export interface WidgetEditorState {
   readonly stagedFile?: File
   /** A known-missing stored ref must not issue an initial preview byte read. */
   readonly missingAssetDigest?: string
+  /** The occurrence that holds the edited value; the root graph's when absent. */
   readonly instancePath?: readonly string[]
   /** Host-decoded declarative editor supplied by the resolved WidgetView. */
   readonly hostUi?: {

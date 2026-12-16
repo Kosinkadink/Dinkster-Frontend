@@ -1,10 +1,13 @@
 import {
   asNodeId,
-  companionSourcesOf,
+  asPortId,
   defaultValuesOf,
   occurrencesForView,
+  occurrenceWalker,
+  type CompanionSource,
   type CompileResult,
   type Json,
+  type OccurrencePlace,
 } from "@dinkster/core";
 import type { DinksterValuesClient, ValueQuery } from "@dinkster/client";
 import { isCurveValue } from "@dinkster/widgets";
@@ -15,59 +18,41 @@ import { editableRegions } from "./edited-regions.js";
 import type { MediaPictureSource } from "./InNodeMediaSpaces.js";
 import { videoTiming } from "./video-preview.js";
 
-export interface EditorInputAddress {
-  readonly graphId: string;
+/** An editor's input on one node, in the occurrence of its graph the node is drawn in. */
+export type EditorInputAddress = OccurrencePlace & {
   readonly nodeId: string;
   readonly inputId: string;
+};
+
+export interface ProducerValue {
+  readonly values: DinksterValuesClient;
+  readonly query: ValueQuery;
+  readonly current: () => boolean;
 }
 
-/** A wired input's literal, or one exact runtime occurrence that can be read. */
-export function editorInputSource(
+/**
+ * The one runtime value a producer gave in the tab's finished run, when that
+ * run matches the document; the producer's own occurrence picks its runtime
+ * node, wherever the reader is drawn.
+ */
+export function producerValue(
   app: AppState,
   tab: Tab,
-  at: EditorInputAddress,
+  source: Extract<CompanionSource, { kind: "producer" }>,
+  at: OccurrencePlace,
   signal?: AbortSignal,
   compare: () => CompileResult | undefined = () => app.compileTabCached(tab),
-):
-  | { readonly kind: "literal"; readonly value: Json }
-  | {
-      readonly kind: "producer";
-      readonly values: DinksterValuesClient;
-      readonly query: ValueQuery;
-      readonly current: () => boolean;
-    }
-  | undefined {
-  const graph = tab.store.doc.graphs[at.graphId];
-  const resolve = app.registryForTab(tab)?.resolve;
-  if (graph === undefined) return undefined;
-  const source = companionSourcesOf(
-    graph,
-    undefined,
-    (nodeId, inputId) => {
-      const node = graph.nodes[nodeId];
-      const schema = node === undefined ? undefined : resolve?.(node.type);
-      return schema === undefined
-        ? undefined
-        : (defaultValuesOf(schema) as Readonly<Record<string, Json>>)[inputId];
-    },
-    resolve,
-  )
-    .get(at.nodeId)
-    ?.get(at.inputId);
-  if (source?.kind === "literal") return source;
-  if (source?.kind !== "producer") return undefined;
+): ProducerValue | undefined {
   const backend = app.backendForTab(tab);
   const execution = app.executionForTab(tab);
   const compiled = compare();
   const path = viewInstancePath(tab);
-  const depth = tab.graphStack.get().lastIndexOf(at.graphId);
   if (
     backend.protocol !== "dinkster" ||
     execution?.status !== "completed" ||
     !execution.artifact ||
     !compiled?.ok ||
     !path ||
-    depth < 0 ||
     execution.ref.connection !== backend.id ||
     compiled.artifact.connection !== backend.id ||
     execution.artifact.snapshot.lineage !== tab.store.doc.lineage
@@ -75,7 +60,7 @@ export function editorInputSource(
     return undefined;
   const ids =
     occurrencesForView({
-      instancePath: path.slice(0, depth),
+      instancePath: source.instancePath ?? at.instancePath,
       runtimeIds: new Set([
         ...Object.keys(execution.nodes),
         ...Object.keys(execution.outputs),
@@ -100,7 +85,6 @@ export function editorInputSource(
     viewInstancePath(tab)?.length === path.length &&
     viewInstancePath(tab)?.every((id, index) => id === path[index]) === true;
   return {
-    kind: "producer",
     values,
     current,
     query: {
@@ -112,6 +96,38 @@ export function editorInputSource(
         ] ?? source.output,
     },
   };
+}
+
+/** A wired input's literal, or one exact runtime occurrence that can be read. */
+export function editorInputSource(
+  app: AppState,
+  tab: Tab,
+  at: EditorInputAddress,
+  signal?: AbortSignal,
+  compare: () => CompileResult | undefined = () => app.compileTabCached(tab),
+):
+  | { readonly kind: "literal"; readonly value: Json }
+  | ({ readonly kind: "producer" } & ProducerValue)
+  | undefined {
+  const resolve = app.registryForTab(tab)?.resolve;
+  if (resolve === undefined) return undefined;
+  const document = tab.store.doc;
+  const source = occurrenceWalker(document, resolve, {
+    tapValue: (place, nodeId, inputId) => {
+      const node = document.graphs[place.graphId]?.nodes[nodeId];
+      const schema = node === undefined ? undefined : resolve(node.type);
+      return schema === undefined
+        ? undefined
+        : (defaultValuesOf(schema) as Readonly<Record<string, Json>>)[inputId];
+    },
+  }).sourceOf({
+    ...at,
+    endpoint: { node: asNodeId(at.nodeId), tap: asPortId(at.inputId) },
+  });
+  if (source?.kind === "literal") return source;
+  if (source?.kind !== "producer") return undefined;
+  const value = producerValue(app, tab, source, at, signal, compare);
+  return value === undefined ? undefined : { kind: "producer", ...value };
 }
 
 /** Structured CURVE outputs have a bounded rendition, not an inline scalar summary. */

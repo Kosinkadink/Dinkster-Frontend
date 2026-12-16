@@ -1,6 +1,7 @@
 import { canvasPaintTokens } from '@dinkster/canvas'
 import type { PreviewData } from '@dinkster/client'
-import { asNodeId, asPortId, companionSourceOf, defaultValuesOf, isAssetRefValue, occurrencesForView, outputsOf, parseTypedLiteralWire, supportsOutputRepresentation, type AssetRef, type Json, type WidgetParts } from '@dinkster/core'
+import { asNodeId, asPortId, isAssetRefValue, occurrencesForView, occurrenceWalker, parseTypedLiteralWire, supportsOutputRepresentation, type AssetRef, type OccurrencePlace, type WidgetParts } from '@dinkster/core'
+import { representedFileOf } from './media-before-run.js'
 import { viewInstancePath, type AppState, type Tab } from './app-state.js'
 import { liveExactnessFor } from './companion-display.js'
 import { editorInputSource, type EditorInputAddress } from './in-node-editor-source.js'
@@ -33,30 +34,15 @@ export async function readImageCompareInput(app: AppState, tab: Tab, at: EditorI
   }
   let opaque = false
   if (source === undefined) {
-    const graph = tab.store.doc.graphs[at.graphId]
     const resolve = app.registryForTab(tab)?.resolve
-    const node = graph?.nodes[at.nodeId]
-    if (graph === undefined || node === undefined || resolve === undefined) return []
-    const defaultValue = (id: string, input: string): Json | undefined => {
-      const producer = graph.nodes[id]
-      const schema = producer === undefined ? undefined : resolve(producer.type)
-      return schema === undefined ? undefined : (defaultValuesOf(schema) as Readonly<Record<string, Json>>)[input]
-    }
-    const arriving = companionSourceOf(graph, { node: asNodeId(at.nodeId), tap: asPortId(at.inputId) }, undefined, defaultValue, resolve)
-    let literal = arriving
-    if (arriving?.kind === 'producer') {
-      const producer = graph.nodes[arriving.node]
-      const schema = producer === undefined ? undefined : resolve(producer.type)
-      const represents = schema === undefined ? undefined : outputsOf(schema).find((output) => output.id === arriving.output)?.represents
-      if (producer !== undefined && represents !== undefined
-        && (represents.rendition === 'decoded-image-rgb' || supportsOutputRepresentation(represents))
-        && (represents.applies === undefined || Object.entries(represents.applies).every(([id, choices]) =>
-          choices.includes(producer.dynamic?.[id]?.selected ?? '')))) {
-        literal = companionSourceOf(graph, { node: producer.id, tap: asPortId(represents.input) }, undefined, defaultValue, resolve)
-        opaque = represents.rendition === 'decoded-image-rgb'
-      }
-    }
-    if (literal?.kind === 'literal') source = literal
+    if (resolve === undefined) return []
+    const walker = occurrenceWalker(tab.store.doc, resolve)
+    const arriving = walker.sourceOf({ ...at, endpoint: { node: asNodeId(at.nodeId), tap: asPortId(at.inputId) } })
+    const file = arriving?.kind === 'producer' ? representedFileOf(walker, arriving, at) : undefined
+    if (file !== undefined && (file.represents.rendition === 'decoded-image-rgb' || supportsOutputRepresentation(file.represents))) {
+      source = { kind: 'literal', value: file.value }
+      opaque = file.represents.rendition === 'decoded-image-rgb'
+    } else if (arriving?.kind === 'literal') source = arriving
   }
   if (source?.kind !== 'literal') return []
   const value = parseTypedLiteralWire(source.value)?.value ?? source.value
@@ -97,8 +83,7 @@ export async function readImageCompareInput(app: AppState, tab: Tab, at: EditorI
  * order: the previews under the row its widget reads for that side. Nothing
  * when the last run is not exactly the run of the workflow as it is now.
  */
-export function imageCompareFrames(app: AppState, tab: Tab, at: {
-  readonly graphId: string
+export function imageCompareFrames(app: AppState, tab: Tab, at: OccurrencePlace & {
   readonly nodeId: string
   readonly parts: WidgetParts | undefined
 }): Readonly<Record<ImageCompareSide, readonly PreviewData[]>> {
@@ -106,12 +91,10 @@ export function imageCompareFrames(app: AppState, tab: Tab, at: {
   const execution = app.executionForTab(tab)
   const compiled = app.compileTabCached(tab)
   const backend = app.backendForTab(tab)
-  const depth = tab.graphStack.get().lastIndexOf(at.graphId)
-  const navigation = viewInstancePath(tab)
-  if (!execution?.artifact || !compiled?.ok || !navigation || depth < 0
+  if (!execution?.artifact || !compiled?.ok || viewInstancePath(tab) === undefined
     || execution.ref.connection !== backend.id || compiled.artifact.connection !== backend.id
     || execution.artifact.snapshot.lineage !== tab.store.doc.lineage) return none
-  const ids = occurrencesForView({ instancePath: navigation.slice(0, depth),
+  const ids = occurrencesForView({ instancePath: at.instancePath,
     runtimeIds: new Set([...Object.keys(execution.nodes), ...Object.keys(execution.previews)]),
     toSource: execution.artifact.provenance.toSource }).own.get(at.nodeId) ?? []
   const runtimeId = ids.length === 1 ? ids[0] : undefined

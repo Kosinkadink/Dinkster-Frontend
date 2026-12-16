@@ -52,7 +52,7 @@ function fixture(value: Json, tap = false, peeked?: ValuePeekResult) {
     compileTab: () => ({ ok: true, artifact: live }),
   } as unknown as AppState
   const tab = { store, graphStack: { get: () => ['g0'] }, instancePath: { get: () => [] } } as unknown as Tab
-  return { app, tab, at: { graphId: 'g0', nodeId: 'n1', inputId: 'input' },
+  return { app, tab, at: { graphId: 'g0', instancePath: [], nodeId: 'n1', inputId: 'input' },
     stale: () => { live = { ...artifact, prompt: { runtime: { class_type: schema.type, inputs: { input: 99 } } } } },
     pause: () => { pause = new Promise<void>((resolve) => { finish = resolve }) }, finish: () => finish!() }
 }

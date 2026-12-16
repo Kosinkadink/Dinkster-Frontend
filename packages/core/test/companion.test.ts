@@ -6,8 +6,9 @@
  * no diagnostics - malformed chains just yield no companion.
  */
 import { describe, expect, it } from 'vitest'
-import { companionSourcesOf } from '../src/companion.js'
-import type { GraphDef, Json } from '../src/format/document.js'
+import { companionSourcesOf, occurrenceWalker } from '../src/companion.js'
+import type { GraphDef, Json, WorkflowDocument } from '../src/format/document.js'
+import { boundarySample, resolveBoundarySample } from './fixtures/boundary-sample.js'
 import type { NodeSchema } from '../src/schema/model.js'
 import {
   asGraphDefId,
@@ -224,4 +225,44 @@ describe('companionSourcesOf', () => {
     expect(sourceOf(def, 'b', 'in')).toEqual({ kind: 'producer', node: 'producer', output: 'out' })
   })
 
+})
+
+describe('occurrenceWalker', () => {
+  // One subgraph two levels deep, used twice: an image reaches the first use
+  // and a mask the second, and the second use's result feeds a sink.
+  const reused = (): WorkflowDocument => {
+    const document = boundarySample(2)
+    const root = document.graphs['root']!
+    const use = (id: string, selected: string) => ({ ...root.nodes[id]!, dynamic: { ...root.nodes[id]!.dynamic, source: { selected } } })
+    return { ...document, graphs: { ...document.graphs, root: { ...root,
+      nodes: { ...root.nodes, first: use('first', 'image'), second: use('second', 'mask') },
+      links: {
+        a: link('a', port('imageA', 'image'), port('first', 'source')),
+        b: link('b', port('maskB', 'mask'), port('second', 'source')),
+        c: link('c', port('second', 'result'), port('sink', 'number')),
+      },
+    } } }
+  }
+  const walker = occurrenceWalker(reused(), resolveBoundarySample)
+  const inner = (use: string) => ({ graphId: 'detail', instancePath: [use, 'detail'] })
+
+  it('reads each use of a shared subgraph through its own walls, in both directions', () => {
+    expect(walker.sourceOf({ ...inner('first'), endpoint: tap('sample', 'source') }))
+      .toEqual({ kind: 'producer', node: 'imageA', output: 'image', graphId: 'root', instancePath: [] })
+    expect(walker.sourceOf({ ...inner('second'), endpoint: tap('sample', 'source') }))
+      .toEqual({ kind: 'producer', node: 'maskB', output: 'mask', graphId: 'root', instancePath: [] })
+    // A field promoted to each use reads that use's own value.
+    expect(walker.sourceOf({ ...inner('second'), endpoint: tap('sample', 'strength') })).toEqual({ kind: 'literal', value: 0.8 })
+    expect(walker.sourceOf({ ...inner('first'), endpoint: tap('sample', 'strength') })).toEqual({ kind: 'literal', value: 0.2 })
+    // Out of a use, a wire continues inside the occurrence it came from.
+    expect(walker.sourceOf({ graphId: 'root', instancePath: [], endpoint: tap('sink', 'number') }))
+      .toEqual({ kind: 'producer', node: 'sample', output: 'result', graphId: 'detail', instancePath: ['second', 'detail'] })
+    // The definition alone has no outside to read from.
+    expect(walker.sourceOf({ graphId: 'detail', instancePath: [], endpoint: tap('sample', 'source') })).toBeUndefined()
+  })
+
+  it('gives a node the kind its own use chose', () => {
+    expect(walker.nodeOf({ ...inner('first'), nodeId: 'sample' })?.node.dynamic?.['source']).toEqual({ selected: 'image' })
+    expect(walker.nodeOf({ ...inner('second'), nodeId: 'sample' })?.node.dynamic?.['source']).toEqual({ selected: 'mask' })
+  })
 })

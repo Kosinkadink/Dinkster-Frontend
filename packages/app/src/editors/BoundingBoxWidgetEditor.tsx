@@ -3,14 +3,13 @@ import { canvasPaintTokens } from '@dinkster/canvas'
 import { Check, X } from 'lucide-solid'
 import { boundingBoxKind, type BoundingBox } from '@dinkster/widgets'
 import { defaultRenditionOf } from '@dinkster/client'
-import { asNodeId, companionSourcesOf, occurrencesForView } from '@dinkster/core'
+import { asNodeId, asPortId, occurrenceWalker } from '@dinkster/core'
 import { createEffect, createSignal, For, onCleanup, onMount, Show, type Component } from 'solid-js'
-import { viewInstancePath } from '../app-state.js'
-import { liveExactnessFor } from '../companion-display.js'
+import { producerValue } from '../in-node-editor-source.js'
 import { ProductButton, ProductTextInput } from '../ProductControls.js'
 import { ProductActionFooter, ProductField, ProductNotice, productFieldIds } from '../ProductForm.js'
 import { useAppMessage } from '../locale.js'
-import { partRow, WidgetEditorController, type WidgetEditorImplementationProps, type WidgetEditorProps } from '../WidgetEditorController.js'
+import { editorPlace, partRow, WidgetEditorController, type WidgetEditorImplementationProps, type WidgetEditorProps } from '../WidgetEditorController.js'
 
 const fields = ['x', 'y', 'width', 'height'] as const
 
@@ -36,34 +35,15 @@ const BoundingBoxImplementation: Component<WidgetEditorImplementationProps> = (p
       const target = ed.target
       if (target.kind !== 'input') return
       const app = props.editor.app
-      const graphId = target.familyOwner?.graphId ?? ed.graphId
-      const nodeId = target.familyOwner?.nodeId ?? target.nodeId
-      const graph = ed.tab.store.doc.graphs[graphId]
+      const at = editorPlace(ed, target)
+      const resolve = app.registryForTab(ed.tab)?.resolve
       const imageRow = partRow(target, 'image')
-      const source = graph && imageRow !== undefined
-        ? companionSourcesOf(graph, undefined, undefined, app.registryForTab?.(ed.tab)?.resolve).get(nodeId)?.get(imageRow)
-        : undefined
-      const execution = app.executionForTab?.(ed.tab)
-      const compiled = app.compileTabCached?.(ed.tab)
-      const backend = app.backendForTab?.(ed.tab)
-      if (source?.kind !== 'producer' || execution?.status !== 'completed' || !execution.artifact || !compiled?.ok || backend?.protocol !== 'dinkster'
-        || compiled.artifact.connection !== backend.id || execution.ref.connection !== backend.id
-        || execution.artifact.snapshot.lineage !== ed.tab.store.doc.lineage) return
-      const path = viewInstancePath(ed.tab)
-      const ownerDepth = ed.tab.graphStack.get().lastIndexOf(graphId)
-      if (!path || ownerDepth < 0) return
-      const runtimeIds = occurrencesForView({ instancePath: path.slice(0, ownerDepth).map(asNodeId),
-        runtimeIds: new Set([...Object.keys(execution.nodes), ...Object.keys(execution.outputs)]),
-        toSource: execution.artifact.provenance.toSource }).own.get(asNodeId(source.node)) ?? []
-      const runtimeId = runtimeIds.length === 1 ? runtimeIds[0] : undefined
-      if (!runtimeId || liveExactnessFor(compiled.artifact, execution.artifact)?.(runtimeId) !== true) return
-      const current = () => !abort.signal.aborted && ed.tab.store.revision === revision
-        && app.backendForTab(ed.tab).connection === backend.connection && app.executionForTab(ed.tab)?.key === execution.key
-        && viewInstancePath(ed.tab)?.length === path.length
-        && viewInstancePath(ed.tab)?.every((id, index) => id === path[index]) === true
-      const values = backend.connection.values()
-      const query = { jobId: execution.ref.prompt, nodeId: runtimeId,
-        outputId: execution.artifact.provenance.outputAliases?.[runtimeId]?.[source.output] ?? source.output }
+      const source = resolve === undefined || imageRow === undefined ? undefined
+        : occurrenceWalker(ed.tab.store.doc, resolve).sourceOf({ ...at, endpoint: { node: asNodeId(at.nodeId), tap: asPortId(imageRow) } })
+      const producer = source?.kind === 'producer' ? producerValue(app, ed.tab, source, at, abort.signal) : undefined
+      if (producer === undefined) return
+      const { values, query } = producer
+      const current = () => producer.current() && ed.tab.store.revision === revision
       setLoading(true)
       const peek = await values.peek(query, { signal: abort.signal })
       if (!peek.available || peek.descriptor.typeId !== 'IMAGE' || !current()) return

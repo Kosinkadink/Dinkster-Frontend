@@ -1,4 +1,4 @@
-import { boundaryPositions, buildScene, canvasPaintTokens, CanvasRenderer, defaultTokens, frameBoundaryGrowthCommands, groupItemGeometry, measureGroupItemGeometry, nodeBadgeBounds, PROBLEM_WARNING_BADGE, updateGroupGeometryPositions, type BuildSceneInput, type Scene, type WidgetMeasure } from '@dinkster/canvas'
+import { boundaryPositions, buildScene, sceneNodeTarget, canvasPaintTokens, CanvasRenderer, defaultTokens, frameBoundaryGrowthCommands, groupItemGeometry, measureGroupItemGeometry, nodeBadgeBounds, PROBLEM_WARNING_BADGE, updateGroupGeometryPositions, type BuildSceneInput, type Scene, type WidgetMeasure } from '@dinkster/canvas'
 import { atomNamesOf, coreCommandRegistry, createTransactionBuilder, executeCommand, isPortEndpoint, jsonSameValue, subgraphDefIdOf, type BoundaryPositionResolver, type CommandInvocation, type Diagnostic, type GroupGeometryResolver, type Json, type JsonObject, type NodeHeightResolver, type WorkflowDocument } from '@dinkster/core'
 
 /** Imported replacements and their helpers clear the rendered bodies of fixed source nodes. */
@@ -355,8 +355,7 @@ export function frameEditGeometry(before: WorkflowDocument, after: WorkflowDocum
     const scene = build(input(before, graphId))
     const frames = new Set(scene.nodes.filter((node) => {
       if (node.frame === undefined) return false
-      const sourceGraph = node.source?.graphId ?? graphId
-      const sourceId = node.source?.nodeId ?? node.id
+      const { graphId: sourceGraph, nodeId: sourceId } = sceneNodeTarget(scene, node)
       return unmeasured.has(JSON.stringify([sourceGraph, sourceId]))
     }).map((node) => node.id))
     for (const command of frameBoundaryGrowthCommands(scene, after, frames)) {

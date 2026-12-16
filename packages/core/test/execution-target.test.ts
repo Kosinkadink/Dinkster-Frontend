@@ -23,7 +23,7 @@ const backendResolve = (type: string) => schemas.get(type);
 const loadWorkflow = (name: string): WorkflowDocument =>
   loadDocument(readJson(`fixtures/workflows/${name}.json`)).document!;
 
-describe("Track 5 executionTarget lowering and cross-machine residency", () => {
+describe("executionTarget lowering and cross-machine residency", () => {
   it("resolves hierarchical placement paths and supports inner auto reset", () => {
     const regionTargets = new Map<string, string>([
       ["outer", "@gpu-pool"],

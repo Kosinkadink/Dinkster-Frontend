@@ -89,7 +89,7 @@ import { PresenceChannel } from "./collab-presence.js"
 import { connectSharedWorkerSession, type SharedWorkerPortFactory } from "./shared-worker-connection.js"
 import { SharedWorkerTabConnection, type WorkspaceWorkerPortFactory } from "./workspace-worker-connection.js"
 import type { WorkspaceSavedWorkflow, WorkspaceTabMutation, WorkspaceTabRecord, WorkspaceTabSnapshot } from "./workspace-worker-authority.js"
-import { boundaryItems } from "@dinkster/core"
+import { boundaryItems, occurrenceWalker } from "@dinkster/core"
 import Library from "lucide-solid/icons/library"
 import { workspaceRecord, workspaceString, decodeWorkspaceRegistration, decodeWorkspaceExecutionEvent, isMachineRefusal, randomWorkspaceId, sharedBackendClientId, REGION_DEFINITIONS, REGION_VIEWS, regionContract, regionValues, LIBRARY_SCOPE, WORKFLOW_MEDIA_TYPE, WORKFLOW_LABEL, BLUEPRINT_LABEL, workflowExportFilename, type RegionKind, type WorkspaceEventChannel, type WorkspaceExecutionMessage, type WorkspaceRegistration } from "./app-state-workspace-events.js"
 import { legacyAssetDigestHints, advancementInputKey, controllerSourceLocation, controllerStoredValue, controllerInputKey, controllerSemanticsKey, comboRefreshAdvancementPlan, comboRefreshAdvancement, effectiveControllerState, advancementInvocation, controllerAdvancementPlan, LEGACY_BOOLEAN_TOKENS, EMPTY_CANVAS_SELECTION, isSessionOnlyEditorKind, SAVE_AS_UNAVAILABLE, nextNewWorkflowOrdinal, emptyWorkflowJson, GLOBAL_PROBLEMS_OWNER, firstOccurrencePaths, sameProblemIdentity, dedupedReportDiagnostics, currentGraphId, pushGraph, reconcileGraphNavigation, occurrenceReferencesDefinition, restoreNavigation, viewInstancePath, type AdvancementPlan, type ComparisonCompileEntry, type AdvancementInputLocation, type ControllerMutationState, type ComboRefreshPlan, type CanvasBridge, type NodeHelpRequest, type CanvasSelectionSnapshot, type WidgetFocus, type DiagnosticFocusRequest, type TabViewUpdate, type SubmittedEditView, type PendingEditRecovery, type TabViewState, type Tab, type GlslEditorTarget, type CollabTabState, type FrozenSyncStatus, type ProblemOwner, type OwnedDiagnostic, type Adjustment, type AdjustmentNotice, type AdjustmentNoticeState } from "./app-state-navigation.js"
@@ -101,7 +101,7 @@ export type {
 } from "./dialog-requests.js";
 export { isReadOnlyTab } from "./editors.js";
 export { LIBRARY_SCOPE, WORKFLOW_MEDIA_TYPE, WORKFLOW_LABEL, BLUEPRINT_LABEL, workflowExportFilename, type RegionKind } from "./app-state-workspace-events.js"
-export { comboRefreshAdvancementPlan, comboRefreshAdvancement, controllerAdvancement, advancementInvocation, controllerAdvancementPlan, EMPTY_CANVAS_SELECTION, toggledSelectionMode, toggledSelectionCollapsed, GLOBAL_PROBLEMS_OWNER, visibleProblems, currentGraphId, editedSubgraphDefinition, pushGraph, truncateGraphStack, reconcileGraphNavigation, occurrenceReferencesDefinition, restoreNavigation, viewInstancePath, diagnosticFocusPlan, diagnosticFocusTarget, type AdvancementStep, type AdvancementPlan, type ComboRefreshStep, type ComboRefreshPlan, type CanvasBridge, type NodeHelpRequest, type CanvasSelectionSnapshot, type WidgetFocus, type DiagnosticFocusRequest, type NodeMode, type Tab, type GlslEditorTarget, type CollabTabState, type FrozenSyncStatus, type ProblemOwner, type OwnedDiagnostic, type Adjustment, type AdjustmentNotice, type AdjustmentNoticeState, type DiagnosticFocusPlan } from "./app-state-navigation.js"
+export { comboRefreshAdvancementPlan, comboRefreshAdvancement, controllerAdvancement, advancementInvocation, controllerAdvancementPlan, EMPTY_CANVAS_SELECTION, toggledSelectionMode, toggledSelectionCollapsed, GLOBAL_PROBLEMS_OWNER, visibleProblems, firstOccurrencePaths, currentGraphId, editedSubgraphDefinition, pushGraph, truncateGraphStack, reconcileGraphNavigation, occurrenceReferencesDefinition, restoreNavigation, viewInstancePath, diagnosticFocusPlan, diagnosticFocusTarget, type AdvancementStep, type AdvancementPlan, type ComboRefreshStep, type ComboRefreshPlan, type CanvasBridge, type NodeHelpRequest, type CanvasSelectionSnapshot, type WidgetFocus, type DiagnosticFocusRequest, type NodeMode, type Tab, type GlslEditorTarget, type CollabTabState, type FrozenSyncStatus, type ProblemOwner, type OwnedDiagnostic, type Adjustment, type AdjustmentNotice, type AdjustmentNoticeState, type DiagnosticFocusPlan } from "./app-state-navigation.js"
 export { projectUnsavedWorkflowCount, orderWorkspaceOperations, BACKENDS_KEY, canonicalBackendUrl, rebaseBackendLists, backendConnectionStatus, backendMetadataError, type PersistedBackend, type BackendListRebase, type PersistedCollabMembership, type BackendProtocol, type WorkerCatalogState, type Backend, type ProjectPackInstallationReview, type ProjectNeedsReview, type AppLogEntry } from "./app-state-persistence.js"
 
 export class AppState {
@@ -16464,11 +16464,9 @@ export class AppState {
     if (!graph || !resolve) return undefined;
     const backend = this.backendForTab(tab);
     const chosen = videoInputFacts(
-      graph,
-      resolve,
+      occurrenceWalker(tab.store.doc, resolve),
       display ? backend.fileFacts.displayRead : backend.fileFacts.read,
-      nodeId,
-      path,
+      { graphId, instancePath: [], nodeId, inputId: path },
     );
     return this.recordedInputFactsForTab(tab, graphId, nodeId, path, chosen);
   }
@@ -16489,7 +16487,7 @@ export class AppState {
     const source = editorInputSource(
       this,
       tab,
-      { graphId, nodeId, inputId: path },
+      { graphId, instancePath: [], nodeId, inputId: path },
       undefined,
       () => {
         const registry = this.registryForTab(tab);
@@ -18039,7 +18037,7 @@ export class AppState {
   ): {
     readonly node: CompileArtifact["prompt"][string];
     readonly input: ReturnType<typeof inputsOf>[number];
-    readonly location: { readonly graphId: string };
+    readonly location: { readonly graphId: string; readonly instancePath: readonly string[] };
     readonly nodeId: string;
     readonly owner: {
       readonly graphId: string;
@@ -18098,7 +18096,8 @@ export class AppState {
         nodeId: occurrence.node,
         valueKey: input.id,
       };
-      return [{ node, input, location, nodeId: occurrence.node, owner }];
+      return [{ node, input, location: { graphId: location.graphId, instancePath: occurrence.instancePath },
+        nodeId: occurrence.node, owner }];
     });
   }
 
@@ -18261,7 +18260,7 @@ export class AppState {
               this,
               owner.tab ?? { ...owner, inputs: node.inputs },
               {
-                graphId: location.graphId,
+                ...location,
                 nodeId,
                 parts: { writes: {}, reads: input.widget?.reads ?? {} },
               },

@@ -1,20 +1,23 @@
-import { asNodeId, buildGraphConnectivity, defaultValuesOf, elabInputsOf, elaborateInterface, jsonSameValue, valueKeyOf,
+import { asNodeId, buildGraphConnectivity, defaultValuesOf, elabInputsOf, elaborateInterface, jsonSameValue, occurrenceWalker, valueKeyOf,
   type CommandInvocation, type Json, type JsonObject } from '@dinkster/core'
-import type { AppState, Tab } from './app-state.js'
+import { currentGraphId, viewInstancePath, type AppState, type Tab } from './app-state.js'
 import { regionsInput } from './edited-regions.js'
 import { openEditorPicture, readEditorRegions } from './in-node-editor-source.js'
 import { applyMediaEdits, mediaBeforeRun } from './media-before-run.js'
 
 /** Capture what the regions picture shows in the switch edit, even when it is folded. */
 export function regionsSwitchEdit(app: AppState, tab: Tab, invocation: CommandInvocation): Promise<CommandInvocation | undefined> | undefined {
-  const targets = new Map<string, { graphId: string; nodeId: string }>()
+  const targets = new Map<string, { graphId: string; nodeId: string; instancePath: readonly string[] }>()
   const visit = (command: CommandInvocation) => {
     const params = command.params as JsonObject
     if (command.command === 'batch' && Array.isArray(params?.['invocations'])) {
       for (const child of params['invocations']) visit(child as unknown as CommandInvocation)
     } else if (['node.setValue', 'node.setValues'].includes(command.command)
       && typeof params?.['graphId'] === 'string' && typeof params['nodeId'] === 'string') {
-      const target = { graphId: params['graphId'], nodeId: params['nodeId'] }
+      // A command names a definition's node; the viewed occurrence is the one
+      // whose picture the edit shows when it is the viewed graph.
+      const instancePath = params['graphId'] === currentGraphId(tab) ? viewInstancePath(tab) ?? [] : []
+      const target = { graphId: params['graphId'], nodeId: params['nodeId'], instancePath }
       targets.set(JSON.stringify(target), target)
     }
   }
@@ -41,7 +44,7 @@ export function regionsSwitchEdit(app: AppState, tab: Tab, invocation: CommandIn
           const incoming = reads['incoming'] ? await readEditorRegions(app, tab, { ...target, inputId: reads['incoming'] }, signal) : undefined
           const field = (part: string) => { const key = reads[part] ?? writes[part]; return key ? node.values[key] ?? defaults[key] : undefined }
           const fromImage = reads['image'] !== undefined && activeInputs.has(reads['image'])
-          const source = fromImage ? mediaBeforeRun(graph, app.registryForTab(tab)!.resolve, { nodeId: target.nodeId, inputId: reads['image']! }) : undefined
+          const source = fromImage ? mediaBeforeRun(occurrenceWalker(document, app.registryForTab(tab)!.resolve), { ...target, inputId: reads['image']! }) : undefined
           const facts = app.backendForTab(tab).fileFacts
           if (source) await facts.ensure(source.asset.digest)
           const known = source && facts.read(source.asset.digest)

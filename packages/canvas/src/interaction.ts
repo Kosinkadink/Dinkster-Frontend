@@ -133,8 +133,9 @@ import {
   type SceneNode,
   type OccurrenceLinkIntention,
   type SceneReroute,
+  sceneNodeTarget,
 } from './scene.js'
-import { autoSpecialization } from './dynamic-slot.js'
+import { autoSpecialization, slotSpecialization } from './dynamic-slot.js'
 
 /** Screen-space distance before a press becomes a drag. */
 const DRAG_THRESHOLD = 4
@@ -207,8 +208,9 @@ export function commandForScene(
         !boundaryItems(document.graphs[target.node.type.slice(1)]?.boundary, 'inputs').some((item) => item.id === to.port)) return
     const type = sceneEndpointType(scene, from)
     if (type === undefined) return
+    const { graphId, nodeId } = sceneNodeTarget(scene, target)
     roles.push({ command: 'region.setPortRole', params: {
-      graphId: target.source?.graphId ?? scene.graphId, nodeId: target.source?.nodeId ?? target.id,
+      graphId, nodeId,
       side: 'input', portId: to.port, role: type.kind === 'list' ? 'element' : 'broadcast',
     } })
   }
@@ -284,7 +286,8 @@ function routeCommandForScene(
         if (ids.includes(parent)) return false
         parent = scene.nodes.find((node) => node.id === parent)?.source?.frameId
       }
-      return (node?.source?.graphId ?? scene.graphId) !== destination.graphId || node?.source?.frameId !== destination.frameId
+      return (node === undefined ? scene.graphId : sceneNodeTarget(scene, node).graphId) !== destination.graphId ||
+        node?.source?.frameId !== destination.frameId
     })
     if (!changesOwner && params.reroutes === undefined && params.groups === undefined &&
         params.boundary === undefined && params.netViews === undefined) return commandForScene(scene, { command: 'node.move', params: {
@@ -463,6 +466,10 @@ function routeCommandForScene(
     !(command === 'link.connect' && (object(params.from) && params.from.boundary === 'inputs' ||
       object(params.to) && params.to.boundary === 'outputs'))) return invocation
   const sourceOf = (id: string) => addedSources.get(id) ?? scene.nodes.find((node) => node.id === id)?.source
+  const targetOf = (id: string) => {
+    const source = sourceOf(id)
+    return sceneNodeTarget(scene, source === undefined ? { id } : { id, source })
+  }
   const endpointSource = (end: JsonObject) => typeof end.node === 'string' ? sourceOf(end.node)
     : typeof end.reroute === 'string' ? scene.reroutes.find((item) => item.id === end.reroute)?.source : undefined
   const localEndpoint = (end: JsonObject): JsonObject => {
@@ -525,9 +532,9 @@ function routeCommandForScene(
     }
     if (Array.isArray(params.netSinks)) for (const sink of params.netSinks) {
       if (!object(sink) || typeof sink.node !== 'string') continue
-      const source = sourceOf(sink.node)
-      const sinks = group(source?.graphId ?? scene.graphId).netSinks as Json[]
-      sinks.push({ ...sink, node: source?.nodeId ?? sink.node })
+      const target = targetOf(sink.node)
+      const sinks = group(target.graphId).netSinks as Json[]
+      sinks.push({ ...sink, node: target.nodeId })
     }
     const invocations = [...graphs.values()].map((params) => ({ command, params }))
     return invocations.length === 1 ? invocations[0]! : { command: 'batch', params: { invocations } }
@@ -693,7 +700,7 @@ function routeCommandForScene(
             const retained = side === 'inputs' ? itemsFor(graphId, side).find((item) =>
               item.binds.kind === 'unbound' && item.binds.viaReroute === viaReroute) : undefined
             if (retained !== undefined) {
-              end = { node: frame.source?.nodeId ?? frame.id, port: retained.id }
+              end = { node: sceneNodeTarget(scene, frame).nodeId, port: retained.id }
               continue
             }
             const source = side === 'outputs' ? rerouteOutputSource(graph, viaReroute)
@@ -714,7 +721,7 @@ function routeCommandForScene(
                     displayName, kind: 'unbound', type: sourcePin.type as unknown as Json, viaReroute } })
                   pending.set(`${graphId}:${side}`, [...(pending.get(`${graphId}:${side}`) ?? []), item])
                 }
-                end = { node: frame.source?.nodeId ?? frame.id, port: item.id }
+                end = { node: sceneNodeTarget(scene, frame).nodeId, port: item.id }
                 continue
               }
               const entering = side === 'outputs' ? rerouteBoundaryInput(graph, viaReroute) : undefined
@@ -733,7 +740,7 @@ function routeCommandForScene(
                   displayName, kind: 'unbound', type: pin.type as unknown as Json, viaReroute } })
                 pending.set(`${graphId}:outputs`, [...(pending.get(`${graphId}:outputs`) ?? []), item])
               }
-              end = { node: frame.source?.nodeId ?? frame.id, port: item.id }
+              end = { node: sceneNodeTarget(scene, frame).nodeId, port: item.id }
               continue
             }
             end = { ...source, viaReroute }
@@ -807,13 +814,13 @@ function routeCommandForScene(
           }
           if (side === 'inputs' && frame.regionKind === 'repeat' && !frame.node.region?.statePorts?.includes(item.id)) {
             invocations.push({ command: 'region.setPortRole', params: {
-              graphId: frame.source?.graphId ?? scene.graphId, nodeId: frame.source?.nodeId ?? frame.id,
+              graphId: sceneNodeTarget(scene, frame).graphId, nodeId: sceneNodeTarget(scene, frame).nodeId,
               side: 'input', portId: item.id, role: eachFrames?.has(frameId) ? 'element' : 'broadcast',
             } })
           }
           if (side === 'inputs' && sourceKey !== undefined) inputSources.set(inputKey, item.id)
           const suffix = exposed?.binding.kind === 'construct' ? String(end.port).slice(exposed.binding.port.length) : ''
-          end = { node: frame.source?.nodeId ?? frame.id, port: `${item.id}${suffix}` }
+          end = { node: sceneNodeTarget(scene, frame).nodeId, port: `${item.id}${suffix}` }
         }
         return end
       }
@@ -840,8 +847,10 @@ function routeCommandForScene(
         if (fromEnd === undefined || toEnd === undefined) return invocation
         const graphId = common === undefined ? scene.graphId : scene.nodes.find((node) => node.id === common)!.frame!.graphId
         for (const [end, direction] of [[fromEnd, 'out'], [toEnd, 'in']] as const) {
-          const owner = scene.nodes.find((node) => (node.source?.graphId ?? scene.graphId) === graphId &&
-            (node.source?.nodeId ?? node.id) === end.node)
+          const owner = scene.nodes.find((node) => {
+            const drawn = sceneNodeTarget(scene, node)
+            return drawn.graphId === graphId && drawn.nodeId === end.node
+          })
           const pin = owner?.layout.pins.find((pin) => pin.direction === direction && pin.portId === end.port)
           if (pin?.materialize !== undefined) invocations.push({ command: 'dynamic.materialize', params: {
             graphId, nodeId: end.node!, frames: pin.materialize as unknown as Json,
@@ -890,7 +899,8 @@ function routeCommandForScene(
     const position = params.position
     if (source === undefined && !(command === 'view.setNodeSize' && frame !== undefined)) return invocation
     const topOffset = command === 'view.setNodeSize' && frame !== undefined ? frame.stripHeight + (frame.headerExtra ?? 0) : 0
-    return { command, params: { ...params, graphId: source?.graphId ?? scene.graphId, nodeId: source?.nodeId ?? params.nodeId,
+    const target = targetOf(params.nodeId)
+    return { command, params: { ...params, graphId: target.graphId, nodeId: target.nodeId,
       ...(topOffset > 0 && object(params.size) && typeof params.size.height === 'number'
         ? { size: { ...params.size, height: params.size.height - topOffset } } : {}),
       ...(object(position) && typeof position.x === 'number' && typeof position.y === 'number'
@@ -904,10 +914,9 @@ function routeCommandForScene(
     const graphs = new Map<string, Set<string>>()
     for (const id of params.nodeIds) {
       if (typeof id !== 'string') continue
-      const source = sourceOf(id)
-      const graphId = source?.graphId ?? scene.graphId
+      const { graphId, nodeId } = targetOf(id)
       const nodes = graphs.get(graphId) ?? new Set<string>()
-      nodes.add(source?.nodeId ?? id)
+      nodes.add(nodeId)
       graphs.set(graphId, nodes)
     }
     const invocations = [...graphs].map(([graphId, nodes]) => ({ command, params: {
@@ -999,7 +1008,7 @@ export function frameShellInsertionCommand(
   if (dx === 0 && dy === 0) return
   return { command: 'selection.move', params: {
     graphId: destination.graphId,
-    nodes: Object.fromEntries(nodes.map((node) => [node.source?.nodeId ?? node.id, {
+    nodes: Object.fromEntries(nodes.map((node) => [sceneNodeTarget(scene, node).nodeId, {
       x: node.x - (node.source?.offsetX ?? 0) + dx,
       y: node.y - (node.source?.offsetY ?? 0) + dy + (node.frame?.stripHeight ?? 0) + (node.frame?.headerExtra ?? 0),
     }])),
@@ -1054,7 +1063,7 @@ function commandsForFrameBounds(scene: Scene, bounds: ReturnType<typeof frameBou
     const frame = scene.nodes.find((item) => item.id === id)!
     const topOffset = frame.frame!.stripHeight + (frame.frame!.headerExtra ?? 0)
     return { command: 'view.setNodeSize', params: {
-      graphId: frame.source?.graphId ?? scene.graphId, nodeId: frame.source?.nodeId ?? id,
+      graphId: sceneNodeTarget(scene, frame).graphId, nodeId: sceneNodeTarget(scene, frame).nodeId,
       position: { x: bounds.x - (frame.source?.offsetX ?? 0), y: bounds.y - (frame.source?.offsetY ?? 0) + topOffset },
       size: { width: bounds.width, height: bounds.height - topOffset },
       origin: { x: frame.frame!.offsetX - bounds.x, y: frame.frame!.offsetY - bounds.y - topOffset },
@@ -1180,6 +1189,60 @@ interface WidgetTapEndpointJson extends JsonObject {
 type BoundaryEndpointJson = (PortEndpointJson | WidgetTapEndpointJson) & { readonly viaReroute?: string }
 
 /** Types change at Repeat walls, not at the ordinary nodes on either end. */
+/**
+ * Adds the type choice a new wire settles to a connect gesture: a node with a
+ * multitype input, such as Crop, takes the kind of what arrives, read where
+ * the wire lands after crossing any subgraph wall. Drawn in place, in its own
+ * tab, or from the subgraph's outside, the same wire picks the same kind.
+ */
+export function connectedSlotSpecialization(scene: Scene, invocation: CommandInvocation): CommandInvocation {
+  const object = (value: Json | undefined): value is JsonObject => value !== null && typeof value === 'object' && !Array.isArray(value)
+  if (!object(invocation.params)) return invocation
+  const invocations = invocation.command === 'batch' && Array.isArray(invocation.params.invocations)
+    ? invocation.params.invocations.filter(object) : [invocation as unknown as JsonObject]
+  const connectIndex = invocations.findIndex((entry) => entry.command === 'link.connect' || entry.command === 'link.rewire')
+  if (connectIndex < 0) return invocation
+  const connect = invocations[connectIndex]!.params
+  if (!object(connect) || !object(connect.to)) return invocation
+  const to = connect.to
+  const oldLink = invocations[connectIndex]!.command === 'link.rewire' ? scene.links.find((link) => link.id === connect.linkId) : undefined
+  const from = oldLink?.from.kind === 'port' ? { node: oldLink.from.node, port: oldLink.from.port } : connect.from
+  const pinAt = (end: Json | undefined, direction: 'in' | 'out') => {
+    if (!object(end) || typeof end.node !== 'string' || typeof end.port !== 'string') return undefined
+    const node = scene.nodes.find((node) => node.id === end.node)
+    const pin = node?.layout.pins.find((pin) => pin.direction === direction && pin.address.port === end.port && pin.widgetTap !== true)
+    return node === undefined || pin === undefined ? undefined : { node, pin }
+  }
+  const producer = pinAt(from, 'out')
+  const target = pinAt(to, 'in')
+  let slot = target?.pin.dynamicSlot
+  if (producer === undefined || target === undefined || slot === undefined) return invocation
+  const releasesBinding = invocations.slice(0, connectIndex).some((entry) => entry.command === 'boundary.unbind' &&
+    object(entry.params) && entry.params.side === 'inputs' && entry.params.graphId === connect.graphId &&
+    entry.params.node === to.node && entry.params.port === to.port)
+  if (releasesBinding) {
+    // The subgraph's use no longer owns the choice once this batch unbinds it.
+    const origin = target.node.elaborated === undefined ? undefined
+      : elabInputsOf(target.node.elaborated).find((input) => input.address.port === target.pin.address.port)?.origin
+    if (origin?.kind === 'slot' && origin.variants !== undefined) slot = { construct: origin.construct, variants: origin.variants }
+  }
+  let type = frameCrossing(scene, { node: producer.node.id, port: producer.pin.address.port },
+    { node: target.node.id, port: target.pin.address.port }, oldLink?.fromType ?? producer.pin.type).type
+  const region = target.node.node.region
+  const repeatInput = region?.kind === 'repeat' && region.countPort !== target.pin.portId &&
+    target.pin.repeatControl === undefined && !region.statePorts?.includes(target.pin.portId)
+  if (repeatInput && type.kind === 'list') type = type.element
+  const variants = repeatInput && region.elementPorts?.includes(target.pin.portId)
+    ? slot.variants.map((variant) => ({ ...variant, type: variant.type.kind === 'list' ? variant.type.element : variant.type }))
+    : slot.variants
+  const variant = autoSpecialization(type, variants, undefined)
+  if (variant === undefined) return invocation
+  const specialization = slotSpecialization(scene, target.node, slot, variant) as unknown as JsonObject
+  return { command: 'batch', params: { invocations: [
+    ...invocations.slice(0, connectIndex), specialization, ...invocations.slice(connectIndex),
+  ] as unknown as Json[] } }
+}
+
 export function frameCrossing(scene: Scene, from: BoundaryEndpointJson, to: BoundaryEndpointJson, type: TypeExpr) {
   const ancestors = (nodeId: string): SceneNode[] => {
     const frames: SceneNode[] = []
@@ -2024,7 +2087,10 @@ export class InteractionController {
     private readonly renderer: CanvasRenderer,
     private readonly host: InteractionHost,
   ) {
-    this.host = { ...host, dispatch: (invocation, pin) => host.dispatch(commandForScene(renderer.getScene(), invocation), pin) }
+    this.host = { ...host, dispatch: (invocation, pin) => {
+      const scene = renderer.getScene()
+      return host.dispatch(commandForScene(scene, connectedSlotSpecialization(scene, invocation)), pin)
+    } }
     this.lastSceneGraphId = renderer.getScene().graphId
     const onWheel = (e: WheelEvent) => this.onWheel(e)
     const onPointerDown = (e: PointerEvent) => {
@@ -3367,7 +3433,8 @@ export class InteractionController {
             sinks: bindings.flatMap((link) => {
               if (link.to.kind !== 'port') return []
               const end = link.to
-              return [{ node: scene.nodes.find((node) => node.id === end.node)?.source?.nodeId ?? end.node, port: end.port }]
+              const node = scene.nodes.find((node) => node.id === end.node)
+              return [{ node: node === undefined ? end.node : sceneNodeTarget(scene, node).nodeId, port: end.port }]
             }),
             toEnds: bindings.map((link) => ({ x: link.x2, y: link.y2 })),
           },
@@ -5844,11 +5911,7 @@ export class InteractionController {
       : link.from.kind === 'port' && link.from.node === frame.id && link.from.port === item)?.fromType
     if (type === undefined) return []
     const variant = autoSpecialization(type, slot.variants, slot.selected)
-    return variant === undefined ? [] : [{ command: 'dynamic.specializeSlot', params: {
-      graphId: slot.owner?.graphId ?? node.source?.graphId ?? scene.graphId,
-      nodeId: slot.owner?.nodeId ?? node.source?.nodeId ?? node.id,
-      construct: slot.construct, variant,
-    } }]
+    return variant === undefined ? [] : [slotSpecialization(scene, node, slot, variant)]
   }
 
   private completeLink(
@@ -5875,7 +5938,7 @@ export class InteractionController {
           (rawHit.node.source === undefined || rawHit.node.source.graphId === scene.graphId)) {
         this.host.dispatch({ command: 'boundary.addBinding', params: {
           graphId: scene.graphId, itemId: g.boundarySource.item!,
-          node: rawHit.node.source?.nodeId ?? rawHit.node.id, port: rawHit.row.selector.construct,
+          node: sceneNodeTarget(scene, rawHit.node).nodeId, port: rawHit.row.selector.construct,
         } })
       }
       return
@@ -5960,7 +6023,7 @@ export class InteractionController {
       ...(inputName === undefined ? {} : { inputName }),
       ...(receiverNode?.source === undefined ? {} : { receiverInstancePath: receiverNode.source.instancePath }),
       ...(receiverNode === undefined ? {} : { receiver: {
-        graphId: receiverNode.source?.graphId ?? scene.graphId, nodeId: receiverNode.source?.nodeId ?? receiverNode.id,
+        graphId: sceneNodeTarget(scene, receiverNode).graphId, nodeId: sceneNodeTarget(scene, receiverNode).nodeId,
         ...(receiverPin === undefined ? {} : { portId: receiverPin.portId, direction: 'input' as const }),
       } }),
     }
@@ -6029,7 +6092,7 @@ export class InteractionController {
       const source = scene.nodes.find((node) => node.id === g.fromPort!.node)?.source
       if (source?.frameId === hit.node.id) {
         dispatch(composeBatch(scene.graphId, [g.fixedMaterialize], [{ command: 'region.setCarriedPair', params: {
-          graphId: hit.node.source?.graphId ?? scene.graphId, nodeId: hit.node.node.id,
+          graphId: sceneNodeTarget(scene, hit.node).graphId, nodeId: sceneNodeTarget(scene, hit.node).nodeId,
           inputId: hit.portId, carried: true, from: { node: source.nodeId, port: g.fromPort.port },
         } }]))
         return
@@ -6234,7 +6297,7 @@ export class InteractionController {
       const bms = g.boundaryMoveSource
       const graphId = bms.graphId ?? scene.graphId
       if (pinLegal && hit.direction === 'out' && dropEnd) {
-        const from = bms.graphId === undefined ? dropEnd : { ...dropEnd, node: hit.node.source?.nodeId ?? hit.node.id }
+        const from = bms.graphId === undefined ? dropEnd : { ...dropEnd, node: sceneNodeTarget(scene, hit.node).nodeId }
         const ops: CommandInvocation[] = [
           ...bms.sinks.map(
             (sink) =>
@@ -6291,19 +6354,8 @@ export class InteractionController {
         ops.unshift(...this.specializeBoundaryInput(scene, br.item, end))
         dispatch(composeBatch(graphId, [dropMaterialize], ops, [br.prev.node]))
       } else if (g.moved) {
-        dispatch(
-          composeBatch(
-            graphId,
-            [],
-            [
-              {
-                command: 'boundary.unbind',
-                params: { graphId, side: 'inputs', itemId: br.item, ...endParams(br.prev), keepItem: true },
-              } as CommandInvocation,
-            ],
-            [br.prev.node],
-          ),
-        )
+        const unbind: CommandInvocation = { command: 'boundary.unbind', params: { graphId, side: 'inputs', itemId: br.item, ...endParams(br.prev), keepItem: true } }
+        dispatch(composeBatch(graphId, [], [unbind], [br.prev.node]))
       }
       return
     }
@@ -6419,11 +6471,12 @@ export class InteractionController {
     if (boundaryLegal && hit.kind === 'boundary-pin' && g.rewireLinkId === undefined) {
       if (hit.bnode.side === 'inputs' && g.seeking === 'out' && g.intoPort !== undefined) {
         if (this.restoreBoundaryInput(scene, hit.item === BOUNDARY_ADD_SLOT ? undefined : hit.item, g.intoPort, undefined, pin)) return
+        const specialize = hit.item === BOUNDARY_ADD_SLOT ? [] : this.specializeBoundaryInput(scene, hit.item, g.intoPort)
         const op: CommandInvocation =
           hit.item === BOUNDARY_ADD_SLOT
             ? ({ command: 'boundary.addItem', params: { graphId, side: 'inputs', ...endParams(g.intoPort) } } as CommandInvocation)
             : ({ command: 'boundary.addBinding', params: { graphId, itemId: hit.item, ...endParams(g.intoPort) } } as CommandInvocation)
-        dispatch(composeBatch(graphId, [g.fixedMaterialize], [op]))
+        dispatch(composeBatch(graphId, [g.fixedMaterialize], [...specialize, op]))
       } else if (hit.bnode.side === 'outputs' && g.seeking === 'in') {
         const entering = g.fromReroute === undefined ? undefined : this.rerouteBoundarySource(scene, g.fromReroute)
         if (entering?.from.kind === 'boundary' && hit.item === BOUNDARY_ADD_SLOT) {
@@ -6540,7 +6593,7 @@ export class InteractionController {
             (frame === undefined ? hit.node.source === undefined : hit.node.source?.frameId === frame.id)) {
           const end = pinEndpoint(hit.node.id, hit.pin)
           if (sameEnd(end, oldLink.to)) return
-          const target = { ...endParams(end), node: hit.node.source?.nodeId ?? hit.node.id }
+          const target = { ...endParams(end), node: sceneNodeTarget(scene, hit.node).nodeId }
           const bindingGraph = oldLink.source?.graphId ?? graphId
           const params = { graphId: bindingGraph, side: 'inputs', itemId: item, ...target }
           const primary = (oldLink.source?.id ?? oldLink.id) === `boundary:inputs:${item}`
@@ -6745,7 +6798,7 @@ export class InteractionController {
           return this.occurrenceEndpoint({ node: '$region', port: 'index' })
         const node = scene.nodes.find((node) => node.id === end.node)
         if (node === undefined || node.source?.frameId !== localDot.source?.frameId) return
-        return this.occurrenceEndpoint({ ...end, node: node.source?.nodeId ?? node.id })
+        return this.occurrenceEndpoint({ ...end, node: sceneNodeTarget(scene, node).nodeId })
       }
       const localFrom = endpoint(from)
       const localTo = endpoint(to)

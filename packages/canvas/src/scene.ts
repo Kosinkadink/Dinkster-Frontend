@@ -136,7 +136,7 @@ import {
   type WidgetMeasure,
 } from './layout.js'
 import { IN_NODE_EDITORS, canvasPaintTokens, type DesignTokens } from './tokens.js'
-import { boundaryItems } from '@dinkster/core'
+import { boundaryItems, enclosingOccurrence } from '@dinkster/core'
 import { subgraphOccurrenceCounts, titleBadgeWidth } from './badges.js'
 
 interface PositionedSceneCacheEntry {
@@ -406,6 +406,46 @@ export function frameOccludedAt(scene: Scene, target: SceneNode, x: number, y: n
   return order.nodes.some(node => (order.ranks.get(node.id) ?? 0) > rank &&
     (target.frame !== undefined || target.source !== undefined || node.frame !== undefined || node.source !== undefined) &&
     x >= node.x && x <= node.x + node.layout.width && y >= node.y && y <= node.y + node.layout.height)
+}
+
+/** The document node a drawn node stands for, and the occurrence it is drawn in. */
+export interface SceneNodeTarget {
+  readonly graphId: string
+  readonly nodeId: string
+  /** The subgraph nodes entered from the root to reach the node's graph. */
+  readonly instancePath: readonly string[]
+}
+
+/**
+ * Resolves any drawn node to its document node: a node of the viewed graph,
+ * or a node of a subgraph opened in place, whose scene id only tells copies
+ * apart. Every mapping from a scene node to the document goes through here.
+ * `viewPath` is the viewed graph's occurrence for a scene that does not
+ * carry its own.
+ */
+export function sceneNodeTarget(
+  scene: Pick<Scene, 'graphId' | 'occurrence'>,
+  node: Pick<SceneNode, 'id' | 'source'>,
+  viewPath: readonly string[] = [],
+): SceneNodeTarget {
+  if (node.source !== undefined) return { graphId: node.source.graphId, nodeId: node.source.nodeId, instancePath: node.source.instancePath }
+  const owner = scene.occurrence?.owner
+  return { graphId: scene.graphId, nodeId: node.id, instancePath: owner === undefined ? viewPath : [...owner.instancePath, owner.node] }
+}
+
+/**
+ * Where a drawn row's value is stored: the drawn node, or the row's family
+ * owner, such as the subgraph use that holds a choice exposed through its
+ * wall, in the occurrence that encloses the drawn node.
+ */
+export function sceneValueTarget(
+  document: WorkflowDocument,
+  scene: Pick<Scene, 'graphId' | 'occurrence'>,
+  node: Pick<SceneNode, 'id' | 'source'>,
+  owner?: { readonly graphId: string; readonly nodeId: string },
+): SceneNodeTarget {
+  const drawn = sceneNodeTarget(scene, node)
+  return owner === undefined ? drawn : { ...enclosingOccurrence(document, drawn, owner.graphId), nodeId: owner.nodeId }
 }
 
 export interface SceneNode {
@@ -3744,9 +3784,17 @@ function buildSceneWithPrimitives(
     // A value the owner receives by a wire outside the subgraph is not
     // edited here; a document literal on that wire is shown instead.
     const wiredFields: Record<string, { value?: Json }> = {}
-    const receivingSources = input.occurrence === undefined ? undefined : companionSourcesOf(def, undefined, undefined, input.resolve, {
-      document: input.document, instancePath: [...input.occurrence.owner.instancePath, input.occurrence.owner.node],
+    const viewed = input.occurrence === undefined ? undefined
+      : { graphId: def.id, instancePath: [...input.occurrence.owner.instancePath, input.occurrence.owner.node] }
+    const receivingSources = viewed === undefined ? undefined : companionSourcesOf(def, undefined, undefined, input.resolve, {
+      document: input.document, instancePath: viewed.instancePath,
     })
+    // An owner outside is read in the occurrence that holds this one.
+    const drivenOf = (graph: GraphDef) => {
+      const owner = viewed === undefined ? undefined : enclosingOccurrence(input.document, viewed, graph.id)
+      return companionSourcesOf(graph, undefined, undefined, input.resolve,
+        owner?.graphId === graph.id ? { document: input.document, instancePath: owner.instancePath } : undefined)
+    }
     const drivenByGraph = new Map<string, ReturnType<typeof companionSourcesOf>>()
     for (const row of [...outsideRows.values()].flat()) {
       const receiving = boundaryItems(def.boundary, 'inputs').flatMap((item) => {
@@ -3773,7 +3821,7 @@ function buildSceneWithPrimitives(
           wiredFields[row.valueKey] = value !== undefined ? { value } : {}
         continue
       }
-      if (!drivenByGraph.has(graph.id)) drivenByGraph.set(graph.id, companionSourcesOf(graph, undefined, undefined, input.resolve))
+      if (!drivenByGraph.has(graph.id)) drivenByGraph.set(graph.id, drivenOf(graph))
       const driven = drivenByGraph.get(graph.id)!.get(owner.nodeId)?.get(owner.valueKey)
       if (driven !== undefined) wiredFields[row.valueKey] = driven.kind === 'literal' ? { value: driven.value } : {}
     }
@@ -4104,7 +4152,7 @@ function buildSceneWithPrimitives(
             y1: row === undefined ? from.y : inputsNode.y + row.y + row.height / 2,
             x2: to.x,
             y2: to.y,
-            ...(type === undefined ? {} : { fromType: type }),
+            ...(type === undefined ? {} : { fromType: type, toType: type }),
             ...(typeName !== undefined ? { typeName } : {}),
             ...(listCountFact === undefined ? {} : { listCountFact }),
             ...(listCountFact?.kind === 'known' ? { listCount: listCountFact.count } : {}),
@@ -4177,7 +4225,7 @@ function buildSceneWithPrimitives(
           y1: from.y,
           x2: to.x,
           y2: to.y,
-          ...(type === undefined ? {} : { fromType: type }),
+          ...(type === undefined ? {} : { fromType: type, toType: type }),
           ...(typeName !== undefined ? { typeName } : {}),
           ...(listCountFact === undefined ? {} : { listCountFact }),
           ...(listCountFact?.kind === 'known' ? { listCount: listCountFact.count } : {}),
@@ -4337,7 +4385,16 @@ function projectSubgraphFrames(
     const graphId = subgraphDefIdOf(node.node.type)!
     const instancePath = [...path, node.id]
     const owner = { instancePath: path.map(asNodeId), node: asNodeId(node.id) }
+    // The host measures drawn nodes by their scene ids; the body knows them by their own.
+    const ownIds = <T>(record: Readonly<Record<string, T>>): Readonly<Record<string, T>> =>
+      Object.fromEntries(Object.entries(record).flatMap(([key, value]) => {
+        const scoped = key.startsWith('["frame",') ? JSON.parse(key) as unknown[] : undefined
+        return scoped?.[1] === node.id && scoped[2] === 'node' && typeof scoped[3] === 'string' ? [[scoped[3], value]] : []
+      }))
     const body = buildSceneWithPrimitives({ ...input, graphId, layoutGeneration: undefined,
+      ...(input.editorControls === undefined ? {} : { editorControls: ownIds(input.editorControls) }),
+      ...(input.fieldStatus === undefined ? {} : { fieldStatus: ownIds(input.fieldStatus) }),
+      ...(input.buttonNoticeHeights === undefined ? {} : { buttonNoticeHeights: ownIds(input.buttonNoticeHeights) }),
       occurrence: { owner, plannerAvailable: input.occurrence?.plannerAvailable ?? false },
       occurrenceView: occurrenceDynamicView(input.document, input.resolve, instancePath,
         path.length === 0 ? input.graphId : input.document.root),
@@ -4562,7 +4619,7 @@ function projectSubgraphFrames(
       x: child.x + offsetX, y: child.y + offsetY,
       layout: { ...child.layout, rows: child.layout.rows.map((row) => row.kind !== 'widget' || row.familyOwner !== undefined
         ? row : { ...row, familyOwner: {
-          graphId: child.source?.graphId ?? graphId, nodeId: child.source?.nodeId ?? child.id,
+          graphId: sceneNodeTarget(body, child).graphId, nodeId: sceneNodeTarget(body, child).nodeId,
           construct: row.selector?.construct ?? row.valueKey, valueKey: row.selector?.construct ?? row.valueKey,
         } }) },
       source: child.source === undefined
@@ -4701,9 +4758,10 @@ export function frameBoundaryGrowthCommands(
     const frame = node.frame!
     const topOffset = frame.stripHeight + (frame.headerExtra ?? 0)
     const header = frame.header!
-    const stored = input.document.view.graphs[node.source?.graphId ?? scene.graphId]?.nodes[node.source?.nodeId ?? node.id]?.frame
+    const { graphId, nodeId } = sceneNodeTarget(scene, node)
+    const stored = input.document.view.graphs[graphId]?.nodes[nodeId]?.frame
     commands.push({ command: 'view.setNodeSize', params: {
-      graphId: node.source?.graphId ?? scene.graphId, nodeId: node.source?.nodeId ?? node.id,
+      graphId, nodeId,
       position: { x: grown.x - (node.source?.offsetX ?? 0), y: grown.y - (node.source?.offsetY ?? 0) + topOffset },
       size: { width: grown.width, height: grown.height - topOffset },
       origin: { x: frame.offsetX - grown.x, y: frame.offsetY - grown.y - topOffset },

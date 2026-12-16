@@ -9235,3 +9235,51 @@ it('asks ahead about occupied sockets on screen, nearest the wire first, one que
   expect(asked.every((id) => targets.has(dropTargetKey(id, 'value', 'in')))).toBe(true)
   harness.controller.dispose()
 })
+
+it('sets a multitype input to the kind wired in, whether its subgraph is open in place or entered', () => {
+  const mask: TypeExpr = { kind: 'concrete', name: 'MASK' }
+  const media: NodeSchema = { type: 'Media', displayName: 'Media', category: 'test', source: 'v3', isOutputNode: false,
+    body: [{ kind: 'typeChoice', id: 'input', required: true, default: 'image', rows: [], variants: [
+      { key: 'image', type: { kind: 'concrete', name: 'IMAGE' }, rows: [] },
+      { key: 'mask', type: mask, rows: [] },
+    ] }] }
+  const source: NodeSchema = { ...media, type: 'Source', body: [{ kind: 'output', id: 'mask', type: mask }] }
+  const resolve = (type: string) => type === 'Media' ? media : source
+  for (const view of ['open', 'entered'] as const) {
+    const document = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'connect-kind', root: 'root', graphs: {
+      root: { id: 'root', name: 'Root', nextOrdinal: 1, nets: {}, reroutes: {}, links: {}, nodes: {
+        use: { id: 'use', type: '#body', values: {} }, outside: { id: 'outside', type: 'Source', values: {} },
+      } },
+      body: { id: 'body', name: 'Body', nextOrdinal: 1, nets: {}, reroutes: {}, links: {}, nodes: {
+        inside: { id: 'inside', type: 'Source', values: {} },
+        media: { id: 'media', type: 'Media', values: {}, dynamic: { input: { selected: 'image' } } },
+      } },
+    }, view: { graphs: {
+      root: { nodes: { use: { position: { x: 400, y: 100 }, frame: { open: true } }, outside: { position: { x: 0, y: 100 } } } },
+      body: { nodes: { inside: { position: { x: 0, y: 300 } }, media: { position: { x: 350, y: 100 } } } },
+    } } }).document!
+    const store = new DocumentStore(document, coreCommandRegistry([], resolve), 200, undefined,
+      () => ({ kind: 'initial', schemaResolverFor: () => resolve }))
+    const sceneOf = () => buildScene({ document: store.doc, graphId: view === 'entered' ? 'body' : 'root',
+      resolve: documentResolver(store.doc, resolve), tokens: defaultTokens, measure: (text) => text.length * 6,
+      widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }),
+      ...(view === 'entered' ? { occurrence: { owner: { instancePath: [], node: asNodeId('use') }, plannerAvailable: true } } : {}),
+    })
+    const scene = sceneOf()
+    const drawn = (id: string) => scene.nodes.find((node) => node.id === id || node.source?.nodeId === id)!
+    const from = drawn(view === 'entered' ? 'inside' : 'outside')
+    const to = drawn('media')
+    const out = from.layout.pins.find((pin) => pin.direction === 'out')!
+    const into = to.layout.pins.find((pin) => pin.direction === 'in' && pin.portId === 'input')!
+    const harness = interactionHarness(scene, { dispatch: (invocation) => {
+      const result = store.dispatch(commandForScene(sceneOf(), invocation, store.doc))
+      expect(result.ok, JSON.stringify(result.diagnostics)).toBe(true)
+      return result
+    } })
+    harness.fire('pointerdown', from.x + (out.x ?? from.layout.width), from.y + out.y)
+    harness.fire('pointermove', to.x + (into.x ?? 0), to.y + into.y)
+    harness.fire('pointerup', to.x + (into.x ?? 0), to.y + into.y)
+    expect(store.doc.graphs.body!.nodes.media!.dynamic?.['input'], view).toEqual({ selected: 'mask' })
+    harness.controller.dispose()
+  }
+})

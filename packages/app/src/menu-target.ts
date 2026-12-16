@@ -6,7 +6,7 @@
  * registry lookup and availability remain owned by the app.
  */
 
-import type { Hit, OccurrenceMutationPlanner, Scene } from '@dinkster/canvas'
+import { sceneNodeTarget, type Hit, type OccurrenceMutationPlanner, type Scene } from '@dinkster/canvas'
 import { boundaryItems, catalogTypesCompatible, constructsOf, coreCommandRegistry, createTransactionBuilder, deriveBoundarySchema, effectiveOccurrenceTopology, elabInputsOf, elabOutputsOf, elaborateInterface, executeCommand, isPortEndpoint, occurrenceDynamicView, subgraphDefIdOf, typesCompatible, widgetRepresentationsOf, type BoundaryBinding, type CommandInvocation, type Json, type LinkEndpoint, type MenuContext, type MenuItem, type MenuRegistry, type MenuTarget, type NodeSchema, type ResolvedMenuGroup, type SchemaResolver, type WidgetSpec, type WorkflowDocument } from '@dinkster/core'
 
 /** Where and on what the menu opened; anchored in canvas-pane CSS px. */
@@ -116,7 +116,6 @@ export function selectionOnSurface(
 /** Group bounds belong to one drawn surface, not merely one graph definition. */
 export function selectionGroupInvocation(
   scene: Scene,
-  graphId: string,
   selection: { readonly nodes: ReadonlySet<string>; readonly reroutes: ReadonlySet<string>; readonly groups: ReadonlySet<string> },
 ): CommandInvocation | undefined {
   const selected = selectionOnSurface(scene, selection)?.nodes
@@ -131,7 +130,7 @@ export function selectionGroupInvocation(
   return {
     command: 'view.createGroup',
     params: {
-      graphId: source?.graphId ?? graphId,
+      graphId: sceneNodeTarget(scene, selected[0]!).graphId,
       title: 'Group',
       bounds: {
         x: Math.round(minX - pad), y: Math.round(minY - pad - headroom),

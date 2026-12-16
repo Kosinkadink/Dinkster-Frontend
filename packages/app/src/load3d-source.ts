@@ -1,4 +1,4 @@
-import { asPortId, buildRerouteIndex, companionSourcesOf, defaultValuesOf, inputsOf, occurrencesForView, parseAssetTypeId, parseTypedLiteralWire, portRefKey, type CompileArtifact, type ExecutionRef, type Json, type SchemaResolver, type WidgetParts, type WorkflowDocument } from '@dinkster/core'
+import { asNodeId, asPortId, buildRerouteIndex, inputsOf, portRefKey, occurrencesForView, occurrenceWalker, parseAssetTypeId, parseTypedLiteralWire, type CompileArtifact, type OccurrencePlace, type ExecutionRef, type Json, type SchemaResolver, type WidgetParts, type WorkflowDocument } from '@dinkster/core'
 import { viewInstancePath, type AppState, type Backend, type Tab } from './app-state.js'
 import { liveExactnessFor } from './companion-display.js'
 import { validFile3dAsset as validAsset, file3dFormatFromBytes as formatFromBytes, isGaussianPly } from './file3d-preview.js'
@@ -52,8 +52,7 @@ export async function openLoad3dSource(app: AppState, owner: Tab | {
   readonly resolve: SchemaResolver
   readonly inputs: CompileArtifact['prompt'][string]['inputs']
   readonly current: () => boolean
-}, at: {
-  readonly graphId: string
+}, at: OccurrencePlace & {
   readonly nodeId: string
   readonly parts: WidgetParts | undefined
 }, signal: AbortSignal): Promise<Load3dSource> {
@@ -63,30 +62,21 @@ export async function openLoad3dSource(app: AppState, owner: Tab | {
   const document = 'store' in owner ? owner.store.doc : owner.document
   const graph = document.graphs[at.graphId]
   const node = graph?.nodes[at.nodeId]
-  const resolveSchema = 'store' in owner ? app.registryForTab(owner)?.resolve : owner.resolve
   const index = graph === undefined ? undefined : buildRerouteIndex(graph)
-  const sources = graph === undefined ? undefined : companionSourcesOf(graph, index, (sourceId, inputId) => {
-    const source = graph.nodes[sourceId]
-    const schema = source === undefined ? undefined : resolveSchema?.(source.type)
-    return schema === undefined ? undefined : (defaultValuesOf(schema) as Record<string, Json>)[inputId]
-  }, resolveSchema).get(at.nodeId)
+  const resolveSchema = 'store' in owner ? app.registryForTab(owner)?.resolve : owner.resolve
+  const walker = resolveSchema === undefined ? undefined : occurrenceWalker(document, resolveSchema)
+  const sourceOf = (row: string) => walker?.sourceOf({ ...at, endpoint: { node: asNodeId(at.nodeId), tap: asPortId(row) } })
   const parts = at.parts
   const rowOf = (part: string): string | undefined => parts === undefined ? undefined
     : Object.hasOwn(parts.writes, part) ? parts.writes[part] : Object.hasOwn(parts.reads, part) ? parts.reads[part] : undefined
   const resolved = new Map<string, Json>()
-  const nodeSchema = node === undefined ? undefined : resolveSchema?.(node.type)
-  // A row left at its default holds no value; the run receives the default.
-  const defaults = nodeSchema === undefined ? {} : defaultValuesOf(nodeSchema) as Record<string, Json>
   const inputValue = (part: string): Json | undefined => {
     const row = rowOf(part)
     if (row === undefined) return undefined
-    const source = sources?.get(row)
-    if ('store' in owner && source === undefined && node !== undefined && index !== undefined) {
-      const key = portRefKey({ node: node.id, port: asPortId(row) })
-      if (index.inputDriverOf.has(key) || index.netSourceOf.has(key)) return undefined
-    }
+    const source = 'store' in owner ? sourceOf(row) : undefined
+    // A row left at its default holds no value; the run receives the default.
     const value = 'store' in owner
-      ? source === undefined ? node?.values[row] ?? defaults[row] : source.kind === 'literal' ? source.value : resolved.get(part)
+      ? source === undefined ? undefined : source.kind === 'literal' ? source.value : resolved.get(part)
       : owner.inputs[row] as Json | undefined
     const typed = value === undefined ? undefined : parseTypedLiteralWire(value)
     return typed === undefined ? value : typed.value
@@ -109,12 +99,11 @@ export async function openLoad3dSource(app: AppState, owner: Tab | {
     }
     const producers = tab === undefined ? [] : inputs.flatMap((inputId) => {
       const row = rowOf(inputId)
-      const source = row === undefined ? undefined : sources?.get(row)
+      const source = row === undefined ? undefined : sourceOf(row)
       return source?.kind === 'producer' ? [{ inputId, source }] : []
     })
     let producerExecution: ExecutionRef | undefined
     if (tab !== undefined && producers.length > 0) {
-      if (producers.some(({ source }) => graph?.nodes[source.node] === undefined)) throw unavailable()
       const execution = app.executionForTab(tab)
       const ran = execution?.artifact
       if (!execution || execution.status !== 'completed' || !ran) {
@@ -123,9 +112,8 @@ export async function openLoad3dSource(app: AppState, owner: Tab | {
       const compiled = app.compileTabCached(tab)
       const compiledArtifact = compiled?.ok ? compiled.artifact : undefined
       const path = viewInstancePath(tab)
-      const ownerDepth = tab.graphStack.get().lastIndexOf(at.graphId)
       const exact = liveExactnessFor(compiledArtifact, ran)
-      if (!compiledArtifact || !exact || !path || ownerDepth < 0
+      if (!compiledArtifact || !exact || !path
         || execution.ref.connection !== backend.id || ran.connection !== backend.id || compiledArtifact.connection !== backend.id
         || ran.snapshot.lineage !== tab.store.doc.lineage || compiledArtifact.snapshot.lineage !== tab.store.doc.lineage) throw unavailable()
       producerExecution = execution.ref
@@ -139,19 +127,17 @@ export async function openLoad3dSource(app: AppState, owner: Tab | {
           && app.executionForTab(tab)?.key === execution.key
           && backendCurrent() && backend.connection.values() === values
       }
-      const occurrences = occurrencesForView({
-        instancePath: path.slice(0, ownerDepth),
-        runtimeIds: new Set([
-          ...Object.keys(ran.prompt), ...Object.keys(execution.nodes), ...Object.keys(execution.outputs),
-          ...Object.keys(execution.previews), ...Object.keys(execution.blockedNodes ?? {}), ...Object.keys(execution.expandedNodes ?? {}),
-          ...execution.activities.map((entry) => entry.nodeId), ...execution.artifacts.map((entry) => entry.nodeId),
-          ...execution.logs.flatMap((entry) => entry.runtimeNodeId === undefined ? [] : [entry.runtimeNodeId]),
-          ...(execution.valueDiagnostics ?? []).map((entry) => entry.nodeId),
-        ]),
-        toSource: ran.provenance.toSource,
-      })
+      const runtimeIds = new Set([
+        ...Object.keys(ran.prompt), ...Object.keys(execution.nodes), ...Object.keys(execution.outputs),
+        ...Object.keys(execution.previews), ...Object.keys(execution.blockedNodes ?? {}), ...Object.keys(execution.expandedNodes ?? {}),
+        ...execution.activities.map((entry) => entry.nodeId), ...execution.artifacts.map((entry) => entry.nodeId),
+        ...execution.logs.flatMap((entry) => entry.runtimeNodeId === undefined ? [] : [entry.runtimeNodeId]),
+        ...(execution.valueDiagnostics ?? []).map((entry) => entry.nodeId),
+      ])
       for (const { inputId, source } of producers) {
-        const ids = occurrences.own.get(source.node) ?? []
+        // A producer read across a subgraph wall ran in its own occurrence.
+        const ids = occurrencesForView({ instancePath: source.instancePath ?? at.instancePath, runtimeIds,
+          toSource: ran.provenance.toSource }).own.get(asNodeId(source.node)) ?? []
         if (!current() || !ids.length || ids.some((id) => !exact(id)
           || compiledArtifact.provenance.toSource[id] === undefined || compiledArtifact.provenance.toSource[id] !== ran.provenance.toSource[id])) throw unavailable()
         const candidates = await Promise.all(ids.map(async (id) => {
@@ -195,10 +181,12 @@ export async function openLoad3dSource(app: AppState, owner: Tab | {
         if (!current()) throw unavailable()
       }
     }
+    // A wire whose value is not known leaves the viewport without its input.
     for (const inputId of inputs) {
       const row = rowOf(inputId)
       const key = node === undefined || row === undefined ? undefined : portRefKey({ node: node.id, port: asPortId(row) })
-      if (key !== undefined && (index?.inputDriverOf.has(key) || index?.netSourceOf.has(key)) && inputValue(inputId) === undefined) throw unavailable()
+      const wired = key !== undefined && (index?.inputDriverOf.has(key) || index?.netSourceOf.has(key) || sourceOf(row!)?.kind === 'producer')
+      if (wired && inputValue(inputId) === undefined) throw unavailable()
     }
     const manifest = inputValue('model_3d')
     const file3d = object(manifest)
@@ -214,7 +202,7 @@ export async function openLoad3dSource(app: AppState, owner: Tab | {
     )) throw unavailable()
     const model = object(manifest === undefined ? inputValue('model_file') : file3d.source)
     const modelRow = rowOf(manifest === undefined ? 'model_file' : 'model_3d')
-    const modelExecution = modelRow !== undefined && sources?.get(modelRow)?.kind === 'producer' ? producerExecution : undefined
+    const modelExecution = modelRow !== undefined && sourceOf(modelRow)?.kind === 'producer' ? producerExecution : undefined
     const assetUrl = async (ref: Record<string, Json>) => {
       if (ref.verification === 'unverified' && (typeof ref.localBinding !== 'string' || !ref.localBinding || 'digest' in ref)) throw unavailable()
       if (ref.verification !== 'unverified' && typeof ref.digest !== 'string') throw new Load3dSourceError('noModel')
@@ -238,6 +226,7 @@ export async function openLoad3dSource(app: AppState, owner: Tab | {
     for (const [name, ref] of resourceRefs) resources[name] = (await assetUrl(object(ref))).url
     const gaussian = unspecified && format === 'ply' && isGaussianPly(primary.bytes)
     const mime = format === 'gltf' ? 'model/gltf+json' : unspecified ? gaussian ? 'model/ply' : 'application/octet-stream' : String(model.mediaType ?? 'model/gltf-binary')
+    const nodeSchema = node === undefined ? undefined : resolveSchema?.(node.type)
     const pointCloud = nodeSchema !== undefined && inputsOf(nodeSchema).some((input) =>
       input.id === rowOf('model_3d') && (input.type.kind === 'concrete' ? input.type.name === 'FILE_3D_POINT_CLOUD_ANY'
         : input.type.kind === 'union' && input.type.names.includes('FILE_3D_POINT_CLOUD_ANY')))

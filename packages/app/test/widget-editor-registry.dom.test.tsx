@@ -925,32 +925,32 @@ it("bounds decoded crop previews and releases late results", async () => {
     previews: {},
   } as unknown as ExecutionState;
   const registry = createWidgetRegistry();
+  const values = {
+    peek: async () => ({
+      available: true,
+      descriptor: { typeId: "IMAGE" },
+      renditions: [{ kind: "png", mime: "image/png", default: true }],
+    }),
+    read: async (
+      _query: unknown,
+      _descriptor: unknown,
+      consume: () => Promise<void>,
+    ) => consume(),
+    rendition: async () => ({
+      available: true,
+      mime: "image/png",
+      bytes: new ArrayBuffer(1),
+    }),
+  };
   const backend = {
     id: "native",
     protocol: "dinkster",
-    connection: {
-      values: () => ({
-        peek: async () => ({
-          available: true,
-          descriptor: { typeId: "IMAGE" },
-          renditions: [{ kind: "png", mime: "image/png", default: true }],
-        }),
-        read: async (
-          _query: unknown,
-          _descriptor: unknown,
-          consume: () => Promise<void>,
-        ) => consume(),
-        rendition: async () => ({
-          available: true,
-          mime: "image/png",
-          bytes: new ArrayBuffer(1),
-        }),
-      }),
-    },
+    connection: { values: () => values },
   };
   const app = {
     widgetRegistry: registry,
     widgetRegistryForTab: () => registry,
+    registryForTab: () => ({ resolve: (type: string) => (type === schema.type ? schema : undefined) }),
     store: { executions: createSignal(new Map()) },
     executionForTab: () => execution,
     compileTabCached: () => ({ ok: true, artifact }),

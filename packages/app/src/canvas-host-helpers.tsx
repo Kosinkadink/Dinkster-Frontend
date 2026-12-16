@@ -1,5 +1,5 @@
 import { Show, For } from "solid-js"
-import { buildScene, defaultTokens, type InteractionController, commandForScene, type Hit, type GhostLink, type LinkDoubleClickContext, type LinkDropContext, type CompanionDisplay, type CompanionMap, type StoredValueRow, type Scene, type SceneNetStub, type SceneNode, type ToolboxButtonRect, type TextMeasurer, type WidgetMeasure } from "@dinkster/canvas"
+import { buildScene, sceneNodeTarget, defaultTokens, type InteractionController, commandForScene, type Hit, type GhostLink, type LinkDoubleClickContext, type LinkDropContext, type CompanionDisplay, type CompanionMap, type StoredValueRow, type Scene, type SceneNetStub, type SceneNode, type ToolboxButtonRect, type TextMeasurer, type WidgetMeasure } from "@dinkster/canvas"
 import { colorFieldHasOpacity, colorKind, resolveColorText } from "@dinkster/widgets"
 import { defaultValuesOf, hasKnownLinkDropAnchorType, admittedInputType, catalogTypesCompatible, cardinalityOf, normalizedComboOptions, typesCompatible, initialDynamicStateOf, documentResolver, elaborateInterface, valueKeyOf, elabOutputsOf, elabInputsOf, flattenShellRefusalDiagnostic, type scopeClosure, asNodeId, subgraphDefIdOf, diag, occurrenceDynamicView, occurrencesForView, autoConnectTarget, canonicalTypeIdOf, messageName, isPortEndpoint, type CommandInvocation, type CommandOutcome, type Diagnostic, type EditorSizing, type GraphDef, type Json, type JsonObject, type MenuTarget, type NodeSchema, type ResolvedGeometryItem, type WidgetSpec, type WidgetView, type WorkflowDocument, type TypeExpr, type TypeAcceptance } from "@dinkster/core"
 import type { AppState, Tab } from "./app-state.js"
@@ -654,9 +654,11 @@ export function placedSceneItemId(
   kind = "node",
 ): string {
   let id = itemId;
+  // A frame only comes from a scene.
+  if (scene === undefined) return id;
   while (frame?.frame !== undefined) {
-    id = JSON.stringify(["frame", frame.source?.nodeId ?? frame.id, kind, id]);
-    frame = scene?.nodes.find((node) => node.id === frame!.source?.frameId);
+    id = JSON.stringify(["frame", sceneNodeTarget(scene, frame).nodeId, kind, id]);
+    frame = scene.nodes.find((node) => node.id === frame!.source?.frameId);
   }
   return id;
 }
@@ -667,11 +669,8 @@ export function frameOwnerGuard(
 ): (document: WorkflowDocument) => boolean {
   const owners: { graphId: string; nodeId: string; type: string }[] = [];
   while (frame !== undefined) {
-    owners.push({
-      graphId: frame.source?.graphId ?? scene.graphId,
-      nodeId: frame.source?.nodeId ?? frame.id,
-      type: frame.node.type,
-    });
+    const { graphId, nodeId } = sceneNodeTarget(scene, frame);
+    owners.push({ graphId, nodeId, type: frame.node.type });
     frame = scene.nodes.find((node) => node.id === frame?.source?.frameId);
   }
   return (document) =>
