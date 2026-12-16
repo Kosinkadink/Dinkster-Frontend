@@ -228,7 +228,8 @@ jobs:
         if: matrix.project == 'native-startup'
       - run: pnpm --filter @dinkster/e2e exec playwright install chromium
       - uses: ./.github/actions/install-software-vulkan
-      - run: pnpm --filter @dinkster/e2e exec playwright test --config=playwright.hosted.config.ts --project=${{ matrix.project }} --workers=1 --trace=retain-on-failure ${{ matrix.shard }} --reporter=line,json,./custom-widget-server-reporter.ts
+      - id: browser
+        run: pnpm --filter @dinkster/e2e exec playwright test --config=playwright.hosted.config.ts --project=${{ matrix.project }} --workers=1 --trace=retain-on-failure ${{ matrix.shard }} --reporter=line,json,./custom-widget-server-reporter.ts
         env:
           # Match the software Vulkan driver available on CPU-only runners.
           VK_DRIVER_FILES: /usr/share/vulkan/icd.d/lvp_icd.json
@@ -238,8 +239,9 @@ jobs:
           DINKSTER_E2E_NATIVE_PORT: "15412"
           DINKSTER_E2E_USE_NATIVE: "1"
           DINKSTER_NATIVE_BACKEND: http://127.0.0.1:15412
+      # Runs after a failed browser case too, so one failure does not hide the other.
       - name: Prove the ordinary third-party pack contract
-        if: matrix.name == 'backend serial 1/2'
+        if: ${{ !cancelled() && steps.browser.conclusion != 'skipped' && matrix.name == 'backend serial 1/2' }}
         run: pnpm --filter @dinkster/e2e exec playwright test --config=playwright.extension-contract.config.ts --trace=retain-on-failure --output=extension-test-results --reporter=line,json
         env:
           PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ github.workspace }}/.ci/extension-contract-results.json
