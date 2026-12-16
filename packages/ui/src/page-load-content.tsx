@@ -90,6 +90,8 @@ export function ProductPageLoad<T>(props: {
   page: ReturnType<typeof createPageLoad<T>>
   read: PageRead<T>
   loadingLabel: string
+  /** Host-owned failures resolve their explanation at the rendering boundary. */
+  failure?: { readonly message: string; readonly retryable: boolean; readonly detail?: string | undefined } | undefined
   loadingPlacement?: 'center' | 'start'
   arrival?: 'fade' | 'rise' | 'none'
   /** Reserve only when known content follows. Lists take their real height on answer. */
@@ -116,12 +118,13 @@ export function ProductPageLoad<T>(props: {
   const Failure = () => (
     <Show when={props.feedback !== false && props.page.error()}>
       {(error) => {
-        const retryable = () => !(error() instanceof PageLoadError) || (error() as PageLoadError).retryable
+        const retryable = () => props.failure?.retryable ?? (!(error() instanceof PageLoadError) || (error() as PageLoadError).retryable)
         const retry = () => props.page.load(props.read)
         return props.presentation === 'inline' || props.reserve ? (
           <ProductInlineProblem
             compact={false}
-            message={error().message}
+            message={props.failure?.message ?? error().message}
+            detail={props.failure?.detail}
             retryPresentation={
               props.presentation === 'inline' || props.reserve === 'list'
                 ? 'text'
@@ -133,7 +136,8 @@ export function ProductPageLoad<T>(props: {
         ) : (
           <ProductPanelMessage
             tone="error"
-            message={error().message}
+            message={props.failure?.message ?? error().message}
+            detail={props.failure?.detail}
             action={
               retryable() ? (
                 <ProductRetryButton

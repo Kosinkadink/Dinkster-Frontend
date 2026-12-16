@@ -15,5 +15,5 @@ export function PackPreparationStatus(props: { readonly progress: PackPreparatio
       default: return message('packPreparation.queued')
     }
   }
-  return <span>{stage()}{props.progress?.total ? ` (${props.progress.completed}/${props.progress.total})` : ''}</span>
+  return <span>{props.progress?.total ? message('packPreparation.stageProgress', { stage: stage(), completed: props.progress.completed, total: props.progress.total }) : stage()}</span>
 }

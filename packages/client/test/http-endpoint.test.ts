@@ -1,5 +1,7 @@
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import { callRoute, routeUrl } from '../src/http-endpoint.js'
+import { AssetsRoutes, localUploadApi } from '../src/routes/index.js'
+import { IMAGE_DOCUMENT_MEDIA_TYPE } from '../src/dinkster-wire.js'
 import { ProjectsRoutes } from '../src/routes/projects.js'
 import {
   requestFetch,
@@ -41,6 +43,94 @@ it('uses the same encoded route URL and sends JSON bodies', async () => {
     request,
   )
   expect(await response.json()).toEqual({})
+})
+
+it('streams image documents unchanged and reads flattened ingest failures', async () => {
+  const bytes = new Uint8Array([0, 255, 17, 128])
+  const digest = `blake3:${'a'.repeat(64)}`
+  const adopted = {
+    digest,
+    mediaType: IMAGE_DOCUMENT_MEDIA_TYPE,
+    byteSize: 4,
+    dependencies: [],
+  }
+  const signal = new AbortController().signal
+  let reply = new Response(JSON.stringify(adopted), { status: 201 })
+  const assets = new AssetsRoutes({
+    baseUrl: 'https://engine.example/nested',
+    fetchFn: async (url, init) => {
+      expect(url).toBe(
+        'https://engine.example/nested/api/assets/image-document?scope=project%2Fa+b',
+      )
+      expect(init?.method).toBe('POST')
+      expect(init?.body).toBe(bytes)
+      expect(init?.signal).toBe(signal)
+      expect(new Headers(init?.headers).get('Content-Type')).toBe(
+        IMAGE_DOCUMENT_MEDIA_TYPE,
+      )
+      expect(new Headers(init?.headers).get('X-Dinkster-Digest')).toBe(digest)
+      return reply
+    },
+  })
+  const upload = () =>
+    assets.uploadImageDocument(bytes, {
+      scope: 'project/a b',
+      expectedDigest: digest,
+      signal,
+    })
+  expect(await upload()).toEqual(adopted)
+  reply = new Response(
+    JSON.stringify({ ...adopted, digest: `blake3:${'b'.repeat(64)}` }),
+  )
+  await expect(upload()).rejects.toThrow()
+  reply = new Response(
+    JSON.stringify({
+      error: 'asset-image-document-invalid-document',
+      message: 'Invalid image document.',
+    }),
+    {
+      status: 400,
+      headers: { 'Content-Type': 'application/json' },
+    },
+  )
+  await expect(upload()).rejects.toMatchObject({
+    status: 400,
+    code: 'asset-image-document-invalid-document',
+    serverMessage: 'Invalid image document.',
+  })
+})
+
+it('sends proof and preflight directly to loopback without credentials or redirects', async () => {
+  const signal = new AbortController().signal
+  const requests: RequestInit[] = []
+  vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+    expect(url).toBe('http://127.0.0.1:54321/prove')
+    expect(init).toMatchObject({
+      credentials: 'omit',
+      redirect: 'error',
+      cache: 'no-store',
+      mode: 'cors',
+      signal,
+    })
+    requests.push(init)
+    return new Response(null, { status: init.method === 'OPTIONS' ? 204 : 403 })
+  })
+  try {
+    const proof = localUploadApi(54321).localUploadProof
+    expect((await proof.prove('challenge', signal)).status).toBe(403)
+    expect((await proof.preflight(signal)).status).toBe(204)
+    expect(requests[0]?.method).toBe('POST')
+    expect(JSON.parse(String(requests[0]?.body))).toEqual({
+      challenge: 'challenge',
+    })
+    expect(new Headers(requests[0]?.headers).get('Content-Type')).toBe(
+      'application/json',
+    )
+    expect(requests[1]?.method).toBe('OPTIONS')
+    expect(requests[1]?.body).toBeUndefined()
+  } finally {
+    vi.unstubAllGlobals()
+  }
 })
 
 it('keeps project-opened beacons alive and leaves unload refusals unread and silent', async () => {

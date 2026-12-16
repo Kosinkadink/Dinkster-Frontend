@@ -426,7 +426,7 @@ describe('reconnect capability invalidation', () => {
     expect(backend.registry.get()?.extensionSnapshotPair).toBeUndefined()
     expect(connection.currentRegistry?.extensionSnapshotPair).toBeUndefined()
     expect(backend.schemaState.get().status).toBe('error')
-    expect(backend.schemaState.get()).toMatchObject({ status: 'error', message: 'HTTP 409: project needs are unavailable' })
+    expect(backend.schemaState.get()).toMatchObject({ status: 'error', failure: { key: 'catalog.nodesUnavailable', cause: new Error('HTTP 409: project needs are unavailable') } })
     expect(backendConnectionStatus(backend)).toBe('connected')
     setStatus('disconnected')
     expect(backendConnectionStatus(backend)).toBe('disconnected')

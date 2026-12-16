@@ -144,7 +144,6 @@ import {
   runJournalIdentity,
   parseAssetsMissingRejection,
   ProjectRevisionConflictError,
-  IMAGE_DOCUMENT_MEDIA_TYPE,
   IMAGE_DOCUMENT_RENDER_PROFILE,
   IMAGE_DOCUMENT_RENDER_ENCODING,
   HISTORY_STATES,
@@ -172,7 +171,6 @@ import {
   decodeAssetCatalogEntry,
   decodeLibraryProject,
   imageDocumentDependencies,
-  adoptedImageDocument,
   renderedImageDocument,
   isLibraryRecord,
   templateDescriptor,
@@ -2216,29 +2214,7 @@ export class DinksterConnection {
       readonly signal?: AbortSignal;
     },
   ): Promise<AdoptedImageDocument> {
-    const headers = new Headers({ "Content-Type": IMAGE_DOCUMENT_MEDIA_TYPE });
-    if (options.expectedDigest !== undefined)
-      headers.set("X-Dinkster-Digest", options.expectedDigest);
-    const query = new URLSearchParams({ scope: options.scope });
-    const res = await this.fetchFn(
-      `${this.baseUrl}/api/assets/image-document?${query}`,
-      {
-        method: "POST",
-        headers,
-        body: bytes as BodyInit,
-        ...(options.signal !== undefined ? { signal: options.signal } : {}),
-      },
-    );
-    if (!res.ok) throw await requestFailure(res);
-    const adopted = adoptedImageDocument(await res.json());
-    if (
-      adopted === undefined ||
-      (options.expectedDigest !== undefined &&
-        adopted.digest !== options.expectedDigest)
-    ) {
-      throw new Error("POST /api/assets/image-document: malformed response");
-    }
-    return adopted;
+    return this.api.assets.uploadImageDocument(bytes, options);
   }
 
   /** Read an adopted asset's immutable dependency manifest. */

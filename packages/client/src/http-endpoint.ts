@@ -1,5 +1,9 @@
 import type { FetchLike } from './connection-contract.js'
-import { ENGINE_ROUTES, SUPERVISOR_ROUTES } from './http-routes.generated.js'
+import {
+  ENGINE_ROUTES,
+  LOCAL_UPLOAD_ROUTES,
+  SUPERVISOR_ROUTES,
+} from './http-routes.generated.js'
 import { RequestFailure, requestFailure } from './request-failure.js'
 
 /**
@@ -9,18 +13,24 @@ import { RequestFailure, requestFailure } from './request-failure.js'
  * implement every frontend-audience route of its area (`RouteMethods`).
  *
  * Each area belongs to one listener at the address a client holds: the
- * engine, or the supervisor in front of it. The generated table an area sits
- * in decides which transport its client is built on, so a caller never
- * chooses the listener.
+ * engine, the supervisor, or the private local-upload proof listener. The
+ * table an area sits in decides which transport its client is built on, so
+ * a caller never chooses the listener.
  */
 
 type EngineTable = typeof ENGINE_ROUTES
 type SupervisorTable = typeof SUPERVISOR_ROUTES
-type Routes = EngineTable & SupervisorTable
-const ROUTES: Routes = { ...ENGINE_ROUTES, ...SUPERVISOR_ROUTES }
+type LocalUploadTable = typeof LOCAL_UPLOAD_ROUTES
+type Routes = EngineTable & SupervisorTable & LocalUploadTable
+const ROUTES: Routes = {
+  ...ENGINE_ROUTES,
+  ...SUPERVISOR_ROUTES,
+  ...LOCAL_UPLOAD_ROUTES,
+}
 export type RouteArea = keyof Routes
 export type EngineArea = keyof EngineTable
 export type SupervisorArea = keyof SupervisorTable
+export type LocalUploadArea = keyof LocalUploadTable
 export type RouteName<A extends RouteArea> = keyof Routes[A] & string
 type RoutePath<
   A extends RouteArea,
@@ -40,19 +50,21 @@ type RouteLocation<P extends string> = {
   : { readonly params: Readonly<Record<ParamNames<P>, string>> })
 
 export type RouteRequest<P extends string> = RouteLocation<P> & {
-  readonly body?: unknown
   readonly headers?: Readonly<Record<string, string>>
   readonly signal?: AbortSignal
   readonly cache?: RequestCache
   readonly redirect?: RequestRedirect
   readonly keepalive?: boolean
-  /** An unload beacon ignores refusals without reading or reporting them. */
+  /** Leave refusals unread and silent when the caller handles them itself. */
   readonly ignoreFailure?: true
   readonly expectedStatuses?: readonly number[]
   readonly errorDetail?: false
   /** Record a refusal's message in the Log, for a caller that shows its own text. */
   readonly logDetail?: true
-}
+} & (
+    | { readonly body?: unknown; readonly rawBody?: never }
+    | { readonly body?: never; readonly rawBody: BodyInit }
+  )
 
 /** An area client: one method per frontend-audience route, named as the route. */
 export type RouteMethods<A extends RouteArea> = {
@@ -73,9 +85,18 @@ export interface SupervisorTransport {
   readonly listener: 'supervisor'
 }
 
+/** Reaches only the direct loopback proof listener, without engine credentials. */
+export interface LocalUploadTransport {
+  readonly baseUrl: string
+  readonly fetchFn: FetchLike
+  readonly listener: 'local-upload'
+}
+
 type TransportFor<A extends RouteArea> = A extends SupervisorArea
   ? SupervisorTransport
-  : RouteTransport
+  : A extends LocalUploadArea
+    ? LocalUploadTransport
+    : RouteTransport
 
 /** Build a declared route URL for HTTP requests, sockets, and cache identity. */
 export function routeUrl<A extends RouteArea, N extends RouteName<A>>(
@@ -146,7 +167,9 @@ export async function callRoute<A extends RouteArea, N extends RouteName<A>>(
             },
           }),
       ...(request.body === undefined
-        ? {}
+        ? request.rawBody === undefined
+          ? {}
+          : { body: request.rawBody }
         : { body: JSON.stringify(request.body) }),
       ...(request.signal === undefined ? {} : { signal: request.signal }),
       ...(request.cache === undefined ? {} : { cache: request.cache }),

@@ -2496,17 +2496,13 @@ export function App(props: {
           onTrusted: (machine: string) => app.machineTrusted(backend, machine),
         };
       })()}
-      packSettings={
-        "api" in app.connection
-          ? {
-              client: app.connection,
-              packs: () =>
-                [...(defaultRegistry()?.packs ?? [])]
-                  .filter(([, info]) => info.settings === true)
-                  .map(([id, info]) => ({ id, displayName: info.displayName })),
-            }
-          : undefined
-      }
+      packSettings={{
+        client: app.connection,
+        packs: () =>
+          [...(defaultRegistry()?.packs ?? [])]
+            .filter(([, info]) => info.settings === true)
+            .map(([id, info]) => ({ id, displayName: info.displayName })),
+      }}
     />
   );
   const unregisterPanels = [

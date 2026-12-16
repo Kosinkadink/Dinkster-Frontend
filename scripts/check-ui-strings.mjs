@@ -151,11 +151,30 @@ function hasStringsContract(type, seen = new Set()) {
   )
 }
 
+// The characters a literal or template always shows, without its substitutions.
+function fixedText(node) {
+  if (ts.isTemplateExpression(node))
+    return [node.head, ...node.templateSpans.map((span) => span.literal)]
+      .map((part) => part.text)
+      .join('')
+  return ts.isStringLiteralLike(node) || ts.isJsxText(node)
+    ? node.text
+    : node.getText()
+}
+
+// Text has a letter. Punctuation, separators, number and clock formats and
+// hex colors read the same in every locale, so they stay inline.
+function isText(text) {
+  return (
+    /\p{L}/u.test(text) &&
+    !/^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/iu.test(text.trim())
+  )
+}
+
 function record(node) {
   if (!node.getText().trim() || !scanned.has(node.getSourceFile().fileName))
     return
-  if (ts.isStringLiteralLike(node) && node.text.trim() === '') return
-  if (ts.isJsxText(node) && node.text.trim() === '') return
+  if (!isText(fixedText(node))) return
   const path = relative(repository, node.getSourceFile().fileName).replaceAll(
     '\\',
     '/',
