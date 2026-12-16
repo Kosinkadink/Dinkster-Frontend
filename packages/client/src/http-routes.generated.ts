@@ -2,6 +2,9 @@
 // do not edit. Every route here needs a method on its area's client.
 
 export const ENGINE_ROUTES = {
+  assets: {
+    uploadImageDocument: { method: 'POST', path: '/api/assets/image-document' },
+  },
   catalog: {
     choices: { method: 'GET', path: '/api/choices/{choiceId}' },
     nodes: { method: 'GET', path: '/api/nodes' },
@@ -200,6 +203,13 @@ export const SUPERVISOR_ROUTES = {
   supervisor: {
     restartEngine: { method: 'POST', path: '/supervisor/engine/restart' },
     status: { method: 'GET', path: '/supervisor/status' },
+  },
+} as const
+
+export const LOCAL_UPLOAD_ROUTES = {
+  localUploadProof: {
+    preflight: { method: 'OPTIONS', path: '/prove' },
+    prove: { method: 'POST', path: '/prove' },
   },
 } as const
 
