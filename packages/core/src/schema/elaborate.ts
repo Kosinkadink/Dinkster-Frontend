@@ -77,13 +77,14 @@ import type {
   UseSpec,
   WidgetSpec,
 } from './model.js'
-import { assetMultiSelect, canonicalTypeIdOf, isAssetWidgetInput, isFormulaSpec, isLookupSpec, isNumberWidget, isUpstreamSpec, scopeRowsOf, typeChoiceDomain } from './model.js'
+import { assetMultiSelect, canonicalTypeIdOf, isFormulaSpec, isLookupSpec, isNumberWidget, isUpstreamSpec, scopeRowsOf, typeChoiceDomain } from './model.js'
 import { typeExprFromDinksterWire } from './dinkster-wire.js'
 import { recordFieldTypeFits } from './type-relations.js'
 import { recordTypeLabel } from './type-presentation.js'
 import { isAssetRefValue, primitiveWidgetFor, readWhenUnset, sentSpecOf, sentWhenUnset } from './widget-defaults.js'
 import { normalizeComboOption, normalizedComboOptions } from './combo-options.js'
 import { isCanonicalUnsafeInteger, numericStepConstraints, OFFSET_UNKNOWN } from './numeric-step.js'
+import { widgetValueOf } from './widget-value.js'
 
 // ---------------------------------------------------------------------------
 // Connectivity facts (structural link presence - built once per graph)
@@ -778,7 +779,7 @@ export function missingInputValue(i: ElaboratedInput, value: unknown): boolean {
   if (i.apiName === undefined || spec.optional) return false
   if (i.origin.kind === 'member' && i.origin.ghost === true) return false
   if (spec.hidden === true && i.hiddenByScope !== true) return false
-  if (value !== undefined) return isAssetWidgetInput(spec) && spec.widget?.selection !== true &&
+  if (value !== undefined) return widgetValueOf(spec.widget) === 'file' && spec.widget?.selection !== true &&
     (value === null || (assetMultiSelect(spec.type) && Array.isArray(value) && value.length === 0))
   if (spec.automatic !== undefined || spec.widget?.automatic === true) return false
   return spec.widget === undefined || sentWhenUnset(sentSpecOf(spec, i.hiddenByScope)) === undefined

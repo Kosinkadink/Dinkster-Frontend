@@ -74,7 +74,7 @@ export function widgetEditorAnchorAlive(
   }
   if (ed.multiline && ed.spec?.widgetType === 'STRING') return true
   if (ed.contentCurrent !== undefined) return ed.contentCurrent()
-  if (ed.spec?.widgetType !== 'ASSET') return documentUnchanged
+  if (ed.filePicker !== true) return documentUnchanged
   const multiAtOpen = ed.declaredType !== undefined && assetMultiSelect(ed.declaredType, ed.mergeableTypes)
   const multiNow = row.type !== undefined && assetMultiSelect(fileRowLiteralType(row), currentMergeableTypes)
   return multiAtOpen === multiNow

@@ -11,6 +11,7 @@ import type { Json } from '../format/document.js'
 import { isReplacementRule, type ReplacementRule } from '../replace/model.js'
 import { isImportRule, type ImportRule } from '../replace/import-model.js'
 import { allRowsOf, canonicalTypeIdOf, inputsOf, isFormulaSpec, isUpstreamSpec, KNOWN_VALUE_LIMITS, outputsOf, scopeRowsOf, UPSTREAM_SETTINGS } from './model.js'
+import { widgetValueOf } from './widget-value.js'
 import { checkBody, formulaTablesOf, isLayoutId, isMemberKey, isOptionKey, isRowId, isVariantKey, MAX_GROUP_MEMBERS } from './body.js'
 import { isCanonicalUnsafeInteger } from './numeric-step.js'
 import { isComboValue } from './combo-options.js'
@@ -1421,7 +1422,7 @@ function decodeInput(nodeType: string, entry: WireEntry, diags: Diagnostic[], no
     if (!scalarAsset && !listedAsset) {
       throw new Error(`${nodeType}.${id}.sourceFilename requires an asset-typed input (ASSET, asset<T>, or a list of either)`)
     }
-    if (widget?.representations !== undefined || widget?.widgetType !== 'ASSET' || widget.allowUpload !== true || widget.kind !== source['kind']) {
+    if (widget === undefined || widget.representations !== undefined || widgetValueOf(widget) !== 'file' || widget.allowUpload !== true || widget.kind !== source['kind']) {
       throw new Error(`${nodeType}.${id}.sourceFilename requires a matching upload-enabled ASSET widget`)
     }
     sourceFilename = { kind: source['kind'], category: source['category'] }

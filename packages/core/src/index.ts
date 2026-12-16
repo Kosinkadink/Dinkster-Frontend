@@ -39,6 +39,7 @@ export * from "./once-per-graph.js";
 export * from "./schema/combo-options.js";
 export * from "./schema/widget-defaults.js";
 export * from "./schema/numeric-step.js";
+export * from "./schema/widget-value.js";
 export * from "./invariants.js";
 export * from "./search.js";
 export * from "./node-search.js";

@@ -92,9 +92,10 @@ import {
 import { solveElaboratedNodeTypes, solveGraphTypes, type SolveResult } from '../schema/solve.js'
 import { constructsOf } from '../schema/body.js'
 import { boundaryOutputCandidates, innerConstructAddress, matchBoundaryItem, outerConstructAddress, projectConstructs, projectEditableOptions } from './crossing.js'
-import { assetTypeId, inputsOf, outputsOf, canonicalTypeIdOf, effectiveAbsentPolicy, isAssetRefDestinationTypeId, isAssetSourceTypeId, isAssetWidgetInput, listTypeId, parseListTypeId, resolveWidgetRepresentation, scopeRowsOf, typeExprFromTypeId, type InputSpec, selectedMember, type NodeSchema, type NodeSelectorSpec, type TypeExpr, type WidgetSpec } from '../schema/model.js'
+import { assetTypeId, inputsOf, outputsOf, canonicalTypeIdOf, effectiveAbsentPolicy, isAssetRefDestinationTypeId, isAssetSourceTypeId, listTypeId, parseListTypeId, resolveWidgetRepresentation, scopeRowsOf, typeExprFromTypeId, type InputSpec, selectedMember, type NodeSchema, type NodeSelectorSpec, type TypeExpr, type WidgetSpec } from '../schema/model.js'
 import { effectiveWidgetDefault, isAssetRefValue, sentSpecOf, sentWhenUnset } from '../schema/widget-defaults.js'
 import { isCanonicalUnsafeInteger } from '../schema/numeric-step.js'
+import { widgetValueOf } from '../schema/widget-value.js'
 import {
   decimalIntegerWire,
   DINKSTER_GRAPH_FEATURE_ABSENT_INPUT,
@@ -2602,11 +2603,13 @@ function compileImpl(
    */
   const assetSourceTypeOf = (input: ElaboratedInput, value: Json): string | undefined => {
     const type = input.spec.type
-    const mediaSource = type.kind === 'concrete' && isAssetRefValue(value) && (
-      type.name === 'IMAGE' && value.mediaType.startsWith('image/') ||
-      type.name === 'AUDIO' && value.mediaType.startsWith('audio/')
-    )
-    if (!isAssetWidgetInput(input.spec) && !mediaSource) return undefined
+    // A stored file on an IMAGE or AUDIO input decodes only as that media.
+    const media = type.kind !== 'concrete' ? undefined : type.name === 'IMAGE' ? 'image/' : type.name === 'AUDIO' ? 'audio/' : undefined
+    const mediaSource = media !== undefined && isAssetRefValue(value) ? value.mediaType.startsWith(media) : undefined
+    if (mediaSource === false) return undefined
+    if (widgetValueOf(input.spec.widget) !== 'file' && mediaSource !== true) return undefined
+    // An input declared as the editor's own kind already receives that kind.
+    if (type.kind === 'concrete' && type.name === input.spec.widget?.widgetType) return undefined
     if (input.spec.widget?.selection === true && input.spec.type.kind === 'union') {
       if (typeof value === 'string') return 'COMBO'
       if (isAssetRefValue(value)) return 'ASSET'

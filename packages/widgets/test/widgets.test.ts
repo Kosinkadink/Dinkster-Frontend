@@ -3,7 +3,7 @@
  * contract; these tests double as its first consumer alongside the canvas.
  */
 import { describe, expect, it } from 'vitest'
-import { createHostUiProviderContextV1, decodeHostUiContributionV1, effectiveWidgetDefault, formatWidgetValue, registerCatalog, resolveWidgetRepresentation, widgetRepresentationChoices, type PreviewRenderer, type SceneBuilder, type WidgetSpec } from '@dinkster/core'
+import { BUILT_IN_WIDGET_VALUES, createHostUiProviderContextV1, decodeHostUiContributionV1, effectiveWidgetDefault, formatWidgetValue, registerCatalog, resolveWidgetRepresentation, widgetRepresentationChoices, type PreviewRenderer, type SceneBuilder, type WidgetSpec } from '@dinkster/core'
 import { colorFieldDraft, createWidgetRegistry, formatCompactFloat, hexToHsv, hsvToHex, hsvToRgb, pickedColor, pickedRgba, registerCoreWidgets, resolveColorText, rgbToHsv, numberFieldFacts, widgetRegistrationDoors, workflowSwatches } from '../src/index.js'
 import english from '../../app/src/locales/en.json'
 
@@ -31,6 +31,15 @@ function recordingBuilder() {
   }
   return { ops, builder }
 }
+
+describe('built-in widget values', () => {
+  it('says what every built-in kind stores', () => {
+    const types: string[] = []
+    registerCoreWidgets({ widgetKind: (type) => void types.push(type), widgetView: () => {}, previewRenderer: () => {} })
+    expect(types.length).toBeGreaterThan(20)
+    expect(types.filter((type) => !BUILT_IN_WIDGET_VALUES.has(type))).toEqual([])
+  })
+})
 
 describe('BOUNDING_BOX values', () => {
   it('registers pixel regions without accepting invalid crop dimensions', () => {
