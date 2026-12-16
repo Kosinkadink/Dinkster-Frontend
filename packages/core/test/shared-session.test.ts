@@ -2559,3 +2559,96 @@ describe('shared DocumentSession', () => {
     expect(failures).toHaveLength(1)
   })
 })
+
+describe('shared history after foreign edits', () => {
+  // A rebase replays the whole history only when some record reads where
+  // the document or the history changed. A session that always replays is
+  // the oracle: both must keep the same records over generated histories.
+  it('keeps the same history as a full replay', async () => {
+    const start = doc({
+      g0: graph({
+        id: 'g0',
+        nodes: { n1: node('n1'), n2: node('n2'), frame: { ...node('frame'), type: '#body' } },
+        actorCursors: { peer: 1000 },
+      }),
+      body: graph({ id: 'body', nodes: { inner: node('inner') } }),
+    })
+    const outcomes = { skipped: 0, replayed: 0, dropped: 0 }
+    const peerCommands = coreCommandRegistry()
+    for (let seed = 1; seed <= 40; seed++) {
+      let state = seed
+      const pick = (count: number): number => {
+        state = (state + 0x6d2b79f5) | 0
+        let t = Math.imul(state ^ (state >>> 15), 1 | state)
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+        return (((t ^ (t >>> 14)) >>> 0) % count)
+      }
+      const fast = await makeShared('actorA', start)
+      const oracle = await makeShared('actorA', start)
+      const probe = fast.session as unknown as { historyBelowMayNotReplay(...args: unknown[]): boolean }
+      const check = probe.historyBelowMayNotReplay.bind(probe)
+      probe.historyBelowMayNotReplay = (...args) => {
+        const replays = check(...args)
+        outcomes[replays ? 'replayed' : 'skipped']++
+        return replays
+      }
+      ;(oracle.session as unknown as { historyBelowMayNotReplay(): boolean }).historyBelowMayNotReplay = () => true
+      const both = [fast, oracle]
+      const edit = (): Parameters<SharedDocumentSession['dispatch']>[0] => {
+        const nodes = nodeIds(fast.session)
+        const target = nodes[pick(nodes.length)]!
+        const item = `item${pick(4)}`
+        switch (pick(9)) {
+          case 0: return { command: 'node.setTitle', params: { graphId: 'g0', nodeId: target, title: `t${pick(3)}` } }
+          case 1: return { command: 'node.move', params: { graphId: 'g0', positions: { [target]: { x: pick(3) * 40, y: pick(3) * 40 } } } }
+          case 2: {
+            // Opening a frame pushes a neighbour aside and keeps where it was.
+            const open = pick(2) === 0
+            const neighbour = target === 'frame' ? nodes[0]! : target
+            return { command: 'view.setSubgraphFrame', params: { graphId: 'g0', nodeId: 'frame', open,
+              ...(open ? { neighbours: { [neighbour]: { x: 400 + pick(3) * 40, y: 0 } } } : {}) } }
+          }
+          case 3: return addNode
+          case 4: return { command: 'node.remove', params: { graphId: 'g0', nodeIds: [target === 'frame' ? nodes[0]! : target] } }
+          case 5: return { command: 'view.createGroup', params: { graphId: 'g0', title: 'g', bounds: { x: 0, y: 0, width: 200, height: 200 } } }
+          // App layout items are an array: adding at the front moves every later index.
+          case 6: return { command: 'app.layout.add', params: { item: { id: item, kind: 'text', role: 'body', text: 'new' }, index: 0 } }
+          case 7: return { command: 'app.layout.setText', params: { id: item, text: `text${pick(3)}` } }
+          default: return { command: 'app.layout.remove', params: { id: item } }
+        }
+      }
+      // The peer runs the same commands against the shared document.
+      const foreignEdit = (): WirePatchOp[] => {
+        // Or it drops the open frame's record of where it pushed neighbours from.
+        if (fast.session.doc.view.graphs.g0?.nodes.frame?.frame?.neighbours !== undefined && pick(2) === 0) {
+          return [{ op: 'remove', path: ['view', 'graphs', 'g0', 'nodes', 'frame', 'frame', 'neighbours'] }]
+        }
+        const outcome = new DocumentStore(fast.session.doc, peerCommands).dispatch({ ...edit(), actor: 'peer' })
+        return outcome.ok ? outcome.forward as unknown as WirePatchOp[] : []
+      }
+      for (let step = 0; step < 30; step++) {
+        const kind = pick(5)
+        // Computed on the settled document, as the server holds it.
+        const patch = kind >= 1 ? foreignEdit() : []
+        if (kind === 0 || kind === 1) {
+          const invocation = edit()
+          expect(new Set(both.map(({ session }) => session.dispatch(invocation).ok)).size).toBe(1)
+        } else if (kind === 2) {
+          const undo = pick(2) === 0
+          expect(new Set(both.map(({ session }) => undo ? session.undo() : session.redo())).size).toBe(1)
+        }
+        if (patch.length > 0) for (const { conn } of both) conn.appendForeign('peer', patch)
+        await Promise.all(both.map(({ session }) => session.settle()))
+        expect(fast.session.doc).toEqual(oracle.session.doc)
+        expect(fast.session.historySnapshot()).toEqual(oracle.session.historySnapshot())
+        expect(fast.conflicts.map((conflict) => conflict.diagnostics[0]?.code))
+          .toEqual(oracle.conflicts.map((conflict) => conflict.diagnostics[0]?.code))
+      }
+      outcomes.dropped += fast.conflicts.filter((conflict) => conflict.diagnostics[0]?.code === 'session.history.stale').length
+      for (const { session } of both) session.close()
+    }
+    expect(outcomes.skipped).toBeGreaterThan(0)
+    expect(outcomes.replayed).toBeGreaterThan(0)
+    expect(outcomes.dropped).toBeGreaterThan(0)
+  })
+})
