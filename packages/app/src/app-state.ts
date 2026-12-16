@@ -5569,6 +5569,11 @@ export class AppState {
   private readonly modelDownloadRelease: BackendLifecycle = {
     backendRemoved: (backend) => this.releaseModelDownloads(backend),
   };
+  /** Open documents finish imports that waited on ComfyUI translations. */
+  private readonly translatedImportCompletion: BackendLifecycle = {
+    backendTranslationsLoaded: (backend, translations, current) =>
+      this.completeTranslatedImports(backend, translations, current),
+  };
   /** The pieces that keep per-backend state, in the order they hear connection events. */
   private readonly backendPieces: readonly BackendLifecycle[] = [
     this.projectNeeds,
@@ -5578,6 +5583,7 @@ export class AppState {
     this.extensionEventDelivery,
     this.workspaceExecutionFeed,
     this.modelDownloadRelease,
+    this.translatedImportCompletion,
   ];
   private readonly keptNumberFixes = new WeakMap<
     DocumentSession,
@@ -14247,90 +14253,8 @@ export class AppState {
       if (!current()) return;
       backend.comfyTranslations.set(translations);
       backend.comfyTranslationsUnavailable.set(false);
-      for (const tab of this.tabs.get()) {
-        if (this.backendForTab(tab) !== backend || isReadOnlyTab(tab)) continue;
-        await this.pendingSchemaProcessing.get(tab.id);
-        while (
-          current() &&
-          this.tabs.get().includes(tab) &&
-          this.incompleteImportSessions.has(tab.store)
-        ) {
-          const registry = this.registryForTab(tab);
-          if (registry === undefined || this.workflowCatalogPending(tab)) break;
-          const store = tab.store;
-          const before = store.doc;
-          if (
-            registry.replacements !== undefined &&
-            !this.loadedReplacementRules.has(registry) &&
-            documentNeedsReplacementRules(
-              before,
-              registry.replacements.sources,
-              registry.schemas,
-            )
-          ) {
-            await this.ensureRegistryReplacements(backend, registry);
-            if (!current()) return;
-          }
-          const invocation: CommandInvocation = {
-            command: "import.complete",
-            params: JSON.parse(
-              JSON.stringify({
-                translations: this.importTranslations(registry, translations),
-                schemas: [...this.schemasWithReplacements(registry).values()],
-                typeAcceptance: registry.resolve.typeAcceptance?.(),
-              }),
-            ) as Json,
-          };
-          const prepared = await this.prepareEditInBackground(
-            tab,
-            invocation,
-            "automatic",
-          );
-          if (!current()) return;
-          const outcome = prepared.ok ? prepared.commit() : prepared;
-          if (
-            !outcome.ok &&
-            outcome.diagnostics.length > 0 &&
-            outcome.diagnostics.every(
-              (entry) => entry.code === "command.candidate.stale",
-            )
-          )
-            continue;
-          if (outcome.ok) {
-            this.incompleteImportSessions.delete(store);
-            const adjustments = Object.values(before.graphs).flatMap((graph) =>
-              Object.values(graph.nodes)
-                .filter(
-                  (node) =>
-                    outcome.doc.graphs[graph.id]?.nodes[node.id]?.type !==
-                    node.type,
-                )
-                .map(
-                  (node): Adjustment => ({
-                    kind: "replaced",
-                    graphId: graph.id,
-                    nodeId: node.id,
-                    node: node.title ?? node.type,
-                    count: 1,
-                    details: [],
-                  }),
-                ),
-            );
-            this.reportAdjustments(tab, outcome, adjustments);
-          } else this.problems.report(tab.id, outcome.diagnostics);
-          break;
-        }
-      }
-      for (const tab of this.tabs.get()) {
-        if (this.backendForTab(tab) !== backend || isReadOnlyTab(tab)) continue;
-        const deferred = this.deferredImportedRecoveries.get(tab.store);
-        if (deferred !== undefined) deferred.registry = undefined;
-      }
-      await this.drainSchemaDiagnostics();
-      if (!current()) return;
-      for (const tab of this.tabs.get())
-        if (this.backendForTab(tab) === backend)
-          this.reportUnresolvedTypes(tab);
+      for (const piece of this.backendPieces)
+        await piece.backendTranslationsLoaded?.(backend, translations, current);
     } catch (error: unknown) {
       if (current())
         this.log(
@@ -14342,6 +14266,101 @@ export class AppState {
       if (this.comfyTranslationRequests.get(backend) === request)
         backend.comfyTranslationsLoading.set(false);
     }
+  }
+
+  /**
+   * Finish the imports on `backend`'s open documents that waited on its
+   * ComfyUI translations, then report the types that stay unresolved.
+   */
+  private async completeTranslatedImports(
+    backend: Backend,
+    translations: readonly ComfyTranslation[],
+    current: () => boolean,
+  ): Promise<void> {
+    for (const tab of this.tabs.get()) {
+      if (this.backendForTab(tab) !== backend || isReadOnlyTab(tab)) continue;
+      await this.pendingSchemaProcessing.get(tab.id);
+      while (
+        current() &&
+        this.tabs.get().includes(tab) &&
+        this.incompleteImportSessions.has(tab.store)
+      ) {
+        const registry = this.registryForTab(tab);
+        if (registry === undefined || this.workflowCatalogPending(tab)) break;
+        const store = tab.store;
+        const before = store.doc;
+        if (
+          registry.replacements !== undefined &&
+          !this.loadedReplacementRules.has(registry) &&
+          documentNeedsReplacementRules(
+            before,
+            registry.replacements.sources,
+            registry.schemas,
+          )
+        ) {
+          await this.ensureRegistryReplacements(backend, registry);
+          if (!current()) return;
+        }
+        const invocation: CommandInvocation = {
+          command: "import.complete",
+          params: JSON.parse(
+            JSON.stringify({
+              translations: this.importTranslations(registry, translations),
+              schemas: [...this.schemasWithReplacements(registry).values()],
+              typeAcceptance: registry.resolve.typeAcceptance?.(),
+            }),
+          ) as Json,
+        };
+        const prepared = await this.prepareEditInBackground(
+          tab,
+          invocation,
+          "automatic",
+        );
+        if (!current()) return;
+        const outcome = prepared.ok ? prepared.commit() : prepared;
+        if (
+          !outcome.ok &&
+          outcome.diagnostics.length > 0 &&
+          outcome.diagnostics.every(
+            (entry) => entry.code === "command.candidate.stale",
+          )
+        )
+          continue;
+        if (outcome.ok) {
+          this.incompleteImportSessions.delete(store);
+          const adjustments = Object.values(before.graphs).flatMap((graph) =>
+            Object.values(graph.nodes)
+              .filter(
+                (node) =>
+                  outcome.doc.graphs[graph.id]?.nodes[node.id]?.type !==
+                  node.type,
+              )
+              .map(
+                (node): Adjustment => ({
+                  kind: "replaced",
+                  graphId: graph.id,
+                  nodeId: node.id,
+                  node: node.title ?? node.type,
+                  count: 1,
+                  details: [],
+                }),
+              ),
+          );
+          this.reportAdjustments(tab, outcome, adjustments);
+        } else this.problems.report(tab.id, outcome.diagnostics);
+        break;
+      }
+    }
+    for (const tab of this.tabs.get()) {
+      if (this.backendForTab(tab) !== backend || isReadOnlyTab(tab)) continue;
+      const deferred = this.deferredImportedRecoveries.get(tab.store);
+      if (deferred !== undefined) deferred.registry = undefined;
+    }
+    await this.drainSchemaDiagnostics();
+    if (!current()) return;
+    for (const tab of this.tabs.get())
+      if (this.backendForTab(tab) === backend)
+        this.reportUnresolvedTypes(tab);
   }
 
   /** Latest worker request per backend; reconnects and schema refreshes retire older catalogs. */
