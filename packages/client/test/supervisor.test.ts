@@ -187,8 +187,7 @@ describe('project startup behind a pre-ready supervisor', () => {
       clientId: 'cid',
       fetchFn: async () =>
         jsonResponse(503, {
-          error: 'Lost the library connection. Your last change may have saved; check it before trying again.',
-          code: 'disconnected',
+          error: 'disconnected',
           message: 'Lost the library connection. Your last change may have saved; check it before trying again.',
         }),
     })

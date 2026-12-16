@@ -3,7 +3,9 @@ import {
   createMediaPreviewStore,
   fetchAssetTextPreview,
   fetchVideoFrameRendition,
+  probeMediaStatus,
 } from '../src/media-resolver.js'
+import { subscribeRequestFailures } from '../src/request-failure.js'
 
 describe('MediaResolver', () => {
   it('sends bounded Range header and truncates multi-megabyte text previews cleanly', async () => {
@@ -18,7 +20,11 @@ describe('MediaResolver', () => {
         cancelled = true
       },
     })
-    const fetchFn = async (_url: string, init?: RequestInit) => {
+    const fetchFn = async (url: string, init?: RequestInit) => {
+      expect(
+        new URL(url, 'http://engine').searchParams.getAll('scope'),
+      ).toEqual(['shared:a?b', 'local'])
+      expect(new URL(url, 'http://engine').hash).toBe('')
       const headers = new Headers(init?.headers)
       seenRange = headers.get('Range')
       return new Response(stream, {
@@ -27,17 +33,56 @@ describe('MediaResolver', () => {
       })
     }
 
-    const preview = await fetchAssetTextPreview('/api/assets/test', {
-      maxBytes: 1024,
-      maxLines: 2,
-      fetchFn,
-    })
+    const preview = await fetchAssetTextPreview(
+      '/nested/api/assets/test?scope=shared%3Aa?b&scope=local#preview',
+      {
+        maxBytes: 1024,
+        maxLines: 2,
+        fetchFn,
+      },
+    )
     expect(seenRange).toBe('bytes=0-1023')
     expect(preview).toEqual({
       lines: ['line1', 'line2'],
       truncated: true,
     })
     expect(cancelled).toBe(true)
+  })
+
+  it('keeps HEAD refusal bodies unread and lets callers choose silent statuses', async () => {
+    const signal = new AbortController().signal
+    for (const expectedStatuses of [undefined, [404]]) {
+      const response = new Response('missing', { status: 404 })
+      const failures: number[] = []
+      const unsubscribe = subscribeRequestFailures((failure) => {
+        failures.push(failure.status!)
+      })
+      try {
+        expect(
+          await probeMediaStatus(
+            'https://engine/nested/api/assets/blake3%3Aa%2Fb',
+            {
+              signal,
+              expectedStatuses,
+              fetchFn: async (url, init) => {
+                expect(url).toBe(
+                  'https://engine/nested/api/assets/blake3%3Aa%2Fb',
+                )
+                expect(init).toMatchObject({
+                  method: 'HEAD',
+                  signal,
+                })
+                return response
+              },
+            },
+          ),
+        ).toBe(404)
+        expect(response.bodyUsed).toBe(false)
+        expect(failures).toEqual(expectedStatuses === undefined ? [404] : [])
+      } finally {
+        unsubscribe()
+      }
+    }
   })
 
   it('decodes PNG video frame renditions and rejects malformed headers', async () => {
@@ -64,18 +109,28 @@ describe('MediaResolver', () => {
   })
 
   it('evicts oldest entries and revokes cached object URLs on MediaPreviewStore clear', async () => {
-    const revokeSpy = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+    const revokeSpy = vi
+      .spyOn(URL, 'revokeObjectURL')
+      .mockImplementation(() => {})
     try {
       const store = createMediaPreviewStore<{ picture?: string }>(2)
       let nextUrl = 0
       const loader = vi.fn(async () => ({ picture: `blob:test/${++nextUrl}` }))
 
-      await expect(store.acquire('a', loader).promise).resolves.toEqual({ picture: 'blob:test/1' })
-      await expect(store.acquire('a', loader).promise).resolves.toEqual({ picture: 'blob:test/1' })
+      await expect(store.acquire('a', loader).promise).resolves.toEqual({
+        picture: 'blob:test/1',
+      })
+      await expect(store.acquire('a', loader).promise).resolves.toEqual({
+        picture: 'blob:test/1',
+      })
       expect(loader).toHaveBeenCalledTimes(1)
 
-      await expect(store.acquire('b', loader).promise).resolves.toEqual({ picture: 'blob:test/2' })
-      await expect(store.acquire('c', loader).promise).resolves.toEqual({ picture: 'blob:test/3' })
+      await expect(store.acquire('b', loader).promise).resolves.toEqual({
+        picture: 'blob:test/2',
+      })
+      await expect(store.acquire('c', loader).promise).resolves.toEqual({
+        picture: 'blob:test/3',
+      })
       expect(revokeSpy).toHaveBeenCalledWith('blob:test/1')
 
       store.clear()

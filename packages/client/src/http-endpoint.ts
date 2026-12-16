@@ -41,7 +41,9 @@ type RoutePath<
   ? P
   : never
 type ParamNames<P extends string> =
-  P extends `${string}{${infer K}}${infer Rest}` ? K | ParamNames<Rest> : never
+  P extends `${string}{${infer K}}${infer Rest}`
+    ? (K extends `${infer Name}:${string}` ? Name : K) | ParamNames<Rest>
+    : never
 
 type RouteLocation<P extends string> = {
   readonly query?: Readonly<Record<string, string | readonly string[]>>
@@ -50,6 +52,8 @@ type RouteLocation<P extends string> = {
   : { readonly params: Readonly<Record<ParamNames<P>, string>> })
 
 export type RouteRequest<P extends string> = RouteLocation<P> & {
+  /** HEAD uses the GET declaration, as on the engine's automatic HEAD route. */
+  readonly head?: true
   readonly headers?: Readonly<Record<string, string>>
   readonly signal?: AbortSignal
   readonly cache?: RequestCache
@@ -109,8 +113,9 @@ export function routeUrl<A extends RouteArea, N extends RouteName<A>>(
     ROUTES[area] as Readonly<Record<string, { readonly path: string }>>
   )[name]!
   const params = (request.params ?? {}) as Readonly<Record<string, string>>
-  const path = route.path.replace(/\{([^}]+)\}/g, (_, key: string) =>
-    encodeURIComponent(params[key]!),
+  const path = route.path.replace(
+    /\{([^}:]+)(?::[^}]+)?\}/g,
+    (_, key: string) => encodeURIComponent(params[key]!),
   )
   const search = new URLSearchParams()
   for (const [key, value] of Object.entries(request.query ?? {})) {
@@ -152,10 +157,12 @@ export async function callRoute<A extends RouteArea, N extends RouteName<A>>(
   const route = (
     ROUTES[area] as Readonly<Record<string, { readonly method: string }>>
   )[name]!
+  if (request.head && route.method !== 'GET')
+    throw new Error('Only a declared GET route supports HEAD')
   const response = await transport.fetchFn(
     routeUrl(transport.baseUrl, area, name, request),
     {
-      method: route.method,
+      method: request.head ? 'HEAD' : route.method,
       ...(request.body === undefined && request.headers === undefined
         ? {}
         : {

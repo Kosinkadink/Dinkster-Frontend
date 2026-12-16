@@ -8,6 +8,7 @@
  * `URL.revokeObjectURL` cleanup.
  */
 import type { FetchLike } from './connection-contract.js'
+import { requestAssetUrl } from './routes/assets.js'
 import { requestWithDeadline } from './request-deadline.js'
 import {
   fetchRequest,
@@ -40,10 +41,11 @@ export interface MediaBytesResult {
 }
 
 function resolveTransport(fetchFn: FetchLike | undefined): FetchLike {
-  return fetchFn === undefined ? fetchRequest : requestFetch(fetchFn)
+  const transport = fetchFn === undefined ? fetchRequest : requestFetch(fetchFn)
+  return (url, init) => requestAssetUrl(url, init, transport) ?? transport(url, init)
 }
 
-function startMediaGet(
+export function fetchMediaResponse(
   url: string,
   options: MediaBlobOptions | undefined,
 ): Promise<Response> {
@@ -67,7 +69,7 @@ function failMediaResponse(
   options: MediaBlobOptions | undefined,
 ): Promise<never> {
   if (options?.useRequestFailure) {
-    return requestFailure(response).then((failure) => {
+    return requestFailure(response, 'envelope').then((failure) => {
       throw failure
     })
   }
@@ -82,7 +84,7 @@ function performMediaGet(
   url: string,
   options: MediaBlobOptions | undefined,
 ): Promise<Response> {
-  return startMediaGet(url, options).then((response) =>
+  return fetchMediaResponse(url, options).then((response) =>
     response.ok ? response : failMediaResponse(response, options),
   )
 }
@@ -91,7 +93,7 @@ export async function fetchMediaBlob(
   url: string,
   options?: MediaBlobOptions,
 ): Promise<MediaBlobResult> {
-  const response = await startMediaGet(url, options)
+  const response = await fetchMediaResponse(url, options)
   if (!response.ok) return failMediaResponse(response, options)
   const contentType = response.headers.get('content-type')
   if (options?.mediaType !== undefined) {

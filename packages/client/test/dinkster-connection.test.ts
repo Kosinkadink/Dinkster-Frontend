@@ -3871,7 +3871,7 @@ describe("local asset catalog and availability", () => {
       ["digest", digest],
       ["digest", other],
     ]);
-    expect(requests[0]!.init).toEqual({ signal });
+    expect(requests[0]!.init).toEqual({ method: "GET", signal });
     expect(await conn.checkAssetAvailability([], { scope: "local" })).toEqual(
       [],
     );
@@ -8343,7 +8343,7 @@ describe("workflow library wire", () => {
 
   it("named upload surfaces a rejected destination without retrying into the vault", async () => {
     const { conn, requests } = submitHarness(() =>
-      jsonResponse(403, { error: "read-only mount" }),
+      jsonResponse(403, { error: "asset-media-destination-forbidden", message: "read-only mount" }),
     );
     await expect(
       conn.uploadNamedAsset(new File(["x"], "x"), {
@@ -8351,7 +8351,7 @@ describe("workflow library wire", () => {
         name: "x",
         mount: "readonly",
       }),
-    ).rejects.toThrow("403");
+    ).rejects.toMatchObject({ status: 403, code: "asset-media-destination-forbidden", serverMessage: "read-only mount" });
     expect(requests).toHaveLength(1);
   });
 
@@ -8430,7 +8430,7 @@ describe("workflow library wire", () => {
     ).resolves.toEqual(answer);
     expect(requests[0]).toEqual({
       url: `http://test/api/assets/${encodeURIComponent(DIGEST)}/metadata?scope=shared%3Aboard%2FA+%26+B`,
-      init: { cache: "no-store", signal: controller.signal },
+      init: { method: "GET", cache: "no-store", signal: controller.signal, expectedStatuses: [404, 415, 501] },
     });
     status = 404;
     await expect(
@@ -8455,7 +8455,7 @@ describe("workflow library wire", () => {
     await expect(conn.fetchAssetMetadata(DIGEST)).resolves.toEqual(answer);
     expect(requests.at(-1)).toEqual({
       url: `http://test/api/assets/${encodeURIComponent(DIGEST)}/metadata`,
-      init: undefined,
+      init: { method: "GET", expectedStatuses: [404, 415, 501] },
     });
     const { conn: cancelled } = submitHarness((_url, init) => {
       init?.signal?.throwIfAborted();
@@ -8515,7 +8515,7 @@ describe("workflow library wire", () => {
     ).toEqual(new Uint8Array([251, 0, 17]));
     expect(requests[0]).toEqual({
       url: "http://test/api/assets/local/binding%2F%3Fscope%3Dpublic",
-      init: { cache: "no-store", signal: abort.signal },
+      init: { method: "GET", cache: "no-store", signal: abort.signal, expectedStatuses: [404] },
     });
     const { conn: revoked } = submitHarness(() => jsonResponse(404, {}));
     expect(await revoked.fetchLocalAssetBytes("revoked")).toBeUndefined();

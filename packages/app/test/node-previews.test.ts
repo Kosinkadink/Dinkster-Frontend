@@ -444,12 +444,12 @@ describe('sourceFor', () => {
       const loaded = await source.load()
       expect(loaded.image).toBeInstanceOf(FakeImage)
       expect(loaded).toMatchObject({ width: 12, height: 8 })
-      expect(fetchRecordedOutput).toHaveBeenCalledExactlyOnceWith(`http://backend/api/assets/${previewDigest}`, undefined)
+      expect(fetchRecordedOutput).toHaveBeenCalledExactlyOnceWith(`http://backend/api/assets/${encodeURIComponent(previewDigest)}`, { method: 'GET', expectedStatuses: [] })
       expect(loaded.download).toMatchObject({ src: `http://backend/api/assets/${originalDigest}`, name: 'frame-64.exr' })
       expect(loaded.download?.previewOnly).toBeUndefined()
       const signal = new AbortController().signal
       const blob = await loaded.download!.load!(signal)
-      expect(fetchRecordedOutput).toHaveBeenLastCalledWith(`http://backend/api/assets/${originalDigest}`, { signal })
+      expect(fetchRecordedOutput).toHaveBeenLastCalledWith(`http://backend/api/assets/${encodeURIComponent(originalDigest)}`, { method: 'GET', signal, expectedStatuses: [] })
       expect(blob.type).toBe('image/x-exr')
       expect(source.key).not.toBe(l.sourceFor(exec({ artifacts }), ['save'], false, 63)!.key)
     } finally {
@@ -470,7 +470,7 @@ describe('sourceFor', () => {
       preview: { digest: `blake3:${'8'.repeat(64)}`, name: 'preview.jpg', size: 24, mediaType: 'image/jpeg', virtualPath: `previews/${'8'.repeat(64)}/preview.jpg` },
     }] }), ['save'], false)!.load()
     expect(loaded).toMatchObject({ status: 'failed', statusMessage: 'Preview unavailable', download: { src: `http://backend/api/assets/blake3:${'7'.repeat(64)}`, name: 'original.exr' } })
-    expect(fetchRecordedOutput).toHaveBeenCalledExactlyOnceWith(`http://backend/api/assets/blake3:${'8'.repeat(64)}`, undefined)
+    expect(fetchRecordedOutput).toHaveBeenCalledExactlyOnceWith(`http://backend/api/assets/blake3%3A${'8'.repeat(64)}`, { method: 'GET', expectedStatuses: [] })
   })
 
   it('fetches cross-origin recorded audio only for an explicit download and sanitizes the filename', async () => {
@@ -497,7 +497,7 @@ describe('sourceFor', () => {
     expect(loaded.download).toMatchObject({ src: url, name: '_unsafe_name_.webm' })
     const signal = new AbortController().signal
     const blob = await loaded.download!.load!(signal)
-    expect(fetchRecordedOutput).toHaveBeenCalledWith(url, { signal })
+    expect(fetchRecordedOutput).toHaveBeenCalledWith(`https://outputs.example/api/assets/${encodeURIComponent(digest)}`, { method: 'GET', signal, expectedStatuses: [] })
     expect(blob.type).toBe('audio/wav')
     expect(new Uint8Array(await blob.arrayBuffer())).toEqual(new Uint8Array([7, 8, 9]))
   })
@@ -521,7 +521,7 @@ describe('sourceFor', () => {
       await flush()
       const loaded = l.resolve(source)
       expect(loaded?.src).toMatch(/^blob:/)
-      expect(fetchRecordedOutput).toHaveBeenCalledWith(`http://selected/api/assets/${digest}`, expect.objectContaining({ signal: expect.any(AbortSignal) }))
+      expect(fetchRecordedOutput).toHaveBeenCalledWith(`http://selected/api/assets/${encodeURIComponent(digest)}`, expect.objectContaining({ signal: expect.any(AbortSignal) }))
       const blob = objects.mock.calls.at(-1)![0] as Blob
       expect(blob.type).toBe('model/gltf-binary')
       expect(new Uint8Array(await blob.arrayBuffer())).toEqual(new Uint8Array([19, 0, 241]))

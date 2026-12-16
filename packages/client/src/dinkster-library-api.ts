@@ -3,6 +3,8 @@ import type { FetchLike } from "./connection-contract.js";
 import { requestFailure } from "./request-failure.js";
 import { ExecutionRoutes } from "./routes/execution.js";
 import { LibraryBrowseRoutes } from "./routes/library-browse.js";
+import { LibraryRecordsRoutes } from "./routes/library-records.js";
+import { CatalogRoutes } from "./routes/catalog.js";
 import {
   decodeHistoryRun,
   DOCS_PAGE_CACHE_MAX,
@@ -54,9 +56,7 @@ export async function fetchBlueprintBodyApi(
   blueprintId: string,
   expectedDigest?: string,
 ): Promise<WorkflowDocument | undefined> {
-  const res = await ctx.fetchFn(
-    `${ctx.baseUrl}/api/packs/${encodeURIComponent(packId)}/blueprints/${encodeURIComponent(blueprintId)}`,
-  );
+  const res = await new CatalogRoutes(ctx).blueprint(packId, blueprintId);
   if (!res.ok) return undefined;
   try {
     const text = await res.text();
@@ -71,24 +71,12 @@ export async function fetchBlueprintBodyApi(
   }
 }
 
-export async function fetchPackMediaApi(
-  ctx: DinksterLibraryContext,
-  path: string,
-  signal: AbortSignal,
-): Promise<Blob> {
-  const res = await ctx.fetchFn(`${ctx.baseUrl}${path}`, { signal });
-  if (!res.ok) throw await requestFailure(res);
-  return res.blob();
-}
-
 export async function fetchTemplateBodyApi(
   ctx: DinksterLibraryContext,
   packId: string,
   templateId: string,
 ): Promise<WorkflowDocument | undefined> {
-  const res = await ctx.fetchFn(
-    `${ctx.baseUrl}/api/packs/${encodeURIComponent(packId)}/templates/${encodeURIComponent(templateId)}`,
-  );
+  const res = await new CatalogRoutes(ctx).template(packId, templateId);
   if (res.status === 404 || res.status === 410) return undefined;
   if (!res.ok) throw await requestFailure(res);
   let loaded;
@@ -117,15 +105,7 @@ export async function listDocsApi(
     readonly cursor?: string;
   } = {},
 ): Promise<DocsPage> {
-  const params = new URLSearchParams();
-  if (req.q !== undefined && req.q !== "") params.set("q", req.q);
-  if (req.kind !== undefined) params.set("kind", req.kind);
-  if (req.pack !== undefined && req.pack !== "") params.set("pack", req.pack);
-  if (req.id !== undefined && req.id !== "") params.set("id", req.id);
-  if (req.limit !== undefined) params.set("limit", String(req.limit));
-  if (req.cursor !== undefined) params.set("cursor", req.cursor);
-  const suffix = params.size > 0 ? `?${params.toString()}` : "";
-  const res = await ctx.fetchFn(`${ctx.baseUrl}/api/docs${suffix}`);
+  const res = await new CatalogRoutes(ctx).docs(req);
   if (!res.ok) throw await requestFailure(res);
   const payload = (await res.json()) as { docs?: unknown; cursor?: unknown };
   return {
@@ -133,7 +113,8 @@ export async function listDocsApi(
       ? payload.docs
           .map(docsDescriptor)
           .filter(
-            (descriptor): descriptor is DocsDescriptor => descriptor !== undefined,
+            (descriptor): descriptor is DocsDescriptor =>
+              descriptor !== undefined,
           )
       : [],
     ...(typeof payload.cursor === "string" ? { cursor: payload.cursor } : {}),
@@ -149,10 +130,8 @@ export async function fetchDocsPageApi(
   const cached = ctx.docsPages.get(key);
   if (cached !== undefined) return cached;
   const principal = ctx.principalSignal;
-  const pending = ctx
-    .fetchFn(
-      `${ctx.baseUrl}/api/packs/${encodeURIComponent(packId)}/docs/pages/${encodeURIComponent(digest)}`,
-    )
+  const pending = new CatalogRoutes(ctx)
+    .docPage(packId, digest)
     .then(async (res) => {
       if (res.status === 404) return undefined;
       if (!res.ok) throw await requestFailure(res);
@@ -189,10 +168,8 @@ export async function fetchPackLocaleCatalogApi(
   const cached = ctx.packLocaleCatalogs.get(key);
   if (cached !== undefined) return cached;
   const principal = ctx.principalSignal;
-  const pending = ctx
-    .fetchFn(
-      `${ctx.baseUrl}/api/packs/${encodeURIComponent(packId)}/locales/${encodeURIComponent(digest)}`,
-    )
+  const pending = new CatalogRoutes(ctx)
+    .locale(packId, digest)
     .then(async (res) => {
       if (res.status === 404) return undefined;
       if (!res.ok) throw await requestFailure(res);
@@ -235,9 +212,7 @@ export async function getLibraryRecordApi(
   id: string,
   scope: string,
 ): Promise<LibraryRecord | undefined> {
-  const res = await ctx.fetchFn(
-    `${ctx.baseUrl}/api/library/${encodeURIComponent(id)}?scope=${encodeURIComponent(scope)}`,
-  );
+  const res = await new LibraryRecordsRoutes(ctx).get(id, scope);
   if (res.status === 404) return undefined;
   if (!res.ok) throw await requestFailure(res);
   const payload: unknown = await res.json();
@@ -258,15 +233,10 @@ export async function createLibraryRecordApi(
     readonly project?: string;
   },
 ): Promise<LibraryRecord> {
-  const res = await ctx.fetchFn(`${ctx.baseUrl}/api/library`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      ...args,
-      ...(ctx.project !== undefined ? { project: ctx.project } : {}),
-    }),
+  const res = await new LibraryRecordsRoutes(ctx).create({
+    ...args,
+    ...(ctx.project !== undefined ? { project: ctx.project } : {}),
   });
-  if (!res.ok) throw await requestFailure(res, "error");
   const payload: unknown = await res.json();
   if (!isLibraryRecord(payload))
     throw new Error("POST /api/library: malformed response");
@@ -287,17 +257,11 @@ export async function patchLibraryRecordApi(
   ctx: DinksterLibraryContext,
   id: string,
   patch: LibraryRecordPatch,
-): Promise<{ ok: true; record: LibraryRecord } | { ok: false; conflict: boolean }> {
-  const res = await ctx.fetchFn(
-    `${ctx.baseUrl}/api/library/${encodeURIComponent(id)}`,
-    {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(patch),
-    },
-  );
+): Promise<
+  { ok: true; record: LibraryRecord } | { ok: false; conflict: boolean }
+> {
+  const res = await new LibraryRecordsRoutes(ctx).update(id, patch);
   if (res.status === 409) return { ok: false, conflict: true };
-  if (!res.ok) throw await requestFailure(res, "error");
   const payload: unknown = await res.json();
   if (!isLibraryRecord(payload))
     throw new Error("PATCH /api/library: malformed response");
@@ -309,10 +273,7 @@ export async function deleteLibraryRecordApi(
   id: string,
   scope: string,
 ): Promise<boolean> {
-  const res = await ctx.fetchFn(
-    `${ctx.baseUrl}/api/library/${encodeURIComponent(id)}?scope=${encodeURIComponent(scope)}`,
-    { method: "DELETE" },
-  );
+  const res = await new LibraryRecordsRoutes(ctx).delete(id, scope);
   if (res.status === 404) return false;
   if (!res.ok)
     throw new Error(`DELETE /api/library/${id} failed: ${res.status}`);

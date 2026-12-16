@@ -29,6 +29,7 @@ import {
 } from "./credentials.js";
 import { requestWithDeadline } from "./request-deadline.js";
 import { engineApi, type EngineApi } from "./routes/index.js";
+import { AssetsRoutes, assetUrl } from "./routes/assets.js";
 import { routeFailure } from "./http-endpoint.js";
 import type { MountEntriesRequest } from "./routes/mounts.js";
 import { registryFetch } from "./registry-fetch.js";
@@ -388,7 +389,6 @@ import {
   fetchBlueprintBodyApi,
   fetchDocsPageApi,
   fetchPackLocaleCatalogApi,
-  fetchPackMediaApi,
   fetchTemplateBodyApi,
   getHistoryRunApi,
   getLibraryRecordApi,
@@ -963,10 +963,8 @@ export class DinksterConnection {
           throw new Error("GET /api/nodes: malformed extensionSnapshotDigest");
         }
         const extensionSnapshotDigest = payload.extensionSnapshotDigest;
-        const snapshotResponse = await this.fetchFn(
-          `${this.baseUrl}/api/extensions/snapshot`,
-          { signal },
-        );
+        const snapshotResponse =
+          await this.api.catalog.extensionSnapshot(signal);
         if (!snapshotResponse.ok) throw await requestFailure(snapshotResponse);
         const snapshotBuffer = await snapshotResponse.arrayBuffer();
         const snapshotBytes = new Uint8Array(snapshotBuffer);
@@ -1120,7 +1118,7 @@ export class DinksterConnection {
 
   /** Fetch the complete current execution-location catalog. */
   async fetchWorkers(): Promise<readonly WorkerInfo[]> {
-    const res = await this.fetchFn(`${this.baseUrl}/api/workers`);
+    const res = await this.api.catalog.workers();
     if (!res.ok) throw await requestFailure(res);
     const workers = decodeWorkers(await res.json());
     if (workers === undefined)
@@ -1153,7 +1151,7 @@ export class DinksterConnection {
    */
   async fetchDiagnostics(): Promise<DinksterDiagnostics> {
     try {
-      const res = await this.fetchFn(`${this.baseUrl}/api/diagnostics`);
+      const res = await this.api.catalog.diagnostics();
       if (!res.ok) return emptyDiagnostics();
       const raw = (await res.json()) as {
         replacementProblems?: unknown;
@@ -1204,7 +1202,7 @@ export class DinksterConnection {
     readonly DinksterPackFailure[] | undefined
   > {
     try {
-      const res = await this.fetchFn(`${this.baseUrl}/api/composition`);
+      const res = await this.api.catalog.composition();
       if (!res.ok) return undefined;
       const raw: unknown = await res.json();
       if (typeof raw !== "object" || raw === null || Array.isArray(raw))
@@ -1817,14 +1815,7 @@ export class DinksterConnection {
   ): Promise<ResultAssetOffer | undefined> {
     if (token.length !== 32 || !/^[0-9a-f]{32}$/.test(token))
       throw new Error("Invalid result offer token");
-    const res = await this.fetchFn(
-      `${this.baseUrl}/api/library/result-offers/${token}?scope=${encodeURIComponent(scope)}`,
-      {
-        method: "GET",
-        cache: "no-store",
-        ...(signal !== undefined ? { signal } : {}),
-      },
-    );
+    const res = await this.api.libraryRecords.resultOffer(token, scope, signal);
     if (res.status === 404) return undefined;
     if (!res.ok) throw await requestFailure(res);
     const offer = parseResultAssetOffer(await res.json());
@@ -1842,13 +1833,7 @@ export class DinksterConnection {
     jobId: string,
     scope = "local",
   ): Promise<TerminalResultAssets | undefined> {
-    const res = await this.fetchFn(
-      `${this.baseUrl}/api/library/terminal-results/${encodeURIComponent(jobRef)}?scope=${encodeURIComponent(scope)}`,
-      {
-        method: "GET",
-        cache: "no-store",
-      },
-    );
+    const res = await this.api.libraryRecords.terminalResult(jobRef, scope);
     if (res.status === 404) return undefined;
     if (!res.ok) throw await requestFailure(res);
     const value: unknown = await res.json();
@@ -1931,15 +1916,11 @@ export class DinksterConnection {
     signal?: AbortSignal,
   ): Promise<string> {
     await this.localUpload.ensureForUpload(bytes);
-    const res = await this.fetchFn(`${this.baseUrl}/api/assets`, {
-      method: "POST",
+    const res = await this.api.assets.upload(bytes, {
       headers: {
         "Content-Type": "application/octet-stream",
         ...this.localUpload.headers(),
       },
-      // Uint8Array is accepted by Fetch at runtime but older DOM typings omit
-      // it from BodyInit; preserve the caller's exact view rather than copy.
-      body: bytes as BodyInit,
       ...(signal !== undefined ? { signal } : {}),
     });
     if (!res.ok) throw await requestFailure(res);
@@ -1963,25 +1944,7 @@ export class DinksterConnection {
   }): Promise<LocalAssetCatalogPage> {
     const endpoint = "GET /api/assets/catalog";
     const project = this.project ?? "default";
-    const query = new URLSearchParams({ scope: options.scope, project });
-    for (const field of [
-      "q",
-      "kind",
-      "origin",
-      "since",
-      "until",
-      "limit",
-      "cursor",
-    ] as const) {
-      if (options[field] !== undefined)
-        query.set(field, String(options[field]));
-    }
-    const res = await this.fetchFn(
-      `${this.baseUrl}/api/assets/catalog?${query}`,
-      {
-        ...(options.signal !== undefined ? { signal: options.signal } : {}),
-      },
-    );
+    const res = await this.api.assets.catalog({ ...options, project });
     if (!res.ok) throw await requestFailure(res);
     const payload = (await res.json()) as {
       assets?: unknown;
@@ -2045,13 +2008,10 @@ export class DinksterConnection {
     const requested = [...new Set(digests)];
     if (requested.length === 0) return [];
     const endpoint = "GET /api/assets/availability";
-    const query = new URLSearchParams({ scope: options.scope });
-    for (const digest of requested) query.append("digest", digest);
-    const res = await this.fetchFn(
-      `${this.baseUrl}/api/assets/availability?${query}`,
-      {
-        ...(options.signal !== undefined ? { signal: options.signal } : {}),
-      },
+    const res = await this.api.assets.availability(
+      requested,
+      options.scope,
+      options.signal,
     );
     if (!res.ok) throw await requestFailure(res);
     const payload = (await res.json()) as { assets?: unknown } | null;
@@ -2080,96 +2040,93 @@ export class DinksterConnection {
   }
 
   private async uploadAssetBytes(
-    url: string,
     file: File,
-    headers: HeadersInit,
     options: {
       readonly signal?: AbortSignal;
       readonly onProgress?: (progress: AssetUploadProgress) => void;
     },
+    send: (routes: AssetsRoutes) => Promise<Response>,
   ): Promise<Response> {
     options.signal?.throwIfAborted();
     const principal = this.principalRequests.signal;
     if (this.localUpload.supported) await this.localUpload.prove();
     principal.throwIfAborted();
     options.signal?.throwIfAborted();
-    const uploadHeaders = new Headers(headers);
-    for (const [name, value] of Object.entries(this.localUpload.headers()))
-      uploadHeaders.set(name, value);
-    headers = uploadHeaders;
-    if (
-      !options.onProgress ||
-      !this.browserUploadProgress ||
-      typeof XMLHttpRequest === "undefined"
-    ) {
-      return this.fetchFn(url, {
-        method: "POST",
-        headers,
-        body: file,
-        ...(options.signal !== undefined ? { signal: options.signal } : {}),
-      });
-    }
-    const signal = options.signal
-      ? AbortSignal.any([principal, options.signal])
-      : principal;
-    return new Promise<Response>((resolve, reject) => {
-      const request = new XMLHttpRequest();
-      const abort = () => request.abort();
-      const cleanup = () => {
-        signal.removeEventListener("abort", abort);
-        request.onload = request.onerror = request.onabort = null;
-        request.upload.onprogress = null;
-      };
-      const fail = (error: unknown) => {
-        cleanup();
-        reject(error);
-      };
-      request.onload = () => {
-        try {
-          signal.throwIfAborted();
-          const response = new Response(request.responseText || null, {
-            status: request.status,
-            headers: {
-              "Content-Type":
-                request.getResponseHeader("Content-Type") ?? "application/json",
-            },
-          });
-          cleanup();
-          resolve(response);
-        } catch (error) {
-          fail(error);
-        }
-      };
-      request.onerror = () => fail(new Error("File upload failed"));
-      request.onabort = () =>
-        fail(
-          signal.reason ??
-            new DOMException("File upload cancelled", "AbortError"),
-        );
-      request.upload.onprogress = (event) => {
-        if (signal.aborted) return;
-        try {
-          options.onProgress?.({
-            sent: event.loaded,
-            total: event.lengthComputable ? event.total : null,
-          });
-        } catch (error) {
-          fail(error);
-          request.abort();
-        }
-      };
-      try {
-        request.open("POST", url);
-        new Headers(headers).forEach((value, name) =>
-          request.setRequestHeader(name, value),
-        );
-        signal.addEventListener("abort", abort, { once: true });
-        signal.throwIfAborted();
-        request.send(file);
-      } catch (error) {
-        fail(error);
+    const fetchFn: FetchLike = (url, init) => {
+      const headers = new Headers(init?.headers);
+      for (const [name, value] of Object.entries(this.localUpload.headers()))
+        headers.set(name, value);
+      if (
+        !options.onProgress ||
+        !this.browserUploadProgress ||
+        typeof XMLHttpRequest === "undefined"
+      ) {
+        return this.fetchFn(url, { ...init, headers });
       }
-    });
+      const signal = options.signal
+        ? AbortSignal.any([principal, options.signal])
+        : principal;
+      return new Promise<Response>((resolve, reject) => {
+        const request = new XMLHttpRequest();
+        const abort = () => request.abort();
+        const cleanup = () => {
+          signal.removeEventListener("abort", abort);
+          request.onload = request.onerror = request.onabort = null;
+          request.upload.onprogress = null;
+        };
+        const fail = (error: unknown) => {
+          cleanup();
+          reject(error);
+        };
+        request.onload = () => {
+          try {
+            signal.throwIfAborted();
+            const response = new Response(request.responseText || null, {
+              status: request.status,
+              headers: {
+                "Content-Type":
+                  request.getResponseHeader("Content-Type") ??
+                  "application/json",
+              },
+            });
+            cleanup();
+            resolve(response);
+          } catch (error) {
+            fail(error);
+          }
+        };
+        request.onerror = () => fail(new Error("File upload failed"));
+        request.onabort = () =>
+          fail(
+            signal.reason ??
+              new DOMException("File upload cancelled", "AbortError"),
+          );
+        request.upload.onprogress = (event) => {
+          if (signal.aborted) return;
+          try {
+            options.onProgress?.({
+              sent: event.loaded,
+              total: event.lengthComputable ? event.total : null,
+            });
+          } catch (error) {
+            fail(error);
+            request.abort();
+          }
+        };
+        try {
+          request.open(init?.method ?? "POST", url);
+          new Headers(headers).forEach((value, name) =>
+            request.setRequestHeader(name, value),
+          );
+          signal.addEventListener("abort", abort, { once: true });
+          signal.throwIfAborted();
+          request.send(file);
+        } catch (error) {
+          fail(error);
+        }
+      });
+    };
+    return send(new AssetsRoutes({ baseUrl: this.baseUrl, fetchFn }));
   }
 
   /** Import a named file into the current project's writable folder, not the workflow vault. */
@@ -2190,11 +2147,12 @@ export class DinksterConnection {
       ...(options.mount !== undefined ? { mount: options.mount } : {}),
       ...(options.folder !== undefined ? { folder: options.folder } : {}),
     });
-    const res = await this.uploadAssetBytes(
-      `${this.baseUrl}/api/assets?${query}`,
-      file,
-      { "Content-Type": file.type || "application/octet-stream" },
-      options,
+    const res = await this.uploadAssetBytes(file, options, (routes) =>
+      routes.upload(file, {
+        query: Object.fromEntries(query),
+        headers: { "Content-Type": file.type || "application/octet-stream" },
+        ...(options.signal === undefined ? {} : { signal: options.signal }),
+      }),
     );
     if (!res.ok) throw await requestFailure(res);
     const payload: unknown = await res.json();
@@ -2222,10 +2180,7 @@ export class DinksterConnection {
     digest: string,
     signal?: AbortSignal,
   ): Promise<readonly ImageDocumentDependency[] | undefined> {
-    const res = await this.fetchFn(
-      `${this.baseUrl}/api/assets/${encodeURIComponent(digest)}/dependencies`,
-      signal !== undefined ? { signal } : undefined,
-    );
+    const res = await this.api.assets.dependencies(digest, signal);
     if (res.status === 404 || res.status === 410) return undefined;
     if (!res.ok) throw await requestFailure(res);
     const payload: unknown = await res.json();
@@ -2253,18 +2208,14 @@ export class DinksterConnection {
       readonly signal?: AbortSignal;
     },
   ): Promise<RenderedImageDocument> {
-    const query = new URLSearchParams({ scope: options.scope });
-    const res = await this.fetchFn(
-      `${this.baseUrl}/api/assets/${encodeURIComponent(digest)}/render?${query}`,
+    const res = await this.api.assets.render(
+      digest,
       {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          selector: options.selector ?? "composite",
-          profile: IMAGE_DOCUMENT_RENDER_PROFILE,
-        }),
-        ...(options.signal !== undefined ? { signal: options.signal } : {}),
+        selector: options.selector ?? "composite",
+        profile: IMAGE_DOCUMENT_RENDER_PROFILE,
       },
+      options.scope,
+      options.signal,
     );
     if (!res.ok) throw await requestFailure(res);
     const rendered = renderedImageDocument(await res.json());
@@ -2304,16 +2255,17 @@ export class DinksterConnection {
       ...(options.mount !== undefined ? { mount: options.mount } : {}),
       ...(options.folder !== undefined ? { folder: options.folder } : {}),
     });
-    const headers = new Headers({
+    const headers: Record<string, string> = {
       "Content-Type": options.mediaType ?? file.type,
-    });
+    };
     if (options.expectedDigest !== undefined)
-      headers.set("X-Dinkster-Digest", options.expectedDigest);
-    const res = await this.uploadAssetBytes(
-      `${this.baseUrl}/api/assets/media?${query}`,
-      file,
-      headers,
-      options,
+      headers["X-Dinkster-Digest"] = options.expectedDigest;
+    const res = await this.uploadAssetBytes(file, options, (routes) =>
+      routes.uploadMedia(file, {
+        query: Object.fromEntries(query),
+        headers,
+        ...(options.signal === undefined ? {} : { signal: options.signal }),
+      }),
     );
     if (!res.ok) throw await requestFailure(res);
     const asset = uploadedAssetRef(
@@ -2340,11 +2292,12 @@ export class DinksterConnection {
       scope: options.scope,
       name: options.name,
     });
-    const res = await this.uploadAssetBytes(
-      `${this.baseUrl}/api/assets/latent?${query}`,
-      file,
-      { "Content-Type": "application/x-comfy-latent" },
-      options,
+    const res = await this.uploadAssetBytes(file, options, (routes) =>
+      routes.uploadLatent(file, {
+        query: Object.fromEntries(query),
+        headers: { "Content-Type": "application/x-comfy-latent" },
+        ...(options.signal === undefined ? {} : { signal: options.signal }),
+      }),
     );
     if (!res.ok) throw await requestFailure(res);
     return uploadedAssetRef(
@@ -2393,18 +2346,14 @@ export class DinksterConnection {
       );
       const hinted = Object.keys(batchHints).length > 0;
       const request = (includeHints: boolean) =>
-        this.fetchFn(`${this.baseUrl}/api/assets/guess`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            names: batch,
-            project: this.project ?? "default",
-            ...(includeHints ? { digestHints: batchHints } : {}),
-          }),
+        this.api.assetGuess.guess({
+          names: batch,
+          project: this.project ?? "default",
+          ...(includeHints ? { digestHints: batchHints } : {}),
         });
       let res = await request(hinted);
       if (hinted && res.status === 400) res = await request(false);
-      if (!res.ok) throw await requestFailure(res);
+      if (!res.ok) throw await requestFailure(res, "envelope");
       matches.push(...parseAssetGuessMatches(await res.json()));
     }
     return matches;
@@ -2572,9 +2521,7 @@ export class DinksterConnection {
 
   /** Fetch asset bytes as text; undefined when not held (or no library). */
   async fetchAssetText(digest: string): Promise<string | undefined> {
-    const res = await this.fetchFn(
-      `${this.baseUrl}/api/assets/${encodeURIComponent(digest)}`,
-    );
+    const res = await this.api.assets.bytes(digest);
     if (res.status === 404 || res.status === 410) return undefined;
     if (!res.ok) throw await requestFailure(res);
     return res.text();
@@ -2587,11 +2534,8 @@ export class DinksterConnection {
     revision: string,
     signal: AbortSignal,
   ): Promise<Response> {
-    const query = new URLSearchParams({ digest, revision });
-    return this.fetchFn(
-      `${this.baseUrl}/api/output-profiles/${encodeURIComponent(kind)}?${query}`,
-      { signal },
-    );
+    if (kind !== "model") throw new Error("Unsupported output profile kind");
+    return this.api.assets.modelOutputProfile(digest, revision, signal);
   }
 
   /** Keep encoded previews in browser-owned storage rather than a whole-file JS buffer. */
@@ -2600,13 +2544,10 @@ export class DinksterConnection {
     signal?: AbortSignal,
   ): Promise<Blob | undefined> {
     // Large binary previews must not depend on the browser's HTTP cache capacity.
-    const res = await this.fetchFn(
-      `${this.baseUrl}/api/assets/${encodeURIComponent(digest)}`,
-      {
-        cache: "no-store",
-        ...(signal ? { signal } : {}),
-      },
-    );
+    const res = await this.api.assets.bytes(digest, {
+      cache: "no-store",
+      ...(signal ? { signal } : {}),
+    });
     if (res.status === 404 || res.status === 410) return undefined;
     if (!res.ok) throw await requestFailure(res);
     return res.blob();
@@ -2625,20 +2566,14 @@ export class DinksterConnection {
     binding: string,
     signal?: AbortSignal,
   ): Promise<ArrayBuffer | undefined> {
-    const res = await this.fetchFn(
-      `${this.baseUrl}/api/assets/local/${encodeURIComponent(binding)}`,
-      {
-        cache: "no-store",
-        ...(signal ? { signal } : {}),
-      },
-    );
+    const res = await this.api.assets.local(binding, signal);
     if (res.status === 404) return undefined;
     if (!res.ok) throw await requestFailure(res);
     return res.arrayBuffer();
   }
 
   assetUrl(digest: string): string {
-    return `${this.baseUrl}/api/assets/${encodeURIComponent(digest)}`;
+    return assetUrl(this.baseUrl, digest);
   }
 
   private modelsContext(): ModelsContext {
@@ -3139,10 +3074,7 @@ export class DinksterConnection {
     ) {
       throw new Error("Unsupported asset selection kind");
     }
-    const res = await this.fetchFn(
-      `${this.baseUrl}/api/assets/selections?${new URLSearchParams({ kind, ...(project === undefined ? {} : { project }) })}`,
-      signal === undefined ? undefined : { signal },
-    );
+    const res = await this.api.assets.selections(kind, project, signal);
     if (!res.ok) throw await requestFailure(res);
     const payload: unknown = await res.json();
     if (
@@ -3301,15 +3233,12 @@ export class DinksterConnection {
     options?: { readonly scope: string; readonly signal?: AbortSignal },
   ): Promise<unknown | undefined> {
     options?.signal?.throwIfAborted();
-    const query =
+    const res = await this.api.assets.metadata(
+      digest,
       options === undefined
-        ? ""
-        : `?${new URLSearchParams({ scope: options.scope })}`;
-    const res = await this.fetchFn(
-      `${this.baseUrl}/api/assets/${encodeURIComponent(digest)}/metadata${query}`,
-      options === undefined
-        ? undefined
+        ? {}
         : {
+            query: { scope: options.scope },
             cache: "no-store",
             ...(options.signal === undefined ? {} : { signal: options.signal }),
           },
@@ -3354,30 +3283,40 @@ export class DinksterConnection {
     blueprintId: string,
     expectedDigest?: string,
   ): Promise<WorkflowDocument | undefined> {
-    return fetchBlueprintBodyApi(this.libraryContext(), packId, blueprintId, expectedDigest);
-  }
-
-  fetchPackIcon(packId: string, signal: AbortSignal): Promise<Blob> {
-    return fetchPackMediaApi(this.libraryContext(), `/api/packs/${encodeURIComponent(packId)}/icon`, signal);
-  }
-
-  fetchTemplateThumbnail(packId: string, templateId: string, signal: AbortSignal): Promise<Blob> {
-    return fetchPackMediaApi(
+    return fetchBlueprintBodyApi(
       this.libraryContext(),
-      `/api/packs/${encodeURIComponent(packId)}/templates/${encodeURIComponent(templateId)}/thumbnail`,
-      signal,
+      packId,
+      blueprintId,
+      expectedDigest,
     );
   }
 
-  fetchDocsAsset(packId: string, digest: string, signal: AbortSignal): Promise<Blob> {
-    return fetchPackMediaApi(
-      this.libraryContext(),
-      `/api/packs/${encodeURIComponent(packId)}/docs/assets/${encodeURIComponent(digest)}`,
-      signal,
-    );
+  async fetchPackIcon(packId: string, signal: AbortSignal): Promise<Blob> {
+    return (await this.api.catalog.packIcon(packId, signal)).blob();
   }
 
-  fetchTemplateBody(packId: string, templateId: string): Promise<WorkflowDocument | undefined> {
+  async fetchTemplateThumbnail(
+    packId: string,
+    templateId: string,
+    signal: AbortSignal,
+  ): Promise<Blob> {
+    return (
+      await this.api.catalog.templateThumbnail(packId, templateId, signal)
+    ).blob();
+  }
+
+  async fetchDocsAsset(
+    packId: string,
+    digest: string,
+    signal: AbortSignal,
+  ): Promise<Blob> {
+    return (await this.api.catalog.docAsset(packId, digest, signal)).blob();
+  }
+
+  fetchTemplateBody(
+    packId: string,
+    templateId: string,
+  ): Promise<WorkflowDocument | undefined> {
     return fetchTemplateBodyApi(this.libraryContext(), packId, templateId);
   }
 
@@ -3398,13 +3337,16 @@ export class DinksterConnection {
     return fetchDocsPageApi(this.libraryContext(), packId, digest);
   }
 
-  fetchPackLocaleCatalog(packId: string, digest: string): Promise<unknown | undefined> {
+  fetchPackLocaleCatalog(
+    packId: string,
+    digest: string,
+  ): Promise<unknown | undefined> {
     return fetchPackLocaleCatalogApi(this.libraryContext(), packId, digest);
   }
 
   /** Browser-safe URL for a descriptor-validated immutable docs asset. */
   docsAssetUrl(packId: string, digest: string): string {
-    return `${this.baseUrl}/api/packs/${encodeURIComponent(packId)}/docs/assets/${encodeURIComponent(digest)}`;
+    return this.api.catalog.docAssetUrl(packId, digest);
   }
 
   async activeEnvironment(
@@ -3744,8 +3686,10 @@ export class DinksterConnection {
     return project;
   }
 
-
-  getLibraryRecord(id: string, scope: string): Promise<LibraryRecord | undefined> {
+  getLibraryRecord(
+    id: string,
+    scope: string,
+  ): Promise<LibraryRecord | undefined> {
     return getLibraryRecordApi(this.libraryContext(), id, scope);
   }
 
@@ -3764,7 +3708,9 @@ export class DinksterConnection {
   patchLibraryRecord(
     id: string,
     patch: LibraryRecordPatch,
-  ): Promise<{ ok: true; record: LibraryRecord } | { ok: false; conflict: boolean }> {
+  ): Promise<
+    { ok: true; record: LibraryRecord } | { ok: false; conflict: boolean }
+  > {
     return patchLibraryRecordApi(this.libraryContext(), id, patch);
   }
 
