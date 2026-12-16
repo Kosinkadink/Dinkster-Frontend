@@ -5518,7 +5518,6 @@ export function App(props: {
                   aria-label={message("shell.primaryDockPanels")}
                   use:productGeometry={{
                     width: `${Math.max(0, paintedDockWidth() - 6)}px`,
-                    "min-width": "0",
                     "margin-right": `${Math.min(0, paintedDockWidth() - 6)}px`,
                     "--panel-content-width": `${renderedDockWidth() || dockWidth()}px`,
                     "--panel-content-opacity": dockContentProgress(),

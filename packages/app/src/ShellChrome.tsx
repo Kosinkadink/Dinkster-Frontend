@@ -513,7 +513,7 @@ function DockZoneSection(props: {
       class="dock-zone-section"
       data-testid={`dock-zone-section-${props.zone}-${props.section}`}
       data-section={props.section}
-      style={props.share === undefined ? undefined : { flex: `${props.share} 1 0%` }}
+      use:productGeometry={props.share === undefined ? undefined : { flex: `${props.share} 1 0%` }}
     >
       <ProductTabs
         class={`dock-zone-tabs${props.titleOnly ? ' dock-zone-title-only' : ''}`}
