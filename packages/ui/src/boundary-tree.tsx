@@ -86,17 +86,15 @@ export interface BoundaryTreeDrag {
   readonly drop?: BoundaryTreeDrop
 }
 
-export const defaultBoundaryTreeStrings = {
-  rows: 'Rows on the subgraph node',
-  move: 'Drag to move',
-  open: 'Open section',
-  close: 'Close section',
-  condition: 'Has a Show condition',
-  problem: 'Has a problem',
-  closedRows: (count: number) => (count === 1 ? '1 row' : `${count} rows`),
+export interface BoundaryTreeStrings {
+  readonly rows: string
+  readonly move: string
+  readonly open: string
+  readonly close: string
+  readonly condition: string
+  readonly problem: string
+  readonly closedRows: (count: number) => string
 }
-
-export type BoundaryTreeStrings = typeof defaultBoundaryTreeStrings
 
 const rowCount = (entries: readonly BoundaryTreeEntry[]): number =>
   entries.reduce(
@@ -170,9 +168,9 @@ export function BoundaryTree(props: {
   /** A press on a row's body that moves past the drag threshold: the row with this id is picked up. */
   readonly onDragStart?: ((id: string) => void) | undefined
   readonly onToggle?: ((sectionId: string) => void) | undefined
-  readonly strings?: Partial<BoundaryTreeStrings> | undefined
+  readonly strings: BoundaryTreeStrings
 }) {
-  const strings = mergeProps(defaultBoundaryTreeStrings, () => props.strings)
+  const strings = mergeProps(() => props.strings)
   // A press that moves past the threshold drags; one that does not selects.
   let pressDragged = false
   const select = (id: string) => () => {

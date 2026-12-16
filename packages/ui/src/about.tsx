@@ -1,3 +1,4 @@
+import { DINKSTER } from '@dinkster/core/display-tokens'
 import darkWordmark from '../../../branding/svg/dinkster-wordmark-color-dark.svg?url'
 import lightWordmark from '../../../branding/svg/dinkster-wordmark-color-light.svg?url'
 import { useProductStrings } from './strings.js'
@@ -13,7 +14,7 @@ export function ProductAbout(props: {
       <img
         class="dinkster-about-wordmark"
         src={props.theme === 'dark' ? darkWordmark : lightWordmark}
-        alt="Dinkster"
+        alt={DINKSTER}
       />
       <h1 class="dinkster-heading">{props.title}</h1>
       <p class="dinkster-description">

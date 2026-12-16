@@ -199,6 +199,15 @@ function Panel(props: {
           onSelect={setSelected}
           onDragStart={pickUp}
           onToggle={toggle}
+          strings={{
+            rows: 'Rows on the subgraph node',
+            move: 'Drag to move',
+            open: 'Open section',
+            close: 'Close section',
+            condition: 'Has a Show condition',
+            problem: 'Has a problem',
+            closedRows: (count) => count === 1 ? '1 row' : `${count} rows`,
+          }}
         />
         {props.children}
       </Show>
