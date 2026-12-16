@@ -61,7 +61,7 @@ export function executionOutputProvenance(
   const snapshot = artifact?.snapshot
   return {
     backendId: String(execution.ref.connection),
-    backendLabel: backend?.label ?? 'Removed machine',
+    backendLabel: backend?.label ?? t('viewer.removedMachine'),
     backendAvailable: backend?.connection.status.get() === 'connected',
     showBackend,
     workflowName: execution.workflowName ?? (snapshot && snapshot.graphs[snapshot.root]?.name),

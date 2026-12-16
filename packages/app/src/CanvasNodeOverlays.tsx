@@ -7,7 +7,7 @@ import { videoInspectionOf, type VideoPlaybackState, type VideoPreferences } fro
 import { AudioTransport } from "./AudioTransport.js"
 import { PreviewDownload } from "./PreviewDownload.js"
 import { copyText, CanvasItemStrip, CanvasRegionsPicture, ProductCopyButton, ProductDisclosure, ProductPanelMessage, ProductPath } from "@dinkster/ui"
-import { documentResolver, effectiveOccurrenceTopology, subgraphDefIdOf, diag, canonicalJson, isPortEndpoint, planOccurrenceLinkMutation, type CommandInvocation, type CommandOutcome, type Diagnostic, type EffectiveLink, type GraphDef, type Json, type WorkflowDocument } from "@dinkster/core"
+import { documentResolver, effectiveOccurrenceTopology, subgraphDefIdOf, diag, canonicalJson, isPortEndpoint, planOccurrenceLinkMutation, t, type CommandInvocation, type CommandOutcome, type Diagnostic, type EffectiveLink, type GraphDef, type Json, type WorkflowDocument } from "@dinkster/core"
 import { ChevronLeft, ChevronRight, Download, ExternalLink, Images, Maximize2, Pause, Play, Rotate3d } from "lucide-solid"
 import X from "lucide-solid/icons/x"
 import type { Tab } from "./app-state.js"
@@ -1486,7 +1486,7 @@ function pictureHeadingFit(
     width - rest.start - rest.width - spacing.gap - spacing.detailMargin * 2;
   const full = [
     ...facts,
-    color === undefined ? undefined : `Preview color: ${color}`,
+    color === undefined ? undefined : t('preview.color', { color }),
   ].filter((text) => text !== undefined);
   const fits = (space: number) => {
     const parts = [...full];
