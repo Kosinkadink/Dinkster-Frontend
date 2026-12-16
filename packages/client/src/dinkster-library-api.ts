@@ -1,6 +1,7 @@
 import { loadDocument, sha256Hex, type WorkflowDocument } from "@dinkster/core";
 import type { FetchLike } from "./connection-contract.js";
 import { requestFailure } from "./request-failure.js";
+import { ExecutionRoutes } from "./routes/execution.js";
 import {
   decodeHistoryRun,
   DOCS_PAGE_CACHE_MAX,
@@ -369,15 +370,7 @@ export async function listHistoryApi(
     readonly cursor?: string;
   },
 ): Promise<HistoryPage> {
-  const params = new URLSearchParams({ scope: req.scope });
-  if (req.clientId !== undefined) params.set("clientId", req.clientId);
-  if (req.sourceDocument !== undefined)
-    params.set("sourceDocument", req.sourceDocument);
-  if (req.state !== undefined) params.set("state", req.state);
-  if (req.limit !== undefined) params.set("limit", String(req.limit));
-  if (req.cursor !== undefined) params.set("cursor", req.cursor);
-  const res = await ctx.fetchFn(`${ctx.baseUrl}/api/history?${params.toString()}`);
-  if (!res.ok) throw await requestFailure(res);
+  const res = await new ExecutionRoutes(ctx).history(req);
   const payload = (await res.json()) as { records?: unknown; cursor?: unknown };
   const records = Array.isArray(payload.records)
     ? payload.records.flatMap((row) => {
@@ -396,11 +389,8 @@ export async function getHistoryRunApi(
   runId: string,
   scope: string,
 ): Promise<HistoryRunRecord | undefined> {
-  const res = await ctx.fetchFn(
-    `${ctx.baseUrl}/api/history/${encodeURIComponent(runId)}?scope=${encodeURIComponent(scope)}`,
-  );
+  const res = await new ExecutionRoutes(ctx).historyRecord(runId, scope);
   if (res.status === 404 || res.status === 410) return undefined;
-  if (!res.ok) throw await requestFailure(res);
   const payload: unknown = await res.json();
   const decoded = decodeHistoryRun(payload);
   if (decoded === undefined)
@@ -413,10 +403,7 @@ export async function deleteHistoryRunApi(
   runId: string,
   scope: string,
 ): Promise<boolean> {
-  const res = await ctx.fetchFn(
-    `${ctx.baseUrl}/api/history/${encodeURIComponent(runId)}?scope=${encodeURIComponent(scope)}`,
-    { method: "DELETE" },
-  );
+  const res = await new ExecutionRoutes(ctx).deleteHistoryRecord(runId, scope);
   if (res.status === 204) return true;
   if (res.status === 404) return false;
   throw await requestFailure(res);
@@ -432,17 +419,7 @@ export async function clearHistoryApi(
     readonly before?: number;
   },
 ): Promise<number> {
-  const params = new URLSearchParams({ scope: req.scope });
-  if (req.clientId !== undefined) params.set("clientId", req.clientId);
-  if (req.sourceDocument !== undefined)
-    params.set("sourceDocument", req.sourceDocument);
-  if (req.state !== undefined) params.set("state", req.state);
-  if (req.before !== undefined) params.set("before", String(req.before));
-  const res = await ctx.fetchFn(
-    `${ctx.baseUrl}/api/history?${params.toString()}`,
-    { method: "DELETE" },
-  );
-  if (!res.ok) throw await requestFailure(res);
+  const res = await new ExecutionRoutes(ctx).clearHistory(req);
   const payload = (await res.json()) as { deleted?: unknown };
   return typeof payload.deleted === "number" ? payload.deleted : 0;
 }

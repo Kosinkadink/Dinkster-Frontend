@@ -8,7 +8,7 @@ describe('activity log state', () => {
   it('retains the latest 500 semantic entries and clears only the log', () => {
     const app = new AppState()
     for (let index = 0; index < 501; index += 1) {
-      app.reportProblems(GLOBAL_PROBLEMS_OWNER, [{
+      app.problems.report(GLOBAL_PROBLEMS_OWNER, [{
         severity: 'warning',
         origin: 'schema',
         code: `activity.fixture.${index}`,

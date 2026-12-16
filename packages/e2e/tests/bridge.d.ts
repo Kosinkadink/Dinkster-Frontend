@@ -614,16 +614,16 @@ interface DinksterTestBridge {
         message: string;
         data?: Readonly<Record<string, unknown>>;
       }>;
+      /** Append diagnostic objects under one tab owner (badge lifecycle specs). */
+      report(owner: string, diagnostics: readonly unknown[]): void;
+      /** Drop every diagnostic held by one owner (badge lifecycle specs). */
+      clear(owner: string): void;
     };
-    solveDiagnostics: DinksterTestBridge["app"]["problems"];
-    /** Append diagnostic objects under one tab owner (badge lifecycle specs). */
-    reportProblems(owner: string, diagnostics: readonly unknown[]): void;
+    solveDiagnostics: Pick<DinksterTestBridge["app"]["problems"], "get">;
     showTransientStatus(
       message: string,
       options?: { readonly persistent?: boolean },
     ): string;
-    /** Drop every diagnostic held by one owner (badge lifecycle specs). */
-    clearProblems(owner: string): void;
     /** Pack manifest installation + per-contribution gating (section 11). */
     extensions: {
       register(

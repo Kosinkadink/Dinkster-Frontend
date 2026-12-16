@@ -480,7 +480,7 @@ test("production watcher keeps remote close truthful when an in-flight end fails
     fixture.rejectEnd(new Error("network lost after remote close"));
   });
   await expect(page.getByTestId("collab-end-error")).toHaveText(
-    "End failed: The shared session could not be ended.",
+    "The session was not ended. The shared session could not be ended.",
   );
   await expect(page.getByTestId("collab-unshared")).toBeFocused();
   await expect(

@@ -449,9 +449,9 @@ describe('workflow-open requirements', () => {
       },
     }))
     const unrelated = { severity: 'warning', origin: 'import', code: 'import.kept', message: 'Keep this import warning' } as const
-    app.reportProblems(tab.id, [unrelated])
+    app.problems.report(tab.id, [unrelated])
     const otherOwner = Symbol('other document')
-    app.reportProblems(otherOwner, [{ severity: 'warning', origin: 'schema', code: 'schema.unresolvedType', message: 'Other document stays missing' }])
+    app.problems.report(otherOwner, [{ severity: 'warning', origin: 'schema', code: 'schema.unresolvedType', message: 'Other document stays missing' }])
     await vi.waitFor(() => expect(app.problems.get()).toContainEqual(expect.objectContaining({
       owner: tab.id, code: 'schema.unresolvedType', message: expect.stringContaining('std.b'),
     })))

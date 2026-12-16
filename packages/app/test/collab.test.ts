@@ -225,6 +225,8 @@ class FakeCollabServer {
     documentId: string;
   }[] = [];
   readonly endedSessions: string[] = [];
+  /** Deliver session_title frames after the rename response instead of before it. */
+  titleFramesAfterResponse = false;
   /** How many ops were refused stale-base (a real concurrency collision). */
   staleBases = 0;
 
@@ -291,8 +293,12 @@ class FakeCollabServer {
     rename: async (_baseUrl, sessionId, title) => {
       const session = this.sessions.get(sessionId)!;
       session.title = title;
-      for (const connection of session.connections)
-        connection.emit({ kind: "session-title", title });
+      const announce = () => {
+        for (const connection of session.connections)
+          connection.emit({ kind: "session-title", title });
+      };
+      if (this.titleFramesAfterResponse) setTimeout(announce, 0);
+      else announce();
       return this.descriptorOf(session);
     },
     end: async (_baseUrl, sessionId) => {
@@ -681,7 +687,7 @@ describe("background edit authority", () => {
         .get()
         .filter((problem) => problem.code.startsWith("command.")),
     ).toEqual([]);
-    app.reportProblems(tab.id, [
+    app.problems.report(tab.id, [
       {
         severity: "error",
         origin: "command",
@@ -1889,7 +1895,7 @@ describe("leave, end, and disposal", () => {
     expect(app.problems.get()).toContainEqual(
       expect.objectContaining({
         code: "collab.session",
-        message: JSON.stringify(diagnostic),
+        message: diagnostic.message,
       }),
     );
     await expect(session.settle()).rejects.toMatchObject({ diagnostic });
@@ -1897,6 +1903,47 @@ describe("leave, end, and disposal", () => {
     app.leaveCollabSession(tab.id);
     expect(connection.closed).toBe(true);
   });
+
+  it.each([
+    ["the frame arrives before the response", false],
+    ["the response arrives before the frame", true],
+  ])(
+    "renaming a shared workflow renames it for every participant when %s",
+    async (_order, framesAfterResponse) => {
+      const server = new FakeCollabServer();
+      server.titleFramesAfterResponse = framesAfterResponse;
+      const appA = makeApp(server);
+      const appB = makeApp(server);
+      expect(await appA.shareActiveTab()).toBeUndefined();
+      const tabA = activeTab(appA);
+      const sessionId = appA.collabFor(tabA.id)!.descriptor.sessionId;
+      expect(await appB.joinCollabSession(sessionId)).toBeUndefined();
+      // Each participant last ran this workflow; a rename clears that mark.
+      for (const app of [appA, appB])
+        vi.spyOn(app, "executionsForTab").mockReturnValue([
+          {
+            key: "earlier-run",
+            status: "completed",
+            queuedAt: 1,
+            endedAt: 2,
+          } as unknown as ReturnType<AppState["executionsForTab"]>[number],
+        ]);
+      expect(await appA.renameTab(tabA.id, "Renamed together")).toBeUndefined();
+      expect([...server.sessions.values()][0]!.title).toBe("Renamed together");
+      // The renamer's tab is renamed when the rename returns, whichever came first.
+      expect(activeTab(appA).title).toBe("Renamed together");
+      await until(
+        () => activeTab(appB).title === "Renamed together",
+        "rename reaching B",
+      );
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      for (const app of [appA, appB]) {
+        const tab = activeTab(app);
+        expect(tab.title).toBe("Renamed together");
+        expect(app.clearedTabResults.get().get(tab.id)).toBe("earlier-run");
+      }
+    },
+  );
 
   it("leave keeps the current document as a local tab in place", async () => {
     const server = new FakeCollabServer();

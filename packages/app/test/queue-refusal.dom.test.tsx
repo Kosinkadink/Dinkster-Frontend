@@ -158,7 +158,7 @@ it('keeps recovery storage failures in Problems until the edit is protected', as
     expect(writes.mock.calls.length).toBe(refused)
     expect(localStorage.getItem('dinkster.openTabs')).toBe(original)
     expect(tab.store.doc.graphs.g0!.nodes.n0!.title).toBe('Keep my unsaved edit')
-    app.reportProblems(GLOBAL_PROBLEMS_OWNER, [diag('warning', 'validation', 'unrelated', 'Keep this advisory')])
+    app.problems.report(GLOBAL_PROBLEMS_OWNER, [diag('warning', 'validation', 'unrelated', 'Keep this advisory')])
     app.flushPersistTabs(true)
     await vi.waitFor(() => expect(notice()).not.toBeNull())
     blocked = false
@@ -175,7 +175,7 @@ it('keeps recovery storage failures in Problems until the edit is protected', as
 it('pressing Queue on an invalid graph shows the Problems summary and opens its hidden panel', async () => {
   const { app, root, queue } = (await fixture())
   app.dock.setOpen('right', false)
-  app.reportProblems(GLOBAL_PROBLEMS_OWNER, [
+  app.problems.report(GLOBAL_PROBLEMS_OWNER, [
     diag('warning', 'validation', 'warning.one', 'First advisory'),
     diag('warning', 'validation', 'warning.two', 'Second advisory'),
     diag('info', 'validation', 'info.one', 'First note'),
@@ -201,7 +201,7 @@ it('pressing Queue on an invalid graph shows the Problems summary and opens its 
 
 it('queues a clean graph and shows only reported node counts in its finished run details', async () => {
   const { app, backend, root, queue } = (await fixture(true))
-  app.reportProblems(GLOBAL_PROBLEMS_OWNER, [diag('warning', 'validation', 'advisory', 'Not a queue blocker')])
+  app.problems.report(GLOBAL_PROBLEMS_OWNER, [diag('warning', 'validation', 'advisory', 'Not a queue blocker')])
   const tab = app.activeTab()!
   expect(app.compileTab(tab)?.ok).toBe(true)
   const execution = { connection: backend.id, prompt: asPromptId('queue-clean') }

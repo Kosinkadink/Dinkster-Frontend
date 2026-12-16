@@ -1,5 +1,5 @@
 import { BlueprintIcon, retainPageValue, retainedPageValue } from "@dinkster/ui"
-import { classifyLibraryChange } from "@dinkster/client"
+import { classifyLibraryChange, PresenceChannel } from "@dinkster/client"
 import { gte, valid as validVersion } from "@renovatebot/pep440"
 import { desktopSaveBridge } from "./desktop-bridge.js"
 import { adjustmentKeys, adjustmentUndoReplay, adjustmentWiresSurvive, holdsRecorded, pathsOverlap } from "./adjustment-replay.js"
@@ -64,6 +64,7 @@ import { setPanelOpen } from "./panel-location.js"
 import { PanelRegistry, type PanelDescriptor } from "./panels.js"
 import { isObsoleteLayoutDiagnostic, isRepeatOutputTypeProblem, resolveNodeOccurrence } from "./problem-display.js"
 import { problemWireRemoval } from "./problem-box.js"
+import { createProblemsStore } from "./problems.js"
 import { listInputActions, listInputInsertion, listInputTarget, type ListInputRepair } from "./list-input-repairs.js"
 import { extractInvocation, importedRepeatGeometry, repeatExtractInvocation } from "./subgraph-lifecycle.js"
 import { ShellLayout } from "./shell-layout.js"
@@ -85,14 +86,13 @@ import { registerCoreWidgetEditors } from "./editors/widget-editors.js"
 import { captureWebcamFrame, webcamError } from "./webcam.js"
 import { EXECUTION_RESULTS_STORAGE_KEY, clearExecutionResultJobRef, clearExecutionResults, loadExecutionResults, persistedCompileProof, removeExecutionResult, saveExecutionResult, type ExecutionResultBackendIdentity, type PersistedExecutionResult } from "./execution-result-persistence.js"
 import { COLLAB_SCOPE, httpCollabTransport, stableActorId, type CollabTransport } from "./collab.js"
-import { PresenceChannel } from "./collab-presence.js"
 import { connectSharedWorkerSession, type SharedWorkerPortFactory } from "./shared-worker-connection.js"
 import { SharedWorkerTabConnection, type WorkspaceWorkerPortFactory } from "./workspace-worker-connection.js"
 import type { WorkspaceSavedWorkflow, WorkspaceTabMutation, WorkspaceTabRecord, WorkspaceTabSnapshot } from "./workspace-worker-authority.js"
 import { boundaryItems, occurrenceWalker, widgetValueOf, type OccurrencePlace } from "@dinkster/core"
 import Library from "lucide-solid/icons/library"
 import { workspaceRecord, workspaceString, decodeWorkspaceRegistration, decodeWorkspaceExecutionEvent, isMachineRefusal, randomWorkspaceId, sharedBackendClientId, REGION_DEFINITIONS, REGION_VIEWS, regionContract, regionValues, LIBRARY_SCOPE, WORKFLOW_MEDIA_TYPE, WORKFLOW_LABEL, BLUEPRINT_LABEL, workflowExportFilename, type RegionKind, type WorkspaceEventChannel, type WorkspaceExecutionMessage, type WorkspaceRegistration } from "./app-state-workspace-events.js"
-import { legacyAssetDigestHints, advancementInputKey, controllerSourceLocation, controllerStoredValue, controllerInputKey, controllerSemanticsKey, comboRefreshAdvancementPlan, comboRefreshAdvancement, effectiveControllerState, advancementInvocation, controllerAdvancementPlan, EMPTY_CANVAS_SELECTION, isSessionOnlyEditorKind, SAVE_AS_UNAVAILABLE, nextNewWorkflowOrdinal, emptyWorkflowJson, GLOBAL_PROBLEMS_OWNER, firstOccurrencePaths, sameProblemIdentity, dedupedReportDiagnostics, currentGraphId, pushGraph, reconcileGraphNavigation, occurrenceReferencesDefinition, restoreNavigation, viewInstancePath, type AdvancementPlan, type ComparisonCompileEntry, type AdvancementInputLocation, type ControllerMutationState, type ComboRefreshPlan, type CanvasBridge, type NodeHelpRequest, type CanvasSelectionSnapshot, type WidgetFocus, type DiagnosticFocusRequest, type TabViewUpdate, type SubmittedEditView, type PendingEditRecovery, type TabViewState, type Tab, type GlslEditorTarget, type CollabTabState, type FrozenSyncStatus, type ProblemOwner, type OwnedDiagnostic, type Adjustment, type AdjustmentNotice, type AdjustmentNoticeState } from "./app-state-navigation.js"
+import { legacyAssetDigestHints, advancementInputKey, controllerSourceLocation, controllerStoredValue, controllerInputKey, controllerSemanticsKey, comboRefreshAdvancementPlan, comboRefreshAdvancement, effectiveControllerState, advancementInvocation, controllerAdvancementPlan, EMPTY_CANVAS_SELECTION, isSessionOnlyEditorKind, SAVE_AS_UNAVAILABLE, nextNewWorkflowOrdinal, emptyWorkflowJson, GLOBAL_PROBLEMS_OWNER, firstOccurrencePaths, currentGraphId, pushGraph, reconcileGraphNavigation, occurrenceReferencesDefinition, restoreNavigation, viewInstancePath, type AdvancementPlan, type ComparisonCompileEntry, type AdvancementInputLocation, type ControllerMutationState, type ComboRefreshPlan, type CanvasBridge, type NodeHelpRequest, type CanvasSelectionSnapshot, type WidgetFocus, type DiagnosticFocusRequest, type TabViewUpdate, type SubmittedEditView, type PendingEditRecovery, type TabViewState, type Tab, type GlslEditorTarget, type CollabTabState, type FrozenSyncStatus, type ProblemOwner, type OwnedDiagnostic, type Adjustment, type AdjustmentNotice, type AdjustmentNoticeState } from "./app-state-navigation.js"
 import { FRONTEND_VERSION, loadGates, saveGates, tabsKey, tabsCandidatePrefix, documentCandidatePrefix, workspaceOperationPrefix, workspacePersistenceLock, tabViewPrefix, readTabViewState, tabViewStateForDocument, persistedTabId, mergePersistedTabs, loadPersistedTabStates, loadWorkspaceOperations, removeWorkspaceOperation, commitPersistedTabs, backendsKey, canonicalBackendUrl, decodePersistedBackends, readPersistedBackends, loadPersistedBackends, rebaseBackendLists, savePersistedBackends, loadPersistedCollabMemberships, savePersistedCollabMemberships, collabMembershipKey, CollabRejoinTabGoneError, CollabSessionEndedDuringJoinError, descriptorWithId, readableRegionTemplateLayout, offscreenContainer, type PersistedTabs, type PersistedBackend, type PersistedCollabMembership, type BackendProtocol, type WorkerCatalogState, type Backend, type ProjectPackInstallationReview, type ProjectNeedsReview, type AppLogEntry } from "./app-state-persistence.js"
 export type { SelectionExecutionScopes } from "./selection-execution-scopes.js";
 export type {
@@ -400,7 +400,7 @@ export class AppState {
         );
         const owner = this.nodeDecorationProblemOwners.get(id);
         if (owner !== undefined) {
-          this.clearProblems(owner);
+          this.problems.clear(owner);
           this.nodeDecorationProblemOwners.delete(id);
         }
         this.extensionRevision.update((revision) => revision + 1);
@@ -589,7 +589,7 @@ export class AppState {
       connection,
       pair.digest,
       { ...this.extensionTargets, initialGates: loadGates() },
-      (diagnostic) => this.reportProblems(GLOBAL_PROBLEMS_OWNER, [diagnostic]),
+      (diagnostic) => this.problems.report(GLOBAL_PROBLEMS_OWNER, [diagnostic]),
     );
     if (worlds === undefined) {
       worlds = new Map();
@@ -710,7 +710,7 @@ export class AppState {
       next?.select(true);
     } catch (error) {
       this.selectedExtensionWorld = undefined;
-      this.reportProblems(GLOBAL_PROBLEMS_OWNER, [
+      this.problems.report(GLOBAL_PROBLEMS_OWNER, [
         diag(
           "error",
           "extension",
@@ -801,9 +801,7 @@ export class AppState {
   readonly clearedTabResults = createSignal<ReadonlyMap<string, string>>(
     new Map(),
   );
-  readonly problems: Signal<readonly OwnedDiagnostic[]> = createSignal<
-    readonly OwnedDiagnostic[]
-  >([]);
+  readonly problems = createProblemsStore();
   readonly problemReveal = createSignal<Diagnostic | undefined>(undefined);
   readonly runProblems = createSignal<
     { readonly tabId: string; readonly document: WorkflowDocument } | undefined
@@ -2109,7 +2107,7 @@ export class AppState {
       },
     );
     if (incomplete.length > 0) {
-      this.reportProblems(this.recoveryStorageProblemsOwner, [
+      this.problems.report(this.recoveryStorageProblemsOwner, [
         diag(
           "warning",
           "command",
@@ -2458,7 +2456,7 @@ export class AppState {
       this.workspaceAuthorityEnabled = false;
       this.pendingEditRecoveryDeferred = false;
       this.resumePendingEdits();
-      this.reportProblems(GLOBAL_PROBLEMS_OWNER, [
+      this.problems.report(GLOBAL_PROBLEMS_OWNER, [
         diag(
           "error",
           "command",
@@ -2646,7 +2644,7 @@ export class AppState {
         },
         (error: unknown) => {
           if (this.workspaceTabConnection === connection)
-            this.reportProblems(GLOBAL_PROBLEMS_OWNER, [
+            this.problems.report(GLOBAL_PROBLEMS_OWNER, [
               diag(
                 "error",
                 "command",
@@ -2881,7 +2879,7 @@ export class AppState {
       this.workspaceReconnectPromise
     )
       return;
-    this.reportProblems(GLOBAL_PROBLEMS_OWNER, [
+    this.problems.report(GLOBAL_PROBLEMS_OWNER, [
       diag(
         "warning",
         "command",
@@ -2999,9 +2997,9 @@ export class AppState {
           schemaResolverFor: (document) => documentResolver(document, resolve),
           ...this.geometryResolvers(resolve),
           onConflict: (conflict) =>
-            this.reportProblems(tab.id, conflict.diagnostics),
+            this.problems.report(tab.id, conflict.diagnostics),
           onError: (message) =>
-            this.reportProblems(tab.id, [
+            this.problems.report(tab.id, [
               diag("error", "command", "workspace.authority.failed", message),
             ]),
         },
@@ -3031,7 +3029,7 @@ export class AppState {
       ) {
         session.close();
         if (live?.store === tab.store && sourceChanged) {
-          this.reportProblems(tab.id, [
+          this.problems.report(tab.id, [
             diag(
               "error",
               "command",
@@ -3149,7 +3147,7 @@ export class AppState {
     } catch (error) {
       session?.close();
       if (signal.aborted) return;
-      this.reportProblems(tab.id, [
+      this.problems.report(tab.id, [
         diag(
           "error",
           "command",
@@ -4769,7 +4767,7 @@ export class AppState {
                 problem.data["tabIds"].includes(tabId))),
         )
     ) {
-      this.clearProblems(this.recoveryStorageProblemsOwner);
+      this.problems.clear(this.recoveryStorageProblemsOwner);
     }
   }
 
@@ -4900,7 +4898,7 @@ export class AppState {
                   problem.code === "workspace.recovery.storageFailed",
               )
           ) {
-            this.clearProblems(this.recoveryStorageProblemsOwner);
+            this.problems.clear(this.recoveryStorageProblemsOwner);
           }
           return stored;
         } catch {
@@ -4915,7 +4913,7 @@ export class AppState {
                   !this.isEmptyUnsavedTab(tab),
               );
             if (unprotected.length === 0) return undefined;
-            this.reportProblems(this.recoveryStorageProblemsOwner, [
+            this.problems.report(this.recoveryStorageProblemsOwner, [
               diag(
                 "warning",
                 "command",
@@ -4977,7 +4975,7 @@ export class AppState {
               ),
             )
         ) {
-          this.clearProblems(this.recoveryStorageProblemsOwner);
+          this.problems.clear(this.recoveryStorageProblemsOwner);
         }
         for (const opId of retired) {
           if (
@@ -5231,7 +5229,7 @@ export class AppState {
       const reconcileConnected = (): void => {
         if (connection.status.get() !== "connected") return;
         reconcile().catch((e: unknown) => {
-          this.reportProblems(GLOBAL_PROBLEMS_OWNER, [
+          this.problems.report(GLOBAL_PROBLEMS_OWNER, [
             diag(
               "error",
               "runtime",
@@ -5315,7 +5313,7 @@ export class AppState {
                 label,
                 `pack "${e.pack}" failed to load: ${e.error}`,
               );
-              this.reportProblems(packProblemsOwner, [
+              this.problems.report(packProblemsOwner, [
                 diag(
                   "error",
                   "schema",
@@ -5922,7 +5920,7 @@ export class AppState {
           ref,
           prepareHydration,
         ).catch((error: unknown) => {
-          this.reportProblems(GLOBAL_PROBLEMS_OWNER, [
+          this.problems.report(GLOBAL_PROBLEMS_OWNER, [
             diag(
               "error",
               "runtime",
@@ -5943,8 +5941,8 @@ export class AppState {
         refreshDiagnostics: () => refreshDiagnostics(),
         dispose: () => {
           compositionRequest += 1;
-          this.clearProblems(schemaProblemsOwner);
-          this.clearProblems(packProblemsOwner);
+          this.problems.clear(schemaProblemsOwner);
+          this.problems.clear(packProblemsOwner);
           disposeCatalogSetting();
           disposeTerminalHydration();
           disposeLibraryChanges();
@@ -5981,7 +5979,7 @@ export class AppState {
     const trimmed = canonicalBackendUrl(baseUrl);
     const id = asConnectionId(trimmed || "local");
     if (this.backends.get().some((b) => b.id === id)) {
-      this.reportProblems(GLOBAL_PROBLEMS_OWNER, [
+      this.problems.report(GLOBAL_PROBLEMS_OWNER, [
         diag(
           "error",
           "schema",
@@ -6480,7 +6478,7 @@ export class AppState {
     )
       .then((decoded) => {
         if (decoded.diagnostics.length > 0)
-          this.reportProblems(GLOBAL_PROBLEMS_OWNER, decoded.diagnostics);
+          this.problems.report(GLOBAL_PROBLEMS_OWNER, decoded.diagnostics);
         const schemas = attachReplacementRules(registry.schemas, decoded);
         const resolve: SchemaResolver = Object.assign(
           (type: string) => schemas.get(type),
@@ -6513,7 +6511,7 @@ export class AppState {
   ): readonly Diagnostic[] {
     const diagnostics = createReplacementRegistry().register(layer, rule);
     if (diagnostics.length > 0) {
-      this.reportProblems(GLOBAL_PROBLEMS_OWNER, diagnostics);
+      this.problems.report(GLOBAL_PROBLEMS_OWNER, diagnostics);
       return diagnostics;
     }
     this.extraRules.push({ layer, rule });
@@ -6577,7 +6575,7 @@ export class AppState {
     ];
     for (const { layer, rule } of extraRules)
       diagnostics.push(...registry.register(layer, rule));
-    this.reportProblems(GLOBAL_PROBLEMS_OWNER, diagnostics);
+    this.problems.report(GLOBAL_PROBLEMS_OWNER, diagnostics);
     const result = {
       registry,
       version: this.extraRulesVersion,
@@ -7680,7 +7678,7 @@ export class AppState {
             ...(anchor === undefined ? {} : { anchor }),
           });
       }
-    if (problems.length > 0) this.reportProblems(tab.id, problems);
+    if (problems.length > 0) this.problems.report(tab.id, problems);
     if (wireInvocations.length === 0 && invocations.length === 0) return;
     const batch = (list: readonly CommandInvocation[]) =>
       Promise.resolve(
@@ -7694,7 +7692,7 @@ export class AppState {
         ? Promise.resolve(true)
         : batch(wireInvocations).then((outcome) => {
             if (outcome.ok && this.tabs.get().includes(tab))
-              this.reportProblems(tab.id, wireProblems);
+              this.problems.report(tab.id, wireProblems);
             return outcome.ok;
           });
     return wiresRemoved.then((ok) => {
@@ -7898,7 +7896,7 @@ export class AppState {
     const pending = this.replacementWorker.snapshot(key, input, "");
     if (!pending.pending && pending.result?.invocation === undefined) {
       if (pending.result !== undefined)
-        this.reportProblems(GLOBAL_PROBLEMS_OWNER, pending.result.diagnostics);
+        this.problems.report(GLOBAL_PROBLEMS_OWNER, pending.result.diagnostics);
       this.replacementWorker.release(key);
       return;
     }
@@ -7943,7 +7941,7 @@ export class AppState {
               ),
             ],
           };
-        this.reportProblems(GLOBAL_PROBLEMS_OWNER, result.diagnostics);
+        this.problems.report(GLOBAL_PROBLEMS_OWNER, result.diagnostics);
         if (invocation === undefined) return;
         const prepared = await this.prepareEditInBackground(
           tab,
@@ -7997,7 +7995,7 @@ export class AppState {
             return this.upgradeOnOpen(current, yieldControl, onlyNodes);
         }
         if (outcome !== undefined && !outcome.ok)
-          this.reportProblems(tab.id, outcome.diagnostics);
+          this.problems.report(tab.id, outcome.diagnostics);
         if (
           !outcome?.ok ||
           !this.tabs.get().includes(tab) ||
@@ -8179,7 +8177,7 @@ export class AppState {
             )
               continue;
             if (!outcome.ok)
-              this.reportProblems(
+              this.problems.report(
                 current.id,
                 outcome.diagnostics.map((diagnostic) =>
                   diagnostic.code === "command.threw"
@@ -8504,7 +8502,7 @@ export class AppState {
           owner: tab.id,
         })),
       ]);
-      this.reportProblems(
+      this.problems.report(
         tab.id,
         [...missing].map(([type, count]) =>
           diag(
@@ -8590,7 +8588,7 @@ export class AppState {
       this.tabs.get().includes(tab) &&
       tab.store === store
     ) {
-      this.reportProblems(tab.id, [
+      this.problems.report(tab.id, [
         diag(
           "info",
           "command",
@@ -8756,6 +8754,24 @@ export class AppState {
     this.schedulePersistTabs();
   }
 
+  /**
+   * A new name is a change to the workflow, like an edit: the tab's last run
+   * mark clears and the library copy is out of date.
+   */
+  private applyTabTitle(tab: Tab, title: string): void {
+    const latest = this.lastEndedExecutionForTab(tab);
+    if (latest !== undefined)
+      this.clearedTabResults.update((results) =>
+        new Map(results).set(tab.id, latest.key),
+      );
+    this.markTabDirty(tab);
+    this.tabs.update((list) =>
+      list.map((candidate) =>
+        candidate === tab ? { ...tab, title } : candidate,
+      ),
+    );
+  }
+
   async renameTab(tabId: string, title: string): Promise<string | undefined> {
     const tab = this.tabs.get().find((candidate) => candidate.id === tabId);
     title = title.trim();
@@ -8781,17 +8797,26 @@ export class AppState {
         )
     )
       return DUPLICATE_WORKFLOW_NAME;
-    const latest = this.lastEndedExecutionForTab(tab);
-    if (latest !== undefined)
-      this.clearedTabResults.update((results) =>
-        new Map(results).set(tab.id, latest.key),
-      );
-    this.markTabDirty(tab);
-    this.tabs.update((list) =>
-      list.map((candidate) =>
-        candidate === tab ? { ...tab, title } : candidate,
-      ),
-    );
+    const shared = this.collabTabs.get().get(tab.id);
+    if (shared?.session === tab.store) {
+      // A shared workflow's name is the session's title: the session applies
+      // it, and its title subscriber renames the tab, the same way for the
+      // participant who renamed it and for everyone else.
+      try {
+        await shared.session.rename(title, (next) =>
+          this.collabTransport.rename(
+            shared.baseUrl,
+            shared.descriptor.sessionId,
+            next,
+          ),
+        );
+      } catch (e) {
+        return failureMessage(e, t("collab.renameFailed"));
+      }
+      await this.workspaceOperationSubmission;
+      return;
+    }
+    this.applyTabTitle(tab, title);
     await this.workspaceOperationSubmission;
     if (
       this.tabs.get().find((candidate) => candidate.id === tab.id)?.title !==
@@ -9277,7 +9302,7 @@ export class AppState {
     notice: NonNullable<PersistedTabs["tabs"][number]["recoveredFrom"]>,
   ): void {
     this.recoveredWorkflowNotices.set(tab.id, notice);
-    this.reportProblems(Symbol("workspace-recovered-workflow"), [
+    this.problems.report(Symbol("workspace-recovered-workflow"), [
       diag(
         "warning",
         "command",
@@ -9307,7 +9332,7 @@ export class AppState {
   private markTabClean(tabId: string): void {
     this.dismissImportProblems(tabId);
     this.recoveredWorkflowNotices.delete(tabId);
-    this.keepProblems(
+    this.problems.keep(
       (problem) =>
         problem.code !== "workspace.recovery.differingWindow" ||
         problem.data?.["recoveredTabId"] !== tabId,
@@ -9326,46 +9351,9 @@ export class AppState {
     this.problemReveal.set({ ...diagnostic });
   }
 
-  /**
-   * Append diagnostics to the Problems log under a tab id or app-scoped
-   * symbol owner. See visibleProblems.
-   */
-  reportProblems(owner: ProblemOwner, diags: readonly Diagnostic[]): void {
-    if (diags.length === 0) return;
-    this.problems.update((problems) => {
-      // These failures belong to the live occurrence check, not the Run log.
-      const additions = dedupedReportDiagnostics(
-        owner,
-        diags.filter((diagnostic) => !isRepeatOutputTypeProblem(diagnostic)),
-      ).filter(
-        (entry) =>
-          !problems.some((candidate) => sameProblemIdentity(candidate, entry)),
-      );
-      return additions.length === 0 ? problems : [...problems, ...additions];
-    });
-  }
-
-  clearProblems(owner: ProblemOwner): void {
-    this.problems.update((problems) =>
-      problems.filter((problem) => problem.owner !== owner),
-    );
-  }
-
   dismissImportProblems(tabId: string = this.activeTabId.get()): void {
-    this.keepProblems(
+    this.problems.keep(
       (problem) => problem.owner !== tabId || problem.origin !== "import",
-    );
-  }
-
-  /**
-   * Drop the problems `keep` refuses. The list stays the same object when none is dropped: every save marks its tab
-   * clean, and a new list each time made everything that reads problems work them out again over every node.
-   */
-  private keepProblems(
-    keep: (problem: ReturnType<typeof this.problems.get>[number]) => boolean,
-  ): void {
-    this.problems.update((problems) =>
-      problems.every(keep) ? problems : problems.filter(keep),
     );
   }
 
@@ -9373,7 +9361,7 @@ export class AppState {
     const owner = this.nodeDecorationProblemOwners.get(id);
     if (error === undefined) {
       if (owner !== undefined) {
-        this.clearProblems(owner);
+        this.problems.clear(owner);
         this.nodeDecorationProblemOwners.delete(id);
       }
       return;
@@ -9440,12 +9428,6 @@ export class AppState {
         ))
     )
       this.reportUnresolvedTypes(tab);
-  }
-
-  /** Drop an owner's Problems entries (tab close/replace). */
-  private dropProblems(owner: ProblemOwner): void {
-    if (!this.problems.get().some((d) => d.owner === owner)) return;
-    this.problems.update((p) => p.filter((d) => d.owner !== owner));
   }
 
   refuseFrozenEdit(tab: Tab): Extract<CommandOutcome, { ok: false }> {
@@ -9561,7 +9543,7 @@ export class AppState {
       instancePath,
       this.listCountSolveOptions(tab),
     );
-    if (!planned.ok) this.reportProblems(tab.id, planned.diagnostics);
+    if (!planned.ok) this.problems.report(tab.id, planned.diagnostics);
     else if (planned.invocation !== undefined)
       void this.dispatchTo(tab, planned.invocation);
   }
@@ -9635,7 +9617,7 @@ export class AppState {
       const prepared = tab.store.prepareDispatch?.(invocation);
       if (prepared === undefined) return;
       if (!prepared.ok) {
-        this.reportProblems(tab.id, prepared.diagnostics);
+        this.problems.report(tab.id, prepared.diagnostics);
         return;
       }
       document = prepared.document;
@@ -9744,7 +9726,7 @@ export class AppState {
       this.settings.get<boolean>("canvas.moveNodesAsideForSubgraphs"),
     );
     if (planned.invocation === undefined)
-      this.reportProblems(tab.id, planned.diagnostics);
+      this.problems.report(tab.id, planned.diagnostics);
     else dispatch(planned.invocation);
   }
 
@@ -9753,7 +9735,7 @@ export class AppState {
     tab: Tab,
     invocation: CommandInvocation,
     reportFailure = (diagnostics: readonly Diagnostic[]) =>
-      this.reportProblems(tab.id, diagnostics),
+      this.problems.report(tab.id, diagnostics),
     origin: "edit" | "automatic" = "edit",
     yieldControl?: () => Promise<void>,
   ): CommandOutcome | Promise<CommandOutcome> {
@@ -10989,7 +10971,7 @@ export class AppState {
     tab: Tab,
     invocation: CommandInvocation,
     reportFailure = (diagnostics: readonly Diagnostic[]) =>
-      this.reportProblems(tab.id, diagnostics),
+      this.problems.report(tab.id, diagnostics),
   ): CommandOutcome | Promise<CommandOutcome> {
     const regions = isReadOnlyTab(tab)
       ? undefined
@@ -11381,7 +11363,7 @@ export class AppState {
       occurrence: { position },
     });
     if (!plan.ok) {
-      this.reportProblems(tab.id, plan.diagnostics);
+      this.problems.report(tab.id, plan.diagnostics);
       return { ok: false, diagnostics: plan.diagnostics };
     }
     const store = tab.store;
@@ -11436,7 +11418,7 @@ export class AppState {
       name: `${kind[0]!.toUpperCase()}${kind.slice(1)} region`,
     });
     if (!plan.ok) {
-      this.reportProblems(tab.id, plan.diagnostics);
+      this.problems.report(tab.id, plan.diagnostics);
       return { ok: false, diagnostics: plan.diagnostics };
     }
     return await this.dispatchTo(tab, plan.invocation);
@@ -11504,7 +11486,7 @@ export class AppState {
     if (this.glslEditorTarget.get()?.tabId === id)
       this.glslEditorTarget.set(undefined);
     this.dropCollabFor(id); // leave the shared session; the server session survives
-    this.dropProblems(id); // its diagnostics may not outlive the tab
+    this.problems.drop(id); // its diagnostics may not outlive the tab
     this.followLatestExecution(id); // drop view state; no leak for reused ids
     this.dropTabTarget(id);
     this.schemaDiagnosticsPending.delete(id);
@@ -11841,7 +11823,7 @@ export class AppState {
     // and errors need ingress, which needs the session to exist.
     let owner: string | undefined;
     const report = (d: Diagnostic) =>
-      this.reportProblems(owner ?? GLOBAL_PROBLEMS_OWNER, [d]);
+      this.problems.report(owner ?? GLOBAL_PROBLEMS_OWNER, [d]);
     const sessionRegistry = (): SchemaRegistry | undefined => {
       const tab = this.tabs
         .get()
@@ -11871,6 +11853,7 @@ export class AppState {
         coreCommandRegistry([], sessionResolver),
         {
           actorId,
+          descriptor,
           schemaResolverFor: (currentDoc) =>
             documentResolver(currentDoc, sessionResolver),
           ...this.geometryResolvers(sessionResolver),
@@ -11994,6 +11977,21 @@ export class AppState {
     );
     if (opts?.activate !== false) this.activeTabId.set(tab.id);
     const presence = new PresenceChannel(session, actorId);
+    // The session title is the shared tab's name: a rename by any
+    // participant renames the tab for everyone, with the effects of a rename.
+    const untitle = session.title.subscribe((shared) => {
+      const current = this.tabs
+        .get()
+        .find((candidate) => candidate.store === session);
+      if (
+        shared === undefined ||
+        current === undefined ||
+        current.title === shared ||
+        this.collabTabs.get().get(current.id)?.session !== session
+      )
+        return;
+      this.applyTabTitle(current, shared);
+    });
     // A session that ends REMOTELY (session_closed, terminal error) never
     // passes through dropCollabFor's explicit dispose, which would leave the
     // channel's timers and listener running against a dead membership - so
@@ -12002,6 +12000,7 @@ export class AppState {
     const unwatch = session.status.subscribe((status) => {
       if (status === "closed" || status === "error") {
         unwatch();
+        untitle();
         presence.dispose();
         // A session that settles closed REMOTELY (session_closed) falls
         // back local as in leave (docs/collaboration.md). The membership
@@ -12020,6 +12019,7 @@ export class AppState {
     const status = session.status.get(); // subscribe is not called on subscribe
     if (status === "closed" || status === "error") {
       unwatch();
+      untitle();
       presence.dispose();
     }
     this.collabTabs.update((m) =>
@@ -12503,7 +12503,7 @@ export class AppState {
     if (!loaded.document) {
       // No tab exists to own a failed load; the errors are app-scoped
       // operation feedback (visible regardless of the active canvas).
-      this.reportProblems(GLOBAL_PROBLEMS_OWNER, loaded.diagnostics);
+      this.problems.report(GLOBAL_PROBLEMS_OWNER, loaded.diagnostics);
       return { ok: false, diagnostics: loaded.diagnostics };
     }
     let document = loaded.document;
@@ -12513,7 +12513,7 @@ export class AppState {
         ext: { ...document.ext, "importer.comfyPrompt": originalPrompt },
       });
       if (!retained.document) {
-        this.reportProblems(GLOBAL_PROBLEMS_OWNER, retained.diagnostics);
+        this.problems.report(GLOBAL_PROBLEMS_OWNER, retained.diagnostics);
         return { ok: false, diagnostics: retained.diagnostics };
       }
       if (!workspaceRecord(retained.document.ext?.["importer.comfyPrompt"])) {
@@ -12525,7 +12525,7 @@ export class AppState {
             "original PNG prompt must be a JSON object",
           ),
         ];
-        this.reportProblems(GLOBAL_PROBLEMS_OWNER, diagnostics);
+        this.problems.report(GLOBAL_PROBLEMS_OWNER, diagnostics);
         return { ok: false, diagnostics };
       }
       document = retained.document;
@@ -12726,7 +12726,7 @@ export class AppState {
 
   private clearProjectNeedsFailure(backend: Backend): void {
     const owner = this.projectNeedsFailureOwners.get(backend);
-    if (owner !== undefined) this.clearProblems(owner);
+    if (owner !== undefined) this.problems.clear(owner);
   }
 
   private showProjectNeedsFailure(backend: Backend, checking = false): void {
@@ -13017,7 +13017,7 @@ export class AppState {
       };
       notices.set(projectKey, notice);
       if (enable.length === 0 && changes.length === 0) {
-        this.clearProblems(notice.owner);
+        this.problems.clear(notice.owner);
         if (this.projectNeedsReview.get()?.backend === backend)
           this.projectNeedsReview.set(undefined);
         return;
@@ -13566,7 +13566,7 @@ export class AppState {
           for (const name of liveNames)
             if (Object.prototype.hasOwnProperty.call(plan.auto, name))
               appliedNames.add(name);
-          this.reportProblems(
+          this.problems.report(
             current.id,
             plan.provenance.map((entry) =>
               diag(
@@ -13605,7 +13605,7 @@ export class AppState {
     } catch (error) {
       const owner = liveTab();
       if (owner === undefined) return;
-      this.reportProblems(owner.id, [
+      this.problems.report(owner.id, [
         diag(
           "warning",
           "import",
@@ -13682,7 +13682,7 @@ export class AppState {
       return true;
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      this.reportProblems(GLOBAL_PROBLEMS_OWNER, [
+      this.problems.report(GLOBAL_PROBLEMS_OWNER, [
         diag(
           "error",
           "validation",
@@ -13759,7 +13759,7 @@ export class AppState {
     } catch (error) {
       if (!stillWanted()) return false;
       const message = error instanceof Error ? error.message : String(error);
-      this.reportProblems(GLOBAL_PROBLEMS_OWNER, [
+      this.problems.report(GLOBAL_PROBLEMS_OWNER, [
         diag(
           "error",
           "validation",
@@ -13887,7 +13887,7 @@ export class AppState {
     } catch (error) {
       remove();
       const message = error instanceof Error ? error.message : String(error);
-      this.reportProblems(GLOBAL_PROBLEMS_OWNER, [
+      this.problems.report(GLOBAL_PROBLEMS_OWNER, [
         diag(
           "error",
           "validation",
@@ -14220,7 +14220,7 @@ export class AppState {
     const backend = this.backends.get().find((b) => b.id === owner);
     if (backend !== undefined && backend.protocol === "dinkster")
       return backend;
-    this.reportProblems(GLOBAL_PROBLEMS_OWNER, [
+    this.problems.report(GLOBAL_PROBLEMS_OWNER, [
       diag(
         "error",
         "validation",
@@ -14244,7 +14244,7 @@ export class AppState {
    */
   private ownerStillLive(backend: Backend): boolean {
     if (this.backends.get().includes(backend)) return true;
-    this.reportProblems(GLOBAL_PROBLEMS_OWNER, [
+    this.problems.report(GLOBAL_PROBLEMS_OWNER, [
       diag(
         "error",
         "validation",
@@ -14486,7 +14486,7 @@ export class AppState {
                 ids.includes(candidate.id) && this.isTabDirty(candidate.id),
             )
         ) {
-          this.clearProblems(this.recoveryStorageProblemsOwner);
+          this.problems.clear(this.recoveryStorageProblemsOwner);
         }
       }
       this.showTransientStatus(
@@ -14509,7 +14509,7 @@ export class AppState {
         return false;
       }
       const detail = failureMessage(e, "The workflow could not be saved.");
-      this.reportProblems(tab.id, [
+      this.problems.report(tab.id, [
         diag("error", "validation", "library.saveFailed", detail),
       ]);
       if (!isLibraryPauseErrorText(detail)) {
@@ -14552,7 +14552,7 @@ export class AppState {
       asLineageId(`blueprint-${Date.now()}-${nextNewWorkflowOrdinal()}`),
     );
     if (!built.ok) {
-      this.reportProblems(tab.id, built.diagnostics);
+      this.problems.report(tab.id, built.diagnostics);
       return false;
     }
     const name = built.document.meta?.title ?? "Blueprint";
@@ -14594,7 +14594,7 @@ export class AppState {
       return true;
     } catch (e) {
       if (!this.tabs.get().includes(tab)) return false;
-      this.reportProblems(tab.id, [
+      this.problems.report(tab.id, [
         diag(
           "error",
           "validation",
@@ -14782,7 +14782,7 @@ export class AppState {
       // A rejection from a retired backend (removal disconnects/aborts) is
       // an ownership loss, not a transport diagnosis worth surfacing.
       if (this.ownerStillLive(backend) && stillWanted()) {
-        this.reportProblems(GLOBAL_PROBLEMS_OWNER, [
+        this.problems.report(GLOBAL_PROBLEMS_OWNER, [
           diag(
             "error",
             "validation",
@@ -14829,7 +14829,7 @@ export class AppState {
       );
       if (!tab) {
         if (stillWanted())
-          this.reportProblems(GLOBAL_PROBLEMS_OWNER, [
+          this.problems.report(GLOBAL_PROBLEMS_OWNER, [
             diag(
               "error",
               "validation",
@@ -14846,7 +14846,7 @@ export class AppState {
       return true;
     } catch (e) {
       if (this.ownerStillLive(backend)) {
-        this.reportProblems(GLOBAL_PROBLEMS_OWNER, [
+        this.problems.report(GLOBAL_PROBLEMS_OWNER, [
           diag(
             "error",
             "validation",
@@ -14891,7 +14891,7 @@ export class AppState {
       return true;
     } catch (error) {
       if (this.ownerStillLive(backend)) {
-        this.reportProblems(GLOBAL_PROBLEMS_OWNER, [
+        this.problems.report(GLOBAL_PROBLEMS_OWNER, [
           diag(
             "error",
             "validation",
@@ -14922,7 +14922,7 @@ export class AppState {
       if (!this.ownerStillLive(backend)) return false;
       if (!run) return false;
       if (run.sourceDocument === undefined) {
-        this.reportProblems(GLOBAL_PROBLEMS_OWNER, [
+        this.problems.report(GLOBAL_PROBLEMS_OWNER, [
           diag(
             "warning",
             "validation",
@@ -14967,7 +14967,7 @@ export class AppState {
       );
     } catch (e) {
       if (this.ownerStillLive(backend) && stillWanted()) {
-        this.reportProblems(GLOBAL_PROBLEMS_OWNER, [
+        this.problems.report(GLOBAL_PROBLEMS_OWNER, [
           diag(
             "error",
             "validation",
@@ -15048,7 +15048,7 @@ export class AppState {
       }
       return deleted;
     } catch (e) {
-      this.reportProblems(GLOBAL_PROBLEMS_OWNER, [
+      this.problems.report(GLOBAL_PROBLEMS_OWNER, [
         diag(
           "error",
           "validation",
@@ -15077,7 +15077,7 @@ export class AppState {
       clearExecutionResults(backend.id);
       return deleted;
     } catch (e) {
-      this.reportProblems(GLOBAL_PROBLEMS_OWNER, [
+      this.problems.report(GLOBAL_PROBLEMS_OWNER, [
         diag(
           "error",
           "validation",
@@ -15187,7 +15187,7 @@ export class AppState {
             ].includes(entry.code),
         ),
       );
-      this.reportProblems(tab.id, drift);
+      this.problems.report(tab.id, drift);
     });
   }
 
@@ -16245,7 +16245,7 @@ export class AppState {
                 ),
             );
             this.reportAdjustments(tab, outcome, adjustments);
-          } else this.reportProblems(tab.id, outcome.diagnostics);
+          } else this.problems.report(tab.id, outcome.diagnostics);
           break;
         }
       }
@@ -16442,7 +16442,7 @@ export class AppState {
         backend.label,
         `engine restart failed: ${result.error}`,
       );
-      this.reportProblems(GLOBAL_PROBLEMS_OWNER, [
+      this.problems.report(GLOBAL_PROBLEMS_OWNER, [
         diag(
           "error",
           "runtime",
@@ -18867,7 +18867,7 @@ export class AppState {
       // unless the tab is gone (exact object), in which case there is no
       // session left to own the report.
       if (!this.tabs.get().includes(tab)) return;
-      this.reportProblems(tab.id, [
+      this.problems.report(tab.id, [
         {
           severity: "error",
           origin: "validation",
@@ -18992,7 +18992,7 @@ export class AppState {
       },
       onTransportError: (message) => {
         if (tabLive())
-          this.reportProblems(tab.id, [
+          this.problems.report(tab.id, [
             diag(
               "error",
               "validation",
@@ -19003,7 +19003,7 @@ export class AppState {
       },
       onSuperseded: (assets) => {
         if (tabLive())
-          this.reportProblems(tab.id, [
+          this.problems.report(tab.id, [
             diag(
               "warning",
               "validation",
