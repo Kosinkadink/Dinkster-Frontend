@@ -2,7 +2,7 @@ import { batch, createEffect, createMemo, createSignal as createSolidSignal, For
 import { productGeometry } from '@dinkster/ui'
 import { fetchMediaBlob, fetchMediaBytes, probeMediaStatus, type ConnectionStatus, type ExecutionState, type SchemaRegistry } from '@dinkster/client'
 import { documentIdentityOf, documentResolver, t } from '@dinkster/core'
-import { CLOCK_SEPARATOR, PERCENT_SIGN, UNNAMED_OUTPUT_BASENAME } from '@dinkster/core/display-tokens'
+import { CLOCK_SEPARATOR, PERCENT_SIGN } from '@dinkster/core/display-tokens'
 import AudioLines from 'lucide-solid/icons/audio-lines'
 import ChevronLeft from 'lucide-solid/icons/chevron-left'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
@@ -74,9 +74,6 @@ export function executionOutputProvenance(
     },
   }
 }
-
-/** What a result without a file name or a known node is called. */
-const unnamedOutput = (): string => t('viewer.unnamedOutput')
 
 /** The engine's facts for a saved file, by digest: size, frame count, frame rate and length. */
 export type ViewerVideoFacts = (digest: string) => Promise<Partial<Record<'width' | 'height' | 'frames' | 'fps' | 'duration', number>> | undefined>
@@ -332,7 +329,7 @@ function registerViewerTab(host: ViewerTabHost, pageId: string, results: ViewerR
   const shown = results.images.find((image) => image.key === opened) ?? imageAt(shownIndex)!
   const unregister = host.register({
     id: pageId,
-    title: shown.name ?? results.provenance.nodeTitle(shown.runtimeId) ?? unnamedOutput(),
+    title: shown.name ?? results.provenance.nodeTitle(shown.runtimeId) ?? t('viewer.unnamedOutput'),
     icon: kindIcon(kindOf(shown.mediaType)),
     component: () => <ViewerBody images={results.images} batch={results.batch} provenance={results.provenance}
       backendUrl={results.backendUrl} videoFacts={results.videoFacts} videoPlayback={videoPlayback}
@@ -754,7 +751,7 @@ export function ViewerBody(props: ViewerResults & {
     navigator.clipboard.write([new ClipboardItem({ 'image/png': pictureBlob(image).then(pngOf) })])
   const download = (image: ExecutedImage): NonNullable<NodePreview['download']> | undefined => {
     if (image.media !== undefined && image.mediaType.startsWith('video/')) return videoDownload()
-    const name = image.name ?? `${props.provenance.nodeTitle(image.runtimeId) ?? UNNAMED_OUTPUT_BASENAME}.${(image.mediaType.split('/').at(-1) ?? 'png').replace(/^x-/, '')}`
+    const name = image.name ?? `${props.provenance.nodeTitle(image.runtimeId) ?? message('viewer.unnamedOutput')}.${(image.mediaType.split('/').at(-1) ?? 'png').replace(/^x-/, '')}`
     const media = image.media?.download
     if (media !== undefined) return media
     if (image.load !== undefined) return { src: image.url || '#', name, load: (signal) => pictureBlob(image, signal) }
@@ -764,7 +761,7 @@ export function ViewerBody(props: ViewerResults & {
   const title = (image: ExecutedImage) => {
     const name = image.mediaType.startsWith('video/') && image.media !== undefined
       ? originalVideoDownload(image, inspections().get(image.key))?.name : image.name
-    return name ?? props.provenance.nodeTitle(image.runtimeId) ?? unnamedOutput()
+    return name ?? props.provenance.nodeTitle(image.runtimeId) ?? message('viewer.unnamedOutput')
   }
   const facts = createMemo(() => {
     const image = current()
