@@ -488,21 +488,6 @@ export function controllerAdvancementPlan(
   return steps;
 }
 
-/**
- * Legacy boolean tokens (wire v10): the exact two-option combo vocabularies
- * the backend now translates to BOOLEAN. Old documents stored the
- * option string; these are the ONLY strings normalizeLegacyBooleans rewrites.
- */
-export const LEGACY_BOOLEAN_TOKENS: ReadonlyMap<string, boolean> = new Map([
-  ["enable", true],
-  ["on", true],
-  ["true", true],
-  ["yes", true],
-  ["disable", false],
-  ["off", false],
-  ["false", false],
-  ["no", false],
-]);
 
 /**
  * Typed accessors the canvas host publishes for OTHER panels (control

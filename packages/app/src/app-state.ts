@@ -92,7 +92,7 @@ import type { WorkspaceSavedWorkflow, WorkspaceTabMutation, WorkspaceTabRecord, 
 import { boundaryItems, occurrenceWalker, widgetValueOf, type OccurrencePlace } from "@dinkster/core"
 import Library from "lucide-solid/icons/library"
 import { workspaceRecord, workspaceString, decodeWorkspaceRegistration, decodeWorkspaceExecutionEvent, isMachineRefusal, randomWorkspaceId, sharedBackendClientId, REGION_DEFINITIONS, REGION_VIEWS, regionContract, regionValues, LIBRARY_SCOPE, WORKFLOW_MEDIA_TYPE, WORKFLOW_LABEL, BLUEPRINT_LABEL, workflowExportFilename, type RegionKind, type WorkspaceEventChannel, type WorkspaceExecutionMessage, type WorkspaceRegistration } from "./app-state-workspace-events.js"
-import { legacyAssetDigestHints, advancementInputKey, controllerSourceLocation, controllerStoredValue, controllerInputKey, controllerSemanticsKey, comboRefreshAdvancementPlan, comboRefreshAdvancement, effectiveControllerState, advancementInvocation, controllerAdvancementPlan, LEGACY_BOOLEAN_TOKENS, EMPTY_CANVAS_SELECTION, isSessionOnlyEditorKind, SAVE_AS_UNAVAILABLE, nextNewWorkflowOrdinal, emptyWorkflowJson, GLOBAL_PROBLEMS_OWNER, firstOccurrencePaths, sameProblemIdentity, dedupedReportDiagnostics, currentGraphId, pushGraph, reconcileGraphNavigation, occurrenceReferencesDefinition, restoreNavigation, viewInstancePath, type AdvancementPlan, type ComparisonCompileEntry, type AdvancementInputLocation, type ControllerMutationState, type ComboRefreshPlan, type CanvasBridge, type NodeHelpRequest, type CanvasSelectionSnapshot, type WidgetFocus, type DiagnosticFocusRequest, type TabViewUpdate, type SubmittedEditView, type PendingEditRecovery, type TabViewState, type Tab, type GlslEditorTarget, type CollabTabState, type FrozenSyncStatus, type ProblemOwner, type OwnedDiagnostic, type Adjustment, type AdjustmentNotice, type AdjustmentNoticeState } from "./app-state-navigation.js"
+import { legacyAssetDigestHints, advancementInputKey, controllerSourceLocation, controllerStoredValue, controllerInputKey, controllerSemanticsKey, comboRefreshAdvancementPlan, comboRefreshAdvancement, effectiveControllerState, advancementInvocation, controllerAdvancementPlan, EMPTY_CANVAS_SELECTION, isSessionOnlyEditorKind, SAVE_AS_UNAVAILABLE, nextNewWorkflowOrdinal, emptyWorkflowJson, GLOBAL_PROBLEMS_OWNER, firstOccurrencePaths, sameProblemIdentity, dedupedReportDiagnostics, currentGraphId, pushGraph, reconcileGraphNavigation, occurrenceReferencesDefinition, restoreNavigation, viewInstancePath, type AdvancementPlan, type ComparisonCompileEntry, type AdvancementInputLocation, type ControllerMutationState, type ComboRefreshPlan, type CanvasBridge, type NodeHelpRequest, type CanvasSelectionSnapshot, type WidgetFocus, type DiagnosticFocusRequest, type TabViewUpdate, type SubmittedEditView, type PendingEditRecovery, type TabViewState, type Tab, type GlslEditorTarget, type CollabTabState, type FrozenSyncStatus, type ProblemOwner, type OwnedDiagnostic, type Adjustment, type AdjustmentNotice, type AdjustmentNoticeState } from "./app-state-navigation.js"
 import { FRONTEND_VERSION, loadGates, saveGates, tabsKey, tabsCandidatePrefix, documentCandidatePrefix, workspaceOperationPrefix, workspacePersistenceLock, tabViewPrefix, readTabViewState, tabViewStateForDocument, persistedTabId, mergePersistedTabs, loadPersistedTabStates, loadWorkspaceOperations, removeWorkspaceOperation, commitPersistedTabs, backendsKey, canonicalBackendUrl, decodePersistedBackends, readPersistedBackends, loadPersistedBackends, rebaseBackendLists, savePersistedBackends, loadPersistedCollabMemberships, savePersistedCollabMemberships, collabMembershipKey, CollabRejoinTabGoneError, CollabSessionEndedDuringJoinError, descriptorWithId, readableRegionTemplateLayout, offscreenContainer, type PersistedTabs, type PersistedBackend, type PersistedCollabMembership, type BackendProtocol, type WorkerCatalogState, type Backend, type ProjectPackInstallationReview, type ProjectNeedsReview, type AppLogEntry } from "./app-state-persistence.js"
 export type { SelectionExecutionScopes } from "./selection-execution-scopes.js";
 export type {
@@ -2147,7 +2147,7 @@ export class AppState {
     // Seed tabs open before schemas arrive; defer schema-dependent processing.
     for (const tab of tabs) {
       this.schemaDiagnosticsPending.add(tab.id);
-      this.legacyBooleanPending.add(tab.id);
+      this.storedValueMigrationPending.add(tab.id);
     }
     try {
       const pending: unknown = JSON.parse(
@@ -2175,7 +2175,7 @@ export class AppState {
     this.backendsTick.subscribe(() => {
       this.selectExtensionWorld();
       this.pruneExtensionWorlds();
-      this.drainLegacyBooleans();
+      this.drainStoredValueMigrations();
       this.drainSchemaDiagnostics();
       this.resumePendingEdits();
       for (const tab of this.tabs.get()) this.refreshWorkflowAssets(tab);
@@ -8123,25 +8123,25 @@ export class AppState {
   private readonly schemaDiagnosticsPending = new Set<string>();
 
   /**
-   * Tabs awaiting a legacy-boolean normalization pass, followed by storing the
+   * Tabs awaiting a stored-value migration pass, followed by storing the
    * start key of each required choice with nothing stored. Unlike schema diagnostics
    * this RE-ARMS on retarget: which schemas interpret the document is the
    * tab's target backend, and a document opened while targeting one backend
    * (where its types may not even resolve) can be pointed at another whose
-   * BOOLEAN-widget inputs its stored strings were written for. The pass is
-   * idempotent (converted values are booleans, no longer strings) and only
-   * ever rewrites the eight exact recognized tokens, so re-running on an
-   * explicit retarget is safe; it never re-runs on mere schema refreshes,
+   * widgets its stored values were written for. The pass is idempotent
+   * (a migrated value is one its kind accepts, so it is not migrated again),
+   * so re-running on an explicit retarget is safe; it never re-runs on mere
+   * schema refreshes,
    * so an undone migration stays undone within a session.
    */
-  private readonly legacyBooleanPending = new Set<string>();
+  private readonly storedValueMigrationPending = new Set<string>();
   private readonly pendingStartStateProcessing = new Map<
     string,
     Promise<void>
   >();
 
   /** Normalize pending tabs whose target backend has schemas (see above). */
-  private async drainLegacyBooleans(): Promise<void> {
+  private async drainStoredValueMigrations(): Promise<void> {
     const completions: Promise<unknown>[] = [];
     for (const tab of this.tabs.get()) {
       const pending = this.pendingStartStateProcessing.get(tab.id);
@@ -8149,15 +8149,15 @@ export class AppState {
         completions.push(pending);
         continue;
       }
-      if (!this.legacyBooleanPending.has(tab.id)) continue;
+      if (!this.storedValueMigrationPending.has(tab.id)) continue;
       if (isReadOnlyTab(tab)) {
-        this.legacyBooleanPending.delete(tab.id); // frozen snapshots never migrate
+        this.storedValueMigrationPending.delete(tab.id); // frozen snapshots never migrate
         continue;
       }
       if (!this.registryForTab(tab)) continue; // still waiting for schemas
-      this.legacyBooleanPending.delete(tab.id);
+      this.storedValueMigrationPending.delete(tab.id);
       const store = tab.store;
-      const completion = this.normalizeLegacyBooleans(tab)
+      const completion = this.migrateStoredValues(tab)
         .then(async () => {
           // A required choice saved with nothing stored gets its start key.
           const invocation = { command: "dynamic.storeStartState", params: {} };
@@ -8200,7 +8200,7 @@ export class AppState {
           // A tab whose schemas vanish keeps its document as saved.
           if (this.pendingStartStateProcessing.get(tab.id) === completion)
             this.pendingStartStateProcessing.delete(tab.id);
-          if (!this.disposed) void this.drainLegacyBooleans();
+          if (!this.disposed) void this.drainStoredValueMigrations();
         });
       this.pendingStartStateProcessing.set(tab.id, completion);
       completions.push(completion);
@@ -8538,16 +8538,15 @@ export class AppState {
   }
 
   /**
-   * Wire v10 moved boolean-like two-option combos to real BOOLEAN
-   * inputs; documents saved before the flip stored the option STRING. On the
-   * open boundary (and again on explicit retarget - see legacyBooleanPending),
-   * rewrite exactly the recognized
-   * legacy tokens on BOOLEAN-widget inputs to real booleans (one undo step),
-   * so the widget.BOOLEAN.badValue advisory self-heals on load. Anything not
-   * an exact recognized token is left alone - the advisory keeps reporting
-   * it, and the value still submits unchanged (value-never-hostage).
+   * A widget kind whose value shape changed declares `valueSchema.migrate`.
+   * On the open boundary (and again on explicit retarget - see
+   * storedValueMigrationPending), every stored value its kind does not accept
+   * is offered to `migrate`, and each value it returns is stored (one undo
+   * step), so the kind's bad-value advisory self-heals on load. A value
+   * `migrate` declines is left alone - the advisory keeps reporting it, and
+   * the value still submits unchanged (value-never-hostage).
    */
-  private async normalizeLegacyBooleans(tab: Tab): Promise<void> {
+  private async migrateStoredValues(tab: Tab): Promise<void> {
     const registry = this.registryForTab(tab);
     if (!registry) return;
     const invocations: CommandInvocation[] = [];
@@ -8556,10 +8555,17 @@ export class AppState {
         const schema = registry.resolve(node.type);
         if (!schema) continue;
         for (const item of inputsOf(schema)) {
-          if (item.widget?.widgetType !== "BOOLEAN") continue;
           const value = node.values[item.id];
-          if (typeof value !== "string") continue;
-          const mapped = LEGACY_BOOLEAN_TOKENS.get(value.toLowerCase());
+          if (item.widget === undefined || value === undefined) continue;
+          const valueSchema = this.widgetRegistry.kind(
+            item.widget.widgetType,
+          )?.valueSchema;
+          if (
+            valueSchema?.migrate === undefined ||
+            valueSchema.validate(value, item.widget)
+          )
+            continue;
+          const mapped = valueSchema.migrate(value, 0);
           if (mapped === undefined) continue;
           invocations.push({
             command: "node.setValue",
@@ -8588,8 +8594,8 @@ export class AppState {
         diag(
           "info",
           "command",
-          "upgrade.legacyBoolean",
-          `converted ${invocations.length} legacy boolean string value(s) to real booleans (one undo step)`,
+          "upgrade.storedValue",
+          `converted ${invocations.length} stored value(s) saved in an older form (one undo step)`,
         ),
       ]);
     }
@@ -8721,9 +8727,9 @@ export class AppState {
     if (!tab || isReadOnlyTab(tab) || !backend) return;
     this.tabTargets.update((m) => new Map(m).set(tabId, id));
     // The new target's schemas now interpret the document: re-arm the
-    // legacy-boolean pass (idempotent; see legacyBooleanPending). The tick
+    // stored-value migration (idempotent; see storedValueMigrationPending). The tick
     // below drains it once the target's registry is available.
-    this.legacyBooleanPending.add(tabId);
+    this.storedValueMigrationPending.add(tabId);
     this.backendsTick.update((v) => v + 1);
   }
 
@@ -11502,7 +11508,7 @@ export class AppState {
     this.followLatestExecution(id); // drop view state; no leak for reused ids
     this.dropTabTarget(id);
     this.schemaDiagnosticsPending.delete(id);
-    this.legacyBooleanPending.delete(id);
+    this.storedValueMigrationPending.delete(id);
     // comparisonCompiles / sourceDocCache / hashCache are WeakMaps keyed by
     // the Tab object itself: dropping the tab drops its cache entries.
     this.libraryLinks.delete(id);
@@ -12681,8 +12687,8 @@ export class AppState {
           if (this.disposed || this.liveTabContinuing(tab.store) === undefined)
             return tab;
           this.schemaDiagnosticsPending.add(tab.id);
-          this.legacyBooleanPending.add(tab.id);
-          await this.drainLegacyBooleans();
+          this.storedValueMigrationPending.add(tab.id);
+          await this.drainStoredValueMigrations();
           const diagnostics = this.drainSchemaDiagnostics(
             legacy
               ? () => new Promise((resolve) => setTimeout(resolve, 0))

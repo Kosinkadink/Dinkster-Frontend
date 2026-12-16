@@ -2067,4 +2067,31 @@ describe('native open-time replacement', () => {
     if (published) expect(app.undoAdjustments(tab.id)).toBe(true)
     if (completion === 'replaced') expect(app.activeTab()!.store.doc.graphs.g0!.nodes.first!.type).toBe('Previous')
   })
+
+  it('stores what a widget kind it has never seen migrates an old stored value to, in one undo step', async () => {
+    app.widgetRegistry.registerKind({
+      type: 'pack.speed',
+      valueSchema: {
+        version: 2,
+        validate: (value): value is string => value === 'fast' || value === 'slow',
+        migrate: (value) => value === 'quick' ? 'fast' : undefined,
+      },
+      defaultValue: () => 'fast',
+      validate: () => [],
+      defaultView: () => 'pack.speed',
+    })
+    const speed = (id: string) => ({ kind: 'input' as const, id, type: { kind: 'concrete' as const, types: ['STRING'] }, widget: { type: 'pack.speed' } })
+    const backend = app.backends.get()[0]!
+    backend.registry.set(buildDinksterRegistry(backend.id, { ...payload, nodes: {
+      Speed: { displayName: 'Speed', category: 'test', body: [speed('old'), speed('unknown'), speed('current')] },
+    } }))
+    const source = document()
+    expect(await app.openDocument({ ...source, graphs: { g0: { ...source.graphs.g0, links: {}, nodes: {
+      node: { id: 'node', type: 'Speed', values: { old: 'quick', unknown: 'warp', current: 'slow' } },
+    } } } }, 'Speed')).toEqual([])
+    const tab = app.activeTab()!
+    await vi.waitFor(() => expect(tab.store.doc.graphs.g0!.nodes.node!.values).toEqual({ old: 'fast', unknown: 'warp', current: 'slow' }))
+    expect(tab.store.undo()).toBe(true)
+    expect(tab.store.doc.graphs.g0!.nodes.node!.values).toEqual({ old: 'quick', unknown: 'warp', current: 'slow' })
+  })
 })
