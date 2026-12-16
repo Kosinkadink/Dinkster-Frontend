@@ -1,5 +1,5 @@
 import type { SchemaRegistry } from "@dinkster/client";
-import type { DocumentSession } from "@dinkster/core";
+import type { DocumentSession, NormalizedEvent } from "@dinkster/core";
 import type { Tab } from "./app-state-navigation.js";
 import type { Backend } from "./app-state-persistence.js";
 
@@ -42,6 +42,11 @@ export interface BackendLifecycle {
     backend: Backend,
     before: SchemaRegistry | undefined,
   ): void;
+  /**
+   * An event about one of the backend's executions arrived. The connection's
+   * schema change, pack composition and pack failure events do not reach it.
+   */
+  backendExecutionEvent?(backend: Backend, event: NormalizedEvent): void;
 }
 
 /**
