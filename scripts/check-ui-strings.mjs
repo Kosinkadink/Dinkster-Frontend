@@ -220,10 +220,12 @@ function localInitializer(identifier) {
     return declaration.initializer
 }
 
-// References without a local const initializer cannot contribute source text
-// through displayed(), so resolving their contextual types does no useful work.
+// References must lead to a local const or a literal container to contribute
+// source text through displayed(); other contextual types do no useful work.
 function traceableReference(node) {
   if (ts.isIdentifier(node)) return localInitializer(node) !== undefined
+  if (ts.isObjectLiteralExpression(node) || ts.isArrayLiteralExpression(node))
+    return true
   if (
     ts.isPropertyAccessExpression(node) ||
     ts.isElementAccessExpression(node) ||
@@ -246,13 +248,7 @@ let displayPathCache = new Map()
 const contextualTypes = new Map()
 
 function displayPaths(type, seen = new Set()) {
-  if (
-    !(
-      type.flags &
-      (ts.TypeFlags.Object | ts.TypeFlags.Union | ts.TypeFlags.Intersection)
-    )
-  )
-    return []
+  if (type.flags & ts.TypeFlags.Primitive) return []
   const cached = seen.size === 0 && displayPathCache.get(type)
   if (cached) return cached
   const root = seen.size === 0
