@@ -120,7 +120,6 @@ import {
 } from "./reconnecting-socket.js";
 import { DinksterValuesClient } from "./values.js";
 import { expandDynamicPrompt } from "./dynamic-prompts.js";
-import { callPackFunction } from "./pack-functions.js";
 import { createLookupClient, type LookupClient } from "./lookups.js";
 import {
   parseResultAssetOffer,

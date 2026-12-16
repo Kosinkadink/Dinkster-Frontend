@@ -207,7 +207,7 @@ export function createActionHost(app: AppState, surfaces: ButtonSurfaces | undef
         if (entry.state === 'paused') return { state: 'paused' }
         return { state: 'failed', reason: entry.state === 'loading' ? 'failed' : entry.reason }
       },
-      call: (request, progress, signal) => backend.connection.callPackFunction(request, progress, signal),
+      call: (request, progress, signal) => backend.connection.api.packExtensions.callFunction(request, progress, signal),
       pick: (request, signal) => pick(place, request, signal),
       ask: (request, signal) => surfacesOf().ask(place, request, signal),
       openPicker: (field, signal) => {

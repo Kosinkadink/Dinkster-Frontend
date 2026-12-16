@@ -22,6 +22,7 @@ import { CollabRoutes } from './collab.js'
 import { ModelsRoutes, type ModelsContext } from './models.js'
 import { MountsRoutes } from './mounts.js'
 import { PacksRoutes } from './packs.js'
+import { PackExtensionsRoutes } from './pack-extensions.js'
 import { ProjectsRoutes } from './projects.js'
 import { ProjectEnvironmentRoutes } from './project-environment.js'
 import { LibraryBrowseRoutes } from './library-browse.js'
@@ -50,6 +51,7 @@ export {
   ModelsRoutes,
   MountsRoutes,
   PacksRoutes,
+  PackExtensionsRoutes,
   ProjectsRoutes,
   ProjectEnvironmentRoutes,
   LibraryBrowseRoutes,
@@ -76,6 +78,7 @@ export interface EngineApi {
   readonly models: ModelsRoutes
   readonly mounts: MountsRoutes
   readonly packs: PacksRoutes
+  readonly packExtensions: PackExtensionsRoutes
   readonly projects: ProjectsRoutes
   readonly projectEnvironment: ProjectEnvironmentRoutes
   readonly libraryBrowse: LibraryBrowseRoutes
@@ -104,6 +107,7 @@ export function engineApi(
     models: new ModelsRoutes(models),
     mounts: new MountsRoutes(models),
     packs: new PacksRoutes(transport),
+    packExtensions: new PackExtensionsRoutes(transport),
     projects: new ProjectsRoutes(transport),
     projectEnvironment: new ProjectEnvironmentRoutes(transport),
     libraryBrowse: new LibraryBrowseRoutes(transport),

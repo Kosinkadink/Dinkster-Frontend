@@ -3,7 +3,9 @@
  * snapshot-guarded pack routes (`/api/extensions/{pack}/routes/{route}`).
  */
 import type { FetchLike } from './connection-contract.js'
+import type { PackJsonObject } from '@dinkster/core'
 import { fetchRequest, requestFetch } from './request-failure.js'
+import { PackExtensionsRoutes } from './routes/pack-extensions.js'
 
 function resolveTransport(fetchFn: FetchLike | undefined): FetchLike {
   return fetchFn === undefined ? fetchRequest : requestFetch(fetchFn)
@@ -11,19 +13,15 @@ function resolveTransport(fetchFn: FetchLike | undefined): FetchLike {
 
 export async function verifyImmutableExtensionModule(
   moduleId: string,
-  urlHref: string,
+  baseUrl: string,
+  packId: string,
   expectedDigest: string,
   signal: AbortSignal,
   fetchFn?: FetchLike,
 ): Promise<void> {
-  const transport = resolveTransport(fetchFn)
-  const response = await transport(urlHref, {
-    signal,
-    redirect: 'error',
-    credentials: 'same-origin',
-  })
+  const routes = new PackExtensionsRoutes({ baseUrl, fetchFn: resolveTransport(fetchFn) })
+  const response = await routes.frontendModule(packId, expectedDigest, moduleId, signal)
   if (
-    !response.ok ||
     !/^(?:text|application)\/javascript(?:;|$)/i.test(response.headers.get('content-type') ?? '') ||
     !response.headers
       .get('cache-control')
@@ -41,28 +39,20 @@ export async function verifyImmutableExtensionModule(
 }
 
 export async function fetchExtensionRouteText(options: {
+  readonly packId: string
   readonly routeId: string
-  readonly urlHref: string
+  readonly baseUrl: string
   readonly method: 'GET' | 'POST'
   readonly snapshotDigest: string
-  readonly body?: unknown
+  readonly body?: PackJsonObject
   readonly signal: AbortSignal
   readonly fetchFn?: FetchLike | undefined
 }): Promise<string> {
-  const transport = resolveTransport(options.fetchFn)
-  const response = await transport(options.urlHref, {
-    method: options.method,
-    signal: options.signal,
-    redirect: 'error',
-    credentials: 'same-origin',
-    headers: {
-      'If-Match': options.snapshotDigest,
-      ...(options.method === 'POST' ? { 'Content-Type': 'application/json' } : {}),
-    },
-    ...(options.method === 'POST' ? { body: JSON.stringify(options.body ?? {}) } : {}),
-  })
+  const routes = new PackExtensionsRoutes({ baseUrl: options.baseUrl, fetchFn: resolveTransport(options.fetchFn) })
+  const response = await (options.method === 'POST'
+    ? routes.postRoute(options.packId, options.routeId, options.snapshotDigest, options.body ?? {}, options.signal)
+    : routes.getRoute(options.packId, options.routeId, options.snapshotDigest, options.signal))
   if (
-    !response.ok ||
     response.headers.get('X-Dinkster-Extension-Snapshot') !== options.snapshotDigest ||
     !/^application\/json(?:;|$)/i.test(response.headers.get('Content-Type') ?? '')
   ) {

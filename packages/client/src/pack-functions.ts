@@ -10,18 +10,12 @@
  * and decimals numbers, as the step runner and formulas read them.
  */
 
-import type { CallAnswer, CallArg, CallRequest } from '@dinkster/core'
+import type { CallAnswer, CallArg } from '@dinkster/core'
+import { requestFailure } from './request-failure.js'
 
-export const PACK_FUNCTION_ROUTE = '/api/node-functions/call'
 const FILE_MAX_BYTES = 64 * 1024 * 1024
 const PAUSED_MESSAGE = 'Paused. Try again in a moment.'
 const FAILED_MESSAGE = 'The pack could not do this.'
-
-export interface PackFunctionClientConfig {
-  /** HTTP base, no trailing slash. '' = same origin. */
-  readonly baseUrl: string
-  readonly fetchFn?: (url: string, init?: RequestInit) => Promise<Response>
-}
 
 /** An argument as the engine reads it. */
 export function argToWire(value: CallArg): unknown {
@@ -53,30 +47,15 @@ const notesOf = (line: Record<string, unknown>): readonly string[] =>
 const failed = (message: unknown): CallAnswer =>
   ({ kind: 'failed', message: typeof message === 'string' && message !== '' ? message : FAILED_MESSAGE })
 
-/** One press's call. Aborting the signal stops waiting; the backend tells the function it was cancelled. */
-export async function callPackFunction(
-  config: PackFunctionClientConfig,
-  request: CallRequest,
+/** Read one press's progress, answer, or file from the declared function stream. */
+export async function readPackFunction(
+  response: Response,
   progress: (fraction: number, text: string) => void,
-  signal: AbortSignal,
 ): Promise<CallAnswer> {
-  const body = JSON.stringify({
-    nodeType: request.nodeType,
-    function: request.function,
-    args: request.args.map(argToWire),
-    ...(request.download !== undefined ? { download: request.download } : { writes: request.writes ?? [] }),
-  })
-  const response = await (config.fetchFn ?? fetch)(`${config.baseUrl}${PACK_FUNCTION_ROUTE}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body,
-    signal,
-    redirect: 'error',
-  })
   if (!response.ok) {
     if (response.status === 429) return failed(PAUSED_MESSAGE)
-    const refusal = await response.json().catch(() => ({})) as Record<string, unknown>
-    return failed(refusal['message'])
+    const refusal = await requestFailure(response, 'envelope')
+    return failed(refusal.serverMessage)
   }
   if (response.body === null) return failed(undefined)
 

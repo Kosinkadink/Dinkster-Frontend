@@ -37,7 +37,7 @@ async function backend(page: Page, base: string, initial: string) {
         { id: 'pane-proof.kind', kind: 'widgetKind' }, { id: `pane-proof.view${version}`, kind: 'widgetView' },
       ] }],
     }] })
-    const path = new URL(route.request().url()).pathname
+    const path = decodeURIComponent(new URL(route.request().url()).pathname)
     if (path === `${base}/api/nodes`) return route.fulfill({ json: {
       schemaVersion: 1, epoch: 1, dinkster: { version: 'proof', schemaWire: 2 }, extensionSnapshotDigest: hash(body), nodes: {},
     } })
