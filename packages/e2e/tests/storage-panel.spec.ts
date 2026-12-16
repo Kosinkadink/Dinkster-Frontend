@@ -1,4 +1,18 @@
+import type { Page } from '@playwright/test'
 import { expect, nativeTest as test, waitForWorkspaceReady } from './fixtures.js'
+
+declare global {
+  interface Window {
+    storageReads?: number
+  }
+}
+
+// The scanning folders below keep the panel re-reading its places. An open
+// menu must still be open after the next read.
+const nextStorageRead = async (page: Page) => {
+  const seen = await page.evaluate(() => window.storageReads ?? 0)
+  await expect.poll(() => page.evaluate(() => window.storageReads ?? 0)).toBeGreaterThan(seen)
+}
 
 test('Storage keeps plain folder problems and logs the detail until retry succeeds', async ({ page }, testInfo) => {
   await page.goto('/')
@@ -61,7 +75,10 @@ test('Storage shows engine file and byte reading progress on model folders and m
     ]
     const location = { id: 'ComfyUI', path: '/home/kosin/ComfyUI/models', mode: 'read' as const, visibility: 'default-on' as const }
     const unused = { id: 'shared', path: '/network/projects/shared-models', mode: 'read' as const, visibility: 'opt-in' as const }
-    backend.connection.fetchMountSettings = async () => ({ mounts, outputMount: 'renders', mountChangesAllowed: true })
+    backend.connection.fetchMountSettings = async () => {
+      window.storageReads = (window.storageReads ?? 0) + 1
+      return { mounts, outputMount: 'renders', mountChangesAllowed: true }
+    }
     backend.connection.fetchMountLocations = async () => ({ mounts: [...mounts, { id: 'archive', path: '/home/kosin/comfy-vibe-station/lanes/retained-projects/source-footage/from-last-month/archive', mode: 'read', state: 'ready', entryCount: 37, folderSize: { status: 'available', files: 37, bytes: 4096, folder: 'archive' } }], importMount: 'input' })
     backend.connection.fetchModelSettings = async () => ({ settings: { version: 1, locations: [location, unused], downloadLocation: null },
       locations: [{ ...location, enabled: true, active: true, mounts: mounts.filter((row) => row.source === 'shared-models').map((row) => row.id) }, { ...unused, enabled: false, active: true, mounts: [] }], revision: 'reading-fixture', project: 'default', changesAllowed: true, restartRequired: false, pendingRemovals: [] })
@@ -106,6 +123,8 @@ test('Storage shows engine file and byte reading progress on model folders and m
   await panel.screenshot({ path: testInfo.outputPath('storage-model-open-dark.png') })
   await model.getByRole('button', { name: 'Actions for ComfyUI', exact: true }).click()
   await expect(page.getByRole('menuitem', { name: 'Edit model folder', exact: true })).toBeVisible()
+  await nextStorageRead(page)
+  await expect(page.getByRole('menuitem', { name: 'Edit model folder', exact: true })).toBeVisible()
   await page.screenshot({ path: testInfo.outputPath('storage-model-menu-dark.png') })
   await page.keyboard.press('Escape')
   await expect(toggle).toHaveAttribute('aria-expanded', 'true')
@@ -131,6 +150,7 @@ test('Storage shows engine file and byte reading progress on model folders and m
   await panel.screenshot({ path: testInfo.outputPath('storage-stop-using-dark.png') })
   await replacement.click()
   await expect(page.getByRole('option', { name: 'Choose a mount', exact: true })).toBeDisabled()
+  await nextStorageRead(page)
   await page.getByRole('option', { name: 'Inputs', exact: true }).click()
   await expect(stop).toBeEnabled()
   await page.route('**/api/mounts/projects/*', async (route) => {
