@@ -53,7 +53,7 @@ import {
   stableActorId,
   type CollabTransport,
 } from "../src/collab.js";
-import { APP_EDITOR_KIND } from "../src/editors.js";
+import { APP_EDITOR_KIND, isFrozenTab, isReadOnlyTab } from "../src/editors.js";
 import { flattenInvocation } from "../src/subgraph-lifecycle.js";
 import { prepareWorkflowApp } from "./fixtures/workflow-app.js";
 
@@ -1944,6 +1944,31 @@ describe("leave, end, and disposal", () => {
       }
     },
   );
+
+  it("a participant who may only view gets a read-only tab that follows the edit right", async () => {
+    const server = new FakeCollabServer();
+    const appA = makeApp(server);
+    const appB = makeApp(server);
+    expect(await appA.shareActiveTab()).toBeUndefined();
+    const sessionId = appA.collabFor(activeTab(appA).id)!.descriptor.sessionId;
+    expect(await appB.joinCollabSession(sessionId)).toBeUndefined();
+    const serverSession = [...server.sessions.values()][0]!;
+    const connectionB = [...serverSession.connections].at(-1)!;
+
+    connectionB.emit({ kind: "session-permissions", canEdit: false });
+    const viewer = activeTab(appB);
+    expect(isReadOnlyTab(viewer)).toBe(true);
+    // A viewer still sees the live workflow, not a run snapshot.
+    expect(isFrozenTab(viewer)).toBe(false);
+    expect(isReadOnlyTab(activeTab(appA))).toBe(false);
+    expect((await addNode(appB, viewer)).ok).toBe(false);
+    expect(appB.frozenEditRefusal.get()).toEqual({ tabId: viewer.id });
+    expect(serverSession.log).toHaveLength(0);
+
+    connectionB.emit({ kind: "session-permissions", canEdit: true });
+    expect(isReadOnlyTab(activeTab(appB))).toBe(false);
+    expect((await addNode(appB, activeTab(appB))).ok).toBe(true);
+  });
 
   it("leave keeps the current document as a local tab in place", async () => {
     const server = new FakeCollabServer();

@@ -282,6 +282,9 @@ export function CanvasHost(props: {
     });
   });
 
+  /** A refused edit on a tab that cannot change, told quietly where it happened. */
+  const readOnlyRefusal = (diagnostic: Diagnostic): boolean =>
+    diagnostic.code === "Frozen" || diagnostic.code === "session.viewOnly";
   const showGestureRefusal = (
     diagnostics: readonly Diagnostic[],
     wire?: {
@@ -292,7 +295,7 @@ export function CanvasHost(props: {
     const diagnostic = diagnostics[0];
     if (diagnostic === undefined) return;
     if (
-      diagnostic.code !== "Frozen" &&
+      !readOnlyRefusal(diagnostic) &&
       diagnostic.code !== "subgraph.extract.mixedSurfaces" &&
       diagnostic.code !== "replacement.unstable" &&
       diagnostic.code !== "compile.region.bypassUnsupported" &&
@@ -395,7 +398,7 @@ export function CanvasHost(props: {
   ): void => {
     const diagnostic = diagnostics[0];
     if (diagnostic === undefined) return;
-    if (diagnostic.code === "Frozen") {
+    if (readOnlyRefusal(diagnostic)) {
       showGestureRefusal(diagnostics);
       return;
     }
@@ -441,7 +444,9 @@ export function CanvasHost(props: {
       (attempt) => {
         if (attempt?.tabId === activeTabId()) {
           showGestureRefusal([
-            diag("info", "command", "Frozen", message("frozen.editHint")),
+            activeTab()?.viewOnly === true
+              ? diag("info", "command", "session.viewOnly", message("session.viewOnly"))
+              : diag("info", "command", "Frozen", message("frozen.editHint")),
           ]);
         }
       },
@@ -1978,7 +1983,7 @@ export function CanvasHost(props: {
   let zoomCanvasTo: ((scale: number) => void) | undefined;
   let fitCanvas: (() => void) | undefined;
 
-  const frozen = (): boolean => isReadOnlyTab(activeTab());
+  const readOnly = (): boolean => isReadOnlyTab(activeTab());
 
   createEffect(() => {
     tabs();
@@ -4767,7 +4772,7 @@ export function CanvasHost(props: {
                     id: "core.node.replace",
                     label: message("palette.replace.menu"),
                     icon: "arrow-left-right",
-                    disabled: tab.execution !== undefined,
+                    disabled: isReadOnlyTab(tab),
                     action: {
                       kind: "host" as const,
                       action: "replaceSelection",
@@ -4897,7 +4902,7 @@ export function CanvasHost(props: {
         tab.store.doc,
         tab.graphStack.get(),
         viewInstancePath(tab),
-        tab.execution !== undefined,
+        isReadOnlyTab(tab),
         target,
       );
       if (ancestorGroup !== undefined) resolvedGroups.push(ancestorGroup);
@@ -5255,7 +5260,7 @@ export function CanvasHost(props: {
         onLinkTypeRefused: (context) => {
           const tab = activeTab();
           const reg = tab && props.app.registryForTab(tab);
-          if (!tab || tab.execution !== undefined || !reg) return;
+          if (!tab || isReadOnlyTab(tab) || !reg) return;
           const graphId = currentGraphId(tab);
           const nodeId = tab.store.predictedNodeId(graphId);
           const document = tab.store.doc;
@@ -5359,7 +5364,7 @@ export function CanvasHost(props: {
             (answer) => typeof answer === "string",
           );
         },
-        frozen,
+        frozen: readOnly,
         dispatchOccurrenceMutation: (intention, pin) => {
           const tab = activeTab();
           const reg = tab ? props.app.registryForTab(tab) : undefined;
@@ -5723,7 +5728,7 @@ export function CanvasHost(props: {
         },
         onToolboxAction: (hit) => {
           const tab = activeTab();
-          if (!tab || frozen() || hit.button.disabled === true) return;
+          if (!tab || readOnly() || hit.button.disabled === true) return;
           const b = hit.button;
           if (
             b.reason !== undefined &&
@@ -6900,7 +6905,7 @@ export function CanvasHost(props: {
       if (target.kind === "minimize") {
         // A button, not a place: it acts on its node alone and keeps the selection.
         const tab = activeTab();
-        if (tab && !frozen()) toggleSelectedNodes(tab, [target.nodeId]);
+        if (tab && !readOnly()) toggleSelectedNodes(tab, [target.nodeId]);
         return;
       }
       const source = renderer.getScene();
@@ -7260,7 +7265,7 @@ export function CanvasHost(props: {
       (params: Json | undefined, m: OwnedMenuAnchor) => void
     > = {
       showButtonOnSubgraph: (params, m) => {
-        if (params === undefined || m.tab.execution !== undefined) return;
+        if (params === undefined || isReadOnlyTab(m.tab)) return;
         const reg = props.app.registryForTab(m.tab);
         if (reg === undefined) return;
         const before = m.tab.store.doc;
@@ -7290,7 +7295,7 @@ export function CanvasHost(props: {
         const target = captureLifecycleTarget(m.tab, m.graphId);
         const valid = () =>
           target.isCurrent() &&
-          m.tab.execution === undefined &&
+          !isReadOnlyTab(m.tab) &&
           m.tab.store.doc === before &&
           props.app.registryForTab(m.tab) === reg;
         const cancel = () => {
@@ -7335,7 +7340,7 @@ export function CanvasHost(props: {
         });
       },
       showOnAncestor: (params, m) => {
-        if (params === undefined || m.tab.execution !== undefined) return;
+        if (params === undefined || isReadOnlyTab(m.tab)) return;
         const reg = props.app.registryForTab(m.tab);
         if (reg === undefined) return;
         const before = m.tab.store.doc;
@@ -7371,7 +7376,7 @@ export function CanvasHost(props: {
         const target = captureLifecycleTarget(m.tab, m.graphId);
         const valid = () =>
           target.isCurrent() &&
-          m.tab.execution === undefined &&
+          !isReadOnlyTab(m.tab) &&
           m.tab.store.doc === before &&
           props.app.registryForTab(m.tab) === reg;
         const cancel = () => {
@@ -8314,7 +8319,7 @@ export function CanvasHost(props: {
       const valid =
         tab !== undefined &&
         activeTab() === tab &&
-        tab.execution === undefined &&
+        !isReadOnlyTab(tab) &&
         currentGraphId(tab) === graphId &&
         (tab.store.doc === owner.document ||
           (tab.store !== owner.tab.store &&
@@ -8393,7 +8398,7 @@ export function CanvasHost(props: {
                   icon: Undo2,
                   onSelect: () => {
                     if (
-                      tab.execution === undefined &&
+                      !isReadOnlyTab(tab) &&
                       tab.store === store &&
                       store.revision === revision &&
                       activeTab() === tab &&
@@ -10906,7 +10911,7 @@ export function CanvasHost(props: {
       // cached comparison compile of the CURRENT document proves the
       // producer's upstream recipe unchanged since the run (liveExactnessFor
       // gates + prompt-space comparison).
-      const frozen = isReadOnlyTab(tab);
+      const frozen = isFrozenTab(tab);
       const viewedPath = viewInstancePath(tab);
       const wouldRun = wouldRunFor(tab);
       closureRead = wouldRun;
@@ -13707,7 +13712,7 @@ export function CanvasHost(props: {
       const tab = activeTab();
       if (
         !tab ||
-        frozen() ||
+        readOnly() ||
         entry.install !== undefined ||
         entry.type === "__dinkster.reroute"
       ) {
@@ -13798,7 +13803,8 @@ export function CanvasHost(props: {
       if (externallyModalLocked()) return message("fileDrop.closeDialog");
       const tab = activeTab();
       if (tab === undefined) return message("fileDrop.noWorkflow");
-      if (isReadOnlyTab(tab)) return message("fileDrop.returnToWorkflow");
+      if (isFrozenTab(tab)) return message("fileDrop.returnToWorkflow");
+      if (isReadOnlyTab(tab)) return message("session.viewOnly");
       return undefined;
     };
 
@@ -15924,9 +15930,9 @@ export function CanvasHost(props: {
           <ProductRefusal
             data-testid="gesture-refusal-toast"
             data-refusal-id={refusal.id}
-            compact={refusal.diagnostic.code === "Frozen"}
+            compact={readOnlyRefusal(refusal.diagnostic)}
             balanced={refusal.input !== undefined}
-            role={refusal.diagnostic.code === "Frozen" ? "status" : "alert"}
+            role={readOnlyRefusal(refusal.diagnostic) ? "status" : "alert"}
             aria-description={refusal.diagnostic.accessibleDescription}
             messageMaxHeight={refusal.contentMaxHeight}
             onDismiss={() => dismissRefusal(true)}

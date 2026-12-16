@@ -1663,6 +1663,7 @@
   "collab.agentOwnerHarness": "run by {owner} ({harness})",
   "collab.proposal.unavailable": "Not available in this client",
   "collab.proposal.applied": "Applied",
+  "session.viewOnly": "You can view this shared workflow but not change it.",
   "command.backend.open": "Open machines",
   "command.edit.copy": "Copy selection",
   "command.edit.paste": "Paste",

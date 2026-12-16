@@ -1668,6 +1668,7 @@
   "collab.agentOwnerHarness": "由 {owner} 运行（{harness}）",
   "collab.proposal.unavailable": "此客户端不支持",
   "collab.proposal.applied": "已应用",
+  "session.viewOnly": "你可以查看此共享工作流，但不能修改。",
   "command.backend.open": "打开机器",
   "command.edit.copy": "复制选择",
   "command.edit.paste": "粘贴",

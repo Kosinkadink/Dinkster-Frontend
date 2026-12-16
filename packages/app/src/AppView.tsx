@@ -492,14 +492,14 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
     if (connection !== undefined) onCleanup(watchInputPreviewAvailability(previewLoader, connection))
   })
 
-  const frozen = (): boolean => isReadOnlyTab(activeTab())
+  const readOnly = (): boolean => isReadOnlyTab(activeTab())
 
   /**
    * Arrange mode shows the authoring tools (reorder, rename, remove); use
    * mode renders the clean form an app consumer sees. Frozen tabs are
    * always in use mode: their snapshot document cannot be arranged.
    */
-  const arrange = (): boolean => !frozen() && activeTab()?.appArrange === true
+  const arrange = (): boolean => !readOnly() && activeTab()?.appArrange === true
 
   const [containerWidth, setContainerWidth] = createSolidSignal(Number.POSITIVE_INFINITY)
   const [arrangeBreakpoint, setArrangeBreakpoint] = createSolidSignal<'desktop' | 'mobile'>('desktop')
@@ -1343,7 +1343,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
 
   const editableKinds = new Set(['INT', 'FLOAT', 'STRING', 'LIST', 'BOOLEAN', 'COLOR', 'COMBO', 'MULTI_COMBO', 'ASSET'])
   const editable = (row: Extract<ParamRow, { kind: 'live' }>): boolean =>
-    !frozen() &&
+    !readOnly() &&
     parameterValueEditable(row) &&
     row.spec !== undefined &&
     (editableKinds.has(row.spec.widgetType) || exposedEditorField(row.spec.widgetType))
@@ -1481,7 +1481,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
     })
     const commit = async (command: string, params: Json, stillWanted: () => boolean = () => true) => {
       const tab = activeTab()
-      if (!current || !stillWanted() || !tab || !arrange() || frozen() || pending()) return false
+      if (!current || !stillWanted() || !tab || !arrange() || readOnly() || pending()) return false
       const owner = generation
       const store = tab.store
       setPending(true)
@@ -1561,7 +1561,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
     const run = async (): Promise<void> => {
       const tab = activeTab()
       const scope = resolved().scope
-      if (tab === undefined || scope === undefined || frozen()) return
+      if (tab === undefined || scope === undefined || isFrozenTab(tab)) return
       const key = queueKey()
       setPendingQueues((current) => new Set([...current, key]))
       try {
@@ -1636,7 +1636,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
           class="app-layout-queue-button"
           data-testid="app-layout-queue-button"
           aria-describedby={stateId}
-          disabled={frozen() || resolved().scope === undefined || pendingQueues().has(queueKey())}
+          disabled={isFrozenTab(activeTab()) || resolved().scope === undefined || pendingQueues().has(queueKey())}
           onClick={() => void run()}
         >
           <Icon icon={Play} /> {queueProps.flow.item.label}
@@ -2567,7 +2567,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
             data-toggle=""
             data-testid="app-view-arrange-toggle"
             aria-pressed={arrange()}
-            disabled={frozen() || !activeTab()}
+            disabled={readOnly() || !activeTab()}
             onClick={() => {
               const tab = activeTab()
               if (tab) props.app.setTabAppArrange(tab.id, !arrange())
@@ -2578,7 +2578,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
           <Show when={!documentLayout()?.desktop.items.some((item) => item.kind === 'queue')}>
             <SharedProductButton intent="add"
               data-testid="app-view-queue"
-              disabled={frozen() || !activeTab()}
+              disabled={isFrozenTab(activeTab()) || !activeTab()}
               onClick={() => {
                 const tab = activeTab()
                 if (tab) void props.app.queue(tab)

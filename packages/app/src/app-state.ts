@@ -5360,7 +5360,7 @@ export class AppState {
           );
           for (const tab of this.tabs.get()) {
             if (
-              isReadOnlyTab(tab) ||
+              isFrozenTab(tab) ||
               this.backendForTab(tab).id !== id ||
               this.schemaDiagnosticsPending.has(tab.id)
             )
@@ -5370,7 +5370,7 @@ export class AppState {
             // its unresolved types once the upgrade lands.
             if (!this.pendingSchemaProcessing.has(tab.id))
               this.reportUnresolvedTypes(tab);
-            if (beforeRegistry !== undefined) {
+            if (beforeRegistry !== undefined && !isReadOnlyTab(tab)) {
               void this.applyNewExternalNumberFixes(tab, {
                 resolve: beforeRegistry.resolve,
               });
@@ -8225,13 +8225,18 @@ export class AppState {
           deferred.registry === registry)
       )
         continue;
-      if (isReadOnlyTab(tab)) {
+      if (isFrozenTab(tab)) {
         this.schemaDiagnosticsPending.delete(tab.id);
         continue;
       }
       if (this.workflowCatalogPending(tab) || registry === undefined) continue;
       this.schemaDiagnosticsPending.delete(tab.id);
       this.reportEnvironmentDrift(tab);
+      // A viewer reports what it finds; adjusting the document is its editors' job.
+      if (isReadOnlyTab(tab)) {
+        this.reportUnresolvedTypes(tab);
+        continue;
+      }
       const store = tab.store;
       const onlyNodes = initial ? undefined : new Set(deferred!.nodes);
       const rulesLoad =
@@ -8736,7 +8741,7 @@ export class AppState {
   setTabEditorKind(tabId: string, editorKind: string): void {
     editorKind = this.availableEditorKind(editorKind);
     const tab = this.tabs.get().find((t) => t.id === tabId);
-    if (!tab || isReadOnlyTab(tab) || tab.editorKind === editorKind) return;
+    if (!tab || isFrozenTab(tab) || tab.editorKind === editorKind) return;
     if (
       editorKind !== GLSL_EDITOR_KIND &&
       this.glslEditorTarget.get()?.tabId === tabId
@@ -9732,7 +9737,8 @@ export class AppState {
     origin: "edit" | "automatic" = "edit",
     yieldControl?: () => Promise<void>,
   ): CommandOutcome | Promise<CommandOutcome> {
-    if (isReadOnlyTab(tab) && !this.frozenPresentationCommand(invocation))
+    if (isReadOnlyTab(tab) &&
+          !(isFrozenTab(tab) && this.frozenPresentationCommand(invocation)))
       return this.refuseFrozenEdit(tab);
     if (origin === "edit")
       invocation = this.withListCountAnswers(tab, invocation);
@@ -9810,7 +9816,8 @@ export class AppState {
           tab.store !== store ||
           this.backendForTab(tab) !== backend ||
           backend?.registry.get() !== registry ||
-          (isReadOnlyTab(tab) && !this.frozenPresentationCommand(invocation)))
+          (isReadOnlyTab(tab) &&
+          !(isFrozenTab(tab) && this.frozenPresentationCommand(invocation))))
           ? {
               ok: false,
               diagnostics: [
@@ -11942,13 +11949,16 @@ export class AppState {
         session.doc,
       );
     }
-    const tab = this.makeTab(
+    const made = this.makeTab(
       session.doc,
       title,
       undefined,
       prior?.editorKind ?? GRAPH_EDITOR_KIND,
       session,
     );
+    const tab: Tab = session.canEdit.get()
+      ? made
+      : { ...made, viewOnly: true };
     if (
       prior !== undefined &&
       prior.graphStack.get().every((g) => session.doc.graphs[g] !== undefined)
@@ -11970,21 +11980,30 @@ export class AppState {
     );
     if (opts?.activate !== false) this.activeTabId.set(tab.id);
     const presence = new PresenceChannel(session, actorId);
-    // The session title is the shared tab's name: a rename by any
-    // participant renames the tab for everyone, with the effects of a rename.
-    const untitle = session.title.subscribe((shared) => {
-      const current = this.tabs
-        .get()
-        .find((candidate) => candidate.store === session);
-      if (
-        shared === undefined ||
-        current === undefined ||
-        current.title === shared ||
-        this.collabTabs.get().get(current.id)?.session !== session
-      )
-        return;
-      this.applyTabTitle(current, shared);
-    });
+    // The shared tab follows its session: the title is the tab's name (a
+    // rename by any participant renames it for everyone, with the effects of
+    // a rename), and a participant who may only view gets a read-only tab.
+    const follow = <V>(
+      signal: ReadonlySignal<V>,
+      apply: (current: Tab, value: V) => void,
+    ) =>
+      signal.subscribe((value) => {
+        const current = this.tabs.get().find((t) => t.store === session);
+        if (current && this.collabTabs.get().get(current.id)?.session === session)
+          apply(current, value);
+      });
+    const unfollow = [
+      follow(session.title, (current, shared) => {
+        if (shared !== undefined && current.title !== shared)
+          this.applyTabTitle(current, shared);
+      }),
+      follow(session.canEdit, (current, canEdit) => {
+        if ((current.viewOnly !== true) === canEdit) return;
+        const { viewOnly: _viewOnly, ...editable } = current;
+        const next: Tab = canEdit ? editable : { ...current, viewOnly: true };
+        this.tabs.update((list) => list.map((t) => (t === current ? next : t)));
+      }),
+    ];
     // A session that ends REMOTELY (session_closed, terminal error) never
     // passes through dropCollabFor's explicit dispose, which would leave the
     // channel's timers and listener running against a dead membership - so
@@ -11993,7 +12012,7 @@ export class AppState {
     const unwatch = session.status.subscribe((status) => {
       if (status === "closed" || status === "error") {
         unwatch();
-        untitle();
+        for (const stop of unfollow) stop();
         presence.dispose();
         // A session that settles closed REMOTELY (session_closed) falls
         // back local as in leave (docs/collaboration.md). The membership
@@ -12012,7 +12031,7 @@ export class AppState {
     const status = session.status.get(); // subscribe is not called on subscribe
     if (status === "closed" || status === "error") {
       unwatch();
-      untitle();
+      for (const stop of unfollow) stop();
       presence.dispose();
     }
     this.collabTabs.update((m) =>

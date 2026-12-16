@@ -27,9 +27,12 @@ export function isFrozenTab(tab: Tab | undefined): boolean {
   return tab !== undefined && (tab.execution !== undefined || tab.readOnlyDocument !== undefined)
 }
 
-/** A tab whose document cannot change here: every edit is refused. */
+/**
+ * A tab whose document cannot change here: a snapshot, or a shared tab whose
+ * participant may only view it. Every edit is refused.
+ */
 export function isReadOnlyTab(tab: Tab | undefined): boolean {
-  return isFrozenTab(tab)
+  return isFrozenTab(tab) || tab?.viewOnly === true
 }
 
 /** The built-in node-graph editor kind. */

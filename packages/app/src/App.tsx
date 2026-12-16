@@ -5420,7 +5420,8 @@ export function App(props: {
               return isPageTab(tab) ? "idle" : app.tabRunState(tab);
             }}
             isDirty={isDirty}
-            isFrozen={(tab) => !isPageTab(tab) && isReadOnlyTab(tab)}
+            isFrozen={(tab) => !isPageTab(tab) && isFrozenTab(tab)}
+            isReadOnly={(tab) => !isPageTab(tab) && isReadOnlyTab(tab)}
             tooltip={(tab) => {
               if (isPageTab(tab) || tab.execution === undefined)
                 return undefined;
@@ -5844,7 +5845,7 @@ export function App(props: {
                         paneGraphStack().length > 1
                       }
                       disabled={
-                        !paneActiveTab() || isReadOnlyTab(paneActiveTab())
+                        !paneActiveTab() || isFrozenTab(paneActiveTab())
                       }
                       activeView={paneEditorKind()}
                       appViewEnabled={appViewEnabled()}
