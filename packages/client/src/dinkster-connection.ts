@@ -29,6 +29,7 @@ import {
 } from "./credentials.js";
 import { requestWithDeadline } from "./request-deadline.js";
 import { engineApi, type EngineApi } from "./routes/index.js";
+import type { MountEntriesRequest } from "./routes/mounts.js";
 import { registryFetch } from "./registry-fetch.js";
 import { LocalUploadCapabilityController } from "./dinkster-local-upload.js";
 import {
@@ -214,7 +215,6 @@ import {
   type PackInstallResult,
   type AssetSelectionOption,
   type MountDescriptor,
-  type MountGrantOptions,
   type MountLocations,
   type AssetLocation,
   type MountSettings,
@@ -247,7 +247,6 @@ import {
   type LibraryProject,
   type FolderRemovalPreview,
   type ProjectRemoval,
-  type FolderDeletion,
   type ProjectDeletion,
   type AccountStatus,
   type LibraryRecord,
@@ -2519,12 +2518,7 @@ export class DinksterConnection {
     path: string,
     scope: string,
   ): Promise<MediaAssetRef | undefined> {
-    const res = await this.fetchFn(`${this.baseUrl}/api/mounts/resolve-path`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ path, scope, project: this.project ?? "default" }),
-    });
-    if (!res.ok) throw await requestFailure(res);
+    const res = await this.api.mounts.resolvePath(path, scope);
     const payload = await responsePayload(res);
     if (
       payload?.["status"] === "refused" &&
@@ -3151,18 +3145,12 @@ export class DinksterConnection {
       readonly cached?: MountSettings | undefined;
     },
   ): Promise<MountSettings> {
-    const query =
-      this.project && this.project !== "default"
-        ? `?${new URLSearchParams({ project: this.project })}`
-        : "";
     const conditional =
       options?.ifNoneMatch !== undefined && options.cached !== undefined;
-    const res = await this.fetchFn(`${this.baseUrl}/api/mounts${query}`, {
+    const res = await this.api.mounts.listMounts(
       signal,
-      ...(conditional
-        ? { headers: { "If-None-Match": options.ifNoneMatch! } }
-        : {}),
-    });
+      conditional ? options.ifNoneMatch : undefined,
+    );
     if (conditional && res.status === 304) {
       this.lastMountSettingsEtag =
         res.headers.get("etag") ??
@@ -3338,16 +3326,9 @@ export class DinksterConnection {
     digest: string,
     signal?: AbortSignal,
   ): Promise<readonly AssetLocation[]> {
-    const query = new URLSearchParams({
-      digest,
-      scope: "local",
-      project: this.project ?? "default",
+    const res = await this.api.mounts.locations({
+      digest, ...(signal === undefined ? {} : { signal }),
     });
-    const res = await this.fetchFn(
-      `${this.baseUrl}/api/mounts/locations?${query}`,
-      signal === undefined ? undefined : { signal },
-    );
-    if (!res.ok) throw await requestFailure(res);
     const payload = (await res.json()) as { locations?: unknown };
     if (!Array.isArray(payload.locations))
       throw new Error("GET asset locations: malformed response");
@@ -3364,15 +3345,9 @@ export class DinksterConnection {
     const unique = [...new Set(digests)];
     const result = new Map<string, readonly AssetLocation[]>();
     if (unique.length === 0) return result;
-    const project = this.project ?? "default";
     for (let offset = 0; offset < unique.length; offset += 500) {
       const chunk = unique.slice(offset, offset + 500);
-      const res = await this.fetchFn(`${this.baseUrl}/api/mounts/locations`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ digests: chunk, scope: "local", project }),
-        ...(signal === undefined ? {} : { signal }),
-      });
+      const res = await this.api.mounts.batchLocations(chunk, signal);
       if (res.status === 404 || res.status === 405) {
         await Promise.all(
           chunk.map(async (digest) => {
@@ -3421,11 +3396,9 @@ export class DinksterConnection {
     return this.readFolderMetadata(
       `folder-removals:${id ?? ""}`,
       async (signal) => {
-        const res = await this.fetchFn(
-          `${this.baseUrl}/api/mounts/${id === undefined ? "" : `${encodeURIComponent(id)}/`}removal`,
-          { cache: "no-store", signal },
-        );
-        if (!res.ok) throw await requestFailure(res);
+        const res = await (id === undefined
+          ? this.api.mounts.removals(signal)
+          : this.api.mounts.removal(id, signal));
         const raw = (await res.json()) as {
           folders?: unknown;
           revision?: unknown;
@@ -3445,56 +3418,6 @@ export class DinksterConnection {
     );
   }
 
-  async deleteFolder(
-    id: string,
-    revision: number,
-    confirmation?: string,
-  ): Promise<FolderDeletion> {
-    const res = await this.fetchFn(
-      `${this.baseUrl}/api/mounts/${encodeURIComponent(id)}/removal`,
-      {
-        method: "DELETE",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          revision,
-          ...(confirmation === undefined ? {} : { confirmation }),
-        }),
-      },
-    );
-    if (!res.ok) throw await requestFailure(res);
-    const raw = (await res.json()) as FolderDeletion | null;
-    if (
-      !raw ||
-      typeof raw.removed !== "boolean" ||
-      !Number.isSafeInteger(raw.remainingFiles) ||
-      raw.remainingFiles < 0
-    )
-      throw new Error("Malformed folder deletion result");
-    this.invalidateMountSettings();
-    return raw;
-  }
-
-  async forgetFolder(
-    id: string,
-    revision: number,
-    location?: string,
-  ): Promise<FolderDeletion> {
-    const res = await this.fetchFn(
-      `${this.baseUrl}/api/mounts/${encodeURIComponent(id)}/removal`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          revision,
-          ...(location === undefined ? {} : { location }),
-        }),
-      },
-    );
-    if (!res.ok) throw await requestFailure(res);
-    this.invalidateMountSettings();
-    return { removed: true, remainingFiles: 0 };
-  }
-
   async fetchMountLocations(options?: {
     readonly ifNoneMatch?: string | undefined;
     readonly cached?: MountLocations | undefined;
@@ -3511,21 +3434,12 @@ export class DinksterConnection {
       readonly cached?: MountLocations | undefined;
     },
   ): Promise<MountLocations> {
-    const query =
-      this.project && this.project !== "default"
-        ? `?${new URLSearchParams({ project: this.project })}`
-        : "";
     const conditional =
       options?.ifNoneMatch !== undefined && options.cached !== undefined;
-    const res = await this.fetchFn(
-      `${this.baseUrl}/api/mounts/locations${query}`,
-      {
-        signal,
-        ...(conditional
-          ? { headers: { "If-None-Match": options.ifNoneMatch! } }
-          : {}),
-      },
-    );
+    const res = await this.api.mounts.locations({
+      signal,
+      ...(conditional ? { ifNoneMatch: options.ifNoneMatch! } : {}),
+    });
     if (conditional && res.status === 304) {
       this.lastMountLocationsEtag =
         res.headers.get("etag") ??
@@ -3625,37 +3539,6 @@ export class DinksterConnection {
     };
   }
 
-  /** `inputMount` names the folder files added to this project are copied to; omitted keeps it. */
-  async updateProjectFolders(
-    mounts: readonly string[],
-    outputMount: string | null,
-    inputMount?: string,
-  ): Promise<void> {
-    const res = await this.fetchFn(
-      `${this.baseUrl}/api/mounts/projects/${encodeURIComponent(this.project ?? "default")}`,
-      {
-        method: "PUT",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          mounts,
-          outputMount,
-          ...(inputMount === undefined ? {} : { inputMount }),
-        }),
-      },
-    );
-    if (!res.ok) throw await requestFailure(res, "error");
-    this.invalidateMountSettings();
-  }
-
-  async retryMount(id: string): Promise<void> {
-    const res = await this.fetchFn(
-      `${this.baseUrl}/api/mounts/${encodeURIComponent(id)}/retry`,
-      { method: "POST" },
-    );
-    if (!res.ok) throw await requestFailure(res);
-    this.invalidateMountSettings();
-  }
-
   async listMounts(): Promise<readonly MountDescriptor[]> {
     return (await this.fetchMountSettings()).mounts;
   }
@@ -3722,76 +3605,14 @@ export class DinksterConnection {
   async selectOutputMount(id: string): Promise<void> {
     const settings = await this.fetchMountSettings();
     if (this.project === undefined || this.project === "default") {
-      const res = await this.fetchFn(`${this.baseUrl}/api/mounts/output`, {
-        method: "PUT",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ id }),
-      });
-      if (!res.ok) throw await requestFailure(res, "error");
-      this.invalidateMountSettings();
+      await this.api.mounts.output(id);
     }
     // Folder ordering can already have pinned the default project's output.
     // Keep that override in sync with the persisted library default.
-    await this.updateProjectFolders(
+    await this.api.mounts.project(
       settings.mounts.map((mount) => mount.id),
       id,
     );
-  }
-
-  async addMount(
-    id: string,
-    path: string,
-    mode: "read" | "readwrite" = "read",
-    options: MountGrantOptions = {},
-  ): Promise<MountDescriptor> {
-    const res = await this.fetchFn(`${this.baseUrl}/api/mounts`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        id,
-        path,
-        mode,
-        ...(this.project !== undefined ? { project: this.project } : {}),
-        ...options,
-      }),
-    });
-    if (!res.ok) throw await requestFailure(res, "error");
-    const value = (await res.json()) as Record<string, unknown>;
-    if (
-      typeof value["id"] !== "string" ||
-      (value["mode"] !== "read" && value["mode"] !== "readwrite") ||
-      typeof value["state"] !== "string"
-    )
-      throw new Error("POST /api/mounts: malformed response");
-    this.invalidateMountSettings();
-    return value as unknown as MountDescriptor;
-  }
-
-  async updateMountAccess(
-    id: string,
-    mode: "read" | "readwrite",
-    revision: string,
-  ): Promise<void> {
-    const query = new URLSearchParams({ project: this.project ?? "default" });
-    const res = await this.fetchFn(
-      `${this.baseUrl}/api/mounts/${encodeURIComponent(id)}/access?${query}`,
-      {
-        method: "PUT",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ mode, revision }),
-      },
-    );
-    if (!res.ok) throw await requestFailure(res, "error");
-    this.invalidateMountSettings();
-  }
-
-  async removeMount(id: string): Promise<void> {
-    const res = await this.fetchFn(
-      `${this.baseUrl}/api/mounts/${encodeURIComponent(id)}`,
-      { method: "DELETE" },
-    );
-    if (!res.ok) throw await requestFailure(res);
-    this.invalidateMountSettings();
   }
 
   /**
@@ -3801,40 +3622,12 @@ export class DinksterConnection {
    */
   async listMountEntries(
     mountId: string | undefined,
-    req: {
-      readonly mountIds?: readonly string[];
-      readonly q?: string;
-      readonly path?: string;
-      readonly recursive?: boolean;
-      readonly sort?: "path" | "name" | "newest";
-      readonly cursor?: string;
-      readonly limit?: number;
-      readonly kind?: string;
-      readonly folders?: boolean;
-      readonly signal?: AbortSignal;
-    } = {},
+    req: MountEntriesRequest = {},
   ): Promise<MountEntryPage> {
     if (req.mountIds?.length === 0) return { entries: [], total: 0 };
-    const params = new URLSearchParams({ project: this.project ?? "default" });
-    for (const id of req.mountIds ?? []) params.append("mount", id);
-    if (req.q) params.set("q", req.q);
-    if (req.path !== undefined) params.set("path", req.path);
-    if (req.recursive !== undefined)
-      params.set("recursive", req.recursive ? "true" : "false");
-    if (req.sort !== undefined) params.set("sort", req.sort);
-    if (req.cursor) params.set("cursor", req.cursor);
-    if (req.limit !== undefined) params.set("limit", String(req.limit));
-    if (req.kind) params.set("kind", req.kind);
-    if (req.folders === true) params.set("folders", "true");
-    const route =
-      mountId === undefined
-        ? "/api/mounts/entries"
-        : `/api/mounts/${encodeURIComponent(mountId)}/entries`;
-    const res = await this.fetchFn(
-      `${this.baseUrl}${route}?${params}`,
-      req.signal !== undefined ? { signal: req.signal } : undefined,
-    );
-    if (!res.ok) throw await requestFailure(res);
+    const res = await (mountId === undefined
+      ? this.api.mounts.entries(req)
+      : this.api.mounts.mountEntries(mountId, req));
     const payload = (await res.json()) as {
       entries?: unknown;
       folders?: unknown;
@@ -3888,14 +3681,7 @@ export class DinksterConnection {
     mountId: string,
     path = "",
   ): Promise<readonly MountFolderEntry[]> {
-    const params = new URLSearchParams({
-      path,
-      project: this.project ?? "default",
-    });
-    const res = await this.fetchFn(
-      `${this.baseUrl}/api/mounts/${encodeURIComponent(mountId)}/list?${params}`,
-    );
-    if (!res.ok) throw await requestFailure(res);
+    const res = await this.api.mounts.folder(mountId, path);
     const payload = (await res.json()) as { entries?: unknown };
     return Array.isArray(payload.entries)
       ? payload.entries.flatMap((value): MountFolderEntry[] => {

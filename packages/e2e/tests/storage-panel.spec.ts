@@ -29,7 +29,7 @@ test('Storage keeps plain folder problems and logs the detail until retry succee
     backend.connection.fetchMountSettings = async () => ({ mounts, mountChangesAllowed: true })
     backend.connection.fetchMountLocations = async () => ({ mounts })
     backend.connection.fetchModelSettings = async () => ({ settings: { version: 1, locations: [location], downloadLocation: null }, locations: [{ ...location, enabled: true, active: true, mounts: ['models-lora'] }], revision: 'failed-fixture', project: 'default', changesAllowed: true, restartRequired: false, pendingRemovals: [] })
-    backend.connection.retryMount = async (id) => { mounts = mounts.map((row) => row.id === id ? { ...row, state: 'ready', error: '' } : row) }
+    backend.connection.api.mounts.retry = async (id) => { mounts = mounts.map((row) => row.id === id ? { ...row, state: 'ready', error: '' } : row) }
   })
   await page.getByTestId('storage-sidebar-toggle').click()
   const panel = page.getByTestId('storage-panel')

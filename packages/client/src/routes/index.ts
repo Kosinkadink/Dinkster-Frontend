@@ -10,6 +10,7 @@ import { IdentityRoutes } from './identity.js'
 import { ExecutionRoutes } from './execution.js'
 import { CollabRoutes } from './collab.js'
 import { ModelsRoutes, type ModelsContext } from './models.js'
+import { MountsRoutes } from './mounts.js'
 import { SupervisorRoutes } from './supervisor.js'
 import { HomeRoutes } from './home.js'
 import { FoldersRoutes } from './folders.js'
@@ -24,6 +25,7 @@ export {
   IdentityRoutes,
   ExecutionRoutes,
   ModelsRoutes,
+  MountsRoutes,
   SupervisorRoutes,
   CollabRoutes,
   HomeRoutes,
@@ -38,6 +40,7 @@ export interface EngineApi {
   readonly identity: IdentityRoutes
   readonly memory: MemoryRoutes
   readonly models: ModelsRoutes
+  readonly mounts: MountsRoutes
   readonly runtimeSettings: RuntimeSettingsRoutes
 }
 
@@ -54,6 +57,7 @@ export function engineApi(
     identity: new IdentityRoutes(transport, onAccountStatus, onSecretChanged),
     memory: new MemoryRoutes(transport, principal),
     models: new ModelsRoutes(models),
+    mounts: new MountsRoutes(models),
     runtimeSettings: new RuntimeSettingsRoutes(transport),
   } satisfies { readonly [A in EngineArea]: RouteMethods<A> }
 }

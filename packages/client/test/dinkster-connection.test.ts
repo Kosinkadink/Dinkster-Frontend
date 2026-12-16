@@ -2797,10 +2797,29 @@ describe("shared model management", () => {
 });
 
 describe("mount listing decode", () => {
+  it("deletes a folder with revision and confirmation in the query and no body", async () => {
+    const requests: { url: URL; body: BodyInit | null | undefined; method: string | undefined }[] = [];
+    const connection = new DinksterConnection({
+      id: C0,
+      baseUrl: "https://engine.example/native",
+      clientId: "test",
+      fetchFn: async (url, init) => {
+        requests.push({ url: new URL(url), body: init?.body, method: init?.method });
+        return jsonResponse(200, { removed: true, remainingFiles: 0 });
+      },
+    });
+    expect(await connection.api.mounts.deleteFolder("output / extra", 0, "remove + files")).toEqual({ removed: true, remainingFiles: 0 });
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.method).toBe("DELETE");
+    expect(requests[0]?.url.pathname).toBe("/native/api/mounts/output%20%2F%20extra/removal");
+    expect(Object.fromEntries(requests[0]!.url.searchParams)).toEqual({ revision: "0", confirmation: "remove + files" });
+    expect(requests[0]?.body).toBeUndefined();
+  });
+
   it.each([
     [
-      { error: "not a directory: /archive/plates" },
-      "not a directory: /archive/plates",
+      { error: "mount-directory-missing", message: "Not a directory: /archive/plates." },
+      "Not a directory: /archive/plates.",
     ],
     [{ error: { message: "not a supported refusal" } }, undefined],
   ])(
@@ -2813,7 +2832,7 @@ describe("mount listing decode", () => {
         fetchFn: async () => jsonResponse(400, body),
       });
       await expect(
-        connection.addMount("plates", "/archive/plates", "readwrite"),
+        connection.api.mounts.add("plates", "/archive/plates", "readwrite"),
       ).rejects.toMatchObject({ status: 400, serverMessage: expected });
     },
   );
@@ -2857,7 +2876,8 @@ describe("mount listing decode", () => {
             body: JSON.parse(String(init.body)),
           });
           return jsonResponse(409, {
-            error: "Mount settings changed. Refresh and try again.",
+            error: "stale-mount-revision",
+            message: "Mount settings changed; refresh before saving.",
           });
         }
         return String(url).includes("/locations")
@@ -2877,10 +2897,10 @@ describe("mount listing decode", () => {
       (await connection.fetchMountLocations()).activeMounts?.[0]?.saveError,
     ).toBe(mount.saveError);
     await expect(
-      connection.updateMountAccess("plates", "read", settings.revision!),
+      connection.api.mounts.access("plates", "read", settings.revision!),
     ).rejects.toMatchObject({
       status: 409,
-      serverMessage: "Mount settings changed. Refresh and try again.",
+      serverMessage: "Mount settings changed; refresh before saving.",
     });
     expect(requests).toEqual([
       {
@@ -3282,7 +3302,8 @@ describe("mount listing decode", () => {
           requests.push({ url: String(url), ...(init ? { init } : {}) });
           if (refused && init?.method === "PUT")
             return jsonResponse(409, {
-              error: "Cannot save here: Permission denied",
+              error: "mount-not-writable",
+              message: "Cannot save here: Permission denied",
             });
           return jsonResponse(200, {
             mounts: [{ id: "renders", mode: "readwrite", state: "ready" }],
@@ -3297,7 +3318,7 @@ describe("mount listing decode", () => {
       expect(requests).toEqual([
         {
           url: `http://native/api/mounts${project === "film" ? "?project=film" : ""}`,
-          init: { signal: expect.any(AbortSignal) },
+          init: { method: "GET", signal: expect.any(AbortSignal) },
         },
         ...(project === "film"
           ? []
@@ -3306,7 +3327,7 @@ describe("mount listing decode", () => {
                 url: "http://native/api/mounts/output",
                 init: {
                   method: "PUT",
-                  headers: { "content-type": "application/json" },
+                  headers: { "Content-Type": "application/json" },
                   body: JSON.stringify({ id: "renders" }),
                 },
               },
@@ -3315,7 +3336,7 @@ describe("mount listing decode", () => {
           url: `http://native/api/mounts/projects/${project ?? "default"}`,
           init: {
             method: "PUT",
-            headers: { "content-type": "application/json" },
+            headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
               mounts: ["renders"],
               outputMount: "renders",

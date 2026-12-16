@@ -149,8 +149,8 @@ it('offers disk cleanup only for available made folders, guards use and access, 
           return Response.json({ removed: true, remainingFiles: 0 })
         }
         if (init?.method !== 'DELETE') return Response.json({ folders, revision })
-        const body = JSON.parse(String(init.body))
-        if (!folder || folder.usedBy.length || !folder.writable || body.revision !== revision ||
+        const query = new URL(url).searchParams
+        if (!folder || folder.usedBy.length || !folder.writable || Number(query.get('revision')) !== revision ||
           !folder.createdByProject) return Response.json({ error: 'Not approved' }, { status: 409 })
         if (partial) return Response.json({ removed: false, remainingFiles: 3 })
         folders = folders.filter((row) => row !== folder)
@@ -596,12 +596,12 @@ it('groups matching child failures, preserves root and Mount warnings and retrie
   let finishInspection!: () => void
   const inspection = new Promise<void>((resolve) => { finishInspection = resolve })
   disposers.push(() => finishInspection())
-  const connection = { status: createCoreSignal('connected'), principalGeneration: createCoreSignal(0), folderRemovals: async () => { await inspection; return { folders: [], revision: 1 } }, fetchMountSettings: async () => ({ mounts, mountChangesAllowed: true }), fetchMountLocations: async () => ({ mounts }), api: { models: { locationChildren: async () => ({ children: { status: 'available', entries: [] }, knownKinds: [] }) } }, fetchModelSettings: async () => ({ settings: { version: 1, locations: [location, studio, portraits], downloadLocation: null }, locations: [
+  const connection = { status: createCoreSignal('connected'), principalGeneration: createCoreSignal(0), folderRemovals: async () => { await inspection; return { folders: [], revision: 1 } }, fetchMountSettings: async () => ({ mounts, mountChangesAllowed: true }), fetchMountLocations: async () => ({ mounts }), api: { mounts: { retry: async (id: string) => { retried.push(id); mounts = mounts.map((row) => row.id === id ? { ...row, state: 'ready', error: '' } : row) } }, models: { locationChildren: async () => ({ children: { status: 'available', entries: [] }, knownKinds: [] }) } }, fetchModelSettings: async () => ({ settings: { version: 1, locations: [location, studio, portraits], downloadLocation: null }, locations: [
       { ...location, enabled: true, active: true, mounts: ['models-lora', 'models-vae'],
         ...(mounts.some((row) => row.id.startsWith('models-') && row.state === 'failed') ? { readError: 'model root unavailable' } : {}) },
       { ...studio, enabled: true, active: true, mounts: ['studio-lora', 'studio-vae', 'studio-clip'] },
       { ...portraits, enabled: true, active: true, mounts: ['portraits-checkpoint'] },
-    ], changesAllowed: true }), onMountsChanged: (listener: () => void) => { mountsChanged = listener; return () => {} }, retryMount: async (id: string) => { retried.push(id); mounts = mounts.map((row) => row.id === id ? { ...row, state: 'ready', error: '' } : row) } } as unknown as DinksterConnection
+    ], changesAllowed: true }), onMountsChanged: (listener: () => void) => { mountsChanged = listener; return () => {} } } as unknown as DinksterConnection
   const root = document.createElement('div'); document.body.append(root)
   const app = new AppState()
   const backend = app.backends.get()[0]!
@@ -741,12 +741,12 @@ it.each([true, false])('keeps a refused mount form and adds with saving allowed:
     fetchMountLocations: async () => ({ mounts }),
     fetchModelSettings: async () => ({ locations: [], settings: { locations: [] }, changesAllowed: true }),
     onMountsChanged: () => () => {},
-    addMount: async (id: string, path: string, mode: 'read' | 'readwrite') => {
+    api: { mounts: { add: async (id: string, path: string, mode: 'read' | 'readwrite') => {
       if (refused) throw new RequestFailure('POST', '/api/mounts', 400, 'Folder cannot be written to')
       const mount: MountDescriptor = { id, path, mode, state: 'ready' }
       mounts.push(mount)
       return mount
-    },
+    } } },
   } as unknown as DinksterConnection
   const root = document.createElement('div'); document.body.append(root)
   disposers.push(render(() => <StorageFolders connection={connection} backendUrl="" onOpenAssets={() => {}} />, root))
@@ -865,10 +865,10 @@ it('groups model grants under one folder and switches project membership without
     revision: 'revision', project: 'default', changesAllowed: true, restartRequired: false, pendingRemovals: [],
   }
   let refuseRemoval = true
-  const connection = { principalGeneration: createCoreSignal(0), fetchMountSettings: async () => settings, fetchMountLocations: async () => ({ mounts: all }), api: { models: { locationChildren: async () => ({ children: { status: 'unavailable' } }) } }, fetchModelSettings: async () => models, onMountsChanged: () => () => {}, updateProjectFolders: async (ids: readonly string[], output: string) => {
+  const connection = { principalGeneration: createCoreSignal(0), fetchMountSettings: async () => settings, fetchMountLocations: async () => ({ mounts: all }), fetchModelSettings: async () => models, onMountsChanged: () => () => {}, api: { models: { locationChildren: async () => ({ children: { status: 'unavailable' } }) }, mounts: { project: async (ids: readonly string[], output: string) => {
       if (!ids.includes('plates') && refuseRemoval) throw new RequestFailure('PUT', '/api/projects/default/folders', 503, 'Folder changes are temporarily unavailable.')
       settings = { mounts: ids.map((id) => all.find((row) => row.id === id)!), outputMount: output, mountChangesAllowed: true }
-    } } as unknown as DinksterConnection
+    } } } } as unknown as DinksterConnection
   const root = document.createElement('div'); document.body.append(root)
   const opened: string[] = []
   const assetsOpened: string[] = []
@@ -1061,13 +1061,13 @@ it('changes mount saving access, requires a usable replacement and preserves a r
     fetchModelSettings: async () => { await holdRefresh?.(); return { locations: [], settings: { locations: [] }, changesAllowed: true } },
     onMountsChanged: (callback: () => void) => { mountsChanged = callback; return () => {} },
     selectOutputMount: async (id: string) => { outputMount = id; revision = 'replacement' },
-    retryMount: async () => {},
-    updateMountAccess: async (id: string, mode: 'read' | 'readwrite', expected: string) => {
+    api: { mounts: { retry: async () => {},
+    access: async (id: string, mode: 'read' | 'readwrite', expected: string) => {
       if (expected !== revision || refused) throw new RequestFailure('PUT', '/api/mounts/access', 409, 'Configuration changed')
       if (id === outputMount && mode === 'read') throw new Error('Choose a replacement first')
       mounts = mounts.map((row) => row.id === id ? { ...row, mode } : row)
       revision = 'changed'
-    },
+    } } },
   } as unknown as DinksterConnection
   const root = document.createElement('div'); document.body.append(root)
   disposers.push(render(() => <StorageFolders connection={connection} backendUrl="" onOpenAssets={() => {}} />, root))
@@ -1179,7 +1179,7 @@ it('orders places in the Order view: the downloads folder stays first, and only 
     revision: locations.map((row) => row.id).join(), changesAllowed: true,
   })
   const saved: string[] = []
-  const connection = { principalGeneration: createCoreSignal(0), fetchMountSettings: async () => ({ mounts, outputMount: 'alpha', mountChangesAllowed: true }), fetchMountLocations: async () => ({ mounts }), fetchModelSettings: async () => state(), onMountsChanged: () => () => {}, updateProjectFolders: async (ids: readonly string[]) => { mounts = ids.map((id) => mounts.find((mount) => mount.id === id)!) }, api: { models: { saveSettings: async (settings: { locations: typeof locations }, revision: string) => {
+  const connection = { principalGeneration: createCoreSignal(0), fetchMountSettings: async () => ({ mounts, outputMount: 'alpha', mountChangesAllowed: true }), fetchMountLocations: async () => ({ mounts }), fetchModelSettings: async () => state(), onMountsChanged: () => () => {}, api: { mounts: { project: async (ids: readonly string[]) => { mounts = ids.map((id) => mounts.find((mount) => mount.id === id)!) } }, models: { saveSettings: async (settings: { locations: typeof locations }, revision: string) => {
       saved.push(revision)
       locations = settings.locations
       return state()
@@ -1231,7 +1231,7 @@ it('keeps a pending folder removal visible when edit controls are activated', as
     fetchMountLocations: async () => ({ mounts }),
     fetchModelSettings: async () => ({ settings: { locations: [] }, locations: [], changesAllowed: true }),
     onMountsChanged: () => () => {},
-    updateProjectFolders: async () => gate,
+    api: { mounts: { project: async () => gate } },
   } as unknown as DinksterConnection
   const root = document.createElement('div'); document.body.append(root)
   disposers.push(render(() => <StorageFolders connection={connection} backendUrl="" onOpenAssets={() => {}} />, root))
