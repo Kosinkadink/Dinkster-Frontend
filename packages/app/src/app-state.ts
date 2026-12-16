@@ -4,7 +4,7 @@ import { desktopSaveBridge } from "./desktop-bridge.js"
 import { adjustmentKeys, adjustmentUndoReplay, adjustmentWiresSurvive, holdsRecorded, pathsOverlap } from "./adjustment-replay.js"
 import { answerListCountValueEdits } from "./list-count-offers.js"
 import { shapePairEdit } from "./shape-pair-edit.js"
-import { regionsSwitchEdit } from "./regions-edit.js"
+import { amendEdit } from "./editors/edit-amenders.js"
 import { DUPLICATE_WORKFLOW_NAME, lowestFreeName, savedDocumentNames } from "./document-names.js"
 import { isLibraryPauseError, isLibraryPauseErrorText, type HomeRecovery } from "./home-recovery.js"
 import { buildAssetMissing, installBuildAssetFailureListeners } from "./shell-route.js"
@@ -9890,39 +9890,24 @@ export class AppState {
     reportFailure = (diagnostics: readonly Diagnostic[]) =>
       this.problems.report(tab.id, diagnostics),
   ): CommandOutcome | Promise<CommandOutcome> {
-    const regions = isReadOnlyTab(tab)
+    // An editor on a changed node may add its own command to the edit.
+    const amended = isReadOnlyTab(tab)
       ? undefined
-      : regionsSwitchEdit(this, tab, invocation);
+      : amendEdit(this, tab, invocation);
     const result =
-      regions === undefined
+      amended === undefined
         ? this.dispatchEditorEditTo(tab, invocation, reportFailure)
-        : regions
-            .then((combined) => {
-              if (combined !== undefined)
-                return this.dispatchEditorEditTo(tab, combined, reportFailure);
-              const diagnostics = [
-                diag(
-                  "error",
-                  "command",
-                  "regions.editChanged",
-                  t("inNodeRegions.editChanged"),
-                ),
-              ];
-              reportFailure(diagnostics);
-              return { ok: false as const, diagnostics };
-            })
-            .catch(() => {
-              const diagnostics = [
-                diag(
-                  "error",
-                  "command",
-                  "regions.readFailed",
-                  t("inNodeRegions.readFailed"),
-                ),
-              ];
-              reportFailure(diagnostics);
-              return { ok: false as const, diagnostics };
-            });
+        : amended.then((outcome) => {
+            if (outcome.ok)
+              return this.dispatchEditorEditTo(
+                tab,
+                outcome.invocation,
+                reportFailure,
+              );
+            const diagnostics = [outcome.diagnostic];
+            reportFailure(diagnostics);
+            return { ok: false as const, diagnostics };
+          });
     const remember = (outcome: CommandOutcome): CommandOutcome => {
       if (outcome.ok) this.rememberNumberEdit(tab, invocation);
       return outcome;
