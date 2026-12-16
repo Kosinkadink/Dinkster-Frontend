@@ -1,3 +1,4 @@
+import { LIBRARY_STORAGE_READING_ID } from '@dinkster/core/display-tokens'
 import {
   createEffect,
   createMemo,
@@ -356,15 +357,15 @@ export function LibraryStorageSettings(props: {
           })}
           copyIdLabel={message("runtimeSettings.page.copyId")}
           onReset={() => {}}
-          onCopyId={() => props.onCopyId?.("library-storage-reading")}
+          onCopyId={() => props.onCopyId?.(LIBRARY_STORAGE_READING_ID)}
           menuItems={
             props.onCopyId
               ? [
                   {
                     label: message("runtimeSettings.page.copyId"),
-                    description: "library-storage-reading",
+                    description: LIBRARY_STORAGE_READING_ID,
                     copy: true,
-                    onSelect: () => props.onCopyId?.("library-storage-reading"),
+                    onSelect: () => props.onCopyId?.(LIBRARY_STORAGE_READING_ID),
                   },
                 ]
               : []

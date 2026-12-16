@@ -1,3 +1,4 @@
+import { PLUS_SIGN } from '@dinkster/core/display-tokens'
 import {
   createEffect,
   createMemo,
@@ -1097,7 +1098,7 @@ export function createRunsView(host: RunsViewHost) {
                           role="list"
                           aria-label={
                             group().backend?.label ??
-                            `${id} removed machine executions`
+                            message("runs.machine.removedExecutions", { id })
                           }
                         >
                           <Show
@@ -1119,7 +1120,7 @@ export function createRunsView(host: RunsViewHost) {
                               }
                             >
                               {group().backend?.label ??
-                                `${id} - machine removed or disconnected`}
+                                message("runs.machine.removedOrDisconnected", { id })}
                             </h3>
                           </Show>
                           <RunList
@@ -1323,7 +1324,7 @@ function Outputs(props: {
       <div
         class="outputs runs-output-thumbnails"
         data-chosen="true"
-        aria-label={`${images().length} execution images`}
+        aria-label={message("runs.outputs.imageCount", { count: images().length })}
       >
         <For
           each={imageGroups()}
@@ -1361,7 +1362,7 @@ function Outputs(props: {
                       <ProductButton
                         type="button"
                         class="output-thumbnail"
-                        aria-label={`Open ${executedImageLabel(image, index, images().length)}`}
+                        aria-label={message("runs.outputs.openImage", { image: executedImageLabel(image, index, images().length) })}
                         onClick={(event) => {
                           event.stopPropagation();
                           setViewerIndex(index);
@@ -1400,7 +1401,7 @@ function Outputs(props: {
               setViewerIndex(4);
             }}
           >
-            +{images().length - 4}
+            {PLUS_SIGN}{images().length - 4}
           </ProductButton>
         </Show>
         <For each={files()}>

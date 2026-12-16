@@ -12,7 +12,7 @@
  * window, a reset) changes the stored value first, so the tick pulls it into
  * the live signal.
  */
-import { createSignal, type Signal } from '@dinkster/core'
+import { createSignal, t, type Signal } from '@dinkster/core'
 import {
   decodeEditorLayout,
   encodeEditorLayout,
@@ -35,7 +35,7 @@ export class EditorSplitStore {
   constructor(private readonly settings: SettingsRegistry) {
     settings.register({
       id: EDITOR_SPLIT_LAYOUT_SETTING,
-      name: 'Editor split layout',
+      get name() { return t('settings.editorSplitLayout.name') },
       category: 'shell',
       type: 'string',
       defaultValue: '',

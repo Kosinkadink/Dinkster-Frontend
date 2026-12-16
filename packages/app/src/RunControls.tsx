@@ -2,6 +2,7 @@ import { For, Show, createSignal, onCleanup, type JSX } from 'solid-js'
 import { Portal } from 'solid-js/web'
 import type { ExecutionState } from '@dinkster/client'
 import { executionKey, formatNumber, formatRelativeTime, t } from '@dinkster/core'
+import { COMMA_SPACE } from '@dinkster/core/display-tokens'
 import { createMessageLayout, ProductCancelButton, ProductCopyButton, ProductMenu, ProductProgress, ProductRunActivity } from '@dinkster/ui'
 import Ellipsis from 'lucide-solid/icons/ellipsis'
 import LoaderCircle from 'lucide-solid/icons/loader-circle'
@@ -96,7 +97,7 @@ export function RunRow(props: {
 }) {
   const message = useAppMessage()
   const now = useNow()
-  const status = () => props.entry.status === 'queued' && props.unconfirmed ? 'Unconfirmed' : executionStatusLabel(props.entry.status)
+  const status = () => props.entry.status === 'queued' && props.unconfirmed ? message('runs.status.unconfirmed') : executionStatusLabel(props.entry.status)
   const progress = () => props.entry.status === 'running' ? executionProgress(props.entry) : undefined
   const detail = (): string | undefined => {
     if (props.entry.status === 'queued' && props.unconfirmed) return status()
@@ -147,7 +148,7 @@ export function RunRow(props: {
           <Show when={!runIsPending(props.entry)}>
             <span class="run-row-note">
               <Show when={props.statusInNote} fallback={runAge(ended(), now())}>
-                <span class="execution-status">{status()}</span>, {runAge(ended(), now())}
+                <span class="execution-status">{status()}</span>{COMMA_SPACE}{runAge(ended(), now())}
               </Show>
             </span>
           </Show>

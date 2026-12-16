@@ -1,4 +1,5 @@
 import type { ComponentProps } from "solid-js";
+import { DASH } from '@dinkster/core/display-tokens'
 import FolderOpen from "lucide-solid/icons/folder-open";
 import type { PanelDescriptor, SurfaceContext } from "./panels.js";
 import {
@@ -1377,7 +1378,7 @@ export function StorageFolders(props: {
               {(space) => (
                 <>
                   {" "}
-                  -{" "}
+                  {DASH}{" "}
                   {message("modelDownloads.free", {
                     size: formatByteSize(space().freeBytes),
                   })}
