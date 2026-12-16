@@ -17,7 +17,7 @@ import {
 } from '@dinkster/widgets'
 import { rowStateExamples } from '../../../canvas/gallery/row-states.js'
 import { createSignal } from 'solid-js'
-import { render } from 'solid-js/web'
+import { render } from '../render.js'
 import { CanvasRowField } from '../../src/canvas-field.js'
 
 export function mountTyping(kind: 'number' | 'text' | 'multiline' | 'asset' = 'number') {

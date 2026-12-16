@@ -78,6 +78,5 @@
   "packages/ui/src/models.tsx": 3,
   "packages/ui/src/number-input.tsx": 2,
   "packages/ui/src/projects.tsx": 1,
-  "packages/ui/src/search.tsx": 1,
-  "packages/ui/src/strings.tsx": 116
+  "packages/ui/src/search.tsx": 1
 }

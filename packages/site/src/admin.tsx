@@ -6,7 +6,7 @@ import {
   createSignal,
   untrack,
 } from 'solid-js'
-import { render } from 'solid-js/web'
+import { render } from './render.js'
 import { History, Mail, Plus, Settings, Users } from 'lucide-solid'
 import {
   ProductButton,

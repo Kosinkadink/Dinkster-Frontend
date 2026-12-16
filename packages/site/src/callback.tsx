@@ -1,4 +1,4 @@
-import { renderToString } from 'solid-js/web'
+import { renderToString } from './render.js'
 import { ProductAuthCard, ProductLink } from '@dinkster/ui'
 
 export function callbackTemplate() {

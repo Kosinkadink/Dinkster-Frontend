@@ -1,5 +1,20 @@
 import { afterEach, beforeEach, expect, vi } from 'vitest'
+import { createComponent, type JSX } from 'solid-js'
+import { ProductStringsProvider } from '../../ui/src/strings.js'
+import { testProductStrings } from '../../ui/test/product-strings.js'
 import type { watchSharedClasses } from '../../e2e/shared-classes.js'
+
+// Isolated controls use a complete test catalog, just as hosts supply theirs.
+vi.mock('solid-js/web', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('solid-js/web')>()
+  const withStrings = (view: () => JSX.Element) => createComponent(ProductStringsProvider, {
+    strings: testProductStrings,
+    get children() { return view() },
+  })
+  const render: typeof actual.render = (view, ...args) => actual.render(() => withStrings(view), ...args)
+  const renderToString = (view: () => JSX.Element, options?: Parameters<typeof actual.renderToString>[1]) => actual.renderToString(() => withStrings(view), options)
+  return { ...actual, render, renderToString }
+})
 
 export let classes: ReturnType<typeof watchSharedClasses>
 if (typeof document !== 'undefined') {

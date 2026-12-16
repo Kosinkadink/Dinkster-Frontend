@@ -3551,9 +3551,11 @@ test("Backend destinations stay reachable when the connection notice and actions
   await page.evaluate(async () => {
     const componentPath = "/src/BackendsPanel.tsx";
     const statePath = "/src/app-state.ts";
+    const stringsPath = "/src/product-strings.tsx";
     const rendererPath = "/node_modules/.vite/deps/solid-js_web.js";
     const { BackendsPanel } = await import(componentPath);
     const { AppState } = await import(statePath);
+    const { AppProductStringsProvider } = await import(stringsPath);
     const { render } = await import(rendererPath);
     const host = document.createElement("section");
     host.style.cssText =
@@ -3566,11 +3568,15 @@ test("Backend destinations stay reachable when the connection notice and actions
     };
     const dispose = render(
       () =>
-        BackendsPanel({
-          app,
-          onOpenStorage: () => open("Storage"),
-          onOpenResources: () => open("Resources"),
-          onOpenSettings: () => open("Settings"),
+        AppProductStringsProvider({
+          get children() {
+            return BackendsPanel({
+              app,
+              onOpenStorage: () => open("Storage"),
+              onOpenResources: () => open("Resources"),
+              onOpenSettings: () => open("Settings"),
+            });
+          },
         }),
       host,
     );
@@ -3667,10 +3673,12 @@ test("Saved connection rows retain actions, credential editing and connection fa
     const componentPath = "/src/BackendsPanel.tsx";
     const statePath = "/src/app-state.ts";
     const profilesPath = "/src/connection-profiles.ts";
+    const stringsPath = "/src/product-strings.tsx";
     const rendererPath = "/node_modules/.vite/deps/solid-js_web.js";
     const { BackendsPanel } = await import(componentPath);
     const { AppState } = await import(statePath);
     const { createConnectionProfile } = await import(profilesPath);
+    const { AppProductStringsProvider } = await import(stringsPath);
     const { render } = await import(rendererPath);
     const profile = createConnectionProfile(
       "Studio render server with a long descriptive name",
@@ -3704,7 +3712,15 @@ test("Saved connection rows retain actions, credential editing and connection fa
         : new Promise<undefined>((resolve) => {
             finishConnect = () => resolve(undefined);
           });
-    const dispose = render(() => BackendsPanel({ app }), host);
+    const dispose = render(
+      () =>
+        AppProductStringsProvider({
+          get children() {
+            return BackendsPanel({ app });
+          },
+        }),
+      host,
+    );
     (
       window as unknown as {
         connectionVisual: { fail(): void; dispose(): void };
@@ -3875,9 +3891,11 @@ test("Projects page preserves names, rename drafts and per-project actions", asy
   await closeGallery(page);
   await page.evaluate(async () => {
     const componentPath = "/src/projects-page/ProjectsPage.tsx";
+    const stringsPath = "/src/product-strings.tsx";
     const rendererPath = "/node_modules/.vite/deps/solid-js_web.js";
     const solidPath = "/node_modules/.vite/deps/solid-js.js";
     const { ProjectsView } = await import(componentPath);
+    const { AppProductStringsProvider } = await import(stringsPath);
     const { render } = await import(rendererPath);
     const { createSignal } = await import(solidPath);
     const project = (id: string, name: string) => ({
@@ -3965,24 +3983,28 @@ test("Projects page preserves names, rename drafts and per-project actions", asy
     document.body.append(host);
     const dispose = render(
       () =>
-        ProjectsView({
-          source,
-          accountConnection: connection,
-          shell: {
-            view: () => ({ kind: "projects", newProject: newProject() }),
-            opening: () => undefined,
-            selectedProjectId: () => "default",
-            editorProjectName: () => undefined,
-            openProject: (id: string) => {
-              host.dataset["switched"] = id;
-            },
-            showProjects: (options?: { newProject?: boolean }) =>
-              setNewProject(options?.newProject ?? false),
-            returnToEditor: () => {},
-            cancelOpening: () => {},
-          },
-          onOpenWindow: (id: string) => {
-            host.dataset["opened"] = id;
+        AppProductStringsProvider({
+          get children() {
+            return ProjectsView({
+              source,
+              accountConnection: connection,
+              shell: {
+                view: () => ({ kind: "projects", newProject: newProject() }),
+                opening: () => undefined,
+                selectedProjectId: () => "default",
+                editorProjectName: () => undefined,
+                openProject: (id: string) => {
+                  host.dataset["switched"] = id;
+                },
+                showProjects: (options?: { newProject?: boolean }) =>
+                  setNewProject(options?.newProject ?? false),
+                returnToEditor: () => {},
+                cancelOpening: () => {},
+              },
+              onOpenWindow: (id: string) => {
+                host.dataset["opened"] = id;
+              },
+            });
           },
         }),
       host,

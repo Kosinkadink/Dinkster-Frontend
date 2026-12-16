@@ -11,6 +11,7 @@ import { createAppState, currentProjectPerson, recoverBrowserProjectId, restoreP
 import { createBootIndicatorElement, startBootIndicator } from './boot-indicator.js'
 import { desktopBridge } from './desktop-bridge.js'
 import { bindLocale } from './locale.js'
+import { AppProductStringsProvider } from './product-strings.js'
 import { sharedShellSession } from './shell-session.js'
 import { initializeProjectScope, projectIdFromSearch, PROJECT_URL_PARAM, validProjectId } from './projects.js'
 import type { CanvasTestHandles } from './test-bridge.js'
@@ -119,13 +120,13 @@ async function bootstrap(): Promise<void> {
       : await Promise.all([installationRead, frontendsRead])
     // The projects page shares the editor's language via the unified ShellSession.
     bindLocale(shellSession.settings, document.documentElement, navigator.language, desktopLocale)
-    render(() => <Shell home={home} session={shellSession} page={projectsPage!}
+    render(() => <AppProductStringsProvider><Shell home={home} session={shellSession} page={projectsPage!}
       {...(initialProject !== undefined ? { initialProject } : {})}
       {...(frontends !== undefined ? { initialFrontends: frontends } : {})}
       onContentReady={hideBoot} mountEditor={async (projectId, host, shell, projectName, onFrame, currentHome) => {
       const dispose = await startProjectEditor(host, projectId, desktopLocale, desktopWindow, currentHome?.state === 'ready' ? currentHome : await readHomeStatus(), shell, projectName, onFrame)
       return dispose
-    }} />, root)
+    }} /></AppProductStringsProvider>, root)
     revealRoot()
     return
   }

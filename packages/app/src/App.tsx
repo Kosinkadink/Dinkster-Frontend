@@ -70,11 +70,7 @@ import Users from "lucide-solid/icons/users";
 import Workflow from "lucide-solid/icons/workflow";
 import LayoutTemplate from "lucide-solid/icons/layout-template";
 import type { LucideIcon } from "lucide-solid";
-import {
-  defaultProductStrings,
-  ProductSpellcheckProvider,
-  ProductStringsProvider,
-} from "@dinkster/ui";
+import { ProductSpellcheckProvider } from "@dinkster/ui";
 import {
   backendConnectionStatus,
   currentGraphId,
@@ -230,6 +226,7 @@ import {
 } from "./desktop-bridge.js";
 import { coordinateBrowserWindows } from "./browser-window-layout.js";
 import { useAppMessage } from "./locale.js";
+import { AppProductStringsProvider } from "./product-strings.js";
 import {
   shortcutKeys,
   UniversalSearch,
@@ -4921,15 +4918,8 @@ export function App(props: {
     />
   );
 
-  const fieldStrings = createMemo(() =>
-    Object.fromEntries(
-      Object.keys(defaultProductStrings)
-        .filter((key) => key.startsWith("field"))
-        .map((key) => [key, message(`fieldSide.${key}`)]),
-    ),
-  );
   return (
-    <ProductStringsProvider strings={fieldStrings()}>
+    <AppProductStringsProvider>
       <ProductSpellcheckProvider enabled={textSpellcheck()}>
         <Show
           when={nativePanelDescriptor()}
@@ -5671,7 +5661,7 @@ export function App(props: {
           </For>
         </Show>
       </ProductSpellcheckProvider>
-    </ProductStringsProvider>
+    </AppProductStringsProvider>
   );
 }
 

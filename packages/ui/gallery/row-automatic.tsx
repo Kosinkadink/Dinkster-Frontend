@@ -480,7 +480,7 @@ function AutomaticExampleView(props: {
         result={props.example.open?.text ? `= ${props.example.open.text}` : "Enter keeps it automatic."}
         {...(automatic.state === "default" ? { problem: WARNING } : {})}
         facts={[...numberFieldFacts(target.row.spec).map((fact) => ({
-          key: t(fact.key === "default" ? "fieldSide.fieldDefault" : `fieldSide.${fact.key}`),
+          key: t(fact.key === "default" ? "product.fieldDefault" : `fieldSide.${fact.key}`),
           value:
             fact.key === "default" ? (
               <span class="dinkster-canvas-side-loading">
