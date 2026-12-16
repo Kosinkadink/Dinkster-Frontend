@@ -27,7 +27,7 @@ describe('Dinkster schema wire', () => {
         { preservePrecision: true },
         ...(row.kind === 'output' ? [] : [{ allowRoundingWhen: { format: ['png', null, 8, true] } }]),
       ]) {
-        const parsed = parseDinksterNodes({ schemaVersion: DINKSTER_SCHEMA_WIRE_VERSION,
+        const parsed = parseDinksterNodes({ dinkster: { version: 'test', schemaWire: DINKSTER_SCHEMA_WIRE_VERSION },
           nodes: { Precision: { body: [{ ...row, ...precision }] } } })
         expect(parsed.diagnostics).toEqual([])
         expect(parsed.schemas.has('Precision')).toBe(true)
@@ -796,7 +796,7 @@ describe('Dinkster schema wire', () => {
   })
 
   it('isolates a real catalog error from an additive widget warning', () => {
-    const header = { schemaVersion: DINKSTER_SCHEMA_WIRE_VERSION }
+    const header = { dinkster: { version: 'test', schemaWire: DINKSTER_SCHEMA_WIRE_VERSION } }
     const valid = { body: [{ kind: 'input', id: 'image', type: concrete('ASSET'), required: true,
       widget: { type: 'ASSET', accept: [], futureHint: true } }] }
     const warningOnly = parseDinksterNodes({ ...header, nodes: { Additive: valid } })

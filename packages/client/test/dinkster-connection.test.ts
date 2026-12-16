@@ -57,7 +57,7 @@ const readJson = (rel: string): unknown =>
 
 const concrete = (name: string) => ({ kind: "concrete", types: [name] });
 const nodesPayload: DinksterNodesPayload = {
-  schemaVersion: DINKSTER_SCHEMA_WIRE_VERSION,
+  dinkster: { version: 'test', schemaWire: DINKSTER_SCHEMA_WIRE_VERSION },
   nodes: {
     "std.math.add_ints": {
       nodeType: "std.math.add_ints",
@@ -3081,7 +3081,7 @@ describe("mount listing decode", () => {
             }),
         )
         .mockResolvedValue(
-          jsonResponse(200, { mounts: [], outputMount: "renders" }),
+          jsonResponse(200, { mounts: [], outputMount: "renders", mountChangesAllowed: true }),
         );
       const connection = new DinksterConnection({
         id: C0,
@@ -3307,6 +3307,7 @@ describe("mount listing decode", () => {
             });
           return jsonResponse(200, {
             mounts: [{ id: "renders", mode: "readwrite", state: "ready" }],
+            mountChangesAllowed: true,
             outputMount: null,
             activeOutputMount: null,
             restartRequired: true,
@@ -4120,8 +4121,9 @@ describe("promptToDinksterGraph", () => {
     "uses catalog acceptance for %s -> %s and refuses only affected runs",
     async (source, destination, assetDecoders, batchMerges, accepted) => {
       const payload = {
-        schemaVersion: DINKSTER_SCHEMA_WIRE_VERSION,
         dinkster: {
+          version: "test",
+          schemaWire: DINKSTER_SCHEMA_WIRE_VERSION,
           typeAcceptance: {
             atoms: {
               "native.value": ["native.value", "incoming.value"],
@@ -4302,8 +4304,9 @@ describe("promptToDinksterGraph", () => {
         clientId: "generic-acceptance",
         fetchFn: async () =>
           jsonResponse(200, {
-            schemaVersion: DINKSTER_SCHEMA_WIRE_VERSION,
             dinkster: {
+              version: "test",
+              schemaWire: DINKSTER_SCHEMA_WIRE_VERSION,
               typeAcceptance: {
                 atoms: {
                   "native.value": ["native.value", "incoming.value"],
@@ -4465,7 +4468,7 @@ describe("promptToDinksterGraph", () => {
       type: { kind: "concrete", types: [type] },
     });
     const effective = buildDinksterRegistry(C0, {
-      schemaVersion: DINKSTER_SCHEMA_WIRE_VERSION,
+      dinkster: { version: 'test', schemaWire: DINKSTER_SCHEMA_WIRE_VERSION },
       nodes: {
         Source: {
           schemaVersion: DINKSTER_SCHEMA_WIRE_VERSION,
@@ -4554,7 +4557,7 @@ describe("promptToDinksterGraph", () => {
       [output("total", "INT"), output("caption", "core.str")],
     ]) {
       const catalog = buildDinksterRegistry(C0, {
-        schemaVersion: DINKSTER_SCHEMA_WIRE_VERSION,
+        dinkster: { version: 'test', schemaWire: DINKSTER_SCHEMA_WIRE_VERSION },
         nodes: {
           Source: {
             schemaVersion: DINKSTER_SCHEMA_WIRE_VERSION,
@@ -4610,7 +4613,7 @@ describe("promptToDinksterGraph", () => {
     "lowers output group members $members with count $count by canonical ID",
     ({ count, members }) => {
       const dynamicRegistry = buildDinksterRegistry(C0, {
-        schemaVersion: DINKSTER_SCHEMA_WIRE_VERSION,
+        dinkster: { version: 'test', schemaWire: DINKSTER_SCHEMA_WIRE_VERSION },
         nodes: {
           Splitter: {
             schemaVersion: DINKSTER_SCHEMA_WIRE_VERSION,
@@ -4778,7 +4781,7 @@ describe("promptToDinksterGraph", () => {
       virtualPath: "",
     };
     const assetRegistry = buildDinksterRegistry(C0, {
-      schemaVersion: DINKSTER_SCHEMA_WIRE_VERSION,
+      dinkster: { version: 'test', schemaWire: DINKSTER_SCHEMA_WIRE_VERSION },
       nodes: {
         "comfy.LoadImage": {
           schemaVersion: DINKSTER_SCHEMA_WIRE_VERSION,
@@ -5327,7 +5330,7 @@ describe("fetchSchemas payload validation (CL5)", () => {
     const { conn } = submitHarness((url) =>
       url.includes("/api/nodes")
         ? jsonResponse(200, {
-            schemaVersion: DINKSTER_SCHEMA_WIRE_VERSION,
+            dinkster: { version: 'test', schemaWire: DINKSTER_SCHEMA_WIRE_VERSION },
             nodes: "bad",
           })
         : undefined,
@@ -5355,7 +5358,7 @@ describe("fetchSchemas payload validation (CL5)", () => {
     const freshRegistry = await fresh;
     resolvers[0]!(
       jsonResponse(200, {
-        schemaVersion: DINKSTER_SCHEMA_WIRE_VERSION,
+        dinkster: { version: 'test', schemaWire: DINKSTER_SCHEMA_WIRE_VERSION },
         nodes: {},
       }),
     ); // superseded response lands late
@@ -8274,6 +8277,7 @@ describe("workflow library wire", () => {
                 kinds: uploaded ? ["media/image"] : [],
               },
             ],
+            mountChangesAllowed: true,
           });
         uploaded = true;
         return jsonResponse(201, {
@@ -9464,6 +9468,7 @@ describe("persistent history wire", () => {
   const DIGEST = "blake3:" + "b".repeat(64);
   const run = {
     runId: "run-1",
+    jobRef: "run-1",
     scope: "local",
     clientId: "cid",
     jobId: "job-1",

@@ -1288,7 +1288,7 @@ test('output pager cap retains focused, selected, and open-viewer roots without 
 
 test('editors and media stay usable until the configured node details cutoff', async ({ page }, info) => {
   await page.route('**/api/mounts', (route) => route.fulfill({ json: {
-    activeOutputMount: 'output', mounts: [{ id: 'output', mode: 'readwrite', state: 'ready' }],
+    mountChangesAllowed: false, activeOutputMount: 'output', mounts: [{ id: 'output', mode: 'readwrite', state: 'ready' }],
   } }))
   await page.route('**/api/models/settings?*', (route) => route.fulfill({ json: {
     settings: { version: 1, downloadLocation: null, locations: [] },

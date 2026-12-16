@@ -29,7 +29,7 @@ test('schema adjacency keeps separate prefix and mount controls through selectio
       ],
     } },
   } }))
-  await page.route('/api/mounts*', (route) => route.fulfill({ json: { outputMount: 'primary', mounts: [
+  await page.route('/api/mounts*', (route) => route.fulfill({ json: { mountChangesAllowed: false, outputMount: 'primary', mounts: [
     { id: 'primary', mode: 'readwrite', state: 'ready' },
     { id: 'archive', mode: 'readwrite', state: 'ready' },
     { id: 'reference', mode: 'read', state: 'ready' },

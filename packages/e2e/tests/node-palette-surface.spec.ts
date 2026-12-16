@@ -148,7 +148,7 @@ test('new file nodes choose the first compatible file in the placement undo step
   const chosen = { digest: `blake3:${'b'.repeat(64)}`, name: 'z-newest.png', size: 27,
     mediaType: 'image/png', virtualPath: 'mounts/input/z-newest.png' }
   await page.route('**/api/mounts', (route) => route.fulfill({ json: {
-    mounts: [{ id: 'input', mode: 'read', state: 'ready', kind: 'media/image' }],
+    mountChangesAllowed: false, mounts: [{ id: 'input', mode: 'read', state: 'ready', kind: 'media/image' }],
   } }))
   await page.route('**/api/mounts/entries?*', (route) => route.fulfill({ json: { entries: empty ? [] : [
     { ...chosen, name: 'unsupported.tiff', mediaType: 'image/tiff' }, chosen,

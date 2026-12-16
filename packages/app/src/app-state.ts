@@ -75,7 +75,7 @@ import { createActionHost, type ButtonPlace } from "./button-presses.js"
 import { ProblemFixes, problemFixKey } from "./problem-fixes.js"
 import { RemoteTemplateCatalog, type RemoteTemplateDescriptor } from "./template-catalog.js"
 import type { CatalogNode } from "./node-catalog.js"
-import { activeProjectId, migrateBrowserProjects, scopedSharedName, scopedStorageKey } from "./projects.js"
+import { activeProjectId, scopedSharedName, scopedStorageKey } from "./projects.js"
 import { classifyDroppedFile } from "./file-drop.js"
 import { RecentDocuments, type RecentDocument } from "./recent-documents.js"
 import { keepSchemas, keptRegistry, newerKeptTable, readKeptSchemas } from "./kept-schemas.js"
@@ -4453,12 +4453,6 @@ export class AppState {
             if (registry.get() === undefined)
               base.schemaState.set({ status: "loading" });
             this.loadComfyTranslations(nativeBackend, () => gen === staleGen);
-            await migrateBrowserProjects(
-              connection,
-              globalThis.localStorage,
-              undefined,
-              () => current() && gen === staleGen,
-            );
             if (gen < staleGen) continue;
             if (!current()) return targetEpoch;
             const fresh = await engineSchemasRead(connection)();
@@ -13882,7 +13876,7 @@ export class AppState {
     if (
       history === undefined ||
       history.state !== "completed" ||
-      (history.jobRef ?? history.runId) !== result.jobRef ||
+      history.jobRef !== result.jobRef ||
       history.clientId !== result.backend.clientId ||
       history.jobId !== result.ref.prompt ||
       history.sourceDocument !== result.sourceDocument ||
@@ -14399,13 +14393,6 @@ export class AppState {
       this.settings.get<string>("search.registryUrl") === catalogPrefix;
     try {
       void this.loadComfyTranslations(backend, current, forceTranslations);
-      await migrateBrowserProjects(
-        backend.connection,
-        globalThis.localStorage,
-        undefined,
-        current,
-      );
-      if (!current()) return;
       const registry =
         backend.protocol === "dinkster"
           ? await engineSchemasRead(backend.connection)()

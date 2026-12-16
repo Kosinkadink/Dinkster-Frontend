@@ -8,7 +8,7 @@ test('asset chooser gaps and preview resize and remember their sizes across wind
   await page.route(/\/api\/assets\/blake3[^/]+(?:\/thumbnail)?(?:\?.*)?$/, (route) => route.fulfill({
     contentType: 'image/png', path: new URL('../fixtures/media-overlay/with_metadata.png', import.meta.url).pathname,
   }))
-  await page.route('/api/mounts', (route) => route.fulfill({ json: { mounts: [
+  await page.route('/api/mounts', (route) => route.fulfill({ json: { mountChangesAllowed: false, mounts: [
     { id: 'pictures', mode: 'read', state: 'ready', kind: 'media/image' },
   ] } }))
   await page.route(/\/api\/mounts\/(?:pictures\/)?entries/, (route) => route.fulfill({ json: { entries: [
@@ -186,7 +186,7 @@ test('asset chooser gaps and preview resize and remember their sizes across wind
 test('node-opened asset lists keep screen size at every canvas zoom', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 1000 })
   await page.route(/\/api\//, (route) => route.fulfill({ status: 503 }))
-  await page.route('/api/mounts', (route) => route.fulfill({ json: { mounts: [
+  await page.route('/api/mounts', (route) => route.fulfill({ json: { mountChangesAllowed: false, mounts: [
     { id: 'pictures', mode: 'read', state: 'ready', kind: 'media/image' },
   ] } }))
   await page.route(/\/api\/mounts\/(?:pictures\/)?entries/, (route) => route.fulfill({ json: { entries: [
@@ -276,7 +276,7 @@ test('refused file notes retain specific reasons and keep Details usable on narr
   await page.setViewportSize({ width: 1440, height: 900 })
   let knownReason = true
   await page.route(/\/api\//, (route) => route.fulfill({ status: 503 }))
-  await page.route('/api/mounts', (route) => route.fulfill({ json: { mounts: [] } }))
+  await page.route('/api/mounts', (route) => route.fulfill({ json: { mountChangesAllowed: false, mounts: [] } }))
   await page.route('/api/assets/media*', (route) => route.fulfill({ status: 400,
     json: knownReason ? { message: 'Unsupported image' } : {},
   }))
@@ -362,7 +362,7 @@ test('file picker distinguishes empty folders, failed lists and selected-file fa
   } }))
   await page.route('/api/mounts', (route) => {
     mountRequests++
-    return mountsFail ? route.fulfill({ status: 503 }) : route.fulfill({ json: { mounts: listedMount ? [mount] : [] } })
+    return mountsFail ? route.fulfill({ status: 503 }) : route.fulfill({ json: { mountChangesAllowed: false, mounts: listedMount ? [mount] : [] } })
   })
   await page.route('/api/assets/catalog*', (route) => route.fulfill({ json: { assets: [] } }))
   await page.route('/api/assets/availability*', (route) => route.fulfill({ json: { statuses: [] } }))

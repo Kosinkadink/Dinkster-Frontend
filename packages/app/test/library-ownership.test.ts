@@ -64,6 +64,7 @@ const record = (over: Partial<LibraryRecord> = {}): LibraryRecord => ({
 
 const run = (over: Partial<HistoryRunRecord> = {}): HistoryRunRecord => ({
   runId: "run-1",
+  jobRef: "run-1",
   scope: LIBRARY_SCOPE,
   clientId: "cid",
   jobId: "job-1",
