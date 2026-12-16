@@ -83,6 +83,7 @@
   height: var(--dinkster-space-8);
   border-radius: 50%;
   flex: none;
+  background: var(--collab-actor-color);
 }
 .collab-agent { color: var(--dinkster-text-muted); }
 .collection-badge[data-badge='agent'] { padding: 0 var(--dinkster-space-8); color: var(--dinkster-warning-foreground); background: var(--dinkster-warning-background); border: 1px solid var(--dinkster-warning-border); border-radius: var(--dinkster-radius-capsule); font-size: var(--dinkster-type-metadata-size); font-weight: var(--dinkster-weight-bold); line-height: var(--dinkster-type-metadata-line); }

@@ -617,22 +617,21 @@ export class DinksterConnection {
     );
     const wsUrl =
       config.wsUrl ??
-      `${config.baseUrl.replace(/^http/, "ws")}/api/events?clientId=${encodeURIComponent(config.clientId)}`;
-    const eventsUrl = `${config.baseUrl}/api/events?clientId=${encodeURIComponent(config.clientId)}`;
+      this.api.execution.streamUrl(config.clientId).replace(/^http/, "ws");
     this.socket = new ReconnectingSocket({
       url: wsUrl,
       ...((config.token !== undefined || config.actorKind === "agent") && {
         resolveUrl: async () => {
           if (config.token === undefined && config.actorKind !== "agent")
             return wsUrl;
-          const preflight = await this.fetchFn(eventsUrl);
-          if (preflight.status === 401 || preflight.status === 403) {
-            throw await this.failExecutionRequest(preflight, "events");
-          }
-          const body = await this.api.identity.wsTicket(async (response) => {
-            if (response.status === 401 || response.status === 403)
-              throw await this.failExecutionRequest(response, "ws-ticket");
-          });
+          await this.executionRequest(
+            "events",
+            this.api.execution.stream(this.clientId),
+          );
+          const body = await this.executionRequest(
+            "ws-ticket",
+            this.api.identity.wsTicket(),
+          );
           return `${wsUrl}${wsUrl.includes("?") ? "&" : "?"}ticket=${encodeURIComponent(body.ticket)}`;
         },
       }),
@@ -684,15 +683,41 @@ export class DinksterConnection {
   }
 
   private async failExecutionRequest(
-    response: Response,
+    response: Response | RequestFailure,
     operation: string,
   ): Promise<ExecutionRequestError> {
-    const payload = await responsePayload(response);
-    const problem = responseDiagnostic(response.status, payload, operation);
+    const status = response.status;
+    if (status === undefined) throw response;
+    const value =
+      response instanceof RequestFailure
+        ? response.body
+        : await responsePayload(response);
+    const payload = record(value) ? value : undefined;
+    const problem = responseDiagnostic(status, payload, operation);
     this.emitProblem(problem);
     if (operation === "events" || operation === "ws-ticket")
       this.socket.disconnect();
-    return new ExecutionRequestError(problem, response.status, payload);
+    return new ExecutionRequestError(problem, status, payload);
+  }
+
+  private async executionRequest<T>(
+    operation: string,
+    request: Promise<T>,
+  ): Promise<T> {
+    try {
+      return await request;
+    } catch (error) {
+      if (
+        (operation === "events" || operation === "ws-ticket") &&
+        error instanceof RequestFailure &&
+        error.status !== 401 &&
+        error.status !== 403
+      )
+        throw error;
+      if (error instanceof RequestFailure && error.status !== undefined)
+        throw await this.failExecutionRequest(error, operation);
+      throw error;
+    }
   }
 
   /** Subscribe to persisted terminal job_state messages, excluding fetched replays. */
@@ -1511,18 +1536,18 @@ export class DinksterConnection {
       jobId = body.jobId,
     ): Promise<DinksterSubmitResult> => {
       principal.throwIfAborted();
-      const res = await this.fetchFn(`${this.baseUrl}/api/jobs`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
+      let res: Response;
+      try {
+        res = await this.api.execution.submit({
           ...body,
           jobId,
           ...(acquireAssets !== undefined ? { acquireAssets } : {}),
-        }),
-      });
-      if (!res.ok) {
-        const rejection = await rejectionDetails(res, artifact);
-        if (res.status === 401 || res.status === 403) {
+        });
+      } catch (error) {
+        if (!(error instanceof RequestFailure) || error.status === undefined)
+          throw error;
+        const rejection = await rejectionDetails(error, artifact);
+        if (error.status === 401 || error.status === 403) {
           for (const problem of rejection.diagnostics)
             this.emitProblem(problem);
         }
@@ -1573,11 +1598,10 @@ export class DinksterConnection {
         `cannot cancel execution from connection '${execution.connection}' on '${this.id}'`,
       );
     return requestWithDeadline(async (signal) => {
-      const res = await this.fetchFn(this.jobUrl(execution.prompt), {
-        method: "DELETE",
-        signal,
-      });
-      if (!res.ok) throw await this.failExecutionRequest(res, "cancel");
+      const res = await this.executionRequest(
+        "cancel",
+        this.api.execution.cancel(this.clientId, execution.prompt, signal),
+      );
       const job = this.decodeJobRecord(await res.json(), execution.prompt);
       this.replayJob(execution.prompt, job);
       return job.state;
@@ -1585,10 +1609,6 @@ export class DinksterConnection {
   }
 
   // -- Job hydration --------------------------------------------------------------
-
-  private jobUrl(jobId: string): string {
-    return `${this.baseUrl}/api/jobs/${encodeURIComponent(this.clientId)}/${encodeURIComponent(jobId)}`;
-  }
 
   /**
    * Fetch one job record, or undefined when the server has none (bounded
@@ -1598,11 +1618,11 @@ export class DinksterConnection {
     jobId: string,
     operation = "inspect",
   ): Promise<DinksterJobRecord | undefined> {
-    const res = await this.fetchFn(this.jobUrl(jobId), {
-      expectedStatuses: [404, 410],
-    });
+    const res = await this.executionRequest(
+      operation,
+      this.api.execution.job(this.clientId, jobId),
+    );
     if (res.status === 404 || res.status === 410) return undefined;
-    if (!res.ok) throw await this.failExecutionRequest(res, operation);
     return this.decodeJobRecord(await res.json(), jobId);
   }
 
@@ -1611,12 +1631,11 @@ export class DinksterConnection {
     run: HistoryRunRecord,
   ): Promise<DinksterJobRecord | undefined> {
     const jobRef = run.jobRef ?? run.runId;
-    const res = await this.fetchFn(
-      `${this.baseUrl}/api/jobs/by-ref/${encodeURIComponent(jobRef)}`,
-      { expectedStatuses: [404, 410] },
+    const res = await this.executionRequest(
+      "inspect",
+      this.api.execution.jobByRef(jobRef),
     );
     if (res.status === 404 || res.status === 410) return undefined;
-    if (!res.ok) throw await this.failExecutionRequest(res, "inspect");
     const job = this.decodeJobRecord(await res.json(), run.jobId, run.clientId);
     if (
       job.clientId !== run.clientId ||
@@ -1739,10 +1758,8 @@ export class DinksterConnection {
     after = 0,
     limit = RUN_JOURNAL_PAGE_LIMIT,
   ): Promise<RunJournalPage | undefined> {
-    const url = `${this.baseUrl}/api/runs/${encodeURIComponent(runId)}/journal?scope=${encodeURIComponent(scope)}&after=${after}&limit=${limit}`;
-    const res = await this.fetchFn(url);
+    const res = await this.api.execution.journal(runId, scope, after, limit);
     if (res.status === 404) return undefined;
-    if (!res.ok) throw await requestFailure(res);
     const payload: unknown = await res.json();
     if (
       typeof payload !== "object" ||
@@ -4838,18 +4855,14 @@ function regionSourceKeys(
 
 /** Map a POST /api/jobs rejection body to diagnostics. */
 async function rejectionDetails(
-  res: Response,
+  res: RequestFailure,
   artifact: CompileArtifact,
 ): Promise<{
   diagnostics: readonly Diagnostic[];
   assetsMissing?: AssetsMissingRejection;
 }> {
-  let payload: Record<string, unknown> | undefined;
-  try {
-    payload = (await res.json()) as Record<string, unknown>;
-  } catch {
-    payload = undefined;
-  }
+  if (res.status === undefined) throw res;
+  const payload = record(res.body) ? res.body : undefined;
   if (
     res.status === 409 &&
     payload?.["error"] === "model-license-required" &&

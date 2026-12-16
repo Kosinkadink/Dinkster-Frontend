@@ -15,6 +15,7 @@ export * from './pack-functions.js'
 export * from './dinkster-reconcile.js'
 export * from './execution-store.js'
 export * from './presence-payload.js'
+export * from './presence-channel.js'
 export * from './registry-fetch.js'
 export * from './request-deadline.js'
 export {

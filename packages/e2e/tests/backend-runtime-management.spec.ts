@@ -169,7 +169,7 @@ test('retry feedback replaces the warning and failed attempts stay out of Proble
     const app = window.__dinksterTest!.app as any
     const add = app.addBackendByUrl.bind(app)
     app.addBackendByUrl = (url: string, options: Record<string, unknown> | undefined) => add(url, { ...options, start: false })
-    app.reportProblems(Symbol('unrelated'), [{ severity: 'error', origin: 'runtime', code: 'unrelated.failure', message: 'An unrelated problem remains.' }])
+    app.problems.report(Symbol('unrelated'), [{ severity: 'error', origin: 'runtime', code: 'unrelated.failure', message: 'An unrelated problem remains.' }])
   })
   await page.getByTestId('backends-sidebar-toggle').click()
   await setShellRegion(page, 'right', false)

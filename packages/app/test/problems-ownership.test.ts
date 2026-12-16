@@ -69,8 +69,8 @@ describe('problems ownership', () => {
   it('dismisses only the selected workflow import notices', async () => {
     const a = (await open('lin-import-a'))
     const b = (await open('lin-import-b'))
-    app.reportProblems(a.id, [diag('info', 'import', 'import.notice', 'Seed format is upgraded')])
-    app.reportProblems(b.id, [
+    app.problems.report(a.id, [diag('info', 'import', 'import.notice', 'Seed format is upgraded')])
+    app.problems.report(b.id, [
       diag('info', 'import', 'import.notice', 'Seed format is upgraded'),
       diag('error', 'compile', 'compile.input.missing', 'Sampler model: required input has no connection'),
     ])
@@ -82,13 +82,13 @@ describe('problems ownership', () => {
   it('deduplicates report ingress and accepts an entry again after clearing', async () => {
     const tab = (await open('lin-dedupe'))
     const diagnostic = diag('warning', 'command', 'boundary.bindKind', 'family forwarding cannot fan out')
-    app.reportProblems(tab.id, [diagnostic])
-    app.reportProblems(tab.id, [diagnostic])
+    app.problems.report(tab.id, [diagnostic])
+    app.problems.report(tab.id, [diagnostic])
     expect(app.problems.get().filter((entry) => entry.code === diagnostic.code)).toHaveLength(1)
 
     await open('lin-dedupe')
     expect(app.problems.get().filter((entry) => entry.code === diagnostic.code)).toHaveLength(0)
-    app.reportProblems(tab.id, [diagnostic])
+    app.problems.report(tab.id, [diagnostic])
     expect(app.problems.get().filter((entry) => entry.code === diagnostic.code)).toHaveLength(1)
   })
 
@@ -105,8 +105,8 @@ describe('problems ownership', () => {
   it('hides an inactive workflow\'s diagnostics and shows them again on switch', async () => {
     const a = (await open('lin-a'))
     const b = (await open('lin-b'))
-    app.reportProblems(a.id, [diag('error', 'compile', 'compile.tap.novalue', 'from A')])
-    app.reportProblems(b.id, [diag('warning', 'compile', 'compile.input.missing', 'from B')])
+    app.problems.report(a.id, [diag('error', 'compile', 'compile.tap.novalue', 'from A')])
+    app.problems.report(b.id, [diag('warning', 'compile', 'compile.input.missing', 'from B')])
     expect(shownCodes(a.id)).toEqual(['compile.tap.novalue'])
     expect(shownCodes(b.id)).toEqual(['compile.input.missing'])
   })
@@ -114,7 +114,7 @@ describe('problems ownership', () => {
   it('keeps app-scoped globals visible regardless of the active tab', async () => {
     const a = (await open('lin-a'))
     const b = (await open('lin-b'))
-    app.reportProblems(GLOBAL_PROBLEMS_OWNER, [diag('error', 'schema', 'schema.fetchFailed', 'backend down')])
+    app.problems.report(GLOBAL_PROBLEMS_OWNER, [diag('error', 'schema', 'schema.fetchFailed', 'backend down')])
     expect(shownCodes(a.id)).toContain('schema.fetchFailed')
     expect(shownCodes(b.id)).toContain('schema.fetchFailed')
   })
@@ -123,8 +123,8 @@ describe('problems ownership', () => {
     const appOwner = Symbol('provider-problems')
     const otherOwner = Symbol('other-app-problems')
     const tab = (await open('lin-symbol-owner'))
-    app.reportProblems(tab.id, [diag('warning', 'compile', 'tab.problem', 'tab stays')])
-    app.reportProblems(otherOwner, [diag('error', 'schema', 'other.problem', 'other app stays')])
+    app.problems.report(tab.id, [diag('warning', 'compile', 'tab.problem', 'tab stays')])
+    app.problems.report(otherOwner, [diag('error', 'schema', 'other.problem', 'other app stays')])
 
     app.replaceProblems(appOwner, [diag('error', 'extension', 'host-ui.provider-failed', 'first failure')])
     expect(visibleProblems(app.problems.get(), new Set())).toEqual(expect.arrayContaining([
@@ -168,9 +168,9 @@ describe('problems ownership', () => {
   it('drops a closed tab\'s diagnostics and keeps everyone else\'s', async () => {
     const a = (await open('lin-a'))
     const b = (await open('lin-b'))
-    app.reportProblems(a.id, [diag('error', 'compile', 'a.problem', 'A')])
-    app.reportProblems(b.id, [diag('error', 'compile', 'b.problem', 'B'), diag('info', 'import', 'import.notice', 'B: saved seed format is upgraded')])
-    app.reportProblems(GLOBAL_PROBLEMS_OWNER, [diag('error', 'schema', 'global.problem', 'G')])
+    app.problems.report(a.id, [diag('error', 'compile', 'a.problem', 'A')])
+    app.problems.report(b.id, [diag('error', 'compile', 'b.problem', 'B'), diag('info', 'import', 'import.notice', 'B: saved seed format is upgraded')])
+    app.problems.report(GLOBAL_PROBLEMS_OWNER, [diag('error', 'schema', 'global.problem', 'G')])
     app.closeTab(b.id)
     const codes = app.problems.get().map((d) => d.code)
     expect(codes).toContain('a.problem')
@@ -182,8 +182,8 @@ describe('problems ownership', () => {
   it('replacing a document (same lineage) replaces its diagnostics, not others\'', async () => {
     const a = (await open('lin-a'))
     const b = (await open('lin-b'))
-    app.reportProblems(a.id, [diag('error', 'compile', 'a.stale', 'stale A')])
-    app.reportProblems(b.id, [diag('error', 'compile', 'b.keeps', 'B keeps this')])
+    app.problems.report(a.id, [diag('error', 'compile', 'a.stale', 'stale A')])
+    app.problems.report(b.id, [diag('error', 'compile', 'b.keeps', 'B keeps this')])
     await open('lin-a') // same lineage -> same tab id -> entries replaced by load diagnostics ([])
     const codes = app.problems.get().map((d) => d.code)
     expect(codes).not.toContain('a.stale')
@@ -860,7 +860,7 @@ describe('workflow asset presence', () => {
     const tab = app.activeTab()!
     const before = JSON.stringify(tab.store.doc)
     const revision = tab.store.revision
-    app.reportProblems(tab.id, [diag('info', 'command', 'unrelated.notice', 'Keep me')])
+    app.problems.report(tab.id, [diag('info', 'command', 'unrelated.notice', 'Keep me')])
     app.setTabTarget(tab.id, backend.id)
     expect(shownCodes(tab.id)).not.toContain('asset.availability.unchecked')
     expect(shownCodes(tab.id)).not.toContain('asset.availability.missing')
@@ -909,7 +909,7 @@ describe('workflow asset presence', () => {
       graphId: 'g0', nodeId: 'n0', inputId: 'a', value: 37,
     } })
     await vi.waitFor(() => expect(shownCodes(tab.id)).toContain('asset.availability.missing'))
-    app.reportProblems(tab.id, [diag('info', 'command', 'unrelated.notice', 'Keep me')])
+    app.problems.report(tab.id, [diag('info', 'command', 'unrelated.notice', 'Keep me')])
     const before = JSON.stringify(tab.store.doc)
     const revision = tab.store.revision
     expect(app.dirtyTabs.get().has(tab.id)).toBe(true)
@@ -1182,7 +1182,7 @@ describe('late async results and dead owners', () => {
     await callStarted(submitSpy)
     expect((await app.openDocument(CHAIN_DOC, 'Chain (reopened)'))).toEqual([])
     const replacement = app.activeTab()!
-    app.reportProblems(replacement.id, [diag('info', 'command', 'replacement.keeps', 'stays')])
+    app.problems.report(replacement.id, [diag('info', 'command', 'replacement.keeps', 'stays')])
     submit.resolve({ ok: false, diagnostics: [diag('error', 'validation', 'late.rejection', 'from the dead session')] })
     await queueing
     const owned = app.problems.get().filter((d) => d.owner === replacement.id).map((d) => d.code)

@@ -379,7 +379,7 @@ test('node problem badges expose friendly details, clear live, and distinguish b
     if (!result?.ok) throw new Error('fixture compile failed')
     const missing = result.artifact.diagnostics.filter((diagnostic) => diagnostic.code === 'compile.input.missing')
     if (missing.length !== 1) throw new Error(`expected one missing-input diagnostic, got ${missing.length}`)
-    app.reportProblems(tab.id, missing)
+    app.problems.report(tab.id, missing)
   })
   await expect.poll(() => page.evaluate(() =>
     (window.__dinksterTest!.renderer!.getBadges()['widgets'] ?? []).map((badge) => badge.id),

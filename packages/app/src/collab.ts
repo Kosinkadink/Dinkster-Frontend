@@ -79,7 +79,7 @@ export interface CollabTransport {
   ): Promise<CollabSessionDescriptor>
   list(baseUrl: string, scope: string): Promise<readonly CollabSessionDescriptor[]>
   get(baseUrl: string, sessionId: string): Promise<CollabSessionDescriptor | undefined>
-  rename?(baseUrl: string, sessionId: string, title: string): Promise<CollabSessionDescriptor>
+  rename(baseUrl: string, sessionId: string, title: string): Promise<CollabSessionDescriptor>
   /** DELETE the session for every participant. */
   end(baseUrl: string, sessionId: string): Promise<void>
   connect(config: { readonly baseUrl: string; readonly sessionId: string; readonly actorId: string }): CollabConnection

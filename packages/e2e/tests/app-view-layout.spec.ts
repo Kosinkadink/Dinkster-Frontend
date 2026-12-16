@@ -557,7 +557,7 @@ test('only marks narrow placements during their own active gesture', async ({ pa
 
   await page.evaluate(() => {
     const app = window.__dinksterTest!.app
-    app.reportProblems(app.activeTab()!.id, [{
+    app.problems.report(app.activeTab()!.id, [{
       severity: 'error', origin: 'runtime', code: 'runtime.connection', message: 'An unrelated connection failed.',
     }])
   })
