@@ -54,16 +54,6 @@
   "CanvasSemanticNavigator.tsx": [
     "attribute:aria-label:Canvas scene navigator"
   ],
-  "CollabPanel.tsx": [
-    "attribute:aria-label:Participants in this collaboration session",
-    "attribute:title:No collaboration backend",
-    "text:Connect a Dinkster backend to host collaboration sessions.",
-    "text:Dismiss",
-    "text:End failed:",
-    "text:Invalid value",
-    "text:Not available in this client",
-    "text:agent"
-  ],
   "ExecutedImageViewer.tsx": [
     "text:(display only)",
     "text:Preview color:",

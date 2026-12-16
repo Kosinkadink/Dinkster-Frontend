@@ -1,17 +1,11 @@
 {
   "issue": 382,
   "ceilings": {
-    "rawControl": 22,
-    "inlineStyle": 45,
+    "rawControl": 18,
+    "inlineStyle": 43,
     "cssLiteral": 38
   },
   "entries": [
-    {
-      "kind": "rawControl",
-      "path": "packages/app/src/AgentPermissionsPanel.tsx",
-      "count": 4,
-      "issue": 382
-    },
     {
       "kind": "inlineStyle",
       "path": "packages/app/src/App.tsx",
@@ -40,12 +34,6 @@
       "kind": "inlineStyle",
       "path": "packages/app/src/CanvasNodeOverlays.tsx",
       "count": 8,
-      "issue": 382
-    },
-    {
-      "kind": "inlineStyle",
-      "path": "packages/app/src/CollabPanel.tsx",
-      "count": 2,
       "issue": 382
     },
     {
