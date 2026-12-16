@@ -1033,6 +1033,11 @@ class SharedDocumentSession implements DocumentSession {
         break // sync raises `syncing` synchronously; resumes via its finally
       }
       if (outcome.kind === 'diverged') {
+        // A patch-conflict is a known outcome: the server stored nothing under
+        // this opId, so the attempt can never turn up as a committed op and
+        // must not make a resync treat the intention as possibly delivered.
+        const refused = head.attempts.findIndex((a) => a.opId === submittedOpId)
+        if (refused >= 0) head.attempts.splice(refused, 1)
         if (head.diverged) {
           if (this.pending[0] === head) this.dropRefused(head, 'patch-conflict', outcome.message)
           continue
