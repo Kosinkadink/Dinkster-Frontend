@@ -1,6 +1,5 @@
 import { createEffect, createMemo, createSignal as createSolidSignal, on, onCleanup, Show, For, Switch, Match, type JSX } from "solid-js"
 import { productGeometry } from '@dinkster/ui'
-import { SLASH, SPACED_SLASH } from '@dinkster/core/display-tokens'
 import { canvasPaintTokens, defaultTokens, presentedType, commandForScene, pictureCaptionControls, type Scene, type NodePreview, type NodeValueContent, type NodeValueRegion, type OccurrenceLinkIntention, type OccurrenceMutationPlanner } from "@dinkster/canvas"
 import { VideoPreview } from "./VideoPreview.js"
 import { videoInspectionOf, type VideoPlaybackState, type VideoPreferences } from "./video-preview.js"
@@ -671,7 +670,7 @@ function NodeRegionsValue(props: {
             value={index()}
             onInput={setIndex}
           />
-          <span class="node-value-regions-frame">{[index() + 1, props.content.frames.length].join(SPACED_SLASH)}</span>
+          <span class="node-value-regions-frame">{`${index() + 1} / ${props.content.frames.length}`}</span>
         </div>
       </Show>
       <Show when={regions().length > 0}>
@@ -1234,7 +1233,7 @@ export function NodeOutputPager(props: {
                 aria-live="polite"
                 aria-label={message("preview.imageAt", { index: props.index + 1, count: props.count, title: props.title })}
               >
-                {props.index + 1}{SLASH}{props.count}
+                {props.index + 1}/{props.count}
               </span>
               <ProductButton
                 icon={ChevronRight}
@@ -1298,7 +1297,7 @@ export function NodeOutputPager(props: {
                 aria-label={message(`preview.position.${mediaKind()}`, { index: props.index + 1, count: props.count, title: props.title })}
               >
                 <span>
-                  {props.index + 1}{SLASH}{props.count}
+                  {props.index + 1}/{props.count}
                 </span>
               </span>
               <ProductButton

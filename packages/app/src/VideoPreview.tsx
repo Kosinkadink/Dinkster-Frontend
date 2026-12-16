@@ -1,7 +1,6 @@
 import { For, Show, createEffect, createMemo, createSignal, on, onCleanup } from 'solid-js'
 import { containRect, type NodePreview } from '@dinkster/canvas'
 import { fetchMediaBlob } from '@dinkster/client'
-import { SPACED_SLASH } from '@dinkster/core/display-tokens'
 import { CanvasItemStrip, formatMediaClock, ProductFieldError, ProductIconButton, ProductImage, ProductNotice } from '@dinkster/ui'
 import ChevronLeft from 'lucide-solid/icons/chevron-left'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
@@ -560,7 +559,7 @@ export function VideoPreview(props: {
           <div class="video-preview-navigation" role="group" aria-label={message('videoPreview.outputs')}>
             <ProductIconButton fill="outline" icon={ChevronLeft} label={message('videoPreview.previousVideo')}
               disabled={busy() || inspection()!.index === 0} onClick={() => void select(inspection()!.index - 1)} />
-            <span class="video-preview-position">{inspection()!.index + 1}{SPACED_SLASH}{inspection()!.count}</span>
+            <span class="video-preview-position">{inspection()!.index + 1} / {inspection()!.count}</span>
             <ProductIconButton fill="outline" icon={ChevronRight} label={message('videoPreview.nextVideo')}
               disabled={busy() || inspection()!.index === inspection()!.count - 1} onClick={() => void select(inspection()!.index + 1)} />
           </div>

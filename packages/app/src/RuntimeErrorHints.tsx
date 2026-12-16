@@ -1,6 +1,5 @@
 import { For, Show } from 'solid-js'
 import type { RuntimeErrorHint } from '@dinkster/core'
-import { OPEN_BRACKET, CLOSE_BRACKET } from '@dinkster/core/display-tokens'
 import { useAppMessage } from './locale.js'
 
 export function RuntimeErrorHints(props: { readonly hints: readonly RuntimeErrorHint[] | undefined }) {
@@ -17,7 +16,7 @@ export function RuntimeErrorHints(props: { readonly hints: readonly RuntimeError
                   tabindex="0"
                   aria-label={message('problems.hint.code', { code: hint.code })}
                   data-tooltip-label={message('problems.hint.code', { code: hint.code })}
-                >{OPEN_BRACKET}{hint.code}{CLOSE_BRACKET}</span>{' '}
+                >[{hint.code}]</span>{' '}
                 {hint.message}
               </div>
               <Show when={hint.suggestion !== undefined}>

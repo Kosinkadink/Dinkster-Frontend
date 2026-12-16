@@ -1,5 +1,4 @@
 import { Show, type JSX } from 'solid-js'
-import { SENTENCE_SEPARATOR } from '@dinkster/core/display-tokens'
 import { createMessageLayout, ProductLoading, ProductScrollbar } from '@dinkster/ui'
 
 export function ProductPanelHeader(props: {
@@ -53,7 +52,7 @@ export function ProductEmptyState(props: {
     >
       <Show when={loadingLabel()} fallback={
       <p class="dinkster-description" data-message-copy>
-        {props.title}<Show when={props.hint !== undefined}>{typeof props.title === 'string' && /[.!?]$/.test(props.title.trimEnd()) ? ' ' : SENTENCE_SEPARATOR}{props.hint}</Show>
+        {props.title}<Show when={props.hint !== undefined}>{typeof props.title === 'string' && /[.!?]$/.test(props.title.trimEnd()) ? ' ' : '. '}{props.hint}</Show>
       </p>
       }>{(label) => <div data-message-copy>
         <ProductLoading label={label()} />

@@ -11,7 +11,6 @@ import {
   onMount,
   type JSX,
 } from "solid-js";
-import { PERCENT_SIGN } from "@dinkster/core/display-tokens";
 import {
   fetchSupervisorEngineLog,
   type SupervisorStatus,
@@ -174,7 +173,7 @@ export function EngineRunControl(props: {
             <ProductSpinner label={startingLabel()} />
             <span>{startingLabel()}</span>
             <Show when={percent() !== undefined}>
-              <span class="engine-run-percent">{percent()}{PERCENT_SIGN}</span>
+              <span class="engine-run-percent">{percent()}%</span>
             </Show>
           </span>
         </Match>

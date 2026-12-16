@@ -2,7 +2,6 @@ import { batch, createEffect, createMemo, createSignal as createSolidSignal, For
 import { productGeometry } from '@dinkster/ui'
 import { fetchMediaBlob, fetchMediaBytes, probeMediaStatus, type ConnectionStatus, type ExecutionState, type SchemaRegistry } from '@dinkster/client'
 import { documentIdentityOf, documentResolver, t } from '@dinkster/core'
-import { CLOCK_SEPARATOR, PERCENT_SIGN } from '@dinkster/core/display-tokens'
 import AudioLines from 'lucide-solid/icons/audio-lines'
 import ChevronLeft from 'lucide-solid/icons/chevron-left'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
@@ -212,7 +211,7 @@ function ViewerMedia(props: {
 
 const clock = (seconds: number): string => {
   const whole = Math.max(0, Math.floor(seconds))
-  return [Math.floor(whole / 60), String(whole % 60).padStart(2, '0')].join(CLOCK_SEPARATOR)
+  return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}`
 }
 
 /** Fitted to the window, or a scale of the picture's own pixels. */
@@ -777,7 +776,7 @@ export function ViewerBody(props: ViewerResults & {
       count() > 1 && compare() === undefined ? message('outputs.image.position', { index: index() + 1, count: count() }) : undefined,
     ].filter((fact): fact is string => fact !== undefined && fact !== '')
   })
-  const zoomLabel = () => { const value = zoom(); return value === 'fit' ? message('viewer.zoom.fit') : [Math.round(value * 100), PERCENT_SIGN].join('') }
+  const zoomLabel = () => { const value = zoom(); return value === 'fit' ? message('viewer.zoom.fit') : `${Math.round(value * 100)}%` }
 
   // The wheel zooms around the pointer; a drag moves the picture.
   const paneScale = (pane: HTMLElement, image: ExecutedImage | undefined): number | undefined => {

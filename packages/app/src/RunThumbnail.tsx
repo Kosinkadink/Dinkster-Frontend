@@ -1,7 +1,6 @@
 import { createEffect, createMemo, createSignal, Show } from 'solid-js'
 import type { ExecutionState, ExecutionStatus } from '@dinkster/client'
 import { parseAssetTypeId } from '@dinkster/core'
-import { PLUS_SIGN } from '@dinkster/core/display-tokens'
 import type { LucideIcon } from 'lucide-solid'
 import AudioLines from 'lucide-solid/icons/audio-lines'
 import Box from 'lucide-solid/icons/box'
@@ -108,7 +107,7 @@ export function RunSquare(props: {
         : <RunThumbnail url={image.url} mediaType={image.mediaType} />
     }}</Show>
     <Show when={(props.more ?? 0) > 0}>
-      <span class="run-row-thumbnail-count" data-testid="run-thumbnail-count">{PLUS_SIGN}{props.more}</span>
+      <span class="run-row-thumbnail-count" data-testid="run-thumbnail-count">+{props.more}</span>
     </Show>
   </>
 }

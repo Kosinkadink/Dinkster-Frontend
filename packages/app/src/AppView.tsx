@@ -20,7 +20,6 @@
 
 import { For, Match, Show, Switch, batch, createEffect, createMemo, createSignal as createSolidSignal, createUniqueId, onCleanup, onMount, untrack, type JSX } from 'solid-js'
 import { Portal } from 'solid-js/web'
-import { SLASH, WHITE_HEX } from '@dinkster/core/display-tokens'
 import { CanvasColorSquare, productGeometry } from '@dinkster/ui'
 import { createStore, reconcile } from 'solid-js/store'
 import {
@@ -216,7 +215,7 @@ function AppViewColorPicker(props: {
 }) {
   const message = useAppMessage()
   const popupId = `app-view-color-popup-${createUniqueId()}`
-  const displayed = (): string => /^#[0-9a-f]{6}$/i.test(props.value) ? props.value : WHITE_HEX
+  const displayed = (): string => /^#[0-9a-f]{6}$/i.test(props.value) ? props.value : '#ffffff'
   const [open, setOpen] = createSolidSignal(false)
   const [draft, setDraft] = createSolidSignal(props.value)
   const [position, setPosition] = createSolidSignal({ left: 0, top: 0 })
@@ -2157,7 +2156,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
               </Show>
               <Show when={(output()?.count ?? 0) > 1 ? output() : undefined}>{(selected) => <>
                 <ProductButton icon={ChevronLeft} size="compact" type="button" class="app-preview-action" aria-label={message('appView.images.previous')} onClick={() => pageImage(-1)} />
-                <span class="app-preview-count" aria-live="polite">{selected().index + 1}{SLASH}{selected().count}</span>
+                <span class="app-preview-count" aria-live="polite">{selected().index + 1}/{selected().count}</span>
                 <ProductButton icon={ChevronRight} size="compact" type="button" class="app-preview-action" aria-label={message('appView.images.next')} onClick={() => pageImage(1)} />
               </>}</Show>
             </span>

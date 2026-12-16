@@ -8,8 +8,6 @@ import { buttonKey, type ButtonPlace, type ButtonState } from "./button-presses.
 import { canvasMeasures } from "./canvas-measures.js"
 import { inspectMediaMetadata } from "./media-metadata.js"
 import { fileVideoInspection } from "./video-preview.js"
-import { ExecutedImageViewer, executionOutputProvenance, type ExecutionOutputProvenance } from "./ExecutedImageViewer.js"
-import type { ExecutedImage } from "./executed-image-inventory.js"
 import { placeFloatingSurface } from "@dinkster/core/floating-surface"
 import { isCurveValue, isProjectDefaultTarget, isSaveTarget, saveTargetDraft, type CurveValue } from "@dinkster/widgets"
 import { copyText, CanvasEditorNote, CanvasEditorSpace, CanvasFileCopy, createProductMenuPresence, retainedPageValue, retainPageValue, ProductConfirmationDialog, ProductLoading, ProductPointerChoice, ProductRefusal, ProductSecretDialog, ProductTooltip, type CanvasCropBox } from "@dinkster/ui"
@@ -80,6 +78,7 @@ import { commitExtract, hasExtractSelection, isFlattenSelection, repeatExtractIn
 import { createCanvasFileDrop, type DropWorkflowChoice } from "./canvas-file-drop.js"
 import { createCanvasNodeButtons } from "./canvas-node-buttons.js"
 import { createCanvasPopups } from "./canvas-popups.js"
+import { createCanvasOutputViewers } from "./canvas-output-viewers.js"
 import { mediaKindForAccept } from "./asset-browser/helpers.js"
 import { firstAssetFile } from "./asset-browser/mountAssetSource.js"
 import { firstModelFile } from "./asset-browser/model-inventory.js"
@@ -993,7 +992,21 @@ export function CanvasHost(props: {
   );
   const outputImagePreviewFor = (key: string) =>
     outputImagePreviewByKey().get(key);
-  const [outputViewerKey, setOutputViewerKey] = createSolidSignal<string>();
+  const {
+    outputViewerKey,
+    setOutputViewerKey,
+    setMediaViewerId,
+    setMediaViewerIndex,
+    viewers: outputViewers,
+  } = createCanvasOutputViewers({
+    props,
+    activeTab,
+    executions,
+    overlayPins,
+    backendsTick,
+    outputImagePreviewFor,
+    mediaPreviewById,
+  });
   const visibleMediaPreviewIds = createMemo(
     (): readonly string[] => {
       const viewport = settledEditorViewport();
@@ -1078,117 +1091,6 @@ export function CanvasHost(props: {
     [],
     { equals: sameStringKeys },
   );
-  const outputViewerPreview = createMemo(() => {
-    const key = outputViewerKey();
-    return key === undefined ? undefined : outputImagePreviewFor(key);
-  });
-  const outputViewerProvenance = (): ExecutionOutputProvenance | undefined => {
-    executions();
-    overlayPins();
-    backendsTick();
-    const tab = activeTab();
-    const execution =
-      tab === undefined ? undefined : props.app.executionForTab(tab);
-    if (execution === undefined) return undefined;
-    return executionOutputProvenance(
-      execution,
-      props.app.backendFor(execution.ref.connection),
-      props.app.backends.get().length > 1,
-    );
-  };
-  const outputViewer = createMemo(() => {
-    const preview = outputViewerPreview();
-    const provenance = outputViewerProvenance();
-    return preview === undefined || provenance === undefined
-      ? undefined
-      : { preview, provenance };
-  });
-  const closeOutputViewer = (): void => {
-    const key = outputViewerKey();
-    setOutputViewerKey(undefined);
-    if (key === undefined) return;
-    queueMicrotask(() => {
-      const pager = [
-        ...document.querySelectorAll<HTMLElement>(
-          '[data-testid="node-output-pager"]',
-        ),
-      ].find((element) => element.dataset["outputKey"] === key);
-      pager?.querySelector<HTMLButtonElement>(".node-output-open")?.focus();
-    });
-  };
-  createEffect(() => {
-    if (outputViewerKey() !== undefined && outputViewerPreview() === undefined)
-      setOutputViewerKey(undefined);
-  });
-  // Open on a node's video or sound shows the media the node plays now. The
-  // item stays the same object while that media does, so a preview refresh
-  // does not restart the viewer's player.
-  const [mediaViewerId, setMediaViewerId] = createSolidSignal<string>();
-  const [mediaViewerIndex, setMediaViewerIndex] = createSolidSignal(0);
-  const mediaViewerItem = createMemo<
-    { readonly item: ExecutedImage; readonly title: string } | undefined
-  >((previous) => {
-    const id = mediaViewerId();
-    const current = id === undefined ? undefined : mediaPreviewById().get(id);
-    const media = current?.media;
-    if (
-      id === undefined ||
-      current === undefined ||
-      media?.src === undefined ||
-      (media.kind !== "video" && media.kind !== "audio")
-    )
-      return undefined;
-    if (
-      previous?.item.runtimeId === id &&
-      previous.item.media?.src === media.src &&
-      previous.item.media?.audio?.identity === media.audio?.identity &&
-      previous.title === current.title
-    )
-      return previous;
-    return {
-      title: current.title,
-      item: {
-        key: `media:${id}:${media.audio?.identity ?? media.src}`,
-        runtimeId: id,
-        outputId: "preview",
-        descriptorIndex: 0,
-        url: media.src,
-        kind: "asset",
-        mediaType:
-          media.mime?.startsWith(`${media.kind}/`) === true
-            ? media.mime
-            : `${media.kind}/${media.kind === "video" ? "mp4" : "wav"}`,
-        media,
-        ...(media.download === undefined ? {} : { name: media.download.name }),
-      },
-    };
-  });
-  const mediaViewerProvenance = (title: string): ExecutionOutputProvenance => {
-    const base = outputViewerProvenance();
-    return {
-      backendId: base?.backendId ?? "",
-      backendLabel: base?.backendLabel ?? "",
-      backendAvailable: base?.backendAvailable ?? false,
-      showBackend: base?.showBackend ?? false,
-      workflowName: base?.workflowName ?? activeTab()?.title ?? "",
-      nodeTitle: () => title,
-    };
-  };
-  const closeMediaViewer = (): void => {
-    const id = mediaViewerId();
-    setMediaViewerId(undefined);
-    if (id === undefined) return;
-    queueMicrotask(() => {
-      const overlay = [
-        ...document.querySelectorAll<HTMLElement>(".node-media-overlay"),
-      ].find((element) => element.dataset["nodeId"] === id);
-      overlay?.querySelector<HTMLButtonElement>(".node-output-open")?.focus();
-    });
-  };
-  createEffect(() => {
-    if (mediaViewerId() !== undefined && mediaViewerItem() === undefined)
-      setMediaViewerId(undefined);
-  });
   createEffect(() => {
     const tab = activeTab();
     if (!tab) return;
@@ -16889,51 +16791,7 @@ export function CanvasHost(props: {
           );
         }}
       </For>
-      <Show when={mediaViewerItem()}>
-        {(viewer) => (
-          <ExecutedImageViewer
-            images={[viewer().item]}
-            videoPlayback={props.app.videoPlayback}
-            initialIndex={0}
-            initialVideoIndex={mediaViewerIndex()}
-            provenance={mediaViewerProvenance(viewer().title)}
-            tabs={props.app.pages}
-            backendUrl={
-              props.app.backends
-                .get()
-                .find(
-                  (backend) =>
-                    backend.id === outputViewerProvenance()?.backendId,
-                )?.baseUrl
-            }
-            onRequestClose={closeMediaViewer}
-          />
-        )}
-      </Show>
-      <Show when={outputViewerKey()} keyed>
-        {(_outputKey) => (
-          <Show when={outputViewer()}>
-            {(viewer) => (
-              <ExecutedImageViewer
-                images={viewer().preview.output.images}
-                videoPlayback={props.app.videoPlayback}
-                batch={viewer().preview.output.batch}
-                initialIndex={viewer().preview.output.index}
-                provenance={viewer().provenance}
-                tabs={props.app.pages}
-                backendUrl={
-                  props.app.backends
-                    .get()
-                    .find(
-                      (backend) => backend.id === viewer().provenance.backendId,
-                    )?.baseUrl
-                }
-                onRequestClose={closeOutputViewer}
-              />
-            )}
-          </Show>
-        )}
-      </Show>
+      {outputViewers()}
       <Show when={canvasListsShown()}>
         <div
           class="canvas-widget-a11y"

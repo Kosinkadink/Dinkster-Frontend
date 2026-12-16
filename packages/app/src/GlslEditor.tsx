@@ -20,7 +20,6 @@ import { ProductEmptyState } from './ProductSurfaces.js'
 import { ProductSelect, ProductScrollbar } from '@dinkster/ui'
 import { ProductButton, ProductTextArea } from './ProductControls.js'
 import { useAppMessage } from './locale.js'
-import { SPACED_SLASH } from '@dinkster/core/display-tokens'
 
 interface RuntimeGlslState {
   readonly state: GlslShaderState
@@ -218,7 +217,7 @@ export function GlslEditor(props: {
     <Show when={activeTarget()} fallback={<ProductEmptyState title={message('glsl.noTarget')} />}>
       {(request) => <>
         <header class="glsl-editor-header">
-          <div><strong>{message('glsl.title')}</strong><small>{request().nodeId}{SPACED_SLASH}{request().inputId}</small></div>
+          <div><strong>{message('glsl.title')}</strong><small>{request().nodeId} / {request().inputId}</small></div>
           <div>
             <ProductButton size="compact" onClick={() => props.app.closeGlslEditor(request())}>{message('common.cancel')}</ProductButton>
             <ProductButton size="compact" variant="primary" disabled={applying() || currentTarget() === undefined} onClick={apply}>{message('common.apply')}</ProductButton>

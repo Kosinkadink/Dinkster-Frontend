@@ -39,7 +39,7 @@ describe('dynamic prompt expansion pinned to ComfyUI_frontend bdc0345d', () => {
     } })
 
     const nested: DinksterGraphWire = { nodes: { region: { region: {
-      kind: 'map', ports: {}, inputs: { outer: '{left|right}' }, outputs: {},
+      kind: 'repeat', ports: {}, inputs: { outer: '{left|right}' }, outputs: {},
       body: graph,
     } } } }
     const expandedNested = expandDynamicPromptsInGraph(

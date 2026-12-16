@@ -145,7 +145,7 @@ export interface NodeExpansion {
 }
 
 export interface RegionProgress {
-  readonly kind: 'map' | 'fold' | 'while' | 'repeat'
+  readonly kind: 'repeat'
   readonly binding: 'zip' | 'cross' | 'broadcast'
   /** Fixed expansion count, or null for condition-ended repetition. */
   readonly iterations: number | null
