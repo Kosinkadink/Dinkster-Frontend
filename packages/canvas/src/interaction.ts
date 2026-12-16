@@ -63,6 +63,7 @@ import {
   elabInputsOf,
   isIntegerWidgetValue,
   isNumberWidget,
+  widgetValueOf,
   numericStepConstraints,
   numericStepPrecision,
   portRefKey,
@@ -4696,7 +4697,7 @@ export class InteractionController {
     const current = this.host.storedWidgetValue?.(hit.node, row)
     const stored = (current === undefined ? hit.node.node.values[row.valueKey] : current.value) ?? row.automatic?.value
     const intrinsic = this.host.resolveWidgetDefault?.(row.spec)
-    return row.spec.widgetType === 'INT'
+    return widgetValueOf(row.spec) === 'integer'
       ? isIntegerWidgetValue(stored)
         ? stored
         : isIntegerWidgetValue(row.spec.default)

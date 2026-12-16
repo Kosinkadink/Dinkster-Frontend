@@ -1506,9 +1506,11 @@ export const fileRowLiteralType = (spec: { readonly type: TypeExpr; readonly fil
   : spec.type.kind === 'list' ? { kind: 'list', element: { kind: 'concrete', name: 'ASSET' } }
     : { kind: 'concrete', name: 'ASSET' }
 
-/** A widget edited as a number field: INT or FLOAT. */
-export const isNumberWidget = (widget: Pick<WidgetSpec, 'widgetType'> | undefined): boolean =>
-  widget?.widgetType === 'INT' || widget?.widgetType === 'FLOAT'
+/** A widget that stores a number, whole or with a fraction. */
+export const isNumberWidget = (widget: Pick<WidgetSpec, 'widgetType'> | undefined): boolean => {
+  const stored = widgetValueOf(widget)
+  return stored === 'integer' || stored === 'decimal'
+}
 
 export const isImageAssetInput = (spec: InputSpec): boolean => {
   const type = canonicalTypeIdOf(spec.type)

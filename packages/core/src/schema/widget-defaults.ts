@@ -33,6 +33,7 @@ import { EMPTY_COMPOSITOR_RECIPE, isCompositorRecipe } from '../compositor.js'
 import { isComboValue, normalizeComboOption } from './combo-options.js'
 import { isIntegerWidgetValue } from './numeric-step.js'
 import type { InputSpec, TypeExpr, WidgetSpec } from './model.js'
+import { widgetValueOf } from './widget-value.js'
 
 const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
 
@@ -44,10 +45,10 @@ export function primitiveWidgetFor(type: TypeExpr, dflt?: unknown): WidgetSpec |
 
 export function isPrimitiveListWidgetValue(value: unknown, widget: WidgetSpec): value is Json[] {
   if (!Array.isArray(value)) return false
-  switch (widget.element?.widgetType) {
-    case 'STRING': return value.every((item) => typeof item === 'string')
-    case 'INT': return value.every((item) => isIntegerWidgetValue(item) && (typeof item === 'string' || Number.isInteger(item)))
-    case 'FLOAT': return value.every(finite)
+  switch (widgetValueOf(widget.element)) {
+    case 'text': return value.every((item) => typeof item === 'string')
+    case 'integer': return value.every((item) => isIntegerWidgetValue(item) && (typeof item === 'string' || Number.isInteger(item)))
+    case 'decimal': return value.every(finite)
     default: return false
   }
 }

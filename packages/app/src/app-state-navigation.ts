@@ -1,5 +1,5 @@
 import type { PaletteEntry } from "./NodePalette.js"
-import { asNodeId, canonicalJson, effectiveWidgetDefault, type HistorySnapshotRecord, type PatchOp, type DocumentSession, type SharedDocumentSession, type CollabSessionDescriptor, isIntegerWidgetValue, inputsOf, numericStepConstraints, randomNumericValue, stepNumericValue, type StoredNumberFix, subgraphDefIdOf, type CommandInvocation, type ConnectionId, type ControllerInputProvenance, type ControllerInputSource, type ControllerNodeInputSource, type ControllerMode, type Diagnostic, type DiagnosticAnchor, type ExecutionRef, type JsonObject, type Json, type NodeData, type NodeId, type NodeSchema, type GraphDef, type Signal, type WorkflowDocument, type WidgetSpec, type Vec2, type CompileArtifact } from "@dinkster/core"
+import { asNodeId, canonicalJson, effectiveWidgetDefault, type HistorySnapshotRecord, type PatchOp, type DocumentSession, type SharedDocumentSession, type CollabSessionDescriptor, isIntegerWidgetValue, inputsOf, numericStepConstraints, randomNumericValue, stepNumericValue, type StoredNumberFix, subgraphDefIdOf, type CommandInvocation, type ConnectionId, type ControllerInputProvenance, type ControllerInputSource, type ControllerNodeInputSource, type ControllerMode, type Diagnostic, type DiagnosticAnchor, type ExecutionRef, type JsonObject, type Json, type NodeData, type NodeId, type NodeSchema, type GraphDef, type Signal, type WorkflowDocument, type WidgetSpec, type Vec2, type CompileArtifact, widgetValueOf } from "@dinkster/core"
 import type { ExecutionState, PresenceChannel, SchemaRegistry } from "@dinkster/client"
 import type { Viewport } from "@dinkster/canvas"
 export type { SelectionExecutionScopes } from "./selection-execution-scopes.js";
@@ -448,7 +448,7 @@ export function controllerAdvancementPlan(
       const current = state.current;
       if (
         typeof current !== "number" &&
-        (input.widget.widgetType !== "INT" || !isIntegerWidgetValue(current))
+        (widgetValueOf(input.widget) !== "integer" || !isIntegerWidgetValue(current))
       )
         continue;
       const constraints = numericStepConstraints(input.widget);
@@ -701,11 +701,16 @@ export interface Tab {
     readonly backend: Backend;
     readonly registry: SchemaRegistry | undefined;
   };
+  /**
+   * Present on a shared tab whose participant may view the session but not
+   * change it (the session's canEdit is false); follows the session.
+   */
+  readonly viewOnly?: true;
   /** Canvas ownership handoff when Open as copy replaces a frozen tab. */
   readonly replacesFrozenTabId?: string;
 }
 
-export { isReadOnlyTab } from "./editors.js";
+export { isFrozenTab, isReadOnlyTab } from "./editors.js";
 
 export interface GlslEditorTarget {
   readonly tabId: string;

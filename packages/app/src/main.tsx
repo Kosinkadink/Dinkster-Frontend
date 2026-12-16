@@ -6,7 +6,7 @@ import { setCanvasMediaBlobLoader } from '@dinkster/ui'
 import { App } from './App.js'
 import { projectsPage, Shell, type ShellNavigation } from './Shell.js'
 import { readHomeStatus, readInstallationFrontends, readProjectInstallation, type HomeStatus } from './shell-route.js'
-import { AppState, isReadOnlyTab } from './app-state.js'
+import { AppState, isFrozenTab } from './app-state.js'
 import { createAppState, currentProjectPerson, recoverBrowserProjectId, restoreProjectEditor } from './project-editor.js'
 import { createBootIndicatorElement, startBootIndicator } from './boot-indicator.js'
 import { desktopBridge } from './desktop-bridge.js'
@@ -179,7 +179,7 @@ async function startProjectEditor(
       const person = await currentProjectPerson()
       if (disposed) return
       const untouched = pending.tabs.get().length === 1 && pending.activeTab() === original && original.store.revision === 0
-      const drafts = untouched ? [] : pending.tabs.get().filter((tab) => !isReadOnlyTab(tab))
+      const drafts = untouched ? [] : pending.tabs.get().filter((tab) => !isFrozenTab(tab))
         .map((tab) => ({ id: tab.id, title: tab.title, document: tab.store.doc }))
       const active = pending.activeTabId.get()
       disposeEditor()
