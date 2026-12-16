@@ -875,7 +875,7 @@ export function CollectionPanel(props: {
           <div class="collection-sources" role="tablist">
             <For each={props.sources}>
               {(entrySource) => (
-                <button
+                <ProductButton
                   classList={{ 'collection-source': true, active: entrySource.id === sourceId() }}
                   data-testid="collection-source"
                   data-source={entrySource.id}
@@ -884,7 +884,7 @@ export function CollectionPanel(props: {
                   onClick={() => switchSource(entrySource.id)}
                 >
                   {entrySource.label}
-                </button>
+                </ProductButton>
               )}
             </For>
           </div>
@@ -1080,18 +1080,18 @@ export function CollectionPanel(props: {
       {props.navigation?.({ selectedId: sourceId, select: switchSource, folder, folders: hostFolderEntries, navigate: navigateFolder, query, mode, setMode, firstLoadFailed })}
       <Show when={source()?.folders === true && props.navigation === undefined && !firstLoadFailed()}>
         <nav class="collection-folders" data-testid="collection-folders" aria-label={message('collection.folder.ariaLabel')}>
-          <button type="button" aria-current={folder() === '' ? 'page' : undefined} onClick={() => navigateFolder('')}>{message('collection.folder.root')}</button>
+          <ProductButton variant="ghost" aria-current={folder() === '' ? 'page' : undefined} onClick={() => navigateFolder('')}>{message('collection.folder.root')}</ProductButton>
           <For each={folder().split('/').filter(Boolean)}>
             {(part, index) => (
               <>
                 <span class="collection-folder-separator" aria-hidden="true">/</span>
-                <button
+                <ProductButton variant="ghost"
                   type="button"
                   aria-current={index() === folder().split('/').filter(Boolean).length - 1 ? 'page' : undefined}
                   onClick={() => navigateFolder(folder().split('/').filter(Boolean).slice(0, index() + 1).join('/'))}
                 >
                   {part}
-                </button>
+                </ProductButton>
               </>
             )}
           </For>

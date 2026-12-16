@@ -1,4 +1,5 @@
 import { batch, createEffect, createMemo, createSignal as createSolidSignal, mapArray, on, onCleanup, onMount, Show, For, Switch, Match, untrack, type JSX } from "solid-js"
+import { productGeometry } from '@dinkster/ui'
 import { classifyLibraryChange, fetchMediaBlob, type ExecutionLogEntry, type ExecutionState, type LookupClient, type PreviewData } from "@dinkster/client"
 import { engineMountSettingsRead } from "./engine-reads.js"
 import { sceneNodeTarget, sceneValueTarget, slotSpecialization, buildScene, groupItemGeometry, GROUP_HEADER_HEIGHT, boundarySceneId, CanvasRenderer, canvasColorsForTheme, canvasTypePaintForTheme, canvasPaintTokens, createRegistryPainter, widgetValueText, defaultTokens, presentedType, sceneEndId, netNameRect, hitTest, hoveredNodeAt, InteractionController, commandForScene, linkDropDestination, placementDestination, frameInsertionGrowthCommands, frameShellInsertionCommand, boundaryFieldNode, nodesInGroup, partialExecutionButtons, splitPreviewRect, previewCaptionParts, toolboxButton, toolboxSeparator, updateSceneNodePositions, retainFrameSceneInput, memberAt, memberRemovalAt, rowSideEdges, IN_NODE_EDITORS, type Hit, type GhostLink, type PlacementGhost, type LinkDoubleClickContext, type LinkDropContext, type WireDropPin, type CompanionMap, type EditorSummaryMap, type PresenceActor, type StoredValueRow, type LayoutRow, layoutNode, withPreviewRegion, type NodeLayout, projectNodeLayoutWidth, type ReplacementSocket, type Scene, type SceneLinkEnd, type SceneNode, type ScopeHighlight, type ToolboxRow, type WheelNavigationMode, type WidgetMeasure, type NodePreview, type NodeValueContent, type OccurrenceMutationPlanner, type ButtonPaint, type ButtonPaintMap, type NodeBadge, BUTTON_CANCEL_ZONE, outputRowKey, problemBoxPlacement } from "@dinkster/canvas"
@@ -15991,12 +15992,8 @@ export function CanvasHost(props: {
                 </Show>
               )
             }
-            style={{
-              left: `${refusal.x}px`,
-              top: `${refusal.y}px`,
-              "max-height": `${refusal.maxHeight}px`,
-            }}
             ref={(element) => {
+              productGeometry(element, () => ({ left: `${refusal.x}px`, top: `${refusal.y}px`, 'max-height': `${refusal.maxHeight}px` }));
               refusalElement = element;
               if (refusal.input === undefined) return;
               const input = refusal.input;
@@ -18760,7 +18757,7 @@ export function CanvasHost(props: {
             <div
               class="link-double-click-menu"
               data-testid="link-double-click-menu"
-              style={{ left: `${linkMenu.x}px`, top: `${linkMenu.y}px` }}
+              use:productGeometry={{ left: `${linkMenu.x}px`, top: `${linkMenu.y}px` }}
             >
               <div class="link-menu-heading">
                 {wireDescription(

@@ -18,7 +18,7 @@ import {
 import { useSignal } from './solid-adapter.js'
 import { ProductEmptyState } from './ProductSurfaces.js'
 import { ProductSelect, ProductScrollbar } from '@dinkster/ui'
-import { ProductButton } from './ProductControls.js'
+import { ProductButton, ProductTextArea } from './ProductControls.js'
 
 interface RuntimeGlslState {
   readonly state: GlslShaderState
@@ -224,7 +224,8 @@ export function GlslEditor(props: {
         <div class="glsl-editor-body">
           <label class="glsl-source-panel">
             <span>Fragment shader</span>
-            <textarea
+            <ProductTextArea
+              surface="host"
               data-testid="glsl-source"
               aria-label="Fragment shader source"
               value={draft()}

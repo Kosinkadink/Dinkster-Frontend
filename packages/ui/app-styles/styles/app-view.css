@@ -79,7 +79,7 @@
 .app-view-row-tools { display: flex; gap: 2px; }
 .app-view-widget-preview { display: block; width: 100%; }
 .app-view-markdown { min-width: 0; overflow-wrap: anywhere; }
-.app-view-widget-action { width: 100%; min-height: 0; padding: 0; border: 0; border-radius: 0; background: transparent; }
+.app-view-widget-action { width: 100%; min-height: 0; padding: 0; border: 0; border-radius: var(--dinkster-radius-none); background: transparent; }
 .app-view-color { justify-content: flex-start; }
 .app-view-readonly { margin: 0; color: var(--dinkster-text-secondary); display: flex; flex-direction: column; gap: 2px; overflow-wrap: anywhere; white-space: pre-wrap; }
 .app-view-hint { color: var(--dinkster-text-secondary); font-size: var(--dinkster-type-metadata-size); }
@@ -266,7 +266,7 @@
   min-height: 180px;
   overflow: hidden;
   border: 1px solid var(--dinkster-border-subtle);
-  border-radius: 6px;
+  border-radius: var(--dinkster-radius-control);
   background: var(--dinkster-surface-inset);
 }
 .app-preview-media { display: block; width: 100%; max-height: 560px; height: auto; object-fit: contain; }
@@ -305,7 +305,7 @@
   align-self: center;
   margin: 8px;
   padding: 5px 10px;
-  border-radius: 4px;
+  border-radius: var(--dinkster-radius-small);
 }
 .app-preview-text {
   box-sizing: border-box;

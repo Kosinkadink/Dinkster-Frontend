@@ -1,9 +1,9 @@
 {
   "issue": 382,
   "ceilings": {
-    "rawControl": 22,
-    "inlineStyle": 45,
-    "cssLiteral": 38
+    "rawControl": 4,
+    "inlineStyle": 2,
+    "cssLiteral": 0
   },
   "entries": [
     {
@@ -14,140 +14,8 @@
     },
     {
       "kind": "inlineStyle",
-      "path": "packages/app/src/App.tsx",
-      "count": 7,
-      "issue": 382
-    },
-    {
-      "kind": "inlineStyle",
-      "path": "packages/app/src/AppView.tsx",
-      "count": 5,
-      "issue": 382
-    },
-    {
-      "kind": "inlineStyle",
-      "path": "packages/app/src/BadgePopover.tsx",
-      "count": 1,
-      "issue": 382
-    },
-    {
-      "kind": "inlineStyle",
-      "path": "packages/app/src/CanvasHost.tsx",
-      "count": 2,
-      "issue": 382
-    },
-    {
-      "kind": "inlineStyle",
-      "path": "packages/app/src/CanvasNodeOverlays.tsx",
-      "count": 8,
-      "issue": 382
-    },
-    {
-      "kind": "inlineStyle",
       "path": "packages/app/src/CollabPanel.tsx",
       "count": 2,
-      "issue": 382
-    },
-    {
-      "kind": "rawControl",
-      "path": "packages/app/src/CollectionPanel.tsx",
-      "count": 3,
-      "issue": 382
-    },
-    {
-      "kind": "inlineStyle",
-      "path": "packages/app/src/ExecutedImageViewer.tsx",
-      "count": 3,
-      "issue": 382
-    },
-    {
-      "kind": "rawControl",
-      "path": "packages/app/src/GlslEditor.tsx",
-      "count": 1,
-      "issue": 382
-    },
-    {
-      "kind": "inlineStyle",
-      "path": "packages/app/src/InNodeEditorSpaces.tsx",
-      "count": 2,
-      "issue": 382
-    },
-    {
-      "kind": "rawControl",
-      "path": "packages/app/src/NamePrompt.tsx",
-      "count": 1,
-      "issue": 382
-    },
-    {
-      "kind": "inlineStyle",
-      "path": "packages/app/src/NamePrompt.tsx",
-      "count": 1,
-      "issue": 382
-    },
-    {
-      "kind": "inlineStyle",
-      "path": "packages/app/src/PanelDragOverlay.tsx",
-      "count": 3,
-      "issue": 382
-    },
-    {
-      "kind": "rawControl",
-      "path": "packages/app/src/ShellChrome.tsx",
-      "count": 6,
-      "issue": 382
-    },
-    {
-      "kind": "inlineStyle",
-      "path": "packages/app/src/ShellChrome.tsx",
-      "count": 2,
-      "issue": 382
-    },
-    {
-      "kind": "inlineStyle",
-      "path": "packages/app/src/TabDragGhost.tsx",
-      "count": 1,
-      "issue": 382
-    },
-    {
-      "kind": "inlineStyle",
-      "path": "packages/app/src/WidgetEditorController.tsx",
-      "count": 2,
-      "issue": 382
-    },
-    {
-      "kind": "rawControl",
-      "path": "packages/app/src/WorkflowTabs.tsx",
-      "count": 3,
-      "issue": 382
-    },
-    {
-      "kind": "rawControl",
-      "path": "packages/app/src/editors/ColorWidgetEditor.tsx",
-      "count": 1,
-      "issue": 382
-    },
-    {
-      "kind": "inlineStyle",
-      "path": "packages/app/src/editors/ColorWidgetEditor.tsx",
-      "count": 2,
-      "issue": 382
-    },
-    {
-      "kind": "rawControl",
-      "path": "packages/app/src/editors/ScalarWidgetEditor.tsx",
-      "count": 3,
-      "issue": 382
-    },
-    {
-      "kind": "inlineStyle",
-      "path": "packages/app/src/editors/ScalarWidgetEditor.tsx",
-      "count": 4,
-      "issue": 382
-    },
-    {
-      "kind": "cssLiteral",
-      "path": "packages/app/src/styles.css",
-      "count": 38,
       "issue": 382
     }
   ]

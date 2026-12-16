@@ -33,7 +33,7 @@ import X from "lucide-solid/icons/x";
 import { ProductCascadingMenu } from "@dinkster/ui";
 import { menuFlat } from "./menu-target.js";
 import { Icon } from "./Icon.js";
-import { ProductTextInput } from "./ProductControls.js";
+import { ProductButton, ProductTextInput } from "./ProductControls.js";
 import { useAppMessage } from "./locale.js";
 
 export interface WorkflowTabItem {
@@ -717,7 +717,7 @@ export function WorkflowTabs<T extends WorkflowTabItem>(
                     </span>
                   }
                 >
-                  <button
+                  <ProductButton variant="ghost"
                     id={workflowTabDomId(tab.id)}
                     class="tab-select"
                     role="tab"
@@ -751,13 +751,13 @@ export function WorkflowTabs<T extends WorkflowTabItem>(
                     >
                       {tab.title}
                     </span>
-                  </button>
+                  </ProductButton>
                 </Show>
                 <span class="tab-affordance">
                   <Show when={props.isDirty(tab)}>
                     <span class="tab-dirty" aria-hidden="true" />
                   </Show>
-                  <button
+                  <ProductButton variant="ghost"
                     class="tab-close"
                     data-testid="tab-close"
                     aria-label={message("shell.workflowTabs.close", {
@@ -770,7 +770,7 @@ export function WorkflowTabs<T extends WorkflowTabItem>(
                     }}
                   >
                     <Icon icon={X} />
-                  </button>
+                  </ProductButton>
                 </span>
               </div>
             </>
@@ -783,7 +783,7 @@ export function WorkflowTabs<T extends WorkflowTabItem>(
           <Show
             when={newItems().length > 0}
             fallback={
-              <button
+              <ProductButton variant="ghost"
                 class="tab-new"
                 data-testid="new-tab"
                 data-tooltip-label={message("shell.workflow.new")}
@@ -791,7 +791,7 @@ export function WorkflowTabs<T extends WorkflowTabItem>(
                 onClick={props.onNew}
               >
                 <Icon icon={Plus} />
-              </button>
+              </ProductButton>
             }
           >
             <span class="tab-new-menu" data-testid="new-tab">
