@@ -26,6 +26,7 @@ import RotateCw from "lucide-solid/icons/rotate-cw";
 import Wrench from "lucide-solid/icons/wrench";
 import type { MountSettings } from "@dinkster/client";
 import type { AppState, Backend, Tab } from "./app-state.js";
+import type { BackendLifecycle } from "./app-state-piece.js";
 import { isReadOnlyTab } from "./editors.js";
 import {
   invalidateModelSettingsStore,
@@ -194,7 +195,7 @@ export function problemFixIsImmediate(fix: ProblemFix): boolean {
 }
 
 /** The box and Problems share one offered snapshot and one in-flight write. */
-export class ProblemFixes {
+export class ProblemFixes implements BackendLifecycle {
   readonly changed = createSignal(0);
   private readonly offers = new WeakMap<
     DocumentSession,
@@ -221,7 +222,15 @@ export class ProblemFixes {
 
   constructor(private readonly app: AppState) {}
 
-  invalidateMounts(backend: Backend): void {
+  backendStatusChanged(backend: Backend): void {
+    this.invalidateMounts(backend);
+  }
+
+  backendFilesChanged(backend: Backend, additionsOnly: boolean): void {
+    if (!additionsOnly) this.invalidateMounts(backend);
+  }
+
+  private invalidateMounts(backend: Backend): void {
     invalidateMountsStore(backend.connection, { notify: false });
     invalidateModelSettingsStore(backend.connection, { notify: false });
     this.mounts.delete(backend);

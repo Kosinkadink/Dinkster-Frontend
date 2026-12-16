@@ -13,7 +13,7 @@ import { activeProjectId } from "./projects.js"
 import { type Tab } from "./app-state-navigation.js"
 import { FRONTEND_VERSION, type Backend } from "./app-state-persistence.js"
 import { sameExecutionDocument, type AppState } from "./app-state.js";
-import { AppStatePiece, type TabLifecycle } from "./app-state-piece.js";
+import { AppStatePiece, type BackendLifecycle, type TabLifecycle } from "./app-state-piece.js";
 
 type WorkflowChecksHost = Pick<
   AppState,
@@ -38,7 +38,7 @@ type WorkflowChecksHost = Pick<
  */
 export class WorkflowChecks
   extends AppStatePiece<WorkflowChecksHost>
-  implements TabLifecycle
+  implements TabLifecycle, BackendLifecycle
 {
   private readonly workflowAssetChecks = new Map<
     DocumentSession,
@@ -1208,8 +1208,8 @@ export class WorkflowChecks
     this.workflowModelChecks.get(tab.store)?.controller.abort();
   }
 
-  /** A mount made progress: asset checks on that backend retry the files they could not find. */
-  retryMissingAssets(backend: Backend): void {
+  /** Asset checks on that backend retry the files they could not find. */
+  backendMountProgress(backend: Backend): void {
     for (const check of this.workflowAssetChecks.values()) {
       if (check.backend === backend) check.retryMissing?.();
     }

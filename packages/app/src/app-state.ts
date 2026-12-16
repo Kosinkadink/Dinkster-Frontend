@@ -63,7 +63,7 @@ import { createProblemsStore } from "./problems.js"
 import { ProjectNeedsController } from "./project-needs.js"
 import { CompilePreviews } from "./compile-previews.js"
 import { WorkflowChecks } from "./workflow-checks.js"
-import type { TabLifecycle } from "./app-state-piece.js"
+import type { BackendLifecycle, TabLifecycle } from "./app-state-piece.js"
 import { listInputActions, listInputInsertion, listInputTarget, type ListInputRepair } from "./list-input-repairs.js"
 import { extractInvocation, importedRepeatGeometry, repeatExtractInvocation } from "./subgraph-lifecycle.js"
 import { ShellLayout } from "./shell-layout.js"
@@ -4694,10 +4694,12 @@ export class AppState {
         if (status !== "connected") {
           compositionSettled = false;
           base.composition.set(undefined);
-          this.projectNeeds.backendDisconnected(nativeBackend);
+          for (const piece of this.backendPieces)
+            piece.backendDisconnected?.(nativeBackend);
         }
         fileFacts.setActive(status === "connected");
-        this.problemFixes.invalidateMounts(nativeBackend);
+        for (const piece of this.backendPieces)
+          piece.backendStatusChanged?.(nativeBackend);
         this.assetConnectionGenerations.set(
           connection,
           (this.assetConnectionGenerations.get(connection) ?? 0) + 1,
@@ -4778,7 +4780,8 @@ export class AppState {
       const invalidateFiles = (additionsOnly = false): void => {
         if (additionsOnly) void fileFacts.retryAvailable(availableFileDigests);
         else void fileFacts.recheckAvailability(availableFileDigests);
-        if (!additionsOnly) this.problemFixes.invalidateMounts(nativeBackend);
+        for (const piece of this.backendPieces)
+          piece.backendFilesChanged?.(nativeBackend, additionsOnly);
         lookups.filesChanged();
         for (const tab of this.tabs.get()) {
           if (isFrozenTab(tab) || this.backendForTab(tab) !== nativeBackend)
@@ -4789,7 +4792,8 @@ export class AppState {
       };
       const disposeLookupFiles = connection.onMountsChanged((progressOnly) => {
         if (progressOnly) {
-          this.workflowChecks.retryMissingAssets(nativeBackend);
+          for (const piece of this.backendPieces)
+            piece.backendMountProgress?.(nativeBackend);
           void fileFacts.retryAvailable(availableFileDigests);
           return;
         }
@@ -5532,6 +5536,12 @@ export class AppState {
   }
 
   readonly problemFixes = new ProblemFixes(this);
+  /** The pieces that keep per-backend state, in the order they hear connection events. */
+  private readonly backendPieces: readonly BackendLifecycle[] = [
+    this.projectNeeds,
+    this.workflowChecks,
+    this.problemFixes,
+  ];
   private readonly keptNumberFixes = new WeakMap<
     DocumentSession,
     Map<string, Pick<StoredNumberFix, "before" | "stamp" | "owner">>
