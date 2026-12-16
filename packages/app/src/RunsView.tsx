@@ -53,7 +53,6 @@ import {
   executionStatusLabel,
 } from "./ExecutionActivityCard.js";
 import { runAttributionLabel } from "./run-attribution.js";
-import { executionActivity } from "./execution-activity.js";
 import { CollectionPanel } from "./CollectionPanel.js";
 import { resolveNodeOccurrence } from "./problem-display.js";
 import { ProductButton } from "./ProductControls.js";
@@ -117,8 +116,6 @@ export type RunsViewHost = {
   readonly activeExecution: () => ExecutionState | undefined;
   readonly activeBackend: () => Backend;
   readonly multiBackend: () => boolean;
-  readonly logs: Read<AppState["logs"]>;
-  readonly logsDropped: Read<AppState["logsDropped"]>;
   readonly storedRuns: CollectionSource;
   readonly browserHistory: CollectionSource;
   readonly libraryTick: () => number;
@@ -154,14 +151,14 @@ export function createRunsView(host: RunsViewHost) {
     activeExecution,
     activeBackend,
     multiBackend,
-    logs,
-    logsDropped,
     storedRuns,
     browserHistory,
     libraryTick,
     libraryEntryAction,
     librarySourceAction,
   } = host;
+  const logs = useSignal(app.logs);
+  const logsDropped = useSignal(app.logsDropped);
   const [runScope, setRunScope] = createSolidSignal("workflow");
   const [selectedRunKey, setSelectedRunKey] = createSolidSignal<string>();
   const [selectedStoredRun, setSelectedStoredRun] =
@@ -969,10 +966,6 @@ export function createRunsView(host: RunsViewHost) {
         </Show>
       </div>
     );
-  };
-  const allWorkflowActivity = () => {
-    executions();
-    return executionActivity(app.executionList());
   };
   // Without a workflow, show all runs and retain the person's choice for its return.
   const shownRunScope = () =>
