@@ -8786,6 +8786,7 @@ export function CanvasHost(props: {
               line.diagnostic,
               tab.store.doc,
               props.app.registryForTab(tab),
+              (type) => props.app.removedNodeNote(tab, type),
             );
             if (compilerMessage !== undefined) return compilerMessage;
             // Field checks name their place for Problems; the box names the row itself.
@@ -14855,7 +14856,9 @@ export function CanvasHost(props: {
     if (!tab) return [];
     const reg = props.app.registryForTab(tab);
     return lines.map((line) =>
-      problemDisplay(line.diagnostic, tab.store.doc, reg),
+      problemDisplay(line.diagnostic, tab.store.doc, reg, (type) =>
+        props.app.removedNodeNote(tab, type),
+      ),
     );
   };
 

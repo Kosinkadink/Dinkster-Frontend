@@ -385,7 +385,7 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
         field: row.field && evaluated?.pending !== true,
       }))
       const lines = problemBoxLines(group.lines, rows, () => '', (line) => {
-        const compilerMessage = compilerProblemMessage(line.diagnostic, doc, registry)
+        const compilerMessage = compilerProblemMessage(line.diagnostic, doc, registry, (type) => props.app.removedNodeNote(tab, type))
         if (compilerMessage !== undefined) return compilerMessage
         const prefix = group.nodeId === undefined || line.row === undefined ? undefined : `${group.nodeId}.${line.row}: `
         return prefix !== undefined && line.diagnostic.message.startsWith(prefix)

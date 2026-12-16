@@ -1166,6 +1166,7 @@ export function compilerProblemMessage(
   diagnostic: Diagnostic,
   document: WorkflowDocument | undefined,
   registry: ProblemSchemaRegistry | undefined,
+  removedNote?: (nodeType: string) => string | undefined,
 ): MessageParts | undefined {
   const declineData = diagnostic.data?.['conversionDecline']
   if (declineData !== null && typeof declineData === 'object' && !Array.isArray(declineData)) {
@@ -1194,6 +1195,31 @@ export function compilerProblemMessage(
     return tNames('problemBox.boundaryNamedOptionInactive', {
       node: messageName('node', choice.node), field: messageName('input', choice.field), option: choice.option,
     })
+  }
+  // A saved node whose type is gone: on open, at compile, or from the engine's check.
+  if (diagnostic.code === 'schema.unresolvedType' || diagnostic.code === 'compile.schema.unknown' || diagnostic.code === 'validation.unknown-node-type') {
+    const target = document === undefined ? undefined : diagnosticNodeTargets(diagnostic, document)[0]
+    const nodeType = diagnostic.data?.['nodeType'] ?? (target?.graphId === undefined ? undefined
+      : document?.graphs[target.graphId]?.nodes[target.nodeId]?.type)
+    // An enabled pack that removed the type says what to use instead.
+    const note = typeof nodeType === 'string' ? removedNote?.(nodeType) : undefined
+    if (note !== undefined) return [note]
+    const removed: Readonly<Record<string, string>> = {
+      CheckpointLoader: 'problemBox.removedCheckpointConfig',
+      'dinkster.models.checkpoint_loader': 'problemBox.removedCheckpointConfig',
+      DiffusersLoader: 'problemBox.removedDiffusers',
+      'dinkster.models.diffusers_loader': 'problemBox.removedDiffusers',
+      Preview3D: 'problemBox.removedPreview3d',
+      'dinkster.3d.preview3_d': 'problemBox.removedPreview3d',
+      PerpNeg: 'problemBox.removedPerpNeg',
+      'dinkster.sampling.perp_neg': 'problemBox.removedPerpNeg',
+      ControlNetApply: 'problemBox.removedControlNet',
+      'dinkster.conditioning.control_net_apply': 'problemBox.removedControlNet',
+      wanBlockSwap: 'problemBox.removedBlockSwap',
+      'dinkster.wan.wan_block_swap': 'problemBox.removedBlockSwap',
+    }
+    const key = typeof nodeType === 'string' ? removed[nodeType] : undefined
+    if (key !== undefined) return tNames(key)
   }
   if (diagnostic.severity === 'warning') {
     const workflowSentences: Readonly<Record<string, string>> = {
@@ -1257,27 +1283,6 @@ export function compilerProblemMessage(
         : typeof diagnostic.data?.['groupName'] === 'string' ? messageName('node', diagnostic.data['groupName']) : undefined
       return row === undefined ? parts : [row, ' ', ...parts]
     }
-  }
-  if (diagnostic.code === 'compile.schema.unknown' || diagnostic.code === 'validation.unknown-node-type') {
-    const target = document === undefined ? undefined : diagnosticNodeTargets(diagnostic, document)[0]
-    const nodeType = diagnostic.data?.['nodeType'] ?? (target?.graphId === undefined ? undefined
-      : document?.graphs[target.graphId]?.nodes[target.nodeId]?.type)
-    const removed: Readonly<Record<string, string>> = {
-      CheckpointLoader: 'problemBox.removedCheckpointConfig',
-      'dinkster.models.checkpoint_loader': 'problemBox.removedCheckpointConfig',
-      DiffusersLoader: 'problemBox.removedDiffusers',
-      'dinkster.models.diffusers_loader': 'problemBox.removedDiffusers',
-      Preview3D: 'problemBox.removedPreview3d',
-      'dinkster.3d.preview3_d': 'problemBox.removedPreview3d',
-      PerpNeg: 'problemBox.removedPerpNeg',
-      'dinkster.sampling.perp_neg': 'problemBox.removedPerpNeg',
-      ControlNetApply: 'problemBox.removedControlNet',
-      'dinkster.conditioning.control_net_apply': 'problemBox.removedControlNet',
-      wanBlockSwap: 'problemBox.removedBlockSwap',
-      'dinkster.wan.wan_block_swap': 'problemBox.removedBlockSwap',
-    }
-    const key = typeof nodeType === 'string' ? removed[nodeType] : undefined
-    if (key !== undefined) return tNames(key)
   }
   if (diagnostic.origin === 'validation') {
     if (typeof diagnostic.data?.['nodeMessage'] === 'string') return undefined
@@ -1378,8 +1383,9 @@ export function problemDisplay(
   diagnostic: Diagnostic,
   document: WorkflowDocument | undefined,
   registry: ProblemSchemaRegistry | undefined,
+  removedNote?: (nodeType: string) => string | undefined,
 ): string {
-  const compilerMessage = compilerProblemMessage(diagnostic, document, registry)
+  const compilerMessage = compilerProblemMessage(diagnostic, document, registry, removedNote)
   if (compilerMessage !== undefined) return messagePlainText(compilerMessage)
   if (typeof diagnostic.data?.['nodeMessage'] === 'string') return diagnostic.message
   if (document === undefined || registry === undefined || diagnostic.refs?.length === 0 || diagnostic.refs === undefined) {

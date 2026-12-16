@@ -93,6 +93,7 @@ function mountPanel(
     projectNeeds: { projectNeedsReview: createSignal(undefined) },
     activeTab: () => tab,
     registryForTab: () => ({ schemas: new Map([[schema.type, schema]]), resolve: (type: string) => type === 'Sampler' ? schema : undefined }),
+    removedNodeNote: () => undefined,
   } as unknown as AppState
   const root = document.createElement('div')
   document.body.append(root)

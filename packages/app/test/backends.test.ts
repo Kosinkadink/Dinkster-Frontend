@@ -9,13 +9,14 @@ import { readFileSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { asConnectionId, asPromptId, DINKSTER_SCHEMA_WIRE_VERSION, resolveImportedNodePacks, setLocale, type ComfyTranslation, type DinksterNodesPayload, type ExecutionRef, type NodeSchema, boundaryOf, builtInWidgetLooks } from '@dinkster/core'
+import { asConnectionId, asPromptId, diag, DINKSTER_SCHEMA_WIRE_VERSION, resolveImportedNodePacks, setLocale, t, type ComfyTranslation, type DinksterNodesPayload, type ExecutionRef, type NodeSchema, boundaryOf, builtInWidgetLooks } from '@dinkster/core'
 import { buildDinksterRegistry, EngineNotReadyError, type DinksterJobRecord, type ModelDownloadJob, type SchemaRegistry, type WorkerInfo } from '@dinkster/client'
 import { buildScene, defaultTokens } from '@dinkster/canvas'
 import { AppState, type Backend, type Tab } from '../src/app-state.js'
 import { installAssetConsent } from '../src/dialog-requests.js'
 import { historicalSchemas } from './historical-schemas.js'
 import { createWorkflowApp } from './fixtures/workflow-app.js'
+import { problemDisplay } from '../src/problem-display.js'
 
 ;(globalThis as { location?: unknown }).location = { protocol: 'http:', host: 'test' }
 
@@ -744,6 +745,52 @@ describe('addBackend / removeBackend', () => {
     expect(requests.filter((url) => url.includes('/locales/'))).toHaveLength(2)
     expect(backend.registry.get()?.hash).toBe(backend.connection.currentRegistry?.hash)
     setLocale('en')
+  })
+
+  it('says what a pack that removed a node type says, in the catalog translation when there is one', async () => {
+    const digest = `sha256:${'c'.repeat(64)}`
+    const hash = 'd'.repeat(64)
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input)
+      const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      if (url.includes('/api/nodes/replacements/')) return json({
+        'pack:alpha': [{ from: 'Gone', note: 'Gone was removed. Use Kept.', cases: [] }],
+        'pack:beta': [{ from: 'Lost', note: 'Lost was removed. Use Found.', cases: [] }],
+      })
+      if (url.includes('/api/nodes')) return json({
+        schemaVersion: 1,
+        dinkster: { version: 'removed-test', schemaWire: 2, replacements: { hash, sources: ['Gone', 'Lost'] } },
+        packs: { alpha: { displayName: 'Alpha', locales: { de: digest } }, beta: { displayName: 'Beta' } },
+        nodes: {},
+      })
+      return json({ removed: { Gone: 'Gone wurde entfernt. Nimm Kept.', Lost: 'not this pack' } })
+    })
+    setLocale('de-DE')
+    try {
+      const backend = app.addBackend('http://native:8000', 'Native', false, 'dinkster')
+      if (backend?.protocol !== 'dinkster') throw new Error('native backend rejected')
+      expect(await app.openDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'removed-notes', root: 'g0',
+        graphs: { g0: { id: 'g0', name: 'root', nextOrdinal: 4, nets: {}, reroutes: {}, links: {},
+          nodes: Object.fromEntries(['Gone', 'Lost', 'PerpNeg'].map((type) => [type, { id: type, type, values: {} }])) } },
+        view: { graphs: { g0: { nodes: {} } } } } as never,
+      'Removed')).toEqual([])
+      const tab = app.activeTab()!
+      app.setTabTarget(tab.id, backend.id)
+      await app.refreshBackendSchemas(backend)
+      const said = (nodeType: string) => problemDisplay(
+        diag('warning', 'schema', 'schema.unresolvedType', `unknown node type '${nodeType}'`, { data: { nodeType } }),
+        tab.store.doc, app.registryForTab(tab), (type) => app.removedNodeNote(tab, type))
+      await vi.waitFor(() => {
+        app.scanTabReplacements(tab)
+        expect(said('Gone')).toBe('Gone wurde entfernt. Nimm Kept.')
+      })
+      // A pack without a translation gives its own note; another pack's catalog does not translate it.
+      expect(said('Lost')).toBe('Lost was removed. Use Found.')
+      // A name no enabled pack declares keeps the app's own sentence.
+      expect(said('PerpNeg')).toBe(t('problemBox.removedPerpNeg'))
+    } finally {
+      setLocale('en')
+    }
   })
 
   it('keeps the localized schema registry in place when a schema refresh returns an unchanged registry', async () => {
