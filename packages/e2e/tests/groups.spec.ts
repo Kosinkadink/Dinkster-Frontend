@@ -299,6 +299,36 @@ test('group rename covers the title across zoom levels; Enter commits and Escape
   expect((await groupsInDoc(page))[id]!.title).toBe('Loaders')
 })
 
+test('a canvas press or a tab switch closes the group name prompt without renaming', async ({ page }) => {
+  const id = await groupAroundN0(page)
+  const title = (await groupsInDoc(page))[id]!.title
+  const input = page.getByTestId('group-prompt-input')
+  const open = async () => {
+    await page.mouse.click(...xy(await groupPoint(page, id, 'header')), { button: 'right' })
+    await menuItem(page, 'core.group.rename').click()
+    await expect(input).toBeVisible()
+    await expect(menu(page)).toBeHidden()
+    await input.fill('Cancelled name')
+  }
+  // The prompt does not consume the press: it closes and the press still selects n1.
+  await open()
+  await page.mouse.click(...xy(await headerPoint(page, 'n1')))
+  await expect(input).toHaveCount(0)
+  expect(await page.evaluate(() => [...window.__dinksterTest!.controller!.getSelection()])).toEqual(['n1'])
+
+  // A tab switch that does not move focus still closes it.
+  await open()
+  const tabs = await page.evaluate(() => {
+    const app = window.__dinksterTest!.app
+    return { basic: app.activeTabId.get(), other: app.tabs.get().find((tab) => tab.id !== app.activeTabId.get())!.id }
+  })
+  await page.evaluate((id) => window.__dinksterTest!.app.activeTabId.set(id), tabs.other)
+  await expect(input).toHaveCount(0)
+  await page.evaluate((id) => window.__dinksterTest!.app.activeTabId.set(id), tabs.basic)
+  await expect(input).toHaveCount(0)
+  expect((await groupsInDoc(page))[id]!.title).toBe(title)
+})
+
 test('Group belongs to one drawn surface and covers selected frame descendants', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' })
   const diagnostics = await page.evaluate(() => window.__dinksterTest!.app.openDocument({

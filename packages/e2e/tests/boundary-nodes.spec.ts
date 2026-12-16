@@ -228,6 +228,26 @@ test('double-clicking boundary row labels renames input and output ports', async
       return item !== undefined && 'displayName' in item ? item.displayName : undefined
     }, { side, id })).toBe(name)
   }
+
+  // Escape, a canvas press, and leaving the definition each close the prompt without renaming.
+  const input = page.getByTestId('boundary-prompt-input')
+  const open = async () => {
+    const point = await boundaryRowPoint(page, 'inputs', 'source')
+    await page.mouse.dblclick(point.x, point.y)
+    await expect(input).toBeVisible()
+    await input.fill('Cancelled name')
+  }
+  await open()
+  await input.press('Escape')
+  await expect(input).toHaveCount(0)
+  await open()
+  const outputs = await boundaryHeaderPoint(page, 'outputs')
+  await page.mouse.click(outputs.x, outputs.y)
+  await expect(input).toHaveCount(0)
+  await open()
+  await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.graphStack.set(['g0']))
+  await expect(input).toHaveCount(0)
+
   const doc = await activeDoc(page)
   const graph = doc.graphs.sub! as unknown as { boundary: Boundary }
   expect(boundaryItems(graph.boundary, 'inputs')[0]).toMatchObject({ id: 'source', displayName: 'Source Image' })

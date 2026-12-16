@@ -698,14 +698,35 @@ test('connecting a net displaces the direct link driving that input', async ({ p
   expect(doc.graphs['g0']!.nets['net101']!.sinks).toEqual([])
 })
 
-test('escape dismisses the name prompt without committing anything', async ({ page }) => {
-  await page.mouse.click(...xy(await pinPoint(page, 'p0', 'out0', 'out')), { button: 'right' })
-  await menuItem(page, 'core.pin.promoteToNet').click()
+test('escape, a canvas press, or a tab switch dismisses the name prompt without committing anything', async ({ page }) => {
   const prompt = page.getByTestId('net-prompt-input')
-  await expect(prompt).toBeVisible()
-  await prompt.fill('doomed')
+  const open = async () => {
+    await page.mouse.click(...xy(await pinPoint(page, 'p0', 'out0', 'out')), { button: 'right' })
+    await menuItem(page, 'core.pin.promoteToNet').click()
+    await expect(prompt).toBeVisible()
+    await expect(page.getByTestId('context-menu')).toBeHidden()
+    await prompt.fill('doomed')
+  }
+  await open()
   await prompt.press('Escape')
   await expect(page.getByTestId('net-prompt')).not.toBeVisible()
+
+  // The prompt does not consume the press: it closes and the press still selects c1.
+  await open()
+  await page.mouse.click(...xy(await headerPoint(page, 'c1')))
+  await expect(page.getByTestId('net-prompt')).not.toBeVisible()
+  expect(await page.evaluate(() => [...window.__dinksterTest!.controller!.getSelection()])).toEqual(['c1'])
+
+  // A tab switch that does not move focus still closes it.
+  await open()
+  const tabs = await page.evaluate(() => {
+    const app = window.__dinksterTest!.app
+    return { nets: app.activeTabId.get(), other: app.tabs.get().find((tab) => tab.id !== app.activeTabId.get())!.id }
+  })
+  await page.evaluate((id) => window.__dinksterTest!.app.activeTabId.set(id), tabs.other)
+  await expect(page.getByTestId('net-prompt')).toHaveCount(0)
+  await page.evaluate((id) => window.__dinksterTest!.app.activeTabId.set(id), tabs.nets)
+  await expect(page.getByTestId('net-prompt')).toHaveCount(0)
   const doc = await activeDoc(page)
   expect(Object.keys(doc.graphs['g0']!.nets)).toHaveLength(0)
 })
