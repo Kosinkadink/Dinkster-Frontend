@@ -4323,7 +4323,7 @@ export function App(props: {
                             replaceProblems={(owner, diagnostics) =>
                               app.replaceProblems(owner, diagnostics)
                             }
-                            errorText="Unable to render extension toolbar panel."
+                            errorText={message("extensions.toolbarUnavailable")}
                           />
                         </div>
                       )}

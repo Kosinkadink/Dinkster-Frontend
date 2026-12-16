@@ -4215,5 +4215,7 @@
   "capture.ownerChanged": "Workflow or machine changed while capturing; queue again.",
   "capture.saveFailed": "Could not save the pictures taken for the run.",
   "capture.failed": "Pictures for the run could not be taken.",
-  "load3dWidget.recordingSaveFailed": "Recording could not be saved."
+  "load3dWidget.recordingSaveFailed": "Recording could not be saved.",
+  "extensions.toolbarUnavailable": "Unable to render extension toolbar panel.",
+  "workflow.export.defaultStem": "workflow"
 }

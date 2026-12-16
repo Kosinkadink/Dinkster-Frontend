@@ -11765,7 +11765,7 @@ export class AppState {
       this.problems.report(tab.id, built.diagnostics);
       return false;
     }
-    const name = built.document.meta?.title ?? "Blueprint";
+    const name = built.document.meta?.title ?? t("search.blueprint");
     const project = activeProjectId();
     try {
       const digest = await backend.connection.uploadAsset(
