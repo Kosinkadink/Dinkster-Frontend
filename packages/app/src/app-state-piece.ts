@@ -47,6 +47,11 @@ export interface BackendLifecycle {
    * schema change, pack composition and pack failure events do not reach it.
    */
   backendExecutionEvent?(backend: Backend, event: NormalizedEvent): void;
+  /**
+   * The user removed the backend. Pieces hear this before its supervisor
+   * polling stops and its connection disconnects.
+   */
+  backendRemoved?(backend: Backend): void;
 }
 
 /**
