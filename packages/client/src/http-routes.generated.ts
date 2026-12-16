@@ -87,6 +87,15 @@ export const ENGINE_ROUTES = {
 } as const
 
 export const SUPERVISOR_ROUTES = {
+  home: {
+    engineLog: { method: 'GET', path: '/supervisor/engine/log' },
+    openEngine: { method: 'POST', path: '/supervisor/engine' },
+    openProjectFolder: { method: 'POST', path: '/supervisor/projects/{project}/folder' },
+    projectInstallation: { method: 'GET', path: '/supervisor/projects/{project}/installation' },
+    provisionalNodes: { method: 'GET', path: '/api/nodes/provisional' },
+    setProjectInstallation: { method: 'PUT', path: '/supervisor/projects/{project}/installation' },
+    stopEngine: { method: 'POST', path: '/supervisor/engine/stop' },
+  },
   supervisor: {
     restartEngine: { method: 'POST', path: '/supervisor/engine/restart' },
     status: { method: 'GET', path: '/supervisor/status' },

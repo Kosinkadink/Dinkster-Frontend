@@ -1,6 +1,6 @@
 import type { FetchLike } from './connection-contract.js'
 import { ENGINE_ROUTES, SUPERVISOR_ROUTES } from './http-routes.generated.js'
-import { requestFailure } from './request-failure.js'
+import { RequestFailure, requestFailure } from './request-failure.js'
 
 /**
  * The one way the client calls a declared route. Route names, methods, and
@@ -47,6 +47,8 @@ export type RouteRequest<P extends string> = RouteLocation<P> & {
   readonly redirect?: RequestRedirect
   readonly expectedStatuses?: readonly number[]
   readonly errorDetail?: false
+  /** Record a refusal's message in the Log, for a caller that shows its own text. */
+  readonly logDetail?: true
 }
 
 /** An area client: one method per frontend-audience route, named as the route. */
@@ -89,6 +91,22 @@ export function routeUrl<A extends RouteArea, N extends RouteName<A>>(
 }
 
 /**
+ * A failure of a declared route that the caller found in an answer it read,
+ * labeled with the route's method and path template.
+ */
+export function routeFailure<A extends RouteArea, N extends RouteName<A>>(
+  area: A,
+  name: N,
+  status?: number,
+  serverMessage?: string,
+): RequestFailure {
+  const route = (
+    ROUTES[area] as Readonly<Record<string, { readonly method: string; readonly path: string }>>
+  )[name]!
+  return new RequestFailure(route.method, route.path, status, serverMessage)
+}
+
+/**
  * Send a declared route. Answers outside 2xx and `expectedStatuses` throw
  * `RequestFailure` carrying the engine's error code and message.
  */
@@ -123,6 +141,10 @@ export async function callRoute<A extends RouteArea, N extends RouteName<A>>(
     },
   )
   if (!response.ok && !request.expectedStatuses?.includes(response.status))
-    throw await requestFailure(response, request.errorDetail ?? 'envelope')
+    throw await requestFailure(
+      response,
+      request.errorDetail ?? 'envelope',
+      request.logDetail ? { logDetail: true } : undefined,
+    )
   return response
 }
