@@ -329,6 +329,10 @@ export function fieldValue(field: ElaboratedInput, value: unknown, name: string,
         return value as Json
     }
   }
+  if (canonicalTypeIdOf(field.spec.type) === 'SAVE_TARGET') {
+    if (value === null || isSaveTarget(value) || isProjectDefaultTarget(value)) return value
+    return refuse(`${name} takes a save target; the button gave ${display(value)}.`)
+  }
   switch (widget.widgetType) {
     case 'INT': {
       if (typeof value !== 'bigint') return refuse(`${name} takes a whole number; the button gave ${display(value)}.`)
@@ -372,9 +376,6 @@ export function fieldValue(field: ElaboratedInput, value: unknown, name: string,
       }
       return choice
     }
-    case 'SAVE_TARGET':
-      if (value === null || isSaveTarget(value) || isProjectDefaultTarget(value)) return value
-      return refuse(`${name} takes a save target; the button gave ${display(value)}.`)
     case 'MULTI_COMBO': {
       if (!Array.isArray(value) || !value.every((item) => typeof item === 'string')) return refuse(`${name} takes a list of options.`)
       const fixed = widget.remote === undefined ? normalizedComboOptions(widget) : []
@@ -708,7 +709,7 @@ export function storedSaveTargetFixes(
     const widget = field.spec.widget
     const path = valueKeyOf(field)
     const before = view.node.values[path]
-    if (widget?.widgetType !== 'SAVE_TARGET' || field.derivedValue !== undefined || field.kept !== undefined ||
+    if (widget === undefined || canonicalTypeIdOf(field.spec.type) !== 'SAVE_TARGET' || field.derivedValue !== undefined || field.kept !== undefined ||
       view.connectivity.isInputConnected(path) || !Object.hasOwn(view.node.values, path) ||
       !isSaveTarget(before) || readyMounts.has(before.mount)) return []
     for (const [prefix, context] of view.contexts) {

@@ -1608,7 +1608,7 @@ describe('native open-time replacement', () => {
   it('groups missing save targets and refuses a changed aggregate before storing mixed fixes once', async () => {
     const backend = app.backends.get()[0]!
     backend.registry.set(buildDinksterRegistry(backend.id, { ...payload, nodes: { Current: { body: [
-      { kind: 'input', id: 'target', type: { kind: 'concrete', types: ['dinkster.save_target'] },
+      { kind: 'input', id: 'target', type: { kind: 'concrete', types: ['SAVE_TARGET'] },
         required: false, widget: { type: 'SAVE_TARGET', suffix: '.png' } },
       { kind: 'input', id: 'amount', type: { kind: 'concrete', types: ['INT'] }, default: 0,
         widget: { type: 'NUMBER', min: 0, max: 20, step: 4 } },
@@ -1704,7 +1704,7 @@ describe('native open-time replacement', () => {
   it('stores a save-target-only fix and undoes it without an automatic-adjustment notice', async () => {
     const backend = app.backends.get()[0]!
     backend.registry.set(buildDinksterRegistry(backend.id, { ...payload, nodes: { Current: {
-      body: [{ kind: 'input', id: 'target', type: { kind: 'concrete', types: ['dinkster.save_target'] },
+      body: [{ kind: 'input', id: 'target', type: { kind: 'concrete', types: ['SAVE_TARGET'] },
         required: false, widget: { type: 'SAVE_TARGET', suffix: '.png' } }],
     } } }))
     const source = document()
