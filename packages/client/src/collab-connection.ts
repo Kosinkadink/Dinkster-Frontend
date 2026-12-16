@@ -351,8 +351,13 @@ export class CollabHttpConnection implements CollabConnection {
       ...((config.token !== undefined || config.actorKind === 'agent') && {
         resolveUrl: async () => {
           if (config.token === undefined && config.actorKind !== 'agent') return wsUrl
-          const body = await new IdentityRoutes({ baseUrl: this.baseUrl, fetchFn: this.fetchFn })
-            .wsTicket((response) => this.checkAuthorization(response, 'ws-ticket'))
+          let body: { ticket: string }
+          try {
+            body = await new IdentityRoutes({ baseUrl: this.baseUrl, fetchFn: this.fetchFn }).wsTicket()
+          } catch (error) {
+            if (error instanceof RequestFailure) await this.checkAuthorization(error, 'ws-ticket')
+            throw error
+          }
           return `${wsUrl}${wsUrl.includes('?') ? '&' : '?'}ticket=${encodeURIComponent(body.ticket)}`
         },
       }),
@@ -469,9 +474,11 @@ export class CollabHttpConnection implements CollabConnection {
     this.userSession = undefined
   }
 
-  private async checkAuthorization(response: Response, operation: string): Promise<void> {
+  private async checkAuthorization(response: Response | RequestFailure, operation: string): Promise<void> {
     if (response.status !== 401 && response.status !== 403) return
-    const body = await authorizationBody(response)
+    const body = response instanceof RequestFailure
+      ? response.body as Awaited<ReturnType<typeof authorizationBody>>
+      : await authorizationBody(response)
     this.denyAuthorization(authorizationDiagnostic(response.status, body, {
       sessionId: this.sessionId, actorId: this.actorId, operation,
     }))
