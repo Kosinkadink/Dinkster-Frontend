@@ -1616,7 +1616,7 @@ it("shows pack requests and edits all internet addresses with provenance and fie
           detail: "",
         });
       if (url.pathname.endsWith("/internet")) {
-        if (!init?.method && addressUnavailable)
+        if ((init?.method ?? "GET") === "GET" && addressUnavailable)
           return Response.json({}, { status: 503 });
         if (init?.method === "POST") {
           posts++;
@@ -1632,8 +1632,10 @@ it("shows pack requests and edits all internet addresses with provenance and fie
           await write;
           addresses = [...addresses, { address: body.address, source: "user" }];
         } else if (init?.method === "DELETE") {
-          const body = JSON.parse(String(init.body));
-          addresses = addresses.filter((row) => row.address !== body.address);
+          expect(init.body).toBeUndefined();
+          const address = url.searchParams.get("address");
+          expect(url.searchParams.get("pack")).toBe("Detector");
+          addresses = addresses.filter((row) => row.address !== address);
         }
         return Response.json({ internetAddresses: addresses });
       }

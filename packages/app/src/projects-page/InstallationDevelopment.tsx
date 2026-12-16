@@ -9,7 +9,7 @@ import {
   ProductSwitch,
   createPageLoad,
 } from '@dinkster/ui'
-import { requestSupervisorJson } from '@dinkster/client'
+import { supervisorApi } from '@dinkster/client'
 import { dataRead } from '../data-invalidation.js'
 import { createFolderChooser } from '../ChooseFolder.js'
 import { useAppMessage } from '../locale.js'
@@ -52,10 +52,9 @@ function SourceFields(props: {
         if (sourceKind !== 'git' || !location) return undefined
         await new Promise<void>((resolve) => setTimeout(resolve, 250))
         controller.signal.throwIfAborted()
-        const result = await requestSupervisorJson<{ branches: string[]; tags: string[]; defaultBranch: string | null; refusal: unknown }>(
-          `installations/git-refs?${new URLSearchParams({ address: location })}`,
-          { signal: controller.signal },
-          { logDetail: true },
+        const result = await supervisorApi('').installations.gitRefs<{ branches: string[]; tags: string[]; defaultBranch: string | null; refusal: unknown }>(
+          location,
+          { signal: controller.signal, logDetail: true },
         )
         controller.signal.throwIfAborted()
         if (result.refusal) throw new Error(message('installations.development.refsFailed'))
