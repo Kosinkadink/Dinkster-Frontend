@@ -534,7 +534,7 @@ describe('subgraph lifecycle app plans', () => {
       seedControllerEnabled: true,
       measure: (text) => text.length * 7,
       widgetMeasure: () => ({ viewId: 'core.line', rows: 1 }),
-      report: (diagnostic) => app.reportProblems(tab.id, [diagnostic]),
+      report: (diagnostic) => app.problems.report(tab.id, [diagnostic]),
       dispatch: (invocation) => app.dispatchTo(tab, invocation),
       selectNodes: (ids) => selected.push([...ids]),
     })).toBe(false)

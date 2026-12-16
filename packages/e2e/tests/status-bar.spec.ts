@@ -98,7 +98,7 @@ test('status readings follow workflow state and open their explanatory panels', 
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.evaluate(() => {
     const app = window.__dinksterTest!.app
-    app.reportProblems(app.activeTab()!.id, [{ severity: 'error', origin: 'runtime', code: 'status.fixture', message: 'Status fixture failure' }])
+    app.problems.report(app.activeTab()!.id, [{ severity: 'error', origin: 'runtime', code: 'status.fixture', message: 'Status fixture failure' }])
   })
   await expect(page.getByTestId('status-problems')).toHaveAttribute('data-severity', 'error')
   await page.getByTestId('status-problems').click()

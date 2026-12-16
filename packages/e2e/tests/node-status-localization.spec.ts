@@ -20,7 +20,7 @@ test('node warnings and reconnecting status follow the app language without relo
         nodes: { example: { id: 'example', type: 'example.warning', values: {} } } } },
       view: { graphs: { g0: { nodes: { example: { position: { x: 160, y: 120 } } } } } },
     }, 'Example')
-    app.reportProblems(app.activeTab()!.id, [{ severity: 'warning', origin: 'validation', code: 'example.warning',
+    app.problems.report(app.activeTab()!.id, [{ severity: 'warning', origin: 'validation', code: 'example.warning',
       message: 'Example diagnostic', anchor: { occurrence: { instancePath: [], node: 'example' } } }])
     const backend = app.backends.get()[0]!
     ;(backend.connection.status as unknown as { set(value: string): void }).set('reconnecting')

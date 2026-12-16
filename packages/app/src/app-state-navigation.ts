@@ -1,5 +1,5 @@
 import type { PaletteEntry } from "./NodePalette.js"
-import { asNodeId, canonicalJson, effectiveWidgetDefault, type HistorySnapshotRecord, type PatchOp, type DocumentSession, type SharedDocumentSession, type CollabSessionDescriptor, isIntegerWidgetValue, inputsOf, numericStepConstraints, randomNumericValue, stepNumericValue, type StoredNumberFix, subgraphDefIdOf, type CommandInvocation, type ConnectionId, type ControllerInputProvenance, type ControllerInputSource, type ControllerNodeInputSource, type ControllerMode, type Diagnostic, type DiagnosticAnchor, type ExecutionRef, type JsonObject, type Json, type NodeData, type NodeId, type NodeSchema, type GraphDef, type Signal, type WorkflowDocument, type WidgetSpec, type Vec2, type CompileArtifact } from "@dinkster/core"
+import { asNodeId, canonicalJson, effectiveWidgetDefault, type HistorySnapshotRecord, type PatchOp, type DocumentSession, type SharedDocumentSession, type CollabSessionDescriptor, isIntegerWidgetValue, inputsOf, numericStepConstraints, randomNumericValue, stepNumericValue, type StoredNumberFix, subgraphDefIdOf, type CommandInvocation, type ConnectionId, type ControllerInputProvenance, type ControllerInputSource, type ControllerNodeInputSource, type ControllerMode, type Diagnostic, type DiagnosticAnchor, type ExecutionRef, type JsonObject, type Json, type NodeData, type NodeId, type NodeSchema, type GraphDef, type Signal, type WorkflowDocument, type WidgetSpec, type Vec2, type CompileArtifact, widgetValueOf } from "@dinkster/core"
 import type { ExecutionState, PresenceChannel, SchemaRegistry } from "@dinkster/client"
 import type { Viewport } from "@dinkster/canvas"
 export type { SelectionExecutionScopes } from "./selection-execution-scopes.js";
@@ -448,7 +448,7 @@ export function controllerAdvancementPlan(
       const current = state.current;
       if (
         typeof current !== "number" &&
-        (input.widget.widgetType !== "INT" || !isIntegerWidgetValue(current))
+        (widgetValueOf(input.widget) !== "integer" || !isIntegerWidgetValue(current))
       )
         continue;
       const constraints = numericStepConstraints(input.widget);
@@ -843,32 +843,6 @@ export const firstOccurrencePaths = (
         paths.set(child, [...path, node.id]);
     }
   return paths;
-};
-
-export const sameProblemIdentity = (a: OwnedDiagnostic, b: OwnedDiagnostic): boolean =>
-  a.owner === b.owner &&
-  a.origin === b.origin &&
-  a.code === b.code &&
-  a.message === b.message;
-
-/**
- * Report-ingress dedupe only: gesture refusals repeat the identical
- * {owner, origin, code, message} tuple on every attempt and must keep one
- * live row. Replacement batches (compile/submit) bypass this because
- * identical tuples there can carry distinct anchors that each need their
- * own activatable entry.
- */
-export const dedupedReportDiagnostics = (
-  owner: ProblemOwner,
-  diagnostics: readonly Diagnostic[],
-): readonly OwnedDiagnostic[] => {
-  const entries: OwnedDiagnostic[] = [];
-  for (const diagnostic of diagnostics) {
-    const entry: OwnedDiagnostic = { ...diagnostic, owner };
-    if (!entries.some((candidate) => sameProblemIdentity(candidate, entry)))
-      entries.push(entry);
-  }
-  return entries;
 };
 
 /**
