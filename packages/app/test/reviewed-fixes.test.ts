@@ -344,16 +344,16 @@ describe('reviewed fixes', () => {
 
   it('FR15 numeric commits reject empty, whitespace, invalid, and non-finite values', () => {
     for (const raw of ['', '   ', 'abc', '1e999', 'Infinity']) {
-      expect(parseNumericCommit(raw, 'FLOAT')).toEqual({ ok: false, error: 'Enter a number.' })
+      expect(parseNumericCommit(raw, 'decimal')).toEqual({ ok: false, error: 'Enter a number.' })
     }
   })
 
   it('FR15 numeric commits require exact integers and preserve valid floats', () => {
-    expect(parseNumericCommit('2.5', 'INT')).toEqual({
+    expect(parseNumericCommit('2.5', 'integer')).toEqual({
       ok: false,
       error: 'Enter a whole number.',
     })
-    expect(parseNumericCommit(' 2.5 ', 'FLOAT')).toEqual({ ok: true, value: 2.5 })
+    expect(parseNumericCommit(' 2.5 ', 'decimal')).toEqual({ ok: true, value: 2.5 })
   })
 
   it('FR16 empty-query recency ordering includes entries beyond the search limit', () => {
