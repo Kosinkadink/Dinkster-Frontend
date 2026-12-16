@@ -24,10 +24,10 @@ import Check from "lucide-solid/icons/check";
 import FolderOpen from "lucide-solid/icons/folder-open";
 import RotateCw from "lucide-solid/icons/rotate-cw";
 import Wrench from "lucide-solid/icons/wrench";
-import type { MountSettings } from "@dinkster/client";
+import type { MountSettings, SchemaRegistry } from "@dinkster/client";
 import type { AppState, Backend, Tab } from "./app-state.js";
 import type { BackendLifecycle } from "./app-state-piece.js";
-import { isReadOnlyTab } from "./editors.js";
+import { isFrozenTab, isReadOnlyTab } from "./editors.js";
 import {
   invalidateModelSettingsStore,
   invalidateMountsStore,
@@ -228,6 +228,86 @@ export class ProblemFixes implements BackendLifecycle {
 
   backendFilesChanged(backend: Backend, additionsOnly: boolean): void {
     if (!additionsOnly) this.invalidateMounts(backend);
+  }
+
+  backendSchemasLoaded(
+    backend: Backend,
+    before: SchemaRegistry | undefined,
+  ): void {
+    if (before === undefined) return;
+    for (const tab of this.app.tabs.get()) {
+      if (
+        isFrozenTab(tab) ||
+        this.app.backendForTab(tab).id !== backend.id ||
+        this.app.schemaDiagnosticsPending.has(tab.id) ||
+        isReadOnlyTab(tab)
+      )
+        continue;
+      void this.applyNewExternalNumberFixes(tab, { resolve: before.resolve });
+    }
+  }
+
+  /** Applies the number fixes that a change from `beforeOptions` to `afterOptions` newly offers. */
+  async applyNewExternalNumberFixes(
+    tab: Tab,
+    beforeOptions: NonNullable<Parameters<AppState["scanTabProblemFixes"]>[2]>,
+    afterOptions: NonNullable<
+      Parameters<AppState["scanTabProblemFixes"]>[2]
+    > = {},
+  ): Promise<void> {
+    const store = tab.store;
+    const backend = this.app.backendForTab(tab);
+    try {
+      while (
+        !this.app.disposed &&
+        tab.store === store &&
+        this.app.tabs.get().includes(tab) &&
+        this.app.backendForTab(tab) === backend
+      ) {
+        const document = store.doc;
+        const registry = this.app.registryForTab(tab);
+        const generation = backend.lookupGeneration.get();
+        const [before, after] = await Promise.all([
+          this.app.scanTabProblemsInBackground(tab, document, {
+            ...beforeOptions,
+            numbersOnly: true,
+          }),
+          this.app.scanTabProblemsInBackground(tab, document, {
+            ...afterOptions,
+            numbersOnly: true,
+          }),
+        ]);
+        if (
+          this.app.disposed ||
+          tab.store !== store ||
+          !this.app.tabs.get().includes(tab) ||
+          this.app.backendForTab(tab) !== backend
+        )
+          return;
+        // Keep the original cause when another edit or fact arrives while checking.
+        if (
+          this.app.registryForTab(tab) !== registry ||
+          backend.lookupGeneration.get() !== generation
+        ) {
+          afterOptions = {};
+          continue;
+        }
+        if (store.doc !== document) continue;
+        const fixes = after.fixes.filter(
+          (fix) =>
+            fix.kind === "number" &&
+            !before.fixes.some(
+              (old) =>
+                problemFixKey(old) === problemFixKey(fix) &&
+                old.stamp === fix.stamp,
+            ),
+        );
+        await this.app.applyProblemFixes(tab, fixes, true);
+        return;
+      }
+    } catch (error) {
+      if (!this.app.disposed) console.warn("Automatic number check failed", error);
+    }
   }
 
   private invalidateMounts(backend: Backend): void {

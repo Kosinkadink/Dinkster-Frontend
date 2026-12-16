@@ -1,3 +1,4 @@
+import type { SchemaRegistry } from "@dinkster/client";
 import type { DocumentSession } from "@dinkster/core";
 import type { Tab } from "./app-state-navigation.js";
 import type { Backend } from "./app-state-persistence.js";
@@ -36,6 +37,11 @@ export interface BackendLifecycle {
   backendFilesChanged?(backend: Backend, additionsOnly: boolean): void;
   /** A mount on the backend made progress without changing its files. */
   backendMountProgress?(backend: Backend): void;
+  /** The backend published a new node type table; `before` is the one it replaced. */
+  backendSchemasLoaded?(
+    backend: Backend,
+    before: SchemaRegistry | undefined,
+  ): void;
 }
 
 /**
