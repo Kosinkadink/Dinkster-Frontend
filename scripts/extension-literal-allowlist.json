@@ -1,22 +1,13 @@
 {
   "ceilings": {
     "nodeIdLiteral": 0,
-    "widgetTypeComparison": 1
+    "widgetTypeComparison": 0
   },
   "slack": {
     "nodeIdLiteral": 0,
     "widgetTypeComparison": 0
   },
-  "sites": [
-    {
-      "kind": "widgetTypeComparison",
-      "path": "packages/core/src/actions/runner.ts",
-      "line": 711,
-      "column": 9,
-      "symbol": "widgetType:SAVE_TARGET",
-      "issue": 1261
-    }
-  ],
+  "sites": [],
   "nodeIdExceptions": [
     {
       "kind": "nodeIdLiteral",
@@ -29,7 +20,7 @@
     {
       "kind": "nodeIdLiteral",
       "path": "packages/app/src/CanvasHost.tsx",
-      "line": 10378,
+      "line": 10375,
       "column": 29,
       "symbol": "dinkster.image.load_images",
       "issue": 2054
@@ -37,7 +28,7 @@
     {
       "kind": "nodeIdLiteral",
       "path": "packages/app/src/CanvasHost.tsx",
-      "line": 10428,
+      "line": 10425,
       "column": 29,
       "symbol": "dinkster.image.pick_from_batch",
       "issue": 2054

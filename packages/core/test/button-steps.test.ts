@@ -151,14 +151,15 @@ describe('one press is one undo step, or nothing', () => {
 
   it('changes missing named save targets to Project default atomically, preserving names and refusing stale mounts', async () => {
     const type = 'test.save-target-fixes'
+    // The fix follows the declared SAVE_TARGET type, so a pack's own picker for it gets the fix too.
     const target = (id: string) => ({ kind: 'input' as const, id, optional: true,
-      type: { kind: 'concrete' as const, name: 'dinkster.save_target' },
-      widget: { widgetType: 'SAVE_TARGET', options: {}, default: { mount: 'absent', prefix: 'default-name' } } })
+      type: { kind: 'concrete' as const, name: 'SAVE_TARGET' },
+      widget: { widgetType: id === 'second' ? 'acme.folder_picker' : 'SAVE_TARGET', options: {}, default: { mount: 'absent', prefix: 'default-name' } } })
     SCHEMAS.set(type, { type, displayName: 'Save', category: 'test', source: 'v3', isOutputNode: true, body: [
       ...['first', 'second', 'available', 'project', 'empty', 'wired', 'unstored'].map(target),
       { kind: 'input', id: 'amount', optional: true, type: { kind: 'concrete', name: 'INT' },
         widget: { widgetType: 'INT', options: { min: 0, max: 20, step: 4 }, default: 0 } },
-      { kind: 'output', id: 'out', type: { kind: 'concrete', name: 'dinkster.save_target' } },
+      { kind: 'output', id: 'out', type: { kind: 'concrete', name: 'SAVE_TARGET' } },
     ] })
     const session = sessionOf(documentOf({ n1: { type, values: {
       first: { mount: 'absent', prefix: 'renders/portrait' }, second: { mount: 'other', prefix: 'movie' },
