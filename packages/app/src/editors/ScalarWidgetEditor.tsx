@@ -41,7 +41,7 @@ import { parseNumericCommit, parsePrimitiveListCommit, widgetCommitError } from 
 import { useAppMessage } from '../locale.js'
 
 export function isInNodeTextEditor(ed: WidgetEditorState): boolean {
-  return ed.spec?.widgetType === 'STRING' && ed.multiline
+  return widgetValueOf(ed.spec) === 'text' && ed.multiline
 }
 
 
@@ -49,9 +49,9 @@ const ScalarImplementation: Component<WidgetEditorImplementationProps> = (props)
   const message = useAppMessage()
   const host = props.editor
   const ed = host.ed
-  const list = ed.spec?.widgetType === 'LIST'
-  const text = ed.spec?.widgetType === 'STRING'
   const stored = widgetValueOf(ed.spec)
+  const list = stored === 'list'
+  const text = stored === 'text'
   const numeric = stored === 'integer' || stored === 'decimal'
   const spellingEnabled = useProductSpellcheck()
   const spellcheck = (): boolean => {
