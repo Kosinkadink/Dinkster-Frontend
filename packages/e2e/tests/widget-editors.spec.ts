@@ -1429,8 +1429,8 @@ test('Repeat choices keep their cyan frame while keyboard navigation identifies 
   const text = page.getByTestId('widget-editor').locator('textarea')
   await text.click()
   await expect(text).toBeFocused()
-  await expect(text).toHaveCSS('outline-style', 'solid')
-  await expect(text).toHaveCSS('outline-color', 'rgb(164, 181, 183)')
+  // A clicked typing field keeps its focus frame: the shared text area draws it as its border.
+  await expect(text).toHaveCSS('border-top-color', 'rgb(164, 181, 183)')
   await expect(text).toHaveValue('["red","blue"]')
   await page.screenshot({ path: testInfo.outputPath('mouse-clicked-typing-field.png'), animations: 'disabled' })
 })
