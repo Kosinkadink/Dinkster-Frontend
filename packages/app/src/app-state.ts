@@ -31,7 +31,7 @@ import { frameEditGeometry, commandGeometry, importedHelperGeometry } from "./co
 import { WorkflowCommandWorker } from "./workflow-command-worker.js"
 import type { WorkflowCommandResult, WorkflowEditAnalysis } from "./workflow-command.js"
 import { WORKFLOW_PRIORITY_DISPLAYED_SCENE, WORKFLOW_PRIORITY_READERS, WorkflowThreadPool } from "./workflow-thread.js"
-import { WorkflowViewWorker, type ViewRead } from "./workflow-view-worker.js"
+import { sameExecutionDocument, WorkflowViewWorker, type ViewRead } from "./workflow-view-worker.js"
 import { usedSchemasForDocument } from "./workflow-worker-snapshot.js"
 import { workflowReplacements, type WorkflowReplacementsInput, type WorkflowReplacements } from "./workflow-replacements.js"
 import { workflowScenes, type WorkflowScenes, type WorkflowScenesInput } from "./workflow-scenes.js"
@@ -16571,18 +16571,5 @@ export class AppState {
 }
 
 
-
-export function sameExecutionDocument(
-  left: WorkflowDocument,
-  right: WorkflowDocument,
-): boolean {
-  return (
-    Object.keys(left).length === Object.keys(right).length &&
-    Object.entries(right).every(
-      ([key, value]) =>
-        key === "view" || value === left[key as keyof WorkflowDocument],
-    )
-  );
-}
 
 export type { ReadonlySignal };

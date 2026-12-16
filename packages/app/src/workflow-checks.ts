@@ -12,7 +12,8 @@ import { savedAssetLocation, stampAssetLocations, workflowDependencies, type Ass
 import { activeProjectId } from "./projects.js"
 import { type Tab } from "./app-state-navigation.js"
 import { FRONTEND_VERSION, type Backend } from "./app-state-persistence.js"
-import { sameExecutionDocument, type AppState } from "./app-state.js";
+import type { AppState } from "./app-state.js";
+import { sameExecutionDocument } from "./workflow-view-worker.js";
 import { AppStatePiece, type BackendLifecycle, type TabLifecycle } from "./app-state-piece.js";
 
 type WorkflowChecksHost = Pick<
