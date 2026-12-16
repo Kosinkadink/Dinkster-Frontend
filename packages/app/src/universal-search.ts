@@ -72,7 +72,9 @@ export function registerCoreSearchProviders(app: AppState): readonly (() => void
     }, { live: false })
   }
   const providers: SearchProvider[] = [
+    // Search offers only what it can run now; the row appears once its command can run.
     { id: 'core.commands', label: 'Commands', prefix: '>', priority: 40, query: (q) => app.commands.list().flatMap((command) => {
+      if (command.enabled?.() === false) return []
       const match = result(q, command.id, command.label, app.keybindings.combo(command.id), { kind: 'host', action: 'command.run', params: { id: command.id } })
       return match ? [match] : []
     }) },
