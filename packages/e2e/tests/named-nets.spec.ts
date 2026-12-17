@@ -981,14 +981,12 @@ test('per-net wires are shown or hidden and display changes are undoable', async
   await expect(menuItem(page, 'core.net.display.guide')).toHaveCount(0)
   await evidenceShot(page, 'display-submenu.png')
 
+  const hiddenWires = async () => (await sceneShape(page)).netLinks.map((link) => link.hidden === true)
   const revisionBefore = await revisionOf(page)
   await menuItem(page, 'core.net.display.tags').click()
-  expect(await netViewState(page)).toEqual({ collapsed: ['net100'], guides: [] })
+  await expect.poll(hiddenWires).toEqual([true, true])
+  expect(await netViewState(page)).toEqual({ collapsed: ['net100'] })
   expect(await revisionOf(page)).toBeGreaterThan(revisionBefore)
-  await expect.poll(() => page.evaluate(() => {
-    const s = window.__dinksterTest!.renderer!.getScene()
-    return s.links.filter((l) => l.netId !== undefined && l.hidden === true).length
-  })).toBe(2)
 
   // The hidden choice stays checked when opened from an end.
   await page.mouse.click(...xy(await stubPoint(page, 'p0')), { button: 'right' })
@@ -999,13 +997,11 @@ test('per-net wires are shown or hidden and display changes are undoable', async
   await expect(menu(page)).not.toBeVisible()
 
   await page.keyboard.press('Control+z')
-  expect(await netViewState(page)).toEqual({ collapsed: [], guides: [] })
-  await expect.poll(() => page.evaluate(() => {
-    const s = window.__dinksterTest!.renderer!.getScene()
-    return s.links.filter((l) => l.netId !== undefined && l.hidden === true).length
-  })).toBe(0)
+  await expect.poll(hiddenWires).toEqual([false, false])
+  expect(await netViewState(page)).toEqual({ collapsed: [] })
   await page.keyboard.press('Control+Shift+z')
-  expect(await netViewState(page)).toEqual({ collapsed: ['net100'], guides: [] })
+  await expect.poll(hiddenWires).toEqual([true, true])
+  expect(await netViewState(page)).toEqual({ collapsed: ['net100'] })
 
   // The display mode never touches the graph itself: net and sinks intact.
   const doc = await activeDoc(page)
