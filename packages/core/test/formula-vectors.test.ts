@@ -18,7 +18,7 @@ import {
 
 // The engine checks the same file (Dinkster tests/fixtures/formula_v1.json),
 // so a formula gives the same answer in the editor and when a run is submitted.
-const VECTORS_SHA256 = '4c6b0f465a8befc2b00798121b76aabf12488ed9bc30a54143b1a6a3461e8687'
+const VECTORS_SHA256 = 'daa41745f0880c7f57ff5709a3b7495376dac579b3e04c118c260ed1307b68a2'
 const vectorBytes = readFileSync(new URL('./fixtures/formula_v1.json', import.meta.url))
 
 type Encoded = Readonly<Record<string, unknown>>
@@ -48,6 +48,8 @@ interface EncodedValues {
   readonly member_index?: number | null
   readonly member_key?: string | null
   readonly facts?: readonly (readonly [string, string, Encoded])[]
+  /** A host's place counts: input name, subfolders included, count. */
+  readonly file_counts?: readonly (readonly [string, boolean, number])[]
   readonly previous?: EncodedValues
 }
 
@@ -111,6 +113,12 @@ function valuesOf(data: EncodedValues): FormulaValues {
     memberKey: data.member_key ?? null,
     facts: new Map((data.facts ?? []).map(([fact, name, value]) => [`${fact}(${name})`, decode(value) as FormulaValue])),
     ...(data.previous !== undefined ? { previous: valuesOf(data.previous) } : {}),
+    ...(data.file_counts === undefined || data.file_counts.length === 0 ? {} : {
+      fileCount: (name: string, recursive: boolean) => {
+        const row = data.file_counts!.find(([input, subfolders]) => input === name && subfolders === recursive)
+        return row === undefined ? undefined : BigInt(row[2])
+      },
+    }),
   }
 }
 
