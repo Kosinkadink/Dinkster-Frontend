@@ -297,6 +297,7 @@ export function StorageFolders(props: {
   let modelsSeq = 0;
   let removalsSeq = 0;
   let loggedMounts = new Map<string, MountDescriptor>();
+  let loggedModelErrors = new Map<string, string>();
   let drawnUsedKeys: string[] = [];
   let pinTimer: ReturnType<typeof setTimeout> | undefined;
   const clearDrawnOrder = () => {
@@ -349,7 +350,15 @@ export function StorageFolders(props: {
     const owner = generation;
     const current = () => owner === generation && request === modelsSeq;
     const next = await engineModelSettingsRead(props.connection)();
-    return current() ? next : modelsPage.value();
+    if (!current()) return modelsPage.value();
+    const errors = new Map<string, string>();
+    for (const { id, readError } of next.locations) {
+      if (!readError) continue;
+      if (loggedModelErrors.get(id) !== readError) props.onFailure?.(readError);
+      errors.set(id, readError);
+    }
+    loggedModelErrors = errors;
+    return next;
   };
   const readRemovals = async () => {
     const request = ++removalsSeq;
@@ -441,6 +450,7 @@ export function StorageFolders(props: {
     useSignal(connection.principalGeneration)();
     generation++;
     loggedMounts.clear();
+    loggedModelErrors.clear();
     clearDrawnOrder();
     setRetryView(undefined);
     setError("");
