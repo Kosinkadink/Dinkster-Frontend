@@ -86,7 +86,7 @@ const ScalarImplementation: Component<WidgetEditorImplementationProps> = (props)
     let value: Json
     if (ed.spec === undefined) {
       try { value = JSON.parse(raw) as Json } catch (reason) {
-        setError(reason instanceof Error ? reason.message : 'Invalid JSON')
+        setError(reason instanceof Error ? reason.message : message('widgetEditor.invalidJson'))
         return undefined
       }
     } else if (list) {

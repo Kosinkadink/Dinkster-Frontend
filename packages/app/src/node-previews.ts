@@ -37,7 +37,7 @@ import { audioPreview } from './audio-preview.js'
 import { anyKindPreviewOutput, drawnAsMedia, loadValuePreview, nestedListFacts, valueViewOf } from './value-preview.js'
 import { file3dViewOptions, loadFile3dPreview } from './file3d-preview.js'
 import type { Model3dLoadOptions } from './model3d-viewer.js'
-import { applyMediaEdits, type MediaEdit } from './media-before-run.js'
+import { applyMediaEdits, editedMediaUrl, type MediaEdit } from './media-before-run.js'
 import type { AppFailure } from './request-failure.js'
 
 // Sized for animated live previews: one video node's frame ring can hold
@@ -1212,8 +1212,7 @@ export function createPreviewLoader(deps: {
             ...(facts.frames === undefined ? {} : { frameCount: facts.frames }) }, edits, mediaKind === 'video')
           // An estimate that needs execution has no result yet; its file did not fail to load.
           if (typeof media === 'string') return { kind: mediaKind === 'video' ? 'video' : 'image' }
-          const renditionUrl = mediaKind === 'video'
-            ? assetRenditionUrl(url, 'video', { edits: JSON.stringify(media.videoEdits) }) : url
+          const renditionUrl = editedMediaUrl(url, media)
           const bytes = await readInputBytes(renditionUrl, signal)
           if (mediaKind === 'video') {
             const src = URL.createObjectURL(bytes)

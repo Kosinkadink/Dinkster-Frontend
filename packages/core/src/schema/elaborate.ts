@@ -889,6 +889,12 @@ export interface ElaborateOptions {
   readonly incomingType?: (path: string) => string | undefined
   /** Workflow-known list counts only; estimates and opaque values stay unknown. */
   readonly listCountOf?: (path: string) => number | undefined
+  /**
+   * `file_count()`: how many files of the `accept` media types the stored
+   * mount-relative `place` holds, counted no further than `atMost`; undefined
+   * while unknown.
+   */
+  readonly placeFileCount?: (place: string, accept: readonly string[], recursive: boolean, atMost: number) => number | undefined
   /** Outer shape of the connected producer, even when its element type is unresolved. */
   readonly incomingCardinality?: (path: string, source?: OuterSource) => 'list' | 'scalar' | 'unknown'
   /** Read-only branch selection for structural boundary type checks, not stored state. */
@@ -1344,6 +1350,7 @@ const interfaceOptions: Record<keyof ElaborateOptions, true> = {
   nodeId: true, lookupAnswers: true, fileFacts: true, listCountValues: true, inputFacts: true,
   problemRows: true, formulaContexts: true, incomingValue: true, incomingType: true,
   listCountOf: true, incomingCardinality: true, hypotheticalChoices: true, upstream: true,
+  placeFileCount: true,
 }
 
 interface LineageGraphMemory {
@@ -1754,6 +1761,7 @@ export class ElaborationMemory {
         incomingValue: (path: string) => recordCall('options', 'incomingValue', [path]),
         incomingType: (path: string) => recordCall('options', 'incomingType', [path]),
         listCountOf: (path: string) => recordCall('options', 'listCountOf', [path]),
+        placeFileCount: (...args: readonly unknown[]) => recordCall('options', 'placeFileCount', args),
         incomingCardinality: (...args: readonly unknown[]) => recordCall('options', 'incomingCardinality', args),
         upstream: (...args: readonly unknown[]) => recordCall('options', 'upstream', args),
       }
@@ -2966,6 +2974,20 @@ function elaboratePass(
           : Object.hasOwn(node.values, path) ? node.values[path] : defaults.get(path)
       return value
     }
+    const fileCount = (name: string, recursive: boolean, atMost: bigint): bigint | undefined => {
+      const path = where.get(name)
+      if (path === undefined || unknown.has(name) || fixed.has(name) || linked(path) || atMost > BigInt(Number.MAX_SAFE_INTEGER)) return undefined
+      const place = valueOf(name)
+      let accept: unknown
+      for (const frame of scope.formulaFrames) for (const row of getScopeRows(frame.rows)) {
+        if (row.kind === 'input' && frame.prefix + row.id === path) accept = row.widget?.options['accept']
+      }
+      if (typeof place !== 'string' || !Array.isArray(accept) || !accept.every((item) => typeof item === 'string')) return undefined
+      const count = options.placeFileCount?.(place, accept as readonly string[], recursive, Number(atMost))
+      return count === undefined || !Number.isSafeInteger(count) || count < 0 ? undefined : BigInt(count)
+    }
+    // A reader, like the lazy values' thunks, stays out of a structured clone.
+    const withFileCount = (values: FormulaValues): FormulaValues => Object.defineProperty(values, 'fileCount', { value: fileCount })
     const readAssetFact = (name: string, fact: AssetFactItem): FormulaValue | undefined => {
       const value = valueOf(name)
       const path = where.get(name)
@@ -3095,7 +3117,7 @@ function elaboratePass(
       })
       return {
         scope: names,
-        values: {
+        values: withFileCount({
           values,
           linked: wired,
           linkedTypes,
@@ -3104,7 +3126,7 @@ function elaboratePass(
           groupKeys: keys,
           memberIndex: member?.index ?? null,
           memberKey: member?.key ?? null,
-        },
+        }),
         fixed: fixedValues,
         unknown,
         fileFactDigests,
@@ -3213,7 +3235,7 @@ function elaboratePass(
       }
       return {
         scope: names,
-        values: {
+        values: withFileCount({
           values,
           linked: wired,
           linkedTypes,
@@ -3222,7 +3244,7 @@ function elaboratePass(
           groupKeys: keys,
           memberIndex: member?.index ?? null,
           memberKey: member?.key ?? null,
-        },
+        }),
         fixed: fixedValues,
         unknown,
         fileFactDigests,
@@ -3315,7 +3337,7 @@ function elaboratePass(
     }
     return {
       scope: names,
-      values: {
+      values: withFileCount({
         values,
         linked: wired,
         linkedTypes,
@@ -3324,7 +3346,7 @@ function elaboratePass(
         groupKeys: keys,
         memberIndex: member?.index ?? null,
         memberKey: member?.key ?? null,
-      },
+      }),
       fixed: fixedValues,
       unknown,
       fileFactDigests,

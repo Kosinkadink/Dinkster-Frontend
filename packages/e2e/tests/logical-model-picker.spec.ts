@@ -26,7 +26,7 @@ async function installRoutes(page: Page): Promise<void> {
   await page.route('**/api/nodes*', (route) => void route.fulfill({ json: {
     schemaVersion: 1,
     epoch: 1,
-    dinkster: { version: 'test', schemaWire: 2 },
+    dinkster: { uploadLimits: null, version: 'test', schemaWire: 2 },
     nodes: {},
   } }))
   const imports = { id: 'imports', path: '/imports', mode: 'readwrite', state: 'ready', kind: 'media/image' }

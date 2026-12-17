@@ -163,7 +163,8 @@ for kind, default in (
     ))
 
 payload = {
-    "schemaVersion": SCHEMA_WIRE_VERSION,
+    "schemaVersion": 1,
+    "dinkster": {"version": "test", "schemaWire": SCHEMA_WIRE_VERSION},
     "nodes": {s.node_type: schema_to_wire(s) for s in schemas},
 }
 print(json.dumps(payload, indent=2, sort_keys=True))

@@ -181,7 +181,7 @@ export function GlslEditor(props: {
     const current = request ? props.app.validateGlslTarget(request) : undefined
     const tab = current && tabs().find((candidate) => candidate.id === current.tabId)
     if (!request || !current || !tab) {
-      setApplyError('The shader input changed or became linked while editing')
+      setApplyError(message('glsl.inputChangedWhileEditing'))
       return
     }
     setApplying(true)
@@ -199,7 +199,7 @@ export function GlslEditor(props: {
       if (!live || session !== editing || activeTarget() !== request || activeTabId() !== request.tabId) return
       if (!outcome.ok) {
         setApplyError(outcome.diagnostics.find((diagnostic) => diagnostic.severity === 'error')?.message ??
-          'Shader update was refused')
+          message('glsl.updateRefused'))
         return
       }
       props.app.closeGlslEditor(request)

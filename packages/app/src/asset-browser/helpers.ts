@@ -1,5 +1,5 @@
 import type { AssetBrowserItem } from './types.js'
-import { formatByteSize } from '@dinkster/core'
+import { formatByteSize, t } from '@dinkster/core'
 
 /**
  * The asset picker's persisted grid/list mode key, shared across all its
@@ -7,7 +7,7 @@ import { formatByteSize } from '@dinkster/core'
  */
 export const VIEW_PREFERENCE_KEY = 'dinkster.assetBrowser.view.v1'
 
-export const missingAssetText = (name: string, backend: string): string => `${name} is missing on ${backend}.`
+export const missingAssetText = (name: string, backend: string): string => t('assets.missingOn', { name, backend })
 
 export function isBrowserPreviewable(item: Pick<AssetBrowserItem, 'kind' | 'mediaType' | 'digest' | 'availability'>): boolean {
   if ((item.availability !== undefined && item.availability !== 'available') || !item.digest || !item.mediaType || !item.mediaType.startsWith('image/')) return false
@@ -85,20 +85,21 @@ export function assetSourcesStatus(sources: readonly unknown[] | undefined, erro
   return sources.length === 0 ? 'empty' : 'ready'
 }
 
-/** Both the chooser entry point and import validation use the opened engine's policy. */
-export function assetUploadPolicy(kind: string | undefined, limits: Readonly<Record<string, number>> | null | undefined): {
+/**
+ * Both the chooser entry point and import validation use the opened engine's
+ * policy. Only an engine whose catalog says it takes no uploads (false) turns
+ * uploads off; before the catalog arrives, the engine judges each upload.
+ */
+export function assetUploadPolicy(kind: string | undefined, limits: Readonly<Record<string, number>> | null | false | undefined): {
+  readonly uploads: boolean
   readonly maxBytes: number | undefined
   readonly label: string | undefined
 } {
+  if (limits === false) return { uploads: false, maxBytes: undefined, label: undefined }
   const media = kind === 'media/image' || kind === 'media/audio' || kind === 'media/video' || kind === 'media/model3d'
-  const gibibyte = 1024 * 1024 * 1024
-  const legacyMaxBytes = kind === 'media/image' ? 256 * 1024 * 1024
-    : media || kind === 'data/latent' ? gibibyte : 16 * 1024 * 1024
-  const maxBytes = limits === null ? undefined : limits === undefined ? legacyMaxBytes
+  const maxBytes = limits === null || limits === undefined ? undefined
     : limits[media || kind === 'data/latent' ? kind! : 'generic']
-  const label = maxBytes === undefined || (limits === undefined && kind?.startsWith('model/') === true)
-    ? undefined : formatByteSize(maxBytes)
-  return { maxBytes, label }
+  return { uploads: true, maxBytes, label: maxBytes === undefined ? undefined : formatByteSize(maxBytes) }
 }
 
 /** This policy applies to byte uploads, not authorized native copies or mounted files. */

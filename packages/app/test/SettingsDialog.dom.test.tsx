@@ -481,7 +481,7 @@ describe('SettingsDialog search', () => {
     expect(root.querySelector('dialog')?.textContent).toContain('Clearing run files...')
     expect(clearRequests).toBe(1)
     finish()
-    await vi.waitFor(() => expect(root.querySelector('[role="alert"]')?.textContent).toBe('Cleanup unavailable'))
+    await vi.waitFor(() => expect(root.querySelector('[role="alert"]')?.textContent).toBe('The engine reported an error.'))
     expect(root.querySelector('[role="alert"]')?.closest('.dinkster-settings-section')).not.toBeNull()
     expect(clear()).toBeDefined()
     fail = false
@@ -526,14 +526,14 @@ describe('SettingsDialog search', () => {
     await vi.waitFor(() => expect(root.querySelector('button#library-storage-limited')).not.toBeNull())
     const limited = root.querySelector<HTMLButtonElement>('#library-storage-limited')!
     limited.click()
-    await vi.waitFor(() => expect(root.querySelector('[role="alert"]')?.textContent).toBe('Operator permission denied'))
+    await vi.waitFor(() => expect(root.querySelector('[role="alert"]')?.textContent).toBe('You do not have access.'))
     expect(limited.getAttribute('aria-checked')).toBe('true')
     expect(root.querySelector('#library-storage-temporaryBytes')?.textContent).toBe('Not known')
     const input = root.querySelector<HTMLInputElement>('#library-storage-limit')!
     input.value = '4097 B'
     input.dispatchEvent(new InputEvent('input', { bubbles: true }))
     input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
-    await vi.waitFor(() => expect(root.querySelector(`[id="${input.getAttribute('aria-describedby')}"]`)?.textContent).toBe('Operator permission denied'))
+    await vi.waitFor(() => expect(root.querySelector(`[id="${input.getAttribute('aria-describedby')}"]`)?.textContent).toBe('You do not have access.'))
     expect(input.value).toBe('4097 B')
     unmount()
   })

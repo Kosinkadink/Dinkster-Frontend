@@ -360,6 +360,8 @@ export function workflowScenes(input: WorkflowScenesInput, read?: (query: ViewRe
         fileFacts,
         inputFacts: inputFactsOf,
         inputFactsStand,
+        placeFileCount: (place, accept, recursive, atMost) =>
+          ask('placeCount', [place, accept, recursive, atMost]) as number | undefined,
       } satisfies Partial<BuildSceneInput> : {}),
       storedValueProblem: (row, value) => ask('problem', [graphId, path, row, value]) as boolean,
       ...(path.length === 0 ? {} : { occurrenceView: occurrenceDynamicView(input.document, resolve, path, input.document.root) }),

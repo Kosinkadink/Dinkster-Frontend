@@ -1,3 +1,4 @@
+import { assetRenditionUrl } from '@dinkster/client'
 import { allRowsOf, asNodeId, asPortId, elaborateInterface, elabInputsOf, elabOutputsOf, isAssetRefValue, parseTypedLiteralWire, type AssetRef, type CompanionSource, type ElaboratedEditor, type Json, type OccurrencePlace, type OccurrenceWalker, type OutputRepresents, outputsOf, valueKeyOf } from '@dinkster/core'
 
 /**
@@ -196,6 +197,10 @@ export interface EditedMedia {
   readonly fps: number | undefined
   /** Canonical VIDEO operations for the same edit, rendered by the engine. */
   readonly videoEdits?: readonly Json[]
+}
+
+export function editedMediaUrl(url: string, media: EditedMedia): string {
+  return media.videoEdits === undefined ? url : assetRenditionUrl(url, 'video', { edits: JSON.stringify(media.videoEdits) })
 }
 
 /** Whole pixels round halves up, the same way Crop does in a run. */

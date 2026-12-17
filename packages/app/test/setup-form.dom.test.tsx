@@ -5,7 +5,10 @@ import { resolve } from 'node:path'
 import { render } from 'solid-js/web'
 import { afterEach, expect, it, vi } from 'vitest'
 import { ProductCanvasHint } from '@dinkster/ui'
+import { setLocale } from '@dinkster/core'
 import '../src/locale.js'
+import english from '../src/locales/en.json'
+import chinese from '../src/locales/zh.json'
 import { SetupForm } from '../src/SetupForm.js'
 import { EditorFirstRunSetup } from '../src/EditorFirstRunSetup.js'
 import { processSource } from '../src/projects-page/ProjectsPage.js'
@@ -28,7 +31,7 @@ const job: SetupJob = { id: 'job-1', root: plan.root, channel: plan.channel, var
 const answer = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status })
 const button = (label: string) => [...document.querySelectorAll('button')].find((node) => node.textContent === label)!
 let dispose: (() => void) | undefined
-afterEach(() => { dispose?.(); document.body.replaceChildren(); vi.unstubAllGlobals(); vi.useRealTimers() })
+afterEach(() => { dispose?.(); document.body.replaceChildren(); vi.unstubAllGlobals(); vi.useRealTimers(); setLocale('en') })
 
 it.each(['browser', 'linux', 'darwin', 'win32'])('offers WSL only through capable Windows Desktop, not %s alone', async (platform) => {
   vi.useFakeTimers()
@@ -949,10 +952,16 @@ it('uses the Desktop native picker and reviews the returned folder before starti
 
 it.each([true, false])('reviews a browser folder choice or a typed root when places are available: %s', async (available) => {
   vi.useFakeTimers()
-  vi.stubGlobal('fetch', async (url: string) => {
+  let finishRecovery: ((response: Response) => void) | undefined
+  let recoverNext = false
+  const started: unknown[] = []
+  vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+    if (init?.method === 'POST') { started.push(JSON.parse(String(init.body))); return answer(job, 202) }
     if (url.endsWith('/folders/places')) return answer({ places: available ? [{ kind: 'home', name: 'Home', path: '/home/user', freeBytes: null }] : [] })
     const root = new URL(url, location.href).searchParams.get('root') ?? plan.root
+    if (root === 'relative') return Response.json({ error: 'invalid-root', message: 'PRIVATE_ROOT_PROSE' }, { status: 400 })
     if (url.includes('/folders?')) return answer({ path: '/home/user/selected', parent: '/home/user', folders: [] })
+    if (recoverNext) { recoverNext = false; return new Promise<Response>((resolve) => { finishRecovery = resolve }) }
     return answer({ plan: { ...plan, root }, activeJob: null })
   })
   dispose = render(() => <SetupForm surface="projects" />, document.body)
@@ -977,4 +986,39 @@ it.each([true, false])('reviews a browser folder choice or a typed root when pla
   if (available) expect(document.querySelector('.setup-facts')?.textContent).toContain('/home/user/selected')
   else expect(document.querySelector<HTMLInputElement>('input[aria-label="Install to"]')!.value).toBe('/home/user/selected')
   expect(button('Set up').disabled).toBe(false)
+  if (!available) {
+    for (const locale of ['en', 'zh'] as const) {
+      setLocale(locale)
+      const strings = locale === 'en' ? english : chinese
+      const input = () => document.querySelector<HTMLInputElement>(`input[aria-label="${strings['setup.folder']}"]`)!
+      input().value = 'relative'
+      input().dispatchEvent(new Event('input', { bubbles: true }))
+      input().dispatchEvent(new Event('change', { bubbles: true }))
+      await vi.advanceTimersByTimeAsync(0)
+      expect(document.querySelector('.setup-form .dinkster-field-error')?.textContent).toBe(strings['setup.invalidRoot'])
+      expect(document.body.textContent).not.toContain('PRIVATE_ROOT_PROSE')
+      expect(input().getAttribute('aria-invalid')).toBe('true')
+      const errorDescription = input().getAttribute('aria-describedby')
+      expect(button(strings['setup.start']).disabled).toBe(true)
+
+      recoverNext = true
+      finishRecovery = undefined
+      input().value = '/home/user/selected'
+      input().dispatchEvent(new Event('input', { bubbles: true }))
+      input().dispatchEvent(new Event('change', { bubbles: true }))
+      expect(finishRecovery).toBeTypeOf('function')
+      expect(button(strings['setup.start']).disabled).toBe(true)
+      button(strings['setup.start']).click()
+      expect(started).toEqual([])
+      finishRecovery!(answer({ plan: { ...plan, id: `recovered-${locale}`, root: '/home/user/selected' }, activeJob: null }))
+      await vi.advanceTimersByTimeAsync(0)
+      expect(document.querySelector('.setup-form .dinkster-field-error')).toBeNull()
+      expect(input().hasAttribute('aria-invalid')).toBe(false)
+      expect(input().getAttribute('aria-describedby')).not.toBe(errorDescription)
+      expect(button(strings['setup.start']).disabled).toBe(false)
+    }
+    button(chinese['setup.start']).click()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(started).toEqual([{ planId: 'recovered-zh' }])
+  }
 })

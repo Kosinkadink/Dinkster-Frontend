@@ -251,7 +251,7 @@ it('offers Run only after selectable models are ready without opening another as
 
     failPlan = true
     installAssetConsent({ models: [requirement], slot: assetConsent, modelDownloads: { connection, project: 'default' } })
-    await vi.waitFor(() => expect(root.textContent).toContain('Source unavailable'))
+    await vi.waitFor(() => expect(root.textContent).toContain('The engine reported an error.'))
     expect(root.textContent).toContain('needs 1 model that is not ready on this computer.')
     expect(root.querySelector('.dinkster-model-download-footer [role="status"]')?.textContent).toBe('')
     ;[...root.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Close')!.click()
