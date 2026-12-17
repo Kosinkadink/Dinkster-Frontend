@@ -128,7 +128,7 @@ export function CollabPanel(props: {
             (session) => !closedSessions.has(session.sessionId),
           );
         } catch (error) {
-          throw pageLoadFailure(error, "Shared sessions could not be loaded.");
+          throw pageLoadFailure(error, message("collab.sessionsLoadFailed"));
         }
       },
       { live: false },

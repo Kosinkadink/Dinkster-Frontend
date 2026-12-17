@@ -1,4 +1,5 @@
 import { committableAssetRef, isCompatible } from './helpers.js'
+import { t } from '@dinkster/core'
 import type { IngestedLogicalModelDescription, LogicalModelAdapter, SourceRef, VariantDescription } from './logical-model.js'
 import type { AssetBrowserItem, AssetSourceAdapter } from './types.js'
 import { failureMessage } from '../request-failure.js'
@@ -51,7 +52,7 @@ export async function localMountScanAdapter(
       return await scanSource(source, kind, options.signal)
     } catch (error) {
       options.signal?.throwIfAborted()
-      const message = failureMessage(error, `${source.label}: Could not load models.`)
+      const message = failureMessage(error, t('request.modelsLoadFromFailed', { source: source.label }))
       if (options.onSourceError === undefined) throw error
       options.onSourceError(message, source)
       return []
