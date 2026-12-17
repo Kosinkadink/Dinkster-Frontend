@@ -10,7 +10,7 @@ const emptyWorkflow = (lineage: string) => ({
 const STARTUP_CATALOG = {
   schemaVersion: 1,
   epoch: 1,
-  dinkster: { version: 'latent-file-drop-proof', schemaWire: 2 },
+  dinkster: { uploadLimits: null, version: 'latent-file-drop-proof', schemaWire: 2 },
   packs: {},
   nodes: {
     'proof.text': {

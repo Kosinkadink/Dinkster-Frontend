@@ -68,7 +68,7 @@ test.beforeEach(async ({ page }) => {
   // Every node type here is registered by the page, so no backend is needed.
   await page.route(/\/api\/(?!library\/retention(?:s\/|-clients(?:\?|$))).*/, (route) => route.fulfill({ status: 503, json: {} }))
   await page.route('**/api/nodes*', (route) => route.fulfill({ json: {
-    schemaVersion: 1, epoch: 1, dinkster: { version: 'whole-constructs-fixture', schemaWire: 2 }, nodes: {},
+    schemaVersion: 1, epoch: 1, dinkster: { uploadLimits: null, version: 'whole-constructs-fixture', schemaWire: 2 }, nodes: {},
   } }))
   await page.routeWebSocket('**/api/events?*', () => {})
   await page.goto('/')
