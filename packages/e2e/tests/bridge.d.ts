@@ -5,6 +5,7 @@
  */
 interface DinksterBridgeSceneNode {
   id: string;
+  regionKind?: "repeat";
   x: number;
   y: number;
   node: {
