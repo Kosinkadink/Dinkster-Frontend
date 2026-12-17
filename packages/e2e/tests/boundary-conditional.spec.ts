@@ -257,11 +257,11 @@ test('region occurrences author independent promoted widget state', async ({ pag
   expect(await page.evaluate(() =>
     window.__dinksterTest!.renderer!.getScene().nodes.map((node) => ({
       id: node.id,
-      regionKind: (node as unknown as { regionKind?: string }).regionKind,
+      regionKind: node.regionKind,
       rows: node.layout.rows.map((row) => row.inputId).filter((id): id is string => id !== undefined),
     })))).toEqual([
-      { id: 'i0', regionKind: 'map', rows: expect.arrayContaining(['amount']) },
-      { id: 'i1', regionKind: 'map', rows: expect.arrayContaining(['amount']) },
+      { id: 'i0', regionKind: 'repeat', rows: expect.arrayContaining(['amount']) },
+      { id: 'i1', regionKind: 'repeat', rows: expect.arrayContaining(['amount']) },
     ])
   await page.getByRole('button', { name: /^Toggle right rail/ }).click()
   await page.getByTestId('graph-canvas').screenshot({ path: testInfo.outputPath('region-occurrence-authoring.png') })
