@@ -172,7 +172,7 @@ test('Storage shows engine file and byte reading progress on model folders and m
   await page.route('**/api/mounts/projects/*', async (route) => {
     expect(route.request().method()).toBe('PUT')
     expect(route.request().postDataJSON()).toMatchObject({ outputMount: 'input' })
-    await route.fulfill({ status: 503, json: { message: 'Unable to write config at /private/project' } })
+    await route.fulfill({ status: 503, json: { error: 'mount-settings-unavailable', message: 'Unable to write config at /private/project' } })
   })
   await stop.click()
   await expect(renders.getByRole('alert')).toHaveText('Could not stop using "renders". The engine reported an error.')
@@ -194,7 +194,7 @@ test('Storage shows engine file and byte reading progress on model folders and m
   await page.route('**/api/mounts', async (route) => {
     if (route.request().method() !== 'POST') { await route.continue(); return }
     expect(route.request().postDataJSON()).toMatchObject({ id: 'footage', path: '/archive/source-footage', mode: 'readwrite' })
-    await route.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ error: 'not a directory: /archive/source-footage' }) })
+    await route.fulfill({ status: 400, json: { error: 'mount-directory-missing', message: 'Not a directory: /archive/source-footage.' } })
   })
   await panel.getByRole('button', { name: 'Add mount', exact: true }).click()
   await expect(panel.getByRole('alert')).toContainText('This is not a folder.')
@@ -225,7 +225,7 @@ test('Storage shows engine file and byte reading progress on model folders and m
   await page.route('**/api/models/settings?*', async (route) => {
     if (route.request().method() !== 'PUT') { await route.continue(); return }
     expect(route.request().postDataJSON()).toMatchObject({ settings: { downloadLocation: 'models', locations: [expect.anything(), expect.anything(), { id: 'models', path: '/mnt/big/models', mode: 'readwrite', visibility: 'always-on' }] } })
-    await route.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ error: 'Folder is unavailable' }) })
+    await route.fulfill({ status: 400, json: { error: 'invalid-request', message: 'Folder is unavailable' } })
   })
   await panel.getByRole('button', { name: 'Add folder', exact: true }).click()
   await expect(panel.getByRole('alert')).toContainText('This folder cannot be reached')
