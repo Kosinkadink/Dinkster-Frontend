@@ -2186,6 +2186,7 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-trim-kept[data-fixed='true'] { cursor: default; }
 .dinkster-trim-outline { fill: none; stroke: var(--dinkster-accent-border); stroke-width: 2; pointer-events: none; }
 .dinkster-trim-playhead { stroke: var(--dinkster-text-primary); stroke-width: var(--dinkster-border-width); pointer-events: none; }
+.dinkster-trim-playhead[data-handle='seek'] { stroke: transparent; stroke-width: var(--dinkster-space-8); pointer-events: stroke; cursor: ew-resize; }
 .dinkster-trim-handle { cursor: ew-resize; }
 .dinkster-trim-handle:not([fill]) { fill: var(--dinkster-accent-border); }
 .dinkster-trim-handle[data-fixed='true'] { cursor: not-allowed; }

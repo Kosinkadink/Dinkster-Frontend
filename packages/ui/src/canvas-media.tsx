@@ -7,7 +7,7 @@ import Play from 'lucide-solid/icons/play'
 import Pause from 'lucide-solid/icons/pause'
 
 /** Capture a primary-pointer seek until release, with the caller owning its units. */
-export function createRulerPointer(enabled: () => boolean, seekAt: (event: PointerEvent) => void) {
+export function createRulerPointer(enabled: () => boolean, seekAt: (event: PointerEvent) => void, finish?: () => void) {
   let seeking: number | undefined
   return {
     onPointerDown: (event: PointerEvent & { currentTarget: HTMLElement }) => {
@@ -15,8 +15,8 @@ export function createRulerPointer(enabled: () => boolean, seekAt: (event: Point
       event.preventDefault(); seeking = event.pointerId; event.currentTarget.setPointerCapture(event.pointerId); seekAt(event)
     },
     onPointerMove: (event: PointerEvent) => { if (seeking === event.pointerId) seekAt(event) },
-    onPointerUp: () => { seeking = undefined },
-    onPointerCancel: () => { seeking = undefined },
+    onPointerUp: () => { if (seeking !== undefined) finish?.(); seeking = undefined },
+    onPointerCancel: () => { if (seeking !== undefined) finish?.(); seeking = undefined },
   }
 }
 
@@ -146,6 +146,7 @@ export function CanvasTrimStrip(props: {
   startKnown?: boolean; endKnown?: boolean
   format: (value: number) => string
   onSeek?: ((value: number) => void) | undefined
+  onSeekEnd?: (() => void) | undefined
   onMove: (start: number, end: number, preview: number) => void
   onEnd: (cancelled: boolean) => void
 }) {
@@ -171,9 +172,10 @@ export function CanvasTrimStrip(props: {
   const gap = () => props.minimumSpan ?? 0.001
   const clamp = (value: number, low: number, high: number) => Math.max(low, Math.min(high, value))
   const snap = (value: number) => Math.round(value / gap()) * gap()
-  const locked = (handle: string) => props.disabled || (handle === 'end' ? props.endFixed : props.startFixed)
+  const locked = (handle: string) => props.disabled || (handle === 'seek' ? !props.onSeek : handle === 'end' ? props.endFixed : props.startFixed)
   const change = (handle: string, value: number, from = props.start, to = props.end) => {
-    if (handle === 'move' || (handle === 'start' && props.endFixed)) {
+    if (handle === 'seek') seek(value)
+    else if (handle === 'move' || (handle === 'start' && props.endFixed)) {
       const start = clamp(snap(value), 0, props.total - (to - from))
       props.onMove(start, start + to - from, start)
     } else if (handle === 'end') {
@@ -193,8 +195,10 @@ export function CanvasTrimStrip(props: {
   }
   const end = (event: PointerEvent) => {
     if (drag?.id !== event.pointerId) return
+    const handle = drag.handle
     drag = undefined
-    props.onEnd(event.type !== 'pointerup')
+    if (handle === 'seek') props.onSeekEnd?.()
+    else props.onEnd(event.type !== 'pointerup')
   }
   const position = (value: number) => props.total > 0 ? value / props.total * width() : 0
   const seek = (value: number) => props.onSeek?.(clamp(snap(value), props.start, Math.max(props.start, props.end - gap())))
@@ -202,7 +206,7 @@ export function CanvasTrimStrip(props: {
     const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
     seek((event.clientX - rect.left) / rect.width * props.total)
   }
-  const rulerPointer = createRulerPointer(() => !!props.onSeek, seekAt)
+  const rulerPointer = createRulerPointer(() => !!props.onSeek, seekAt, () => props.onSeekEnd?.())
   return <div class="dinkster-trim-strip">
     <div class="dinkster-trim-ruler" role="slider" tabindex={props.onSeek ? 0 : -1} aria-label={props.label}
       aria-valuemin={props.start} aria-valuemax={props.end} aria-valuenow={props.playhead ?? props.start}
@@ -214,6 +218,7 @@ export function CanvasTrimStrip(props: {
       onKeyDown={(event) => {
         if (!props.onSeek || !['ArrowLeft', 'ArrowRight'].includes(event.key)) return
         event.preventDefault(); seek((props.playhead ?? props.start) + (event.key === 'ArrowLeft' ? -1 : 1) * (event.shiftKey ? props.secondSpan ?? 1 : gap()))
+        props.onSeekEnd?.()
       }}>
       <span class="dinkster-trim-ruler-in" ref={rulerIn} />
       <Show when={props.playhead !== undefined}><span class="dinkster-trim-knob" ref={setKnob} /></Show>
@@ -244,8 +249,11 @@ export function CanvasTrimStrip(props: {
           data-fixed={locked('move')} x={position(props.start)} width={position(props.end - props.start)} height="30" />
         <path class="dinkster-trim-outline" d={`M${position(props.start)} 1H${position(props.end)} M${position(props.start)} 29H${position(props.end)}`} />
       </Show>
-      <Show when={props.playhead !== undefined}><line class="dinkster-trim-playhead"
-        x1={position(props.playhead!)} x2={position(props.playhead!)} y1="0" y2="30" /></Show>
+      <Show when={props.playhead !== undefined}>
+        <line class="dinkster-trim-playhead" x1={position(props.playhead!)} x2={position(props.playhead!)} y1="0" y2="30" />
+        <Show when={props.onSeek}><line class="dinkster-trim-playhead" data-handle="seek"
+          x1={position(props.playhead!)} x2={position(props.playhead!)} y1="0" y2="30" /></Show>
+      </Show>
       <For each={['start', 'end'] as const}>{(handle) => <Show when={handle === 'start' ? props.startKnown !== false : props.endKnown !== false}>
         <rect class="dinkster-trim-handle" data-handle={handle} data-fixed={locked(handle)} tabindex={locked(handle) ? -1 : 0}
           role="slider" aria-label={formatProductString(handle === 'start' ? strings.trimStart : strings.trimEnd, { label: props.label })} aria-disabled={locked(handle)} aria-valuenow={props[handle]}
