@@ -8,6 +8,12 @@ import { fetchPeekRendition, type PeekCandidate } from './peek-preview.js'
 export type VideoPreferences = NonNullable<NodeViewState['video']>
 export const DEFAULT_VIDEO_PREFERENCES: VideoPreferences = { loop: true, muted: true, autoplay: true }
 
+/** Container rounding may shorten a timestamp slightly; AAC padding may extend it. */
+export function coversVideoTimeline(actual: number, expected: number, fps: number): boolean {
+  return Number.isFinite(actual) && actual >= expected - Math.max(0.001, 0.25 / fps)
+    && actual <= expected + Math.max(0.05, 0.25 / fps)
+}
+
 export interface VideoPlaybackState {
   current?: {
     readonly index: number
@@ -74,6 +80,8 @@ export interface VideoTransport {
   pause(): void
   seek(frame: number): void
   seekTime(time: number): void
+  /** Native preview while dragging; seekTime resolves the exact picture on release. */
+  scrubTime(time: number): void
   step(delta: number): void
   setVolume(level: number): void
   setMuted(muted: boolean): void
@@ -103,7 +111,7 @@ export function createVideoTransport(options: {
   let controls: { volume(value: number): void; muted(value: boolean): void; loop(value: boolean): void } | undefined
   let remember = () => {}, seek = (_frame: number) => {}, pause = () => {}, applyRange = () => {}
   let inspect: (selector: number | `${number}s`, delta?: number) => Promise<void> = async () => {}
-  let step = (_delta: number) => {}, seekTime = (_time: number) => {}
+  let step = (_delta: number) => {}, seekTime = (_time: number) => {}, scrubTime = (_time: number) => {}
   let play: () => Promise<void> = async () => { throw new Error('No video source') }
   createEffect(on([source, playback], ([source, playback]) => {
     setPicture(undefined); setReady(false); setPending(false); setError(undefined); setPlaying(false)
@@ -117,7 +125,7 @@ export function createVideoTransport(options: {
     setVolume(level); setMuted(preferences.muted); setLoop(preferences.loop)
     let playable: VideoPlayableSource | undefined, resolving: Promise<void> | undefined
     let inspected: { index: number; time: number; image: HTMLImageElement } | undefined
-    let inspectionRequest: AbortController | undefined, inspectionUrl: string | undefined, positionRequest: AbortController | undefined
+    let inspectionRequest: AbortController | undefined, inspectionUrl: string | undefined
     let timedRange: { start: number; last: number; end: number; firstIndex: number; lastIndex: number } | undefined
     let boundsKey = '', boundsReady: Promise<void> | undefined
     let rangeFailed = false
@@ -174,14 +182,14 @@ export function createVideoTransport(options: {
       if (element.readyState >= 1) element.currentTime = time(at)
       remember()
     }
-    pause = () => { intent++; wanted = false; clearBoundary(); positionRequest?.abort(); element.pause(); setPlaying(false); remember() }
+    pause = () => { intent++; wanted = false; clearBoundary(); element.pause(); setPlaying(false); remember() }
     inspect = async (selector, delta = 0) => {
+      pause()
       const inspection = source.inspection
       if (!inspection?.canSelectFrame) {
         seek(typeof selector === 'number' ? selector : Number(selector.slice(0, -1)) * source.fps)
         return
       }
-      pause()
       inspectionRequest?.abort()
       const pending = new AbortController()
       inspectionRequest = pending
@@ -228,6 +236,20 @@ export function createVideoTransport(options: {
       } else void inspect(clamp(frame() + delta))
     }
     seekTime = (time) => { pause(); void inspect(`${time}s`) }
+    scrubTime = (value) => {
+      pause()
+      inspectionRequest?.abort()
+      inspected = undefined
+      setPending(false)
+      const lower = timedRange?.start ?? bounds().start / source.fps
+      const upper = timedRange?.last ?? Math.max(bounds().start, bounds().end - 1) / source.fps
+      const at = Math.max(lower, Math.min(upper, value))
+      if (element.readyState >= 1) element.currentTime = at
+      setFrame(clamp(at * source.fps))
+      setPosition(at)
+      setAtFirst(at <= lower); setAtLast(at >= upper)
+      remember()
+    }
     applyRange = () => {
       const inspection = source.inspection
       if (!inspection?.canSelectFrame) {
@@ -246,7 +268,7 @@ export function createVideoTransport(options: {
       if (key === boundsKey) return
       const changed = boundsKey !== '', at = inspected?.index
       const position = element.currentTime
-      if (changed) { pause(); inspectionRequest?.abort(); positionRequest?.abort() }
+      if (changed) { pause(); inspectionRequest?.abort() }
       const rangeIntent = intent
       boundsKey = key
       rangeFailed = false
@@ -302,7 +324,8 @@ export function createVideoTransport(options: {
           else { seek(Math.max(start, end - 1)); pause() }
         } else if (timedRange ? timestamp < timedRange.start - 1e-6 : at < start) seek(start)
         else {
-          if (!timedRange) setFrame(at)
+          // The moving ruler is approximate; paused inspection and stepping use decoded indexes.
+          setFrame(clamp(at))
           setPosition(timestamp)
           setAtFirst(timedRange ? timestamp <= timedRange.start : at <= start)
           setAtLast(timedRange ? timestamp >= timedRange.last : at >= end - 1)
@@ -385,9 +408,9 @@ export function createVideoTransport(options: {
       if (playable !== undefined) {
         const count = source.frames?.length
         const box = playable.sourceBox
-        // MP4 duration is quantized to milliseconds; a missing frame is not a complete timeline.
+        // Audio padding may outlast the picture, but a short video is not a complete timeline.
         if (count !== undefined && (!Number.isFinite(element.duration)
-          || Math.abs(element.duration - count / source.fps) > Math.min(0.001, 0.25 / source.fps))) {
+          || !coversVideoTimeline(element.duration, count / source.fps, source.fps))) {
           failed(new Error('Video rendition does not cover the incoming timeline')); return
         }
         if (![box.x, box.y, box.width, box.height].every(Number.isFinite) || box.x < 0 || box.y < 0
@@ -412,14 +435,6 @@ export function createVideoTransport(options: {
     element.ontimeupdate = () => {
       sync()
       scheduleBoundary()
-      const inspection = source.inspection
-      if (options.range?.()?.unit !== 'frames' || !inspection?.canSelectFrame || inspected !== undefined || element.paused || element.seeking
-        || positionRequest && !positionRequest.signal.aborted) return
-      const pending = new AbortController()
-      positionRequest = pending
-      void inspection.request('frame', { frame: `${element.currentTime}s`, signal: pending.signal }).then((result) => {
-        if (!closed && !pending.signal.aborted && inspected === undefined && result.available && result.frameIndex !== undefined) setFrame(result.frameIndex)
-      }).catch(() => {}).finally(() => { if (positionRequest === pending) positionRequest = undefined })
     }
     element.onplay = () => { setPlaying(true); remember(); scheduleBoundary() }
     element.onpause = () => { clearBoundary(); if (!loading && !element.ended) wanted = false; setPlaying(false); remember() }
@@ -450,7 +465,6 @@ export function createVideoTransport(options: {
       stopRefresh?.()
       clearBoundary()
       inspectionRequest?.abort()
-      positionRequest?.abort()
       if (inspectionUrl) URL.revokeObjectURL(inspectionUrl)
       if (request !== undefined) element.cancelVideoFrameCallback?.(request)
       element.onloadedmetadata = null; element.onloadeddata = null; element.onseeked = null
@@ -459,13 +473,14 @@ export function createVideoTransport(options: {
       if (fallback) URL.revokeObjectURL(fallback)
       video = undefined
       seek = () => {}; pause = () => {}; applyRange = () => {}; remember = () => {}
-      inspect = async () => {}; step = () => {}; seekTime = () => {}
+      inspect = async () => {}; step = () => {}; seekTime = () => {}; scrubTime = () => {}
       controls = undefined
     })
   }))
   createEffect(on(() => options.range?.(), () => applyRange()))
   return { picture, frame, position, playing, volume, muted, loop, ready, pending, atFirst, atLast, rangeFrameCount, error, play: () => video === undefined ? Promise.reject(new Error('No video source')) : play(),
-    pause: () => pause(), seek: (frame) => { void inspect(frame) }, seekTime: (time) => seekTime(time), step: (delta) => step(delta), setVolume: (level) => controls?.volume(level),
+    pause: () => { if (playing() && source()?.inspection?.canSelectFrame) seekTime(video?.currentTime ?? position()); else pause() },
+    seek: (frame) => { void inspect(frame) }, seekTime: (time) => seekTime(time), scrubTime: (time) => scrubTime(time), step: (delta) => step(delta), setVolume: (level) => controls?.volume(level),
     setMuted: (muted) => controls?.muted(muted), setLoop: (loop) => controls?.loop(loop) }
 }
 

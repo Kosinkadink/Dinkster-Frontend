@@ -15,7 +15,7 @@ import { inspectMediaMetadata } from "./media-metadata.js";
 import { liveExactnessFor } from "./companion-display.js";
 import { editableRegions } from "./edited-regions.js";
 import type { MediaPictureSource } from "./InNodeMediaSpaces.js";
-import { videoTiming } from "./video-preview.js";
+import { coversVideoTimeline, videoTiming } from "./video-preview.js";
 
 /** An editor's input on one node, in the occurrence of its graph the node is drawn in. */
 export type EditorInputAddress = OccurrencePlace & {
@@ -281,7 +281,7 @@ export async function openEditorPicture(
           !decoded.width ||
           !decoded.height ||
           decoded.duration === undefined ||
-          Math.abs(decoded.duration - duration) > Math.min(0.001, 0.25 / fps)
+          !coversVideoTimeline(decoded.duration, duration, fps)
         )
           return undefined;
         const width = facts.width ?? decoded.width,

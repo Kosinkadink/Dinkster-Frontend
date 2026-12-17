@@ -125,7 +125,7 @@ it('previews crop numbers during a drag and holds the released box until accepta
   expect(element.textContent).toContain('keeps 602 x 201')
 })
 
-it('writes a trim duration, not its end time, and zero when the end reaches the source end', () => {
+it('writes the visible trim duration even when the end reaches the source end', () => {
   const values = { start_time: 0.5, duration: 2 }
   const video = { ...source, sourceFps: 100, media: { ...source.media, fps: 100 } }
   let written: unknown
@@ -133,17 +133,20 @@ it('writes a trim duration, not its end time, and zero when the end reaches the 
   const element = root()
   dispose = render(() => <TrimSpace source={video} field={(part) => part === 'last_duration' ? 6 : values[part as keyof typeof values]}
     choice={() => 'time'} fixed={() => false} preview={(value) => { preview = value }} commit={(value) => { written = value }} />, element)
+  drag(element, '[data-handle="seek"]', [0, 10], [300, 10])
+  expect(written).toBeUndefined()
+  expect(preview).toBeUndefined()
   drag(element, '[data-handle="end"]', [417, 10], [750, 10], () => {
     expect(preview).toEqual({ start_time: 0.5, duration: 4 })
     expect(written).toBeUndefined()
   })
   expect(written).toEqual({ start_time: 0.5, duration: 4 })
   drag(element, '[data-handle="end"]', [417, 10], [1000, 10])
-  expect(written).toEqual({ start_time: 0.5, duration: 0 })
+  expect(written).toEqual({ start_time: 0.5, duration: 5.5 })
   drag(element, '[data-handle="start"]', [83, 10], [58.3333333333, 10], () => {
-    expect(preview).toEqual({ start_time: 0.35, duration: 0 })
+    expect(preview).toEqual({ start_time: 0.35, duration: 5.65 })
   })
-  expect(written).toEqual({ start_time: 0.35, duration: 0 })
+  expect(written).toEqual({ start_time: 0.35, duration: 5.65 })
 })
 
 it('keeps the released trim range until acceptance, including a cancelled following drag, then follows Undo', async () => {

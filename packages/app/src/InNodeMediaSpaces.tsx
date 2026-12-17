@@ -61,12 +61,12 @@ function EditorVideoControls(props: { transport: VideoTransport; timingKnown: bo
   const available = () => video.picture() !== undefined && video.error() === undefined && !video.pending()
   return <div class="video-preview-controls">
     <Show when={props.scrub}><ProductSlider ariaLabel={message('videoPreview.position')} min={0} max={props.duration}
-      step={0.01} value={video.position()} disabled={!available()} onInput={video.seekTime} /></Show>
+      step={0.01} value={video.position()} disabled={!available()} onInput={video.scrubTime} onCommit={video.seekTime} /></Show>
     <VideoControls playing={video.playing()} disabled={!available()}
       time={`${formatMediaClock(video.position(), props.duration)} / ${formatMediaClock(props.duration, props.duration)}`}
       onPlayPause={() => { if (video.playing()) video.pause(); else void video.play().catch(() => {}) }}
       step={{ ready: available(), timingKnown: props.timingKnown, previousDisabled: !available() || video.atFirst(),
-        nextDisabled: !available() || video.atLast(), onStep: (delta) => { video.pause(); video.step(delta) } }}
+        nextDisabled: !available() || video.atLast(), onStep: video.step }}
       loop={video.loop()} onLoop={() => video.setLoop(!video.loop())}
       volume={video.muted() ? 0 : video.volume()} unmutedVolume={video.volume()} onVolumeInput={video.setVolume} />
   </div>
@@ -199,18 +199,25 @@ export function TrimSpace(props: MediaSpaceProps) {
   const fixed = () => start() === undefined || end() === undefined || !(total()! > 0) || !fps()
   const from = createMemo(() => draft()?.start ?? released()?.start ?? start() ?? 0)
   const to = createMemo(() => draft()?.end ?? released()?.end ?? end() ?? 0)
-  const range = createMemo(() => ({ start: from(), end: to(), unit: frames() ? 'frames' as const : 'seconds' as const }))
+  // Resolve exact range boundaries once after release, never on each drag tick.
+  const range = createMemo(() => ({ start: released()?.start ?? start() ?? 0, end: released()?.end ?? end() ?? 0,
+    unit: frames() ? 'frames' as const : 'seconds' as const }))
   const video = createEditorVideo(props, range)
   const frameIndex = video.transport.frame
   const failed = () => pictureFailed() || video.transport.error() !== undefined
   const draftValues = createMemo(() => {
     const moved = draft() ?? released()
     return moved && !fixed() ? { ...(!props.fixed(startPart()) ? { [startPart()]: moved.start } : {}),
-      ...(!props.fixed(lengthPart()) ? { [lengthPart()]: moved.end >= (total() ?? Infinity) ? 0 : Number((moved.end - moved.start).toFixed(2)) } : {}) } : undefined
+      ...(!props.fixed(lengthPart()) ? { [lengthPart()]: Number((moved.end - moved.start).toFixed(2)) } : {}) } : undefined
   })
   createEffect(() => preview?.(draftValues()))
   onCleanup(() => preview?.(undefined))
-  const seek = (value: number) => { video.transport.pause(); if (frames()) video.transport.seek(value); else video.transport.seekTime(value) }
+  const seek = (value: number) => { if (frames()) video.transport.seek(value); else video.transport.seekTime(value) }
+  let scrubbed = 0
+  const scrub = (value: number) => {
+    scrubbed = value
+    video.transport.scrubTime(frames() ? value / fps()! : value)
+  }
   const format = (value: number) => frames() ? message('inNodeTrim.frames', { value: Math.round(value) }) : message('inNodeTrim.seconds', { value: value.toFixed(2) })
   const unit = createMemo(() => props.choice('unit'))
   createEffect(() => { props.source; unit(); setDraft(undefined); setReleased(undefined); setFailed(false); setThumbnails([]) })
@@ -241,15 +248,14 @@ export function TrimSpace(props: MediaSpaceProps) {
         startKnown={start() !== undefined} endKnown={end() !== undefined}
         startColor={props.wireColor?.(startPart())} endColor={props.wireColor?.(lengthPart())}
         minimumSpan={frames() ? 1 : 1 / (fps() ?? 100)} secondSpan={frames() ? fps() ?? 1 : 1}
-        onSeek={!fixed() && !failed() ? seek : undefined}
+        onSeek={!fixed() && !failed() ? scrub : undefined} onSeekEnd={() => seek(scrubbed)}
         disabled={fixed()} label={message('trimWidget.open')} format={format}
         onMove={(from, to, preview) => {
-          video.transport.pause()
           const step = frames() ? 1 : 0.01
           const places = frames() ? 0 : 2
           setDraft({ start: Number((roundHalfUp(from / step) * step).toFixed(places)),
             end: Number((roundHalfUp(to / step) * step).toFixed(places)) })
-          seek(preview)
+          scrub(preview)
         }} onEnd={(cancelled) => {
           const moved = draft()
           if (!moved || cancelled || fixed()) { setDraft(undefined); return }
@@ -261,7 +267,7 @@ export function TrimSpace(props: MediaSpaceProps) {
         }} />
       <Show when={props.source?.video}><EditorVideoControls transport={video.transport}
         timingKnown={props.source?.inspection?.canSelectFrame ?? Boolean(props.source?.sourceFps && props.source?.media.fps)}
-        duration={props.source?.duration ?? 0} /></Show>
+        duration={props.source?.duration ?? 0} scrub /></Show>
       <CanvasMediaSummary incoming={total() === undefined || frames() && props.source?.inspection?.frameCountKind !== 'exact'
         ? '' : message('inNodeTrim.incoming', { value: format(total()!) })} kept={note()} />
     </Show></CanvasEditorControls>

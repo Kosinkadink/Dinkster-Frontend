@@ -37,7 +37,7 @@ it('maps original frame inspection to one native playable timeline and retains s
   vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(function (this: HTMLMediaElement) {
     if (!this.getAttribute('src')) return
     Object.defineProperties(this, {
-      duration: { configurable: true, value: this.src.endsWith('mapped.mp4') ? 1 : 2 },
+      duration: { configurable: true, value: this.src.endsWith('mapped.mp4') ? 1.024 : 2 },
       readyState: { configurable: true, value: 2 },
       videoWidth: { configurable: true, value: 60 }, videoHeight: { configurable: true, value: 40 },
     })
@@ -277,12 +277,14 @@ it('steps saved files with decoded positions instead of their average frame rate
     this.dispatchEvent(new Event('play'))
   })
   const times = [0, 0.08, 0.31, 0.36, 0.92]
+  const selectors: string[] = []
   let lastFrame: Promise<void> | undefined
   let delayedTime: string | undefined, timeResponse: Promise<void> | undefined
   const inspection = fileVideoInspection({ fps: 25, frames: 5, duration: 0.96 }, {
     url: '/api/assets/source/video?edits=%5B%5D',
     fetch: async (url) => {
       const selector = new URL(url, 'http://engine').searchParams.get('frame')!
+      selectors.push(selector)
       if (selector === delayedTime) await timeResponse
       const index = selector.endsWith('s') ? times.filter((time) => time <= Number(selector.slice(0, -1))).length - 1 : Number(selector)
       if (index === 4) await lastFrame
@@ -345,17 +347,22 @@ it('steps saved files with decoded positions instead of their average frame rate
   await transport.play()
   expect(native.currentTime).toBe(0.31)
   expect(native.paused).toBe(false)
-  const slowPosition = deferred<void>()
-  delayedTime = '0.6s'; timeResponse = slowPosition.promise
+  const beforeMotion = selectors.length
   native.currentTime = 0.6
   native.dispatchEvent(new Event('timeupdate'))
   native.currentTime = 0.7
   native.dispatchEvent(new Event('timeupdate'))
-  slowPosition.resolve()
   native.currentTime = 0.6
   expect(native.currentTime).toBe(0.6)
   expect(native.paused).toBe(false)
+  expect(selectors).toHaveLength(beforeMotion)
+  for (const time of [0.12, 0.29, 0.49, 0.60]) transport.scrubTime(time)
+  expect(native.currentTime).toBe(0.60)
+  expect(selectors).toHaveLength(beforeMotion)
+  transport.seekTime(0.60)
   await vi.waitFor(() => expect(transport.frame()).toBe(3))
+  expect(transport.position()).toBe(0.36)
+  await transport.play()
   transport.setLoop(false)
   native.currentTime = 0.96
   native.dispatchEvent(new Event('timeupdate'))
