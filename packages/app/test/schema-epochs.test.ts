@@ -123,7 +123,8 @@ describe('schema_changed epoch invalidation', () => {
     if (!available) {
       expect(document.graphs.g0!.nodes.n1!.ext!['importer.rawWidgetValues']).toEqual(['retained during outage'])
       const warning = app.problems.get().find((entry) => entry.code === 'import.registry.unreachable')!
-      expect(warning.message).toContain('StringLength')
+      expect(warning.message).toBe('The node catalog could not be reached.')
+      expect(warning.data?.detail).toContain('StringLength')
       expect(warning.message).not.toContain('node 1')
       expect(warning.data?.sourceNodeId).toBe(1)
       expect(app.activeTab()!.store.dispatch({ command: 'node.setTitle', params: { graphId: 'g0', nodeId: 'n1', title: 'Still editable' } }).ok).toBe(true)
@@ -601,7 +602,7 @@ describe('composition narration and pack failures', () => {
     expect(log).toMatchObject({ severity: 'warn', source: 'Native' })
     const problem = app.problems.get().find((p) => p.code === 'schema.packFailed')
     expect(problem?.message).toContain('vhs.video')
-    expect(problem?.message).toContain('boom')
+    expect(problem?.data?.detail).toBe('boom')
   })
 
   it('reconstructs a missed pack failure during a schema load', async () => {
@@ -620,7 +621,8 @@ describe('composition narration and pack failures', () => {
 
     expect(app.problems.get()).toContainEqual(expect.objectContaining({
       code: 'schema.packFailed',
-      message: '[Native] pack "dinkster-nodes-generation" failed to load: schema-only nodes have no provider',
+      message: '[Native] Pack "dinkster-nodes-generation" could not be loaded.',
+      data: expect.objectContaining({ detail: 'schema-only nodes have no provider' }),
     }))
   })
 
