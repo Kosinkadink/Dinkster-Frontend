@@ -504,6 +504,7 @@ export class CollabHttpConnection implements CollabConnection {
       // The outcomes below are decoded here; other failures throw.
       res = await this.routes.appendOp(this.sessionId, op, {
         expectedStatuses: [401, 403, 406, 409, 422, 429],
+        logDetail: true,
       })
     } catch (e) {
       if (this.denial !== undefined) return { kind: 'forbidden', diagnostic: this.denial }

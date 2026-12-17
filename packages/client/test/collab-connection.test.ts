@@ -464,13 +464,13 @@ describe('postOp status mapping', () => {
     ).toEqual({ kind: 'protocol-unsupported', supported: [] })
   })
 
-  it('maps other refusals to error with the server message, and a thrown fetch to error (same-opId retry)', async () => {
+  it('maps other refusals to a safe summary, and a thrown fetch to error (same-opId retry)', async () => {
     const { connection } = harness({
       fetchFn: async () => jsonResponse(400, { error: 'invalid-request', message: "'opId' must be a non-empty string" }),
     })
     expect(
       await connection.postOp({ protocolVersion: 1, opId: '', actorId: 'a', baseRevision: 3, patch: [] }),
-    ).toEqual({ kind: 'error', message: "'opId' must be a non-empty string" })
+    ).toEqual({ kind: 'error', message: 'The change could not be saved.' })
     for (const [status, message] of [[503, 'The engine reported an error.'], [404, 'The change could not be saved.']] as const) {
       const failed = harness({ fetchFn: async () => jsonResponse(status, {}) })
       expect(await failed.connection.postOp({ protocolVersion: 1, opId: 'o', actorId: 'a', baseRevision: 3, patch: [] }))

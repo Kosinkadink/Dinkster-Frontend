@@ -203,15 +203,15 @@ export function classifySupervisorError(error: unknown): SupervisorProbe {
 }
 
 /**
- * Restart the open engine. `ok: false` carries the refusal's message (or its
- * code from a supervisor that gives none) or the transport failure.
+ * Restart the open engine. `ok: false` carries a safe failure summary;
+ * the technical refusal remains in the request Log.
  */
 export async function restartSupervisorEngine(
   baseUrl: string,
   fetchFn: FetchLike = fetchRequest,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   try {
-    await supervisorApi(baseUrl, fetchFn).supervisor.restartEngine()
+    await supervisorApi(baseUrl, fetchFn).supervisor.restartEngine({ logDetail: true })
     return { ok: true }
   } catch (e) {
     return { ok: false, error: requestFailureReason(e) ?? 'The engine could not be restarted.' }
