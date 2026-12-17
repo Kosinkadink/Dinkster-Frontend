@@ -152,6 +152,16 @@ export async function unfoldNodeEditor(page: Page, nodeId: string, inputId: stri
   return editor
 }
 
+export async function expectRunFailure(row: Locator, detail: string): Promise<void> {
+  const page = row.page()
+  await expect(row.getByTestId('chosen-run').getByRole('status')).toHaveText('Run failed.')
+  await expect(row).not.toContainText(detail)
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+  await row.getByRole('button', { name: /^More for / }).click()
+  await page.getByRole('menuitem', { name: 'Copy details', exact: true }).click()
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toContain(detail)
+}
+
 /** Opens a finished run's Details menu action or a pending run's Details fold. */
 export async function executionDetails(row: Locator): Promise<Locator> {
   const chosen = row.getByTestId('chosen-run')

@@ -277,7 +277,7 @@ test('runtime error opens the shared box and keeps its traceback in Log', async 
   const row = page.getByTestId('execution-row').first()
   await expect(row).toHaveAttribute('data-status', 'error')
   await executionDetails(row)
-  await expect(row.locator('.run-chosen-reason')).toContainText('preview exploded')
+  await expect(row.locator('.run-chosen-reason')).toHaveText('Run failed.')
 
   // The badge anchors to the failed node on the canvas.
   await expect
@@ -294,6 +294,7 @@ test('runtime error opens the shared box and keeps its traceback in Log', async 
   await expect(box.locator('.traceback')).toHaveCount(0)
   await box.getByRole('button', { name: 'Show in Log', exact: true }).click()
   await expect(page.getByTestId('execution-log-panel')).toBeVisible()
+  await expect(page.getByTestId('execution-log-panel')).toContainText('BoomError: preview exploded')
   await expect(page.getByTestId('execution-log-row').locator('.traceback').first()).toContainText('File "nodes.py", line 42, in preview')
   await expect(page.getByTestId('execution-log-panel')).toContainText('images')
 

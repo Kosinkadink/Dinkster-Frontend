@@ -1,6 +1,6 @@
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { expect, mockProjectPacks, nativeTest as test, waitForWorkspaceReady, type Page, chooseRunScope } from './fixtures.js'
+import { expect, expectRunFailure, mockProjectPacks, nativeTest as test, waitForWorkspaceReady, type Page, chooseRunScope } from './fixtures.js'
 
 const proofDir = process.env['DINKSTER_ACTIVITY_PROOF_DIR']
 if (proofDir) mkdirSync(proofDir, { recursive: true })
@@ -220,7 +220,7 @@ test('activity model remains truthful and usable across wide, narrow, and zoom-e
   await expect(runEntries).toHaveCount(28)
   const failed = runEntries.filter({ has: page.locator('[data-job^="job-2-"]') }).first()
   await failed.click()
-  await expect(failed.getByTestId('chosen-run').getByRole('status')).toHaveText('The sampler failed after preserving two exact node receipts.')
+  await expectRunFailure(failed, 'The sampler failed after preserving two exact node receipts.')
   await failed.scrollIntoViewIfNeeded()
   await capture(page, 'after-activity-runs-grouped-paged')
 
