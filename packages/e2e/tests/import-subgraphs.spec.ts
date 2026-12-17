@@ -590,9 +590,6 @@ nativeTest.describe('native structural output boundaries', () => {
             code: failure.code,
             severity: failure.severity,
           })),
-          problems: app.problems
-            .get()
-            .map(({ code, severity }) => ({ code, severity })),
           activeTabUnchanged: app.activeTab()!.id === before.id,
           documentUnchanged:
             JSON.stringify(app.exportDocument(before.id)) ===
@@ -603,12 +600,13 @@ nativeTest.describe('native structural output boundaries', () => {
         code: 'import.subgraphs.boundaryUnsupported',
         severity: 'error',
       })
-      expect(result.problems).toContainEqual({
-        code: 'import.subgraphs.boundaryUnsupported',
-        severity: 'error',
-      })
       expect(result.activeTabUnchanged).toBe(true)
       expect(result.documentUnchanged).toBe(true)
+      await openRailPanel(page, 'Problems')
+      const actions = page.getByTestId('problems-panel').locator('[data-group="actions"]')
+      await expect(actions.getByTestId('problem-box-line')).toContainText('The workflow document Ambiguous output boundary could not be opened.')
+      await actions.locator('summary').filter({ hasText: 'Details' }).click()
+      await expect(actions.locator('code:visible')).toContainText('multiple drivers for an output boundary')
       expect(errors).toEqual([])
     },
   )
