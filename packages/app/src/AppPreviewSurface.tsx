@@ -1,4 +1,5 @@
 import { ProductImage, ProductLoading, ProductScrollbar } from '@dinkster/ui'
+import { DIMENSION_SEPARATOR } from '@dinkster/core/display-tokens'
 import { Show, createEffect, createSignal, onCleanup } from 'solid-js'
 import type { NodePreview } from '@dinkster/canvas'
 import type { NodePreviewSurface, PreviewLoader } from './node-previews.js'
@@ -48,7 +49,7 @@ export function AppPreviewSurface(props: {
     pendingFrameSourceKey = undefined
     if (liveFrame) lastFrameAnnouncementAt = Date.now()
     revision += 1
-    setAnnouncement(`Preview updated. Revision ${revision}.`)
+    setAnnouncement(message('preview.updatedRevision', { revision }))
   }
 
   createEffect(() => {
@@ -104,7 +105,7 @@ export function AppPreviewSurface(props: {
       return whole > 0 || preview.audio?.meta['duration'] === 0 ? `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}` : undefined
     }
     if (preview.width === undefined || preview.height === undefined) return undefined
-    return `${Math.round(preview.width)} x ${Math.round(preview.height)}`
+    return `${Math.round(preview.width)} ${DIMENSION_SEPARATOR} ${Math.round(preview.height)}`
   }
   createEffect(() => {
     const preview = props.surface.preview

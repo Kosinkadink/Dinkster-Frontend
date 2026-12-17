@@ -33,7 +33,7 @@ const ColorImplementation: Component<WidgetEditorImplementationProps> = (props) 
   const commit = (): void => {
     if (ed.spec === undefined) return
     if (integer && !/^#[0-9a-f]{6}$/i.test(text())) {
-      setError('Enter an RGB color as #rrggbb')
+      setError(message('widgetEditor.rgbColorRequired'))
       return
     }
     const value = integer ? Number.parseInt(text().slice(1), 16) : text()

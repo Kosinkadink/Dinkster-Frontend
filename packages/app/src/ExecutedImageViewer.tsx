@@ -2,6 +2,7 @@ import { batch, createEffect, createMemo, createSignal as createSolidSignal, For
 import { productGeometry } from '@dinkster/ui'
 import { assetRenditionUrl, fetchMediaBlob, fetchMediaBytes, probeMediaStatus, type ConnectionStatus, type ExecutionState, type SchemaRegistry } from '@dinkster/client'
 import { documentIdentityOf, documentResolver, t } from '@dinkster/core'
+import { COMPARISON_A, COMPARISON_B } from '@dinkster/core/display-tokens'
 import AudioLines from 'lucide-solid/icons/audio-lines'
 import ChevronLeft from 'lucide-solid/icons/chevron-left'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
@@ -600,7 +601,7 @@ function ResultStrip(props: {
         use:productGeometry={{ width: `${props.count * TILE - (TILE - 64)}px`, 'padding-left': `${(indexes()[0] ?? 0) * TILE}px` }}>
         <For each={indexes()}>{(index) => {
           const image = () => props.imageAt(index)
-          const mark = () => props.compared === undefined ? undefined : index === props.compared.a ? 'A' : index === props.compared.b ? 'B' : undefined
+          const mark = () => props.compared === undefined ? undefined : index === props.compared.a ? COMPARISON_A : index === props.compared.b ? COMPARISON_B : undefined
           return <Show when={image()}>{(item) => (
             <div role="listitem">
               <ProductButton class="viewer-strip-tile" type="button" size="compact"

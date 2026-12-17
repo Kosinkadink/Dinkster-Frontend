@@ -186,7 +186,7 @@ export function CollabPanel(props: {
     const request = read();
     setActionPending("refresh", true);
     if (!initial && !preserveAnnouncement)
-      setAnnouncement("Refreshing shared sessions.");
+      setAnnouncement(message("collab.refreshing"));
     const refreshAnnouncement = announcement();
     try {
       const publish = (): void => {
@@ -214,15 +214,13 @@ export function CollabPanel(props: {
       const next = sessions();
       if (!preserveAnnouncement && announcement() === refreshAnnouncement) {
         setAnnouncement(
-          next.length === 1
-            ? "1 shared session available."
-            : `${next.length} shared sessions available.`,
+          message("collab.sessionsAvailable", { count: next.length }),
         );
       }
     } catch {
       if (!live || revision !== refreshRevision) return;
       if (!preserveAnnouncement && announcement() === refreshAnnouncement)
-        setAnnouncement("Shared sessions could not be loaded.");
+        setAnnouncement(message("collab.sessionsLoadFailed"));
     } finally {
       if (
         !live ||
@@ -269,7 +267,7 @@ export function CollabPanel(props: {
       setConfirmingEnd(undefined);
       if (!leaving) {
         setAnnouncement(
-          "The collaboration session closed. The workflow is available locally.",
+          message("collab.sessionClosed"),
         );
         dataChanged(backend()?.connection ?? props.app, 'collab-sessions');
         closedSessions.add(previous.descriptor.sessionId);
@@ -290,6 +288,7 @@ export function CollabPanel(props: {
     anchor: HTMLButtonElement,
     progress: string,
     success: string,
+    failure: string,
     operation: () => Promise<string | undefined>,
     onSuccess?: () => void,
     failureAnnouncement?: () => string | undefined,
@@ -307,7 +306,7 @@ export function CollabPanel(props: {
     setAnnouncement(progress);
     const announceFailure = (): void => {
       setAnnouncement(
-        failureAnnouncement?.() ?? `${progress.replace(/\.$/, "")} failed.`,
+        failureAnnouncement?.() ?? failure,
       );
     };
     try {
@@ -333,8 +332,9 @@ export function CollabPanel(props: {
     void runAction(
       "leave",
       anchor,
-      "Leaving this session.",
-      "You left the collaboration session. The workflow is available locally.",
+      message("collab.leaving"),
+      message("collab.left"),
+      message("collab.leaveFailed"),
       async () => {
         await nextTask();
         props.app.leaveCollabSession(tabId);
@@ -354,8 +354,9 @@ export function CollabPanel(props: {
       endConfirmation.querySelector<HTMLButtonElement>(
         'button[data-role="remove"]',
       )!,
-      "Ending this session for everyone.",
-      "The collaboration session ended for everyone. The workflow is available locally.",
+      message("collab.ending"),
+      message("collab.ended"),
+      message("collab.endingFailed"),
       () => props.app.endCollabSession(tabId),
       () => {
         setConfirmingEnd(undefined);
@@ -368,7 +369,7 @@ export function CollabPanel(props: {
       },
       () =>
         closedSessions.has(sessionId)
-          ? "The end request failed after the collaboration session closed. The workflow is available locally."
+          ? message("collab.endAfterClosedFailed")
           : undefined,
     );
   };
@@ -378,8 +379,9 @@ export function CollabPanel(props: {
     void runAction(
       key,
       anchor,
-      "Joining shared document.",
-      "Joined shared document.",
+      message("collab.joining"),
+      message("collab.joined"),
+      message("collab.joiningFailed"),
       () => props.app.joinCollabSession(sessionId),
       props.requestClose,
     );
@@ -388,13 +390,13 @@ export function CollabPanel(props: {
   const askToEnd = (sessionId: string): void => {
     setConfirmingEnd(sessionId);
     actionFailure.clear();
-    setAnnouncement("Confirm ending this session for everyone.");
+    setAnnouncement(message("collab.confirmEnd"));
   };
 
   const cancelEnd = (): void => {
     setConfirmingEnd(undefined);
     actionFailure.clear();
-    setAnnouncement("Ending the session was canceled.");
+    setAnnouncement(message("collab.endCanceled"));
     focusSoon(() => endButton);
   };
 
@@ -402,8 +404,9 @@ export function CollabPanel(props: {
     void runAction(
       "share",
       anchor,
-      "Sharing this document.",
-      "This document is shared.",
+      message("collab.sharing"),
+      message("collab.shared"),
+      message("collab.sharingFailed"),
       () => props.app.shareActiveTab(),
       () => {
         void refresh(false, true, true);
