@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { expect, nativeAppViewTest as test, waitForWorkspaceReady, type Page } from './fixtures.js'
 
-const mp4 = readFileSync(new URL('../fixtures/media-overlay/with_metadata.mp4', import.meta.url))
+const mp4 = readFileSync(new URL('../fixtures/media-overlay/supported-audio-video.mp4', import.meta.url))
 const png = readFileSync(new URL('../fixtures/media-overlay/with_metadata.png', import.meta.url))
 const meta = { effective: { duration: [1, 1], fps: [24, 1], frame_count: 24, frame_count_kind: 'exact' } }
 
@@ -236,6 +236,10 @@ test('VIDEO heading Download stays keyboard reachable in a narrow half-zoom node
 })
 
 for (const appView of [false, true]) for (const unknown of [false, true]) test(`VIDEO timing quality ${unknown ? 'unknown' : 'estimated'} in ${appView ? 'App View' : 'Canvas'}`, async ({ page }, testInfo) => {
+  if (unknown) await page.addInitScript(() => {
+    const stored = JSON.parse(localStorage.getItem('dinkster.settings') ?? 'null')
+    localStorage.setItem('dinkster.settings', JSON.stringify({ v: 1, values: { ...stored?.values, 'execution.videoAutoplay': false } }))
+  })
   const requests = await install(page, undefined, { effective: unknown
     ? { duration: null, fps: null, frame_count: null, frame_count_kind: null }
     : { duration: [1, 1], fps: [24, 1], frame_count: 1, frame_count_kind: 'estimated' } })
@@ -247,9 +251,8 @@ for (const appView of [false, true]) for (const unknown of [false, true]) test(`
   const readout = controls.getByTestId('video-timing')
   if (unknown) {
     await expect.poll(() => page.evaluate(() => Array.from(document.querySelectorAll('video'), (video) => video.duration)))
-      .toEqual([0.01])
-    await expect(readout).toHaveText('0:00.0 / 0:00.0')
-    await page.evaluate(() => window.__dinksterTest!.app.settings.set('execution.videoAutoplay', false))
+      .toEqual([0.5])
+    await expect(readout).toHaveText('0:00.0 / 0:00.5')
     const slider = controls.getByRole('slider', { name: 'Video position' })
     await expect(slider).toBeEnabled()
     await slider.focus()
