@@ -18,6 +18,7 @@ export * from './presence-payload.js'
 export * from './presence-channel.js'
 export * from './registry-fetch.js'
 export * from './request-deadline.js'
+export * from './upload-admission.js'
 export {
   RequestFailure,
   type RequestOutcome,

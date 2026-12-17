@@ -1,6 +1,6 @@
 import { canvasPaintTokens } from '@dinkster/canvas'
 import { Check, CircleX, Eraser, Images, X } from 'lucide-solid'
-import { defaultRenditionOf, RequestFailure } from '@dinkster/client'
+import { defaultRenditionOf, RequestFailure, UploadRefusal, uploadAdmission } from '@dinkster/client'
 import { asNodeId, asPortId, buildRerouteIndex, isAssetRefValue, occurrenceWalker, portRefKey, type CompanionSource } from '@dinkster/core'
 import { ProductColorInput, ProductScrollbar } from '@dinkster/ui'
 import { createSignal, onCleanup, onMount, Show, type Component } from 'solid-js'
@@ -23,6 +23,9 @@ const PainterImplementation: Component<WidgetEditorImplementationProps> = (props
   const ed = props.editor.ed
   const backend = props.editor.app.backendForTab(ed.tab)
   const backends = useSignal(props.editor.app.backends)
+  // Apply saves the painting as a byte upload, so it follows the engine's live upload admission.
+  const uploadLimits = backend.protocol === 'dinkster' ? useSignal(backend.connection.uploadLimits) : () => false as const
+  const uploads = (): boolean => uploadAdmission(uploadLimits(), 'media/image').uploads
   const project = activeProjectId()
   const [destination, setDestination] = createSignal(readUploadDestination(String(backend.id), project))
   const [destinationAvailable, setDestinationAvailable] = createSignal(false)
@@ -256,7 +259,7 @@ const PainterImplementation: Component<WidgetEditorImplementationProps> = (props
       requireCurrent()
       try { saveUploadDestination(String(backend.id), project, choice) } catch { /* Storage failure does not discard a successful upload. */ }
       props.commitValue(ref)
-    } catch (reason) { if (live) setError(reason instanceof RequestFailure ? failureMessage(reason, message('painterWidget.unavailable')) : reason instanceof Error ? reason.message : String(reason)) }
+    } catch (reason) { if (live) setError(reason instanceof UploadRefusal ? message('painterWidget.noUploads') : reason instanceof RequestFailure ? failureMessage(reason, message('painterWidget.unavailable')) : reason instanceof Error ? reason.message : String(reason)) }
     finally { if (live) setBusy(false) }
   }
 
@@ -286,12 +289,12 @@ const PainterImplementation: Component<WidgetEditorImplementationProps> = (props
       onPointerCancel={() => { point = undefined }} onLostPointerCapture={() => { point = undefined }} />
     </div>
     <UploadDestination connection={backend.connection} machine={backend.label} multipleMachines={backends().length > 1} value={destination()} disabled={busy()} onChange={setDestination} onAvailabilityChange={setDestinationAvailable} />
-    <Show when={error()}>{(detail) => <ProductNotice tone="error">{detail()}</ProductNotice>}</Show>
+    <Show when={error() ?? (uploads() ? undefined : message('painterWidget.noUploads'))}>{(detail) => <ProductNotice tone="error">{detail()}</ProductNotice>}</Show>
     </div>
     <ProductScrollbar />
     <ProductActionFooter>
       <ProductButton icon={X} onClick={props.close}>{message('common.cancel')}</ProductButton>
-      <ProductButton icon={Check} variant="primary" disabled={!destinationAvailable() || busy()} loading={busy()} onClick={() => void apply()}>{message('common.apply')}</ProductButton>
+      <ProductButton icon={Check} variant="primary" disabled={!destinationAvailable() || !uploads() || busy()} loading={busy()} onClick={() => void apply()}>{message('common.apply')}</ProductButton>
     </ProductActionFooter>
     <ProductScrollbar inside />
   </div>

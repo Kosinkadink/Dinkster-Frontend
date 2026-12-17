@@ -1,7 +1,7 @@
-import type { AssetUploadDestination, AssetUploadProgress, DinksterConnection, MediaAssetRef } from '@dinkster/client'
+import { UploadRefusal, type AssetUploadDestination, type AssetUploadProgress, type DinksterConnection, type MediaAssetRef } from '@dinkster/client'
 import { FileImportError, importNativeAsset, resolveDroppedAsset, type DesktopFileImportProgress } from '../desktop-bridge.js'
 import { model3dMimeFor } from '../model3d-mime.js'
-import { assetUploadPolicy, assetUploadSizeProblem, mediaAcceptsFile } from './helpers.js'
+import { assetUploadRefusalText, mediaAcceptsFile } from './helpers.js'
 
 /** Native totals mark staging; only native progress reports the publication boundary. */
 export type AssetFileImportProgress = (
@@ -23,7 +23,6 @@ export async function importAssetFile(
     readonly connection: Pick<DinksterConnection, 'uploadMediaAsset' | 'uploadLatentAsset' | 'uploadNamedAsset'>
     readonly accept: readonly string[]
     readonly kind: string | undefined
-    readonly policy: ReturnType<typeof assetUploadPolicy>
     readonly destination: AssetUploadDestination
     readonly current: () => boolean
     readonly signal: AbortSignal
@@ -31,7 +30,7 @@ export async function importAssetFile(
     readonly onProgress?: (progress: AssetFileImportProgress) => void
   },
 ): Promise<{ readonly asset: MediaAssetRef; readonly existing: boolean } | undefined> {
-  const { accept, kind, policy, current, signal, connection } = options
+  const { accept, kind, current, signal, connection } = options
   signal.throwIfAborted()
   const effectiveType = model3dMimeFor(file.name, file.type) ?? file.type
   const media = kind === 'media/image' || kind === 'media/audio' || kind === 'media/video' || kind === 'media/model3d' ? kind : undefined
@@ -41,9 +40,6 @@ export async function importAssetFile(
   if (!current()) return undefined
   if (existing && accept.length > 0 && !mediaAcceptsFile(accept, existing.mediaType, existing.name)) {
     throw new FileImportError('The existing file is not compatible with this input. Nothing was uploaded.')
-  }
-  if (!existing && !policy.uploads) {
-    throw new FileImportError('This engine does not take uploads. Choose a file it already holds.')
   }
   if (!existing && accept.length > 0 && !mediaAcceptsFile(accept, effectiveType, file.name) && !(latent && file.type === '')) {
     throw new FileImportError(`Unsupported file type: ${effectiveType || 'unknown'}`)
@@ -84,10 +80,6 @@ export async function importAssetFile(
       )
   signal.throwIfAborted()
   if (!current()) return undefined
-  if (!existing && !imported) {
-    const problem = assetUploadSizeProblem(file, kind, policy)
-    if (problem !== undefined) throw new FileImportError(problem)
-  }
   const transfer = {
     signal,
     ...(options.onProgress
@@ -99,14 +91,21 @@ export async function importAssetFile(
         }
       : {}),
   }
-  const asset =
-    existing ??
-    imported ??
-    (media !== undefined
-      ? await connection.uploadMediaAsset(file, { scope: 'local', kind: media, mediaType: effectiveType, name, ...destination, ...transfer })
-      : latent
-        ? await connection.uploadLatentAsset(file, { scope: 'local', name, ...transfer })
-        : await connection.uploadNamedAsset(file, { scope: 'local', name, ...destination, ...transfer }))
+  // Byte uploads alone pass the engine's admission, which refuses before sending.
+  const upload = async (): Promise<MediaAssetRef> => {
+    try {
+      return media !== undefined
+        ? await connection.uploadMediaAsset(file, { scope: 'local', kind: media, mediaType: effectiveType, name, ...destination, ...transfer })
+        : latent
+          ? await connection.uploadLatentAsset(file, { scope: 'local', name, ...transfer })
+          : await connection.uploadNamedAsset(file, { scope: 'local', name, ...destination, ...transfer })
+    } catch (error) {
+      // The refusal stays the cause, so a keyed projection can read its code, kind and cap.
+      if (error instanceof UploadRefusal) throw new FileImportError(assetUploadRefusalText(file, error), { cause: error })
+      throw error
+    }
+  }
+  const asset = existing ?? imported ?? await upload()
   signal.throwIfAborted()
   return current() ? { asset, existing: existing !== undefined } : undefined
 }

@@ -2,7 +2,7 @@ import { createSignal } from 'solid-js'
 import { jsonSameValue, type Json } from '@dinkster/core'
 import { LOADING_DELAY_MS } from '@dinkster/ui'
 import type { AppState } from './app-state.js'
-import { assetUploadPolicy, mediaKindForAccept } from './asset-browser/helpers.js'
+import { mediaKindForAccept } from './asset-browser/helpers.js'
 import { importAssetFile, type AssetFileImportProgress } from './asset-browser/import-file.js'
 import { FileImportError } from './desktop-bridge.js'
 import { assetQuickListAllowed } from './editors/AssetQuickList.js'
@@ -162,7 +162,7 @@ export function createAssetFieldImports(app: AppState, targetCurrent: (editor: W
       try {
         const result = await importAssetFile(file, {
           baseUrl: backend.baseUrl, connection: backend.connection, accept, kind,
-          policy: assetUploadPolicy(kind, registry?.uploadLimits), destination,
+          destination,
           current, signal: abort.signal, onProgress: progress,
           onDestination: (mount) => {
             const state = states().get(key)

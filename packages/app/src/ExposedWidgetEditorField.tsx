@@ -41,6 +41,7 @@ import {
 } from "./app-view-rows.js";
 import { AppWidgetPreview } from "./AppWidgetPreview.js";
 import {
+  type AudioClip,
   AudioRecordController,
   AudioRecordSpace,
   CAMERA_ANGLE_PARTS,
@@ -56,6 +57,7 @@ import { ProductButton } from "./ProductControls.js";
 import { WidgetEditor, type WidgetEditorState } from "./WidgetEditor.js";
 import { withMaterializeFrames } from "./widget-editor-command.js";
 import { useSignal } from "./solid-adapter.js";
+import { captureUpload } from "./capture-upload.js";
 import { useAppMessage } from "./locale.js";
 import { HostUiProviderHost } from "./host-ui.js";
 import { ImageCompareSpace } from "./InNodeImageCompareSpace.js";
@@ -530,6 +532,10 @@ function ExposedCaptureField(props: {
           props.backend.protocol === "dinkster"
             ? props.backend.connection
             : undefined;
+        const liveUpload = (kind: "media/image" | "media/audio") => {
+          tick();
+          return captureUpload(props.backend, kind);
+        };
         const current = () => !props.disabled && session.current();
         const commit = (value: Json) => {
           if (!current()) return;
@@ -539,23 +545,18 @@ function ExposedCaptureField(props: {
             props.app.dispatchEditTo(session.tab, invocation)
           );
         };
-        const recorder = new AudioRecordController({
-          upload:
-            native === undefined
-              ? undefined
-              : (file, signal) =>
-                  native.uploadMediaAsset(file, {
-                    scope: "local",
-                    kind: "media/audio",
-                    name: file.name,
-                    signal,
-                  }),
+        const recorderPorts = () => ({
+          upload: liveUpload("media/audio"),
           fetchBytes:
             native === undefined
               ? undefined
-              : (clip, signal) => native.fetchAssetBytes(clip.digest, signal),
+              : (clip: AudioClip, signal: AbortSignal) =>
+                  native.fetchAssetBytes(clip.digest, signal),
           commit,
         });
+        const recorder = new AudioRecordController(untrack(recorderPorts));
+        // The record control follows the engine's live upload admission.
+        createEffect(() => recorder.setPorts(recorderPorts()));
         onCleanup(() => recorder.dispose());
         const dimension = (part: string) => {
           const key =
@@ -603,16 +604,7 @@ function ExposedCaptureField(props: {
                     carried={undefined}
                     covered={false}
                     ports={{
-                      upload:
-                        native === undefined
-                          ? undefined
-                          : (file, signal) =>
-                              native.uploadMediaAsset(file, {
-                                scope: "local",
-                                kind: "media/image",
-                                name: file.name,
-                                signal,
-                              }),
+                      upload: liveUpload("media/image"),
                       fetchBytes:
                         native === undefined
                           ? undefined
@@ -714,6 +706,11 @@ function ExposedEditorSpace(props: {
   const backend = props.app.backendForTab(props.owner.tab);
   const native =
     backend.protocol === "dinkster" ? backend.connection : undefined;
+  const tick = useSignal(props.app.backendsTick);
+  const liveUpload = (kind: "media/video") => {
+    tick();
+    return captureUpload(backend, kind);
+  };
   const view = () =>
     appViewWidgetPresentation(
       props.row,
@@ -985,16 +982,7 @@ function ExposedEditorSpace(props: {
                     },
                     signal,
                   ),
-                upload:
-                  native === undefined
-                    ? undefined
-                    : (file, signal) =>
-                        native.uploadMediaAsset(file, {
-                          scope: "local",
-                          kind: "media/video",
-                          name: file.name,
-                          signal,
-                        }),
+                upload: liveUpload("media/video"),
                 commit: (value) =>
                   dispatch(parameterValueCommand(props.row, value)),
                 setSection: (id, open) =>
