@@ -104,7 +104,9 @@ test('runs mounted host surfaces through the complete pseudo catalog', async ({ 
   await expect(dialog.locator('.dinkster-search-row-title')).toContainText(pseudo['settings.canvas.grid.visible']!)
   await expect(dialog.getByRole('switch', { name: pseudo['settings.canvas.grid.visible']!, exact: true })).toBeVisible()
   await expect(page.getByTestId('status-connection')).toHaveAttribute('data-state', backendStatusBeforeLocale!)
-  await expect(page.getByTestId('status-connection')).toHaveAccessibleName(`${pseudo['shell.status.local']!}: ${pseudo[`shell.status.connection.${backendStatusBeforeLocale}`]!}`)
+  await expect(page.getByTestId('status-connection')).toHaveAccessibleName(pseudo['shell.status.backendConnection']!
+    .replace('{backend}', pseudo['shell.status.local']!)
+    .replace('{connection}', pseudo[`shell.status.connection.${backendStatusBeforeLocale}`]!))
   expect({ schemas: schemaRequests, diagnostics: diagnosticRequests }).toEqual(requestsBeforeLocale)
   expect(await page.evaluate(() => {
     const tab = window.__dinksterTest!.app.tabs.get()[0]!
@@ -122,7 +124,9 @@ test('runs mounted host surfaces through the complete pseudo catalog', async ({ 
   await page.getByRole('tab', { name: appWorkflowTitle, exact: true }).click()
   await expect(page.getByTestId('app-view-arrange-toggle')).toContainText(pseudo['appView.arrange']!)
   await expect(page.getByTestId('app-view-empty')).toContainText(pseudo['appView.empty']!)
-  await expect(page.getByTestId('library-toggle')).toHaveAccessibleName(`${pseudo['shell.panel.library.title']!}: ${pseudo['shell.panel.library.ariaLabel']!}`)
+  await expect(page.getByTestId('library-toggle')).toHaveAccessibleName(pseudo['shell.panel.accessibleName']!
+    .replace('{label}', pseudo['shell.panel.library.title']!)
+    .replace('{name}', pseudo['shell.panel.library.ariaLabel']!))
   await expect(page.getByTestId('backends-sidebar-toggle')).toHaveAttribute('aria-label', pseudo['shell.panel.backends.title']!)
   await expect(page.getByTestId('left-panel-toggle')).toHaveAttribute('aria-label', pseudo['shell.toggle.leftPanel']!)
 

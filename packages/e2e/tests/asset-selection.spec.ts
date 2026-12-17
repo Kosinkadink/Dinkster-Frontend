@@ -443,7 +443,10 @@ test('file picker distinguishes empty folders, failed lists and selected-file fa
     entriesFail = true
     await open()
     editor = page.getByTestId('asset-editor')
-    await expect(editor.getByRole('alert')).toHaveText('Could not load files. Retry')
+    await expect(editor.getByRole('alert').locator('[data-message-copy]')).toContainText('Could not load files.')
+    await expect(editor.getByRole('alert').locator('.dinkster-message-detail')).toHaveText('GET /api/mounts/entries failed: 503')
+    await expect(editor.getByRole('alert').locator('.dinkster-message-detail')).toBeVisible()
+    await expect(editor.getByRole('button', { name: 'Retry', exact: true })).toBeEnabled()
     await expect(editor.getByTestId('asset-upload-trigger')).toBeVisible()
     await page.screenshot({ path: testInfo.outputPath(`list-only-failed-${width}.png`) })
     listedMount = false
