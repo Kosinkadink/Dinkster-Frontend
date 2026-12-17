@@ -143,15 +143,11 @@ for (const file of files) {
         factory.getSourceFile().fileName.includes('/solid-js/')
       ) {
         const [getter, setter] = node.name.elements
-        if (
-          getter &&
-          setter &&
-          ts.isBindingElement(getter) &&
-          ts.isBindingElement(setter)
-        ) {
+        if (getter && ts.isBindingElement(getter)) {
           const values = [node.initializer.arguments[0]]
           signalValues.set(checker.getSymbolAtLocation(getter.name), values)
-          signalWrites.set(checker.getSymbolAtLocation(setter.name), values)
+          if (setter && ts.isBindingElement(setter))
+            signalWrites.set(checker.getSymbolAtLocation(setter.name), values)
         }
       }
     }
