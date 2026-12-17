@@ -73,7 +73,7 @@ test('runtime scalar and coded warnings survive an unrelated branch and browser 
   let assetAvailable = true
   let valuesMode: 'available' | 'unavailable' | 'evicted' = 'available'
   let jobMissing = false
-  let terminalMode: 'available' | 'unavailable' | 'other-client' | 'other-job' | 'denied' | 'stale-registry' = 'available'
+  let terminalMode: 'available' | 'unavailable' | 'other-client' | 'other-job' | 'denied' | 'stale-registry' | 'failed-publication' = 'available'
   const savedArtifact = {
     nodeId: 'producer', digest: `blake3:${'e'.repeat(64)}`, name: 'saved.mp4', size: 512,
     mediaType: 'video/mp4', virtualPath: 'mounts/output/saved.mp4',
@@ -126,16 +126,21 @@ test('runtime scalar and coded warnings survive an unrelated branch and browser 
       window.__dinksterTest!.app.backends.get()[0]!.registry.set(undefined))
     const jobRef = decodeURIComponent(new URL(route.request().url()).pathname.split('/').at(-1)!)
     return route.fulfill({ json: { scope: 'local', jobRef, attemptId: 1,
-      state: 'completed', complete: true,
+      state: terminalMode === 'failed-publication' ? 'failed' : 'completed', complete: !jobMissing,
       identity: { clientId: terminalMode === 'other-client' ? 'another-engine-client' : CLIENT_ID,
         jobId: terminalMode === 'other-job' ? 'another-job' : jobRef === 'run-a' ? 'job-a' : 'job-b' },
       resultOffers: Object.fromEntries(offers.filter((offer) => offer.jobRef === jobRef)
-        .map(({ jobId: _jobId, ...offer }) => [offer.nodeId, { [offer.outputId]: offer }])),
+        .map(({ jobId: _jobId, ...offer }) => [offer.nodeId, { [offer.outputId]:
+          jobMissing && offer.nodeId === 'other' ? { ...offer, complete: false } : offer }])),
       artifacts: jobRef === 'run-a' ? [{
         token: 'a'.repeat(32), scope: 'local', jobRef, attemptId: 1, nodeId: 'producer',
         publication: 1, complete: true, digests: [savedArtifact.digest, savedArtifact.preview.digest],
         artifact: { ...savedArtifact, index: 0 },
-      }] : [],
+      }, ...(jobMissing ? [{
+        token: 'b'.repeat(32), scope: 'local', jobRef, attemptId: 1, nodeId: 'math',
+        publication: 1, complete: false, digests: [savedArtifact.digest, savedArtifact.preview.digest],
+        artifact: { ...savedArtifact, nodeId: 'math', index: 1 },
+      }] : [])] : [],
     } })
   })
   await page.route('/api/jobs/*/*', (route) => {
@@ -251,25 +256,26 @@ test('runtime scalar and coded warnings survive an unrelated branch and browser 
   await page.screenshot({ path: `${PROOF_DIR}/02-reload-retains-runtime-value.png`, animations: 'disabled' })
   const persisted = await page.evaluate(() => localStorage.getItem('dinkster.executionResults'))
   expect(persisted).not.toBeNull()
-  const restoreSavedEnvelope = () => page.evaluate((raw) => {
-    localStorage.setItem('dinkster.executionResults', raw!)
-  }, persisted)
+  const reloadSavedResults = async () => {
+    await page.evaluate((raw) => {
+      localStorage.setItem('dinkster.executionResults', raw!)
+    }, persisted)
+    await page.reload()
+    // Startup publishes ready after attempting recovery, including rejected runs.
+    await page.waitForFunction(() =>
+      window.__dinksterTest?.app.backends.get()[0]?.schemaState.get().status === 'ready')
+  }
 
   jobMissing = true
   valuesMode = 'evicted'
-  for (const mode of ['unavailable', 'other-client', 'other-job', 'denied', 'stale-registry'] as const) {
+  for (const mode of ['unavailable', 'other-client', 'other-job', 'denied', 'stale-registry', 'failed-publication'] as const) {
     terminalMode = mode
-    await restoreSavedEnvelope()
-    await page.reload()
-    // Await the attempted recovery rather than observing the initial empty store.
-    await page.waitForFunction(() =>
-      window.__dinksterTest?.app.backends.get()[0]?.schemaState.get().status === 'ready')
+    await reloadSavedResults()
     expect(await page.evaluate(() => window.__dinksterTest!.app.store.executions.get().size)).toBe(0)
     expect(await page.evaluate(() => localStorage.getItem('dinkster.executionResults'))).toContain('run-a')
   }
   terminalMode = 'available'
-  await restoreSavedEnvelope()
-  await page.reload()
+  await reloadSavedResults()
   await expect.poll(() => page.evaluate(() => window.__dinksterTest?.app.store.executions.get().size)).toBe(1)
   expect(await page.evaluate(() => {
     const run = [...window.__dinksterTest!.app.store.executions.get().values()][0]! as unknown as ExecutionState
@@ -280,8 +286,7 @@ test('runtime scalar and coded warnings survive an unrelated branch and browser 
   await page.screenshot({ path: `${PROOF_DIR}/03-restart-retains-saved-preview.png`, animations: 'disabled' })
 
   servedPrincipalId = 'different-user'
-  await restoreSavedEnvelope()
-  await page.reload()
+  await reloadSavedResults()
   await expect.poll(() => page.evaluate(() => window.__dinksterTest?.app.store.executions.get().size)).toBe(0)
 
   servedPrincipalId = PRINCIPAL.principalId
@@ -292,27 +297,23 @@ test('runtime scalar and coded warnings survive an unrelated branch and browser 
       other: { ...workflow.graphs.g0.nodes.other, values: { value: 4 } },
     } } },
   }
-  await restoreSavedEnvelope()
-  await page.reload()
+  await reloadSavedResults()
   await expect.poll(() => page.evaluate(() => window.__dinksterTest?.app.store.executions.get().size)).toBe(0)
 
   servedWorkflow = workflow
   assetAvailable = false
-  await restoreSavedEnvelope()
-  await page.reload()
+  await reloadSavedResults()
   await expect.poll(() => page.evaluate(() => window.__dinksterTest?.app.store.executions.get().size)).toBe(0)
 
   assetAvailable = true
   jobMissing = false
   valuesMode = 'unavailable'
-  await restoreSavedEnvelope()
-  await page.reload()
+  await reloadSavedResults()
   await expect.poll(() => page.evaluate(() => window.__dinksterTest?.app.store.executions.get().size)).toBe(0)
   await expect.poll(() => page.evaluate(() => localStorage.getItem('dinkster.executionResults'))).toContain('run-a')
 
   valuesMode = 'evicted'
-  await restoreSavedEnvelope()
-  await page.reload()
+  await reloadSavedResults()
   await expect.poll(() => page.evaluate(() => window.__dinksterTest?.app.store.executions.get().size)).toBe(1)
   await expect.poll(() => page.evaluate(() => [...window.__dinksterTest!.app.store.executions.get().values()]
     .find((run) => run.ref.prompt === 'job-a')?.nodes['producer'])).toEqual({ state: 'done', unmadeOutputs: ['unused'] })
@@ -323,12 +324,10 @@ test('runtime scalar and coded warnings survive an unrelated branch and browser 
     ...catalog,
     nodes: { ...catalog.nodes, RuntimeScalar: { ...catalog.nodes.RuntimeScalar, signature: 'runtime-scalar-v2' } },
   }
-  await restoreSavedEnvelope()
-  await page.reload()
+  await reloadSavedResults()
   await expect.poll(() => page.evaluate(() => window.__dinksterTest?.app.store.executions.get().size)).toBe(0)
 
   servedCatalog = { ...catalog, dinkster: { ...catalog.dinkster, version: 'different-runtime' } }
-  await restoreSavedEnvelope()
-  await page.reload()
+  await reloadSavedResults()
   await expect.poll(() => page.evaluate(() => window.__dinksterTest?.app.store.executions.get().size)).toBe(0)
 })

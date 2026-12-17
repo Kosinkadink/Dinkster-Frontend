@@ -130,13 +130,15 @@ export class ExecutionResults extends AppStatePiece<ExecutionResultsHost> {
     if (!stillCurrent()) return null;
     if (
       job === undefined &&
-      (terminal === undefined || !terminal.complete || terminal.state !== "completed")
+      (terminal === undefined || terminal.state !== "completed")
     )
       return terminal === undefined ? undefined : null;
+    // Aggregate completeness also covers unrelated outputs; each saved file
+    // carries its own authority for the original and associated preview.
     const artifacts =
       job?.artifacts ??
       terminal?.offers.flatMap((offer) =>
-        offer.artifact === undefined ? [] : [offer.artifact],
+        offer.artifact === undefined || !offer.complete ? [] : [offer.artifact],
       ) ?? [];
     const queries = new Map<string, Set<string>>();
     const addQueries = (
