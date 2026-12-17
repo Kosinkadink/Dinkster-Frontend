@@ -331,6 +331,8 @@ export interface WidgetDescriptorSpec {
   readonly optionsInput?: string
   /** Schema-declared text completion vocabulary (wire 36). */
   readonly textCompletions?: TextCompletionsSpec
+  /** Declared completion sources, each with its own activation and insertion syntax. */
+  readonly completionSources?: readonly TextCompletionSourceSpec[]
   /** A text hint worked out in the field's scope, never a stored value. */
   readonly placeholder?: FormulaSpec
   /** Number rows sharing one declared chain control. */
@@ -367,6 +369,14 @@ export interface TextCompletionItemSpec {
 
 export interface TextCompletionsSpec {
   readonly items: readonly TextCompletionItemSpec[]
+}
+
+export interface TextCompletionSourceSpec {
+  readonly items: readonly TextCompletionItemSpec[] | FormulaSpec | LookupSpec
+  readonly opening: string
+  readonly prefix: string
+  readonly suffix: string
+  readonly detail: string
 }
 
 /** One stable schema-authored name for one widget presentation. */

@@ -435,6 +435,34 @@ describe('Dinkster schema wire', () => {
     ] } as never).schema).toBeUndefined()
   })
 
+  it('decodes current completion items and source arrays without dropping source syntax', () => {
+    const parse = (completions: unknown) => parseDinksterSchema('Prompt', { body: [
+      { kind: 'input', id: 'text', type: concrete('STRING'), widget: { type: 'STRING', completions } },
+    ] } as never)
+    const item = { value: 'sum', label: 'Sum', insertText: 'sum(', detail: 'Sum values', kind: 'identifier' }
+    const current = parse({ items: [item] })
+    expect(current.diagnostics).toEqual([])
+    expect(inputsOf(current.schema!)[0]!.widget!.textCompletions).toEqual({ items: [item] })
+
+    const sources = parse([
+      { items: [item] },
+      { items: { formula: '["Image 1", "Image 2"]' }, opening: '<', prefix: '<', suffix: '>', detail: 'Image slot' },
+      { items: { lookup: 'pack.embeddings', args: [] }, opening: 'embedding:', prefix: 'embedding:', detail: 'Embedding' },
+    ])
+    expect(sources.diagnostics).toEqual([])
+    expect(inputsOf(sources.schema!)[0]!.widget!.completionSources).toEqual([
+      { items: [item], opening: '', prefix: '', suffix: '', detail: '' },
+      { items: { formula: '["Image 1", "Image 2"]' }, opening: '<', prefix: '<', suffix: '>', detail: 'Image slot' },
+      { items: { lookup: 'pack.embeddings', args: [] }, opening: 'embedding:', prefix: 'embedding:', suffix: '', detail: 'Embedding' },
+    ])
+    for (const invalid of [
+      [{ items: [item] }, { items: [item], opening: '' }],
+      [{ items: [item], prefix: false }],
+      [{ items: [{ value: false }] }],
+      [{ items: { lookup: 'pack.embeddings', args: false } }],
+    ]) expect(parse(invalid).schema).toBeUndefined()
+  })
+
   it('keeps an editor row and the rows a widget writes and reads, apart from its params', () => {
     const { schema, diagnostics } = parseDinksterSchema('Viewport', { body: [
       { kind: 'input', id: 'model_file', type: concrete('STRING'),
