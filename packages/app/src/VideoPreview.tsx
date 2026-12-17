@@ -7,7 +7,7 @@ import ChevronRight from 'lucide-solid/icons/chevron-right'
 import { ProductSlider } from '@dinkster/ui'
 import { VideoControls } from './VideoControls.js'
 import { useAppMessage } from './locale.js'
-import { DEFAULT_VIDEO_PREFERENCES, videoInspectionOf, type VideoInspection, type VideoPlaybackState, type VideoPreferences } from './video-preview.js'
+import { DEFAULT_VIDEO_PREFERENCES, videoInspectionOf, type VideoInspection, type VideoNodePreview, type VideoPlaybackState, type VideoPreferences } from './video-preview.js'
 
 export function VideoPreview(props: {
   readonly media: NodePreview
@@ -49,6 +49,8 @@ export function VideoPreview(props: {
   let fallbackTime: number | undefined
   let fallbackRequest: AbortController | undefined
   let fallbackUrl: string | undefined
+  let sourceRequest: AbortController | undefined
+  let sourceDispose: (() => void) | undefined
   let playback: VideoPlaybackState | undefined
   // Cleanup cannot refresh a departing editor's stale preference computations.
   let playbackPreferences = DEFAULT_VIDEO_PREFERENCES
@@ -97,11 +99,13 @@ export function VideoPreview(props: {
   const [playbackColor, setPlaybackColor] = createSignal<string>()
   const [thumbColor, setThumbColor] = createSignal<string>()
   const [busy, setBusy] = createSignal(false)
+  const [boundedPreview, setBoundedPreview] = createSignal(false)
+  const [savedPoster, setSavedPoster] = createSignal<string>()
   const [framePending, setFramePending] = createSignal(false)
   // The level unmuting returns to; the slider reads zero while muted.
   const [level, setLevel] = createSignal(1)
   const [rendered, setRendered] = createSignal<{ readonly width: number; readonly height: number }>()
-  const total = () => inspection()?.duration ?? duration()
+  const total = () => boundedPreview() ? duration() : inspection()?.duration ?? duration()
   const lastFrame = () => inspection()?.frameCountKind === 'exact' ? (inspection()?.frameCount ?? Infinity) - 1 : Infinity
   const approximateCount = () => !['exact', 'header', 'decoded'].includes(inspection()?.frameCountKind ?? '')
   // While stepping the time reads as the frame, counted from one: "frame 13 of 48".
@@ -129,17 +133,29 @@ export function VideoPreview(props: {
     return total() > 0 && position() + (fps ? 1 / fps : 0) >= total() - 1e-6
   }
   const canPlay = () => mime()?.startsWith('video/') !== false && src() !== undefined
-  const unavailable = () => decodeFailed() || !canPlay()
+  const unavailable = () => decodeFailed() || (!canPlay() && !busy())
   const useFallback = (): boolean => {
     const fallback = props.fallbackSrc
-    if (fallback === undefined || fallbackRequest !== undefined) return false
+    const saved = (props.media as VideoNodePreview).videoSource
+    if ((fallback === undefined && saved === undefined) || fallbackRequest !== undefined) return false
     const controller = new AbortController()
     fallbackRequest = controller
     fallbackTime = position()
     setBusy(true)
     void (async () => {
       try {
-        const { blob } = await fetchMediaBlob(fallback, {
+        if (saved !== undefined) {
+          const resolved = await saved.fallback(controller.signal)
+          if (controller.signal.aborted) { resolved.dispose(); return }
+          sourceDispose?.()
+          sourceDispose = resolved.dispose
+          setBoundedPreview(true)
+          setMime(resolved.mime)
+          setSrc(resolved.src)
+          setDecodeFailed(false)
+          return
+        }
+        const { blob } = await fetchMediaBlob(fallback!, {
           signal: controller.signal,
           errorMessage: 'Video rendition unavailable',
         })
@@ -158,6 +174,29 @@ export function VideoPreview(props: {
     return true
   }
   const source = createMemo(() => props.media.src)
+  createEffect(on([decodeFailed, source], ([failed]) => {
+    setSavedPoster(undefined)
+    const saved = (props.media as VideoNodePreview).videoSource
+    if (!failed || props.media.image !== undefined || saved?.poster === undefined) return
+    const controller = new AbortController()
+    let url: string | undefined
+    void saved.poster(controller.signal).then((blob) => {
+      if (controller.signal.aborted) return
+      url = URL.createObjectURL(blob)
+      setSavedPoster(url)
+    }).catch(() => {})
+    onCleanup(() => { controller.abort(); if (url) URL.revokeObjectURL(url) })
+  }))
+  const failPlayback = (): void => {
+    if (useFallback()) return
+    video?.pause()
+    if (presentationRequest !== undefined) video?.cancelVideoFrameCallback?.(presentationRequest)
+    setPlaying(false)
+    releaseFrame()
+    releaseThumbs()
+    setDecodeFailed(true)
+    props.onActiveChange?.(focused)
+  }
   const retainedPlayback = createMemo(() => props.playback)
   const autoplay = createMemo(() => props.autoplay ?? preferences().autoplay)
   const muted = () => props.overview === true || preferences().muted
@@ -245,8 +284,12 @@ export function VideoPreview(props: {
     releaseThumbs()
     if (selectedUrl) URL.revokeObjectURL(selectedUrl)
     selectedUrl = undefined
+    sourceRequest?.abort()
+    sourceDispose?.()
+    sourceDispose = undefined
+    const saved = (props.media as VideoNodePreview).videoSource
     setInspection(videoInspectionOf(props.media))
-    setSrc(props.media.src)
+    setSrc(saved === undefined ? props.media.src : undefined)
     setMime(props.media.mime ?? (props.media.image === undefined ? 'video/mp4' : 'image/png'))
     setPosition(restoring?.position ?? 0)
     setDuration(0)
@@ -255,9 +298,22 @@ export function VideoPreview(props: {
     setShownFrame(undefined)
     setError(undefined)
     setDecodeFailed(false)
+    setBoundedPreview(false)
     setColor(props.media.colorTransform)
     setPlaybackColor(props.media.colorTransform)
-    setBusy(false)
+    setBusy(saved !== undefined)
+    if (saved !== undefined) {
+      const controller = new AbortController()
+      sourceRequest = controller
+      void saved.load(controller.signal).then((resolved) => {
+        if (controller.signal.aborted) { resolved.dispose(); return }
+        sourceDispose = resolved.dispose
+        setMime(resolved.mime)
+        setSrc(resolved.src)
+      }).catch(() => {
+        if (!controller.signal.aborted && !useFallback()) setDecodeFailed(true)
+      }).finally(() => { if (!controller.signal.aborted && fallbackRequest === undefined) setBusy(false) })
+    }
     const index = props.initialIndex ?? restoring?.index
     if (index !== undefined && index !== (inspection()?.index ?? 0)) void select(index)
   }))
@@ -369,7 +425,9 @@ export function VideoPreview(props: {
     const known = inspection()
     const original = !unavailable() ? undefined : known?.download !== undefined ? known.download(known.index)
       : props.media.download?.previewOnly === true ? undefined : props.media.download
-    props.onDownload?.(original ?? (props.media.download && src() && !decodeFailed()
+    const savedOriginal = (props.media as VideoNodePreview).videoSource !== undefined && !inspecting()
+      ? props.media.download : undefined
+    props.onDownload?.(savedOriginal ?? original ?? (props.media.download && src() && !decodeFailed()
       ? { src: frame() ?? src()!, name: `preview.${frame() || !canPlay() ? 'png' : mime() === 'video/webm' ? 'webm' : 'mp4'}`, previewOnly: true }
       : undefined))
   })
@@ -443,6 +501,8 @@ export function VideoPreview(props: {
     rememberPlayback()
     closing = true
     selection++
+    sourceRequest?.abort()
+    sourceDispose?.()
     fallbackRequest?.abort()
     if (fallbackUrl) URL.revokeObjectURL(fallbackUrl)
     selectionRequest?.abort()
@@ -471,7 +531,7 @@ export function VideoPreview(props: {
           event.preventDefault(); event.stopPropagation(); void select((inspection()?.index ?? 0) + (event.key === 'ArrowLeft' ? -1 : 1))
         }
       }}>
-      <Show when={!unavailable()} fallback={<>
+      <Show when={!unavailable()} fallback={<Show when={(props.media as VideoNodePreview).videoSource !== undefined} fallback={<>
         <Show when={mime()?.startsWith('image/') === true && src()} fallback={
           <Show when={inspection()?.notice !== undefined} fallback={
             <ProductNotice tone="error">{message('videoPreview.cannotPlay')}</ProductNotice>
@@ -502,6 +562,14 @@ export function VideoPreview(props: {
         }
         }</Show>
       </>}>
+        <Show when={props.media.image !== undefined || savedPoster() !== undefined} fallback={
+          <ProductNotice tone="info">{message('videoPreview.cannotPreview')}</ProductNotice>
+        }>
+          <div class="video-preview-picture"><ProductImage place="viewer" src={savedPoster()} image={props.media.image}
+            alt={props.ariaLabel ?? message('videoPreview.preview')} onError={() => setSavedPoster(undefined)} /></div>
+          <ProductNotice tone="info">{message('videoPreview.stillFrame')}</ProductNotice>
+        </Show>
+      </Show>}>
       <div class="video-preview-picture">
           <ProductImage place="viewer" src={src()} alt={props.ariaLabel ?? message('videoPreview.preview')} fallback={null}
             testId={props.appView ? 'app-preview-video' : undefined}
@@ -509,7 +577,7 @@ export function VideoPreview(props: {
               preload: 'metadata',
               loop: preferences().loop, muted: muted(),
               onLoadedMetadata: (event) => {
-              if (event.currentTarget.videoWidth === 0 && useFallback()) return
+              if (event.currentTarget.videoWidth === 0) { failPlayback(); return }
               if (restoring !== undefined && restoring.index !== (inspection()?.index ?? 0)) return
               const resume = restoring
               restoring = undefined
@@ -526,16 +594,7 @@ export function VideoPreview(props: {
               if (resume?.playing ?? autoplay()) void play()
               else event.currentTarget.pause()
             }, onTimeUpdate: sync, onPlay: sync, onPause: sync }}
-            onError={() => {
-              if (useFallback()) return
-              video?.pause()
-              if (presentationRequest !== undefined) video?.cancelVideoFrameCallback?.(presentationRequest)
-              setPlaying(false)
-              releaseFrame()
-              releaseThumbs()
-              setDecodeFailed(true)
-              props.onActiveChange?.(focused)
-            }} />
+            onError={failPlayback} />
         <Show when={frame()}>{(url) => <span class="video-preview-frame"><ProductImage place="viewer" loading="eager" draggable src={url()} alt={message('videoPreview.frameImage', { frame: indexedFrame() ?? 0 })} onError={() => { releaseFrame(); setError('frame') }} /></span>}</Show>
         <Show when={hovering() && thumbs()}>{(url) => <div class="video-preview-thumbs"><ProductImage place="viewer" loading="eager" draggable src={url()} alt={message('videoPreview.thumbnails', { count: inspection()?.thumbnailCount ?? 0 })} onError={releaseThumbs} /><Show when={thumbColor()}>{(label) => <span>{message('videoPreview.thumbnailColor', { transform: label() })}</span>}</Show></div>}</Show>
       </div>
@@ -553,6 +612,7 @@ export function VideoPreview(props: {
           volume={muted() ? 0 : level()} unmutedVolume={level()} onVolumeInput={props.overview !== true ? changeVolume : undefined} />
         <Show when={color()}>{(label) => <span class="video-preview-readout" data-testid="video-color-transform">{message('videoPreview.color', { transform: label() })}</span>}</Show>
       </div>
+      <Show when={boundedPreview() && !inspecting()}><ProductNotice tone="info">{message('videoPreview.savedFilePreview')}</ProductNotice></Show>
       </Show>
       <Show when={(inspection()?.count ?? 0) > 1}>
         <Show when={props.strip === true && posters()} fallback={

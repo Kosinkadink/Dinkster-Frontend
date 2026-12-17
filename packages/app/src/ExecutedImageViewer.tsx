@@ -23,7 +23,7 @@ import { ProductModalSurface as ModalSurface } from '@dinkster/ui'
 import { executedImageLabel, isPlayableMedia, type ExecutedImage, type ExecutedImageBatch } from './executed-image-inventory.js'
 import { VideoPreview } from './VideoPreview.js'
 import { AudioTransport } from './AudioTransport.js'
-import { VideoPlaybackMemory, fileVideoInspection, type VideoInspection, type VideoNodePreview } from './video-preview.js'
+import { VideoPlaybackMemory, fileVideoInspection, fileVideoSource, type VideoInspection, type VideoNodePreview } from './video-preview.js'
 import { useAppMessage } from './locale.js'
 import { ProductButton } from './ProductControls.js'
 import { ProductNotice } from './ProductForm.js'
@@ -184,19 +184,29 @@ function ViewerMedia(props: {
     const facts = kind() === 'video' && item.digest !== undefined && props.videoFacts !== undefined
       ? props.videoFacts(item.digest).catch(() => undefined)
       : Promise.resolve(undefined)
-    void fetchMediaBlob(item.url, {
-      signal: controller.signal,
-      mediaType: item.mediaType,
-      errorMessage: (status) => `Media unavailable: ${status}`,
-    }).then(async ({ blob }) => {
+    void (async () => {
       const known = await facts
       const videoInspection = fileVideoInspection(known,
         kind() === 'video' && item.digest !== undefined ? { url: assetRenditionUrl(item.url, 'video') } : undefined)
       if (controller.signal.aborted) return
       if (known?.fps !== undefined) props.onFrameRate(known.fps)
+      if (kind() === 'video' && item.digest !== undefined) {
+        const current: VideoNodePreview = { kind: 'video', mime: item.mediaType, src: item.url,
+          videoSource: fileVideoSource(item.url, item.mediaType),
+          download: { src: item.url, name: item.name ?? item.digest,
+            load: async (signal) => (await fetchMediaBlob(item.url, { signal, mediaType: item.mediaType })).blob },
+          ...(videoInspection === undefined ? {} : { videoInspection }) }
+        setMedia(current)
+        return
+      }
+      const { blob } = await fetchMediaBlob(item.url, {
+        signal: controller.signal, mediaType: item.mediaType,
+        errorMessage: (status) => `Media unavailable: ${status}`,
+      })
+      if (controller.signal.aborted) return
       ownedUrl = URL.createObjectURL(blob)
       setMedia({ kind: kind(), mime: item.mediaType, src: ownedUrl, ...(videoInspection === undefined ? {} : { videoInspection }) } as VideoNodePreview)
-    }).catch((error: unknown) => {
+    })().catch((error: unknown) => {
       if (!controller.signal.aborted) props.onError(failureMessage(error, message('request.mediaUnavailable')))
     })
     onCleanup(() => {
