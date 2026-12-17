@@ -25,8 +25,8 @@ export function runAttributionLabel(
     principal?.displayName ||
     (agent && principal?.local
       ? message('agentPermissions.builtInAgent')
-      : !agent && principal
-        ? principal.principalId
+      : !agent && principal?.self
+        ? message('sharing.you')
         : message(agent ? 'runs.unknownAgent' : 'runs.unknownPerson'))
   const owner = agent
     ? principals.find(
@@ -35,13 +35,12 @@ export function runAttributionLabel(
           candidate.principalId === principal?.ownerId,
       )
     : undefined
-  return message('runs.queuedBy', {
-    name:
-      owner === undefined
-        ? name
-        : message('runs.agentWithOwner', {
-            name,
-            owner: owner.displayName || owner.principalId,
-          }),
-  })
+  return owner === undefined
+    ? name
+    : message('runs.agentWithOwner', {
+        name,
+        owner:
+          owner.displayName ||
+          message(owner.self ? 'sharing.you' : 'runs.unknownPerson'),
+      })
 }

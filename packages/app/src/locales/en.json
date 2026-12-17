@@ -830,7 +830,6 @@
   "runs.chosen.partial": "Part of the workflow",
   "runs.chosen.backend": "Machine",
   "runs.chosen.submittedBy": "Submitted by",
-  "runs.queuedBy": "Queued by {name}",
   "runs.agentWithOwner": "{name} (owner: {owner})",
   "runs.unknownAgent": "Unknown agent",
   "runs.unknownPerson": "Unknown person",

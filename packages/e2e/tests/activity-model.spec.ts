@@ -136,7 +136,7 @@ test('Runs resolves live and stored agent attribution and discards names when ac
   await page.route('/api/principals', (route) => {
     reads++
     return denied ? route.fulfill({ status: 403, json: { detail: 'restricted' } }) : route.fulfill({ json: [
-      { principalId: 'person-owner', kind: 'human', displayName: 'Alex', categories: {} },
+      { principalId: 'person-owner', kind: 'human', local: false, categories: {}, scopes: ['local'], self: true },
       { principalId: 'agent:named', kind: 'agent', displayName: 'Render helper', ownerId: 'person-owner', categories: {} },
       { principalId: 'agent:local', kind: 'agent', local: true, categories: {} },
     ] })
@@ -162,7 +162,9 @@ test('Runs resolves live and stored agent attribution and discards names when ac
   await completed.getByRole('button', { name: /^More for / }).click()
   await page.getByRole('menuitem', { name: 'Details', exact: true }).click()
   const details = completed.getByTestId('chosen-run-details')
-  await expect(details).toContainText('Queued by Render helper (owner: Alex)')
+  await expect(details.locator('dt').filter({ hasText: 'Submitted by' })).toHaveCount(1)
+  await expect(details.locator('dd').last()).toHaveText('Render helper (owner: you)')
+  await expect(details).not.toContainText('person-owner')
   await capture(page, 'attribution-named-owner')
   await page.route('/attribution-other/api/principals', (route) => route.fulfill({ json: [
     { principalId: 'agent:named', kind: 'agent', displayName: 'Other machine helper', categories: {} },
@@ -184,13 +186,13 @@ test('Runs resolves live and stored agent attribution and discards names when ac
   await other.click()
   await other.getByRole('button', { name: /^More for / }).click()
   await page.getByRole('menuitem', { name: 'Details', exact: true }).click()
-  await expect(other.getByTestId('chosen-run-details')).toContainText('Queued by Other machine helper')
-  await expect(other.getByTestId('chosen-run-details')).not.toContainText('Alex')
+  await expect(other.getByTestId('chosen-run-details').locator('dd').last()).toHaveText('Other machine helper')
+  await expect(other.getByTestId('chosen-run-details')).not.toContainText('owner: you')
   await page.evaluate((id) => window.__dinksterTest!.app.removeBackend(id), otherBackend)
   await completed.click()
   for (const [id, expected, picture] of [
-    ['agent:local', 'Queued by Built-in agent', 'attribution-built-in'],
-    ['agent:missing', 'Queued by Unknown agent', 'attribution-unresolved'],
+    ['agent:local', 'Built-in agent', 'attribution-built-in'],
+    ['agent:missing', 'Unknown agent', 'attribution-unresolved'],
   ] as const) {
     await page.evaluate((principalId) => {
       const app = window.__dinksterTest!.app
@@ -198,7 +200,7 @@ test('Runs resolves live and stored agent attribution and discards names when ac
       const store = app.store as unknown as import('@dinkster/client').ExecutionStore
       store.hydrateSubmittedBy(run.ref as never, { principalId, kind: 'agent' })
     }, id)
-    await expect(details).toContainText(expected)
+    await expect(details.locator('dd').last()).toHaveText(expected)
     await expect(details).not.toContainText('agent:')
     await capture(page, picture)
   }
@@ -208,10 +210,13 @@ test('Runs resolves live and stored agent attribution and discards names when ac
   await stored.getByRole('button', { name: /^More for / }).click()
   await page.getByRole('menuitem', { name: 'Details', exact: true }).click()
   const storedDetails = stored.getByTestId('chosen-run-details')
-  await expect(storedDetails).toContainText('Queued by Render helper (owner: Alex)')
+  await expect(storedDetails.locator('dt').filter({ hasText: 'Submitted by' })).toHaveCount(1)
+  await expect(storedDetails.locator('dd').last()).toHaveText('Render helper (owner: you)')
+  await expect(storedDetails).not.toContainText('person-owner')
   await capture(page, 'attribution-stored')
   await page.evaluate(() => window.__dinksterTest!.app.settings.set('dinkster.locale', 'zh'))
-  await expect(storedDetails).toContainText('由 Render helper（所有者：Alex） 加入队列')
+  await expect(storedDetails.locator('dt').filter({ hasText: '提交者' })).toHaveCount(1)
+  await expect(storedDetails.locator('dd').last()).toHaveText('Render helper（所有者：您）')
   await capture(page, 'attribution-chinese')
   await page.evaluate(() => window.__dinksterTest!.app.settings.set('dinkster.locale', 'en'))
   denied = true
@@ -226,9 +231,10 @@ test('Runs resolves live and stored agent attribution and discards names when ac
   await stored.click()
   await stored.getByRole('button', { name: /^More for / }).click()
   await page.getByRole('menuitem', { name: 'Details', exact: true }).click()
-  await expect(storedDetails).toContainText('Queued by Unknown agent')
+  await expect(storedDetails.locator('dd').last()).toHaveText('Unknown agent')
   await expect(storedDetails).not.toContainText('Render helper')
-  await expect(storedDetails).not.toContainText('Alex')
+  await expect(storedDetails).not.toContainText('owner: you')
+  await expect(storedDetails).not.toContainText('person-owner')
   await expect(panel).not.toContainText('restricted')
   await capture(page, 'attribution-restricted')
 })
