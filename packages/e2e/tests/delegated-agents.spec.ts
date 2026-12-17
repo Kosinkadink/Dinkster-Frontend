@@ -2,13 +2,20 @@ import { mkdir } from 'node:fs/promises'
 import { expect, test } from '../visual.js'
 
 test('auth-off principals retain permission toggles through the production decoder', async ({ page, request }, testInfo) => {
+  const categories = { edit: true, execute: true, read: true, assets: true, settings: false, queue: false, operate: false }
   await page.route('**/api/nodes*', (route) => route.fulfill({ json: { schemaVersion: 1, epoch: 1, dinkster: { version: 'fixture', schemaWire: 2 }, nodes: {} } }))
   await page.route('**/api/sessions?*', (route) => route.fulfill({ json: { sessions: [] } }))
   await page.route('**/supervisor/status', (route) => route.fulfill({ status: 502, body: 'no supervisor' }))
   await page.route('**/api/principals', (route) => route.fulfill({ json: [
-    { principalId: 'local', kind: 'human', local: true, self: true, scopes: ['local'], categories: { edit: true, execute: true, read: true } },
-    { principalId: 'agent:local', kind: 'agent', local: true, ownerId: 'local', categories: { edit: true, execute: false, read: true } },
+    { principalId: 'local', kind: 'human', local: true, self: true, scopes: ['local'], categories },
+    { principalId: 'agent:local', kind: 'agent', local: true, ownerId: 'local', categories: { ...categories, execute: false } },
   ] }))
+  const changes: unknown[] = []
+  await page.route('**/api/principals/*/permissions', (route) => {
+    const change = route.request().postDataJSON() as Record<string, boolean>
+    changes.push(change)
+    return route.fulfill({ json: { ...categories, ...change } })
+  })
   let delegationRequests = 0
   await page.route('**/api/auth/delegations', (route) => {
     delegationRequests += 1
@@ -28,7 +35,7 @@ test('auth-off principals retain permission toggles through the production decod
     const { AppProductStringsProvider } = await import(stringsModule)
     const host = document.createElement('section')
     host.id = 'local-controls'
-    host.style.cssText = 'position:fixed;inset:40px auto auto 40px;width:620px;padding:24px;background:var(--surface-panel,#202329);z-index:10000'
+    host.style.cssText = 'position:absolute;inset:24px auto auto 24px;box-sizing:border-box;width:calc(100% - 48px);max-width:760px;padding:24px;background:var(--dinkster-surface-panel);z-index:10000;container-type:inline-size'
     document.body.append(host)
     const connection = new DinksterConnection({ id: 'native', baseUrl: '', clientId: 'human' })
     render(() => AppProductStringsProvider({ get children() {
@@ -39,11 +46,36 @@ test('auth-off principals retain permission toggles through the production decod
     clientModule: `/@fs${new URL('../../client/src/dinkster-connection.ts', import.meta.url).pathname}`,
   })
   const controls = page.locator('#local-controls')
-  await expect(controls.getByTestId('agent-permission-toggle')).toHaveCount(6)
+  await expect(controls.getByTestId('agent-permission-toggle')).toHaveCount(14)
   await expect(controls.getByText('Built-in agent', { exact: true })).toBeVisible()
   await expect(controls.getByTestId('connect-agent')).toHaveCount(0)
   expect(delegationRequests).toBe(0)
   const evidence = process.env['DINKSTER_DELEGATION_EVIDENCE_DIR'] ?? testInfo.outputPath('screenshots')
   await mkdir(evidence, { recursive: true })
-  await controls.screenshot({ path: `${evidence}/auth-off-permissions.png` })
+  await page.evaluate(() => { document.documentElement.dataset['theme'] = 'dark' })
+  const descriptions = controls.getByTestId('agent-permissions-capabilities').locator('li')
+  await expect(descriptions).toHaveCount(7)
+  await expect(descriptions.nth(0)).toContainText('changing who they are shared with')
+  await expect(descriptions.nth(1)).toContainText('Cancel jobs and delete run history.')
+  await expect(descriptions.nth(1)).toContainText('Use stored secrets without revealing their values.')
+  await expect(descriptions.nth(2)).toContainText('Read cached data and trim the cache.')
+  await expect(descriptions.nth(6)).toContainText("only while the agent's owner is an operator")
+  await expect(descriptions.nth(6)).toContainText('does not override the other switches')
+  await expect(descriptions.nth(6)).toContainText('never allows person-only actions')
+  for (const locale of ['en', 'zh']) {
+    await page.evaluate((locale) => window.__dinksterTest!.app.settings.set('dinkster.locale', locale), locale)
+    await expect(descriptions.nth(6)).toContainText(locale === 'en' ? 'person-only actions' : '\u4ec5\u9650\u672c\u4eba\u6267\u884c\u7684\u64cd\u4f5c')
+    await expect(descriptions.nth(1)).toContainText(locale === 'en' ? 'Use stored secrets' : '\u4f7f\u7528\u5df2\u5b58\u50a8\u7684\u5bc6\u94a5')
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: 900 })
+      expect(await controls.evaluate((host) => host.scrollWidth <= host.clientWidth)).toBe(true)
+      await controls.screenshot({ path: `${evidence}/permissions-${locale}-dark-${width}.png` })
+    }
+  }
+  const toggle = controls.getByTestId('agent-permissions-row').nth(1).locator('[data-category="operate"]')
+  await expect(toggle).toHaveAttribute('aria-checked', 'false')
+  await toggle.click()
+  await expect(toggle).toHaveAttribute('aria-checked', 'true')
+  expect(changes).toEqual([{ operate: true }])
+  await expect(descriptions).toHaveCount(7)
 })

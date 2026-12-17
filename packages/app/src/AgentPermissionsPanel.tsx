@@ -1,17 +1,17 @@
 import { createEffect, createMemo, createSignal, For, Index, onCleanup, Show } from 'solid-js'
-import { PERSON_ONLY_ROUTES, type Delegation, type DinksterConnection, type PrincipalSummary } from '@dinkster/client'
+import { PERMISSION_CATEGORIES, PERSON_ONLY_ROUTES, type Delegation, type DinksterConnection, type PermissionCapability, type PermissionCategory, type PrincipalSummary } from '@dinkster/client'
 import { ProductCheckbox } from './ProductControls.js'
 import { copyText, createPageLoad, ProductButton, ProductCopyButton, ProductPageLoad, ProductPageRefreshProblem, ProductSelect, ProductTextInput } from '@dinkster/ui'
 import { dataRead, dataChanged } from './data-invalidation.js'
 import { ProductField, ProductNotice } from './ProductForm.js'
-import { useAppMessage } from './locale.js'
+import { useAppMessage, type AppMessageKey } from './locale.js'
 import { failureMessage, pageLoadFailure } from './request-failure.js'
 import { useSignal } from './solid-adapter.js'
 
 type PermissionsConnection = Pick<DinksterConnection, 'principalGeneration'> & { readonly api: { readonly identity: Pick<DinksterConnection['api']['identity'], 'principals' | 'permissions' | 'createDelegation' | 'delegations' | 'revokeDelegation'> } }
 
-const KNOWN_CATEGORIES = ['edit', 'execute', 'read', 'assets', 'settings', 'queue', 'operate'] as const
-const CATEGORY_LABELS: Readonly<Record<string, string>> = {
+const KNOWN_CATEGORIES = Object.keys(PERMISSION_CATEGORIES) as PermissionCategory[]
+const CATEGORY_LABELS = {
   edit: 'agentPermissions.category.edit',
   execute: 'agentPermissions.category.execute',
   read: 'agentPermissions.category.read',
@@ -19,7 +19,25 @@ const CATEGORY_LABELS: Readonly<Record<string, string>> = {
   settings: 'agentPermissions.category.settings',
   queue: 'agentPermissions.category.queue',
   operate: 'agentPermissions.category.operate',
-}
+} as const satisfies Readonly<Record<PermissionCategory, AppMessageKey>>
+
+const CAPABILITY_DESCRIPTIONS = {
+  'sessions:write': 'agentPermissions.capability.sessionsWrite',
+  'jobs:submit': 'agentPermissions.capability.jobsSubmit',
+  'jobs:cancel': 'agentPermissions.capability.jobsCancel',
+  'secrets:use': 'agentPermissions.capability.secretsUse',
+  'jobs:read': 'agentPermissions.capability.jobsRead',
+  'history:read': 'agentPermissions.capability.historyRead',
+  'sessions:read': 'agentPermissions.capability.sessionsRead',
+  'settings:read': 'agentPermissions.capability.settingsRead',
+  'assets:read': 'agentPermissions.capability.assetsRead',
+  'memory:read': 'agentPermissions.capability.memoryRead',
+  'cache:read': 'agentPermissions.capability.cacheRead',
+  'training:read': 'agentPermissions.capability.trainingRead',
+  'assets:write': 'agentPermissions.capability.assetsWrite',
+  'settings:write': 'agentPermissions.capability.settingsWrite',
+  'queue:control': 'agentPermissions.capability.queueControl',
+} as const satisfies Readonly<Record<PermissionCapability, AppMessageKey>>
 
 // The engine's route catalog decides which routes refuse every agent; this
 // only words them, and a new person-only route fails to typecheck until it
@@ -129,7 +147,7 @@ export function AgentPermissionsPanel(props: { readonly connection: PermissionsC
   const authorityPending = () => load().page.pending() || !!load().page.error()
   const self = () => principals()?.find((principal) => principal.self && !principal.local)
   const categoryLabel = (category: string): string => {
-    const key = CATEGORY_LABELS[category]
+    const key = CATEGORY_LABELS[category as PermissionCategory]
     return key === undefined ? category : message(key)
   }
 
@@ -255,6 +273,14 @@ export function AgentPermissionsPanel(props: { readonly connection: PermissionsC
           <ProductPageRefreshProblem page={load().delegationsPage} read={load().readDelegations} message={message('request.refreshFailed')} />
         </div>
         <p>{message('agentPermissions.description')}</p>
+        <div class="agent-permissions-person-only" data-testid="agent-permissions-capabilities">
+          <p>{message('agentPermissions.capabilities.title')}</p>
+          <ul><For each={KNOWN_CATEGORIES}>{(category) => <li>
+            <strong>{categoryLabel(category)}</strong>: {' '}
+            <For each={PERMISSION_CATEGORIES[category]}>{(capability) => <>{message(CAPABILITY_DESCRIPTIONS[capability])}{' '}</>}</For>
+            <Show when={category === 'operate'}>{message('agentPermissions.capabilities.operate')}</Show>
+          </li>}</For></ul>
+        </div>
         <div class="agent-permissions-person-only" data-testid="agent-permissions-person-only">
           <p>{message('agentPermissions.personOnly.title')}</p>
           <ul><For each={personOnlyActions}>{(action) => <li>{message(action)}</li>}</For></ul>
