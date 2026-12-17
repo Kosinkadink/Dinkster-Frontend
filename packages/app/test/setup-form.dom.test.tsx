@@ -952,6 +952,7 @@ it.each([true, false])('reviews a browser folder choice or a typed root when pla
   vi.stubGlobal('fetch', async (url: string) => {
     if (url.endsWith('/folders/places')) return answer({ places: available ? [{ kind: 'home', name: 'Home', path: '/home/user', freeBytes: null }] : [] })
     const root = new URL(url, location.href).searchParams.get('root') ?? plan.root
+    if (root === 'relative') return Response.json({ error: 'invalid-root', message: 'PRIVATE_ROOT_PROSE' }, { status: 400 })
     if (url.includes('/folders?')) return answer({ path: '/home/user/selected', parent: '/home/user', folders: [] })
     return answer({ plan: { ...plan, root }, activeJob: null })
   })
@@ -977,4 +978,14 @@ it.each([true, false])('reviews a browser folder choice or a typed root when pla
   if (available) expect(document.querySelector('.setup-facts')?.textContent).toContain('/home/user/selected')
   else expect(document.querySelector<HTMLInputElement>('input[aria-label="Install to"]')!.value).toBe('/home/user/selected')
   expect(button('Set up').disabled).toBe(false)
+  if (!available) {
+    const input = document.querySelector<HTMLInputElement>('input[aria-label="Install to"]')!
+    input.value = 'relative'
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    input.dispatchEvent(new Event('change', { bubbles: true }))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(document.querySelector('.setup-form .dinkster-field-error')?.textContent).toBe('Choose an absolute path to a new or empty installation folder.')
+    expect(document.body.textContent).not.toContain('PRIVATE_ROOT_PROSE')
+    expect(button('Set up').disabled).toBe(true)
+  }
 })

@@ -3693,6 +3693,7 @@
   "setup.checking": "正在检查",
   "setup.checkFailed": "无法检查",
   "setup.loadFailed": "无法检查此计算机",
+  "setup.invalidRoot": "请选择新建或空的安装文件夹的绝对路径。",
   "wsl.checking": "正在检查 WSL2",
   "wsl.unavailable": "此计算机上的 WSL2 尚未就绪。",
   "wsl.prepareDescription": "WSL2 可用。Dinkster 在其中的独立私有 Linux 环境尚未准备好。",

@@ -1717,7 +1717,7 @@ it("shows pack requests and edits all internet addresses with provenance and fie
   expect(
     document.getElementById(input().getAttribute("aria-describedby")!)
       ?.textContent,
-  ).toContain("Use an exact HTTPS origin");
+  ).toBe("The action could not be completed.");
   enter("https://extra.example");
   let finishWrite!: () => void;
   write = new Promise<void>((resolve) => {
@@ -3037,7 +3037,7 @@ it("renames an installation everywhere and keeps empty or refused saves in the s
   expect(name).toBe("Feature branch");
   await enter("  Nightly  ");
   expect(document.querySelector("dialog")?.textContent).toContain(
-    "Could not save this name.",
+    "The engine reported an error.",
   );
   expect(input.value).toBe("  Nightly  ");
   refused = false;

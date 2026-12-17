@@ -102,7 +102,8 @@ const problem = (error: unknown): SetupProblem => {
   const cause = error instanceof Error && error.cause instanceof SetupRequestError ? error.cause : error
   return {
     code: cause instanceof SetupRequestError ? cause.code : 'connection-failed',
-    message: failureMessage(cause),
+    message: cause instanceof SetupRequestError && cause.status === 400 && cause.code === 'invalid-root'
+      ? t('setup.invalidRoot') : failureMessage(cause),
   }
 }
 
@@ -170,7 +171,7 @@ export function createSetupController(options: {
       const failure = pageLoadFailure(cause, t('setup.loadFailed'))
       failure.cause = cause
       if (cause instanceof SetupRequestError && cause.status === 400)
-        failure.message = failureMessage(cause, t('setup.loadFailed'))
+        failure.message = cause.code === 'invalid-root' ? problem(cause).message : failureMessage(cause, t('setup.loadFailed'))
       throw failure
     }
   }

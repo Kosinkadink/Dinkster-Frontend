@@ -278,6 +278,7 @@ export function SetupForm(props: {
           </Show>
           <Show when={!setup.plan() || hostReady()}>
           <ProductField label={message('setup.folder')} layout="responsive"
+            error={setup.error()?.code === 'invalid-root' ? message('setup.invalidRoot') : undefined}
             description={!setup.plan() ? undefined : isWsl() ? message('wsl.folderDescription') : canChange() && !busy() && (!folderChooser.ready() || folderChooser.available())
               ? <folderChooser.Action label={message('setup.chooseFolder')} disabled={busy()} onClick={() => { void chooseFolder() }} /> : undefined}>{(attributes) =>
             <div class="setup-folder-value" data-failed={Boolean(setup.plan() && setup.page.error())}>
