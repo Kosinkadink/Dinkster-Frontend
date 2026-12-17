@@ -265,7 +265,7 @@ it('keeps frame-step controls visible but disabled without frame timing or selec
   expect([...steps()].map((step) => (step as HTMLButtonElement).disabled)).toEqual([true, true])
 })
 
-it('labels a shortened saved-video fallback and keeps the original download', async () => {
+it.each([true, false])('keeps the original download and requires a decoded fallback picture (playable: %s)', async (playable) => {
   vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => {})
   const root = document.createElement('div')
   document.body.append(root)
@@ -283,10 +283,19 @@ it('labels a shortened saved-video fallback and keeps the original download', as
   root.querySelector('video')!.dispatchEvent(new Event('error'))
   await vi.waitFor(() => expect(root.querySelector('video')?.getAttribute('src')).toBe('blob:short-preview'))
   const video = root.querySelector('video')!
-  Object.defineProperty(video, 'duration', { configurable: true, value: 120 })
+  Object.defineProperties(video, {
+    duration: { configurable: true, value: playable ? 120 : 0 },
+    videoWidth: { configurable: true, value: playable ? 320 : 0 },
+  })
   video.dispatchEvent(new Event('loadedmetadata'))
-  expect(root.querySelector('[aria-label="Video position"]')?.getAttribute('aria-valuemax')).toBe('120')
-  expect(root.textContent).toContain('Browser preview only; playback may be shorter than the saved video.')
+  if (playable) {
+    expect(root.querySelector('[aria-label="Video position"]')?.getAttribute('aria-valuemax')).toBe('120')
+    expect(root.textContent).toContain('Browser preview only; playback may be shorter than the saved video.')
+  } else {
+    expect(root.querySelector('video, [aria-label="Video position"]')).toBeNull()
+    expect(root.textContent).toContain('The preview cannot play this video.')
+    expect(root.textContent).not.toContain('Browser preview only')
+  }
   expect(download).toBe(original)
 })
 

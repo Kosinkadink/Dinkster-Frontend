@@ -500,6 +500,7 @@ export type VideoNodePreview = NodePreview & {
   readonly videoSource?: {
     load(signal: AbortSignal): ReturnType<typeof resolveVideoSource>
     fallback(signal: AbortSignal): ReturnType<typeof resolveVideoSource>
+    poster?(signal: AbortSignal): Promise<Blob>
   }
 }
 export const videoInspectionOf = (preview: NodePreview): VideoInspection | undefined =>
@@ -509,6 +510,7 @@ export function fileVideoSource(url: string, mime: string, fetchFn?: FetchLike):
   return {
     load: (signal) => resolveVideoSource(url, mime, { fetchFn, signal }),
     fallback: (signal) => resolveVideoSource(assetRenditionUrl(url, 'video'), 'video/mp4', { fetchFn, signal }),
+    poster: async (signal) => (await fetchMediaBlob(assetRenditionUrl(url, 'thumbnail'), { fetchFn, signal })).blob,
   }
 }
 
