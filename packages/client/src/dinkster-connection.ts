@@ -2053,12 +2053,15 @@ export class DinksterConnection {
     send: (routes: AssetsRoutes) => Promise<Response>,
   ): Promise<Response> {
     options.signal?.throwIfAborted();
+    // Refuse early so a refused file starts no proof, and again as the bytes
+    // leave, since a catalog can arrive while proof is pending.
     admitUpload(this.uploadAdmission(kind), kind, file.size);
     const principal = this.principalRequests.signal;
     if (this.localUpload.supported) await this.localUpload.prove();
     principal.throwIfAborted();
     options.signal?.throwIfAborted();
     const fetchFn: FetchLike = (url, init) => {
+      admitUpload(this.uploadAdmission(kind), kind, file.size);
       const headers = new Headers(init?.headers);
       for (const [name, value] of Object.entries(this.localUpload.headers()))
         headers.set(name, value);
