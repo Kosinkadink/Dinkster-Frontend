@@ -180,10 +180,8 @@ import {
   type ProjectTemplateCatalog,
   type ProjectTemplateChoice,
 } from "./TemplatePicker.js";
-import {
-  isLibraryPauseErrorText,
-  type HomeRecovery,
-} from "../home-recovery.js";
+import type { HomeRecovery } from "../home-recovery.js";
+import type { ProjectOpening } from "../Shell.js";
 import Pencil from "lucide-solid/icons/pencil";
 import RotateCcw from "lucide-solid/icons/rotate-ccw";
 import ScrollText from "lucide-solid/icons/scroll-text";
@@ -286,16 +284,7 @@ export interface ProjectsPageShell {
         readonly installationRoot?: string;
       }
     | { readonly kind: "editor"; readonly projectId: string };
-  readonly opening: () =>
-    | {
-        readonly projectId: string;
-        readonly line: string;
-        readonly reason?: string;
-        readonly failed?: string;
-        readonly requiresEditorUpdate?: boolean;
-        readonly showLog?: boolean;
-      }
-    | undefined;
+  readonly opening: () => ProjectOpening | undefined;
   readonly selectedProjectId: () => string | undefined;
   readonly editorProjectName: () => string | undefined;
   readonly projectDeleted?: (projectId: string) => Promise<void>;
@@ -1928,7 +1917,7 @@ export function ProjectsView(props: {
             when={
               openFailure() !== undefined &&
               bannerShown() &&
-              !isLibraryPauseErrorText(openFailure()?.reason)
+              !openFailure()?.reportedByLibrary
             }
           >
             <ProductErrorBanner
