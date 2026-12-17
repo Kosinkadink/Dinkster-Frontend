@@ -61,15 +61,6 @@ export interface LogicalModel extends LogicalModelDescription {
   readonly variants: readonly LogicalModelVariant[]
 }
 
-export interface LogicalModelDiagnostic {
-  readonly code: string
-  readonly sourceId: string
-  readonly logicalId?: string
-  readonly variantId?: string
-  readonly message: string
-}
-
 export interface LogicalModelIngestionResult {
   readonly models: readonly LogicalModel[]
-  readonly diagnostics: readonly LogicalModelDiagnostic[]
 }

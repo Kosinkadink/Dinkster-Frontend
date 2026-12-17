@@ -56,7 +56,6 @@ describe('localMountScanAdapter', () => {
     const adapter = await localMountScanAdapter([left, right], 'model/checkpoint')
     const result = ingestLogicalModels([adapter])
 
-    expect(result.diagnostics).toEqual([])
     expect(result.models).toHaveLength(1)
     expect(result.models[0]).toMatchObject({
       logicalId: 'local-name:alpha.safetensors',

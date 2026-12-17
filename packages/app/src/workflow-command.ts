@@ -12,6 +12,7 @@ import { scanWorkflowProblems, type ProblemScanKeeps } from './workflow-problem-
 import type { ViewRead } from './workflow-view-worker.js'
 import { shapePairEdit } from './shape-pair-edit.js'
 import { importedRepeatGeometry } from './subgraph-lifecycle.js'
+import { appDiagnostic } from './request-failure.js'
 
 export interface WorkflowCommandInput {
   readonly document: WorkflowDocument
@@ -87,7 +88,7 @@ export async function workflowCommand(input: WorkflowCommandInput, read?: (query
     const planned = completed.analysis?.edit?.invocation ?? completed.invocation ?? withCompanions
     const commands = commandsOf(planned)
     if (JSON.stringify(commands.slice(0, leading.length)) !== JSON.stringify(leading)) {
-      return { ok: false, diagnostics: [diag('error', 'command', 'command.edit.refused', 'The edit completion no longer matches its accepted command')] }
+      return { ok: false, diagnostics: [appDiagnostic('error', 'command', 'command.edit.refused', 'diagnostic.editCompletionChanged')] }
     }
     if (commands.length === leading.length) return { ok: true, forward: [], inverse: [], diagnostics: [],
       invocation: input.invocation, ...(completed.analysis === undefined ? {} : { analysis: completed.analysis }) }
@@ -284,7 +285,7 @@ export async function workflowCommand(input: WorkflowCommandInput, read?: (query
         get scene() { return stagedScene ??= picture(sceneInput(tx.current, input.graphId)) } }
     }, requested.actor, params, base)
     if (planned === undefined) return { ok: false, diagnostics: refusal.length > 0 ? refusal
-      : [diag('error', 'command', 'node.drop.refused', 'This selection cannot move across this frame boundary.')] }
+      : [appDiagnostic('error', 'command', 'node.drop.refused', 'diagnostic.frameBoundaryRefused')] }
     const { invocation, ...selected } = planned
     requested = invocation
     selection = selected

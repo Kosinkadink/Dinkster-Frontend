@@ -483,7 +483,7 @@ export function createRunsView(host: RunsViewHost) {
         "info",
         "runtime",
         "execution-log.focus",
-        "focus node from execution log",
+        message("problems.action.showOnCanvas"),
         {
           anchor: { execution: exec.ref, occurrence: identity.occurrence },
         },

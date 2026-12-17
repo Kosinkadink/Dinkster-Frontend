@@ -1,5 +1,6 @@
 import { retainPageValue, retainedPageValue } from "@dinkster/ui"
 import { dataRead } from "./data-invalidation.js"
+import { appDiagnostic } from "./request-failure.js"
 import { missingAssetText } from "./asset-browser/helpers.js"
 import { asNodeId, createSignal, diag, type DocumentSession, stampEnvironment, t, occurrenceKey, subgraphDefIdOf, type Diagnostic, type NodeSchema, type WorkflowDocument } from "@dinkster/core"
 import { DinksterConnection, requestWithDeadline, type ConnectionStatus, type ModelDownloadRequirement, type SchemaRegistry } from "@dinkster/client"
@@ -567,11 +568,11 @@ export class WorkflowChecks
       .map((field) => {
         const name =
           field.name.split(/[\\/]/).filter(Boolean).at(-1) ?? field.name;
-        return diag(
+        return appDiagnostic(
           "warning",
           "schema",
           "widget.ASSET.unresolvedImport",
-          `${name} could not be found. Click to choose a file.`,
+          'canvas.hover.widget.missingFile', { name },
           {
             refs: [
               {
@@ -802,11 +803,11 @@ export class WorkflowChecks
                 entry.input === input &&
                 entry.asset?.digest === asset.digest,
             );
-            return diag(
+            return appDiagnostic(
               "warning",
               "validation",
               "asset.availability.missing",
-              `${asset.name} is missing on ${backend.label}: ${graph}/${node}/${input} [${index + 1}].`,
+              'diagnostic.assetMissing', { name: asset.name, machine: backend.label },
               {
                 refs: [
                   {
@@ -829,6 +830,7 @@ export class WorkflowChecks
                 data: {
                   name: asset.name,
                   backend: backend.label,
+                  detail: `${asset.name} is missing on ${backend.label}: ${graph}/${node}/${input} [${index + 1}].`,
                   graph,
                   node,
                   input,
@@ -855,11 +857,11 @@ export class WorkflowChecks
     const unchecked = (): void => {
       if (retained !== undefined) return;
       publish([
-        diag(
+        appDiagnostic(
           "warning",
           "validation",
           "asset.availability.unchecked",
-          `Could not check workflow asset presence on ${backend.label}. No files were acquired.`,
+          'diagnostic.assetPresenceUnchecked', { machine: backend.label },
         ),
       ]);
     };

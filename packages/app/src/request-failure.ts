@@ -29,6 +29,15 @@ export function failureDiagnostic(failure: AppFailure, code: string, scope = '')
   return diag('error', 'action', code, t(failure.key, failure.params), { data: { appFailure: display, actionScope: scope } })
 }
 
+/** Retain the locale key across workers so a kept problem follows the displayed language. */
+export function appDiagnostic(
+  severity: Diagnostic['severity'], origin: Diagnostic['origin'], code: string,
+  key: AppMessageKey, params: MessageParams = {}, rest?: Parameters<typeof diag>[4],
+): Diagnostic {
+  return { ...rest, ...diag(severity, origin, code, t(key, params)),
+    data: { ...rest?.data, appMessage: { key, params } } }
+}
+
 /** Keep application meaning until rendering; transport failures already enter the request Log. */
 export function appFailure(error: unknown, key: AppMessageKey = 'request.failure', params?: MessageParams): AppFailure {
   if (error instanceof AppFailureError) return error.failure

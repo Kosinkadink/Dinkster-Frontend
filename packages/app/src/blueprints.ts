@@ -18,7 +18,6 @@
 
 import {
   initialValuesOf,
-  diag,
   documentResolver,
   loadDocument,
   materializeBlueprint,
@@ -29,6 +28,7 @@ import {
   type WorkflowDocument,
 } from '@dinkster/core'
 import type { DinksterConnection, LibraryRecord } from '@dinkster/client'
+import { appDiagnostic } from './request-failure.js'
 
 /** Decoded documents are small; 64 cached bodies is plenty for a session. */
 const BODY_CACHE_MAX = 64
@@ -233,12 +233,12 @@ export const blueprintFailureDiagnostic = (
   packId: string | undefined,
 ): Diagnostic | undefined => {
   if (outcome === 'no-body') {
-    return diag('error', 'import', 'blueprint.loadFailed', packId === undefined
-      ? `saved blueprint '${blueprintName}' could not be loaded from the library`
-      : `blueprint '${blueprintName}' could not be loaded from pack '${packId}'`)
+    return appDiagnostic('error', 'import', 'blueprint.loadFailed', packId === undefined
+      ? 'diagnostic.blueprintLibraryLoadFailed' : 'diagnostic.blueprintPackLoadFailed',
+      { name: blueprintName, pack: packId ?? '' })
   }
   if (outcome === 'materialize-failed') {
-    return diag('error', 'import', 'blueprint.insertFailed', `blueprint '${blueprintName}' could not be inserted into this document`)
+    return appDiagnostic('error', 'import', 'blueprint.insertFailed', 'diagnostic.blueprintInsertFailed', { name: blueprintName })
   }
   return undefined
 }

@@ -114,6 +114,7 @@ import {
   type SelectedPreviewAsset,
 } from './node-previews.js'
 import type { NodeProblemLine, NodeProblemMap } from './problem-display.js'
+import { appDiagnostic } from './request-failure.js'
 import { anyKindPreviewInput, anyKindPreviewOutput, estimatedValuePreview, heldRegionsPreview, waitingValuePreview } from './value-preview.js'
 import { problemBoxRows, runtimeProblemBoxLines } from './problem-box.js'
 import type { ExecutedImage, ExecutedImageBatch } from './executed-image-inventory.js'
@@ -248,8 +249,8 @@ export function lastRunAutomaticDiagnostics(args: {
   const out: Diagnostic[] = []
   eachRecordedAutomaticRow(args.scene, args.execution, args.instancePath, (record) => !record.workedOut, (node, row, record) => {
     if (row.automatic?.state !== 'worked-out') return
-    out.push(diag('warning', 'runtime', 'automatic.lastRunDefault',
-      `The last run could not work out ${row.label} and used the default, ${formatReadOnlyValue(record.value)}.`, {
+    out.push(appDiagnostic('warning', 'runtime', 'automatic.lastRunDefault',
+      'diagnostic.lastRunDefault', { field: row.label, value: formatReadOnlyValue(record.value) }, {
         anchor: { port: { node: asNodeId(node.id), port: asPortId(row.inputId) } },
         data: { input: row.valueKey, runtimeId: record.runtimeNodeId },
       }))
@@ -280,9 +281,10 @@ export function lastRunAutomaticDiagnostics(args: {
     }
     for (const [key, receivers] of byValue) {
       const names = [...receivers.values()]
-      const who = names.length === 1 ? names[0] : names.length === 2 ? `${names[0]} and ${names[1]}` : `${names.length} nodes`
-      out.push(diag('warning', 'runtime', 'automatic.lastRunTapDiffers',
-        `The last run used ${formatReadOnlyValue(record.value)} for ${row.label}, but ${who} got ${formatReadOnlyValue(JSON.parse(key) as Json)}.`, {
+      out.push(appDiagnostic('warning', 'runtime', 'automatic.lastRunTapDiffers',
+        names.length === 1 ? 'diagnostic.lastRunTapOne' : names.length === 2 ? 'diagnostic.lastRunTapTwo' : 'diagnostic.lastRunTapMany',
+        { value: formatReadOnlyValue(record.value), field: row.label, first: names[0] ?? '', second: names[1] ?? '',
+          count: names.length, actual: formatReadOnlyValue(JSON.parse(key) as Json) }, {
           anchor: { port: { node: asNodeId(node.id), port: asPortId(row.inputId) } },
           data: { input: row.valueKey, runtimeId: record.runtimeNodeId },
         }))
@@ -326,8 +328,8 @@ export function withRecordedAutomaticValues(
           const record = row.kind === 'widget' ? rows.get(row.valueKey) : undefined
           if (record === undefined || row.kind !== 'widget') return row
           if (!record.workedOut) {
-            diagnostics.push(diag('warning', 'runtime', 'automatic.default',
-              `Could not work out ${row.label}. Using the default, ${formatReadOnlyValue(record.value)}.`, {
+            diagnostics.push(appDiagnostic('warning', 'runtime', 'automatic.default',
+              'diagnostic.automaticDefault', { field: row.label, value: formatReadOnlyValue(record.value) }, {
                 anchor: { port: { node: asNodeId(node.id), port: asPortId(row.inputId) } },
                 data: { input: row.valueKey, runtimeId: record.runtimeNodeId },
               }))

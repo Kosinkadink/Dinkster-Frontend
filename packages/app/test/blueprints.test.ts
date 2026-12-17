@@ -13,6 +13,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { createHash } from 'node:crypto'
 import { DinksterConnection } from '@dinkster/client'
 import { asConnectionId, boundaryOf } from '@dinkster/core'
+import '../src/locale.js'
 import {
   coreCommandRegistry,
   DocumentStore,

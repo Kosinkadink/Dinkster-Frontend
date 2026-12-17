@@ -3,6 +3,7 @@ import { applyOps, coreCommandRegistry, countWorkUntilDone, documentResolver, Do
 import { buildScene, commandForScene, defaultTokens, groupItemGeometry } from '@dinkster/canvas'
 import { workflowCommand, type WorkflowCommandInput } from '../src/workflow-command.js'
 import { WorkflowWorkerReceiver, WorkflowWorkerSender, type WorkflowWorkerSnapshot } from '../src/workflow-worker-snapshot.js'
+import '../src/locale.js'
 
 it('preserves saved ratio anchors and shared-side edits through replay and undo', async () => {
   for (const behavior of ['keep_ratio', 'share_number'] as const) {

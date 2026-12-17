@@ -1,6 +1,6 @@
 // Displayed text uses locale keys or display-tokens constants. Scan app and UI
-// .ts/.tsx sources, JSX display sinks and declared display contracts, following
-// local immutable aliases, lookup tables and local function return values.
+// .ts/.tsx sources, JSX display sinks, Diagnostic messages and declared display
+// contracts, following local immutable aliases, tables and function returns.
 // Count each source literal/template once, even when several displays use it.
 // Known limit: this bounded walk does not substitute call arguments, connect
 // mutable state setters to readers or follow external function bodies. This is
@@ -195,6 +195,9 @@ function displayDeclaration(declaration, field, forwarded = true) {
   const contract = enclosingContract(declaration)
   const display =
     path.endsWith('/packages/ui/src/strings.tsx') ||
+    (path.endsWith('/packages/core/src/diagnostics.ts') &&
+      contract === 'Diagnostic' &&
+      field === 'message') ||
     (path.includes('/packages/ui/src/') && displayFields.has(field)) ||
     (path.includes('/packages/app/src/') &&
       appContracts.has(contract) &&
@@ -476,6 +479,15 @@ for (const contracts of [false, true]) {
             for (const path of displayPaths(type))
               displayed(node, path, new Set(), true)
         }
+        if (
+          ts.isCallExpression(node) &&
+          checker
+            .getResolvedSignature(node)
+            ?.declaration?.getSourceFile()
+            .fileName.replaceAll('\\', '/')
+            .endsWith('/packages/core/src/diagnostics.ts')
+        )
+          displayed(node.arguments[3])
         if (ts.isJsxText(node)) record(node)
         if (
           ts.isJsxAttribute(node) &&
