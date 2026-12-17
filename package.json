@@ -27,7 +27,6 @@
     "test:visual": "pnpm --filter @dinkster/site test:browser && pnpm --filter @dinkster/e2e exec playwright test --config=playwright.visual.config.ts && pnpm --filter @dinkster/ui test:browser",
     "test": "pnpm --filter @dinkster/core test && pnpm --filter '!@dinkster/core' --workspace-concurrency=2 --no-sort -r test",
     "check:extension-literals": "node scripts/check-extension-literals.mjs",
-    "check:extension-literals:write": "node scripts/check-extension-literals.mjs --write",
     "check:ui-strings": "node scripts/check-ui-strings.mjs",
     "coverage:subgraphs": "tsx scripts/comfy-subgraph-coverage.mjs",
     "typecheck": "node scripts/check-path-case.mjs && pnpm -r typecheck"

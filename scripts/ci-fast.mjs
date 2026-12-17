@@ -82,9 +82,6 @@ for (const args of [
 ]) {
   const env = { ...process.env }
   env.DINKSTER_DUPLICATE_BASE_REF = ceilingBaseRef
-  if (args[0] === 'check:extension-literals')
-    env.DINKSTER_CEILING_BASE_REF = ceilingBaseRef
-  else delete env.DINKSTER_CEILING_BASE_REF
   execFileSync(process.execPath, [process.env.npm_execpath, ...args], {
     env,
     stdio: 'inherit',

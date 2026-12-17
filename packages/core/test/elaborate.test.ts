@@ -1848,6 +1848,33 @@ describe('formula properties', () => {
     expect(rules('1 // 0 > 5')({ w: 3 })).toEqual([])
   })
 
+  it("asks the host for a place's file count, bounded by the rule, and passes while the count is unknown or the place is wired", () => {
+    // A pack's own node: the host knows nothing of it beyond its declared rule.
+    const { schema, diagnostics } = parseDinksterSchema('acme.scan', { body: [
+      { kind: 'input', id: 'folder', required: true, type: { kind: 'concrete', types: ['STRING'] },
+        widget: { type: 'ASSET', accept: ['image/png'], place: true } },
+      field('skip'),
+    ], validate: [
+      { check: { formula: 'file_count(folder, False, skip + 1) > skip' }, message: 'Nothing past the skip.', severity: 'warning' },
+    ] } as never)
+    expect(diagnostics).toEqual([])
+    const asked: unknown[] = []
+    const failed = (count: number | undefined, connectivity = EMPTY_CONNECTIVITY) =>
+      elaborateInterface(schema!, { values: { folder: 'mounts/shots', skip: 2 } } as never, connectivity, {
+        placeFileCount: (place, accept, recursive, atMost) => {
+          asked.push([place, accept, recursive, atMost])
+          return count
+        },
+      }).diagnostics.filter((item) => item.code === 'node.rule.failed').map((item) => [item.severity, item.message])
+    expect(failed(2)).toEqual([['warning', 'Nothing past the skip.']])
+    expect(asked).toEqual([['mounts/shots', ['image/png'], false, 3]])
+    expect(failed(3)).toEqual([])
+    expect(failed(undefined)).toEqual([])
+    asked.length = 0
+    expect(failed(0, connectedInputs('folder'))).toEqual([])
+    expect(asked).toEqual([])
+  })
+
   it('names differing group sizes in stored order only when every active member is known', () => {
     const { schema, diagnostics } = parseDinksterSchema('Batch', {
       body: [{ kind: 'choice', id: 'media', required: true, default: 'pictures', options: [
