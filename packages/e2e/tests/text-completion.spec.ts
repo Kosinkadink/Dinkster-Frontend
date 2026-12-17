@@ -1,10 +1,12 @@
 import { waitForWorkspaceReady } from './fixtures.js'
 import { expect, test, type Locator, type Page } from '../visual.js'
 import { mkdirSync } from 'node:fs'
+import type { TextCompletionSourceSpec } from '@dinkster/core'
+import type { LookupClient } from '@dinkster/client'
 
 const PROOF_DIR = process.env['DINKSTER_COMPLETION_PROOF_DIR'] ?? '/tmp/dinkster-31-after'
 const TEXT_WIDGET_PROOF_DIR = process.env['DINKSTER_TEXT_WIDGET_PROOF_DIR'] ?? '/tmp/dinkster-361-after'
-let choiceRequests: string[]
+let lookupRequests: string[]
 
 interface BrowserCompletionRequest {
   readonly text: string
@@ -79,17 +81,35 @@ async function openEditor(page: Page): Promise<Locator> {
 const revision = (page: Page) =>
   page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.revision)
 
+async function declareCompletions(page: Page, sources: readonly TextCompletionSourceSpec[]): Promise<void> {
+  await page.evaluate(async (sources) => {
+    const app = window.__dinksterTest!.app
+    app.registerSchemas([{
+      type: 'CompletionPrompt', displayName: 'Declared prompt', category: 'test', source: 'v3',
+      body: [{ kind: 'input', id: 'text', type: { kind: 'concrete', name: 'STRING' }, optional: false,
+        widget: { widgetType: 'STRING', options: { multiline: true }, completionSources: sources } }],
+    }])
+    const document = app.activeTab()!.store.doc
+    const graph = document.graphs.g0!
+    await app.openDocument({ ...document, lineage: 'declared-completion-proof',
+      graphs: { ...document.graphs, g0: { ...graph, nodes: { clip: { ...graph.nodes.clip!, type: 'CompletionPrompt' } } } },
+    }, 'Declared completions')
+  }, sources)
+  await page.waitForFunction(() => window.__dinksterTest!.renderer!.getScene().nodes.some((node) => node.id === 'clip' && node.node.type === 'CompletionPrompt'))
+}
+
+const embeddingSource: TextCompletionSourceSpec = {
+  opening: 'embedding:', prefix: 'embedding:', suffix: '', detail: 'Embedding',
+  items: { lookup: 'example.embeddings', args: [] },
+}
+
 test.beforeEach(async ({ page }) => {
   mkdirSync(PROOF_DIR, { recursive: true })
   mkdirSync(TEXT_WIDGET_PROOF_DIR, { recursive: true })
-  choiceRequests = []
-  await page.route('**/api/choices/comfy.files.embeddings', (route) => {
-    choiceRequests.push(new URL(route.request().url()).pathname)
-    return route.fulfill({ json: ['easynegative', 'cinematic-lighting'] })
-  })
-  await page.route('**/api/choices/comfy.files.loras', (route) => {
-    choiceRequests.push(new URL(route.request().url()).pathname)
-    return route.fulfill({ json: ['detail-tweaker', 'portrait-style'] })
+  lookupRequests = []
+  await page.route('**/api/lookups', (route) => {
+    lookupRequests.push(route.request().postDataJSON().function)
+    return route.fulfill({ json: { answer: ['easynegative', 'cinematic-lighting'] } })
   })
   await page.route('/api/nodes*', (route) => route.fulfill({ json: {
     schemaVersion: 1,
@@ -204,6 +224,11 @@ test('ordinary Text uses a compact editor and switches views only from its conte
   await expect(compactEditor.locator('input')).toHaveJSProperty('spellcheck', false)
   await page.evaluate(() => window.__dinksterTest!.app.settings.set('canvas.textSpellcheck', true))
   await expect(compactEditor.locator('textarea')).toHaveCount(0)
+  for (const text of ['embedding:e', '<lora:po', '']) {
+    await compactEditor.locator('input').fill(text)
+    await expect(page.getByTestId('suggestion-surface')).toHaveCount(0)
+  }
+  expect(lookupRequests).toEqual([])
   await page.screenshot({
     path: `${TEXT_WIDGET_PROOF_DIR}/02-single-line-in-row.png`,
     animations: 'disabled',
@@ -279,12 +304,9 @@ test('Math Expression saves invalid text and reports the error in its accessible
           type: { kind: 'concrete', name: 'STRING' }, optional: false,
           widget: {
             widgetType: 'STRING', options: { multiline: true }, default: 'a + b',
-            textCompletions: {
-              items: [
-                { value: 'sin', label: 'sin()', insertText: 'sin(', detail: 'Function', kind: 'identifier' },
-                { value: '+', label: '+', insertText: '+', detail: 'Operator', kind: 'operator' },
-              ],
-            },
+            completionSources: [{ opening: '', prefix: '', suffix: '', detail: 'Function',
+              items: { formula: '["sin("] + keys(values)' },
+            }],
           },
         },
         {
@@ -320,8 +342,14 @@ test('Math Expression saves invalid text and reports the error in its accessible
   const suggestions = page.getByTestId('suggestion-surface')
 
   await expect(textarea).toHaveAttribute('spellcheck', 'false')
+  await textarea.fill('aSuffix')
+  await textarea.evaluate((element) => (element as HTMLTextAreaElement).setSelectionRange(1, 1))
+  await textarea.dispatchEvent('input', { data: 'a' })
+  await expect(suggestions.getByRole('option')).toContainText('a')
+  await textarea.fill('z')
+  await expect(suggestions.getByRole('option')).toHaveCount(0)
   await textarea.fill('s')
-  await expect(suggestions.getByRole('option')).toContainText('sin()')
+  await expect(suggestions.getByRole('option')).toContainText('sin(')
   await expect(suggestions.getByRole('option')).toContainText('Function')
   await page.screenshot({
     path: `${TEXT_WIDGET_PROOF_DIR}/04-math-expression-schema-completion.png`,
@@ -355,7 +383,11 @@ test('Math Expression saves invalid text and reports the error in its accessible
     .toContainText('preview error: Invalid expression: unexpected token')
 })
 
-test('embedding and LoRA suggestions stay local until one-command commits', async ({ page }) => {
+test('declared lookup and slot suggestions stay local until one-command commits', async ({ page }) => {
+  await declareCompletions(page, [embeddingSource, {
+    opening: '<', prefix: '<', suffix: '>', detail: 'Slot',
+    items: [{ value: 'Image 1', label: 'Image 1', insertText: 'Image 1', detail: '', kind: 'identifier' }],
+  }])
   const textarea = await openEditor(page)
   const surface = page.getByTestId('suggestion-surface')
   const before = await revision(page)
@@ -364,7 +396,7 @@ test('embedding and LoRA suggestions stay local until one-command commits', asyn
   await expect(surface).toBeVisible()
   await expect(surface).toContainText('embedding:easynegative')
   await expect(textarea).toHaveAttribute('aria-expanded', 'true')
-  expect(choiceRequests).toContain('/api/choices/comfy.files.embeddings')
+  expect(lookupRequests).toEqual(['example.embeddings'])
   await page.screenshot({
     path: `${PROOF_DIR}/issue-16-live-embedding-completions.png`,
     animations: 'disabled',
@@ -381,15 +413,16 @@ test('embedding and LoRA suggestions stay local until one-command commits', asyn
   await expect.poll(() => revision(page)).toBe(before + 1)
 
   const reopened = await openEditor(page)
-  await reopened.fill('<lora:po')
-  await expect(surface).toContainText('<lora:portrait-style:1.0>')
-  expect(choiceRequests).toContain('/api/choices/comfy.files.loras')
+  await reopened.fill('<I')
+  await expect(surface).toContainText('<Image 1>')
   await page.keyboard.press('Enter')
-  await expect(reopened).toHaveValue('<lora:portrait-style:1.0>')
+  await expect(reopened).toHaveValue('<Image 1>')
   expect(await reopened.evaluate((element) => {
     const field = element as HTMLTextAreaElement
     return [field.selectionStart, field.selectionEnd]
-  })).toEqual([25, 25])
+  })).toEqual([9, 9])
+  expect(lookupRequests).toEqual(['example.embeddings'])
+  await page.screenshot({ path: `${PROOF_DIR}/declared-slot-completion.png`, animations: 'disabled' })
   expect(await revision(page)).toBe(before + 1)
   await page.keyboard.press('Control+Enter')
   await expect.poll(() => revision(page)).toBe(before + 2)
@@ -481,23 +514,22 @@ test('suggestion surface contains long results, tracks its text field, and expos
   }
 })
 
-test('live inventory loading, cancellation, empty, and error states stay bounded and stale-free', async ({ page }) => {
+test('declared lookup loading, cancellation, empty, and error states stay bounded and stale-free', async ({ page }) => {
   let releaseFirst!: () => void
-  let embeddingCalls = 0
   const firstResponse = new Promise<void>((resolve) => { releaseFirst = resolve })
-  await page.route('**/api/choices/comfy.files.embeddings', async (route) => {
-    embeddingCalls += 1
-    if (embeddingCalls === 1) {
+  let recovered = false
+  await page.route('**/api/lookups', async (route) => {
+    if (route.request().postDataJSON().function === 'example.embeddings') {
       await firstResponse
-      await route.fulfill({ json: ['stale-result'] }).catch(() => {})
+      await route.fulfill({ json: { answer: ['stale-result'] } }).catch(() => {})
       return
     }
-    await route.fulfill({ json: [] })
+    await (recovered ? route.fulfill({ json: { answer: ['failurexRecovered'] } })
+      : route.fulfill({ status: 503, json: { error: { code: 'lookup-failed', message: 'lookup unavailable' } } }))
   })
-  let lorasRecovered = false
-  await page.route('**/api/choices/comfy.files.loras', (route) => lorasRecovered
-    ? route.fulfill({ json: ['failurexRecovered'] })
-    : route.fulfill({ status: 503, body: 'inventory unavailable' }))
+  await declareCompletions(page, [embeddingSource, {
+    opening: '<', prefix: '<', suffix: '>', detail: 'Slot', items: { lookup: 'example.slots', args: [] },
+  }])
   const textarea = await openEditor(page)
   const before = await revision(page)
 
@@ -518,20 +550,24 @@ test('live inventory loading, cancellation, empty, and error states stay bounded
   await expect(surface.getByRole('status')).toContainText('No suggestions.')
   await page.screenshot({ path: `${PROOF_DIR}/05-after-empty-keeps-editor-unobstructed.png`, animations: 'disabled' })
 
-  await textarea.fill('<lora:failure')
-  await expect(surface.getByRole('status')).toContainText('Suggestions could not be loaded.')
+  await textarea.fill('<failure')
+  await expect(surface.getByRole('status')).toContainText('Could not refresh.')
   await expect(surface.getByRole('status')).not.toContainText('Suggestions unavailable:')
   await expect(surface.getByRole('status').locator('svg[aria-hidden="true"]')).toBeVisible()
   await expect(surface.getByRole('button')).toHaveCount(0)
   await page.screenshot({ path: `${PROOF_DIR}/06-after-provider-failure-is-contained.png`, animations: 'disabled' })
   expect(await revision(page)).toBe(before)
-  await expect(textarea).toHaveValue('<lora:failure')
+  await expect(textarea).toHaveValue('<failure')
   await expect(textarea).toBeFocused()
 
-  lorasRecovered = true
+  recovered = true
+  await page.evaluate(() => {
+    const app = window.__dinksterTest!.app
+    ;(app.backendForTab(app.activeTab()!).lookups as LookupClient).invalidate(['example.slots'])
+  })
   await textarea.press('x')
-  await expect(surface.getByRole('option')).toHaveText('<lora:failurexRecovered:1.0>LoRA')
-  await expect(surface).not.toContainText('Suggestions could not be loaded.')
+  await expect(surface.getByRole('option')).toHaveText('<failurexRecovered>Slot')
+  await expect(surface).not.toContainText('Could not refresh.')
   await expect(textarea).toBeFocused()
   expect(await revision(page)).toBe(before)
 })

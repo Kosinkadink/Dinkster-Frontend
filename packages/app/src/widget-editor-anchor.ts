@@ -31,7 +31,9 @@ export function widgetEditorTarget(
     JSON.stringify(item.parts ?? null) === JSON.stringify(target.parts ?? null) &&
     (item.valueKey === target.valueKey || (item.editor === true && item.viewId === ed.viewId)))
   if (node === undefined || row?.kind !== 'widget' || row.readOnly || row.disabled) return undefined
-  const sameContract = JSON.stringify(row.spec) === JSON.stringify(ed.anchorSpec ?? ed.spec) &&
+  // Completion answers change the offered text, never the row's write contract.
+  const contract = (spec: unknown): string | undefined => JSON.stringify(spec, (key, value) => key === 'completionSources' ? undefined : value)
+  const sameContract = contract(row.spec) === contract(ed.anchorSpec ?? ed.spec) &&
     JSON.stringify(fileRowLiteralType(row)) === JSON.stringify(ed.declaredType) &&
     JSON.stringify(row.familyOwner ?? null) === JSON.stringify(target.familyOwner ?? null) &&
     JSON.stringify(row.materialize ?? null) === JSON.stringify(target.materialize ?? null) &&

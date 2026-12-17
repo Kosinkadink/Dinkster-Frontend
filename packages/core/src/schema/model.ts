@@ -329,8 +329,6 @@ export interface WidgetDescriptorSpec {
   readonly fitOptions?: true
   /** With editableOptions: the hidden list<STRING> input the compiler fills with the authored options. */
   readonly optionsInput?: string
-  /** Schema-declared text completion vocabulary (wire 36). */
-  readonly textCompletions?: TextCompletionsSpec
   /** Declared completion sources, each with its own activation and insertion syntax. */
   readonly completionSources?: readonly TextCompletionSourceSpec[]
   /** A text hint worked out in the field's scope, never a stored value. */
@@ -344,7 +342,7 @@ export interface WidgetDescriptorSpec {
   readonly autoValue?: FormulaSpec
   /**
    * Fields declared as a formula the editor works out or a lookup the host
-   * calls, in place of the literal in `options` or `textCompletions`. None of
+   * calls, in place of a literal widget field. None of
    * them is workflow state, and none decides the stored value.
    */
   readonly looked?: Readonly<Partial<Record<LookedWidgetField, FormulaSpec | LookupSpec>>>
@@ -365,10 +363,6 @@ export interface TextCompletionItemSpec {
   readonly insertText: string
   readonly detail: string
   readonly kind: 'identifier' | 'operator'
-}
-
-export interface TextCompletionsSpec {
-  readonly items: readonly TextCompletionItemSpec[]
 }
 
 export interface TextCompletionSourceSpec {
@@ -539,7 +533,7 @@ export const isUpstreamSpec = (value: unknown): value is UpstreamSpec =>
 /** A number field's constraints and presentation that may be worked out. */
 export type LookedNumberField = 'min' | 'max' | 'step' | 'offset' | 'precision' | 'unit'
 /** Widget fields that may be a formula or a lookup. */
-export type LookedWidgetField = 'options' | 'completions' | LookedNumberField
+export type LookedWidgetField = 'options' | `completion:${number}` | LookedNumberField
 
 /** A literal, or a formula that works it out. */
 export type Formulated<T> = T | FormulaSpec

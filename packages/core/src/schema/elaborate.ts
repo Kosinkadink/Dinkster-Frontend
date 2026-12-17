@@ -71,6 +71,7 @@ import type {
   OutputSpec,
   RecordField,
   SectionSpec,
+  TextCompletionSourceSpec,
   TypeChoiceSpec,
   TypeExpr,
   UpstreamSetting,
@@ -573,7 +574,7 @@ const isAnswerOption = (item: unknown): boolean => !Array.isArray(item) && norma
  * above zero, and a whole-number field's limits and step whole.
  */
 export function lookedAnswerValue(widget: Pick<WidgetSpec, 'widgetType' | 'options'>, field: LookedWidgetField, answer: unknown): unknown {
-  if (field === 'options' || field === 'completions') {
+  if (field === 'options' || field.startsWith('completion:')) {
     return Array.isArray(answer) && answer.every(isAnswerOption) ? answer : undefined
   }
   if (field === 'precision') {
@@ -3517,7 +3518,7 @@ function elaboratePass(
    * each other are a wrong shape, never swapped. While a worked-out offset
    * is not known the field has no step grid.
    */
-  const lookedWidget = (widget: WidgetSpec & { readonly looked: NonNullable<WidgetSpec['looked']> }, scope: Scope): {
+  const lookedWidget = (widget: WidgetSpec, scope: Scope): {
     readonly widget: WidgetSpec
     readonly states: Partial<Record<LookedWidgetField, LookedState>>
     readonly numericConstraintsPending: boolean
@@ -3525,9 +3526,14 @@ function elaboratePass(
     const states: Partial<Record<LookedWidgetField, LookedState>> = {}
     let numericConstraintsPending = false
     const fields: Record<string, unknown> = { ...widget.options }
-    let completions = widget.textCompletions
+    const declarations = Object.entries(widget.looked ?? {}) as [LookedWidgetField, FormulaSpec | LookupSpec][]
+    const completionSources: TextCompletionSourceSpec[] | undefined = widget.completionSources?.map((source, index) => {
+      if (!isFormulaSpec(source.items) && !isLookupSpec(source.items)) return source
+      declarations.push([`completion:${index}`, source.items])
+      return { ...source, items: [] }
+    })
     const worked = new Set<LookedNumberField>()
-    for (const [field, declared] of Object.entries(widget.looked) as [LookedWidgetField, FormulaSpec | LookupSpec][]) {
+    for (const [field, declared] of declarations) {
       let found: Json | undefined
       if (isLookupSpec(declared)) {
         const site = lookedOf(declared, scope)
@@ -3540,14 +3546,16 @@ function elaboratePass(
       const value = found === undefined ? undefined : lookedAnswerValue(widget, field, found)
       if (found !== undefined && value === undefined && states[field] !== undefined) states[field] = wrongShape(states[field])
       if (value === undefined) {
-        if (field !== 'options' && field !== 'completions' && field !== 'unit') numericConstraintsPending = true
+        if (field !== 'options' && !field.startsWith('completion:') && field !== 'unit') numericConstraintsPending = true
         if (field === 'offset') fields[OFFSET_UNKNOWN] = true
         continue
       }
       if (field === 'options') {
         fields['options'] = value
-      } else if (field === 'completions') {
-        completions = {
+      } else if (field.startsWith('completion:')) {
+        const index = Number(field.slice('completion:'.length))
+        completionSources![index] = {
+          ...completionSources![index]!,
           items: (value as unknown[]).map((item) => {
             const option = normalizeComboOption(item)!
             return { value: String(option.value), label: option.label, insertText: String(option.value), detail: option.info ?? '', kind: 'identifier' as const }
@@ -3556,7 +3564,7 @@ function elaboratePass(
       } else {
         if (value === null) delete fields[field]
         else fields[field] = value
-        worked.add(field)
+        worked.add(field as LookedNumberField)
       }
     }
     const min = limitOf(fields['min'])
@@ -3574,7 +3582,7 @@ function elaboratePass(
       widget: {
         ...widget,
         options: fields,
-        ...(completions !== undefined ? { textCompletions: completions } : {}),
+        ...(completionSources !== undefined ? { completionSources } : {}),
       },
       states,
       numericConstraintsPending,
@@ -3719,7 +3727,8 @@ function elaboratePass(
     }
     const declared = spec.widget
     const lookupScope = row.lookupScope === undefined ? scope : { ...scope, formulaFrames: outerFrames(row.lookupScope) }
-    const looked = declared?.looked === undefined ? undefined : lookedWidget({ ...declared, looked: declared.looked }, lookupScope)
+    const looked = declared?.looked === undefined && declared?.completionSources === undefined
+      ? undefined : lookedWidget(declared!, lookupScope)
     if (looked !== undefined) spec = { ...spec, widget: looked.widget }
     if (spec.widget !== undefined) spec = { ...spec, widget: hintedWidget(spec.widget, lookupScope) }
     const parts = row.widget === undefined ? undefined : partsAt(row.widget, scope)

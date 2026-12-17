@@ -20,7 +20,7 @@ import { lookupAnswersOf, recordRunAnswers } from "./lookup-demand.js"
 import { FileFacts } from "./file-facts.js"
 import { VideoPlaybackMemory } from "./video-preview.js"
 import { DINKSTER_GRAPH_FEATURE_PLACEMENT, DinksterConnection, EngineNotReadyError, SchemaVersionMismatchError, ExecutionStore, createScopedClient, createLookupClient, discoverBackend, hydrateDinksterTerminalExecution, noEngineOpen, reconcileDinksterExecutions, restartSupervisorEngine, subscribeRequestFailures, type ConnectionStatus, type ModelDownloadRequirement, type ExecutionState, type ExecutionSubmitter, type ExecutionStatus, type LibraryRecord, type BackendDiscovery, type DinksterSubmitResult, type DinksterValuesClient, type PreviewMode, type PrepareExecutionHydration, type CompatSkip, type PackInferenceUnavailable, type RefreshableScopedClient, type ReplacementProblem, type SchemaRegistry, type SupervisorProgress, type SupervisorStatus } from "@dinkster/client"
-import { createTextWidgetEditorExtensionRegistry, createWidgetRegistry, LiveEmbeddingAndLoraInventoryProvider, registerCoreWidgets, SchemaTextCompletionProvider, webcamKind, type TextWidgetEditorExtension } from "@dinkster/widgets"
+import { createTextWidgetEditorExtensionRegistry, createWidgetRegistry, registerCoreWidgets, SchemaTextCompletionProvider, webcamKind, type TextWidgetEditorExtension } from "@dinkster/widgets"
 import { BYPASSED_BADGE, buildScene, canvasGridLayer, CanvasRenderer, defaultTokens, MAX_SCALE, MIN_SCALE, MUTED_BADGE, type Model3dCameraState, type Model3dTransform, type Viewport } from "@dinkster/canvas"
 import { canvasMeasures } from "./canvas-measures.js"
 import { batch, createComponent } from "solid-js"
@@ -141,8 +141,6 @@ export class AppState {
 
   /** Default backend's scoped client. */
   readonly scopedClient: RefreshableScopedClient;
-  /** UI-neutral live prompt inventory captured from the active tab's backend. */
-  readonly liveEmbeddingAndLoraInventory: LiveEmbeddingAndLoraInventoryProvider;
   readonly widgetRegistry = createWidgetRegistry();
   readonly textEditorExtensionRegistry =
     createTextWidgetEditorExtensionRegistry();
@@ -1552,27 +1550,6 @@ export class AppState {
     this.connection = local.connection;
     this.registry = local.registry;
     this.scopedClient = local.scopedClient;
-    this.liveEmbeddingAndLoraInventory =
-      new LiveEmbeddingAndLoraInventoryProvider({
-        capture: () => {
-          const tab = this.activeTab();
-          if (tab === undefined || isFrozenTab(tab)) return undefined;
-          const backend = this.backendForTab(tab);
-          const client = backend.scopedClient;
-          const authority = client.remoteChoiceAuthority();
-          return {
-            id: JSON.stringify([tab.id, backend.id, authority]),
-            source: {
-              choices: (route, options) => client.remoteChoices(route, options),
-            },
-            isCurrent: () =>
-              this.activeTabId.get() === tab.id &&
-              this.backendForTab(tab) === backend &&
-              backend.scopedClient === client &&
-              client.remoteChoiceAuthority() === authority,
-          };
-        },
-      });
     // Restore user-added backends (URL/label/protocol as discovered when
     // added). Not connected here - start() connects every backend at once.
     // A stale record aliasing the same-origin default (canonicalizes to '')

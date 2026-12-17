@@ -293,7 +293,7 @@ export const InRowFieldImplementation: Component<WidgetEditorImplementationProps
   }
   const side = createMemo(() => {
     // A limit from a lookup follows the answers as they come, for the row's current arguments.
-    const lookups = inRow.lookups?.current()
+    const lookups = ed.lookups?.current()
     const facts = numeric
       ? numberFieldFacts(lookups?.spec ?? spec, lookups?.looked)
         .filter((fact) => fact.key !== 'default' || !optionalNumber || automatic !== undefined || lookups?.spec.default !== undefined)
@@ -409,7 +409,7 @@ export const InRowFieldImplementation: Component<WidgetEditorImplementationProps
         label={ed.label}
         subgraphMark={inRow.subgraphMark === true}
         value={draft()}
-        {...(numeric ? { unit: numberWidgetUnit(inRow.lookups?.current()?.spec ?? spec) } : {})}
+        {...(numeric ? { unit: numberWidgetUnit(ed.lookups?.current()?.spec ?? spec) } : {})}
         onInput={(value) => {
           setDraft(value)
           setInvalid(undefined)

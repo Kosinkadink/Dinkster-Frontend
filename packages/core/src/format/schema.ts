@@ -232,7 +232,7 @@ export const WORKFLOW_SCHEMA = {
     environmentStamp: {
       type: 'object',
       description:
-        'Producing-environment record, stamped from live /api/nodes at save. Advisory only: never identity, never load-bearing; malformed stamps are sanitized away with a warning at load.',
+        'Producing-environment record, stamped from the live node catalog at save. Advisory only: never identity, never load-bearing; malformed stamps are sanitized away with a warning at load.',
       required: ['packs', 'nodes'],
       properties: {
         dinkster: {

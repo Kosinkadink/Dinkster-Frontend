@@ -3,10 +3,10 @@
 import { createSignal, Show } from 'solid-js'
 import { render } from 'solid-js/web'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createSignal as createCoreSignal } from '@dinkster/core'
+import { createSignal as createCoreSignal, type LookedState, type WidgetSpec } from '@dinkster/core'
 import {
   createTextWidgetEditorExtensionRegistry,
-  LiveEmbeddingAndLoraInventoryProvider,
+  SchemaTextCompletionProvider,
   type TextCompletion,
   type TextWidgetEditorExtension,
 } from '@dinkster/widgets'
@@ -30,7 +30,6 @@ const completion = (
 
 function mountEditor(
   extensions: readonly TextWidgetEditorExtension[],
-  liveEmbeddingAndLoraInventory = new LiveEmbeddingAndLoraInventoryProvider({ capture: () => undefined }),
   edOverrides: Partial<WidgetEditorState> = {},
 ) {
   const root = document.createElement('div')
@@ -50,13 +49,13 @@ function mountEditor(
     store.revision += 1
     return { ok: true, diagnostics: [] }
   })
+  const backend = { protocol: 'v1', scopedClient: { remoteChoiceAuthority: () => 0 } }
   const app = {
     backendsTick: createCoreSignal(0),
-    backendForTab: () => ({ protocol: 'v1' }),
+    backendForTab: () => backend,
     registryForTab: () => undefined,
     ...shortcutApp(),
     dispatchEditTo,
-    liveEmbeddingAndLoraInventory,
     textEditorExtensionRegistry,
     widgetRegistry: { kind: () => undefined },
     widgetRegistryForTab: () => app.widgetRegistry,
@@ -111,7 +110,7 @@ describe('multiline text suggestion surface', () => {
       id: 'test.occurrence',
       supports: (context) => context.graphId === 'g0' && context.nodeId === 'n0' && context.inputId === 'text' && context.nodeType === 'comfy.CLIPTextEncode',
       complete: () => [completion('gold', 'gold', 0, 1, 'gold')],
-    }], undefined, {
+    }], {
       graphId: 'detail',
       target: {
         kind: 'input', nodeId: '@boundary:inputs', valueKey: 'exportedText',
@@ -127,41 +126,24 @@ describe('multiline text suggestion surface', () => {
     mounted.unmount()
   })
 
-  it('loads live embedding inventory without a static extension and applies its exact replacement', async () => {
-    vi.useFakeTimers()
-    let resolve!: (names: readonly string[]) => void
-    const choices = vi.fn(() => new Promise<readonly string[]>((done) => { resolve = done }))
-    const inventory = new LiveEmbeddingAndLoraInventoryProvider({
-      capture: () => ({ id: 'tab:backend', source: { choices }, isCurrent: () => true }),
+  it('follows declared lookup answers without another edit and keeps surviving suggestion rows', async () => {
+    const spec = (names: string[]): WidgetSpec => ({ widgetType: 'STRING', options: {}, completionSources: [{
+      opening: 'embedding:', prefix: 'embedding:', suffix: '', detail: 'Embedding',
+      items: names.map((value) => ({ value, label: value, insertText: value, detail: '', kind: 'identifier' })),
+    }] })
+    const call = { lookup: 'example.embeddings', args: [] }
+    const [answer, setAnswer] = createSignal({ spec: spec([]), looked: { 'completion:0': { state: 'loading', call } as LookedState } })
+    const mounted = mountEditor([new SchemaTextCompletionProvider()], {
+      spec: spec([]), lookups: { current: answer, refresh: () => {} },
     })
-    const mounted = mountEditor([], inventory)
-
     mounted.input('prefix embedding:ca suffix', 19)
-    expect(document.querySelector('[data-testid="suggestion-surface"]')).toBeNull()
-    await vi.advanceTimersByTimeAsync(199)
-    expect(document.querySelector('[data-testid="suggestion-surface"]')).toBeNull()
-    await vi.advanceTimersByTimeAsync(1)
     expect(document.querySelector('[role="status"]')?.textContent).toContain('Loading suggestions...')
-    expect(choices).toHaveBeenCalledWith('/api/choices/comfy.files.embeddings', {
-      signal: expect.any(AbortSignal),
-    })
-    resolve(['castle', 'cats'])
-    await vi.advanceTimersByTimeAsync(299)
-    expect(document.querySelectorAll('[data-testid="suggestion-option"]')).toHaveLength(0)
-    await vi.advanceTimersByTimeAsync(1)
-
-    expect(document.querySelectorAll('[data-testid="suggestion-option"]')).toHaveLength(2)
-    expect(document.querySelector('[data-testid="suggestion-option"]')?.textContent).toContain('embedding:castle')
+    setAnswer({ spec: spec(['castle', 'cats']), looked: { 'completion:0': { state: 'ready', call } } })
+    await mounted.flush()
     const castle = document.querySelector('[data-testid="suggestion-option"]')
-    mounted.input('prefix embedding:ca suffix', 19)
+    expect(castle?.textContent).toContain('embedding:castle')
+    setAnswer({ spec: spec(['castle', 'cats', 'camera']), looked: { 'completion:0': { state: 'ready', call } } })
     expect(document.querySelector('[data-testid="suggestion-option"]')).toBe(castle)
-    resolve(['camera', 'castle', 'cats'])
-    await vi.advanceTimersByTimeAsync(0)
-    expect([...document.querySelectorAll('[data-testid="suggestion-option"]')].find((row) => row.textContent?.includes('embedding:castle'))).toBe(castle)
-    mounted.key('Escape')
-    mounted.input('prefix embedding:ca suffix', 19)
-    expect(document.querySelectorAll('[data-testid="suggestion-option"]')).toHaveLength(3)
-    mounted.key('ArrowDown')
     mounted.key('Enter')
     expect(mounted.textarea.value).toBe('prefix embedding:castle suffix')
     expect(mounted.textarea.selectionStart).toBe(23)
@@ -169,88 +151,39 @@ describe('multiline text suggestion surface', () => {
     mounted.unmount()
   })
 
-  it('refuses a published live completion after its tab or backend scope changes', async () => {
-    let current = true
-    const inventory = new LiveEmbeddingAndLoraInventoryProvider({
-      capture: () => ({
-        id: 'tab:backend',
-        source: { choices: async () => ['cats'] },
-        isCurrent: () => current,
-      }),
-    })
-    const mounted = mountEditor([], inventory)
-
-    mounted.input('embedding:ca')
+  it('refuses published and pending results after the selected backend authority changes', async () => {
+    let resolve!: (items: readonly TextCompletion[]) => void
+    const mounted = mountEditor([{
+      id: 'test.scoped', supports: () => true,
+      complete: () => new Promise((done) => { resolve = done }),
+    }])
+    let authority = 0
+    mounted.app.backendForTab = () => backend
+    const backend = { scopedClient: { remoteChoiceAuthority: () => authority } } as ReturnType<AppState['backendForTab']>
+    mounted.input('ca')
+    resolve([completion('cats', 'Cats', 0, 2, 'cats')])
     await mounted.flush()
     expect(document.querySelector('[data-testid="suggestion-option"]')).not.toBeNull()
-    current = false
+    authority += 1
     mounted.app.backendsTick.update((tick) => tick + 1)
     expect(document.querySelector('[data-testid="suggestion-surface"]')).toBeNull()
     mounted.key('Enter')
-    expect(mounted.textarea.value).toBe('embedding:ca')
+    expect(mounted.textarea.value).toBe('ca')
+    mounted.input('ca')
+    authority += 1
+    resolve([completion('old', 'Old', 0, 2, 'old')])
+    await mounted.flush()
     expect(document.querySelector('[data-testid="suggestion-surface"]')).toBeNull()
     mounted.unmount()
   })
 
-  it('gives recognized live tokens precedence and retains extension fallback for other text', async () => {
-    const supports = vi.fn(() => true)
-    const complete = vi.fn(() => [completion('extension', 'Extension result', 0, 5, 'extension')])
-    const extension: TextWidgetEditorExtension = {
-      id: 'test.extension',
-      supports,
-      complete,
+  it('offers no embedding or LoRA tokens on an undeclared text field', async () => {
+    const mounted = mountEditor([new SchemaTextCompletionProvider()])
+    for (const text of ['embedding:ca', '<lora:ca']) {
+      mounted.input(text)
+      await mounted.flush()
+      expect(document.querySelector('[data-testid="suggestion-surface"]')).toBeNull()
     }
-    const inventory = new LiveEmbeddingAndLoraInventoryProvider({
-      capture: () => ({
-        id: 'tab:backend',
-        source: { choices: async () => ['cats'] },
-        isCurrent: () => true,
-      }),
-    })
-    const mounted = mountEditor([extension], inventory)
-
-    mounted.input('embedding:ca')
-    await mounted.flush()
-    expect(document.querySelector('[data-testid="suggestion-option"]')?.textContent).toContain('embedding:cats')
-    expect(supports).not.toHaveBeenCalled()
-    expect(complete).not.toHaveBeenCalled()
-    mounted.key('Enter')
-    expect(mounted.textarea.value).toBe('embedding:cats')
-    expect(supports).not.toHaveBeenCalled()
-
-    mounted.input('plain')
-    await mounted.flush()
-    expect(supports).toHaveBeenCalledTimes(2)
-    expect(complete).toHaveBeenCalledOnce()
-    expect(document.querySelector('[data-testid="suggestion-option"]')?.textContent).toContain('Extension result')
-    mounted.unmount()
-  })
-
-  it('aborts and dismisses live inventory when the caret leaves a recognized token', async () => {
-    let signal!: AbortSignal
-    let resolve!: (names: readonly string[]) => void
-    const inventory = new LiveEmbeddingAndLoraInventoryProvider({
-      capture: () => ({
-        id: 'tab:backend',
-        source: {
-          choices: (_route, options) => {
-            signal = options.signal
-            return new Promise<readonly string[]>((done) => { resolve = done })
-          },
-        },
-        isCurrent: () => true,
-      }),
-    })
-    const mounted = mountEditor([], inventory)
-
-    mounted.input('embedding:ca')
-    expect(document.querySelector('[data-testid="suggestion-surface"]')).toBeNull()
-    mounted.input('ordinary text')
-    expect(signal.aborted).toBe(true)
-    expect(document.querySelector('[data-testid="suggestion-surface"]')).toBeNull()
-    resolve(['cats'])
-    await mounted.flush()
-    expect(document.querySelector('[data-testid="suggestion-surface"]')).toBeNull()
     mounted.unmount()
   })
 
@@ -418,7 +351,6 @@ describe('text editor views and invalid drafts', () => {
   it('offers and commits completions from the single-line view', async () => {
     const mounted = mountEditor(
       [staticExtension([completion('sine', 'sin', 0, 2, 'sin')])],
-      undefined,
       {
         spec: { widgetType: 'STRING', options: { multiline: false } },
         multiline: false,

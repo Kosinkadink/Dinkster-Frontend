@@ -3786,7 +3786,7 @@ function buildSceneWithPrimitives(
           .map((field) => ({ ...field, address: { port: panelKey(field.address.port) },
             spec: { ...field.spec, id: panelKey(field.spec.id) },
             ...(field.looked === undefined ? {} : { looked: Object.fromEntries(Object.entries(field.looked).map(([key, state]) => [key,
-              'call' in state && state.call !== undefined ? { ...state, call: nativeCall(state.call) } : state,
+              state !== undefined && 'call' in state && state.call !== undefined ? { ...state, call: nativeCall(state.call) } : state,
             ])) }),
             ...(field.automatic?.call === undefined ? {} : { automatic: { ...field.automatic, call: nativeCall(field.automatic.call) } }),
             ...(field.automaticIfEmptied?.call === undefined ? {} : { automaticIfEmptied: { ...field.automaticIfEmptied, call: nativeCall(field.automaticIfEmptied.call) } }),

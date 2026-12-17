@@ -509,13 +509,8 @@ function decodeTextCompletionItems(value: unknown, where: string, diags: Diagnos
   return items
 }
 
-function decodeTextCompletions(value: unknown, where: string, diags: Diagnostic[] = []): Pick<WidgetDescriptorSpec, 'textCompletions' | 'completionSources'> {
-  if (!Array.isArray(value)) {
-    if (typeof value !== 'object' || value === null) throw new Error(`${where} must be an object or an array of sources`)
-    const raw = value as Record<string, unknown>
-    checkWidgetFields(raw, ['items'], where, diags)
-    return { textCompletions: { items: decodeTextCompletionItems(raw['items'] ?? [], `${where}.items`, diags) } }
-  }
+function decodeTextCompletions(value: unknown, where: string, diags: Diagnostic[] = []): Pick<WidgetDescriptorSpec, 'completionSources'> {
+  if (!Array.isArray(value)) throw new Error(`${where} must be an array of sources`)
   const openings = new Set<string>()
   const completionSources = value.map((value, index): TextCompletionSourceSpec => {
     const sourceWhere = `${where}[${index}]`
@@ -627,7 +622,7 @@ function validateStrictWidgetDescriptor(descriptor: Record<string, unknown>, whe
         const r = remote as Record<string, unknown>
         checkWidgetFields(r, ['route', 'refreshButton', 'controlAfterRefresh', 'timeoutMs', 'maxRetries', 'refreshMs'], `${where}.remote`, diags)
         if (typeof r['route'] !== 'string' || !/^\/api\/choices\/[A-Za-z0-9._-]+$/.test(r['route'])) {
-          throw new Error(`${where}.remote.route must be /api/choices/{choice_id}`)
+          throw new Error(`${where}.remote.route must name a registered choice source`)
         }
         if (r['refreshButton'] !== undefined && typeof r['refreshButton'] !== 'boolean') {
           throw new Error(`${where}.remote.refreshButton must be a boolean`)
@@ -739,7 +734,7 @@ function validateStrictWidgetDescriptor(descriptor: Record<string, unknown>, whe
       if (descriptor['dynamicPrompts'] !== undefined && typeof descriptor['dynamicPrompts'] !== 'boolean') {
         throw new Error(`${where}.dynamicPrompts must be a boolean`)
       }
-      if (descriptor['completions'] !== undefined && !isLookedWire(descriptor['completions'])) {
+      if (descriptor['completions'] !== undefined) {
         decodeTextCompletions(descriptor['completions'], `${where}.completions`, diags)
       }
       if (
@@ -1300,11 +1295,8 @@ function widgetFor(
           : wireFormulated<string>(descriptor.placeholder, `${nodeType}.${id} widget.placeholder`, 'string')
         if (typeof placeholder === 'string') options['placeholder'] = placeholder
         if (descriptor.dynamicPrompts !== undefined) options['dynamicPrompts'] = descriptor.dynamicPrompts
-        const lookedCompletions = isLookedWire(descriptor.completions)
-          ? wireLookedValue(descriptor.completions, `${nodeType}.${id} widget.completions`)
-          : undefined
         const completions =
-          descriptor.completions === undefined || lookedCompletions !== undefined
+          descriptor.completions === undefined
             ? undefined
             : decodeTextCompletions(descriptor.completions, `${nodeType}.${id} widget.completions`)
         return {
@@ -1312,7 +1304,6 @@ function widgetFor(
           options,
           ...(typeof placeholder === 'object' ? { placeholder } : {}),
           ...completions,
-          ...(lookedCompletions !== undefined ? { looked: { completions: lookedCompletions } } : {}),
           ...(dflt !== undefined ? { default: dflt } : {}),
         }
       } else {
