@@ -1,5 +1,5 @@
 import { BlueprintIcon } from "@dinkster/ui"
-import { assetUrl, classifyLibraryChange, PresenceChannel } from "@dinkster/client"
+import { assetUrl, classifyLibraryChange, PresenceChannel, routeLabel } from "@dinkster/client"
 import { desktopSaveBridge } from "./desktop-bridge.js"
 import { pathsOverlap } from "./adjustment-replay.js"
 import { answerListCountValueEdits } from "./list-count-offers.js"
@@ -3606,12 +3606,6 @@ export class AppState {
     // Each connection needs its own stable client id for both the WS session
     // and submitted prompts. Two URLs can route to the same server.
     const clientId = `${this.backendClientId}:${id}`;
-    // Path-relative base urls (dev proxy) need the ws url built from the page
-    // origin; absolute ones derive it from their own scheme+host.
-    const wsPath = "/api/events";
-    const wsUrl = baseUrl.startsWith("http")
-      ? `${baseUrl.replace(/^http/, "ws")}${wsPath}?clientId=${encodeURIComponent(clientId)}`
-      : `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}${baseUrl}${wsPath}?clientId=${encodeURIComponent(clientId)}`;
     const registry = createSignal<SchemaRegistry | undefined>(undefined);
     const workerCatalog = createSignal<WorkerCatalogState>({
       status: "unsupported",
@@ -3865,7 +3859,6 @@ export class AppState {
         id,
         baseUrl,
         clientId,
-        wsUrl,
         project,
         registryStaticUrl: () =>
           this.settings.get<string>("search.registryUrl"),
@@ -4123,7 +4116,7 @@ export class AppState {
               this.log(
                 "info",
                 label,
-                `engine not ready (${reason}); deferring /api/nodes refresh`,
+                `engine not ready (${reason}); deferring ${routeLabel("catalog", "nodes")} refresh`,
               );
               return;
             }

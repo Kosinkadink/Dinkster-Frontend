@@ -32,6 +32,57 @@ export type EngineArea = keyof EngineTable
 export type SupervisorArea = keyof SupervisorTable
 export type LocalUploadArea = keyof LocalUploadTable
 export type RouteName<A extends RouteArea> = keyof Routes[A] & string
+type RouteIdentity = {
+  [A in RouteArea]: { readonly area: A; readonly name: RouteName<A> }
+}[RouteArea]
+
+/** Label a diagnostic with the declared method and path template. */
+export function routeLabel<A extends RouteArea, N extends RouteName<A>>(
+  area: A,
+  name: N,
+): string {
+  const route = (
+    ROUTES[area] as Readonly<Record<string, { method: string; path: string }>>
+  )[name]!
+  return `${route.method} ${route.path}`
+}
+
+const routeMatchers = Object.entries(ROUTES)
+  .flatMap(([area, routes]) =>
+    Object.entries<{ readonly method: string; readonly path: string }>(
+      routes,
+    ).map(([name, route]) => ({
+      identity: { area, name } as RouteIdentity,
+      method: route.method,
+      // Prefer static routes over parameter routes that can also match them.
+      specificity: route.path.replace(/\{[^}]+\}/g, '').length,
+      pattern: new RegExp(
+        `^${route.path
+          .split(/(\{[^}]+\})/)
+          .map((part) => {
+            const parameter = /^\{[^}:]+(?::(.*))?\}$/.exec(part)
+            return parameter
+              ? `(?:${parameter[1] ?? '[^/]+'})`
+              : part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+          })
+          .join('')}$`,
+      ),
+    })),
+  )
+  .sort((a, b) => b.specificity - a.specificity)
+
+/** Identify a concrete request pathname without repeating route prefixes. */
+export function matchRoute(
+  method: string,
+  pathname: string,
+): RouteIdentity | undefined {
+  return routeMatchers.find(
+    (route) =>
+      route.method === (method === 'HEAD' ? 'GET' : method) &&
+      route.pattern.test(pathname),
+  )?.identity
+}
+
 type RoutePath<
   A extends RouteArea,
   N extends RouteName<A>,
