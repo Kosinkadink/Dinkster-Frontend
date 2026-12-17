@@ -94,6 +94,8 @@ export function createVideoTransport(options: {
   readonly playback: Accessor<VideoPlaybackState | undefined>
   /** Incoming frame indexes or seconds, start inclusive and end exclusive. */
   readonly range?: Accessor<{ readonly start: number; readonly end: number; readonly unit?: 'frames' | 'seconds' } | undefined>
+  /** Native-only seconds while editing an interval; exact bounds resolve after release. */
+  readonly previewRange?: Accessor<{ readonly start: number; readonly end: number } | undefined>
   readonly autoplay?: Accessor<boolean>
   /** Full incoming timeline and matching audio, before this editor's local kept interval. */
   readonly resolvePlayback?: (source: VideoTransportSource, signal: AbortSignal) => Promise<VideoPlayableSource>
@@ -236,16 +238,21 @@ export function createVideoTransport(options: {
       } else void inspect(clamp(frame() + delta))
     }
     seekTime = (time) => { pause(); void inspect(`${time}s`) }
+    const nativeBounds = () => {
+      const preview = options.previewRange?.()
+      return preview ? { start: preview.start, last: Math.max(preview.start, preview.end - 1e-6) }
+        : { start: timedRange?.start ?? bounds().start / source.fps,
+          last: timedRange?.last ?? Math.max(bounds().start, bounds().end - 1) / source.fps }
+    }
     scrubTime = (value) => {
       pause()
       inspectionRequest?.abort()
       inspected = undefined
       setPending(false)
-      const lower = timedRange?.start ?? bounds().start / source.fps
-      const upper = timedRange?.last ?? Math.max(bounds().start, bounds().end - 1) / source.fps
+      const { start: lower, last: upper } = nativeBounds()
       const at = Math.max(lower, Math.min(upper, value))
       if (element.readyState >= 1) element.currentTime = at
-      setFrame(clamp(at * source.fps))
+      setFrame(options.previewRange?.() ? Math.floor(at * source.fps) : clamp(at * source.fps))
       setPosition(at)
       setAtFirst(at <= lower); setAtLast(at >= upper)
       remember()
@@ -313,6 +320,14 @@ export function createVideoTransport(options: {
     }
     const sync = (timestamp = element.currentTime) => {
       if (closed || loading || element.seeking || inspected !== undefined || source.inspection?.canSelectFrame && timedRange === undefined) return
+      if (options.previewRange?.()) {
+        const { start, last } = nativeBounds()
+        setPosition(Math.max(start, Math.min(last, timestamp)))
+        setFrame(Math.floor(position() * source.fps))
+        setAtFirst(position() <= start); setAtLast(position() >= last)
+        remember()
+        return
+      }
       if (playable !== undefined || source.frames === undefined) {
         // Media timestamps round to microseconds; a frame boundary must not seek back to itself.
         const at = Math.floor((timestamp + 1e-6) * rate()), { start, end } = bounds()

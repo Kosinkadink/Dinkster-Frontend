@@ -38,7 +38,8 @@ const number = (value: Json | undefined) => typeof value === 'number' && Number.
 const RECTANGLE = ['x', 'y', 'width', 'height'] as const
 const EDGES = ['left', 'top', 'right', 'bottom'] as const
 
-function createEditorVideo(props: MediaSpaceProps, range?: () => { start: number; end: number; unit?: 'seconds' | 'frames' }) {
+function createEditorVideo(props: MediaSpaceProps, range?: () => { start: number; end: number; unit?: 'seconds' | 'frames' },
+  previewRange?: () => { start: number; end: number } | undefined) {
   const source = createMemo<VideoTransportSource | undefined>(() => {
     const incoming = props.source
     if (!incoming?.video || incoming.still || !incoming.sourceFps || !incoming.media.fps) return undefined
@@ -48,6 +49,7 @@ function createEditorVideo(props: MediaSpaceProps, range?: () => { start: number
       ...(incoming.media.frames === undefined ? {} : { frames: incoming.media.frames }) }
   })
   const transport = createVideoTransport({ source, playback: () => props.playback, ...(range ? { range } : {}),
+    ...(previewRange ? { previewRange } : {}),
     resolvePlayback: (_source, signal) => {
       const resolve = props.source?.resolvePlayback
       return resolve ? resolve(signal) : Promise.reject(new Error('Incoming video playback is unavailable'))
@@ -202,7 +204,10 @@ export function TrimSpace(props: MediaSpaceProps) {
   // Resolve exact range boundaries once after release, never on each drag tick.
   const range = createMemo(() => ({ start: released()?.start ?? start() ?? 0, end: released()?.end ?? end() ?? 0,
     unit: frames() ? 'frames' as const : 'seconds' as const }))
-  const video = createEditorVideo(props, range)
+  const video = createEditorVideo(props, range, () => {
+    const moved = draft(), scale = frames() ? fps()! : 1
+    return moved ? { start: moved.start / scale, end: moved.end / scale } : undefined
+  })
   const frameIndex = video.transport.frame
   const failed = () => pictureFailed() || video.transport.error() !== undefined
   const draftValues = createMemo(() => {
@@ -258,7 +263,11 @@ export function TrimSpace(props: MediaSpaceProps) {
           scrub(preview)
         }} onEnd={(cancelled) => {
           const moved = draft()
-          if (!moved || cancelled || fixed()) { setDraft(undefined); return }
+          if (!moved || cancelled || fixed()) {
+            setDraft(undefined)
+            if (moved) video.transport.seekTime(video.transport.position())
+            return
+          }
           setReleased(moved)
           setDraft(undefined)
           const accepted = props.commit(draftValues()!)

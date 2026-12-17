@@ -149,6 +149,54 @@ it('writes the visible trim duration even when the end reaches the source end', 
   expect(written).toEqual({ start_time: 0.35, duration: 5.65 })
 })
 
+it('previews both outward trim edges natively and restores committed bounds on cancellation', async () => {
+  let native!: HTMLMediaElement
+  vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(function (this: HTMLMediaElement) {
+    if (!this.getAttribute('src')) return
+    native = this
+    Object.defineProperties(this, {
+      duration: { configurable: true, value: 2 }, readyState: { configurable: true, value: 2 },
+    })
+    this.dispatchEvent(new Event('loadedmetadata'))
+  })
+  vi.spyOn(HTMLImageElement.prototype, 'decode').mockResolvedValue(undefined)
+  let reads = 0, commits = 0
+  const inspection = fileVideoInspection({ fps: 24, frames: 48, duration: 2 }, {
+    url: '/source/video', fetch: async (url) => {
+      reads++
+      const selector = new URL(url, 'http://engine').searchParams.get('frame')!
+      const index = Math.max(0, Math.min(47, selector.endsWith('s') ? Math.floor(parseFloat(selector) * 24) : Number(selector)))
+      return new Response(new Uint8Array([index]), { headers: {
+        'Content-Type': 'image/png', 'X-Dinkster-Frame-Index': String(index), 'X-Dinkster-Frame-Time': String(index / 24),
+      } })
+    },
+  })!
+  const element = root()
+  dispose = render(() => <TrimSpace source={{ ...source, video: true, src: '/source.mp4', duration: 2, count: 48, inspection }}
+    field={(part) => part === 'start_time' ? 0.25 : 1.25} choice={() => 'time'} fixed={() => false}
+    commit={() => { commits++ }} />, element)
+  const position = () => Number(element.querySelector('[aria-label="Video position"]')!.getAttribute('aria-valuenow'))
+  await vi.waitFor(() => expect(position()).toBe(0.25))
+  for (const [handle, origin, target, expected] of [['end', 750, 900, 1.75], ['start', 125, 50, 0.0833333333]] as const) {
+    const before = reads
+    drag(element, `[data-handle="${handle}"]`, [origin, 10], [target, 10], () => {
+      expect(native.currentTime).toBeCloseTo(expected)
+      native.dispatchEvent(new Event('seeked'))
+      native.dispatchEvent(new Event('timeupdate'))
+      expect(position()).toBeCloseTo(expected)
+      expect(reads).toBe(before)
+    }, true)
+    await vi.waitFor(() => expect(position()).toBeCloseTo(handle === 'end' ? 35 / 24 : 0.25))
+    expect(commits).toBe(0)
+  }
+  // Ordinary playhead scrubbing still stays within the kept interval.
+  drag(element, '[data-handle="seek"]', [125, 10], [1000, 10], () => {
+    expect(native.currentTime).toBeCloseTo(35 / 24)
+    expect(position()).toBeCloseTo(35 / 24)
+  })
+  await vi.waitFor(() => expect(position()).toBeCloseTo(35 / 24))
+})
+
 it('keeps the released trim range until acceptance, including a cancelled following drag, then follows Undo', async () => {
   const [values, setValues] = createSignal<Record<string, number>>({ start_time: 0, duration: 0 })
   let accept!: () => void
