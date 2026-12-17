@@ -11721,7 +11721,7 @@ export class AppState {
       this.problems.report(tab.id, [
         diag("error", "validation", "library.saveFailed", detail),
       ]);
-      if (!(e instanceof RequestFailure && isLibraryErrorCode(e.code))) {
+      if (!(e instanceof RequestFailure && (isLibraryErrorCode(e.code) || isLibraryPauseError(e)))) {
         this.showTransientStatus(
           failureMessage(
             e,
