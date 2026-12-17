@@ -20,6 +20,7 @@ import { ProductEmptyState } from './ProductSurfaces.js'
 import { ProductSelect, ProductScrollbar } from '@dinkster/ui'
 import { ProductButton, ProductTextArea } from './ProductControls.js'
 import { useAppMessage } from './locale.js'
+import { failureMessage } from './request-failure.js'
 
 interface RuntimeGlslState {
   readonly state: GlslShaderState
@@ -140,7 +141,7 @@ export function GlslEditor(props: {
       if (!disposed && generation === decodeGeneration) setImages(Object.fromEntries(entries))
     }).catch((error: unknown) => {
       if (!disposed && generation === decodeGeneration) {
-        setResult({ ok: false, diagnostics: [error instanceof Error ? error.message : String(error)] })
+        setResult({ ok: false, diagnostics: [failureMessage(error, message('assets.picker.previewFailed'))] })
       }
     })
   })

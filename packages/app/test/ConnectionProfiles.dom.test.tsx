@@ -75,7 +75,7 @@ describe('Backend saved connections', () => {
       'connectionProfiles.action.removeAriaLabel': '[Profil entfernen: {name}]',
       'connectionProfiles.action.saveToken': '[Token speichern]',
       'connectionProfiles.badge.tokenInKeychain': '[Token im Schlusselbund]',
-      'connectionProfiles.error.clearToken': '[Token nicht geloscht: {error}]',
+      'connectionProfiles.error.clearToken': '[Token nicht geloscht]',
       'connectionProfiles.label.accessTokenFor': '[Zugriffstoken fur {name}]',
       'backendsPanel.title': '[Backend connections]',
       'backendsPanel.aria.actions': '[Actions for {backend}]',
@@ -98,7 +98,7 @@ describe('Backend saved connections', () => {
     ;(root.querySelector('[data-testid="profile-token-clear"]') as HTMLButtonElement).click()
     await flush()
     expect(root.querySelector('[data-testid="backends-panel"]')?.getAttribute('aria-label')).toBe('Machines')
-    expect(root.querySelector('[role="alert"]')?.textContent?.trim()).toBe('The token was not cleared: keychain locked')
+    expect(root.querySelector('[role="alert"]')?.textContent?.trim()).toBe('The token was not cleared.')
 
     setLocale('de-DE')
 
@@ -108,7 +108,7 @@ describe('Backend saved connections', () => {
     expect(root.querySelector('[data-testid="profile-token-save"]')?.textContent?.trim()).toBe('[Token speichern]')
     expect(root.querySelector('.connection-profile-token-editor label')?.textContent).toContain('[Zugriffstoken fur Studio source]')
     expect(profileRow(root).querySelector('[aria-haspopup="menu"]')?.getAttribute('aria-label')).toBe('[Actions for Studio source]')
-    expect(root.querySelector('[role="alert"]')?.textContent?.trim()).toBe('[Token nicht geloscht: keychain locked]')
+    expect(root.querySelector('[role="alert"]')?.textContent?.trim()).toBe('[Token nicht geloscht]')
     expect(root.querySelector('[data-connection="https://host:8443"]')?.textContent).toContain('Studio source')
     expect(root.querySelector('[data-connection="https://host:8443"] code')?.textContent).toBe('https://host:8443')
   })
@@ -148,7 +148,7 @@ describe('Backend saved connections', () => {
     await flush()
     expect(listConnectionProfiles()).toEqual([profile])
     expect(root.querySelector('[data-connection="https://host:8443"]')).not.toBeNull()
-    expect(root.querySelector('[role="alert"]')?.textContent).toContain('keychain locked')
+    expect(root.querySelector('[role="alert"]')?.textContent).toContain("'Studio' was not removed; its stored token could not be cleared.")
   })
 
   it('blocks other credential mutations while a removal is pending', async () => {
@@ -195,7 +195,7 @@ describe('Backend saved connections', () => {
     editToken(root)
     ;(root.querySelector('[data-testid="profile-token-clear"]') as HTMLButtonElement).click()
     await flush()
-    expect(root.querySelector('[role="alert"]')?.textContent).toContain('keychain locked')
+    expect(root.querySelector('[role="alert"]')?.textContent).toContain('The token was not cleared.')
     ;(root.querySelector('[data-testid="profile-token-clear"]') as HTMLButtonElement).click()
     await flush()
     expect(root.querySelector('[role="alert"]')).toBeNull()

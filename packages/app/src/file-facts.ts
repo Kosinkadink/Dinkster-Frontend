@@ -16,7 +16,7 @@ import {
   storeKey,
   type StoreTarget,
 } from "./data-invalidation.js";
-import { failureMessage } from "./request-failure.js";
+import { failureMessage, retainFailureDetail } from "./request-failure.js";
 
 type NumericFacts = NonNullable<
   ReturnType<NonNullable<ElaborateOptions["fileFacts"]>>
@@ -93,7 +93,9 @@ export class FileFacts {
     if (!this.active) return undefined;
     const entry = this.entries.get(digest);
     if (entry === undefined) return undefined;
-    return entry.hasFacts ? this.stored(digest)?.reason : entry.failedReason;
+    if (!entry.hasFacts) return entry.failedReason;
+    const reason = this.stored(digest)?.reason;
+    return reason ? t("request.fileReadFailed") : reason;
   }
 
   isReading(digest: string): boolean {
@@ -198,6 +200,7 @@ export class FileFacts {
                 typeof source["factsError"] !== "string"
               )
                 throw new Error("The engine returned invalid file facts.");
+              retainFailureDetail(source["factsError"]);
               return {
                 status: "available",
                 facts: Object.freeze(facts),
@@ -216,9 +219,7 @@ export class FileFacts {
             return;
           entry.failedReason = failureMessage(
             error,
-            error instanceof Error
-              ? error.message
-              : t("request.fileReadFailed"),
+            t("request.fileReadFailed"),
           );
         }
         if (this.entries.get(digest) === entry) {

@@ -33,7 +33,7 @@ import { canvasMeasures } from './canvas-measures.js'
 import { lookupAnswersOf } from './lookup-demand.js'
 import { pastedImageName, readClipboardImage } from './clipboard-image.js'
 import { desktopSaveBridge } from './desktop-bridge.js'
-import { RequestFailure, requestWithDeadline } from '@dinkster/client'
+import { requestWithDeadline } from '@dinkster/client'
 import { failureMessage } from './request-failure.js'
 import { isAssetRef } from './workflow-asset-locations.js'
 
@@ -376,7 +376,7 @@ export function createButtonPresses(app: AppState, surfaces: ButtonSurfaces) {
         })
         report(place, outcome)
       } catch (error) {
-        report(place, { kind: 'failed', warning: true, message: error instanceof RequestFailure ? failureMessage(error, t('request.nothingChanged')) : `Nothing was changed. ${error instanceof Error ? error.message : String(error)}`, skipped: [], notes: [] })
+        report(place, { kind: 'failed', warning: true, message: failureMessage(error, t('request.nothingChanged')), skipped: [], notes: [] })
       } finally {
         running.delete(key)
         // Focused buttons read both the result and whether a press is still running.

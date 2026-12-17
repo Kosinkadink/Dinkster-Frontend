@@ -3,7 +3,7 @@ import Workflow from 'lucide-solid/icons/workflow'
 import Package from 'lucide-solid/icons/package'
 import Eye from 'lucide-solid/icons/eye'
 import X from 'lucide-solid/icons/x'
-import { PackInstallError, RequestFailure, type PackPreparationProgress } from '@dinkster/client'
+import type { PackPreparationProgress } from '@dinkster/client'
 import { ProductErrorBanner, ProductIcon, ProductListRow as ProductWorkflowRow, ProductNotice, ProductScrollbar } from '@dinkster/ui'
 import { PackPreparationStatus } from './PackPreparationStatus.js'
 import type { AppState, ProjectNeedsReview, ProjectPackInstallationReview } from './app-state.js'
@@ -51,7 +51,7 @@ export function ProjectNeedsPrompt(props: { readonly app: AppState; readonly rev
           setError(message('search.installExpired'))
         }, Math.min(result.expiresAt - performance.now(), 2_147_483_647))
       }
-    } catch (cause) { if (!disposed) setError(cause instanceof RequestFailure || cause instanceof PackInstallError ? failureMessage(cause) : cause instanceof Error ? cause.message : String(cause)) }
+    } catch (cause) { if (!disposed) setError(failureMessage(cause)) }
     finally { if (!disposed) { setBusy(false); setPreparing(false) } }
   }
   const enable = async (): Promise<void> => {

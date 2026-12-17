@@ -11,7 +11,7 @@ import { buildAssetMissing, installBuildAssetFailureListeners } from "./shell-ro
 import { dataChanged, attachConnectionInvalidation, invalidateOnCompositionComplete, invalidateOnConnectionLifecycle, invalidateOnSchemaChanged, invalidateStoreDomains } from "./data-invalidation.js"
 import { backendAuthority, engineProvisionalNodesRead, engineSchemasRead } from "./engine-reads.js"
 import { appDiagnostic } from "./locale.js"
-import { appFailure, AppFailureError, failureDiagnostic, failureMessage, schemaLoadFailure, type AppFailure, type AppToastItem, type SchemaFailureReason } from "./request-failure.js"
+import { appFailure, AppFailureError, failureDiagnostic, failureMessage, schemaLoadFailure, subscribeFailureDetails, type AppFailure, type AppToastItem, type SchemaFailureReason } from "./request-failure.js"
 import { createAppPageTabs } from "./app-page-tabs.js"
 import Workflow from "lucide-solid/icons/workflow"
 import { isPageTab, type PageTab } from "./page-tabs.js"
@@ -848,6 +848,9 @@ export class AppState {
           : `${failure.message}: ${failure.serverMessage}`,
       ),
     true,
+  );
+  private readonly unsubscribeFailureDetails = subscribeFailureDetails(
+    (detail) => this.log("error", "Actions", detail),
   );
   /**
    * All connected backends; index 0 is the default (never removable). Most
@@ -2067,6 +2070,7 @@ export class AppState {
     this.unsubscribeRecoveryChanges();
     this.unsubscribePageRecovery();
     this.unsubscribeRequestFailures();
+    this.unsubscribeFailureDetails();
     for (const key of this.advancementPlans.keys()) this.dropAdvancement(key);
     this.modelDownloads.dispose();
     this.pages.dispose();
@@ -8324,7 +8328,7 @@ export class AppState {
               "error",
               "command",
               "command.threw",
-              `${invocation.command}: ${error instanceof Error ? error.message : String(error)}`,
+              failureMessage(error),
             ),
           ],
         };
@@ -8415,7 +8419,7 @@ export class AppState {
             "error",
             "command",
             "command.threw",
-            `${invocation.command}: ${error instanceof Error ? error.message : String(error)}`,
+            failureMessage(error),
           ),
         ];
         reportFailure(diagnostics);
@@ -11892,7 +11896,7 @@ export class AppState {
       throw new Error("the blueprint changed concurrently - rename it again");
     } catch (e) {
       this.showTransientStatus(
-        t("blueprint.renameFailed", { reason: e instanceof Error ? e.message : String(e) }),
+        t("blueprint.renameFailed", { reason: failureMessage(e) }),
       );
       return false;
     }

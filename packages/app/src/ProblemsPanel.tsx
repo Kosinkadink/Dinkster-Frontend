@@ -14,7 +14,7 @@ import { WORKFLOW_PRIORITY_READERS } from './workflow-thread.js'
 import { sameExecutionDocument, WorkflowViewWorker } from './workflow-view-worker.js'
 import { usedSchemasForMap } from './workflow-worker-snapshot.js'
 import { problemBoxViewLines } from './NodeProblemBox.js'
-import { PackInstallError, RequestFailure, type CompatSkip, type PackInferenceUnavailable, type PackInstallPlan, type PackPreparationProgress } from '@dinkster/client'
+import type { CompatSkip, PackInferenceUnavailable, PackInstallPlan, PackPreparationProgress } from '@dinkster/client'
 import { currentGraphId, diagnosticFocusTarget, isReadOnlyTab, viewInstancePath, type AppState, type DiagnosticFocusRequest, type ProjectNeedsReview, type ProjectPackInstallationReview } from './app-state.js'
 import { compilerProblemMessage, groupNodeProblems, type NodeProblemGroup } from './problem-display.js'
 import { useAppMessage, useAppNames } from './locale.js'
@@ -97,8 +97,7 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
     const tab = props.app.activeTab()
     return tab !== undefined && isNativeProjectBackend(props.app.backendForTab(tab).baseUrl, activeProjectId())
   }
-  const installFailure = (error: unknown) => error instanceof Error && !(error instanceof PackInstallError || error instanceof RequestFailure)
-    ? error.message : failureMessage(error)
+  const installFailure = (error: unknown) => failureMessage(error)
   const runDiagnostics = createMemo(() => {
     dependenciesChanged(); comparisonChanged(); props.diagnostics()
     const request = runRequest()

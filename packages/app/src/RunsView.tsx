@@ -65,7 +65,7 @@ import { useSignal } from "./solid-adapter.js";
 import { activateProblem } from "./ProblemsPanel.js";
 import { stoppedRepeats } from "./region-iteration.js";
 import { activeProjectId } from "./projects.js";
-import { useAppMessage } from "./locale.js";
+import { appDiagnostic, useAppMessage } from "./locale.js";
 import {
   ChosenRun,
   RunDetails,
@@ -329,7 +329,7 @@ export function createRunsView(host: RunsViewHost) {
     const [menuMount, setMenuMount] = createSolidSignal<HTMLElement>();
     const reason = (): string | undefined =>
       p.exec.status === "error"
-        ? p.exec.errors.map((error) => error.message).join(" ") || undefined
+        ? message("runs.outputs.failed")
         : undefined;
     const copyDetails = () => copyText(JSON.stringify(p.exec, null, 2));
     const pin = () => {
@@ -666,7 +666,7 @@ export function createRunsView(host: RunsViewHost) {
           errors:
             run.error?.message === undefined
               ? []
-              : [diag("error", "runtime", "history.failed", run.error.message)],
+              : [appDiagnostic("error", "runtime", "history.failed", "runs.outputs.failed", {}, { data: { detail: run.error.message } })],
           jobRef: runId,
           ...(run.sourceDocument === undefined
             ? {}
@@ -825,7 +825,7 @@ export function createRunsView(host: RunsViewHost) {
           : [{ label: message("runs.chosen.submittedBy"), text: attribution }]),
       ];
     };
-    // An interrupted run says when the engine stopped; a failed one says why.
+    // Keep the engine's technical reason in copied details, not the summary.
     const reason = (): string | undefined => {
       const run = record();
       if (run?.state === "interrupted")
@@ -834,7 +834,7 @@ export function createRunsView(host: RunsViewHost) {
             ? "runs.chosen.wasRunning"
             : "runs.chosen.neverStarted",
         );
-      return run?.state === "failed" ? run.error?.message : undefined;
+      return run?.state === "failed" ? message("runs.outputs.failed") : undefined;
     };
     const act = (actionId: "resubmit" | "open" | "delete") => () =>
       libraryEntryAction("runs", p.entry, actionId);
@@ -1329,9 +1329,7 @@ function Outputs(props: {
     if (props.execution.status === "error")
       return {
         state: "error",
-        title: message("runs.outputs.failed", {
-          error: props.execution.errors.map((error) => error.message).join(" "),
-        }),
+        title: message("runs.outputs.failed"),
       };
     if (!provenance().backendAvailable)
       return {

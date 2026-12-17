@@ -382,7 +382,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
       if (live && request === assetPreviewRequest) {
         clearAssetPreview()
         setAssetPreviewFailed(true)
-        if (kind === 'audio') setAssetPreviewReason(failureMessage(error, error instanceof Error ? error.message : message('assets.picker.previewFailed')))
+        if (kind === 'audio') setAssetPreviewReason(failureMessage(error, message('assets.picker.previewFailed')))
       }
     }
   }

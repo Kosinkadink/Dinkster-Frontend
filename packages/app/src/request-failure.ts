@@ -1,4 +1,4 @@
-import { PackSnapshotError, RequestFailure, RuntimeSettingsError, SchemaVersionMismatchError, requestFailureReason } from '@dinkster/client'
+import { PackInstallError, PackSnapshotError, RequestFailure, RuntimeSettingsError, SchemaVersionMismatchError, requestFailureReason } from '@dinkster/client'
 import { diag, t, type Diagnostic, type MessageParams } from '@dinkster/core'
 import { PageLoadError, type ProductToastItem } from '@dinkster/ui'
 import type { AppMessageKey } from './locale.js'
@@ -23,6 +23,27 @@ export class AppFailureError extends Error {
   }
 }
 
+const detailListeners = new Set<(detail: string) => void>()
+const recordedFailures = new WeakSet<Error>()
+
+/** Technical exceptions belong in Log, independently of the translated summary. */
+export function subscribeFailureDetails(listener: (detail: string) => void): () => void {
+  detailListeners.add(listener)
+  return () => { detailListeners.delete(listener) }
+}
+
+export function retainFailureDetail(error: unknown): void {
+  // Transport failures already have their own Log subscription and privacy policy.
+  if (error instanceof RequestFailure || error instanceof RuntimeSettingsError || error instanceof PackInstallError || error instanceof AppFailureError) return
+  if (error instanceof PackSnapshotError) { retainFailureDetail(error.cause); return }
+  if (error instanceof Error) {
+    if (recordedFailures.has(error)) return
+    recordedFailures.add(error)
+  }
+  const detail = error instanceof Error ? error.message : typeof error === 'string' ? error : ''
+  if (detail) for (const listener of detailListeners) listener(detail)
+}
+
 /** Problems keeps the keyed explanation after its owner and dedupe fields are copied. */
 export function failureDiagnostic(failure: AppFailure, code: string, scope = ''): Diagnostic {
   const { cause: _cause, ...display } = failure
@@ -31,6 +52,7 @@ export function failureDiagnostic(failure: AppFailure, code: string, scope = '')
 
 /** Keep application meaning until rendering; transport failures already enter the request Log. */
 export function appFailure(error: unknown, key: AppMessageKey = 'request.failure', params?: MessageParams): AppFailure {
+  retainFailureDetail(error)
   if (error instanceof AppFailureError) return error.failure
   if (error instanceof ProjectNeedsCheckError) return { key: 'projectNeeds.checkFailed', retryable: false, cause: error }
   const request = error instanceof RequestFailure ? error : undefined
@@ -79,6 +101,7 @@ export function pageLoadFailure(error: unknown, sentence: string, accessDeniedSe
 }
 
 export function failureMessage(error: unknown, sentence = t('request.failure')): string {
+  retainFailureDetail(error)
   if (error instanceof ProjectNeedsCheckError) return t('projectNeeds.checkFailed')
   const reason = failureReason(error)
   if (reason === undefined || reason === sentence) return sentence
