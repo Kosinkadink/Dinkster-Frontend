@@ -1688,7 +1688,7 @@ describe('formula properties', () => {
       { kind: 'input', id: 'category', type: type('COMBO'), pin: false, sent: false, widget: { type: 'COMBO', options: ['sd', 'sdxl'] } },
       { kind: 'input', id: 'lora', type: type('COMBO'), widget: { type: 'COMBO', options: lookup('loras', 'category') } },
       { kind: 'input', id: 'frames', type: int, widget: { type: 'NUMBER', min: 0, max: lookup('most', 'category'), step: 4, offset: lookup('start', 'category') } },
-      { kind: 'input', id: 'trigger', type: type('STRING'), widget: { type: 'STRING', completions: lookup('words', 'lora') } },
+      { kind: 'input', id: 'trigger', type: type('STRING'), widget: { type: 'STRING', completions: [{ items: lookup('words', 'lora') }] } },
       { kind: 'note', id: 'count', text: lookup('count', 'category'), unknown: 'Counting...' },
     ] } as never)
     const run = (category: string, held: Record<string, LookupAnswerState> = {}, connectivity = EMPTY_CONNECTIVITY) => {
@@ -1705,7 +1705,7 @@ describe('formula properties', () => {
     expect(first.input('lora').spec.widget!.options).not.toHaveProperty('options')
     expect(first.input('frames').spec.widget!.options).toEqual({ min: 0, step: 4, offsetUnknown: true })
     expect(first.note).toMatchObject({ text: 'Counting...', unknown: true, lookup: { state: 'loading' } })
-    expect(first.input('trigger').looked).toEqual({ completions: { state: 'loading', call: { lookup: 'pack.words', args: ['a.safetensors'] } } })
+    expect(first.input('trigger').looked).toEqual({ 'completion:0': { state: 'loading', call: { lookup: 'pack.words', args: ['a.safetensors'] } } })
 
     // Answers for sd are never shown for sdxl.
     const forSd = { [key('loras', 'sd')]: { state: 'ready', answer: ['old.safetensors'] }, [key('count', 'sd')]: { state: 'ready', answer: '3 LoRAs' } } as const
@@ -1725,9 +1725,11 @@ describe('formula properties', () => {
     expect(ready.input('frames').spec.widget!.options).toEqual({ min: 0, max: 40, step: 4, offset: 2 })
     expect(ready.note).toEqual(expect.objectContaining({ text: '2 LoRAs', lookup: { state: 'stale', call: { lookup: 'pack.count', args: ['sdxl'] }, reason: 'timeout' } }))
     expect(ready.note).not.toHaveProperty('unknown')
-    expect(ready.input('trigger').looked!.completions).toMatchObject({ state: 'ready', refreshing: true })
-    expect(ready.input('trigger').spec.widget!.textCompletions!.items.map((item) => [item.value, item.label, item.detail]))
-      .toEqual([['glow', 'glow', ''], ['mist', 'mist', 'soft']])
+    expect(ready.input('trigger').looked!['completion:0']).toMatchObject({ state: 'ready', refreshing: true })
+    expect(ready.input('trigger').spec.widget!.completionSources![0]!.items).toEqual([
+      { value: 'glow', label: 'glow', insertText: 'glow', detail: '', kind: 'identifier' },
+      { value: 'mist', label: 'mist', insertText: 'mist', detail: 'soft', kind: 'identifier' },
+    ])
 
     // A max below min, a whole-number field given a fraction, or a note given a number is a wrong shape, never repaired.
     const wrong = run('sdxl', {
@@ -1744,7 +1746,7 @@ describe('formula properties', () => {
 
     // A wired argument is not known: nothing is called, and the row names the input it waits for.
     const wired = run('sd', {}, { ...EMPTY_CONNECTIVITY, isInputConnected: (port: string) => port === 'lora' })
-    expect(wired.input('trigger').looked).toEqual({ completions: { state: 'waiting', input: 'lora' } })
+    expect(wired.input('trigger').looked).toEqual({ 'completion:0': { state: 'waiting', input: 'lora' } })
     // Without lookup answers (search, registry previews) lookups are off.
     const off = elaborateInterface(schema!, { values: { category: 'sd' } })
     expect(elabInputsOf(off).find((item) => item.spec.id === 'lora')!.looked).toEqual({ options: { state: 'off' } })

@@ -66,10 +66,9 @@ function isFileFactMissing(entry: StoreEntrySnapshot): boolean {
  */
 const DATA_DOMAINS = {
   // These identities already carry the source attempt, choice authority,
-  // inventory scope, or desktop bridge lifetime. Engine events do not retire them.
+  // or desktop bridge lifetime. Engine events do not retire them.
   "git-refs": { on: [] },
   "remote-choices": { on: [] },
-  "text-inventory": { on: [] },
   "workflow-search": { on: ["reconnect", "library-authority", "library-view", "library-additions"] },
   "collab-sessions": { on: ["reconnect"] },
   "model-presence": { on: ["reconnect", "mounts", "mounts-progress", "library-authority", "library-additions"] },

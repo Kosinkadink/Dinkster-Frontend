@@ -75,7 +75,7 @@ it('does not publish a curve rendition when rewired while the read was pending',
 })
 
 it('opens the complete generated video timeline at rendition pixel size, but leaves a shortened rendition as a still', async () => {
-  let duration = 2
+  let duration = 2.024
   vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => {})
   vi.spyOn(HTMLMediaElement.prototype, 'src', 'set').mockImplementation(function (this: HTMLVideoElement) {
     Object.defineProperties(this, { videoWidth: { value: 640 }, videoHeight: { value: 360 }, duration: { value: duration } })

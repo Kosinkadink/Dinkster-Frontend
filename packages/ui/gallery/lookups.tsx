@@ -338,7 +338,7 @@ function RangeExampleView(props: { example: RangeExample }) {
     const input = elabInputsOf(elaborated).find((item) => item.spec.id === props.example.row)!
     const label = (port: string) => elabInputsOf(elaborated).find((item) => item.spec.id === port)?.spec.displayName ?? port
     const looked = Object.fromEntries(Object.entries(input.looked ?? {}).map(([name, state]) =>
-      [name, state.state === 'waiting' ? { ...state, input: label(state.input) } : state])) as Partial<Record<LookedWidgetField, LookedState>>
+      [name, state?.state === 'waiting' ? { ...state, input: label(state.input) } : state])) as Partial<Record<LookedWidgetField, LookedState>>
     return numberFieldFacts(input.spec.widget!, looked)
   }
   return (

@@ -64,7 +64,8 @@ it("fills a number field lookup in place without moving its facts or changing th
               state: pending() ? "loading" : "worked-out",
               value: 24,
             }),
-            lookups: {
+          },
+          lookups: {
               current: () => ({
                 spec,
                 looked: pending()
@@ -81,7 +82,6 @@ it("fills a number field lookup in place without moving its facts or changing th
                   : {},
               }),
               refresh: () => {},
-            },
           },
         }}
         viewport={() => ({ x: 0, y: 0, scale: 1 })}

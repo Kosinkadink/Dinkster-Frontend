@@ -1,6 +1,0 @@
-{
-  "packages/core/src/extensions/manifest.ts": 1,
-  "packages/core/src/format/schema.ts": 1,
-  "packages/core/src/schema/dinkster-wire.ts": 1,
-  "packages/widgets/src/text-editor-extension.ts": 7
-}

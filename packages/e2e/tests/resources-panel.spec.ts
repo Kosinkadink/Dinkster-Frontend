@@ -104,7 +104,7 @@ test('Resources isolates card residency, preserves refresh focus and releases un
   await typed.fill('7 GB'); await typed.press('Enter')
   expect(writes).toHaveLength(0)
   await backend.getByRole('button', { name: 'Apply', exact: true }).click()
-  await expect(backend.getByRole('alert')).toContainText('Server policy refused the limit.')
+  await expect(backend.getByRole('alert')).toHaveText('Resource settings could not be updated.')
   rejected = false
   await backend.getByRole('button', { name: 'Apply', exact: true }).click()
   await expect.poll(() => writes.length).toBe(2)

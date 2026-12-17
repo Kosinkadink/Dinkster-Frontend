@@ -1,25 +1,26 @@
 // Engine requests go through callRoute in packages/client/src/http-endpoint.ts,
 // which only accepts routes from the engine's route catalog. This check counts
-// the engine path literals (string and template text naming /api/, /memory/,
-// /cache/, /supervisor/, /packs/, /v1/, or /assets) that raw request sites
-// still spell by hand. The allowlist records them per file; a count may only
-// go down, and no file may be added.
-import { readdir, readFile, writeFile } from 'node:fs/promises'
+// engine path literals (string and template text naming /api/, /memory/,
+// /cache/, /supervisor/, /packs/, /v1/, or /assets). Only the narrowly named
+// protocol identities and non-engine services below may spell a path by hand.
+import { readdir, readFile } from 'node:fs/promises'
 import { relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import ts from 'typescript'
 
 const repository = fileURLToPath(new URL('../', import.meta.url))
-const allowlistPath = resolve(
-  repository,
-  'scripts/engine-request-allowlist.json',
-)
-const write = process.argv.includes('--write')
 const generatedFile = 'packages/client/src/http-routes.generated.ts'
 const enginePath =
   /\/(?:api|memory|cache|supervisor|packs|v1)(?:[/?]|$)|\/assets(?:[/?]|$)/u
 
-const NON_ENGINE_PATHS = {
+const PATH_IDENTITIES = {
+  extensionSnapshotModule: {
+    file: 'packages/core/src/extensions/manifest.ts',
+    operation: 'frontendRows',
+    literal: '/api/extension-assets/',
+    reason:
+      'Core validates immutable module identity in a snapshot without importing the client transport',
+  },
   frontendBuildAsset: {
     file: 'packages/app/src/shell-route.ts',
     operation: 'checkBuildAsset404',
@@ -82,7 +83,7 @@ const NON_ENGINE_PATHS = {
   },
 }
 const exceptionCounts = new Map(
-  Object.keys(NON_ENGINE_PATHS).map((name) => [name, 0]),
+  Object.keys(PATH_IDENTITIES).map((name) => [name, 0]),
 )
 
 function operationOf(node) {
@@ -107,7 +108,7 @@ function operationOf(node) {
 
 function nonEnginePath(file, node) {
   const operation = operationOf(node)
-  for (const [name, exception] of Object.entries(NON_ENGINE_PATHS)) {
+  for (const [name, exception] of Object.entries(PATH_IDENTITIES)) {
     if (
       exception.file === file &&
       exception.operation === operation &&
@@ -175,45 +176,21 @@ for (const path of sources) {
   if (count > 0) counts.set(rel, count)
 }
 
-const sorted = Object.fromEntries(
-  [...counts.entries()].sort(([a], [b]) => a.localeCompare(b)),
-)
-const allowed = JSON.parse(await readFile(allowlistPath, 'utf8'))
 let failures = 0
 for (const [name, count] of exceptionCounts) {
   if (count !== 1) {
-    const exception = NON_ENGINE_PATHS[name]
+    const exception = PATH_IDENTITIES[name]
     console.error(
-      `${name}: expected one non-engine path in ${exception.file}:${exception.operation}, found ${count}. ${exception.reason}.`,
+      `${name}: expected one protocol or external path in ${exception.file}:${exception.operation}, found ${count}. ${exception.reason}.`,
     )
     failures += 1
   }
 }
 for (const [path, count] of counts) {
-  const ceiling = allowed[path] ?? 0
-  if (count > ceiling) {
-    console.error(
-      `${path}: ${count} hand-written engine paths (allowed ${ceiling}). Call a declared route with callRoute from packages/client/src/http-endpoint.ts; declare a missing route in the engine first.`,
-    )
-    failures += 1
-  }
+  console.error(
+    `${path}: ${count} hand-written engine paths. Call a declared route with callRoute from packages/client/src/http-endpoint.ts; declare a missing route in the engine first.`,
+  )
+  failures += 1
 }
 if (failures > 0) process.exit(1)
-if (write) {
-  await writeFile(allowlistPath, `${JSON.stringify(sorted, null, 2)}\n`)
-  console.log(`engine requests: wrote ${counts.size} files`)
-} else {
-  for (const [path, ceiling] of Object.entries(allowed)) {
-    const count = counts.get(path) ?? 0
-    if (count < ceiling) {
-      console.error(
-        `${path}: allowlist says ${ceiling}, found ${count}. Run pnpm check:engine-requests:write to lower it.`,
-      )
-      failures += 1
-    }
-  }
-  if (failures > 0) process.exit(1)
-  console.log(
-    `engine requests: ${[...counts.values()].reduce((a, b) => a + b, 0)} hand-written engine paths remain in ${counts.size} files`,
-  )
-}
+console.log('engine requests: no hand-written engine paths')

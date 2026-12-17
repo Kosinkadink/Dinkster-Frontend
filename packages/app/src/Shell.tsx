@@ -25,7 +25,7 @@ import {
   type Accessor,
   type JSX,
 } from "solid-js";
-import { DINKSTER_SCHEMA_WIRE_VERSION, t } from "@dinkster/core";
+import { DINKSTER_SCHEMA_WIRE_VERSION } from "@dinkster/core";
 import {
   probeNoCorsOrigin,
   recordProjectOpened,
@@ -79,6 +79,8 @@ export interface ProjectOpening {
   readonly reason?: string;
   /** The failed row's text, such as "Nightly did not start". */
   readonly failed?: string;
+  /** Home already presented this failure, even if the user has since dismissed it. */
+  readonly reportedByLibrary?: boolean;
   /** Confirmed installation facts require an editor update before another check. */
   readonly requiresEditorUpdate?: boolean;
   readonly showLog?: boolean;
@@ -133,7 +135,6 @@ const nameOf = (installation: ShellInstallation): string =>
   installation.name ??
   installation.root.split(/[\\/]/).filter(Boolean).pop() ??
   installation.root;
-const detailOf = (error: unknown): string => failureReason(error) ?? t("request.failure");
 /** Records that a project opened; a failure never touches the open. Survives leaving the page. */
 const recordOpened = (projectId: string): void => {
   recordProjectOpened(projectId);
@@ -377,17 +378,24 @@ export function Shell(props: {
     await mounting;
   };
 
+  const openingProblem = (error: unknown) => ({
+    reason: failureReason(error) ?? message("request.failure"),
+    reportedByLibrary:
+      error instanceof RequestFailure &&
+      error.serverMessage !== undefined &&
+      error.serverMessage === recovery.libraryError(),
+  });
+
   const failedOpening = (
     opening: ProjectOpening,
     installation: ShellInstallation,
     error: unknown,
   ): ProjectOpening => {
-    const detail = detailOf(error);
     const unanswered =
       error instanceof RequestFailure && error.status === undefined;
     return {
       ...opening,
-      ...(detail ? { reason: detail } : {}),
+      ...openingProblem(error),
       showLog: !unanswered,
       failed: unanswered
         ? message("shell.opening.notAnswering")
@@ -583,12 +591,11 @@ export function Shell(props: {
     } catch (error) {
       if (run !== attempt) return;
       console.warn("Project editor could not open", error);
-      const detail = detailOf(error);
       push({ kind: "projects", newProject: false });
       setOpening({
         projectId,
         line,
-        reason: detail,
+        ...openingProblem(error),
         failed: message("shell.opening.editorFailed"),
       });
       if (!pageShown() || !pageOpaque()) await fadePage(true);
@@ -655,12 +662,11 @@ export function Shell(props: {
             : await recovery.read(() => readProjectInstallation(projectId));
       } catch (error) {
         if (run !== attempt) return;
-        const detail = detailOf(error);
         push({ kind: "projects", newProject: false });
         setOpening({
           projectId,
           line: message("shell.opening.here"),
-          reason: detail,
+          ...openingProblem(error),
           failed: message("shell.opening.editorFailed"),
         });
         if (!pageShown() || !pageOpaque()) await fadePage(true);

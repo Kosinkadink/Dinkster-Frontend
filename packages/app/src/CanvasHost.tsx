@@ -4383,8 +4383,7 @@ export function CanvasHost(props: {
                 (input) => input.spec.id === inputId,
               );
         return node === undefined ||
-          item?.looked === undefined ||
-          item.spec.widget === undefined
+          item?.spec.widget === undefined
           ? undefined
           : { node, item, spec: item.spec.widget };
       };
@@ -4400,9 +4399,9 @@ export function CanvasHost(props: {
               (input) => input.spec.id === port,
             )?.spec.displayName ?? port;
           const looked = Object.fromEntries(
-            Object.entries(found.item.looked!).map(([field, state]) => [
+            Object.entries(found.item.looked ?? {}).map(([field, state]) => [
               field,
-              state.state === "waiting"
+              state?.state === "waiting"
                 ? { ...state, input: label(state.input) }
                 : state,
             ]),
@@ -4411,7 +4410,7 @@ export function CanvasHost(props: {
         },
         refresh: (field) => {
           const found = itemOf();
-          const state = found?.item.looked![field];
+          const state = found?.item.looked?.[field];
           if (
             found === undefined ||
             state === undefined ||
@@ -4502,7 +4501,7 @@ export function CanvasHost(props: {
     createEffect(on(editor, () => showLookups(), { defer: true }));
     // A choice row edited in its row lists the options its lookup gave.
     provideRowListLookups((editor) => {
-      const lookups = editor.editor.ed.inRow?.lookups;
+      const lookups = editor.editor.ed.lookups;
       return lookups === undefined ? undefined : rowListLookupOf(lookups);
     });
     onCleanup(() => {
@@ -11827,9 +11826,7 @@ export function CanvasHost(props: {
               );
               return pin?.wallType ?? pin?.innerType ?? pin?.type;
             })();
-      const rowLookups = inRow
-        ? rowLookupsOf(tab, hit.node.id, hit.row.inputId)
-        : undefined;
+      const rowLookups = rowLookupsOf(tab, hit.node.id, hit.row.inputId);
       const fieldInsetY = tokens.rowGeometry.fieldInsetY;
       const inputItem = schema?.body.find(
         (item) => item.kind === "input" && item.id === hit.row.inputId,
@@ -11911,6 +11908,7 @@ export function CanvasHost(props: {
         viewId: hit.row.viewId,
         ...(hit.row.filePicker === true ? { filePicker: true } : {}),
         ...(widgetKind === undefined ? { anchorSpec: spec } : {}),
+        ...(rowLookups === undefined ? {} : { lookups: rowLookups }),
         // A file row is drawn as its content but stores a file reference.
         declaredType: fileRowLiteralType(hit.row),
         ...(hit.row.sourceFilename !== undefined
@@ -12047,7 +12045,6 @@ export function CanvasHost(props: {
                         );
                       },
                     }),
-                ...(rowLookups === undefined ? {} : { lookups: rowLookups }),
               },
             }
           : {}),
