@@ -2,8 +2,9 @@ import { batch, createEffect, createMemo, createSignal as createSolidSignal, cre
 import { activeLocale, assetMultiSelect, formatByteSize, type CollectionEntry, type CollectionSource, type Json, type JsonObject, type ReadonlySignal } from '@dinkster/core'
 import { ProductFullPath, ProductImage, ProductInlineProblem, ProductLoading, ProductModelList, ProductPanelMessage, ProductPath, ProductProgress, ProductSearchInput, ProductSelect, ProductButton as SharedButton, type ProductModel, ProductScrollbar } from '@dinkster/ui'
 import type { AssetUploadDestination, ModelDownloadJob } from '@dinkster/client'
-import { assetRenditionUrl } from '@dinkster/client'
+import { assetRenditionUrl, uploadAdmission } from '@dinkster/client'
 import { failureMessage, pageLoadFailure } from '../request-failure.js'
+import { useSignal } from '../solid-adapter.js'
 import Check from 'lucide-solid/icons/check'
 import Eraser from 'lucide-solid/icons/eraser'
 import ArrowLeft from 'lucide-solid/icons/arrow-left'
@@ -16,7 +17,7 @@ import RotateCw from 'lucide-solid/icons/rotate-cw'
 import Upload from 'lucide-solid/icons/upload'
 import X from 'lucide-solid/icons/x'
 import { assetCollectionSource, assetEntryOf, assetEntryPickable, assetItemOf } from '../asset-browser/collection-adapter.js'
-import { assetSourcesStatus, assetUploadPolicy, committableAssetRef, mediaKindForAccept, VIEW_PREFERENCE_KEY } from '../asset-browser/helpers.js'
+import { assetSourcesStatus, committableAssetRef, mediaKindForAccept, VIEW_PREFERENCE_KEY } from '../asset-browser/helpers.js'
 import { importAssetFile } from '../asset-browser/import-file.js'
 import { mountAssetSource, normalizeMountEntry } from '../asset-browser/mountAssetSource.js'
 import { createAssetSourceDiscovery, createDiscoveryWaiter } from '../asset-browser/asset-source-discovery.js'
@@ -128,7 +129,6 @@ export interface AssetFilePickerProps {
   readonly state: Pick<WidgetEditorState, 'spec' | 'declaredType' | 'mergeableTypes' | 'sourceFilename' | 'initial' | 'missingAssetDigest' | 'stagedFile'>
   readonly videoPlayback?: VideoPlaybackMemory | undefined
   readonly backend: () => Backend
-  readonly uploadLimits?: Readonly<Record<string, number>> | null | false
   /** The model downloads of this backend and project, so a version that is not downloaded is listed. */
   readonly downloadJobs?: () => ReadonlySignal<readonly ModelDownloadJob[]> | undefined
   /** The host still owns the selection on the same backend. */
@@ -186,6 +186,9 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
     setConnected(status === 'connected')
   })
   onCleanup(unsubscribeConnection)
+  // The live catalog decides while the picker stays open; byte uploads are refused in the connection too.
+  const uploadLimits = uploadBackend.protocol === 'dinkster' ? useSignal(uploadBackend.connection.uploadLimits) : () => undefined
+  const uploads = (): boolean => uploadAdmission(uploadLimits(), uploadKind).uploads
   const pickerContextCurrent = (): boolean =>
     live && !connectionChanged && props.unchanged() && activeProjectId() === project
   let assetUploadInput: HTMLInputElement | undefined
@@ -246,7 +249,6 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
     (uploadKind === 'media/image' || uploadKind === 'media/audio' || uploadKind === 'media/video')
     ? uploadKind
     : undefined
-  const policy = assetUploadPolicy(uploadKind, props.uploadLimits)
   // The SCALAR MERGE arm specifically (multi-select whose declaration is
   // NOT list-outer): an empty selection cannot commit `[]` there - the
   // declared type is scalar T, and a bare empty array would compile as raw
@@ -457,7 +459,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
     try {
       const result = await importAssetFile(file, {
         baseUrl: backend.baseUrl, connection: backend.connection, accept: assetAccept(), kind: uploadKind,
-        policy, destination: uploadDestination(), current, signal,
+        destination: uploadDestination(), current, signal,
       })
       if (result === undefined) return false
       const { asset: ref } = result
@@ -1104,7 +1106,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
           </Show>
         } files={<Show when={usesLogicalModelSource()} fallback={<FilesColumn />}><ModelsColumn /></Show>}
         picked={<PickedColumn />} />
-      <ProductActionFooter status={<Show when={connected() && policy.uploads && !usesLogicalModelSource() && !recording()}>
+      <ProductActionFooter status={<Show when={connected() && uploads() && !usesLogicalModelSource() && !recording()}>
         <div class="asset-chooser-bring">
           <ProductButton type="button" data-testid="asset-upload-trigger" icon={Upload} ref={(element) => { assetUploadTrigger = element }}
             disabled={assetUploading()} onClick={() => assetUploadInput?.click()}>
@@ -1117,7 +1119,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
       </Show>}>
         <ProductFileInput ref={(element) => { assetUploadInput = element }} multiple={assetMulti}
           accept={assetAccept().join(',')}
-          disabled={assetUploading() || !connected() || !policy.uploads || usesLogicalModelSource()}
+          disabled={assetUploading() || !connected() || !uploads() || usesLogicalModelSource()}
           onCancel={restoreAssetUploadFocus}
           onChange={(event) => {
             const files = Array.from(event.currentTarget.files ?? [])
@@ -1281,7 +1283,6 @@ export const AssetWidgetEditor: Component<WidgetEditorProps> = (props) => {
       </ModalSurface>
     }
     return <AssetPicker state={ed} backend={sourceBackend} current={current} unchanged={unchanged} videoPlayback={props.app.videoPlayback}
-      {...(registry?.uploadLimits === undefined ? {} : { uploadLimits: registry.uploadLimits })}
       {...(quickList === undefined ? {} : { quickList })}
       sourceAuthority={() => { backendTick(); return sourceBackend().scopedClient.remoteChoiceAuthority() }}
       downloadJobs={() => downloadJobs}

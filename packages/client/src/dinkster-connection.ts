@@ -379,6 +379,12 @@ export {
 } from "./dinkster-registry.js";
 import type { ModelsContext } from "./routes/models.js";
 import {
+  admitUpload,
+  uploadAdmission,
+  type UploadAdmission,
+  type UploadLimits,
+} from "./upload-admission.js";
+import {
   clearHistoryApi,
   createLibraryRecordApi,
   deleteHistoryRunApi,
@@ -441,7 +447,17 @@ export class DinksterConnection {
    * artifact contract: prompts are only valid against the registry they
    * compiled with).
    */
-  private registry: SchemaRegistry | undefined;
+  private heldRegistry: SchemaRegistry | undefined;
+  private get registry(): SchemaRegistry | undefined {
+    return this.heldRegistry;
+  }
+  private set registry(registry: SchemaRegistry | undefined) {
+    this.heldRegistry = registry;
+    this.uploadLimitsState.set(registry?.uploadLimits);
+  }
+  private readonly uploadLimitsState = createSignal<UploadLimits>(undefined);
+  /** The live catalog's upload limits; undefined until this connection holds one. */
+  readonly uploadLimits: ReadonlySignal<UploadLimits> = this.uploadLimitsState;
   private schemaBody: string | undefined;
   private decodedSchemas: SchemaRegistry | undefined;
   private lastSchemasEtag: string | undefined;
@@ -2022,8 +2038,14 @@ export class DinksterConnection {
     return requested.map((digest) => assets.get(digest)!);
   }
 
+  /** Whether this engine takes a byte upload of `kind` now, and its cap. */
+  uploadAdmission(kind: string | undefined): UploadAdmission {
+    return uploadAdmission(this.uploadLimitsState.get(), kind);
+  }
+
   private async uploadAssetBytes(
     file: File,
+    kind: string | undefined,
     options: {
       readonly signal?: AbortSignal;
       readonly onProgress?: (progress: AssetUploadProgress) => void;
@@ -2031,11 +2053,15 @@ export class DinksterConnection {
     send: (routes: AssetsRoutes) => Promise<Response>,
   ): Promise<Response> {
     options.signal?.throwIfAborted();
+    // Refuse early so a refused file starts no proof, and again as the bytes
+    // leave, since a catalog can arrive while proof is pending.
+    admitUpload(this.uploadAdmission(kind), kind, file.size);
     const principal = this.principalRequests.signal;
     if (this.localUpload.supported) await this.localUpload.prove();
     principal.throwIfAborted();
     options.signal?.throwIfAborted();
     const fetchFn: FetchLike = (url, init) => {
+      admitUpload(this.uploadAdmission(kind), kind, file.size);
       const headers = new Headers(init?.headers);
       for (const [name, value] of Object.entries(this.localUpload.headers()))
         headers.set(name, value);
@@ -2130,7 +2156,7 @@ export class DinksterConnection {
       ...(options.mount !== undefined ? { mount: options.mount } : {}),
       ...(options.folder !== undefined ? { folder: options.folder } : {}),
     });
-    const res = await this.uploadAssetBytes(file, options, (routes) =>
+    const res = await this.uploadAssetBytes(file, undefined, options, (routes) =>
       routes.upload(file, {
         query: Object.fromEntries(query),
         headers: { "Content-Type": file.type || "application/octet-stream" },
@@ -2243,7 +2269,7 @@ export class DinksterConnection {
     };
     if (options.expectedDigest !== undefined)
       headers["X-Dinkster-Digest"] = options.expectedDigest;
-    const res = await this.uploadAssetBytes(file, options, (routes) =>
+    const res = await this.uploadAssetBytes(file, options.kind, options, (routes) =>
       routes.uploadMedia(file, {
         query: Object.fromEntries(query),
         headers,
@@ -2275,7 +2301,7 @@ export class DinksterConnection {
       scope: options.scope,
       name: options.name,
     });
-    const res = await this.uploadAssetBytes(file, options, (routes) =>
+    const res = await this.uploadAssetBytes(file, "data/latent", options, (routes) =>
       routes.uploadLatent(file, {
         query: Object.fromEntries(query),
         headers: { "Content-Type": "application/x-comfy-latent" },

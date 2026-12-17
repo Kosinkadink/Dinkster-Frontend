@@ -3,7 +3,7 @@
 import { createSignal, Show } from 'solid-js'
 import { render } from 'solid-js/web'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { buildDinksterRegistry, DinksterConnection, RequestFailure } from '@dinkster/client'
+import { admitUpload, buildDinksterRegistry, DinksterConnection, RequestFailure, uploadAdmission, type UploadLimits } from '@dinkster/client'
 import { asConnectionId, createSignal as createCoreSignal, DINKSTER_SCHEMA_WIRE_VERSION, setLocale, type NodeSchema, type Signal } from '@dinkster/core'
 import type { AppState, Tab } from '../src/app-state.js'
 import { focusOnArrival, ProductModalSurface as ModalSurface } from '@dinkster/ui'
@@ -17,6 +17,7 @@ const noDownloads = () => ({ get: () => [], subscribe: () => () => {} })
 
 const assetLocationMethods = {
   principalGeneration: createCoreSignal(0),
+  uploadLimits: createCoreSignal<UploadLimits>(undefined),
   assetUrl: (digest: string) => `/api/assets/${encodeURIComponent(digest)}`,
   fetchAssetLocations: async () => [],
   fetchAssetLocationDetails: async () => [],
@@ -205,7 +206,7 @@ describe('ModalSurface', () => {
           }))
         },
       })
-      Object.assign(connection, assetLocationMethods)
+      Object.assign(connection, { ...assetLocationMethods, uploadLimits: connection.uploadLimits })
       const dispatchTo = vi.fn()
       const app = { modelDownloads: { modelDownloadJobsFor: noDownloads }, backendForTab: () => ({ protocol: 'dinkster', connection }), registryForTab: () => undefined,
         backends: createCoreSignal([{ protocol: 'dinkster', connection }]),
@@ -568,14 +569,11 @@ describe('ASSET widget modal integration', () => {
       Object.assign(mounted.connection, {
         fetchMountSettings: async () => ({ mounts: [imports], mountChangesAllowed: false }),
         fetchMountLocations: async () => ({ mounts: [imports], activeMounts: [imports], importMount: 'imports' }),
-      })
-      const registry = buildDinksterRegistry(asConnectionId('native'), {
-        schemaVersion: DINKSTER_SCHEMA_WIRE_VERSION, nodes: {}, dinkster: { uploadLimits: {
+        uploadLimits: createCoreSignal<UploadLimits>({
           generic: 7 * 1024 * 1024, 'media/image': 9 * 1024 * 1024, 'media/audio': 12 * 1024 * 1024,
           'media/video': 18 * 1024 * 1024, 'media/model3d': 5 * 1024 * 1024, 'data/latent': 15 * 1024 * 1024,
-        } },
+        }),
       })
-      Object.assign(mounted.app, { registryForTab: () => registry })
       const dispose = render(() => <WidgetEditor app={prepareAssetEditorApp(mounted.app, mounted.ed)} ed={mounted.ed}
         viewport={() => ({ x: 0, y: 0, scale: 1 })} onClose={mounted.close} />, mounted.root)
       try {
@@ -589,6 +587,26 @@ describe('ASSET widget modal integration', () => {
         expect(mounted.dispatchTo).not.toHaveBeenCalled()
       } finally { dispose(); delete window.dinksterDesktop }
     }
+  })
+
+  it('follows the live catalog while the chooser is open', async () => {
+    const mounted = catalogAssetEditor('file/binary', undefined, null, false)
+    const limits = createCoreSignal<UploadLimits>(undefined)
+    Object.assign(mounted.connection, { uploadLimits: limits })
+    const dispose = render(() => <WidgetEditor app={prepareAssetEditorApp(mounted.app, mounted.ed)} ed={mounted.ed}
+      viewport={() => ({ x: 0, y: 0, scale: 1 })} onClose={mounted.close} />, mounted.root)
+    const trigger = () => mounted.root.querySelector('[data-testid="asset-upload-trigger"]')
+    const input = () => mounted.root.querySelector<HTMLInputElement>('input[type="file"]')!
+    try {
+      await vi.waitFor(() => expect(trigger()?.textContent).toBe('Upload'))
+      expect(input().disabled).toBe(false)
+      limits.set(false)
+      await vi.waitFor(() => expect(trigger()).toBeNull())
+      expect(input().disabled).toBe(true)
+      limits.set({ generic: 1024 })
+      await vi.waitFor(() => expect(trigger()?.textContent).toBe('Upload'))
+      expect(input().disabled).toBe(false)
+    } finally { dispose() }
   })
 
   it('names the held file under the grid before its page has loaded', async () => {
@@ -1696,9 +1714,11 @@ describe('ASSET widget modal integration', () => {
       virtualPath: '',
     }
     let resolveUpload!: (value: typeof canonical) => void
-    const uploadMediaAsset = vi.fn<(file: File, options: unknown) => Promise<typeof canonical>>(
-      () => new Promise<typeof canonical>((resolve) => { resolveUpload = resolve }),
-    )
+    // Like the connection, refuse what the live limits do not admit before sending.
+    const uploadMediaAsset = vi.fn<(file: File, options: unknown) => Promise<typeof canonical>>((file) => {
+      admitUpload(uploadAdmission(policy, 'media/video'), 'media/video', file.size)
+      return new Promise<typeof canonical>((resolve) => { resolveUpload = resolve })
+    })
     const createObjectUrl = vi.spyOn(URL, 'createObjectURL').mockImplementation((blob) =>
       blob instanceof File ? 'blob:video-upload' : 'blob:downloaded-preview')
     const revokeObjectUrl = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
@@ -1719,7 +1739,7 @@ describe('ASSET widget modal integration', () => {
     }
     const registry = buildDinksterRegistry(asConnectionId('native'), {
       nodes: {},
-      dinkster: { version: 'test', schemaWire: DINKSTER_SCHEMA_WIRE_VERSION, uploadLimits: policy },
+      dinkster: { version: 'test', schemaWire: DINKSTER_SCHEMA_WIRE_VERSION },
     })
     const importFile = vi.fn(async () => {
       if (transport === 'error') throw new Error('/private/source.webm')
@@ -1739,6 +1759,7 @@ describe('ASSET widget modal integration', () => {
         ...assetLocationMethods,
         fetchMountSettings: async () => ({ mounts: [imports], mountChangesAllowed: false }),
         fetchMountLocations: async () => ({ mounts: [imports], activeMounts: [imports], importMount: 'imports' }),
+        uploadLimits: createCoreSignal<UploadLimits>(policy),
         uploadMediaAsset,
         fetchAssetBlob: async () => new Blob([new Uint8Array([1, 2, 3])]),
         listMounts: vi.fn().mockResolvedValue([]),
@@ -1765,8 +1786,8 @@ describe('ASSET widget modal integration', () => {
         Object.defineProperty(input, 'files', { configurable: true, value: [oversized] })
         input.dispatchEvent(new Event('change', { bubbles: true }))
         await vi.waitFor(() => expect(root.querySelector('[data-testid="asset-error"]')?.textContent).toContain(`too-large.webm is ${sizeLabel}. This engine takes videos up to ${label!.replace(' per file', '')}. Its owner can turn on No upload size limit.`))
-        expect(uploadMediaAsset).not.toHaveBeenCalled()
       }
+      uploadMediaAsset.mockClear()
     }
 
     const file = new File(['webm bytes'], 'large.webm', { type: 'video/webm' })

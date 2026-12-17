@@ -15,7 +15,7 @@ it('keeps the requested file in the empty preview and stages an exact-name choic
   const backend = {
     id: 'test', protocol: 'dinkster', baseUrl: 'http://localhost',
     connection: {
-      status: createSignal('connected'), principalGeneration: createSignal(0),
+      status: createSignal('connected'), principalGeneration: createSignal(0), uploadLimits: createSignal(undefined),
       listMounts: async () => [{ id: 'inputs', name: 'Film input', kind: 'media/image', state: 'ready' }],
       listMountEntries: async () => ({ entries: [other, exact] }),
       guessAssets: async () => [{ query: 'old/requested.png', candidates: [{ ...exact, held: true, confidence: 'name', mountId: 'inputs' }] }],
@@ -65,6 +65,7 @@ it('previews selected sounds without autoplay and stops on selection changes and
     connection: {
       status: createSignal('connected'),
       principalGeneration: createSignal(0),
+      uploadLimits: createSignal(undefined),
       listMounts: async () => [{ id: 'sounds', state: 'ready', entryCount: 0, kinds: ['media/audio'] }],
       listMountEntries: async () => ({ entries: [first, second] }),
       fetchAssetBlob: async () => new Blob(['sound']),
@@ -144,6 +145,7 @@ it('draws a stored 3D file as a 3D file when the chooser reopens', async () => {
     connection: {
       status: createSignal('connected'),
       principalGeneration: createSignal(0),
+      uploadLimits: createSignal(undefined),
       listMounts: async () => [{ id: 'inputs', kind: 'media/model3d', state: 'ready' }],
       listMountEntries: async () => ({ entries: [] }),
       fetchAssetBlob: async () => new Blob(['model']),
@@ -177,6 +179,7 @@ it('shows known typed places before slow generic probes finish and reports probe
     connection: {
       status: createSignal('connected'),
       principalGeneration: createSignal(0),
+      uploadLimits: createSignal(undefined),
       listMounts: async () => [
         { id: 'audio-typed', kind: 'media/audio', state: 'ready' },
         ...['input', 'output', 'imports'].map((id) => ({ id, state: 'scanning' })),
@@ -235,6 +238,7 @@ it('ImagePlacePicker shows pending count instead of zero and retries count error
   const connection = {
     status: createSignal('connected'),
     principalGeneration: createSignal(0),
+    uploadLimits: createSignal(undefined),
     listMounts: async () => [{ id: 'inputs', kind: 'media/image', state: 'ready' }],
     listMountEntries: (_mountId: string | undefined, opts?: { limit?: number }) => {
       if (opts?.limit === 1) {

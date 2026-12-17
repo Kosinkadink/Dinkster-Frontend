@@ -19,7 +19,7 @@ import {
   createPageLoad,
   type CanvasCurveStrip,
 } from '@dinkster/ui'
-import { createEffect, createMemo, createSignal, on, onCleanup, Show, untrack, type JSX } from 'solid-js'
+import { createEffect, createMemo, createSignal, on, onCleanup, Show, untrack, type Accessor, type JSX } from 'solid-js'
 import type { ExecutionState, MountSettings } from '@dinkster/client'
 import { placeLabel } from './storage-places.js'
 import { matchesCommandKey, type CommandRegistry, type KeybindingRegistry } from './settings.js'
@@ -587,7 +587,14 @@ export class AudioRecordController {
   private audio: HTMLAudioElement | undefined
   private audioUrl: string | undefined
 
-  constructor(private ports: AudioRecordPorts) {
+  // A signal, so the record control follows a port that comes and goes with the engine's uploads.
+  private readonly portsSignal: Accessor<AudioRecordPorts>
+  private readonly setPortsSignal: (ports: AudioRecordPorts) => void
+
+  constructor(ports: AudioRecordPorts) {
+    const [current, setCurrent] = createSignal(ports, { equals: false })
+    this.portsSignal = current
+    this.setPortsSignal = (next) => setCurrent(() => next)
     ;[this.status, this.setStatus] = createSignal<AudioRecordStatus>('idle')
     ;[this.seconds, this.setSeconds] = createSignal(0)
     ;[this.bytes, this.setBytes] = createSignal(0)
@@ -608,7 +615,11 @@ export class AudioRecordController {
 
   /** The host's latest ports: the node's value is written where it is now. */
   setPorts(ports: AudioRecordPorts): void {
-    this.ports = ports
+    this.setPortsSignal(ports)
+  }
+
+  private get ports(): AudioRecordPorts {
+    return this.portsSignal()
   }
 
   get canUpload(): boolean {
@@ -909,12 +920,12 @@ export function AudioRecordSpace(props: { readonly controller: AudioRecordContro
           </Show>
         }>
           <CanvasEditorNote tone="warning" details={{ label: message('runs.details'), title: message('audioRecordWidget.native') }}>
-            {message('inNodeEditor.nativeShort')}
+            {message('inNodeEditor.noUploadsShort')}
           </CanvasEditorNote>
         </Show>
       }>
         <CanvasEditorNote tone="problem" details={{ label: message('runs.details'), title: message(`inNodeAudio.problem.${shown()}`),
-          body: [recorder.error(), ...(!recorder.canUpload ? [message('audioRecordWidget.native')] : [])].filter(Boolean).join('\n') }}>
+          body: [recorder.error(), ...(!recorder.canUpload ? [message('audioRecordWidget.native')] : [])].filter((text) => text && text !== message(`inNodeAudio.problem.${shown()}`)).join('\n') }}>
           {problemText()}
         </CanvasEditorNote>
       </Show>
@@ -1240,8 +1251,8 @@ export function WebcamSpace(props: {
   const pictureHasContent = () => live() ? videoReady() : pictureMessage() === undefined && camera() !== 'starting' && shown() !== undefined
   const problemNote = () => <CanvasEditorNote tone={error() === undefined ? 'warning' : 'problem'} details={{ label: message('runs.details'),
     title: message(error() === undefined ? 'inNodeWebcam.native' : camera() === 'error' ? 'inNodeWebcam.unavailableTitle' : 'inNodeWebcam.captureFailedTitle'),
-    ...(error() === undefined ? {} : { body: [error(), ...(props.ports.upload === undefined ? [message('inNodeWebcam.native')] : [])].join('\n') }) }}>
-    {message(error() === undefined ? 'inNodeEditor.nativeShort' : camera() === 'error' ? 'inNodeWebcam.unavailableShort' : 'inNodeWebcam.captureFailedShort')}
+    ...(error() === undefined ? {} : { body: [error(), ...(props.ports.upload === undefined ? [message('inNodeWebcam.native')] : [])].filter((text) => text !== message(camera() === 'error' ? 'inNodeWebcam.unavailableTitle' : 'inNodeWebcam.captureFailedTitle')).join('\n') }) }}>
+    {message(error() === undefined ? 'inNodeEditor.noUploadsShort' : camera() === 'error' ? 'inNodeWebcam.unavailableShort' : 'inNodeWebcam.captureFailedShort')}
   </CanvasEditorNote>
   return (
     <>

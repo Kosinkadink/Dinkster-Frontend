@@ -41,6 +41,7 @@ import {
   promptToDinksterGraph,
   reconcileDinksterExecutions,
   targetsForArtifact,
+  UploadRefusal,
   type FetchLike,
   type WebSocketLike,
 } from "../src/index.js";
@@ -8353,6 +8354,106 @@ describe("workflow library wire", () => {
       }),
     ).rejects.toMatchObject({ status: 403, code: "asset-media-destination-forbidden", serverMessage: "read-only mount" });
     expect(requests).toHaveLength(1);
+  });
+
+  it.each([
+    { state: "unknown", header: undefined, sent: [true, true, true] },
+    { state: "uncapped", header: { uploadLimits: null }, sent: [true, true, true] },
+    { state: "no uploads", header: {}, sent: [false, false, false] },
+    {
+      state: "finite caps",
+      header: {
+        uploadLimits: {
+          generic: 4, "media/image": 8, "media/audio": 4, "media/video": 4, "media/model3d": 4, "data/latent": 2,
+        },
+      },
+      // 5 bytes: over the generic and latent caps, under the image cap.
+      sent: [true, false, false],
+    },
+  ])("byte uploads follow the live catalog's admission ($state)", async ({ header, sent }) => {
+    const body = new File(["12345"], "x.png", { type: "image/png" });
+    const { conn, requests } = submitHarness((url) =>
+      url.includes("/api/nodes")
+        ? jsonResponse(200, currentNodesPayload({ version: "test", ...header }))
+        : jsonResponse(201, { asset: MEDIA_ASSET, kind: "media/image" }),
+    );
+    if (header !== undefined) await conn.fetchSchemas();
+    const uploads = [
+      () => conn.uploadMediaAsset(body, { scope: "local", kind: "media/image", name: "x.png" }),
+      () => conn.uploadNamedAsset(body, { scope: "local", name: "x.png" }),
+      () => conn.uploadLatentAsset(body, { scope: "local", name: "x.latent" }),
+    ];
+    for (const [index, upload] of uploads.entries()) {
+      const before = requests.length;
+      const outcome = await upload().then(() => "sent", (error: unknown) => error);
+      if (sent[index]) {
+        expect(requests.length).toBeGreaterThan(before);
+      } else {
+        expect(outcome).toBeInstanceOf(UploadRefusal);
+        expect((outcome as UploadRefusal).code).toBe(
+          header?.uploadLimits === undefined ? "uploads-unavailable" : "request-entity-too-large",
+        );
+        expect(requests).toHaveLength(before);
+      }
+    }
+  });
+
+  it.each([
+    { state: "no uploads", header: {}, code: "uploads-unavailable" },
+    {
+      state: "a smaller cap",
+      header: { uploadLimits: { generic: 16, "media/image": 4, "media/audio": 16, "media/video": 16, "media/model3d": 16, "data/latent": 16 } },
+      code: "request-entity-too-large",
+    },
+  ])("refuses the bytes when a catalog with $state arrives during upload proof", async ({ header, code }) => {
+    const browser = { location: { origin: "http://localhost:4555" } };
+    Object.assign(browser, { top: browser, self: browser });
+    vi.stubGlobal("window", browser);
+    const deferred = <T,>() => {
+      let resolve!: (value: T) => void;
+      const promise = new Promise<T>((done) => { resolve = done });
+      return { promise, resolve };
+    };
+    const catalogEntered = deferred<void>(), catalog = deferred<Response>();
+    const proofEntered = deferred<void>(), proof = deferred<Response>();
+    let holdCatalog = false;
+    let holdProof = false;
+    const posted: string[] = [];
+    const fetchFn: FetchLike = async (url) => {
+      if (url.includes("/api/nodes")) {
+        if (!holdCatalog) return jsonResponse(200, currentNodesPayload({ version: "test", uploadLimits: null, localUploadProof: true }));
+        catalogEntered.resolve();
+        return catalog.promise;
+      }
+      if (url.endsWith("/local-upload-challenge")) {
+        // A failed proof leaves ordinary policy in force and is tried again.
+        if (!holdProof) return jsonResponse(500, {});
+        proofEntered.resolve();
+        return proof.promise;
+      }
+      posted.push(url);
+      return jsonResponse(201, { asset: MEDIA_ASSET, kind: "media/image" });
+    };
+    const conn = new DinksterConnection({ id: C0, baseUrl: "http://localhost:4555", clientId: "cid", fetchFn });
+    try {
+      await conn.fetchSchemas();
+      holdCatalog = true;
+      const refresh = conn.fetchSchemas();
+      await catalogEntered.promise;
+      // Admitted under the uncapped catalog; the upload then waits on its proof.
+      holdProof = true;
+      const upload = conn.uploadMediaAsset(new File(["12345"], "x.png", { type: "image/png" }), { scope: "local", kind: "media/image", name: "x.png" });
+      await proofEntered.promise;
+      catalog.resolve(jsonResponse(200, currentNodesPayload({ version: "test", ...header })));
+      await refresh;
+      expect(conn.uploadAdmission("media/image")).toEqual(code === "uploads-unavailable" ? { uploads: false, maxBytes: undefined } : { uploads: true, maxBytes: 4 });
+      proof.resolve(jsonResponse(403, {}));
+      await expect(upload).rejects.toMatchObject({ name: "UploadRefusal", code });
+      expect(posted).toEqual([]);
+    } finally {
+      conn.disconnect();
+      vi.unstubAllGlobals();
+    }
   });
 
   it("uploadMediaAsset sends a video File directly without reading or copying it in JavaScript", async () => {

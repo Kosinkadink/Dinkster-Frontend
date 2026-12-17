@@ -14,7 +14,7 @@ import { classifyDroppedFile, dropFolderLoader, dropLoader, dropLoaderInvocation
 import { ASSET_DRAG_TYPE, activeAssetDrag, readAssetDrag } from "./asset-browser/drag.js"
 import { importAssetFile } from "./asset-browser/import-file.js"
 import { appFailure, type AppFailure } from "./request-failure.js"
-import { assetUploadPolicy, mediaAcceptsFile } from "./asset-browser/helpers.js"
+import { mediaAcceptsFile } from "./asset-browser/helpers.js"
 import { desktopFileBridge, resolveDroppedAsset } from "./desktop-bridge.js"
 import { activeProjectId } from "./projects.js"
 import { placedSceneItemId, frameOwnerGuard, type WidgetLayoutRow } from "./canvas-host-helpers.js"
@@ -119,15 +119,14 @@ export function createCanvasFileDrop(host: CanvasFileDropHost) {
     tab: Tab,
   ): AppFailure | undefined => {
     if (desktopFileBridge()?.importFile) return undefined;
-    const policy = assetUploadPolicy(
-      kind,
-      props.app.registryForTab(tab)?.uploadLimits,
-    );
-    return policy.maxBytes === undefined || file.size <= policy.maxBytes
+    const backend = props.app.backendForTab(tab);
+    if (backend.protocol !== "dinkster") return undefined;
+    const { maxBytes } = backend.connection.uploadAdmission(kind);
+    return maxBytes === undefined || file.size <= maxBytes
       ? undefined
       : { key: "fileDrop.tooLarge", retryable: false, params: {
           size: formatByteSize(file.size),
-          limit: policy.label ?? formatByteSize(policy.maxBytes),
+          limit: formatByteSize(maxBytes),
         } };
   };
 
@@ -562,10 +561,6 @@ export function createCanvasFileDrop(host: CanvasFileDropHost) {
           connection,
           accept,
           kind,
-          policy: assetUploadPolicy(
-            kind,
-            props.app.registryForTab(tab)?.uploadLimits,
-          ),
           destination:
             folder === undefined
               ? {}

@@ -55,6 +55,7 @@ import { pendingClipboardText, writeClipboardText } from "./clipboard-text.js"
 import { appDiagnostic, useAppMessage } from "./locale.js"
 import { showInactiveKindNotices, showUnusedPinNotices } from "./unused-pin-notices.js"
 import { useSignal } from "./solid-adapter.js"
+import { captureUpload } from "./capture-upload.js"
 import { catalogNodeKey, runSearchAction } from "./universal-search.js"
 import { isNativeTextScopeTarget, matchesCommandKey } from "./settings.js"
 import { bookmarkJumpMode, bookmarkJumpPlan, bookmarkMarkerWorldPoint, bookmarkSaveMode, bookmarkViewFromViewport, bookmarkViewportForView, createCameraAnimator, viewportCenteredOnNode, type BookmarkJumpPlan } from "./bookmark-camera.js"
@@ -14837,6 +14838,7 @@ export function CanvasHost(props: {
             }),
           );
           const recorder = () => {
+            backendsTick();
             const at = valueTarget();
             if (
               at === undefined ||
@@ -14849,16 +14851,7 @@ export function CanvasHost(props: {
             return audioRecorders.get(
               `${at.tab.id}:${at.drawn.graphId}:${at.current.key}`,
               {
-                upload:
-                  native === undefined
-                    ? undefined
-                    : (file, signal) =>
-                        native.uploadMediaAsset(file, {
-                          scope: "local",
-                          kind: "media/audio",
-                          name: file.name,
-                          signal,
-                        }),
+                upload: captureUpload(backend, "media/audio"),
                 fetchBytes:
                   native === undefined
                     ? undefined
@@ -15038,6 +15031,7 @@ export function CanvasHost(props: {
             };
           });
           const webcam = () => {
+            backendsTick();
             const at = valueTarget();
             if (at === undefined || at.current.row.viewId !== "core.webcam")
               return undefined;
@@ -15061,16 +15055,7 @@ export function CanvasHost(props: {
               return typeof value === "number" ? value : 0;
             };
             return {
-              upload:
-                native === undefined
-                  ? undefined
-                  : (file: File, signal: AbortSignal) =>
-                      native.uploadMediaAsset(file, {
-                        scope: "local",
-                        kind: "media/image",
-                        name: file.name,
-                        signal,
-                      }),
+              upload: captureUpload(backend, "media/image"),
               fetchBytes:
                 native === undefined
                   ? undefined
@@ -15084,6 +15069,7 @@ export function CanvasHost(props: {
             };
           };
           const load3d = () => {
+            backendsTick();
             const at = valueTarget();
             if (at === undefined || at.current.row.viewId !== "core.load3d")
               return undefined;
@@ -15133,16 +15119,7 @@ export function CanvasHost(props: {
                     },
                     signal,
                   ),
-                upload:
-                  native === undefined
-                    ? undefined
-                    : (file: File, signal: AbortSignal) =>
-                        native.uploadMediaAsset(file, {
-                          scope: "local",
-                          kind: "media/video",
-                          name: file.name,
-                          signal,
-                        }),
+                upload: captureUpload(backend, "media/video"),
                 commit: at.commit,
                 setSection: (id: string, open: boolean) =>
                   void props.app.dispatchTo(at.tab, {

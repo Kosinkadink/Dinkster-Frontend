@@ -140,7 +140,7 @@ it.each(['recorder', 'webcam', 'load3d'] as const)('opens the full %s failure fr
     details.click()
     const dialog = document.querySelector('[role="dialog"]')!
     expect(dialog).not.toBeNull()
-    expect(dialog.textContent).toContain(editor === 'load3d' ? 'The model could not be shown.' : 'Permission was refused by the browser.')
+    expect(dialog.textContent).not.toContain('Permission was refused by the browser.')
     expect(dialog.querySelector('strong')?.textContent).toBe(
       editor === 'recorder' ? 'The browser was not allowed to use the microphone.' : editor === 'webcam' ? 'The camera could not be started.' : 'The model could not be shown.',
     )

@@ -106,7 +106,6 @@ export function ExposedAssetField(props: {
         <AssetPicker state={{ spec: row.spec!, declaredType: row.item.spec.type, initial: row.value ?? null, label: row.label,
           ...(backend.registry.get()?.mergeableTypes === undefined ? {} : { mergeableTypes: backend.registry.get()!.mergeableTypes! }) }}
           backend={() => backend} current={current} unchanged={unchanged} videoPlayback={props.videoPlayback}
-          {...(backend.registry.get()?.uploadLimits === undefined ? {} : { uploadLimits: backend.registry.get()!.uploadLimits! })}
           sourceAuthority={() => backend.scopedClient.remoteChoiceAuthority()}
           close={close} commitPending={pending} commitError={error}
           commitValue={async (value) => {
