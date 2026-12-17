@@ -18,7 +18,7 @@ import type { CompatSkip, PackInferenceUnavailable, PackInstallPlan, PackPrepara
 import { currentGraphId, diagnosticFocusTarget, isReadOnlyTab, viewInstancePath, type AppState, type DiagnosticFocusRequest, type ProjectNeedsReview, type ProjectPackInstallationReview } from './app-state.js'
 import { compilerProblemMessage, groupNodeProblems, type NodeProblemGroup } from './problem-display.js'
 import { useAppMessage, useAppNames } from './locale.js'
-import { failureMessage, ProjectNeedsCheckError } from './request-failure.js'
+import { AppFailureError, failureMessage, ProjectNeedsCheckError } from './request-failure.js'
 import { ProductButton } from './ProductControls.js'
 import { PackPreparationStatus } from './PackPreparationStatus.js'
 import { ProductActionFooter, ProductNotice } from './ProductForm.js'
@@ -150,7 +150,7 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
         if (install() === request && current()) setProgress(value)
       }, scope)
       if (install() !== request || !current()) return
-      if (performance.now() >= prepared.expiresAt) throw new Error(message('search.installExpired'))
+      if (performance.now() >= prepared.expiresAt) throw new AppFailureError({ key: 'search.installExpired', retryable: false })
       const review: PackInstallReview = { ...request, phase: 'review', prepared, apply: async () => {
         if (install() !== review || !current()) return
         clearTimeout(expiry)
@@ -211,14 +211,14 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
         const version = nodes[0]?.version ?? review?.changes.find((entry) => entry.pack === pack)?.version
           ?? review?.needs.installed.find((entry) => entry.pack === pack)?.version
         if (nodes.length === 0 && version) versions.add(version)
-        if (versions.size !== 1 || !version) throw new Error(message('problems.importedPacks.versionConflict'))
+        if (versions.size !== 1 || !version) throw new AppFailureError({ key: 'problems.importedPacks.versionConflict', retryable: false })
         return { pack, version }
       })
       if (isProjectBackend(backend.baseUrl, activeProjectId())) {
         await props.app.projectNeeds.checkProjectNeeds(backend, packs, () => install() === request && current())
         if (install() === request && current()) {
           const needs = props.app.projectNeeds.projectNeedsReview.get()
-          if (needs?.backend !== backend || !needs.current()) throw new Error(message('projectNeeds.changed'))
+          if (needs?.backend !== backend || !needs.current()) throw new AppFailureError({ key: 'projectNeeds.changed', retryable: false })
           if (managed) {
             if (needs.changes.length === 0) {
               await props.app.projectNeeds.enableReviewedProjectPacks(needs)
@@ -643,7 +643,7 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
               <Show when={plan().commands}>{(commands) => <div class="dinkster-command-list">
                 <For each={commands()}>{(command) => <ProductCommandBlock value={command} copy={async (text) => {
                   const review = install()
-                  if (!review?.current()) throw new Error(message('projectNeeds.changed'))
+                  if (!review?.current()) throw new AppFailureError({ key: 'projectNeeds.changed', retryable: false })
                   await copyText(text)
                   if (install() === review && review.current()) setInstall({ current: review.current, phase: 'review', plan: plan() })
                 }} />}</For>

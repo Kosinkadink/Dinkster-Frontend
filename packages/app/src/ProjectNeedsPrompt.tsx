@@ -12,7 +12,7 @@ import { ProductButton } from './ProductControls.js'
 import { ProductActionFooter } from './ProductForm.js'
 import { ProductListRow } from './ProductSurfaces.js'
 import { useAppMessage } from './locale.js'
-import { failureMessage, ProjectNeedsCheckError } from './request-failure.js'
+import { AppFailureError, failureMessage, ProjectNeedsCheckError } from './request-failure.js'
 
 export function ProjectNeedsPrompt(props: { readonly app: AppState; readonly review: ProjectNeedsReview }) {
   const message = useAppMessage()
@@ -44,7 +44,7 @@ export function ProjectNeedsPrompt(props: { readonly app: AppState; readonly rev
         if (!disposed) setProgress(value)
       })
       if (!disposed) {
-        if (performance.now() >= result.expiresAt) throw new Error(message('search.installExpired'))
+        if (performance.now() >= result.expiresAt) throw new AppFailureError({ key: 'search.installExpired', retryable: false })
         setPlan(result)
         expiry = setTimeout(() => {
           setPlan(undefined)

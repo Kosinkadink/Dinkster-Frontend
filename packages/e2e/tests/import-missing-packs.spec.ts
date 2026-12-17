@@ -1,6 +1,8 @@
 import { mkdirSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { expect, nativeTest as test, mockProjectPacks, openRailPanel, waitForWorkspaceReady } from './fixtures.js'
+import english from '../../app/src/locales/en.json' with { type: 'json' }
+import chinese from '../../app/src/locales/zh.json' with { type: 'json' }
 
 test('reviews the same import note for installed and registry replacements without hiding Problems', async ({ page }, info) => {
   let installed = true
@@ -137,6 +139,7 @@ test('reports missing packs and preserves edits as the active registry gains the
   let refuse = true
   let terminal = true
   let slowPreparation = false
+  let preparationFailure: string | undefined
   let preparedResult: unknown
   let progressSequence = 0
   const commands = [
@@ -170,11 +173,14 @@ test('reports missing packs and preserves edits as the active registry gains the
     plans.push(route.request().postDataJSON())
     const prepared = (result: unknown) => {
       preparedResult = result
+      if (preparationFailure) return { preparation: 'import-preparation',
+        state: preparationFailure === 'preparation-cancelled' ? 'cancelled' : 'failed', error: preparationFailure,
+        progress: { sequence: progressSequence++, stage: 'checking-software', completed: 128, total: 256 } }
       return { preparation: 'import-preparation', state: slowPreparation ? 'preparing' : 'ready',
         progress: { sequence: progressSequence++, stage: 'checking-software', completed: 128, total: 256 },
         ...(slowPreparation ? {} : { result }) }
     }
-    return refuse ? route.fulfill({ status: 404, json: { detail: 'Pack installation is not enabled on this host.' } })
+    return refuse ? route.fulfill({ status: 404, body: '404: Not Found' })
       : terminal ? route.fulfill({ json: prepared({ commands, plan: { format: 'dinkster.project-pack-plan/1' },
         review: 'Install dinkster-image@0.0.1\nActivate a new generation on this backend.', expiresInSeconds: 900 }) })
       : route.fulfill({ json: prepared({ confirmation: 'server-confirmation', plan: { format: 'dinkster.plan/1' },
@@ -188,7 +194,9 @@ test('reports missing packs and preserves edits as the active registry gains the
   await page.route('/api/packs/install/apply', async (route) => {
     expect(route.request().postDataJSON()).toEqual({ confirmation: 'server-confirmation' })
     applyCount++
-    if (applyCount === 1) return route.fulfill({ status: 409, json: { detail: 'Plan expired. Review a new plan.' } })
+    if (applyCount === 1) return route.fulfill({ status: 409, json: {
+      error: 'managed-generation-required', message: 'Run packs-plan, review it, then run packs-apply in the terminal.',
+    } })
     await new Promise<void>((resolve) => { releaseApply = resolve })
     installed = true
     return route.fulfill({ json: { generation: 2, activation: { generation: 2, epoch: 2,
@@ -236,6 +244,23 @@ test('reports missing packs and preserves edits as the active registry gains the
   await capture('install-unavailable')
   expect(applyCount).toBe(0)
   refuse = false
+  for (const [code, key] of [
+    ['preparation-stalled', 'packPreparation.stalled'],
+    ['preparation-expired', 'packPreparation.expired'],
+    ['preparation-cancelled', 'packPreparation.cancelled'],
+    ['plan-stale', 'search.installExpired'],
+  ] as const) {
+    preparationFailure = code
+    for (const [locale, catalog] of [['en', english], ['zh', chinese]] as const) {
+      await page.evaluate((locale) => window.__dinksterTest!.app.settings.set('dinkster.locale', locale), locale)
+      await packs.locator('[data-key="pack:dinkster-image"]').getByRole('button').first().click()
+      await expect(report).toContainText(catalog[key])
+      await expect(report).not.toContainText(code)
+      await capture(`install-${code}-${locale}`)
+    }
+  }
+  preparationFailure = undefined
+  await page.evaluate(() => window.__dinksterTest!.app.settings.set('dinkster.locale', 'en'))
   await reviewImage.click()
   await expect(report.getByTestId('pack-install-review')).toContainText('Install dinkster-image@0.0.1')
   await expect(report.getByRole('button', { name: 'Confirm installation' })).toHaveCount(0)
@@ -303,7 +328,7 @@ test('reports missing packs and preserves edits as the active registry gains the
   expect(applyCount).toBe(0)
   await reviewImage.click()
   await report.getByRole('button', { name: 'Confirm installation' }).click()
-  await expect(report).toContainText('Plan expired. Review a new plan.')
+  await expect(report).toContainText(english['packPreparation.terminalRequired'])
   expect(applyCount).toBe(1)
   await capture('install-apply-failed')
   await reviewImage.click()
@@ -314,7 +339,7 @@ test('reports missing packs and preserves edits as the active registry gains the
   releaseApply!()
   await expect(packs.getByTestId('problem-box-line')).toHaveCount(1)
   expect(applyCount).toBe(2)
-  expect(plans).toEqual(Array.from({ length: 6 }, () => ({ packs: [{ pack: 'dinkster-image', version: '0.0.1' }] })))
+  expect(plans).toEqual(Array.from({ length: 14 }, () => ({ packs: [{ pack: 'dinkster-image', version: '0.0.1' }] })))
   expect(await page.evaluate(() => JSON.stringify(window.__dinksterTest!.app.activeTab()!.store.doc))).toBe(edited.document)
   await expect(packs.locator('[data-key="pack:dinkster-sampling"]')).toBeVisible()
   await capture('one-pack-resolved')

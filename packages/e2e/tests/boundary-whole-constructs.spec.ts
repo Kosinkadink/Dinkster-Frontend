@@ -353,7 +353,7 @@ test('entered whole-group file imports reserve space only for their own alias', 
   const response = new Promise<void>((resolve) => { refuse = resolve })
   await page.route('**/api/assets/media?*', async (route) => {
     await response
-    await route.fulfill({ status: 400, json: { error: 'unsupported-media', message: 'Unsupported image' } })
+    await route.fulfill({ status: 415, json: { error: 'unsupported-media', message: 'uploaded bytes are malformed or unsupported' } })
   })
   await page.evaluate(async () => {
     const app = window.__dinksterTest!.app
@@ -423,7 +423,7 @@ test('entered whole-group file imports reserve space only for their own alias', 
   await status.getByRole('button', { name: 'Details', exact: true }).click()
   const details = page.getByRole('dialog', { name: 'File not added', exact: true })
   await expect(details).toBeVisible()
-  await expect(details).toContainText('Unsupported image')
+  await expect(details).toContainText('The file boundary.png is malformed or unsupported.')
   if (proofDir) await page.screenshot({ path: join(proofDir, 'file-import-details.png') })
   await page.keyboard.press('Escape')
   await expect(details).toHaveCount(0)

@@ -270,7 +270,7 @@ function AppViewColorPicker(props: {
       if (accepted) close()
       else setRefusal(message('widgetEditor.commitRefused'))
     } catch (error) {
-      if (live && current === generation) setRefusal(failureMessage(error))
+      if (live && current === generation) setRefusal(failureMessage(error, message('workflow.editRefused')))
     } finally {
       if (live && current === generation) setPending(false)
     }
@@ -929,7 +929,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
       return outcome.ok
     } catch (error) {
       if (live && stillWanted() && owner === commitOwner && activeTab() === tab && tab.store === store) {
-        setError(row.entry, failureMessage(error))
+        setError(row.entry, failureMessage(error, message('workflow.editRefused')))
       }
       return false
     }
@@ -1496,7 +1496,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
         return outcome?.ok === true
       } catch (error) {
         if (stillWanted() && owner === generation && activeTab()?.store === store) {
-          setRefusal(failureMessage(error))
+          setRefusal(failureMessage(error, message('workflow.editRefused')))
         }
         return false
       } finally {

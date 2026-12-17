@@ -58,11 +58,15 @@ export function appFailure(error: unknown, key: AppMessageKey = 'request.failure
   if (error instanceof PackPreparationError) return {
     key: error.code === 'preparation-stalled' ? 'packPreparation.stalled'
       : error.code === 'preparation-expired' ? 'packPreparation.expired'
+      : error.code === 'plan-stale' ? 'search.installExpired'
       : error.code === 'preparation-cancelled' ? 'packPreparation.cancelled' : 'packPreparation.failed',
     retryable: false, cause: error,
   }
+  if (error instanceof PackInstallError && error.body?.['error'] === 'preparation-not-found') return { key: 'search.installExpired', retryable: false, cause: error }
+  if (error instanceof PackInstallError && error.status === 404) return { key: 'packPreparation.unavailable', retryable: false, cause: error }
+  if (error instanceof PackInstallError && error.body?.['error'] === 'managed-generation-required') return { key: 'packPreparation.terminalRequired', retryable: false, cause: error }
   const request = error instanceof RequestFailure ? error : undefined
-  const status = request?.status ?? (error instanceof RuntimeSettingsError ? error.status : undefined)
+  const status = request?.status ?? (error instanceof RuntimeSettingsError || error instanceof PackInstallError ? error.status : undefined)
   const denied = status === 401 || status === 403 || request?.code === 'capability-required'
   const unanswered = request !== undefined && status === undefined || error instanceof Error && error.name === 'TimeoutError'
   const explanation = denied ? 'request.reason.access' : key !== 'request.failure' ? key : unanswered ? 'request.reason.unanswered'
@@ -117,7 +121,7 @@ export function failureMessage(error: unknown, sentence = t('request.failure')):
 
 export function failureReason(error: unknown): string | undefined {
   if (error instanceof AppFailureError) return t(error.failure.key, error.failure.params)
-  if (error instanceof PackPreparationError) return t(appFailure(error).key)
+  if (error instanceof PackPreparationError || error instanceof PackInstallError) return t(appFailure(error).key)
   if (error instanceof SchemaVersionMismatchError) return t('catalog.nodesUnavailable')
   return requestFailureReason(error, {
     unanswered: t('request.reason.unanswered'),

@@ -154,8 +154,14 @@ describe('asset browser helpers', () => {
         destination: { mount: 'imports' }, current: () => true, signal: new AbortController().signal }
       await expect(importAssetFile(source, options)).resolves.toEqual({ asset, existing: false })
       expect(requests).toHaveLength(1)
-      await expect(importAssetFile(new File([new Uint8Array(65)], name), options)).rejects.toThrow('up to 64 B')
-      await expect(importAssetFile(source, { ...options, kind: undefined })).rejects.toThrow('up to 16 B')
+      await expect(importAssetFile(new File([new Uint8Array(65)], name), options)).rejects.toMatchObject({
+        failure: { key: 'assets.import.limitModels', params: { name, size: '65 B', limit: '64 B' } },
+        cause: { code: 'request-entity-too-large', kind: 'media/model3d', size: 65, maxBytes: 64 },
+      })
+      await expect(importAssetFile(source, { ...options, kind: undefined })).rejects.toMatchObject({
+        failure: { key: 'assets.import.limitFiles', params: { name, limit: '16 B' } },
+        cause: { code: 'request-entity-too-large', maxBytes: 16 },
+      })
       expect(requests).toHaveLength(1)
       const leaving = new Event('beforeunload', { cancelable: true })
       window.dispatchEvent(leaving)
