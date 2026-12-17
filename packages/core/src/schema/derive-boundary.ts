@@ -64,10 +64,12 @@ import type {
 import { boundaryButtons, boundaryItems, type BoundaryEntry } from '../format/document.js'
 import { buttonWriteFields } from '../actions/steps.js'
 
-/** Resolves node types and optional backend-declared editor roles. */
+/** Resolves node types and optional backend-declared editor and host roles. */
 export interface SchemaResolver {
   (nodeType: string): NodeSchema | undefined
   readonly forEditorRole?: (role: string) => NodeSchema | undefined
+  /** The served node that holds a host role (`NodeSchema.hostRole`). */
+  readonly forHostRole?: (name: string) => NodeSchema | undefined
   readonly typeDisplayNames?: import('./type-presentation.js').TypeDisplayNames | undefined
   readonly typeAcceptance?: () => import('./type-relations.js').TypeAcceptance | undefined
 }
