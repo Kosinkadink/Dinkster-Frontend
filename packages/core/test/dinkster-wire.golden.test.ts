@@ -47,8 +47,8 @@ describe('Dinkster schema wire', () => {
   })
 
   it('keeps all captured catalog schemas and their recorded-edit input opt-ins', () => {
-    // Captured /api/nodes response from landed engine 0389d51d and nodes 00b54273;
-    // provenance: comfy-vibe-station#2246.
+    // Captured from engine 0389d51d and nodes 00b54273, comfy-vibe-station#2246.
+    // Its math completion declaration uses the source-array wire form.
     const result = parseDinksterNodes(recordedEditsCatalog)
     expect(Object.keys(recordedEditsCatalog.nodes)).toHaveLength(623)
     expect(result.schemas.size).toBe(623)
@@ -408,7 +408,7 @@ describe('Dinkster schema wire', () => {
       { kind: 'input', id: 'lora', type: concrete('COMBO'), widget: { type: 'COMBO', options: lookup('loras_in', 'category') } },
       { kind: 'input', id: 'frames', type: concrete('INT'),
         widget: { type: 'NUMBER', min: 0, max: { formula: 'count * 4' }, step: 4, offset: lookup('frame_start', 'category') } },
-      { kind: 'input', id: 'trigger', type: concrete('STRING'), widget: { type: 'STRING', completions: lookup('words', 'lora') } },
+      { kind: 'input', id: 'trigger', type: concrete('STRING'), widget: { type: 'STRING', completions: [{ items: lookup('words', 'lora') }] } },
     ] } as never)
     expect(diagnostics).toEqual([])
     const [category, lora, frames, trigger] = inputsOf(schema!)
@@ -419,8 +419,7 @@ describe('Dinkster schema wire', () => {
       looked: { max: { formula: 'count * 4' }, offset: { lookup: 'pack.frame_start', args: ['category'] } },
     })
     expect(frames!.widget!.options).not.toHaveProperty('max')
-    expect(trigger!.widget).toMatchObject({ looked: { completions: { lookup: 'pack.words', args: ['lora'] } } })
-    expect(trigger!.widget).not.toHaveProperty('textCompletions')
+    expect(trigger!.widget).toMatchObject({ completionSources: [{ items: { lookup: 'pack.words', args: ['lora'] } }] })
     // The field that is not sent is drawn but never reaches the run.
     const inputs = elabInputsOf(elaborateInterface(schema!, { values: {} }))
     expect(inputs.map((input) => [input.spec.id, input.apiName])).toEqual([
@@ -435,15 +434,11 @@ describe('Dinkster schema wire', () => {
     ] } as never).schema).toBeUndefined()
   })
 
-  it('decodes current completion items and source arrays without dropping source syntax', () => {
+  it('decodes completion sources without dropping syntax and refuses the old wire form', () => {
     const parse = (completions: unknown) => parseDinksterSchema('Prompt', { body: [
       { kind: 'input', id: 'text', type: concrete('STRING'), widget: { type: 'STRING', completions } },
     ] } as never)
     const item = { value: 'sum', label: 'Sum', insertText: 'sum(', detail: 'Sum values', kind: 'identifier' }
-    const current = parse({ items: [item] })
-    expect(current.diagnostics).toEqual([])
-    expect(inputsOf(current.schema!)[0]!.widget!.textCompletions).toEqual({ items: [item] })
-
     const sources = parse([
       { items: [item] },
       { items: { formula: '["Image 1", "Image 2"]' }, opening: '<', prefix: '<', suffix: '>', detail: 'Image slot' },
@@ -456,6 +451,9 @@ describe('Dinkster schema wire', () => {
       { items: { lookup: 'pack.embeddings', args: [] }, opening: 'embedding:', prefix: 'embedding:', suffix: '', detail: 'Embedding' },
     ])
     for (const invalid of [
+      { items: [item] },
+      { formula: '["old"]' },
+      { lookup: 'pack.words', args: [] },
       [{ items: [item] }, { items: [item], opening: '' }],
       [{ items: [item], prefix: false }],
       [{ items: [{ value: false }] }],
@@ -849,8 +847,8 @@ describe('Dinkster schema wire', () => {
     ['COMBO', 'COMBO', { remote: { route: '/api/choices/models', futureHint: true } }, { remote: { route: false } }],
     ['MULTI_COMBO', 'COMBO', { options: [{ value: 'a', futureHint: true }] }, { options: [{ value: false }] }],
     ['MULTI_COMBO', 'COMBO', { remote: { route: '/api/choices/models', futureHint: true } }, { remote: { route: false } }],
-    ['STRING', 'STRING', { completions: { items: [{ value: 'name' }], futureHint: true } }, { completions: { items: false } }],
-    ['STRING', 'STRING', { completions: { items: [{ value: 'name', futureHint: true }] } }, { completions: { items: [{ value: false }] } }],
+    ['STRING', 'STRING', { completions: [{ opening: '', items: [{ value: 'name' }], futureHint: true }] }, { completions: [{ opening: '', items: false }] }],
+    ['STRING', 'STRING', { completions: [{ opening: '', items: [{ value: 'name', futureHint: true }] }] }, { completions: [{ opening: '', items: [{ value: false }] }] }],
   ])('keeps %s widgets with additive nested fields but refuses malformed known fields', (kind, type, additive, malformed) => {
     const parse = (fields: object) => parseDinksterSchema('Additive', { body: [{
       kind: 'input', id: 'choice', type: kind === 'MULTI_COMBO'

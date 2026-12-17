@@ -151,6 +151,8 @@ export interface WidgetEditorState {
   readonly label: string
   /** Effective widget spec. Undefined = the raw JSON fallback editor. */
   readonly spec: WidgetSpec | undefined
+  /** The row's declared lookups as the scene updates, in either editor presentation. */
+  readonly lookups?: RowLookups
   /** Resolved row view, including a user-selected presentation override. */
   readonly viewId?: string
   /** The row's view is edited through the host's file picker (`WidgetView.filePicker`). */
@@ -214,8 +216,6 @@ export interface WidgetEditorState {
     readonly caret?: { readonly x: number; readonly y: number }
     /** Draw the row while its editor shows a popover; false restores the in-row editor. */
     readonly handOff?: (popover?: boolean) => void
-    /** The row's fields worked out by a declared lookup; absent when it declares none. */
-    readonly lookups?: RowLookups
   }
   /** Where a click opened a text box, in client coordinates. */
   readonly caret?: { readonly x: number; readonly y: number }
