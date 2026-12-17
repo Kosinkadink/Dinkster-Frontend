@@ -28,6 +28,14 @@ export interface MountEntriesRequest {
   readonly signal?: AbortSignal
 }
 
+export interface PlaceCountRequest {
+  readonly path: string
+  readonly accept: readonly string[]
+  readonly recursive: boolean
+  readonly atMost: number
+  readonly signal?: AbortSignal
+}
+
 /** Folder authority belongs to this engine and the selected project. */
 export class MountsRoutes implements RouteMethods<'mounts'> {
   constructor(private readonly context: () => MountsContext) {}
@@ -138,6 +146,21 @@ export class MountsRoutes implements RouteMethods<'mounts'> {
     return callRoute(this.context(), 'mounts', 'mountEntries', {
       params: { mountId },
       query: this.entriesQuery(req),
+      ...(req.signal === undefined ? {} : { signal: req.signal }),
+    })
+  }
+
+  /** How many files of `accept` a place holds, counted no further than `atMost`. */
+  placeCount(mountId: string, req: PlaceCountRequest): Promise<Response> {
+    return callRoute(this.context(), 'mounts', 'placeCount', {
+      params: { mountId },
+      query: {
+        project: this.context().project ?? 'default',
+        path: req.path,
+        accept: req.accept,
+        recursive: String(req.recursive),
+        atMost: String(req.atMost),
+      },
       ...(req.signal === undefined ? {} : { signal: req.signal }),
     })
   }

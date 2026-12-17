@@ -8,30 +8,5 @@
     "widgetTypeComparison": 0
   },
   "sites": [],
-  "nodeIdExceptions": [
-    {
-      "kind": "nodeIdLiteral",
-      "path": "packages/app/src/CanvasHost.tsx",
-      "line": 2762,
-      "column": 31,
-      "symbol": "dinkster.image.load_images",
-      "issue": 2054
-    },
-    {
-      "kind": "nodeIdLiteral",
-      "path": "packages/app/src/CanvasHost.tsx",
-      "line": 9879,
-      "column": 29,
-      "symbol": "dinkster.image.load_images",
-      "issue": 2054
-    },
-    {
-      "kind": "nodeIdLiteral",
-      "path": "packages/app/src/CanvasHost.tsx",
-      "line": 9929,
-      "column": 29,
-      "symbol": "dinkster.image.pick_from_batch",
-      "issue": 2054
-    }
-  ]
+  "nodeIdExceptions": []
 }

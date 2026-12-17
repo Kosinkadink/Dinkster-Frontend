@@ -895,6 +895,8 @@ export interface BuildSceneInput {
   readonly listCountFallback?: OccurrenceSolveOptions['fallbackCounts']
   readonly listCountChoices?: import('@dinkster/core').ListCountChoices
   readonly inputFacts?: (place: OccurrencePlace, nodeId: string, path: string) => ReturnType<NonNullable<ElaborateOptions['fileFacts']>>
+  /** `file_count()`: a place's file count from the host, or undefined while it is not known. */
+  readonly placeFileCount?: ElaborateOptions['placeFileCount']
   /** Whether the facts `inputFacts` gave in the last picture still stand without asking or comparing. */
   readonly inputFactsStand?: ((place: OccurrencePlace, nodeId: string, path: string, answer: unknown) => boolean) | undefined
   /** Ephemeral measured result boxes, by visible node and elaborated button id. */
@@ -944,7 +946,7 @@ export interface BuildSceneInput {
 
 /** One answer a node's interface asked for from outside the node. */
 interface KeptRead {
-  readonly name: 'lookup' | 'file' | 'inputFacts' | 'problem' | 'listCount' | 'cardinality' | 'type' | 'upstream'
+  readonly name: 'lookup' | 'file' | 'inputFacts' | 'placeCount' | 'problem' | 'listCount' | 'cardinality' | 'type' | 'upstream'
   readonly args: readonly unknown[]
   readonly answer: unknown
 }
@@ -1087,6 +1089,7 @@ const heldAnswer = (live: SceneLive, nodeId: string, name: KeptRead['name'], arg
     case 'file': return (live.input.fileFacts as ((...all: unknown[]) => unknown) | undefined)?.(...args)
     // Worked out by the caller from the document and the files it knows, so the facts themselves are compared.
     case 'inputFacts': return live.input.inputFacts?.(scenePlace(live.input), nodeId, args[0] as string)
+    case 'placeCount': return (live.input.placeFileCount as ((...all: unknown[]) => unknown) | undefined)?.(...args)
     case 'problem': return (live.input.storedValueProblem as ((...all: unknown[]) => unknown) | undefined)?.(...args)
     case 'listCount': return live.solved.listCountOf(asNodeId(nodeId), 'input', args[0] as string)
     case 'cardinality': return live.solved.incomingCardinalityOf(asNodeId(nodeId), args[0] as string)
@@ -1129,6 +1132,8 @@ const nodeLookups = (live: SceneLive, nodeId: string, asked: KeptReads | undefin
     ...(listCountValues === undefined ? {} : { listCountValues }),
     ...(live.input.inputFacts === undefined ? {} : {
       inputFacts: (path: string) => held('inputFacts', [path]) as ReturnType<NonNullable<BuildSceneInput['inputFacts']>> }),
+    ...(live.input.placeFileCount === undefined ? {} : {
+      placeFileCount: ((...args: unknown[]) => held('placeCount', args)) as NonNullable<BuildSceneInput['placeFileCount']> }),
     incomingCardinality: (path: string, source?: OuterSource) => source === undefined
       ? held('cardinality', [path]) as ReturnType<SceneLive['solved']['incomingCardinalityOf']>
       : far(live.cardinalityFrom(nodeId, path, source)),
@@ -1700,7 +1705,7 @@ function buildSceneWithPrimitives(
     (input.occurrenceView === undefined || [input.occurrenceView.dynamic, input.occurrenceView.values, input.occurrenceView.controllers,
       input.occurrenceView.valueOwners].every((entries) => (entries?.size ?? 0) === 0))
   const provided = JSON.stringify([input.lookupAnswers, input.fileFacts, input.inputFacts, input.storedValueProblem, input.renderVirtualNode,
-    input.listCountEstimateOf].map((provider) => provider !== undefined))
+    input.listCountEstimateOf, input.placeFileCount].map((provider) => provider !== undefined))
   const listCounts = [input.listCountChoices, input.listCountFallback]
   const candidate = keepable ? keeping.prior : undefined
   const prior = candidate !== undefined && candidate.graphId === input.graphId && candidate.keepToken === input.keepToken &&

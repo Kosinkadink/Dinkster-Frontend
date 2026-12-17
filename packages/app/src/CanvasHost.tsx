@@ -12,7 +12,7 @@ import { placeFloatingSurface } from "@dinkster/core/floating-surface"
 import { isCurveValue, isProjectDefaultTarget, isSaveTarget, saveTargetDraft, type CurveValue } from "@dinkster/widgets"
 import { copyText, CanvasEditorNote, CanvasEditorSpace, CanvasFileCopy, createProductMenuPresence, retainedPageValue, retainPageValue, ProductConfirmationDialog, ProductLoading, ProductPointerChoice, ProductRefusal, ProductSecretDialog, ProductTooltip, type CanvasCropBox } from "@dinkster/ui"
 import { secretNamesRead } from "./secret-names.js"
-import { activeLocale, coreCommandRegistry, createTransactionBuilder, executeCommand, defaultValuesOf, initialValuesOf, formatByteProgress, typeProblemWords, cardinalityOf, normalizedComboOptions, initialGroupMembership, remapGroupMembership, buildRerouteIndex, portRefKey, initialDynamicStateOf, ruleProblemRefs, documentResolver, documentNodeResolver, elaborateInterface, primitiveForField, primitiveOf, valueKeyOf, elabOutputsOf, effectiveWidgetDefault, parseTypedLiteralWire, elabInputsOf, lookupAnswerFits, lookupSitesOf, formatReadOnlyWidgetValue, flattenShellRefusalDiagnostic, scopeClosure, parseOccurrenceKey, asPortId, asNodeId, subgraphDefIdOf, graphAtInstancePath, diag, occurrenceDynamicView, occurrencesForView, autoConnectTarget, canonicalJson, semanticDesignTokens, occurrenceKey, jsonSameValue, canonicalTypeIdOf, nodeSearchFields, searchVisibilityOf, isComboWidgetInput, sameEndpoint, serializeSelection, serializeSurfaceSelections, exposedParameters, exposedKey, exposedPreviews, exposedPreviewKey, type AssetRef, type CommandInvocation, type CommandOutcome, type ControllerMode, type AutomaticState, type Diagnostic, type ExternalIncomingStub, type ExecutionScope, type Json, type JsonObject, type MenuActionItem, type MenuTarget, type ResolvedMenuGroup, type NodeSchema, type NodeData, type CompanionSourceMap, type ViewBookmark, type WorkflowDocument, type TypeExpr, widgetLooksOf, widgetRepresentationChoices } from "@dinkster/core"
+import { activeLocale, coreCommandRegistry, createTransactionBuilder, executeCommand, defaultValuesOf, initialValuesOf, formatByteProgress, typeProblemWords, cardinalityOf, normalizedComboOptions, initialGroupMembership, remapGroupMembership, buildRerouteIndex, portRefKey, initialDynamicStateOf, ruleProblemRefs, documentResolver, documentNodeResolver, elaborateInterface, primitiveForField, primitiveOf, valueKeyOf, elabOutputsOf, effectiveWidgetDefault, elabInputsOf, lookupAnswerFits, lookupSitesOf, formatReadOnlyWidgetValue, flattenShellRefusalDiagnostic, scopeClosure, parseOccurrenceKey, asPortId, asNodeId, subgraphDefIdOf, graphAtInstancePath, diag, occurrenceDynamicView, occurrencesForView, autoConnectTarget, canonicalJson, semanticDesignTokens, occurrenceKey, jsonSameValue, canonicalTypeIdOf, nodeSearchFields, searchVisibilityOf, isComboWidgetInput, sameEndpoint, serializeSelection, serializeSurfaceSelections, exposedParameters, exposedKey, exposedPreviews, exposedPreviewKey, type AssetRef, type CommandInvocation, type CommandOutcome, type ControllerMode, type AutomaticState, type Diagnostic, type ExternalIncomingStub, type ExecutionScope, type Json, type JsonObject, type MenuActionItem, type MenuTarget, type ResolvedMenuGroup, type NodeSchema, type NodeData, type CompanionSourceMap, type ViewBookmark, type WorkflowDocument, type TypeExpr, widgetLooksOf, widgetRepresentationChoices } from "@dinkster/core"
 import { ArrowDownToLine, CopyPlus, Film, Image as ImageIcon, Plus, Workflow } from "lucide-solid"
 import Snowflake from "lucide-solid/icons/snowflake"
 import TriangleAlert from "lucide-solid/icons/triangle-alert"
@@ -2718,8 +2718,6 @@ export function CanvasHost(props: {
     const [imagePlaceCounts, setImagePlaceCounts] = createSolidSignal<
       Record<string, Json>
     >({});
-    const [recursiveImagePlaceCounts, setRecursiveImagePlaceCounts] =
-      createSolidSignal<Record<string, Json>>({});
     const [mountsKnown, setMountsKnown] = createSolidSignal(false);
     const [mountReadFailed, setMountReadFailed] = createSolidSignal(false);
     createEffect(() =>
@@ -2751,54 +2749,67 @@ export function CanvasHost(props: {
           before.every((value, index) => value === after[index]),
       },
     );
-    const recursiveImagePlaces = createMemo(
-      () => {
-        sceneVersion();
-        return [
-          ...new Set(
-            renderer
-              .getScene()
-              .nodes.flatMap(({ node }) =>
-                node.type === "dinkster.image.load_images" &&
-                node.values.include_subfolders === true &&
-                typeof node.values.place === "string"
-                  ? [node.values.place]
-                  : [],
-              ),
-          ),
-        ].sort();
-      },
-      undefined,
-      {
-        equals: (before, after) =>
-          before.length === after.length &&
-          before.every((value, index) => value === after[index]),
-      },
-    );
+    // Counts a node's file_count() rules asked for, by place, accepted media
+    // types, subfolders and bound; null while the engine has not answered.
+    let placeCounts = new Map<string, number | null>();
+    let placeCountAbort = new AbortController();
+    const [placeCountGeneration, setPlaceCountGeneration] =
+      createSolidSignal(0);
+    const placeFileCount = (
+      place: string,
+      accept: readonly string[],
+      recursive: boolean,
+      atMost: number,
+    ): number | undefined => {
+      const key = JSON.stringify([place, accept, recursive, atMost]);
+      if (placeCounts.has(key)) return placeCounts.get(key) ?? undefined;
+      const backend = untrack(factsBackend);
+      const match = /^mounts\/([^/]+)(?:\/(.*))?$/.exec(place);
+      if (backend?.protocol !== "dinkster" || match === null) return undefined;
+      placeCounts.set(key, null);
+      const asked = placeCounts;
+      void backend.connection
+        .placeCount(match[1]!, {
+          path: match[2] ?? "",
+          accept,
+          recursive,
+          atMost,
+          signal: placeCountAbort.signal,
+        })
+        .then((count) => {
+          if (asked !== placeCounts || count === undefined) return;
+          placeCounts.set(key, count);
+          setPlaceCountGeneration((generation) => generation + 1);
+        })
+        .catch(() => {});
+      return undefined;
+    };
     createEffect(() => {
       const backend = factsBackend();
       const places = imagePlaces();
-      const recursivePlaces = recursiveImagePlaces();
       const abort = new AbortController();
       setImagePlaceCounts({});
-      setRecursiveImagePlaceCounts({});
+      const forgetPlaceCounts = (): void => {
+        placeCountAbort.abort();
+        placeCountAbort = new AbortController();
+        placeCounts = new Map();
+        setPlaceCountGeneration((generation) => generation + 1);
+      };
+      forgetPlaceCounts();
       if (backend?.protocol !== "dinkster") return;
       let request = 0;
       const read = (): void => {
         const current = ++request;
         setImagePlaceCounts({});
-        setRecursiveImagePlaceCounts({});
-        for (const [place, recursive] of [
-          ...places.map((place) => [place, false] as const),
-          ...recursivePlaces.map((place) => [place, true] as const),
-        ]) {
+        if (current > 1) forgetPlaceCounts();
+        for (const place of places) {
           const match = /^mounts\/([^/]+)(?:\/(.*))?$/.exec(place);
           if (match === null) continue;
           void backend.connection
             .listMountEntries(match[1]!, {
               path: match[2] ?? "",
               kind: "media/image",
-              recursive,
+              recursive: false,
               limit: 1,
               signal: abort.signal,
             })
@@ -2808,12 +2819,8 @@ export function CanvasHost(props: {
                 !abort.signal.aborted &&
                 current === request &&
                 count !== undefined
-              ) {
-                const setCounts = recursive
-                  ? setRecursiveImagePlaceCounts
-                  : setImagePlaceCounts;
-                setCounts((counts) => ({ ...counts, [place]: count }));
-              }
+              )
+                setImagePlaceCounts((counts) => ({ ...counts, [place]: count }));
             })
             .catch(() => {});
         }
@@ -8219,6 +8226,7 @@ export function CanvasHost(props: {
           readonly inputFactsExecution: ExecutionState | undefined;
           readonly lookups: LookupClient | undefined;
           readonly lookupGeneration: number;
+          readonly placeCountGeneration: number;
           readonly keptNumberRows: ReadonlySet<string>;
           readonly buttonNoticeHeights: ReturnType<typeof buttonNoticeHeights>;
           readonly fieldStatus: ReturnType<typeof assetFieldStatusHeights>;
@@ -8507,6 +8515,7 @@ export function CanvasHost(props: {
       const lookups = lookupBackend?.lookups;
       lookupTick();
       const lookupGeneration = lookupBackend?.lookupGeneration.get() ?? 0;
+      const placeCountsSeen = placeCountGeneration();
       const lookupAnswers =
         lookups === undefined ? undefined : lookupAnswersOf(lookups);
       const fileFacts = lookupBackend?.fileFacts.displayRead;
@@ -8534,6 +8543,7 @@ export function CanvasHost(props: {
         previousBuild.inputFactsExecution === inputFactsExecution &&
         previousBuild.lookups === lookups &&
         previousBuild.lookupGeneration === lookupGeneration &&
+        previousBuild.placeCountGeneration === placeCountsSeen &&
         previousBuild.keptNumberRows === keptRows &&
         previousBuild.buttonNoticeHeights === noticeHeights &&
         previousBuild.fieldStatus === fieldStatus &&
@@ -8569,6 +8579,10 @@ export function CanvasHost(props: {
             ...(args as Parameters<NonNullable<typeof lookupAnswers>>),
           );
         if (method === "file") return fileFacts?.(args[0] as string);
+        if (method === "placeCount")
+          return placeFileCount(
+            ...(args as Parameters<typeof placeFileCount>),
+          );
         if (method === "listCount") {
           const [instancePath, node, port] = args as [
             readonly import("@dinkster/core").NodeId[],
@@ -8666,6 +8680,7 @@ export function CanvasHost(props: {
                     inputId: string,
                   ) =>
                     props.app.compilePreviews.inputFactsForTab(tab, at, nodeId, inputId, true),
+                  placeFileCount,
                 }),
             graphId,
             resolve,
@@ -8718,6 +8733,7 @@ export function CanvasHost(props: {
             inputFactsExecution,
             lookups,
             lookupGeneration,
+            placeCountsSeen,
             keptRows,
             noticeHeights,
             fieldStatus,
@@ -8899,6 +8915,7 @@ export function CanvasHost(props: {
         reg === undefined,
         lookupBackend,
         lookupGeneration,
+        placeCountsSeen,
         keptRows,
         waitingForCatalog,
         inputFactsExecution,
@@ -9065,6 +9082,7 @@ export function CanvasHost(props: {
         inputFactsExecution,
         lookups,
         lookupGeneration,
+        placeCountGeneration: placeCountsSeen,
         keptNumberRows: keptRows,
         buttonNoticeHeights: noticeHeights,
         fieldStatus,
@@ -9872,125 +9890,12 @@ export function CanvasHost(props: {
               },
             ),
           );
-      const emptyFolderDiags = isFrozenTab(tab)
-        ? []
-        : scene.nodes.flatMap(({ node, layout }): Diagnostic[] => {
-            if (
-              node.type !== "dinkster.image.load_images" ||
-              node.dynamic?.load_as?.selected !== "batch"
-            )
-              return [];
-            if (
-              companionInputs.get(node.id)?.has("place") ||
-              companionInputs.get(node.id)?.has("start") ||
-              companionInputs.get(node.id)?.has("include_subfolders")
-            )
-              return [];
-            const place = node.values.place;
-            if (typeof place !== "string") return [];
-            const count = (
-              node.values.include_subfolders === true
-                ? recursiveImagePlaceCounts()
-                : imagePlaceCounts()
-            )[place];
-            const start = node.values.start ?? 0;
-            if (
-              typeof count !== "number" ||
-              typeof start !== "number" ||
-              count > start
-            )
-              return [];
-            const text = message("assets.place.emptyBatch");
-            return [
-              diag(
-                "error",
-                "validation",
-                "image.folder.empty",
-                `${layout.title}: ${text}`,
-                {
-                  refs: [
-                    {
-                      graphId: scene.graphId,
-                      nodeId: node.id,
-                      portId: "place",
-                      valueKey: "place",
-                      direction: "input",
-                    },
-                  ],
-                  data: { input: "place", nodeMessage: text },
-                },
-              ),
-            ];
-          });
-      const batchCountDiags = isFrozenTab(tab)
-        ? []
-        : scene.nodes.flatMap(({ node, layout }): Diagnostic[] => {
-            if (
-              node.type !== "dinkster.image.pick_from_batch" ||
-              node.dynamic?.pick?.selected !== "random"
-            )
-              return [];
-            const incoming = companionInputs.get(node.id);
-            const held = (key: string): unknown => {
-              const source = incoming?.get(key);
-              return source === undefined
-                ? node.values[key]
-                : source.kind === "literal"
-                  ? (parseTypedLiteralWire(source.value)?.value ?? source.value)
-                  : undefined;
-            };
-            if (
-              held("skip_missing") === true ||
-              (incoming?.has("skip_missing") &&
-                held("skip_missing") === undefined)
-            )
-              return [];
-            const count =
-              held("pick.count") ??
-              (incoming?.has("pick.count") ? undefined : 1);
-            const size = props.app.compilePreviews.inputFactsForTab(
-              tab,
-              { graphId: scene.graphId, instancePath },
-              node.id,
-              "batch",
-              true,
-            )?.frames;
-            if (
-              typeof count !== "number" ||
-              size === undefined ||
-              count <= size
-            )
-              return [];
-            const text = message("assets.batch.tooManyItems", { count, size });
-            return [
-              diag(
-                "error",
-                "validation",
-                "image.batch.count",
-                `${layout.title}: ${text}`,
-                {
-                  refs: [
-                    {
-                      graphId: scene.graphId,
-                      nodeId: node.id,
-                      portId: "pick.count",
-                      valueKey: "pick.count",
-                      direction: "input",
-                    },
-                  ],
-                  data: { input: "pick.count", nodeMessage: text },
-                },
-              ),
-            ];
-          });
       return [
         ...scene.diagnostics,
         ...widgetDiags,
         ...ruleDiags,
         ...mountDiags,
         ...secretDiags,
-        ...emptyFolderDiags,
-        ...batchCountDiags,
       ].map((diagnostic) => {
         const node =
           diagnostic.anchor?.port?.node ?? diagnostic.refs?.[0]?.nodeId;
@@ -10053,8 +9958,6 @@ export function CanvasHost(props: {
           mountFacts(),
           mountsKnown(),
           mountReadFailed(),
-          imagePlaceCounts(),
-          recursiveImagePlaceCounts(),
         ],
         () => {
           const tab = activeTab();

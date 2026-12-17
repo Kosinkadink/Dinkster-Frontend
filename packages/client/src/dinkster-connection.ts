@@ -31,7 +31,7 @@ import { requestWithDeadline } from "./request-deadline.js";
 import { engineApi, type EngineApi } from "./routes/index.js";
 import { AssetsRoutes, assetUrl } from "./routes/assets.js";
 import { routeFailure, routeLabel } from "./http-endpoint.js";
-import type { MountEntriesRequest } from "./routes/mounts.js";
+import type { MountEntriesRequest, PlaceCountRequest } from "./routes/mounts.js";
 import { registryFetch } from "./registry-fetch.js";
 import { LocalUploadCapabilityController } from "./dinkster-local-upload.js";
 import {
@@ -3109,6 +3109,18 @@ export class DinksterConnection {
       settings.mounts.map((mount) => mount.id),
       id,
     );
+  }
+
+  /**
+   * How many files of the accepted media types a place holds, the files the
+   * node that reads it lists, counted no further than `atMost`. Undefined
+   * while the engine does not know, such as while the mount is still scanned.
+   */
+  async placeCount(mountId: string, req: PlaceCountRequest): Promise<number | undefined> {
+    const payload = (await (await this.api.mounts.placeCount(mountId, req)).json()) as { count?: unknown };
+    return Number.isSafeInteger(payload.count) && (payload.count as number) >= 0
+      ? (payload.count as number)
+      : undefined;
   }
 
   /**
