@@ -290,3 +290,20 @@ export const PERSON_ONLY_ROUTES = [
   'packs.prepare',
   'runtimeSettings.answerSecurity',
 ] as const
+
+// Capabilities enabled by each agent switch, still intersected with token grants.
+// Operate grants no capability: it passes operator checks only while the owner
+// is an operator. Required capabilities and person-only checks still apply.
+export const PERMISSION_CATEGORIES = {
+  edit: ['sessions:write'],
+  execute: ['jobs:cancel', 'jobs:submit', 'secrets:use'],
+  read: ['assets:read', 'cache:read', 'history:read', 'jobs:read', 'memory:read', 'sessions:read', 'settings:read', 'training:read'],
+  assets: ['assets:write'],
+  settings: ['settings:write'],
+  queue: ['queue:control'],
+  operate: [],
+} as const
+
+export type PermissionCategory = keyof typeof PERMISSION_CATEGORIES
+export type PermissionCapability =
+  (typeof PERMISSION_CATEGORIES)[PermissionCategory][number]
