@@ -56,9 +56,16 @@ it('replans a typed folder and never starts the old plan after a refused replan'
   expect(setup.canStart()).toBe(false)
   await setup.start()
   expect(fetch.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(0)
-  fetch.mockImplementationOnce(async () => answer({ plan: { ...plan, id: 'plan-2', root: '/new folder' }, activeJob: null }))
-  await setup.refresh({ root: '/new folder' })
-  expect(setup.plan()?.root).toBe('/new folder')
+  let finish!: (response: Response) => void
+  fetch.mockImplementationOnce(() => new Promise<Response>((resolve) => { finish = resolve }))
+  const recovery = setup.refresh({ root: plan.root })
+  expect(setup.canStart()).toBe(false)
+  await setup.start()
+  expect(fetch.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(0)
+  finish(answer({ plan: { ...plan, id: 'plan-2' }, activeJob: null }))
+  await recovery
+  expect(setup.plan()?.root).toBe(plan.root)
+  expect(setup.error()).toBeUndefined()
   expect(setup.canStart()).toBe(true)
   await setup.start()
   const start = fetch.mock.calls.find(([, init]) => init?.method === 'POST')!

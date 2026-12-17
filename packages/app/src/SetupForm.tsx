@@ -291,7 +291,7 @@ export function SetupForm(props: {
               onChange={(event) => {
                 const root = event.currentTarget.value.trim()
                 setTypedRoot(root)
-                if (!root || root === plan().root) return
+                if (!root || root === plan().root && !setup.page.error()) return
                 setFolderBusy(true)
                 void replanRoot(root).finally(() => setFolderBusy(false))
               }} onKeyDown={(event) => { if (event.key === 'Enter') event.currentTarget.blur() }} />
