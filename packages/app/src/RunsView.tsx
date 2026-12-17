@@ -35,9 +35,11 @@ import {
   type DinksterValuesClient,
   type ExecutionState,
   type ExecutionStatus,
+  type PrincipalSummary,
 } from "@dinkster/client";
 import { failureMessage } from "./request-failure.js";
 import { backendAuthority } from "./engine-reads.js";
+import { dataRead } from "./data-invalidation.js";
 import {
   LIBRARY_SCOPE,
   type AppState,
@@ -55,7 +57,7 @@ import {
   executionProgress,
   executionStatusLabel,
 } from "./ExecutionActivityCard.js";
-import { runAttributionLabel } from "./run-attribution.js";
+import { runAttributionLabel, type RunAttribution } from "./run-attribution.js";
 import { CollectionPanel } from "./CollectionPanel.js";
 import { resolveNodeOccurrence } from "./problem-display.js";
 import { ProductButton } from "./ProductControls.js";
@@ -243,6 +245,46 @@ export function createRunsView(host: RunsViewHost) {
     return groups;
   };
   const cancelling = useSignal(app.cancellingExecutions);
+  const principalReads = createMemo(() =>
+    backends().map((backend) => {
+      if (backend.protocol !== "dinkster")
+        return { backend, page: () => undefined };
+      const generation = useSignal(backend.connection.principalGeneration);
+      const page = createMemo(() => {
+        const principal = generation();
+        const page = createPageLoad<readonly PrincipalSummary[]>();
+        createEffect(() => {
+          void page.load(
+            dataRead(
+              backend.connection,
+              "principals",
+              [principal],
+              () => backend.connection.api.identity.principals(),
+              { retainOnFailure: false },
+            ),
+            { retainValue: false },
+          );
+        });
+        return page;
+      });
+      return { backend, page };
+    }),
+  );
+  const attributionLabel = (
+    attribution: RunAttribution,
+    connection: string | undefined,
+  ) => {
+    const page = principalReads()
+      .find((entry) => entry.backend.id === connection)
+      ?.page();
+    return runAttributionLabel(
+      attribution,
+      page === undefined || page.pending() || page.error()
+        ? []
+        : (page.value() ?? []),
+      message,
+    );
+  };
   // A run is named by the workflow it was queued under, so renaming its tab later leaves the run's row alone.
   const runName = (execution: ExecutionState): string =>
     execution.workflowName ?? app.tabTitleFor(execution.ref);
@@ -250,7 +292,10 @@ export function createRunsView(host: RunsViewHost) {
     const nodes = Object.values(execution.nodes);
     const progress =
       execution.status === "running" ? executionProgress(execution) : undefined;
-    const attribution = runAttributionLabel(execution.submittedBy ?? {});
+    const attribution = attributionLabel(
+      execution.submittedBy ?? {},
+      execution.ref.connection,
+    );
     backendsTick();
     const backend =
       backends().length > 1
@@ -770,10 +815,10 @@ export function createRunsView(host: RunsViewHost) {
         const execution = known();
         return execution === undefined ? [] : executionFacts(execution);
       }
-      const attribution = runAttributionLabel({
+      const attribution = attributionLabel({
         principalId: run.principalId,
         kind: run.principalKind,
-      });
+      }, p.entry.owner);
       return [
         ...(run.startedAt === undefined
           ? []
