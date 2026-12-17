@@ -1,17 +1,17 @@
 import { BlueprintIcon } from "@dinkster/ui"
-import { assetUrl, classifyLibraryChange, PresenceChannel, routeLabel } from "@dinkster/client"
+import { assetUrl, classifyLibraryChange, PresenceChannel, RequestFailure, routeLabel } from "@dinkster/client"
 import { desktopSaveBridge } from "./desktop-bridge.js"
 import { pathsOverlap } from "./adjustment-replay.js"
 import { answerListCountValueEdits } from "./list-count-offers.js"
 import { shapePairEdit } from "./shape-pair-edit.js"
 import { amendEdit } from "./editors/edit-amenders.js"
 import { DUPLICATE_WORKFLOW_NAME, lowestFreeName, savedDocumentNames } from "./document-names.js"
-import { isLibraryPauseError, isLibraryPauseErrorText, type HomeRecovery } from "./home-recovery.js"
+import { isLibraryErrorCode, isLibraryPauseError, type HomeRecovery } from "./home-recovery.js"
 import { buildAssetMissing, installBuildAssetFailureListeners } from "./shell-route.js"
 import { dataChanged, attachConnectionInvalidation, invalidateOnCompositionComplete, invalidateOnConnectionLifecycle, invalidateOnSchemaChanged, invalidateStoreDomains } from "./data-invalidation.js"
 import { backendAuthority, engineProvisionalNodesRead, engineSchemasRead } from "./engine-reads.js"
 import { appDiagnostic } from "./locale.js"
-import { appFailure, AppFailureError, failureDiagnostic, failureMessage, failureReason, schemaLoadFailure, type AppFailure, type AppToastItem, type SchemaFailureReason } from "./request-failure.js"
+import { appFailure, AppFailureError, failureDiagnostic, failureMessage, schemaLoadFailure, type AppFailure, type AppToastItem, type SchemaFailureReason } from "./request-failure.js"
 import { createAppPageTabs } from "./app-page-tabs.js"
 import Workflow from "lucide-solid/icons/workflow"
 import { isPageTab, type PageTab } from "./page-tabs.js"
@@ -11711,7 +11711,7 @@ export class AppState {
       // replacement session (which reuses this tab id) or resurrect a
       // closed owner's entries.
       if (!this.tabs.get().includes(tab)) return false;
-      if (failureReason(e) === DUPLICATE_WORKFLOW_NAME) {
+      if (e instanceof RequestFailure && e.status === 400 && e.code === "duplicate-workflow-name") {
         this.documentNameProblems.update((problems) =>
           new Map(problems).set(tab.id, DUPLICATE_WORKFLOW_NAME),
         );
@@ -11721,7 +11721,7 @@ export class AppState {
       this.problems.report(tab.id, [
         diag("error", "validation", "library.saveFailed", detail),
       ]);
-      if (!isLibraryPauseErrorText(detail)) {
+      if (!(e instanceof RequestFailure && (isLibraryErrorCode(e.code) || isLibraryPauseError(e)))) {
         this.showTransientStatus(
           failureMessage(
             e,

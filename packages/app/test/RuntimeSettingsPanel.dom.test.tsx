@@ -193,7 +193,7 @@ describe('RuntimeSettingsPanel', () => {
     jobs.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
     await flush()
     expect(jobs.value).toBe('2')
-    expect(root.querySelector('[role="alert"]')?.textContent).toBe('Only two jobs are allowed')
+    expect(root.querySelector('[role="alert"]')?.textContent).toBe('Settings could not be saved.')
     expect(root.querySelector('[role="switch"]')).toBeNull()
     const locked = root.querySelector('output')!.closest('section')!
     expect(root.textContent).not.toContain('engine-policy')
@@ -253,7 +253,7 @@ describe('RuntimeSettingsPanel', () => {
     expect(input.value).toBe('auto')
     input.value = 'latent2rgb'; input.dispatchEvent(new InputEvent('input', { bubbles: true }))
     button('Done').click(); await flush()
-    expect(root.querySelector('[role="alert"]')?.textContent).toBe('Argument refused')
+    expect(root.querySelector('[role="alert"]')?.textContent).toBe('Settings could not be saved.')
     expect(input.value).toBe('latent2rgb')
     button('Done').click(); await flush()
     expect(update).toHaveBeenLastCalledWith('worker-comfy-args', ['--preview-method', 'latent2rgb'])

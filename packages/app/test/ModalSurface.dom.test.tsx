@@ -1317,7 +1317,7 @@ describe('ASSET widget modal integration', () => {
     mounted.connection.guessAssets.mockRejectedValue(new RequestFailure('POST', '/api/assets/guess', 503, 'backend unavailable'))
     mounted.root.querySelector<HTMLButtonElement>('[data-testid="asset-retry-match"]')!.click()
     await new Promise<void>((resolve) => queueMicrotask(resolve))
-    expect(mounted.root.querySelector('[data-testid="asset-match-error"]')!.textContent).toContain('backend unavailable')
+    expect(mounted.root.querySelector('[data-testid="asset-match-error"]')!.textContent).toBe('The engine reported an error.')
     const dialog = mounted.root.querySelector<HTMLDialogElement>('[data-modal="widget-asset"]')!
     dialog.dispatchEvent(new Event('cancel', { cancelable: true }))
     dialog.dispatchEvent(new Event('close'))

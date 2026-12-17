@@ -17,6 +17,7 @@ import {
 export interface CollabCall {
   readonly expectedStatuses?: readonly number[]
   readonly signal?: AbortSignal
+  readonly logDetail?: true
 }
 
 /**

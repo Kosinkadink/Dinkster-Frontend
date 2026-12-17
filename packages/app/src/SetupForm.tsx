@@ -278,6 +278,7 @@ export function SetupForm(props: {
           </Show>
           <Show when={!setup.plan() || hostReady()}>
           <ProductField label={message('setup.folder')} layout="responsive"
+            error={setup.error()?.code === 'invalid-root' ? message('setup.invalidRoot') : ''}
             description={!setup.plan() ? undefined : isWsl() ? message('wsl.folderDescription') : canChange() && !busy() && (!folderChooser.ready() || folderChooser.available())
               ? <folderChooser.Action label={message('setup.chooseFolder')} disabled={busy()} onClick={() => { void chooseFolder() }} /> : undefined}>{(attributes) =>
             <div class="setup-folder-value" data-failed={Boolean(setup.plan() && setup.page.error())}>
@@ -290,7 +291,7 @@ export function SetupForm(props: {
               onChange={(event) => {
                 const root = event.currentTarget.value.trim()
                 setTypedRoot(root)
-                if (!root || root === plan().root) return
+                if (!root || root === plan().root && !setup.page.error()) return
                 setFolderBusy(true)
                 void replanRoot(root).finally(() => setFolderBusy(false))
               }} onKeyDown={(event) => { if (event.key === 'Enter') event.currentTarget.blur() }} />

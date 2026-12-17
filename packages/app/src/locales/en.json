@@ -3725,6 +3725,7 @@
   "setup.checking": "Checking",
   "setup.checkFailed": "Could not check",
   "setup.loadFailed": "Could not check this computer.",
+  "setup.invalidRoot": "Choose an absolute path to a new or empty installation folder.",
   "wsl.checking": "Checking WSL2",
   "wsl.unavailable": "WSL2 is not ready on this computer.",
   "wsl.prepareDescription": "WSL2 is available. Dinkster's own private Linux environment there is not prepared yet.",

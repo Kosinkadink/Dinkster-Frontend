@@ -41,6 +41,10 @@ const LIBRARY_ERROR_CODES = new Set([
 ]);
 const LIBRARY_PAUSE_CODES = new Set(["library-updating", "library-moving"]);
 
+export function isLibraryErrorCode(code: string | undefined): boolean {
+  return code !== undefined && LIBRARY_ERROR_CODES.has(code);
+}
+
 export function isLibraryPauseErrorText(text: string | undefined): boolean {
   if (!text) return false;
   return (
@@ -119,7 +123,7 @@ export function createLibraryErrorTracker(): {
       return;
     }
     if (
-      (outcome.code !== undefined && LIBRARY_ERROR_CODES.has(outcome.code)) ||
+      isLibraryErrorCode(outcome.code) ||
       isLibraryPauseErrorText(outcome.serverMessage)
     ) {
       if (outcome.serverMessage) {

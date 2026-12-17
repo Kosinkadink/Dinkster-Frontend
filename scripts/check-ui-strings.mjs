@@ -679,6 +679,53 @@ if (missingKeys.length)
     `Locale catalogs must have the same keys:\n${missingKeys.join('\n')}`,
   )
 
+// Shared summary boundaries classify codes/statuses; remote prose belongs in
+// technical Details or Log, never in the sentence returned by these helpers.
+const failureBoundaries = new Set([
+  'failureMessage',
+  'failureReason',
+  'requestFailureReason',
+])
+const failureSources = new Set([
+  ...files,
+  resolve(repository, 'packages/client/src/request-failure.ts'),
+])
+const rawFailures = new Map()
+for (const source of program.getSourceFiles()) {
+  if (!failureSources.has(source.fileName)) continue
+  for (const declaration of source.statements) {
+    if (
+      !ts.isFunctionDeclaration(declaration) ||
+      !failureBoundaries.has(declaration.name?.text) ||
+      !declaration.body
+    )
+      continue
+    const inspect = (node) => {
+      const field = ts.isPropertyAccessExpression(node)
+        ? node.name.text
+        : ts.isElementAccessExpression(node) &&
+            ts.isStringLiteralLike(node.argumentExpression)
+          ? node.argumentExpression.text
+          : undefined
+      if (['message', 'serverMessage', 'serverError', 'body'].includes(field)) {
+        const path = relative(repository, source.fileName).replaceAll('\\', '/')
+        const line =
+          source.getLineAndCharacterOfPosition(node.getStart()).line + 1
+        rawFailures.set(declaration, `${path}:${line} ${declaration.name.text}`)
+      }
+      ts.forEachChild(node, inspect)
+    }
+    inspect(declaration.body)
+  }
+}
+if (rawFailures.size) {
+  console.error(
+    `UI failure boundaries: ${rawFailures.size} helpers read raw error prose. Use declared codes/statuses and locale keys.`,
+  )
+  for (const site of rawFailures.values()) console.error(`  ${site}`)
+  process.exit(1)
+}
+
 const counts = Object.fromEntries(
   [...found]
     .sort(([a], [b]) => a.localeCompare(b))

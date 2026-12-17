@@ -572,7 +572,7 @@ describe("the one app shell", () => {
     expect(view.text("failed")).toBe("The editor did not open.");
     expect(
       view.root.querySelector('[data-testid="line"]')?.getAttribute("title"),
-    ).toBe("");
+    ).toBe("The action could not be completed.");
     await vi.waitFor(() => expect(held().childElementCount).toBe(0));
     await vi.waitFor(() =>
       expect(
@@ -651,11 +651,11 @@ describe("the one app shell", () => {
     );
     expect(
       view.root.querySelector('[data-testid="line"]')?.getAttribute("title"),
-    ).toBe("port 3639 is taken");
+    ).toBe("The action could not be completed.");
     expect(view.navigated).toEqual([]);
   });
 
-  it("names the installation whose engine did not start, with the engine detail as the reason", async () => {
+  it("names the installation whose engine did not start, with a localized reason", async () => {
     const view = mount();
     view.shell.openProject("diner", {
       root: "/broken",
@@ -668,7 +668,7 @@ describe("the one app shell", () => {
     expect(view.text("line")).toBe("Starting Nightly");
     expect(
       view.root.querySelector('[data-testid="line"]')?.getAttribute("title"),
-    ).toBe("port 3639 is taken");
+    ).toBe("The action could not be completed.");
     expect(view.editors).toEqual([]);
     expect(view.page()).not.toBeNull();
     // A failed open never counts as opened.
@@ -942,7 +942,7 @@ describe("the one app shell", () => {
         ),
       );
       expect(root.querySelector('[data-testid="failed"]')?.textContent).toBe(
-        "Could not open.",
+        "Main did not start.",
       );
       expect(editors).toEqual(["film", "cut"]);
       shell.recovery?.dismissLibraryError();

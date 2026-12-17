@@ -70,11 +70,11 @@ describe('fetchSupervisorStatusResponse', () => {
 
 describe('restartSupervisorEngine', () => {
 
-  it('shows the message a refusal gives in place of its code', async () => {
+  it('shows a safe summary instead of a remote refusal message', async () => {
     const result = await restartSupervisorEngine('http://test', async () =>
       jsonResponse(409, { error: 'restart-unavailable', message: 'More than one installation exists and none is the default.' }),
     )
-    expect(result).toEqual({ ok: false, error: 'More than one installation exists and none is the default.' })
+    expect(result).toEqual({ ok: false, error: 'The engine could not be restarted.' })
   })
 
   it('does not display a refusal code when its message is missing', async () => {

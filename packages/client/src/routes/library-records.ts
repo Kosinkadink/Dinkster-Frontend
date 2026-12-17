@@ -17,7 +17,7 @@ export class LibraryRecordsRoutes implements RouteMethods<'libraryRecords'> {
     readonly folder?: string
     readonly project?: string
   }): Promise<Response> {
-    return callRoute(this.transport, 'libraryRecords', 'create', { body })
+    return callRoute(this.transport, 'libraryRecords', 'create', { body, logDetail: true })
   }
 
   delete(recordId: string, scope: string): Promise<Response> {
@@ -64,6 +64,7 @@ export class LibraryRecordsRoutes implements RouteMethods<'libraryRecords'> {
       params: { recordId },
       body,
       expectedStatuses: [409],
+      logDetail: true,
     })
   }
 }

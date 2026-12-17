@@ -217,7 +217,7 @@ export function requestFailureReason(
   if (error instanceof Error && error.name === 'TimeoutError')
     return reasons.unanswered
   if (error instanceof RequestFailure) {
-    if (error.serverMessage !== undefined) return error.serverMessage
+    if (error.code === 'capability-required') return reasons.access
     if (error.status === undefined) return reasons.unanswered
   }
   if (
@@ -226,22 +226,6 @@ export function requestFailureReason(
     typeof error.status !== 'number'
   )
     return undefined
-  if (
-    'serverError' in error &&
-    typeof error.serverError === 'string' &&
-    error.serverError.trim() !== ''
-  )
-    return error.serverError
-  if (
-    'body' in error &&
-    typeof error.body === 'object' &&
-    error.body !== null
-  ) {
-    for (const key of ['message', 'detail'] as const) {
-      const value: unknown = (error.body as Record<string, unknown>)[key]
-      if (typeof value === 'string' && value.trim() !== '') return value
-    }
-  }
   if (error.status === 401 || error.status === 403) return reasons.access
   if (error.status >= 500 && error.status <= 599) return reasons.server
   return undefined
