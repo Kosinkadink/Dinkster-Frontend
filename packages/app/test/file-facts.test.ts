@@ -72,12 +72,12 @@ it.each(['connection', 'authority'])('shares held answers and discards pending r
   const current = provider.ensure(digest)
   await admitted
   complete({ digest, metadata: { facts: { frames: 7, fps: 25, duration: 0.28 },
-    factsError: 'This video is stored turned 45 degrees; its width and height are unknown.' } })
+    factsError: 'This video is stored turned 45 degrees. Only quarter turns are supported, so its width and height are unknown.' } })
   await current
   expect(provider.read(digest)).toEqual({ frames: 7, fps: 25, duration: 0.28 })
   expect(provider.isReading(digest)).toBe(false)
   expect(provider.read(digest)?.width).toBeUndefined()
-  expect(provider.reason(digest)).toBe(english['request.fileReadFailed'])
+  expect(provider.reason(digest)).toBe(english['request.fileRotationUnsupported'].replace('{degrees}', '45'))
   expect(provider.retryUnknown()).toBe(false)
   await provider.ensure(digest)
   expect(reads).toBe(2)

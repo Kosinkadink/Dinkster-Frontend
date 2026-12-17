@@ -783,6 +783,8 @@
   "request.nothingChanged": "Nothing was changed.",
   "request.choicesLoadFailed": "Choices could not be loaded.",
   "request.fileReadFailed": "The engine could not read this file.",
+  "request.fileFactsFailed": "The engine could not decode this file's properties. Check Log for details, or replace the file with a readable copy.",
+  "request.fileRotationUnsupported": "This video is stored turned {degrees} degrees. Only quarter turns are supported, so its width and height are unknown. Rotate and save the video to use its dimensions.",
   "request.agentConnectFailed": "The agent could not be connected.",
   "request.revokeFailed": "Access could not be revoked.",
   "request.permissionsSaveFailed": "Permissions could not be saved.",

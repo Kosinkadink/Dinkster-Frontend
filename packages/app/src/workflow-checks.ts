@@ -1005,6 +1005,7 @@ export class WorkflowChecks
                 "asset.facts.failed",
                 `${asset.name}: ${reason}`,
                 {
+                  data: { appFailure: provider.failure(asset.digest) },
                   refs: [
                     {
                       graphId: graph,

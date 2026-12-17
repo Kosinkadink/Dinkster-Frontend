@@ -783,6 +783,8 @@
   "request.nothingChanged": "未作任何更改。",
   "request.choicesLoadFailed": "无法加载选项。",
   "request.fileReadFailed": "引擎无法读取此文件。",
+  "request.fileFactsFailed": "引擎无法解码此文件的属性。请查看日志以了解详情，或将文件替换为可读取的副本。",
+  "request.fileRotationUnsupported": "此视频存储时旋转了 {degrees} 度。仅支持 90 度的整数倍旋转，因此无法确定其宽度和高度。请旋转并保存视频后再使用其尺寸。",
   "request.agentConnectFailed": "无法连接代理。",
   "request.revokeFailed": "无法撤销访问权限。",
   "request.permissionsSaveFailed": "无法保存权限。",

@@ -16,7 +16,11 @@ import {
   storeKey,
   type StoreTarget,
 } from "./data-invalidation.js";
-import { failureMessage, retainFailureDetail } from "./request-failure.js";
+import {
+  appFailure,
+  retainFailureDetail,
+  type AppFailure,
+} from "./request-failure.js";
 
 type NumericFacts = NonNullable<
   ReturnType<NonNullable<ElaborateOptions["fileFacts"]>>
@@ -32,7 +36,7 @@ interface Entry {
   reading: boolean;
   available: boolean;
   hasFacts: boolean;
-  failedReason?: string;
+  failure?: AppFailure;
 }
 
 /** Authorized answers belong to one backend and one explicit asset scope. */
@@ -90,12 +94,29 @@ export class FileFacts {
   }
 
   reason(digest: string): string | undefined {
+    const failure = this.failure(digest);
+    return failure === undefined ? undefined : t(failure.key, failure.params);
+  }
+
+  failure(digest: string): AppFailure | undefined {
     if (!this.active) return undefined;
     const entry = this.entries.get(digest);
     if (entry === undefined) return undefined;
-    if (!entry.hasFacts) return entry.failedReason;
+    if (!entry.hasFacts) return entry.failure;
     const reason = this.stored(digest)?.reason;
-    return reason ? t("request.fileReadFailed") : reason;
+    if (!reason) return undefined;
+    // This is the decoder's explicit partial-facts contract, not arbitrary codec prose.
+    const rotation =
+      /^This video is stored turned (-?\d+(?:\.\d+)?(?:e[+-]?\d+)?) degrees\. Only quarter turns are supported, so its width and height are unknown\.$/.exec(
+        reason,
+      );
+    return rotation
+      ? {
+          key: "request.fileRotationUnsupported",
+          params: { degrees: rotation[1]! },
+          retryable: false,
+        }
+      : { key: "request.fileFactsFailed", retryable: false };
   }
 
   isReading(digest: string): boolean {
@@ -217,10 +238,11 @@ export class FileFacts {
         } catch (error) {
           if (controller.signal.aborted || this.entries.get(digest) !== entry)
             return;
-          entry.failedReason = failureMessage(
+          const { cause: _cause, ...failure } = appFailure(
             error,
-            t("request.fileReadFailed"),
+            "request.fileReadFailed",
           );
+          entry.failure = failure;
         }
         if (this.entries.get(digest) === entry) {
           entry.reading = false;
