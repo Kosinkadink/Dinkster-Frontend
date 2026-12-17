@@ -218,7 +218,7 @@ export function createLookupClient(config: LookupClientConfig): LookupClient {
     if (response.status === 429) throw new Paused()
     if (response.status === 412) throw new Superseded()
     if (!response.ok) {
-      const refusal = await requestFailure(response, 'envelope')
+      const refusal = await requestFailure(response)
       throw new LookupFault(refusal.code === undefined ? 'failed' : (FAILURE_CODES[refusal.code] ?? 'failed'))
     }
     const text = await response.text()

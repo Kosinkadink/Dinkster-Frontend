@@ -69,7 +69,7 @@ function failMediaResponse(
   options: MediaBlobOptions | undefined,
 ): Promise<never> {
   if (options?.useRequestFailure) {
-    return requestFailure(response, 'envelope').then((failure) => {
+    return requestFailure(response).then((failure) => {
       throw failure
     })
   }
