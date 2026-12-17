@@ -42,7 +42,7 @@ test('node warnings and reconnecting status follow the app language without relo
   await page.screenshot({ path: evidencePath('issue-1603', 'node-status-en.png'), fullPage: true })
   await language('zh')
   await expect.poll(badge).toBe('\u8b66\u544a')
-  await expect(page.getByTestId('status-connection')).toHaveAccessibleName('\u672c\u5730: \u6b63\u5728\u91cd\u65b0\u8fde\u63a5')
+  await expect(page.getByTestId('status-connection')).toHaveAccessibleName('\u672c\u5730\uff1a\u6b63\u5728\u91cd\u65b0\u8fde\u63a5')
   await page.screenshot({ path: evidencePath('issue-1603', 'node-status-zh.png'), fullPage: true })
   await language('en')
   await expect.poll(badge).toBe('Warning')
