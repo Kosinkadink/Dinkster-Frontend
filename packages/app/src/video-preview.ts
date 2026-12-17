@@ -1,6 +1,6 @@
 import type { NodePreview } from '@dinkster/canvas'
 import type { DinksterValuesClient, RenditionOptions, RenditionResult } from '@dinkster/client'
-import { fetchMediaBlob, fetchVideoFrameRendition, RequestFailure } from '@dinkster/client'
+import { assetRenditionUrl, fetchMediaBlob, fetchVideoFrameRendition, RequestFailure, resolveVideoSource, type FetchLike } from '@dinkster/client'
 import type { NodeViewState } from '@dinkster/core'
 import { createEffect, createMemo, createSignal, on, onCleanup, type Accessor } from 'solid-js'
 import { fetchPeekRendition, type PeekCandidate } from './peek-preview.js'
@@ -494,9 +494,23 @@ export interface VideoInspection {
   poster?(index: number, signal?: AbortSignal): Promise<RenditionResult>
 }
 
-export type VideoNodePreview = NodePreview & { readonly videoInspection?: VideoInspection }
+export type VideoNodePreview = NodePreview & {
+  readonly videoInspection?: VideoInspection
+  /** Resolve only while a player is mounted; distant canvas nodes need just their poster. */
+  readonly videoSource?: {
+    load(signal: AbortSignal): ReturnType<typeof resolveVideoSource>
+    fallback(signal: AbortSignal): ReturnType<typeof resolveVideoSource>
+  }
+}
 export const videoInspectionOf = (preview: NodePreview): VideoInspection | undefined =>
   (preview as VideoNodePreview).videoInspection
+
+export function fileVideoSource(url: string, mime: string, fetchFn?: FetchLike): NonNullable<VideoNodePreview['videoSource']> {
+  return {
+    load: (signal) => resolveVideoSource(url, mime, { fetchFn, signal }),
+    fallback: (signal) => resolveVideoSource(assetRenditionUrl(url, 'video'), 'video/mp4', { fetchFn, signal }),
+  }
+}
 
 const positive = (value: unknown): number | undefined =>
   typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : undefined

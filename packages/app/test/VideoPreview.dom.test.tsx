@@ -265,6 +265,31 @@ it('keeps frame-step controls visible but disabled without frame timing or selec
   expect([...steps()].map((step) => (step as HTMLButtonElement).disabled)).toEqual([true, true])
 })
 
+it('labels a shortened saved-video fallback and keeps the original download', async () => {
+  vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => {})
+  const root = document.createElement('div')
+  document.body.append(root)
+  let download: VideoNodePreview['download']
+  const original = { src: '/saved.mkv', name: 'saved.mkv' }
+  const media: VideoNodePreview = { kind: 'video', src: original.src, mime: 'video/x-matroska', download: original,
+    videoInspection: fileVideoInspection({ duration: 130, fps: 1 })!,
+    videoSource: {
+      load: async () => ({ src: '/saved.mkv', mime: 'video/x-matroska', dispose() {} }),
+      fallback: async () => ({ src: 'blob:short-preview', mime: 'video/mp4', dispose() {} }),
+    } }
+  disposers.push(render(() => <VideoPreview media={media} preferences={{ autoplay: false, muted: true, loop: false }}
+    onDownload={(next) => { download = next }} />, root))
+  await vi.waitFor(() => expect(root.querySelector('video')?.getAttribute('src')).toBe('/saved.mkv'))
+  root.querySelector('video')!.dispatchEvent(new Event('error'))
+  await vi.waitFor(() => expect(root.querySelector('video')?.getAttribute('src')).toBe('blob:short-preview'))
+  const video = root.querySelector('video')!
+  Object.defineProperty(video, 'duration', { configurable: true, value: 120 })
+  video.dispatchEvent(new Event('loadedmetadata'))
+  expect(root.querySelector('[aria-label="Video position"]')?.getAttribute('aria-valuemax')).toBe('120')
+  expect(root.textContent).toContain('Browser preview only; playback may be shorter than the saved video.')
+  expect(download).toBe(original)
+})
+
 it('steps saved files with decoded positions instead of their average frame rate and resumes there', async () => {
   vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:frame')
   vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})

@@ -381,7 +381,7 @@ describe('sourceFor', () => {
     expect(loader().sourceFor(e, ['n1'], false)?.key).toMatch(/^frame:k1:n1:5:\d+$/)
   })
 
-  it('routes saved images and audio but leaves videos to bounded value renditions', async () => {
+  it('routes saved media without live output values and keeps each video attached to its original', async () => {
     const artifact = (nodeId: string, digit: string, mediaType: string, name: string) => ({
       nodeId,
       digest: `blake3:${digit.repeat(64)}`,
@@ -403,7 +403,17 @@ describe('sourceFor', () => {
       artifact('video', 'f', 'video/mp4', 'first.mp4'),
       artifact('video', 'c', 'video/webm', 'second.webm'),
     ] }), ['video'], false, 1)!
-    expect(video).toBeUndefined()
+    expect(video).toMatchObject({ mediaKind: 'video', output: { index: 1, count: 2 } })
+    const loadedVideo = await video.load()
+    expect(loadedVideo).toMatchObject({ kind: 'video', mime: 'video/webm',
+      src: `http://backend/api/assets/blake3:${'c'.repeat(64)}`,
+      download: { src: `http://backend/api/assets/blake3:${'c'.repeat(64)}`, name: 'second.webm' },
+      videoSource: { load: expect.any(Function), fallback: expect.any(Function) } })
+    const firstVideo = l.sourceFor(exec({ artifacts: [
+      artifact('video', 'f', 'video/mp4', 'first.mp4'),
+      artifact('video', 'c', 'video/webm', 'second.webm'),
+    ] }), ['video'], false, 0)!
+    expect(firstVideo.key).not.toBe(video.key)
 
     const audio = l.sourceFor(exec({ artifacts: [artifact('audio', 'a', 'audio/wav', 'result.wav')] }), ['audio'], false)!
     expect(audio).toMatchObject({

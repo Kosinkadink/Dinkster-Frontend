@@ -3867,6 +3867,7 @@
   "videoPreview.cannotPlay": "This video could not be played.",
   "videoPreview.cannotPreview": "The preview cannot play this video.",
   "videoPreview.stillFrame": "The preview cannot play this video. Showing a still frame.",
+  "videoPreview.savedFilePreview": "Browser preview only; playback may be shorter than the saved video. Download saves the original video.",
   "videoPreview.cannotShowFrame": "This frame could not be shown.",
   "videoPreview.cannotLoadVideo": "Video {index} could not be loaded.",
   "videoPreview.controls": "Video preview controls",

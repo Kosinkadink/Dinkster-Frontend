@@ -6099,7 +6099,7 @@ export class CanvasRenderer {
         ctx.fill()
         ctx.stroke()
         const farMedia = l.minimized !== true &&
-          (preview.kind === 'video' || preview.kind === 'audio') && detailLevel === 'overview'
+          (preview.kind === 'audio' || (preview.kind === 'video' && preview.image === undefined)) && detailLevel === 'overview'
         if (farMedia) {
           ctx.fillStyle = t.colors.nodeBody
           const label = `${preview.kind ?? 'media'}${(preview.count ?? 0) > 1 ? ` ${(preview.index ?? 0) + 1}/${preview.count}` : ''}`
@@ -6112,7 +6112,7 @@ export class CanvasRenderer {
           ctx.textBaseline = 'middle'
           ctx.fillText(label, mediaRect.x + mediaRect.width / 2, mediaRect.y + mediaRect.height / 2)
         } else if (preview.image !== undefined &&
-          (preview.kind !== 'video' || this.videoPreviewPlayers[node.id] !== true || l.minimized === true)) {
+          (preview.kind !== 'video' || this.videoPreviewPlayers[node.id] !== true || l.minimized === true || detailLevel === 'overview')) {
           // A poster underneath a mounted player leaks at fractional overlay edges.
           // Live animation cycles on the running-node frame loop; reduced
           // motion (which also stops that loop) keeps the newest still. A

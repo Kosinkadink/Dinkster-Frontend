@@ -874,7 +874,7 @@ test('Open on a node video or sound and a Runs press on a saved video or sound o
   expect(popups).toEqual([])
 })
 
-test('saved execution video values use bounded renditions and shared host controls', async ({ page }, testInfo) => {
+test('saved execution videos play their owning files with shared host controls', async ({ page }, testInfo) => {
   await page.evaluate(() => window.__dinksterTest!.app.settings.set('execution.videoAutoplay', false))
   await installMediaProof(page)
   await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.dispatch({
@@ -889,7 +889,7 @@ test('saved execution video values use bounded renditions and shared host contro
   await expect(savedVideo).toHaveAttribute('preload', 'metadata')
   await expect(savedControls.getByRole('button', { name: 'Play video' })).toBeVisible()
   await savedOverlay.hover()
-  await expect(savedOverlay.locator('.node-output-heading-download')).toHaveAttribute('download', 'preview.mp4')
+  await expect(savedOverlay.locator('.node-output-heading-download')).toHaveAttribute('download', 'saved-result.mp4')
   await expect(savedControls.getByRole('button', { name: 'Next video' })).toHaveCount(0)
   await expect.poll(() => savedVideo.evaluate((node: HTMLVideoElement) => node.duration)).toBeGreaterThan(0)
   await page.getByRole('button', { name: 'Hide minimap' }).click()
