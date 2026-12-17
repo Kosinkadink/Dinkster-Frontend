@@ -41,30 +41,19 @@ accessSync(generationPython)
 const nativeLibrary = resolve(frontendRoot, '.ci/native-library')
 const nativeEngineState = resolve(frontendRoot, '.ci/native-engine-state')
 const peerEngineState = resolve(frontendRoot, '.ci/peer-engine-state')
-const nativeOutput = resolve(nativeLibrary, 'output')
-const nativeImports = resolve(nativeLibrary, 'imports')
 const nativeCheckpoints = resolve(nativeLibrary, 'checkpoints')
 if (argumentProject) {
   // Migration metadata and engine bindings must reset with their record database.
   for (const directory of [nativeLibrary, nativeEngineState, peerEngineState]) {
     rmSync(directory, { recursive: true, force: true })
   }
-  mkdirSync(nativeOutput, { recursive: true })
-  mkdirSync(nativeImports, { recursive: true })
   mkdirSync(resolve(nativeLibrary, 'vault'), { recursive: true })
-  writeFileSync(
-    resolve(nativeLibrary, 'mounts.toml'),
-    `[settings]\noutput-mount = "output"\n\n[mounts.output]\npath = ${JSON.stringify(nativeOutput)}\nmode = "readwrite"\n\n[mounts.imports]\npath = ${JSON.stringify(nativeImports)}\nmode = "readwrite"\n\n[mounts.checkpoints]\npath = ${JSON.stringify(nativeCheckpoints)}\nmode = "read"\nkind = "model/checkpoint"\n`,
-  )
-}
-const checkpointFixture = resolve(
-  nativeCheckpoints,
-  'audit-local-checkpoint.safetensors',
-)
-if (argumentProject) {
   mkdirSync(nativeCheckpoints, { recursive: true })
-  writeFileSync(checkpointFixture, 'Dinkster hosted E2E checkpoint fixture\n')
-  // Engines read environment settings from helper records, not settings.json.
+  writeFileSync(
+    resolve(nativeCheckpoints, 'audit-local-checkpoint.safetensors'),
+    'Dinkster hosted E2E checkpoint fixture\n',
+  )
+  // The engine adds output and imports to the library's initial grants.
   execFileSync(
     generationPython,
     [
@@ -72,11 +61,14 @@ if (argumentProject) {
       [
         'import sys',
         'from pathlib import Path',
+        'from dinkster_assets.mounts import MountConfiguration, MountDef',
         'from dinkster_library import LibraryClient',
         'from dinkster_store.library_lock import prepare_records',
         'library, state = map(Path, sys.argv[1:])',
         'environment, _ = prepare_records(library, state)',
         'with LibraryClient(library) as helper:',
+        '    checkpoint = MountDef("checkpoints", library / "checkpoints", kind="model/checkpoint")',
+        '    MountConfiguration.load(helper).save([checkpoint])',
         '    settings = helper.call("settings.get", environment=environment)["settings"]',
         '    helper.call("settings.patch", environment=environment, revision=settings["revision"],',
         '                patch={"features": {"templates": {"enabled": True}}})',
