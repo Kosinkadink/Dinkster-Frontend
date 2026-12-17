@@ -2150,6 +2150,12 @@ export function App(props: {
     activeExecution,
     activeBackend,
     multiBackend,
+    runsVisible: () =>
+      nativePanelDescriptor()?.id === "runs" ||
+      floatingPanels().some((panel) => panel.id === "runs") ||
+      (["left", "right", "bottom"] as const).some(
+        (zone) => zoneOpen(zone) && zoneHasActive(zone, "runs"),
+      ),
     storedRuns,
     browserHistory,
     libraryTick,

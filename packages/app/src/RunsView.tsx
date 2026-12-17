@@ -121,6 +121,7 @@ export type RunsViewHost = {
   readonly activeExecution: () => ExecutionState | undefined;
   readonly activeBackend: () => Backend;
   readonly multiBackend: () => boolean;
+  readonly runsVisible: Accessor<boolean>;
   readonly storedRuns: CollectionSource;
   readonly browserHistory: CollectionSource;
   readonly libraryTick: () => number;
@@ -245,57 +246,68 @@ export function createRunsView(host: RunsViewHost) {
     return groups;
   };
   const cancelling = useSignal(app.cancellingExecutions);
-  const principalReads = createMemo(() =>
-    backends().map((backend) => {
-      if (backend.protocol !== "dinkster")
-        return { backend, page: () => undefined };
-      const generation = useSignal(backend.connection.principalGeneration);
-      const page = createMemo(() => {
-        const principal = generation();
-        const page = createPageLoad<readonly PrincipalSummary[]>();
-        createEffect(() => {
-          void page.load(
-            dataRead(
-              backend.connection,
-              "principals",
-              [principal],
-              () => backend.connection.api.identity.principals(),
-              { retainOnFailure: false },
-            ),
-            { retainValue: false },
-          );
-        });
-        return page;
-      });
-      return { backend, page };
-    }),
-  );
-  const attributionLabel = (
-    attribution: RunAttribution,
-    connection: string | undefined,
+  const createAttributionLabel = (
+    attribution: Accessor<RunAttribution>,
+    connection: Accessor<string | undefined>,
+    visible: Accessor<boolean>,
   ) => {
-    const page = principalReads()
-      .find((entry) => entry.backend.id === connection)
-      ?.page();
-    return runAttributionLabel(
-      attribution,
-      page === undefined || page.pending() || page.error()
-        ? []
-        : (page.value() ?? []),
-      message,
-    );
+    const backend = createMemo(() => {
+      if (!visible() || !host.runsVisible()) return undefined;
+      const identity = attribution();
+      if (
+        identity.principalId === undefined ||
+        (identity.principalId === "local" && identity.kind !== "agent")
+      )
+        return undefined;
+      const owner = backends().find((entry) => entry.id === connection());
+      return owner?.protocol === "dinkster" ? owner : undefined;
+    });
+    const generation = createMemo(() => {
+      const owner = backend();
+      return owner
+        ? useSignal(owner.connection.principalGeneration)
+        : undefined;
+    });
+    const page = createMemo(() => {
+      const owner = backend();
+      const principal = generation()?.();
+      if (owner === undefined || principal === undefined) return undefined;
+      const page = createPageLoad<readonly PrincipalSummary[]>();
+      createEffect(() => {
+        void page.load(
+          dataRead(
+            owner.connection,
+            "principals",
+            [principal],
+            () => owner.connection.api.identity.principals(),
+            { retainOnFailure: false },
+          ),
+          { retainValue: false },
+        );
+      });
+      return page;
+    });
+    return () => {
+      const read = page();
+      return runAttributionLabel(
+        attribution(),
+        read === undefined || read.pending() || read.error()
+          ? []
+          : (read.value() ?? []),
+        message,
+      );
+    };
   };
   // A run is named by the workflow it was queued under, so renaming its tab later leaves the run's row alone.
   const runName = (execution: ExecutionState): string =>
     execution.workflowName ?? app.tabTitleFor(execution.ref);
-  const executionFacts = (execution: ExecutionState): ChosenRunFact[] => {
+  const executionFacts = (
+    execution: ExecutionState,
+    attribution: string | undefined,
+  ): ChosenRunFact[] => {
     const nodes = Object.values(execution.nodes);
     const progress =
       execution.status === "running" ? executionProgress(execution) : undefined;
-    const attribution = attributionLabel(
-      execution.submittedBy ?? {},
-      execution.ref.connection,
-    );
     backendsTick();
     const backend =
       backends().length > 1
@@ -370,6 +382,11 @@ export function createRunsView(host: RunsViewHost) {
         !runIsPending(p.exec) &&
         selectedRun()?.key === p.exec.key);
     const [detailsOpen, setDetailsOpen] = createSolidSignal(false);
+    const attribution = createAttributionLabel(
+      () => p.exec.submittedBy ?? {},
+      () => p.exec.ref.connection,
+      () => selected() && detailsOpen(),
+    );
     // No button goes beside a finished run's menu here, so the menu sits at the end of the title line.
     const [menuMount, setMenuMount] = createSolidSignal<HTMLElement>();
     const reason = (): string | undefined =>
@@ -437,7 +454,7 @@ export function createRunsView(host: RunsViewHost) {
                   <ChosenRun
                     name={runName(p.exec)}
                     reason={reason()}
-                    facts={executionFacts(p.exec)}
+                    facts={executionFacts(p.exec, attribution())}
                     detailsOpen={detailsOpen()}
                     onDetails={setDetailsOpen}
                     pinned={overlayRoleOf(p.exec) === "pinned"}
@@ -455,7 +472,7 @@ export function createRunsView(host: RunsViewHost) {
                   onToggle={(open) => setDetailsOpen(open)}
                 >
                   <RunDetails
-                    facts={executionFacts(p.exec)}
+                    facts={executionFacts(p.exec, attribution())}
                     pinned={overlayRoleOf(p.exec) === "pinned"}
                     onPin={live() ? pin : undefined}
                     onCopyDetails={copyDetails}
@@ -809,16 +826,28 @@ export function createRunsView(host: RunsViewHost) {
       return parts.join(", ");
     };
     const [detailsOpen, setDetailsOpen] = createSolidSignal(false);
+    const attribution = createAttributionLabel(
+      () => {
+        const run = record();
+        return run === undefined
+          ? (known()?.submittedBy ?? {})
+          : {
+              principalId: run.principalId,
+              kind: run.principalKind,
+            };
+      },
+      () => p.entry.owner,
+      () => p.selected() && detailsOpen(),
+    );
     const facts = (): ChosenRunFact[] => {
       const run = record();
       if (run === undefined) {
         const execution = known();
-        return execution === undefined ? [] : executionFacts(execution);
+        return execution === undefined
+          ? []
+          : executionFacts(execution, attribution());
       }
-      const attribution = attributionLabel({
-        principalId: run.principalId,
-        kind: run.principalKind,
-      }, p.entry.owner);
+      const label = attribution();
       return [
         ...(run.startedAt === undefined
           ? []
@@ -865,9 +894,9 @@ export function createRunsView(host: RunsViewHost) {
               },
             ]
           : []),
-        ...(attribution === undefined
+        ...(label === undefined
           ? []
-          : [{ label: message("runs.chosen.submittedBy"), text: attribution }]),
+          : [{ label: message("runs.chosen.submittedBy"), text: label }]),
       ];
     };
     // Keep the engine's technical reason in copied details, not the summary.

@@ -149,26 +149,52 @@ test('Runs resolves live and stored agent attribution and discards names when ac
   } }))
   await page.goto('/')
   await waitForWorkspaceReady(page)
+  expect(reads).toBe(0)
   await seedExecutions(page)
+  const panel = page.getByTestId('runs-panel')
+  const completed = panel.locator('[data-testid="runs-finished"] [data-testid="execution-row"]').filter({ hasText: 'Completed' }).first()
+  await completed.click()
+  expect(reads).toBe(0)
+  await completed.getByRole('button', { name: /^More for / }).click()
+  await page.getByRole('menuitem', { name: 'Details', exact: true }).click()
+  const details = completed.getByTestId('chosen-run-details')
+  await expect(details).toBeVisible()
+  expect(reads).toBe(0)
+  await page.evaluate(() => {
+    const app = window.__dinksterTest!.app
+    const run = [...app.store.executions.get().values()].find((entry) => entry.ref.prompt === 'completed-fixture-prompt')!
+    const store = app.store as unknown as import('@dinkster/client').ExecutionStore
+    store.hydrateSubmittedBy(run.ref as never, { principalId: 'local', kind: 'human' })
+  })
+  await expect(details.locator('dt').filter({ hasText: 'Submitted by' })).toHaveCount(0)
+  expect(reads).toBe(0)
+  await page.evaluate(() => window.__dinksterTest!.app.dock.setOpen('right', false))
+  await expect(panel).toBeHidden()
   await page.evaluate(() => {
     const app = window.__dinksterTest!.app
     const run = [...app.store.executions.get().values()].find((entry) => entry.ref.prompt === 'completed-fixture-prompt')!
     const store = app.store as unknown as import('@dinkster/client').ExecutionStore
     store.hydrateSubmittedBy(run.ref as never, { principalId: 'agent:named', kind: 'agent' })
   })
-  const panel = page.getByTestId('runs-panel')
-  const completed = panel.locator('[data-testid="runs-finished"] [data-testid="execution-row"]').filter({ hasText: 'Completed' }).first()
+  await expect(details).toBeHidden()
+  expect(reads).toBe(0)
+  await page.evaluate(() => window.__dinksterTest!.app.dock.setOpen('right', true))
   await completed.click()
+  expect(reads).toBe(0)
   await completed.getByRole('button', { name: /^More for / }).click()
   await page.getByRole('menuitem', { name: 'Details', exact: true }).click()
-  const details = completed.getByTestId('chosen-run-details')
   await expect(details.locator('dt').filter({ hasText: 'Submitted by' })).toHaveCount(1)
   await expect(details.locator('dd').last()).toHaveText('Render helper (owner: you)')
+  expect(reads).toBe(1)
   await expect(details).not.toContainText('person-owner')
   await capture(page, 'attribution-named-owner')
-  await page.route('/attribution-other/api/principals', (route) => route.fulfill({ json: [
-    { principalId: 'agent:named', kind: 'agent', displayName: 'Other machine helper', categories: {} },
-  ] }))
+  let otherReads = 0
+  await page.route('/attribution-other/api/principals', (route) => {
+    otherReads++
+    return route.fulfill({ json: [
+      { principalId: 'agent:named', kind: 'agent', displayName: 'Other machine helper', categories: {} },
+    ] })
+  })
   const otherBackend = await page.evaluate(() => {
     const app = window.__dinksterTest!.app
     const backend = app.addBackend('/attribution-other', 'Other attribution machine', false, 'dinkster') as { id: string }
@@ -184,9 +210,11 @@ test('Runs resolves live and stored agent attribution and discards names when ac
   })
   const other = panel.getByTestId('execution-row').filter({ hasText: 'Other machine run' })
   await other.click()
+  expect(otherReads).toBe(0)
   await other.getByRole('button', { name: /^More for / }).click()
   await page.getByRole('menuitem', { name: 'Details', exact: true }).click()
   await expect(other.getByTestId('chosen-run-details').locator('dd').last()).toHaveText('Other machine helper')
+  expect(otherReads).toBe(1)
   await expect(other.getByTestId('chosen-run-details')).not.toContainText('owner: you')
   await page.evaluate((id) => window.__dinksterTest!.app.removeBackend(id), otherBackend)
   await completed.click()
@@ -226,11 +254,12 @@ test('Runs resolves live and stored agent attribution and discards names when ac
     const generation = connection.principalGeneration as unknown as { get(): number; set(value: number): void }
     generation.set(generation.get() + 1)
   })
-  await expect.poll(() => reads).toBeGreaterThan(before)
   // Principal changes also clear the history selection.
+  await expect(storedDetails).toHaveCount(0)
   await stored.click()
   await stored.getByRole('button', { name: /^More for / }).click()
   await page.getByRole('menuitem', { name: 'Details', exact: true }).click()
+  await expect.poll(() => reads).toBeGreaterThan(before)
   await expect(storedDetails.locator('dd').last()).toHaveText('Unknown agent')
   await expect(storedDetails).not.toContainText('Render helper')
   await expect(storedDetails).not.toContainText('owner: you')
