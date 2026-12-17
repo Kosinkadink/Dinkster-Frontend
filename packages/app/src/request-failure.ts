@@ -101,6 +101,7 @@ export function folderFailureMessage(error: unknown, onFailure?: (detail: string
     : error instanceof Error ? error.message : ''
   if (detail) onFailure?.(detail)
   const code = error instanceof RequestFailure ? error.folderErrorCode : error
+  if (code === 'folder-missing') return t('storagePanel.missingFolder', { count })
   if (code === 'not-a-folder') return t('storagePanel.notFolder', { count })
   if (code === 'permission-denied') return t('storagePanel.readDenied', { count })
   if (code === 'read-only-volume') return t('storagePanel.readOnlyDisk')
@@ -108,6 +109,7 @@ export function folderFailureMessage(error: unknown, onFailure?: (detail: string
 }
 
 export function folderWriteFailureMessage(code: string | undefined): string {
+  if (code === 'folder-missing' || code === 'not-a-folder') return folderFailureMessage(code)
   const reason = code === 'read-only-volume' ? 'storagePanel.readOnlyDisk'
     : code === 'permission-denied' ? 'storagePanel.writeDenied'
     : 'storagePanel.writeFailed'
