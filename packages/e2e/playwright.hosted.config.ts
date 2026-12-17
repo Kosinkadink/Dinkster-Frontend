@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { accessSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { defineConfig } from '@playwright/test'
@@ -52,10 +53,6 @@ if (argumentProject) {
   mkdirSync(nativeImports, { recursive: true })
   mkdirSync(resolve(nativeLibrary, 'vault'), { recursive: true })
   writeFileSync(
-    resolve(nativeLibrary, 'settings.json'),
-    JSON.stringify({ features: { templates: { enabled: true } } }),
-  )
-  writeFileSync(
     resolve(nativeLibrary, 'mounts.toml'),
     `[settings]\noutput-mount = "output"\n\n[mounts.output]\npath = ${JSON.stringify(nativeOutput)}\nmode = "readwrite"\n\n[mounts.imports]\npath = ${JSON.stringify(nativeImports)}\nmode = "readwrite"\n\n[mounts.checkpoints]\npath = ${JSON.stringify(nativeCheckpoints)}\nmode = "read"\nkind = "model/checkpoint"\n`,
   )
@@ -67,6 +64,28 @@ const checkpointFixture = resolve(
 if (argumentProject) {
   mkdirSync(nativeCheckpoints, { recursive: true })
   writeFileSync(checkpointFixture, 'Dinkster hosted E2E checkpoint fixture\n')
+  // Engines read environment settings from helper records, not settings.json.
+  execFileSync(
+    generationPython,
+    [
+      '-c',
+      [
+        'import sys',
+        'from pathlib import Path',
+        'from dinkster_library import LibraryClient',
+        'from dinkster_store.library_lock import prepare_records',
+        'library, state = map(Path, sys.argv[1:])',
+        'environment, _ = prepare_records(library, state)',
+        'with LibraryClient(library) as helper:',
+        '    settings = helper.call("settings.get", environment=environment)["settings"]',
+        '    helper.call("settings.patch", environment=environment, revision=settings["revision"],',
+        '                patch={"features": {"templates": {"enabled": True}}})',
+      ].join('\n'),
+      nativeLibrary,
+      nativeEngineState,
+    ],
+    { stdio: 'pipe' },
+  )
 }
 const frontendPort = port('DINKSTER_E2E_PORT', 5410)
 const nativePort = port('DINKSTER_E2E_NATIVE_PORT', 5412)
