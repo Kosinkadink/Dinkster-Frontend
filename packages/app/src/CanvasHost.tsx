@@ -96,7 +96,7 @@ import { imageCompareFrames, IMAGE_COMPARE_SIDES, readImageCompareInput, type Im
 import { CropSpace, TrimSpace, type MediaPictureSource } from "./InNodeMediaSpaces.js"
 import { ShapeSpace } from "./InNodeShapeSpace.js"
 import { RegionsSpace } from "./InNodeRegionsSpace.js"
-import { mediaBeforeRun, applyMediaEdits, pointsBeforeRun, type PointsBeforeRun } from "./media-before-run.js"
+import { mediaBeforeRun, applyMediaEdits, editedMediaUrl, pointsBeforeRun, type PointsBeforeRun } from "./media-before-run.js"
 import { openEditorPicture, producerValue, readEditorCurve, readEditorRegions } from "./in-node-editor-source.js"
 import { openLoad3dSource } from "./load3d-source.js"
 import { boundedVisibleOverlayKeys, mediaScreenRect, retainActiveOverlayKeys, type EditorWorldRect } from "./widget-editor-position.js"
@@ -15614,7 +15614,7 @@ export function CanvasHost(props: {
                   ? media.frames.length / media.fps
                   : facts.duration;
               const url = backend.connection.assetUrl(source.asset.digest);
-              const renditionUrl = assetRenditionUrl(url, "video", { edits: JSON.stringify(media.videoEdits) });
+              const renditionUrl = editedMediaUrl(url, media);
               const picture: MediaPictureSource & { owner: string } = {
                 owner,
                 src: url,
