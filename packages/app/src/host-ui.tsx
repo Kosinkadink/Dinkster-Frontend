@@ -21,7 +21,7 @@ import { createMemo, createUniqueId, For, Match, onCleanup, Show, Switch } from 
 import { ProductButton } from './ProductControls.js'
 import { declaredButtonIcon, ProductScrollbar } from '@dinkster/ui'
 import type { CommandRegistry } from './settings.js'
-import { useAppMessage } from './locale.js'
+import { appDiagnostic, useAppMessage } from './locale.js'
 
 const HOST_UI_CONTRIBUTION_ID = /^[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/
 
@@ -164,7 +164,8 @@ export function HostUiProviderHost(props: HostUiProviderHostProps) {
       } catch {
         // Host error reporting must not trust properties on a thrown value.
       }
-      props.replaceProblems(props.owner, [diag('error', 'extension', 'host-ui.provider-failed', `host UI provider failed: ${detail}`)])
+      props.replaceProblems(props.owner, [appDiagnostic('error', 'extension', 'host-ui.provider-failed',
+        'diagnostic.hostUiFailed', {}, { data: { detail } })])
       return undefined
     }
   })

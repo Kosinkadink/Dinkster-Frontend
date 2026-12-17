@@ -581,7 +581,8 @@ describe('subgraph lifecycle app plans', () => {
     })).toBe(false)
     expect(reports).toEqual([expect.objectContaining({
       code: 'subgraph.lifecycle.boundaryUnresolved',
-      message: 'subgraph.flatten: occurrence geometry could not be resolved',
+      message: 'The subgraph could not be flattened.',
+      data: expect.objectContaining({ detail: 'occurrence geometry could not be resolved' }),
       refs: [{ graphId: 'root', nodeId: 'inside' }],
       anchor: { occurrence: { instancePath: [], node: 'inside' } },
     })])
@@ -600,7 +601,8 @@ describe('subgraph lifecycle app plans', () => {
     })).toBeUndefined()
     expect(reports).toEqual([expect.objectContaining({
       code: 'subgraph.lifecycle.boundaryUnresolved',
-      message: 'subgraph.extract: selection geometry or schema plan could not be resolved',
+      message: 'The selection could not be extracted into a subgraph.',
+      data: expect.objectContaining({ detail: 'selection geometry or schema plan could not be resolved' }),
     })])
 
     reports.length = 0
@@ -620,7 +622,8 @@ describe('subgraph lifecycle app plans', () => {
     })).toBeUndefined()
     expect(reports).toEqual([expect.objectContaining({
       code: 'subgraph.lifecycle.boundaryUnresolved',
-      message: 'subgraph.extract: selection planning failed: broken document view',
+      message: 'The selection could not be extracted into a subgraph.',
+      data: expect.objectContaining({ detail: 'selection planning failed: broken document view' }),
     })])
   })
 
@@ -653,21 +656,24 @@ describe('subgraph lifecycle app plans', () => {
     expect(await run(() => ({ ok: false, diagnostics: [] }))).toBe(false)
     expect(reports).toEqual([expect.objectContaining({
       code: 'subgraph.lifecycle.boundaryUnresolved',
-      message: 'subgraph.flatten: command was refused without diagnostics',
+      message: 'The subgraph could not be flattened.',
+      data: expect.objectContaining({ detail: 'command was refused without diagnostics' }),
     })])
 
     reports.length = 0
     expect(await run(() => { throw new Error('transport exploded') })).toBe(false)
     expect(reports).toEqual([expect.objectContaining({
       code: 'subgraph.lifecycle.boundaryUnresolved',
-      message: 'subgraph.flatten: dispatch failed: transport exploded',
+      message: 'The subgraph could not be flattened.',
+      data: expect.objectContaining({ detail: 'dispatch failed: transport exploded' }),
     })])
 
     reports.length = 0
     expect(await run(() => Promise.reject(new Error('async transport failed')))).toBe(false)
     expect(reports).toEqual([expect.objectContaining({
       code: 'subgraph.lifecycle.boundaryUnresolved',
-      message: 'subgraph.flatten: dispatch failed: async transport failed',
+      message: 'The subgraph could not be flattened.',
+      data: expect.objectContaining({ detail: 'dispatch failed: async transport failed' }),
     })])
 
     reports.length = 0
@@ -677,7 +683,8 @@ describe('subgraph lifecycle app plans', () => {
     )).toBe(true)
     expect(reports).toEqual([expect.objectContaining({
       code: 'subgraph.lifecycle.selectionUpdateFailed',
-      message: 'Flattened subgraph selection: selection exploded',
+      message: 'The subgraph was flattened, but its nodes could not be selected.',
+      data: expect.objectContaining({ detail: 'selection exploded' }),
     })])
   })
 

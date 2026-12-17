@@ -297,18 +297,21 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
       ],
     }],
   }))
-  const expandedActions = new WeakSet<Diagnostic>()
-  const actionDetails = (block: ProductProblemBlock) => {
-    if (block.group !== 'actions') return undefined
-    const entry = failedActions().find((candidate) => actionKey(candidate) === block.key)
-    if (entry === undefined) return undefined
-    const detail = (entry.data?.['appFailure'] as { detail?: string } | undefined)?.detail
-    return <Show when={detail}>{(value) => <div class="dinkster-problem-details">
-      <ProductDisclosure title={message('runs.details')} open={expandedActions.has(entry)}
-        onToggle={(open) => { if (open) expandedActions.add(entry); else expandedActions.delete(entry) }}>
-        <ProductCodeBlock value={value()} />
-      </ProductDisclosure>
-    </div>}</Show>
+  const expandedDetails = new WeakSet<Diagnostic>()
+  const diagnosticDetails = (block: ProductProblemBlock) => {
+    const entries = block.group === 'actions'
+      ? failedActions().filter((candidate) => actionKey(candidate) === block.key)
+      : groups().find((candidate) => candidate.key === block.key)?.lines.map((line) => line.diagnostic) ?? []
+    return <For each={entries}>{(entry) => {
+      const detail = (entry.data?.['appFailure'] as { detail?: string } | undefined)?.detail ??
+        (entry.data?.['appMessage'] !== undefined && typeof entry.data['detail'] === 'string' ? entry.data['detail'] : undefined)
+      return <Show when={detail}>{(value) => <div class="dinkster-problem-details">
+        <ProductDisclosure title={message('runs.details')} open={expandedDetails.has(entry)}
+          onToggle={(open) => { if (open) expandedDetails.add(entry); else expandedDetails.delete(entry) }}>
+          <ProductCodeBlock value={value()} />
+        </ProductDisclosure>
+      </div>}</Show>
+    }}</For>
   }
   const recoveryProblems = () => props.diagnostics().filter((entry) => entry.code.startsWith('workspace.recovery.'))
   const recoveryBlock = (): ProductProblemBlock[] => recoveryProblems().length === 0 ? [] : [{
@@ -574,7 +577,7 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
         ]}
         blocks={allBlocks()} fixAll={fixAll()}
         groupDetails={(group) => <Show when={group.key === 'packs' && install()?.managed && install()?.pack === undefined}>{installationDetails()}</Show>}
-        details={(block) => <>{actionDetails(block)}{conversionDetails(block)}<Show when={install()?.managed && block.key === `pack:${install()?.pack}`}>{installationDetails()}</Show></>}
+        details={(block) => <>{diagnosticDetails(block)}{conversionDetails(block)}<Show when={install()?.managed && block.key === `pack:${install()?.pack}`}>{installationDetails()}</Show></>}
         reveal={reveal()} onReveal={() => props.app.problemReveal.set(undefined)}
         onActivate={(block) => {
           const group = groups().find((candidate) => candidate.key === block.key)

@@ -824,7 +824,7 @@ export function BoundaryPanel(props: { app: AppState }) {
       severity: 'info',
       origin: 'schema',
       code: 'boundary.focus',
-      message: `Show boundary binding '${row.item.id}' on canvas`,
+      message: message('problems.action.showOnCanvas'),
       anchor: { port: { node: binds.node, port: binds.kind === 'widgetTap' ? binds.tap : binds.port } },
     })
   }

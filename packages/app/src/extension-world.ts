@@ -1,5 +1,5 @@
 import {
-  CONTRIBUTION_CATEGORIES, createMenuRegistry, createSearchRegistry, diag, ExtensionHost, frontendContributionAuthorized, isPackJsonObject,
+  CONTRIBUTION_CATEGORIES, createMenuRegistry, createSearchRegistry, ExtensionHost, frontendContributionAuthorized, isPackJsonObject,
   type ConnectionId, type ContributionCategory, type Diagnostic, type EffectiveExtensionSnapshot, type EffectiveFrontendModule,
   type ExtensionEvent, type ExtensionHostOptions, type FrontendPrivilege, type PackActivationApi, type PackManifest, type PackJsonObject,
 } from '@dinkster/core'
@@ -8,6 +8,7 @@ import { extensionModuleUrl, fetchExtensionRouteText, verifyImmutableExtensionMo
 import { registerCoreWidgetEditors } from './editors/widget-editors.js'
 import { HostUiContributionRegistry } from './host-ui.js'
 import { CommandRegistry, KeybindingRegistry, SettingsRegistry } from './settings.js'
+import { appDiagnostic } from './locale.js'
 
 interface Projection {
   readonly register: () => () => void
@@ -137,8 +138,8 @@ export class ExtensionWorld {
         ...entry,
         contributions: entry.contributions.filter((contribution) => {
           if ((CONTRIBUTION_CATEGORIES as readonly string[]).includes(contribution.kind)) return true
-          this.record(diag('warning', 'extension', 'extension.contribution-kind-skipped',
-            `${pack.id}/${contribution.id}: unsupported contribution kind '${contribution.kind}'`))
+          this.record(appDiagnostic('warning', 'extension', 'extension.contribution-kind-skipped',
+            'diagnostic.contributionUnsupported', { pack: pack.id, id: contribution.id, kind: contribution.kind }))
           return false
         }),
       }))
@@ -274,7 +275,8 @@ export class ExtensionWorld {
   private async drain(id: string, consumer: EventConsumer): Promise<void> {
     while (consumer.active && consumer.queue.length > 0) {
       try { await consumer.consume(consumer.queue.shift()!) } catch (error) {
-        if (!consumer.failed) this.record(diag('error', 'extension', 'extension.consumer-failed', `consumer '${id}' failed: ${String(error)}`))
+        if (!consumer.failed) this.record(appDiagnostic('error', 'extension', 'extension.consumer-failed',
+          'diagnostic.consumerFailed', { id }, { data: { detail: String(error) } }))
         consumer.failed = true
       }
     }

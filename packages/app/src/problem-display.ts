@@ -1271,12 +1271,14 @@ export function compilerProblemMessage(
       return row === undefined ? parts : [row, ' ', ...parts]
     }
   }
+  const localized = diagnostic.data?.['appMessage'] as Pick<AppFailure, 'key' | 'params'> | undefined
+  const appMessage = () => localized === undefined ? undefined : tNames(localized.key, localized.params)
   if (diagnostic.origin === 'validation') {
     if (typeof diagnostic.data?.['nodeMessage'] === 'string') return undefined
     const key = ENGINE_SENTENCES[diagnostic.code] ?? APP_CHECK_SENTENCES[diagnostic.code]
-    return key === undefined ? undefined : tNames(key)
+    return key === undefined ? appMessage() : tNames(key)
   }
-  if (diagnostic.origin !== 'compile' || typeof diagnostic.data?.['nodeMessage'] === 'string') return undefined
+  if (diagnostic.origin !== 'compile' || typeof diagnostic.data?.['nodeMessage'] === 'string') return appMessage()
   if (diagnostic.code === 'dinksterGraph.gatherNonConcrete' || diagnostic.code === 'dinksterGraph.flattenNonConcrete') {
     const occurrence = diagnostic.anchor?.occurrence
     const resolved = occurrence === undefined || document === undefined ? undefined : resolveNodeOccurrence(document, occurrence)
@@ -1341,6 +1343,7 @@ export function compilerProblemMessage(
   }
   const own = ownSentence(diagnostic)
   if (own !== undefined) return [own]
+  if (localized !== undefined) return appMessage()
   // Reaching the generic sentences below means a run check has no sentence of its own, which is a bug.
   const rawNames: string[] = []
   if (document !== undefined && registry !== undefined) {

@@ -158,7 +158,8 @@ describe('problems ownership', () => {
     expect(failed).toEqual([
       expect.objectContaining({
         code: 'extension.node-decoration-failed',
-        message: "Node decoration 'pack.decorator' failed: failed",
+        message: "Node decoration 'pack.decorator' failed.",
+        data: expect.objectContaining({ detail: 'failed' }),
       }),
     ])
 
@@ -879,7 +880,7 @@ describe('workflow asset presence', () => {
     const missing = app.problems.get().filter((problem) => problem.code === 'asset.availability.missing')
     expect(missing).toHaveLength(1)
     expect(missing[0]).toMatchObject({
-      message: 'portrait.png is missing on Native: g0/n0/b [1].',
+      message: 'portrait.png is missing on Native.',
       refs: [{ graphId: 'g0', nodeId: 'n0', valueKey: 'b', direction: 'input' }],
       data: { digest: other.digest, index: 0 },
     })

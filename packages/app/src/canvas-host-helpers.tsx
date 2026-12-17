@@ -8,7 +8,7 @@ import type { PaletteAnchor } from "./NodePalette.js"
 import { unresolvedAssetBasename } from "./WidgetEditor.js"
 import { extractInvocation, flattenInvocation, type LifecycleSelectionSnapshot } from "./subgraph-lifecycle.js"
 import { boundaryItems, widgetValueOf } from "@dinkster/core"
-import { useAppMessage } from "./locale.js"
+import { appDiagnostic, useAppMessage } from "./locale.js"
 
 export type WidgetLayoutRow = Extract<Hit, { kind: "widget" }>["row"];
 
@@ -428,11 +428,11 @@ export function storedValueProblems(
   if (!kind.valueSchema.validate(value, row.spec)) {
     return [
       describe(
-        diag(
+        appDiagnostic(
           "warning",
           "schema",
           `widget.${row.spec.widgetType}.badValue`,
-          "The saved value does not fit this field.",
+          "diagnostic.savedValueDoesNotFit",
         ),
       ),
     ];
@@ -514,11 +514,11 @@ export function unresolvedAssetImportDiagnostic(args: {
   readonly expectedKind?: string;
 }): Diagnostic {
   const basename = unresolvedAssetBasename(args.requested);
-  return diag(
+  return appDiagnostic(
     "warning",
     "schema",
     "widget.ASSET.unresolvedImport",
-    `${basename} could not be found. Click to choose a file.`,
+    "canvas.hover.widget.missingFile", { name: basename },
     {
       refs: [
         {
@@ -1027,12 +1027,13 @@ const lifecyclePlanFailure = (
   nodeId?: string,
   instancePath: readonly string[] = [],
 ): Diagnostic =>
-  diag(
+  appDiagnostic(
     "error",
     "command",
     "subgraph.lifecycle.boundaryUnresolved",
-    `subgraph.${action}: ${message}`,
+    action === 'extract' ? 'diagnostic.extractFailed' : 'diagnostic.flattenFailed', {},
     {
+      data: { detail: message },
       ...(graphId !== undefined && nodeId !== undefined
         ? {
             refs: [{ graphId, nodeId }],
@@ -1197,11 +1198,12 @@ export async function flattenSubgraphThroughBridge(args: {
     );
   } catch (error) {
     args.report(
-      diag(
+      appDiagnostic(
         "error",
         "command",
         "subgraph.lifecycle.selectionUpdateFailed",
-        `Flattened subgraph selection: ${error instanceof Error ? error.message : String(error)}`,
+        'diagnostic.flattenSelectionFailed', {},
+        { data: { detail: error instanceof Error ? error.message : String(error) } },
       ),
     );
   }

@@ -6,14 +6,14 @@ import { videoInspectionOf, type VideoPlaybackState, type VideoPreferences } fro
 import { AudioTransport } from "./AudioTransport.js"
 import { PreviewDownload } from "./PreviewDownload.js"
 import { copyText, CanvasItemStrip, CanvasRegionsPicture, ProductCopyButton, ProductDisclosure, ProductPanelMessage, ProductPath } from "@dinkster/ui"
-import { documentResolver, effectiveOccurrenceTopology, subgraphDefIdOf, diag, canonicalJson, isPortEndpoint, planOccurrenceLinkMutation, t, type CommandInvocation, type CommandOutcome, type Diagnostic, type EffectiveLink, type GraphDef, type Json, type WorkflowDocument } from "@dinkster/core"
+import { documentResolver, effectiveOccurrenceTopology, subgraphDefIdOf, canonicalJson, isPortEndpoint, planOccurrenceLinkMutation, t, type CommandInvocation, type CommandOutcome, type Diagnostic, type EffectiveLink, type GraphDef, type Json, type WorkflowDocument } from "@dinkster/core"
 import { ChevronLeft, ChevronRight, Download, ExternalLink, Images, Maximize2, Pause, Play, Rotate3d } from "lucide-solid"
 import X from "lucide-solid/icons/x"
 import type { Tab } from "./app-state.js"
 import type { NodePreviewStripItem } from "./node-previews.js"
 import { copyTextOf, regionMaskPicture } from "./value-preview.js"
 import { ProductSlider } from "@dinkster/ui"
-import { useAppMessage } from "./locale.js"
+import { appDiagnostic, useAppMessage } from "./locale.js"
 import { ProductButton } from "./ProductControls.js"
 import { ProductNumberInput } from "@dinkster/ui"
 import { overlayClipStyle, type EditorWorldRect } from "./widget-editor-position.js"
@@ -1673,11 +1673,11 @@ export async function dispatchOccurrenceIntention(args: {
 }): Promise<CommandOutcome> {
   if (args.planner === undefined) {
     const diagnostics = [
-      diag(
+      appDiagnostic(
         "error",
         "command",
         "occurrence.link.plannerUnavailable",
-        "Occurrence-local link editing is unavailable until its mutation planner is installed.",
+        "diagnostic.occurrencePlannerUnavailable",
       ),
     ];
     args.report(diagnostics);
