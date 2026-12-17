@@ -3265,10 +3265,15 @@ export function graphFeaturesFromDinksterWire(payload: DinksterNodesPayload): re
   return raw.filter((f): f is string => typeof f === 'string')
 }
 
-/** Null disables admission limits; absent or malformed metadata keeps older-client defaults. */
-export function uploadLimitsFromDinksterWire(payload: DinksterNodesPayload): Readonly<Record<string, number>> | null | undefined {
+/**
+ * The engine's upload admission: per-kind byte limits, null when uncapped, or
+ * false when its catalog carries no limits because it takes no uploads (an
+ * engine without a library). Malformed limits are undefined: unknown.
+ */
+export function uploadLimitsFromDinksterWire(payload: DinksterNodesPayload): Readonly<Record<string, number>> | null | false | undefined {
   const header = payload.dinkster
   if (typeof header !== 'object' || header === null || Array.isArray(header)) return undefined
+  if (!Object.hasOwn(header, 'uploadLimits')) return false
   const limits = (header as { uploadLimits?: unknown }).uploadLimits
   if (limits === null) return null
   if (typeof limits !== 'object' || limits === null || Array.isArray(limits)) return undefined

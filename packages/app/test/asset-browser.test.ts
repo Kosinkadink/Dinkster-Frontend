@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { DinksterConnection } from '@dinkster/client'
-import { asConnectionId } from '@dinkster/core'
+import { buildDinksterRegistry, DinksterConnection } from '@dinkster/client'
+import { asConnectionId, DINKSTER_SCHEMA_WIRE_VERSION } from '@dinkster/core'
 import { assetSourcesStatus, assetUploadPolicy, committableAssetRef, isBrowserPreviewable, isCompatible, mediaKindForAccept } from '../src/asset-browser/helpers.js'
 import { importAssetFile } from '../src/asset-browser/import-file.js'
 import { assetCollectionSource, assetEntryOf, assetEntryPickable } from '../src/asset-browser/collection-adapter.js'
@@ -88,6 +88,26 @@ describe('asset browser helpers', () => {
       policy: assetUploadPolicy('media/video', undefined), destination: {},
       current: () => true, signal: new AbortController().signal,
     })).resolves.toEqual({ asset, existing: false })
+  })
+
+  it('turns uploads off only when the live catalog says the engine takes none', async () => {
+    const catalog = (header: Record<string, unknown>) =>
+      buildDinksterRegistry(asConnectionId('uploads'), { nodes: {}, dinkster: { version: 'test', schemaWire: DINKSTER_SCHEMA_WIRE_VERSION, ...header } }).uploadLimits
+    expect(catalog({})).toBe(false)
+    expect(catalog({ uploadLimits: null })).toBeNull()
+    expect(assetUploadPolicy('media/video', false).uploads).toBe(false)
+    // No catalog yet, or an uncapped engine: uploads stay on and the engine judges size.
+    expect(assetUploadPolicy('media/video', undefined)).toEqual({ uploads: true, maxBytes: undefined, label: undefined })
+    expect(assetUploadPolicy('media/video', null)).toEqual({ uploads: true, maxBytes: undefined, label: undefined })
+    vi.stubGlobal('window', new EventTarget())
+    const fetchFn = vi.fn(async () => Response.json({}))
+    const connection = new DinksterConnection({ id: asConnectionId('no-uploads'), baseUrl: 'http://assets.test', clientId: 'test', fetchFn })
+    await expect(importAssetFile(new File(['x'], 'clip.mp4', { type: 'video/mp4' }), {
+      baseUrl: 'http://assets.test', connection, accept: ['video/*'], kind: 'media/video',
+      policy: assetUploadPolicy('media/video', false), destination: {},
+      current: () => true, signal: new AbortController().signal,
+    })).rejects.toThrow('This engine does not take uploads.')
+    expect(fetchFn).not.toHaveBeenCalled()
   })
 
   it('imports 3D files through classified admission with their own cap and inferred MIME type', async () => {

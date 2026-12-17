@@ -129,7 +129,7 @@ export interface AssetFilePickerProps {
   readonly state: Pick<WidgetEditorState, 'spec' | 'declaredType' | 'mergeableTypes' | 'sourceFilename' | 'initial' | 'missingAssetDigest' | 'stagedFile'>
   readonly videoPlayback?: VideoPlaybackMemory | undefined
   readonly backend: () => Backend
-  readonly uploadLimits?: Readonly<Record<string, number>> | null
+  readonly uploadLimits?: Readonly<Record<string, number>> | null | false
   /** The model downloads of this backend and project, so a version that is not downloaded is listed. */
   readonly downloadJobs?: () => ReadonlySignal<readonly ModelDownloadJob[]> | undefined
   /** The host still owns the selection on the same backend. */
@@ -1105,7 +1105,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
           </Show>
         } files={<Show when={usesLogicalModelSource()} fallback={<FilesColumn />}><ModelsColumn /></Show>}
         picked={<PickedColumn />} />
-      <ProductActionFooter status={<Show when={connected() && !usesLogicalModelSource() && !recording()}>
+      <ProductActionFooter status={<Show when={connected() && policy.uploads && !usesLogicalModelSource() && !recording()}>
         <div class="asset-chooser-bring">
           <ProductButton type="button" data-testid="asset-upload-trigger" icon={Upload} ref={(element) => { assetUploadTrigger = element }}
             disabled={assetUploading()} onClick={() => assetUploadInput?.click()}>
@@ -1118,7 +1118,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
       </Show>}>
         <ProductFileInput ref={(element) => { assetUploadInput = element }} multiple={assetMulti}
           accept={assetAccept().join(',')}
-          disabled={assetUploading() || !connected() || usesLogicalModelSource()}
+          disabled={assetUploading() || !connected() || !policy.uploads || usesLogicalModelSource()}
           onCancel={restoreAssetUploadFocus}
           onChange={(event) => {
             const files = Array.from(event.currentTarget.files ?? [])

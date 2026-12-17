@@ -42,6 +42,9 @@ export async function importAssetFile(
   if (existing && accept.length > 0 && !mediaAcceptsFile(accept, existing.mediaType, existing.name)) {
     throw new FileImportError('The existing file is not compatible with this input. Nothing was uploaded.')
   }
+  if (!existing && !policy.uploads) {
+    throw new FileImportError('This engine does not take uploads. Choose a file it already holds.')
+  }
   if (!existing && accept.length > 0 && !mediaAcceptsFile(accept, effectiveType, file.name) && !(latent && file.type === '')) {
     throw new FileImportError(`Unsupported file type: ${effectiveType || 'unknown'}`)
   }
