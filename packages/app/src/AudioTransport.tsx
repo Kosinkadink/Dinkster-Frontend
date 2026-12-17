@@ -182,7 +182,7 @@ export function AudioTransport(props: {
       if (props.decodeWaveform) void decode().catch((error: unknown) => {
         if (current && !request.signal.aborted) {
           element?.pause()
-          setFailure(`${message('audioPreview.loadFailed')} ${error instanceof Error ? error.message : String(error)}`)
+          setFailure(failureMessage(error, message('audioPreview.loadFailed')))
         }
       })
       const consume = async (): Promise<void> => {

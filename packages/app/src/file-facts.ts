@@ -16,7 +16,11 @@ import {
   storeKey,
   type StoreTarget,
 } from "./data-invalidation.js";
-import { failureMessage } from "./request-failure.js";
+import {
+  appFailure,
+  retainFailureDetail,
+  type AppFailure,
+} from "./request-failure.js";
 
 type NumericFacts = NonNullable<
   ReturnType<NonNullable<ElaborateOptions["fileFacts"]>>
@@ -24,7 +28,7 @@ type NumericFacts = NonNullable<
 interface FactsAnswer {
   readonly status: "available";
   readonly facts: NumericFacts;
-  readonly reason?: string;
+  readonly failure?: AppFailure;
 }
 interface Entry {
   readonly controller: AbortController;
@@ -32,7 +36,7 @@ interface Entry {
   reading: boolean;
   available: boolean;
   hasFacts: boolean;
-  failedReason?: string;
+  failure?: AppFailure;
 }
 
 /** Authorized answers belong to one backend and one explicit asset scope. */
@@ -90,10 +94,16 @@ export class FileFacts {
   }
 
   reason(digest: string): string | undefined {
+    const failure = this.failure(digest);
+    return failure === undefined ? undefined : t(failure.key, failure.params);
+  }
+
+  failure(digest: string): AppFailure | undefined {
     if (!this.active) return undefined;
     const entry = this.entries.get(digest);
     if (entry === undefined) return undefined;
-    return entry.hasFacts ? this.stored(digest)?.reason : entry.failedReason;
+    if (!entry.hasFacts) return entry.failure;
+    return this.stored(digest)?.failure;
   }
 
   isReading(digest: string): boolean {
@@ -198,12 +208,27 @@ export class FileFacts {
                 typeof source["factsError"] !== "string"
               )
                 throw new Error("The engine returned invalid file facts.");
+              retainFailureDetail(source["factsError"]);
+              const params = source["factsErrorParams"];
+              const degrees =
+                typeof params === "object" && params !== null && !Array.isArray(params)
+                  ? (params as Record<string, unknown>)["degrees"]
+                  : undefined;
+              const failure: AppFailure | undefined =
+                source["factsErrorCode"] === "unsupported_rotation" &&
+                typeof degrees === "number" && Number.isFinite(degrees)
+                  ? {
+                      key: "request.fileRotationUnsupported",
+                      params: { degrees },
+                      retryable: false,
+                    }
+                  : source["factsErrorCode"] !== undefined || source["factsError"]
+                    ? { key: "request.fileFactsFailed", retryable: false }
+                    : undefined;
               return {
                 status: "available",
                 facts: Object.freeze(facts),
-                ...(typeof source["factsError"] === "string"
-                  ? { reason: source["factsError"] }
-                  : {}),
+                ...(failure === undefined ? {} : { failure }),
               };
             },
             { versioned: true, live: false },
@@ -214,12 +239,11 @@ export class FileFacts {
         } catch (error) {
           if (controller.signal.aborted || this.entries.get(digest) !== entry)
             return;
-          entry.failedReason = failureMessage(
+          const { cause: _cause, ...failure } = appFailure(
             error,
-            error instanceof Error
-              ? error.message
-              : t("request.fileReadFailed"),
+            "request.fileReadFailed",
           );
+          entry.failure = failure;
         }
         if (this.entries.get(digest) === entry) {
           entry.reading = false;

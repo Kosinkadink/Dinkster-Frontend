@@ -3,8 +3,7 @@ import { activeLocale, assetMultiSelect, formatByteSize, type CollectionEntry, t
 import { ProductFullPath, ProductImage, ProductInlineProblem, ProductLoading, ProductModelList, ProductPanelMessage, ProductPath, ProductProgress, ProductSearchInput, ProductSelect, ProductButton as SharedButton, type ProductModel, ProductScrollbar } from '@dinkster/ui'
 import type { AssetUploadDestination, ModelDownloadJob } from '@dinkster/client'
 import { assetRenditionUrl, uploadAdmission } from '@dinkster/client'
-import { failureMessage, pageLoadFailure } from '../request-failure.js'
-import { FileImportError } from '../desktop-bridge.js'
+import { AppFailureError, failureMessage, pageLoadFailure } from '../request-failure.js'
 import { useSignal } from '../solid-adapter.js'
 import Check from 'lucide-solid/icons/check'
 import Eraser from 'lucide-solid/icons/eraser'
@@ -373,7 +372,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
       ])
       if (!live || request !== assetPreviewRequest || abort.signal.aborted ||
         props.backend() !== backend || activeProjectId() !== project) return
-      if (blob === undefined) throw new Error(message('audioPreview.unavailable'))
+      if (blob === undefined) throw new AppFailureError({ key: 'audioPreview.unavailable', retryable: false })
       const url = URL.createObjectURL(new Blob([blob], { type: ref.mediaType }))
       const facts = kind === 'video' ? backend.fileFacts.read(ref.digest) : undefined
       replaceAssetPreview({ kind, src: url, name: ref.name,
@@ -384,7 +383,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
       if (live && request === assetPreviewRequest) {
         clearAssetPreview()
         setAssetPreviewFailed(true)
-        if (kind === 'audio') setAssetPreviewReason(failureMessage(error, error instanceof Error ? error.message : message('assets.picker.previewFailed')))
+        if (kind === 'audio') setAssetPreviewReason(failureMessage(error, message('assets.picker.previewFailed')))
       }
     }
   }
@@ -478,7 +477,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
       return true
     } catch (error) {
       if (current()) {
-        setAssetError(error instanceof FileImportError ? error.message : failureMessage(error))
+        setAssetError(failureMessage(error))
       }
       return false
     }

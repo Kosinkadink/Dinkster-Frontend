@@ -15,7 +15,7 @@ import { ASSET_DRAG_TYPE, activeAssetDrag, readAssetDrag } from "./asset-browser
 import { importAssetFile } from "./asset-browser/import-file.js"
 import { appFailure, type AppFailure } from "./request-failure.js"
 import { mediaAcceptsFile } from "./asset-browser/helpers.js"
-import { desktopFileBridge, FileImportError, resolveDroppedAsset } from "./desktop-bridge.js"
+import { desktopFileBridge, resolveDroppedAsset } from "./desktop-bridge.js"
 import { activeProjectId } from "./projects.js"
 import { placedSceneItemId, frameOwnerGuard, type WidgetLayoutRow } from "./canvas-host-helpers.js"
 import { type PendingDropNode } from "./CanvasNodeOverlays.js"
@@ -617,7 +617,7 @@ export function createCanvasFileDrop(host: CanvasFileDropHost) {
       if (!own.signal.aborted && drop.live())
         dropRefused(
           p.files[0]!.name,
-          error instanceof FileImportError ? error.message : appFailure(error, "fileDrop.readFailed"),
+          appFailure(error, "fileDrop.readFailed"),
         );
     } finally {
       drop.signal.removeEventListener("abort", stop);
@@ -685,7 +685,7 @@ export function createCanvasFileDrop(host: CanvasFileDropHost) {
             );
           } catch (error) {
             if (drop.live()) dropRefused(file.name,
-              error instanceof FileImportError ? error.message : appFailure(error, "fileDrop.readFailed"));
+              appFailure(error, "fileDrop.readFailed"));
             continue;
           }
         }

@@ -8,6 +8,7 @@ import {
   chooseRunScope,
 } from "./fixtures.js";
 import type { Route } from "@playwright/test";
+import english from "../../app/src/locales/en.json" with { type: "json" };
 
 test.use({ timezoneId: "UTC" });
 
@@ -940,7 +941,7 @@ test("App view and in-node value failures stay below their controls without noti
   await page.getByTestId("app-view-combo").nth(1).click();
   await page.getByRole("option", { name: "square", exact: true }).click();
   await expect(page.getByTestId("app-view-error").last()).toHaveText(
-    "This value could not be saved.",
+    english["workflow.editRefused"],
   );
   await page.keyboard.press("Escape");
   for (const [width, height] of [
@@ -4302,8 +4303,11 @@ test("GLSL editor missing-data and refused-preview states preserve editing and d
     editor.getByText("Browser preview unavailable.", { exact: true }),
   ).toBeVisible();
   await expect(editor.getByRole("alert")).toContainText(
-    "Preview image u_image0 is unavailable",
+    english["assets.picker.previewFailed"],
   );
+  expect(await page.evaluate(() => window.__dinksterTest!.app.logs.get().some(
+    (entry) => entry.message === "Preview image u_image0 is unavailable",
+  ))).toBe(true);
   await expect(editor.getByText("u_float0", { exact: true })).toBeVisible();
   await capture("preview-unavailable");
   await editor.getByRole("button", { name: "Cancel", exact: true }).click();

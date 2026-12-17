@@ -1611,7 +1611,11 @@ export class PackInstallError extends Error {
   }
 }
 
-export class PackPreparationError extends Error {}
+export class PackPreparationError extends Error {
+  constructor(message: string, readonly code: string) {
+    super(message);
+  }
+}
 
 export interface AssetSelectionOption {
   readonly name: string;

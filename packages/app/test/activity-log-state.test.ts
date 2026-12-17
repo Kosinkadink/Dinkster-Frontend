@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { AppState, GLOBAL_PROBLEMS_OWNER } from '../src/app-state.js'
+import { RequestFailure, RuntimeSettingsError } from '@dinkster/client'
+import { appFailure, failureMessage } from '../src/request-failure.js'
 
 // AppState builds its WS url from the page origin; give the node test env one.
 ;(globalThis as { location?: unknown }).location = { protocol: 'http:', host: 'test' }
@@ -35,5 +37,15 @@ describe('activity log state', () => {
     expect(app.logs.get()).toEqual([])
     expect(app.logsDropped.get()).toBe(0)
     expect(app.problems.get()).toHaveLength(501)
+
+    const failure = new Error('Private decoding diagnostic')
+    expect(failureMessage(failure, 'Could not decode the preview.')).toBe('Could not decode the preview.')
+    appFailure(failure)
+    appFailure(new RequestFailure('POST', '/api/credentials', 403, 'secret token diagnostic'))
+    appFailure(new RuntimeSettingsError(400, { error: 'invalid-settings', category: 'memory', message: 'private settings diagnostic' }))
+    expect(app.logs.get()).toMatchObject([{ source: 'Actions', severity: 'error', message: 'Private decoding diagnostic' }])
+    app.dispose()
+    failureMessage(new Error('After the app closed'))
+    expect(app.logs.get()).toHaveLength(1)
   })
 })

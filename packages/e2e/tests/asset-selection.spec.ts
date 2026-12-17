@@ -277,8 +277,8 @@ test('refused file notes retain specific reasons and keep Details usable on narr
   let knownReason = true
   await page.route(/\/api\//, (route) => route.fulfill({ status: 503 }))
   await page.route('/api/mounts', (route) => route.fulfill({ json: { mountChangesAllowed: false, mounts: [] } }))
-  await page.route('/api/assets/media*', (route) => route.fulfill({ status: 400,
-    json: knownReason ? { message: 'Unsupported image' } : {},
+  await page.route('/api/assets/media*', (route) => route.fulfill({ status: 415,
+    json: knownReason ? { error: 'unsupported-media', message: 'uploaded bytes are malformed or unsupported' } : {},
   }))
   await page.route('/api/nodes*', (route) => route.fulfill({ json: {
     schemaVersion: 1, epoch: 1, dinkster: { uploadLimits: null, version: 'file-note-reasons', schemaWire: 2 },
@@ -331,7 +331,7 @@ test('refused file notes retain specific reasons and keep Details usable on narr
     await page.screenshot({ path: testInfo.outputPath(`note-${width}.png`) })
     await details.click()
     await expect(popup).toContainText('File not added')
-    await expect(popup).toContainText('Unsupported image')
+    await expect(popup).toContainText('The file refused.png is malformed or unsupported.')
     await expect(popup).not.toContainText('The action could not be completed.')
     await page.screenshot({ path: testInfo.outputPath(`details-${width}.png`) })
     await page.keyboard.press('Escape')

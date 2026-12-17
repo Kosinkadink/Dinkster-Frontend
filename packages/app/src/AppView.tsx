@@ -100,7 +100,6 @@ import { parseAppViewText } from './app-view-text.js'
 import { LookupDemand, lookupAnswersOf } from './lookup-demand.js'
 import { useAppMessage } from './locale.js'
 import { failureMessage } from './request-failure.js'
-import { RequestFailure } from '@dinkster/client'
 import ArrowDown from 'lucide-solid/icons/arrow-down'
 import { Check, ChevronLeft, ChevronRight, Download, Images, LayoutGrid, Link, RotateCcw } from 'lucide-solid'
 import { PreviewDownload } from './PreviewDownload.js'
@@ -271,7 +270,7 @@ function AppViewColorPicker(props: {
       if (accepted) close()
       else setRefusal(message('widgetEditor.commitRefused'))
     } catch (error) {
-      if (live && current === generation) setRefusal(error instanceof RequestFailure ? failureMessage(error) : error instanceof Error ? error.message : String(error))
+      if (live && current === generation) setRefusal(failureMessage(error, message('workflow.editRefused')))
     } finally {
       if (live && current === generation) setPending(false)
     }
@@ -930,7 +929,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
       return outcome.ok
     } catch (error) {
       if (live && stillWanted() && owner === commitOwner && activeTab() === tab && tab.store === store) {
-        setError(row.entry, error instanceof RequestFailure ? failureMessage(error) : error instanceof Error ? error.message : String(error))
+        setError(row.entry, failureMessage(error, message('workflow.editRefused')))
       }
       return false
     }
@@ -1497,7 +1496,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
         return outcome?.ok === true
       } catch (error) {
         if (stillWanted() && owner === generation && activeTab()?.store === store) {
-          setRefusal(error instanceof RequestFailure ? failureMessage(error) : error instanceof Error ? error.message : String(error))
+          setRefusal(failureMessage(error, message('workflow.editRefused')))
         }
         return false
       } finally {

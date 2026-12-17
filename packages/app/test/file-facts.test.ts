@@ -1,5 +1,9 @@
 import { expect, it } from 'vitest'
 import { FileFacts } from '../src/file-facts.js'
+import english from '../src/locales/en.json'
+import { registerCatalog } from '@dinkster/core'
+
+registerCatalog('en', english)
 
 const digest = `blake3:${'a'.repeat(64)}`
 
@@ -68,12 +72,12 @@ it.each(['connection', 'authority'])('shares held answers and discards pending r
   const current = provider.ensure(digest)
   await admitted
   complete({ digest, metadata: { facts: { frames: 7, fps: 25, duration: 0.28 },
-    factsError: 'This video is stored turned 45 degrees; its width and height are unknown.' } })
+    factsError: 'Video dimensions are unavailable.', factsErrorCode: 'unsupported_rotation', factsErrorParams: { degrees: 45 } } })
   await current
   expect(provider.read(digest)).toEqual({ frames: 7, fps: 25, duration: 0.28 })
   expect(provider.isReading(digest)).toBe(false)
   expect(provider.read(digest)?.width).toBeUndefined()
-  expect(provider.reason(digest)).toContain('45 degrees')
+  expect(provider.reason(digest)).toBe(english['request.fileRotationUnsupported'].replace('{degrees}', '45'))
   expect(provider.retryUnknown()).toBe(false)
   await provider.ensure(digest)
   expect(reads).toBe(2)
@@ -116,16 +120,37 @@ it('keeps unsupported facts unknown and records refusal or mismatched metadata w
   await provider.ensure(digest)
   expect(provider.read(digest)?.width).toBeUndefined()
   expect(provider.reason(digest)).toBeUndefined()
+  for (const detail of ['Changed English codec detail.', 'Unrelated technical reason.', '']) {
+    provider.reset()
+    answer = { digest, metadata: { facts: { frames: 7 }, factsError: detail,
+      factsErrorCode: 'unsupported_rotation', factsErrorParams: { degrees: -37.5 } } }
+    await provider.ensure(digest)
+    expect(provider.read(digest)).toEqual({ frames: 7 })
+    expect(provider.reason(digest)).toBe(english['request.fileRotationUnsupported'].replace('{degrees}', '-37.5'))
+  }
+  const oldDetail = 'This video is stored turned 45 degrees. Only quarter turns are supported, so its width and height are unknown.'
+  for (const fields of [
+    {},
+    { factsErrorCode: 'future_code', factsErrorParams: { degrees: 45 } },
+    { factsErrorCode: 'unsupported_rotation', factsErrorParams: { degrees: '45' } },
+    { factsErrorCode: 'unsupported_rotation', factsErrorParams: { degrees: Infinity } },
+  ]) {
+    provider.reset()
+    answer = { digest, metadata: { facts: { frames: 7 }, factsError: oldDetail, ...fields } }
+    await provider.ensure(digest)
+    expect(provider.read(digest)).toEqual({ frames: 7 })
+    expect(provider.reason(digest)).toBe(english['request.fileFactsFailed'])
+  }
   provider.reset()
   answer = { digest: `blake3:${'b'.repeat(64)}`, metadata: { facts: { width: 13 } } }
   await provider.ensure(digest)
   expect(provider.read(digest)).toBeUndefined()
-  expect(provider.reason(digest)).toContain('invalid file facts')
+  expect(provider.reason(digest)).toBe(english['request.fileReadFailed'])
   provider.reset()
   answer = undefined
   await provider.ensure(digest)
   expect(provider.read(digest)).toBeUndefined()
-  expect(provider.reason(digest)).toContain('could not read this file')
+  expect(provider.reason(digest)).toBe(english['request.fileReadFailed'])
   expect(provider.retryUnknown()).toBe(true)
   answer = { digest, metadata: { facts: { width: 127 } } }
   await provider.ensure(digest)
@@ -148,7 +173,7 @@ it('retries one failed file without losing other facts or duplicating an in-flig
   provider.reset(true)
   await Promise.all([provider.ensure(digest), provider.ensure(other)])
   expect(provider.read(digest)).toBeUndefined()
-  expect(provider.reason(digest)).toContain('could not be read')
+  expect(provider.reason(digest)).toBe(english['request.fileReadFailed'])
   expect(provider.isReading(digest)).toBe(false)
   const observed: boolean[] = []
   const unsubscribe = provider.generation.subscribe(() => observed.push(provider.isReading(digest)))
@@ -192,7 +217,7 @@ it('keeps missing metadata answers through progress and retries only newly avail
   await provider.retryAvailable(async () => { throw new Error('Engine restarting') })
   await ensureAll()
   expect(provider.generation.get()).toBe(generation)
-  expect(provider.reason(digest)).toBe('asset not held here')
+  expect(provider.reason(digest)).toBe(english['request.fileReadFailed'])
   expect([...reads.values()]).toEqual([1, 1, 1])
   available.add(digest)
   let firstAnswer!: (digests: readonly string[]) => void
@@ -209,7 +234,7 @@ it('keeps missing metadata answers through progress and retries only newly avail
   await ensureAll()
   expect(provider.read(digest)).toEqual({ width: 127 })
   expect(provider.read(known)).toEqual({ width: 91 })
-  expect(provider.reason(other)).toBe('asset not held here')
+  expect(provider.reason(other)).toBe(english['request.fileReadFailed'])
   expect([...reads.values()]).toEqual([2, 1, 1])
 
   let finish!: (digests: readonly string[]) => void
@@ -228,5 +253,5 @@ it('keeps missing metadata answers through progress and retries only newly avail
   await pending
   await provider.ensure(other)
   expect(reads.get(other)).toBe(2)
-  expect(provider.reason(other)).toBe('asset not held here')
+  expect(provider.reason(other)).toBe(english['request.fileReadFailed'])
 })

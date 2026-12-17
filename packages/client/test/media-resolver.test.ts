@@ -4,10 +4,45 @@ import {
   fetchAssetTextPreview,
   fetchVideoFrameRendition,
   probeMediaStatus,
+  resolveVideoSource,
 } from '../src/media-resolver.js'
 import { subscribeRequestFailures } from '../src/request-failure.js'
 
 describe('MediaResolver', () => {
+  it('streams only proven native ranges and owns one complete blob for authenticated or non-range video', async () => {
+    const url = 'https://engine/api/assets/saved?scope=local'
+    const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+    const create = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:video')
+    const nativeFetch = vi.spyOn(globalThis, 'fetch')
+    try {
+      let cancelled = false
+      nativeFetch.mockResolvedValueOnce(new Response(new ReadableStream({ cancel() { cancelled = true } }), {
+        status: 206, headers: { 'Content-Range': 'bytes 0-0/12345' },
+      }))
+      const streamed = await resolveVideoSource(url, 'video/webm')
+      expect(streamed.src).toBe(url)
+      expect(new Headers(nativeFetch.mock.calls[0]?.[1]?.headers).get('Range')).toBe('bytes=0-0')
+      expect(cancelled).toBe(true)
+      expect(create).not.toHaveBeenCalled()
+      streamed.dispose()
+      expect(revoke).not.toHaveBeenCalled()
+      for (const authenticated of [false, true]) {
+        const response = new Response(new Uint8Array([1, 7, 3]))
+        const credentialed = vi.fn(async (_url: string, init?: RequestInit) => {
+          expect(new Headers(init?.headers).has('Range')).toBe(false)
+          return response
+        })
+        nativeFetch.mockResolvedValueOnce(response)
+        const resolved = await resolveVideoSource(url, 'video/webm', authenticated ? { fetchFn: credentialed } : undefined)
+        expect(resolved.src).toBe('blob:video')
+        expect(new Uint8Array(await (create.mock.calls.at(-1)![0] as Blob).arrayBuffer())).toEqual(new Uint8Array([1, 7, 3]))
+        if (authenticated) expect(credentialed).toHaveBeenCalledTimes(1)
+        resolved.dispose()
+      }
+      expect(revoke).toHaveBeenCalledTimes(2)
+    } finally { vi.restoreAllMocks() }
+  })
+
   it('sends bounded Range header and truncates multi-megabyte text previews cleanly', async () => {
     let seenRange: string | null = null
     let cancelled = false

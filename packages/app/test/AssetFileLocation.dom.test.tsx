@@ -149,7 +149,9 @@ describe('exact asset location actions', () => {
     expect(await resolveDroppedAsset('http://remote.test', file, () => true)).toBeUndefined()
     expect(resolveDroppedFile).not.toHaveBeenCalled()
     window.dinksterDesktop.fileCapabilities = async () => { throw new Error('/private/path') }
-    await expect(resolveDroppedAsset('', file, () => true)).rejects.toThrow('Could not resolve the existing file. Nothing was uploaded.')
+    await expect(resolveDroppedAsset('', file, () => true)).rejects.toMatchObject({
+      failure: { key: 'assets.import.resolveFailed', retryable: false }, cause: { message: '/private/path' },
+    })
     expect(resolveDroppedFile).not.toHaveBeenCalled()
   })
 
@@ -174,7 +176,7 @@ describe('exact asset location actions', () => {
     try {
       await vi.waitFor(() => expect(root.textContent).toContain('Show file on this computer'))
       ;[...root.querySelectorAll('button')].find((b) => b.textContent === 'Show file on this computer')!.click()
-      await vi.waitFor(() => expect(root.textContent).toContain('Project authorization changed'))
+      await vi.waitFor(() => expect(root.textContent).toContain("Could not open the saved file's folder on this computer."))
       expect(revealFile).toHaveBeenCalledWith(`${window.location.origin}/`, { digest, scope: 'local', project: 'p-film' })
       expect(root.textContent).not.toContain('Copy server path')
       const disclosureButton = [...root.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.getAttribute('aria-haspopup') === 'dialog' && button.textContent?.includes(path))!

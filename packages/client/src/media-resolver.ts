@@ -126,6 +126,35 @@ export async function fetchMediaBytes(
   return { bytes, contentType }
 }
 
+/** Native players cannot use a caller's credential headers. Only stream proven byte ranges. */
+export async function resolveVideoSource(
+  url: string,
+  mime: string,
+  options?: { readonly signal?: AbortSignal | undefined; readonly fetchFn?: FetchLike | undefined },
+): Promise<{ readonly src: string; readonly mime: string; dispose(): void }> {
+  const transport = resolveTransport(options?.fetchFn)
+  const response = await transport(url, {
+    ...(options?.signal === undefined ? {} : { signal: options.signal }),
+    ...(options?.fetchFn === undefined ? { headers: { Range: 'bytes=0-0' } } : {}),
+  })
+  if (!response.ok) return failMediaResponse(response, undefined)
+  if (options?.fetchFn === undefined && response.status === 206 &&
+      /^bytes 0-0\/[1-9]\d*$/u.test(response.headers.get('Content-Range') ?? '')) {
+    await response.body?.cancel()
+    options?.signal?.throwIfAborted()
+    return { src: url, mime, dispose() {} }
+  }
+  // A server ignoring Range already sent the full body. Reuse it rather than requesting a copy.
+  if (response.status !== 200) {
+    await response.body?.cancel()
+    throw new Error('Video source returned an incomplete body')
+  }
+  const blob = await response.blob()
+  options?.signal?.throwIfAborted()
+  const src = URL.createObjectURL(new Blob([blob], { type: mime }))
+  return { src, mime, dispose: () => URL.revokeObjectURL(src) }
+}
+
 export async function probeMediaStatus(
   url: string,
   options?: {

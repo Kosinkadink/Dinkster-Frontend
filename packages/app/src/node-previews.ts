@@ -32,7 +32,7 @@ import { recordedTextOutputForNode, recordedTextOutputTargetsForNode, type Recor
 import { isModel3dMime } from './model3d-mime.js'
 import { declaredPreviewCandidates, fetchPeekRendition, ImageBatchUnsupportedError, listStartsOf, mediaKindOfType, MEDIA_VALIDATION_BUDGET_MS, peekCandidatesFor, type PeekCandidate, type PeekImageBatch } from './peek-preview.js'
 import { executedImageInventory, type ExecutedImage, type ExecutedImageBatch } from './executed-image-inventory.js'
-import { fileVideoInspection, videoInspectionFor, type VideoNodePreview } from './video-preview.js'
+import { fileVideoInspection, fileVideoSource, videoInspectionFor, type VideoNodePreview } from './video-preview.js'
 import { audioPreview } from './audio-preview.js'
 import { anyKindPreviewOutput, drawnAsMedia, loadValuePreview, nestedListFacts, valueViewOf } from './value-preview.js'
 import { file3dViewOptions, loadFile3dPreview } from './file3d-preview.js'
@@ -1118,17 +1118,26 @@ export function createPreviewLoader(deps: {
             output: { index: selectedIndex, count: inventory.length },
             outputId: selected.outputId,
           }
-      const artifacts = exec.artifacts.filter((artifact) =>
-        matches(artifact.nodeId) && (
-          artifact.preview?.mediaType.startsWith('image/') === true ||
-          artifact.mediaType.startsWith('image/') ||
-          artifact.mediaType.startsWith('audio/') ||
-          isModel3dMime(artifact.mediaType)))
+      const artifacts = exec.artifacts.filter((artifact) => {
+        if (!matches(artifact.nodeId)) return false
+        if (artifact.mediaType.startsWith('video/')) {
+          return !inventory.some((item) => item.runtimeId === artifact.nodeId) &&
+            !Object.values({ ...exec.outputs[artifact.nodeId], ...exec.nodes?.[artifact.nodeId]?.outputs }).some((value) => {
+              if (typeof value !== 'object' || value === null || !('typeId' in value) || typeof value.typeId !== 'string') return false
+              const kind = mediaKindOfType(typeExprFromTypeId(value.typeId))
+              return kind !== undefined && kind !== 'video'
+            })
+        }
+        return artifact.preview?.mediaType.startsWith('image/') === true ||
+          artifact.mediaType.startsWith('image/') || artifact.mediaType.startsWith('audio/') || isModel3dMime(artifact.mediaType)
+      })
       const artifactIndex = Math.max(0, Math.min(Math.trunc(outputIndex), Math.max(0, artifacts.length - 1)))
       const artifact = artifacts[artifactIndex]
       const associatedPreview = artifact?.preview?.mediaType.startsWith('image/') === true
         ? artifact.preview : undefined
-      const artifactKind = associatedPreview !== undefined || artifact?.mediaType.startsWith('image/') === true
+      const artifactKind = artifact?.mediaType.startsWith('video/') === true
+        ? 'video'
+        : associatedPreview !== undefined || artifact?.mediaType.startsWith('image/') === true
         ? 'image'
         : artifact?.mediaType.startsWith('audio/') === true
           ? 'audio'
@@ -1163,6 +1172,23 @@ export function createPreviewLoader(deps: {
           download,
           output: { index: artifactIndex, count: artifacts.length },
           load: async (signal) => {
+            if (artifactKind === 'video') {
+              const renditionUrl = assetRenditionUrl(artifactUrl, 'video')
+              const options = { fetchFn: deps.fetchRecordedOutput }
+              const videoSource = fileVideoSource(artifactUrl, artifact.mediaType, deps.fetchRecordedOutput)
+              const videoInspection = fileVideoInspection(undefined, { url: renditionUrl,
+                ...(deps.fetchRecordedOutput === undefined ? {} : { fetch: deps.fetchRecordedOutput }) })
+              // A cached thumbnail is enough for the canvas. It never downloads the video to paint a distant node.
+              const posterUrl = previewUrl ?? assetRenditionUrl(artifactUrl, 'thumbnail')
+              let poster: NodePreview = {}
+              try {
+                const response = await fetchMediaResponse(posterUrl, { ...options, signal })
+                if (response.ok) poster = await decodeFrame(await response.blob())
+              } catch (error) { if (signal?.aborted) throw error }
+              const preview: VideoNodePreview = { ...poster, kind: 'video', mime: artifact.mediaType, src: artifactUrl, download,
+                videoSource, ...(videoInspection === undefined ? {} : { videoInspection }) }
+              return preview
+            }
             if (associatedPreview !== undefined && previewUrl !== undefined) {
               try {
                 return {

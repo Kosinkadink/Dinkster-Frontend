@@ -265,6 +265,40 @@ it('keeps frame-step controls visible but disabled without frame timing or selec
   expect([...steps()].map((step) => (step as HTMLButtonElement).disabled)).toEqual([true, true])
 })
 
+it.each([true, false])('keeps the original download and requires a decoded fallback picture (playable: %s)', async (playable) => {
+  vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => {})
+  const root = document.createElement('div')
+  document.body.append(root)
+  let download: VideoNodePreview['download']
+  const original = { src: '/saved.mkv', name: 'saved.mkv' }
+  const media: VideoNodePreview = { kind: 'video', src: original.src, mime: 'video/x-matroska', download: original,
+    videoInspection: fileVideoInspection({ duration: 130, fps: 1 })!,
+    videoSource: {
+      load: async () => ({ src: '/saved.mkv', mime: 'video/x-matroska', dispose() {} }),
+      fallback: async () => ({ src: 'blob:short-preview', mime: 'video/mp4', dispose() {} }),
+    } }
+  disposers.push(render(() => <VideoPreview media={media} preferences={{ autoplay: false, muted: true, loop: false }}
+    onDownload={(next) => { download = next }} />, root))
+  await vi.waitFor(() => expect(root.querySelector('video')?.getAttribute('src')).toBe('/saved.mkv'))
+  root.querySelector('video')!.dispatchEvent(new Event('error'))
+  await vi.waitFor(() => expect(root.querySelector('video')?.getAttribute('src')).toBe('blob:short-preview'))
+  const video = root.querySelector('video')!
+  Object.defineProperties(video, {
+    duration: { configurable: true, value: playable ? 120 : 0 },
+    videoWidth: { configurable: true, value: playable ? 320 : 0 },
+  })
+  video.dispatchEvent(new Event('loadedmetadata'))
+  if (playable) {
+    expect(root.querySelector('[aria-label="Video position"]')?.getAttribute('aria-valuemax')).toBe('120')
+    expect(root.textContent).toContain('Browser preview only; playback may be shorter than the saved video.')
+  } else {
+    expect(root.querySelector('video, [aria-label="Video position"]')).toBeNull()
+    expect(root.textContent).toContain('The preview cannot play this video.')
+    expect(root.textContent).not.toContain('Browser preview only')
+  }
+  expect(download).toBe(original)
+})
+
 it('steps saved files with decoded positions instead of their average frame rate and resumes there', async () => {
   vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:frame')
   vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})

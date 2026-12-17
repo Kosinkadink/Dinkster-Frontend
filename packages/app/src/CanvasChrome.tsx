@@ -39,7 +39,6 @@ import {
   ProductScrollbar,
 } from "@dinkster/ui";
 import { ProductNotice } from "./ProductForm.js";
-import { RequestFailure } from "@dinkster/client";
 import { failureMessage } from "./request-failure.js";
 
 const Subgraph: LucideIcon = (props) => (
@@ -497,13 +496,7 @@ export function CanvasCornerControls(props: {
         );
     } catch (error) {
       if (owner === generation)
-        setRefusal(
-          error instanceof RequestFailure
-            ? failureMessage(error)
-            : error instanceof Error
-              ? error.message
-              : String(error),
-        );
+        setRefusal(failureMessage(error));
     } finally {
       if (owner === generation) setPending(false);
     }

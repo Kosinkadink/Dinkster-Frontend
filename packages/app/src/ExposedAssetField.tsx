@@ -9,6 +9,7 @@ import { missingAssetText } from './asset-browser/helpers.js'
 import { AssetPicker } from './editors/AssetWidgetEditor.js'
 import { rowPlacement } from './editors/row-placement.js'
 import type { VideoPlaybackMemory } from './video-preview.js'
+import { failureMessage } from './request-failure.js'
 
 /** Exposed controls use the canvas picker without acquiring a canvas tab. */
 export function ExposedAssetField(props: {
@@ -115,7 +116,7 @@ export function ExposedAssetField(props: {
               if (accepted && live) close()
               return accepted
             } catch (reason) {
-              if (current()) setError(reason instanceof Error ? reason.message : String(reason))
+              if (current()) setError(failureMessage(reason))
               return false
             } finally { if (live) setPending(false) }
           }}
