@@ -75,12 +75,12 @@ export class ExecutionResults extends AppStatePiece<ExecutionResultsHost> {
     if (!stillCurrent()) return null;
     const job = await backend.connection.fetchJob(result.ref.prompt);
     if (
-      job === undefined ||
-      job.state !== "completed" ||
-      job.jobRef !== result.jobRef ||
-      job.sourceDocument !== result.sourceDocument ||
-      job.submittedBy?.principalId !== result.submittedBy?.principalId ||
-      job.submittedBy?.kind !== result.submittedBy?.kind
+      job !== undefined &&
+      (job.state !== "completed" ||
+        job.jobRef !== result.jobRef ||
+        job.sourceDocument !== result.sourceDocument ||
+        job.submittedBy?.principalId !== result.submittedBy?.principalId ||
+        job.submittedBy?.kind !== result.submittedBy?.kind)
     )
       return undefined;
     if (!stillCurrent()) return null;
@@ -117,6 +117,27 @@ export class ExecutionResults extends AppStatePiece<ExecutionResultsHost> {
       return undefined;
     }
 
+    // A restart drops live job values, but sealed saved files remain server-owned.
+    // Never use browser descriptors or terminal output roots to revive intermediates.
+    const terminal =
+      job === undefined
+        ? await backend.connection.fetchTerminalResultAssets(
+            result.jobRef,
+            result.ref.prompt,
+            LIBRARY_SCOPE,
+          )
+        : undefined;
+    if (!stillCurrent()) return null;
+    if (
+      job === undefined &&
+      (terminal === undefined || !terminal.complete || terminal.state !== "completed")
+    )
+      return terminal === undefined ? undefined : null;
+    const artifacts =
+      job?.artifacts ??
+      terminal?.offers.flatMap((offer) =>
+        offer.artifact === undefined ? [] : [offer.artifact],
+      ) ?? [];
     const queries = new Map<string, Set<string>>();
     const addQueries = (
       byNode: Readonly<Record<string, Readonly<Record<string, unknown>>>>,
@@ -136,7 +157,7 @@ export class ExecutionResults extends AppStatePiece<ExecutionResultsHost> {
         ]),
       ),
     );
-    if (workspaceRecord(job.outputs))
+    if (workspaceRecord(job?.outputs))
       addQueries(
         job.outputs as Readonly<
           Record<string, Readonly<Record<string, unknown>>>
@@ -145,7 +166,7 @@ export class ExecutionResults extends AppStatePiece<ExecutionResultsHost> {
     if ([...queries.values()].reduce((total, ids) => total + ids.size, 0) > 512)
       return undefined;
 
-    const jobNodes = nodeStatesFromDinksterJob(job);
+    const jobNodes = job === undefined ? {} : nodeStatesFromDinksterJob(job);
     const nodes: Record<string, NodeProgress> = {};
     const outputs: Record<string, Record<string, unknown>> = {};
     for (const [nodeId, outputIds] of queries) {
@@ -197,8 +218,9 @@ export class ExecutionResults extends AppStatePiece<ExecutionResultsHost> {
         outputs[nodeId] = { ...outputs[nodeId], [outputId]: descriptor };
       }
     }
-    for (const artifact of job.artifacts ?? []) {
-      const progress = jobNodes[artifact.nodeId];
+    for (const artifact of artifacts) {
+      const progress =
+        job === undefined ? { state: "done" as const } : jobNodes[artifact.nodeId];
       if (
         (progress?.state === "done" || progress?.state === "cached") &&
         nodes[artifact.nodeId] === undefined
@@ -212,11 +234,11 @@ export class ExecutionResults extends AppStatePiece<ExecutionResultsHost> {
       artifact: compiled.artifact,
       nodes,
       outputs,
-      artifacts: job.artifacts ?? [],
+      artifacts,
       ...(result.submittedBy === undefined
         ? {}
         : { submittedBy: result.submittedBy }),
-      automaticValues: automaticValuesOfJob(job),
+      automaticValues: job === undefined ? [] : automaticValuesOfJob(job),
       jobRef: result.jobRef,
       sourceDocument: result.sourceDocument,
       ...(history.workflowName === undefined

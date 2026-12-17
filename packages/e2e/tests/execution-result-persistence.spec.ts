@@ -1,4 +1,5 @@
-import { mkdir } from 'node:fs/promises'
+import { mkdir, readFile } from 'node:fs/promises'
+import type { ExecutionState } from '@dinkster/client'
 import { expect, test } from '../visual.js'
 
 const SOURCE_DIGEST = `blake3:${'d'.repeat(64)}`
@@ -71,6 +72,14 @@ test('runtime scalar and coded warnings survive an unrelated branch and browser 
   let servedPrincipalId = PRINCIPAL.principalId
   let assetAvailable = true
   let valuesMode: 'available' | 'unavailable' | 'evicted' = 'available'
+  let jobMissing = false
+  let terminalMode: 'available' | 'unavailable' | 'other-client' | 'other-job' | 'denied' | 'stale-registry' = 'available'
+  const savedArtifact = {
+    nodeId: 'producer', digest: `blake3:${'e'.repeat(64)}`, name: 'saved.mp4', size: 512,
+    mediaType: 'video/mp4', virtualPath: 'mounts/output/saved.mp4',
+    preview: { digest: `blake3:${'f'.repeat(64)}`, name: 'preview.png', size: 64,
+      mediaType: 'image/png', virtualPath: `previews/${'f'.repeat(64)}/preview.png` },
+  }
   const offers = [
     ['job-a', 'run-a', 'producer'], ['job-a', 'run-a', 'math'],
     ['job-a', 'run-a', 'other'], ['job-b', 'run-b', 'other'],
@@ -110,17 +119,27 @@ test('runtime scalar and coded warnings survive an unrelated branch and browser 
       sourceDocument: SOURCE_DIGEST, principalId: servedPrincipalId, principalKind: PRINCIPAL.kind,
     } })
   })
-  await page.route('/api/library/terminal-results/*?scope=local', (route) => {
+  await page.route('/api/library/terminal-results/*?scope=local', async (route) => {
+    if (terminalMode === 'unavailable') return route.fulfill({ status: 503 })
+    if (terminalMode === 'denied') return route.fulfill({ status: 403 })
+    if (terminalMode === 'stale-registry') await page.evaluate(() =>
+      window.__dinksterTest!.app.backends.get()[0]!.registry.set(undefined))
     const jobRef = decodeURIComponent(new URL(route.request().url()).pathname.split('/').at(-1)!)
     return route.fulfill({ json: { scope: 'local', jobRef, attemptId: 1,
       state: 'completed', complete: true,
-      identity: { clientId: CLIENT_ID, jobId: jobRef === 'run-a' ? 'job-a' : 'job-b' },
+      identity: { clientId: terminalMode === 'other-client' ? 'another-engine-client' : CLIENT_ID,
+        jobId: terminalMode === 'other-job' ? 'another-job' : jobRef === 'run-a' ? 'job-a' : 'job-b' },
       resultOffers: Object.fromEntries(offers.filter((offer) => offer.jobRef === jobRef)
         .map(({ jobId: _jobId, ...offer }) => [offer.nodeId, { [offer.outputId]: offer }])),
-      artifacts: [],
+      artifacts: jobRef === 'run-a' ? [{
+        token: 'a'.repeat(32), scope: 'local', jobRef, attemptId: 1, nodeId: 'producer',
+        publication: 1, complete: true, digests: [savedArtifact.digest, savedArtifact.preview.digest],
+        artifact: { ...savedArtifact, index: 0 },
+      }] : [],
     } })
   })
   await page.route('/api/jobs/*/*', (route) => {
+    if (jobMissing) return route.fulfill({ status: 404 })
     const parts = new URL(route.request().url()).pathname.split('/')
     const jobId = decodeURIComponent(parts.at(-1)!)
     const runId = jobId === 'job-a' ? 'run-a' : jobId === 'job-b' ? 'run-b' : ''
@@ -161,6 +180,9 @@ test('runtime scalar and coded warnings survive an unrelated branch and browser 
   await page.route(`/api/assets/${encodeURIComponent(SOURCE_DIGEST)}`, (route) => assetAvailable
     ? route.fulfill({ contentType: 'application/json', body: JSON.stringify(servedWorkflow) })
     : route.fulfill({ status: 410, json: { error: 'evicted' } }))
+  const previewPng = await readFile(new URL('../fixtures/media-overlay/with_metadata.png', import.meta.url))
+  await page.route(`/api/assets/${encodeURIComponent(savedArtifact.preview.digest)}*`, (route) =>
+    route.fulfill({ contentType: 'image/png', body: previewPng }))
 
   await page.goto('/')
   await expect.poll(() => page.evaluate(() => window.__dinksterTest?.app.backends.get()[0]?.registry.get()?.schemas.size)).toBe(3)
@@ -233,6 +255,30 @@ test('runtime scalar and coded warnings survive an unrelated branch and browser 
     localStorage.setItem('dinkster.executionResults', raw!)
   }, persisted)
 
+  jobMissing = true
+  valuesMode = 'evicted'
+  for (const mode of ['unavailable', 'other-client', 'other-job', 'denied', 'stale-registry'] as const) {
+    terminalMode = mode
+    await restoreSavedEnvelope()
+    await page.reload()
+    // Await the attempted recovery rather than observing the initial empty store.
+    await page.waitForFunction(() =>
+      window.__dinksterTest?.app.backends.get()[0]?.schemaState.get().status === 'ready')
+    expect(await page.evaluate(() => window.__dinksterTest!.app.store.executions.get().size)).toBe(0)
+    expect(await page.evaluate(() => localStorage.getItem('dinkster.executionResults'))).toContain('run-a')
+  }
+  terminalMode = 'available'
+  await restoreSavedEnvelope()
+  await page.reload()
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest?.app.store.executions.get().size)).toBe(1)
+  expect(await page.evaluate(() => {
+    const run = [...window.__dinksterTest!.app.store.executions.get().values()][0]! as unknown as ExecutionState
+    return { artifacts: run.artifacts, outputs: run.outputs, nodes: run.nodes }
+  })).toEqual({ artifacts: [{ ...savedArtifact, index: 0 }], outputs: {}, nodes: { producer: { state: 'done' } } })
+  await expect.poll(() => page.evaluate(() =>
+    window.__dinksterTest!.renderer!.getNodePreviews()['producer']?.image !== undefined)).toBe(true)
+  await page.screenshot({ path: `${PROOF_DIR}/03-restart-retains-saved-preview.png`, animations: 'disabled' })
+
   servedPrincipalId = 'different-user'
   await restoreSavedEnvelope()
   await page.reload()
@@ -257,6 +303,7 @@ test('runtime scalar and coded warnings survive an unrelated branch and browser 
   await expect.poll(() => page.evaluate(() => window.__dinksterTest?.app.store.executions.get().size)).toBe(0)
 
   assetAvailable = true
+  jobMissing = false
   valuesMode = 'unavailable'
   await restoreSavedEnvelope()
   await page.reload()
