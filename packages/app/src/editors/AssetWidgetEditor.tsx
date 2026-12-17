@@ -356,7 +356,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
     const backend = props.backend()
     if (backend.protocol !== 'dinkster') {
       clearAssetPreview()
-      setAssetError('Asset previews require a native Dinkster engine')
+      setAssetError(message('assets.picker.nativePreviewRequired'))
       return
     }
     const request = ++assetPreviewRequest
@@ -447,7 +447,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
     if (ed.spec === undefined) return false
     const backend = props.backend()
     if (backend.protocol !== 'dinkster') {
-      setAssetError('Asset uploads require a native Dinkster engine')
+      setAssetError(message('assets.picker.nativeUploadRequired'))
       return false
     }
     if (!props.current()) return false
@@ -560,7 +560,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
     if (unresolvedAsset === undefined || assetMatchPending()) return
     const backend = props.backend()
     if (backend.protocol !== 'dinkster') {
-      setAssetMatchError('Retry matching requires a native Dinkster engine')
+      setAssetMatchError(message('assets.picker.nativeMatchRequired'))
       return
     }
     setAssetMatchPending(true)

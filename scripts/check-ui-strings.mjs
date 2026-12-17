@@ -2,8 +2,8 @@
 // .ts/.tsx sources, JSX display sinks, status/failure calls and display contracts, following
 // local immutable aliases, lookup tables and local function return values.
 // Count each source literal/template once, even when several displays use it.
-// Known limit: this bounded walk does not substitute call arguments, connect
-// mutable state setters to readers or follow external function bodies. This is
+// Known limit: this bounded walk does not substitute call arguments or follow
+// external function bodies. Solid signal writes contribute only through displayed reads. This is
 // not proof that all displayed text is translated, and it does not ban Error text.
 import { readFile, readdir } from 'node:fs/promises'
 import { relative, resolve } from 'node:path'
@@ -125,6 +125,61 @@ const nativeDisplayFields = new Set([
   'data-tooltip-detail',
 ])
 
+const signalValues = new Map()
+const signalWrites = new Map()
+for (const file of files) {
+  const visit = (node) => {
+    if (
+      ts.isVariableDeclaration(node) &&
+      ts.isArrayBindingPattern(node.name) &&
+      node.initializer &&
+      ts.isCallExpression(node.initializer)
+    ) {
+      const factory = checker.getResolvedSignature(
+        node.initializer,
+      )?.declaration
+      if (
+        factory?.name?.getText() === 'createSignal' &&
+        factory.getSourceFile().fileName.includes('/solid-js/')
+      ) {
+        const [getter, setter] = node.name.elements
+        if (
+          getter &&
+          setter &&
+          ts.isBindingElement(getter) &&
+          ts.isBindingElement(setter)
+        ) {
+          const values = [node.initializer.arguments[0]]
+          signalValues.set(checker.getSymbolAtLocation(getter.name), values)
+          signalWrites.set(checker.getSymbolAtLocation(setter.name), values)
+        }
+      }
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(program.getSourceFile(file))
+}
+for (const file of files) {
+  const visit = (node) => {
+    if (ts.isCallExpression(node)) {
+      let expression = node.expression
+      const seen = new Set()
+      while (ts.isIdentifier(expression) && !seen.has(expression)) {
+        seen.add(expression)
+        const values = signalWrites.get(checker.getSymbolAtLocation(expression))
+        if (values) {
+          values.push(node.arguments[0])
+          break
+        }
+        expression = localInitializer(expression)
+        if (!expression) break
+      }
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(program.getSourceFile(file))
+}
+
 function discoveredDisplay(node) {
   return (
     checker
@@ -227,6 +282,23 @@ function localInitializer(identifier) {
     : checker.getSymbolAtLocation(identifier)
   const declaration = symbol?.valueDeclaration
   if (!declaration || !scanned.has(declaration.getSourceFile().fileName)) return
+  // Show's child receives its truthy value, as an accessor unless keyed.
+  // Trace when only if the child parameter itself reaches a text sink.
+  if (ts.isParameter(declaration) && ts.isArrowFunction(declaration.parent)) {
+    const expression = declaration.parent.parent
+    const element = expression.parent
+    if (
+      ts.isJsxExpression(expression) &&
+      ts.isJsxElement(element) &&
+      element.openingElement.tagName.getText() === 'Show'
+    ) {
+      const when = element.openingElement.attributes.properties.find(
+        (attribute) =>
+          ts.isJsxAttribute(attribute) && attribute.name.text === 'when',
+      )?.initializer
+      if (when && ts.isJsxExpression(when)) return when.expression
+    }
+  }
   if (
     ts.isVariableDeclaration(declaration) &&
     ts.isVariableDeclarationList(declaration.parent) &&
@@ -311,8 +383,32 @@ function displayed(node, path = [], seen = new Set(), contract = false) {
   ) {
     displayed(node.expression, path, seen, contract)
   } else if (ts.isIdentifier(node)) {
-    displayed(localInitializer(node), path, seen, contract)
+    const values = signalValues.get(checker.getSymbolAtLocation(node))
+    if (values)
+      for (const value of values) displayed(value, path, seen, contract)
+    else displayed(localInitializer(node), path, seen, contract)
   } else if (ts.isCallExpression(node)) {
+    const values = signalValues.get(
+      checker.getSymbolAtLocation(node.expression),
+    )
+    if (values) {
+      for (const value of values) displayed(value, path, seen, contract)
+      return
+    }
+    if (ts.isIdentifier(node.expression)) {
+      const initializer = localInitializer(node.expression)
+      if (initializer && ts.isCallExpression(initializer)) {
+        const factory = checker.getResolvedSignature(initializer)?.declaration
+        if (
+          factory?.name?.getText() === 'createMemo' &&
+          factory.getSourceFile().fileName.includes('/solid-js/')
+        ) {
+          displayed(initializer.arguments[0], path, seen, contract)
+          return
+        }
+      }
+      displayed(initializer, path, seen, contract)
+    }
     const declaration = checker.getResolvedSignature(node)?.declaration
     if (declaration && scanned.has(declaration.getSourceFile().fileName))
       displayed(declaration, path, seen, contract)

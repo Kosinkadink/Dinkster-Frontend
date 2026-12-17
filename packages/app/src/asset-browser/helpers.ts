@@ -1,5 +1,5 @@
 import type { AssetBrowserItem } from './types.js'
-import { formatByteSize } from '@dinkster/core'
+import { formatByteSize, t } from '@dinkster/core'
 
 /**
  * The asset picker's persisted grid/list mode key, shared across all its
@@ -7,7 +7,7 @@ import { formatByteSize } from '@dinkster/core'
  */
 export const VIEW_PREFERENCE_KEY = 'dinkster.assetBrowser.view.v1'
 
-export const missingAssetText = (name: string, backend: string): string => `${name} is missing on ${backend}.`
+export const missingAssetText = (name: string, backend: string): string => t('assets.missingOn', { name, backend })
 
 export function isBrowserPreviewable(item: Pick<AssetBrowserItem, 'kind' | 'mediaType' | 'digest' | 'availability'>): boolean {
   if ((item.availability !== undefined && item.availability !== 'available') || !item.digest || !item.mediaType || !item.mediaType.startsWith('image/')) return false
