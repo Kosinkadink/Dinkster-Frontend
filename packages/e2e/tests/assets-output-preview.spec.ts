@@ -1,7 +1,7 @@
 import { mkdirSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { expect } from '../visual.js'
-import { executionDetails, nativeTest as test, mockProjectPacks, waitForWorkspaceReady, type Page } from './fixtures.js'
+import { executionDetails, expectRunFailure, nativeTest as test, mockProjectPacks, waitForWorkspaceReady, type Page } from './fixtures.js'
 
 const proofDir = resolve(import.meta.dirname, '../../../.amp/in/artifacts/native-output-preview')
 const longIdentityName = `middle-${'complete-identity-'.repeat(6)}.png`
@@ -504,10 +504,10 @@ test('run outputs distinguish lifecycle, errors, and unavailable owners', async 
   await page.screenshot({ path: `${proofDir}/23-state-empty.png`, animations: 'disabled' })
 
   await installState('error')
-  await expect(row.locator('.run-chosen-reason')).toContainText('Exact output proof failure.')
+  await expectRunFailure(row, 'Exact output proof failure.')
   await expect(state).toHaveCount(0)
   await executionDetails(row)
-  await expect(row).toContainText('Exact output proof failure')
+  await expect(row).not.toContainText('Exact output proof failure')
   await page.screenshot({ path: `${proofDir}/24-state-error.png`, animations: 'disabled' })
 
   await installState('asset')
