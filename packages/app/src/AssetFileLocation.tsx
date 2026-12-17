@@ -6,7 +6,7 @@ import { dataRead, watchData, retainStoreInvalidation } from './data-invalidatio
 import { desktopFileBridge } from './desktop-bridge.js'
 import { ProductButton } from './ProductControls.js'
 import { useAppMessage } from './locale.js'
-import { pageLoadFailure } from './request-failure.js'
+import { failureMessage, pageLoadFailure } from './request-failure.js'
 import { useSignal } from './solid-adapter.js'
 import { ProductRetryButton } from '@dinkster/ui'
 
@@ -95,7 +95,7 @@ export function AssetFileLocation(props: {
     } catch (failure) {
       if (path !== undefined) throw failure
       if (request === generation) {
-        const reason = failure instanceof Error ? failure.message : String(failure)
+        const reason = failureMessage(failure, message('outputFile.revealFailed'))
         revealFailure.show(anchor ?? section.querySelector<HTMLButtonElement>('button[aria-haspopup]')!, reason)
       }
     } finally {

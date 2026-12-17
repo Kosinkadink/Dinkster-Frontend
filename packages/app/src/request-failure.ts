@@ -1,4 +1,4 @@
-import { PackInstallError, PackSnapshotError, RequestFailure, RuntimeSettingsError, SchemaVersionMismatchError, requestFailureReason } from '@dinkster/client'
+import { PackInstallError, PackPreparationError, PackSnapshotError, RequestFailure, RuntimeSettingsError, SchemaVersionMismatchError, requestFailureReason } from '@dinkster/client'
 import { diag, t, type Diagnostic, type MessageParams } from '@dinkster/core'
 import { PageLoadError, type ProductToastItem } from '@dinkster/ui'
 import type { AppMessageKey } from './locale.js'
@@ -55,6 +55,12 @@ export function appFailure(error: unknown, key: AppMessageKey = 'request.failure
   retainFailureDetail(error)
   if (error instanceof AppFailureError) return error.failure
   if (error instanceof ProjectNeedsCheckError) return { key: 'projectNeeds.checkFailed', retryable: false, cause: error }
+  if (error instanceof PackPreparationError) return {
+    key: error.code === 'preparation-stalled' ? 'packPreparation.stalled'
+      : error.code === 'preparation-expired' ? 'packPreparation.expired'
+      : error.code === 'preparation-cancelled' ? 'packPreparation.cancelled' : 'packPreparation.failed',
+    retryable: false, cause: error,
+  }
   const request = error instanceof RequestFailure ? error : undefined
   const status = request?.status ?? (error instanceof RuntimeSettingsError ? error.status : undefined)
   const denied = status === 401 || status === 403 || request?.code === 'capability-required'
@@ -111,6 +117,7 @@ export function failureMessage(error: unknown, sentence = t('request.failure')):
 
 export function failureReason(error: unknown): string | undefined {
   if (error instanceof AppFailureError) return t(error.failure.key, error.failure.params)
+  if (error instanceof PackPreparationError) return t(appFailure(error).key)
   if (error instanceof SchemaVersionMismatchError) return t('catalog.nodesUnavailable')
   return requestFailureReason(error, {
     unanswered: t('request.reason.unanswered'),

@@ -41,6 +41,7 @@ import { Icon } from '../Icon.js'
 import { canvasBaselineRow, devicePixelSnap, domFirstBaseline } from '../widget-editor-position.js'
 import { parseNumericCommit, parsePrimitiveListCommit, widgetCommitError } from '../widget-commit.js'
 import { useAppMessage } from '../locale.js'
+import { failureMessage } from '../request-failure.js'
 
 export function isInNodeTextEditor(ed: WidgetEditorState): boolean {
   return widgetValueOf(ed.spec) === 'text' && ed.multiline
@@ -86,7 +87,7 @@ const ScalarImplementation: Component<WidgetEditorImplementationProps> = (props)
     let value: Json
     if (ed.spec === undefined) {
       try { value = JSON.parse(raw) as Json } catch (reason) {
-        setError(reason instanceof Error ? reason.message : message('widgetEditor.invalidJson'))
+        setError(failureMessage(reason, message('widgetEditor.invalidJson')))
         return undefined
       }
     } else if (list) {

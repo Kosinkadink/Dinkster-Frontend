@@ -20,12 +20,12 @@ import {
   type CanvasCurveStrip,
 } from '@dinkster/ui'
 import { createEffect, createMemo, createSignal, on, onCleanup, Show, untrack, type JSX } from 'solid-js'
-import { RequestFailure, type ExecutionState, type MountSettings } from '@dinkster/client'
+import type { ExecutionState, MountSettings } from '@dinkster/client'
 import { placeLabel } from './storage-places.js'
 import { matchesCommandKey, type CommandRegistry, type KeybindingRegistry } from './settings.js'
 import { useAppMessage } from './locale.js'
 import { failureMessage } from './request-failure.js'
-import { frameFromVideo, webcamError, type WebcamDimensions } from './webcam.js'
+import { frameFromVideo, type WebcamDimensions } from './webcam.js'
 import { overlayClipStyle, type EditorWorldRect } from './widget-editor-position.js'
 
 type SpaceRow = Extract<LayoutRow, { kind: 'editorSpace' }>
@@ -654,7 +654,8 @@ export class AudioRecordController {
     } catch (reason) {
       if (request !== this.generation) return
       const name = reason instanceof Error ? reason.name : ''
-      this.setError(reason instanceof Error ? reason.message : String(reason))
+      this.setError(failureMessage(reason, t(name === 'NotAllowedError' ? 'inNodeAudio.problem.denied'
+        : name === 'NotFoundError' ? 'inNodeAudio.problem.noMicrophone' : 'inNodeAudio.problem.failed')))
       this.setStatus(name === 'NotAllowedError' ? 'denied' : name === 'NotFoundError' ? 'noMicrophone' : 'failed')
       return
     }
@@ -1177,7 +1178,7 @@ export function WebcamSpace(props: {
   const start = async () => {
     if (props.wired || props.readOnly || camera() !== 'off' && camera() !== 'error') return
     if (!navigator.mediaDevices?.getUserMedia) {
-      setError(webcamError(new DOMException('Camera capture requires a secure browser context.', 'NotSupportedError')))
+      setError(failureMessage(new DOMException('Camera capture requires a secure browser context.', 'NotSupportedError'), message('inNodeWebcam.unavailableTitle')))
       setCamera('error')
       return
     }
@@ -1194,7 +1195,7 @@ export function WebcamSpace(props: {
       setCamera('live')
     } catch (reason) {
       if (request !== cameraRequest) return
-      setError(webcamError(reason))
+      setError(failureMessage(reason, message('inNodeWebcam.unavailableTitle')))
       setCamera('error')
     }
   }
@@ -1221,7 +1222,7 @@ export function WebcamSpace(props: {
       setCamera('live')
     } catch (reason) {
       if (signal.aborted) return
-      setError(reason instanceof RequestFailure ? failureMessage(reason, message('inNodeWebcam.saveFailed')) : webcamError(reason))
+      setError(failureMessage(reason, message('inNodeWebcam.saveFailed')))
       setCamera('live')
     }
   }

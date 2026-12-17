@@ -149,7 +149,9 @@ describe('exact asset location actions', () => {
     expect(await resolveDroppedAsset('http://remote.test', file, () => true)).toBeUndefined()
     expect(resolveDroppedFile).not.toHaveBeenCalled()
     window.dinksterDesktop.fileCapabilities = async () => { throw new Error('/private/path') }
-    await expect(resolveDroppedAsset('', file, () => true)).rejects.toThrow('Could not resolve the existing file. Nothing was uploaded.')
+    await expect(resolveDroppedAsset('', file, () => true)).rejects.toMatchObject({
+      failure: { key: 'assets.import.resolveFailed', retryable: false }, cause: { message: '/private/path' },
+    })
     expect(resolveDroppedFile).not.toHaveBeenCalled()
   })
 

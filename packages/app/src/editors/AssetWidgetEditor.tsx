@@ -4,7 +4,6 @@ import { ProductFullPath, ProductImage, ProductInlineProblem, ProductLoading, Pr
 import type { AssetUploadDestination, ModelDownloadJob } from '@dinkster/client'
 import { assetRenditionUrl } from '@dinkster/client'
 import { failureMessage, pageLoadFailure } from '../request-failure.js'
-import { FileImportError } from '../desktop-bridge.js'
 import Check from 'lucide-solid/icons/check'
 import Eraser from 'lucide-solid/icons/eraser'
 import ArrowLeft from 'lucide-solid/icons/arrow-left'
@@ -476,7 +475,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
       return true
     } catch (error) {
       if (current()) {
-        setAssetError(error instanceof FileImportError ? error.message : failureMessage(error))
+        setAssetError(failureMessage(error))
       }
       return false
     }

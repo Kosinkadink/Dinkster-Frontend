@@ -1,5 +1,6 @@
 import type { AssetBrowserItem } from './types.js'
 import { formatByteSize, t } from '@dinkster/core'
+import type { AppFailure } from '../request-failure.js'
 
 /**
  * The asset picker's persisted grid/list mode key, shared across all its
@@ -103,10 +104,13 @@ export function assetUploadPolicy(kind: string | undefined, limits: Readonly<Rec
 }
 
 /** This policy applies to byte uploads, not authorized native copies or mounted files. */
-export function assetUploadSizeProblem(file: Pick<File, 'name' | 'size'>, kind: string | undefined, policy: ReturnType<typeof assetUploadPolicy>): string | undefined {
+export function assetUploadSizeProblem(file: Pick<File, 'name' | 'size'>, kind: string | undefined, policy: ReturnType<typeof assetUploadPolicy>): AppFailure | undefined {
   if (policy.maxBytes === undefined || file.size <= policy.maxBytes) return undefined
-  const files = kind === 'media/image' ? 'images' : kind === 'media/video' ? 'videos'
-    : kind === 'media/audio' ? 'audio files' : kind === 'media/model3d' ? '3D models'
-      : kind === 'data/latent' ? 'latents' : 'files'
-  return `${file.name} is ${formatByteSize(file.size)}. This engine takes ${files} up to ${policy.label ?? formatByteSize(policy.maxBytes)}. Its owner can turn on No upload size limit.`
+  return {
+    key: kind === 'media/image' ? 'assets.import.limitImages' : kind === 'media/video' ? 'assets.import.limitVideos'
+      : kind === 'media/audio' ? 'assets.import.limitAudio' : kind === 'media/model3d' ? 'assets.import.limitModels'
+        : kind === 'data/latent' ? 'assets.import.limitLatents' : 'assets.import.limitFiles',
+    params: { name: file.name, size: formatByteSize(file.size), limit: policy.label ?? formatByteSize(policy.maxBytes) },
+    retryable: false,
+  }
 }

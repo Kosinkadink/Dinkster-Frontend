@@ -1,8 +1,9 @@
 import type { AssetRef } from '@dinkster/core'
 import { uuidv4 } from '@dinkster/client'
+import { AppFailureError } from './request-failure.js'
 
-/** Import validation and fixed native-failure messages safe to show in the renderer. */
-export class FileImportError extends Error {}
+/** Import refusals retain keyed guidance and the original technical cause. */
+export class FileImportError extends AppFailureError {}
 
 export type DesktopPanelPlacement = 'dock' | 'rail' | 'bottom'
 
@@ -218,14 +219,14 @@ export async function importNativeAsset(backendUrl: string, file: File, destinat
       const asset = nativeAssetRef(result.asset)
       if (asset !== undefined) return asset
     }
-  } catch {
+  } catch (cause) {
     transfer?.signal.throwIfAborted()
-    throw new FileImportError('Could not import the native file. No byte upload was attempted.')
+    throw new FileImportError({ key: 'assets.import.nativeFailed', retryable: false, cause })
   } finally {
     active = false
     if (cancel) transfer?.signal.removeEventListener('abort', cancel)
   }
-  throw new FileImportError('Invalid native file import response. No byte upload was attempted.')
+  throw new FileImportError({ key: 'assets.import.nativeInvalid', retryable: false })
 }
 
 /** Only an explicit refusal permits the caller to offer byte upload. */
@@ -246,9 +247,9 @@ export async function resolveDroppedAsset(backendUrl: string, file: File, isCurr
       const asset = nativeAssetRef(result.asset)
       if (asset !== undefined && asset.virtualPath !== '') return asset
     }
-  } catch {
-    // Native errors may contain private server details; keep the renderer message fixed.
-    throw new FileImportError('Could not resolve the existing file. Nothing was uploaded.')
+  } catch (cause) {
+    // Native errors may contain private server details; keep the renderer message keyed.
+    throw new FileImportError({ key: 'assets.import.resolveFailed', retryable: false, cause })
   }
-  throw new FileImportError('Invalid native file resolution response. Nothing was uploaded.')
+  throw new FileImportError({ key: 'assets.import.resolveInvalid', retryable: false })
 }

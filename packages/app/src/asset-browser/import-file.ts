@@ -40,13 +40,14 @@ export async function importAssetFile(
   signal.throwIfAborted()
   if (!current()) return undefined
   if (existing && accept.length > 0 && !mediaAcceptsFile(accept, existing.mediaType, existing.name)) {
-    throw new FileImportError('The existing file is not compatible with this input. Nothing was uploaded.')
+    throw new FileImportError({ key: 'assets.import.incompatible', retryable: false })
   }
   if (!existing && !policy.uploads) {
-    throw new FileImportError('This engine does not take uploads. Choose a file it already holds.')
+    throw new FileImportError({ key: 'assets.import.uploadsUnavailable', retryable: false })
   }
   if (!existing && accept.length > 0 && !mediaAcceptsFile(accept, effectiveType, file.name) && !(latent && file.type === '')) {
-    throw new FileImportError(`Unsupported file type: ${effectiveType || 'unknown'}`)
+    throw new FileImportError({ key: effectiveType ? 'assets.import.unsupportedType' : 'assets.import.unknownType',
+      ...(effectiveType ? { params: { type: effectiveType } } : {}), retryable: false })
   }
   const choice = options.destination
   // The upload endpoint resolves the project's default without a folder-list read.

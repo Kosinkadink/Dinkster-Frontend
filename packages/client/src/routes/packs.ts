@@ -166,11 +166,15 @@ export class PacksRoutes implements RouteMethods<'packs'> {
               : error === 'preparation-expired'
                 ? 'Pack preparation exceeded 30 minutes. No installation was confirmed.'
                 : 'Pack preparation failed. No installation was confirmed. Request a new review after checking the host diagnostics.',
+            error === 'preparation-stalled' || error === 'preparation-expired'
+              ? error
+              : 'preparation-failed',
           )
         }
         if (snapshot['state'] === 'cancelled')
           throw new PackPreparationError(
             'Pack preparation was cancelled. No installation was confirmed.',
+            'preparation-cancelled',
           )
         if (snapshot['state'] !== 'preparing')
           throw new Error('Malformed pack preparation state')
