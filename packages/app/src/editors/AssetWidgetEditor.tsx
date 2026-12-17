@@ -129,7 +129,7 @@ export interface AssetFilePickerProps {
   readonly state: Pick<WidgetEditorState, 'spec' | 'declaredType' | 'mergeableTypes' | 'sourceFilename' | 'initial' | 'missingAssetDigest' | 'stagedFile'>
   readonly videoPlayback?: VideoPlaybackMemory | undefined
   readonly backend: () => Backend
-  readonly uploadLimits?: Readonly<Record<string, number>> | null
+  readonly uploadLimits?: Readonly<Record<string, number>> | null | false
   /** The model downloads of this backend and project, so a version that is not downloaded is listed. */
   readonly downloadJobs?: () => ReadonlySignal<readonly ModelDownloadJob[]> | undefined
   /** The host still owns the selection on the same backend. */
@@ -356,7 +356,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
     const backend = props.backend()
     if (backend.protocol !== 'dinkster') {
       clearAssetPreview()
-      setAssetError('Asset previews require a native Dinkster engine')
+      setAssetError(message('assets.picker.nativePreviewRequired'))
       return
     }
     const request = ++assetPreviewRequest
@@ -447,7 +447,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
     if (ed.spec === undefined) return false
     const backend = props.backend()
     if (backend.protocol !== 'dinkster') {
-      setAssetError('Asset uploads require a native Dinkster engine')
+      setAssetError(message('assets.picker.nativeUploadRequired'))
       return false
     }
     if (!props.current()) return false
@@ -560,7 +560,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
     if (unresolvedAsset === undefined || assetMatchPending()) return
     const backend = props.backend()
     if (backend.protocol !== 'dinkster') {
-      setAssetMatchError('Retry matching requires a native Dinkster engine')
+      setAssetMatchError(message('assets.picker.nativeMatchRequired'))
       return
     }
     setAssetMatchPending(true)
@@ -1105,7 +1105,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
           </Show>
         } files={<Show when={usesLogicalModelSource()} fallback={<FilesColumn />}><ModelsColumn /></Show>}
         picked={<PickedColumn />} />
-      <ProductActionFooter status={<Show when={connected() && !usesLogicalModelSource() && !recording()}>
+      <ProductActionFooter status={<Show when={connected() && policy.uploads && !usesLogicalModelSource() && !recording()}>
         <div class="asset-chooser-bring">
           <ProductButton type="button" data-testid="asset-upload-trigger" icon={Upload} ref={(element) => { assetUploadTrigger = element }}
             disabled={assetUploading()} onClick={() => assetUploadInput?.click()}>
@@ -1118,7 +1118,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
       </Show>}>
         <ProductFileInput ref={(element) => { assetUploadInput = element }} multiple={assetMulti}
           accept={assetAccept().join(',')}
-          disabled={assetUploading() || !connected() || usesLogicalModelSource()}
+          disabled={assetUploading() || !connected() || !policy.uploads || usesLogicalModelSource()}
           onCancel={restoreAssetUploadFocus}
           onChange={(event) => {
             const files = Array.from(event.currentTarget.files ?? [])

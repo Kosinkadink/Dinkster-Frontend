@@ -1642,6 +1642,18 @@ const subgraphToolboxButtons = (page: Page) => page.evaluate(() => window.__dink
 
 const graphCount = (page: Page) => page.evaluate(() => Object.keys(window.__dinksterTest!.app.activeTab()!.store.doc.graphs).length)
 
+async function clickToolboxButton(page: Page, id: string) {
+  const point = await page.evaluate((buttonId) => {
+    const renderer = window.__dinksterTest!.renderer!
+    const button = renderer.getToolboxLayout()!.buttons.find((entry) => entry.button.id === buttonId)!
+    const viewport = renderer.getViewport()
+    const rect = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
+    return { x: rect.left + (button.x + button.size / 2) * viewport.scale + viewport.x,
+      y: rect.top + (button.y + button.size / 2) * viewport.scale + viewport.y }
+  }, id)
+  await page.mouse.click(point.x, point.y)
+}
+
 test('the toolbox creates a wired-only shorthand from one ordinary node, hides create for one subgraph and keeps create for several nodes', async ({ page }, testInfo) => {
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await ready(page)
@@ -1695,16 +1707,12 @@ test('the toolbox creates a wired-only shorthand from one ordinary node, hides c
   await expect(create.locator('[data-testid="menu-icon"] svg')).toBeVisible()
   await expect(page.locator('[data-item-id="core.subgraph.flatten"]')).toHaveCount(0)
   await page.keyboard.press('Escape')
-  const toolboxCreate = await page.evaluate(() => {
-    const renderer = window.__dinksterTest!.renderer!
-    const button = renderer.getToolboxLayout()!.buttons.find((entry) => entry.button.id === 'core.extractSubgraph')!
-    const viewport = renderer.getViewport()
-    const rect = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
-    return { x: rect.left + (button.x + button.size / 2) * viewport.scale + viewport.x,
-      y: rect.top + (button.y + button.size / 2) * viewport.scale + viewport.y }
-  })
-  await page.mouse.click(toolboxCreate.x, toolboxCreate.y)
+  await clickToolboxButton(page, 'core.extractSubgraph')
   await expect.poll(() => graphCount(page)).toBe(before + 1)
+  await expect.poll(() => subgraphToolboxButtons(page)).toEqual([
+    { id: 'core.openSubgraph', icon: 'group', label: 'Open subgraph', disabled: false },
+    { id: 'core.flattenSubgraph', icon: 'ungroup', label: 'Flatten subgraph', disabled: false },
+  ])
   const minimized = await page.evaluate(() => {
     const tab = window.__dinksterTest!.app.activeTab()!
     const occurrence = Object.values(tab.store.doc.graphs.root!.nodes).find((node) => node.type.startsWith('#'))!
@@ -1720,10 +1728,6 @@ test('the toolbox creates a wired-only shorthand from one ordinary node, hides c
   expect(minimized.inner).toEqual({ ...original.graphs.root!.nodes.target, id: minimized.inner!.id })
   expect(minimized.occurrenceValues).toEqual({})
   expect(minimized.rows).not.toContain('widget')
-  await expect.poll(() => subgraphToolboxButtons(page)).toEqual([
-    { id: 'core.openSubgraph', icon: 'group', label: 'Open subgraph', disabled: false },
-    { id: 'core.flattenSubgraph', icon: 'ungroup', label: 'Flatten subgraph', disabled: false },
-  ])
   await page.screenshot({ path: testInfo.outputPath('one-subgraph-node.png') })
   const occurrence = await page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.findIndex((node) => {
     const tab = window.__dinksterTest!.app.activeTab()!
@@ -1820,7 +1824,7 @@ nativeTest('keyboard flatten explains bypass and repeat without exposing other r
   }
 })
 
-test('region occurrence disables toolbox flatten with its refusal reason', async ({ page }) => {
+test('toolbox flatten explains why Repeat must stay intact', async ({ page }) => {
   await ready(page, true)
   await page.evaluate(async () => {
     const test = window.__dinksterTest!
@@ -1901,8 +1905,10 @@ test('region occurrence disables toolbox flatten with its refusal reason', async
     return { index }
   })
   await selectNode(page, target.index)
-  const flattenButton = await page.evaluate(() => window.__dinksterTest!.renderer!.getToolboxLayout()!.buttons
-    .find((entry) => entry.button.id === 'core.flattenSubgraph')!.button)
-  expect(flattenButton.disabled).toBe(true)
-  expect(flattenButton.reason).toContain('A repeating subgraph cannot be flattened.')
+  const before = await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc)
+  await clickToolboxButton(page, 'core.flattenSubgraph')
+  const refusal = page.locator('.dinkster-toast-message:not([data-message-measuring])')
+  await expect(refusal).toBeVisible()
+  await expect(refusal).toContainText('A repeating subgraph cannot be flattened.')
+  expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc)).toEqual(before)
 })

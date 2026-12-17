@@ -1674,12 +1674,10 @@ describe('ASSET widget modal integration', () => {
   })
 
   it.each([
-    { transport: 'stream', policy: undefined, label: '1 GB per file', maximum: 1024 * 1024 * 1024 },
-    { transport: 'stream', policy: undefined, label: '1 GB per file', maximum: 1024 * 1024 * 1024, multi: true },
+    { transport: 'stream', policy: null, label: undefined, maximum: undefined, multi: true },
     { transport: 'stream', policy: null, label: undefined, maximum: undefined },
     { transport: 'stream', policy: { generic: 1024, 'media/image': 2048, 'media/audio': 4096, 'media/video': 32 * 1024 * 1024, 'media/model3d': 8192, 'data/latent': 16384 }, label: '32 MB per file', maximum: 32 * 1024 * 1024 },
     { transport: 'native', policy: null, label: undefined, maximum: undefined },
-    { transport: 'native', policy: undefined, label: '1 GB per file', maximum: 1024 * 1024 * 1024 },
     { transport: 'native', policy: { generic: 1024, 'media/image': 2048, 'media/audio': 4096, 'media/video': 32 * 1024 * 1024, 'media/model3d': 8192, 'data/latent': 16384 }, label: '32 MB per file', maximum: 32 * 1024 * 1024 },
     { transport: 'refused', policy: null, label: undefined, maximum: undefined },
     { transport: 'refused', policy: { generic: 1024, 'media/image': 2048, 'media/audio': 4096, 'media/video': 32 * 1024 * 1024, 'media/model3d': 8192, 'data/latent': 16384 }, label: '32 MB per file', maximum: 32 * 1024 * 1024 },
@@ -1721,7 +1719,7 @@ describe('ASSET widget modal integration', () => {
     }
     const registry = buildDinksterRegistry(asConnectionId('native'), {
       nodes: {},
-      dinkster: { version: 'test', schemaWire: DINKSTER_SCHEMA_WIRE_VERSION, ...(policy !== undefined ? { uploadLimits: policy } : {}) },
+      dinkster: { version: 'test', schemaWire: DINKSTER_SCHEMA_WIRE_VERSION, uploadLimits: policy },
     })
     const importFile = vi.fn(async () => {
       if (transport === 'error') throw new Error('/private/source.webm')
@@ -1761,7 +1759,7 @@ describe('ASSET widget modal integration', () => {
     expect(uploadMediaAsset).not.toHaveBeenCalled()
 
     if (maximum !== undefined && transport !== 'native') {
-      for (const [size, sizeLabel] of [[maximum + 1, maximum === 1024 ** 3 ? '1 GB' : '32 MB'], [Math.ceil(3.2 * 1024 ** 3), '3.2 GB']] as const) {
+      for (const [size, sizeLabel] of [[maximum + 1, '32 MB'], [Math.ceil(3.2 * 1024 ** 3), '3.2 GB']] as const) {
         const oversized = new File(['video'], 'too-large.webm', { type: 'video/webm' })
         Object.defineProperty(oversized, 'size', { configurable: true, value: size })
         Object.defineProperty(input, 'files', { configurable: true, value: [oversized] })

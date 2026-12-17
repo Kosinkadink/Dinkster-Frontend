@@ -9,6 +9,7 @@ import {
   type PanelDragTarget,
 } from './panel-drag.js'
 import { TabDragGhost } from './TabDragGhost.js'
+import { t } from '@dinkster/core'
 
 const rectStyle = (rect: PanelDragRect): JSX.CSSProperties => ({
   left: `${rect.left}px`,
@@ -22,11 +23,11 @@ const targetZone = (target: PanelDragTarget): DockZoneId | undefined =>
 
 const targetLabel = (target: PanelDragTarget): string | undefined => {
   if (target.kind === 'tab') return undefined
-  if (target.kind === 'floating') return 'Release to float panel'
+  if (target.kind === 'floating') return t('dock.releaseToFloat')
   if (target.kind === 'split') {
-    return target.zone === 'bottom' ? 'Dock in right half' : 'Dock in lower half'
+    return target.zone === 'bottom' ? t('dock.rightHalf') : t('dock.lowerHalf')
   }
-  return `Dock in ${target.zone} zone`
+  return t(`dock.inZone.${target.zone}`)
 }
 
 /** One fixed top layer owns the canvas shield, landing areas, and cursor ghost. */

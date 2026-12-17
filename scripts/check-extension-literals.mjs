@@ -1,6 +1,5 @@
-import { execFileSync } from 'node:child_process'
-import { access, mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
-import { dirname, relative, resolve } from 'node:path'
+import { access, readFile, readdir } from 'node:fs/promises'
+import { relative, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import ts from 'typescript'
 
@@ -8,24 +7,11 @@ export async function checkExtensionLiterals(
   args,
   { cwd = process.cwd() } = {},
 ) {
-  const problems = []
-  const option = (name, fallback) => {
-    const index = args.indexOf(name)
-    return index < 0 ? fallback : args[index + 1]
-  }
-
-  const repositoryRoot = resolve(cwd, option('--source', '.'))
-  const allowlistPath = resolve(
-    cwd,
-    option('--allowlist', 'scripts/extension-literal-allowlist.json'),
-  )
-  const write = args.includes('--write')
   const hasSource = args.includes('--source')
-  const baselineRef = option(
-    '--baseline-ref',
-    process.env.DINKSTER_CEILING_BASE_REF,
+  const repositoryRoot = resolve(
+    cwd,
+    hasSource ? args[args.indexOf('--source') + 1] : '.',
   )
-  const baselineAllowlistPath = option('--baseline-allowlist')
   const defaultRoots = []
   if (!hasSource) {
     for (const entry of await readdir(resolve(repositoryRoot, 'packages'), {
@@ -55,7 +41,6 @@ export async function checkExtensionLiterals(
       ]),
     ],
   ])
-  const expectedKinds = ['nodeIdLiteral', 'widgetTypeComparison']
   const equalityOperators = new Set([
     ts.SyntaxKind.EqualsEqualsEqualsToken,
     ts.SyntaxKind.ExclamationEqualsEqualsToken,
@@ -138,212 +123,22 @@ export async function checkExtensionLiterals(
     return sites
   }
 
-  function attachOwningIssues(scanned, allowed) {
-    const remaining = [...allowed]
-    const resolved = new Array(scanned.length)
-    const assign = (exact) => {
-      for (const [index, site] of scanned.entries()) {
-        if (resolved[index] !== undefined) continue
-        const allowedIndex = remaining.findIndex((candidate) => {
-          const sameSite =
-            candidate.kind === site.kind &&
-            candidate.path === site.path &&
-            candidate.symbol === site.symbol
-          const sameLocation =
-            candidate.line === site.line && candidate.column === site.column
-          return (
-            sameSite &&
-            (!exact || sameLocation) &&
-            Number.isInteger(candidate.issue) &&
-            candidate.issue > 0
-          )
-        })
-        if (allowedIndex < 0) continue
-        const [candidate] = remaining.splice(allowedIndex, 1)
-        resolved[index] = { ...site, issue: candidate.issue }
-      }
-    }
-    assign(true)
-    assign(false)
-    return {
-      sites: resolved.filter((site) => site !== undefined),
-      unowned: scanned.filter((_, index) => resolved[index] === undefined),
-    }
-  }
-
-  const scannedSites = []
+  const sites = []
   for (const root of sourceRoots) {
     for (const path of (await sourceFiles(root)).sort())
-      scannedSites.push(...scan(path, await readFile(path, 'utf8')))
+      sites.push(...scan(path, await readFile(path, 'utf8')))
   }
-  scannedSites.sort(
-    (a, b) =>
-      a.kind.localeCompare(b.kind) ||
-      a.path.localeCompare(b.path) ||
-      a.line - b.line ||
-      a.column - b.column ||
-      a.symbol.localeCompare(b.symbol),
-  )
-  let allowlist
-  try {
-    allowlist = JSON.parse(await readFile(allowlistPath, 'utf8'))
-  } catch (error) {
+  if (sites.length > 0) {
     throw new Error(
-      `Cannot read extension literal allowlist: ${error instanceof Error ? error.message : String(error)}`,
-    )
-  }
-
-  const { sites: exceptions, unowned: nodeSites } = attachOwningIssues(
-    scannedSites.filter((site) => site.kind === 'nodeIdLiteral'),
-    allowlist.nodeIdExceptions ?? [],
-  )
-  const countedSites = scannedSites.filter(
-    (site) => site.kind !== 'nodeIdLiteral' || nodeSites.includes(site),
-  )
-  const counts = Object.fromEntries(
-    expectedKinds.map((kind) => [
-      kind,
-      countedSites.filter((site) => site.kind === kind).length,
-    ]),
-  )
-
-  let baselineCeilings
-  try {
-    if (baselineRef && baselineAllowlistPath)
-      throw new Error('choose either --baseline-ref or --baseline-allowlist')
-    if (baselineAllowlistPath) {
-      baselineCeilings = JSON.parse(
-        await readFile(resolve(cwd, baselineAllowlistPath), 'utf8'),
-      ).ceilings
-    } else if (baselineRef) {
-      const mergeBase = execFileSync(
-        'git',
-        ['merge-base', 'HEAD', baselineRef],
-        {
-          cwd: repositoryRoot,
-          encoding: 'utf8',
-        },
-      ).trim()
-      if (!mergeBase)
-        throw new Error(`cannot resolve merge base for ${baselineRef}`)
-      baselineCeilings = JSON.parse(
-        execFileSync(
-          'git',
-          ['show', `${mergeBase}:scripts/extension-literal-allowlist.json`],
-          { cwd: repositoryRoot, encoding: 'utf8' },
+      [
+        'Host code names a node type or compares widgetType:',
+        ...sites.map(
+          (site) =>
+            `  ${site.path}:${site.line}:${site.column} ${site.kind} ${site.symbol}`,
         ),
-      ).ceilings
-    }
-  } catch (error) {
-    throw new Error(
-      `Cannot read extension literal baseline: ${error instanceof Error ? error.message : String(error)}`,
+        "Ask the node's or widget's declaration what it can do instead.",
+      ].join('\n'),
     )
-  }
-
-  const ceilingKeys = Object.keys(allowlist.ceilings ?? {})
-  const slackKeys = Object.keys(allowlist.slack ?? {})
-  const invalidKinds = [...ceilingKeys, ...slackKeys].filter(
-    (kind) => !expectedKinds.includes(kind),
-  )
-  if (
-    ceilingKeys.length !== expectedKinds.length ||
-    slackKeys.length !== expectedKinds.length ||
-    invalidKinds.length > 0 ||
-    expectedKinds.some((kind) => !Number.isInteger(allowlist.slack[kind]) || allowlist.slack[kind] < 0)
-  ) {
-    throw new Error('Extension literal ceiling and slack kinds differ')
-  }
-  if (baselineCeilings) {
-    const raised = expectedKinds.filter(
-      (kind) => allowlist.ceilings[kind] > (baselineCeilings[kind] ?? -1),
-    )
-    if (raised.length > 0) {
-      problems.push(
-        'Extension literal ceilings must not rise from the merge base:',
-      )
-      for (const kind of raised)
-        problems.push(
-          `  ${kind}: baseline=${String(baselineCeilings[kind])}, proposed=${String(allowlist.ceilings[kind])}`,
-        )
-      throw new Error(problems.join('\n'))
-    }
-  }
-
-  const { sites, unowned } = attachOwningIssues(
-    countedSites,
-    allowlist.sites ?? [],
-  )
-  if (unowned.length > 0) {
-    problems.push('Extension literal sites require explicit owning issues:')
-    for (const site of unowned)
-      problems.push(`  unlisted ${JSON.stringify(site)}`)
-    problems.push(
-      'Add each site to the allowlist with a positive issue, then refresh with `node scripts/check-extension-literals.mjs --write`.',
-    )
-    throw new Error(problems.join('\n'))
-  }
-
-  if (write) {
-    const raised = expectedKinds.filter((kind) => {
-      const ceiling = allowlist.ceilings?.[kind]
-      return !Number.isInteger(ceiling) || ceiling < 0 || counts[kind] > ceiling
-    })
-    if (
-      invalidKinds.length > 0 ||
-      ceilingKeys.length !== expectedKinds.length ||
-      raised.length > 0
-    ) {
-      problems.push(
-        'Cannot refresh extension literal allowlist without raising ceilings:',
-      )
-      for (const kind of raised)
-        problems.push(
-          `  ${kind}: current=${counts[kind]}, ceiling=${String(allowlist.ceilings?.[kind])}`,
-        )
-      for (const kind of invalidKinds)
-        problems.push(`  ${kind}: unexpected ceiling`)
-      throw new Error(problems.join('\n'))
-    }
-    const ceilings = Object.fromEntries(
-      expectedKinds.map((kind) => [
-        kind,
-        Math.min(allowlist.ceilings[kind], counts[kind]),
-      ]),
-    )
-    const snapshot = {
-      ceilings,
-      slack: allowlist.slack,
-      sites,
-      ...(allowlist.nodeIdExceptions !== undefined
-        ? { nodeIdExceptions: exceptions }
-        : {}),
-    }
-    await mkdir(dirname(allowlistPath), { recursive: true })
-    await writeFile(allowlistPath, `${JSON.stringify(snapshot, null, 2)}\n`)
-    return
-  }
-
-  const ceilingProblems = expectedKinds.flatMap((kind) => {
-    const ceiling = allowlist.ceilings?.[kind]
-    const allowed = (allowlist.sites ?? []).filter(
-      (site) => site.kind === kind,
-    ).length
-    const current = counts[kind]
-    return Number.isInteger(ceiling) && ceiling >= 0 && current <= ceiling
-      ? []
-      : [
-          `${kind}: current=${current ?? 0}, allowlisted=${allowed}, ceiling=${String(ceiling)}`,
-        ]
-  })
-  if (ceilingProblems.length > 0) {
-    problems.push(
-      'Extension literal sites exceed scripts/extension-literal-allowlist.json ceilings:',
-    )
-    for (const problem of ceilingProblems) problems.push(`  ceiling ${problem}`)
-    problems.push(
-      'Replace a literal with an extension door, or reduce intentional sites without raising the ceiling.',
-    )
-    throw new Error(problems.join('\n'))
   }
 }
 

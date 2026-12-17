@@ -66,7 +66,7 @@ test('an uploaded selected asset estimates its represented output before executi
   await page.route('/api/nodes*', (route) => route.fulfill({ json: {
     schemaVersion: 1,
     epoch: 1,
-    dinkster: { version: 'represented-output-proof', schemaWire: 2 },
+    dinkster: { uploadLimits: null, version: 'represented-output-proof', schemaWire: 2 },
     nodes: { 'dinkster.image.load_image': loadImageWire31 },
   } }))
   await page.route('**/api/assets/**', async (route) => {

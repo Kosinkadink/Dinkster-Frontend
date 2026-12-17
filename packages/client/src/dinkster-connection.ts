@@ -31,7 +31,7 @@ import { requestWithDeadline } from "./request-deadline.js";
 import { engineApi, type EngineApi } from "./routes/index.js";
 import { AssetsRoutes, assetUrl } from "./routes/assets.js";
 import { routeFailure, routeLabel } from "./http-endpoint.js";
-import type { MountEntriesRequest } from "./routes/mounts.js";
+import type { MountEntriesRequest, PlaceCountRequest } from "./routes/mounts.js";
 import { registryFetch } from "./registry-fetch.js";
 import { LocalUploadCapabilityController } from "./dinkster-local-upload.js";
 import {
@@ -2336,7 +2336,7 @@ export class DinksterConnection {
         });
       let res = await request(hinted);
       if (hinted && res.status === 400) res = await request(false);
-      if (!res.ok) throw await requestFailure(res, "envelope");
+      if (!res.ok) throw await requestFailure(res);
       matches.push(...parseAssetGuessMatches(await res.json()));
     }
     return matches;
@@ -3112,6 +3112,18 @@ export class DinksterConnection {
   }
 
   /**
+   * How many files of the accepted media types a place holds, the files the
+   * node that reads it lists, counted no further than `atMost`. Undefined
+   * while the engine does not know, such as while the mount is still scanned.
+   */
+  async placeCount(mountId: string, req: PlaceCountRequest): Promise<number | undefined> {
+    const payload = (await (await this.api.mounts.placeCount(mountId, req)).json()) as { count?: unknown };
+    return Number.isSafeInteger(payload.count) && (payload.count as number) >= 0
+      ? (payload.count as number)
+      : undefined;
+  }
+
+  /**
    * `kind` is exact, or `namespace/*` for every kind under it. `folders` asks
    * a first page for folder rows even when it is recursive: a single mount's
    * immediate folders, or with `q` the folders whose own name matches.
@@ -3401,7 +3413,7 @@ export class DinksterConnection {
       );
       if (gate) throw new EngineNotReadyError(gate.state);
     }
-    if (!res.ok) throw await requestFailure(res, "envelope");
+    if (!res.ok) throw await requestFailure(res);
     const payload = (await res.json()) as { project?: unknown } | null;
     const project = decodeLibraryProject(payload?.project);
     if (project.id !== id) throw new Error("Library returned another project");

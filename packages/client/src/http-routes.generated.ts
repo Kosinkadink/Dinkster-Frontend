@@ -147,6 +147,7 @@ export const ENGINE_ROUTES = {
     locations: { method: 'GET', path: '/api/mounts/locations' },
     mountEntries: { method: 'GET', path: '/api/mounts/{mountId}/entries' },
     output: { method: 'PUT', path: '/api/mounts/output' },
+    placeCount: { method: 'GET', path: '/api/mounts/{mountId}/place-count' },
     project: { method: 'PUT', path: '/api/mounts/projects/{project}' },
     removal: { method: 'GET', path: '/api/mounts/{mountId}/removal' },
     removals: { method: 'GET', path: '/api/mounts/removal' },

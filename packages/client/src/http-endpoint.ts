@@ -247,7 +247,7 @@ export async function callRoute<A extends RouteArea, N extends RouteName<A>>(
   )
     throw await requestFailure(
       response,
-      request.errorDetail ?? 'envelope',
+      request.errorDetail ?? true,
       request.logDetail ? { logDetail: true } : undefined,
     )
   return response

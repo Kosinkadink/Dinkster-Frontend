@@ -234,7 +234,7 @@ export function WorkflowTabs<T extends WorkflowTabItem>(
           setRenameError(
             error instanceof Error
               ? error.message
-              : "The name could not be changed.",
+              : message("workflowTabs.renameFailed"),
           );
         else setRenaming(undefined);
       }
