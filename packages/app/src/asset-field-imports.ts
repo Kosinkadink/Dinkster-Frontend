@@ -4,7 +4,6 @@ import { LOADING_DELAY_MS } from '@dinkster/ui'
 import type { AppState } from './app-state.js'
 import { mediaKindForAccept } from './asset-browser/helpers.js'
 import { importAssetFile, type AssetFileImportProgress } from './asset-browser/import-file.js'
-import { FileImportError } from './desktop-bridge.js'
 import { assetQuickListAllowed } from './editors/AssetQuickList.js'
 import { activeProjectId } from './projects.js'
 import { failureMessage } from './request-failure.js'
@@ -188,7 +187,7 @@ export function createAssetFieldImports(app: AppState, targetCurrent: (editor: W
         }
       } catch (error) {
         committing = false
-        if (current()) refuse(error instanceof FileImportError ? error.message : failureMessage(error))
+        if (current()) refuse(failureMessage(error))
         else cancel()
       } finally {
         clearWaiting()

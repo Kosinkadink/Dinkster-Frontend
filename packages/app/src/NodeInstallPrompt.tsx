@@ -4,7 +4,7 @@ import Check from 'lucide-solid/icons/check'
 import Eye from 'lucide-solid/icons/eye'
 import RotateCw from 'lucide-solid/icons/rotate-cw'
 import X from 'lucide-solid/icons/x'
-import { PackInstallError, PackPreparationError, type PackInstallPlan, type PackPreparationProgress } from '@dinkster/client'
+import { PackInstallError, type PackInstallPlan, type PackPreparationProgress } from '@dinkster/client'
 import type { AppState } from './app-state.js'
 import type { CatalogNode } from './node-catalog.js'
 import { ProductModalSurface as ModalSurface } from '@dinkster/ui'
@@ -14,7 +14,7 @@ import { PackPreparationStatus } from './PackPreparationStatus.js'
 import { SchemaPreview } from './SchemaPreview.js'
 import { useAppMessage } from './locale.js'
 import { isNativeProjectBackend } from './desktop-bridge.js'
-import { failureMessage, ProjectNeedsCheckError } from './request-failure.js'
+import { AppFailureError, failureMessage, ProjectNeedsCheckError } from './request-failure.js'
 import { activeProjectId } from './projects.js'
 
 export function NodeInstallPrompt(props: { readonly app: AppState; readonly request: CatalogNode & { readonly backendId: string } }) {
@@ -46,16 +46,14 @@ export function NodeInstallPrompt(props: { readonly app: AppState; readonly requ
     const tab = props.app.activeTab()
     const current = tab === undefined ? undefined : props.app.backendForTab(tab)
     if (current?.id !== props.request.backendId || props.app.nodeInstallRequest.get() !== props.request) {
-      throw new Error(message('search.installBackendChanged'))
+      throw new AppFailureError({ key: 'search.installBackendChanged', retryable: false })
     }
     return current
   }
   const failure = (error: unknown) => {
     if (disposed) return
     if (error instanceof ProjectNeedsCheckError) { setCheckFailed(true); return }
-    const explanation = error instanceof PackPreparationError || error instanceof Error &&
-      [message('search.installBackendChanged'), message('projectNeeds.changed')].includes(error.message)
-    setStatus(explanation ? error.message : error instanceof PackInstallError && error.status === 404
+    setStatus(error instanceof PackInstallError && error.status === 404
       ? message('search.installUnavailable') : failureMessage(error))
   }
   const review = async () => {
@@ -70,7 +68,7 @@ export function NodeInstallPrompt(props: { readonly app: AppState; readonly requ
           () => !disposed && props.app.nodeInstallRequest.get() === props.request)
         backend()
         const needs = props.app.projectNeeds.projectNeedsReview.get()
-        if (needs?.backend !== target || !needs.current()) throw new Error(message('projectNeeds.changed'))
+        if (needs?.backend !== target || !needs.current()) throw new AppFailureError({ key: 'projectNeeds.changed', retryable: false })
         if (!disposed) close()
         return
       }
@@ -119,8 +117,8 @@ export function NodeInstallPrompt(props: { readonly app: AppState; readonly requ
     finally { if (!disposed) setBusy(false) }
   }
   const copyCommand = async (reviewed: PackInstallPlan, command: string) => {
-    if (plan() !== reviewed) throw new Error(message('search.installExpired'))
-    if (Date.now() >= expiresAt) { expire(); throw new Error(message('search.installExpired')) }
+    if (plan() !== reviewed) throw new AppFailureError({ key: 'search.installExpired', retryable: false })
+    if (Date.now() >= expiresAt) { expire(); throw new AppFailureError({ key: 'search.installExpired', retryable: false }) }
     setStatus('')
     try {
       backend()

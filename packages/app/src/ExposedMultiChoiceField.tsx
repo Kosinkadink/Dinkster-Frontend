@@ -5,6 +5,7 @@ import type { AppState, Backend } from './app-state.js'
 import type { ParamRow } from './app-view-rows.js'
 import { createComboChoices } from './editors/ComboEditorImplementation.js'
 import { useAppMessage } from './locale.js'
+import { failureMessage } from './request-failure.js'
 
 interface ExposedMultiChoiceProps {
   readonly app: AppState
@@ -37,7 +38,7 @@ export function ExposedMultiChoiceField(props: ExposedMultiChoiceProps) {
     try {
       return await props.onCommit(value, current)
     } catch (reason) {
-      if (current()) setError(reason instanceof Error ? reason.message : String(reason))
+      if (current()) setError(failureMessage(reason))
       return false
     } finally { if (live) setPending(false) }
   }

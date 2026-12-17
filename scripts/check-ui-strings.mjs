@@ -3,8 +3,9 @@
 // and display contracts, following immutable aliases, tables and function returns.
 // Count each source literal/template once, even when several displays use it.
 // Known limit: this bounded walk does not substitute call arguments or follow
-// external function bodies. Solid signal writes contribute only through displayed reads. This is
-// not proof that all displayed text is translated, and it does not ban Error text.
+// external function bodies. Solid signal writes contribute through displayed reads.
+// This is not proof that all displayed text is translated. Error prose is rejected
+// at the display sinks below; technical Log/Details payloads remain ordinary data.
 import { readFile, readdir } from 'node:fs/promises'
 import { relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -112,6 +113,7 @@ const stringsContract =
   stringsDeclaration && checker.getTypeAtLocation(stringsDeclaration)
 const scanned = new Set(files)
 const found = new Map()
+const rawDisplays = new Map()
 const displayDeclarations = new Set()
 const directDisplayDeclarations = new Set()
 const nativeDisplayFields = new Set([
@@ -227,6 +229,74 @@ function record(node) {
   )
   if (!found.has(path)) found.set(path, new Map())
   found.get(path).set(node.pos, node)
+}
+
+function rawDisplay(node) {
+  if (!scanned.has(node.getSourceFile().fileName)) return
+  for (
+    let parent = node.parent;
+    parent && !ts.isFunctionLike(parent);
+    parent = parent.parent
+  )
+    if (
+      ts.isPropertyAssignment(parent) &&
+      ['data', 'detail', 'cause'].includes(parent.name.getText())
+    )
+      return
+  const visit = (part) => {
+    if (ts.isFunctionLike(part)) return
+    if (
+      ts.isPropertyAssignment(part) &&
+      ['data', 'detail', 'cause'].includes(part.name.getText())
+    )
+      return
+    const field = ts.isPropertyAccessExpression(part)
+      ? part.name.text
+      : ts.isElementAccessExpression(part) &&
+          ts.isStringLiteralLike(part.argumentExpression)
+        ? part.argumentExpression.text
+        : undefined
+    if (['message', 'serverMessage', 'serverError'].includes(field)) {
+      const type = checker.getTypeAtLocation(part.expression)
+      const members = type.isUnion() ? type.types : [type]
+      const value = ts.isAsExpression(part.expression)
+        ? part.expression.expression
+        : part.expression
+      const declaration = checker.getSymbolAtLocation(value)?.valueDeclaration
+      const caught =
+        declaration &&
+        (ts.isCatchClause(declaration.parent) ||
+          (ts.isParameter(declaration) &&
+            (declaration.type !== undefined ||
+              (ts.isCallExpression(declaration.parent.parent) &&
+                ts.isPropertyAccessExpression(
+                  declaration.parent.parent.expression,
+                ) &&
+                declaration.parent.parent.expression.name.text === 'catch'))))
+      const error =
+        (caught && members.some((member) => member.getProperty('stack'))) ||
+        (ts.isPropertyAccessExpression(part.expression) &&
+          checker
+            .getSymbolAtLocation(part.expression.name)
+            ?.declarations?.some(
+              (declaration) =>
+                enclosingContract(declaration) === 'HistoryRunRecord',
+            ))
+      if (error) rawDisplays.set(part, part)
+    }
+    if (
+      ts.isCallExpression(part) &&
+      part.expression.getText() === 'String' &&
+      part.arguments.some((argument) => {
+        const declaration =
+          checker.getSymbolAtLocation(argument)?.valueDeclaration
+        return declaration && ts.isCatchClause(declaration.parent)
+      })
+    )
+      rawDisplays.set(part, part)
+    ts.forEachChild(part, visit)
+  }
+  visit(node)
 }
 
 function enclosingContract(declaration) {
@@ -373,6 +443,14 @@ function displayPaths(type, seen = new Set()) {
 function displayed(node, path = [], seen = new Set(), contract = false) {
   if (!node || seen.has(node)) return
   seen = new Set(seen).add(node)
+  if (
+    path.length === 0 &&
+    (ts.isPropertyAccessExpression(node) ||
+      ts.isElementAccessExpression(node) ||
+      ts.isCallExpression(node) ||
+      ts.isTemplateExpression(node))
+  )
+    rawDisplay(node)
   if (
     ts.isParenthesizedExpression(node) ||
     ts.isAsExpression(node) ||
@@ -593,6 +671,23 @@ for (const contracts of [false, true]) {
               ? node.expression.text
               : undefined
           if (name === 'showTransientStatus') displayed(node.arguments[0])
+          if (
+            /^set.*(?:Error|Failure|Refusal)$/.test(name ?? '') ||
+            name === 'refuse'
+          )
+            for (const argument of node.arguments) rawDisplay(argument)
+          if (name === 'message' || name === 't' || name === 'tNames')
+            for (const argument of node.arguments.slice(1)) rawDisplay(argument)
+          if (name === 'dropRefused') displayed(node.arguments[1])
+          if (
+            name === 'show' &&
+            checker
+              .getResolvedSignature(node)
+              ?.declaration?.getSourceFile()
+              .fileName.replaceAll('\\', '/')
+              .endsWith('/packages/ui/src/messages.tsx')
+          )
+            displayed(node.arguments[1])
           if (name === 'failureMessage' || name === 'pageLoadFailure')
             displayed(node.arguments[1])
           if (name === 'pageLoadFailure') displayed(node.arguments[2])
@@ -723,6 +818,19 @@ if (rawFailures.size) {
     `UI failure boundaries: ${rawFailures.size} helpers read raw error prose. Use declared codes/statuses and locale keys.`,
   )
   for (const site of rawFailures.values()) console.error(`  ${site}`)
+  process.exit(1)
+}
+
+if (rawDisplays.size) {
+  console.error(
+    `UI failure summaries: ${rawDisplays.size} raw error projections. Use keyed summaries; keep technical prose in Details or Log.`,
+  )
+  for (const node of rawDisplays.values()) {
+    const source = node.getSourceFile()
+    const path = relative(repository, source.fileName).replaceAll('\\', '/')
+    const line = source.getLineAndCharacterOfPosition(node.getStart()).line + 1
+    console.error(`  ${path}:${line} ${node.getText()}`)
+  }
   process.exit(1)
 }
 

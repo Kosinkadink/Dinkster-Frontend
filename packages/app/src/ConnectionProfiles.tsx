@@ -64,8 +64,8 @@ export function createConnectionProfiles() {
       refresh()
     }
     try { await bridge.setConnectionCredential(profile.id, profile.url, secret) }
-    catch (cause) {
-      setError({ key: 'connectionProfiles.error.saveToken', params: { error: cause instanceof Error ? cause.message : String(cause) } })
+    catch {
+      setError({ key: 'connectionProfiles.error.saveToken' })
       return false
     }
     await refreshCredentials().catch(() => {})
@@ -74,8 +74,8 @@ export function createConnectionProfiles() {
   const clearToken = (profile: ConnectionProfile): Promise<boolean> => mutate(async () => {
     if (!bridge) return false
     try { await bridge.setConnectionCredential(profile.id, undefined, null) }
-    catch (cause) {
-      setError({ key: 'connectionProfiles.error.clearToken', params: { error: cause instanceof Error ? cause.message : String(cause) } })
+    catch {
+      setError({ key: 'connectionProfiles.error.clearToken' })
       return false
     }
     await refreshCredentials().catch(() => {})
@@ -87,8 +87,8 @@ export function createConnectionProfiles() {
     for (const profile of listConnectionProfiles().filter((profile) => canonicalBackendUrl(profile.url) === canonicalBackendUrl(url))) {
       if (bridge) {
         try { await bridge.retireConnectionProfile(profile.id) }
-        catch (cause) {
-          setError({ key: 'connectionProfiles.error.removeToken', params: { name: profile.name, error: cause instanceof Error ? cause.message : String(cause) } })
+        catch {
+          setError({ key: 'connectionProfiles.error.removeToken', params: { name: profile.name } })
           refresh()
           return false
         }

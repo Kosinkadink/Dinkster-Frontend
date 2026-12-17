@@ -1,5 +1,6 @@
 import type { AssetBrowserItem } from './types.js'
 import { formatByteSize, t } from '@dinkster/core'
+import type { AppFailure } from '../request-failure.js'
 import type { UploadRefusal } from '@dinkster/client'
 
 /**
@@ -86,12 +87,16 @@ export function assetSourcesStatus(sources: readonly unknown[] | undefined, erro
   return sources.length === 0 ? 'empty' : 'ready'
 }
 
-/** Why the engine's upload admission refused a byte upload of `file`. */
-export function assetUploadRefusalText(file: Pick<File, 'name' | 'size'>, refusal: UploadRefusal): string {
-  if (refusal.code === 'uploads-unavailable') return 'This engine does not take uploads. Choose a file it already holds.'
+/** Keyed guidance preserves the live admission refusal as its technical cause. */
+export function assetUploadFailure(file: Pick<File, 'name' | 'size'>, refusal: UploadRefusal): AppFailure {
+  if (refusal.code === 'uploads-unavailable') return { key: 'assets.import.uploadsUnavailable', retryable: false, cause: refusal }
   const kind = refusal.kind
-  const files = kind === 'media/image' ? 'images' : kind === 'media/video' ? 'videos'
-    : kind === 'media/audio' ? 'audio files' : kind === 'media/model3d' ? '3D models'
-      : kind === 'data/latent' ? 'latents' : 'files'
-  return `${file.name} is ${formatByteSize(file.size)}. This engine takes ${files} up to ${formatByteSize(refusal.maxBytes ?? 0)}. Its owner can turn on No upload size limit.`
+  return {
+    key: kind === 'media/image' ? 'assets.import.limitImages' : kind === 'media/video' ? 'assets.import.limitVideos'
+      : kind === 'media/audio' ? 'assets.import.limitAudio' : kind === 'media/model3d' ? 'assets.import.limitModels'
+        : kind === 'data/latent' ? 'assets.import.limitLatents' : 'assets.import.limitFiles',
+    params: { name: file.name, size: formatByteSize(file.size), limit: formatByteSize(refusal.maxBytes ?? 0) },
+    retryable: false,
+    cause: refusal,
+  }
 }

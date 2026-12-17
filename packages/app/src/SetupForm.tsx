@@ -15,6 +15,7 @@ import { createWslJob, WslJobProgress } from './wsl-job.js'
 import { useAppMessage } from './locale.js'
 import { createSetupController, setupJobActive, type SetupJob, type SetupQuery, type UnusableGraphicsCard } from './setup-job.js'
 import { ProductRetryButton } from '@dinkster/ui'
+import { failureMessage } from './request-failure.js'
 
 export type SetupStatus = 'not-set-up' | 'setting-up'
 
@@ -191,7 +192,7 @@ export function SetupForm(props: {
       const selected = await folderChooser.choose(setup.plan()!.root)
       if (selected) await replanRoot(selected)
     } catch (failure) {
-      setFolderError(failure instanceof Error ? failure.message : String(failure))
+      setFolderError(failureMessage(failure))
     } finally {
       setFolderBusy(false)
     }

@@ -37,6 +37,7 @@ import { ProductCascadingMenu } from "@dinkster/ui";
 import { menuFlat } from "./menu-target.js";
 import { ProductTextInput } from "./ProductControls.js";
 import { useAppMessage } from "./locale.js";
+import { failureMessage } from "./request-failure.js";
 
 export interface WorkflowTabItem {
   readonly id: string;
@@ -232,9 +233,7 @@ export function WorkflowTabs<T extends WorkflowTabItem>(
       if (renaming() === tab.id) {
         if (keepEditing)
           setRenameError(
-            error instanceof Error
-              ? error.message
-              : message("workflowTabs.renameFailed"),
+            failureMessage(error, message("workflowTabs.renameFailed")),
           );
         else setRenaming(undefined);
       }

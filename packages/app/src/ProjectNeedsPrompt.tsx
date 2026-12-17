@@ -3,7 +3,7 @@ import Workflow from 'lucide-solid/icons/workflow'
 import Package from 'lucide-solid/icons/package'
 import Eye from 'lucide-solid/icons/eye'
 import X from 'lucide-solid/icons/x'
-import { PackInstallError, RequestFailure, type PackPreparationProgress } from '@dinkster/client'
+import type { PackPreparationProgress } from '@dinkster/client'
 import { ProductErrorBanner, ProductIcon, ProductListRow as ProductWorkflowRow, ProductNotice, ProductScrollbar } from '@dinkster/ui'
 import { PackPreparationStatus } from './PackPreparationStatus.js'
 import type { AppState, ProjectNeedsReview, ProjectPackInstallationReview } from './app-state.js'
@@ -12,7 +12,7 @@ import { ProductButton } from './ProductControls.js'
 import { ProductActionFooter } from './ProductForm.js'
 import { ProductListRow } from './ProductSurfaces.js'
 import { useAppMessage } from './locale.js'
-import { failureMessage, ProjectNeedsCheckError } from './request-failure.js'
+import { AppFailureError, failureMessage, ProjectNeedsCheckError } from './request-failure.js'
 
 export function ProjectNeedsPrompt(props: { readonly app: AppState; readonly review: ProjectNeedsReview }) {
   const message = useAppMessage()
@@ -44,14 +44,14 @@ export function ProjectNeedsPrompt(props: { readonly app: AppState; readonly rev
         if (!disposed) setProgress(value)
       })
       if (!disposed) {
-        if (performance.now() >= result.expiresAt) throw new Error(message('search.installExpired'))
+        if (performance.now() >= result.expiresAt) throw new AppFailureError({ key: 'search.installExpired', retryable: false })
         setPlan(result)
         expiry = setTimeout(() => {
           setPlan(undefined)
           setError(message('search.installExpired'))
         }, Math.min(result.expiresAt - performance.now(), 2_147_483_647))
       }
-    } catch (cause) { if (!disposed) setError(cause instanceof RequestFailure || cause instanceof PackInstallError ? failureMessage(cause) : cause instanceof Error ? cause.message : String(cause)) }
+    } catch (cause) { if (!disposed) setError(failureMessage(cause)) }
     finally { if (!disposed) { setBusy(false); setPreparing(false) } }
   }
   const enable = async (): Promise<void> => {

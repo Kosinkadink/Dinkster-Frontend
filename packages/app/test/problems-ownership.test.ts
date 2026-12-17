@@ -7,10 +7,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { buildDinksterRegistry, DinksterConnection, type ModelPresence } from '@dinkster/client'
 import { AppState, GLOBAL_PROBLEMS_OWNER, visibleProblems, type Backend, type Tab } from '../src/app-state.js'
-import { asNodeId, diag, DINKSTER_SCHEMA_WIRE_VERSION, type DinksterNodesPayload, type InputSpec, type Json, type NodeSchema } from '@dinkster/core'
+import { asNodeId, diag, DINKSTER_SCHEMA_WIRE_VERSION, messagePlainText, type DinksterNodesPayload, type InputSpec, type Json, type NodeSchema } from '@dinkster/core'
 import { createWorkflowApp } from './fixtures/workflow-app.js'
-import { deriveProblemProjection, groupNodeProblems, uniqueProblemDiagnostics } from '../src/problem-display.js'
+import { compilerProblemMessage, deriveProblemProjection, groupNodeProblems, uniqueProblemDiagnostics } from '../src/problem-display.js'
 import { buildParamRows } from '../src/app-view-rows.js'
+import english from '../src/locales/en.json'
 
 const INT = { kind: 'concrete', types: ['INT'] }
 const nodesPayload: DinksterNodesPayload = {
@@ -602,7 +603,7 @@ describe('workflow asset presence', () => {
       const facts = deferred<unknown>()
       check.mockReturnValue(presence.promise)
       metadata.mockImplementation((digest) => digest === first.digest ? facts.promise : Promise.resolve({
-        digest, metadata: { factsError: 'The file is corrupt.' },
+        digest, metadata: { factsError: 'Cannot read file facts: corrupt image data' },
       }))
       await app.openDocument({ ...document, lineage: `missing-and-unreadable-${factsFirst}` }, 'Files')
       const tab = app.activeTab()!
@@ -633,11 +634,14 @@ describe('workflow asset presence', () => {
         expect(problems.filter((problem) => problem.code === 'asset.availability.missing')).toHaveLength(2)
         expect(problems.filter((problem) => problem.code === 'asset.facts.failed')).toEqual([
           expect.objectContaining({ refs: [{ graphId: 'g0', nodeId: 'n0', valueKey: 'b', direction: 'input' }],
-            message: 'portrait.png: The file is corrupt.' }),
+            message: `portrait.png: ${english['request.fileFactsFailed']}` }),
         ])
+        const unreadable = problems.find((problem) => problem.code === 'asset.facts.failed')!
+        expect(messagePlainText(compilerProblemMessage(unreadable, tab.store.doc, undefined)!)).toBe(english['request.fileFactsFailed'])
       })
       stop()
       expect(duplicates).toEqual([])
+      expect(app.logs.get().some((entry) => entry.message === 'Cannot read file facts: corrupt image data')).toBe(true)
       check.mockResolvedValue([
         { digest: first.digest, status: 'available' }, { digest: other.digest, status: 'available' },
       ])
@@ -741,7 +745,7 @@ describe('workflow asset presence', () => {
     denied.reject(new Error('This file is no longer readable in this library.'))
     await vi.waitFor(() => expect(app.problems.get()).toContainEqual(expect.objectContaining({
       owner: tab.id, code: 'asset.facts.failed',
-      message: 'portrait.png: This file is no longer readable in this library.',
+      message: `portrait.png: ${english['request.fileReadFailed']}`,
       refs: [{ graphId: 'g0', nodeId: 'n0', valueKey: 'image', direction: 'input' }],
     })))
     expect(width()).toBe(-1)
@@ -751,7 +755,8 @@ describe('workflow asset presence', () => {
     backend.connection.ingest({ type: 'mounts_changed', progressOnly: true })
     await backend.fileFacts.ensure(first.digest)
     expect(metadata).toHaveBeenCalledTimes(failedReads)
-    expect(backend.fileFacts.reason(first.digest)).toBe('This file is no longer readable in this library.')
+    expect(backend.fileFacts.reason(first.digest)).toBe(english['request.fileReadFailed'])
+    expect(app.logs.get().some((entry) => entry.message === 'This file is no longer readable in this library.')).toBe(true)
   })
 
   it('exports last-known paths per occurrence and displays them read-only after reopen on an empty library', async () => {

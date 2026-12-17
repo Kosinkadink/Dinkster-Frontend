@@ -1,7 +1,7 @@
-import { UploadRefusal, type AssetUploadDestination, type AssetUploadProgress, type DinksterConnection, type MediaAssetRef } from '@dinkster/client'
+import { RequestFailure, UploadRefusal, type AssetUploadDestination, type AssetUploadProgress, type DinksterConnection, type MediaAssetRef } from '@dinkster/client'
 import { FileImportError, importNativeAsset, resolveDroppedAsset, type DesktopFileImportProgress } from '../desktop-bridge.js'
 import { model3dMimeFor } from '../model3d-mime.js'
-import { assetUploadRefusalText, mediaAcceptsFile } from './helpers.js'
+import { assetUploadFailure, mediaAcceptsFile } from './helpers.js'
 
 /** Native totals mark staging; only native progress reports the publication boundary. */
 export type AssetFileImportProgress = (
@@ -39,10 +39,11 @@ export async function importAssetFile(
   signal.throwIfAborted()
   if (!current()) return undefined
   if (existing && accept.length > 0 && !mediaAcceptsFile(accept, existing.mediaType, existing.name)) {
-    throw new FileImportError('The existing file is not compatible with this input. Nothing was uploaded.')
+    throw new FileImportError({ key: 'assets.import.incompatible', retryable: false })
   }
   if (!existing && accept.length > 0 && !mediaAcceptsFile(accept, effectiveType, file.name) && !(latent && file.type === '')) {
-    throw new FileImportError(`Unsupported file type: ${effectiveType || 'unknown'}`)
+    throw new FileImportError({ key: effectiveType ? 'assets.import.unsupportedType' : 'assets.import.unknownType',
+      ...(effectiveType ? { params: { type: effectiveType } } : {}), retryable: false })
   }
   const choice = options.destination
   // The upload endpoint resolves the project's default without a folder-list read.
@@ -101,7 +102,10 @@ export async function importAssetFile(
           : await connection.uploadNamedAsset(file, { scope: 'local', name, ...destination, ...transfer })
     } catch (error) {
       // The refusal stays the cause, so a keyed projection can read its code, kind and cap.
-      if (error instanceof UploadRefusal) throw new FileImportError(assetUploadRefusalText(file, error), { cause: error })
+      if (error instanceof UploadRefusal) throw new FileImportError(assetUploadFailure(file, error))
+      if (error instanceof RequestFailure && error.code === 'unsupported-media') throw new FileImportError({
+        key: 'assets.import.malformedMedia', params: { name: file.name }, retryable: false, cause: error,
+      })
       throw error
     }
   }
