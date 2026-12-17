@@ -1,4 +1,8 @@
 {
+  "dinkster": {
+    "schemaWire": 2,
+    "version": "test"
+  },
   "nodes": {
     "std.math.add_ints": {
       "body": [
@@ -603,8 +607,5 @@
       "version": 1
     }
   },
-  "dinkster": {
-    "version": "test",
-    "schemaWire": 2
-  }
+  "schemaVersion": 1
 }
