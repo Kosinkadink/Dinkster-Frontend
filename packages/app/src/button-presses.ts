@@ -10,6 +10,7 @@ import {
   normalizeComboOption,
   occurrenceDynamicView,
   runPress,
+  t,
   type ActionHost,
   type AskRequest,
   type ButtonAvailability,
@@ -375,7 +376,7 @@ export function createButtonPresses(app: AppState, surfaces: ButtonSurfaces) {
         })
         report(place, outcome)
       } catch (error) {
-        report(place, { kind: 'failed', warning: true, message: error instanceof RequestFailure ? failureMessage(error, 'Nothing was changed.') : `Nothing was changed. ${error instanceof Error ? error.message : String(error)}`, skipped: [], notes: [] })
+        report(place, { kind: 'failed', warning: true, message: error instanceof RequestFailure ? failureMessage(error, t('request.nothingChanged')) : `Nothing was changed. ${error instanceof Error ? error.message : String(error)}`, skipped: [], notes: [] })
       } finally {
         running.delete(key)
         // Focused buttons read both the result and whether a press is still running.

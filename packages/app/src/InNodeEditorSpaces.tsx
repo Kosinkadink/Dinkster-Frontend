@@ -1,4 +1,4 @@
-import { asNodeId, CURVE_HISTOGRAM_PREVIEW_CHANNEL, curveHistogramStream, effectiveWidgetDefault, elabInputsOf, formatByteSize, occurrenceKey, type AssetRef, type ElaboratedInterface, type Json, type JsonObject } from '@dinkster/core'
+import { asNodeId, CURVE_HISTOGRAM_PREVIEW_CHANNEL, curveHistogramStream, effectiveWidgetDefault, elabInputsOf, formatByteSize, occurrenceKey, t, type AssetRef, type ElaboratedInterface, type Json, type JsonObject } from '@dinkster/core'
 import { productGeometry } from '@dinkster/ui'
 import { canvasPaintTokens, clampPictureHeight, defaultTokens, IN_NODE_EDITORS, type EditorSummary, type EditorSummaryMap, type LayoutRow } from '@dinkster/canvas'
 import { audioRecordKind, curveEditorInterpolations, curveInterpolator, isSaveTarget, isProjectDefaultTarget, saveTargetDraft, saveTargetFromParts, webcamKind, type CurvePoint, type CurveValue } from '@dinkster/widgets'
@@ -758,7 +758,7 @@ export class AudioRecordController {
       this.setStatus('idle')
     } catch (reason) {
       if (request !== this.generation || abort.signal.aborted) return
-      this.setError(failureMessage(reason, 'Recording could not be saved.'))
+      this.setError(failureMessage(reason, t('inNodeAudio.saveFailed')))
       this.setStatus('uploadFailed')
     }
   }
@@ -1221,7 +1221,7 @@ export function WebcamSpace(props: {
       setCamera('live')
     } catch (reason) {
       if (signal.aborted) return
-      setError(reason instanceof RequestFailure ? failureMessage(reason, 'Frame could not be saved.') : webcamError(reason))
+      setError(reason instanceof RequestFailure ? failureMessage(reason, message('inNodeWebcam.saveFailed')) : webcamError(reason))
       setCamera('live')
     }
   }

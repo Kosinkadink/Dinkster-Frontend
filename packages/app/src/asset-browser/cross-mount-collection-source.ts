@@ -37,7 +37,7 @@ const requestSignature = (req: CollectionPageRequest): string => JSON.stringify(
   filters: req.filters ?? {},
 })
 
-const errorText = (reason: unknown): string => failureMessage(reason, 'Assets could not be loaded.')
+const errorText = (reason: unknown): string => failureMessage(reason, t('request.assetsLoadFailed'))
 
 const errorEntry = (id: string, label: string, reason: string): CollectionEntry => ({
   id: `all-assets:error:${id}`,

@@ -1,6 +1,6 @@
 // Displayed text uses locale keys or display-tokens constants. Scan app and UI
-// .ts/.tsx sources, JSX display sinks, Diagnostic messages and declared display
-// contracts, following local immutable aliases, tables and function returns.
+// .ts/.tsx sources, JSX display sinks, Diagnostic messages, status/failure calls
+// and display contracts, following immutable aliases, tables and function returns.
 // Count each source literal/template once, even when several displays use it.
 // Known limit: this bounded walk does not substitute call arguments, connect
 // mutable state setters to readers or follow external function bodies. This is
@@ -376,9 +376,14 @@ function displayed(node, path = [], seen = new Set(), contract = false) {
     const [field, ...rest] = path
     const type =
       checker.getContextualType(node) ?? checker.getTypeAtLocation(node)
-    const displayMembers = node.properties.some(
-      (property) => property.name && displayFields.has(property.name.text),
-    )
+    // Keyed failures carry a locale key and retry policy, not structured prose.
+    // Keep their display fields (such as detail), never their key or cause.
+    const displayMembers =
+      node.properties.some(
+        (property) => property.name && displayFields.has(property.name.text),
+      ) ||
+      (checker.getTypeAtLocation(node).getProperty('key') !== undefined &&
+        checker.getTypeAtLocation(node).getProperty('retryable') !== undefined)
     for (const property of node.properties) {
       if (ts.isSpreadAssignment(property))
         displayed(property.expression, path, seen, contract)
@@ -489,6 +494,17 @@ for (const contracts of [false, true]) {
         )
           displayed(node.arguments[3])
         if (ts.isJsxText(node)) record(node)
+        if (ts.isCallExpression(node)) {
+          const name = ts.isPropertyAccessExpression(node.expression)
+            ? node.expression.name.text
+            : ts.isIdentifier(node.expression)
+              ? node.expression.text
+              : undefined
+          if (name === 'showTransientStatus') displayed(node.arguments[0])
+          if (name === 'failureMessage' || name === 'pageLoadFailure')
+            displayed(node.arguments[1])
+          if (name === 'pageLoadFailure') displayed(node.arguments[2])
+        }
         if (
           ts.isJsxAttribute(node) &&
           (nativeDisplayFields.has(node.name.text) ||

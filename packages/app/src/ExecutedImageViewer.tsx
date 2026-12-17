@@ -130,7 +130,7 @@ export function ViewerImage(props: {
       setUrl(ownedUrl)
     }
     void load().catch((error: unknown) => {
-      if (!controller.signal.aborted) props.onError(failureMessage(error, 'Image unavailable.'))
+      if (!controller.signal.aborted) props.onError(failureMessage(error, message('request.imageUnavailable')))
     })
     onCleanup(() => {
       controller.abort()
@@ -165,6 +165,7 @@ function ViewerMedia(props: {
   readonly onInspectionChange: (inspection: VideoInspection | undefined) => void
   readonly videoFacts?: ViewerVideoFacts | undefined
 }) {
+  const message = useAppMessage()
   const kind = () => props.item.mediaType.startsWith('video/') ? 'video' as const : 'audio' as const
   const [media, setMedia] = createSolidSignal<NodePreview>()
   createEffect(() => {
@@ -195,7 +196,7 @@ function ViewerMedia(props: {
       ownedUrl = URL.createObjectURL(blob)
       setMedia({ kind: kind(), mime: item.mediaType, src: ownedUrl, ...(videoInspection === undefined ? {} : { videoInspection }) } as VideoNodePreview)
     }).catch((error: unknown) => {
-      if (!controller.signal.aborted) props.onError(failureMessage(error, 'Media unavailable.'))
+      if (!controller.signal.aborted) props.onError(failureMessage(error, message('request.mediaUnavailable')))
     })
     onCleanup(() => {
       controller.abort()

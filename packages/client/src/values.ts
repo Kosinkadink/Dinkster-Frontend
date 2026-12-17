@@ -26,6 +26,7 @@ import type { FetchLike } from './connection-contract.js'
 import { fetchRequest, RequestFailure, requestFetch, requestFailureReason } from './request-failure.js'
 import { ExecutionRoutes, type ExecutionValueQuery } from './routes/execution.js'
 import { parseResultAssetOffer, type ResultAssetOffer } from './result-asset-offer.js'
+import { routeFailure, routeLabel } from './http-endpoint.js'
 
 // ---------------------------------------------------------------------------
 // Wire shapes (decoded, normalized)
@@ -220,7 +221,7 @@ function refusalOf(status: number, body: unknown): ValueRefusal {
     ? b['message']
     : typeof b?.['error'] === 'string'
       ? b['error']
-      : requestFailureReason(new RequestFailure('GET', '/api/values', status)) ?? 'The value could not be loaded.'
+      : requestFailureReason(routeFailure('execution', 'value', status)) ?? 'The value could not be loaded.'
   const renditions = b?.['renditions'] !== undefined ? renditionsOf(b['renditions']) : undefined
   const rawKinds = b?.['renditions']
   const renditionKinds = Array.isArray(rawKinds) && rawKinds.every((kind) => typeof kind === 'string')
@@ -513,7 +514,7 @@ export class DinksterValuesClient {
     const b = rec(body)
     const descriptor = descriptorOf(b?.['descriptor'])
     if (b?.['available'] !== true || descriptor === undefined) {
-      return { available: false, reason: 'malformed-response', status: res.status, error: 'unrecognized /api/values success payload' }
+      return { available: false, reason: 'malformed-response', status: res.status, error: `unrecognized ${routeLabel('execution', 'value')} success payload` }
     }
     const resultOffer = parseResultAssetOffer(b['resultOffer'])
     if (Object.hasOwn(b, 'resultOffer') && (resultOffer === undefined ||

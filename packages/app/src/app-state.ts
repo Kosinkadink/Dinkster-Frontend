@@ -1,5 +1,5 @@
 import { BlueprintIcon } from "@dinkster/ui"
-import { assetUrl, classifyLibraryChange, PresenceChannel } from "@dinkster/client"
+import { assetUrl, classifyLibraryChange, PresenceChannel, routeLabel } from "@dinkster/client"
 import { desktopSaveBridge } from "./desktop-bridge.js"
 import { pathsOverlap } from "./adjustment-replay.js"
 import { answerListCountValueEdits } from "./list-count-offers.js"
@@ -2628,7 +2628,7 @@ export class AppState {
         "warning",
         "command",
         "workspace.tabs.reconnecting",
-        failureMessage(error, "Shared tab workspace reconnecting."),
+        failureMessage(error, t("collab.workspaceReconnecting")),
       ),
     ]);
     this.disableWorkspaceAuthority(true);
@@ -2871,7 +2871,7 @@ export class AppState {
           "error",
           "command",
           "workspace.authority.failed",
-          failureMessage(error, "Shared workspace unavailable."),
+          failureMessage(error, t("collab.workspaceUnavailable")),
         ),
       ]);
     }
@@ -3609,12 +3609,6 @@ export class AppState {
     // Each connection needs its own stable client id for both the WS session
     // and submitted prompts. Two URLs can route to the same server.
     const clientId = `${this.backendClientId}:${id}`;
-    // Path-relative base urls (dev proxy) need the ws url built from the page
-    // origin; absolute ones derive it from their own scheme+host.
-    const wsPath = "/api/events";
-    const wsUrl = baseUrl.startsWith("http")
-      ? `${baseUrl.replace(/^http/, "ws")}${wsPath}?clientId=${encodeURIComponent(clientId)}`
-      : `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}${baseUrl}${wsPath}?clientId=${encodeURIComponent(clientId)}`;
     const registry = createSignal<SchemaRegistry | undefined>(undefined);
     const workerCatalog = createSignal<WorkerCatalogState>({
       status: "unsupported",
@@ -3869,7 +3863,6 @@ export class AppState {
         id,
         baseUrl,
         clientId,
-        wsUrl,
         project,
         registryStaticUrl: () =>
           this.settings.get<string>("search.registryUrl"),
@@ -4128,7 +4121,7 @@ export class AppState {
               this.log(
                 "info",
                 label,
-                `engine not ready (${reason}); deferring /api/nodes refresh`,
+                `engine not ready (${reason}); deferring ${routeLabel("catalog", "nodes")} refresh`,
               );
               return;
             }
@@ -4472,7 +4465,7 @@ export class AppState {
           "error",
           "schema",
           "backend.discovery-failed",
-          failureMessage(e, "The machine could not be found."),
+          failureMessage(e, t("request.machineNotFound")),
         ),
       );
     }
@@ -7881,7 +7874,7 @@ export class AppState {
       );
       if (tab === undefined) {
         this.showTransientStatus(
-          "An unfinished edit could not be restored because its workflow is no longer open.",
+          t("workflow.recoveryClosed"),
         );
         continue;
       }
@@ -7890,7 +7883,7 @@ export class AppState {
         entry.invocation,
         () => {
           this.showTransientStatus(
-            "An unfinished edit could not be restored. Your other workflow changes were kept.",
+            t("workflow.recoveryFailed"),
           );
         },
         {
@@ -9617,7 +9610,7 @@ export class AppState {
         throw e;
       }
     } catch (e) {
-      return failureMessage(e, "The workflow could not be shared.");
+      return failureMessage(e, t("collab.shareFailed"));
     } finally {
       dataChanged(backend.connection, "collab-sessions");
       this.collabPending.delete(key);
@@ -9656,7 +9649,7 @@ export class AppState {
       );
       return undefined;
     } catch (e) {
-      return failureMessage(e, "The shared session could not be joined.");
+      return failureMessage(e, t("collab.joinFailed"));
     } finally {
       this.collabPending.delete(key);
     }
@@ -9701,7 +9694,7 @@ export class AppState {
     try {
       await this.collabTransport.end(entry.baseUrl, entry.descriptor.sessionId);
     } catch (e) {
-      return failureMessage(e, "The shared session could not be ended.");
+      return failureMessage(e, t("collab.endFailed"));
     } finally {
       if (connection) dataChanged(connection, "collab-sessions");
     }
@@ -10955,7 +10948,7 @@ export class AppState {
         }
         this.adjustments.clearAdjustmentNotice(tab.id);
         this.dismissImportProblems(tabId);
-        this.showTransientStatus("Saved", {
+        this.showTransientStatus(t("blueprint.saved"), {
           subject: { icon: Workflow, name: result.name },
         });
         this.problems.clearAction("workflow.exportFailed", tabId);
@@ -10973,7 +10966,7 @@ export class AppState {
       anchor.click();
       this.adjustments.clearAdjustmentNotice(tab.id);
       this.dismissImportProblems(tabId);
-      this.showTransientStatus("Download started", {
+      this.showTransientStatus(t("workflow.downloadStarted"), {
         subject: { icon: Workflow, name: filename },
       });
       this.problems.clearAction("workflow.exportFailed", tabId);
@@ -11040,13 +11033,13 @@ export class AppState {
       if (!opened) {
         if (stillWanted())
           this.showTransientStatus(
-            `Could not import ${file.name}: workflow was not opened`,
+            t("workflow.importNotOpened", { name: file.name }),
             { tone: "error", persistent: true },
           );
         return false;
       }
       if (origin === "drop")
-        this.showTransientStatus("Dropped in", {
+        this.showTransientStatus(t("workflow.droppedIn"), {
           subject: { icon: Workflow, name: opened.title },
         });
       this.problems.clearAction("workflow.importFailed", file.name);
@@ -11089,7 +11082,7 @@ export class AppState {
       );
     if (!backend) {
       this.showTransientStatus(
-        "The machine for this document is not connected.",
+        t("workflow.machineDisconnected"),
         { tone: "error", persistent: true },
       );
       return false;
@@ -11140,7 +11133,7 @@ export class AppState {
     this.showTransientStatus(
       classification.kind === "rejected"
         ? classification.failure
-        : "Drop a workflow file to open it.",
+        : t("workflow.dropToOpen"),
       { tone: "error", persistent: true },
     );
     return false;
@@ -11544,13 +11537,13 @@ export class AppState {
   }
 
   private saveUnavailableReason(tab: Tab): string | undefined {
-    if (tab.execution) return "Save is unavailable for an execution snapshot";
+    if (tab.execution) return t("workflow.saveSnapshotUnavailable");
     if (tab.readOnlyDocument)
-      return "Save is unavailable for a read-only Blueprint";
+      return t("workflow.saveBlueprintUnavailable");
     const backend = this.backendForTab(tab);
     return backend.protocol === "dinkster"
       ? undefined
-      : `Save requires a Dinkster engine; ${backend.label} is ${backend.connection.status.get()} and uses the ComfyUI protocol`;
+      : t("workflow.saveNativeRequired", { backend: backend.label, status: backend.connection.status.get() });
   }
 
   private async saveWorkflowNow(tabId: string): Promise<boolean> {
@@ -11705,8 +11698,8 @@ export class AppState {
       }
       this.showTransientStatus(
         unchanged
-          ? `Saved to ${backend.label} library`
-          : `Saved snapshot to ${backend.label} library; newer changes remain unsaved`,
+          ? t("workflow.savedToLibrary", { backend: backend.label })
+          : t("workflow.snapshotSavedToLibrary", { backend: backend.label }),
         { subject: { icon: Workflow, name: tab.title } },
       );
       return true;
@@ -11722,7 +11715,7 @@ export class AppState {
         );
         return false;
       }
-      const detail = failureMessage(e, "The workflow could not be saved.");
+      const detail = failureMessage(e, t("request.workflowSaveFailed"));
       this.problems.report(tab.id, [
         diag("error", "validation", "library.saveFailed", detail),
       ]);
@@ -11730,7 +11723,7 @@ export class AppState {
         this.showTransientStatus(
           failureMessage(
             e,
-            `The workflow could not be saved on ${backend.label}.`,
+            t("request.workflowSaveOnFailed", { backend: backend.label }),
           ),
           { tone: "error", persistent: true },
         );
@@ -11755,7 +11748,7 @@ export class AppState {
     const backend = this.backendForTab(tab);
     if (backend.protocol !== "dinkster") {
       this.showTransientStatus(
-        `Saving a blueprint requires a Dinkster engine; ${backend.label} uses the ComfyUI protocol`,
+        t("blueprint.saveNativeRequired", { backend: backend.label }),
       );
       return false;
     }
@@ -11818,7 +11811,7 @@ export class AppState {
         ),
       ]);
       this.showTransientStatus(
-        `Saving blueprint ${name} failed on ${backend.label}`,
+        t("blueprint.saveFailedOn", { name, backend: backend.label }),
       );
       return false;
     }
@@ -11897,7 +11890,7 @@ export class AppState {
       throw new Error("the blueprint changed concurrently - rename it again");
     } catch (e) {
       this.showTransientStatus(
-        `Could not rename blueprint: ${e instanceof Error ? e.message : String(e)}`,
+        t("blueprint.renameFailed", { reason: e instanceof Error ? e.message : String(e) }),
       );
       return false;
     }
@@ -11914,7 +11907,7 @@ export class AppState {
     try {
       await backend.connection.deleteLibraryRecord(recordId, LIBRARY_SCOPE);
       this.savedBlueprintsChanged();
-      this.showTransientStatus(`Removed blueprint ${name}`);
+      this.showTransientStatus(t("blueprint.removed", { name }));
       return true;
     } catch {
       return false;
@@ -14758,7 +14751,7 @@ export class AppState {
           severity: "error",
           origin: "validation",
           code: "submit.transportFailed",
-          message: failureMessage(e, "The run could not be submitted."),
+          message: failureMessage(e, t("request.runSubmitFailed")),
         },
       ]);
       this.queueRefusal.set(tab);

@@ -30,7 +30,7 @@ import {
 import { requestWithDeadline } from "./request-deadline.js";
 import { engineApi, type EngineApi } from "./routes/index.js";
 import { AssetsRoutes, assetUrl } from "./routes/assets.js";
-import { routeFailure } from "./http-endpoint.js";
+import { routeFailure, routeLabel } from "./http-endpoint.js";
 import type { MountEntriesRequest } from "./routes/mounts.js";
 import { registryFetch } from "./registry-fetch.js";
 import { LocalUploadCapabilityController } from "./dinkster-local-upload.js";
@@ -903,7 +903,7 @@ export class DinksterConnection {
     }
     const raw: unknown = JSON.parse(body);
     if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
-      throw new Error("GET /api/nodes: malformed schema payload");
+      throw new Error(`${routeLabel("catalog", "nodes")}: malformed schema payload`);
     }
     const payload = raw as DinksterNodesPayload;
     const header = payload.dinkster as
@@ -939,7 +939,7 @@ export class DinksterConnection {
       Array.isArray(payload.nodes)
     ) {
       throw new Error(
-        "GET /api/nodes: malformed or unsupported schema payload",
+        `${routeLabel("catalog", "nodes")}: malformed or unsupported schema payload`,
       );
     }
     // A partial catalog cannot establish that a node is missing. The composition
@@ -957,7 +957,7 @@ export class DinksterConnection {
           typeof payload.extensionSnapshotDigest !== "string" ||
           !/^sha256:[0-9a-f]{64}$/.test(payload.extensionSnapshotDigest)
         ) {
-          throw new Error("GET /api/nodes: malformed extensionSnapshotDigest");
+          throw new Error(`${routeLabel("catalog", "nodes")}: malformed extensionSnapshotDigest`);
         }
         const extensionSnapshotDigest = payload.extensionSnapshotDigest;
         const snapshotResponse =
@@ -986,12 +986,12 @@ export class DinksterConnection {
           );
           snapshotValue = JSON.parse(snapshotText);
         } catch {
-          throw new Error("GET /api/extensions/snapshot: malformed JSON");
+          throw new Error(`${routeLabel("catalog", "extensionSnapshot")}: malformed JSON`);
         }
         const decoded = decodeEffectiveExtensionSnapshot(snapshotValue);
         if (decoded.snapshot === undefined)
           throw new Error(
-            `GET /api/extensions/snapshot: ${decoded.diagnostics.map((item) => item.message).join("; ")}`,
+            `${routeLabel("catalog", "extensionSnapshot")}: ${decoded.diagnostics.map((item) => item.message).join("; ")}`,
           );
         extensionSnapshotPair = {
           digest: extensionSnapshotDigest,
@@ -1119,7 +1119,7 @@ export class DinksterConnection {
     if (!res.ok) throw await requestFailure(res);
     const workers = decodeWorkers(await res.json());
     if (workers === undefined)
-      throw new Error("GET /api/workers: malformed response");
+      throw new Error(`${routeLabel("catalog", "workers")}: malformed response`);
     return workers;
   }
 
@@ -1909,7 +1909,7 @@ export class DinksterConnection {
     if (!res.ok) throw await requestFailure(res);
     const payload = (await res.json()) as { digest?: unknown };
     if (typeof payload.digest !== "string")
-      throw new Error("POST /api/assets: malformed response");
+      throw new Error(`${routeLabel("assets", "upload")}: malformed response`);
     return payload.digest;
   }
 
@@ -1925,7 +1925,7 @@ export class DinksterConnection {
     readonly cursor?: string;
     readonly signal?: AbortSignal;
   }): Promise<LocalAssetCatalogPage> {
-    const endpoint = "GET /api/assets/catalog";
+    const endpoint = routeLabel("assets", "catalog");
     const project = this.project ?? "default";
     const res = await this.api.assets.catalog({ ...options, project });
     if (!res.ok) throw await requestFailure(res);
@@ -1959,7 +1959,7 @@ export class DinksterConnection {
       readonly signal?: AbortSignal;
     } = {},
   ): Promise<LocalAssetCatalogPage> {
-    const endpoint = "GET /api/projects/{id}/outputs";
+    const endpoint = routeLabel("projects", "outputs");
     const res = await this.api.projects.outputs(project, options);
     const payload = (await res.json()) as {
       assets?: unknown;
@@ -1990,7 +1990,7 @@ export class DinksterConnection {
   ): Promise<readonly AssetAvailability[]> {
     const requested = [...new Set(digests)];
     if (requested.length === 0) return [];
-    const endpoint = "GET /api/assets/availability";
+    const endpoint = routeLabel("assets", "availability");
     const res = await this.api.assets.availability(
       requested,
       options.scope,
@@ -2139,9 +2139,9 @@ export class DinksterConnection {
     );
     if (!res.ok) throw await requestFailure(res);
     const payload: unknown = await res.json();
-    const asset = uploadedAssetRef(payload, undefined, "POST /api/assets");
+    const asset = uploadedAssetRef(payload, undefined, routeLabel("assets", "upload"));
     if ((payload as Record<string, unknown>)["digest"] !== asset.digest)
-      throw new Error("POST /api/assets: malformed response");
+      throw new Error(`${routeLabel("assets", "upload")}: malformed response`);
     this.invalidateMountSettings();
     return asset;
   }
@@ -2254,7 +2254,7 @@ export class DinksterConnection {
     const asset = uploadedAssetRef(
       await res.json(),
       options.kind,
-      "POST /api/assets/media",
+      routeLabel("assets", "uploadMedia"),
     );
     this.invalidateMountSettings();
     return asset;
@@ -2286,7 +2286,7 @@ export class DinksterConnection {
     return uploadedAssetRef(
       await res.json(),
       "data/latent",
-      "POST /api/assets/latent",
+      routeLabel("assets", "uploadLatent"),
     );
   }
 
@@ -2302,11 +2302,11 @@ export class DinksterConnection {
     )
       return undefined;
     if (payload?.["status"] !== "resolved")
-      throw new Error("POST /api/mounts/resolve-path: malformed response");
+      throw new Error(`${routeLabel("mounts", "resolvePath")}: malformed response`);
     return uploadedAssetRef(
       payload,
       undefined,
-      "POST /api/mounts/resolve-path",
+      routeLabel("mounts", "resolvePath"),
     );
   }
 
@@ -2678,11 +2678,11 @@ export class DinksterConnection {
       pendingRemovals?: unknown;
     };
     if (typeof payload.mountChangesAllowed !== "boolean") {
-      throw new Error("GET /api/mounts: malformed mountChangesAllowed");
+      throw new Error(`${routeLabel("mounts", "listMounts")}: malformed mountChangesAllowed`);
     }
     const rows = payload.mounts;
     if (!Array.isArray(rows))
-      throw new Error("GET /api/mounts: malformed response");
+      throw new Error(`${routeLabel("mounts", "listMounts")}: malformed response`);
     const mounts = rows.filter((value): value is MountDescriptor => {
       if (typeof value !== "object" || value === null) return false;
       const row = value as Record<string, unknown>;
@@ -2740,27 +2740,27 @@ export class DinksterConnection {
       payload.importMount !== undefined &&
       (typeof payload.importMount !== "string" || payload.importMount === "")
     )
-      throw new Error("GET /api/mounts: malformed import mount");
+      throw new Error(`${routeLabel("mounts", "listMounts")}: malformed import mount`);
     if (payload.revision !== undefined && typeof payload.revision !== "string")
-      throw new Error("GET /api/mounts: malformed revision");
+      throw new Error(`${routeLabel("mounts", "listMounts")}: malformed revision`);
     if (payload.outputMount != null && typeof payload.outputMount !== "string")
-      throw new Error("GET /api/mounts: malformed output mount");
+      throw new Error(`${routeLabel("mounts", "listMounts")}: malformed output mount`);
     if (
       payload.activeOutputMount != null &&
       typeof payload.activeOutputMount !== "string"
     )
-      throw new Error("GET /api/mounts: malformed active output mount");
+      throw new Error(`${routeLabel("mounts", "listMounts")}: malformed active output mount`);
     if (
       payload.restartRequired !== undefined &&
       typeof payload.restartRequired !== "boolean"
     )
-      throw new Error("GET /api/mounts: malformed restartRequired");
+      throw new Error(`${routeLabel("mounts", "listMounts")}: malformed restartRequired`);
     if (
       payload.pendingRemovals !== undefined &&
       (!Array.isArray(payload.pendingRemovals) ||
         !payload.pendingRemovals.every((id) => typeof id === "string"))
     )
-      throw new Error("GET /api/mounts: malformed pendingRemovals");
+      throw new Error(`${routeLabel("mounts", "listMounts")}: malformed pendingRemovals`);
     return {
       mounts,
       ...(typeof payload.revision === "string"
@@ -2954,13 +2954,13 @@ export class DinksterConnection {
       importMount?: unknown;
     };
     if (!Array.isArray(payload.mounts))
-      throw new Error("GET /api/mounts/locations: malformed response");
+      throw new Error(`${routeLabel("mounts", "locations")}: malformed response`);
     if (
       payload.importMount !== undefined &&
       payload.importMount !== null &&
       (typeof payload.importMount !== "string" || payload.importMount === "")
     )
-      throw new Error("GET /api/mounts/locations: malformed import mount");
+      throw new Error(`${routeLabel("mounts", "locations")}: malformed import mount`);
     const location = (value: unknown): MountLocations["mounts"][number] => {
       const row = value as Record<string, unknown> | null;
       if (
@@ -2969,7 +2969,7 @@ export class DinksterConnection {
         typeof row["id"] !== "string" ||
         typeof row["path"] !== "string"
       )
-        throw new Error("GET /api/mounts/locations: malformed location");
+        throw new Error(`${routeLabel("mounts", "locations")}: malformed location`);
       if (
         (row["mode"] !== undefined &&
           row["mode"] !== "read" &&
@@ -2983,7 +2983,7 @@ export class DinksterConnection {
             !Number.isSafeInteger(row["entryCount"]) ||
             row["entryCount"] < 0))
       ) {
-        throw new Error("GET /api/mounts/locations: malformed location facts");
+        throw new Error(`${routeLabel("mounts", "locations")}: malformed location facts`);
       }
       return {
         id: row["id"],
@@ -3015,7 +3015,7 @@ export class DinksterConnection {
       payload.activeMounts !== undefined &&
       !Array.isArray(payload.activeMounts)
     )
-      throw new Error("GET /api/mounts/locations: malformed active mounts");
+      throw new Error(`${routeLabel("mounts", "locations")}: malformed active mounts`);
     const activeMounts = (payload.activeMounts as unknown[] | undefined)?.map(
       (value): MountDescriptor & { readonly path: string } => {
         const row = value as Record<string, unknown> | null;
@@ -3025,7 +3025,7 @@ export class DinksterConnection {
           (row["mode"] !== "read" && row["mode"] !== "readwrite") ||
           typeof row["state"] !== "string"
         )
-          throw new Error("GET /api/mounts/locations: malformed active mount");
+          throw new Error(`${routeLabel("mounts", "locations")}: malformed active mount`);
         return { ...location(value), mode: row["mode"], state: row["state"] };
       },
     );

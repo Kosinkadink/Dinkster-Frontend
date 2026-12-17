@@ -1,5 +1,5 @@
 import type { Json, WidgetSpec } from '@dinkster/core'
-import { isComboValue } from '@dinkster/core'
+import { isComboValue, t } from '@dinkster/core'
 import { createPageLoad } from '@dinkster/ui'
 import { dataRead, dataChanged } from '../data-invalidation.js'
 import { batch, createMemo, createSignal, onCleanup, type Component } from 'solid-js'
@@ -96,9 +96,9 @@ export function createComboChoices(props: {
     const error = choices.error()
     if (choices.value() !== undefined) return {
       state: error ? 'stale' : 'ready', source: current, options: options(), refreshing: explicitRefresh() && choices.pending(),
-      ...(error ? { message: failureMessage(error, 'Choices could not be loaded.') } : {}),
+      ...(error ? { message: failureMessage(error, t('request.choicesLoadFailed')) } : {}),
     }
-    return error ? { state: 'unavailable', source: current, message: failureMessage(error, 'Choices could not be loaded.') }
+    return error ? { state: 'unavailable', source: current, message: failureMessage(error, t('request.choicesLoadFailed')) }
       : { state: 'loading', source: current }
   }
   const availableOptions = (): readonly ComboOption[] => {
@@ -138,7 +138,7 @@ export function createComboChoices(props: {
     }).catch((error: unknown) => {
       if (!live || token !== requestToken || client.remoteChoiceAuthority() !== current.authority) return
       dataChanged(client, 'remote-choices')
-      const message = failureMessage(error, 'Choices could not be loaded.')
+      const message = failureMessage(error, t('request.choicesLoadFailed'))
       setCompletionFailure(previous?.state === 'ready' || previous?.state === 'stale'
         ? { ...previous, state: 'stale', refreshing: false, message } : { state: 'unavailable', source: current, message })
     })

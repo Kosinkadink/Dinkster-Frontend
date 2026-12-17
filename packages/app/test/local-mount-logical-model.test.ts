@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import '../src/locale.js'
 import { ingestLogicalModels } from '../src/asset-browser/logical-model-merge.js'
 import { localMountScanAdapter } from '../src/asset-browser/local-mount-logical-model.js'
 import type { AssetBrowserItem, AssetSourceAdapter } from '../src/asset-browser/types.js'

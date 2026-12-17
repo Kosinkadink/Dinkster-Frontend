@@ -27,7 +27,7 @@ export {
   requestFailureReason,
 } from './request-failure.js'
 export * from './reconnecting-socket.js'
-export { routeFailure } from './http-endpoint.js'
+export { matchRoute, routeFailure, routeLabel } from './http-endpoint.js'
 export { PERSON_ONLY_ROUTES } from './http-routes.generated.js'
 export * from './routes/index.js'
 export { extensionModuleUrl } from './routes/pack-extensions.js'

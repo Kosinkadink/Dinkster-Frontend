@@ -1,5 +1,5 @@
 import { createSignal, onCleanup, type Accessor } from "solid-js";
-import { RequestFailure, subscribeRequestOutcomes } from "@dinkster/client";
+import { matchRoute, RequestFailure, subscribeRequestOutcomes } from "@dinkster/client";
 import { t } from "@dinkster/core";
 import { invalidateOnHomeStatus } from "./data-invalidation.js";
 import {
@@ -63,17 +63,21 @@ export function isLibraryPauseError(error: unknown): boolean {
   );
 }
 
-function isLibraryRoute(path: string): boolean {
-  if (path === "/api/library" || path.startsWith("/api/library/")) return true;
-  if (path === "/api/projects") return true;
-  if (path.startsWith("/api/projects/") && !path.endsWith("/opened"))
-    return true;
-  return /^\/supervisor\/projects\/[^/]+\/installation$/.test(path);
+function isLibraryRoute(method: string, path: string): boolean {
+  const route = matchRoute(method, path);
+  return route !== undefined && (
+    route.area === "libraryBrowse" ||
+    route.area === "libraryRecords" ||
+    route.area === "storageCleanup" ||
+    (route.area === "projects" && route.name !== "opened") ||
+    (route.area === "home" &&
+      (route.name === "projectInstallation" || route.name === "setProjectInstallation"))
+  );
 }
 
 function isMutatingLibraryRequest(method: string, path: string): boolean {
   return (
-    isLibraryRoute(path) &&
+    isLibraryRoute(method, path) &&
     (method === "POST" ||
       method === "PATCH" ||
       method === "PUT" ||
@@ -89,7 +93,7 @@ export function createLibraryErrorTracker(): {
   const [error, setError] = createSignal<string>();
   let writeError = false;
   const unsubscribe = subscribeRequestOutcomes((outcome) => {
-    if (!isLibraryRoute(outcome.path)) return;
+    if (!isLibraryRoute(outcome.method, outcome.path)) return;
     const mutating = isMutatingLibraryRequest(outcome.method, outcome.path);
     if (outcome.ok) {
       if (mutating) {

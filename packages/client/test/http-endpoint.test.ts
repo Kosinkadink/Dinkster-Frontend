@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest'
-import { callRoute, routeUrl } from '../src/http-endpoint.js'
+import { callRoute, matchRoute, routeUrl } from '../src/http-endpoint.js'
 import { AssetsRoutes, localUploadApi } from '../src/routes/index.js'
 import { IMAGE_DOCUMENT_MEDIA_TYPE } from '../src/dinkster-wire.js'
 import { ProjectsRoutes } from '../src/routes/projects.js'
@@ -34,6 +34,42 @@ it('surfaces declared pack route refusals', async () => {
     code: 'precondition-failed',
     serverMessage: 'The extension snapshot has changed.',
   })
+})
+
+it('classifies declared methods and encoded paths without accepting unknown subroutes', () => {
+  expect(matchRoute('GET', '/api/library')).toEqual({
+    area: 'libraryBrowse',
+    name: 'listRecords',
+  })
+  expect(matchRoute('POST', '/api/library')).toEqual({
+    area: 'libraryRecords',
+    name: 'create',
+  })
+  expect(matchRoute('HEAD', '/api/library/storage')).toEqual({
+    area: 'storageCleanup',
+    name: 'status',
+  })
+  expect(matchRoute('PATCH', '/api/library/a%2Fb%3F%23')).toEqual({
+    area: 'libraryRecords',
+    name: 'update',
+  })
+  expect(matchRoute('POST', '/api/projects/film%2Fa/opened')).toEqual({
+    area: 'projects',
+    name: 'opened',
+  })
+  expect(
+    matchRoute('PUT', '/supervisor/projects/film%2Fa/installation'),
+  ).toEqual({
+    area: 'home',
+    name: 'setProjectInstallation',
+  })
+  expect(matchRoute('GET', '/packs/paint/static/icons/tool.svg')).toEqual({
+    area: 'catalog',
+    name: 'packStatic',
+  })
+  expect(matchRoute('PATCH', '/api/library')).toBeUndefined()
+  expect(matchRoute('GET', '/api/library-not-a-route')).toBeUndefined()
+  expect(matchRoute('POST', '/api/projects/film/unknown')).toBeUndefined()
 })
 
 it('uses the same encoded route URL and sends JSON bodies', async () => {

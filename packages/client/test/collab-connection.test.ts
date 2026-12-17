@@ -362,25 +362,25 @@ describe('delegation transport', () => {
 
 describe('session management helpers', () => {
 
-  it('createCollabSession throws with the server error string on refusal', async () => {
+  it('createCollabSession preserves the declared refusal code and message', async () => {
     await expect(
       createCollabSession(routes(async () =>
         jsonResponse(400, { error: 'invalid-request', message: "'scope' is required (single-user: 'local')" }),
       ), { scope: '', documentId: 'd', snapshot: {} }),
-    ).rejects.toMatchObject({ status: 400, serverMessage: "'scope' is required (single-user: 'local')" })
+    ).rejects.toMatchObject({ status: 400, code: 'invalid-request', serverMessage: "'scope' is required (single-user: 'local')" })
   })
 
   it('reports revoked delegation identity without retrying a management request', async () => {
     const fetchFn = vi.fn(async () => jsonResponse(403, {
-      error: 'delegation-revoked', delegationId: 'delegation-789',
+      error: 'delegation-revoked', message: 'The delegation was revoked.', delegationId: 'delegation-789',
     }))
     const onDiagnostic = vi.fn()
     await expect(listCollabSessions(routes(fetchFn), 'local', { onDiagnostic }))
-      .rejects.toMatchObject({ status: 403, serverMessage: 'delegation-revoked' })
+      .rejects.toMatchObject({ status: 403, code: 'delegation-revoked', serverMessage: 'The delegation was revoked.' })
     expect(fetchFn).toHaveBeenCalledTimes(1)
     expect(onDiagnostic).toHaveBeenCalledWith(expect.objectContaining({
       code: 'delegation-revoked', delegationId: 'delegation-789',
-      operation: 'list-sessions', message: 'Delegation delegation-789: delegation-revoked',
+      operation: 'list-sessions', message: 'The delegation was revoked.',
     }))
   })
 
@@ -466,7 +466,7 @@ describe('postOp status mapping', () => {
 
   it('maps other refusals to error with the server message, and a thrown fetch to error (same-opId retry)', async () => {
     const { connection } = harness({
-      fetchFn: async () => jsonResponse(400, { error: "'opId' must be a non-empty string" }),
+      fetchFn: async () => jsonResponse(400, { error: 'invalid-request', message: "'opId' must be a non-empty string" }),
     })
     expect(
       await connection.postOp({ protocolVersion: 1, opId: '', actorId: 'a', baseRevision: 3, patch: [] }),
