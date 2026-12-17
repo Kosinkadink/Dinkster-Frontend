@@ -1,6 +1,6 @@
 import { retainPageValue, retainedPageValue } from "@dinkster/ui"
 import { dataRead } from "./data-invalidation.js"
-import { appDiagnostic } from "./request-failure.js"
+import { appDiagnostic } from "./locale.js"
 import { missingAssetText } from "./asset-browser/helpers.js"
 import { asNodeId, createSignal, diag, type DocumentSession, stampEnvironment, t, occurrenceKey, subgraphDefIdOf, type Diagnostic, type NodeSchema, type WorkflowDocument } from "@dinkster/core"
 import { DinksterConnection, requestWithDeadline, type ConnectionStatus, type ModelDownloadRequirement, type SchemaRegistry } from "@dinkster/client"

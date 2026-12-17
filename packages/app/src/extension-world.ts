@@ -8,7 +8,7 @@ import { extensionModuleUrl, fetchExtensionRouteText, verifyImmutableExtensionMo
 import { registerCoreWidgetEditors } from './editors/widget-editors.js'
 import { HostUiContributionRegistry } from './host-ui.js'
 import { CommandRegistry, KeybindingRegistry, SettingsRegistry } from './settings.js'
-import { appDiagnostic } from './request-failure.js'
+import { appDiagnostic } from './locale.js'
 
 interface Projection {
   readonly register: () => () => void

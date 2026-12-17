@@ -114,7 +114,7 @@ import {
   type SelectedPreviewAsset,
 } from './node-previews.js'
 import type { NodeProblemLine, NodeProblemMap } from './problem-display.js'
-import { appDiagnostic } from './request-failure.js'
+import { appDiagnostic } from './locale.js'
 import { anyKindPreviewInput, anyKindPreviewOutput, estimatedValuePreview, heldRegionsPreview, waitingValuePreview } from './value-preview.js'
 import { problemBoxRows, runtimeProblemBoxLines } from './problem-box.js'
 import type { ExecutedImage, ExecutedImageBatch } from './executed-image-inventory.js'

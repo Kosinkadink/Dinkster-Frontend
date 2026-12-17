@@ -21,8 +21,7 @@ import { createMemo, createUniqueId, For, Match, onCleanup, Show, Switch } from 
 import { ProductButton } from './ProductControls.js'
 import { declaredButtonIcon, ProductScrollbar } from '@dinkster/ui'
 import type { CommandRegistry } from './settings.js'
-import { useAppMessage } from './locale.js'
-import { appDiagnostic } from './request-failure.js'
+import { appDiagnostic, useAppMessage } from './locale.js'
 
 const HOST_UI_CONTRIBUTION_ID = /^[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/
 

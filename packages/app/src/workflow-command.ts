@@ -12,7 +12,7 @@ import { scanWorkflowProblems, type ProblemScanKeeps } from './workflow-problem-
 import type { ViewRead } from './workflow-view-worker.js'
 import { shapePairEdit } from './shape-pair-edit.js'
 import { importedRepeatGeometry } from './subgraph-lifecycle.js'
-import { appDiagnostic } from './request-failure.js'
+import { appDiagnostic } from './locale.js'
 
 export interface WorkflowCommandInput {
   readonly document: WorkflowDocument

@@ -28,7 +28,7 @@ import {
   type WorkflowDocument,
 } from '@dinkster/core'
 import type { DinksterConnection, LibraryRecord } from '@dinkster/client'
-import { appDiagnostic } from './request-failure.js'
+import { appDiagnostic } from './locale.js'
 
 /** Decoded documents are small; 64 cached bodies is plenty for a session. */
 const BODY_CACHE_MAX = 64

@@ -8,8 +8,7 @@ import type { PaletteAnchor } from "./NodePalette.js"
 import { unresolvedAssetBasename } from "./WidgetEditor.js"
 import { extractInvocation, flattenInvocation, type LifecycleSelectionSnapshot } from "./subgraph-lifecycle.js"
 import { boundaryItems, widgetValueOf } from "@dinkster/core"
-import { useAppMessage } from "./locale.js"
-import { appDiagnostic } from "./request-failure.js"
+import { appDiagnostic, useAppMessage } from "./locale.js"
 
 export type WidgetLayoutRow = Extract<Hit, { kind: "widget" }>["row"];
 
