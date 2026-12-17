@@ -503,7 +503,12 @@ export function StorageFolders(props: {
       void load();
     }
   };
-  const perform = async (action: () => Promise<unknown>, notify = true) => {
+  const perform = async (
+    action: () => Promise<unknown>,
+    notify = true,
+    explainFailure = (cause: unknown) =>
+      failureMessage(cause, message("request.storageSaveFailed")),
+  ) => {
     if (busy()) return;
     const owner = generation;
     cancelReads();
@@ -540,8 +545,7 @@ export function StorageFolders(props: {
             failureMessage(reason, "").trim() ||
               message("request.reason.server"),
           );
-        } else
-          setError(failureMessage(cause, message("request.storageSaveFailed")));
+        } else setError(explainFailure(cause));
       }
     } finally {
       if (owner === generation) setBusy(false);
@@ -856,24 +860,37 @@ export function StorageFolders(props: {
       ),
     );
   const changeAccess = (id: string, mode: "read" | "readwrite") =>
-    void perform(async () => {
-      const connection = props.connection;
-      const owner = generation;
-      let current = settings()!;
-      if (mode === "read" && id === current.outputMount) {
-        if (!replacement()) return;
-        await connection.selectOutputMount(replacement());
-        if (owner !== generation) return;
-        dataChanged(connection, folderWrites, { notify: false });
-        await load();
-        if (owner !== generation) return;
-        if (settingsPage.error()) throw settingsPage.error();
-        current = settings()!;
-      }
-      if (current.revision === undefined)
-        throw new Error(message("request.storageLoadFailed"));
-      await connection.api.mounts.access(id, mode, current.revision);
-    });
+    void perform(
+      async () => {
+        const connection = props.connection;
+        const owner = generation;
+        let current = settings()!;
+        if (mode === "read" && id === current.outputMount) {
+          if (!replacement()) return;
+          await connection.selectOutputMount(replacement());
+          if (owner !== generation) return;
+          dataChanged(connection, folderWrites, { notify: false });
+          await load();
+          if (owner !== generation) return;
+          if (settingsPage.error()) throw settingsPage.error();
+          current = settings()!;
+        }
+        if (current.revision === undefined)
+          throw new Error(message("request.storageLoadFailed"));
+        await connection.api.mounts.access(id, mode, current.revision);
+      },
+      true,
+      (cause) => {
+        props.onFailure?.(
+          cause instanceof RequestFailure
+            ? (cause.serverMessage ?? cause.message)
+            : String(cause),
+        );
+        return folderWriteFailureMessage(
+          cause instanceof RequestFailure ? cause.folderErrorCode : undefined,
+        );
+      },
+    );
   const useFolder = (id: string) =>
     void perform(() =>
       props.connection.api.mounts.project(
@@ -996,7 +1013,7 @@ export function StorageFolders(props: {
   );
   const mountFailure = (mount: MountDescriptor) => (
     <Show when={mount.state === "failed"}>
-      {readFailure([], folderFailureMessage(mount.error), [mount.id])}
+      {readFailure([], folderFailureMessage(mount.errorCode), [mount.id])}
     </Show>
   );
   const modelCount = (ids: readonly string[]) => {
@@ -1411,20 +1428,18 @@ export function StorageFolders(props: {
     <>
       {mountFailure(mount)}
       <Show when={mount.saveError}>
-        {(reason) => (
-          <ProductNotice
-            tone="warning"
-            action={
-              <ProductRetryButton
-                pending={busy() || mount.state === "scanning"}
-                disabled={settings()?.mountChangesAllowed !== true}
-                onClick={() => retryMounts([mount.id])}
-              />
-            }
-          >
-            {folderWriteFailureMessage(reason())}
-          </ProductNotice>
-        )}
+        <ProductNotice
+          tone="warning"
+          action={
+            <ProductRetryButton
+              pending={busy() || mount.state === "scanning"}
+              disabled={settings()?.mountChangesAllowed !== true}
+              onClick={() => retryMounts([mount.id])}
+            />
+          }
+        >
+          {folderWriteFailureMessage(mount.saveErrorCode)}
+        </ProductNotice>
       </Show>
     </>
   );
@@ -1643,17 +1658,21 @@ export function StorageFolders(props: {
     const failures = createMemo(() => {
       const groups = new Map<
         string,
-        { folders: string[]; ids: string[]; error: MountDescriptor["error"] }
+        {
+          folders: string[];
+          ids: string[];
+          errorCode: MountDescriptor["errorCode"];
+        }
       >();
       const base = location().path.replaceAll("\\", "/").replace(/\/+$/, "");
       for (const mount of counts(modelMounts()).filter(
         (row) => row.state === "failed",
       )) {
-        const reason = folderFailureMessage(mount.error);
+        const reason = folderFailureMessage(mount.errorCode);
         const group = groups.get(reason) ?? {
           folders: [],
           ids: [],
-          error: mount.error,
+          errorCode: mount.errorCode,
         };
         const folder = path(mount)?.replaceAll("\\", "/");
         const relative =
@@ -1670,7 +1689,7 @@ export function StorageFolders(props: {
       return [...groups.values()].map((group) => ({
         ...group,
         reason: folderFailureMessage(
-          group.error,
+          group.errorCode,
           undefined,
           group.folders.length || 1,
         ),
@@ -1855,7 +1874,7 @@ export function StorageFolders(props: {
                   >
                     {readFailure(
                       [],
-                      folderFailureMessage(location().readError),
+                      folderFailureMessage(location().readErrorCode),
                       location().mounts,
                     )}
                   </Show>

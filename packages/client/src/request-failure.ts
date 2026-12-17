@@ -16,6 +16,13 @@ export class RequestFailure extends Error {
     )
     this.name = 'RequestFailure'
   }
+
+  get folderErrorCode(): string | undefined {
+    const body = this.body
+    return typeof body === 'object' && body !== null &&
+      'folderErrorCode' in body && typeof body.folderErrorCode === 'string'
+      ? body.folderErrorCode : undefined
+  }
 }
 
 export interface RequestOutcome {

@@ -1648,7 +1648,9 @@ export interface MountDescriptor {
     | { readonly status: "unavailable" };
   readonly scanProgress?: MountScanProgress;
   readonly error?: string;
+  readonly errorCode?: string;
   readonly saveError?: string;
+  readonly saveErrorCode?: string;
 }
 
 export function validFolderSize(
@@ -1871,6 +1873,7 @@ export interface ModelSettingsState {
     readonly active: boolean;
     readonly space?: ModelDownloadSpace;
     readonly readError?: string;
+    readonly readErrorCode?: string;
   })[];
   readonly revision: string;
   readonly project: string;
@@ -1984,6 +1987,9 @@ export function decodeModelSettingsState(value: unknown): ModelSettingsState {
       ...(measured === undefined ? {} : { space: measured }),
       ...(typeof raw["readError"] === "string"
         ? { readError: raw["readError"] }
+        : {}),
+      ...(typeof raw["readErrorCode"] === "string"
+        ? { readErrorCode: raw["readErrorCode"] }
         : {}),
     };
   });
