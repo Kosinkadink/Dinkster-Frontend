@@ -41,6 +41,7 @@ import {
   promptToDinksterGraph,
   reconcileDinksterExecutions,
   targetsForArtifact,
+  UploadRefusal,
   type FetchLike,
   type WebSocketLike,
 } from "../src/index.js";
@@ -8353,6 +8354,48 @@ describe("workflow library wire", () => {
       }),
     ).rejects.toMatchObject({ status: 403, code: "asset-media-destination-forbidden", serverMessage: "read-only mount" });
     expect(requests).toHaveLength(1);
+  });
+
+  it.each([
+    { state: "unknown", header: undefined, sent: [true, true, true] },
+    { state: "uncapped", header: { uploadLimits: null }, sent: [true, true, true] },
+    { state: "no uploads", header: {}, sent: [false, false, false] },
+    {
+      state: "finite caps",
+      header: {
+        uploadLimits: {
+          generic: 4, "media/image": 8, "media/audio": 4, "media/video": 4, "media/model3d": 4, "data/latent": 2,
+        },
+      },
+      // 5 bytes: over the generic and latent caps, under the image cap.
+      sent: [true, false, false],
+    },
+  ])("byte uploads follow the live catalog's admission ($state)", async ({ header, sent }) => {
+    const body = new File(["12345"], "x.png", { type: "image/png" });
+    const { conn, requests } = submitHarness((url) =>
+      url.includes("/api/nodes")
+        ? jsonResponse(200, currentNodesPayload({ version: "test", ...header }))
+        : jsonResponse(201, { asset: MEDIA_ASSET, kind: "media/image" }),
+    );
+    if (header !== undefined) await conn.fetchSchemas();
+    const uploads = [
+      () => conn.uploadMediaAsset(body, { scope: "local", kind: "media/image", name: "x.png" }),
+      () => conn.uploadNamedAsset(body, { scope: "local", name: "x.png" }),
+      () => conn.uploadLatentAsset(body, { scope: "local", name: "x.latent" }),
+    ];
+    for (const [index, upload] of uploads.entries()) {
+      const before = requests.length;
+      const outcome = await upload().then(() => "sent", (error: unknown) => error);
+      if (sent[index]) {
+        expect(requests.length).toBeGreaterThan(before);
+      } else {
+        expect(outcome).toBeInstanceOf(UploadRefusal);
+        expect((outcome as UploadRefusal).code).toBe(
+          header?.uploadLimits === undefined ? "uploads-unavailable" : "request-entity-too-large",
+        );
+        expect(requests).toHaveLength(before);
+      }
+    }
   });
 
   it("uploadMediaAsset sends a video File directly without reading or copying it in JavaScript", async () => {

@@ -4306,6 +4306,10 @@ export class AppState {
       const disposeMountHealth = connection.mountError.subscribe(() =>
         this.backendsTick.update((v) => v + 1),
       );
+      // Upload controls read the live catalog's admission through backendsTick.
+      const disposeUploadLimits = connection.uploadLimits.subscribe(() =>
+        this.backendsTick.update((v) => v + 1),
+      );
       const disposeLookupChanges = connection.onLookupsChanged((functions) =>
         lookups.invalidate(functions),
       );
@@ -4377,6 +4381,7 @@ export class AppState {
           disposePrincipal();
           disposeUploadPolicy();
           disposeMountHealth();
+          disposeUploadLimits();
           disposeLookupChanges();
           disposeLookupFiles();
           disposeConnection();
@@ -14078,6 +14083,9 @@ export class AppState {
             );
     if (captures.length === 0 && models.length === 0) return undefined;
     return (async () => {
+      // Every picture taken for the run is saved as a byte upload.
+      if (!backend.connection.uploadAdmission("media/image").uploads)
+        throw new AppFailureError({ key: "capture.noUploads", retryable: false });
       const invocations: CommandInvocation[] = [];
       const current = (): void => {
         signal.throwIfAborted();

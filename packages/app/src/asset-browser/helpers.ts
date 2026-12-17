@@ -1,5 +1,6 @@
 import type { AssetBrowserItem } from './types.js'
 import { formatByteSize, t } from '@dinkster/core'
+import type { UploadRefusal } from '@dinkster/client'
 
 /**
  * The asset picker's persisted grid/list mode key, shared across all its
@@ -85,28 +86,12 @@ export function assetSourcesStatus(sources: readonly unknown[] | undefined, erro
   return sources.length === 0 ? 'empty' : 'ready'
 }
 
-/**
- * Both the chooser entry point and import validation use the opened engine's
- * policy. Only an engine whose catalog says it takes no uploads (false) turns
- * uploads off; before the catalog arrives, the engine judges each upload.
- */
-export function assetUploadPolicy(kind: string | undefined, limits: Readonly<Record<string, number>> | null | false | undefined): {
-  readonly uploads: boolean
-  readonly maxBytes: number | undefined
-  readonly label: string | undefined
-} {
-  if (limits === false) return { uploads: false, maxBytes: undefined, label: undefined }
-  const media = kind === 'media/image' || kind === 'media/audio' || kind === 'media/video' || kind === 'media/model3d'
-  const maxBytes = limits === null || limits === undefined ? undefined
-    : limits[media || kind === 'data/latent' ? kind! : 'generic']
-  return { uploads: true, maxBytes, label: maxBytes === undefined ? undefined : formatByteSize(maxBytes) }
-}
-
-/** This policy applies to byte uploads, not authorized native copies or mounted files. */
-export function assetUploadSizeProblem(file: Pick<File, 'name' | 'size'>, kind: string | undefined, policy: ReturnType<typeof assetUploadPolicy>): string | undefined {
-  if (policy.maxBytes === undefined || file.size <= policy.maxBytes) return undefined
+/** Why the engine's upload admission refused a byte upload of `file`. */
+export function assetUploadRefusalText(file: Pick<File, 'name' | 'size'>, refusal: UploadRefusal): string {
+  if (refusal.code === 'uploads-unavailable') return 'This engine does not take uploads. Choose a file it already holds.'
+  const kind = refusal.kind
   const files = kind === 'media/image' ? 'images' : kind === 'media/video' ? 'videos'
     : kind === 'media/audio' ? 'audio files' : kind === 'media/model3d' ? '3D models'
       : kind === 'data/latent' ? 'latents' : 'files'
-  return `${file.name} is ${formatByteSize(file.size)}. This engine takes ${files} up to ${policy.label ?? formatByteSize(policy.maxBytes)}. Its owner can turn on No upload size limit.`
+  return `${file.name} is ${formatByteSize(file.size)}. This engine takes ${files} up to ${formatByteSize(refusal.maxBytes ?? 0)}. Its owner can turn on No upload size limit.`
 }
