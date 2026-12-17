@@ -37,6 +37,7 @@ import type {
   MirrorBinding,
   MirrorSpec,
   MirrorTolerance,
+  NodeHostRole,
   NodeSelectorSpec,
   NodeSchema,
   OutputKnownValue,
@@ -199,6 +200,7 @@ export interface DinksterWireSchema {
   readonly category?: unknown
   readonly description?: unknown
   readonly editorRole?: unknown
+  readonly hostRole?: unknown
   readonly idempotent?: unknown
   /** Legacy flat entry list; version 2 carries the node body instead and refuses a non-empty list. */
   readonly interface?: unknown
@@ -240,6 +242,18 @@ export interface DinksterWireSchema {
   readonly mirror?: unknown
   readonly mirrorBindings?: unknown
   readonly chunkSafe?: unknown
+}
+
+function decodeWireHostRole(wire: unknown): NodeHostRole | undefined {
+  if (wire === undefined) return undefined
+  const role = wireObject(wire, 'hostRole')
+  if (Object.keys(role).some((key) => key !== 'name' && key !== 'parts')) throw new Error('hostRole must contain name and parts')
+  const parts = wireObject(role['parts'], 'hostRole.parts')
+  if (typeof role['name'] !== 'string' || role['name'] === '' || Object.keys(parts).length === 0 ||
+    Object.values(parts).some((row) => typeof row !== 'string' || row === '')) {
+    throw new Error('hostRole needs a name and parts that name rows')
+  }
+  return { name: role['name'], parts: parts as Record<string, string> }
 }
 
 function decodeWireSelector(
@@ -2417,11 +2431,13 @@ export function parseDinksterSchema(nodeType: string, wire: DinksterWireSchema, 
         }),
       }
     }
+    const hostRole = decodeWireHostRole(wire.hostRole)
     const baseSchema: NodeSchema = {
       type: nodeType,
       displayName: typeof wire.displayName === 'string' && wire.displayName !== '' ? wire.displayName : nodeType.charAt(0).toUpperCase() + nodeType.slice(1),
       category: typeof wire.category === 'string' ? wire.category : '',
       ...(typeof wire.editorRole === 'string' && wire.editorRole !== '' ? { editorRole: wire.editorRole } : {}),
+      ...(hostRole !== undefined ? { hostRole } : {}),
       ...(typeof wire.pack === 'string' && wire.pack !== '' ? { pack: wire.pack } : {}),
       ...(typeof wire.signature === 'string' && wire.signature !== '' ? { signature: wire.signature } : {}),
       ...(executionArms.length > 0 ? { executionArms: [...new Set(executionArms)] } : {}),

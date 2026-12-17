@@ -12,18 +12,19 @@ const schemas = [
   ['Source', [{ kind: 'output', id: 'out', type: list }]],
   ['Single', [{ kind: 'input', id: 'value', type: integer, required: true }, { kind: 'output', id: 'out', type: integer }]],
   ['List', [{ kind: 'input', id: 'value', type: list, required: true }]],
-  ['dinkster.utilities.get_item_from_list', [
-    { kind: 'input', id: 'list', type: list, required: true },
-    { kind: 'input', id: 'index', type: integer, required: true, default: 0 },
-    { kind: 'output', id: 'item', type: integer },
-  ]],
-  ['dinkster.utilities.create_list', [
-    { kind: 'group', id: 'inputs', value: { kind: 'input', id: 'input', type: integer, required: true },
-      keys: { numbered: { prefix: 'input', start: 0 } }, minMembers: 1 },
-    { kind: 'output', id: 'list', type: list },
-  ]],
-].map(([type, body]) => {
-  const parsed = parseDinksterSchema(type as string, { body } as never)
+  // A pack's own list nodes, with rows the host has never heard of, serve the repairs by host role.
+  ['acme.pick_one', [
+    { kind: 'input', id: 'values', type: list, required: true },
+    { kind: 'input', id: 'position', type: integer, required: true, default: 3 },
+    { kind: 'output', id: 'chosen', type: integer },
+  ], { name: 'get-item', parts: { list: 'values', item: 'chosen', index: 'position' } }],
+  ['acme.collect', [
+    { kind: 'group', id: 'entries', value: { kind: 'input', id: 'entry', type: integer, required: true },
+      keys: { numbered: { prefix: 'entry', start: 0 } }, minMembers: 1 },
+    { kind: 'output', id: 'gathered', type: list },
+  ], { name: 'make-list', parts: { items: 'entries', list: 'gathered' } }],
+].map(([type, body, hostRole]) => {
+  const parsed = parseDinksterSchema(type as string, { body, ...(hostRole === undefined ? {} : { hostRole }) } as never)
   if (parsed.schema === undefined) throw new Error(JSON.stringify(parsed.diagnostics))
   return parsed.schema
 })
@@ -305,7 +306,7 @@ describe('list input repair actions', () => {
     const repairedGraph = graphAtPath(tab.store.doc)
     if (occurrence || boundary) expect(tab.graphStack.get().at(-1)).toBe(repairedGraph.id)
     if (action === 'use-one-item') expect(Object.values(repairedGraph.nodes).find((node) =>
-      node.type === 'dinkster.utilities.get_item_from_list')?.values.index).toBe(0)
+      node.type === 'acme.pick_one')?.values.position).toBe(0)
     if (action === 'repeat-items') expect(Object.values(repairedGraph.nodes).find((node) => node.region)?.region)
       .toMatchObject({ kind: 'repeat', elementPorts: ['value'] })
     const repaired = tab.store.doc
