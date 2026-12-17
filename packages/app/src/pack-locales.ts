@@ -1,6 +1,7 @@
 import type { SchemaRegistry } from '@dinkster/client'
 import {
   schemaForEditorRole,
+  schemaForHostRole,
   type InputSpec,
   type NodeSchema,
   type OptionRow,
@@ -370,6 +371,7 @@ export function overlayPackLocales(
     }, {
       typeAcceptance: () => registry.resolve.typeAcceptance?.(),
       forEditorRole: (role: string) => schemaForEditorRole(schemas.values(), role),
+      forHostRole: (name: string) => schemaForHostRole(schemas.values(), name),
       ...(registry.typeDisplayNames === undefined ? {} : { typeDisplayNames: registry.typeDisplayNames }),
     }),
   }

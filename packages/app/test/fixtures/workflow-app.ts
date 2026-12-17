@@ -1,6 +1,6 @@
 import { vi } from 'vitest'
 import { DinksterConnection } from '@dinkster/client'
-import type { NodeSchema, WorkflowDocument } from '@dinkster/core'
+import { schemaForHostRole, type NodeSchema, type WorkflowDocument } from '@dinkster/core'
 import { AppState } from '../../src/app-state.js'
 import { scopedStorageKey } from '../../src/projects.js'
 import { CommandRegistry, KeybindingRegistry, SettingsRegistry } from '../../src/settings.js'
@@ -37,7 +37,8 @@ export function createWorkflowApp(schemas: readonly NodeSchema[] | null = [], re
   if (schemas !== null) {
     const byType = new Map(schemas.map((schema) => [schema.type, schema]))
     app.registry.set({ connection: app.connection.id, schemas: byType, diagnostics: [],
-      hash: 'workflow-test', resolve: (type) => byType.get(type) })
+      hash: 'workflow-test', resolve: Object.assign((type: string) => byType.get(type),
+        { forHostRole: (name: string) => schemaForHostRole(byType.values(), name) }) })
   }
   return app
 }

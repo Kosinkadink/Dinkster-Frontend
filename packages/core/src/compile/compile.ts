@@ -178,6 +178,7 @@ export function documentResolver(doc: WorkflowDocument, base: SchemaResolver): S
     },
     {
       ...(base.forEditorRole === undefined ? {} : { forEditorRole: base.forEditorRole }),
+      ...(base.forHostRole === undefined ? {} : { forHostRole: base.forHostRole }),
       ...(base.typeDisplayNames === undefined ? {} : { typeDisplayNames: base.typeDisplayNames }),
       ...(base.typeAcceptance === undefined ? {} : { typeAcceptance: base.typeAcceptance }),
     }

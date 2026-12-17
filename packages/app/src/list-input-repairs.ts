@@ -5,10 +5,18 @@ import {
 } from '@dinkster/core'
 import { resolveNodeOccurrence } from './problem-display.js'
 
-const getItemType = 'dinkster.utilities.get_item_from_list'
-const createListType = 'dinkster.utilities.create_list'
-
 export type ListInputRepair = 'repeat-items' | 'use-one-item' | 'put-in-list'
+
+/** The node a repair inserts, found by the host role it serves, and the rows the repair wires. */
+function repairNode(resolve: SchemaResolver, action: Exclude<ListInputRepair, 'repeat-items'>) {
+  const one = action === 'use-one-item'
+  const schema = resolve.forHostRole?.(one ? 'get-item' : 'make-list')
+  const parts = schema?.hostRole?.parts
+  const input = parts?.[one ? 'list' : 'items']
+  const output = parts?.[one ? 'item' : 'list']
+  return schema === undefined || input === undefined || output === undefined
+    ? undefined : { schema, input, output, index: one ? parts?.['index'] : undefined }
+}
 
 export function listInputDirection(diagnostic: Diagnostic): 'list' | 'single' | undefined {
   return diagnostic.code === 'solve.listIntoScalar' || diagnostic.code === 'validation.list-into-scalar' ? 'list'
@@ -78,8 +86,8 @@ export function listInputActions(document: WorkflowDocument, resolve: SchemaReso
   if (!current?.diagnostics.some((item) => listInputDirection(item) === listInputDirection(diagnostic)
     && item.anchor?.port?.node === target.node.id && item.anchor.port.port === target.port)) return []
   return listInputDirection(diagnostic) === 'list'
-    ? ['repeat-items', ...(resolve(getItemType) === undefined ? [] : ['use-one-item' as const])]
-    : resolve(createListType) === undefined ? [] : ['put-in-list']
+    ? ['repeat-items', ...(repairNode(resolve, 'use-one-item') === undefined ? [] : ['use-one-item' as const])]
+    : repairNode(resolve, 'put-in-list') === undefined ? [] : ['put-in-list']
 }
 
 /** Insertion and the two replacement deliveries are one undoable command. */
@@ -90,12 +98,14 @@ export function listInputInsertion(document: WorkflowDocument, resolve: SchemaRe
   const target = listInputTarget(document, diagnostic, resolve)!
   if (target.link === undefined && target.net === undefined && target.boundary === undefined) return undefined
   const graphId = target.graph.id
-  const type = action === 'use-one-item' ? getItemType : createListType
-  const schema = resolve(type)!
+  const inserted = repairNode(resolve, action)!
+  const { schema, output, index } = inserted
+  const type = schema.type
   const dynamic = initialDynamicStateOf(schema)
   const node = { id: asNodeId(nodeId), type, values: defaultValuesOf(schema) as Record<string, Json>, dynamic }
-  const input = action === 'use-one-item' ? 'list' : elabInputsOf(elaborateInterface(schema, node, EMPTY_CONNECTIVITY))
-    .find((row) => row.address.port.startsWith('inputs.'))?.address.port
+  // A part may name a growing group; the repair wires its first member.
+  const input = elabInputsOf(elaborateInterface(schema, node, EMPTY_CONNECTIVITY)).find((row) =>
+    row.address.port === inserted.input || row.address.port.startsWith(`${inserted.input}.`))?.address.port
   if (input === undefined) return undefined
   let replace: CommandInvocation[]
   if (target.boundary !== undefined) {
@@ -115,8 +125,8 @@ export function listInputInsertion(document: WorkflowDocument, resolve: SchemaRe
     ]
   }
   return { command: 'batch', params: { invocations: [
-    { command: 'node.add', params: { graphId, type, position, values: { ...node.values, ...(action === 'use-one-item' ? { index: 0 } : {}) }, dynamic } },
+    { command: 'node.add', params: { graphId, type, position, values: { ...node.values, ...(index === undefined ? {} : { [index]: 0 }) }, dynamic } },
     ...replace,
-    { command: 'link.connect', params: { graphId, from: { node: nodeId, port: action === 'use-one-item' ? 'item' : 'list' }, to: { node: target.node.id, port: target.port } } },
+    { command: 'link.connect', params: { graphId, from: { node: nodeId, port: output }, to: { node: target.node.id, port: target.port } } },
   ] } as unknown as Json }
 }

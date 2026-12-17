@@ -7,6 +7,7 @@ import {
   parseDinksterNodes,
   replacementsHeaderFromDinksterWire,
   schemaForEditorRole,
+  schemaForHostRole,
   serverInfoFromDinksterWire,
   sha256Hex,
   typeAcceptanceFromDinksterWire,
@@ -79,6 +80,7 @@ export function buildDinksterRegistry(
     {
       forEditorRole: (role: string) =>
         schemaForEditorRole(schemas.values(), role),
+      forHostRole: (name: string) => schemaForHostRole(schemas.values(), name),
       typeDisplayNames,
       ...(typeAcceptance === undefined
         ? {}

@@ -331,6 +331,8 @@ export interface WidgetDescriptorSpec {
   readonly optionsInput?: string
   /** Schema-declared text completion vocabulary (wire 36). */
   readonly textCompletions?: TextCompletionsSpec
+  /** Declared completion sources, each with its own activation and insertion syntax. */
+  readonly completionSources?: readonly TextCompletionSourceSpec[]
   /** A text hint worked out in the field's scope, never a stored value. */
   readonly placeholder?: FormulaSpec
   /** Number rows sharing one declared chain control. */
@@ -367,6 +369,14 @@ export interface TextCompletionItemSpec {
 
 export interface TextCompletionsSpec {
   readonly items: readonly TextCompletionItemSpec[]
+}
+
+export interface TextCompletionSourceSpec {
+  readonly items: readonly TextCompletionItemSpec[] | FormulaSpec | LookupSpec
+  readonly opening: string
+  readonly prefix: string
+  readonly suffix: string
+  readonly detail: string
 }
 
 /** One stable schema-authored name for one widget presentation. */
@@ -1219,6 +1229,16 @@ export interface PackBlueprintDescriptor {
 }
 
 /**
+ * A host role and the rows it wires: each part names a top-level input,
+ * output or input group of the node. The engine serves at most one node per
+ * role.
+ */
+export interface NodeHostRole {
+  readonly name: string
+  readonly parts: Readonly<Record<string, string>>
+}
+
+/**
  * A Switch the server routes itself: the `input` row picks one member of the
  * group of inputs `group`, and the node's one output passes it on. A stored
  * pick is a member key; a key that is no longer a member, or no pick, picks
@@ -1324,6 +1344,8 @@ export interface NodeSchema {
   readonly category: string
   /** Backend-declared role used to bind rich editors without node-type knowledge. */
   readonly editorRole?: string
+  /** The role the host asks for this node by, such as the node it inserts to make a list. */
+  readonly hostRole?: NodeHostRole
   /**
    * Owning pack id, host-attached by the backend at schema collection
    * (never self-claimed by the schema): 'core' for Dinkster std nodes, the
@@ -1415,6 +1437,11 @@ export interface NodeSchema {
   /** Optional server-owned document-time branch selector (schema wire 15). */
   readonly selector?: NodeSelectorSpec
   readonly ext?: Readonly<Record<string, unknown>>
+}
+
+export function schemaForHostRole(schemas: Iterable<NodeSchema>, name: string): NodeSchema | undefined {
+  for (const schema of schemas) if (schema.hostRole?.name === name) return schema
+  return undefined
 }
 
 export function schemaForEditorRole(schemas: Iterable<NodeSchema>, role: string): NodeSchema | undefined {

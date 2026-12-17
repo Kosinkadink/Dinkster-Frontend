@@ -51,7 +51,7 @@ import { BlueprintBodyCache, blueprintFailureDiagnostic, fetchSavedBlueprintBody
 import { pasteClipboardIntoTab } from "./clipboard-paste.js"
 import { pastedImageName, readClipboardImage } from "./clipboard-image.js"
 import { pendingClipboardText, writeClipboardText } from "./clipboard-text.js"
-import { useAppMessage } from "./locale.js"
+import { appDiagnostic, useAppMessage } from "./locale.js"
 import { showInactiveKindNotices, showUnusedPinNotices } from "./unused-pin-notices.js"
 import { useSignal } from "./solid-adapter.js"
 import { catalogNodeKey, runSearchAction } from "./universal-search.js"
@@ -367,7 +367,10 @@ export function CanvasHost(props: {
         ? undefined
         : props.app.registryForTab(tab)?.typeDisplayNames;
     if (pin.receiverName === undefined || pin.sourceName === undefined)
-      return `Expected ${typeProblemWords(to, "value", names)}; got ${typeProblemWords(from, "value", names)}.`;
+      return message('diagnostic.wireTypeRefused', {
+        expected: typeProblemWords(to, 'value', names),
+        actual: typeProblemWords(from, 'value', names),
+      });
     const fromList = cardinalityOf(from) === "list";
     const toList = cardinalityOf(to) === "list";
     return message("canvas.wire.typeRefused", {
@@ -2987,11 +2990,11 @@ export function CanvasHost(props: {
       extensionRevision();
       renderer.setCanvasLayers(props.app.canvasLayers.get(), (id, error) => {
         props.app.problems.report(`canvas-layer:${id}`, [
-          diag(
+          appDiagnostic(
             "error",
             "extension",
             "extension.canvas-layer-failed",
-            `canvas layer '${id}' failed to draw: ${String(error)}`,
+            'diagnostic.canvasLayerFailed', { id }, { data: { detail: String(error) } },
           ),
         ]);
       });
@@ -6438,22 +6441,22 @@ export function CanvasHost(props: {
         });
         if (decision.kind === "mixed" || scene.occurrence === undefined) {
           reportGestureRefusal([
-            diag(
+            appDiagnostic(
               "warning",
               "command",
               "occurrence.link.mixedSelectionUnsupported",
-              "Delete effective occurrence links separately from definition items.",
+              'diagnostic.deleteOccurrenceSeparately',
             ),
           ]);
           return;
         }
         if (decision.kind === "multi") {
           reportGestureRefusal([
-            diag(
+            appDiagnostic(
               "warning",
               "command",
               "occurrence.link.multiSelectionUnsupported",
-              "Delete one effective occurrence delivery at a time.",
+              'diagnostic.deleteOneOccurrence',
             ),
           ]);
           return;

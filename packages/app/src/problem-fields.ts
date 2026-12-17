@@ -1,6 +1,6 @@
 import {
   buildGraphConnectivity, canonicalTypeIdOf, documentNodeResolver, documentPrimitiveResolver,
-  documentResolver, elaborateInterface, fileRowPinType, occurrenceDynamicView, subgraphDefIdOf,
+  documentResolver, elaborateInterface, fileRowPinType, occurrenceDynamicView, schemaForHostRole, subgraphDefIdOf,
   type NodeId, type NodeSchema, type SchemaResolver, type WorkflowDocument,
 } from '@dinkster/core'
 import { outputRowKey } from '@dinkster/canvas'
@@ -25,7 +25,9 @@ export interface ProblemFields {
 
 /** Field names and actions use the same occurrence interface as the canvas. */
 export function problemFields({ document: doc, schemas, groups, typeAcceptance }: ProblemFieldsInput): ReadonlyMap<string, ProblemFields> {
-  const resolve = documentResolver(doc, Object.assign((type: string) => schemas.get(type), { typeAcceptance: () => typeAcceptance }))
+  const resolve = documentResolver(doc, Object.assign((type: string) => schemas.get(type), {
+    typeAcceptance: () => typeAcceptance, forHostRole: (name: string) => schemaForHostRole(schemas.values(), name),
+  }))
   const resolveNode = documentNodeResolver(doc, resolve, documentPrimitiveResolver(doc, resolve))
   return new Map(groups.map((group) => {
     const graph = doc.graphs[group.graphId]

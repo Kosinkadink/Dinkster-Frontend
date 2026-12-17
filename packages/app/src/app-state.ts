@@ -10,11 +10,12 @@ import { isLibraryErrorCode, isLibraryPauseError, type HomeRecovery } from "./ho
 import { buildAssetMissing, installBuildAssetFailureListeners } from "./shell-route.js"
 import { dataChanged, attachConnectionInvalidation, invalidateOnCompositionComplete, invalidateOnConnectionLifecycle, invalidateOnSchemaChanged, invalidateStoreDomains } from "./data-invalidation.js"
 import { backendAuthority, engineProvisionalNodesRead, engineSchemasRead } from "./engine-reads.js"
+import { appDiagnostic } from "./locale.js"
 import { appFailure, AppFailureError, failureDiagnostic, failureMessage, schemaLoadFailure, type AppFailure, type AppToastItem, type SchemaFailureReason } from "./request-failure.js"
 import { createAppPageTabs } from "./app-page-tabs.js"
 import Workflow from "lucide-solid/icons/workflow"
 import { isPageTab, type PageTab } from "./page-tabs.js"
-import { CORE_VIRTUAL_NODE_KINDS, activeLocale, applyOps, asConnectionId, asLineageId, blueprintFromSubgraph, asNodeId, asPortId, uuidv4, canonicalJson, formatDate, supportsFormulaMirror, compile, documentResolver, coreCommandRegistry, ownJson, predictAllocatedId, initializeBoundaryViews, coreMenuContributions, createMenuRegistry, createTransactionBuilder, createReplacementRegistry, createSearchRegistry, createSignal, effectiveOccurrenceTopology, planClearUnusedSlots, type OccurrenceSolveOptions, effectiveTopologyDrivesPort, effectiveWidgetDefault, elaborateInterface, type ElaborateOptions, elabInputsOf, elabOutputsOf, buildGraphConnectivity, documentNodeResolver, detectFormat, diag, createLocalSession, connectSharedSession, type PreparedDocumentDispatch, replayHistoryOps, type DocumentSession, type SharedDocumentSession, type CollabSessionDescriptor, type SessionConflict, type NumericCorrection, environmentDrift, executionKey, ExtensionHost, type ExtensionHostOptions, type ExtensionEditorKind, type EditorBinding, type ExtensionPanelContributionV1, type CanvasLayerContribution, type NodeDecorationContribution, type FrontendPrivilege, t, importLitegraphAsync, INCOMPLETE_IMPORT_EXT_KEY, type ImportLitegraphResult, type ComfyTranslation, loadDocument, inputsOf, isPortEndpoint, occurrenceDynamicView, occurrenceKey, EMPTY_SUBGRAPH_DEFINITION, EMPTY_SUBGRAPH_VIEW, planFreshSubgraphCreate, parseOccurrenceKey, projectWorkspaceCompileArtifact, registerSchemaRules, attachReplacementRules, documentNeedsReplacementRules, litegraphNeedsReplacementRules, isImportRule, isSameTypeMigration, planReplacement, replacementInvocation, scanReplacements, defaultNumberProblems, storedNumberFixes, storedSaveTargetFixes, type StoredSaveTargetFix, storedRuleFixes, applyStoredProblemFixes, onEditParts, runSteps, type StoredNumberFix, type StoredProblemFix, type PressOutcome, type StepPlace, subgraphDefIdOf, resetMenuContributions, schemaForEditorRole, resolvePreviewPolicy, semanticHashOf, type CommandInvocation, type CommandOutcome, type CompileInput, type CompileResult, type ConnectionId, type ControllerInputProvenance, inGoneMember, wiresFromNode, type Diagnostic, type ExecutionRef, type ExecutionScope, type JsonObject, type Json, type LineageId, type NodeData, type NodeId, type NodeSchema, type SchemaResolver, type NormalizedEvent, type ReadonlySignal, type ReplacementRegistry, type ReplacementRule, type RemovedNode, type ReplacementScanItem, type SelectorChoice, type GraphDef, type Signal, type WorkflowDocument, type VirtualNodeKind, type Vec2, type CompileArtifact } from "@dinkster/core"
+import { CORE_VIRTUAL_NODE_KINDS, activeLocale, applyOps, asConnectionId, asLineageId, blueprintFromSubgraph, asNodeId, asPortId, uuidv4, canonicalJson, formatDate, supportsFormulaMirror, compile, documentResolver, coreCommandRegistry, ownJson, predictAllocatedId, initializeBoundaryViews, coreMenuContributions, createMenuRegistry, createTransactionBuilder, createReplacementRegistry, createSearchRegistry, createSignal, effectiveOccurrenceTopology, planClearUnusedSlots, type OccurrenceSolveOptions, effectiveTopologyDrivesPort, effectiveWidgetDefault, elaborateInterface, type ElaborateOptions, elabInputsOf, elabOutputsOf, buildGraphConnectivity, documentNodeResolver, detectFormat, diag, createLocalSession, connectSharedSession, type PreparedDocumentDispatch, replayHistoryOps, type DocumentSession, type SharedDocumentSession, type CollabSessionDescriptor, type SessionConflict, type NumericCorrection, environmentDrift, executionKey, ExtensionHost, type ExtensionHostOptions, type ExtensionEditorKind, type EditorBinding, type ExtensionPanelContributionV1, type CanvasLayerContribution, type NodeDecorationContribution, type FrontendPrivilege, t, importLitegraphAsync, INCOMPLETE_IMPORT_EXT_KEY, type ImportLitegraphResult, type ComfyTranslation, loadDocument, inputsOf, isPortEndpoint, occurrenceDynamicView, occurrenceKey, EMPTY_SUBGRAPH_DEFINITION, EMPTY_SUBGRAPH_VIEW, planFreshSubgraphCreate, parseOccurrenceKey, projectWorkspaceCompileArtifact, registerSchemaRules, attachReplacementRules, documentNeedsReplacementRules, litegraphNeedsReplacementRules, isImportRule, isSameTypeMigration, planReplacement, replacementInvocation, scanReplacements, defaultNumberProblems, storedNumberFixes, storedSaveTargetFixes, type StoredSaveTargetFix, storedRuleFixes, applyStoredProblemFixes, onEditParts, runSteps, type StoredNumberFix, type StoredProblemFix, type PressOutcome, type StepPlace, subgraphDefIdOf, resetMenuContributions, schemaForEditorRole, schemaForHostRole, resolvePreviewPolicy, semanticHashOf, type CommandInvocation, type CommandOutcome, type CompileInput, type CompileResult, type ConnectionId, type ControllerInputProvenance, inGoneMember, wiresFromNode, type Diagnostic, type ExecutionRef, type ExecutionScope, type JsonObject, type Json, type LineageId, type NodeData, type NodeId, type NodeSchema, type SchemaResolver, type NormalizedEvent, type ReadonlySignal, type ReplacementRegistry, type ReplacementRule, type RemovedNode, type ReplacementScanItem, type SelectorChoice, type GraphDef, type Signal, type WorkflowDocument, type VirtualNodeKind, type Vec2, type CompileArtifact } from "@dinkster/core"
 import { lookupAnswersOf, recordRunAnswers } from "./lookup-demand.js"
 import { FileFacts } from "./file-facts.js"
 import { VideoPlaybackMemory } from "./video-preview.js"
@@ -1635,10 +1636,12 @@ export class AppState {
       const previous = new Set<OwnedDiagnostic>(previousProblems);
       for (const problem of problems) {
         if (previous.has(problem)) continue;
+        const detail = problem.data?.["appMessage"] !== undefined && typeof problem.data["detail"] === "string"
+          ? problem.data["detail"] : problem.message;
         this.log(
           problem.severity === "warning" ? "warn" : problem.severity,
           problem.origin,
-          `${problem.message} (${problem.code})`,
+          `${detail} (${problem.code})`,
         );
       }
       previousProblems = problems;
@@ -2771,11 +2774,11 @@ export class AppState {
         session.close();
         if (live?.store === tab.store && sourceChanged) {
           this.problems.report(tab.id, [
-            diag(
+            appDiagnostic(
               "error",
               "command",
               "workspace.authority.changedDuringOpen",
-              "The workflow changed while its shared workspace was opening; the local edit was kept.",
+              "diagnostic.workspaceChangedDuringOpen",
             ),
           ]);
         }
@@ -3772,11 +3775,12 @@ export class AppState {
                 `pack "${e.pack}" failed to load: ${e.error}`,
               );
               this.problems.report(packProblemsOwner, [
-                diag(
+                appDiagnostic(
                   "error",
                   "schema",
                   "schema.packFailed",
-                  `[${label}] pack "${e.pack}" failed to load: ${e.error}`,
+                  "diagnostic.packLoadFailed", { machine: label, pack: e.pack },
+                  { data: { detail: e.error } },
                 ),
               ]);
               return;
@@ -3965,11 +3969,12 @@ export class AppState {
           this.replaceProblems(
             packProblemsOwner,
             failures.map(({ pack, error }) =>
-              diag(
+              appDiagnostic(
                 "error",
                 "schema",
                 "schema.packFailed",
-                `[${label}] pack "${pack}" failed to load: ${error}`,
+                "diagnostic.packLoadFailed", { machine: label, pack },
+                { data: { detail: error } },
               ),
             ),
           );
@@ -4470,11 +4475,11 @@ export class AppState {
         .find((backend) => canonicalBackendUrl(backend.baseUrl) === trimmed);
       if (duplicate && !options?.reuseExisting) {
         return reject(
-          diag(
+          appDiagnostic(
             "error",
             "schema",
             "backend.duplicate",
-            `machine '${trimmed}' is already in the list`,
+            "diagnostic.machineDuplicate", { machine: trimmed },
             { data: { name: duplicate.label } },
           ),
         );
@@ -4905,6 +4910,8 @@ export class AppState {
           {
             forEditorRole: (role: string) =>
               schemaForEditorRole(schemas.values(), role),
+            forHostRole: (name: string) =>
+              schemaForHostRole(schemas.values(), name),
             typeDisplayNames: registry.resolve.typeDisplayNames,
             ...(registry.resolve.typeAcceptance === undefined
               ? {}
@@ -5914,7 +5921,7 @@ export class AppState {
                 "error",
                 "command",
                 "command.candidate.stale",
-                "Command context changed",
+                t("diagnostic.commandContextChanged"),
               ),
             ],
           };
@@ -5941,7 +5948,7 @@ export class AppState {
                 "error",
                 "command",
                 "command.candidate.stale",
-                "Command context changed",
+                t("diagnostic.commandContextChanged"),
               ),
             ],
           };
@@ -6158,11 +6165,8 @@ export class AppState {
                 current.id,
                 outcome.diagnostics.map((diagnostic) =>
                   diagnostic.code === "command.threw"
-                    ? {
-                        ...diagnostic,
-                        message:
-                          "This workflow could not be updated. Please try again.",
-                      }
+                    ? appDiagnostic(diagnostic.severity, diagnostic.origin, diagnostic.code,
+                        "diagnostic.workflowUpdateFailed", {}, diagnostic)
                     : diagnostic,
                 ),
               );
@@ -6414,11 +6418,11 @@ export class AppState {
             node.ext?.["importer.unmarkedWidgets"] === true ||
             (rules.length > 0 && Array.isArray(raw) && raw.length > 0);
           unconverted.push(
-            diag(
+            appDiagnostic(
               "warning",
               "schema",
               "schema.unresolvedType",
-              "The imported node was not converted.",
+              "diagnostic.importedNodeNotConverted", {},
               {
                 blocksExecution: true,
                 refs: [{ graphId: graph.id, nodeId: node.id }],
@@ -6487,11 +6491,11 @@ export class AppState {
       this.problems.report(
         tab.id,
         [...missing].map(([type, count]) =>
-          diag(
+          appDiagnostic(
             "warning",
             "schema",
             "schema.unresolvedType",
-            `${type}${count > 1 ? ` (${count})` : ""} is not installed on ${backend.label}`,
+            "diagnostic.nodeTypeMissing", { type, count, machine: backend.label },
             { data: { nodeType: type } },
           ),
         ),
@@ -6571,11 +6575,11 @@ export class AppState {
       tab.store === store
     ) {
       this.problems.report(tab.id, [
-        diag(
+        appDiagnostic(
           "info",
           "command",
           "upgrade.storedValue",
-          `converted ${invocations.length} stored value(s) saved in an older form (one undo step)`,
+          "diagnostic.storedValuesConverted", { count: invocations.length },
         ),
       ]);
     }
@@ -7348,7 +7352,7 @@ export class AppState {
       }
       return;
     }
-    const message = `Node decoration '${id}' failed: ${error instanceof Error ? error.message : String(error)}`;
+    const detail = error instanceof Error ? error.message : String(error);
     if (
       owner !== undefined &&
       this.problems
@@ -7357,14 +7361,15 @@ export class AppState {
           (problem) =>
             problem.owner === owner &&
             problem.code === "extension.node-decoration-failed" &&
-            problem.message === message,
+            problem.data?.["detail"] === detail,
         )
     )
       return;
     const resolvedOwner = owner ?? Symbol(`node-decoration:${id}`);
     this.nodeDecorationProblemOwners.set(id, resolvedOwner);
     this.replaceProblems(resolvedOwner, [
-      diag("warning", "extension", "extension.node-decoration-failed", message),
+      appDiagnostic("warning", "extension", "extension.node-decoration-failed",
+        "diagnostic.decorationFailed", { id }, { data: { detail } }),
     ]);
   }
 
@@ -7809,7 +7814,7 @@ export class AppState {
                   "error",
                   "command",
                   "command.candidate.stale",
-                  "Command context changed",
+                  t("diagnostic.commandContextChanged"),
                 ),
               ],
             }
@@ -8205,7 +8210,7 @@ export class AppState {
                   "error",
                   "command",
                   "command.candidate.stale",
-                  "Command context changed",
+                  t("diagnostic.commandContextChanged"),
                 ),
               ],
             };
@@ -8461,11 +8466,12 @@ export class AppState {
       return {
         ok: false,
         diagnostics: [
-          diag(
+          appDiagnostic(
             "error",
             "command",
             "command.params.notJson",
-            `${invocation.command}: invocation is not JSON: ${owned.reason}`,
+            "diagnostic.commandNotJson", { command: invocation.command },
+            { data: { detail: owned.reason } },
           ),
         ],
       };
@@ -8557,7 +8563,7 @@ export class AppState {
           "error",
           "command",
           "command.candidate.stale",
-          "Prepared command is stale or already consumed",
+          t("diagnostic.commandConsumed"),
         ),
       ],
     });
@@ -9801,11 +9807,11 @@ export class AppState {
             report(
               conflict.during === "refused"
                 ? conflict.diagnostics[0]!
-                : diag(
+                : appDiagnostic(
                     "warning",
                     "collab",
                     `collab.conflict.${conflict.during}`,
-                    `${conflict.invocation.command}: a concurrent edit makes this change inapplicable`,
+                    "diagnostic.concurrentEdit", { command: conflict.invocation.command },
                     { data: { diagnostics: conflict.diagnostics } },
                   ),
             ),
@@ -10237,11 +10243,11 @@ export class AppState {
     return opened
       ? []
       : [
-          diag(
+          appDiagnostic(
             "error",
             "import",
             "workflow.open.changed",
-            "The workspace changed while opening the workflow; the existing tabs were kept.",
+            "diagnostic.workspaceTabsKept",
           ),
         ];
   }
@@ -10496,11 +10502,11 @@ export class AppState {
       }
       if (!workspaceRecord(retained.document.ext?.["importer.comfyPrompt"])) {
         const diagnostics = [
-          diag(
+          appDiagnostic(
             "error",
             "import",
             "import.prompt.invalid",
-            "original PNG prompt must be a JSON object",
+            "diagnostic.pngPromptInvalid",
           ),
         ];
         this.problems.report(GLOBAL_PROBLEMS_OWNER, [failureDiagnostic({ key: "action.documentOpen", params: { name: title }, retryable: false,
@@ -11798,11 +11804,12 @@ export class AppState {
     } catch (e) {
       if (!this.tabs.get().includes(tab)) return false;
       this.problems.report(tab.id, [
-        diag(
+        appDiagnostic(
           "error",
           "validation",
           "blueprint.saveFailed",
-          `failed to save blueprint '${name}': ${e instanceof Error ? e.message : String(e)}`,
+          "diagnostic.blueprintSaveFailed", { name },
+          { data: { detail: e instanceof Error ? e.message : String(e) } },
         ),
       ]);
       this.showTransientStatus(
@@ -12113,11 +12120,11 @@ export class AppState {
       name = run.workflowName?.trim() || name;
       if (run.sourceDocument === undefined) {
         this.problems.report(GLOBAL_PROBLEMS_OWNER, [
-          diag(
+          appDiagnostic(
             "warning",
             "validation",
             "history.unstamped",
-            "this run was submitted without a source document - the producing workflow was not recorded",
+            "diagnostic.runSourceNotRecorded",
           ),
         ]);
         return false;
@@ -12401,11 +12408,11 @@ export class AppState {
     if (!registry) {
       return {
         diagnostics: [
-          diag(
+          appDiagnostic(
             "error",
             "import",
             "import.registryMissing",
-            "cannot translate a legacy litegraph workflow before node schemas are loaded",
+            "diagnostic.importNeedsSchemas",
           ),
         ],
       };
@@ -12628,12 +12635,10 @@ export class AppState {
       ...imported,
       diagnostics: imported.diagnostics.map((entry) =>
         entry.code === "import.schema.missing"
-          ? {
-              ...entry,
-              code: "import.registry.unreachable",
-              message: `registry could not be reached; ${entry.message}`,
-              data: { ...entry.data, detail: entry.message },
-            }
+          ? appDiagnostic(entry.severity, entry.origin, "import.registry.unreachable",
+              "diagnostic.registryUnreachable", {}, {
+                ...entry, data: { ...entry.data, detail: entry.message },
+              })
           : entry,
       ),
     };
@@ -12694,6 +12699,7 @@ export class AppState {
         typeAcceptance: () => reg.resolve.typeAcceptance?.(),
         forEditorRole: (role: string) =>
           schemaForEditorRole(schemas.values(), role),
+        forHostRole: (name: string) => schemaForHostRole(schemas.values(), name),
         ...(reg.typeDisplayNames === undefined
           ? {}
           : { typeDisplayNames: reg.typeDisplayNames }),
@@ -13904,10 +13910,8 @@ export class AppState {
       const occurrence = diagnostic.anchor?.occurrence;
       if (typeof nodeType !== "string" || occurrence === undefined)
         return diagnostic;
-      return {
-        ...diagnostic,
-        message: `${nodeType} is not installed on ${backend.label}`,
-      };
+      return appDiagnostic(diagnostic.severity, diagnostic.origin, diagnostic.code,
+        "diagnostic.nodeTypeMissing", { type: nodeType, count: 1, machine: backend.label }, diagnostic);
     });
   }
 
@@ -14544,11 +14548,11 @@ export class AppState {
     );
     if (missingRequired.length > 0) {
       this.refuseQueue(tab, [
-        diag(
+        appDiagnostic(
           "error",
           "compile",
           "compile.scope.inactiveSelection",
-          `Selected nodes ${missingRequired.join(", ")}: no executable branch remains`,
+          "diagnostic.selectionInactive", { nodes: missingRequired.join(", ") },
         ),
       ]);
       return;
@@ -14871,22 +14875,22 @@ export class AppState {
       onTransportError: (message) => {
         if (tabLive())
           this.problems.report(tab.id, [
-            diag(
+            appDiagnostic(
               "error",
               "validation",
               "submit.transportFailed",
-              `failed to submit prompt: ${message}`,
+              "diagnostic.submitFailed", {}, { data: { detail: message } },
             ),
           ]);
       },
       onSuperseded: (assets) => {
         if (tabLive())
           this.problems.report(tab.id, [
-            diag(
+            appDiagnostic(
               "warning",
               "validation",
               "submit.assetsStillMissing",
-              `submission still missing ${assets.length} asset(s); its consent dialog was superseded - queue again to retry`,
+              "diagnostic.submitAssetsMissing", { count: assets.length },
             ),
           ]);
       },

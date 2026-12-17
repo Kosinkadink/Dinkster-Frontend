@@ -37,6 +37,7 @@ import type {
   MirrorBinding,
   MirrorSpec,
   MirrorTolerance,
+  NodeHostRole,
   NodeSelectorSpec,
   NodeSchema,
   OutputKnownValue,
@@ -54,7 +55,8 @@ import type {
   SearchVisibility,
   SourceFilenameSpec,
   StepSpec,
-  TextCompletionsSpec,
+  TextCompletionItemSpec,
+  TextCompletionSourceSpec,
   TypeExpr,
   UpstreamSetting,
   UpstreamSpec,
@@ -199,6 +201,7 @@ export interface DinksterWireSchema {
   readonly category?: unknown
   readonly description?: unknown
   readonly editorRole?: unknown
+  readonly hostRole?: unknown
   readonly idempotent?: unknown
   /** Legacy flat entry list; version 2 carries the node body instead and refuses a non-empty list. */
   readonly interface?: unknown
@@ -240,6 +243,18 @@ export interface DinksterWireSchema {
   readonly mirror?: unknown
   readonly mirrorBindings?: unknown
   readonly chunkSafe?: unknown
+}
+
+function decodeWireHostRole(wire: unknown): NodeHostRole | undefined {
+  if (wire === undefined) return undefined
+  const role = wireObject(wire, 'hostRole')
+  if (Object.keys(role).some((key) => key !== 'name' && key !== 'parts')) throw new Error('hostRole must contain name and parts')
+  const parts = wireObject(role['parts'], 'hostRole.parts')
+  if (typeof role['name'] !== 'string' || role['name'] === '' || Object.keys(parts).length === 0 ||
+    Object.values(parts).some((row) => typeof row !== 'string' || row === '')) {
+    throw new Error('hostRole needs a name and parts that name rows')
+  }
+  return { name: role['name'], parts: parts as Record<string, string> }
 }
 
 function decodeWireSelector(
@@ -458,16 +473,10 @@ function validateComboOption(value: unknown, where: string, diags: Diagnostic[],
   }
 }
 
-function decodeTextCompletions(value: unknown, where: string, diags: Diagnostic[] = []): TextCompletionsSpec {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-    throw new Error(`${where} must be an object`)
-  }
-  const raw = value as Record<string, unknown>
-  checkWidgetFields(raw, ['items'], where, diags)
-  const rawItems = raw['items'] ?? []
-  if (!Array.isArray(rawItems)) throw new Error(`${where}.items must be an array`)
-  const items = rawItems.map((value, index) => {
-    const itemWhere = `${where}.items[${index}]`
+function decodeTextCompletionItems(value: unknown, where: string, diags: Diagnostic[]): readonly TextCompletionItemSpec[] {
+  if (!Array.isArray(value)) throw new Error(`${where} must be an array`)
+  const items = value.map((value, index) => {
+    const itemWhere = `${where}[${index}]`
     if (typeof value !== 'object' || value === null || Array.isArray(value)) {
       throw new Error(`${itemWhere} must be an object`)
     }
@@ -497,7 +506,39 @@ function decodeTextCompletions(value: unknown, where: string, diags: Diagnostic[
     } as const
   })
   if (items.length === 0) throw new Error(`${where} must declare items`)
-  return { items }
+  return items
+}
+
+function decodeTextCompletions(value: unknown, where: string, diags: Diagnostic[] = []): Pick<WidgetDescriptorSpec, 'textCompletions' | 'completionSources'> {
+  if (!Array.isArray(value)) {
+    if (typeof value !== 'object' || value === null) throw new Error(`${where} must be an object or an array of sources`)
+    const raw = value as Record<string, unknown>
+    checkWidgetFields(raw, ['items'], where, diags)
+    return { textCompletions: { items: decodeTextCompletionItems(raw['items'] ?? [], `${where}.items`, diags) } }
+  }
+  const openings = new Set<string>()
+  const completionSources = value.map((value, index): TextCompletionSourceSpec => {
+    const sourceWhere = `${where}[${index}]`
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new Error(`${sourceWhere} must be an object`)
+    const source = value as Record<string, unknown>
+    checkWidgetFields(source, ['items', 'opening', 'prefix', 'suffix', 'detail'], sourceWhere, diags)
+    for (const field of ['opening', 'prefix', 'suffix', 'detail'] as const) {
+      if (source[field] !== undefined && typeof source[field] !== 'string') throw new Error(`${sourceWhere}.${field} must be text`)
+    }
+    const opening = source['opening'] as string | undefined ?? ''
+    if (openings.has(opening)) throw new Error(`${where} sources must have distinct openings`)
+    openings.add(opening)
+    const items = isLookedWire(source['items'])
+      ? wireLookedValue(source['items'], `${sourceWhere}.items`)
+      : decodeTextCompletionItems(source['items'], `${sourceWhere}.items`, diags)
+    return {
+      items, opening,
+      prefix: source['prefix'] as string | undefined ?? '',
+      suffix: source['suffix'] as string | undefined ?? '',
+      detail: source['detail'] as string | undefined ?? '',
+    }
+  })
+  return { completionSources }
 }
 
 function validateStrictWidgetDescriptor(descriptor: Record<string, unknown>, where: string, diags: Diagnostic[]): void {
@@ -1262,7 +1303,7 @@ function widgetFor(
         const lookedCompletions = isLookedWire(descriptor.completions)
           ? wireLookedValue(descriptor.completions, `${nodeType}.${id} widget.completions`)
           : undefined
-        const textCompletions =
+        const completions =
           descriptor.completions === undefined || lookedCompletions !== undefined
             ? undefined
             : decodeTextCompletions(descriptor.completions, `${nodeType}.${id} widget.completions`)
@@ -1270,7 +1311,7 @@ function widgetFor(
           widgetType: 'STRING',
           options,
           ...(typeof placeholder === 'object' ? { placeholder } : {}),
-          ...(textCompletions === undefined ? {} : { textCompletions }),
+          ...completions,
           ...(lookedCompletions !== undefined ? { looked: { completions: lookedCompletions } } : {}),
           ...(dflt !== undefined ? { default: dflt } : {}),
         }
@@ -2417,11 +2458,13 @@ export function parseDinksterSchema(nodeType: string, wire: DinksterWireSchema, 
         }),
       }
     }
+    const hostRole = decodeWireHostRole(wire.hostRole)
     const baseSchema: NodeSchema = {
       type: nodeType,
       displayName: typeof wire.displayName === 'string' && wire.displayName !== '' ? wire.displayName : nodeType.charAt(0).toUpperCase() + nodeType.slice(1),
       category: typeof wire.category === 'string' ? wire.category : '',
       ...(typeof wire.editorRole === 'string' && wire.editorRole !== '' ? { editorRole: wire.editorRole } : {}),
+      ...(hostRole !== undefined ? { hostRole } : {}),
       ...(typeof wire.pack === 'string' && wire.pack !== '' ? { pack: wire.pack } : {}),
       ...(typeof wire.signature === 'string' && wire.signature !== '' ? { signature: wire.signature } : {}),
       ...(executionArms.length > 0 ? { executionArms: [...new Set(executionArms)] } : {}),

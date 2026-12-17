@@ -12,7 +12,7 @@
     {
       "kind": "nodeIdLiteral",
       "path": "packages/app/src/CanvasHost.tsx",
-      "line": 3252,
+      "line": 2762,
       "column": 31,
       "symbol": "dinkster.image.load_images",
       "issue": 2054
@@ -20,7 +20,7 @@
     {
       "kind": "nodeIdLiteral",
       "path": "packages/app/src/CanvasHost.tsx",
-      "line": 10375,
+      "line": 9879,
       "column": 29,
       "symbol": "dinkster.image.load_images",
       "issue": 2054
@@ -28,26 +28,10 @@
     {
       "kind": "nodeIdLiteral",
       "path": "packages/app/src/CanvasHost.tsx",
-      "line": 10425,
+      "line": 9929,
       "column": 29,
       "symbol": "dinkster.image.pick_from_batch",
       "issue": 2054
-    },
-    {
-      "kind": "nodeIdLiteral",
-      "path": "packages/app/src/list-input-repairs.ts",
-      "line": 8,
-      "column": 21,
-      "symbol": "dinkster.utilities.get_item_from_list",
-      "issue": 1799
-    },
-    {
-      "kind": "nodeIdLiteral",
-      "path": "packages/app/src/list-input-repairs.ts",
-      "line": 9,
-      "column": 24,
-      "symbol": "dinkster.utilities.create_list",
-      "issue": 1799
     }
   ]
 }
