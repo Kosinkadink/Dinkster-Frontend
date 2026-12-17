@@ -54,7 +54,7 @@ export async function readPackFunction(
 ): Promise<CallAnswer> {
   if (!response.ok) {
     if (response.status === 429) return failed(PAUSED_MESSAGE)
-    const refusal = await requestFailure(response, 'envelope')
+    const refusal = await requestFailure(response)
     return failed(refusal.serverMessage)
   }
   if (response.body === null) return failed(undefined)

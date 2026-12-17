@@ -2336,7 +2336,7 @@ export class DinksterConnection {
         });
       let res = await request(hinted);
       if (hinted && res.status === 400) res = await request(false);
-      if (!res.ok) throw await requestFailure(res, "envelope");
+      if (!res.ok) throw await requestFailure(res);
       matches.push(...parseAssetGuessMatches(await res.json()));
     }
     return matches;
@@ -3401,7 +3401,7 @@ export class DinksterConnection {
       );
       if (gate) throw new EngineNotReadyError(gate.state);
     }
-    if (!res.ok) throw await requestFailure(res, "envelope");
+    if (!res.ok) throw await requestFailure(res);
     const payload = (await res.json()) as { project?: unknown } | null;
     const project = decodeLibraryProject(payload?.project);
     if (project.id !== id) throw new Error("Library returned another project");

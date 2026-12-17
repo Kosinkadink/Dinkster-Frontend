@@ -70,7 +70,7 @@ import {
 const defaultFetch: FetchLike = fetchRequest
 
 async function jsonOrThrow(res: Response): Promise<unknown> {
-  if (!res.ok) throw await requestFailure(res, 'envelope')
+  if (!res.ok) throw await requestFailure(res)
   return (await res.json()) as unknown
 }
 
