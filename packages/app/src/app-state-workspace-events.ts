@@ -3,6 +3,8 @@ export type { SelectionExecutionScopes } from "./selection-execution-scopes.js";
 import type { AssetConsentRequest, ImportAssetReference } from "./dialog-requests.js"
 import { scopedStorageKey } from "./projects.js"
 import { validListCountChoices } from "./execution-result-persistence.js"
+import { t } from "@dinkster/core"
+import { JSON_FILE_EXTENSION } from "@dinkster/core/display-tokens"
 
 export interface WorkspaceEventChannel {
   postMessage(message: unknown): void;
@@ -758,11 +760,10 @@ export function workflowExportFilename(title: string): string {
     .replace(/[<>:"/\\|?*\x00-\x1f]/g, "-")
     .replace(/[. ]+$/g, "")
     .trim();
-  return `${stem || "workflow"}.json`;
+  return `${stem || t("workflow.export.defaultStem")}${JSON_FILE_EXTENSION}`;
 }
 
 export type {
   AssetConsentRequest,
   ImportAssetReference,
 } from "./dialog-requests.js";
-
