@@ -56,7 +56,7 @@ export function PreviewDownload(props: {
       link.click(); link.remove()
     } catch (cause) {
       if (!controller.signal.aborted) {
-        const reason = failureMessage(cause, 'The download could not be completed.')
+        const reason = failureMessage(cause, message('request.downloadFailed'))
         failure.show(anchor, reason)
       }
     } finally {

@@ -4095,7 +4095,7 @@ export function App(props: {
             event.preventDefault();
             if (event.dataTransfer.files.length !== 1) {
               app.showTransientStatus(
-                "Drop exactly one workflow file at a time.",
+                message("workflow.dropExactlyOne"),
                 { tone: "error", persistent: true },
               );
               return;

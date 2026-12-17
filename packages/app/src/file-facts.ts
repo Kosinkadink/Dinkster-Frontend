@@ -1,5 +1,6 @@
 import {
   createSignal,
+  t,
   type ElaborateOptions,
   type FileFactName,
 } from "@dinkster/core";
@@ -217,7 +218,7 @@ export class FileFacts {
             error,
             error instanceof Error
               ? error.message
-              : "The engine could not read this file.",
+              : t("request.fileReadFailed"),
           );
         }
         if (this.entries.get(digest) === entry) {
