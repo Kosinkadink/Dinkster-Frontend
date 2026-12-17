@@ -28,7 +28,7 @@ type NumericFacts = NonNullable<
 interface FactsAnswer {
   readonly status: "available";
   readonly facts: NumericFacts;
-  readonly reason?: string;
+  readonly failure?: AppFailure;
 }
 interface Entry {
   readonly controller: AbortController;
@@ -103,20 +103,7 @@ export class FileFacts {
     const entry = this.entries.get(digest);
     if (entry === undefined) return undefined;
     if (!entry.hasFacts) return entry.failure;
-    const reason = this.stored(digest)?.reason;
-    if (!reason) return undefined;
-    // This is the decoder's explicit partial-facts contract, not arbitrary codec prose.
-    const rotation =
-      /^This video is stored turned (-?\d+(?:\.\d+)?(?:e[+-]?\d+)?) degrees\. Only quarter turns are supported, so its width and height are unknown\.$/.exec(
-        reason,
-      );
-    return rotation
-      ? {
-          key: "request.fileRotationUnsupported",
-          params: { degrees: rotation[1]! },
-          retryable: false,
-        }
-      : { key: "request.fileFactsFailed", retryable: false };
+    return this.stored(digest)?.failure;
   }
 
   isReading(digest: string): boolean {
@@ -222,12 +209,26 @@ export class FileFacts {
               )
                 throw new Error("The engine returned invalid file facts.");
               retainFailureDetail(source["factsError"]);
+              const params = source["factsErrorParams"];
+              const degrees =
+                typeof params === "object" && params !== null && !Array.isArray(params)
+                  ? (params as Record<string, unknown>)["degrees"]
+                  : undefined;
+              const failure: AppFailure | undefined =
+                source["factsErrorCode"] === "unsupported_rotation" &&
+                typeof degrees === "number" && Number.isFinite(degrees)
+                  ? {
+                      key: "request.fileRotationUnsupported",
+                      params: { degrees },
+                      retryable: false,
+                    }
+                  : source["factsErrorCode"] !== undefined || source["factsError"]
+                    ? { key: "request.fileFactsFailed", retryable: false }
+                    : undefined;
               return {
                 status: "available",
                 facts: Object.freeze(facts),
-                ...(typeof source["factsError"] === "string"
-                  ? { reason: source["factsError"] }
-                  : {}),
+                ...(failure === undefined ? {} : { failure }),
               };
             },
             { versioned: true, live: false },

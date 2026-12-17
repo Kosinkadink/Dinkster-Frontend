@@ -72,7 +72,7 @@ it.each(['connection', 'authority'])('shares held answers and discards pending r
   const current = provider.ensure(digest)
   await admitted
   complete({ digest, metadata: { facts: { frames: 7, fps: 25, duration: 0.28 },
-    factsError: 'This video is stored turned 45 degrees. Only quarter turns are supported, so its width and height are unknown.' } })
+    factsError: 'Video dimensions are unavailable.', factsErrorCode: 'unsupported_rotation', factsErrorParams: { degrees: 45 } } })
   await current
   expect(provider.read(digest)).toEqual({ frames: 7, fps: 25, duration: 0.28 })
   expect(provider.isReading(digest)).toBe(false)
@@ -120,6 +120,27 @@ it('keeps unsupported facts unknown and records refusal or mismatched metadata w
   await provider.ensure(digest)
   expect(provider.read(digest)?.width).toBeUndefined()
   expect(provider.reason(digest)).toBeUndefined()
+  for (const detail of ['Changed English codec detail.', 'Unrelated technical reason.', '']) {
+    provider.reset()
+    answer = { digest, metadata: { facts: { frames: 7 }, factsError: detail,
+      factsErrorCode: 'unsupported_rotation', factsErrorParams: { degrees: -37.5 } } }
+    await provider.ensure(digest)
+    expect(provider.read(digest)).toEqual({ frames: 7 })
+    expect(provider.reason(digest)).toBe(english['request.fileRotationUnsupported'].replace('{degrees}', '-37.5'))
+  }
+  const oldDetail = 'This video is stored turned 45 degrees. Only quarter turns are supported, so its width and height are unknown.'
+  for (const fields of [
+    {},
+    { factsErrorCode: 'future_code', factsErrorParams: { degrees: 45 } },
+    { factsErrorCode: 'unsupported_rotation', factsErrorParams: { degrees: '45' } },
+    { factsErrorCode: 'unsupported_rotation', factsErrorParams: { degrees: Infinity } },
+  ]) {
+    provider.reset()
+    answer = { digest, metadata: { facts: { frames: 7 }, factsError: oldDetail, ...fields } }
+    await provider.ensure(digest)
+    expect(provider.read(digest)).toEqual({ frames: 7 })
+    expect(provider.reason(digest)).toBe(english['request.fileFactsFailed'])
+  }
   provider.reset()
   answer = { digest: `blake3:${'b'.repeat(64)}`, metadata: { facts: { width: 13 } } }
   await provider.ensure(digest)
