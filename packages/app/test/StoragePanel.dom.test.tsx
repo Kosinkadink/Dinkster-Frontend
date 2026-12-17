@@ -578,13 +578,13 @@ it('loads the current account folders when an account switch supersedes the star
 })
 
 it('groups matching child failures, preserves root and Mount warnings and retries each affected grant', async () => {
-  let mounts = [
-    { id: 'archive', path: '/offline/archive', mode: 'read' as const, state: 'failed', error: 'asset library root is not a directory: /offline/archive' },
-    { id: 'restricted', path: '/restricted', mode: 'read' as const, state: 'failed', error: 'Permission denied: /restricted' },
+  let mounts: MountDescriptor[] = [
+    { id: 'archive', path: '/offline/archive', mode: 'read' as const, state: 'failed', error: 'Permission denied: /offline/archive', errorCode: 'not-a-folder' },
+    { id: 'restricted', path: '/restricted', mode: 'read' as const, state: 'failed', error: 'Not a directory: /restricted', errorCode: 'permission-denied' },
     { id: 'models-lora', path: '/models/loras', mode: 'read' as const, state: 'failed', source: 'shared-models', error: 'model root unavailable' },
     { id: 'models-vae', path: '/models/vae', mode: 'read' as const, state: 'failed', source: 'shared-models', error: 'model root unavailable' },
-    { id: 'studio-lora', path: '/studio/loras', mode: 'read' as const, state: 'failed', source: 'shared-models', error: 'EACCES: /studio/loras' },
-    { id: 'studio-vae', path: '/studio/vae', mode: 'read' as const, state: 'failed', source: 'shared-models', error: 'Permission denied: /studio/vae' },
+    { id: 'studio-lora', path: '/studio/loras', mode: 'read' as const, state: 'failed', source: 'shared-models', error: 'EACCES: /studio/loras', errorCode: 'permission-denied' },
+    { id: 'studio-vae', path: '/studio/vae', mode: 'read' as const, state: 'failed', source: 'shared-models', error: 'Permission denied: /studio/vae', errorCode: 'permission-denied' },
     { id: 'studio-clip', path: '/studio/clip', mode: 'read' as const, state: 'failed', source: 'shared-models', error: 'network unavailable: /studio/clip' },
     { id: 'portraits-checkpoint', path: '/portraits/checkpoints', mode: 'read' as const, state: 'ready', source: 'shared-models', error: '' },
   ]
@@ -598,7 +598,7 @@ it('groups matching child failures, preserves root and Mount warnings and retrie
   disposers.push(() => finishInspection())
   const connection = { status: createCoreSignal('connected'), principalGeneration: createCoreSignal(0), folderRemovals: async () => { await inspection; return { folders: [], revision: 1 } }, fetchMountSettings: async () => ({ mounts, mountChangesAllowed: true }), fetchMountLocations: async () => ({ mounts }), api: { mounts: { retry: async (id: string) => { retried.push(id); mounts = mounts.map((row) => row.id === id ? { ...row, state: 'ready', error: '' } : row) } }, models: { locationChildren: async () => ({ children: { status: 'available', entries: [] }, knownKinds: [] }) } }, fetchModelSettings: async () => ({ settings: { version: 1, locations: [location, studio, portraits], downloadLocation: null }, locations: [
       { ...location, enabled: true, active: true, mounts: ['models-lora', 'models-vae'],
-        ...(mounts.some((row) => row.id.startsWith('models-') && row.state === 'failed') ? { readError: 'model root unavailable' } : {}) },
+        ...(mounts.some((row) => row.id.startsWith('models-') && row.state === 'failed') ? { readError: 'Cannot scan /models' } : {}) },
       { ...studio, enabled: true, active: true, mounts: ['studio-lora', 'studio-vae', 'studio-clip'] },
       { ...portraits, enabled: true, active: true, mounts: ['portraits-checkpoint'] },
     ], changesAllowed: true }), onMountsChanged: (listener: () => void) => { mountsChanged = listener; return () => {} } } as unknown as DinksterConnection
@@ -628,10 +628,10 @@ it('groups matching child failures, preserves root and Mount warnings and retrie
   setLocale('zh')
   try {
     for (const count of [1, 2, 10]) {
-      expect(folderFailureMessage('EACCES', undefined, count)).toBe(count === 1
+      expect(folderFailureMessage('permission-denied', undefined, count)).toBe(count === 1
         ? 'Dinkster \u65e0\u6743\u8bfb\u53d6\u6b64\u6587\u4ef6\u5939\u3002'
         : 'Dinkster \u65e0\u6743\u8bfb\u53d6\u8fd9\u4e9b\u6587\u4ef6\u5939\u3002')
-      expect(folderFailureMessage('ENOTDIR', undefined, count)).toBe(count === 1
+      expect(folderFailureMessage('not-a-folder', undefined, count)).toBe(count === 1
         ? '\u8fd9\u4e0d\u662f\u6587\u4ef6\u5939\u3002'
         : '\u8fd9\u4e9b\u4e0d\u662f\u6587\u4ef6\u5939\u3002')
       expect(folderFailureMessage('offline', undefined, count)).toBe(count === 1
@@ -649,11 +649,17 @@ it('groups matching child failures, preserves root and Mount warnings and retrie
   expect(root.querySelector('[data-mount-id="archive"] .storage-folder-description code .dinkster-visually-hidden')?.textContent).toBe('/offline/archive')
   expect(warnings('[data-mount-id="archive"]')[0]?.querySelector('code')).toBeNull()
   const initialFailures = mounts.filter((mount) => mount.state === 'failed').map((mount) => mount.error)
-  expect(app.logs.get().filter((entry) => entry.source === 'Storage').map((entry) => entry.message)).toEqual(initialFailures)
+  const mountFailures = () => {
+    const details = app.logs.get().filter((entry) => entry.source === 'Storage').map((entry) => entry.message)
+    expect(details.filter((detail) => detail === 'Cannot scan /models')).toHaveLength(1)
+    return details.filter((detail) => detail !== 'Cannot scan /models')
+  }
+  expect(mountFailures()).toEqual(initialFailures)
   mounts = [...mounts, { id: 'new-folder', path: '/new-folder', mode: 'read', state: 'ready', error: '' }]
   mountsChanged()
   await vi.waitFor(() => expect(root.querySelector('[data-mount-id="new-folder"]')).not.toBeNull())
-  expect(app.logs.get().filter((entry) => entry.source === 'Storage').map((entry) => entry.message)).toEqual(initialFailures)
+  expect(mountFailures()).toEqual(initialFailures)
+  expect(root.textContent).not.toContain('Cannot scan /models')
   expect(root.textContent).not.toContain('Permission denied:')
   expect(root.textContent).not.toContain('model root unavailable')
   const retry = (row: Element) => [...row.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Retry')!.click()
@@ -677,11 +683,11 @@ it('groups matching child failures, preserves root and Mount warnings and retrie
   mounts = mounts.map((mount) => mount.id === 'archive' ? { ...mount, state: 'failed', error: initialFailures[0]! } : mount)
   mountsChanged()
   await vi.waitFor(() => expect(warnings('[data-mount-id="archive"]')).toHaveLength(1))
-  expect(app.logs.get().filter((entry) => entry.source === 'Storage').map((entry) => entry.message)).toEqual([...initialFailures, initialFailures[0]])
-  mounts = mounts.map((mount) => mount.id === 'archive' ? { ...mount, error: 'Permission denied: /offline/archive' } : mount)
+  expect(mountFailures()).toEqual([...initialFailures, initialFailures[0]])
+  mounts = mounts.map((mount) => mount.id === 'archive' ? { ...mount, error: 'EACCES: /offline/archive', errorCode: 'permission-denied' } : mount)
   mountsChanged()
   await vi.waitFor(() => expect(root.querySelector('[data-mount-id="archive"]')?.textContent).toContain('Dinkster is not allowed to read this folder.'))
-  expect(app.logs.get().filter((entry) => entry.source === 'Storage').map((entry) => entry.message)).toEqual([...initialFailures, initialFailures[0], 'Permission denied: /offline/archive'])
+  expect(mountFailures()).toEqual([...initialFailures, initialFailures[0], 'EACCES: /offline/archive'])
 })
 
 it.each([true, false])('adds a model folder from Model management with download destination enabled: %s, and returns there', async (download) => {
@@ -1047,7 +1053,7 @@ it('changes mount saving access, requires a usable replacement and preserves a r
   let mounts: MountDescriptor[] = [
     { id: 'renders', mode: 'readwrite', state: 'ready' },
     { id: 'exports', mode: 'read', state: 'ready' },
-    { id: 'offline', mode: 'readwrite', state: 'ready', saveError: 'Cannot save here: Permission denied' },
+    { id: 'offline', mode: 'readwrite', state: 'ready', saveError: 'Cannot save here: Permission denied', saveErrorCode: 'permission-denied' },
   ]
   let outputMount = 'renders'
   let revision = 'first'

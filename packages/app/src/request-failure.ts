@@ -132,16 +132,20 @@ export function failureReason(error: unknown): string | undefined {
 
 export function folderFailureMessage(error: unknown, onFailure?: (detail: string) => void, count = 1): string {
   const detail = error instanceof RequestFailure ? error.serverMessage ?? error.message
-    : error instanceof Error ? error.message : typeof error === 'string' ? error : ''
+    : error instanceof Error ? error.message : ''
   if (detail) onFailure?.(detail)
-  if (/not a directory|not a folder|ENOTDIR/i.test(detail)) return t('storagePanel.notFolder', { count })
-  if (/permission denied|not allowed to read|EACCES|EPERM/i.test(detail)) return t('storagePanel.readDenied', { count })
+  const code = error instanceof RequestFailure ? error.folderErrorCode : error
+  if (code === 'folder-missing') return t('storagePanel.missingFolder', { count })
+  if (code === 'not-a-folder') return t('storagePanel.notFolder', { count })
+  if (code === 'permission-denied') return t('storagePanel.readDenied', { count })
+  if (code === 'read-only-volume') return t('storagePanel.readOnlyDisk')
   return t('storagePanel.unreachable', { count })
 }
 
-export function folderWriteFailureMessage(detail: string): string {
-  const reason = /read-only file system|read-only disk|EROFS/i.test(detail) ? 'storagePanel.readOnlyDisk'
-    : /permission denied|not allowed to write|access is denied|EACCES|EPERM/i.test(detail) ? 'storagePanel.writeDenied'
+export function folderWriteFailureMessage(code: string | undefined): string {
+  if (code === 'folder-missing' || code === 'not-a-folder') return folderFailureMessage(code)
+  const reason = code === 'read-only-volume' ? 'storagePanel.readOnlyDisk'
+    : code === 'permission-denied' ? 'storagePanel.writeDenied'
     : 'storagePanel.writeFailed'
   return t(reason)
 }

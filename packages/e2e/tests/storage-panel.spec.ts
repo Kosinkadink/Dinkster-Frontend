@@ -1,5 +1,7 @@
 import type { Page } from '@playwright/test'
-import { expect, nativeTest as test, waitForWorkspaceReady } from './fixtures.js'
+import { expect, mockProjectPacks, nativeTest as test, waitForWorkspaceReady } from './fixtures.js'
+import english from '../../app/src/locales/en.json' with { type: 'json' }
+import chinese from '../../app/src/locales/zh.json' with { type: 'json' }
 
 declare global {
   interface Window {
@@ -14,6 +16,119 @@ const nextStorageRead = async (page: Page) => {
   await expect.poll(() => page.evaluate(() => window.storageReads ?? 0)).toBeGreaterThan(seen)
 }
 
+for (const locale of ['en', 'zh'] as const) test(`Storage uses folder codes, never diagnostic prose, and clears retries (${locale})`, async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 1440, height: 1800 })
+  const text = locale === 'en' ? english : chinese
+  const notFolder = locale === 'en' ? 'This is not a folder.' : '\u8fd9\u4e0d\u662f\u6587\u4ef6\u5939\u3002'
+  const denied = locale === 'en' ? 'Dinkster is not allowed to read this folder.' : 'Dinkster \u65e0\u6743\u8bfb\u53d6\u6b64\u6587\u4ef6\u5939\u3002'
+  const unreachable = locale === 'en' ? 'This folder cannot be reached' : '\u65e0\u6cd5\u8bbf\u95ee\u6b64\u6587\u4ef6\u5939'
+  await page.addInitScript((locale) => {
+    localStorage.setItem('dinkster.settings', JSON.stringify({ v: 1, values: { 'dinkster.locale': locale } }))
+  }, locale)
+  await page.route('/api/**', (route) => route.fulfill({ status: 503 }))
+  await mockProjectPacks(page)
+  await page.route('/supervisor/**', (route) => route.fulfill({ status: 404 }))
+  await page.route('/supervisor/folders/places', (route) => route.fulfill({ json: { places: [] } }))
+  await page.route('/memory/**', (route) => route.fulfill({ status: 503 }))
+  await page.routeWebSocket('**/api/events?*', () => {})
+  await page.route('**/api/nodes*', (route) => route.fulfill({ json: {
+    schemaVersion: 1, epoch: 1, dinkster: { version: 'e2e', schemaWire: 2 }, packs: {}, nodes: {},
+  } }))
+  let mounts = [
+    { id: 'archive', mode: 'read', state: 'failed', error: 'EACCES private diagnostic', errorCode: 'not-a-folder' },
+    { id: 'restricted', mode: 'read', state: 'failed', error: 'ENOTDIR private diagnostic', errorCode: 'permission-denied' },
+    { id: 'unknown', mode: 'read', state: 'failed', error: 'EACCES ENOTDIR private diagnostic', errorCode: 'future-code' },
+    { id: 'redacted', mode: 'read', state: 'failed', error: 'Permission denied private diagnostic' },
+    { id: 'missing', mode: 'read', state: 'failed', error: 'EACCES private diagnostic', errorCode: 'folder-missing' },
+    { id: 'model-grant', mode: 'read', state: 'failed', source: 'shared-models', error: 'ENOTDIR private diagnostic', errorCode: 'permission-denied' },
+    { id: 'disk', mode: 'readwrite', state: 'ready', saveError: 'EACCES private diagnostic', saveErrorCode: 'read-only-volume' },
+    { id: 'write', mode: 'readwrite', state: 'ready', saveError: 'EROFS private diagnostic', saveErrorCode: 'permission-denied' },
+    { id: 'unknown-write', mode: 'readwrite', state: 'ready', saveError: 'EROFS private diagnostic', saveErrorCode: 'future-code' },
+    { id: 'access', mode: 'read', state: 'ready' },
+  ]
+  let rootFailed = true
+  let grantCode: string | undefined = 'not-a-folder'
+  const location = { id: 'models', path: '/models', mode: 'read', visibility: 'default-on' }
+  await page.route('**/api/mounts?*', (route) => route.fulfill({ json: { mounts, revision: 'one', mountChangesAllowed: true } }))
+  await page.route('**/api/mounts', (route) => route.request().method() === 'GET'
+    ? route.fulfill({ json: { mounts, revision: 'one', mountChangesAllowed: true } })
+    : route.fulfill({ status: 400, json: { error: 'mount-directory-missing', ...(grantCode === undefined ? {} : { folderErrorCode: grantCode }), message: 'EACCES ENOTDIR private grant diagnostic' } }))
+  await page.route('**/api/mounts/locations*', (route) => route.fulfill({ json: { mounts: mounts.map((mount) => ({ ...mount, path: `/${mount.id}` })) } }))
+  await page.route('**/api/mounts/removal', (route) => route.fulfill({ json: { folders: [], revision: 1 } }))
+  await page.route('**/api/models/settings*', (route) => route.request().method() === 'GET'
+    ? route.fulfill({ json: { settings: { version: 1, locations: [location], downloadLocation: null },
+      locations: [{ ...location, enabled: true, active: true, mounts: ['model-grant'], ...(rootFailed ? { readError: 'ENOTDIR private root diagnostic', readErrorCode: 'permission-denied' } : {}) }],
+      revision: 'one', project: 'default', changesAllowed: true, restartRequired: false, pendingRemovals: [] } })
+    : route.fulfill({ status: 400, json: { error: 'invalid-request', folderErrorCode: 'permission-denied', message: 'ENOTDIR private model diagnostic' } }))
+  await page.route('**/api/models/inspect*', (route) => route.fulfill({ json: { path: '/new-models', knownKinds: [], children: { status: 'available', entries: [] } } }))
+  await page.route('**/api/mounts/*/retry', (route) => {
+    const id = route.request().url().split('/').at(-2)!
+    mounts = mounts.map((row) => row.id === id ? { id: row.id, mode: row.mode, state: 'ready' } : row)
+    if (id === 'model-grant') rootFailed = false
+    return route.fulfill({ json: { ok: true } })
+  })
+  let accessRefused = true
+  await page.route('**/api/mounts/access/access?*', (route) => {
+    if (accessRefused) return route.fulfill({ status: 400, json: { error: 'mount-not-writable', folderErrorCode: 'read-only-volume', message: 'EACCES private access diagnostic' } })
+    mounts = mounts.map((row) => row.id === 'access' ? { ...row, mode: 'readwrite' } : row)
+    return route.fulfill({ json: { ok: true } })
+  })
+  await page.goto('/')
+  await waitForWorkspaceReady(page, 0)
+  await expect(page.locator('html')).toHaveAttribute('lang', locale)
+  await page.getByTestId('storage-sidebar-toggle').click()
+  const panel = page.getByTestId('storage-panel')
+  const row = (id: string) => panel.locator(`[data-mount-id="${id}"]`)
+  await expect(row('archive')).toContainText(notFolder)
+  await expect(row('restricted')).toContainText(denied)
+  await expect(row('missing')).toContainText(text['product.folderMissing'])
+  for (const id of ['unknown', 'redacted']) await expect(row(id)).toContainText(unreachable)
+  await expect(row('disk')).toContainText(text['storagePanel.readOnlyDisk'])
+  await expect(row('write')).toContainText(text['storagePanel.writeDenied'])
+  await expect(row('unknown-write')).toContainText(text['storagePanel.writeFailed'])
+  const model = panel.locator('[data-model-location="models"]')
+  await expect(model).toContainText(denied)
+  await expect(panel).not.toContainText('private diagnostic')
+  expect(await page.evaluate(() => window.__dinksterTest!.app.logs.get().filter((entry) => entry.source === 'Storage').map((entry) => entry.message)))
+    .toEqual(expect.arrayContaining(['EACCES private diagnostic', 'ENOTDIR private diagnostic', 'EROFS private diagnostic']))
+  await panel.screenshot({ path: testInfo.outputPath(`folder-codes-${locale}.png`) })
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await row('archive').getByRole('button', { name: text['common.retry'], exact: true }).click()
+  await expect(row('archive')).not.toContainText(notFolder)
+  await row('disk').getByRole('button', { name: text['common.retry'], exact: true }).click()
+  await expect(row('disk')).not.toContainText(text['storagePanel.readOnlyDisk'])
+  await model.getByRole('button', { name: text['common.retry'], exact: true }).click()
+  await expect(model).not.toContainText(denied)
+  await expect(row('restricted')).toContainText(denied)
+  await row('access').getByRole('button', { name: text['storagePanel.actions'].replace('{folder}', 'access'), exact: true }).click()
+  await page.getByRole('menuitemcheckbox', { name: text['storagePanel.readOnly'], exact: true }).click()
+  await expect(panel.getByRole('alert')).toContainText(text['storagePanel.readOnlyDisk'])
+  await panel.getByRole('alert').scrollIntoViewIfNeeded()
+  await panel.screenshot({ path: testInfo.outputPath(`folder-access-${locale}.png`) })
+  accessRefused = false
+  await row('access').getByRole('button', { name: text['storagePanel.actions'].replace('{folder}', 'access'), exact: true }).click()
+  await page.getByRole('menuitemcheckbox', { name: text['storagePanel.readOnly'], exact: true }).click()
+  await expect(panel.getByRole('alert')).toHaveCount(0)
+  await panel.getByRole('button', { name: text['storagePanel.add'], exact: true }).click()
+  await page.getByRole('menuitem', { name: text['storagePanel.addMount'], exact: true }).click()
+  await panel.getByRole('textbox', { name: text['storagePanel.mountFolder'], exact: true }).fill('/new-folder')
+  await panel.getByRole('button', { name: text['storagePanel.addMountAction'], exact: true }).click()
+  await expect(panel.getByRole('alert')).toContainText(notFolder)
+  await panel.screenshot({ path: testInfo.outputPath(`folder-grant-${locale}.png`) })
+  for (const code of ['future-code', undefined]) {
+    grantCode = code
+    await panel.getByRole('button', { name: text['storagePanel.addMountAction'], exact: true }).click()
+    await expect(panel.getByRole('alert')).toContainText(unreachable)
+  }
+  await panel.getByRole('button', { name: text['projectFolders.cancel'], exact: true }).click()
+  await panel.getByRole('button', { name: text['storagePanel.add'], exact: true }).click()
+  await page.getByRole('menuitem', { name: text['storagePanel.addModelFolder'], exact: true }).click()
+  await panel.getByRole('textbox', { name: text['storagePanel.mountFolder'], exact: true }).fill('/new-models')
+  await panel.getByRole('button', { name: text['storagePanel.addFolder'], exact: true }).click()
+  await expect(panel.getByRole('alert')).toContainText(denied)
+  await panel.screenshot({ path: testInfo.outputPath(`folder-model-${locale}.png`) })
+})
+
 test('Storage keeps plain folder problems and logs the detail until retry succeeds', async ({ page }, testInfo) => {
   await page.goto('/')
   await waitForWorkspaceReady(page)
@@ -21,8 +136,8 @@ test('Storage keeps plain folder problems and logs the detail until retry succee
     const backend = window.__dinksterTest!.app.backends.get().find((row) => row.protocol === 'dinkster')!
     if (backend.protocol !== 'dinkster') throw new Error('Native backend missing')
     let mounts = [
-      { id: 'archive', path: '/offline/archive', mode: 'read' as const, state: 'failed', error: 'asset library root is not a directory: /offline/archive' },
-      { id: 'restricted', path: '/restricted', mode: 'read' as const, state: 'failed', error: 'Permission denied: /restricted' },
+      { id: 'archive', path: '/offline/archive', mode: 'read' as const, state: 'failed', error: 'asset library root is not a directory: /offline/archive', errorCode: 'not-a-folder' },
+      { id: 'restricted', path: '/restricted', mode: 'read' as const, state: 'failed', error: 'Permission denied: /restricted', errorCode: 'permission-denied' },
       { id: 'models-lora', path: '/models/loras', mode: 'read' as const, state: 'failed', source: 'shared-models', kind: 'model/lora', error: 'model root unavailable' },
     ]
     const location = { id: 'models', path: '/models', mode: 'read' as const, visibility: 'default-on' as const }
@@ -194,7 +309,7 @@ test('Storage shows engine file and byte reading progress on model folders and m
   await page.route('**/api/mounts', async (route) => {
     if (route.request().method() !== 'POST') { await route.continue(); return }
     expect(route.request().postDataJSON()).toMatchObject({ id: 'footage', path: '/archive/source-footage', mode: 'readwrite' })
-    await route.fulfill({ status: 400, json: { error: 'mount-directory-missing', message: 'Not a directory: /archive/source-footage.' } })
+    await route.fulfill({ status: 400, json: { error: 'mount-directory-missing', message: 'Not a directory: /archive/source-footage.', folderErrorCode: 'not-a-folder' } })
   })
   await panel.getByRole('button', { name: 'Add mount', exact: true }).click()
   await expect(panel.getByRole('alert')).toContainText('This is not a folder.')
