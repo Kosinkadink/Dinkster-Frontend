@@ -25,16 +25,16 @@ import {
   type Accessor,
   type JSX,
 } from "solid-js";
-import { DINKSTER_SCHEMA_WIRE_VERSION } from "@dinkster/core";
+import { DINKSTER_SCHEMA_WIRE_VERSION, t } from "@dinkster/core";
 import {
   probeNoCorsOrigin,
   recordProjectOpened,
   selectSupervisorEngine,
   RequestFailure,
   requestFailure,
-  requestFailureReason,
   routeFailure,
 } from "@dinkster/client";
+import { failureReason } from "./request-failure.js";
 import { sharedShellSession, type ShellSession } from "./shell-session.js";
 import { activeProjectId, clearProjectBrowserState } from "./projects.js";
 import { ProductToast } from "@dinkster/ui";
@@ -55,7 +55,6 @@ import { useAppMessage } from "./locale.js";
 import { ProjectsPage } from "./projects-page/ProjectsPage.js";
 import {
   createHomeRecovery,
-  isLibraryPauseErrorText,
   type HomeLibraryPause,
   type HomeRecovery,
 } from "./home-recovery.js";
@@ -76,7 +75,7 @@ export interface ShellInstallation extends ProjectInstallation {
 export interface ProjectOpening {
   readonly projectId: string;
   readonly line: string;
-  /** The line's tooltip: why it opens elsewhere, or after a failure the engine's own detail. */
+  /** The line's tooltip: why it opens elsewhere, or a localized failure reason. */
   readonly reason?: string;
   /** The failed row's text, such as "Nightly did not start". */
   readonly failed?: string;
@@ -134,7 +133,7 @@ const nameOf = (installation: ShellInstallation): string =>
   installation.name ??
   installation.root.split(/[\\/]/).filter(Boolean).pop() ??
   installation.root;
-const detailOf = (error: unknown): string => requestFailureReason(error) ?? "";
+const detailOf = (error: unknown): string => failureReason(error) ?? t("request.failure");
 /** Records that a project opened; a failure never touches the open. Survives leaving the page. */
 const recordOpened = (projectId: string): void => {
   recordProjectOpened(projectId);
@@ -384,15 +383,6 @@ export function Shell(props: {
     error: unknown,
   ): ProjectOpening => {
     const detail = detailOf(error);
-    if (isLibraryPauseErrorText(detail)) {
-      recovery.reportLibraryError(detail);
-      return {
-        ...opening,
-        reason: detail,
-        showLog: false,
-        failed: message("shell.library.couldNotOpen"),
-      };
-    }
     const unanswered =
       error instanceof RequestFailure && error.status === undefined;
     return {
@@ -427,7 +417,7 @@ export function Shell(props: {
         await wait(ENGINE_POLL_MS);
         continue;
       }
-      if (status.state === "failed" && isLibraryPauseErrorText(status.detail)) {
+      if (status.state === "failed" && waited !== undefined) {
         throw routeFailure("supervisor", "status", 503, status.detail);
       }
       home = status;
@@ -594,15 +584,12 @@ export function Shell(props: {
       if (run !== attempt) return;
       console.warn("Project editor could not open", error);
       const detail = detailOf(error);
-      if (isLibraryPauseErrorText(detail)) recovery.reportLibraryError(detail);
       push({ kind: "projects", newProject: false });
       setOpening({
         projectId,
         line,
         reason: detail,
-        failed: isLibraryPauseErrorText(detail)
-          ? message("shell.library.couldNotOpen")
-          : message("shell.opening.editorFailed"),
+        failed: message("shell.opening.editorFailed"),
       });
       if (!pageShown() || !pageOpaque()) await fadePage(true);
       await cover(false);
@@ -669,17 +656,12 @@ export function Shell(props: {
       } catch (error) {
         if (run !== attempt) return;
         const detail = detailOf(error);
-        if (isLibraryPauseErrorText(detail))
-          recovery.reportLibraryError(detail);
         push({ kind: "projects", newProject: false });
         setOpening({
           projectId,
           line: message("shell.opening.here"),
           reason: detail,
-          failed: isLibraryPauseErrorText(detail)
-            ? message("shell.library.couldNotOpen")
-            : message("shell.opening.editorFailed"),
-          ...(isLibraryPauseErrorText(detail) ? { showLog: false } : {}),
+          failed: message("shell.opening.editorFailed"),
         });
         if (!pageShown() || !pageOpaque()) await fadePage(true);
         return;

@@ -3680,7 +3680,7 @@ describe("pack settings transport", () => {
       await connection.api.packs
         .updateSettings("pack", { enabled: true, quality: 9 })
         .catch(requestFailureReason),
-    ).toBe("quality must be at most 5");
+    ).toBeUndefined();
   });
 });
 
@@ -9241,7 +9241,7 @@ describe("workflow library wire", () => {
         [
           500,
           { message: "The library is being repaired." },
-          "The library is being repaired.",
+          "The engine reported an error.",
         ],
         [401, {}, "You do not have access."],
         [403, {}, "You do not have access."],

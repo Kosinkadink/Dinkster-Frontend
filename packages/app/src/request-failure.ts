@@ -74,28 +74,21 @@ export function schemaLoadFailure(error: unknown): { readonly reason: SchemaFail
 }
 
 export function pageLoadFailure(error: unknown, sentence: string, accessDeniedSentence = t('request.reason.access')): PageLoadError {
-  const accessDenied = (error instanceof RequestFailure || error instanceof RuntimeSettingsError) && (error.status === 401 || error.status === 403)
+  const accessDenied = appFailure(error).key === 'request.reason.access'
   return new PageLoadError(accessDenied ? accessDeniedSentence : sentence, !accessDenied)
 }
 
 export function failureMessage(error: unknown, sentence = t('request.failure')): string {
-  if (error instanceof ProjectNeedsCheckError) return error.message
+  if (error instanceof ProjectNeedsCheckError) return t('projectNeeds.checkFailed')
   const reason = failureReason(error)
-  if (reason !== undefined && (
-    reason.startsWith('Library update ') ||
-    reason.startsWith('Library move ') ||
-    reason.startsWith('This library cannot be opened because native file locking is unavailable:') ||
-    reason.startsWith('This library moved to ') ||
-    reason.startsWith('Lost the library connection.') ||
-    reason.startsWith('The library is still in use')
-  )) return reason
-  if (reason === undefined) return sentence
+  if (reason === undefined || reason === sentence) return sentence
   if (sentence === '' || sentence === t('request.failure')) return reason
   return `${sentence}${/[.!?\u3002\uff01\uff1f]$/.test(sentence.trimEnd()) ? ' ' : '. '}${reason}`
 }
 
 export function failureReason(error: unknown): string | undefined {
-  if (error instanceof SchemaVersionMismatchError) return error.message
+  if (error instanceof AppFailureError) return t(error.failure.key, error.failure.params)
+  if (error instanceof SchemaVersionMismatchError) return t('catalog.nodesUnavailable')
   return requestFailureReason(error, {
     unanswered: t('request.reason.unanswered'),
     access: t('request.reason.access'),

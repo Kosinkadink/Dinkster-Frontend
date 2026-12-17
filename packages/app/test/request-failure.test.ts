@@ -53,7 +53,7 @@ it('separates a failure summary from its reason without doubling punctuation or 
   expect(failureMessage(error, '')).toBe('The engine reported an error.')
   expect(failureMessage(new Error('Unreadable'), 'Could not count images')).toBe('Could not count images')
   expect(failureMessage(new RequestFailure('GET', '/api/mounts', 503, 'The library is still in use'), 'Could not load files'))
-    .toBe('The library is still in use')
+    .toBe('Could not load files. The engine reported an error.')
 })
 
 it('preserves caller-owned page failure punctuation without exposing or punctuating server details', () => {
@@ -65,5 +65,5 @@ it('preserves caller-owned page failure punctuation without exposing or punctuat
   expect(pageLoadFailure(new RequestFailure('GET', '/api/projects', 403), 'Could not load projects.'))
     .toMatchObject({ message: 'You do not have access.', retryable: false })
   expect(failureMessage(new RequestFailure('GET', '/api/projects', 503, 'The library is still in use: try later'), 'Could not load projects.'))
-    .toBe('The library is still in use: try later')
+    .toBe('Could not load projects. The engine reported an error.')
 })
