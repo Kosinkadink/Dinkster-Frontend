@@ -112,7 +112,9 @@ export type MenuTarget =
       readonly kind: 'section'
       readonly nodeId: string
       readonly sectionId: string
-      /** Effective collapse state at click time. */
+      readonly inputsPanel?: true
+      readonly collapsedByDefault?: boolean
+      /** Displayed state, which can lag the document. */
       readonly collapsed: boolean
     }
 

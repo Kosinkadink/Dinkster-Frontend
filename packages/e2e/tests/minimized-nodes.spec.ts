@@ -219,6 +219,28 @@ test('minimize shortcuts inside shared frames use the selected definitions and u
   expect((await activeDoc(page)).view.graphs).toEqual(before.view.graphs)
 })
 
+test('a menu left open reverses the accepted minimize state and ignores a deleted target', async ({ page }) => {
+  await openProof(page)
+  const toggle = page.locator('[data-item-id="core.node.minimize"]')
+  for (const remove of [false, true]) {
+    await page.mouse.click(...xy(await nodePoint(page, 'target', 'header')), { button: 'right' })
+    await expect(toggle).toContainText('Minimize')
+    await page.evaluate(async (remove) => {
+      const app = window.__dinksterTest!.app
+      const result = await app.dispatchTo(app.activeTab()!, remove
+        ? { command: 'graph.deleteItems', params: { graphId: 'g0', nodeIds: ['target'], linkIds: [], rerouteIds: [] } }
+        : { command: 'view.setNodeCollapsed', params: { graphId: 'g0', nodeIds: ['target'], collapsed: true } })
+      if (!result.ok) throw new Error(JSON.stringify(result.diagnostics))
+    }, remove)
+    await toggle.click()
+    const doc = await activeDoc(page)
+    if (remove) {
+      expect(doc.graphs.g0!.nodes.target).toBeUndefined()
+      expect(doc.view.graphs.g0!.nodes.target).toBeUndefined()
+    } else expect(doc.view.graphs.g0!.nodes.target!.collapsed).not.toBe(true)
+  }
+})
+
 test('title-bar arrow, title, shortcut, context menu, save, and clipboard preserve minimized state', async ({ page }, testInfo) => {
   await openProof(page)
   await capture(page, 'expanded', testInfo.project.name, testInfo.outputPath('expanded.png'), async (path) => {

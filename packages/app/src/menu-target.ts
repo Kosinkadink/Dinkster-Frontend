@@ -597,6 +597,8 @@ export function menuTargetOf(hit: Hit): MenuTarget {
         kind: 'section',
         nodeId: hit.node.id,
         sectionId: hit.row.sectionId,
+        ...(hit.bnode === undefined ? {} : { inputsPanel: true }),
+        collapsedByDefault: hit.row.collapsedByDefault === true,
         collapsed: hit.row.collapsed,
       }
     case 'netStub':

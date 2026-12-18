@@ -86,6 +86,7 @@ import {
   type OccurrenceLinkEndpoint,
   type TypeExpr,
   type WidgetSpec,
+  type NodeViewState,
   type WorkflowDocument,
 } from '@dinkster/core'
 import { hitTestBadge, SUBGRAPH_BADGE, type BadgeHit, type BadgeRect, type NodeBadge } from './badges.js'
@@ -1568,8 +1569,8 @@ export interface InteractionHost {
   lastEditedNumberField?(node: SceneNode, rows: readonly Extract<LayoutRow, { kind: 'widget' }>[]): string | undefined
   /** Last positive number typed before this field was set to auto. */
   lastTypedNumberValue?(node: SceneNode, row: Extract<LayoutRow, { kind: 'widget' }>): number | undefined
-  /** Accepted section overrides can be newer than the displayed geometry. */
-  sectionCollapsed?(hit: Extract<Hit, { kind: 'section' }>): boolean | undefined
+  /** Accepted overrides, empty for defaults and undefined for a removed target. */
+  nodeView?(node: SceneNode, inputsPanel?: boolean): NodeViewState | undefined
   onSelectionChange?(
     nodes: ReadonlySet<string>,
     links: ReadonlySet<string>,
@@ -5492,9 +5493,13 @@ export class InteractionController {
       case 'preview-caption':
         this.pushOverlay()
         if (!g.moved) {
+          const view = this.host.nodeView?.(g.node)
+          if (this.host.nodeView && !view) return
+          const folded = !view ? previewFoldedOf(g.node)
+            : view.collapsed === true ? view.minimizedPreviewOpen !== true : view.previewFolded === true
           this.host.dispatch({
             command: 'view.setPreviewFolded',
-            params: { graphId: scene.graphId, nodeId: g.node.id, folded: !previewFoldedOf(g.node) },
+            params: { graphId: scene.graphId, nodeId: g.node.id, folded: !folded },
           })
         }
         return
@@ -5505,13 +5510,17 @@ export class InteractionController {
             this.host.onSubgraphMarkActivate?.(g.hit.row.subgraphMark!.item)
             return
           }
+          const view = this.host.nodeView?.(g.hit.node, g.hit.bnode !== undefined)
+          if (this.host.nodeView && !view) return
+          const collapsed = !view ? g.hit.row.collapsed
+            : view.sections?.[g.hit.row.sectionId]?.collapsed ?? g.hit.row.collapsedByDefault === true
           this.host.dispatch({
             command: 'view.setSectionCollapsed',
             params: {
               graphId: scene.graphId,
               ...(g.hit.bnode !== undefined ? { inputsPanel: true } : { nodeId: g.hit.node.id }),
               sectionId: g.hit.row.sectionId,
-              collapsed: !(this.host.sectionCollapsed?.(g.hit) ?? g.hit.row.collapsed),
+              collapsed: !collapsed,
             },
           })
         }
@@ -5519,10 +5528,15 @@ export class InteractionController {
       case 'line':
         this.hoveredLine = undefined
         this.pushOverlay()
-        if (!g.moved) this.host.dispatch({
-          command: 'view.setLineFolded',
-          params: { graphId: scene.graphId, nodeId: g.hit.node.id, lineKey: g.hit.line.key, folded: !g.hit.line.folded },
-        })
+        if (!g.moved) {
+          const view = this.host.nodeView?.(g.hit.node)
+          if (this.host.nodeView && !view) return
+          const folded = view ? view.lines?.[g.hit.line.key]?.folded ?? true : g.hit.line.folded
+          this.host.dispatch({
+            command: 'view.setLineFolded',
+            params: { graphId: scene.graphId, nodeId: g.hit.node.id, lineKey: g.hit.line.key, folded: !folded },
+          })
+        }
         return
       case 'grip':
         this.pushOverlay()
@@ -7611,19 +7625,28 @@ export class InteractionController {
     return wx >= rect.x && wx <= rect.x + rect.width && wy >= rect.y && wy <= rect.y + rect.height
   }
 
+  /** Keep scene ids for routing across frames, but skip targets removed since paint. */
+  minimizeTargets(scene: Scene, ids: ReadonlySet<string>): { id: string; collapsed: boolean }[] {
+    return scene.nodes.flatMap(node => {
+      if (!ids.has(node.id)) return []
+      const view = this.host.nodeView ? this.host.nodeView(node) : { collapsed: node.layout.minimized }
+      return view ? [{ id: node.id, collapsed: view.collapsed === true }] : []
+    })
+  }
+
   /**
    * Minimize or restore from a node's title bar. A selected node acts for the
    * whole selection (any open node minimizes all); otherwise the node alone.
    */
   private toggleMinimized(scene: Scene, node: SceneNode): void {
-    const selectedNodes = scene.nodes.filter((candidate) => this.selection.has(candidate.id))
-    const nodes = selectedNodes.some((candidate) => candidate.id === node.id) ? selectedNodes : [node]
+    const nodes = this.minimizeTargets(scene, this.selection.has(node.id) ? this.selection : new Set([node.id]))
+    if (!nodes.some(candidate => candidate.id === node.id)) return
     this.host.dispatch({
       command: 'view.setNodeCollapsed',
       params: {
         graphId: scene.graphId,
         nodeIds: nodes.map((candidate) => candidate.id),
-        collapsed: nodes.some((candidate) => candidate.layout.minimized !== true),
+        collapsed: nodes.some(candidate => candidate.collapsed !== true),
       },
     })
   }

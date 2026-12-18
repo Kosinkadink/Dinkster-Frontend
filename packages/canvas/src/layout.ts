@@ -538,6 +538,8 @@ export type LayoutRow = (
       readonly subgraphMark?: { readonly item: string; readonly label: string }
       /** Effective state: view override if present, else collapsedByDefault. */
       readonly collapsed: boolean
+      /** Declaration default, independent of the displayed view override. */
+      readonly collapsedByDefault?: true
       /** An open box that shows no name: the row is the tab strip above its rows. */
       readonly tab?: true
       /** Distance of the box's outline from the node's left edge. */
@@ -605,6 +607,13 @@ export interface CurveHistogramPin extends DynamicAnnotations {
 
 /** A port inside a closed box: a pin once a wire reaches it. */
 export type HiddenPort = Omit<PinLayout, 'y'>
+
+export function editorUnfoldedByDefault(
+  row: Pick<Extract<LayoutRow, { kind: 'widget' }>, 'familyMember' | 'spec'>,
+  startFolded = false,
+): boolean {
+  return !startFolded && row.familyMember !== true && row.spec.options['unfolded'] === true
+}
 
 /** A shared field line and the rail beside its unfolded rows. */
 export interface LayoutLine {
@@ -1425,6 +1434,7 @@ export function layoutNode(
     readonly kind: LayoutBox['kind']
     readonly label: string
     readonly closed: boolean
+    readonly collapsedByDefault?: true
     readonly tab: boolean
     /** Keys of the declared boxes around this one, outermost first. */
     readonly parents: readonly string[]
@@ -1519,6 +1529,7 @@ export function layoutNode(
         kind: 'section',
         label: item.spec.displayName ?? item.spec.id,
         closed: options.allBoxesOpen !== true && (options.sectionOverrides?.[item.spec.id] ?? item.spec.collapsedByDefault ?? false),
+        ...(item.spec.collapsedByDefault === true ? { collapsedByDefault: true as const } : {}),
         tab: item.spec.openName === false,
         parents: item.boxes ?? (item.section !== undefined ? [item.section] : []),
       })
@@ -2094,7 +2105,7 @@ export function layoutNode(
       const w = cell.widget
       const editor = w === undefined ? undefined : IN_NODE_EDITORS[w.viewId]
       if (w === undefined || editor === undefined) continue
-      const declared = options.editorsStartFolded !== true && w.familyMember !== true && w.spec.options['unfolded'] === true
+      const declared = editorUnfoldedByDefault(w, options.editorsStartFolded)
       if (!(options.editorUnfolded?.[w.valueKey] ?? declared)) continue
       // Unfolded, the row is the editor's one-row header: what the folded row
       // shows in small (the curve's sketch) is the editor itself under it.
@@ -2278,6 +2289,7 @@ export function layoutNode(
           box: decl.kind === 'group' ? 'group' as const : 'section' as const,
           label: decl.label,
           collapsed: decl.closed,
+          ...(decl.collapsedByDefault === true ? { collapsedByDefault: true as const } : {}),
           inset: outlineX(depth),
           count,
           ...(decl.kind === 'group' && decl.maxMembers !== undefined ? { maxCount: decl.maxMembers } : {}),
