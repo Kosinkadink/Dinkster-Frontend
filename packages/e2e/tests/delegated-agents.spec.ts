@@ -2,7 +2,7 @@ import { mkdir } from 'node:fs/promises'
 import { expect, test } from '../visual.js'
 
 test('auth-off principals retain permission toggles through the production decoder', async ({ page, request }, testInfo) => {
-  const categories = { edit: true, execute: true, read: true, assets: true, settings: false, queue: false, operate: false }
+  const categories = { edit: true, execute: true, read: true, assets: true, settings: false, queue: false, operate: false, share: false }
   await page.route('**/api/nodes*', (route) => route.fulfill({ json: { schemaVersion: 1, epoch: 1, dinkster: { version: 'fixture', schemaWire: 2 }, nodes: {} } }))
   await page.route('**/api/sessions?*', (route) => route.fulfill({ json: { sessions: [] } }))
   await page.route('**/supervisor/status', (route) => route.fulfill({ status: 502, body: 'no supervisor' }))
@@ -46,7 +46,7 @@ test('auth-off principals retain permission toggles through the production decod
     clientModule: `/@fs${new URL('../../client/src/dinkster-connection.ts', import.meta.url).pathname}`,
   })
   const controls = page.locator('#local-controls')
-  await expect(controls.getByTestId('agent-permission-toggle')).toHaveCount(14)
+  await expect(controls.getByTestId('agent-permission-toggle')).toHaveCount(16)
   await expect(controls.getByText('Built-in agent', { exact: true })).toBeVisible()
   await expect(controls.getByTestId('connect-agent')).toHaveCount(0)
   expect(delegationRequests).toBe(0)
@@ -54,8 +54,9 @@ test('auth-off principals retain permission toggles through the production decod
   await mkdir(evidence, { recursive: true })
   await page.evaluate(() => { document.documentElement.dataset['theme'] = 'dark' })
   const descriptions = controls.getByTestId('agent-permissions-capabilities').locator('li')
-  await expect(descriptions).toHaveCount(7)
-  await expect(descriptions.nth(0)).toContainText('changing who they are shared with')
+  await expect(descriptions).toHaveCount(8)
+  await expect(descriptions.nth(0)).toHaveText('Edit documents: Create, edit and delete shared workflows.')
+  await expect(descriptions.nth(7)).toContainText('Change who can access workflows you own')
   await expect(descriptions.nth(1)).toContainText('Cancel jobs and delete run history.')
   await expect(descriptions.nth(1)).toContainText('Use stored secrets without revealing their values.')
   await expect(descriptions.nth(2)).toContainText('Read cached data and trim the cache.')
@@ -76,6 +77,12 @@ test('auth-off principals retain permission toggles through the production decod
   await expect(toggle).toHaveAttribute('aria-checked', 'false')
   await toggle.click()
   await expect(toggle).toHaveAttribute('aria-checked', 'true')
-  expect(changes).toEqual([{ operate: true }])
-  await expect(descriptions).toHaveCount(7)
+  await page.evaluate(() => window.__dinksterTest!.app.settings.set('dinkster.locale', 'en'))
+  const sharing = controls.getByRole('checkbox', { name: 'Manage sharing for Built-in agent', exact: true })
+  await expect(sharing).toHaveAttribute('aria-checked', 'false')
+  await sharing.click()
+  await expect.poll(() => changes).toEqual([{ operate: true }, { share: true }])
+  await expect(sharing).toHaveAttribute('aria-checked', 'true')
+  await expect(controls.getByRole('checkbox', { name: 'Manage sharing for All your agents', exact: true })).toHaveAttribute('aria-checked', 'false')
+  await expect(descriptions).toHaveCount(8)
 })

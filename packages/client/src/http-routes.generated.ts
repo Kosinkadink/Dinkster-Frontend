@@ -302,6 +302,7 @@ export const PERMISSION_CATEGORIES = {
   settings: ['settings:write'],
   queue: ['queue:control'],
   operate: [],
+  share: ['sessions:share'],
 } as const
 
 export type PermissionCategory = keyof typeof PERMISSION_CATEGORIES

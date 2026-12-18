@@ -19,10 +19,12 @@ const CATEGORY_LABELS = {
   settings: 'agentPermissions.category.settings',
   queue: 'agentPermissions.category.queue',
   operate: 'agentPermissions.category.operate',
+  share: 'agentPermissions.category.share',
 } as const satisfies Readonly<Record<PermissionCategory, AppMessageKey>>
 
 const CAPABILITY_DESCRIPTIONS = {
   'sessions:write': 'agentPermissions.capability.sessionsWrite',
+  'sessions:share': 'agentPermissions.capability.sessionsShare',
   'jobs:submit': 'agentPermissions.capability.jobsSubmit',
   'jobs:cancel': 'agentPermissions.capability.jobsCancel',
   'secrets:use': 'agentPermissions.capability.secretsUse',
