@@ -1,3 +1,28 @@
+.dinkster-rule-gallery { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr)); gap: var(--dinkster-space-32); align-items: start; max-width: 66rem; margin: auto; padding: var(--dinkster-space-32) var(--dinkster-space-16); }
+.dinkster-rule-gallery > header { grid-column: 1 / -1; display: grid; gap: var(--dinkster-space-8); color: var(--dinkster-text-secondary); }
+.dinkster-rule-gallery p { margin: 0; }
+.dinkster-rule-gallery > section { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--dinkster-space-12); }
+.dinkster-rule-rows, .dinkster-rule-gallery .dinkster-problem-card { background: var(--dinkster-surface-raised); border-radius: var(--dinkster-radius-card); padding: 0 var(--dinkster-space-12); }
+.dinkster-rule-rows > div { display: flex; align-items: center; justify-content: space-between; gap: var(--dinkster-space-16); padding-block: var(--dinkster-space-12); }
+.dinkster-rule-rows > div > span:not([class]) { max-width: 60%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--dinkster-text-secondary); }
+.dinkster-rule-rows > div > :is(.dinkster-input, .product-number, .dinkster-button:has(code)) { min-width: 0; width: 60%; }
+.dinkster-rule-rows .dinkster-button:has(code) { flex-direction: row-reverse; padding: 0; text-align: start; }
+.dinkster-rule-rows .dinkster-path-full { min-width: 0; }
+.dinkster-rule-rows .dinkster-path-component { white-space: pre; }
+.dinkster-rule-rows [data-copy-result='copied'] .dinkster-icon { color: var(--dinkster-accent-foreground); }
+.dinkster-rule-gallery [data-message-row]:not([data-message-measuring]) { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+.dinkster-rule-gallery .dinkster-panel-message[data-message-row]:not([data-message-measuring]) { grid-template-columns: auto minmax(0, 1fr) auto; }
+.dinkster-rule-gallery .dinkster-problem-block:not([data-notice]) .problem-box-line:not([data-compact]) { align-items: center; padding: var(--dinkster-space-12) 0; margin: 0; gap: var(--dinkster-space-12); }
+.dinkster-rule-gallery .problem-box-line + .problem-box-line strong { display: none; }
+.dinkster-rule-rows > div + div, .dinkster-rule-gallery .dinkster-problem-block .problem-box-line + .problem-box-line { border-top: var(--dinkster-border-width) solid var(--dinkster-border-subtle); }
+.dinkster-rule-results { display: grid; gap: var(--dinkster-space-8); color: var(--dinkster-text-secondary); }
+.dinkster-rule-results[data-grid='true'] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.dinkster-rule-field { position: relative; height: calc(3 * var(--dinkster-space-32)); }
+.dinkster-rule-field .dinkster-canvas-field-label { min-width: max-content; }
+.dinkster-rule-field .dinkster-canvas-field-side { min-width: min(calc(5 * var(--dinkster-space-32)), calc(100vw - 6 * var(--dinkster-space-32))); }
+.dinkster-rule-gallery .dinkster-button[data-retry] > :is(.dinkster-icon, .dinkster-spinner) { width: 1em; height: 1em; }
+.dinkster-rule-field[data-detached] { height: calc(4 * var(--dinkster-space-32)); }
+.dinkster-rule-field[data-detached] .dinkster-canvas-field { top: calc(3 * var(--dinkster-space-32)); }
 .dinkster-no-document { display: flex; width: 100%; height: 100%; min-height: 0; overflow: auto; padding: var(--dinkster-space-24); background: var(--dinkster-surface-canvas); }
 .dinkster-no-document-content { display: flex; flex: none; flex-direction: column; align-items: center; gap: var(--dinkster-space-16); max-width: 100%; margin: auto; }
 .dinkster-no-document h2, .dinkster-no-document h3, .dinkster-no-document p { margin: 0; }

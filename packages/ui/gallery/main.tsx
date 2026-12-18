@@ -158,6 +158,7 @@ import { ToastGallery } from './toasts.js'
 import { ResizeGallery } from './resize.js'
 import { ScrollbarsGallery } from './scrollbars.js'
 import { DockTabsGallery } from './dock-tabs.js'
+import { DesignRulesGallery } from './design-rules.js'
 import {
   attachDomTooltips,
   ProductTooltip,
@@ -4098,6 +4099,7 @@ function GalleryRoot() {
             '#canvas-chrome',
             '#run-controls',
             '#engine-states',
+            '#design-rules',
             '#window-toolbar',
             '#editor-bar',
             '#projects',
@@ -4134,6 +4136,10 @@ function GalleryRoot() {
         fallback={
           // These pages render without ProductShell, so each draws the document's bar itself.
           <Switch fallback={<Gallery />}>
+            <Match when={route() === '#design-rules'}>
+              <DesignRulesGallery />
+              <ProductScrollbar page />
+            </Match>
             <Match when={route() === '#window-toolbar'}>
               <WindowToolbarGallery />
               <ProductScrollbar page />
