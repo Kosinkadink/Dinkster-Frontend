@@ -375,6 +375,27 @@ test("tab names show full-name help only when clipped", async ({ page }) => {
   await expect(page.getByRole("tooltip")).toHaveCount(0);
 });
 
+test("setting help leaves a stacked value visible and closes before Settings", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 780 });
+  await page.goto("/#design-rules");
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  const settings = page.getByRole("dialog");
+  const value = settings.getByRole("combobox", { name: "Diffusion model precision" });
+  await expect(value).toHaveAccessibleDescription(/new processes only/);
+  const before = await value.boundingBox();
+  await settings.getByRole("button", { name: "About Diffusion model precision" }).press("Enter");
+  const tip = page.getByRole("tooltip");
+  await expect(tip).toBeVisible();
+  const box = (await tip.boundingBox())!;
+  expect(box.y + box.height).toBeLessThan(before!.y);
+  expect(await value.boundingBox()).toEqual(before);
+  await page.keyboard.press("Escape");
+  await expect(tip).toHaveCount(0);
+  await expect(value).toHaveText("Automatic");
+  await page.keyboard.press("Escape");
+  await expect(settings).toHaveCount(0);
+});
+
 test("icon help uses shared labels and releases the dedicated tooltip gallery", async ({
   page,
 }) => {

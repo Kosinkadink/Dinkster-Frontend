@@ -1,5 +1,5 @@
-import { For, Show, createSignal, type JSX } from 'solid-js'
-import { Plus, Repeat, Settings, Star, LayoutGrid, NotebookPen } from 'lucide-solid'
+import { For, Show, createEffect, createSignal, createUniqueId, onCleanup, type JSX } from 'solid-js'
+import { Info, Plus, Repeat, Settings, Star, LayoutGrid, NotebookPen } from 'lucide-solid'
 import {
   CanvasRowField,
   CanvasSidePart,
@@ -19,6 +19,7 @@ import {
   ProductSwitch,
   ProductTextInput,
   ProductTextArea,
+  ProductTooltip,
   ProductResizeHandle,
   copyText,
   type ProductProblemBlock,
@@ -122,7 +123,7 @@ function Windows() {
   const [window, setWindow] = createSignal<'settings' | 'create' | 'notes'>()
   const [notes, setNotes] = createSignal('Compare the first pass with the morning light.')
   let editor!: HTMLTextAreaElement
-  const [section, setSection] = createSignal('Machines')
+  const [section, setSection] = createSignal('This engine')
   const [saving, setSaving] = createSignal(false)
   const [count, setCount] = createSignal(0)
   return (
@@ -168,13 +169,18 @@ function Windows() {
               value: label,
             }))}
           />
-          <p>
-            {section() === 'Machines'
-              ? 'This computer is the machine where your workflows run.'
-              : section() === 'This engine'
-                ? 'The engine runs workflows on this machine.'
-                : 'Windows, macOS and Linux'}
-          </p>
+          <Show
+            when={section() === 'This engine'}
+            fallback={
+              <p>
+                {section() === 'Machines'
+                  ? 'This computer is the machine where your workflows run.'
+                  : 'Windows, macOS and Linux'}
+              </p>
+            }
+          >
+            <PrecisionSettings />
+          </Show>
         </ProductDialog>
       </Show>
       <Show when={window() === 'create'}>
@@ -385,53 +391,176 @@ function FieldExample(props: { detached?: boolean }) {
   )
 }
 
+function SettingWithHelp(props: {
+  label: string
+  help: string
+  children: (attributes: { 'aria-label': string; 'aria-describedby': string }) => JSX.Element
+}) {
+  const id = createUniqueId()
+  const [open, setOpen] = createSignal(false)
+  let row!: HTMLDivElement
+  let button!: HTMLButtonElement
+  createEffect(() => {
+    if (!open()) return
+    const dismiss = (event: Event) => {
+      const target = event.target
+      if (target instanceof Element && (button.contains(target) || target.closest('.app-tooltip'))) return
+      setOpen(false)
+    }
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      event.preventDefault()
+      event.stopPropagation()
+      setOpen(false)
+    }
+    document.addEventListener('pointerdown', dismiss, true)
+    document.addEventListener('focusin', dismiss, true)
+    document.addEventListener('keydown', escape, true)
+    onCleanup(() => {
+      document.removeEventListener('pointerdown', dismiss, true)
+      document.removeEventListener('focusin', dismiss, true)
+      document.removeEventListener('keydown', escape, true)
+    })
+  })
+  return (
+    <div ref={row} class="dinkster-rule-setting">
+      <span class="dinkster-rule-label">
+        {props.label}
+        <ProductIconButton
+          ref={button}
+          icon={Info}
+          label={`About ${props.label}`}
+          data-tooltip-label=""
+          aria-expanded={open()}
+          aria-describedby={id}
+          aria-controls={open() ? id : undefined}
+          onClick={() => setOpen(!open())}
+        />
+      </span>
+      {props.children({ 'aria-label': props.label, 'aria-describedby': id })}
+      <Show
+        when={open()}
+        fallback={
+          <span hidden id={id}>
+            {props.help}
+          </span>
+        }
+      >
+        <ProductTooltip
+          id={id}
+          settingRow={row}
+          scrollable
+          label={props.label}
+          tip={{ element: button, x: 0, y: 0, detailed: false, title: props.label, lines: [props.help] }}
+        />
+      </Show>
+    </div>
+  )
+}
+
+function PrecisionSettings() {
+  const [precision, setPrecision] = createSignal('Automatic')
+  return (
+    <>
+      <div class="dinkster-rule-rows">
+        <h3 class="dinkster-heading">New processes</h3>
+        <SettingWithHelp
+          label="Diffusion model precision"
+          help="Automatic lets the engine choose the number format for the diffusion model. Changes apply to new processes only. The next job may reuse an existing process."
+        >
+          {(attributes) => (
+            <ProductSelect
+              {...attributes}
+              value={precision()}
+              onChange={setPrecision}
+              options={['Automatic', 'FP16', 'BF16', 'FP32'].map((label) => ({ label, value: label }))}
+            />
+          )}
+        </SettingWithHelp>
+      </div>
+      <div class="dinkster-rule-rows">
+        <h3 class="dinkster-heading">Read only</h3>
+        <p class="dinkster-description">This engine does not allow changes here.</p>
+        <SettingWithHelp
+          label="Native FP8 matrix multiplication"
+          help="Uses the graphics card's native FP8 operations for matrix multiplication. This engine has it turned off."
+        >
+          {(attributes) => (
+            <ProductSwitch
+              label={attributes['aria-label']}
+              aria-describedby={attributes['aria-describedby']}
+              disabled
+              checked={false}
+              onChange={() => {}}
+            />
+          )}
+        </SettingWithHelp>
+      </div>
+    </>
+  )
+}
+
 function EngineControls() {
-  const [fp8, setFp8] = createSignal(true)
+  const [edit, setEdit] = createSignal(true)
   const [jobs, setJobs] = createSignal('2')
   const [level, setLevel] = createSignal('Info')
   const [name, setName] = createSignal('Studio')
   return (
-    <Example
-      title="This engine"
-      rule="Control samples only. The settings groups and the appearance of locked values are still under review."
-    >
-      <div class="dinkster-rule-rows">
-        <div>
-          Log level{' '}
-          <ProductSelect
-            aria-label="Log level"
-            value={level()}
-            onChange={setLevel}
-            options={['Info', 'Warning', 'Error'].map((label) => ({
-              label,
-              value: label,
-            }))}
-          />
+    <>
+      <Example
+        title="Setting help"
+        rule="Use a circled i only where a setting needs explanation. Help stays available for locked settings. Try it here or in Settings."
+      >
+        <PrecisionSettings />
+      </Example>
+      <Example
+        title="This engine"
+        rule="Group settings by when they take effect. Keep read-only values visible and separate from agent permissions."
+      >
+        <div class="dinkster-rule-rows">
+          <h3 class="dinkster-heading">Applies immediately</h3>
+          <div>
+            Log level{' '}
+            <ProductSelect
+              aria-label="Log level"
+              value={level()}
+              onChange={setLevel}
+              options={['Info', 'Warning', 'Error'].map((label) => ({
+                label,
+                value: label,
+              }))}
+            />
+          </div>
+          <div>
+            Job limit{' '}
+            <ProductNumberInput
+              ariaLabel="Job limit"
+              value={jobs()}
+              integer
+              min={1}
+              step={1}
+              onCommit={setJobs}
+            />
+          </div>
         </div>
-        <div>
-          Job limit{' '}
-          <ProductNumberInput
-            ariaLabel="Job limit"
-            value={jobs()}
-            integer
-            min={1}
-            step={1}
-            onCommit={setJobs}
-          />
+        <div class="dinkster-rule-rows">
+          <h3 class="dinkster-heading">Agent permissions</h3>
+          <div>
+            Edit documents <ProductSwitch label="Edit documents" checked={edit()} onChange={setEdit} />
+          </div>
         </div>
-        <div>
-          Machine name{' '}
-          <ProductTextInput
-            aria-label="Machine name"
-            value={name()}
-            onInput={(event) => setName(event.currentTarget.value)}
-          />
+        <div class="dinkster-rule-rows">
+          <div>
+            Machine name{' '}
+            <ProductTextInput
+              aria-label="Machine name"
+              value={name()}
+              onInput={(event) => setName(event.currentTarget.value)}
+            />
+          </div>
         </div>
-        <div>
-          FP8 <ProductSwitch label="FP8" checked={fp8()} onChange={setFp8} />
-        </div>
-      </div>
-    </Example>
+      </Example>
+    </>
   )
 }
 
@@ -458,10 +587,6 @@ export function DesignRulesGallery() {
         <strong>Detached</strong>
         <FieldExample detached />
       </Example>
-      <header>
-        <h2 class="dinkster-title">Still under review</h2>
-        <p>The window frame is approved. Painter contents are separate.</p>
-      </header>
       <EngineControls />
     </main>
   )
