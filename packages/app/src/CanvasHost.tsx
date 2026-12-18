@@ -1,5 +1,7 @@
 import { batch, createEffect, createMemo, createSignal as createSolidSignal, mapArray, on, onCleanup, onMount, Show, For, Switch, Match, untrack } from "solid-js"
 import { productGeometry } from '@dinkster/ui'
+import { currentViewMenuItem, type MenuContext, type NodeViewState } from "@dinkster/core"
+import { editorUnfoldedByDefault } from "@dinkster/canvas"
 import { assetRenditionUrl, classifyLibraryChange, fetchMediaBlob, type ExecutionLogEntry, type ExecutionState, type LookupClient, type PresenceChannel, type PresenceLinkDrag, type PreviewData } from "@dinkster/client"
 import { sceneNodeTarget, sceneValueTarget, slotSpecialization, buildScene, groupItemGeometry, GROUP_HEADER_HEIGHT, boundarySceneId, CanvasRenderer, canvasColorsForTheme, canvasTypePaintForTheme, canvasPaintTokens, createRegistryPainter, widgetValueText, defaultTokens, presentedType, sceneEndId, netNameRect, hitTest, hoveredNodeAt, InteractionController, commandForScene, linkDropDestination, placementDestination, frameInsertionGrowthCommands, frameShellInsertionCommand, boundaryFieldNode, nodesInGroup, partialExecutionButtons, splitPreviewRect, previewCaptionParts, toolboxButton, toolboxSeparator, updateSceneNodePositions, retainFrameSceneInput, memberAt, memberRemovalAt, rowSideEdges, IN_NODE_EDITORS, type Hit, type GhostLink, type PlacementGhost, type LinkDoubleClickContext, type LinkDropContext, type WireDropPin, type CompanionMap, type EditorSummaryMap, type PresenceActor, type StoredValueRow, type LayoutRow, type ReplacementSocket, type Scene, type SceneLinkEnd, type SceneNode, type ScopeHighlight, type ToolboxRow, type WheelNavigationMode, type WidgetMeasure, type NodePreview, type NodeValueContent, type OccurrenceMutationPlanner, type ButtonPaint, type ButtonPaintMap, type NodeBadge, BUTTON_CANCEL_ZONE, outputRowKey, problemBoxPlacement } from "@dinkster/canvas"
 import { resultBadge } from "./data-lens.js"
@@ -2240,6 +2242,9 @@ export function CanvasHost(props: {
   // stays here because host actions need controller/renderer closures.
   type OwnedMenuAnchor = MenuAnchor & {
     tab: Tab;
+    readonly target: MenuTarget;
+    readonly selection: MenuContext["selection"];
+    readonly sourcePath?: readonly string[];
     readonly graphId: string;
     readonly editGraphId: string;
     readonly editPath: readonly string[];
@@ -4230,6 +4235,9 @@ export function CanvasHost(props: {
       const [menuGroups, setMenuGroups] = createSolidSignal(groups);
       const vp = renderer.getViewport();
       setMenu({
+        target: ctx.target,
+        selection: ctx.selection,
+        ...(source && viewInstancePath(tab) ? { sourcePath: source.instancePath } : {}),
         x: worldX * vp.scale + vp.x,
         y: worldY * vp.scale + vp.y,
         worldX,
@@ -4534,6 +4542,19 @@ export function CanvasHost(props: {
       );
       if (invocation !== undefined) dispatchGesture(tab, invocation);
     };
+    function nodeView(node: SceneNode, inputsPanel = false): NodeViewState | undefined {
+      const tab = activeTab();
+      const painted = renderer.getScene();
+      if (!tab || painted.graphId !== currentGraphId(tab)) return undefined;
+      const doc = tab.store.doc;
+      const { graphId, nodeId, instancePath } = sceneNodeTarget(painted, node);
+      if (node.source && viewInstancePath(tab) && graphAtInstancePath(doc, instancePath)?.id !== graphId)
+        return undefined;
+      const graph = doc.graphs[graphId];
+      if (inputsPanel ? !graph?.boundary : graph?.nodes[nodeId]?.type !== node.node.type) return undefined;
+      const view = doc.view.graphs[graphId];
+      return (inputsPanel ? view?.inputsPanel : view?.nodes[nodeId]) ?? {};
+    }
     controller = editorPictureHeights = new InteractionController(
       canvasEl,
       renderer,
@@ -4683,17 +4704,7 @@ export function CanvasHost(props: {
             reportGestureRefusal([diag("warning", "command", code, message)]);
         },
         resolveWidgetDefault: effectiveWidgetDefault,
-        sectionCollapsed: (hit) => {
-          const tab = activeTab();
-          if (tab === undefined) return undefined;
-          const drawn = sceneNodeTarget(scene, hit.node);
-          const graph = tab.store.doc.view.graphs[drawn.graphId];
-          const view =
-            hit.bnode !== undefined
-              ? graph?.inputsPanel
-              : graph?.nodes[drawn.nodeId];
-          return view?.sections?.[hit.row.sectionId]?.collapsed;
-        },
+        nodeView,
         lastEditedNumberField: (node, rows) => {
           const tab = activeTab();
           if (tab === undefined) return undefined;
@@ -6521,19 +6532,18 @@ export function CanvasHost(props: {
       tab: Tab,
       selectedIds: readonly string[],
     ): void {
-      const selected = scene.nodes.filter((node) =>
-        selectedIds.includes(node.id),
-      );
+      const painted = renderer.getScene();
+      const selected = controller.minimizeTargets(painted, new Set(selectedIds));
       if (selected.length === 0) return;
       props.app.dispatchTo(
         tab,
-        commandForScene(scene, {
+        commandForScene(painted, {
           command: "view.setNodeCollapsed",
           params: {
             graphId: currentGraphId(tab),
             nodeIds: selected.map((node) => node.id),
             collapsed: toggledSelectionCollapsed(
-              selected.map((node) => node.layout.minimized === true),
+              selected.map((node) => node.collapsed),
             ),
           },
         }),
@@ -7042,11 +7052,20 @@ export function CanvasHost(props: {
       },
     };
 
-    menuInvoke = (item: MenuActionItem): void => {
+    menuInvoke = (opened: MenuActionItem): void => {
       const m = menu();
       popups.opening("menuItem");
-      if (!m || item.disabled) return;
+      if (!m || opened.disabled) return;
       if (activeTab() !== m.tab || currentGraphId(m.tab) !== m.graphId) return;
+      const item = currentViewMenuItem(opened, {
+        doc: m.tab.store.doc,
+        graphId: m.editGraphId,
+        target: m.target,
+        selection: m.selection,
+        worldX: m.worldX,
+        worldY: m.worldY,
+      }, m.sourcePath);
+      if (!item) return;
       canvasEl.focus();
       if (
         (item.id.startsWith("core.member.") ||
@@ -11585,20 +11604,18 @@ export function CanvasHost(props: {
       // no other place to open.
       if (IN_NODE_EDITORS[hit.row.viewId] !== undefined) {
         const { graphId, nodeId } = sceneNodeTarget(renderer.getScene(), hit.node);
-        const owner =
-          hit.bnode !== undefined
-            ? { inputsPanel: true }
-            : tab.store.doc.graphs[graphId]?.nodes[nodeId] !== undefined
-              ? { nodeId }
-              : undefined;
-        if (owner !== undefined) {
+        const panel = hit.bnode !== undefined;
+        const view = nodeView(hit.node, panel);
+        if (view !== undefined) {
+          const unfolded = view.editors?.[hit.row.valueKey]?.unfolded
+            ?? editorUnfoldedByDefault(hit.row, panel);
           void props.app.dispatchTo(tab, {
             command: "view.setEditorUnfolded",
             params: {
               graphId,
-              ...owner,
+              ...(panel ? { inputsPanel: true } : { nodeId }),
               valueKey: hit.row.valueKey,
-              unfolded: hit.row.unfolded !== true,
+              unfolded: !unfolded,
             },
           });
         }

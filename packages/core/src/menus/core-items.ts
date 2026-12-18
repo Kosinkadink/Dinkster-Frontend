@@ -13,12 +13,12 @@ import { isExposed } from '../format/exposed.js'
 import { isPreviewExposed } from '../format/exposed-previews.js'
 import { netViewPositions } from '../format/net-views.js'
 import { asNodeId, asPortId, occurrenceKey, samePortRef, type PortRef } from '../ids.js'
-import { subgraphDefIdOf } from '../invariants.js'
+import { graphAtInstancePath, subgraphDefIdOf } from '../invariants.js'
 import { constructsAround } from '../schema/derive-boundary.js'
 import { boundaryFieldState } from '../commands/boundary-commands.js'
 import { buildGraphConnectivity, elabOutputsOf, elaborateInterface } from '../schema/elaborate.js'
 import { t } from '../i18n/index.js'
-import type { MenuContribution, MenuContext, MenuItem } from './contract.js'
+import type { MenuActionItem, MenuContribution, MenuContext, MenuItem } from './contract.js'
 import { boundaryItems } from '../format/document.js'
 import { buttonWriteFields } from '../actions/steps.js'
 
@@ -171,7 +171,7 @@ const nodeMinimize: MenuContribution = {
   resolve(ctx) {
     if (ctx.target.kind !== 'node') return []
     const def = ctx.doc.graphs[ctx.graphId]
-    if (!def) return []
+    if (!def?.nodes[ctx.target.nodeId]) return []
     const nodeIds = targetNodeIds(ctx, ctx.target.nodeId).filter((id) => def.nodes[id])
     if (nodeIds.length === 0) return []
     const viewNodes = ctx.doc.view.graphs[ctx.graphId]?.nodes ?? {}
@@ -889,12 +889,14 @@ const lineToggle: MenuContribution = {
     const target = ctx.target
     const line = target.kind === 'line' ? target : target.kind === 'widget' ? target.line : undefined
     if (line === undefined || !('nodeId' in target)) return []
+    if (!ctx.doc.graphs[ctx.graphId]?.nodes[target.nodeId]) return []
+    const folded = ctx.doc.view.graphs[ctx.graphId]?.nodes[target.nodeId]?.lines?.[line.key]?.folded ?? true
     return [{
       id: 'core.line.toggle',
-      label: line.folded ? 'Unfold line' : 'Fold line',
+      label: folded ? 'Unfold line' : 'Fold line',
       action: { kind: 'command', invocation: {
         command: 'view.setLineFolded',
-        params: { graphId: ctx.graphId, nodeId: target.nodeId, lineKey: line.key, folded: !line.folded },
+        params: { graphId: ctx.graphId, nodeId: target.nodeId, lineKey: line.key, folded: !folded },
       } },
     }]
   },
@@ -907,20 +909,44 @@ const sectionToggle: MenuContribution = {
   resolve(ctx) {
     if (ctx.target.kind !== 'section') return []
     const t = ctx.target
+    const graph = ctx.doc.graphs[ctx.graphId]
+    if (t.inputsPanel ? !graph?.boundary : !graph?.nodes[t.nodeId]) return []
+    const view = ctx.doc.view.graphs[ctx.graphId]
+    const owner = t.inputsPanel ? view?.inputsPanel : view?.nodes[t.nodeId]
+    let collapsed = owner?.sections?.[t.sectionId]?.collapsed ?? t.collapsedByDefault
+    if (collapsed === undefined) {
+      const node = graph?.nodes[t.nodeId]
+      const schema = node && ctx.resolve?.(node.type)
+      const section = node && schema && elaborateInterface(schema, node).items
+        .find(item => item.kind === 'section' && item.spec.id === t.sectionId)
+      collapsed = section?.kind === 'section' && section.spec.collapsedByDefault === true
+    }
     return [
       {
         id: 'core.section.toggle',
-        label: t.collapsed ? 'Expand section' : 'Collapse section',
+        label: collapsed ? 'Expand section' : 'Collapse section',
         action: {
           kind: 'command',
           invocation: {
             command: 'view.setSectionCollapsed',
-            params: { graphId: ctx.graphId, nodeId: t.nodeId, sectionId: t.sectionId, collapsed: !t.collapsed },
+            params: { graphId: ctx.graphId, ...(t.inputsPanel ? { inputsPanel: true } : { nodeId: t.nodeId }),
+              sectionId: t.sectionId, collapsed: !collapsed },
           },
         },
       },
     ]
   },
+}
+
+/** Keep the menu's original target and selection, but reverse the state accepted at invocation. */
+export function currentViewMenuItem(
+  item: MenuActionItem, ctx: MenuContext, sourcePath?: readonly string[],
+): MenuActionItem | undefined {
+  const toggle = [nodeMinimize, lineToggle, sectionToggle].find(entry => entry.id === item.id)
+  if (!toggle) return item
+  if (sourcePath && graphAtInstancePath(ctx.doc, sourcePath)?.id !== ctx.graphId) return undefined
+  const current = toggle.resolve(ctx)[0]
+  return current?.action === undefined ? undefined : current
 }
 
 /**
