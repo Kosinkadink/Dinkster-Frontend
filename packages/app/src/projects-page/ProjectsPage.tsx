@@ -136,10 +136,10 @@ import {
 import { desktopBridge } from "../desktop-bridge.js";
 import { ProjectAccountLink } from "../ProjectAccountLink.js";
 import {
-  dataCurrent,
   dataRead,
   dataChanged,
   invalidateProjectsStore,
+  projectAvailabilityRead,
   watchData,
 } from "../data-invalidation.js";
 import {
@@ -1385,10 +1385,19 @@ export function ProjectsView(props: {
           { shared: true, retainOnFailure: false },
         );
       });
-      const refresh = () => page.load(request(), { loading: false });
+      const refresh = (explicit = true) => {
+        if (explicit && kind === "outputs") {
+          const identity = authority();
+          dataChanged(identity.owner, [domain], {
+            params: [id, identity.key, kind],
+            notify: false,
+          });
+        }
+        return page.load(request(), { loading: false });
+      };
       createEffect(
-        on([request, () => props.shell.recovery?.revision()], () => {
-          void refresh();
+        on([request, () => props.shell.recovery?.revision()], (_, previous) => {
+          void refresh(previous !== undefined);
         }),
       );
       const value = () => {
@@ -1412,16 +1421,18 @@ export function ProjectsView(props: {
     const availability = createPageLoad<readonly AssetAvailability[]>();
     const availabilityRead = createMemo(() => {
       const outputs = outputPage.value();
-      if (!outputs?.length) return async () => [];
+      if (!outputs) return async () => [];
       const digests = [
         ...new Set(outputs.map(({ asset }) => asset.digest)),
       ].sort();
       const current = source();
       const identity = authority();
-      const request = dataRead(
+      const request = projectAvailabilityRead(
         identity.owner,
-        "project-availability",
-        [id, identity.key, "local", digests],
+        id,
+        identity.key,
+        digests,
+        outputPage.pending(),
         async () => {
           try {
             return await read(() => current.outputAvailability(digests));
@@ -1432,10 +1443,8 @@ export function ProjectsView(props: {
             );
           }
         },
-        { versioned: true, retainOnFailure: false },
       );
-      // Paint known files immediately, but never check a superseded output list.
-      return outputPage.pending() && !dataCurrent(request) ? async () => [] : request;
+      return request ?? (async () => []);
     });
     const availabilityPage = {
       ...availability,

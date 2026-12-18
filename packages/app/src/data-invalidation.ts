@@ -373,8 +373,15 @@ export function invalidateStoreDomains(
   invalidateStoreKeys(
     dataStoreOwner(target),
     (key) => {
-      const domain = parseStoreDomain(key);
-      return domain !== undefined && domainSet.has(domain) &&
+      const parsed = parseStoreKey(key);
+      if (!parsed) return false;
+      const [domain, project, principal] = parsed;
+      // An explicit output refresh also checks for lost files without a mount event.
+      if (domain === "project-availability" && domainSet.has("project-detail")) {
+        const params = options?.params;
+        if (!params || (params[0] === project && params[1] === principal && params[2] === "outputs")) return true;
+      }
+      return domainSet.has(domain) &&
         (options?.params === undefined || key === storeKey(domain, ...options.params));
     },
     options,
@@ -564,9 +571,30 @@ export function dataRead<T>(
     : Object.assign(held, { live: true as const });
 }
 
-/** Whether a versioned read can paint immediately without starting a request. */
-export function dataCurrent({ retained }: { readonly retained: PageReadKey }): boolean {
-  return defaultResourceStore.getEntry(retained.owner, retained.key)?.valid === true;
+/** Keep one local output set per project and principal, including across page switches. */
+export function projectAvailabilityRead<T>(
+  target: StoreTarget,
+  project: string,
+  principal: string,
+  digests: readonly string[],
+  pending: boolean,
+  read: () => Promise<T>,
+) {
+  const request = dataRead(target, "project-availability", [project, principal, "local", digests], read, {
+    versioned: true, retainOnFailure: false,
+  });
+  const { owner, key } = request.retained;
+  const existing = defaultResourceStore.getEntry(owner, key);
+  // A retained output list can paint a valid answer but cannot retire a newer set.
+  if (pending) return existing?.valid ? request : undefined;
+  if (!existing) {
+    invalidateStoreKeys(owner, (other) => {
+      const parsed = parseStoreKey(other);
+      return parsed?.[0] === "project-availability" && parsed[1] === project &&
+        parsed[2] === principal && parsed[3] === "local";
+    }, { dropValues: true, notify: false });
+  }
+  return digests.length ? request : undefined;
 }
 
 /** A save or other local write made these kinds of data old. */

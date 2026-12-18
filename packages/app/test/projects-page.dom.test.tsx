@@ -2235,6 +2235,7 @@ it("shows the opening line on the opening row and cancels through the shell", as
 
 it("shares local checks only for the current project's digests and rejects late mount answers", async () => {
   const {
+    dataChanged,
     invalidateOnMountsChanged,
     invalidateProjectsStore,
     invalidateOnLibraryChanged,
@@ -2307,8 +2308,24 @@ it("shares local checks only for the current project's digests and rejects late 
     invalidateProjectsStore(owner, "p-film");
     await settle();
     expect(tile()?.disabled).toBe(false);
+    // A warm switch can discover a new list without a library event. Returning
+    // to the old set must not resurrect the old files' availability.
+    await switchTo("Bookshop");
+    files = ["a"];
+    await switchTo("Film");
+    await switchTo("Bookshop");
     missing = true;
+    files = ["a", "c"];
+    await switchTo("Film");
+    expect(tile()?.textContent).toContain("File missing");
+    missing = false;
     invalidateOnConnectionLifecycle(owner, "reconnect");
+    await settle();
+    expect(tile()?.disabled).toBe(false);
+    missing = true;
+    dataChanged(owner, ["project-detail"], {
+      params: ["p-film", "0", "outputs"],
+    });
     await settle();
     expect(tile()?.textContent).toContain("File missing");
     check.mockRejectedValueOnce(
@@ -2322,7 +2339,7 @@ it("shares local checks only for the current project's digests and rejects late 
     invalidateOnLibraryChanged(owner, ["observation"]);
     await settle();
     expect(tile()).toBeNull();
-    expect(check).toHaveBeenCalledTimes(6);
+    expect(check).toHaveBeenCalledTimes(9);
   } finally {
     dispose();
   }
