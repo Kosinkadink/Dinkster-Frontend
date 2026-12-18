@@ -278,36 +278,23 @@ export class ResourceStore {
           if (current.answer === undefined) {
             throw new Error('Conditional read answered not-modified without a held value')
           }
-          if (active) {
+          if (unmodifiedGeneration) {
             if (outcome.etag !== undefined) current.etag = outcome.etag
             if (outcome.version !== undefined) current.version = outcome.version
-            if (unmodifiedGeneration) current.valid = true
+            current.valid = true
           }
           return current.answer.value as T
         }
         const nextValue = keepResourceEqual(current.answer?.value, outcome.value) as T
-        if (active && complete?.(nextValue) !== false) {
+        if (unmodifiedGeneration && complete?.(nextValue) !== false) {
           current.answer = { value: nextValue }
           current.etag = outcome.etag
           current.version = outcome.version
           current.retainOnFailure = true
-          if (unmodifiedGeneration) current.valid = true
+          current.valid = true
         }
         return nextValue
-      })().finally(() => {
-        if (current.pending === pending) {
-          delete current.pending
-          delete current.pendingGeneration
-          if (current.refreshAfterPending === true) {
-            delete current.refreshAfterPending
-            if (this.retained.get(owner)?.get(key) === current) {
-              current.generation += 1
-              current.valid = false
-              this.notifyWatchers(owner, key)
-            }
-          }
-        }
-      })
+      })().finally(() => this.finishRead(owner, key, current, pending))
       current.pending = pending
       current.pendingGeneration = startGeneration
       return pending
@@ -317,6 +304,23 @@ export class ResourceStore {
       versioned: true as const,
       ...(complete === undefined ? {} : { complete }),
     })
+  }
+
+  private finishRead(
+    owner: object,
+    key: string,
+    entry: RetainedResourceEntry,
+    pending: Promise<unknown>,
+  ) {
+    if (entry.pending !== pending) return
+    delete entry.pending
+    delete entry.pendingGeneration
+    if (entry.refreshAfterPending && this.getEntry(owner, key) === entry) {
+      delete entry.refreshAfterPending
+      entry.generation += 1
+      entry.valid = false
+      this.notifyWatchers(owner, key)
+    }
   }
 
   sharedRead<T>(
@@ -330,20 +334,22 @@ export class ResourceStore {
         const entry = this.ensureEntry(owner, key)
         entry.retainOnFailure = true
         if (entry.pending) return entry.pending as Promise<T>
-        const current = entry
         const pending = read()
+        const finish = () => this.finishRead(owner, key, entry, pending)
         void pending.then(
           (value) => {
-            if (this.retained.get(owner)?.get(key) === current && complete?.(value) !== false) {
+            if (
+              entry.pending === pending &&
+              this.getEntry(owner, key) === entry &&
+              complete?.(value) !== false
+            ) {
               this.retainValue({ owner, key }, value)
             }
-            if (current.pending === pending) delete current.pending
+            finish()
           },
-          () => {
-            if (current.pending === pending) delete current.pending
-          },
+          finish,
         )
-        current.pending = pending
+        entry.pending = pending
         return pending
       }),
       complete === undefined ? {} : { complete },

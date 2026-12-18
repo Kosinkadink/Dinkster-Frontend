@@ -9,7 +9,7 @@ import {
   classifyLibraryChange,
   type DinksterConnection,
 } from "@dinkster/client";
-import { createSignal, type ReadonlySignal, type Signal } from "@dinkster/core";
+import { createSignal, defaultResourceStore, type ReadonlySignal, type Signal } from "@dinkster/core";
 import {
   invalidatePageReads,
   invalidateStoreKeys,
@@ -95,6 +95,12 @@ const DATA_DOMAINS = {
   },
   project: {
     on: ["reconnect", "home-restart", "library-authority", "library-projects"],
+  },
+  "project-detail": {
+    on: ["reconnect", "home-restart", "engine-ready", "library-authority", "library-view", "library-additions"],
+  },
+  "project-availability": {
+    on: ["reconnect", "home-restart", "engine-ready", "mounts", "mounts-progress", "library-authority", "library-additions"],
   },
   // Added files change what each folder holds, not who may read it.
   mounts: {
@@ -331,16 +337,20 @@ export function storeKey(
   return JSON.stringify([domain, ...params]);
 }
 
-export function parseStoreDomain(key: string): StoreDomain | undefined {
+function parseStoreKey(key: string): [StoreDomain, ...unknown[]] | undefined {
   if (!key.startsWith('["')) return undefined;
   try {
     const parsed: unknown = JSON.parse(key);
     return Array.isArray(parsed) && typeof parsed[0] === "string"
-      ? (parsed[0] as StoreDomain)
+      ? (parsed as [StoreDomain, ...unknown[]])
       : undefined;
   } catch {
     return undefined;
   }
+}
+
+export function parseStoreDomain(key: string): StoreDomain | undefined {
+  return parseStoreKey(key)?.[0];
 }
 
 interface DataChangeOptions {
@@ -363,8 +373,15 @@ export function invalidateStoreDomains(
   invalidateStoreKeys(
     dataStoreOwner(target),
     (key) => {
-      const domain = parseStoreDomain(key);
-      return domain !== undefined && domainSet.has(domain) &&
+      const parsed = parseStoreKey(key);
+      if (!parsed) return false;
+      const [domain, project, principal] = parsed;
+      // An explicit output refresh also checks for lost files without a mount event.
+      if (domain === "project-availability" && domainSet.has("project-detail")) {
+        const params = options?.params;
+        if (!params || (params[0] === project && params[1] === principal && params[2] === "outputs")) return true;
+      }
+      return domainSet.has(domain) &&
         (options?.params === undefined || key === storeKey(domain, ...options.params));
     },
     options,
@@ -489,14 +506,16 @@ export function invalidateProjectsStore(
   target: StoreTarget | string,
   projectId?: string,
 ): void {
+  const scoped: StoreDomain[] = ["project", "project-detail", "project-availability"];
   if (projectId === undefined) {
-    invalidateStoreDomains(target, ["projects", "project"]);
+    invalidateStoreDomains(target, ["projects", ...scoped]);
     return;
   }
-  const exactKey = storeKey("project", projectId);
   invalidateStoreKeys(dataStoreOwner(target), (key) => {
-    const domain = parseStoreDomain(key);
-    return domain === "projects" || key === exactKey;
+    const parsed = parseStoreKey(key);
+    if (!parsed) return false;
+    const [domain, id] = parsed;
+    return domain === "projects" || (scoped.includes(domain) && id === projectId);
   });
 }
 
@@ -550,6 +569,32 @@ export function dataRead<T>(
   return options?.live === false
     ? held
     : Object.assign(held, { live: true as const });
+}
+
+/** Keep one local output set per project and principal, including across page switches. */
+export function projectAvailabilityRead<T>(
+  target: StoreTarget,
+  project: string,
+  principal: string,
+  digests: readonly string[],
+  pending: boolean,
+  read: () => Promise<T>,
+) {
+  const request = dataRead(target, "project-availability", [project, principal, "local", digests], read, {
+    versioned: true, retainOnFailure: false,
+  });
+  const { owner, key } = request.retained;
+  const existing = defaultResourceStore.getEntry(owner, key);
+  // A retained output list can paint a valid answer but cannot retire a newer set.
+  if (pending) return existing?.valid ? request : undefined;
+  if (!existing) {
+    invalidateStoreKeys(owner, (other) => {
+      const parsed = parseStoreKey(other);
+      return parsed?.[0] === "project-availability" && parsed[1] === project &&
+        parsed[2] === principal && parsed[3] === "local";
+    }, { dropValues: true, notify: false });
+  }
+  return digests.length ? request : undefined;
 }
 
 /** A save or other local write made these kinds of data old. */

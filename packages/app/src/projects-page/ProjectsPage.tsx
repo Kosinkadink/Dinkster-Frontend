@@ -136,9 +136,10 @@ import {
 import { desktopBridge } from "../desktop-bridge.js";
 import { ProjectAccountLink } from "../ProjectAccountLink.js";
 import {
-  attachConnectionInvalidation,
   dataRead,
   dataChanged,
+  invalidateProjectsStore,
+  projectAvailabilityRead,
   watchData,
 } from "../data-invalidation.js";
 import {
@@ -392,20 +393,20 @@ export function processSource(
     projectsRead: () => engineProjectsRead(connection),
     registerProject: (id, name, creation) =>
       connection.registerProject(id, name, creation).finally(() => {
-        dataChanged(connection, "projects", "project");
+        invalidateProjectsStore(connection, id);
       }),
     renameProject: (project, name) =>
       connection
         .renameProject(project.id, name, project.revision)
         .finally(() => {
-          dataChanged(connection, "projects", "project");
+          invalidateProjectsStore(connection, project.id);
         }),
     projectRemoval: (project) => connection.projectRemoval(project.id),
     deleteProject: (project, folders) =>
       connection
         .deleteProject(project.id, project.revision, folders)
         .finally(() => {
-          dataChanged(connection, "projects", "project");
+          invalidateProjectsStore(connection, project.id);
         }),
     async projectInstallation(project) {
       return (await readProjectInstallation(project))?.root ?? null;
@@ -415,7 +416,8 @@ export function processSource(
         root,
         revision: project.revision,
       });
-      dataChanged(connection, "projects", "project", "installations");
+      invalidateProjectsStore(connection, project.id);
+      dataChanged(connection, "installations");
       return engineProjectRead(connection, project.id)();
     },
     needs: (project) => connection.projectNeeds(project),
@@ -1125,6 +1127,7 @@ export function ProjectsView(props: {
     on(
       () => props.shell.recovery?.revision(),
       () => {
+        invalidateProjectsStore(source().readIdentity?.().owner ?? source());
         void rereadPage();
       },
       { defer: true },
@@ -1347,7 +1350,12 @@ export function ProjectsView(props: {
   };
 
   const detail = (project: () => LibraryProject) => {
-    const refreshers: (() => Promise<void>)[] = [];
+    const id = project().id;
+    const authority = createMemo(() => {
+      readIdentity()();
+      const current = source();
+      return current.readIdentity?.() ?? { owner: current, key: "" };
+    });
     const [documentPages, setDocumentPages] = createSignal<
       (ReturnType<typeof createPageLoad<WorkflowDocument | undefined>> & {
         refresh: () => Promise<void>;
@@ -1357,20 +1365,16 @@ export function ProjectsView(props: {
       kind: string,
       work: (current: ProjectsSource, id: string) => Promise<T>,
       failed: string,
+      domain: "project" | "project-detail" = "project-detail",
     ) => {
       const page = createPageLoad<T>();
       const request = createMemo(() => {
-        readIdentity()();
         const current = source();
-        const identity = current.readIdentity?.() ?? {
-          owner: current,
-          key: "",
-        };
-        const id = project().id;
+        const identity = authority();
         return dataRead(
           identity.owner,
-          "project",
-          ["detail", identity.key, id, kind],
+          domain,
+          [id, identity.key, kind],
           async () => {
             try {
               return await read(() => work(current, id));
@@ -1378,20 +1382,31 @@ export function ProjectsView(props: {
               throw pageLoadFailure(error, message(failed));
             }
           },
-          { live: false },
+          { shared: true, retainOnFailure: false },
         );
       });
-      const refresh = () => page.load(request(), { loading: false });
-      refreshers.push(refresh);
-      onCleanup(() => {
-        refreshers.splice(refreshers.indexOf(refresh), 1);
-      });
+      const refresh = (explicit = true) => {
+        if (explicit && kind === "outputs") {
+          const identity = authority();
+          dataChanged(identity.owner, [domain], {
+            params: [id, identity.key, kind],
+            notify: false,
+          });
+        }
+        return page.load(request(), { loading: false });
+      };
       createEffect(
-        on(request, () => {
-          void refresh();
+        on([request, () => props.shell.recovery?.revision()], (_, previous) => {
+          void refresh(previous !== undefined);
         }),
       );
-      return { ...page, refresh };
+      const value = () => {
+        const error = page.error();
+        return error instanceof PageLoadError && !error.retryable
+          ? undefined
+          : page.value();
+      };
+      return { ...page, value, refresh };
     };
     const workflowPage = detailPage(
       "workflows",
@@ -1403,23 +1418,43 @@ export function ProjectsView(props: {
       (current, id) => current.listOutputs(id, OUTPUT_LIMIT),
       "projects.outputs.unreadable",
     );
-    const availabilityPage = detailPage(
-      "output-availability",
-      (current) =>
-        current.outputAvailability(
-          outputPage.value()?.map(({ asset }) => asset.digest) ?? [],
-        ),
-      "projects.outputs.availabilityFailed",
-    );
-    createEffect(
-      on(
-        () => outputPage.value(),
-        () => {
-          void availabilityPage.refresh();
+    const availability = createPageLoad<readonly AssetAvailability[]>();
+    const availabilityRead = createMemo(() => {
+      const outputs = outputPage.value();
+      if (!outputs) return async () => [];
+      const digests = [
+        ...new Set(outputs.map(({ asset }) => asset.digest)),
+      ].sort();
+      const current = source();
+      const identity = authority();
+      const request = projectAvailabilityRead(
+        identity.owner,
+        id,
+        identity.key,
+        digests,
+        outputPage.pending(),
+        async () => {
+          try {
+            return await read(() => current.outputAvailability(digests));
+          } catch (error) {
+            throw pageLoadFailure(
+              error,
+              message("projects.outputs.availabilityFailed"),
+            );
+          }
         },
-        { defer: true },
-      ),
-    );
+      );
+      return request ?? (async () => []);
+    });
+    const availabilityPage = {
+      ...availability,
+      refresh: () =>
+        availability.load(availabilityRead(), {
+          loading: false,
+          retainValue: false,
+        }),
+    };
+    createEffect(on(availabilityRead, () => void availabilityPage.refresh()));
     const outputAvailability = createMemo(
       () =>
         new Map(
@@ -1442,6 +1477,7 @@ export function ProjectsView(props: {
       "installation",
       (current, id) => current.projectInstallation(id),
       "projects.facts.installationsReadFailed",
+      "project",
     );
     const installationDefinitionsKey = createMemo<string | undefined>(() => {
       const found = installations();
@@ -1522,10 +1558,6 @@ export function ProjectsView(props: {
       return customDefinitionsPage.load(next.read, { loading: false });
     };
     const refreshDefinitions = () => loadDefinitions(true);
-    refreshers.push(refreshDefinitions);
-    onCleanup(() => {
-      refreshers.splice(refreshers.indexOf(refreshDefinitions), 1);
-    });
     createEffect(
       on(definitionsRequest, (next) => {
         if (next !== undefined) void loadDefinitions(false);
@@ -1550,7 +1582,7 @@ export function ProjectsView(props: {
       on(
         () => props.shell.recovery?.revision(),
         () => {
-          for (const work of refreshers) void work();
+          void refreshDefinitions();
         },
         { defer: true },
       ),
@@ -2023,6 +2055,7 @@ export function ProjectsView(props: {
                       `document:${workflow.digest}`,
                       (current) => current.workflowDocument(workflow.digest),
                       "projects.workflows.unreadable",
+                      "project",
                     );
                     setDocumentPages((pages) => [...pages, documentPage]);
                     onCleanup(() =>
