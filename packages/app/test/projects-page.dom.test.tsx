@@ -2233,6 +2233,101 @@ it("shows the opening line on the opening row and cancels through the shell", as
   expect(navigation.cancelOpening).toHaveBeenCalledOnce();
 });
 
+it("shares local checks only for the current project's digests and rejects late mount answers", async () => {
+  const {
+    invalidateOnMountsChanged,
+    invalidateProjectsStore,
+    invalidateOnLibraryChanged,
+    invalidateOnConnectionLifecycle,
+  } = await import("../src/data-invalidation.js");
+  const owner = {};
+  const base = source(projects);
+  const [output] = await base.listOutputs("p-valley", 1);
+  let files = ["b", "a"];
+  let missing = false;
+  let release!: () => void;
+  let held: Promise<void> | undefined = new Promise((resolve) => {
+    release = resolve;
+  });
+  const check = vi.fn(async (digests: readonly string[]) => {
+    const status = missing ? ("missing" as const) : ("available" as const);
+    await held;
+    return digests.map((digest) => ({ digest, status }));
+  });
+  const data: ProjectsSource = {
+    ...base,
+    readIdentity: () => ({ owner, key: String(testRevision.get()) }),
+    listOutputs: async (id) =>
+      id === "p-film"
+        ? files.map((digest) => ({
+            ...output!,
+            asset: { ...output!.asset, name: `${digest}.png`, digest },
+          }))
+        : [],
+    outputAvailability: check,
+  };
+  const dispose = render(
+    () => <ProjectsView shell={shell()} source={data} />,
+    document.body,
+  );
+  const switchTo = async (name: string) => {
+    [...document.querySelectorAll<HTMLElement>('[role="option"]')]
+      .find((row) => row.textContent?.startsWith(name))!
+      .click();
+    await settle();
+  };
+  const tile = () =>
+    document.querySelector<HTMLButtonElement>('[aria-label="a.png"]');
+  try {
+    await settle();
+    await switchTo("Bookshop");
+    files.reverse();
+    await switchTo("Film");
+    expect(check.mock.calls).toEqual([[["a", "b"]]]);
+    held = undefined;
+    missing = true;
+    invalidateOnMountsChanged(owner, false);
+    await settle();
+    expect(tile()?.textContent).toContain("File missing");
+    release();
+    await settle();
+    await switchTo("Bookshop");
+    await switchTo("Film");
+    expect(tile()?.textContent).toContain("File missing");
+    invalidateProjectsStore(owner, "p-bookshop");
+    invalidateOnLibraryChanged(owner, ["workflow"]);
+    await settle();
+    expect(check).toHaveBeenCalledTimes(2);
+    files = ["a", "c"];
+    invalidateOnLibraryChanged(owner, ["observation"]);
+    await settle();
+    expect(check).toHaveBeenCalledTimes(3);
+    expect(check).toHaveBeenLastCalledWith(["a", "c"]);
+    missing = false;
+    invalidateProjectsStore(owner, "p-film");
+    await settle();
+    expect(tile()?.disabled).toBe(false);
+    missing = true;
+    invalidateOnConnectionLifecycle(owner, "reconnect");
+    await settle();
+    expect(tile()?.textContent).toContain("File missing");
+    check.mockRejectedValueOnce(
+      new RequestFailure("GET", "/api/assets/availability", 403, "Forbidden"),
+    );
+    bumpRevision();
+    await settle();
+    expect(tile()?.disabled).toBe(true);
+    expect(tile()?.textContent).not.toContain("File missing");
+    files = [];
+    invalidateOnLibraryChanged(owner, ["observation"]);
+    await settle();
+    expect(tile()).toBeNull();
+    expect(check).toHaveBeenCalledTimes(6);
+  } finally {
+    dispose();
+  }
+});
+
 it("loads Default details and distinguishes missing output bytes from installation and preview failures", async () => {
   let finishAccount!: (response: Response) => void;
   let finishNeeds!: (response: Response) => void;

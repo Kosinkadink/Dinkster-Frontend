@@ -9,7 +9,7 @@ import {
   classifyLibraryChange,
   type DinksterConnection,
 } from "@dinkster/client";
-import { createSignal, type ReadonlySignal, type Signal } from "@dinkster/core";
+import { createSignal, defaultResourceStore, type ReadonlySignal, type Signal } from "@dinkster/core";
 import {
   invalidatePageReads,
   invalidateStoreKeys,
@@ -95,6 +95,12 @@ const DATA_DOMAINS = {
   },
   project: {
     on: ["reconnect", "home-restart", "library-authority", "library-projects"],
+  },
+  "project-detail": {
+    on: ["reconnect", "home-restart", "engine-ready", "library-authority", "library-view", "library-additions"],
+  },
+  "project-availability": {
+    on: ["reconnect", "home-restart", "engine-ready", "mounts", "mounts-progress", "library-authority", "library-additions"],
   },
   // Added files change what each folder holds, not who may read it.
   mounts: {
@@ -331,16 +337,20 @@ export function storeKey(
   return JSON.stringify([domain, ...params]);
 }
 
-export function parseStoreDomain(key: string): StoreDomain | undefined {
+function parseStoreKey(key: string): [StoreDomain, ...unknown[]] | undefined {
   if (!key.startsWith('["')) return undefined;
   try {
     const parsed: unknown = JSON.parse(key);
     return Array.isArray(parsed) && typeof parsed[0] === "string"
-      ? (parsed[0] as StoreDomain)
+      ? (parsed as [StoreDomain, ...unknown[]])
       : undefined;
   } catch {
     return undefined;
   }
+}
+
+export function parseStoreDomain(key: string): StoreDomain | undefined {
+  return parseStoreKey(key)?.[0];
 }
 
 interface DataChangeOptions {
@@ -489,14 +499,16 @@ export function invalidateProjectsStore(
   target: StoreTarget | string,
   projectId?: string,
 ): void {
+  const scoped: StoreDomain[] = ["project", "project-detail", "project-availability"];
   if (projectId === undefined) {
-    invalidateStoreDomains(target, ["projects", "project"]);
+    invalidateStoreDomains(target, ["projects", ...scoped]);
     return;
   }
-  const exactKey = storeKey("project", projectId);
   invalidateStoreKeys(dataStoreOwner(target), (key) => {
-    const domain = parseStoreDomain(key);
-    return domain === "projects" || key === exactKey;
+    const parsed = parseStoreKey(key);
+    if (!parsed) return false;
+    const [domain, id] = parsed;
+    return domain === "projects" || (scoped.includes(domain) && id === projectId);
   });
 }
 
@@ -550,6 +562,11 @@ export function dataRead<T>(
   return options?.live === false
     ? held
     : Object.assign(held, { live: true as const });
+}
+
+/** Whether a versioned read can paint immediately without starting a request. */
+export function dataCurrent({ retained }: { readonly retained: PageReadKey }): boolean {
+  return defaultResourceStore.getEntry(retained.owner, retained.key)?.valid === true;
 }
 
 /** A save or other local write made these kinds of data old. */
