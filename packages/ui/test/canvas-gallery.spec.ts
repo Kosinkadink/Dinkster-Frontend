@@ -1823,18 +1823,15 @@ for (const theme of ['dark'] as const) {
             .boundingBox()
           expect(actions!.y).toBe(text!.y)
         }
-        // The settings examples focus a row below the fold; sticky chrome
-        // must not cover the canvas in the full-section capture.
-        const chrome =
-          id === 'problem-box'
-            ? await page.addStyleTag({
-                content: '.dinkster-topbar { visibility: hidden; }',
-              })
-            : undefined
+        // Full-section captures exclude sticky navigation, which can cover
+        // content depending on the scroll position when the capture starts.
+        const chrome = await page.addStyleTag({
+          content: '.dinkster-topbar { visibility: hidden; }',
+        })
         await expect(section).toHaveScreenshot(
           `${id}${input && input.id !== 'float' ? `-${input.id}` : ''}-${theme}.png`,
         )
-        await chrome?.evaluate((element) =>
+        await chrome.evaluate((element) =>
           element.parentNode?.removeChild(element),
         )
         if (id === 'run-editable' || id === 'run-frozen') {
