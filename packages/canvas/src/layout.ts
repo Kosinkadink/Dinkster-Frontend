@@ -1741,6 +1741,11 @@ export function layoutNode(
       hold(chain)
       if (isHidden(chain)) continue
       const measured = widgetMeasure(item.widget) ?? { viewId: 'core.unknown', rows: 1 }
+      // A file's video preview already plays and steps the edited window.
+      // Keep the editor in elaboration so media tracing still applies its edits.
+      if (measured.viewId === 'core.videoFrames' && items.some(output => output.kind === 'output' &&
+          output.spec.preview && output.spec.represents?.rendition === 'video' &&
+          output.spec.represents.input === item.parts.reads['video'])) continue
       // The compact view shows the one row the editor writes, when it writes exactly one.
       const written = Object.values(item.parts.writes)
       const mapped = saveTargetInputs.get(item.id)
