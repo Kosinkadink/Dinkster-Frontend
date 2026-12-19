@@ -520,8 +520,8 @@ const hasInlineScalar = (v: unknown): boolean => {
 }
 
 export function peekCandidatesFor(args: {
-  /** Companion sources of the CURRENT graph (deriveCompanions output). */
-  readonly sources: CompanionSourceMap
+  /** Current graph's companion sources only when producer fallback is eligible. */
+  readonly sources: CompanionSourceMap | undefined
   /** Bound execution's per-node progress (runtime node id keyed). */
   readonly execNodes: Readonly<Record<string, NodeProgress>> | undefined
   /** Bound execution's hydrated job-result outputs (target nodes only). */
@@ -567,7 +567,7 @@ export function peekCandidatesFor(args: {
 
   // Producer fallback: inputs driven by nodes that DID run in this execution.
   const seen = new Set<string>()
-  const ports = args.sources.get(nodeId)
+  const ports = args.sources?.get(nodeId)
   if (!ports) return out
   for (const [, source] of [...ports.entries()].sort(([a], [b]) => a.localeCompare(b))) {
     if (source.kind !== 'producer') continue
