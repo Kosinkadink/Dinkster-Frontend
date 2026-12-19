@@ -130,6 +130,7 @@ export const ERROR_BADGE: NodeBadge = { id: 'core.error', glyph: 'Error', icon: 
  */
 export const executionErrorBadge = (count: number): NodeBadge => ({
   ...ERROR_BADGE,
+  count,
   glyph: count > 1 ? `Error ${count}` : 'Error',
 })
 /**
@@ -222,6 +223,7 @@ export const problemBadge = (base: NodeBadge, count: number): NodeBadge => {
   if (badge === undefined) {
     badge = Object.freeze({
       ...base,
+      count,
       glyph: base.id === 'core.problem.warning' ? t('nodeBadge.warning', { count })
         : count > 1 ? `${base.glyph} ${count}` : base.glyph,
     })

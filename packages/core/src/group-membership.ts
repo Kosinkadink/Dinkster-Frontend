@@ -14,6 +14,15 @@ export interface GroupItemGeometry {
   readonly height: number
 }
 
+export function enclosingGroupBounds(box: Pick<GroupItemGeometry, 'x' | 'y' | 'width' | 'height'>) {
+  const pad = 20
+  const headroom = 30
+  return {
+    x: Math.round(box.x - pad), y: Math.round(box.y - pad - headroom),
+    width: Math.round(box.width + pad * 2), height: Math.round(box.height + pad * 2 + headroom),
+  }
+}
+
 export interface GroupGeometryRequest {
   readonly nodes?: ReadonlySet<string>
   readonly reroutes?: ReadonlySet<string>
