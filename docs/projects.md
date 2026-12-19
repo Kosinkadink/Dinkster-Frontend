@@ -2,8 +2,8 @@
 
 A project is a named scope that binds together backend connections, open
 documents, shell layout, and project-scoped settings. Each window belongs to
-exactly one project; several windows may share one project and stay in sync,
-while windows on different projects are fully isolated from each other.
+exactly one project. Desktop windows can share live workflows. Opening the same
+project twice in a browser gives each editor its own tabs and drafts.
 
 ## Using projects
 
@@ -34,9 +34,19 @@ keeps its existing controls and layout.
 Per-project state: open workflow tabs and their drafts, the write-ahead
 workspace operation journal, backend connections, collaboration session
 memberships, shell layout (panel placement, rail visibility, region sizes),
-and the shared workflow authority. Windows sharing a project converge on one
-SharedWorker tab authority; each project gets its own worker, broadcast
-channels, and web locks, so cross-project state can never bleed.
+and the workflow authority. Desktop windows sharing a project converge on one
+SharedWorker tab authority. Browser editors lease separate recovery slots, even
+when duplicating a tab. A reload uses the same slot when available. Each
+project has its own slots, so reopening different projects in a different
+order does not hide their drafts. When Web Locks are unavailable, a live
+IndexedDB connection reserves each slot. The browser releases it when the
+editor closes or crashes.
+
+After a crash, reopen the project in the same browser profile at the same
+address. If you had several editors, open the project once for each one,
+keeping the others open. Each gets a different available journal. Check the
+restored edits and save them before closing. Do not clear site data: that
+would erase the journals. Only edits already written to storage can return.
 
 The engine library owns the shared project registry. Non-layout settings,
 keybindings and desktop engine management remain independent of the window scope.
@@ -61,7 +71,7 @@ The default project keeps the legacy unprefixed storage keys and rendezvous
 names, so existing user state becomes the default project with no migration.
 Other projects prefix their storage keys with `dinkster.p.<id>.` and suffix
 their SharedWorker, BroadcastChannel, and Web Lock names with the project id.
-A window's project is carried in its URL (`dinksterProject`); workflow pop-outs
+A window's project is carried in its URL (`dinksterProject`); Desktop workflow pop-outs
 and panel windows inherit the opener's project so they join the same tab
 authority.
 

@@ -5,14 +5,14 @@
  * error report that drives node error badges - never a second error channel
  * (Dinkster issue #368).
  */
-import { createEffect, createMemo, createSignal, For, Index, onCleanup, onMount, Show, type JSX } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, Index, Show, type JSX } from 'solid-js'
 import ArrowDownToLine from 'lucide-solid/icons/arrow-down-to-line'
 import FolderOpen from 'lucide-solid/icons/folder-open'
 import LocateFixed from 'lucide-solid/icons/locate-fixed'
 import { activeLocale, formatDate, formatNumber, type RuntimeErrorDetail } from '@dinkster/core'
 import type { ExecutionLogEntry, ExecutionState } from '@dinkster/client'
-import { ProductButton as SharedProductButton, ProductLogRow, ProductProgress, ProductScrollbar } from '@dinkster/ui'
-import { LogCopyButton, LogTimestamp } from './ActivityLog.js'
+import { VirtualSpacer, createVirtualWindow, ProductButton as SharedProductButton, ProductLogRow, ProductProgress, ProductScrollbar } from '@dinkster/ui'
+import { createLogTail, LogCopyButton, LogTimestamp } from './ActivityLog.js'
 import { useAppMessage } from './locale.js'
 import { useSignal } from './solid-adapter.js'
 import { ProductButton } from './ProductControls.js'
@@ -156,53 +156,15 @@ export function ExecutionLogPanel(props: ExecutionLogPanelProps) {
 
   // Tail follow: pinned to the newest row unless the user scrolls up.
   let list: HTMLDivElement | undefined
-  const [followsTail, setFollowsTail] = createSignal(true)
-  let lastScrollHeight = 0
-  let lastClientHeight = 0
-
-  const rememberGeometry = (): void => {
-    if (!list) return
-    lastScrollHeight = list.scrollHeight
-    lastClientHeight = list.clientHeight
-  }
-
-  const updateTailPreference = (): void => {
-    if (!list) return
-    const geometryChanged = list.scrollHeight !== lastScrollHeight || list.clientHeight !== lastClientHeight
-    if (!geometryChanged) {
-      setFollowsTail(list.scrollHeight - list.scrollTop - list.clientHeight <= 8)
-    }
-    rememberGeometry()
-  }
-
-  const followTail = (): void => {
-    if (list && followsTail()) list.scrollTop = list.scrollHeight
-    rememberGeometry()
-  }
-
-  const jumpToTail = (): void => {
-    setFollowsTail(true)
-    if (list) list.scrollTop = list.scrollHeight
-    rememberGeometry()
-  }
-
-  onMount(() => {
-    rememberGeometry()
-    const observer = new ResizeObserver(() => queueMicrotask(followTail))
-    if (list) observer.observe(list)
-    onCleanup(() => observer.disconnect())
+  const [listEl, setListEl] = createSignal<HTMLDivElement>()
+  const logWindow = createVirtualWindow({
+    count: () => visibleRows().length,
+    scrollElement: listEl,
+    rowHeight: 28,
+    overscanRows: 12,
+    threshold: 120,
   })
-
-  createEffect(() => {
-    const rowCount = visibleRows().length
-    queueMicrotask(() => {
-      if (!list) return
-      if (rowCount === 0) {
-        setFollowsTail(true)
-        list.scrollTop = 0
-      } else followTail()
-    })
-  })
+  const { followsTail, updateTailPreference, jumpToTail } = createLogTail(() => list, () => visibleRows().length)
 
   // A pinned run that disappears (cleared history) falls back to following.
   createEffect(() => {
@@ -323,7 +285,10 @@ export function ExecutionLogPanel(props: ExecutionLogPanelProps) {
       <div
         class="execution-log-list dinkster-log-feed"
         data-testid="execution-log-list"
-        ref={list}
+        ref={(el) => {
+          list = el
+          setListEl(el)
+        }}
         role="log"
         aria-label={message('executionLog.aria.records')}
         aria-live="polite"
@@ -344,7 +309,10 @@ export function ExecutionLogPanel(props: ExecutionLogPanelProps) {
             when={visibleRows().length > 0}
             fallback={<ProductEmptyState class="execution-log-empty" testId="execution-log-empty" title={message('executionLog.empty.noRecords')} />}
           >
-            <Index each={visibleRows()}>
+            <Show when={logWindow().active}>
+              <VirtualSpacer space={logWindow().topSpace} />
+            </Show>
+            <Index each={visibleRows().slice(logWindow().start, logWindow().end)}>
               {(row) => (
                 <ProductLogRow
                   testId="execution-log-row"
@@ -390,6 +358,9 @@ export function ExecutionLogPanel(props: ExecutionLogPanelProps) {
                 </ProductLogRow>
               )}
             </Index>
+            <Show when={logWindow().active}>
+              <VirtualSpacer space={logWindow().bottomSpace} />
+            </Show>
           </Show>
         </Show>
       </div>

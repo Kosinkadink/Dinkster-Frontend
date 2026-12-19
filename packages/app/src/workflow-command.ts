@@ -8,10 +8,12 @@ import {
   type Json, type JsonObject, type NodeSchema, type PressOutcome, type SchemaResolver, type StoredNumberFix, type StoredRuleFix, type WorkflowDocument,
 } from '@dinkster/core'
 import { frameEditGeometry, commandGeometry, importedHelperGeometry } from './command-geometry.js'
+import { organizedPositions } from './organize.js'
 import { scanWorkflowProblems, type ProblemScanKeeps } from './workflow-problem-scan.js'
 import type { ViewRead } from './workflow-view-worker.js'
 import { shapePairEdit } from './shape-pair-edit.js'
 import { importedRepeatGeometry } from './subgraph-lifecycle.js'
+import { appDiagnostic } from './locale.js'
 
 export interface WorkflowCommandInput {
   readonly document: WorkflowDocument
@@ -25,7 +27,7 @@ export interface WorkflowCommandInput {
   readonly locale: string
   readonly seedControllerEnabled: boolean
   readonly moveNodesAsideForSubgraphs?: boolean
-  readonly moveReplacementNodes?: boolean
+  readonly replacementLayout?: 'helpers' | 'organize' | undefined
   readonly graphId: string
   readonly path: readonly string[]
   readonly dropScene?: Scene
@@ -87,7 +89,7 @@ export async function workflowCommand(input: WorkflowCommandInput, read?: (query
     const planned = completed.analysis?.edit?.invocation ?? completed.invocation ?? withCompanions
     const commands = commandsOf(planned)
     if (JSON.stringify(commands.slice(0, leading.length)) !== JSON.stringify(leading)) {
-      return { ok: false, diagnostics: [diag('error', 'command', 'command.edit.refused', 'The edit completion no longer matches its accepted command')] }
+      return { ok: false, diagnostics: [appDiagnostic('error', 'command', 'command.edit.refused', 'diagnostic.editCompletionChanged')] }
     }
     if (commands.length === leading.length) return { ok: true, forward: [], inverse: [], diagnostics: [],
       invocation: input.invocation, ...(completed.analysis === undefined ? {} : { analysis: completed.analysis }) }
@@ -104,7 +106,7 @@ export async function workflowCommand(input: WorkflowCommandInput, read?: (query
     typeDisplayNames: input.typeDisplayNames, typeAcceptance: () => input.typeAcceptance,
   })
   const widgetMeasure: WidgetMeasure = (spec) => ask('widgetMeasure', [spec]) as ReturnType<WidgetMeasure>
-  widgetMeasure.representations = (spec) => ask('representations', [spec]) as ReturnType<NonNullable<WidgetMeasure['representations']>>
+  widgetMeasure.representations = (spec) => ask('representations', [spec]) as ReturnType<WidgetMeasure['representations']>
   widgetMeasure.unavailable = (spec) => ask('unavailable', [spec]) as boolean
   const sceneInput = (document: WorkflowDocument, graphId: string): BuildSceneInput => {
     const path = input.graphId === graphId ? input.path : []
@@ -116,7 +118,7 @@ export async function workflowCommand(input: WorkflowCommandInput, read?: (query
       // The page's answers to the measurements stay the same for one call, and its pictures are kept for that call only.
       keepToken: JSON.stringify(['command', input.locale]),
       renderVirtualNode: (node) => ask('virtual', [node]) as ReturnType<NonNullable<BuildSceneInput['renderVirtualNode']>>,
-      occurrenceView: occurrenceDynamicView(document, resolve, path, path.length === 0 ? graphId : document.root),
+      ...(path.length === 0 ? {} : { occurrenceView: occurrenceDynamicView(document, resolve, path, document.root) }),
       ...(path.length === 0 ? {} : { occurrence: {
         owner: { instancePath: path.slice(0, -1).map(asNodeId), node: asNodeId(path[path.length - 1]!) },
         plannerAvailable: false,
@@ -144,7 +146,7 @@ export async function workflowCommand(input: WorkflowCommandInput, read?: (query
     const store = new DocumentStore(document, commands, 0, undefined,
       () => ({ kind: 'initial', schemaResolverFor: (document) => documentResolver(document, base) }),
       undefined, geometry.boundaryPositionsFor, geometry.nodeHeightFor,
-      (document, graphId) => measuredGeometry.groupGeometryFor(document, graphId))
+      (document, graphId, only) => measuredGeometry.groupGeometryFor(document, graphId, only))
     // The store owns a frozen copy; compare its immutable edits with that copy.
     const measuredGeometry = commandGeometry(sceneInput, input.groupGeometry === undefined ? undefined
       : { document: start, graphId: input.graphId, items: input.groupGeometry }, picture)
@@ -160,7 +162,37 @@ export async function workflowCommand(input: WorkflowCommandInput, read?: (query
         command = { ...command, params: prepared.params }
       }
     }
+    const collectHelpers = (rootEdit: CommandInvocation) => {
+      const found = new Map<string, { graphId: string; nodeId: string; nodes: string[] }[]>()
+      const visit = (edit: CommandInvocation): void => {
+        const params = edit.params as JsonObject | undefined
+        if (edit.command === 'batch' && Array.isArray(params?.invocations))
+          (params.invocations as unknown as CommandInvocation[]).forEach(visit)
+        const plan = params?.plan as JsonObject | undefined
+        if (edit.command !== 'node.replace' || typeof plan?.graphId !== 'string' || typeof plan.nodeId !== 'string') return
+        const nodes = (Array.isArray(plan.createdNodes) ? plan.createdNodes as JsonObject[] : [])
+          .flatMap((created) => typeof created.nodeId === 'string' ? [created.nodeId] : [])
+        if (nodes.length > 0 || input.replacementLayout) found.set(plan.graphId,
+          [...found.get(plan.graphId) ?? [], { graphId: plan.graphId, nodeId: plan.nodeId, nodes }])
+      }
+      visit(rootEdit)
+      return found
+    }
     let result = createStore().dispatch(command)
+    if (result.ok && unanswered?.() === true) {
+      // Collect measurement questions for helper placement in the same round as selective group-membership reads.
+      for (const [graphId] of collectHelpers(command)) {
+        const preview = picture(sceneInput(result.doc, graphId))
+        for (const node of preview.nodes) {
+          if (node.source !== undefined) continue
+          for (const item of node.elaborated?.items ?? []) {
+            const widget = item.kind === 'editor' ? item.widget
+              : item.kind === 'input' && item.spec.hidden !== true && item.spec.forceInput !== true ? item.spec.widget : undefined
+            if (widget !== undefined) widgetMeasure.unavailable?.(widget)
+          }
+        }
+      }
+    }
     // Placement and frame growth measure the drawn result, so they wait for the page's answers.
     if (result.ok && unanswered?.() !== true) {
       const params = command.params as JsonObject
@@ -190,29 +222,32 @@ export async function workflowCommand(input: WorkflowCommandInput, read?: (query
           }
         }
       }
-      const helpers = new Map<string, { graphId: string; nodeId: string; nodes: string[] }[]>()
-      const visit = (edit: CommandInvocation): void => {
-        const params = edit.params as JsonObject | undefined
-        if (edit.command === 'batch' && Array.isArray(params?.invocations))
-          (params.invocations as unknown as CommandInvocation[]).forEach(visit)
-        const plan = params?.plan as JsonObject | undefined
-        if (edit.command !== 'node.replace' || typeof plan?.graphId !== 'string' || typeof plan.nodeId !== 'string') return
-        const nodes = (Array.isArray(plan.createdNodes) ? plan.createdNodes as JsonObject[] : [])
-          .flatMap((created) => typeof created.nodeId === 'string' ? [created.nodeId] : [])
-        if (nodes.length > 0 || input.moveReplacementNodes) helpers.set(plan.graphId,
-          [...helpers.get(plan.graphId) ?? [], { graphId: plan.graphId, nodeId: plan.nodeId, nodes }])
-      }
-      visit(command)
+      const helpers = collectHelpers(command)
       const growth: CommandInvocation[] = []
       let placed = result.doc
       for (const [graphId, groups] of helpers) {
-        const nodes = new Set(groups.flatMap((group) => [...group.nodes, ...input.moveReplacementNodes ? [group.nodeId] : []]))
-        const next = importedHelperGeometry(placed, groups, picture(sceneInput(placed, graphId)), widgetMeasure, input.diagnostics, input.moveReplacementNodes)
+        const scene = picture(sceneInput(placed, graphId))
+        // Deferred replacements can change both body size and socket order during the first API import.
+        if (input.replacementLayout === 'organize' && graphId === placed.root) {
+          const positions = organizedPositions(placed.graphs[graphId]!, CanvasRenderer.sceneWithBodyRegions(scene, undefined, defaultTokens))
+          growth.push({ command: 'node.move', params: { graphId, positions } })
+          continue
+        }
+        const movePrimary = input.replacementLayout === 'helpers'
+        const nodes = new Set(groups.flatMap((group) => [...group.nodes, ...movePrimary ? [group.nodeId] : []]))
+        const next = importedHelperGeometry(placed, groups, scene, widgetMeasure, input.diagnostics, movePrimary)
         const positions = Object.fromEntries([...nodes].flatMap((id) => {
           const position = next.view.graphs[graphId]?.nodes[id]?.position
           return position !== undefined && position !== placed.view.graphs[graphId]?.nodes[id]?.position ? [[id, { ...position }]] : []
         }))
-        if (Object.keys(positions).length > 0) growth.push({ command: 'node.move', params: { graphId, positions } })
+        const view = next.view.graphs[graphId]
+        if (Object.keys(positions).length > 0) growth.push(view?.groupMembership
+          ? { command: 'selection.move', params: { graphId, nodes: positions, preserveMembership: true } }
+          : { command: 'node.move', params: { graphId, positions } })
+        for (const [groupId, group] of Object.entries(view?.groups ?? {})) {
+          if (group.bounds !== placed.view.graphs[graphId]?.groups?.[groupId]?.bounds)
+            growth.push({ command: 'view.setGroupBounds', params: { graphId, groupId, bounds: { ...group.bounds } } })
+        }
         placed = next
       }
       growth.push(...frameEditGeometry(input.document, placed, command, sceneInput, input.moveNodesAsideForSubgraphs, picture))
@@ -266,7 +301,7 @@ export async function workflowCommand(input: WorkflowCommandInput, read?: (query
         get scene() { return stagedScene ??= picture(sceneInput(tx.current, input.graphId)) } }
     }, requested.actor, params, base)
     if (planned === undefined) return { ok: false, diagnostics: refusal.length > 0 ? refusal
-      : [diag('error', 'command', 'node.drop.refused', 'This selection cannot move across this frame boundary.')] }
+      : [appDiagnostic('error', 'command', 'node.drop.refused', 'diagnostic.frameBoundaryRefused')] }
     const { invocation, ...selected } = planned
     requested = invocation
     selection = selected

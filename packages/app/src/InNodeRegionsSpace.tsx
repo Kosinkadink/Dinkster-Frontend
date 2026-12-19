@@ -99,7 +99,8 @@ export function RegionsSpace(props: RegionsSpaceProps) {
           textOpen={props.openSections.includes('text')} positionOpen={props.openSections.includes('position')}
           onFold={props.setSection} onChange={(fields) => { const index = picked(); if (index !== undefined && !fixed()) change(index, fields) }}
           labels={{ label: message('inNodeRegions.label'), textAndColors: message('inNodeRegions.textAndColors'), text: message('inNodeRegions.text'),
-            colors: message('inNodeRegions.colors'), addColor: message('inNodeRegions.addColor'), removeColor: message('inNodeRegions.removeColor'),
+            colors: message('inNodeRegions.colors'), addColor: message('inNodeRegions.addColor'),
+            colorAt: (index) => message('inNodeRegions.colorAt', { index }), removeColorAt: (index) => message('inNodeRegions.removeColorAt', { index }),
             position: message('inNodeRegions.position'), x: message('inNodeShape.x'), y: message('inNodeShape.y'),
             width: message('inNodeRegions.width'), height: message('inNodeRegions.height') }} />
       }</Show>

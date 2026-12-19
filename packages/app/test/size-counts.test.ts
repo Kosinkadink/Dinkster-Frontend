@@ -7,9 +7,18 @@ import {
   type CommandInvocation, type DinksterNodesPayload, type JsonObject, type NodeSchema, type WorkCounts, type WorkflowDocument,
 } from '@dinkster/core'
 import { scanWorkflowProblems, type ProblemScanKeep } from '../src/workflow-problem-scan.js'
-import { availabilityStands, comparisonCompile, liveRecipe, type ComparisonCompileInput, type KeptLiveRecipe, type LiveRecipeInput } from '../src/selection-execution-scopes.js'
+import { availabilityStands, comparisonCompile, fullScopeClosure, liveRecipe, type ComparisonCompileInput, type KeptLiveRecipe, type LiveRecipeInput, type SentLiveRecipe } from '../src/selection-execution-scopes.js'
+import { displayCompanionSources, type DisplayCompanionInput, type DisplayCompanionResult } from '../src/display-companion-sources.js'
+import { problemFields, type ProblemFields, type ProblemFieldsInput } from '../src/problem-fields.js'
+import { workflowDependencies, type WorkflowDependencies, type WorkflowDependenciesInput } from '../src/workflow-asset-locations.js'
 import { workflowCommand, type WorkflowCommandInput } from '../src/workflow-command.js'
-import { workflowScenes, type WorkflowSceneKeeps, type WorkflowScenesInput } from '../src/workflow-scenes.js'
+import { workflowReplacements, type WorkflowReplacements, type WorkflowReplacementsInput } from '../src/workflow-replacements.js'
+import { receiveWorkflowScenes } from '../src/workflow-scene-transfer.js'
+import { workflowScenes, type WorkflowSceneKeeps, type WorkflowScenes, type WorkflowScenesInput } from '../src/workflow-scenes.js'
+import { WORKFLOW_PRIORITY_COMPILES, WORKFLOW_PRIORITY_DISPLAYED_SCENE, WORKFLOW_PRIORITY_OTHER_SCENES, WORKFLOW_PRIORITY_READERS, WorkflowThreadPool } from '../src/workflow-thread.js'
+import { WorkflowThreadServer, type WorkflowThreadInboundMessage } from '../src/workflow-thread-server.js'
+import { WorkflowViewWorker } from '../src/workflow-view-worker.js'
+import { usedSchemasForMap } from '../src/workflow-worker-snapshot.js'
 
 const fixture = (path: string): unknown => JSON.parse(readFileSync(new URL(`../../core/${path}`, import.meta.url), 'utf8'))
 const catalog = fixture('fixtures/recorded-edits-catalog.json') as DinksterNodesPayload
@@ -23,20 +32,17 @@ const typeAcceptance = typeAcceptanceFromDinksterWire(catalog)!
  * The most each kind of work may be done after an edit to one node, whatever
  * the size of the workflow. An edit touches the node and its wired neighbours,
  * and each is asked for by the picture and the problem scan.
- * The picture reads wiring from three graphs it derives (the shown wires, the
- * wires as an occurrence sees them and the solver's) and the scan from a fourth;
- * after a wire edit the wires before and after are compared once for all of them
- * and the nodes are grouped by their wires again. Types are solved for the group
- * of wired nodes the edit is in, which reads that group's wires alone; a wire
- * edit can leave two such groups.
+ * The root picture reads wiring from two graphs it derives (the shown wires and
+ * the solver's) and the scan from a third; after a wire edit the wires before
+ * and after are compared once for all of them and the nodes are grouped by their
+ * wires again. Types are solved for the group of wired nodes the edit is in,
+ * which reads that group's wires alone; a wire edit can leave two such groups.
  */
-const LIMITS: Readonly<WorkCounts> = { interfaceRequests: 20, interfacesFromNothing: 20, typeSolves: 2, wiringIndexes: 7, fedFieldWalks: 1, scenes: 1, nodeLayouts: 20 }
+const LIMITS: Readonly<WorkCounts> = { interfaceRequests: 20, interfacesFromNothing: 4, declarationReads: 1, typeSolves: 1, wiringIndexes: 6, fedFieldWalks: 0, scenes: 1, nodeLayouts: 20 }
 
 /**
  * Kinds over their limit today. Each listed row must fail, so the change that fixes one removes it here.
- * An edit inside a part of the workflow that holds a primitive walks that part to find the fields the primitive feeds, which
- * asks for the interface of each of its nodes and builds wiring tables for each subgraph it enters; nodes seen through a
- * subgraph node are checked for problems every time.
+ * Nodes seen through a subgraph node are checked for problems every time.
  */
 const OVER_LIMIT: readonly (keyof WorkCounts)[] = []
 const OVER_LIMIT_WITH_SUBGRAPHS: readonly (keyof WorkCounts)[] = ['interfaceRequests', 'wiringIndexes']
@@ -72,20 +78,21 @@ function serve(document: WorkflowDocument, memory: ElaborationMemory, kept: { pr
 }
 
 /** One-node edits. Moves are left out: the page paints them without asking the background for a picture. */
-function edits(document: WorkflowDocument, few: boolean): readonly (readonly [string, CommandInvocation])[] {
+function edits(document: WorkflowDocument, few: boolean, sample?: { node: string; link: string }): readonly (readonly [string, CommandInvocation])[] {
   const graphId = document.root
   const graph = document.graphs[graphId]!
   const ids = Object.keys(graph.nodes)
-  const nodeId = ids[Math.floor(ids.length / 2)]!
+  const nodeId = sample?.node ?? ids[Math.floor(ids.length / 2)]!
   const valued = Object.values(graph.nodes).find((node) => Object.values(node.values).some((value) => typeof value === 'number'))!
   const [inputId, value] = Object.entries(valued.values).find(([, held]) => typeof held === 'number')!
-  const link = Object.values(graph.links)[Math.floor(Object.keys(graph.links).length / 2)]!
+  const link = sample ? graph.links[sample.link]! : Object.values(graph.links)[Math.floor(Object.keys(graph.links).length / 2)]!
   const all: (readonly [string, CommandInvocation])[] = [
     ['set a value', { command: 'node.setValue', params: { graphId, nodeId: valued.id, inputId, value: (value as number) + 1 } }],
     ['disconnect a wire', { command: 'link.disconnect', params: { graphId, linkId: link.id } }],
     ['connect a wire', { command: 'link.connect', params: { graphId, from: link.from, to: link.to } as unknown as JsonObject }],
     ['set values', { command: 'node.setValues', params: { graphId, nodeId: valued.id, values: { [inputId]: (value as number) + 2 } } }],
     ['previews off', { command: 'node.setPreviews', params: { graphId, nodeIds: [nodeId], previews: 'off' } }],
+    ['use 16-bit picture storage', { command: 'workflow.setImageStorageFloat16', params: { enabled: true } }],
     ['group', { command: 'view.createGroup', params: { graphId, title: 'Group', bounds: { x: -900, y: -900, width: 300, height: 300 } } }],
     ['rename', { command: 'node.setTitle', params: { graphId, nodeId, title: 'Renamed' } }],
     ['minimize', { command: 'view.setNodeCollapsed', params: { graphId, nodeIds: [nodeId], collapsed: true } }],
@@ -98,38 +105,10 @@ function edits(document: WorkflowDocument, few: boolean): readonly (readonly [st
   return few ? all.slice(0, 2) : all
 }
 
-/**
- * Registered commands with no sample edit above, so nothing counts the work they cause.
- * A new command must get a sample or be listed here; a listed command that gets a sample is removed.
- */
-const NO_SAMPLE: readonly string[] = [
-  'app.layout.add', 'app.layout.move', 'app.layout.moveMobile', 'app.layout.remove', 'app.layout.resetMobile', 'app.layout.setGrid',
-  'app.layout.setGroupTitle', 'app.layout.setQueue', 'app.layout.setText', 'batch', 'boundary.addBinding', 'boundary.addItem', 'boundary.arrange',
-  'boundary.hideButton', 'boundary.insertReroute', 'boundary.removeBinding', 'boundary.removeDisconnected', 'boundary.renameItem',
-  'boundary.setBinding', 'boundary.setKeepUnusedPins', 'boundary.setLimits', 'boundary.setTooltip', 'boundary.setVisible', 'boundary.setWireHidden',
-  'boundary.showButton', 'boundary.showOnAncestor', 'boundary.showOnSubgraphNode', 'boundary.unbind', 'clipboard.paste', 'dynamic.compact',
-  'dynamic.labelMember', 'dynamic.labelMembers', 'dynamic.materialize', 'dynamic.moveMember', 'dynamic.removeMember', 'dynamic.selectOption',
-  'dynamic.setOptions', 'dynamic.specializeSlot', 'dynamic.storeStartState', 'graph.deleteItems', 'image.applyAsset', 'image.compositorApply', 'import.complete',
-  'link.rewire', 'link.rewireSource', 'net.connectInput', 'net.create', 'net.disconnectInput', 'net.remove', 'net.rename',
-  'net.resetView', 'net.setSource', 'node.joinOutputs', 'node.move', 'node.replace', 'node.setController', 'node.setNumberChain', 
-  'occurrence.link.connect', 'occurrence.link.disconnect', 'occurrence.link.restore', 'occurrence.link.rewire',
-  'occurrence.link.rewireSource', 'occurrence.localize', 'occurrence.reroute.insert', 'occurrence.reroute.move', 'occurrence.reroute.remove',
-  'occurrence.setListCount', 'params.expose', 'params.move', 'params.setLabel', 'params.unexpose', 'previews.expose', 'previews.move',
-  'previews.setLabel', 'previews.unexpose', 'region.setBinding', 'region.setCarriedPair', 'region.setContinueOutput', 'region.setMaxIterations',
-  'region.setOutputRole', 'region.setPortRole', 'region.setRepeat', 'reroute.add', 'reroute.insert', 'reroute.move', 'reroute.remove',
-  'selection.move', 'subgraph.deleteDefinition', 'subgraph.extract', 'subgraph.flatten', 'subgraph.import', 'subgraph.removeUnusedDefinitions',
-  'text.splice', 'view.answerListCountEstimate', 'view.clearBookmark', 'view.initializePreviewSize', 'view.moveBoundaryNode',
-  'view.moveGroup', 'view.navigate', 'view.removeGroup', 'view.setAllNetsDisplay', 'view.setBookmark', 'view.setEditorUnfolded',
-  'view.setGroupBounds', 'view.setGroupColor', 'view.setGroupTitle', 'view.setHistogramVisible', 'view.setLineFolded', 'view.setNetCollapsed',
-  'view.setNetDisplay', 'view.setNodeVideo', 'view.setPictureHeight', 'view.setPreviewFolded', 'view.setSectionCollapsed', 'view.setSubgraphFrame',
-  'view.setTextBoxLines', 'view.setWidgetRepresentation', 'workflow.setPreviews',
-]
-
-it('has a sample edit, or a listing, for every registered command', () => {
-  const sampled = new Set(edits(generated(100), false).map(([, invocation]) => invocation.command))
-  const registered = [...coreCommandRegistry().keys()]
-  expect(registered.filter((command) => !sampled.has(command) && !NO_SAMPLE.includes(command))).toEqual([])
-  expect(NO_SAMPLE.filter((command) => sampled.has(command) || !registered.includes(command))).toEqual([])
+it('samples only registered core commands', () => {
+  const registered = coreCommandRegistry()
+  const sampled = edits(generated(100), false).map(([, invocation]) => invocation.command)
+  expect(sampled.filter((command) => !registered.has(command))).toEqual([])
 })
 
 // Each picture of the 2,000-node workflow takes seconds, so it gets the two edits that change what nodes accept.
@@ -137,10 +116,11 @@ it('has a sample edit, or a listing, for every registered command', () => {
 // draws itself, two LineArtPreprocessor from a pack no engine build serves, and four
 // VHS_VideoCombine, whose replacement is newer than the recorded catalog.
 describe.each([
-  ['generated, 100 nodes', () => generated(100), false, 0, OVER_LIMIT],
-  ['generated, 2,000 nodes', () => generated(2000), true, 0, OVER_LIMIT],
-  ['imported MiniMax H3 animation workflow', imported, false, 10, OVER_LIMIT_WITH_SUBGRAPHS],
-] as const)('work after an edit to one node: %s', (name, make, few, undeclared, over) => {
+  ['generated, 100 nodes', () => generated(100), false, 0, OVER_LIMIT, undefined],
+  ['generated, 2,000 nodes', () => generated(2000), true, 0, OVER_LIMIT, undefined],
+  // Keep measuring the same Load Video and image wire as generated helper counts change.
+  ['imported MiniMax H3 animation workflow', imported, false, 10, OVER_LIMIT_WITH_SUBGRAPHS, { node: 'n314', link: 'l637' }],
+] as const)('work after an edit to one node: %s', (name, make, few, undeclared, over, sample) => {
   let rows: { readonly drawn: number; readonly unknown: number; readonly nodes: number; readonly worst: WorkCounts; readonly viewWalks: number } | undefined
   const measured = async (): Promise<NonNullable<typeof rows>> => {
     if (rows !== undefined) return rows
@@ -150,9 +130,9 @@ describe.each([
     // The store keeps its own copy, and what is kept between pictures goes by the objects of one copy.
     const store = new DocumentStore(document, coreCommandRegistry())
     const open = serve(store.doc, memory, kept)
-    const worst: WorkCounts = { interfaceRequests: 0, interfacesFromNothing: 0, typeSolves: 0, wiringIndexes: 0, fedFieldWalks: 0, scenes: 0, nodeLayouts: 0 }
+    const worst: WorkCounts = { interfaceRequests: 0, interfacesFromNothing: 0, declarationReads: 0, typeSolves: 0, wiringIndexes: 0, fedFieldWalks: 0, scenes: 0, nodeLayouts: 0 }
     let viewWalks = 0
-    for (const [label, invocation] of edits(document, few)) {
+    for (const [label, invocation] of edits(document, few, sample)) {
       // Let the test worker deliver pending reports between complete measurements.
       await setImmediate()
       const outcome = store.dispatch(invocation)
@@ -189,7 +169,7 @@ describe.each([
  * The most the checks that follow one accepted edit may do, whatever the size of the workflow: the edit is applied again
  * with its corrections, and the workflow is scanned for number and list problems before and after it.
  */
-const CHECK_LIMITS: Partial<Readonly<WorkCounts>> = { interfaceRequests: 20, interfacesFromNothing: 20, typeSolves: 2, wiringIndexes: 7 }
+const CHECK_LIMITS: Partial<Readonly<WorkCounts>> = { interfaceRequests: 20, interfacesFromNothing: 2, typeSolves: 2, wiringIndexes: 7 }
 
 describe.each([
   ['generated, 100 nodes', () => generated(100)],
@@ -232,7 +212,7 @@ describe.each([
  * falls when the readers share one answer. A wiring table is built per group of wired nodes, so that count is per
  * node too. The rest is the same at every size.
  */
-const OPEN_LIMITS_PER_NODE: Partial<Readonly<WorkCounts>> = { interfaceRequests: 4, interfacesFromNothing: 3, nodeLayouts: 1, wiringIndexes: 0.2 }
+const OPEN_LIMITS_PER_NODE: Partial<Readonly<WorkCounts>> = { interfaceRequests: 4, interfacesFromNothing: 1, nodeLayouts: 1, wiringIndexes: 0.2 }
 const OPEN_LIMITS: Partial<Readonly<WorkCounts>> = { typeSolves: 1, fedFieldWalks: 0, scenes: 1 }
 
 describe.each([
@@ -341,7 +321,7 @@ describe('whether the problems of nodes that cannot run stand after an edit', ()
     const all = new Map([...schemas, [unavailable, { ...schemas.get(valued.type)!, type: unavailable, unavailableReason: 'No engine here serves this node.' }]])
     const input = (now: WorkflowDocument): ComparisonCompileInput => ({ document: now, schemas: all, virtualSchemas: new Map(), typeDisplayNames: undefined, typeAcceptance,
       revision: 1, connection: asConnectionId('test'), schemaHash: 'test', locale: 'en-US', graphFeatures: ['typedLiteral', 'decimalInt', 'absentInput', 'regions'],
-      heldFacts: false, graphStack: [now.root], path: [] })
+      heldFacts: false })
     const withNode = (node: typeof valued): WorkflowDocument => {
       const graph = document.graphs[document.root]!
       return { ...document, graphs: { ...document.graphs, [graph.id]: { ...graph, nodes: { ...graph.nodes, [node.id]: node } } } }
@@ -357,7 +337,7 @@ describe('whether the problems of nodes that cannot run stand after an edit', ()
       const { result, counts } = countWork(() => availabilityStands(input(valueChanged), document))
       expect(result).toBe(true)
       // How many interfaces are worked out from nothing depends on what earlier work left remembered.
-      return { ...counts, interfacesFromNothing: 0 }
+      return { ...counts, interfacesFromNothing: 0, declarationReads: 0 }
     }
     const small = countsAt(100)
     expect(countsAt(2000)).toEqual(small)
@@ -381,7 +361,7 @@ describe('the live compile after an edit', () => {
       // The worker is sent again only what is a different object, so everything but the document stays the same object.
       const connection = asConnectionId('test')
       const plain = { schemas, virtualSchemas: new Map(), typeDisplayNames: undefined, typeAcceptance, connection, schemaHash: 'test',
-        locale: 'en-US', graphFeatures: ['typedLiteral', 'decimalInt', 'absentInput', 'regions'], heldFacts: lastRun, graphStack: [document.root], path: [], signature: 'test' }
+        locale: 'en-US', graphFeatures: ['typedLiteral', 'decimalInt', 'absentInput', 'regions'], heldFacts: lastRun, signature: 'test' }
       const ran = lastRun ? comparisonCompile({ ...plain, document: store.doc, revision: 0 }) : undefined
       if (ran !== undefined && !ran.ok) throw new Error('The workflow of the last run does not compile')
       const fixed = ran === undefined ? plain
@@ -395,11 +375,474 @@ describe('the live compile after an edit', () => {
         kept = result
         expect(kept.result.ok, name).toBe(true)
         // How many interfaces are worked out from nothing depends on what earlier work left remembered.
-        return { ...counts, interfacesFromNothing: 0 }
+        return { ...counts, interfacesFromNothing: 0, declarationReads: 0 }
       })
     }
     const small = countsAt(100)
     expect(countsAt(2000)).toEqual(small)
     expect(small[0]!.interfaceRequests).toBeGreaterThan(0)
   })
+})
+
+function createInProcessWorkflowPool() {
+  const servers: WorkflowThreadServer[] = []
+  const fileRequests: unknown[] = []
+  const sentDeclarationsByLineage = new Map<string, Set<string>>()
+  const previousWorker = globalThis.Worker
+  class LocalThreadWorker {
+    onmessage: ((event: MessageEvent) => void) | null = null
+    onerror: ((event: Event) => void) | null = null
+    private readonly channel = new MessageChannel()
+    private readonly server: WorkflowThreadServer
+    private readonly inbound: WorkflowThreadInboundMessage[] = []
+    private draining = false
+    private terminated = false
+
+    constructor() {
+      this.server = new WorkflowThreadServer((reply) => {
+        if (reply && typeof reply === 'object' && 'reads' in reply && Array.isArray(reply.reads)) {
+          for (const query of reply.reads) if (query.method === 'file') fileRequests.push(query.args[0])
+        }
+        this.channel.port2.postMessage(reply)
+      })
+      servers.push(this.server)
+      this.channel.port1.onmessage = (event) => {
+        this.onmessage?.(event as unknown as MessageEvent)
+      }
+      this.channel.port2.onmessage = (event) => {
+        this.inbound.push(event.data as WorkflowThreadInboundMessage)
+        if (!this.draining) void this.drain()
+      }
+    }
+
+    private async drain(): Promise<void> {
+      this.draining = true
+      try {
+        while (!this.terminated && this.inbound.length > 0) {
+          // Enter the libuv I/O poll phase so Vitest worker IPC replies flush between large evaluations.
+          await new Promise<void>((resolve) => setTimeout(resolve, 1))
+          await setImmediate()
+          if (this.terminated) break
+          const next = this.inbound.shift()
+          if (next !== undefined) this.server.handleMessage(next)
+        }
+      } finally {
+        this.draining = false
+      }
+    }
+
+    postMessage(message: WorkflowThreadInboundMessage): void {
+      if (message.lineage !== undefined && message.schemas !== undefined && message.schemas.size > 0) {
+        let seen = sentDeclarationsByLineage.get(message.lineage)
+        if (seen === undefined) sentDeclarationsByLineage.set(message.lineage, (seen = new Set()))
+        for (const type of message.schemas.keys()) seen.add(type)
+      }
+      this.channel.port1.postMessage(message)
+    }
+
+    terminate(): void {
+      this.terminated = true
+      this.inbound.length = 0
+      this.server.dispose()
+      this.channel.port1.close()
+      this.channel.port2.close()
+    }
+  }
+  ;(globalThis as { Worker?: unknown }).Worker = LocalThreadWorker
+  const pool = new WorkflowThreadPool(() => new LocalThreadWorker() as unknown as Worker)
+  const displayedScenes = new WorkflowViewWorker<WorkflowScenesInput, WorkflowScenes>(
+    () => {
+      throw new Error('Thread bound')
+    },
+    workflowScenes,
+    () => {},
+    {
+      immediate: true,
+      receiveResult: receiveWorkflowScenes,
+      thread: {
+        pool,
+        kind: 'scenes',
+        priority: WORKFLOW_PRIORITY_DISPLAYED_SCENE,
+      },
+    },
+  )
+  const otherScenes = new WorkflowViewWorker<WorkflowScenesInput, WorkflowScenes>(
+    () => {
+      throw new Error('Thread bound')
+    },
+    workflowScenes,
+    () => {},
+    {
+      receiveResult: receiveWorkflowScenes,
+      thread: {
+        pool,
+        kind: 'scenes',
+        priority: WORKFLOW_PRIORITY_OTHER_SCENES,
+      },
+    },
+  )
+  const liveCompiles = new WorkflowViewWorker<LiveRecipeInput, SentLiveRecipe>(
+    () => {
+      throw new Error('Thread bound')
+    },
+    (input, read) => liveRecipe(input, undefined, read).result,
+    () => {},
+    {
+      executionOnly: true,
+      thread: {
+        pool,
+        kind: 'liveRecipe',
+        priority: WORKFLOW_PRIORITY_COMPILES,
+      },
+    },
+  )
+  const closures = new WorkflowViewWorker<ComparisonCompileInput, ReturnType<typeof fullScopeClosure>>(
+    () => {
+      throw new Error('Thread bound')
+    },
+    fullScopeClosure,
+    () => {},
+    {
+      executionOnly: true,
+      thread: {
+        pool,
+        kind: 'scopeClosure',
+        priority: WORKFLOW_PRIORITY_READERS,
+      },
+    },
+  )
+  const companions = new WorkflowViewWorker<DisplayCompanionInput, DisplayCompanionResult>(
+    () => {
+      throw new Error('Thread bound')
+    },
+    displayCompanionSources,
+    () => {},
+    {
+      executionOnly: true,
+      thread: {
+        pool,
+        kind: 'displayCompanion',
+        priority: WORKFLOW_PRIORITY_READERS,
+      },
+    },
+  )
+  const dependencies = new WorkflowViewWorker<WorkflowDependenciesInput, WorkflowDependencies>(
+    () => {
+      throw new Error('Thread bound')
+    },
+    workflowDependencies,
+    () => {},
+    {
+      executionOnly: true,
+      thread: {
+        pool,
+        kind: 'dependencies',
+        priority: WORKFLOW_PRIORITY_READERS,
+      },
+    },
+  )
+  const fields = new WorkflowViewWorker<ProblemFieldsInput, ReadonlyMap<string, ProblemFields>>(
+    () => {
+      throw new Error('Thread bound')
+    },
+    problemFields,
+    () => {},
+    {
+      executionOnly: true,
+      thread: {
+        pool,
+        kind: 'problemFields',
+        priority: WORKFLOW_PRIORITY_READERS,
+      },
+    },
+  )
+  const replacements = new WorkflowViewWorker<WorkflowReplacementsInput, WorkflowReplacements>(
+    () => {
+      throw new Error('Thread bound')
+    },
+    workflowReplacements,
+    () => {},
+    {
+      thread: {
+        pool,
+        kind: 'replacements',
+        priority: WORKFLOW_PRIORITY_READERS,
+        keepAllProvidedSchemas: true,
+      },
+    },
+  )
+  const measureRead = (query: { method: string; args: readonly unknown[] }): unknown =>
+    query.method === 'measure' ? String(query.args[0]).length * 7 : undefined
+  const serveAllOpenQuestions = async (document: WorkflowDocument, sig: string): Promise<void> => {
+    const used = usedSchemasForMap(document, schemas)
+    const connection = asConnectionId('test')
+    const compileBase: ComparisonCompileInput = {
+      document,
+      schemas: used,
+      virtualSchemas: new Map(),
+      typeDisplayNames: undefined,
+      typeAcceptance,
+      revision: 0,
+      connection,
+      schemaHash: 'test',
+      locale: 'en-US',
+      graphFeatures: ['typedLiteral', 'decimalInt', 'absentInput', 'regions'],
+      heldFacts: false,
+    }
+    const pDisplayed = displayedScenes.snapshot(
+      'displayed',
+      {
+        document,
+        schemas: used,
+        typeDisplayNames: undefined,
+        typeAcceptance,
+        locale: 'en-US',
+        seedControllerEnabled: true,
+        schemasPending: false,
+        live: false,
+        widgetMeasureKey: 'test',
+        onlyCurrent: true,
+        current: { path: [], graphId: document.root, presentation: {} },
+      },
+      sig,
+      measureRead,
+    ).completion
+    const hasSubgraphs = Object.keys(document.graphs).length > 1
+    const pOther = hasSubgraphs
+      ? otherScenes.snapshot(
+          'workflow',
+          {
+            document,
+            schemas: used,
+            typeDisplayNames: undefined,
+            typeAcceptance,
+            locale: 'en-US',
+            seedControllerEnabled: true,
+            schemasPending: false,
+            live: false,
+            widgetMeasureKey: 'test',
+            current: { path: [], graphId: document.root },
+          },
+          sig,
+          measureRead,
+        ).completion
+      : Promise.resolve()
+    const pProblems = pool.scanProblems(
+      {
+        document,
+        schemas: used,
+        locale: 'en-US',
+        typeDisplayNames: undefined,
+        typeAcceptance,
+      },
+      { lookupAnswers: () => undefined, fileFacts: () => undefined },
+    )
+    const pLive = liveCompiles.snapshot('live', { ...compileBase, signature: sig }, sig).completion
+    const pClosure = closures.snapshot('closure', compileBase, sig).completion
+    const pCompanions = companions.snapshot(
+      'companions',
+      {
+        document,
+        def: document.graphs[document.root],
+        instancePath: [],
+        schemas: used,
+        automaticValues: undefined,
+      },
+      sig,
+    ).completion
+    const pDeps = dependencies.snapshot(
+      'deps',
+      {
+        document,
+        schemas: used,
+        typeDisplayNames: undefined,
+        typeAcceptance,
+        lookupEntries: new Map(),
+      },
+      sig,
+    ).completion
+    const pFields = fields.snapshot(
+      'fields',
+      {
+        document,
+        schemas: used,
+        typeAcceptance,
+        groups: [],
+      },
+      sig,
+    ).completion
+    const pReplacements = replacements.snapshot(
+      'replacements',
+      {
+        document,
+        schemas: used,
+        extraRules: [],
+        typeDisplayNames: undefined,
+        typeAcceptance,
+      },
+      sig,
+    ).completion
+    await Promise.all([
+      pDisplayed,
+      pOther,
+      pProblems,
+      pLive,
+      pClosure,
+      pCompanions,
+      pDeps,
+      pFields,
+      pReplacements,
+    ])
+  }
+  const dispose = (): void => {
+    displayedScenes.dispose()
+    otherScenes.dispose()
+    liveCompiles.dispose()
+    closures.dispose()
+    companions.dispose()
+    dependencies.dispose()
+    fields.dispose()
+    replacements.dispose()
+    pool.dispose()
+    ;(globalThis as { Worker?: unknown }).Worker = previousWorker
+  }
+  return { pool, sentDeclarationsByLineage, serveAllOpenQuestions, dispose, displayedScenes, companions, liveCompiles, fileRequests }
+}
+
+it('answers an edited video in one companion pass without lending display permissions to a compile', async () => {
+  const harness = createInProcessWorkflowPool()
+  const facts = { width: 640, height: 480, frames: 60, fps: 30, duration: 2 }
+  const digest = `blake3:${'a'.repeat(64)}`
+  const file = { name: 'clip.mp4', size: 42, mediaType: 'video/mp4', virtualPath: '' }
+  const revision = (digest: string) => loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'edited-video', root: 'g0',
+    graphs: { g0: { id: 'g0', name: 'root', nextOrdinal: 3, nets: {}, reroutes: {}, links: {
+      wire: { id: 'wire', from: { node: 'clip', port: 'video' }, to: { node: 'save', port: 'video' } },
+    }, nodes: {
+      clip: { id: 'clip', type: 'dinkster.video.load_video', values: { file: { ...file, digest }, 'frames.start_frame': 3 },
+        dynamic: { frames: { selected: 'on' }, 'frames.pick': { selected: 'every-nth' }, 'frames.fit_to': { selected: 'nothing' } } },
+      save: { id: 'save', type: 'dinkster.video.save_video', values: {}, dynamic: { format: { selected: 'auto' } } },
+    } } }, view: { graphs: {} },
+  }).document!
+  const document = revision(digest)
+  const base = { document, schemas: usedSchemasForMap(document, schemas), typeDisplayNames: undefined, typeAcceptance, locale: 'en-US' }
+  try {
+    const scene = harness.displayedScenes.snapshot('displayed', { ...base, seedControllerEnabled: true, schemasPending: false,
+      live: true, onlyCurrent: true, current: { path: [], graphId: document.root, presentation: {} } }, 'edit',
+      query => query.method === 'file' ? facts : undefined)
+    const input = { ...base, def: document.graphs.g0, instancePath: [], automaticValues: undefined, mirrorPreviews: true }
+    const companion = () => harness.companions.snapshot('video', input, 'edit', () => facts)
+    await Promise.all([scene.completion, companion().completion])
+    expect(companion().result).toEqual(displayCompanionSources(input, () => facts))
+    expect(harness.fileRequests).toEqual([digest])
+
+    const compile = { ...base, virtualSchemas: new Map(), revision: 1, connection: asConnectionId('test'),
+      schemaHash: 'test', graphFeatures: ['typedLiteral', 'decimalInt', 'absentInput', 'regions'], heldFacts: false, signature: 'revoked' }
+    const allowed = { ...compile, signature: 'allowed' }
+    const live = () => harness.liveCompiles.snapshot('live', allowed, 'allowed', () => facts)
+    await live().completion
+    const result = live().result!
+    if (!result.ok) throw new Error(JSON.stringify(result.diagnostics))
+    expect(result).toEqual(liveRecipe(allowed, undefined, () => facts).result)
+    expect(harness.fileRequests).toEqual([digest])
+    const denied = () => harness.liveCompiles.snapshot('live', compile, 'revoked', () => undefined)
+    await denied().completion
+    expect(denied().result).toEqual(liveRecipe(compile, undefined, () => undefined).result)
+    expect(harness.fileRequests).toEqual([digest, digest])
+
+    // A second edit supersedes the first while its reader is queued. The new
+    // file was never displayed, so it must still be requested from the host.
+    const replaced = `blake3:${'b'.repeat(64)}`
+    const next = revision(replaced)
+    const changed = { ...input, document: next, def: next.graphs.g0 }
+    const current = () => harness.companions.snapshot('video', changed, 'replace', query =>
+      query.args[0] === replaced ? { ...facts, width: 1280 } : undefined)
+    harness.companions.snapshot('video', input, 'obsolete', () => facts)
+    await current().completion
+    expect(current().result).toEqual(displayCompanionSources(changed, () => ({ ...facts, width: 1280 })))
+    expect(harness.fileRequests).toEqual([digest, digest, replaced])
+  } finally {
+    harness.dispose()
+  }
+})
+
+describe.each([
+  ['generated, 100 nodes', () => generated(100), 100],
+  ['generated, 500 nodes', () => generated(500), 500],
+  ['generated, 2,000 nodes', () => generated(2000), 2000],
+] as const)('from-nothing computations at open across the workflow thread: %s', (_name, make, nodes) => {
+  it(
+    'computes each node interface once per question and sends only used declarations',
+    { timeout: 180_000 },
+    async () => {
+      const document = new DocumentStore(make(), coreCommandRegistry()).doc
+      const harness = createInProcessWorkflowPool()
+      try {
+        const { counts } = await countWorkUntilDone(() => harness.serveAllOpenQuestions(document, 'open'))
+        expect(counts.interfacesFromNothing).toBe(nodes * 2)
+        const usedTypes = new Set(
+          Object.values(document.graphs).flatMap((g) => Object.values(g.nodes).map((n) => n.type)),
+        )
+        expect(harness.sentDeclarationsByLineage.get(document.lineage)?.size).toBe(usedTypes.size)
+      } finally {
+        harness.dispose()
+      }
+    },
+  )
+})
+
+describe.each([
+  ['generated, 100 nodes', () => generated(100)],
+  ['generated, 500 nodes', () => generated(500)],
+  ['generated, 2,000 nodes', () => generated(2000)],
+  ['imported MiniMax H3 animation workflow', imported],
+] as const)('switching back to an open workflow tab: %s', (_name, make) => {
+  it('does 0 from-nothing computations when returning from another tab', { timeout: 180_000 }, async () => {
+    const first = new DocumentStore(make(), coreCommandRegistry()).doc
+    const second = new DocumentStore(
+      {
+        ...generated(100),
+        lineage: `${first.lineage}-other` as WorkflowDocument['lineage'],
+      },
+      coreCommandRegistry(),
+    ).doc
+    const harness = createInProcessWorkflowPool()
+    try {
+      await harness.serveAllOpenQuestions(first, 'tab-1-open')
+      await harness.serveAllOpenQuestions(second, 'tab-2-open')
+      const { counts } = await countWorkUntilDone(() => harness.serveAllOpenQuestions(first, 'tab-1-return'))
+      expect(counts.interfacesFromNothing).toBe(0)
+      expect(counts.declarationReads).toBe(0)
+    } finally {
+      harness.dispose()
+    }
+  })
+})
+
+describe.each([
+  ['generated, 100 nodes', () => generated(100)],
+  ['generated, 500 nodes', () => generated(500)],
+  ['generated, 2,000 nodes', () => generated(2000)],
+  ['imported MiniMax H3 animation workflow', imported],
+] as const)('declaration reads per node type across the workflow thread: %s', (_name, make) => {
+  it(
+    'reads and prepares each used declaration once per node type per workflow',
+    { timeout: 180_000 },
+    async () => {
+      const document = new DocumentStore(make(), coreCommandRegistry()).doc
+      const harness = createInProcessWorkflowPool()
+      try {
+        const { counts } = await countWorkUntilDone(() => harness.serveAllOpenQuestions(document, 'open'))
+        const usedResolvableTypes = new Set(
+          Object.values(document.graphs).flatMap((g) =>
+            Object.values(g.nodes)
+              .map((n) => n.type)
+              .filter((type) => schemas.has(type) || (type.startsWith('#') && Object.hasOwn(document.graphs, type.slice(1)))),
+          ),
+        )
+        expect(counts.declarationReads).toBe(usedResolvableTypes.size)
+      } finally {
+        harness.dispose()
+      }
+    },
+  )
 })

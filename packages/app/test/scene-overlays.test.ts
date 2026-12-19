@@ -1,29 +1,34 @@
 import { describe, expect, it, vi } from 'vitest'
 import { buildScene, defaultTokens, CONVERSION_REVIEW_BADGE, DEPRECATED_BADGE, executionErrorBadge, LAST_RUN_BADGE, LOG_INFO_BADGE, logWarningBadge, PROBLEM_ERROR_BADGE, PROBLEM_WARNING_BADGE, problemBadge, SUBGRAPH_BADGE, UNAVAILABLE_BADGE, type Scene } from '@dinkster/canvas'
-import { asConnectionId, asGraphDefId, asLineageId, asLinkId, asNodeId, asPortId, compile, diag, coreCommandRegistry, documentNodeResolver, documentPrimitiveResolver, documentResolver, DocumentStore, inputsOf, loadDocument, occurrenceKey, parseDinksterNodes, solveOccurrenceTypes, type CompileArtifact, type GraphDef, type NodeSchema, type WorkflowDocument } from '@dinkster/core'
+import { asConnectionId, asGraphDefId, asLineageId, asLinkId, asNodeId, asPortId, compile, diag, coreCommandRegistry, documentNodeResolver, documentPrimitiveResolver, documentResolver, DocumentStore, inputsOf, loadDocument, occurrenceKey, occurrenceWalker, parseDinksterNodes, solveOccurrenceTypes, type CompileArtifact, type GraphDef, type NodeSchema, type WorkflowDocument, builtInWidgetLooks } from '@dinkster/core'
 import type { ExecutionState } from '@dinkster/client'
 import { ExecutionStore } from '@dinkster/client'
 import { DinksterNormalizer, asPromptId } from '@dinkster/core'
 import { createWidgetRegistry, registerCoreWidgets, widgetRegistrationDoors } from '@dinkster/widgets'
-import { applyNodeDecorations, chosenUpstreamAsset, deriveSceneOverlays, drawnUpstreamRegions, lastRunAutomaticDiagnostics, representedPreviewAssetForNode, withRecordedAutomaticValues, retainProvenExecution, selectedPreviewAssetForNode } from '../src/scene-overlays.js'
+import { applyNodeDecorations, chosenUpstreamAsset, deriveSceneOverlays as deriveOverlays, drawnUpstreamRegions, lastRunAutomaticDiagnostics, representedPreviewAssetForNode, withRecordedAutomaticValues, retainProvenExecution, selectedPreviewAssetForNode } from '../src/scene-overlays.js'
 import { lastRunListCounts } from '../src/companion-display.js'
+import { WORKFLOW_PRIORITY_DISPLAYED_SCENE, WORKFLOW_PRIORITY_READERS, WorkflowThreadPool } from '../src/workflow-thread.js'
+import { WorkflowThreadServer, type WorkflowThreadInboundMessage } from '../src/workflow-thread-server.js'
 import { WorkflowViewWorker } from '../src/workflow-view-worker.js'
 import { canRetainCompanionDisplay, type DisplayCompanionInput } from '../src/display-companion-sources.js'
 import { receiveWorkflowScenes, WorkflowSceneSender } from '../src/workflow-scene-transfer.js'
-import type { WorkflowScenes } from '../src/workflow-scenes.js'
+import type { WorkflowDependencies, WorkflowDependenciesInput } from '../src/workflow-asset-locations.js'
+import type { WorkflowScenes, WorkflowScenesInput } from '../src/workflow-scenes.js'
 import { WorkflowWorkerReceiver, WorkflowWorkerSender, type WorkflowWorkerSnapshot } from '../src/workflow-worker-snapshot.js'
 import { deriveProblemProjection, executionProblemDiagnostics } from '../src/problem-display.js'
 import { executionAtIterations } from '../src/region-iteration.js'
 import type { PreviewLoader, PreviewSource } from '../src/node-previews.js'
 import { boundarySample, resolveBoundarySample } from '../../core/test/fixtures/boundary-sample.js'
 import '../src/locale.js'
+import { measureNumbers } from '../../canvas/test/number-row.js'
 
 // The derivation reads scene.nodes (id/isSubgraph/node.type/layout.rows), execution
 // nodes/outputs/previews/artifact, and schema type/pack/deprecation;
 // fixtures carry exactly those (cast through unknown - full scenes would
 // drag in layout/link state irrelevant to overlay content).
-const scene = (nodes: { id: string; type?: string; isSubgraph?: boolean; regionKind?: 'map' | 'fold' | 'while' | 'repeat'; frame?: Scene['nodes'][number]['frame']; mode?: 'active' | 'muted' | 'bypassed' }[]): Scene =>
+const scene = (nodes: { id: string; type?: string; isSubgraph?: boolean; regionKind?: 'repeat'; frame?: Scene['nodes'][number]['frame']; mode?: 'active' | 'muted' | 'bypassed' }[]): Scene =>
   ({
+    graphId: 'g0',
     nodes: nodes.map((n) => ({
       id: n.id,
       isSubgraph: n.isSubgraph ?? false,
@@ -55,6 +60,12 @@ const noLoader: PreviewLoader = {
 const previewRegistry = createWidgetRegistry()
 registerCoreWidgets(widgetRegistrationDoors(previewRegistry))
 
+/** A graph given without its workflow is the whole workflow. */
+const deriveSceneOverlays = (args: Omit<Parameters<typeof deriveOverlays>[0], 'doc'> & { readonly doc: WorkflowDocument | undefined }) =>
+  deriveOverlays({ ...args, doc: args.doc ?? ({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'overlays', root: args.def?.id ?? args.graphId,
+    graphs: { [args.def?.id ?? args.graphId]: args.def ?? { id: args.graphId, name: 'g', nodes: {}, links: {}, nets: {}, reroutes: {}, nextOrdinal: 0 } },
+    view: { graphs: {} } } as unknown as WorkflowDocument) })
+
 const base = {
   scene: scene([]),
   exec: undefined,
@@ -71,7 +82,7 @@ const base = {
 }
 
 const scalarExpressionRegistry = () => parseDinksterNodes({
-  schemaVersion: 2,
+  dinkster: { version: 'test', schemaWire: 2 },
   nodes: {
     'e2e.identity.int': {
       schemaVersion: 2,
@@ -193,7 +204,7 @@ describe('represented output previews', () => {
       const previews = (document = store.doc) => {
         const resolve = documentResolver(document, resolveAssets)
         const built = buildScene({ document, graphId: 'root', resolve, tokens: defaultTokens,
-          measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.asset', rows: 1 }) })
+          measure: (text) => text.length * 6, widgetMeasure: Object.assign(() => ({ viewId: 'core.asset', rows: 1 }), { representations: builtInWidgetLooks }) })
         return ['first', 'second'].map((id) => representedPreviewAssetForNode(built.nodes.find((node) => node.id === id)!,
           resolve(document.graphs.root!.nodes[id]!.type)!, previewRegistry.previewRendererFor))
       }
@@ -268,6 +279,10 @@ describe('represented output previews', () => {
     },
   })
 
+  const walkerOf = (def: GraphDef, resolve: (type: string) => NodeSchema | undefined) =>
+    occurrenceWalker({ root: def.id, graphs: { [def.id]: def }, view: { graphs: {} } } as unknown as WorkflowDocument, resolve)
+  const at = (nodeId: string) => ({ graphId: 'g0', instancePath: [], nodeId, inputId: 'input' })
+
   it('finds the file chosen on the node wired into an input only through an output standing for it', () => {
     const def = {
       id: 'g0',
@@ -286,8 +301,9 @@ describe('represented output previews', () => {
       nextOrdinal: 4,
     } as unknown as GraphDef
     const resolve = (type: string) => type === 'test.loader' ? representedSchema() : undefined
-    expect(chosenUpstreamAsset(def, 'shown', 'input', resolve, previewRegistry.previewRendererFor)?.digest).toBe(digest)
-    expect(chosenUpstreamAsset(def, 'other', 'input', resolve, previewRegistry.previewRendererFor)).toBeUndefined()
+    const walker = walkerOf(def, resolve)
+    expect(chosenUpstreamAsset(walker, at('shown'), previewRegistry.previewRendererFor)?.digest).toBe(digest)
+    expect(chosenUpstreamAsset(walker, at('other'), previewRegistry.previewRendererFor)).toBeUndefined()
   })
 
   it('finds the regions drawn upstream at the node\'s typed size, only while nothing replaces them', () => {
@@ -316,9 +332,9 @@ describe('represented output previews', () => {
     }) as unknown as GraphDef
     const resolve = (type: string) => type === 'test.boxes' ? boxes : undefined
     // The frame is the node's current size: 640 typed, 1024 by default.
-    expect(drawnUpstreamRegions(def(false), 'shown', 'input', resolve, previewRegistry.previewRendererFor))
+    expect(drawnUpstreamRegions(walkerOf(def(false), resolve), at('shown'), previewRegistry.previewRendererFor))
       .toEqual({ ...drawn, image_size: [1024, 640] })
-    expect(drawnUpstreamRegions(def(true), 'shown', 'input', resolve, previewRegistry.previewRendererFor)).toBeUndefined()
+    expect(drawnUpstreamRegions(walkerOf(def(true), resolve), at('shown'), previewRegistry.previewRendererFor)).toBeUndefined()
   })
 
   it('requires a supported rendition and every stored applies selection', () => {
@@ -469,7 +485,9 @@ describe('selected image asset overlay', () => {
       scene: videoScene as unknown as Scene,
       loader: { ...noLoader, inputAssetSource, resolve: () => decoded },
     })
-    expect(ready.previews.video).toEqual({ ...decoded, count: 1 })
+    expect(ready.previews.video).toEqual({ ...decoded, count: 1,
+      download: { src: decoded.src, name: 'clip.webm', digest: videoDigest },
+    })
     expect(ready.selectedInputPreviews).toEqual({})
   })
 })
@@ -503,7 +521,7 @@ describe('Preview before an input can arrive', () => {
         view: { graphs: { root: { nodes: { source: { position: { x: 0, y: 0 } }, preview: { position: { x: 400, y: 0 } } } } } },
       }).document!
       const viewed = buildScene({ document: doc, graphId: 'root', resolve,
-        tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+        tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: measureNumbers() })
       const derive = (loader: PreviewLoader, execution?: ExecutionState) => deriveSceneOverlays({ ...base, scene: viewed, doc,
         graphId: 'root', def: doc.graphs.root, resolveSchema: resolve, loader, exec: execution, exactProducer: () => true })
       expect(derive(noLoader).previews.preview).toEqual(editorType === undefined ? { statusMessage: 'nothing yet' } : undefined)
@@ -597,10 +615,10 @@ describe('region execution feedback overlay', () => {
   it('keeps running and stale iteration counters non-interactive', () => {
     const model = deriveSceneOverlays({
       ...base,
-      scene: scene([{ id: 'r', isSubgraph: true, regionKind: 'map' }]),
+      scene: scene([{ id: 'r', isSubgraph: true, regionKind: 'repeat' }]),
       exec: exec({
         status: 'running',
-        regions: { r: { kind: 'map', binding: 'zip', iterations: 3 } },
+        regions: { r: { kind: 'repeat', binding: 'zip', iterations: 3 } },
         nodes: { 'r[1]/body': { state: 'running', value: 0.5 } },
       }),
     })
@@ -664,7 +682,7 @@ describe('recorded text output overlay', () => {
     const shown = (entered: boolean) => {
       const viewed = buildScene({ document: doc, graphId: entered ? 'body' : 'root', resolve,
         ...(entered ? { occurrence: { owner: { instancePath: [], node: asNodeId('frame') }, plannerAvailable: false } } : {}),
-        tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+        tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: measureNumbers() })
       const model = deriveSceneOverlays({ ...base, scene: viewed, doc, graphId: entered ? 'body' : 'root',
         def: doc.graphs[entered ? 'body' : 'root'], instancePath: entered ? ['frame'] : [], resolveSchema: resolve,
         mirrorPreviews: true, frozen: false })
@@ -718,7 +736,7 @@ describe('recorded text output overlay', () => {
       const viewed = buildScene({ document: doc, graphId: entered ? 'body' : 'root', resolve,
         ...(entered ? { occurrence: { owner: { instancePath: [], node: asNodeId('loop') }, plannerAvailable: false } } : {}),
         tokens: defaultTokens, measure: (text) => text.length * 6,
-        widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+        widgetMeasure: measureNumbers() })
       const output = (run = execution, frozen = true, exact = true, iterationSelections?: Record<string, number>) => deriveSceneOverlays({ ...base, scene: viewed, exec: run, doc,
         graphId: entered ? 'body' : 'root', def: doc.graphs[entered ? 'body' : 'root'],
         instancePath: entered ? ['loop'] : [], resolveSchema: resolve, frozen,
@@ -1482,8 +1500,8 @@ describe('deriveSceneOverlays', () => {
     const wire = (nodeType: string, body: unknown[]) =>
       [nodeType, { schemaVersion: 2, nodeType, version: 1, displayName: nodeType, category: 'test', body }]
     const { schemas } = parseDinksterNodes({
-      schemaVersion: 2,
-      dinkster: { schemaWire: 2 },
+      dinkster: {
+        version: 'test', schemaWire: 2 },
       nodes: Object.fromEntries([
         wire('test.primitive', [
           { kind: 'input', id: 'value', type: variable, required: true },
@@ -1558,8 +1576,8 @@ describe('deriveSceneOverlays', () => {
     const wire = (nodeType: string, body: unknown[]) =>
       [nodeType, { schemaVersion: 2, nodeType, version: 1, displayName: nodeType, category: 'test', body }]
     const { schemas } = parseDinksterNodes({
-      schemaVersion: 2,
-      dinkster: { schemaWire: 2 },
+      dinkster: {
+        version: 'test', schemaWire: 2 },
       nodes: Object.fromEntries([
         // fps declares 24 and works out to rate / 4 = 12 while nothing is stored.
         wire('test.retime', [number('rate', { default: 48 }), number('fps', { default: 24, automatic: { formula: 'rate / 4' } }),
@@ -1583,7 +1601,7 @@ describe('deriveSceneOverlays', () => {
     expect(sent).toBe(12)
 
     const built = buildScene({ document: doc, graphId: 'g0', resolve: resolveSchema, tokens: defaultTokens,
-      measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+      measure: (text) => text.length * 6, widgetMeasure: measureNumbers() })
     expect(deriveSceneOverlays({ ...base, scene: built, doc, def, resolveSchema }).companions).toEqual({ sink: { rate: { value: sent } } })
   })
 
@@ -2193,7 +2211,7 @@ describe('glsl image estimate overlay', () => {
       nodeType: 'test.adjust',
       binding: {
         source: GLSL_SOURCE,
-        images: [{ name: 'u_image', inputId: 'image', driver: { node: 'src', output: 'out' } }],
+        images: [{ name: 'u_image', inputId: 'image', driver: { graphId: 'g0', instancePath: [], node: 'src', output: 'out' } }],
         scalars: [{ name: 'factor', glslType: 'float', value: 1.5 }],
       },
       image: decodedUpstream.image,
@@ -2206,7 +2224,7 @@ describe('glsl image estimate overlay', () => {
       nodeType: 'test.adjust',
       binding: {
         source: GLSL_SOURCE,
-        images: [{ name: 'u_image', inputId: 'image', driver: { node: 'a1', output: 'image' } }],
+        images: [{ name: 'u_image', inputId: 'image', driver: { graphId: 'g0', instancePath: [], node: 'a1', output: 'image' } }],
         scalars: [{ name: 'factor', glslType: 'float', value: 1.5 }],
       },
       image: estimateBitmap,
@@ -2285,6 +2303,53 @@ describe('glsl image estimate overlay', () => {
     const frozen = deriveSceneOverlays({ ...mirrorBase(), frozen: true, imageEstimator: estimator })
     expect(frozen.previews['a1']).toBeUndefined()
     expect(estimate).not.toHaveBeenCalled()
+  })
+
+  it('estimates a mirrored node inside a subgraph shown in its own tab from the still or recorded picture outside', () => {
+    const digest = `blake3:${'c'.repeat(64)}`
+    const stillSchema = {
+      ...imageProducerSchema,
+      type: 'StillSource',
+      body: [
+        { kind: 'input', id: 'image', type: { kind: 'asset', element: { kind: 'concrete', name: 'IMAGE' } }, optional: false, widget: { widgetType: 'ASSET', options: {}, default: null } },
+        { kind: 'output', id: 'out', type: { kind: 'concrete', name: 'IMAGE' }, represents: { input: 'image', rendition: 'decoded-image' } },
+      ],
+    } as unknown as NodeSchema
+    const body = {
+      ...chainDef, id: asGraphDefId('body'), nodes: { a1: chainDef.nodes.a1! }, links: {},
+      boundary: { body: [{ kind: 'input', id: 'picture', binds: { kind: 'port', node: 'a1', port: 'image' } }] },
+    } as unknown as GraphDef
+    const root = {
+      ...chainDef,
+      nodes: { src: { ...defNode('src', 'StillSource'), values: { image: { digest, name: 'still.png', size: 10, mediaType: 'image/png', virtualPath: 'still.png' } } }, use: defNode('use', '#body') },
+      links: { l1: { id: asLinkId('l1'), from: { node: asNodeId('src'), port: asPortId('out') }, to: { node: asNodeId('use'), port: asPortId('picture') } } },
+    } as unknown as GraphDef
+    const still: PreviewSource = { key: `asset:${digest}`, mediaKind: 'image', load: () => Promise.reject(new Error('unused')) }
+    const decodedStill = { image: {} as CanvasImageSource, width: 6, height: 5 }
+    const inOwnTab = (over: Partial<Parameters<typeof deriveSceneOverlays>[0]>) => {
+      const estimate = vi.fn(() => ({ image: estimateBitmap, width: 4, height: 3 }))
+      const m = deriveSceneOverlays({
+        ...mirrorBase(),
+        scene: { ...scene([{ id: 'a1', type: 'test.adjust' }]), graphId: 'body' },
+        graphId: 'body',
+        instancePath: ['use'],
+        def: body,
+        doc: { format: 'dinkster-workflow', formatVersion: 1, lineage: 'mirror-wall', root: 'g0', graphs: { g0: root, body },
+          view: { graphs: {} } } as unknown as WorkflowDocument,
+        resolveSchema: (type) => type === 'StillSource' ? stillSchema : resolveMirrorSchemas(type),
+        imageEstimator: { estimate, dispose: () => {} },
+        ...over,
+      })
+      return { estimate, m }
+    }
+    const binding = expect.objectContaining({ images: [{ name: 'u_image', inputId: 'image', driver: { graphId: 'g0', instancePath: [], node: 'src', output: 'out' } }] })
+    // Before a run: the still the outside producer stands for.
+    const before = inOwnTab({ exec: undefined, loader: { ...noLoader, inputAssetSource: () => still, resolve: (source) => source.key === still.key ? decodedStill : undefined } })
+    expect(before.estimate).toHaveBeenCalledWith(expect.objectContaining({ nodeId: 'a1', binding, image: decodedStill.image, imageKey: still.key, width: 6, height: 5 }))
+    expect(before.m.previews['a1']).toEqual(expect.objectContaining({ image: estimateBitmap, state: 'estimate' }))
+    // After a run: the output it recorded.
+    const after = inOwnTab({ exactProducer: (id) => id === 'src' })
+    expect(after.estimate).toHaveBeenCalledWith(expect.objectContaining({ nodeId: 'a1', binding, image: decodedUpstream.image, imageKey: srcSource.key }))
   })
 
   it('yields to current-proof imagery on the mirrored node itself', () => {
@@ -2548,7 +2613,7 @@ describe('last run automatic warnings', () => {
     const number = (id: string, extra: Record<string, unknown>) =>
       ({ kind: 'input', id, type: { kind: 'concrete', types: ['FLOAT'] }, required: true,
         widget: { type: 'NUMBER', min: 0, max: 1000 }, ...extra })
-    const registry = parseDinksterNodes({ schemaVersion: 2, dinkster: { schemaWire: 2 }, nodes: {
+    const registry = parseDinksterNodes({ dinkster: { version: 'test', schemaWire: 2 }, nodes: {
       Source: { schemaVersion: 2, nodeType: 'Source', version: 1, displayName: 'Source', category: 'test',
         body: [number('rate', { default: 48 }), number('fps', { default: 24, automatic: { formula: 'rate / 4' } }),
           { kind: 'output', id: 'value', type: { kind: 'concrete', types: ['FLOAT'] } }] },
@@ -2558,7 +2623,7 @@ describe('last run automatic warnings', () => {
     const doc = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'region-automatic', root: 'root',
       graphs: {
         root: { id: 'root', name: 'Root', nodes: Object.fromEntries(['first', 'second'].map((id) => [id,
-          { id, type: '#body', values: { rate: [48] }, region: { kind: 'map', elementPorts: ['rate'] } }])),
+          { id, type: '#body', values: { rate: [48] }, region: { kind: 'repeat', elementPorts: ['rate'] } }])),
           links: {}, nets: {}, reroutes: {}, nextOrdinal: 2 },
         body: { id: 'body', name: 'Body', nodes: {
           source: { id: 'source', type: 'Source', values: {} }, receiver: { id: 'receiver', type: 'Receiver', values: {} },
@@ -2581,7 +2646,7 @@ describe('last run automatic warnings', () => {
     ] }
     const viewed = buildScene({ document: doc, graphId: 'body', resolve, tokens: defaultTokens,
       occurrence: { owner: { instancePath: [], node: asNodeId('first') }, plannerAvailable: false },
-      measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+      measure: (text) => text.length * 6, widgetMeasure: measureNumbers() })
     expect(lastRunAutomaticDiagnostics({ scene: viewed, execution, instancePath: ['first'] })
       .map((d) => [d.code, d.anchor?.port])).toEqual([
         ['automatic.lastRunDefault', { node: 'source', port: 'fps' }],
@@ -2597,7 +2662,7 @@ describe('last run automatic warnings', () => {
       first: { position: { x: 0, y: 0 }, frame: { open: true } },
       second: { position: { x: 900, y: 0 }, frame: { open: true } },
     } } } } }, graphId: 'root', resolve, tokens: defaultTokens,
-    measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+    measure: (text) => text.length * 6, widgetMeasure: measureNumbers() })
     const firstSource = opened.nodes.find((node) => node.source?.nodeId === 'source' && node.source.instancePath[0] === 'first')!
     expect(lastRunAutomaticDiagnostics({ scene: opened, execution, instancePath: [] })
       .filter((d) => d.anchor?.port?.node === firstSource.id).map((d) => d.code))
@@ -2672,7 +2737,7 @@ describe('WorkflowWorkerSender and WorkflowWorkerReceiver', () => {
     const document = boundarySample(1)
     const original: WorkflowScenes = [{ path: [], scene: buildScene({ document, graphId: document.root,
       resolve: documentResolver(document, resolveBoundarySample), tokens: defaultTokens,
-      measure: (text) => text.length * 6, widgetMeasure: () => undefined }) }]
+      measure: (text) => text.length * 6, widgetMeasure: Object.assign(() => undefined, { representations: builtInWidgetLooks }) }) }]
     const input = { document, schemas: new Map<string, NodeSchema>() }
     const posted: { id: number }[] = []
     class FakeWorker {
@@ -2879,6 +2944,169 @@ describe('WorkflowWorkerSender and WorkflowWorkerReceiver', () => {
       ;(globalThis as { cancelAnimationFrame?: unknown }).cancelAnimationFrame = previousCancelRaf
     }
   })
+
+  it('decodes WorkflowThread scene deltas across release and canceled replies while preserving kept schemas across placeholder reads', async () => {
+    const keptSchema: NodeSchema = {
+      type: 'visual.Gone',
+      displayName: 'Gone',
+      category: 'visual',
+      source: 'v3',
+      isOutputNode: false,
+      body: [],
+    }
+    const keptDoc = loadDocument({
+      format: 'dinkster-workflow',
+      formatVersion: 1,
+      lineage: 'thread-delta-and-schemas',
+      root: 'root',
+      graphs: {
+        root: {
+          id: 'root',
+          name: 'Root',
+          nets: {},
+          reroutes: {},
+          links: {},
+          nextOrdinal: 2,
+          nodes: {
+            gone: { id: 'gone', type: keptSchema.type, values: {} },
+          },
+        },
+      },
+      view: {
+        graphs: {
+          root: {
+            nodes: {
+              gone: { position: { x: 10, y: 20 } },
+            },
+          },
+        },
+      },
+    }).document!
+    let holdSceneReplies = false
+    const heldReplies: (() => void)[] = []
+    class LocalThreadWorker {
+      onmessage: ((event: MessageEvent) => void) | null = null
+      onerror: ((event: Event) => void) | null = null
+      private readonly server: WorkflowThreadServer
+      constructor() {
+        this.server = new WorkflowThreadServer((reply) => {
+          const deliver = (): void => {
+            this.onmessage?.({ data: structuredClone(reply) } as MessageEvent)
+          }
+          if (holdSceneReplies && typeof reply === 'object' && reply !== null && 'result' in reply) {
+            heldReplies.push(deliver)
+          } else {
+            queueMicrotask(deliver)
+          }
+        })
+      }
+      postMessage(message: WorkflowThreadInboundMessage): void {
+        queueMicrotask(() => this.server.handleMessage(structuredClone(message)))
+      }
+      terminate(): void {}
+    }
+    const previousWorker = globalThis.Worker
+    ;(globalThis as { Worker?: unknown }).Worker = LocalThreadWorker
+    const pool = new WorkflowThreadPool(() => new LocalThreadWorker() as unknown as Worker)
+    const scenes = new WorkflowViewWorker<WorkflowScenesInput, WorkflowScenes>(
+      () => { throw new Error('Scenes run on the workflow thread') },
+      () => [] as WorkflowScenes,
+      () => {},
+      {
+        immediate: true,
+        receiveResult: receiveWorkflowScenes,
+        thread: { pool, kind: 'scenes', priority: WORKFLOW_PRIORITY_DISPLAYED_SCENE },
+      },
+    )
+    const dependencies = new WorkflowViewWorker<WorkflowDependenciesInput, WorkflowDependencies>(
+      () => { throw new Error('Dependencies run on the workflow thread') },
+      () => ({ assets: [], models: [], unresolvedFiles: [], wiredOccurrences: new Set<string>() }),
+      () => {},
+      {
+        immediate: true,
+        thread: { pool, kind: 'dependencies', priority: WORKFLOW_PRIORITY_READERS },
+      },
+    )
+    const sceneInput = (doc: WorkflowDocument, schemas: ReadonlyMap<string, NodeSchema>, authoritativeSchemas = true) => ({
+      document: doc,
+      schemas,
+      authoritativeSchemas,
+      typeDisplayNames: undefined,
+      typeAcceptance: undefined,
+      locale: 'en',
+      seedControllerEnabled: false,
+      schemasPending: false,
+      current: { path: [] as readonly string[], graphId: doc.root, presentation: {} },
+      onlyCurrent: true,
+      live: false,
+      widgetMeasureKey: 'measure-1',
+    })
+    const waitSnapshot = async <T>(read: () => { pending: boolean; result: T | undefined; completion: Promise<void> }): Promise<T> => {
+      for (let step = 0; step < 20; step++) {
+        const snap = read()
+        if (!snap.pending && snap.result !== undefined) return snap.result
+        await snap.completion
+        await new Promise<void>((resolve) => setTimeout(resolve, 0))
+      }
+      throw new Error('Timed out waiting for WorkflowViewWorker snapshot')
+    }
+    try {
+      const keptSchemas = new Map<string, NodeSchema>([[keptSchema.type, keptSchema]])
+      const emptySchemas = new Map<string, NodeSchema>()
+      const first = await waitSnapshot(() => scenes.snapshot('displayed', sceneInput(keptDoc, keptSchemas), 'k1'))
+      expect(first[0]?.scene.nodes[0]?.missingSchema).toBeUndefined()
+      expect(first[0]?.scene.nodes[0]?.layout.title).toBe('Gone')
+
+      // Placeholder catalog reads while registryForTab is still unavailable must not evict kept schemas.
+      const emptyLookups: WorkflowDependenciesInput['lookupEntries'] = new Map()
+      await waitSnapshot(() => dependencies.snapshot('tab-1', {
+        document: keptDoc,
+        schemas: emptySchemas,
+        authoritativeSchemas: false,
+        typeDisplayNames: undefined,
+        typeAcceptance: undefined,
+        lookupEntries: emptyLookups,
+      }, 'dep-placeholder'))
+
+      // Releasing a view slot during catalogPending and canceling an in-flight scene whose reply was already queued
+      // must still advance WorkflowThread's stream decoder so subsequent delta updates never read undefined[0].
+      scenes.release('displayed')
+      const movedDoc: WorkflowDocument = {
+        ...keptDoc,
+        view: {
+          ...keptDoc.view,
+          graphs: {
+            root: {
+              ...keptDoc.view.graphs['root']!,
+              nodes: { gone: { position: { x: 40, y: 60 } } },
+            },
+          },
+        },
+      }
+      holdSceneReplies = true
+      const pendingMoved = scenes.snapshot('displayed', sceneInput(movedDoc, keptSchemas), 'k2')
+      expect(pendingMoved.pending).toBe(true)
+      await new Promise<void>((resolve) => setTimeout(resolve, 0))
+      expect(heldReplies.length).toBe(1)
+      scenes.release('displayed')
+      holdSceneReplies = false
+      for (const deliver of heldReplies.splice(0)) deliver()
+
+      const afterRelease = await waitSnapshot(() => scenes.snapshot('displayed', sceneInput(movedDoc, keptSchemas), 'k3'))
+      expect(afterRelease[0]?.scene.nodes[0]?.missingSchema).toBeUndefined()
+      expect(afterRelease[0]?.scene.nodes[0]?.layout.title).toBe('Gone')
+      expect(afterRelease[0]?.scene.nodes[0]?.x).toBe(40)
+
+      // When an authoritative catalog omits visual.Gone, removedSchemas drops the kept definition and marks it missing.
+      const afterRealCatalog = await waitSnapshot(() => scenes.snapshot('displayed', sceneInput(movedDoc, emptySchemas, true), 'k4'))
+      expect(afterRealCatalog[0]?.scene.nodes[0]?.missingSchema).toBe(true)
+    } finally {
+      scenes.dispose()
+      dependencies.dispose()
+      pool.dispose()
+      ;(globalThis as { Worker?: unknown }).Worker = previousWorker
+    }
+  })
 })
 
 describe('formula-mirrored non-inline completed output summary', () => {
@@ -2904,7 +3132,7 @@ describe('formula-mirrored non-inline completed output summary', () => {
     }).document!
     const viewed = buildScene({
       document: doc, graphId: 'root', resolve,
-      tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }),
+      tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: measureNumbers(),
     })
 
     const beforeRun = deriveSceneOverlays({

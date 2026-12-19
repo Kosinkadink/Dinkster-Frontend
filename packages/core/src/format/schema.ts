@@ -213,6 +213,7 @@ export const WORKFLOW_SCHEMA = {
       additionalProperties: { $ref: '#/$defs/controlSurface' },
     },
     surfaceSeq: { type: 'integer', minimum: 0, maximum: 9007199254740991 },
+    imageStorageFloat16: { type: 'boolean' },
     view: { $ref: '#/$defs/viewState' },
     environment: { $ref: '#/$defs/environmentStamp' },
     meta: {
@@ -231,7 +232,7 @@ export const WORKFLOW_SCHEMA = {
     environmentStamp: {
       type: 'object',
       description:
-        'Producing-environment record, stamped from live /api/nodes at save. Advisory only: never identity, never load-bearing; malformed stamps are sanitized away with a warning at load.',
+        'Producing-environment record, stamped from the live node catalog at save. Advisory only: never identity, never load-bearing; malformed stamps are sanitized away with a warning at load.',
       required: ['packs', 'nodes'],
       properties: {
         dinkster: {
@@ -555,7 +556,9 @@ export const WORKFLOW_SCHEMA = {
       additionalProperties: false,
       required: ['kind'],
       properties: {
-        kind: { enum: ['map', 'fold', 'while'] },
+        kind: { const: 'repeat' },
+        countPort: { type: 'string', minLength: 1 },
+        untilOutput: { type: 'string', minLength: 1 },
         elementPorts: { type: 'array', uniqueItems: true, items: { type: 'string', minLength: 1 } },
         statePorts: { type: 'array', uniqueItems: true, items: { type: 'string', minLength: 1 } },
         outputRoles: {
@@ -599,10 +602,9 @@ export const WORKFLOW_SCHEMA = {
             ],
           },
         },
-        continueOutput: { type: 'string', minLength: 1 },
         binding: { enum: ['zip', 'cross', 'broadcast'] },
-        maxIterations: { type: 'integer', minimum: 0, maximum: 9007199254740991 },
         cachePolicy: { enum: ['reuse', 'rerun'] },
+        executionTarget: { type: 'string', minLength: 1, pattern: '^\\S+$' },
       },
     },
     linkData: {
@@ -689,6 +691,7 @@ export const WORKFLOW_SCHEMA = {
           properties: { width: { type: 'number' }, height: { type: 'number' } },
         },
         collapsed: { type: 'boolean' },
+        pinned: { type: 'boolean' },
         views: { type: 'object', additionalProperties: { type: 'string' } },
         textLines: { type: 'object', additionalProperties: { type: 'number' } },
         previewFolded: { type: 'boolean' },
@@ -771,7 +774,6 @@ export const WORKFLOW_SCHEMA = {
         groupSeq: { type: 'integer', minimum: 0, maximum: 9007199254740991 },
         reroutes: { type: 'object', additionalProperties: { $ref: '#/$defs/rerouteViewState' } },
         collapsedNets: { type: 'array', items: { type: 'string' } },
-        guideNets: { type: 'array', items: { type: 'string' } },
         boundary: {
           type: 'object',
           properties: {
@@ -807,23 +809,10 @@ export const WORKFLOW_SCHEMA = {
     },
     viewBookmark: {
       type: 'object',
-      required: ['graphStack', 'instancePath'],
-      oneOf: [
-        { required: ['view'], not: { required: ['viewport'] } },
-        { required: ['viewport'], not: { required: ['view'] } },
-      ],
+      required: ['graphStack', 'instancePath', 'view'],
       properties: {
         graphStack: { type: 'array', items: { type: 'string' }, minItems: 1 },
         instancePath: { type: 'array', items: { type: 'string' } },
-        viewport: {
-          type: 'object',
-          required: ['x', 'y', 'scale'],
-          properties: {
-            x: { type: 'number' },
-            y: { type: 'number' },
-            scale: { type: 'number', exclusiveMinimum: 0 },
-          },
-        },
         view: {
           type: 'object',
           required: ['x', 'y', 'width', 'height'],

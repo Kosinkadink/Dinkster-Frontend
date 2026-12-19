@@ -100,6 +100,7 @@ function resolveRow(
   connectivityFor: (graphId: string) => (node: NodeId) => Connectivity,
   lookupAnswers: ElaborateOptions['lookupAnswers'],
   fileFacts: ElaborateOptions['fileFacts'],
+  widgets: Pick<WidgetRegistry, 'kind'>,
 ): ParamRow | undefined {
   const def = doc.graphs[entry.graphId]
   if (!def) return { kind: 'stale', entry, reason: 'graph no longer exists' }
@@ -144,16 +145,15 @@ function resolveRow(
   // An automatic field with nothing stored shows the value it has in use.
   let value = derived ? item.derivedValue : stored !== undefined ? stored : item.automatic?.value ??
     (companion?.spec.widget ? effectiveWidgetDefault(companion.spec.widget) : spec ? effectiveWidgetDefault(spec) : undefined)
-  if (editor?.kind === 'editor' && spec?.widgetType === 'SAVE_TARGET') {
-    const part = (name: string) => {
-      const key = editor.parts.writes[name]
+  // An editor that writes its value as separate inputs shows them put together.
+  const fromParts = editor?.kind === 'editor' && spec !== undefined ? widgets.kind(spec.widgetType)?.fromParts : undefined
+  if (editor?.kind === 'editor' && fromParts !== undefined) {
+    const part = (key: string) => {
       const input = inputs.find((candidate) => valueKeyOf(candidate) === key)
-      return key === undefined ? undefined : node.values[key] !== undefined ? node.values[key]
+      return node.values[key] !== undefined ? node.values[key]
         : input?.derivedValue ?? input?.automatic?.value ?? (input?.spec.widget === undefined ? undefined : effectiveWidgetDefault(input.spec.widget))
     }
-    const mount = part('mount')
-    const prefix = part('name')
-    value = mount === undefined || prefix === undefined ? undefined : { ...(mount === null ? {} : { mount }), prefix }
+    value = fromParts(Object.fromEntries(Object.entries(editor.parts.writes).map(([name, key]) => [name, part(key)])))
   }
   return {
     kind: 'live',
@@ -193,6 +193,7 @@ export function parameterValueCommand(row: Extract<ParamRow, { kind: 'live' }>, 
 export function buildParamRows(
   doc: WorkflowDocument,
   resolve: ((type: string) => NodeSchema | undefined) | undefined,
+  widgets: Pick<WidgetRegistry, 'kind'>,
   lookupAnswers?: ElaborateOptions['lookupAnswers'],
   fileFacts?: ElaborateOptions['fileFacts'],
   includeHidden = false,
@@ -205,7 +206,7 @@ export function buildParamRows(
     return c
   }
   return exposedParameters(doc).flatMap((entry) => {
-    const row = resolveRow(doc, entry, resolveSchema, connectivityFor, lookupAnswers, fileFacts)
+    const row = resolveRow(doc, entry, resolveSchema, connectivityFor, lookupAnswers, fileFacts, widgets)
     return row === undefined || !includeHidden && row.kind === 'live' && row.item.spec.hidden === true ? [] : [row]
   })
 }

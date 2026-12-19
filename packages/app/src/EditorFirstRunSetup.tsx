@@ -1,4 +1,5 @@
 import { createEffect, createSignal, Show } from 'solid-js'
+import { fetchSupervisorInstallations } from '@dinkster/client'
 import { createPageLoad, ProductScrollbar } from '@dinkster/ui'
 import { SetupForm, type SetupStatus } from './SetupForm.js'
 import { setupInProgress } from './setup-job.js'
@@ -23,11 +24,9 @@ export function EditorFirstRunSetup(props: {
     try {
       const state = await readHomeStatus()
       if (state === undefined || state.open) return false
-      const installations = await fetch('/supervisor/installations', { cache: 'no-store' })
-      if (!installations.ok) return false
-      const rows = await installations.json()
-      if (!Array.isArray(rows.installations)) return false
-      return rows.installations.length === 0 || await setupInProgress()
+      const installations = await fetchSupervisorInstallations({ allowNonOk: true })
+      if (!installations.ok || !Array.isArray(installations.data?.installations)) return false
+      return installations.data.installations.length === 0 || await setupInProgress()
     } catch {
       return false
     }

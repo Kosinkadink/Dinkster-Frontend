@@ -30,7 +30,7 @@ import {
   type DocumentStoreContract,
   type TransactionRecord,
 } from './contract.js'
-import { applyOps, applyOwnedOps, getAtPath, invertOps, patchRun, type PatchOp } from './patch.js'
+import { applyOps, applyOwnedOps, getAtPath, invertOps, patchRun, type DocPath, type PatchOp } from './patch.js'
 import { pruneDetachedBoundaryReroutes } from './occurrence-cleanup.js'
 import { nodesChangedBy, pruneOccurrenceListCounts, storeKnownListCounts, storeStartState } from './start-state.js'
 import { pruneUnusedBoundaryPins } from './unused-boundary-pins.js'
@@ -893,9 +893,7 @@ export class DocumentStore implements DocumentStoreContract {
     if (recordHistory && outcome.forward.length > 0) {
       const record = { forward: outcome.forward, inverse: outcome.inverse,
         ...(group === undefined ? {} : { historyGroup: group.id }) }
-      if (owner >= 0) undo[owner] = { ...undo[owner]!, forward: [...undo[owner]!.forward, ...record.forward], inverse: [...record.inverse, ...undo[owner]!.inverse] }
-      else undo.push(record)
-      if (undo.length > this.maxUndo) undo.shift()
+      appendHistoryRecord(undo, record, owner, this.maxUndo)
     }
     const history = freezeHistory({
       revision: revision + (outcome.forward.length > 0 ? 1 : 0),
@@ -1052,6 +1050,13 @@ export interface HistorySnapshotRecord {
   readonly forward: readonly PatchOp[]
   readonly inverse: readonly PatchOp[]
   readonly historyGroup?: string
+}
+
+/** Append an undo record, or extend its existing owner, under the same bound. */
+export function appendHistoryRecord(undo: HistorySnapshotRecord[], record: HistorySnapshotRecord, owner: number, maxUndo: number): void {
+  if (owner >= 0) undo[owner] = { ...undo[owner]!, forward: [...undo[owner]!.forward, ...record.forward], inverse: [...record.inverse, ...undo[owner]!.inverse] }
+  else undo.push(record)
+  if (undo.length > maxUndo) undo.shift()
 }
 
 /** Undo/redo history detached from a store or session, oldest record first. */
@@ -1355,4 +1360,72 @@ export function replayHistoryOps(
     applied.push(effective)
   }
   return { doc: run.document() as unknown as WorkflowDocument, applied: Object.freeze(applied) }
+}
+
+/** A read path segment that stands for every key at its position. */
+const ANY_KEY = Symbol('any key')
+type ReadPath = readonly (string | number | typeof ANY_KEY)[]
+
+/**
+ * Where `replayHistoryOps(document, ops, { requireRecordedValues: true })`
+ * reads the document. A read covers the value at its path, everything below
+ * it and every container above it. Two documents that hold the same values
+ * at every read replay `ops` alike: the same stale op or none, the same
+ * applied ops. Besides each op's own path, replay reads:
+ * - for an op in view graph g: every node frame of g, which can turn a
+ *   position back into a recorded displacement, and the node types of g,
+ *   which say which nodes are frames; a frame neighbour op also reads that
+ *   neighbour's position;
+ * - for an op on the whole view graph map: every graph;
+ * - for an occurrence topology op: the root and every node type, which say
+ *   whether the topology's owner survives.
+ * Keep this in step with replayHistoryOps.
+ */
+function historyReplayReads(ops: readonly PatchOp[]): ReadPath[] {
+  const reads: ReadPath[] = []
+  for (const { path } of ops) {
+    reads.push(path)
+    if (path[0] === 'view' && path[1] === 'graphs') {
+      if (path.length === 2) {
+        reads.push(['graphs'])
+        continue
+      }
+      const graphId = path[2]!
+      reads.push(['view', 'graphs', graphId, 'nodes', ANY_KEY, 'frame'], ['graphs', graphId, 'nodes', ANY_KEY, 'type'])
+      if (path.length === 8 && path[3] === 'nodes' && path[5] === 'frame' &&
+        (path[6] === 'neighbours' || path[6] === 'boundaryNeighbours')) {
+        reads.push(['view', 'graphs', graphId, path[6] === 'neighbours' ? 'nodes' : 'boundary', path[7]!, 'position'])
+      }
+    } else if (path[0] === 'occurrenceTopologies') {
+      reads.push(['root'], ['graphs', ANY_KEY, 'nodes', ANY_KEY, 'type'])
+    }
+  }
+  return reads
+}
+
+/** Whether replaying `ops` reads a location at, above or below any changed path. */
+export function historyReplayReadsChange(ops: readonly PatchOp[], changed: readonly DocPath[]): boolean {
+  return historyReplayReads(ops).some((read) => changed.some((path) => {
+    const length = Math.min(path.length, read.length)
+    for (let index = 0; index < length; index++) {
+      if (read[index] !== ANY_KEY && read[index] !== path[index]) return false
+    }
+    return true
+  }))
+}
+
+/**
+ * The paths where two documents hold different values. An array that
+ * differs is one changed path, since adding or removing an element moves
+ * every later index. Subtrees the documents share are skipped.
+ */
+export function documentChanges(before: Json | undefined, after: Json | undefined, path: DocPath = [], changes: DocPath[] = []): DocPath[] {
+  if (before === after) return changes
+  if (isJsonObject(before) && isJsonObject(after)) {
+    for (const key of Object.keys(before)) {
+      documentChanges(before[key], Object.hasOwn(after, key) ? after[key] : undefined, [...path, key], changes)
+    }
+    for (const key of Object.keys(after)) if (!Object.hasOwn(before, key)) changes.push([...path, key])
+  } else if (!jsonSameValue(before, after)) changes.push(path)
+  return changes
 }

@@ -20,44 +20,6 @@ const loadFixture = (name: string): unknown =>
 const errorsOf = (diags: readonly Diagnostic[]) => diags.filter((d) => d.severity === 'error')
 
 describe('golden workflow fixtures', () => {
-  it('opens saved named-net guides with wires hidden and preserves their connections', () => {
-    const raw = loadFixture('minimal') as JsonObject
-    const graph = (raw['graphs'] as Record<string, Record<string, Json>>)['g0']!
-    graph['nets'] = { signal: {
-      id: 'signal', name: 'signal', source: { node: 'n0', port: 'out1' },
-      sinks: [{ node: 'n1', port: 'clip' }],
-    } }
-    graph['links'] = {}
-    const view = ((raw['view'] as JsonObject)['graphs'] as Record<string, Record<string, Json>>)['g0']!
-    view['collapsedNets'] = ['signal']
-    view['guideNets'] = ['signal']
-    const result = loadDocument(raw)
-    expect(errorsOf(result.diagnostics)).toEqual([])
-    expect(result.document!.view.graphs['g0']!.collapsedNets).toEqual(['signal'])
-    expect(result.document!.view.graphs['g0']!.guideNets).toEqual([])
-    expect(result.document!.graphs['g0']!.nets).toEqual(graph['nets'])
-    expect(loadDocument(JSON.parse(JSON.stringify(result.document))).document).toEqual(result.document)
-  })
-
-  it('drops obsolete per-node result choices without changing workflow inputs', () => {
-    const raw = loadFixture('subgraph') as JsonObject
-    const graphs = raw['graphs'] as Record<string, JsonObject>
-    const expected = loadDocument(raw).document!
-    let value = false
-    for (const graph of Object.values(graphs)) {
-      for (const node of Object.values(graph['nodes'] as Record<string, Record<string, Json>>)) {
-        node['mirrorPreviews'] = value
-        value = !value
-      }
-    }
-    const original = structuredClone(raw)
-    const result = loadDocument(raw)
-    expect(errorsOf(result.diagnostics)).toEqual([])
-    expect(result.document).toEqual(expected)
-    expect(raw).toEqual(original)
-    expect(loadDocument(JSON.parse(JSON.stringify(result.document))).document).toEqual(expected)
-  })
-
   for (const name of ['minimal', 'subgraph']) {
     it(`${name}.json loads without error diagnostics`, () => {
       const result = loadDocument(loadFixture(name))
@@ -89,12 +51,11 @@ describe('golden workflow fixtures', () => {
     expect(JSON.parse(JSON.stringify(result.document))).toEqual(raw)
   })
 
-  it('round-trips rect and legacy viewport bookmarks through load', () => {
+  it('round-trips rect bookmarks through load', () => {
     const raw = structuredClone(loadFixture('minimal')) as Record<string, unknown>
     const view = raw['view'] as Record<string, unknown>
     view['bookmarks'] = {
       '1': { graphStack: ['g0'], instancePath: [], view: { x: -20, y: 10, width: 800, height: 600 } },
-      '2': { graphStack: ['g0'], instancePath: [], viewport: { x: 5, y: 6, scale: 1.25 } },
     }
     const result = loadDocument(raw)
     expect(errorsOf(result.diagnostics)).toEqual([])
@@ -202,6 +163,22 @@ describe('shape validation failures', () => {
 })
 
 describe('document shape rejection', () => {
+  it('judges stored node shapes as the engine does (shared case file)', () => {
+    // Byte-identical copy of Dinkster tests/fixtures/workflow-node-shapes.json
+    // (pnpm ci:fast compares them); the engine refuses these shapes in session writes.
+    const { cases } = JSON.parse(
+      readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../fixtures/workflow-node-shapes.json'), 'utf8'),
+    ) as { cases: { name: string; accepted: boolean; key: string; node: Json }[] }
+    for (const { name, accepted, key, node } of cases) {
+      const raw = loadFixture('minimal') as Record<string, Json>
+      const graph = (raw['graphs'] as Record<string, Record<string, Json>>)['g0']!
+      Object.assign(graph, { nodes: { [key]: node }, links: {}, nets: {}, reroutes: {} })
+      raw['view'] = { graphs: {} }
+      const errors = errorsOf(loadDocument(raw).diagnostics)
+      expect({ name, accepted: errors.length === 0 }, JSON.stringify(errors)).toEqual({ name, accepted })
+    }
+  })
+
   it('rejects a boundary binding without kind rather than guessing a port binding', () => {
     const raw = structuredClone(loadFixture('subgraph')) as JsonObject
     const graph = (raw['graphs'] as JsonObject)['g1'] as JsonObject

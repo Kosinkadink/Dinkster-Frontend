@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { asConnectionId, checkDocument, compile, diag, DocumentStore, elaborateInterface, elabInputsOf, loadDocument, messagePlainText, occurrenceDynamicView, parseDinksterSchema, planClipboardPaste, serializeSelection, documentResolver, documentNodeResolver, runPress, coreCommandRegistry, createLocalSession, type ActionHost, type CommandOutcome, type Diagnostic, type Json, type NodeSchema, type WorkflowDocument, boundaryOf, boundaryItems } from '@dinkster/core'
-import { buildScene, CanvasRenderer, defaultTokens, outputRowKey, type WidgetMeasure } from '@dinkster/canvas'
+import { asConnectionId, checkDocument, compile, diag, DocumentStore, elaborateInterface, elabInputsOf, loadDocument, messagePlainText, occurrenceDynamicView, parseDinksterSchema, planClipboardPaste, serializeSelection, documentResolver, documentNodeResolver, runPress, coreCommandRegistry, createLocalSession, type ActionHost, type CommandOutcome, type Diagnostic, type Json, type NodeSchema, type WorkflowDocument, boundaryOf, boundaryItems, builtInWidgetLooks } from '@dinkster/core'
+import { buildScene, CanvasRenderer, defaultTokens, outputRowKey, projectFoldedGroups, type WidgetMeasure } from '@dinkster/canvas'
 import { extractSubgraphInvocationThroughBridge, flattenSubgraphThroughBridge } from '../src/CanvasHost.js'
 import { buildParamRows } from '../src/app-view-rows.js'
 import { activateProblem } from '../src/ProblemsPanel.js'
@@ -10,6 +10,10 @@ import '../src/locale.js'
 import { commitExtract, extractInvocation, flattenInvocation, hasExtractSelection, isFlattenSelection, repeatExtractInvocation } from '../src/subgraph-lifecycle.js'
 import { createWorkflowApp } from './fixtures/workflow-app.js'
 import { boundarySample, resolveBoundarySample } from '../../core/test/fixtures/boundary-sample.js'
+import { createWidgetRegistry, registerCoreWidgets, widgetRegistrationDoors } from '@dinkster/widgets'
+
+const widgets = createWidgetRegistry()
+registerCoreWidgets(widgetRegistrationDoors(widgets))
 
 ;(globalThis as { location?: unknown }).location = { protocol: 'http:', host: 'test' }
 
@@ -127,7 +131,7 @@ describe('subgraph lifecycle app plans', () => {
       const toggle = (nodeId: string, open: boolean) => dispatch('view.setSubgraphFrame', { graphId: 'body', nodeId, open })
       const rootScene = () => CanvasRenderer.sceneWithBodyRegions(buildScene({ document: tab.store.doc, graphId: 'root',
         resolve: documentResolver(tab.store.doc, resolve), tokens: defaultTokens,
-        measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.line', rows: 1 }) }), undefined, defaultTokens)
+        measure: (text) => text.length * 6, widgetMeasure: Object.assign(() => ({ viewId: 'core.line', rows: 1 }), { representations: builtInWidgetLooks }) }), undefined, defaultTokens)
       const assertClear = () => {
         const scene = rootScene()
         const nodes = scene.nodes
@@ -244,7 +248,7 @@ describe('subgraph lifecycle app plans', () => {
       const beforeExtract = tab.store.doc
       const sceneOf = (graphId: string) => CanvasRenderer.sceneWithBodyRegions(buildScene({ document: tab.store.doc, graphId,
         resolve: documentResolver(tab.store.doc, () => schema), tokens: defaultTokens,
-        measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.line', rows: 1 }) }), undefined, defaultTokens)
+        measure: (text) => text.length * 6, widgetMeasure: Object.assign(() => ({ viewId: 'core.line', rows: 1 }), { representations: builtInWidgetLooks }) }), undefined, defaultTokens)
       const frame = sceneOf('outer').nodes.find((node) => node.id === 'frame')!
       const invocation = extractInvocation(tab.store.doc, 'outer', ['outer'], { nodeIds: ['frame'], geometry: [
         { kind: 'node', id: frame.id, x: frame.x, y: frame.y, width: frame.layout.width, height: frame.layout.height },
@@ -361,7 +365,7 @@ describe('subgraph lifecycle app plans', () => {
   it.each([false, true].flatMap((moveNeighbours) => [false, true].flatMap((repeat) => [false, true].flatMap((background) => [false, true].map((carriedFrame) => ({ moveNeighbours, repeat, background, carriedFrame }))))))('extraction respects neighbour preference through undo and redo (move: $moveNeighbours, repeat: $repeat, background: $background, carried frame: $carriedFrame)', async ({ moveNeighbours, repeat, background, carriedFrame }) => {
     const app = createWorkflowApp([schema])
     app.settings.set('canvas.moveNodesAsideForSubgraphs', moveNeighbours)
-    const widgetMeasure: WidgetMeasure = () => ({ viewId: 'core.line', rows: 1 })
+    const widgetMeasure: WidgetMeasure = Object.assign(() => ({ viewId: 'core.line', rows: 1 }), { representations: builtInWidgetLooks })
     const sceneOf = (doc: WorkflowDocument) => buildScene({ document: doc, graphId: 'root',
       resolve: documentResolver(doc, () => schema), tokens: defaultTokens, measure: (text) => text.length * 7, widgetMeasure })
     const base = document()
@@ -476,7 +480,7 @@ describe('subgraph lifecycle app plans', () => {
     expect(isFlattenSelection(doc, 'root', ['inside', 'outside'], 0)).toBe(false)
   })
 
-  it.each(['map', 'repeat'])('surfaces the %s flatten refusal without changing the workflow', async (kind) => {
+  it('surfaces the repeat flatten refusal without changing the workflow', async () => {
     const app = createWorkflowApp([schema])
     const backend = app.backends.get()[0]!
     backend.registry.set({
@@ -514,13 +518,12 @@ describe('subgraph lifecycle app plans', () => {
       params: {
         graphId: 'root', type: '#regionBody', values: { item: [] },
         position: { x: 500, y: 300 },
-        region: { kind: 'map', elementPorts: ['item'] },
+        region: { kind: 'repeat', elementPorts: ['item'] },
       },
     } as any)
     expect(added.ok).toBe(true)
     const occurrenceId = Object.keys(tab.store.doc.graphs.root!.nodes).find((id) => tab.store.doc.graphs.root!.nodes[id]!.region !== undefined)!
     const bridgeDocument = structuredClone(tab.store.doc)
-    ;(bridgeDocument.graphs.root!.nodes[occurrenceId]!.region as { kind: string }).kind = kind
     const before = JSON.stringify(bridgeDocument)
     const selected: string[][] = []
 
@@ -533,21 +536,19 @@ describe('subgraph lifecycle app plans', () => {
       resolveSchema: (type) => type === schema.type ? schema : undefined,
       seedControllerEnabled: true,
       measure: (text) => text.length * 7,
-      widgetMeasure: () => ({ viewId: 'core.line', rows: 1 }),
-      report: (diagnostic) => app.reportProblems(tab.id, [diagnostic]),
+      widgetMeasure: Object.assign(() => ({ viewId: 'core.line', rows: 1 }), { representations: builtInWidgetLooks }),
+      report: (diagnostic) => app.problems.report(tab.id, [diagnostic]),
       dispatch: (invocation) => app.dispatchTo(tab, invocation),
       selectNodes: (ids) => selected.push([...ids]),
     })).toBe(false)
     expect(JSON.stringify(bridgeDocument)).toBe(before)
     expect(selected).toEqual([])
-    const code = kind === 'repeat' ? 'subgraph.flatten.repeatUnsupported' : 'subgraph.flatten.regionUnsupported'
+    const code = 'subgraph.flatten.repeatUnsupported'
     const refusal = app.problems.get().find((problem) => problem.code === code)!
     expect(refusal).toMatchObject({
       owner: tab.id,
       code,
-      message: kind === 'repeat'
-        ? 'A repeating subgraph cannot be flattened.'
-        : 'A subgraph with a region cannot be flattened.',
+      message: 'A repeating subgraph cannot be flattened.',
       refs: [{ graphId: 'root', nodeId: occurrenceId }],
       anchor: { occurrence: { instancePath: [], node: occurrenceId } },
     })
@@ -573,14 +574,15 @@ describe('subgraph lifecycle app plans', () => {
       resolveSchema: () => schema,
       seedControllerEnabled: true,
       measure: (text) => text.length * 7,
-      widgetMeasure: () => ({ viewId: 'core.line', rows: 1 }),
+      widgetMeasure: Object.assign(() => ({ viewId: 'core.line', rows: 1 }), { representations: builtInWidgetLooks }),
       report: (diagnostic) => reports.push(diagnostic),
       dispatch: () => { throw new Error('dispatch must not run') },
       selectNodes: () => { throw new Error('selection must not change') },
     })).toBe(false)
     expect(reports).toEqual([expect.objectContaining({
       code: 'subgraph.lifecycle.boundaryUnresolved',
-      message: 'subgraph.flatten: occurrence geometry could not be resolved',
+      message: 'The subgraph could not be flattened.',
+      data: expect.objectContaining({ detail: 'occurrence geometry could not be resolved' }),
       refs: [{ graphId: 'root', nodeId: 'inside' }],
       anchor: { occurrence: { instancePath: [], node: 'inside' } },
     })])
@@ -599,7 +601,8 @@ describe('subgraph lifecycle app plans', () => {
     })).toBeUndefined()
     expect(reports).toEqual([expect.objectContaining({
       code: 'subgraph.lifecycle.boundaryUnresolved',
-      message: 'subgraph.extract: selection geometry or schema plan could not be resolved',
+      message: 'The selection could not be extracted into a subgraph.',
+      data: expect.objectContaining({ detail: 'selection geometry or schema plan could not be resolved' }),
     })])
 
     reports.length = 0
@@ -619,7 +622,8 @@ describe('subgraph lifecycle app plans', () => {
     })).toBeUndefined()
     expect(reports).toEqual([expect.objectContaining({
       code: 'subgraph.lifecycle.boundaryUnresolved',
-      message: 'subgraph.extract: selection planning failed: broken document view',
+      message: 'The selection could not be extracted into a subgraph.',
+      data: expect.objectContaining({ detail: 'selection planning failed: broken document view' }),
     })])
   })
 
@@ -638,7 +642,7 @@ describe('subgraph lifecycle app plans', () => {
       resolveSchema: () => schema,
       seedControllerEnabled: true,
       measure: (text) => text.length * 7,
-      widgetMeasure: () => ({ viewId: 'core.line', rows: 1 }),
+      widgetMeasure: Object.assign(() => ({ viewId: 'core.line', rows: 1 }), { representations: builtInWidgetLooks }),
       report: (diagnostic) => reports.push(diagnostic),
       dispatch,
       selectNodes,
@@ -652,21 +656,24 @@ describe('subgraph lifecycle app plans', () => {
     expect(await run(() => ({ ok: false, diagnostics: [] }))).toBe(false)
     expect(reports).toEqual([expect.objectContaining({
       code: 'subgraph.lifecycle.boundaryUnresolved',
-      message: 'subgraph.flatten: command was refused without diagnostics',
+      message: 'The subgraph could not be flattened.',
+      data: expect.objectContaining({ detail: 'command was refused without diagnostics' }),
     })])
 
     reports.length = 0
     expect(await run(() => { throw new Error('transport exploded') })).toBe(false)
     expect(reports).toEqual([expect.objectContaining({
       code: 'subgraph.lifecycle.boundaryUnresolved',
-      message: 'subgraph.flatten: dispatch failed: transport exploded',
+      message: 'The subgraph could not be flattened.',
+      data: expect.objectContaining({ detail: 'dispatch failed: transport exploded' }),
     })])
 
     reports.length = 0
     expect(await run(() => Promise.reject(new Error('async transport failed')))).toBe(false)
     expect(reports).toEqual([expect.objectContaining({
       code: 'subgraph.lifecycle.boundaryUnresolved',
-      message: 'subgraph.flatten: dispatch failed: async transport failed',
+      message: 'The subgraph could not be flattened.',
+      data: expect.objectContaining({ detail: 'dispatch failed: async transport failed' }),
     })])
 
     reports.length = 0
@@ -676,7 +683,8 @@ describe('subgraph lifecycle app plans', () => {
     )).toBe(true)
     expect(reports).toEqual([expect.objectContaining({
       code: 'subgraph.lifecycle.selectionUpdateFailed',
-      message: 'Flattened subgraph selection: selection exploded',
+      message: 'The subgraph was flattened, but its nodes could not be selected.',
+      data: expect.objectContaining({ detail: 'selection exploded' }),
     })])
   })
 
@@ -742,7 +750,7 @@ describe('subgraph lifecycle app plans', () => {
       document: before, graphId: 'root', instancePath: [], nodeId: 'n10',
       occurrence: { id: 'n10', kind: 'node', x: 20, y: 20, width: 140, height: 80 },
       resolveSchema: () => schema, seedControllerEnabled: true,
-      measure: (text) => text.length * 7, widgetMeasure: () => ({ viewId: 'core.line', rows: 1 }),
+      measure: (text) => text.length * 7, widgetMeasure: Object.assign(() => ({ viewId: 'core.line', rows: 1 }), { representations: builtInWidgetLooks }),
       report: (diagnostic) => reports.push(diagnostic),
       dispatch: (invocation) => new Promise((resolve) => {
         complete = (ok) => {
@@ -874,20 +882,87 @@ describe('whole constructs shown on a subgraph node through two levels', () => {
     })).sort()
   }
 
-  const flatten = async (doc: WorkflowDocument, graphId: string, instancePath: readonly string[], nodeId: string, resolve = resolveSchema) => {
+  const flatten = async (doc: WorkflowDocument, graphId: string, instancePath: readonly string[], nodeId: string, resolve = resolveSchema, intoGroup = false) => {
     const session = createLocalSession(doc, coreCommandRegistry(), { schemaResolverFor: () => documentResolver(doc, resolve) })
     const reports: Diagnostic[] = []
     const ok = await flattenSubgraphThroughBridge({
-      document: doc, graphId, instancePath, nodeId,
+      document: doc, graphId, instancePath, nodeId, intoGroup,
       occurrence: { id: nodeId, kind: 'node', x: 200, y: 0, width: 140, height: 120 },
       resolveSchema: resolve, seedControllerEnabled: true,
-      measure: (text) => text.length * 7, widgetMeasure: () => ({ viewId: 'core.line', rows: 1 }),
+      measure: (text) => text.length * 7, widgetMeasure: Object.assign(() => ({ viewId: 'core.line', rows: 1 }), { representations: builtInWidgetLooks }),
       report: (diagnostic) => reports.push(diagnostic),
       dispatch: (invocation) => session.dispatch(invocation),
       selectNodes: () => {},
     })
     return { ok, reports, session }
   }
+
+  it('folds nested groups without changing execution and converts the outer group without losing its inner fold or crossing wires', async () => {
+    const resolve = (type: string) => type === 'Pass' ? node('Pass', [
+      { kind: 'input', id: 'image', type: IMAGE, optional: false }, floatField('amount', 0.3), { kind: 'output', id: 'result', type: IMAGE },
+    ]) : resolveSchema(type)
+    const graph = fixture().graphs.root!
+    const doc = loadDocument({ ...document(), graphs: { root: { ...graph, nodes: {
+      a: graph.nodes.a, k: graph.nodes.k, pass: { id: 'pass', type: 'Pass', values: { amount: 0.74 } },
+    }, links: {
+      i: { id: 'i', from: { node: 'a', port: 'out' }, to: { node: 'pass', port: 'image' } },
+      o: { id: 'o', from: { node: 'pass', port: 'result' }, to: { node: 'k', port: 'in' } },
+    } } }, view: { graphs: { root: {
+      nodes: { a: { position: { x: -300, y: 20 } }, pass: { position: { x: 80, y: 90 } }, k: { position: { x: 600, y: 40 } } },
+      groups: { outer: { id: 'outer', title: 'Upscale', color: '#346b83', bounds: { x: 0, y: 0, width: 480, height: 330 } },
+        inner: { id: 'inner', title: 'Detail', folded: true, bounds: { x: 30, y: 45, width: 380, height: 250 } } },
+      groupMembership: { nodes: { pass: 'inner' }, groups: { inner: 'outer' }, reroutes: {}, boundary: {} },
+    } } } }).document!
+    const session = createLocalSession(doc, coreCommandRegistry([], resolve))
+    const scene = () => projectFoldedGroups(buildScene({ document: session.doc, graphId: 'root', resolve, tokens: defaultTokens,
+      measure: (text) => text.length * 7, widgetMeasure: Object.assign(() => ({ viewId: 'core.line', rows: 1 }), { representations: builtInWidgetLooks }) }))
+    const before = runOf(doc, resolve)
+    expect(session.dispatch({ command: 'view.toggleGroupFold', params: { graphId: 'root', groupId: 'outer' } }).ok).toBe(true)
+    expect(scene().groups.map((g) => g.foldedNodes)).toEqual([['pass']])
+    expect(scene().links).toMatchObject([{ x2: 0, y2: 13 }, { x1: 480, y1: 13 }])
+    const saved = loadDocument(JSON.parse(JSON.stringify(session.doc))).document!
+    expect(saved.view.graphs.root!.groups!.outer!.folded).toBe(true)
+    expect(runOf(saved, resolve)).toEqual(before)
+    expect(session.undo()).toBe(true)
+    expect(scene().groups.map((g) => g.foldedNodes)).toEqual([undefined, ['pass']])
+    expect(session.redo()).toBe(true)
+    const view = saved.view.graphs.root!
+    const plan = extractInvocation(saved, 'root', [], { groupIds: ['outer'], geometry: [
+      ...Object.values(view.groups!).map((g) => ({ id: g.id, kind: 'group' as const, ...g.bounds })),
+      { id: 'pass', kind: 'node', x: 80, y: 90, width: 160, height: 100 },
+    ] }, undefined, resolve)!
+    const extracted = session.dispatch({ ...plan, params: { ...plan.params as Record<string, Json>, groupId: 'outer' } })
+    expect(extracted.ok, JSON.stringify(extracted.diagnostics)).toBe(true)
+    const occurrence = Object.values(session.doc.graphs.root!.nodes).find((n) => n.type.startsWith('#'))!
+    expect(session.doc.graphs[occurrence.type.slice(1)]!.name).toBe('Upscale')
+    expect(session.doc.view.graphs.root!.nodes[occurrence.id]).toMatchObject({ color: '#346b83', frame: { open: true } })
+    const result = await flatten(session.doc, 'root', [], occurrence.id, resolve, true)
+    expect(result.ok, JSON.stringify(result.reports)).toBe(true)
+    const restored = result.session.doc.view.graphs.root!
+    const groups = Object.values(restored.groups!)
+    expect(groups).toHaveLength(2)
+    const inner = groups.find((g) => g.folded)!
+    expect(restored.groups![restored.groupMembership!.groups[inner.id]!]).toMatchObject({ title: 'Upscale', color: '#346b83' })
+    expect(runOf(result.session.doc, resolve)).toEqual(before)
+    expect(result.session.undo()).toBe(true)
+    expect(result.session.doc.graphs.root!.nodes).toEqual(session.doc.graphs.root!.nodes)
+    expect(session.undo()).toBe(true)
+    expect(session.doc.view.graphs.root!.groups).toEqual(view.groups)
+  })
+
+  it('wraps only the flattened copy and rejects bypassed copies just like plain flatten', async () => {
+    const doc = fixture()
+    const result = await flatten(doc, 'root', [], 'first', resolveSchema, true)
+    expect(result.ok, JSON.stringify(result.reports)).toBe(true)
+    expect(result.session.doc.graphs.root!.nodes.second).toEqual(doc.graphs.root!.nodes.second)
+    expect(result.session.doc.graphs.portrait).toEqual(doc.graphs.portrait)
+    const blocked = fixture('bypassed')
+    const plain = await flatten(blocked, 'root', [], 'first')
+    const wrapped = await flatten(blocked, 'root', [], 'first', resolveSchema, true)
+    expect(wrapped.ok).toBe(false)
+    expect(wrapped.reports).toEqual(plain.reports)
+    expect(wrapped.session.doc).toEqual(blocked)
+  })
 
   const { schema: picker } = parseDinksterSchema('Picker', { body: [
     { kind: 'input', id: 'category', type: { kind: 'concrete', types: ['COMBO'] }, pin: false, sent: false,
@@ -1103,13 +1178,13 @@ describe('whole constructs shown on a subgraph node through two levels', () => {
     for (const mode of ['active', 'muted', 'bypassed', 'loop'] as const) {
       const first = doc.graphs.root!.nodes.first!
       const before: WorkflowDocument = { ...doc, graphs: { ...doc.graphs, root: { ...doc.graphs.root!, nodes: {
-        ...doc.graphs.root!.nodes, first: mode === 'loop' ? { ...first, region: { kind: 'map', elementPorts: [selection] } }
+        ...doc.graphs.root!.nodes, first: mode === 'loop' ? { ...first, region: { kind: 'repeat', elementPorts: [selection] } }
           : { ...first, mode },
       } } } }
       const result = await flatten(before, 'root', [], 'first', remoteResolve)
       if (mode === 'bypassed' || mode === 'loop') {
         expect(result.ok).toBe(false)
-        expect(result.reports.map((entry) => entry.code)).toContain(mode === 'loop' ? 'subgraph.flatten.regionUnsupported' : 'subgraph.flatten.modeUnsupported')
+        expect(result.reports.map((entry) => entry.code)).toContain(mode === 'loop' ? 'subgraph.flatten.repeatUnsupported' : 'subgraph.flatten.modeUnsupported')
         expect(result.session.doc).toEqual(before)
         expect(result.session.canUndo).toBe(false)
         continue
@@ -1217,7 +1292,7 @@ describe('whole constructs shown on a subgraph node through two levels', () => {
               const exposed = { ...current, ext: { 'dinkster.exposed': ['seed', 'answer', 'pending', 'empty'].map((part) => ({
                 graphId: 'root', nodeId: ancestors[0]!, inputId: `${prefix}.${part}`,
               })) } }
-              const rows = buildParamRows(exposed, resolve)
+              const rows = buildParamRows(exposed, resolve, widgets)
               expect(rows[0]).toMatchObject({ kind: 'live', value: seed, linked: false,
                 entry: { graphId: 'root', nodeId: ancestors[0], inputId: `${prefix}.seed` } })
               expect(rows.slice(1).map((row) => row.kind)).toEqual(['stale', 'stale', 'stale'])
@@ -1278,7 +1353,7 @@ describe('whole constructs shown on a subgraph node through two levels', () => {
     check(loadDocument(JSON.parse(JSON.stringify(privateDoc))).document!, initial)
     for (const mode of ['active', 'muted', 'bypassed', 'loop'] as const) {
       const before = { ...doc, graphs: { ...doc.graphs, root: { ...doc.graphs.root!, nodes: { ...doc.graphs.root!.nodes,
-        first: { ...doc.graphs.root!.nodes.first!, ...(mode === 'loop' ? { region: { kind: 'map', elementPorts: [`${key}.seed`] } } : { mode }) },
+        first: { ...doc.graphs.root!.nodes.first!, ...(mode === 'loop' ? { region: { kind: 'repeat', elementPorts: [`${key}.seed`] } } : { mode }) },
       } } } } as WorkflowDocument
       const result = await flatten(before, 'root', [], 'first', resolve)
       if (mode === 'bypassed' || mode === 'loop') {
@@ -1357,7 +1432,7 @@ describe('whole constructs shown on a subgraph node through two levels', () => {
       }
       expect(prompt.sink!.inputs.number).toEqual([`first${suffix}.sample`, 6])
       const exposed = { ...current, ext: { ...current.ext, 'dinkster.exposed': ['first', 'second'].flatMap((nodeId) => fields.map((inputId) => ({ graphId: 'root', nodeId, inputId }))) } }
-      const rows = buildParamRows(exposed, resolveBoundarySample)
+      const rows = buildParamRows(exposed, resolveBoundarySample, widgets)
       expect(rows.map((row) => row.kind === 'live' ? [row.entry, row.valueKey, row.value, row.linked, row.derived] : row.reason))
         .toEqual(['first', 'second'].flatMap((nodeId) => fields.map((inputId, index) => [{ graphId: 'root', nodeId, inputId }, inputId,
           (nodeId === 'first' ? first : [0.8, 0.81, 0.61, 0.41])[index], false, false])))
@@ -1425,7 +1500,7 @@ describe('whole constructs shown on a subgraph node through two levels', () => {
     expect(detached.doc).toEqual(privateFallback)
     for (const mode of ['active', 'muted', 'bypassed', 'loop'] as const) {
       const before = { ...joined, graphs: { ...joined.graphs, root: { ...joined.graphs.root!, nodes: { ...joined.graphs.root!.nodes,
-        first: { ...joined.graphs.root!.nodes.first!, ...(mode === 'loop' ? { region: { kind: 'map', elementPorts: ['strength'] } } : { mode }) },
+        first: { ...joined.graphs.root!.nodes.first!, ...(mode === 'loop' ? { region: { kind: 'repeat', elementPorts: ['strength'] } } : { mode }) },
       } } } } as WorkflowDocument
       const result = await flatten(before, 'root', [], 'first', resolveBoundarySample)
       if (mode === 'bypassed' || mode === 'loop') {
@@ -1552,13 +1627,13 @@ describe('whole constructs shown on a subgraph node through two levels', () => {
     } else {
       const mode = operation
       const before = { ...doc, graphs: { ...doc.graphs, root: { ...doc.graphs.root!, nodes: { ...doc.graphs.root!.nodes,
-        first: { ...doc.graphs.root!.nodes.first!, ...(mode === 'loop' ? { region: { kind: 'map', elementPorts: ['strength'] } } : { mode }) },
+        first: { ...doc.graphs.root!.nodes.first!, ...(mode === 'loop' ? { region: { kind: 'repeat', elementPorts: ['strength'] } } : { mode }) },
       } } } } as WorkflowDocument
       const result = await flatten(before, 'root', [], 'first', resolveBoundarySample)
       if (mode === 'bypassed' || mode === 'loop') {
         expect(result.ok).toBe(false)
         expect(result.reports.map((entry) => entry.code)).toContain(mode === 'bypassed'
-          ? 'subgraph.flatten.modeUnsupported' : 'subgraph.flatten.regionUnsupported')
+          ? 'subgraph.flatten.modeUnsupported' : 'subgraph.flatten.repeatUnsupported')
         expect(result.session.doc).toEqual(before)
         expect(result.session.canUndo).toBe(false)
         return
@@ -1685,14 +1760,14 @@ describe('whole constructs shown on a subgraph node through two levels', () => {
     }
     const before = { ...configured, graphs: { ...configured.graphs, root: { ...configured.graphs.root!, nodes: {
       ...configured.graphs.root!.nodes, first: { ...configured.graphs.root!.nodes.first!,
-        ...(operation === 'loop' ? { region: { kind: 'map', elementPorts: [caption] } } : { mode: operation }),
+        ...(operation === 'loop' ? { region: { kind: 'repeat', elementPorts: [caption] } } : { mode: operation }),
       },
     } } } } as WorkflowDocument
     const result = await flatten(before, 'root', [], 'first', resolveBoundarySample)
     if (operation === 'bypassed' || operation === 'loop') {
       expect(result.ok).toBe(false)
       expect(result.reports.map((entry) => entry.code)).toContain(operation === 'bypassed'
-        ? 'subgraph.flatten.modeUnsupported' : 'subgraph.flatten.regionUnsupported')
+        ? 'subgraph.flatten.modeUnsupported' : 'subgraph.flatten.repeatUnsupported')
       expect(result.session.doc).toEqual(before)
       expect(result.session.canUndo).toBe(false)
       return
@@ -1957,7 +2032,7 @@ describe('whole constructs shown on a subgraph node through two levels', () => {
           ? { ...item, alsoBinds: [{ kind: 'port', node: depth === 1 ? 'other' : 'extra', port: 'total' },
             { kind: 'port', node: 'optional', port: 'total' }] } : item) } } } : {}),
         root: { ...doc.graphs.root!, nodes: {
-        ...doc.graphs.root!.nodes, first: mode === 'loop' ? { ...first, region: { kind: 'map', elementPorts: [depth === 1 ? 'start' : 'control'] } }
+        ...doc.graphs.root!.nodes, first: mode === 'loop' ? { ...first, region: { kind: 'repeat', elementPorts: [depth === 1 ? 'start' : 'control'] } }
           : { ...first, mode },
       } } } } as WorkflowDocument
       if (fanout) {
@@ -1971,7 +2046,7 @@ describe('whole constructs shown on a subgraph node through two levels', () => {
       const result = await flatten(before, 'root', [], 'first', formulaResolve)
       if (mode === 'bypassed' || mode === 'loop') {
         expect(result.ok).toBe(false)
-        expect(result.reports.map((entry) => entry.code)).toContain(mode === 'loop' ? 'subgraph.flatten.regionUnsupported' : 'subgraph.flatten.modeUnsupported')
+        expect(result.reports.map((entry) => entry.code)).toContain(mode === 'loop' ? 'subgraph.flatten.repeatUnsupported' : 'subgraph.flatten.modeUnsupported')
         expect(result.session.doc).toEqual(before)
         expect(result.session.canUndo).toBe(false)
         continue
@@ -2116,13 +2191,13 @@ describe('whole constructs shown on a subgraph node through two levels', () => {
       for (const mode of ['active', 'muted', 'bypassed', 'loop'] as const) {
         const before: WorkflowDocument = { ...doc, graphs: { ...doc.graphs, root: { ...doc.graphs.root!, nodes: {
           ...doc.graphs.root!.nodes, first: mode === 'loop'
-            ? { ...doc.graphs.root!.nodes.first!, region: { kind: 'map', elementPorts: [field as never] } }
+            ? { ...doc.graphs.root!.nodes.first!, region: { kind: 'repeat', elementPorts: [field as never] } }
             : { ...doc.graphs.root!.nodes.first!, mode },
         } } } }
         const result = await flatten(before, 'root', [], 'first', resolve)
         if (mode === 'bypassed' || mode === 'loop') {
           expect(result.ok).toBe(false)
-          expect(result.reports.map(entry => entry.code)).toContain(mode === 'loop' ? 'subgraph.flatten.regionUnsupported' : 'subgraph.flatten.modeUnsupported')
+          expect(result.reports.map(entry => entry.code)).toContain(mode === 'loop' ? 'subgraph.flatten.repeatUnsupported' : 'subgraph.flatten.modeUnsupported')
           expect(result.session.doc).toEqual(before)
           expect(result.session.canUndo).toBe(false)
           continue
@@ -2196,13 +2271,13 @@ describe('whole constructs shown on a subgraph node through two levels', () => {
       const original = doc.graphs.root!.nodes.first!
       const beforeOuter: WorkflowDocument = { ...doc, graphs: { ...doc.graphs, root: { ...doc.graphs.root!, nodes: {
         ...doc.graphs.root!.nodes, first: mode === 'loop'
-          ? { ...original, region: { kind: 'map', elementPorts: [field as never] } } : { ...original, mode },
+          ? { ...original, region: { kind: 'repeat', elementPorts: [field as never] } } : { ...original, mode },
       } } } }
       const outer = await flatten(beforeOuter, 'root', [], 'first', resolve)
       if (mode === 'bypassed' || mode === 'loop') {
         expect(outer.ok).toBe(false)
         expect(outer.reports.map((entry) => entry.code)).toContain(mode === 'loop'
-          ? 'subgraph.flatten.regionUnsupported' : 'subgraph.flatten.modeUnsupported')
+          ? 'subgraph.flatten.repeatUnsupported' : 'subgraph.flatten.modeUnsupported')
         expect(outer.session.doc).toEqual(beforeOuter)
         expect(outer.session.canUndo).toBe(false)
         continue
@@ -2304,13 +2379,13 @@ describe('whole constructs shown on a subgraph node through two levels', () => {
       if (mode !== 'loop') expect(changed.dispatch({ command: 'node.setMode', params: { graphId: 'detail', nodeIds: [shell.id], mode } }).ok).toBe(true)
       const beforeModeFlatten: WorkflowDocument = mode === 'loop' ? { ...changed.doc, graphs: { ...changed.doc.graphs,
         detail: { ...changed.doc.graphs.detail!, nodes: { ...changed.doc.graphs.detail!.nodes,
-          [shell.id]: { ...shell, region: { kind: 'map', elementPorts: ['amount' as never] } },
+          [shell.id]: { ...shell, region: { kind: 'repeat', elementPorts: ['amount' as never] } },
         } },
       } } : changed.doc
       const result = await flatten(beforeModeFlatten, 'detail', enteredPath, shell.id, resolve)
       if (mode === 'bypassed' || mode === 'loop') {
         expect(result.ok).toBe(false)
-        expect(result.reports.map((entry) => entry.code)).toContain(mode === 'loop' ? 'subgraph.flatten.regionUnsupported' : 'subgraph.flatten.modeUnsupported')
+        expect(result.reports.map((entry) => entry.code)).toContain(mode === 'loop' ? 'subgraph.flatten.repeatUnsupported' : 'subgraph.flatten.modeUnsupported')
         expect(result.session.doc).toEqual(beforeModeFlatten)
         expect(result.session.canUndo).toBe(false)
         continue
@@ -2590,7 +2665,7 @@ describe('whole constructs shown on a subgraph node through two levels', () => {
   })
 
   it('keeps forwarded group member pins, wires, warnings, and nonblocking compile when the inner node is deleted', () => {
-    const widgetMeasure: WidgetMeasure = () => ({ viewId: 'core.line', rows: 1 })
+    const widgetMeasure: WidgetMeasure = Object.assign(() => ({ viewId: 'core.line', rows: 1 }), { representations: builtInWidgetLooks })
     const sceneOf = (
       doc: WorkflowDocument,
       resolve: (type: string) => NodeSchema | undefined,

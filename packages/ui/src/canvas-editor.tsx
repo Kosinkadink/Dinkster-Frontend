@@ -14,7 +14,7 @@ import { CanvasRowList, canvasListBox, canvasListLayout } from './canvas-list.js
 import { ProductButton, ProductFieldError, ProductIcon, ProductIconButton, ProductSpinner } from './controls.js'
 import { ProductProgress } from './messages.js'
 import { useFieldFocus } from './field-focus.js'
-import { useProductStrings } from './strings.js'
+import { formatProductString, useProductStrings } from './strings.js'
 import { ProductScrollbar } from './scroll.js'
 
 /**
@@ -703,7 +703,7 @@ export function CanvasEditorNumbers(props: {
   const commit = () => {
     const numbers = parse(text())
     if (numbers === undefined) {
-      setProblem(strings.fieldNumbers.replace('{count}', String(props.count)))
+      setProblem(formatProductString(strings.fieldNumbers, { count: props.count }))
       return
     }
     props.onChange?.(numbers)

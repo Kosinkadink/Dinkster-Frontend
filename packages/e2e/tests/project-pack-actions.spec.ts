@@ -98,6 +98,7 @@ for (const entry of ['search', 'import', 'import-all', 'import-unknown', 'import
       }))
       await page.goto('/?dinksterProject=default')
       await expect.poll(() => page.evaluate(() => window.__dinksterTest?.app.backends.get()[0]?.connection.status.get())).toBe('connected')
+      await expect(page.locator('.shell')).toHaveAttribute('aria-busy', 'false')
       if (entry === 'search') {
         await page.getByTestId('topbar-search').click()
         await page.getByTestId('universal-search-input').fill('@ Catalog Image')

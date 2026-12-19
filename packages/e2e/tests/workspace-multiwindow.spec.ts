@@ -1,5 +1,8 @@
 import type { Page } from '@playwright/test'
 import { expect, test, waitForWorkspaceReady as waitForCatalog } from './fixtures.js'
+import { desktopWindows } from './desktop-windows.js'
+
+test.beforeEach(async ({ context }) => desktopWindows(context))
 
 async function disableSupervisorDiscovery(page: Page): Promise<void> {
   await page.route('/supervisor/status', (route) => route.fulfill({ status: 502, body: 'no supervisor' }))
@@ -175,7 +178,7 @@ test('worker saves retain concurrent edits and merge more than sixteen recovery 
   expect(await page.evaluate(() => (window as unknown as {
     persistenceCounts: { workflowParses: number }
   }).persistenceCounts.workflowParses)).toBe(0)
-  await page.evaluate(() => {
+  const editedTabId = await page.evaluate(() => {
     const app = window.__dinksterTest!.app
     const tab = app.activeTab()!
     const update = (title: string) => tab.store.dispatch({ command: 'node.setTitle', params: {
@@ -184,14 +187,20 @@ test('worker saves retain concurrent edits and merge more than sixteen recovery 
     update('First worker snapshot')
     app.flushPersistTabs()
     update('Newer worker snapshot')
+    return tab.id
   })
   await expect.poll(async () => (await recoveryRecords(page))['dinkster.openTabs']).toContain('Newer worker snapshot')
+  await peer.evaluate((editedTabId) => {
+    const app = window.__dinksterTest!.app
+    const other = app.tabs.get().find((tab) => tab.id !== editedTabId)!
+    app.activeTabId.set(other.id)
+  }, editedTabId)
   await peer.reload()
   await waitForWorkspaceReady(peer)
-  expect(await peer.evaluate(() => {
-    const tab = window.__dinksterTest!.app.activeTab()!
+  expect(await peer.evaluate((editedTabId) => {
+    const tab = window.__dinksterTest!.app.tabs.get().find((tab) => tab.id === editedTabId)!
     return Object.values(tab.store.doc.graphs[tab.store.doc.root]!.nodes).map((node) => node.title)
-  })).toContain('Newer worker snapshot')
+  }, editedTabId)).toContain('Newer worker snapshot')
 })
 
 test('two windows converge tab operations and restore the durable inventory', async ({ page, context }) => {

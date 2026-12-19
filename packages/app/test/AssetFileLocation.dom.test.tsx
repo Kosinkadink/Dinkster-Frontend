@@ -2,6 +2,7 @@ import { render } from 'solid-js/web'
 import { createSignal, Show } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AssetFileLocation } from '../src/AssetFileLocation.js'
+import { invalidateOnLibraryChanged } from '../src/data-invalidation.js'
 import { MountFolderForm } from '../src/MountFolderForm.js'
 import type { AssetLocation } from '@dinkster/client'
 import { createSignal as createCoreSignal } from '@dinkster/core'
@@ -20,6 +21,19 @@ beforeEach(() => {
 afterEach(() => { delete window.dinksterDesktop; document.body.replaceChildren(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
 describe('exact asset location actions', () => {
+  it('retires a displayed location when library authority removes access without a mount change', async () => {
+    let locations: readonly AssetLocation[] = [{ storage: 'vault', path: '/vault/scene.mp4' }]
+    const connection = locationConnection(async () => locations)
+    const root = document.createElement('div')
+    document.body.append(root)
+    const dispose = render(() => <AssetFileLocation compact connection={connection} backendUrl="" digest={digest} project="default" />, root)
+    try {
+      await vi.waitFor(() => expect(root.textContent).toContain('/vault/scene.mp4'))
+      locations = []
+      invalidateOnLibraryChanged(connection, undefined)
+      await vi.waitFor(() => expect(root.textContent).not.toContain('/vault/scene.mp4'))
+    } finally { dispose() }
+  })
 
   it('copies and reveals the chosen location through compact actions, then acts on a sole location directly', async () => {
     const copy = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined)
@@ -72,7 +86,7 @@ describe('exact asset location actions', () => {
     const addMount = vi.fn(() => new Promise<never>((resolve) => { finishMount = () => resolve({} as never) }))
     const root = document.createElement('div')
     document.body.append(root)
-    const dispose = render(() => <MountFolderForm variant="storage" connection={{ addMount }} backendUrl="" />, root)
+    const dispose = render(() => <MountFolderForm variant="storage" connection={{ api: { mounts: { add: addMount } } }} backendUrl="" />, root)
     const button = (name: string) => [...document.querySelectorAll('button')].find((node) => node.textContent === name)
     try {
       if (available) {
@@ -116,7 +130,7 @@ describe('exact asset location actions', () => {
     window.dinksterDesktop = { fileCapabilities: async () => ({ nativeFolderChoice: true, reveal: false }), chooseDirectory }
     const root = document.createElement('div')
     document.body.append(root)
-    const dispose = render(() => <MountFolderForm connection={{ addMount: vi.fn() }} backendUrl="" />, root)
+    const dispose = render(() => <MountFolderForm connection={{ api: { mounts: { add: vi.fn() } } }} backendUrl="" />, root)
     try {
       await vi.waitFor(() => expect(root.textContent).toContain('Choose folder'))
       ;[...root.querySelectorAll('button')].find((button) => button.textContent === 'Choose folder')!.click()
@@ -135,7 +149,9 @@ describe('exact asset location actions', () => {
     expect(await resolveDroppedAsset('http://remote.test', file, () => true)).toBeUndefined()
     expect(resolveDroppedFile).not.toHaveBeenCalled()
     window.dinksterDesktop.fileCapabilities = async () => { throw new Error('/private/path') }
-    await expect(resolveDroppedAsset('', file, () => true)).rejects.toThrow('Could not resolve the existing file. Nothing was uploaded.')
+    await expect(resolveDroppedAsset('', file, () => true)).rejects.toMatchObject({
+      failure: { key: 'assets.import.resolveFailed', retryable: false }, cause: { message: '/private/path' },
+    })
     expect(resolveDroppedFile).not.toHaveBeenCalled()
   })
 
@@ -160,7 +176,7 @@ describe('exact asset location actions', () => {
     try {
       await vi.waitFor(() => expect(root.textContent).toContain('Show file on this computer'))
       ;[...root.querySelectorAll('button')].find((b) => b.textContent === 'Show file on this computer')!.click()
-      await vi.waitFor(() => expect(root.textContent).toContain('Project authorization changed'))
+      await vi.waitFor(() => expect(root.textContent).toContain("Could not open the saved file's folder on this computer."))
       expect(revealFile).toHaveBeenCalledWith(`${window.location.origin}/`, { digest, scope: 'local', project: 'p-film' })
       expect(root.textContent).not.toContain('Copy server path')
       const disclosureButton = [...root.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.getAttribute('aria-haspopup') === 'dialog' && button.textContent?.includes(path))!

@@ -42,8 +42,10 @@ import {
   stampEnvironment,
   type TypeExpr,
   type WorkflowDocument,
+  type WidgetSpec,
   boundaryOf,
   boundaryItems,
+  builtInWidgetLooks,
 } from '@dinkster/core'
 import { historicalSchemas as schemas } from './historical-schemas.js'
 import { buildScene, boundaryFieldNode, boundaryPositions, boundaryNodesInGroup, nodesInGroup, nodeStatesForGraph, scenesEqual, updateSceneNodePositions, replacementInputType, NET_STUB_GAP, NET_STUB_HEIGHT, NET_STUB_PAD_X, type Scene } from '../src/scene.js'
@@ -62,11 +64,11 @@ const coreRoot = join(dirname(fileURLToPath(import.meta.url)), '../../core')
 const readJson = (rel: string): unknown => JSON.parse(readFileSync(join(coreRoot, rel), 'utf8'))
 
 const measure: TextMeasurer = (text) => text.length * 6
-const widgetMeasure: WidgetMeasure = (spec) =>
-  spec.options['multiline'] === true ? { viewId: 'core.text', rows: 2 } : { viewId: 'core.line', rows: 1 }
+const widgetMeasure: WidgetMeasure = Object.assign((spec: WidgetSpec) =>
+  spec.options['multiline'] === true ? { viewId: 'core.text', rows: 2 } : { viewId: 'core.line', rows: 1 }, { representations: builtInWidgetLooks })
 
-it('starts picture-editor previews folded and preserves an explicitly opened preview after reload', () => {
-  const kinds = ['trim', 'crop', 'webcam', 'audioRecord']
+it('folds previews only for separate picture editors and preserves explicit choices after reload', () => {
+  const kinds = ['trim', 'crop', 'webcam', 'audioRecord', 'videoFrames', 'loadVideo', 'loadImage']
   const document = loadDocument({
     format: 'dinkster-workflow', formatVersion: 1, lineage: 'picture-editor-fold', root: 'g0',
     graphs: { g0: { id: 'g0', name: 'Root', nextOrdinal: 4, links: {}, nets: {}, reroutes: {},
@@ -75,16 +77,31 @@ it('starts picture-editor previews folded and preserves an explicitly opened pre
   } as never).document as WorkflowDocument
   const resolve = (type: string): NodeSchema | undefined => kinds.includes(type) ? {
     type, displayName: type, category: 'test', outputNode: false,
-    body: [{ kind: 'editor', id: 'edit', widget: { widgetType: type, options: { unfolded: true } } }],
+    body: type === 'loadImage' ? [
+      { kind: 'input', id: 'image', type: { kind: 'union', names: ['ASSET', 'IMAGE'] } },
+      { kind: 'output', id: 'images', type: { kind: 'concrete', name: 'IMAGE' }, represents: { input: 'image', rendition: 'decoded-image' } },
+      { kind: 'output', id: 'mask', type: { kind: 'concrete', name: 'MASK' } },
+    ] : type === 'videoFrames' || type === 'loadVideo' ? [
+      { kind: 'input', id: 'source', type: { kind: 'concrete', name: 'VIDEO' } },
+      { kind: 'editor', id: 'picture', widget: { widgetType: 'videoFrames', options: {}, reads: { video: 'source' } } },
+      { kind: 'output', id: 'video', type: { kind: 'concrete', name: 'VIDEO' }, preview: true,
+        ...(type === 'loadVideo' ? { represents: { input: 'source', rendition: 'video' } } : {}) },
+    ] : [{ kind: 'editor', id: 'edit', widget: { widgetType: type, options: { unfolded: true } } }],
   } as unknown as NodeSchema : undefined
   const scene = (document: WorkflowDocument) => buildScene({ document, graphId: 'g0', resolve,
-    tokens: defaultTokens, measure, widgetMeasure: (spec) => ({ viewId: `core.${spec.widgetType}`, rows: 1 }) })
-  expect(scene(document).nodes.map((node) => [node.id, node.previewFolded])).toEqual([
+    tokens: defaultTokens, measure, widgetMeasure: Object.assign((spec: WidgetSpec) => ({ viewId: `core.${spec.widgetType}`, rows: 1 }), { representations: builtInWidgetLooks }) })
+  const initial = scene(document)
+  expect(initial.nodes.map((node) => [node.id, node.previewFolded])).toEqual([
     ['trim', true], ['crop', true], ['webcam', true], ['audioRecord', undefined],
+    ['videoFrames', true], ['loadVideo', undefined], ['loadImage', undefined],
   ])
+  expect(initial.nodes.filter(node => node.layout.rows.some(row => row.kind === 'widget' && row.viewId === 'core.videoFrames'))
+    .map(node => node.id)).toEqual(['videoFrames'])
   const store = new DocumentStore(document, coreCommandRegistry())
   expect(store.dispatch({ command: 'view.setPreviewFolded', params: { graphId: 'g0', nodeId: 'trim', folded: false } }).ok).toBe(true)
+  expect(store.dispatch({ command: 'view.setPreviewFolded', params: { graphId: 'g0', nodeId: 'loadVideo', folded: true } }).ok).toBe(true)
   const loaded = loadDocument(JSON.parse(JSON.stringify(store.doc))).document as WorkflowDocument
+  expect(scene(loaded).nodes.find((node) => node.id === 'loadVideo')!.previewFolded).toBe(true)
   expect(scene(loaded).nodes.find((node) => node.id === 'trim')!.previewFolded).toBeUndefined()
   expect(scene(loaded).nodes.find((node) => node.id === 'crop')!.previewFolded).toBe(true)
 })
@@ -700,15 +717,15 @@ it('draws collected lists as present unless an incoming region value may be abse
     { kind: 'output', id: 'out', type: integer },
   ] }
   const resolve = (type: string) => [source, gate, pass].find((schema) => schema.type === type)
-  for (const kind of ['repeat', 'map'] as const) for (const role of ['gather', 'compact', 'last'] as const) {
+  for (const rounds of ['count', 'lists'] as const) for (const role of ['gather', 'compact', 'last'] as const) {
     const loaded = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'collection-presence', root: 'root', graphs: {
       root: { id: 'root', name: 'Root', nextOrdinal: 7, nets: {}, reroutes: {}, nodes: {
         source: { id: 'source', type: 'Source', values: {} },
         gate: { id: 'gate', type: 'Gate', values: {} },
         bypass: { id: 'bypass', type: 'Gate', values: {}, mode: 'bypassed' },
         pass: { id: 'pass', type: 'Pass', values: {} },
-        present: { id: 'present', type: '#body', values: {}, region: { kind, ...(kind === 'repeat' ? { countPort: '$times' } : { elementPorts: ['input'] }), outputRoles: { result: { kind: role } } } },
-        missing: { id: 'missing', type: '#body', values: {}, region: { kind, ...(kind === 'repeat' ? { countPort: '$times' } : { elementPorts: ['input'] }), outputRoles: { result: { kind: role } } } },
+        present: { id: 'present', type: '#body', values: {}, region: { kind: 'repeat', ...(rounds === 'count' ? { countPort: '$times' } : { elementPorts: ['input'] }), outputRoles: { result: { kind: role } } } },
+        missing: { id: 'missing', type: '#body', values: {}, region: { kind: 'repeat', ...(rounds === 'count' ? { countPort: '$times' } : { elementPorts: ['input'] }), outputRoles: { result: { kind: role } } } },
         sink: { id: 'sink', type: 'Gate', values: {} },
       }, links: {
         beforeBypass: { id: 'beforeBypass', from: { node: 'source', port: 'out' }, to: { node: 'bypass', port: 'in' } },
@@ -727,18 +744,18 @@ it('draws collected lists as present unless an incoming region value may be abse
     const doc = loaded.document!
     const scene = buildScene({ document: doc, graphId: 'root', resolve: documentResolver(doc, resolve),
       tokens: defaultTokens, measure, widgetMeasure })
-    const expected = role === 'last' || (kind === 'map' && role === 'gather')
-    expect(scene.links.find((link) => link.id === 'result')?.maybeAbsent === true, `${kind}/${role}`).toBe(expected)
+    const expected = role === 'last'
+    expect(scene.links.find((link) => link.id === 'result')?.maybeAbsent === true, `${rounds}/${role}`).toBe(expected)
     for (const id of ['present', 'missing']) {
       const output = scene.nodes.find((node) => node.id === id)!.layout.pins.find((pin) => pin.direction === 'out' && pin.portId === 'result')!
-      expect(output.maybeAbsent === true, `${id}/${kind}/${role}`).toBe(id === 'missing' || expected)
+      expect(output.maybeAbsent === true, `${id}/${rounds}/${role}`).toBe(id === 'missing' || expected)
     }
     const mutedDoc = { ...doc, graphs: { ...doc.graphs, root: { ...doc.graphs.root!, nodes: {
       ...doc.graphs.root!.nodes, source: { ...doc.graphs.root!.nodes.source!, mode: 'muted' as const },
     } } } }
     const muted = buildScene({ document: mutedDoc, graphId: 'root', resolve: documentResolver(mutedDoc, resolve),
       tokens: defaultTokens, measure, widgetMeasure })
-    expect(muted.links.find((link) => link.id === 'result')?.maybeAbsent, `muted/${kind}/${role}`).toBe(true)
+    expect(muted.links.find((link) => link.id === 'result')?.maybeAbsent, `muted/${rounds}/${role}`).toBe(true)
   }
 })
 
@@ -1206,7 +1223,7 @@ describe('buildScene', () => {
     })
     const session = createLocalSession(loaded.document!, coreCommandRegistry())
     const scene = () => buildScene({ document: session.doc, graphId: 'g0', resolve: (type) => type === 'Save' ? schema : source,
-      tokens: defaultTokens, measure, widgetMeasure: () => ({ viewId: 'core.saveTarget', rows: 1 }) })
+      tokens: defaultTokens, measure, widgetMeasure: Object.assign(() => ({ viewId: 'core.saveTarget', rows: 1 }), { representations: builtInWidgetLooks }) })
     const folded = scene()
     const pins = folded.nodes.find((node) => node.id === 'save')!.layout.pins
     expect(pins.map((pin) => pin.portId)).toEqual(['destination', 'filename'])
@@ -1312,10 +1329,10 @@ describe('buildScene', () => {
       } as WorkflowDocument
       const layoutFor = (doc: WorkflowDocument) => buildScene({
         document: doc, graphId: 'g0', resolve: () => schema, tokens: defaultTokens, measure,
-        widgetMeasure: (spec) => {
+        widgetMeasure: Object.assign((spec: WidgetSpec) => {
           const editor = editorViews.find(([type]) => type === spec.widgetType)
           return editor ? { viewId: editor[1], rows: editor[2] } : { viewId: 'core.number', rows: 1 }
-        },
+        }, { representations: builtInWidgetLooks }),
       }).nodes[0]!.layout
       const options = { nodeHeightFor: (doc: WorkflowDocument) => layoutFor(doc).minHeight }
       let receive: Parameters<Parameters<typeof connectSharedSession>[0]['onEvent']>[0] = () => {}
@@ -1323,7 +1340,7 @@ describe('buildScene', () => {
         : await connectSharedSession({
           sessionId: 'fold-heights',
           fetchSnapshot: async () => ({ revision: 0, document }), fetchOps: async () => ({ kind: 'ops', ops: [] }),
-          postOp: () => new Promise(() => {}), putSnapshot: async () => ({ kind: 'ok' }),
+          postOp: () => new Promise(() => {}),
           sendPresence: () => {}, onEvent: (listener) => { receive = listener; return () => {} }, close: () => {},
         }, coreCommandRegistry(), { ...options, actorId: 'fold-heights' })
       const scene = () => layoutFor(session.doc)
@@ -1534,7 +1551,7 @@ describe('buildScene', () => {
     const session = createLocalSession(document, coreCommandRegistry())
     let schema = parsed.schema!
     const scene = () => buildScene({ document: session.doc, graphId: 'g0', resolve: () => schema,
-      tokens: defaultTokens, measure, widgetMeasure: () => ({ viewId: 'core.select', rows: 1 }) })
+      tokens: defaultTokens, measure, widgetMeasure: Object.assign(() => ({ viewId: 'core.select', rows: 1 }), { representations: builtInWidgetLooks }) })
     const rows = () => scene().nodes[0]!.layout.rows.filter((row) => row.kind === 'widget')
     const start = rows()
     expect(start).toHaveLength(2)
@@ -1658,7 +1675,7 @@ describe('buildScene', () => {
     const promotedScene = (owner?: string) => buildScene({ document: promotedSession.doc,
       graphId: owner === undefined ? 'root' : 'body',
       resolve: documentResolver(promotedSession.doc, (type) => type === 'Read' ? parsed.schema : undefined),
-      tokens: defaultTokens, measure, widgetMeasure: () => ({ viewId: 'core.select', rows: 1 }),
+      tokens: defaultTokens, measure, widgetMeasure: Object.assign(() => ({ viewId: 'core.select', rows: 1 }), { representations: builtInWidgetLooks }),
       ...(owner === undefined ? {} : { occurrence: {
         owner: { instancePath: [], node: asNodeId(owner) }, plannerAvailable: true,
       } }),
@@ -3067,7 +3084,7 @@ describe('named nets in scenes', () => {
     ['Consumer', consumer],
   ])
 
-  function netScene(collapsed: boolean, name = 'latents', guideNets?: readonly string[]) {
+  function netScene(collapsed: boolean, name = 'latents') {
     const doc: WorkflowDocument = {
       format: 'dinkster-workflow',
       formatVersion: 1,
@@ -3107,7 +3124,6 @@ describe('named nets in scenes', () => {
               c2: { position: { x: 500, y: 300 } },
             },
             ...(collapsed ? { collapsedNets: ['t9'] } : {}),
-            ...(guideNets !== undefined ? { guideNets } : {}),
           },
         },
       },
@@ -3178,11 +3194,6 @@ describe('named nets in scenes', () => {
     const roles = scene.netStubs.map((s) => `${s.role}:${s.nodeId}`).sort()
     expect(roles).toEqual(['sink:c1', 'sink:c2', 'source:p0'])
     expect(scene.netStubs.every((s) => s.name === 'latents' && s.typeName === 'LATENT')).toBe(true)
-  })
-
-  it('legacy guide entries add no scene adornment', () => {
-    const guided = netScene(true, 'latents', ['t9'])
-    expect(guided).toEqual(netScene(true))
   })
 
   it('tag geometry: source tags sit right of the pin, sink tags left, centered on it', () => {
@@ -3327,8 +3338,8 @@ describe('solver verdicts on scene edges', () => {
           id: asGraphDefId('root'), name: 'Root',
           nodes: {
             source: { id: asNodeId('source'), type: source.type, values: {} },
-            loopA: { id: asNodeId('loopA'), type: '#body', values: {}, region: { kind: 'map', elementPorts: ['item'] } },
-            loopB: { id: asNodeId('loopB'), type: '#body', values: {}, region: { kind: 'map', elementPorts: ['item'] } },
+            loopA: { id: asNodeId('loopA'), type: '#body', values: {}, region: { kind: 'repeat', elementPorts: ['item'] } },
+            loopB: { id: asNodeId('loopB'), type: '#body', values: {}, region: { kind: 'repeat', elementPorts: ['item'] } },
             sink: { id: asNodeId('sink'), type: listSink.type, values: {} },
           },
           links: {
@@ -3533,7 +3544,7 @@ describe('boundary pseudo-nodes', () => {
         fetchSnapshot: async () => ({ revision: 0, document: doc }),
         fetchOps: async () => ({ kind: 'ops', ops: [] }),
         postOp: () => new Promise(() => {}),
-        putSnapshot: async () => ({ kind: 'ok' }),
+       
         sendPresence: () => {}, onEvent: () => () => {}, close: () => {},
       }, coreCommandRegistry(), { ...options, actorId: 'panels' })
     const scene = () => buildScene({
@@ -3626,12 +3637,12 @@ describe('boundary pseudo-nodes', () => {
     })
   }
 
-  it.each(['map', 'repeat'] as const)('shows the immediate round and preserves entered pin names for %s', (kind) => {
+  it('shows the immediate round and preserves entered pin names', () => {
     const original = loadDocument(readJson('fixtures/workflows/exec-subgraph.json')).document as WorkflowDocument
     const document = structuredClone(original)
     ;(document.graphs.g0!.nodes as Record<string, unknown>).n0 = {
       ...document.graphs.g0!.nodes.n0!,
-      region: { kind, elementPorts: ['color'] },
+      region: { kind: 'repeat', elementPorts: ['color'] },
     }
     ;(document as any).occurrenceTopologies = {
       n0: {
@@ -3660,7 +3671,7 @@ describe('boundary pseudo-nodes', () => {
       type: { kind: 'concrete', name: 'INT' },
     })
     expect(drilled.boundaryNodes.find((node) => node.side === 'inputs')!.layout.rows).toContainEqual(expect.objectContaining({
-      output: expect.objectContaining({ portId: '@region:index', label: kind === 'repeat' ? 'counter' : 'round', regionIndex: true }),
+      output: expect.objectContaining({ portId: '@region:index', label: 'counter', regionIndex: true }),
     }))
     expect(drilled.links).toContainEqual(expect.objectContaining({
       from: { kind: 'boundary', side: 'inputs', item: '@region:index' },
@@ -3678,15 +3689,13 @@ describe('boundary pseudo-nodes', () => {
       occurrence: { owner: { instancePath: [], node: asNodeId('n0') }, plannerAvailable: true },
     })
     expect(ordinary.boundaryNodes.flatMap((node) => node.layout.pins).some((pin) => pin.regionIndex)).toBe(false)
-    if (kind === 'repeat') {
-      expect(drilled.boundaryNodes.find((node) => node.side === 'outputs')!.layout.rows).toContainEqual(expect.objectContaining({
-        input: expect.objectContaining({ portId: '@region:until', label: 'until', regionUntil: true }),
-      }))
-      const labels = (scene: Scene) => scene.boundaryNodes.flatMap((node) => node.layout.rows
-        .flatMap((row) => row.kind !== 'ports' ? [] : [row.input, row.output]
-          .flatMap((pin) => pin === undefined || pin.regionIndex || pin.regionUntil ? [] : [[node.side, pin.portId, pin.label]])))
-      expect(labels(drilled)).toEqual(labels(ordinary))
-    }
+    expect(drilled.boundaryNodes.find((node) => node.side === 'outputs')!.layout.rows).toContainEqual(expect.objectContaining({
+      input: expect.objectContaining({ portId: '@region:until', label: 'until', regionUntil: true }),
+    }))
+    const labels = (scene: Scene) => scene.boundaryNodes.flatMap((node) => node.layout.rows
+      .flatMap((row) => row.kind !== 'ports' ? [] : [row.input, row.output]
+        .flatMap((pin) => pin === undefined || pin.regionIndex || pin.regionUntil ? [] : [[node.side, pin.portId, pin.label]])))
+    expect(labels(drilled)).toEqual(labels(ordinary))
     expect(sceneOf('exec-subgraph').boundaryNodes).toEqual([])
   })
 
@@ -4223,7 +4232,7 @@ describe('an editor on the Inputs panel', () => {
       for (const [id, keys] of [['first', ['gold', 'red']], ['second', ['blue', 'gold']]] as const) {
         const path = [asNodeId(id), ...(depth === 1 ? [] : [asNodeId('detail')])]
         const scene = buildScene({ document, graphId: 'detail', resolve, tokens: defaultTokens, measure,
-          widgetMeasure: () => ({ viewId: 'core.select', rows: 1 }),
+          widgetMeasure: Object.assign(() => ({ viewId: 'core.select', rows: 1 }), { representations: builtInWidgetLooks }),
           occurrence: { owner: { instancePath: path.slice(0, -1), node: path.at(-1)! }, plannerAvailable: true },
           occurrenceView: occurrenceDynamicView(document, resolve, path),
         })
@@ -4277,7 +4286,7 @@ describe('an editor on the Inputs panel', () => {
       for (const [node, category] of [['first', 'sd'], ['second', 'sdxl']] as const) {
         const path = [asNodeId(node), ...(depth === 1 ? [] : [asNodeId('detail')])]
         const scene = buildScene({ document, graphId: 'detail', resolve, tokens: defaultTokens, measure,
-          widgetMeasure: () => ({ viewId: 'core.select', rows: 1 }),
+          widgetMeasure: Object.assign(() => ({ viewId: 'core.select', rows: 1 }), { representations: builtInWidgetLooks }),
           occurrence: { owner: { instancePath: path.slice(0, -1), node: path.at(-1)! }, plannerAvailable: true },
           occurrenceView: occurrenceDynamicView(document, resolve, path),
           lookupAnswers: (lookup, args) => ({ state: 'ready', answer: lookup === 'pack.loras'
@@ -4310,7 +4319,7 @@ describe('an editor on the Inputs panel', () => {
           spec: { options: { options: [node === 'first' ? 'pack.b' : 'pack.branchSeed'] } },
         })
         const cold = buildScene({ document, graphId: 'detail', resolve, tokens: defaultTokens, measure,
-          widgetMeasure: () => ({ viewId: 'core.select', rows: 1 }),
+          widgetMeasure: Object.assign(() => ({ viewId: 'core.select', rows: 1 }), { representations: builtInWidgetLooks }),
           occurrence: { owner: { instancePath: path.slice(0, -1), node: path.at(-1)! }, plannerAvailable: true },
           occurrenceView: occurrenceDynamicView(document, resolve, path), lookupAnswers: () => undefined,
         })
@@ -4328,7 +4337,7 @@ describe('an editor on the Inputs panel', () => {
     type: 'Rec', displayName: 'Rec', category: 'test', outputNode: false,
     body: [{ kind: 'input', id: 'clip', type: { kind: 'concrete', name: 'AUDIO_RECORD' }, widget: { widgetType: 'AUDIO_RECORD', options: { unfolded: true } } }],
   } as unknown as NodeSchema
-  const editorMeasure: WidgetMeasure = (spec) => spec.widgetType === 'AUDIO_RECORD' ? { viewId: 'core.audioRecord', rows: 1 } : undefined
+  const editorMeasure: WidgetMeasure = Object.assign((spec: WidgetSpec) => spec.widgetType === 'AUDIO_RECORD' ? { viewId: 'core.audioRecord', rows: 1 } : undefined, { representations: builtInWidgetLooks })
   const panelOf = (inputsPanel?: Json) => {
     const document = loadDocument({
       format: 'dinkster-workflow', formatVersion: 1, lineage: 'panel-editor', root: 'g0',

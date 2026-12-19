@@ -1,6 +1,6 @@
 import type { WidgetParts } from '@dinkster/core'
-import { requestWithDeadline } from '@dinkster/client'
-import { asNodeId, asPortId, companionSourceOf, defaultValuesOf, isAssetRefValue, parseTypedLiteralWire, type Json } from '@dinkster/core'
+import { assetRenditionUrl, fetchMediaBlob, requestWithDeadline } from '@dinkster/client'
+import { isAssetRefValue, occurrenceWalker, parseTypedLiteralWire, type OccurrencePlace } from '@dinkster/core'
 import { CanvasEditorButtons, CanvasEditorControls, CanvasEditorLine, CanvasEditorNote, CanvasEditorPicture } from '@dinkster/ui'
 import ChevronLeft from 'lucide-solid/icons/chevron-left'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
@@ -19,21 +19,16 @@ interface FramePicture {
 }
 
 /** File pictures use the same upstream edits and frame indices as execution. */
-export async function openVideoFramesPicture(app: AppState, tab: Tab, at: {
-  graphId: string; nodeId: string; parts: WidgetParts; edit: Extract<MediaEdit, { kind: 'frames' }>
+export async function openVideoFramesPicture(app: AppState, tab: Tab, at: OccurrencePlace & {
+  nodeId: string; parts: WidgetParts; edit: Extract<MediaEdit, { kind: 'frames' }>
 }, signal: AbortSignal): Promise<FramePicture | string | undefined> {
   const inputId = at.parts.reads['video']
-  const graph = tab.store.doc.graphs[at.graphId]
   const resolve = app.registryForTab(tab)?.resolve
   const backend = app.backendForTab(tab)
-  if (!inputId || !graph || !resolve || backend.protocol !== 'dinkster') return undefined
+  if (!inputId || !resolve || backend.protocol !== 'dinkster') return undefined
   const input = editorInputSource(app, tab, { ...at, inputId }, signal)
-  const source = companionSourceOf(graph, { node: asNodeId(at.nodeId), tap: asPortId(inputId) }, undefined, (id, field) => {
-    const node = graph.nodes[id], schema = node && resolve(node.type)
-    return schema ? defaultValuesOf(schema)[field] as Json | undefined : undefined
-  }, resolve)
-  const literal = source?.kind === 'literal' ? parseTypedLiteralWire(source.value)?.value ?? source.value : undefined
-  const chosen = isAssetRefValue(literal) ? { asset: literal, edits: [] } : mediaBeforeRun(graph, resolve, { nodeId: at.nodeId, inputId })
+  const literal = input?.kind === 'literal' ? parseTypedLiteralWire(input.value)?.value ?? input.value : undefined
+  const chosen = isAssetRefValue(literal) ? { asset: literal, edits: [] } : mediaBeforeRun(occurrenceWalker(tab.store.doc, resolve), { ...at, inputId })
   if (chosen) {
     await backend.fileFacts.ensure(chosen.asset.digest)
     if (signal.aborted) return undefined
@@ -71,11 +66,11 @@ export async function openVideoFramesPicture(app: AppState, tab: Tab, at: {
       if (signal.aborted) throw error
       video.removeAttribute('src'); video.load()
       return { count: media.frames.length, width: media.width, height: media.height, frame: async (index) => {
-        const response = await requestWithDeadline((signal) => fetch(
-          `${backend.connection.assetUrl(chosen.asset.digest)}/video?frame=${media.frames![index]!}`, { signal },
-        ), undefined, signal)
-        if (!response.ok) throw new Error('The video frame could not be read')
-        const image = await createImageBitmap(await response.blob())
+        const { blob } = await fetchMediaBlob(
+          assetRenditionUrl(backend.connection.assetUrl(chosen.asset.digest), 'video', { frame: String(media.frames![index]!) }),
+          { signal, withDeadline: true, errorMessage: 'The video frame could not be read' },
+        )
+        const image = await createImageBitmap(blob)
         try {
           if (signal.aborted) return undefined
           const scaleX = image.width / facts.width!, scaleY = image.height / facts.height!
@@ -149,7 +144,7 @@ export function VideoFramesSpace(props: {
         { label: message('inNodeFrames.next'), icon: ChevronRight, iconOnly: true, disabled: loading() || !props.picture || typeof props.picture === 'string' || index() >= props.picture.count - 1, onClick: () => setIndex(index() + 1) },
       ]} />
       <CanvasEditorNote>{props.picture && typeof props.picture !== 'string' ? `${index() + 1} / ${props.picture.count}` : '- / -'}</CanvasEditorNote>
-      <CanvasEditorNote>{props.picture && typeof props.picture !== 'string' ? `${props.picture.width} x ${props.picture.height}` : ''}</CanvasEditorNote>
+      <CanvasEditorNote>{props.picture && typeof props.picture !== 'string' ? message('assets.selection.dimensions', { width: props.picture.width, height: props.picture.height }) : ''}</CanvasEditorNote>
     </CanvasEditorLine></CanvasEditorControls>
   </>
 }

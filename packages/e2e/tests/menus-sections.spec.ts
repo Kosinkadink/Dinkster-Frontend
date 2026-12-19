@@ -195,6 +195,10 @@ test('right-click on a node opens the menu; mode item commits and undoes', async
 })
 
 test('rename a node with instant original-name provenance, equal-name clear, and reset', async ({ page }) => {
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    await app.settleWorkflow(app.activeTab()!)
+  })
   const point = await headerPoint(page, 'n0')
   const original = await page.evaluate(() =>
     (window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.id === 'n0')!.layout as any).title as string,
@@ -229,6 +233,34 @@ test('rename a node with instant original-name provenance, equal-name clear, and
   await page.mouse.click(...xy(point), { button: 'right' })
   await menuItem(page, 'core.node.resetName').click()
   expect(((await activeDoc(page)).graphs.g0!.nodes.n0! as any).title).toBeUndefined()
+})
+
+test('a canvas press or a tab switch closes the node name prompt without renaming', async ({ page }) => {
+  const input = page.getByTestId('node-prompt-input')
+  const open = async () => {
+    await page.mouse.click(...xy(await headerPoint(page, 'n0')), { button: 'right' })
+    await menuItem(page, 'core.node.rename').click()
+    await expect(input).toBeVisible()
+    await expect(menu(page)).toBeHidden()
+    await input.fill('Cancelled name')
+  }
+  // The prompt does not consume the press: it closes and the press still selects n1.
+  await open()
+  await page.mouse.click(...xy(await headerPoint(page, 'n1')))
+  await expect(input).toHaveCount(0)
+  expect(await page.evaluate(() => [...window.__dinksterTest!.controller!.getSelection()])).toEqual(['n1'])
+
+  // A tab switch that does not move focus still closes it.
+  await open()
+  const tabs = await page.evaluate(() => {
+    const app = window.__dinksterTest!.app
+    return { basic: app.activeTabId.get(), other: app.tabs.get().find((tab) => tab.id !== app.activeTabId.get())!.id }
+  })
+  await page.evaluate((id) => window.__dinksterTest!.app.activeTabId.set(id), tabs.other)
+  await expect(input).toHaveCount(0)
+  await page.evaluate((id) => window.__dinksterTest!.app.activeTabId.set(id), tabs.basic)
+  await expect(input).toHaveCount(0)
+  expect((await activeDoc(page)).graphs.g0!.nodes.n0).not.toHaveProperty('title')
 })
 
 test('menu delete removes the node + links in ONE undo step', async ({ page }) => {
@@ -367,6 +399,10 @@ test('multi-selection: right-click a selected node acts on the whole selection',
 })
 
 test('node color menu tints the selected nodes and Default clears in one undo step', async ({ page }) => {
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    await app.settleWorkflow(app.activeTab()!)
+  })
   await page.mouse.click(...xy(await headerPoint(page, 'n0')))
   await page.keyboard.down('Shift')
   await page.mouse.click(...xy(await headerPoint(page, 'n1')))
@@ -375,7 +411,7 @@ test('node color menu tints the selected nodes and Default clears in one undo st
   const before = await revision(page)
   await page.mouse.click(...xy(await headerPoint(page, 'n0')), { button: 'right' })
   await openSubmenu(page, 'core.node.color')
-  await expect(menuItem(page, 'core.node.color.default')).toHaveClass(/checked/)
+  await expect(menuItem(page, 'core.node.color.default')).toHaveAttribute('data-checked', '')
   await menuItem(page, 'core.node.color.blue').click()
   await expect.poll(() => revision(page)).toBe(before + 1)
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
@@ -384,7 +420,7 @@ test('node color menu tints the selected nodes and Default clears in one undo st
 
   await page.mouse.click(...xy(await headerPoint(page, 'n0')), { button: 'right' })
   await openSubmenu(page, 'core.node.color')
-  await expect(menuItem(page, 'core.node.color.blue')).toHaveClass(/checked/)
+  await expect(menuItem(page, 'core.node.color.blue')).toHaveAttribute('data-checked', '')
   await menuItem(page, 'core.node.color.default').click()
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
     .filter((node) => node.id === 'n0' || node.id === 'n1')
@@ -456,6 +492,10 @@ documentTest('row-opened submenus align their first row and move only to stay in
 test('oversized root and child menus stay in a short viewport, flip left, and retain scroll identity', {
   annotation: { type: 'mock-legacy-discovery' },
 }, async ({ page }, testInfo) => {
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    await app.settleWorkflow(app.activeTab()!)
+  })
   const needs = page.getByRole('dialog', { name: 'Project needs', exact: true })
   if (await needs.isVisible()) await needs.getByRole('button', { name: 'Close', exact: true }).click()
   // Dismiss the seed's migration notice before it can cover short-viewport controls.
@@ -833,6 +873,7 @@ test('switching tabs dismisses a stale menu', async ({ page }) => {
 
 documentTest('create empty subgraph drills in and one undo removes the definition and repairs navigation', async ({ page }) => {
   await page.evaluate(() => (window.__dinksterTest!.app as any).createWorkflow())
+  await waitForWorkspaceReady(page)
   await identityViewport(page)
   const canvas = page.getByTestId('graph-canvas')
   const box = await canvas.boundingBox()

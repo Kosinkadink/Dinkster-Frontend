@@ -1,29 +1,27 @@
 # Headless collaboration demo
 
-This example directory holds a Node 26.12+ participant for shared Dinkster
-workflow sessions. It is not part of the pnpm workspace; it links the
-`@dinkster/core` and `@dinkster/client` packages from this checkout through
-relative `link:` dependencies. It can join a named session, discover the first
-session in the app's `shared` scope, or create a session from a minimal empty
-document.
+This example directory holds a Node 26.15.1+ participant for shared Dinkster
+workflow sessions. It is a pnpm workspace package (`@dinkster/headless-demo`)
+that uses `@dinkster/core` and `@dinkster/client` from this checkout, so the
+workspace typecheck fails when those packages change under it. It can join a
+named session, discover the first session in the app's `shared` scope, or
+create a session from a minimal empty document.
 
 After joining, it copies two nodes and their link when the workflow contains a
 usable node-to-node link. Otherwise, it copies one node. The client marks the
 first copy and moves it in four steps so a browser participant can watch the
 update.
 
-Use Node 26.12 or newer within 26.x and pnpm 11.28.8, matching the repository
+Use Node 26.15.1 or newer within 26.x and pnpm 11.28.8, matching the repository
 toolchain. The client uses Node's built-in `fetch` and `WebSocket` implementations.
 
 ## Run against a local stack
 
 Start a Dinkster backend and the frontend app, share a workflow from the browser,
-then install and run from this directory:
+then run from the repository root after `pnpm install`:
 
 ```sh
-cd docs/examples/headless-collaboration
-pnpm install --ignore-workspace
-pnpm start -- \
+pnpm --filter @dinkster/headless-demo start -- \
   --base-url http://127.0.0.1:8791 \
   --list
 ```
@@ -55,8 +53,5 @@ identify it.
 
 ## Local checks
 
-From this directory, after the `pnpm install` above:
-
-```sh
-pnpm typecheck   # type-checks src/
-```
+`pnpm typecheck` at the repository root type-checks this package with the rest
+of the workspace.

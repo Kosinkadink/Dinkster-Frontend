@@ -23,7 +23,8 @@ import type {
   SaveTarget,
   ProjectDefaultTarget,
 } from '@dinkster/core'
-import { isSaveTarget, isProjectDefaultTarget, comboOptionLabel, diag, EMPTY_COMPOSITOR_RECIPE, formatReadOnlyValue, formatWidgetDisplayValue, formatWidgetValue, isCanonicalUnsafeInteger, isComboValue, isCompositorRecipe, isIntegerWidgetValue, isPrimitiveListWidgetValue, normalizedComboOptions, numericStepConstraints, numericStepPrecision, specialValueLabel, t } from '@dinkster/core'
+import { builtInWidgetLooks, isSaveTarget, isProjectDefaultTarget, comboOptionLabel, diag, EMPTY_COMPOSITOR_RECIPE, formatReadOnlyValue, formatWidgetDisplayValue, formatWidgetValue, isCanonicalUnsafeInteger, isComboValue, isCompositorRecipe, isIntegerWidgetValue, isPrimitiveListWidgetValue, normalizedComboOptions, numericStepConstraints, numericStepPrecision, specialValueLabel, t } from '@dinkster/core'
+import { saveTargetFromParts } from './save-target.js'
 
 // ---------------------------------------------------------------------------
 // Kind helpers
@@ -37,9 +38,18 @@ const stringSchema = {
   version: 1,
   validate: (v: unknown): v is string => typeof v === 'string',
 }
+/**
+ * Two-option combos the engine now declares as BOOLEAN (wire v10): documents
+ * saved before stored the option string. Only these exact words migrate.
+ */
+const LEGACY_BOOLEAN_TOKENS: ReadonlyMap<string, boolean> = new Map([
+  ['enable', true], ['on', true], ['true', true], ['yes', true],
+  ['disable', false], ['off', false], ['false', false], ['no', false],
+])
 const booleanSchema = {
   version: 1,
   validate: (v: unknown): v is boolean => typeof v === 'boolean',
+  migrate: (v: Json): boolean | undefined => typeof v === 'string' ? LEGACY_BOOLEAN_TOKENS.get(v.toLowerCase()) : undefined,
 }
 
 export interface AssetRef {
@@ -112,14 +122,7 @@ export const intKind: WidgetKind<IntegerWidgetValue> = {
     : isIntegerWidgetValue(spec.options['min']) ? spec.options['min'] : 0,
   validate: (value, spec) => integerRangeDiags(value, spec),
   defaultView: (spec) => spec.options['display'] === 'color' ? 'core.integerColor' : 'core.number',
-  representations: (spec) => spec.options['display'] === 'color' ? {
-    default: 'color',
-    userSwitchable: true,
-    representations: [
-      { id: 'color', displayName: 'Color', widget: { ...spec } },
-      { id: 'number', displayName: 'Number', widget: { ...spec, options: { ...spec.options, display: 'number' } } },
-    ],
-  } : undefined,
+  representations: builtInWidgetLooks,
 }
 
 /**
@@ -133,6 +136,7 @@ export const floatKind: WidgetKind<number> = {
   validate: (value, spec) => rangeDiags(value, spec, 'FLOAT'),
   defaultView: (spec) => spec.options['display'] === 'slider' && floatSliderView.isCompatible(spec)
     ? 'core.slider' : 'core.number',
+  representations: builtInWidgetLooks,
 }
 
 export const stringKind: WidgetKind<string> = {
@@ -144,6 +148,7 @@ export const stringKind: WidgetKind<string> = {
   // freely (same value shape) - the old forced multiline/singleline split
   // is a default, not a wall.
   defaultView: (spec) => (spec.options['multiline'] === true ? 'core.text' : 'core.line'),
+  representations: builtInWidgetLooks,
 }
 
 export const secretKind: WidgetKind<string> = {
@@ -210,6 +215,7 @@ export const saveTargetKind: WidgetKind<SaveTarget | ProjectDefaultTarget | null
   defaultValue: (spec) => isSaveTarget(spec.default) || isProjectDefaultTarget(spec.default) ? { ...spec.default } : null,
   validate: () => [],
   defaultView: () => 'core.saveTarget',
+  fromParts: saveTargetFromParts,
 }
 
 export type BoundingBox = { x: number; y: number; width: number; height: number }
@@ -715,18 +721,21 @@ function drawCompactNumber(
 
 export const numberView: WidgetView<IntegerWidgetValue> = {
   ...makeCompactView<IntegerWidgetValue>('core.number', 'INT'),
+  numberField: true,
   drawCompact(ctx, value, spec, state) {
     drawCompactNumber(ctx, value, spec, state, formatWidgetDisplayValue(value, spec))
   },
 }
 export const floatNumberView: WidgetView<number> = {
   ...makeCompactView<number>('core.number', 'FLOAT'),
+  numberField: true,
   drawCompact(ctx, value, spec, state) {
     drawCompactNumber(ctx, value, spec, state, formatCompactFloat(value, spec), false)
   },
 }
 export const floatSliderView: WidgetView<number> = {
   ...makeCompactView<number>('core.slider', 'FLOAT'),
+  numberField: true,
   isCompatible(spec) {
     const { min, max } = spec.options
     return typeof min === 'number' && typeof max === 'number'
@@ -817,6 +826,7 @@ export const textView: WidgetView<string> = {
 /** Custom toggle labels (wire v10): labelOn/labelOff replace true/false. */
 export const toggleView: WidgetView<boolean> = {
   ...makeCompactView<boolean>('core.toggle', 'BOOLEAN'),
+  clickValue: (value) => value !== true,
   drawCompact(ctx, value, spec, state) {
     const label = (spec.options['display_name'] as string | undefined) ?? ''
     const custom = spec.options[value ? 'labelOn' : 'labelOff']
@@ -827,6 +837,7 @@ export const toggleView: WidgetView<boolean> = {
 }
 export const selectView: WidgetView<Json> = {
   ...makeCompactView<Json>('core.select', 'COMBO'),
+  chevron: true,
   drawCompact(ctx, value, spec, state) {
     const label = (spec.options['display_name'] as string | undefined) ?? ''
     if (value === '' && typeof spec.options['placeholder'] === 'string') {
@@ -959,6 +970,8 @@ export const curveView: WidgetView<Json> = {
 export const compositorView: WidgetView<Json> = {
   id: 'core.compositor',
   kind: 'COMPOSITOR',
+  // The image document editor edits the recipe.
+  opensNoEditor: true,
   isCompatible: () => true,
   measure: () => ({ rows: 2 }),
   drawCompact(ctx, value, spec) {
@@ -986,6 +999,7 @@ export function emptyAssetText(spec: WidgetSpec): string {
 
 export const assetView: WidgetView<Json> = {
   ...makeCompactView<Json>('core.asset', 'ASSET'),
+  filePicker: true,
   drawCompact(ctx, value, spec, state) {
     const label = (spec.options['display_name'] as string | undefined) ?? ''
     if (spec.place === true && typeof value === 'string') {

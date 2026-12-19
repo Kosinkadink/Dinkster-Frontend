@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { NodeSchema } from '@dinkster/core'
+import { builtInWidgetLooks, type NodeSchema } from '@dinkster/core'
 import { defaultTokens } from '@dinkster/canvas'
 import { duplicatePaletteNames, paletteEntryIdentity, type PaletteEntry } from '../src/NodePalette.js'
 import { palettePreviewLayout, transientPreviewNode } from '../src/palette-node-preview.js'
@@ -23,7 +23,7 @@ describe('transient palette preview node', () => {
     expect(node.values).not.toHaveProperty('mode')
     expect(schema.body[1]).not.toHaveProperty('value')
 
-    const preview = palettePreviewLayout(schema, defaultTokens, (text) => text.length * 8, () => undefined)
+    const preview = palettePreviewLayout(schema, defaultTokens, (text) => text.length * 8, Object.assign(() => undefined, { representations: builtInWidgetLooks }))
     expect(preview.node).toEqual(node)
     expect(preview.layout).toMatchObject({
       title: 'Preview Node',

@@ -20,7 +20,7 @@ test('node warnings and reconnecting status follow the app language without relo
         nodes: { example: { id: 'example', type: 'example.warning', values: {} } } } },
       view: { graphs: { g0: { nodes: { example: { position: { x: 160, y: 120 } } } } } },
     }, 'Example')
-    app.reportProblems(app.activeTab()!.id, [{ severity: 'warning', origin: 'validation', code: 'example.warning',
+    app.problems.report(app.activeTab()!.id, [{ severity: 'warning', origin: 'validation', code: 'example.warning',
       message: 'Example diagnostic', anchor: { occurrence: { instancePath: [], node: 'example' } } }])
     const backend = app.backends.get()[0]!
     ;(backend.connection.status as unknown as { set(value: string): void }).set('reconnecting')
@@ -42,7 +42,7 @@ test('node warnings and reconnecting status follow the app language without relo
   await page.screenshot({ path: evidencePath('issue-1603', 'node-status-en.png'), fullPage: true })
   await language('zh')
   await expect.poll(badge).toBe('\u8b66\u544a')
-  await expect(page.getByTestId('status-connection')).toHaveAccessibleName('\u672c\u5730: \u6b63\u5728\u91cd\u65b0\u8fde\u63a5')
+  await expect(page.getByTestId('status-connection')).toHaveAccessibleName('\u672c\u5730\uff1a\u6b63\u5728\u91cd\u65b0\u8fde\u63a5')
   await page.screenshot({ path: evidencePath('issue-1603', 'node-status-zh.png'), fullPage: true })
   await language('en')
   await expect.poll(badge).toBe('Warning')

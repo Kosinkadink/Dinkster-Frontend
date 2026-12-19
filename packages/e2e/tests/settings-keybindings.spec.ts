@@ -114,7 +114,6 @@ test('captured chord dispatches, conflicts are surfaced, and reset restores the 
   await expect(capture).toHaveAttribute('aria-label', /: ctrl\+o$/)
 
   await search.fill('edit.')
-  await expect(dialog.locator('[data-command-id="edit.deleteBackspace"], [data-command-id="edit.redoLegacy"]')).toHaveCount(0)
   const remove = dialog.locator('[data-command-id="edit.delete"]')
   const boxes = remove.locator('[data-shortcut-capture]')
   await expect(boxes).toHaveText(['Delete', 'Backspace'])

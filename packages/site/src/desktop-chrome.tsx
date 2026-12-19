@@ -1,5 +1,5 @@
 import { createSignal, Show } from 'solid-js'
-import { render } from 'solid-js/web'
+import { render } from './render.js'
 import {
   attachDomTooltips,
   ProductTooltip,

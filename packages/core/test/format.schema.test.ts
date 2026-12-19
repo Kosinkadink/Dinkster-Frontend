@@ -166,7 +166,7 @@ describe('workflow document runtime validation', () => {
     }
   })
 
-  it('accepts each bookmark camera shape alone and rejects both or neither', () => {
+  it('requires a bookmark view', () => {
     const withBookmark = (camera: Record<string, unknown>) => {
       const d = structuredClone(loadFixture('minimal')) as Record<string, unknown>
       const view = d['view'] as Record<string, unknown>
@@ -174,12 +174,7 @@ describe('workflow document runtime validation', () => {
       return d
     }
     expect(isValid(withBookmark({ view: { x: -10, y: 20, width: 800, height: 600 } }))).toBe(true)
-    expect(isValid(withBookmark({ viewport: { x: -10, y: 20, scale: 2 } }))).toBe(true)
     expect(isValid(withBookmark({}))).toBe(false)
-    expect(isValid(withBookmark({
-      view: { x: 0, y: 0, width: 10, height: 10 },
-      viewport: { x: 0, y: 0, scale: 1 },
-    }))).toBe(false)
   })
 
   it('accepts exact output-side widget tap bindings and rejects every mixed or input-side shape', () => {
@@ -207,15 +202,19 @@ describe('workflow document runtime validation', () => {
     const d = structuredClone(loadFixture('subgraph')) as Record<string, unknown>
     const g = (d['graphs'] as Record<string, Record<string, unknown>>)['g0']!
     const nodes = g['nodes'] as Record<string, Record<string, unknown>>
+    nodes['n1']!['region'] = { kind: 'repeat', countPort: '$times', untilOutput: 'done', executionTarget: '@gpu-box', cachePolicy: 'rerun' }
+    expect(isValid(d)).toBe(true)
     nodes['n1']!['region'] = {
-      kind: 'fold',
+      kind: 'repeat',
       elementPorts: ['items'],
       statePorts: ['state'],
       outputRoles: { result: { kind: 'state', statePort: 'state' } },
       binding: 'broadcast',
-      maxIterations: 10,
     }
     expect(isValid(d)).toBe(true)
+    ;(nodes['n1']!['region'] as Record<string, unknown>)['kind'] = 'fold'
+    expect(isValid(d)).toBe(false)
+    ;(nodes['n1']!['region'] as Record<string, unknown>)['kind'] = 'repeat'
     ;(nodes['n1']!['region'] as Record<string, unknown>)['binding'] = 'diagonal'
     expect(isValid(d)).toBe(false)
     ;(nodes['n1']!['region'] as Record<string, unknown>)['binding'] = 'broadcast'
@@ -236,7 +235,7 @@ describe('workflow document runtime validation', () => {
     }
     ;(nodes['n1']!['region'] as Record<string, unknown>)['unknown'] = true
     expect(isValid(d)).toBe(false)
-    nodes['n1']!['region'] = { kind: 'map', outputModes: { items: 'gather' } }
+    nodes['n1']!['region'] = { kind: 'repeat', countPort: '$times', maxIterations: 10 }
     expect(isValid(d)).toBe(false)
   })
 

@@ -7,6 +7,8 @@ import { BlueprintIcon, ProductButton, ProductMenu, ProductRecoveryNotice, Produ
 import { NodeDrawing, node } from './search.js'
 import Undo2 from 'lucide-solid/icons/undo-2'
 
+const searchTypeName = (type: string) => productSearchTypeName(type, (kind, type) => `${type} ${kind}`)
+
 type Kind = 'node' | 'blueprint' | 'utility'
 interface Entry {
   readonly schema: NodeSchema
@@ -108,9 +110,9 @@ function NodeSearchExample(props: { id: string; query?: string; wire?: boolean; 
       label={direction}
       title={direction}
       filter={{ label: direction === 'Inputs' ? 'Filter input types' : 'Filter output types', placeholder: 'Find a type' }}
-      items={productSearchTypeOptions(['IMAGE', 'list<IMAGE>', 'asset<IMAGE>', 'STRING', 'INT']).map((type) => ({
-        label: side === 'takes' ? `Input: ${productSearchTypeName(type.toLowerCase())}` : `Output: ${productSearchTypeName(type.toLowerCase())}`,
-        labelContent: <ProductSearchTypeLabel label={productSearchTypeName(type.toLowerCase())} direction={side} color={typeColor(defaultTokens, type)} shape={cardinalityOf(typeExprFromTypeId(type)) === 'list' ? 'diamond' : 'circle'} />,
+      items={productSearchTypeOptions(['IMAGE', 'list<IMAGE>', 'asset<IMAGE>', 'STRING', 'INT'], searchTypeName).map((type) => ({
+        label: side === 'takes' ? `Input: ${searchTypeName(type.toLowerCase())}` : `Output: ${searchTypeName(type.toLowerCase())}`,
+        labelContent: <ProductSearchTypeLabel label={searchTypeName(type.toLowerCase())} direction={side} color={typeColor(defaultTokens, type)} shape={cardinalityOf(typeExprFromTypeId(type)) === 'list' ? 'diamond' : 'circle'} />,
         checked: selected(type),
         onSelect: () => change(type),
       }))}
@@ -132,7 +134,7 @@ function NodeSearchExample(props: { id: string; query?: string; wire?: boolean; 
           ...(category() === undefined ? [] : [{ label: category()!, name: 'Category', removeLabel: `Remove category: ${category()}`, onRemove: () => { setCategory(undefined); setCurrent(undefined) } }]),
           ...(wire() ? [{ label: wireName(), name: `Input: ${wireName()}`, direction: 'takes' as const, color: typeColor(defaultTokens, 'IMAGE'), shape: props.list ? 'diamond' as const : 'circle' as const, removeLabel: 'Remove image constraint', onRemove: () => setWire(false) }] : []),
           ...requirements().map((item) => {
-            const label = productSearchTypeName(item.type.toLowerCase())
+            const label = searchTypeName(item.type.toLowerCase())
             const name = item.direction === 'takes' ? `Input: ${label}` : `Output: ${label}`
             return { label, name, direction: item.direction, color: typeColor(defaultTokens, item.type), shape: cardinalityOf(typeExprFromTypeId(item.type)) === 'list' ? 'diamond' as const : 'circle' as const,
               removeLabel: `Remove ${name}`, onRemove: () => setRequirements((items) => items.filter((candidate) => candidate !== item)) }
@@ -141,9 +143,9 @@ function NodeSearchExample(props: { id: string; query?: string; wire?: boolean; 
         filters={<>{typeMenu('Inputs')}{typeMenu('Outputs')}
           <ProductMenu fill="quiet" align="end" label="Category" filter={{ label: 'Filter categories', placeholder: 'Find a category' }}
             items={[
-              { label: 'All categories', checked: category() === undefined, onSelect: () => { setCategory(undefined); setCurrent(undefined) } },
+              { label: 'All categories', selected: category() === undefined, onSelect: () => { setCategory(undefined); setCurrent(undefined) } },
               ...[...new Set(ENTRIES.map((item) => item.category))].sort().map((name) => ({
-                label: `${name} (${ENTRIES.filter((item) => item.category === name).length})`, checked: category() === name,
+                label: `${name} (${ENTRIES.filter((item) => item.category === name).length})`, selected: category() === name,
                 onSelect: () => { setCategory(name); setCurrent(undefined); searchInput.focus({ preventScroll: true }) },
               })),
             ]} />
@@ -247,7 +249,7 @@ function ReplacementSearchExample(props: { registry: WidgetRegistry }) {
         inputRef={(input) => { searchInput = input }}
         filters={<>{typeMenu('takes')}{typeMenu('gives')}</>}
         chips={requirements().map((item) => {
-          const label = productSearchTypeName(item.type.toLowerCase())
+          const label = searchTypeName(item.type.toLowerCase())
           const name = `${item.direction === 'takes' ? 'Takes' : 'Gives'} ${label}`
           return { label, name, direction: item.direction, color: typeColor(defaultTokens, item.type), removeLabel: `Remove ${name}`,
             onRemove: () => setRequirements((items) => items.filter((candidate) => candidate !== item)) }

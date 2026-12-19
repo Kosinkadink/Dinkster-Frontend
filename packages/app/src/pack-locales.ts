@@ -1,12 +1,14 @@
 import type { SchemaRegistry } from '@dinkster/client'
 import {
   schemaForEditorRole,
+  schemaForHostRole,
   type InputSpec,
   type NodeSchema,
   type OptionRow,
   type OutputSpec,
   type PackInfo,
   type WidgetSpec,
+  widgetValueOf,
 } from '@dinkster/core'
 
 export interface PackLocalePort {
@@ -28,6 +30,8 @@ export interface PackLocaleCatalog {
   readonly blueprints?: Readonly<Record<string, { readonly name?: string; readonly description?: string }>>
   readonly guides?: Readonly<Record<string, { readonly title: string }>>
   readonly searchTerms?: Readonly<Record<string, readonly string[]>>
+  /** Translated notes for the pack's removed node types, by node type. */
+  readonly removed?: Readonly<Record<string, string>>
 }
 
 const asRecord = (value: unknown, where: string): Record<string, unknown> => {
@@ -74,7 +78,7 @@ const decodeTable = <T>(
 /** Strictly decode the closed pack catalog vocabulary. */
 export function decodePackLocaleCatalog(value: unknown): PackLocaleCatalog {
   const root = asRecord(value, 'catalog')
-  rejectUnknownFields(root, ['nodes', 'blueprints', 'guides', 'searchTerms'], 'catalog')
+  rejectUnknownFields(root, ['nodes', 'blueprints', 'guides', 'searchTerms', 'removed'], 'catalog')
 
   const decodePort = (value: unknown, where: string): PackLocalePort => {
     const port = asRecord(value, where)
@@ -145,11 +149,19 @@ export function decodePackLocaleCatalog(value: unknown): PackLocaleCatalog {
     return value.map((entry, index) => text(entry, `${where}[${index}]`))
   })
 
+  const removed = root['removed'] === undefined ? undefined : Object.fromEntries(
+    Object.entries(asRecord(root['removed'], 'catalog.removed')).map(([nodeType, note]) => {
+      text(nodeType, 'catalog.removed key')
+      return [nodeType, text(note, `catalog.removed.${nodeType}`)]
+    }),
+  )
+
   return {
     ...(nodes !== undefined ? { nodes } : {}),
     ...(blueprints !== undefined ? { blueprints } : {}),
     ...(guides !== undefined ? { guides } : {}),
     ...(searchTerms !== undefined ? { searchTerms } : {}),
+    ...(removed !== undefined ? { removed } : {}),
   }
 }
 
@@ -187,7 +199,8 @@ const translatedWidget = (
   widget: WidgetSpec | undefined,
   labelsFor: (value: string) => string | undefined,
 ): WidgetSpec | undefined => {
-  if (widget === undefined || (widget.widgetType !== 'COMBO' && widget.widgetType !== 'MULTI_COMBO')) return widget
+  const stored = widgetValueOf(widget)
+  if (widget === undefined || (stored !== 'choice' && stored !== 'choices')) return widget
   const options = widget.options['options']
   if (!Array.isArray(options)) return widget
   let changed = false
@@ -313,6 +326,13 @@ const translateSchema = (
   }
 }
 
+/** A removed node type's note from the first catalog that translates it, else the pack's own note. */
+export const removedNoteIn = (
+  catalogs: readonly PackLocaleCatalog[] | undefined,
+  nodeType: string,
+  note: string,
+): string => first(catalogs ?? [], (catalog) => catalog.removed?.[nodeType]) ?? note
+
 /** Overlay presentation only; registry and document identity remain unchanged. */
 export function overlayPackLocales(
   registry: SchemaRegistry,
@@ -351,6 +371,7 @@ export function overlayPackLocales(
     }, {
       typeAcceptance: () => registry.resolve.typeAcceptance?.(),
       forEditorRole: (role: string) => schemaForEditorRole(schemas.values(), role),
+      forHostRole: (name: string) => schemaForHostRole(schemas.values(), name),
       ...(registry.typeDisplayNames === undefined ? {} : { typeDisplayNames: registry.typeDisplayNames }),
     }),
   }

@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it, vi } from 'vitest'
-import { coreCommandRegistry, createLocalSession, documentResolver, parseDinksterSchema, type CallAnswer, type DinksterWireSchema, type WorkflowDocument } from '@dinkster/core'
+import { coreCommandRegistry, createLocalSession, documentResolver, parseDinksterSchema, type CallAnswer, type DinksterWireSchema, type WorkflowDocument, builtInWidgetLooks } from '@dinkster/core'
 import { createLookupClient, valueFromWire, type LookupClient } from '@dinkster/client'
 import { buildScene, defaultTokens } from '@dinkster/canvas'
 import { createButtonPresses, type ButtonSurfaces } from '../src/button-presses.js'
@@ -22,7 +22,7 @@ function setup(call: () => Promise<CallAnswer>, nodeSchema = schema, lookups?: L
   const tab = { id: 'tab', store } as Tab
   let tabs = [tab]
   let schemaState = { status: 'ready' }
-  const makeBackend = () => ({ connection: { callPackFunction: call }, lookups, fileFacts: new FileFacts(async () => undefined), schemaState: { get: () => schemaState } })
+  const makeBackend = () => ({ connection: { api: { packExtensions: { callFunction: call } } }, lookups, fileFacts: new FileFacts(async () => undefined), schemaState: { get: () => schemaState } })
   let backend = makeBackend()
   let registry = { resolve }
   const app = {
@@ -206,7 +206,7 @@ describe('button press authority and typed answers', () => {
       tabs: { get: () => [tab] }, recordHostLog: () => undefined } as unknown as AppState
     await createButtonPresses(app, {} as ButtonSurfaces).press({ tab, graphId: 'g0', nodeId: 'target', button: 'add' })
     const scene = buildScene({ document: store.doc, graphId: 'g0', resolve, tokens: defaultTokens,
-      measure: (text) => text.length * 6, widgetMeasure: () => undefined })
+      measure: (text) => text.length * 6, widgetMeasure: Object.assign(() => undefined, { representations: builtInWidgetLooks }) })
     const added = scene.nodes.find((node) => node.id !== 'target' && node.id !== 'source')!
     expect(added).toBeDefined()
     expect(store.doc.view.graphs['g0']!.nodes['source']).toEqual(doc.view.graphs['g0']!.nodes['source'])
@@ -283,7 +283,7 @@ describe('button press authority and typed answers', () => {
     let entered!: () => void
     const waiting = new Promise<void>((resolve) => { entered = resolve })
     const response = new Promise<CallAnswer>((resolve) => { answer = resolve })
-    const backend = { schemaState: { get: () => state }, fileFacts: new FileFacts(async () => undefined), connection: { callPackFunction: () => { entered(); return response } } }
+    const backend = { schemaState: { get: () => state }, fileFacts: new FileFacts(async () => undefined), connection: { api: { packExtensions: { callFunction: () => { entered(); return response } } } } }
     const registry = { resolve }
     const app = { backendForTab: () => backend, registryForTab: () => registry, tabs: { get: () => [tab] }, recordHostLog: () => undefined } as unknown as AppState
     const presses = createButtonPresses(app, {} as ButtonSurfaces)

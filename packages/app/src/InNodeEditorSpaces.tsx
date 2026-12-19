@@ -1,6 +1,7 @@
-import { asNodeId, CURVE_HISTOGRAM_PREVIEW_CHANNEL, curveHistogramStream, effectiveWidgetDefault, elabInputsOf, formatByteSize, occurrenceKey, type AssetRef, type ElaboratedInterface, type Json, type JsonObject } from '@dinkster/core'
+import { asNodeId, CURVE_HISTOGRAM_PREVIEW_CHANNEL, curveHistogramStream, effectiveWidgetDefault, elabInputsOf, formatByteSize, occurrenceKey, t, type AssetRef, type ElaboratedInterface, type Json, type JsonObject } from '@dinkster/core'
+import { productGeometry } from '@dinkster/ui'
 import { canvasPaintTokens, clampPictureHeight, defaultTokens, IN_NODE_EDITORS, type EditorSummary, type EditorSummaryMap, type LayoutRow } from '@dinkster/canvas'
-import { audioRecordKind, curveEditorInterpolations, curveInterpolator, isSaveTarget, isProjectDefaultTarget, saveTargetDraft, webcamKind, type CurvePoint, type CurveValue } from '@dinkster/widgets'
+import { audioRecordKind, curveEditorInterpolations, curveInterpolator, isSaveTarget, isProjectDefaultTarget, saveTargetDraft, saveTargetFromParts, webcamKind, type CurvePoint, type CurveValue } from '@dinkster/widgets'
 import {
   CanvasAnglePicture,
   CanvasCurvePlot,
@@ -18,12 +19,13 @@ import {
   createPageLoad,
   type CanvasCurveStrip,
 } from '@dinkster/ui'
-import { createEffect, createMemo, createSignal, on, onCleanup, Show, untrack, type JSX } from 'solid-js'
-import { RequestFailure, type ExecutionState, type MountSettings } from '@dinkster/client'
-import { placeLabel } from './storage-places.js'
+import { createEffect, createMemo, createSignal, on, onCleanup, Show, untrack, type Accessor, type JSX } from 'solid-js'
+import type { ExecutionState } from '@dinkster/client'
+import { placeLabel, type SavePlaceSettings } from './storage-places.js'
+import { matchesCommandKey, type CommandRegistry, type KeybindingRegistry } from './settings.js'
 import { useAppMessage } from './locale.js'
 import { failureMessage } from './request-failure.js'
-import { frameFromVideo, webcamError, type WebcamDimensions } from './webcam.js'
+import { frameFromVideo, type WebcamDimensions } from './webcam.js'
 import { overlayClipStyle, type EditorWorldRect } from './widget-editor-position.js'
 
 type SpaceRow = Extract<LayoutRow, { kind: 'editorSpace' }>
@@ -103,7 +105,7 @@ export function editorSpaceItems(nodes: readonly {
         // The controls stop at the editor's outline, above the row's bottom band.
         space: { x: row.inset, y: row.y, width: row.width ?? node.layout.width - row.inset * 2, height: row.height - defaultTokens.rowGeometry.fieldInsetY },
         valueKey,
-        value: saveParts === undefined ? wired ? carried : node.node.values?.[valueKey] : saveTargetValue(saveParts),
+        value: saveParts === undefined ? wired ? carried : node.node.values?.[valueKey] : saveTargetFromParts({ mount: saveParts.mount.value, name: saveParts.name.value }),
         ...(saveParts === undefined ? {} : { saveTargetParts: saveParts }),
         wired,
         wiredParts: new Set(parts.flatMap(([part, partRow]) => wires.wired(node.id, partRow) ? [part] : [])),
@@ -137,11 +139,6 @@ function saveTargetParts(node: {
   return { mount: part(mountId), name: part(nameId) }
 }
 
-function saveTargetValue(parts: SaveTargetParts): Json | undefined {
-  const mount = parts.mount.value
-  const prefix = parts.name.value
-  return mount === undefined || prefix === undefined ? undefined : { ...(mount === null ? {} : { mount }), prefix }
-}
 
 /**
  * Derived closed-file pictures and editor summaries. A wire shows its own
@@ -159,7 +156,7 @@ export function wiredEditorSummaries(nodes: readonly {
       if (row.kind !== 'widget') return []
       const saveParts = saveTargetParts(node, row, wires)
       if (saveParts !== undefined) {
-        const value = saveTargetValue(saveParts)
+        const value = saveTargetFromParts({ mount: saveParts.mount.value, name: saveParts.name.value })
         return [[row.valueKey, value === undefined ? { text: notKnown, placeholder: true, value: null } : { value }]]
       }
       const wired = wires.wired(node.id, row.inputId)
@@ -299,14 +296,14 @@ export function NodeEditorSpaceOverlay(props: {
       data-view-id={props.item.row.viewId}
       inert={props.item.departing === true}
       aria-hidden={props.item.departing === true ? true : undefined}
-      style={{ ...overlayClipStyle({ ...props.rect, height: props.rect.height + grown() * props.scale }, props.canvas, props.covers, clip()), opacity: props.item.opacity ?? 1 }}
+      use:productGeometry={{ ...overlayClipStyle({ ...props.rect, height: props.rect.height + grown() * props.scale }, props.canvas, props.covers, clip()), opacity: props.item.opacity ?? 1 }}
       ref={(element) => {
         element.addEventListener('wheel', forwardWheel, { capture: true, passive: false })
         element.addEventListener('pointerdown', press, { capture: true })
         element.addEventListener('contextmenu', forwardContextMenu, { capture: true })
       }}
       onPointerMove={move} onPointerUp={release} onPointerCancel={release} onLostPointerCapture={release} onKeyDown={step}>
-      <div class="node-editor-space-world" style={{
+      <div class="node-editor-space-world" use:productGeometry={{
         width: `${props.item.space.width}px`,
         height: `${props.item.space.height + grown()}px`,
         transform: `scale(${props.scale})`,
@@ -324,6 +321,7 @@ export function NodeEditorSpaceOverlay(props: {
 
 /** Save target controls inside the shared fold-out editor space. */
 export function SaveTargetSpace(props: {
+  readonly app: { readonly commands: CommandRegistry; readonly keybindings: KeybindingRegistry }
   readonly value: Json | undefined
   readonly parts?: SaveTargetParts | undefined
   readonly wired: boolean
@@ -332,13 +330,13 @@ export function SaveTargetSpace(props: {
   readonly help?: string
   readonly measured?: (height: number) => void
   readonly preview?: (value: Json | undefined) => void
-  readonly fetchMounts: (() => Promise<MountSettings>) | undefined
+  readonly fetchMounts: (() => Promise<SavePlaceSettings>) | undefined
   readonly commit: (value: Json) => Promise<boolean>
   readonly queue: () => void
   readonly openStorage?: () => void
 }) {
   const message = useAppMessage()
-  const places = createPageLoad<MountSettings>()
+  const places = createPageLoad<SavePlaceSettings>()
   const settings = places.value
   const failed = () => props.fetchMounts === undefined || places.error() !== undefined
   const [mount, setMount] = createSignal<string | null>(null)
@@ -381,7 +379,7 @@ export function SaveTargetSpace(props: {
     ? message(settings() === undefined ? 'mountWidget.loading' : 'saveTargetWidget.noOutputMount') : mountName(settings()!.activeOutputMount!)
   const options = () => [
     { id: '', label: projectMount() },
-    ...ready().filter((id) => id !== settings()?.activeOutputMount).map((id) => ({ id, label: mountName(id) })),
+    ...ready().filter((id) => id !== settings()?.activeOutputMount && !settings()?.hiddenMounts?.includes(id)).map((id) => ({ id, label: mountName(id) })),
     ...(mount() !== null && !ready().includes(mount()!) ? [{ id: mount()!, label: message('saveTargetWidget.notHere', { id: mountName(mount()!) }), closedLabel: mountName(mount()!), unavailable: true }] : []),
   ]
   const draft = () => saveTargetDraft({ stored: props.value ?? null, mount: mount(), prefix: prefix(),
@@ -470,7 +468,7 @@ export function SaveTargetSpace(props: {
     if (!event.currentTarget.contains(event.relatedTarget as Node | null)) { setListOpen(false); void store() }
   }} onKeyDown={(event) => {
     if (event.isComposing) return
-    if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+    if (matchesCommandKey(props.app, event, 'workflow.queue', true)) {
       event.preventDefault(); event.stopPropagation()
       setListOpen(false)
       void store().then((stored) => { if (stored) props.queue() })
@@ -504,7 +502,7 @@ export function SaveTargetSpace(props: {
       mountWired={props.parts?.mount.wired === true} prefixWired={props.parts?.name.wired === true}
       mountReadOnly={props.parts?.mount.readOnly === true} prefixReadOnly={props.parts?.name.readOnly === true}
       mountDisabled={props.parts?.mount.disabled === true} prefixDisabled={props.parts?.name.disabled === true}
-      mountText={mountUnknown() ? message('inNodeEditor.notKnown') : undefined}
+      mountText={mountUnknown() ? message('inNodeEditor.notKnown') : mount() !== null && settings()?.hiddenMounts?.includes(mount()!) ? mountName(mount()!) : undefined}
       words={{ mount: message('saveTargetWidget.place'), prefix: message('saveTargetWidget.name'),
         loading: message('saveTargetWidget.loading'), none: message('saveTargetWidget.none'), failed: message('saveTargetWidget.couldNotLoad') }}
       mounts={failed() ? 'failed' : settings() === undefined ? 'loading' : ready().length === 0 ? 'none' : 'ready'}
@@ -589,7 +587,14 @@ export class AudioRecordController {
   private audio: HTMLAudioElement | undefined
   private audioUrl: string | undefined
 
-  constructor(private ports: AudioRecordPorts) {
+  // A signal, so the record control follows a port that comes and goes with the engine's uploads.
+  private readonly portsSignal: Accessor<AudioRecordPorts>
+  private readonly setPortsSignal: (ports: AudioRecordPorts) => void
+
+  constructor(ports: AudioRecordPorts) {
+    const [current, setCurrent] = createSignal(ports, { equals: false })
+    this.portsSignal = current
+    this.setPortsSignal = (next) => setCurrent(() => next)
     ;[this.status, this.setStatus] = createSignal<AudioRecordStatus>('idle')
     ;[this.seconds, this.setSeconds] = createSignal(0)
     ;[this.bytes, this.setBytes] = createSignal(0)
@@ -610,7 +615,11 @@ export class AudioRecordController {
 
   /** The host's latest ports: the node's value is written where it is now. */
   setPorts(ports: AudioRecordPorts): void {
-    this.ports = ports
+    this.setPortsSignal(ports)
+  }
+
+  private get ports(): AudioRecordPorts {
+    return this.portsSignal()
   }
 
   get canUpload(): boolean {
@@ -656,7 +665,8 @@ export class AudioRecordController {
     } catch (reason) {
       if (request !== this.generation) return
       const name = reason instanceof Error ? reason.name : ''
-      this.setError(reason instanceof Error ? reason.message : String(reason))
+      this.setError(failureMessage(reason, t(name === 'NotAllowedError' ? 'inNodeAudio.problem.denied'
+        : name === 'NotFoundError' ? 'inNodeAudio.problem.noMicrophone' : 'inNodeAudio.problem.failed')))
       this.setStatus(name === 'NotAllowedError' ? 'denied' : name === 'NotFoundError' ? 'noMicrophone' : 'failed')
       return
     }
@@ -760,7 +770,7 @@ export class AudioRecordController {
       this.setStatus('idle')
     } catch (reason) {
       if (request !== this.generation || abort.signal.aborted) return
-      this.setError(failureMessage(reason, 'Recording could not be saved.'))
+      this.setError(failureMessage(reason, t('inNodeAudio.saveFailed')))
       this.setStatus('uploadFailed')
     }
   }
@@ -910,12 +920,12 @@ export function AudioRecordSpace(props: { readonly controller: AudioRecordContro
           </Show>
         }>
           <CanvasEditorNote tone="warning" details={{ label: message('runs.details'), title: message('audioRecordWidget.native') }}>
-            {message('inNodeEditor.nativeShort')}
+            {message('inNodeEditor.noUploadsShort')}
           </CanvasEditorNote>
         </Show>
       }>
         <CanvasEditorNote tone="problem" details={{ label: message('runs.details'), title: message(`inNodeAudio.problem.${shown()}`),
-          body: [recorder.error(), ...(!recorder.canUpload ? [message('audioRecordWidget.native')] : [])].filter(Boolean).join('\n') }}>
+          body: [recorder.error(), ...(!recorder.canUpload ? [message('audioRecordWidget.native')] : [])].filter((text) => text && text !== message(`inNodeAudio.problem.${shown()}`)).join('\n') }}>
           {problemText()}
         </CanvasEditorNote>
       </Show>
@@ -1105,12 +1115,12 @@ function useAssetUrl(asset: () => StoredFrame | undefined, fetchBytes: (() => ((
   const [url, setUrl] = createSignal<string>()
   createEffect(on(() => asset()?.digest, () => {
     const shown = asset()
-    const fetch = fetchBytes()
+    const readBytes = fetchBytes()
     setUrl(undefined)
-    if (shown === undefined || fetch === undefined) return
+    if (shown === undefined || readBytes === undefined) return
     const abort = new AbortController()
     let owned: string | undefined
-    void fetch(shown, abort.signal).then((bytes) => {
+    void readBytes(shown, abort.signal).then((bytes) => {
       if (abort.signal.aborted || bytes === undefined) return
       owned = URL.createObjectURL(new Blob([bytes], { type: shown.mediaType }))
       setUrl(owned)
@@ -1179,7 +1189,7 @@ export function WebcamSpace(props: {
   const start = async () => {
     if (props.wired || props.readOnly || camera() !== 'off' && camera() !== 'error') return
     if (!navigator.mediaDevices?.getUserMedia) {
-      setError(webcamError(new DOMException('Camera capture requires a secure browser context.', 'NotSupportedError')))
+      setError(failureMessage(new DOMException('Camera capture requires a secure browser context.', 'NotSupportedError'), message('inNodeWebcam.unavailableTitle')))
       setCamera('error')
       return
     }
@@ -1196,7 +1206,7 @@ export function WebcamSpace(props: {
       setCamera('live')
     } catch (reason) {
       if (request !== cameraRequest) return
-      setError(webcamError(reason))
+      setError(failureMessage(reason, message('inNodeWebcam.unavailableTitle')))
       setCamera('error')
     }
   }
@@ -1223,7 +1233,7 @@ export function WebcamSpace(props: {
       setCamera('live')
     } catch (reason) {
       if (signal.aborted) return
-      setError(reason instanceof RequestFailure ? failureMessage(reason, 'Frame could not be saved.') : webcamError(reason))
+      setError(failureMessage(reason, message('inNodeWebcam.saveFailed')))
       setCamera('live')
     }
   }
@@ -1241,8 +1251,8 @@ export function WebcamSpace(props: {
   const pictureHasContent = () => live() ? videoReady() : pictureMessage() === undefined && camera() !== 'starting' && shown() !== undefined
   const problemNote = () => <CanvasEditorNote tone={error() === undefined ? 'warning' : 'problem'} details={{ label: message('runs.details'),
     title: message(error() === undefined ? 'inNodeWebcam.native' : camera() === 'error' ? 'inNodeWebcam.unavailableTitle' : 'inNodeWebcam.captureFailedTitle'),
-    ...(error() === undefined ? {} : { body: [error(), ...(props.ports.upload === undefined ? [message('inNodeWebcam.native')] : [])].join('\n') }) }}>
-    {message(error() === undefined ? 'inNodeEditor.nativeShort' : camera() === 'error' ? 'inNodeWebcam.unavailableShort' : 'inNodeWebcam.captureFailedShort')}
+    ...(error() === undefined ? {} : { body: [error(), ...(props.ports.upload === undefined ? [message('inNodeWebcam.native')] : [])].filter((text) => text !== message(camera() === 'error' ? 'inNodeWebcam.unavailableTitle' : 'inNodeWebcam.captureFailedTitle')).join('\n') }) }}>
+    {message(error() === undefined ? 'inNodeEditor.noUploadsShort' : camera() === 'error' ? 'inNodeWebcam.unavailableShort' : 'inNodeWebcam.captureFailedShort')}
   </CanvasEditorNote>
   return (
     <>

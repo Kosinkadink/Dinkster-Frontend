@@ -9,7 +9,8 @@
  * predicate, the commit handler, the detail rail) narrows it back.
  */
 
-import { formatByteSize, type CollectionEntry, type CollectionSource } from '@dinkster/core'
+import { formatByteSize, t, type CollectionEntry, type CollectionSource } from '@dinkster/core'
+import { fetchMediaBlob } from '@dinkster/client'
 import type { AssetBrowserItem, AssetSourceAdapter } from './types.js'
 import { committableAssetRef, isBrowserPreviewable, isCompatible } from './helpers.js'
 import { isModel3dMime } from '../model3d-mime.js'
@@ -20,6 +21,15 @@ const EXTENSION_KINDS: Readonly<Record<string, string>> = {
   mp4: 'video', webm: 'video', mov: 'video', avi: 'video',
   wav: 'audio', mp3: 'audio', flac: 'audio', ogg: 'audio',
   safetensors: 'model', ckpt: 'model', pt: 'model', gguf: 'model',
+}
+
+const KIND_LABEL_KEYS: Readonly<Record<string, string>> = {
+  image: 'assets.filter.kind.image', video: 'assets.filter.kind.video',
+  audio: 'assets.filter.kind.audio', model: 'assets.filter.kind.model',
+}
+
+export function assetKindLabel(kind: string): string {
+  return Object.hasOwn(KIND_LABEL_KEYS, kind) ? t(KIND_LABEL_KEYS[kind]!) : kind
 }
 
 /** Best-effort display kind for mount entries whose backend omitted one. */
@@ -37,7 +47,7 @@ export function assetEntryOf(item: AssetBrowserItem, assetUrl?: (digest: string)
     return {
       id: item.id,
       title: item.name,
-      badges: ['folder', ...(item.childCount !== undefined ? [`${item.childCount} ${item.childCount === 1 ? 'item' : 'items'}`] : [])],
+      badges: [t('assets.badge.folder'), ...(item.childCount !== undefined ? [t('assets.badge.items', { count: item.childCount })] : [])],
       folder: { path: item.virtualPath ?? '', ...(item.childCount !== undefined ? { count: item.childCount } : {}) },
     }
   }
@@ -46,7 +56,7 @@ export function assetEntryOf(item: AssetBrowserItem, assetUrl?: (digest: string)
   return {
     id: item.id,
     title: item.name,
-    badges: [...(item.size !== undefined ? [formatByteSize(item.size)] : []), ...(item.availability === 'missing' ? ['missing'] : [])],
+    badges: [...(item.size !== undefined ? [formatByteSize(item.size)] : []), ...(item.availability === 'missing' ? [t('assets.badge.missing')] : [])],
     ...(item.details !== undefined ? { details: item.details } : {}),
     // Conservative preview policy: digest bytes render as a thumbnail only
     // for browser-previewable media entries; everything else stays
@@ -55,9 +65,12 @@ export function assetEntryOf(item: AssetBrowserItem, assetUrl?: (digest: string)
     // instead of a URL.
     ...(assetUrl !== undefined && item.digest !== undefined && isBrowserPreviewable(item)
       ? { thumbKey: JSON.stringify([project, assetUrl(item.digest), item.mediaType]), thumbRender: async (signal?: AbortSignal) => {
-          const response = await fetch(assetUrl(item.digest!), { cache: 'no-store', ...(signal === undefined ? {} : { signal }) })
-          if (!response.ok) throw new Error(`Asset preview request failed (${response.status})`)
-          const blob = new Blob([await response.blob()], { type: item.mediaType! })
+          const { blob } = await fetchMediaBlob(assetUrl(item.digest!), {
+            cache: 'no-store',
+            ...(signal === undefined ? {} : { signal }),
+            mediaType: item.mediaType!,
+            errorMessage: (status) => `Asset preview request failed (${status})`,
+          })
           if (signal?.aborted || activeProjectId() !== project) throw new Error('Asset preview changed during load')
           const url = URL.createObjectURL(blob)
           signal?.addEventListener('abort', () => URL.revokeObjectURL(url), { once: true })
@@ -70,9 +83,13 @@ export function assetEntryOf(item: AssetBrowserItem, assetUrl?: (digest: string)
               signal?.throwIfAborted()
               const viewer = await import('../model3d-viewer.js')
               signal?.throwIfAborted()
-              const response = await fetch(assetUrl(item.digest!), { cache: 'no-store', ...(signal === undefined ? {} : { signal }) })
-              if (!response.ok) throw new Error(`Asset preview request failed (${response.status})`)
-              const url = URL.createObjectURL(new Blob([await response.blob()], { type: item.mediaType! }))
+              const { blob } = await fetchMediaBlob(assetUrl(item.digest!), {
+                cache: 'no-store',
+                ...(signal === undefined ? {} : { signal }),
+                mediaType: item.mediaType!,
+                errorMessage: (status) => `Asset preview request failed (${status})`,
+              })
+              const url = URL.createObjectURL(blob)
               try {
                 if (signal?.aborted || activeProjectId() !== project) throw new Error('Asset preview changed during load')
                 return await viewer.renderModel3dPosterUrl(url, item.mediaType!)
@@ -138,8 +155,8 @@ export function assetCollectionSource(
       ? {
           filters: [{
             id: 'kind',
-            label: 'Kinds',
-            options: () => [...seenKinds].sort().map((value) => ({ value, label: value })),
+            label: t('assets.kinds'),
+            options: () => [...seenKinds].sort().map((value) => ({ value, label: assetKindLabel(value) })),
           }],
         }
       : {}),

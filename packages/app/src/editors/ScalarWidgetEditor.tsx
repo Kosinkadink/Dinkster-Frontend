@@ -12,21 +12,26 @@ import {
   jsonSameValue,
   numericStepConstraints,
   type Json,
+  widgetValueOf,
 } from '@dinkster/core'
 import { placeFloatingSurface } from '@dinkster/core/floating-surface'
+import { JSON_WIDGET_TYPE } from '@dinkster/core/display-tokens'
 import { canvasPaintTokens, defaultTokens } from '@dinkster/canvas'
+import { matchesCommandKey } from '../settings.js'
 import Check from 'lucide-solid/icons/check'
 import X from 'lucide-solid/icons/x'
 import { ProductFieldError, ProductShortcutText, useProductSpellcheck, ProductScrollbar } from '@dinkster/ui'
-import { floatKind, floatSliderView, intKind } from '@dinkster/widgets'
-import { ProductSlider } from '../ProductSlider.js'
-import { ProductButton } from '../ProductControls.js'
+import { floatKind, floatSliderView, intKind, stringKind } from '@dinkster/widgets'
+import { ProductSlider } from '@dinkster/ui'
+import { ProductButton, ProductTextInput, ProductTextArea } from '../ProductControls.js'
+import { productGeometry } from '@dinkster/ui'
 import { ColorWidgetEditor } from './ColorWidgetEditor.js'
 import { InRowFieldImplementation } from './InRowFieldEditor.js'
 import { rowPlacement, visibleCanvas } from './row-placement.js'
 import { createTextCompletions, type TextControl } from './text-completions.js'
 import {
   WidgetEditorController,
+  commitEditorText,
   type WidgetEditorImplementationProps,
   type WidgetEditorProps,
   type WidgetEditorState,
@@ -34,24 +39,23 @@ import {
 import { ProductActionFooter, ProductField, productFieldIds } from '../ProductForm.js'
 import { Icon } from '../Icon.js'
 import { canvasBaselineRow, devicePixelSnap, domFirstBaseline } from '../widget-editor-position.js'
-import { parseNumericCommit, parsePrimitiveListCommit, resolveTextCommit, widgetCommitError } from '../widget-commit.js'
+import { parseNumericCommit, parsePrimitiveListCommit, widgetCommitError } from '../widget-commit.js'
+import { useAppMessage } from '../locale.js'
+import { failureMessage } from '../request-failure.js'
 
 export function isInNodeTextEditor(ed: WidgetEditorState): boolean {
-  return ed.spec?.widgetType === 'STRING' && ed.multiline
+  return widgetValueOf(ed.spec) === 'text' && ed.multiline
 }
 
 
-const scalarStrategies = {
-  INT: (raw: string) => parseNumericCommit(raw, 'INT'),
-  FLOAT: (raw: string, precision?: unknown, multiple?: unknown) => parseNumericCommit(raw, 'FLOAT', precision, multiple),
-} as const
-
 const ScalarImplementation: Component<WidgetEditorImplementationProps> = (props) => {
+  const message = useAppMessage()
   const host = props.editor
   const ed = host.ed
-  const list = ed.spec?.widgetType === 'LIST'
-  const text = ed.spec?.widgetType === 'STRING'
-  const numeric = ed.spec !== undefined && Object.hasOwn(scalarStrategies, ed.spec.widgetType)
+  const stored = widgetValueOf(ed.spec)
+  const list = stored === 'list'
+  const text = stored === 'text'
+  const numeric = stored === 'integer' || stored === 'decimal'
   const spellingEnabled = useProductSpellcheck()
   const spellcheck = (): boolean => {
     if (!text || !spellingEnabled()) return false
@@ -75,17 +79,7 @@ const ScalarImplementation: Component<WidgetEditorImplementationProps> = (props)
   /** Resolves true once the editor is closed, false while it stays open. */
   const commitTarget = (value: Json): Promise<boolean> => {
     if (!live || props.commitPending()) return Promise.resolve(false)
-    if (text && typeof value === 'string' && ed.target.kind === 'input') {
-      const graphId = ed.target.familyOwner?.graphId ?? ed.graphId
-      const nodeId = ed.target.familyOwner?.nodeId ?? ed.target.nodeId
-      const inputId = ed.target.familyOwner?.valueKey ?? ed.target.valueKey
-      const current = ed.tab.store.doc.graphs[graphId]?.nodes[nodeId]?.values[inputId]
-      const resolution = resolveTextCommit(ed.initial, value, current)
-      if (resolution.kind === 'none') { props.close(); return Promise.resolve(true) }
-      if (resolution.kind === 'splice') {
-        return props.commitCommand({ command: 'text.splice', params: { graphId, nodeId, inputId, ...resolution.splice } })
-      }
-    }
+    if (text && typeof value === 'string') return commitEditorText(props, value)
     return props.commitValue(value)
   }
 
@@ -93,19 +87,19 @@ const ScalarImplementation: Component<WidgetEditorImplementationProps> = (props)
     let value: Json
     if (ed.spec === undefined) {
       try { value = JSON.parse(raw) as Json } catch (reason) {
-        setError(reason instanceof Error ? reason.message : 'Invalid JSON')
+        setError(failureMessage(reason, message('widgetEditor.invalidJson')))
         return undefined
       }
     } else if (list) {
       const parsed = parsePrimitiveListCommit(raw, ed.spec)
       if (!parsed.ok) { setError(parsed.error); return undefined }
       value = parsed.value
-    } else if (ed.spec.widgetType === 'INT') {
-      const parsed = scalarStrategies.INT(raw)
+    } else if (stored === 'integer') {
+      const parsed = parseNumericCommit(raw, 'integer')
       if (!parsed.ok) { setError(parsed.error); return undefined }
       value = parsed.value
-    } else if (ed.spec.widgetType === floatKind.type) {
-      const parsed = scalarStrategies.FLOAT(raw, ed.spec.options['precision'], ed.spec.options['multiple'])
+    } else if (stored === 'decimal') {
+      const parsed = parseNumericCommit(raw, 'decimal', ed.spec.options['precision'], ed.spec.options['multiple'])
       if (!parsed.ok) { setError(parsed.error); return undefined }
       const min = ed.spec.options['min']
       const max = ed.spec.options['max']
@@ -150,12 +144,12 @@ const ScalarImplementation: Component<WidgetEditorImplementationProps> = (props)
   const completions = createTextCompletions(host, () => live)
   const { open, entries, interaction, requestCompletions, completionHandlers, completionKeyDown, Suggestions } = completions
 
-  // In the multiline box Ctrl+Enter stores the text and then runs the
+  // In the multiline box Queue stores the text and then runs the
   // workflow, as it does everywhere. Where rows are edited in place, Tab
   // stores it and opens the next or previous row of the node; a tab
   // character cannot be typed. The suggestion list keeps the first Tab.
   const multilineKeyDown = (event: KeyboardEvent & { currentTarget: HTMLTextAreaElement }): void => {
-    if (!event.isComposing && event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+    if (matchesCommandKey(host.app, event, 'workflow.queue', true)) {
       event.preventDefault()
       const queue = host.app.commands.get('workflow.queue')
       void commit(event.currentTarget).then((closed) => { if ((closed || !live) && queue?.enabled?.() !== false) queue?.run() })
@@ -213,17 +207,19 @@ const ScalarImplementation: Component<WidgetEditorImplementationProps> = (props)
       })
     }
     createEffect(on(() => host.viewport(), align, { defer: true }))
-    // The canvas paints a box from its first line, so the box opens there, with
-    // the cursor where a click landed; focusing would scroll to the cursor.
+    // Hit-test the caret against the same lines that were visible on canvas.
     const placeCaret = (element: HTMLTextAreaElement): void => {
+      const top = (ed.textScroll?.top ?? 0) * scale()
+      element.scrollTop = top
       if (ed.caret !== undefined) {
         const at = document.caretPositionFromPoint?.(ed.caret.x, ed.caret.y)
         const offset = at?.offsetNode === element ? at.offset : 0
         element.setSelectionRange(offset, offset)
       }
       element.focus({ preventScroll: true })
-      element.scrollTop = 0
+      element.scrollTop = top
     }
+    onCleanup(() => ed.textScroll?.set(field.scrollTop / scale()))
     const CommitError = (message: { text: string }) => {
       let surface!: HTMLElement
       const place = (): void => {
@@ -264,9 +260,9 @@ const ScalarImplementation: Component<WidgetEditorImplementationProps> = (props)
         <ProductFieldError testId="widget-commit-error">{message.text}</ProductFieldError>
       </aside>
     }
-    return <div ref={(el) => { root = el; queueMicrotask(align) }} class="widget-editor widget-editor-in-node" data-testid="widget-editor" data-editor-target="input" data-editor-mode="STRING" data-editor-surface="in-node" role="dialog" aria-label={`Edit ${ed.label} STRING`} style={{ left: `${anchor().x + snap().x}px`, top: `${anchor().y + snap().y}px`, width: `${anchor().width}px`, height: `${anchor().height}px`, 'border-radius': `${4 * scale()}px`, '--box-label': `${box.labelHeight * scale()}px`, '--box-padding': `${box.padding * scale()}px`, '--box-scrollbar-width': `${box.scrollbarWidth * scale()}px`, '--box-scrollbar-inset': `${box.scrollbarInset * scale()}px`, '--box-edge-left': `${(anchor().width - edge.width * scale()) / 2}px`, '--box-edge-top': `${anchor().height + ((ed.rowInsetY ?? 0) - edge.bottomOffset) * scale()}px`, '--box-edge-width': `${edge.width * scale()}px`, '--box-edge-height': `${edge.height * scale()}px`, '--box-edge-radius': `${edge.radius * scale()}px` }}>
-      <div class="widget-editor-in-node-surface"><span ref={label} class="widget-editor-in-node-label" style={{ width: '100%', height: `${box.labelHeight * scale()}px`, 'font-family': defaultTokens.fontFamily, 'font-size': `${defaultTokens.fontSize * scale()}px`, 'padding-left': `${6 * scale()}px`, position: 'relative', top: `${-lift().label}px` }}>{ed.label}</span>
-        <textarea spellcheck={spellcheck()} aria-label={`Edit ${ed.label}`} aria-autocomplete="list" aria-controls={open() ? interaction.listboxId : undefined} aria-describedby={open() ? interaction.statusId : undefined} aria-expanded={open()} aria-activedescendant={interaction.activeOptionId(entries())} ref={(el) => { field = el; completions.anchor(el); queueMicrotask(() => { shown = el.value; placeCaret(el) }) }} value={String(ed.initial ?? '')} style={{ 'font-family': defaultTokens.fontFamily, 'font-size': `${box.fontSize * scale()}px`, 'line-height': `${box.lineHeight * scale()}px`, padding: `${box.padding * scale() - lift().text}px ${(box.padding + box.scrollbarWidth + box.scrollbarInset) * scale()}px ${box.padding * scale() + lift().text}px ${box.textInset * scale()}px`, width: '100%', 'align-self': 'flex-start' }} onInput={(event) => completionHandlers.input(event as InputEvent & { currentTarget: TextControl })} onClick={(event) => requestCompletions(event.currentTarget, '')} onKeyUp={(event) => { if (entries().length === 0 && ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'].includes(event.key)) requestCompletions(event.currentTarget, '') }} onBlur={(event) => commit(event.currentTarget)} onKeyDown={multilineKeyDown} />
+    return <div ref={(el) => { root = el; queueMicrotask(align) }} class="widget-editor widget-editor-in-node" data-testid="widget-editor" data-editor-target="input" data-editor-mode="STRING" data-editor-surface="in-node" role="dialog" aria-label={message('widgetEditor.editTyped', { label: ed.label, type: stringKind.type })} use:productGeometry={{ left: `${anchor().x + snap().x}px`, top: `${anchor().y + snap().y}px`, width: `${anchor().width}px`, height: `${anchor().height}px`, '--canvas-radius': `${4 * scale()}px`, '--box-label': `${box.labelHeight * scale()}px`, '--box-padding': `${box.padding * scale()}px`, '--box-scrollbar-width': `${box.scrollbarWidth * scale()}px`, '--box-scrollbar-inset': `${box.scrollbarInset * scale()}px`, '--box-edge-left': `${(anchor().width - edge.width * scale()) / 2}px`, '--box-edge-top': `${anchor().height + ((ed.rowInsetY ?? 0) - edge.bottomOffset) * scale()}px`, '--box-edge-width': `${edge.width * scale()}px`, '--box-edge-height': `${edge.height * scale()}px`, '--box-edge-radius': `${edge.radius * scale()}px` }}>
+      <div class="widget-editor-in-node-surface"><span ref={label} class="widget-editor-in-node-label" use:productGeometry={{ height: `${box.labelHeight * scale()}px`, '--dinkster-canvas-text-size': `${defaultTokens.fontSize * scale()}px`, 'padding-left': `${6 * scale()}px`, top: `${-lift().label}px` }}>{ed.label}</span>
+        <ProductTextArea withoutResizeWrapper spellcheck={spellcheck()} aria-label={message('widgetEditor.edit', { label: ed.label })} aria-autocomplete="list" aria-controls={open() ? interaction.listboxId : undefined} aria-describedby={open() ? interaction.statusId : undefined} aria-expanded={open()} aria-activedescendant={interaction.activeOptionId(entries())} ref={(el) => { productGeometry(el, () => ({ '--dinkster-canvas-text-size': `${box.fontSize * scale()}px`, '--canvas-line-height': `${box.lineHeight * scale()}px`, '--canvas-text-padding': `${box.padding * scale() - lift().text}px ${(box.padding + box.scrollbarWidth + box.scrollbarInset) * scale()}px ${box.padding * scale() + lift().text}px ${box.textInset * scale()}px` })); field = el; completions.anchor(el); queueMicrotask(() => { shown = el.value; placeCaret(el) }) }} value={String(ed.initial ?? '')} onInput={(event) => completionHandlers.input(event as InputEvent & { currentTarget: TextControl })} onClick={(event) => requestCompletions(event.currentTarget, '')} onKeyUp={(event) => { if (entries().length === 0 && ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'].includes(event.key)) requestCompletions(event.currentTarget, '') }} onBlur={(event) => commit(event.currentTarget)} onKeyDown={multilineKeyDown} />
         {/* Text scrolled into the padding is hidden, as the canvas clips it. */}
         <span class="widget-editor-in-node-mask widget-editor-in-node-mask-top" />
         <span class="widget-editor-in-node-mask widget-editor-in-node-mask-bottom" />
@@ -279,20 +275,19 @@ const ScalarImplementation: Component<WidgetEditorImplementationProps> = (props)
     </div>
   }
 
-  return <div ref={(el) => { popover = el; props.bindPopover(el) }} class="widget-editor floating-surface widget-editor-popover" data-testid="widget-editor" data-editor-target={ed.target.kind} data-editor-mode={ed.spec?.widgetType ?? 'raw'} data-editor-surface="popover" role="dialog" aria-label={`Edit ${ed.label} ${ed.spec?.widgetType ?? 'JSON'}`} style={props.popoverStyle}>
-    <props.header type={ed.spec?.widgetType ?? 'JSON'} />
+  return <div ref={(el) => { popover = el; props.bindPopover(el) }} class="widget-editor floating-surface widget-editor-popover" data-testid="widget-editor" data-editor-target={ed.target.kind} data-editor-mode={ed.spec?.widgetType ?? 'raw'} data-editor-surface="popover" role="dialog" aria-label={message('widgetEditor.editTyped', { label: ed.label, type: ed.spec?.widgetType ?? JSON_WIDGET_TYPE })} use:productGeometry={props.popoverStyle}>
+    <props.header type={ed.spec?.widgetType ?? JSON_WIDGET_TYPE} />
     <Show when={slider}>
-      <ProductSlider ariaLabel={`${ed.label} slider`} value={Number.isFinite(Number(draft())) ? Number(draft()) : Number(ed.initial ?? 0)} min={Number(ed.spec!.options['min'])} max={Number(ed.spec!.options['max'])} step={Number(numericStepConstraints(ed.spec!).step)} onInput={(value) => { setError(undefined); const parsed = parse(String(value)); if (typeof parsed === 'number') setDraft(String(parsed)) }} />
+      <ProductSlider ariaLabel={message('widgetEditor.slider', { label: ed.label })} value={Number.isFinite(Number(draft())) ? Number(draft()) : Number(ed.initial ?? 0)} min={Number(ed.spec!.options['min'])} max={Number(ed.spec!.options['max'])} step={Number(numericStepConstraints(ed.spec!).step)} onInput={(value) => { setError(undefined); const parsed = parse(String(value)); if (typeof parsed === 'number') setDraft(String(parsed)) }} />
     </Show>
-    <ProductField controlId="widget-editor-value" label="Value" layout="compact" message={error()} messageTestId="widget-editor-error" invalid={error() !== undefined}>
-      <Show when={ed.multiline || list} fallback={<input id="widget-editor-value" spellcheck={false} aria-labelledby={fieldIds.label} aria-autocomplete={text ? 'list' : undefined} aria-controls={open() ? interaction.listboxId : undefined} aria-describedby={error() !== undefined ? fieldIds.message : open() ? interaction.statusId : undefined} aria-invalid={error() === undefined ? undefined : 'true'} aria-expanded={text ? open() : undefined} aria-activedescendant={text ? interaction.activeOptionId(entries()) : undefined} ref={(el) => { if (text) completions.anchor(el); queueMicrotask(() => { shown = el.value; el.focus(); if (numeric) el.select() }) }} value={draft()} placeholder={typeof ed.spec?.options['placeholder'] === 'string' ? ed.spec.options['placeholder'] : undefined} onInput={(event) => { setDraft(event.currentTarget.value); setError(undefined); if (text) completionHandlers.input(event as InputEvent & { currentTarget: TextControl }) }} onClick={(event) => { if (text) requestCompletions(event.currentTarget, '') }} onKeyUp={(event) => { if (text && entries().length === 0 && ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) requestCompletions(event.currentTarget, '') }} onKeyDown={(event) => { if (text && completionKeyDown(event)) return; if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); commit(event.currentTarget) } }} />}>
-        <textarea id="widget-editor-value" spellcheck={spellcheck()} aria-labelledby={fieldIds.label} aria-describedby={error() === undefined ? undefined : fieldIds.message} aria-invalid={error() === undefined ? undefined : 'true'} ref={(el) => queueMicrotask(() => { shown = el.value; el.focus() })} value={initialText} placeholder={typeof ed.spec?.options['placeholder'] === 'string' ? ed.spec.options['placeholder'] : undefined} onInput={() => setError(undefined)} onKeyDown={(event) => { if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !event.isComposing) { event.preventDefault(); commit(event.currentTarget) } }} />
-        <ProductScrollbar />
+    <ProductField controlId="widget-editor-value" label={message('widgetEditor.value')} layout="compact" message={error()} messageTestId="widget-editor-error" invalid={error() !== undefined}>
+      <Show when={ed.multiline || list} fallback={<ProductTextInput id="widget-editor-value" spellcheck={false} aria-labelledby={fieldIds.label} aria-autocomplete={text ? 'list' : undefined} aria-controls={open() ? interaction.listboxId : undefined} aria-describedby={error() !== undefined ? fieldIds.message : open() ? interaction.statusId : undefined} aria-invalid={error() === undefined ? undefined : 'true'} aria-expanded={text ? open() : undefined} aria-activedescendant={text ? interaction.activeOptionId(entries()) : undefined} ref={(el) => { if (text) completions.anchor(el); queueMicrotask(() => { shown = el.value; el.focus(); if (numeric) el.select() }) }} value={draft()} placeholder={typeof ed.spec?.options['placeholder'] === 'string' ? ed.spec.options['placeholder'] : undefined} onInput={(event) => { setDraft(event.currentTarget.value); setError(undefined); if (text) completionHandlers.input(event as InputEvent & { currentTarget: TextControl }) }} onClick={(event) => { if (text) requestCompletions(event.currentTarget, '') }} onKeyUp={(event) => { if (text && entries().length === 0 && ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) requestCompletions(event.currentTarget, '') }} onKeyDown={(event) => { if (text && completionKeyDown(event)) return; if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); commit(event.currentTarget) } }} />}>
+        <ProductTextArea id="widget-editor-value" spellcheck={spellcheck()} aria-labelledby={fieldIds.label} aria-describedby={error() === undefined ? undefined : fieldIds.message} aria-invalid={error() === undefined ? undefined : 'true'} ref={(el) => queueMicrotask(() => { shown = el.value; el.focus() })} value={initialText} placeholder={typeof ed.spec?.options['placeholder'] === 'string' ? ed.spec.options['placeholder'] : undefined} onInput={() => setError(undefined)} onKeyDown={(event) => { if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !event.isComposing) { event.preventDefault(); commit(event.currentTarget) } }} />
       </Show>
     </ProductField>
     <Suggestions />
-    <div class="widget-editor-meta" data-testid="widget-editor-meta"><Show when={numeric}><dl class="widget-numeric-constraints" data-testid="widget-numeric-constraints" aria-label="Numeric constraints"><dt>Minimum</dt><dd>{Number.isFinite(ed.spec!.options['min']) || isCanonicalUnsafeInteger(ed.spec!.options['min']) ? String(ed.spec!.options['min']) : 'unbounded'}</dd><dt>Maximum</dt><dd>{Number.isFinite(ed.spec!.options['max']) || isCanonicalUnsafeInteger(ed.spec!.options['max']) ? String(ed.spec!.options['max']) : 'unbounded'}</dd><dt>Step</dt><dd>{(Number.isFinite(ed.spec!.options['step']) && Number(ed.spec!.options['step']) > 0) || isCanonicalUnsafeInteger(ed.spec!.options['step']) ? String(ed.spec!.options['step']) : `${numericStepConstraints(ed.spec!).step} (default)`}</dd></dl></Show><Show when={ed.multiline}><ProductShortcutText text={ed.spec ? '`Ctrl+Enter` to commit' : 'JSON'} /></Show></div>
-    <ProductActionFooter><ProductButton size="compact" data-testid="widget-editor-cancel" onPointerDown={(event) => event.preventDefault()} onClick={props.close}><Icon icon={X} /> Cancel</ProductButton><ProductButton size="compact" variant="accent" data-testid="widget-editor-commit" onPointerDown={(event) => event.preventDefault()} onClick={(event) => { const field = event.currentTarget.closest('.widget-editor')?.querySelector<TextControl>('input, textarea'); if (field) commit(field) }}><Icon icon={Check} /> Commit</ProductButton></ProductActionFooter>
+    <div class="widget-editor-meta" data-testid="widget-editor-meta"><Show when={numeric}><dl class="widget-numeric-constraints" data-testid="widget-numeric-constraints" aria-label={message('widgetEditor.constraints')}><dt>{message('widgetEditor.minimum')}</dt><dd>{Number.isFinite(ed.spec!.options['min']) || isCanonicalUnsafeInteger(ed.spec!.options['min']) ? String(ed.spec!.options['min']) : message('widgetEditor.unbounded')}</dd><dt>{message('widgetEditor.maximum')}</dt><dd>{Number.isFinite(ed.spec!.options['max']) || isCanonicalUnsafeInteger(ed.spec!.options['max']) ? String(ed.spec!.options['max']) : message('widgetEditor.unbounded')}</dd><dt>{message('widgetEditor.step')}</dt><dd>{(Number.isFinite(ed.spec!.options['step']) && Number(ed.spec!.options['step']) > 0) || isCanonicalUnsafeInteger(ed.spec!.options['step']) ? String(ed.spec!.options['step']) : message('widgetEditor.defaultStep', { step: String(numericStepConstraints(ed.spec!).step) })}</dd></dl></Show><Show when={ed.multiline}><ProductShortcutText text={ed.spec ? message('widgetEditor.commitShortcut') : JSON_WIDGET_TYPE} /></Show></div>
+    <ProductActionFooter><ProductButton size="compact" data-testid="widget-editor-cancel" onPointerDown={(event) => event.preventDefault()} onClick={props.close}><Icon icon={X} /> {message('common.cancel')}</ProductButton><ProductButton size="compact" variant="accent" data-testid="widget-editor-commit" onPointerDown={(event) => event.preventDefault()} onClick={(event) => { const field = event.currentTarget.closest('.widget-editor')?.querySelector<TextControl>('input, textarea'); if (field) commit(field) }}><Icon icon={Check} /> {message('widgetEditor.commit')}</ProductButton></ProductActionFooter>
     <ProductScrollbar inside />
   </div>
 }

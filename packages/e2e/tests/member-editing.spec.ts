@@ -62,6 +62,13 @@ async function openMembers(
           body: [{ kind: 'output', id: 'value', type }],
         },
       ])
+      if (kept) {
+        const backend = app.backendForTab(app.activeTab()!)
+        backend.keptRegistry.set(
+          backend.registry.get() as unknown as SchemaRegistry,
+        )
+        backend.registry.set(undefined)
+      }
       await app.openDocument(
         {
           format: 'dinkster-workflow',
@@ -120,13 +127,6 @@ async function openMembers(
         },
         'Switch branches',
       )
-      if (kept) {
-        const backend = app.backendForTab(app.activeTab()!)
-        backend.keptRegistry.set(
-          backend.registry.get() as unknown as SchemaRegistry,
-        )
-        backend.registry.set(undefined)
-      }
       window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
     },
     { kept, named },

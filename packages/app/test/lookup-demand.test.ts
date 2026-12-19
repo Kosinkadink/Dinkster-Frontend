@@ -9,6 +9,10 @@ import { LookupDemand, lookupAnswersOf, recordRunAnswers } from '../src/lookup-d
 import { buildParamRows } from '../src/app-view-rows.js'
 import { boundarySample } from '../../core/test/fixtures/boundary-sample.js'
 import { withPrimitives } from '../../core/test/fixtures/primitive-schemas.js'
+import { createWidgetRegistry, registerCoreWidgets, widgetRegistrationDoors } from '@dinkster/widgets'
+
+const widgets = createWidgetRegistry()
+registerCoreWidgets(widgetRegistrationDoors(widgets))
 
 describe('recorded run answers', () => {
   it('keeps linked remote selections read-only and restores each occurrence after disconnect and reload', () => {
@@ -55,7 +59,7 @@ describe('recorded run answers', () => {
       const baseline = store.doc
       const answers = (_lookup: string, args: readonly unknown[]) => ({ state: 'ready' as const, answer: [`${args[0]}-only`] })
       const check = (document = store.doc, linked = false) => {
-        expect(buildParamRows(document, resolve, answers).map((row) => {
+        expect(buildParamRows(document, resolve, widgets, answers).map((row) => {
           if (row.kind !== 'live') throw new Error(row.reason)
           return [row.entry.nodeId, row.entry.inputId, row.value, row.linked, row.spec!.options.options]
         })).toEqual([
@@ -185,7 +189,7 @@ describe('recorded run answers', () => {
           return { nodeType: node.type, node: id,
             items: elaborated.items }
         }))
-        return buildParamRows(document, resolve, answers).map((row) => {
+        return buildParamRows(document, resolve, widgets, answers).map((row) => {
           if (row.kind !== 'live') throw new Error('remote option row is unavailable')
           expect(row.entry.graphId).toBe('root')
           expect(row.entry.inputId).toBe(selection)

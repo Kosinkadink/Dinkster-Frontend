@@ -3,7 +3,7 @@
  * tabs, the box opened by a tab click and nothing else, highlight from a line
  * to its row, and one list behind the tab, the box and Problems.
  */
-import { expect, mockProjectPacks, openRailPanel, nativeTest as test, waitForWorkspaceReady, type Page } from './fixtures.js'
+import { expect, mockProjectPacks, openRailPanel, settleWorkflow, nativeTest as test, waitForWorkspaceReady, type Page } from './fixtures.js'
 
 interface Rect { readonly left: number; readonly top: number; readonly right: number; readonly bottom: number }
 const overlaps = (a: Rect, b: Rect): boolean => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
@@ -78,7 +78,7 @@ test('import losses appear on the imported node', async ({ page }) => {
       }, links: {}, nets: {}, reroutes: {}, nextOrdinal: 2 } },
       view: { graphs: { g0: { nodes: { imported: { position: { x: 200, y: 120 } } } } } },
     }, 'Imported workflow')
-    app.reportProblems(app.activeTab()!.id, [{
+    app.problems.report(app.activeTab()!.id, [{
       severity: 'warning', origin: 'import', code: 'replace.case.warning',
       message: 'The file must be chosen again.',
       refs: [{ graphId: 'g0', nodeId: 'imported' }],
@@ -133,7 +133,7 @@ test('Problems removes retained input findings when their node is deleted', asyn
     const result = app.compileTab(tab) as import('@dinkster/core').CompileResult
     const missing = (result.ok ? result.artifact.diagnostics : result.diagnostics).find(diagnostic => diagnostic.code === 'compile.input.missing')!
     if (!missing) throw new Error('Expected a real missing input compiler finding')
-    app.reportProblems(tab.id, [missing, {
+    app.problems.report(tab.id, [missing, {
       ...missing, origin: 'validation', code: 'validation.missing-input', message: 'image needs a value or a wire.',
     }, { severity: 'warning', origin: 'import', code: 'import.notice', message: 'Workflow notice remains.' }])
     window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
@@ -225,6 +225,9 @@ test('a problem outlines its row and the tab opens one box under the node', asyn
     }, 'Problem Box')
     window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
   })
+  // Open-time processing applies number fixes to the document as it finds it, so
+  // the out-of-range steps below is written only after it finishes.
+  await settleWorkflow(page)
   const cleanHeight = await nodeHeight(page)
 
   // Width and height are 0, breaking one rule each that reads only that field,
@@ -239,7 +242,7 @@ test('a problem outlines its row and the tab opens one box under the node', asyn
       refs: [{ graphId: 'g0', nodeId: 'gen', portId: field, valueKey: field, direction: 'input' as const }],
       data: { rule: index, hasFix: false, fields: [field] },
     })
-    app.reportProblems(tab.id, [rule(0, 'width', 'Width must be positive.'), rule(1, 'height', 'Height must be positive.')])
+    app.problems.report(tab.id, [rule(0, 'width', 'Width must be positive.'), rule(1, 'height', 'Height must be positive.')])
   })
 
   // Row outlines in the kind's color, nothing at the node's edge, counted tabs.
@@ -658,7 +661,7 @@ test('removing a missing node refuses a used output until its wire is removed', 
     ], links: [[1, 1, 0, 2, 0, 'IMAGE'], [2, 2, 0, 3, 0, 'IMAGE'], [3, 2, 1, 4, 0, 'IMAGE']] }, 'Missing image effect')
     const tab = app.activeTab()!
     const result = app.compileTab(tab)!
-    if (!result.ok) app.reportProblems(tab.id, result.diagnostics)
+    if (!result.ok) app.problems.report(tab.id, result.diagnostics)
     window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
   })
   await openRailPanel(page, 'Problems')

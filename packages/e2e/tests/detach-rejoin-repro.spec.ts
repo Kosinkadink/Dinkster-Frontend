@@ -1,4 +1,5 @@
 import type { Locator, Page } from '@playwright/test'
+import { desktopWindows } from './desktop-windows.js'
 import {
   nativeTest as test,
   expect,
@@ -92,6 +93,60 @@ async function closeDetachedWindow(detached: Page, button: Locator): Promise<voi
   ])
 }
 
+test('opening the default project again preserves clean blank panes', async ({ page, context }) => {
+  await page.goto('/?dinksterProject=default')
+  await waitForWorkspaceReady(page)
+  await page.getByTestId('new-tab').click()
+  await page.getByRole('menuitem', { name: 'Blank workflow' }).click()
+  const tabs = page.locator('.tab[data-tab-id]')
+  await expect(tabs).toHaveCount(2)
+  await tabs.first().locator('.tab-select').click({ button: 'right' })
+  await page.locator('[data-item-id="workflow.splitRight"]').click()
+  await expect(page.getByTestId('editor-group')).toHaveCount(2)
+  const ids = () => tabs.evaluateAll(elements => elements.map(element => element.getAttribute('data-tab-id')))
+  const original = await ids()
+  const peer = await context.newPage()
+  await peer.goto(page.url())
+  await waitForWorkspaceReady(peer)
+  await expect(peer.getByTestId('editor-group')).toHaveCount(1)
+  await peer.reload()
+  await waitForWorkspaceReady(peer)
+  await expect(page.getByTestId('editor-group')).toHaveCount(2)
+  expect(await ids()).toEqual(original)
+})
+
+test('without Web Locks, drafts survive both normal close and a missing pagehide', async ({ page, context }) => {
+  await context.addInitScript(() => Object.defineProperty(navigator, 'locks', { value: undefined }))
+  await page.goto('/')
+  await ready(page)
+  await addNode(page)
+  const first = await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.id)
+  const peer = await context.newPage()
+  await peer.goto('/')
+  await ready(peer)
+  const second = await peer.evaluate(() => window.__dinksterTest!.app.activeTab()!.id)
+  expect(second).not.toBe(first)
+  await addNode(peer)
+  await addNode(peer)
+  await peer.close()
+  const reopened = await context.newPage()
+  // A renderer crash cannot deliver pagehide to the editor.
+  await reopened.addInitScript(() => {
+    window.addEventListener('pagehide', event => event.stopImmediatePropagation(), true)
+  })
+  await reopened.goto('/')
+  await ready(reopened)
+  expect(Object.keys(await nodes(reopened, second))).toHaveLength(2)
+  expect(Object.keys(await nodes(page, first))).toHaveLength(1)
+
+  await reopened.close()
+  const recovered = await context.newPage()
+  await recovered.goto('/')
+  await ready(recovered)
+  expect(Object.keys(await nodes(recovered, second))).toHaveLength(2)
+  expect(Object.keys(await nodes(page, first))).toHaveLength(1)
+})
+
 test('repeated detach and rejoin preserves foreign edits and remains editable', async ({
   page,
   context,
@@ -109,6 +164,7 @@ test('repeated detach and rejoin preserves foreign edits and remains editable', 
   }
   observe(page)
   context.on('page', observe)
+  await desktopWindows(context)
   await page.goto('/')
   await ready(page)
   const id = await page.evaluate(
@@ -164,6 +220,10 @@ test('repeated detach and rejoin preserves foreign edits and remains editable', 
   ).toBe(true)
   await expect.poll(() => nodes(page, id)).toEqual(beforeUndo)
   await expect(page.getByTestId('workflow-session-recovery')).toHaveCount(0)
+  const dragNodeId = Object.keys(beforeUndo)[0]!
+  await expect.poll(() => page.evaluate((nodeId) =>
+    window.__dinksterTest!.renderer!.getScene().nodes.some((node) => node.id === nodeId),
+  dragNodeId)).toBe(true)
   const drag = await page.evaluate(() => {
     const renderer = window.__dinksterTest!.renderer!
     renderer.setViewport({ x: 100, y: 180, scale: 1 })
@@ -219,7 +279,8 @@ test('a stopped session keeps its workflow visible and opens an editable copy wi
     if (!result.ok) throw new Error('The missing-model value was refused')
     await app.settleWorkflow(tab)
   })
-  await expect(page.getByTestId('missing-models-banner')).toBeVisible()
+  await expect(page.getByTestId('run-missing-assets')).toHaveText('1 model missing')
+  await expect(page.getByTestId('missing-models-banner')).toHaveCount(0)
   const original = await page.evaluate(async () => {
     const app = window.__dinksterTest!.app
     const tab = app.activeTab()!

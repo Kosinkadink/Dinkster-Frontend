@@ -24,7 +24,7 @@ import {
   defaultTokens,
   type DesignTokens,
   type TextMeasurer,
-  type WidgetMeasure,
+  registryWidgetMeasure,
 } from '@dinkster/canvas'
 import {
   createWidgetRegistry,
@@ -286,11 +286,7 @@ function NodeExample(props: { example: Example; theme: 'dark' | 'light'; registr
         context.font = `${title ? `${canvasPaintTokens.type.semiboldWeight} ` : ''}${title ? tokens.titleFontSize : tokens.fontSize}px ${tokens.fontFamily}`
         return context.measureText(text).width
       }
-      const widgetMeasure: WidgetMeasure = (spec) => {
-        const kind = props.registry.kind(spec.widgetType)
-        const view = props.registry.viewsFor(spec.widgetType).find((view) => view.id === kind?.defaultView(spec))
-        return view ? { viewId: view.id, rows: view.measure(spec).rows } : undefined
-      }
+      const widgetMeasure = registryWidgetMeasure(props.registry)
       const answers = answersOf(example.held)
       const built = buildScene({
         document: documentOf(example.values ?? {}, example.wired === true),
@@ -342,7 +338,7 @@ function RangeExampleView(props: { example: RangeExample }) {
     const input = elabInputsOf(elaborated).find((item) => item.spec.id === props.example.row)!
     const label = (port: string) => elabInputsOf(elaborated).find((item) => item.spec.id === port)?.spec.displayName ?? port
     const looked = Object.fromEntries(Object.entries(input.looked ?? {}).map(([name, state]) =>
-      [name, state.state === 'waiting' ? { ...state, input: label(state.input) } : state])) as Partial<Record<LookedWidgetField, LookedState>>
+      [name, state?.state === 'waiting' ? { ...state, input: label(state.input) } : state])) as Partial<Record<LookedWidgetField, LookedState>>
     return numberFieldFacts(input.spec.widget!, looked)
   }
   return (
@@ -351,7 +347,7 @@ function RangeExampleView(props: { example: RangeExample }) {
         <p class="dinkster-metadata">{props.example.row}</p>
         <CanvasSidePart
           facts={facts().map((fact) => ({
-            key: t(fact.key === 'default' ? 'fieldSide.fieldDefault' : `fieldSide.${fact.key}`),
+            key: t(fact.key === 'default' ? 'product.fieldDefault' : `fieldSide.${fact.key}`),
             value: (
               <>
                 <Show when={fact.busy === true} fallback={fact.text}>

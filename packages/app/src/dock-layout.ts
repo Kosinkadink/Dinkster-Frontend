@@ -31,9 +31,10 @@
  * (settings dialog, another shell instance) changes the stored value first,
  * so the tick pulls it into the live signal.
  */
-import { createSignal, type Signal } from '@dinkster/core'
+import { createSignal, t, type Signal } from '@dinkster/core'
 import { REMOVED_CORE_PANEL_IDS, type PanelPlacement } from './panels.js'
 import type { SettingsRegistry } from './settings.js'
+import { parseLayoutEnvelope } from './editor-layout.js'
 
 export type DockZoneId = 'left' | 'right' | 'bottom'
 
@@ -387,15 +388,8 @@ const decodeZone = (value: unknown, claimed: Set<string>): DockZoneState | undef
  * empty-zone-closed invariants are restored; the split clamps.
  */
 export function decodeDockState(raw: string): PanelDockState | undefined {
-  if (raw === '') return undefined
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(raw)
-  } catch {
-    return undefined
-  }
-  if (parsed === null || typeof parsed !== 'object') return undefined
-  const envelope = parsed as Record<string, unknown>
+  const envelope = parseLayoutEnvelope(raw)
+  if (envelope === undefined) return undefined
   if (envelope['v'] !== 3) return undefined
   const zonesRaw = envelope['zones']
   if (zonesRaw === null || typeof zonesRaw !== 'object') return undefined
@@ -442,7 +436,7 @@ export class DockLayout {
   ) {
     settings.register({
       id: DOCK_LAYOUT_SETTING,
-      name: 'Dock layout',
+      get name() { return t('settings.dockLayout.name') },
       category: 'shell',
       type: 'string',
       defaultValue: '',

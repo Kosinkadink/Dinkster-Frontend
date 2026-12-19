@@ -49,7 +49,7 @@ for (const kind of ['IMAGE', 'POINTS'] as const) for (const nested of kind === '
       'X-Dinkster-Rendition': 'png', 'X-Dinkster-Color-Transform': colorTransform, 'X-Dinkster-Preview-Color-Space': 'sRGB',
     } })
   })
-  await page.evaluate(async ({ descriptor, typeId }) => {
+  const ref = await page.evaluate(async ({ descriptor, typeId }) => {
     const app = window.__dinksterTest!.app
     app.registerSchemas([{
       type: 'ImageBatchTest', displayName: 'Image batch', category: 'test', source: 'v3', isOutputNode: true, emitsPreviews: true,
@@ -68,10 +68,17 @@ for (const kind of ['IMAGE', 'POINTS'] as const) for (const nested of kind === '
     store.register(ref, compiled.artifact, Date.now())
     store.apply({ kind: 'started', execution: ref, timestamp: Date.now() })
     store.apply({ kind: 'nodeStates', execution: ref, timestamp: Date.now(), nodes: { image: { state: 'done', outputs: { image: descriptor } } } })
+    window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
+    return ref
+  }, { descriptor, typeId })
+  if (kind === 'IMAGE' && batchSupported) await expect.poll(() => page.evaluate(() =>
+    window.__dinksterTest!.renderer!.getNodePreviews()['image']?.image !== undefined,
+  )).toBe(true)
+  await page.evaluate(({ ref, descriptor }) => {
+    const store = window.__dinksterTest!.app.store as unknown as { apply(event: unknown): void }
     store.apply({ kind: 'nodeOutput', execution: ref, runtimeNodeId: 'image', timestamp: Date.now(), output: { image: descriptor } })
     store.apply({ kind: 'completed', execution: ref, timestamp: Date.now() })
-    window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
-  }, { descriptor, typeId })
+  }, { ref, descriptor })
   if (batchSupported) await expect.poll(() => page.evaluate(() =>
     typeof window.__dinksterTest!.app.activeTab()!.store.doc.view.graphs['g0']?.nodes['image']?.previewHeight,
   )).toBe('number')
@@ -81,7 +88,7 @@ for (const kind of ['IMAGE', 'POINTS'] as const) for (const nested of kind === '
   }))
   const pager = page.getByTestId('node-output-pager')
   if (!batchSupported) {
-    const reason = 'IMAGE batch preview unavailable: backend does not advertise the PNG batch parameter.'
+    const reason = 'Image batch preview is unavailable because the engine does not advertise the PNG batch parameter.'
     await expect(pager.getByRole('alert')).toHaveText(reason)
     await expect(pager.getByRole('button')).toHaveCount(0)
     // The caption row paints the same reason.
@@ -268,7 +275,10 @@ test('Save Video uses its saving rate for image playback and edits the same fiel
       const node = window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.id === 'save')!
       return node.layout.width === Math.max(width, node.layout.minWidth)
     }, width)).toBe(true)
-    await page.clock.pauseAt(await page.evaluate(() => Date.now() + 100))
+    const pausedAt = await page.evaluate(() => Date.now())
+    await page.clock.setFixedTime(pausedAt)
+    await page.clock.pauseAt(pausedAt)
+    await page.clock.setSystemTime(pausedAt)
     if (width === 440) await expect(rate).toBeVisible()
     else await expect(rate).toBeHidden()
     const index = () => page.evaluate(() => window.__dinksterTest!.renderer!.getNodePreviews()['save']!.index!)

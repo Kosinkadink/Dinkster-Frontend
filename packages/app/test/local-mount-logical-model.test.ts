@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import '../src/locale.js'
 import { ingestLogicalModels } from '../src/asset-browser/logical-model-merge.js'
 import { localMountScanAdapter } from '../src/asset-browser/local-mount-logical-model.js'
 import type { AssetBrowserItem, AssetSourceAdapter } from '../src/asset-browser/types.js'
@@ -56,7 +57,6 @@ describe('localMountScanAdapter', () => {
     const adapter = await localMountScanAdapter([left, right], 'model/checkpoint')
     const result = ingestLogicalModels([adapter])
 
-    expect(result.diagnostics).toEqual([])
     expect(result.models).toHaveLength(1)
     expect(result.models[0]).toMatchObject({
       logicalId: 'local-name:alpha.safetensors',

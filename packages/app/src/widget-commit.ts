@@ -5,7 +5,7 @@
  * directly (same discipline as menu-target.ts / app-view-rows.ts).
  */
 
-import { evaluateExpression, formatWidgetValue, integerWidgetValue, isCanonicalUnsafeInteger, isPrimitiveListWidgetValue, numericStepConstraints, numericStepPrecision, specialValueLabel, spliceDiff, stepNumericValue, transformSplice, t, type IntegerWidgetValue, type Json, type TextSplice, type WidgetKind, type WidgetSpec } from '@dinkster/core'
+import { evaluateExpression, formatWidgetValue, integerWidgetValue, isCanonicalUnsafeInteger, isPrimitiveListWidgetValue, numericStepConstraints, numericStepPrecision, specialValueLabel, spliceDiff, stepNumericValue, transformSplice, t, widgetValueOf, type IntegerWidgetValue, type Json, type TextSplice, type WidgetKind, type WidgetSpec } from '@dinkster/core'
 
 export type NumericCommitResult = { readonly ok: true; readonly value: IntegerWidgetValue } | { readonly ok: false; readonly error: string }
 type FloatNumericCommitResult = { readonly ok: true; readonly value: number } | { readonly ok: false; readonly error: string }
@@ -28,12 +28,12 @@ export function resolveTextCommit(openBase: Json | undefined, editorValue: strin
   return { kind: 'splice', splice: transformed }
 }
 
-export function parseNumericCommit(raw: string, widgetType: 'FLOAT', precision?: unknown, multiple?: unknown): FloatNumericCommitResult
-export function parseNumericCommit(raw: string, widgetType: 'INT', precision?: unknown, multiple?: unknown): NumericCommitResult
-export function parseNumericCommit(raw: string, widgetType: 'INT' | 'FLOAT', precision?: unknown, multiple?: unknown): NumericCommitResult
-export function parseNumericCommit(raw: string, widgetType: 'INT' | 'FLOAT', precision?: unknown, multiple?: unknown): NumericCommitResult {
+export function parseNumericCommit(raw: string, stored: 'decimal', precision?: unknown, multiple?: unknown): FloatNumericCommitResult
+export function parseNumericCommit(raw: string, stored: 'integer', precision?: unknown, multiple?: unknown): NumericCommitResult
+export function parseNumericCommit(raw: string, stored: 'integer' | 'decimal', precision?: unknown, multiple?: unknown): NumericCommitResult
+export function parseNumericCommit(raw: string, stored: 'integer' | 'decimal', precision?: unknown, multiple?: unknown): NumericCommitResult {
   const trimmed = raw.trim()
-  if (widgetType === 'INT') {
+  if (stored === 'integer') {
     if (/^(?:0|-?[1-9][0-9]*)$/.test(trimmed)) {
       try {
         const value = integerWidgetValue(BigInt(trimmed))
@@ -72,11 +72,11 @@ export type TypedNumber =
 
 export function resolveTypedNumber(raw: string, spec: WidgetSpec, stored: IntegerWidgetValue, automatic = false, message = t): TypedNumber {
   const constraints = numericStepConstraints(spec)
-  const widgetType = constraints.integer ? 'INT' : 'FLOAT'
+  const parseAs = constraints.integer ? 'integer' : 'decimal'
   const keep = (reason: string): TypedNumber =>
     ({ kind: 'keep', problem: reason, result: message(automatic ? 'fieldSide.keepAutomatic' : 'fieldSide.keepNumber', { value: formatWidgetValue(stored, spec) }) })
   const trimmed = raw.trim()
-  const direct = parseNumericCommit(trimmed, widgetType, spec.options['precision'], spec.options['multiple'])
+  const direct = parseNumericCommit(trimmed, parseAs, spec.options['precision'], spec.options['multiple'])
   let typed: bigint | number
   let result: string | undefined
   let fraction = false
@@ -98,7 +98,7 @@ export function resolveTypedNumber(raw: string, spec: WidgetSpec, stored: Intege
       typed = fraction ? BigInt(Math.round(evaluated.float)) : evaluated.int
       result = `= ${fraction ? String(evaluated.float) : evaluated.int.toString()}`
     } else {
-      const rounded = parseNumericCommit(String(evaluated.float), 'FLOAT', spec.options['precision'], spec.options['multiple'])
+      const rounded = parseNumericCommit(String(evaluated.float), 'decimal', spec.options['precision'], spec.options['multiple'])
       typed = rounded.ok ? rounded.value as number : evaluated.float
       result = `= ${String(evaluated.float)}`
     }
@@ -184,11 +184,12 @@ export function parsePrimitiveListCommit(raw: string, spec: WidgetSpec, format: 
     const items: Json[] = []
     for (const [index, line] of lines.entries()) {
       const element = spec.element
-      switch (element?.widgetType) {
-        case 'STRING': items.push(line); break
-        case 'INT':
-        case 'FLOAT': {
-          const parsed = parseNumericCommit(line, element.widgetType, element.options['precision'], element.options['multiple'])
+      const stored = widgetValueOf(element)
+      switch (stored) {
+        case 'text': items.push(line); break
+        case 'integer':
+        case 'decimal': {
+          const parsed = parseNumericCommit(line, stored, element!.options['precision'], element!.options['multiple'])
           if (!parsed.ok) return { ok: false, error: `Line ${index + 1}: ${parsed.error}` }
           items.push(parsed.value)
           break
@@ -203,9 +204,9 @@ export function parsePrimitiveListCommit(raw: string, spec: WidgetSpec, format: 
   if (!isPrimitiveListWidgetValue(value, spec)) {
     return { ok: false, error: `Enter a JSON array of ${spec.element?.widgetType ?? 'primitive'} values. Quote integers outside the safe numeric range.` }
   }
-  if (spec.element?.widgetType === 'FLOAT') {
+  if (widgetValueOf(spec.element) === 'decimal') {
     value = value.map((item) => {
-      const parsed = parseNumericCommit(String(item), 'FLOAT', spec.element!.options['precision'], spec.element!.options['multiple'])
+      const parsed = parseNumericCommit(String(item), 'decimal', spec.element!.options['precision'], spec.element!.options['multiple'])
       return parsed.ok ? parsed.value : item
     })
   }
@@ -225,8 +226,9 @@ export function widgetCommitError(
 ): string | undefined {
   if (kind === undefined) return undefined
   if (!kind.valueSchema.validate(value, spec)) return t('fieldSide.invalidValue', { type: spec.widgetType })
-  // MULTI_COMBO vocabulary diagnostics are presentation-only: static OOV
-  // values remain authoritative and editable rather than blocking commits.
-  if (spec.widgetType === 'MULTI_COMBO') return undefined
+  // Vocabulary diagnostics on several choices are presentation-only: static
+  // out-of-vocabulary values remain authoritative and editable rather than
+  // blocking commits.
+  if (widgetValueOf(spec) === 'choices') return undefined
   return kind.validate(value, spec).find((d) => d.severity === 'error')?.message
 }

@@ -1,10 +1,37 @@
 import { createEffect, createMemo, createSignal, onCleanup, untrack } from 'solid-js'
 import type { DinksterConnection, MountDescriptor } from '@dinkster/client'
-import { createPageLoad, retainedPageRead } from '@dinkster/ui'
+import { createPageLoad } from '@dinkster/ui'
 import { useSignal } from '../solid-adapter.js'
+import { dataRead, watchData } from '../data-invalidation.js'
+import { engineMountsListRead } from '../engine-reads.js'
 import { assetKindMatches } from './helpers.js'
 import { mountAssetSource } from './mountAssetSource.js'
 import type { AssetSourceAdapter } from './types.js'
+
+/** Wait for discovery to settle, or wake pending readers when their owner closes. */
+export function createDiscoveryWaiter(settled: () => boolean) {
+  let discoveryWaiters: (() => void)[] = []
+  const wakeAll = () => {
+    const waiters = discoveryWaiters
+    discoveryWaiters = []
+    for (const wake of waiters) wake()
+  }
+  createEffect(() => { if (settled()) wakeAll() })
+  onCleanup(wakeAll)
+  return (signal?: AbortSignal): Promise<void> => new Promise<void>((resolve, reject) => {
+    if (signal?.aborted) { reject(signal.reason); return }
+    const wake = () => {
+      signal?.removeEventListener('abort', onAbort)
+      resolve()
+    }
+    const onAbort = () => {
+      discoveryWaiters = discoveryWaiters.filter((entry) => entry !== wake)
+      reject(signal!.reason)
+    }
+    signal?.addEventListener('abort', onAbort, { once: true })
+    discoveryWaiters.push(wake)
+  })
+}
 
 export interface MountProbeFailure {
   readonly mountId: string
@@ -123,11 +150,11 @@ export function createAssetSourceDiscovery(
     if (!enabled()) return
     const owner = connection()
     const wanted = kind()
-    await page.load(retainedPageRead(owner, JSON.stringify(['asset-sources-mounts', owner.principalGeneration.get(), wanted]), async () => {
-      const mounts = await owner.listMounts()
+    await page.load(dataRead(owner, 'asset-sources', [owner.principalGeneration.get(), wanted], async () => {
+      const mounts = await engineMountsListRead(owner)()
       const { known, probing } = classifyMounts(mounts, wanted)
       return { connection: owner, wanted, mounts, known, probing }
-    }))
+    }, { live: false }))
     const value = page.value()
     if (value && value.connection === owner && value.wanted === wanted && !page.error()) {
       startProbes(owner, wanted, value.probing, true)
@@ -150,7 +177,8 @@ export function createAssetSourceDiscovery(
     const owner = connection()
     useSignal(owner.principalGeneration)()
     kind()
-    onCleanup(owner.onMountsChanged(() => { void load() }))
+    const mountsRead = engineMountsListRead(owner)
+    onCleanup(watchData(mountsRead, () => { void load() }))
     untrack(() => { void load() })
   })
 

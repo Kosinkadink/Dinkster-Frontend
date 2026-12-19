@@ -18,11 +18,11 @@ test('project menu lists the current project, at most eight others, and its acti
   await chooseOption(page.getByLabel('Other projects'), 'More than 8 projects')
   await trigger.click()
   await expect(
-    menu.getByRole('menuitemcheckbox', { name: 'Film grain tests' }),
+    menu.getByRole('menuitemradio', { name: 'Film grain tests' }),
   ).toHaveAttribute('aria-checked', 'true')
   // Twelve other projects exist; the menu lists the first eight in order.
   await expect(
-    menu.locator('[role="menuitem"]:not(.dinkster-menu-row-action)'),
+    menu.locator('[role^="menuitem"]:not(.dinkster-menu-row-action):not([aria-checked="true"])'),
   ).toHaveText([
     'Teapot product shots',
     'Valley matte paintings',
@@ -40,7 +40,7 @@ test('project menu lists the current project, at most eight others, and its acti
   })
   await expect(open).toHaveCSS('opacity', '0')
   await menu
-    .getByRole('menuitem', { name: 'Valley matte paintings', exact: true })
+    .getByRole('menuitemradio', { name: 'Valley matte paintings', exact: true })
     .hover()
   await expect(open).toHaveCSS('opacity', '1')
   await open.hover()
@@ -58,7 +58,7 @@ test('project menu lists the current project, at most eight others, and its acti
   await page.keyboard.press('ArrowDown')
   await page.keyboard.press('ArrowDown')
   await expect(
-    menu.getByRole('menuitem', { name: 'Teapot product shots', exact: true }),
+    menu.getByRole('menuitemradio', { name: 'Teapot product shots', exact: true }),
   ).toBeFocused()
   await page.keyboard.press('ArrowDown')
   await expect(
@@ -122,10 +122,10 @@ test('a long project name ends in an ellipsis at 160 px and keeps its full name'
   await page.clock.fastForward(1000)
   await expect(tooltip).toHaveCount(0)
   const menu = page.getByRole('menu', { name: 'Projects', exact: true })
-  await menu.getByRole('menuitem', { name: 'Teapot product shots', exact: true }).hover()
+  await menu.getByRole('menuitemradio', { name: 'Teapot product shots', exact: true }).hover()
   await page.clock.fastForward(1000)
   await expect(tooltip).toHaveCount(0)
-  const row = menu.getByRole('menuitemcheckbox', { name, exact: true })
+  const row = menu.getByRole('menuitemradio', { name, exact: true })
   await row.hover()
   await page.clock.fastForward(1000)
   await expect(tooltip).toHaveText(name)

@@ -27,7 +27,8 @@ function mount(initial: AccountStatus, baseUrl = 'http://engine.test', machine =
   const root = document.createElement('div')
   document.body.append(root)
   const dispose = render(() => {
-    const session = createAccountSession(() => connection, baseUrl)
+    const client = { api: { identity: { ...connection, account: connection.accountStatus } } }
+    const session = createAccountSession(() => client, baseUrl)
     return <><AccountControl session={session} /><MachineSignInDialog session={session} /></>
   }, root)
   return {

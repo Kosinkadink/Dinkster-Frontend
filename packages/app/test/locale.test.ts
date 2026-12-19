@@ -4,6 +4,8 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { bindLocale, bindPersistedLocale, LOCALE_SETTING_ID, registerLocaleSetting } from '../src/locale.js'
 import { SETTINGS_STORAGE_KEY, SettingsRegistry } from '../src/settings.js'
 import { resolveTypedNumber } from '../src/widget-commit.js'
+import english from '../src/locales/en.json'
+import chinese from '../src/locales/zh.json'
 
 function registry(value?: string): SettingsRegistry {
   const stored = value === undefined
@@ -17,6 +19,17 @@ function registry(value?: string): SettingsRegistry {
 afterEach(() => setLocale('en'))
 
 describe('app locale', () => {
+
+  it('keeps product message placeholder names the same in both shipped catalogs', () => {
+    const placeholders = (catalog: Readonly<Record<string, string>>) => Object.fromEntries(
+      Object.entries(catalog)
+        .filter(([key]) => key.startsWith('product.'))
+        .map(([key, message]) => [key, [...new Set(
+          [...message.matchAll(/\{([A-Za-z][A-Za-z0-9_]*)\}/gu)].map((match) => match[1]),
+        )].sort()]),
+    )
+    expect(placeholders(chinese)).toEqual(placeholders(english))
+  })
 
   it('pluralizes workflow node counts while preserving the selected count in each shipped locale', () => {
     for (const [locale, count, selected, expected] of [

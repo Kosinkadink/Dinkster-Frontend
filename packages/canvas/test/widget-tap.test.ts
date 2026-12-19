@@ -1,9 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { NodeSchema, WorkflowDocument } from '@dinkster/core'
+import type { NodeSchema, WidgetView, WorkflowDocument, WidgetSpec } from '@dinkster/core'
+import { builtInWidgetLooks } from '@dinkster/core'
 import { InteractionController, type InteractionHost } from '../src/interaction.js'
+import { viewMeasure, type WidgetMeasure } from '../src/layout.js'
 import { CanvasRenderer, dropTargetKey } from '../src/renderer.js'
 import { buildScene, type Scene } from '../src/scene.js'
 import { defaultTokens, typeColor } from '../src/tokens.js'
+import { measureNumbers } from './number-row.js'
 
 const concrete = (name: string) => ({ kind: 'concrete' as const, name })
 
@@ -195,6 +198,27 @@ describe('widget tap interaction', () => {
     expect(h.overlays.some((overlay) => overlay.ghostLink !== undefined)).toBe(false)
   })
 
+  it('steps a pack\'s number view from its plus once the view declares the number field', () => {
+    const dial: WidgetView = {
+      id: 'pack.dial', kind: 'INT', isCompatible: () => true, measure: () => ({ rows: 1 }), drawCompact: () => {},
+    }
+    const pressPlus = (view: WidgetView) => {
+      const scene = builtNumberScene(Object.assign((spec: WidgetSpec) => viewMeasure(view, spec), { representations: builtInWidgetLooks }))
+      const node = scene.nodes[0]!
+      const row = node.layout.rows.find((candidate) => candidate.kind === 'widget')!
+      const y = node.y + row.y + row.height / 2
+      const plus = node.x + node.layout.width - row.inset - defaultTokens.rowGeometry.stepperCenter
+      const h = interactionHarness(scene)
+      h.fire('pointerdown', plus, y)
+      h.fire('pointerup', plus, y)
+      return h.dispatched.filter((call) => call.command === 'node.setValue')
+    }
+    expect(pressPlus(dial)).toEqual([])
+    expect(pressPlus({ ...dial, numberField: true })).toEqual([{
+      command: 'node.setValue', params: { graphId: 'g0', nodeId: 'source', inputId: 'steps', value: 21 },
+    }])
+  })
+
   it('does not include an incompatible widget tap in the target set', () => {
     const h = interactionHarness(tapScene({ targetType: 'IMAGE' }))
     h.fire('pointerdown', 200, 42)
@@ -228,7 +252,7 @@ const createListSchema: NodeSchema = {
   ],
 }
 
-function builtNumberScene(): Scene {
+function builtNumberScene(widgetMeasure: WidgetMeasure = measureNumbers({ viewId: 'core.line', rows: 1 })): Scene {
   const numberSchema: NodeSchema = {
     type: 'Number', displayName: 'Number', category: 'test', source: 'v3', isOutputNode: false,
     body: [{
@@ -246,7 +270,7 @@ function builtNumberScene(): Scene {
   return buildScene({
     document, graphId: 'g0', resolve: (type) => type === 'Number' ? numberSchema : undefined,
     tokens: defaultTokens, measure: (text) => text.length * 6,
-    widgetMeasure: () => ({ viewId: 'core.line', rows: 1 }),
+    widgetMeasure,
   })
 }
 
@@ -284,7 +308,7 @@ function builtTapScene(includeSource = true, rerouteCount: 0 | 1 | 2 = 0): Scene
   return buildScene({
     document, graphId: 'g0', resolve: (type) => type === 'Widget' ? widgetSchema : type === 'Sink' ? sinkSchema : undefined,
     tokens: defaultTokens, measure: (text) => text.length * 6,
-    widgetMeasure: () => ({ viewId: 'core.line', rows: 1 }),
+    widgetMeasure: Object.assign(() => ({ viewId: 'core.line', rows: 1 }), { representations: builtInWidgetLooks }),
   })
 }
 
@@ -342,7 +366,7 @@ describe('widget tap scene links', () => {
           : undefined,
       tokens: defaultTokens,
       measure: (text) => text.length * 6,
-      widgetMeasure: () => ({ viewId: 'core.line', rows: 1 }),
+      widgetMeasure: Object.assign(() => ({ viewId: 'core.line', rows: 1 }), { representations: builtInWidgetLooks }),
     })
     const list = scene.nodes.find((node) => node.id === 'list')!
     const connected = list.layout.pins.find((pin) =>
@@ -417,7 +441,7 @@ describe('same-id widget tap vs real output', () => {
       document, graphId: 'g0',
       resolve: (type) => type === 'LoadLike' ? loadLikeSchema : type === 'ImageSink' ? imageSinkSchema : undefined,
       tokens: defaultTokens, measure: (text) => text.length * 6,
-      widgetMeasure: () => ({ viewId: 'core.line', rows: 1 }),
+      widgetMeasure: Object.assign(() => ({ viewId: 'core.line', rows: 1 }), { representations: builtInWidgetLooks }),
     })
   }
 

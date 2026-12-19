@@ -47,7 +47,7 @@ test('Resources isolates card residency, preserves refresh focus and releases un
   await page.routeWebSocket(/ws:\/\/127\.0\.0\.1:\d+\/api\/events/, () => {})
   await page.goto('/')
   await page.getByTestId('backends-sidebar-toggle').click()
-  await page.getByRole('button', { name: 'Add backend', exact: true }).click()
+  await page.getByRole('button', { name: 'Add machine', exact: true }).click()
   await page.getByTestId('backend-url-input').fill(BACKEND)
   await page.getByTestId('backend-add').click()
   const backendRow = page.getByTestId('backend-row').filter({ has: page.getByRole('button', { name: /resources\.test/ }) })
@@ -104,7 +104,7 @@ test('Resources isolates card residency, preserves refresh focus and releases un
   await typed.fill('7 GB'); await typed.press('Enter')
   expect(writes).toHaveLength(0)
   await backend.getByRole('button', { name: 'Apply', exact: true }).click()
-  await expect(backend.getByRole('alert')).toContainText('Server policy refused the limit.')
+  await expect(backend.getByRole('alert')).toHaveText('Resource settings could not be updated.')
   rejected = false
   await backend.getByRole('button', { name: 'Apply', exact: true }).click()
   await expect.poll(() => writes.length).toBe(2)

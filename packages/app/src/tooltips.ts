@@ -1,8 +1,8 @@
-import { defaultTokens, presentedType, type PinLayout } from '@dinkster/canvas'
+import { defaultTokens, presentedType, type LayoutRow, type PinLayout } from '@dinkster/canvas'
 import { canonicalTypeIdOf, effectiveAbsentPolicy, effectiveWidgetDefault, elaborateInterface, formatReadOnlyWidgetValue, formatWidgetDisplayValue, isIntegerWidgetValue, isNumberWidget, recordTypeLabel, typeExprFromTypeId, typeIdOwner, typeListOwners, t as translate } from '@dinkster/core'
 import { storedNumberNote } from './widget-commit.js'
 import { wireDescription } from './wire-description.js'
-import type { Diagnostic, InputSpec, Json, NodeData, NodeSchema, OutputSpec, RegionContract, RegionOutputMetadata, TypeExpr, TypeDisplayNames, WidgetSpec } from '@dinkster/core'
+import type { Diagnostic, InputSpec, Json, NodeData, NodeSchema, OutputSpec, RegionOutputMetadata, TypeExpr, TypeDisplayNames, WidgetSpec } from '@dinkster/core'
 import type { TooltipContent, TooltipResolveOptions } from '@dinkster/ui'
 export { attachDomTooltips, DOM_TOOLTIP_SESSION_GRACE_MS, TooltipController, type DomTooltipTarget, type TooltipContent, type TooltipResolveOptions, type TooltipProvider, type TooltipAnchor, type VisibleTooltip } from '@dinkster/ui'
 
@@ -26,11 +26,11 @@ export const WIDGET_READOUT_ITEMS = 20
  * a long list never runs off screen. Empty when the row has no value of its
  * own to read.
  */
-function widgetValueLines(readout: readonly string[], context: CanvasTooltipContext, room: number, prefix: string): readonly string[] {
+function widgetValueLines(readout: readonly string[], context: CanvasTooltipContext, room: number, messageKey: string | undefined): readonly string[] {
   const measure = context.measureLine ?? (() => 1)
   const [head, ...items] = readout
   if (head === undefined) return []
-  const heading = `${prefix}${head}`
+  const heading = messageKey === undefined ? head : translate(messageKey, { value: head })
   let used = measure(heading)
   if (used > room) return []
   let shown = 0
@@ -45,13 +45,12 @@ function widgetValueLines(readout: readonly string[], context: CanvasTooltipCont
   return [heading, ...items.slice(0, shown), ...(shown < items.length && used + measure(more) <= room ? [more] : [])]
 }
 
-const joinedPorts = (ports: readonly string[] | undefined): string => ports?.join(', ') || translate('canvas.hover.region.inputs')
 
 function repeatMarkTooltip(pin: PinLayout): TooltipContent | undefined {
   const choice = pin.repeatChoice
   if (choice === undefined) return undefined
   return {
-    title: `${pin.label ?? pin.portId}: ${choice.choices.find((item) => item.value === choice.value)?.label ?? choice.value}`,
+    title: translate('canvas.repeat.markTitle', { pin: pin.label ?? pin.portId, choice: choice.choices.find((item) => item.value === choice.value)?.label ?? choice.value }),
     lines: [
       translate(`canvas.repeat.markHelp.${choice.value}`),
       ...(pin.direction === 'out' && (choice.value === 'gather' || choice.value === 'compact' || choice.value === 'flatten') &&
@@ -81,26 +80,6 @@ const absentPolicyLine = (input: InputSpec): readonly string[] => {
         : translate('canvas.absence.behavior.fail')]
 }
 
-export function regionContractTooltip(region: RegionContract, continuationLabel?: string): TooltipContent {
-  if (region.kind === 'repeat') return { title: translate('canvas.hover.region.repeatTitle'), lines: [] }
-  const detail = Object.entries(region.outputRoles ?? {}).flatMap(([id, role]) => role.kind === 'flatten'
-    ? [translate('canvas.hover.region.flatten', { id })]
-    : role.kind === 'compact'
-      ? [translate('canvas.hover.region.compact', { id })]
-      : role.kind === 'state'
-        ? [translate('canvas.hover.region.state', { id, port: role.statePort })]
-        : [])
-  return {
-    title: translate(region.kind === 'map' ? 'canvas.hover.region.mapTitle' : region.kind === 'fold' ? 'canvas.hover.region.foldTitle' : 'canvas.hover.region.whileTitle'),
-    lines: [
-      translate(`canvas.hover.region.${region.kind}`, { ports: joinedPorts(region.elementPorts), state: joinedPorts(region.statePorts), output: continuationLabel ?? translate('canvas.hover.region.continuation') }),
-      ...((region.elementPorts?.length ?? 0) > 1 ? [translate(region.binding === 'cross' ? 'canvas.hover.region.cross' : 'canvas.hover.region.zip')] : []),
-      ...(region.maxIterations === undefined ? [] : [translate('canvas.hover.region.limit', { count: String(region.maxIterations) })]),
-    ],
-    ...(detail.length > 0 ? { detail } : {}),
-  }
-}
-
 /** Original title only when the target is a genuinely renamed node header. */
 export function renamedNodeHeaderOriginalTitle(
   target: unknown,
@@ -124,6 +103,17 @@ export function nodeHeaderTooltipImmediate(
     t.hit.node.missingSchema === true ||
     renamedNodeHeaderOriginalTitle(target, context) !== undefined
   )
+}
+
+function widgetRow(rows: readonly LayoutRow[], id: string) {
+  return rows.find((row): row is Extract<LayoutRow, { kind: 'widget' }> => row.kind === 'widget' && row.inputId === id)
+}
+
+function widgetPinTitle(name: string, input: boolean, widget: WidgetSpec | undefined, type: TypeExpr): string {
+  if (widget?.selection && type.kind === 'union') {
+    return translate(input ? 'canvas.hover.pin.selectionInput' : 'canvas.hover.pin.selectionOutput', { name })
+  }
+  return translate(input ? 'canvas.hover.pin.input' : 'canvas.hover.pin.output', { name })
 }
 
 /** Resolve painted-canvas targets. Kept pure so provider content is unit-testable. */
@@ -202,7 +192,7 @@ export function resolveCanvasTooltip(target: unknown, opts: TooltipResolveOption
     }))
     return {
       title: recordTypeLabel(record),
-      lines: record.fields.map((field, index) => `${field.name}: ${fields[index]!.tooltip}`),
+      lines: record.fields.map((field, index) => translate('canvas.hover.recordField', { name: field.name, type: fields[index]!.tooltip })),
       ...(Object.keys(lineEnds).length === 0 ? {} : { lineEnds }),
     }
   }
@@ -243,8 +233,10 @@ export function resolveCanvasTooltip(target: unknown, opts: TooltipResolveOption
       ...(!input && pin.maybeAbsent === true ? [translate('canvas.hover.pin.maybeAbsent')] : []),
     ]
     const diagnostics = (t.diagnostics ?? []) as readonly Diagnostic[]
+    const widget = port?.kind === 'input' ? port.widget
+      : input && !boundary && pin.widgetBacked ? widgetRow(t.hit.node.layout.rows, t.hit.portId)?.spec : undefined
     return {
-      title: translate(input ? 'canvas.hover.pin.input' : 'canvas.hover.pin.output', { name: pin.label ?? t.hit.portId }),
+      title: widgetPinTitle(pin.label ?? t.hit.portId, input, widget, t.hit.type),
       lines: [...lines, ...diagnostics.map((diagnostic) => diagnostic.message)],
       ...(owner === undefined ? {} : { lineDetails: { 0: translate('canvas.hover.from', { owner }) } }),
       ...(opts.detailed && port?.tooltip ? { detail: [port.tooltip] } : {}),
@@ -252,10 +244,9 @@ export function resolveCanvasTooltip(target: unknown, opts: TooltipResolveOption
   }
   if (t.kind === 'widgetTap') {
     const type = presentedType({ ...defaultTokens, typeDisplayNames: context.typeDisplayNames }, t.hit.type)
-    const row = t.hit.node.layout.rows.find((candidate: any) =>
-      candidate.kind === 'widget' && candidate.inputId === t.hit.input)
+    const row = widgetRow(t.hit.node.layout.rows, t.hit.input)
     return {
-      title: translate('canvas.hover.pin.output', { name: row?.name ?? row?.label ?? t.hit.pin.label ?? t.hit.input }),
+      title: widgetPinTitle(row?.name ?? row?.label ?? t.hit.pin.label ?? t.hit.input, false, row?.spec, t.hit.type),
       lines: type.tooltip.split('\n'),
       ...(type.canonicalName === undefined || typeIdOwner(type.canonicalName, context.typeDisplayNames) === undefined
         ? {} : { lineDetails: { 0: translate('canvas.hover.from', { owner: typeIdOwner(type.canonicalName, context.typeDisplayNames)! }) } }),
@@ -294,18 +285,17 @@ export function resolveCanvasTooltip(target: unknown, opts: TooltipResolveOption
     const state = t.companion?.state ?? (t.companion?.stale ? 'stale' : t.companion ? 'expected' : undefined)
     const absence = state === 'nothing' ? translate('canvas.hover.widget.nothing')
       : state === 'unknown' ? translate('canvas.hover.widget.unknown') : undefined
-    const prefix = absence !== undefined || saveTarget && !t.connected ? '' : state === 'expected'
-      ? translate('canvas.hover.widget.arriving')
+    const messageKey = absence !== undefined || saveTarget && !t.connected ? undefined : state === 'expected'
+      ? 'canvas.hover.widget.arriving'
       : state === 'cached'
-        ? translate('canvas.hover.widget.cached')
+        ? 'canvas.hover.widget.cached'
         : state === 'stale'
-          ? translate('canvas.hover.widget.stale')
+          ? 'canvas.hover.widget.stale'
           : state === 'estimate'
-            ? translate('canvas.hover.widget.estimate')
+            ? 'canvas.hover.widget.estimate'
             : t.connected
-              ? translate('canvas.hover.widget.stored')
-              : translate('canvas.hover.widget.value')
-    const storedPrefix = translate('canvas.hover.widget.stored')
+              ? 'canvas.hover.widget.stored'
+              : 'canvas.hover.widget.value'
     const incomingValue = t.companion?.value ?? value
     const readout = (value: Json): readonly string[] =>
       isNumberWidget(row.spec)
@@ -316,14 +306,14 @@ export function resolveCanvasTooltip(target: unknown, opts: TooltipResolveOption
     const storedReadout = t.companion && t.connected
       ? readout(value)
         .map((text, index) => index === 0 ? translate('canvas.hover.widget.reused', { value: text }) : text) : []
-    const storedMinimum = storedReadout.length === 0 ? 0 : measure(`${storedPrefix}${storedReadout[0]}`) +
+    const storedMinimum = storedReadout.length === 0 ? 0 : measure(translate('canvas.hover.widget.stored', { value: storedReadout[0]! })) +
       (storedReadout.length > 1 ? measure(translate('widgetSummary.more', { count: storedReadout.length - 1 })) : 0)
-    const incomingMinimum = incomingReadout.length === 0 ? 0 : measure(`${prefix}${incomingReadout[0]}`)
+    const incomingMinimum = incomingReadout.length === 0 ? 0 : measure(messageKey === undefined ? incomingReadout[0]! : translate(messageKey, { value: incomingReadout[0]! }))
     // Reserve the stored summary and remainder before spending room on incoming items.
     const storedRoom = Math.min(storedMinimum, Math.max(0, room - incomingMinimum))
-    const incoming = widgetValueLines(incomingReadout, context, room - storedRoom, prefix)
+    const incoming = widgetValueLines(incomingReadout, context, room - storedRoom, messageKey)
     const stored = t.companion && t.connected
-      ? widgetValueLines(storedReadout, context, room - incoming.reduce((sum, line) => sum + measure(line), 0), storedPrefix) : []
+      ? widgetValueLines(storedReadout, context, room - incoming.reduce((sum, line) => sum + measure(line), 0), 'canvas.hover.widget.stored') : []
     return {
       title: row.name ?? row.label,
       ...(note === undefined ? {} : { note }),
@@ -339,8 +329,7 @@ export function resolveCanvasTooltip(target: unknown, opts: TooltipResolveOption
     }
   }
   if (t.kind === 'header') {
-    if (t.hit.node.node.region !== undefined) return regionContractTooltip(t.hit.node.node.region,
-      t.hit.node.layout.pins.find((pin: any) => pin.direction === 'out' && pin.portId === t.hit.node.node.region.continueOutput)?.label)
+    if (t.hit.node.node.region !== undefined) return { title: translate('canvas.hover.region.repeatTitle'), lines: [] }
     const unrecognized = t.hit.node.unrecognized === true || t.hit.node.missingSchema === true
     const schema = context.resolveSchema?.(t.hit.node.node.type)
     const pack = schema?.pack ? context.resolvePack?.(schema.pack) : undefined

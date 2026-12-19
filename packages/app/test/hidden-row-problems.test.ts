@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { asConnectionId, compile, loadDocument, parseDinksterSchema, type Json } from '@dinkster/core'
+import { asConnectionId, compile, loadDocument, parseDinksterSchema, type Json, builtInWidgetLooks } from '@dinkster/core'
 import { buildScene, defaultTokens } from '@dinkster/canvas'
 import { AppState, diagnosticFocusPlan } from '../src/app-state.js'
 import { storedValueProblems } from '../src/CanvasHost.js'
 import { deriveProblemProjection } from '../src/problem-display.js'
 import { problemBoxLines, problemBoxRows } from '../src/problem-box.js'
+import { measureNumbers } from '../../canvas/test/number-row.js'
 
 // AppState builds its WS url from the page origin; give the node test env one.
 ;(globalThis as { location?: unknown }).location = { protocol: 'http:', host: 'test' }
@@ -39,7 +40,7 @@ describe('a hidden row with a problem', () => {
           nodes: { read: { id: 'read', type: 'Read', values: { field: stored } } } } }, view: { graphs: {} },
       }).document!
       const scene = buildScene({ document, graphId: 'g', resolve: () => schema, tokens: defaultTokens,
-        measure: (text) => text.length * 7, widgetMeasure: () => ({ viewId: 'core.select', rows: 1 }) })
+        measure: (text) => text.length * 7, widgetMeasure: Object.assign(() => ({ viewId: 'core.select', rows: 1 }), { representations: builtInWidgetLooks }) })
       const node = scene.nodes[0]!
       const problems = node.layout.rows.flatMap((row) => row.kind !== 'widget' ? []
         : storedValueProblems(registry, 'g', { ...row, nodeId: node.id }, node.node.values[row.valueKey]))
@@ -100,7 +101,7 @@ describe('a hidden row with a problem', () => {
         resolve: () => schema,
         tokens: defaultTokens,
         measure: (text) => text.length * 7,
-        widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }),
+        widgetMeasure: measureNumbers(),
         storedValueProblem: (row, value) => storedValueProblems(registry, 'g', row, value).some((d) => d.severity !== 'info'),
       })
       return scene.nodes[0]!.layout.rows.flatMap((row) => row.kind === 'widget' ? [row.valueKey] : [])
@@ -152,7 +153,7 @@ describe('a hidden row with a problem', () => {
         resolve: () => schema,
         tokens: defaultTokens,
         measure: (text) => text.length * 7,
-        widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }),
+        widgetMeasure: measureNumbers(),
         storedValueProblem: (row, value) => storedValueProblems(registry, 'g', row, value).some((d) => d.severity !== 'info'),
       })
       return scene.nodes[0]!.layout.rows.flatMap((row) => row.kind === 'widget' ? [row.valueKey] : [])
@@ -198,7 +199,7 @@ describe('a hidden row with a problem', () => {
       expect(diagnostic.anchor?.port?.port).toBe(hidden ? undefined : 'source.image')
       expect(diagnosticFocusPlan(document, diagnostic.anchor)?.nodeId).toBe('n')
       const scene = buildScene({ document, graphId: 'g', resolve, tokens: defaultTokens,
-        measure: (text) => text.length * 7, widgetMeasure: () => ({ viewId: 'core.asset', rows: 1 }),
+        measure: (text) => text.length * 7, widgetMeasure: Object.assign(() => ({ viewId: 'core.asset', rows: 1 }), { representations: builtInWidgetLooks }),
       })
       expect(scene.nodes[0]!.layout.rows.some((row) => row.kind === 'widget' && row.valueKey === 'source.image')).toBe(!hidden)
       const projection = deriveProblemProjection({ diagnostics: problems, document, graphId: 'g', instancePath: [] })
@@ -254,7 +255,7 @@ describe('a hidden row with a problem', () => {
       expect(result.artifact.prompt[subgraph ? 'n.n' : 'n']!.inputs['mode.optional']).toBeNull()
       const scene = buildScene({
         document, graphId: document.root, resolve, tokens: defaultTokens,
-        measure: (text) => text.length * 7, widgetMeasure: () => ({ viewId: 'core.asset', rows: 1 }),
+        measure: (text) => text.length * 7, widgetMeasure: Object.assign(() => ({ viewId: 'core.asset', rows: 1 }), { representations: builtInWidgetLooks }),
         storedValueProblem: (row, stored) => storedValueProblems(registry, 'g', row, stored).some((problem) => problem.severity !== 'info'),
       })
       const prefix = subgraph ? 'shown' : 'mode'

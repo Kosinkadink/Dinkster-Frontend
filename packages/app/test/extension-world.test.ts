@@ -637,8 +637,8 @@ describe('submission-owned extension world lifetime', () => {
     backend = added
     vi.spyOn(backend, 'refreshDiagnostics').mockImplementation(() => {})
     vi.spyOn(backend.connection, 'uploadAsset').mockResolvedValue('blake3:source')
-    vi.spyOn(backend.connection, 'planModelDownload').mockResolvedValue({ name: 'held.safetensors', kind: 'model/checkpoint', status: 'local' })
-    vi.spyOn(backend.connection, 'fetchModelDownloads').mockResolvedValue({ instance: 'test', jobs: [] })
+    vi.spyOn(backend.connection.api.models, "planDownload").mockResolvedValue({ name: 'held.safetensors', kind: 'model/checkpoint', status: 'local' })
+    vi.spyOn(backend.connection.api.models, "downloads").mockResolvedValue({ instance: 'test', jobs: [] })
     await refresh('a')
     tab = (await openNativeFixture(app))
     app.setTabTarget(tab.id, backend.id)
@@ -698,6 +698,43 @@ describe('submission-owned extension world lifetime', () => {
     expect(disposed).toHaveBeenCalledOnce()
     await request.retry!([])
     expect(retry).toHaveBeenCalledTimes(action === 'deny' ? 1 : 0)
+  })
+
+  it('stores what a pane-owned widget kind migrates an old stored value to, in one undo step', async () => {
+    expect(app.extensions.register({ id: 'pack', contributions: [{ id: 'pack.speed', category: 'widgetKind' }] }, (api) => {
+      api.widgetKind('pack.speed', {
+        type: 'pack.speed',
+        valueSchema: {
+          version: 2,
+          validate: (value): value is string => value === 'fast' || value === 'slow',
+          migrate: (value) => value === 'quick' ? 'fast' : undefined,
+        },
+        defaultValue: () => 'fast', validate: () => [], defaultView: () => 'pack.speed',
+      })
+    })).toEqual([])
+    expect(app.widgetRegistry.kind('pack.speed')).toBeUndefined()
+    const nodes = JSON.parse(readFileSync(new URL('../../core/fixtures/dinkster-nodes-comfy.json', import.meta.url), 'utf8'))
+    const speed = (id: string) => ({ kind: 'input', id, type: { kind: 'concrete', types: ['STRING'] }, widget: { type: 'pack.speed' } })
+    vi.spyOn(backend.connection, 'fetchSchemas').mockResolvedValue({
+      ...buildDinksterRegistry(backend.id, { ...nodes, nodes: { ...nodes.nodes,
+        'pack.Speed': { displayName: 'Speed', category: 'test', body: [speed('old'), speed('unknown'), speed('current')] },
+      } }),
+      extensionSnapshotPair: { digest: `sha256:${'a'.repeat(64)}`, snapshot },
+    })
+    await app.refreshBackendSchemas(backend)
+    expect(await app.openDocument({
+      format: 'dinkster-workflow', formatVersion: 1, lineage: 'stored-value-migration', root: 'g0',
+      graphs: { g0: { id: 'g0', name: 'root', nextOrdinal: 1, links: {}, nets: {}, reroutes: {}, nodes: {
+        n0: { id: 'n0', type: 'pack.Speed', values: { old: 'quick', unknown: 'warp', current: 'slow' } },
+      } } },
+      view: { graphs: { g0: { nodes: { n0: { position: { x: 0, y: 0 } } } } } },
+    }, 'Speed')).toEqual([])
+    const speedTab = app.activeTab()!
+    app.setTabTarget(speedTab.id, backend.id)
+    const values = () => speedTab.store.doc.graphs.g0!.nodes.n0!.values
+    await vi.waitFor(() => expect(values()).toEqual({ old: 'fast', unknown: 'warp', current: 'slow' }))
+    expect(speedTab.store.undo()).toBe(true)
+    expect(values()).toEqual({ old: 'quick', unknown: 'warp', current: 'slow' })
   })
 
   it('resolves pane-owned kinds, validators, views, previews and core fallbacks instead of the shell registry', async () => {

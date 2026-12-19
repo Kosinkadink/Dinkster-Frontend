@@ -109,7 +109,7 @@ test('a preferred IMAGE is retried after a running-job refusal crosses terminal 
 
   const contract = await openMidgraphDoc(page, { digest, size: png.length })
   const observations: unknown[] = []
-  let runningRefusal: { status: number; body: string } | undefined
+  let runningRefusal: { status: number; body: string; contentType: string } | undefined
   await page.route('**/api/jobs', async (route) => {
     const response = await route.fetch()
     if (!response.ok()) {
@@ -122,7 +122,7 @@ test('a preferred IMAGE is retried after a running-job refusal crosses terminal 
     for (const [key, value] of Object.entries({ clientId, jobId, nodeId: 'li', outputId: contract.image })) url.searchParams.set(key, value)
     const refusal = await request.get(url.toString())
     expect(refusal.status()).toBe(409)
-    runningRefusal = { status: refusal.status(), body: await refusal.text() }
+    runningRefusal = { status: refusal.status(), body: await refusal.text(), contentType: refusal.headers()['content-type']! }
     observations.push({ url: url.toString(), ...runningRefusal })
     await route.fulfill({ response })
   })
@@ -144,7 +144,8 @@ test('a preferred IMAGE is retried after a running-job refusal crosses terminal 
         observations.push({ url: url.toString(), status: published.status(), body: await published.json() })
       }
     }
-    await route.fulfill({ status: runningRefusal!.status, body: runningRefusal!.body, contentType: 'application/problem+json' })
+    // Serve the engine's own refusal; the client reads a refusal's reason only from the engine's JSON.
+    await route.fulfill({ status: runningRefusal!.status, body: runningRefusal!.body, contentType: runningRefusal!.contentType })
     released = true
   })
   const valueRequests: string[] = []

@@ -7,6 +7,7 @@
  * reports show on their row.
  */
 
+import type { PanelDescriptor } from './panels.js'
 import { createEffect, createMemo, createSignal as createSolidSignal, For, on, onCleanup, Show, type JSX } from 'solid-js'
 import Plus from 'lucide-solid/icons/plus'
 import { Crosshair, Eraser, Group } from 'lucide-solid'
@@ -95,13 +96,14 @@ import {
   editedSubgraphDefinition,
   isReadOnlyTab,
   occurrenceReferencesDefinition,
+  sharedReadOnlyReason,
   pushGraph,
   viewInstancePath,
   type AppState,
   type Tab,
 } from './app-state.js'
 import { useSignal } from './solid-adapter.js'
-import { ProductNumberInput } from './ProductNumberInput.js'
+import { ProductNumberInput } from '@dinkster/ui'
 import { showUnusedPinNotices } from './unused-pin-notices.js'
 
 type Side = 'inputs' | 'outputs'
@@ -776,13 +778,6 @@ export function BoundaryPanel(props: { app: AppState }) {
     return ctx ? run({ command, params: { graphId: ctx.def.id, ...params } }, key) : Promise.resolve(false)
   }
 
-  const regionDispatch = (command: string, params: JsonObject): Promise<boolean> => {
-    const occurrence = regionCtx()
-    return occurrence
-      ? run({ command, params: { graphId: occurrence.parentGraphId, nodeId: occurrence.occurrenceNodeId, ...params } }, 'region')
-      : Promise.resolve(false)
-  }
-
   const rowKey = (row: Row): string => `item:${row.item.id}`
 
   const commitVisible = async (row: Row, value: string): Promise<void> => {
@@ -829,7 +824,7 @@ export function BoundaryPanel(props: { app: AppState }) {
       severity: 'info',
       origin: 'schema',
       code: 'boundary.focus',
-      message: `Show boundary binding '${row.item.id}' on canvas`,
+      message: message('problems.action.showOnCanvas'),
       anchor: { port: { node: binds.node, port: binds.kind === 'widgetTap' ? binds.tap : binds.port } },
     })
   }
@@ -886,35 +881,6 @@ export function BoundaryPanel(props: { app: AppState }) {
     if (!row) return
     void remove(row)
   }))
-
-  // -- Region roles (unchanged controls, shown for the selected row) -------
-
-  const roleOf = (side: Side, item: BoundaryItem, region: RegionContract): string => {
-    if (side === 'inputs') {
-      if (region.elementPorts?.includes(item.id)) return 'element'
-      if (region.statePorts?.includes(item.id)) return 'state'
-      return 'capture'
-    }
-    if (region.continueOutput === item.id) return 'continuation'
-    return region.outputRoles?.[item.id]?.kind ?? 'gather'
-  }
-
-  const outputRoleExplanation = (role: 'gather' | 'compact' | 'flatten'): string => role === 'gather'
-    ? message('boundary.region.output.gather')
-    : role === 'compact'
-      ? message('boundary.region.output.compact')
-      : message('boundary.region.output.flatten')
-
-  const outputRoleTitle = (role: 'gather' | 'compact' | 'flatten'): string => role === 'gather'
-    ? message('boundary.region.output.gather.title')
-    : role === 'compact'
-      ? message('boundary.region.output.compact.title')
-      : message('boundary.region.output.flatten.title')
-
-  const statePortOf = (item: BoundaryItem, region: RegionContract): string | undefined => {
-    const role = region.outputRoles?.[item.id]
-    return role?.kind === 'state' ? role.statePort : undefined
-  }
 
   // -- Settings ------------------------------------------------------------
 
@@ -1060,7 +1026,7 @@ export function BoundaryPanel(props: { app: AppState }) {
         </Show>
       }>
         <ProductNumberInput
-          class="boundary-default-number"
+          ref={(element) => element.classList.add('boundary-default-number')}
           testId="boundary-default-input"
           ariaLabel={message('boundaryPanel.default')}
           inputMode={kind() === 'INT' ? 'numeric' : 'decimal'}
@@ -1076,101 +1042,6 @@ export function BoundaryPanel(props: { app: AppState }) {
           }}
         />
         <span class="boundary-quiet">{message('boundaryPanel.default.hint')}</span>
-      </Show>
-    )
-  }
-
-  const RegionRoles = (rolesProps: { row: Row; region: RegionContract }) => {
-    const row = () => rolesProps.row
-    const item = () => rolesProps.row.item
-    const region = () => rolesProps.region
-    return (
-      <Show
-        when={row().side === 'inputs'}
-        fallback={
-          <div role="group" class="region-role-controls" data-tooltip-session="region-output-role" aria-label={`Output ${itemName(row())} role`}>
-            <For each={['gather', 'compact', 'flatten'] as const}>
-              {(role) => (
-                <ProductButton size="compact"
-                  type="button"
-                  class="boundary-button"
-                  data-region-output={item().id}
-                  data-role-choice={role}
-                  data-tooltip-label={message('boundary.region.output.explanation', {
-                    role: outputRoleTitle(role),
-                    explanation: outputRoleExplanation(role),
-                  })}
-                  data-tooltip-detail={message('boundary.region.output.occurrenceOnly')}
-                  aria-label={`Set output ${itemName(row())} role to ${role}`}
-                  aria-pressed={roleOf(row().side, item(), region()) === role}
-                  disabled={editingDisabled()}
-                  onClick={() => regionDispatch('region.setOutputRole', { outputId: item().id, role })}
-                >
-                  {role}
-                </ProductButton>
-              )}
-            </For>
-            <For each={region().statePorts ?? []}>
-              {(statePort) => (
-                <ProductButton size="compact"
-                  type="button"
-                  class="boundary-button"
-                  data-region-output={item().id}
-                  data-state-port={statePort}
-                  data-tooltip-label={message('boundary.region.output.state', { statePort })}
-                  data-tooltip-detail={message('boundary.region.output.occurrenceOnly')}
-                  aria-label={`Set output ${itemName(row())} role to state ${statePort}`}
-                  aria-pressed={statePortOf(item(), region()) === statePort}
-                  disabled={editingDisabled()}
-                  onClick={() => regionDispatch('region.setOutputRole', { outputId: item().id, role: 'state', statePort })}
-                >
-                  state: {statePort}
-                </ProductButton>
-              )}
-            </For>
-            <Show when={region().kind !== 'repeat'}>
-              <ProductButton size="compact"
-                type="button"
-                class="boundary-button"
-                data-region-output={item().id}
-                data-role-choice="continue"
-                data-tooltip-label={message('boundary.region.output.continuation')}
-                data-tooltip-detail={message('boundary.region.output.occurrenceOnly')}
-                aria-label={`Use output ${item().displayName ?? item().id} as continuation`}
-                aria-pressed={region().continueOutput === item().id}
-                disabled={editingDisabled()}
-                onClick={() => regionDispatch('region.setContinueOutput', {
-                  ...(region().continueOutput === item().id ? {} : { outputId: item().id }),
-                })}
-              >
-                continuation
-              </ProductButton>
-            </Show>
-          </div>
-        }
-      >
-        <div role="group" class="region-role-controls" aria-label={`Input ${item().displayName ?? item().id} role`}>
-          <For each={[
-            ['element', 'Element'],
-            ['state', 'State'],
-            ['broadcast', 'Capture'],
-          ] as const}>
-            {([role, label]) => (
-              <ProductButton size="compact"
-                type="button"
-                class="boundary-button"
-                data-region-input={item().id}
-                data-role-choice={role === 'broadcast' ? 'capture' : role}
-                aria-label={`Set input ${item().displayName ?? item().id} role to ${label.toLowerCase()}`}
-                aria-pressed={roleOf(row().side, item(), region()) === label.toLowerCase()}
-                disabled={editingDisabled()}
-                onClick={() => regionDispatch('region.setPortRole', { side: 'input', portId: item().id, role })}
-              >
-                {label}
-              </ProductButton>
-            )}
-          </For>
-        </div>
       </Show>
     )
   }
@@ -1309,7 +1180,7 @@ export function BoundaryPanel(props: { app: AppState }) {
           {(inner) => (
             <Setting label={message('boundaryPanel.limits')}>
               <ProductNumberInput
-                class="boundary-limit"
+                ref={(element) => element.classList.add('boundary-limit')}
                 testId="boundary-limit-min"
                 inputMode="decimal"
                 ariaLabel={message('boundaryPanel.limits.lowest')}
@@ -1319,7 +1190,7 @@ export function BoundaryPanel(props: { app: AppState }) {
               />
               <span class="boundary-tree-quiet">{message('boundaryPanel.limits.to')}</span>
               <ProductNumberInput
-                class="boundary-limit"
+                ref={(element) => element.classList.add('boundary-limit')}
                 testId="boundary-limit-max"
                 inputMode="decimal"
                 ariaLabel={message('boundaryPanel.limits.highest')}
@@ -1404,13 +1275,6 @@ export function BoundaryPanel(props: { app: AppState }) {
               ? message('boundaryPanel.empty.optional')
               : message('boundaryPanel.empty.required')}</span>
           </Setting>
-        </Show>
-        <Show when={regionCtx()?.region.kind !== 'repeat' ? regionCtx() : undefined}>
-          {(ctx) => (
-            <Setting label={message('boundaryPanel.role')}>
-              <RegionRoles row={row()} region={ctx().region} />
-            </Setting>
-          )}
         </Show>
             <div class="dinkster-actions boundary-tree-actions">
               <UiButton
@@ -1569,67 +1433,9 @@ export function BoundaryPanel(props: { app: AppState }) {
             onChange={(event) => void dispatch('boundary.setKeepUnusedPins', { keep: event.currentTarget.checked }, 'keepUnusedPins')}
           />
           <Show when={frozen()}>
-            <p class="boundary-frozen" data-testid="boundary-frozen" role="status">{message('boundaryPanel.frozen')}</p>
-          </Show>
-          <Show when={regionCtx()?.region.kind !== 'repeat' ? regionCtx() : undefined}>
-            {(region) => (
-              <div
-                class="region-panel"
-                data-testid="region-panel"
-                role="group"
-                aria-label={`${region().region.kind[0]!.toUpperCase()}${region().region.kind.slice(1)} region settings`}
-              >
-                <div class="boundary-section-heading">
-                  <div>
-                    <p class="boundary-eyebrow">Occurrence settings</p>
-                    <h3>{region().region.kind} region</h3>
-                  </div>
-                  <span class="boundary-state-badge">{region().region.binding ?? 'zip'}</span>
-                </div>
-                <div class="region-control" role="group" aria-label="Region binding">
-                  <span class="region-control-label">Binding</span>
-                  <For each={['zip', 'cross', 'broadcast'] as const}>
-                    {(binding) => (
-                      <ProductButton size="compact"
-                        type="button"
-                        class="boundary-button"
-                        data-region-binding={binding}
-                        aria-label={`Set binding to ${binding}`}
-                        aria-pressed={(region().region.binding ?? 'zip') === binding}
-                        disabled={editingDisabled()}
-                        onClick={() => regionDispatch('region.setBinding', { binding })}
-                      >
-                        {binding}
-                      </ProductButton>
-                    )}
-                  </For>
-                </div>
-                <Show when={region().region.kind !== 'repeat'}>
-                  <div class="region-control" role="group" aria-label="Maximum iterations">
-                    <label class="region-control-label" for="region-max-iterations">Maximum iterations</label>
-                    <ProductNumberInput
-                      id="region-max-iterations"
-                      testId="region-max-iterations"
-                      inputMode="numeric"
-                      min={1}
-                      step={1}
-                      ariaLabel="Maximum iterations"
-                      disabled={editingDisabled()}
-                      value={region().region.maxIterations ?? ''}
-                      onCommit={(raw) => {
-                        const value = raw.trim()
-                        regionDispatch('region.setMaxIterations', {
-                          maxIterations: value === '' ? null : Number(value),
-                        })
-                      }}
-                    />
-                  </div>
-                </Show>
-                <Show when={notice()?.key === 'region'}>
-                  <p class="boundary-message" data-tone="notice" data-testid="region-notice" role="status">{notice()!.text}</p>
-                </Show>
-              </div>
-            )}
+            <p class="boundary-frozen" data-testid="boundary-frozen" role="status">
+              {message(sharedReadOnlyReason(activeTab()) ?? 'boundaryPanel.frozen')}
+            </p>
           </Show>
           <div class="boundary-rows-heading">{message('boundaryPanel.rows')}</div>
           <Show
@@ -1697,4 +1503,20 @@ export function BoundaryPanel(props: { app: AppState }) {
       )}
     </Show>
   )
+}
+
+export function boundaryPanel(context: {
+  message: (key: string) => string
+  app: AppState
+  when: () => boolean
+}): PanelDescriptor {
+  return {
+    id: 'boundary',
+    get title() { return context.message('shell.panel.boundary.title') },
+    placement: 'rail',
+    allowedPlacements: ['dock', 'rail', 'bottom', 'floating', 'window'],
+    order: 40,
+    when: context.when,
+    component: () => <BoundaryPanel app={context.app} />,
+  }
 }

@@ -22,20 +22,14 @@ const initial: ModelSettingsState = {
 it('switches whole locations, preserves read-only category roots, removes registration without deleting files, and adds and edits folders on Storage pages', async () => {
   let state: ModelSettingsState = { ...structuredClone(initial),
     settings: { ...structuredClone(initial.settings), readFoldersWhileRunning: true } }
-  const connection: ComponentProps<typeof ModelSettings>['connection'] = {
-    principalGeneration: createCoreSignal(0),
-    fetchModelSettings: async () => state,
-    onMountsChanged: () => () => {},
-    setModelLocationEnabled: async (id, enabled) => {
+  const connection: ComponentProps<typeof ModelSettings>['connection'] = { principalGeneration: createCoreSignal(0), fetchModelSettings: async () => state, onMountsChanged: () => () => {}, api: { models: { projectLocation: async (id, enabled) => {
       state = { ...state, locations: state.locations.map((row) => row.id === id ? { ...row, enabled } : row) }
       return state
-    },
-    updateModelSettings: async (settings, revision) => {
+    }, saveSettings: async (settings, revision) => {
       expect(revision).toBe(state.revision)
       state = { ...state, settings, revision: 'next', locations: settings.locations.map((row) => ({ ...row, mounts: [`${row.id}-checkpoint`], active: false, enabled: true })), restartRequired: true }
       return state
-    },
-  }
+    } } } }
   const addFolder = vi.fn()
   const editFolder = vi.fn()
   const root = document.createElement('div'); document.body.append(root)
@@ -68,14 +62,10 @@ it('edits access explicitly, preserves the shared visibility, and ignores cancel
   let finishCapabilities!: (value: { nativeFolderChoice: boolean; reveal: boolean }) => void
   const capabilities = new Promise<{ nativeFolderChoice: boolean; reveal: boolean }>((resolve) => { finishCapabilities = resolve })
   window.dinksterDesktop = { fileCapabilities: () => capabilities, chooseDirectory: async () => selected }
-  const connection: ComponentProps<typeof ModelSettings>['connection'] = {
-    principalGeneration: createCoreSignal(0),
-    onMountsChanged: () => () => {}, fetchModelSettings: async () => state,
-    setModelLocationEnabled: vi.fn(), updateModelSettings: async (settings) => {
+  const connection: ComponentProps<typeof ModelSettings>['connection'] = { principalGeneration: createCoreSignal(0), onMountsChanged: () => () => {}, fetchModelSettings: async () => state, api: { models: { projectLocation: vi.fn(), saveSettings: async (settings) => {
       state = { ...state, settings, revision: 'second', locations: settings.locations.map((row) => ({ ...row, mounts: [row.id], enabled: true, active: true })) }
       return state
-    },
-  }
+    } } } }
   const root = document.createElement('div'); document.body.append(root)
   const dispose = render(() => <ModelSettings variant="storage" connection={connection} backendUrl="" editLocation="studio" />, root)
   const button = (text: string) => [...root.querySelectorAll<HTMLButtonElement>('button')].find((row) => row.textContent === text)!
@@ -114,11 +104,7 @@ it('keeps an open visibility choice across a refresh and refuses a stale edit wi
   let state = structuredClone(initial)
   const notify: (() => void)[] = []
   let saves = 0
-  const connection: ComponentProps<typeof ModelSettings>['connection'] = {
-    principalGeneration: createCoreSignal(0),
-    onMountsChanged: (callback) => { notify.push(callback); return () => {} }, fetchModelSettings: async () => state,
-    setModelLocationEnabled: vi.fn(), updateModelSettings: async () => { saves++; return state },
-  }
+  const connection: ComponentProps<typeof ModelSettings>['connection'] = { principalGeneration: createCoreSignal(0), onMountsChanged: (callback) => { notify.push(callback); return () => {} }, fetchModelSettings: async () => state, api: { models: { projectLocation: vi.fn(), saveSettings: async () => { saves++; return state } } } }
   const root = document.createElement('div'); document.body.append(root)
   const dispose = render(() => <ModelSettings connection={connection} />, root)
   try {
@@ -152,9 +138,7 @@ it('keeps an open visibility choice across a refresh and refuses a stale edit wi
 it('shows unavailable hidden selections and restores visibility only on explicit action', async () => {
   const hidden = { name: 'offline.safetensors', kind: 'model/checkpoint', identities: ['local-revision:opaque'] }
   let state = { ...initial, hiddenModels: [hidden] }
-  const connection = { principalGeneration: createCoreSignal(0), fetchModelSettings: async () => state, onMountsChanged: () => () => {},
-    updateModelSettings: vi.fn(), setModelLocationEnabled: vi.fn(),
-    unhideModel: async (identity: string) => { expect(identity).toBe(hidden.identities[0]); state = { ...state, hiddenModels: [] }; return state } }
+  const connection = { principalGeneration: createCoreSignal(0), fetchModelSettings: async () => state, onMountsChanged: () => () => {}, api: { models: { saveSettings: vi.fn(), projectLocation: vi.fn(), unhideModel: async (identity: string) => { expect(identity).toBe(hidden.identities[0]); state = { ...state, hiddenModels: [] }; return state } } } }
   const changed = vi.fn()
   const root = document.createElement('div'); document.body.append(root)
   const dispose = render(() => <ModelSettings connection={connection} visibilityConnection={connection} onChanged={changed} />, root)
@@ -171,8 +155,7 @@ it('shows unavailable hidden selections and restores visibility only on explicit
 it('discards pending unhide completion after changing engines', async () => {
   let finish!: (state: ModelSettingsState) => void
   const hidden = { name: 'first.safetensors', kind: 'model/checkpoint', identities: ['opaque'] }
-  const first = { principalGeneration: createCoreSignal(0), fetchModelSettings: async () => ({ ...initial, hiddenModels: [hidden] }), onMountsChanged: () => () => {},
-    updateModelSettings: vi.fn(), setModelLocationEnabled: vi.fn(), unhideModel: () => new Promise<ModelSettingsState>((resolve) => { finish = resolve }) }
+  const first = { principalGeneration: createCoreSignal(0), fetchModelSettings: async () => ({ ...initial, hiddenModels: [hidden] }), onMountsChanged: () => () => {}, api: { models: { saveSettings: vi.fn(), projectLocation: vi.fn(), unhideModel: () => new Promise<ModelSettingsState>((resolve) => { finish = resolve }) } } }
   const second = { ...first, fetchModelSettings: async () => ({ ...initial, project: 'other', hiddenModels: [{ ...hidden, name: 'second.safetensors' }] }) }
   const [connection, setConnection] = createSignal(first)
   const changed = vi.fn()
@@ -195,13 +178,7 @@ it('edits a Storage model folder with the Add form and keeps the stored name, ki
     { id: 'downloads', path: '/fast/downloads', mode: 'readwrite', visibility: 'default-on' },
   ] } }
   const writes: ModelSettingsState['settings'][] = []
-  const connection: ComponentProps<typeof ModelSettings>['connection'] = {
-    principalGeneration: createCoreSignal(0),
-    fetchModelSettings: async () => stored,
-    onMountsChanged: () => () => {},
-    setModelLocationEnabled: vi.fn(),
-    updateModelSettings: async (next) => { writes.push(next); return { ...stored, settings: next, revision: 'second' } },
-  }
+  const connection: ComponentProps<typeof ModelSettings>['connection'] = { principalGeneration: createCoreSignal(0), fetchModelSettings: async () => stored, onMountsChanged: () => () => {}, api: { models: { projectLocation: vi.fn(), saveSettings: async (next) => { writes.push(next); return { ...stored, settings: next, revision: 'second' } } } } }
   vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({ places: [] }))
   const cancel = vi.fn()
   const root = document.createElement('div'); document.body.append(root)
@@ -240,14 +217,7 @@ it('reads a folder before adding it: names what it holds, asks what the files ar
   }
   let state: ModelSettingsState = { ...structuredClone(initial), changesNeedRestart: false }
   const writes: ModelSettingsState['settings'][] = []
-  const connection: ComponentProps<typeof ModelSettings>['connection'] = {
-    principalGeneration: createCoreSignal(0),
-    fetchModelSettings: async () => state,
-    onMountsChanged: () => () => {},
-    setModelLocationEnabled: vi.fn(),
-    updateModelSettings: async (next) => { writes.push(next); return { ...state, settings: next, revision: 'second' } },
-    inspectModelFolder: async (path) => ({ path, knownKinds: known, children: folders[path]! }),
-  }
+  const connection: ComponentProps<typeof ModelSettings>['connection'] = { principalGeneration: createCoreSignal(0), fetchModelSettings: async () => state, onMountsChanged: () => () => {}, api: { models: { projectLocation: vi.fn(), saveSettings: async (next) => { writes.push(next); return { ...state, settings: next, revision: 'second' } }, inspectLocation: async (path) => ({ path, knownKinds: known, children: folders[path]! }) } } }
   const changed = vi.fn()
   const root = document.createElement('div'); document.body.append(root)
   const dispose = render(() => <ModelSettings variant="storage" connection={connection} onChanged={changed} />, root)
@@ -289,13 +259,7 @@ it('shows known model preferences on another page while rechecking, but never fo
   let finish!: (state: ModelSettingsState) => void
   let reject!: (cause: Error) => void
   const known = { ...initial, settings: { ...initial.settings, readFoldersWhileRunning: true } }
-  const connection = {
-    principalGeneration: createCoreSignal(0),
-    fetchModelSettings: vi.fn().mockResolvedValueOnce(known).mockImplementation(() => new Promise<ModelSettingsState>((resolve, fail) => { finish = resolve; reject = fail })),
-    onMountsChanged: () => () => {}, updateModelSettings: vi.fn(), setModelLocationEnabled: vi.fn(),
-    fetchLibraryStorage: async () => ({ temporaryBytes: 37, adoptedBytes: 211, vaultBytes: 0, reclaimableBytes: 0, limitBytes: null, collectionEnabled: true, blocked: [], policyAvailable: true }),
-    updateLibraryStorageLimit: vi.fn(), clearLibraryStorage: vi.fn(),
-  }
+  const connection = { principalGeneration: createCoreSignal(0), fetchModelSettings: vi.fn().mockResolvedValueOnce(known).mockImplementation(() => new Promise<ModelSettingsState>((resolve, fail) => { finish = resolve; reject = fail })), onMountsChanged: () => () => {}, api: { models: { saveSettings: vi.fn(), projectLocation: vi.fn() }, storageCleanup: { status: async () => ({ temporaryBytes: 37, adoptedBytes: 211, vaultBytes: 0, reclaimableBytes: 0, limitBytes: null, collectionEnabled: true, blocked: [], policyAvailable: true }), policy: vi.fn(), clear: vi.fn() } } }
   const [storage, setStorage] = createSignal(false)
   const root = document.createElement('div'); document.body.append(root)
   const dispose = render(() => <Show when={storage()} fallback={<ModelSettings connection={connection} />}><LibraryStorageSettings connection={connection} /></Show>, root)
@@ -330,7 +294,7 @@ it('shows known model preferences on another page while rechecking, but never fo
 
 it('discards an old server response after changing connections', async () => {
   let finish!: (state: ModelSettingsState) => void
-  const first: ComponentProps<typeof ModelSettings>['connection'] = { principalGeneration: createCoreSignal(0), fetchModelSettings: () => new Promise((resolve) => { finish = resolve }), onMountsChanged: () => () => {}, updateModelSettings: vi.fn(), setModelLocationEnabled: vi.fn() }
+  const first: ComponentProps<typeof ModelSettings>['connection'] = { principalGeneration: createCoreSignal(0), fetchModelSettings: () => new Promise((resolve) => { finish = resolve }), onMountsChanged: () => () => {}, api: { models: { saveSettings: vi.fn(), projectLocation: vi.fn() } } }
   const second = { ...first, fetchModelSettings: async () => ({ ...initial, project: 'second', locations: [], settings: { ...initial.settings, locations: [] } }) }
   const [connection, setConnection] = createSignal(first)
   const root = document.createElement('div'); document.body.append(root)

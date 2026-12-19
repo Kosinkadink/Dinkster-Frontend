@@ -4,8 +4,8 @@ import { expect, nativeTest as test, waitForWorkspaceReady, type Page, type Rout
 
 const proofDir = process.env.DINKSTER_MEDIA_PROOF_DIR ?? '/tmp/dinkster-media-proof'
 const fixtureDir = resolve(import.meta.dirname, '../fixtures/media-overlay')
-const mp4 = readFileSync(resolve(fixtureDir, 'with_metadata.mp4'))
-const webm = readFileSync(resolve(fixtureDir, 'with_metadata.webm'))
+const mp4 = readFileSync(resolve(fixtureDir, 'supported-audio-video.mp4'))
+const webm = readFileSync(resolve(fixtureDir, 'visible-2s.webm'))
 const png = readFileSync(resolve(fixtureDir, 'with_metadata.png'))
 const previewCaptionHeight = 22
 
@@ -49,7 +49,7 @@ async function mockBackend(page: Page): Promise<void> {
   await page.route('/api/nodes*', (route) => route.fulfill({ json: {
     schemaVersion: 1,
     epoch: 1,
-    dinkster: { version: '31658bf8-proof', schemaWire: 2 },
+    dinkster: { uploadLimits: null, version: '31658bf8-proof', schemaWire: 2 },
     nodes: {},
   } }))
   await page.route('/api/assets/**', (route) => route.fulfill({
@@ -418,33 +418,67 @@ test('refused video renditions show plain wording with or without a poster while
   await expect(preview).not.toContainText(reason)
   await expect(preview).not.toContainText('This video could not be played.')
   await expect(preview.locator('video')).toHaveCount(0)
-  await page.route(`**/api/assets/${encodeURIComponent(`blake3:${'d'.repeat(64)}`)}`, (route) =>
-    route.fulfill({ contentType: 'video/webm', body: webm }))
+  let savedPoster = png
+  for (const [digit, playable, poster] of [['d', true, true], ['e', false, true], ['f', false, false]] as const) {
+    const digest = `blake3:${digit.repeat(64)}`
+    const name = `${playable ? 'playable' : 'unplayable'}-original-${poster ? 'poster' : 'no-poster'}.webm`
+    const bytes = playable ? silent : Buffer.from('This original is not a video')
+    // The original and its fallback have independent capabilities. No catch-all media response can make the fallback playable.
+    await page.route(`**/api/assets/${encodeURIComponent(digest)}**`, (route) => {
+      const path = new URL(route.request().url()).pathname
+      if (path.endsWith('/video')) return route.fulfill({ status: 406, json: { error: 'rendition_unavailable', message: reason } })
+      if (path.endsWith('/thumbnail')) return poster
+        ? route.fulfill({ contentType: 'image/png', body: savedPoster })
+        : route.fulfill({ status: 404, body: 'No poster' })
+      return route.fulfill({ contentType: 'video/webm', body: bytes })
+    })
+    await page.evaluate(({ digest, name, size }) => {
+      const store = window.__dinksterTest!.app.store as unknown as Pick<import('@dinkster/client').ExecutionStore, 'executions' | 'hydrateArtifacts'>
+      const execution = [...store.executions.get().values()][0]!
+      store.hydrateArtifacts(execution.ref, [...execution.artifacts.filter((file) => file.nodeId !== 'mp4'), {
+        nodeId: 'mp4', digest, name, size, mediaType: 'video/webm', virtualPath: `output/${name}`,
+      }])
+    }, { digest, name, size: bytes.length })
+    const originalViewer = page.getByTestId('output-viewer')
+    for (const surface of [preview, originalViewer]) {
+      if (surface === originalViewer) await preview.getByRole('button', { name: 'Open video', exact: true }).click()
+      if (playable) {
+        const video = surface.locator('video')
+        await expect(video).toHaveJSProperty('videoWidth', 320)
+        await expect(video).toHaveJSProperty('duration', 2)
+        await surface.getByRole('button', { name: 'Play video', exact: true }).click()
+        await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.currentTime)).toBeGreaterThan(0.1)
+        await surface.getByRole('button', { name: 'Pause video', exact: true }).click()
+        savedPoster = Buffer.from(await video.evaluate((element: HTMLVideoElement) => {
+          const canvas = document.createElement('canvas')
+          canvas.width = element.videoWidth; canvas.height = element.videoHeight
+          canvas.getContext('2d')!.drawImage(element, 0, 0)
+          return canvas.toDataURL('image/png').split(',')[1]!
+        }), 'base64')
+        await expect(surface).not.toContainText(notice)
+      } else {
+        await expect(surface).toContainText(poster ? stillFrame : notice)
+        if (poster) await expect(surface.locator('.video-preview-picture img, .video-preview-picture canvas')).toBeVisible()
+        else await expect(surface.locator('.video-preview-picture img, .video-preview-picture canvas')).toHaveCount(0)
+        await expect(surface.locator('video')).toHaveCount(0)
+        await expect(surface).not.toContainText('Browser preview only')
+      }
+      await surface.hover()
+      const originalDownload = page.waitForEvent('download')
+      await surface.locator(`a[download="${name}"]`).click()
+      const savedOriginal = await originalDownload
+      expect(savedOriginal.suggestedFilename()).toBe(name)
+      expect(readFileSync((await savedOriginal.path())!)).toEqual(bytes)
+      await page.screenshot({ path: testInfo.outputPath(`${name}-${surface === preview ? 'node' : 'viewer'}-dark.png`), animations: 'disabled' })
+    }
+    await page.keyboard.press('Escape')
+    await expect(originalViewer).toHaveCount(0)
+  }
   await page.evaluate(() => {
     const store = window.__dinksterTest!.app.store as unknown as Pick<import('@dinkster/client').ExecutionStore, 'executions' | 'hydrateArtifacts'>
     const execution = [...store.executions.get().values()][0]!
-    store.hydrateArtifacts(execution.ref, [...execution.artifacts, {
-      nodeId: 'mp4', digest: `blake3:${'d'.repeat(64)}`, name: 'refused-original.webm',
-      size: 4043, mediaType: 'video/webm', virtualPath: 'output/refused-original.webm',
-    }])
+    store.hydrateArtifacts(execution.ref, execution.artifacts.filter((file) => file.nodeId !== 'mp4'))
   })
-  const original = preview.locator('a[download="refused-original.webm"]')
-  await expect(original).toHaveCount(1)
-  await preview.hover()
-  const originalDownload = page.waitForEvent('download')
-  await original.click()
-  const savedOriginal = await originalDownload
-  expect(savedOriginal.suggestedFilename()).toBe('refused-original.webm')
-  expect(readFileSync((await savedOriginal.path())!)).toEqual(webm)
-  await page.screenshot({ path: testInfo.outputPath('refused-video-node-dark.png'), animations: 'disabled' })
-  await preview.getByRole('button', { name: 'Open video', exact: true }).click()
-  const originalViewer = page.getByTestId('output-viewer')
-  await expect(originalViewer).toContainText(stillFrame)
-  await expect(originalViewer.locator('video')).toHaveCount(0)
-  await expect(originalViewer.locator('a[download="refused-original.webm"]')).toBeVisible()
-  await page.screenshot({ path: testInfo.outputPath('refused-original-viewer-dark.png'), animations: 'disabled' })
-  await page.keyboard.press('Escape')
-  await expect(originalViewer).toHaveCount(0)
   await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.dispatch({
     command: 'previews.expose', params: { graphId: 'g0', nodeId: 'mp4' },
   }))
@@ -874,7 +908,7 @@ test('Open on a node video or sound and a Runs press on a saved video or sound o
   expect(popups).toEqual([])
 })
 
-test('saved execution video values use bounded renditions and shared host controls', async ({ page }, testInfo) => {
+test('saved execution videos play their owning files with shared host controls', async ({ page }, testInfo) => {
   await page.evaluate(() => window.__dinksterTest!.app.settings.set('execution.videoAutoplay', false))
   await installMediaProof(page)
   await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.dispatch({
@@ -889,7 +923,7 @@ test('saved execution video values use bounded renditions and shared host contro
   await expect(savedVideo).toHaveAttribute('preload', 'metadata')
   await expect(savedControls.getByRole('button', { name: 'Play video' })).toBeVisible()
   await savedOverlay.hover()
-  await expect(savedOverlay.locator('.node-output-heading-download')).toHaveAttribute('download', 'preview.mp4')
+  await expect(savedOverlay.locator('.node-output-heading-download')).toHaveAttribute('download', 'saved-result.mp4')
   await expect(savedControls.getByRole('button', { name: 'Next video' })).toHaveCount(0)
   await expect.poll(() => savedVideo.evaluate((node: HTMLVideoElement) => node.duration)).toBeGreaterThan(0)
   await page.getByRole('button', { name: 'Hide minimap' }).click()
@@ -1288,7 +1322,7 @@ test('output pager cap retains focused, selected, and open-viewer roots without 
 
 test('editors and media stay usable until the configured node details cutoff', async ({ page }, info) => {
   await page.route('**/api/mounts', (route) => route.fulfill({ json: {
-    activeOutputMount: 'output', mounts: [{ id: 'output', mode: 'readwrite', state: 'ready' }],
+    mountChangesAllowed: false, activeOutputMount: 'output', mounts: [{ id: 'output', mode: 'readwrite', state: 'ready' }],
   } }))
   await page.route('**/api/models/settings?*', (route) => route.fulfill({ json: {
     settings: { version: 1, downloadLocation: null, locations: [] },

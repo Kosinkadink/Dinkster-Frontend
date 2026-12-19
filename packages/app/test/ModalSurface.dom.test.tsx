@@ -3,13 +3,13 @@
 import { createSignal, Show } from 'solid-js'
 import { render } from 'solid-js/web'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { buildDinksterRegistry, DinksterConnection, RequestFailure } from '@dinkster/client'
+import { admitUpload, buildDinksterRegistry, DinksterConnection, RequestFailure, uploadAdmission, type UploadLimits } from '@dinkster/client'
 import { asConnectionId, createSignal as createCoreSignal, DINKSTER_SCHEMA_WIRE_VERSION, setLocale, type NodeSchema, type Signal } from '@dinkster/core'
 import type { AppState, Tab } from '../src/app-state.js'
-import { focusOnArrival, ModalSurface } from '../src/ModalSurface.js'
+import { focusOnArrival, ProductModalSurface as ModalSurface } from '@dinkster/ui'
 import { WidgetEditor, type WidgetEditorState } from '../src/WidgetEditor.js'
 import { createAssetFieldImports } from '../src/asset-field-imports.js'
-import { createWorkflowApp } from './fixtures/workflow-app.js'
+import { createWorkflowApp, shortcutApp } from './fixtures/workflow-app.js'
 import { importLitegraph } from '@dinkster/core'
 
 /** No model downloads, for the fake apps below. */
@@ -17,6 +17,7 @@ const noDownloads = () => ({ get: () => [], subscribe: () => () => {} })
 
 const assetLocationMethods = {
   principalGeneration: createCoreSignal(0),
+  uploadLimits: createCoreSignal<UploadLimits>(undefined),
   assetUrl: (digest: string) => `/api/assets/${encodeURIComponent(digest)}`,
   fetchAssetLocations: async () => [],
   fetchAssetLocationDetails: async () => [],
@@ -148,8 +149,8 @@ function mountWidget(ed: WidgetEditorState) {
   const [viewport, setViewport] = createSignal({ x: 0, y: 0, scale: 1 })
   const app = {
     backendsTick: createCoreSignal(0),
-    commands: { get: (id: string) => id === 'workflow.queue' ? queue : undefined },
-    modelDownloadJobsFor: noDownloads, backendForTab: () => ({
+    ...shortcutApp(queue.run),
+    modelDownloads: { modelDownloadJobsFor: noDownloads }, backendForTab: () => ({
       protocol: 'v1',
       scopedClient: {
         query: vi.fn().mockResolvedValue({
@@ -205,9 +206,9 @@ describe('ModalSurface', () => {
           }))
         },
       })
-      Object.assign(connection, assetLocationMethods)
+      Object.assign(connection, { ...assetLocationMethods, uploadLimits: connection.uploadLimits })
       const dispatchTo = vi.fn()
-      const app = { modelDownloadJobsFor: noDownloads, backendForTab: () => ({ protocol: 'dinkster', connection }), registryForTab: () => undefined,
+      const app = { modelDownloads: { modelDownloadJobsFor: noDownloads }, backendForTab: () => ({ protocol: 'dinkster', connection }), registryForTab: () => undefined,
         backends: createCoreSignal([{ protocol: 'dinkster', connection }]),
         workflowAssetReader: () => ({ key: 'fixture', current: () => true, read: async <T,>(consume: () => Promise<T>) => consume() }),
         dispatchEditTo: dispatchTo } as unknown as AppState
@@ -372,7 +373,7 @@ describe('ASSET widget modal integration', () => {
     Object.assign(connection, { status: createCoreSignal('connected' as const) })
     const dispatchTo = vi.fn()
     const backend = { protocol: 'dinkster', id: 'native', connection }
-    const app = { modelDownloadJobsFor: noDownloads, backendForTab: () => backend, retainPickerAssets: vi.fn().mockResolvedValue(undefined), dispatchEditTo: dispatchTo, widgetRegistry: { kind: () => undefined } } as unknown as AppState
+    const app = { modelDownloads: { modelDownloadJobsFor: noDownloads }, backendForTab: () => backend, retainPickerAssets: vi.fn().mockResolvedValue(undefined), dispatchEditTo: dispatchTo, widgetRegistry: { kind: () => undefined } } as unknown as AppState
     const ed: WidgetEditorState = {
       ...widgetState('ASSET', { accept: ['image/png'] }, null),
       spec: { widgetType: 'ASSET', kind: 'media/image', options: { accept: ['image/png'] } },
@@ -475,7 +476,7 @@ describe('ASSET widget modal integration', () => {
     const backend = { protocol: 'dinkster', id: 'native', connection }
     const retainPickerAssets = vi.fn().mockResolvedValue(undefined)
     const app = {
-      modelDownloadJobsFor: noDownloads, backendForTab: () => backend,
+      modelDownloads: { modelDownloadJobsFor: noDownloads }, backendForTab: () => backend,
       retainPickerAssets,
       dispatchEditTo: dispatchTo,
       widgetRegistry: { kind: () => undefined },
@@ -568,14 +569,11 @@ describe('ASSET widget modal integration', () => {
       Object.assign(mounted.connection, {
         fetchMountSettings: async () => ({ mounts: [imports], mountChangesAllowed: false }),
         fetchMountLocations: async () => ({ mounts: [imports], activeMounts: [imports], importMount: 'imports' }),
-      })
-      const registry = buildDinksterRegistry(asConnectionId('native'), {
-        schemaVersion: DINKSTER_SCHEMA_WIRE_VERSION, nodes: {}, dinkster: { uploadLimits: {
+        uploadLimits: createCoreSignal<UploadLimits>({
           generic: 7 * 1024 * 1024, 'media/image': 9 * 1024 * 1024, 'media/audio': 12 * 1024 * 1024,
           'media/video': 18 * 1024 * 1024, 'media/model3d': 5 * 1024 * 1024, 'data/latent': 15 * 1024 * 1024,
-        } },
+        }),
       })
-      Object.assign(mounted.app, { registryForTab: () => registry })
       const dispose = render(() => <WidgetEditor app={prepareAssetEditorApp(mounted.app, mounted.ed)} ed={mounted.ed}
         viewport={() => ({ x: 0, y: 0, scale: 1 })} onClose={mounted.close} />, mounted.root)
       try {
@@ -589,6 +587,26 @@ describe('ASSET widget modal integration', () => {
         expect(mounted.dispatchTo).not.toHaveBeenCalled()
       } finally { dispose(); delete window.dinksterDesktop }
     }
+  })
+
+  it('follows the live catalog while the chooser is open', async () => {
+    const mounted = catalogAssetEditor('file/binary', undefined, null, false)
+    const limits = createCoreSignal<UploadLimits>(undefined)
+    Object.assign(mounted.connection, { uploadLimits: limits })
+    const dispose = render(() => <WidgetEditor app={prepareAssetEditorApp(mounted.app, mounted.ed)} ed={mounted.ed}
+      viewport={() => ({ x: 0, y: 0, scale: 1 })} onClose={mounted.close} />, mounted.root)
+    const trigger = () => mounted.root.querySelector('[data-testid="asset-upload-trigger"]')
+    const input = () => mounted.root.querySelector<HTMLInputElement>('input[type="file"]')!
+    try {
+      await vi.waitFor(() => expect(trigger()?.textContent).toBe('Upload'))
+      expect(input().disabled).toBe(false)
+      limits.set(false)
+      await vi.waitFor(() => expect(trigger()).toBeNull())
+      expect(input().disabled).toBe(true)
+      limits.set({ generic: 1024 })
+      await vi.waitFor(() => expect(trigger()?.textContent).toBe('Upload'))
+      expect(input().disabled).toBe(false)
+    } finally { dispose() }
   })
 
   it('names the held file under the grid before its page has loaded', async () => {
@@ -963,7 +981,7 @@ describe('ASSET widget modal integration', () => {
           })))
         } else {
           if (scenario === 'disconnected' || scenario === 'disposed')
-            await vi.waitFor(() => expect(root.querySelector('.asset-chooser-files')?.textContent).toBe('The backend is not connected.'))
+            await vi.waitFor(() => expect(root.querySelector('.asset-chooser-files')?.textContent).toBe('The engine is not connected.'))
           else expect(root.querySelector('[data-testid="asset-error"]')?.textContent)
               .toContain('The edit was not accepted. Retry or cancel to keep the stored value.')
           expect(dispatch).not.toHaveBeenCalled()
@@ -1151,7 +1169,7 @@ describe('ASSET widget modal integration', () => {
     const backend = { protocol: 'dinkster', id: 'native', connection, scopedClient: { remoteChoiceAuthority: () => 0 } }
     const app = {
       backendsTick: createCoreSignal(0),
-      modelDownloadJobsFor: noDownloads, backendForTab: () => backend,
+      modelDownloads: { modelDownloadJobsFor: noDownloads }, backendForTab: () => backend,
       retainPickerAssets: vi.fn().mockResolvedValue(undefined),
       dispatchEditTo: dispatchTo,
       widgetRegistry: { kind: () => undefined },
@@ -1206,7 +1224,7 @@ describe('ASSET widget modal integration', () => {
     const backend = { protocol: 'dinkster', id: 'native', connection, scopedClient: { remoteChoiceAuthority: () => 0 } }
     const app = {
       backendsTick: createCoreSignal(0),
-      modelDownloadJobsFor: noDownloads, backendForTab: () => backend,
+      modelDownloads: { modelDownloadJobsFor: noDownloads }, backendForTab: () => backend,
       retainPickerAssets: mounted.retainPickerAssets,
       dispatchEditTo: mounted.dispatchTo, widgetRegistry: { kind: () => undefined },
     } as unknown as AppState
@@ -1317,7 +1335,7 @@ describe('ASSET widget modal integration', () => {
     mounted.connection.guessAssets.mockRejectedValue(new RequestFailure('POST', '/api/assets/guess', 503, 'backend unavailable'))
     mounted.root.querySelector<HTMLButtonElement>('[data-testid="asset-retry-match"]')!.click()
     await new Promise<void>((resolve) => queueMicrotask(resolve))
-    expect(mounted.root.querySelector('[data-testid="asset-match-error"]')!.textContent).toContain('backend unavailable')
+    expect(mounted.root.querySelector('[data-testid="asset-match-error"]')!.textContent).toBe('The engine reported an error.')
     const dialog = mounted.root.querySelector<HTMLDialogElement>('[data-modal="widget-asset"]')!
     dialog.dispatchEvent(new Event('cancel', { cancelable: true }))
     dialog.dispatchEvent(new Event('close'))
@@ -1358,7 +1376,7 @@ describe('ASSET widget modal integration', () => {
       uploadNamedAsset,
     }, registry: { listCollections: () => [] } }
     const app = {
-      modelDownloadJobsFor: noDownloads, backendForTab: () => backend,
+      modelDownloads: { modelDownloadJobsFor: noDownloads }, backendForTab: () => backend,
       retainPickerAssets: vi.fn().mockResolvedValue(undefined),
       dispatchEditTo: dispatchTo,
       widgetRegistry: { kind: () => undefined },
@@ -1466,7 +1484,7 @@ describe('ASSET widget modal integration', () => {
     }
     const app = {
       retainPickerAssets: vi.fn().mockResolvedValue(undefined),
-      modelDownloadJobsFor: noDownloads, backendForTab: vi.fn().mockReturnValue({
+      modelDownloads: { modelDownloadJobsFor: noDownloads }, backendForTab: vi.fn().mockReturnValue({
         protocol: 'dinkster',
         id: 'native',
         connection: {
@@ -1540,10 +1558,14 @@ describe('ASSET widget modal integration', () => {
     const digest = `blake3:${'e'.repeat(64)}`
     const createObjectUrl = vi.spyOn(URL, 'createObjectURL').mockReturnValueOnce('blob:video-preview').mockReturnValue('blob:video-rendition')
     const fetch = globalThis.fetch
+    const original = vi.fn(() => new Response(new Uint8Array([0, 1, 2, 3])))
     vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
       const url = new URL(String(input), 'http://localhost')
+      if (url.pathname === assetLocationMethods.assetUrl(digest)) return Promise.resolve(original())
+      if (url.pathname.endsWith('/thumbnail')) return Promise.resolve(new Response(null, { status: 404 }))
       if (!url.pathname.endsWith('/video')) return fetch(input, init)
       const selector = url.searchParams.get('frame')
+      if (selector === '0') return Promise.resolve(new Response(null, { status: 404 }))
       if (selector !== null) {
         const index = selector.endsWith('s') ? Math.floor(Number(selector.slice(0, -1)) * 24) : Number(selector)
         return Promise.resolve(new Response(new Uint8Array([4, 5, 6]), { headers: {
@@ -1570,7 +1592,7 @@ describe('ASSET widget modal integration', () => {
         listMounts: vi.fn().mockResolvedValue([]),
       }, fileFacts: { ensure: vi.fn().mockResolvedValue(undefined), read: () => ({ fps: 24, frames: 48, duration: 2 }) } }
     const app = {
-      modelDownloadJobsFor: noDownloads, backendForTab: () => backend,
+      modelDownloads: { modelDownloadJobsFor: noDownloads }, backendForTab: () => backend,
       retainPickerAssets: vi.fn().mockResolvedValue({ key: 'fixture', current: () => true, read: async <T,>(consume: () => Promise<T>) => consume() }),
       dispatchEditTo: vi.fn(),
       widgetRegistry: { kind: () => undefined },
@@ -1578,6 +1600,11 @@ describe('ASSET widget modal integration', () => {
     const unmount = render(() => <WidgetEditor app={prepareAssetEditorApp(app, ed)} ed={ed} viewport={() => ({ x: 0, y: 0, scale: 1 })} onClose={() => {}} />, root)
     await vi.waitFor(() => expect(root.querySelector('[data-testid="asset-video-preview"]')).not.toBeNull())
 
+    expect(backend.connection.fetchAssetBlob).not.toHaveBeenCalled()
+    expect(original).not.toHaveBeenCalled()
+    root.querySelector<HTMLButtonElement>('[aria-label="Play video"]')!.click()
+    await vi.waitFor(() => expect(root.querySelector('[data-testid="asset-video-preview"] video')).not.toBeNull())
+    expect(original).toHaveBeenCalledOnce()
     const video = root.querySelector<HTMLVideoElement>('[data-testid="asset-video-preview"] video')!
     expect(video).not.toBeNull()
     expect(video.controls).toBe(false)
@@ -1588,6 +1615,7 @@ describe('ASSET widget modal integration', () => {
     expect(play).not.toHaveBeenCalled()
     Object.defineProperties(video, { videoWidth: { configurable: true, value: 317 }, videoHeight: { configurable: true, value: 181 } })
     video.dispatchEvent(new Event('loadedmetadata'))
+    expect(play).toHaveBeenCalledOnce()
     expect(root.querySelector('[data-testid="asset-picked-fact"]')?.textContent).toContain('317')
     expect(root.querySelector('[data-testid="asset-picked-fact"]')?.textContent).toContain('181')
     Object.defineProperty(video, 'duration', { configurable: true, value: Infinity })
@@ -1624,7 +1652,7 @@ describe('ASSET widget modal integration', () => {
     expect(video.currentTime).toBeCloseTo(0.7)
     root.querySelector<HTMLButtonElement>('[aria-label="Pause video"]')!.click()
     video.dispatchEvent(new Event('error'))
-    expect(root.querySelector('[data-testid="asset-video-preview"] [role="alert"]')?.textContent).toBe('This video could not be played.')
+    expect(root.querySelector('[data-testid="asset-video-preview"]')?.textContent).toContain('The preview cannot play this video.')
     expect(root.querySelector('.video-preview-controls, video')).toBeNull()
     unmount()
     expect(revokeObjectUrl).toHaveBeenCalledWith('blob:video-preview')
@@ -1654,7 +1682,7 @@ describe('ASSET widget modal integration', () => {
         listMounts: vi.fn().mockResolvedValue([]),
       } }
     const app = {
-      modelDownloadJobsFor: noDownloads, backendForTab: () => backend,
+      modelDownloads: { modelDownloadJobsFor: noDownloads }, backendForTab: () => backend,
       retainPickerAssets: vi.fn().mockResolvedValue({ key: 'fixture', current: () => true, read: async <T,>(consume: () => Promise<T>) => consume() }),
       dispatchEditTo: vi.fn(),
       widgetRegistry: { kind: () => undefined },
@@ -1674,12 +1702,10 @@ describe('ASSET widget modal integration', () => {
   })
 
   it.each([
-    { transport: 'stream', policy: undefined, label: '1 GB per file', maximum: 1024 * 1024 * 1024 },
-    { transport: 'stream', policy: undefined, label: '1 GB per file', maximum: 1024 * 1024 * 1024, multi: true },
+    { transport: 'stream', policy: null, label: undefined, maximum: undefined, multi: true },
     { transport: 'stream', policy: null, label: undefined, maximum: undefined },
     { transport: 'stream', policy: { generic: 1024, 'media/image': 2048, 'media/audio': 4096, 'media/video': 32 * 1024 * 1024, 'media/model3d': 8192, 'data/latent': 16384 }, label: '32 MB per file', maximum: 32 * 1024 * 1024 },
     { transport: 'native', policy: null, label: undefined, maximum: undefined },
-    { transport: 'native', policy: undefined, label: '1 GB per file', maximum: 1024 * 1024 * 1024 },
     { transport: 'native', policy: { generic: 1024, 'media/image': 2048, 'media/audio': 4096, 'media/video': 32 * 1024 * 1024, 'media/model3d': 8192, 'data/latent': 16384 }, label: '32 MB per file', maximum: 32 * 1024 * 1024 },
     { transport: 'refused', policy: null, label: undefined, maximum: undefined },
     { transport: 'refused', policy: { generic: 1024, 'media/image': 2048, 'media/audio': 4096, 'media/video': 32 * 1024 * 1024, 'media/model3d': 8192, 'data/latent': 16384 }, label: '32 MB per file', maximum: 32 * 1024 * 1024 },
@@ -1698,9 +1724,11 @@ describe('ASSET widget modal integration', () => {
       virtualPath: '',
     }
     let resolveUpload!: (value: typeof canonical) => void
-    const uploadMediaAsset = vi.fn<(file: File, options: unknown) => Promise<typeof canonical>>(
-      () => new Promise<typeof canonical>((resolve) => { resolveUpload = resolve }),
-    )
+    // Like the connection, refuse what the live limits do not admit before sending.
+    const uploadMediaAsset = vi.fn<(file: File, options: unknown) => Promise<typeof canonical>>((file) => {
+      admitUpload(uploadAdmission(policy, 'media/video'), 'media/video', file.size)
+      return new Promise<typeof canonical>((resolve) => { resolveUpload = resolve })
+    })
     const createObjectUrl = vi.spyOn(URL, 'createObjectURL').mockImplementation((blob) =>
       blob instanceof File ? 'blob:video-upload' : 'blob:downloaded-preview')
     const revokeObjectUrl = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
@@ -1720,9 +1748,8 @@ describe('ASSET widget modal integration', () => {
       initial: null,
     }
     const registry = buildDinksterRegistry(asConnectionId('native'), {
-      schemaVersion: DINKSTER_SCHEMA_WIRE_VERSION,
       nodes: {},
-      dinkster: { ...(policy !== undefined ? { uploadLimits: policy } : {}) },
+      dinkster: { version: 'test', schemaWire: DINKSTER_SCHEMA_WIRE_VERSION },
     })
     const importFile = vi.fn(async () => {
       if (transport === 'error') throw new Error('/private/source.webm')
@@ -1738,10 +1765,11 @@ describe('ASSET widget modal integration', () => {
     const imports = { id: 'imports', path: '/studio/imports', mode: 'readwrite', state: 'ready' }
     const app = {
       retainPickerAssets: vi.fn().mockResolvedValue(undefined),
-      modelDownloadJobsFor: noDownloads, backendForTab: vi.fn().mockReturnValue({ protocol: 'dinkster', id: 'native', connection: {
+      modelDownloads: { modelDownloadJobsFor: noDownloads }, backendForTab: vi.fn().mockReturnValue({ protocol: 'dinkster', id: 'native', connection: {
         ...assetLocationMethods,
         fetchMountSettings: async () => ({ mounts: [imports], mountChangesAllowed: false }),
         fetchMountLocations: async () => ({ mounts: [imports], activeMounts: [imports], importMount: 'imports' }),
+        uploadLimits: createCoreSignal<UploadLimits>(policy),
         uploadMediaAsset,
         fetchAssetBlob: async () => new Blob([new Uint8Array([1, 2, 3])]),
         listMounts: vi.fn().mockResolvedValue([]),
@@ -1762,14 +1790,14 @@ describe('ASSET widget modal integration', () => {
     expect(uploadMediaAsset).not.toHaveBeenCalled()
 
     if (maximum !== undefined && transport !== 'native') {
-      for (const [size, sizeLabel] of [[maximum + 1, maximum === 1024 ** 3 ? '1 GB' : '32 MB'], [Math.ceil(3.2 * 1024 ** 3), '3.2 GB']] as const) {
+      for (const [size, sizeLabel] of [[maximum + 1, '32 MB'], [Math.ceil(3.2 * 1024 ** 3), '3.2 GB']] as const) {
         const oversized = new File(['video'], 'too-large.webm', { type: 'video/webm' })
         Object.defineProperty(oversized, 'size', { configurable: true, value: size })
         Object.defineProperty(input, 'files', { configurable: true, value: [oversized] })
         input.dispatchEvent(new Event('change', { bubbles: true }))
         await vi.waitFor(() => expect(root.querySelector('[data-testid="asset-error"]')?.textContent).toContain(`too-large.webm is ${sizeLabel}. This engine takes videos up to ${label!.replace(' per file', '')}. Its owner can turn on No upload size limit.`))
-        expect(uploadMediaAsset).not.toHaveBeenCalled()
       }
+      uploadMediaAsset.mockClear()
     }
 
     const file = new File(['webm bytes'], 'large.webm', { type: 'video/webm' })
@@ -1836,7 +1864,7 @@ describe('registered interactive widget expanded-editor integration', () => {
       assetUrl: (digest: string) => `/api/assets/${encodeURIComponent(digest)}`,
       listMounts: async () => [{ id: 'input', mode: 'read', state: 'ready', kind: 'media/image' }],
     } }
-    const app = { modelDownloadJobsFor: noDownloads, backendForTab: () => backend, dispatchEditTo: vi.fn(),
+    const app = { modelDownloads: { modelDownloadJobsFor: noDownloads }, backendForTab: () => backend, dispatchEditTo: vi.fn(),
       workflowAssetReader: () => ({ key: 'fixture', current: () => true, read: async <T,>(consume: () => Promise<T>) => consume() }),
       retainPickerAssets: vi.fn().mockResolvedValue({ key: 'fixture', current: () => true, read: async <T,>(consume: () => Promise<T>) => consume() }),
       widgetRegistry: { kind: () => undefined } } as unknown as AppState

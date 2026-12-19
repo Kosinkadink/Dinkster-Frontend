@@ -1,7 +1,9 @@
-import { initialValuesOf, graphAtInstancePath, type AssetRef, type CommandInvocation, type Json, type JsonObject, type NodeSchema, type WorkflowDocument, inputsOf, type InputSpec } from '@dinkster/core'
+import { initialValuesOf, graphAtInstancePath, type AssetRef, type CommandInvocation, type Json, type JsonObject, type MessageParams, type NodeSchema, type WorkflowDocument, inputsOf, type InputSpec, widgetValueOf } from '@dinkster/core'
 import { readLatentMetadata, type LatentMetadata } from './latent-metadata.js'
 import { mediaAcceptsFile } from './asset-browser/helpers.js'
 import { EMBEDDED_DINKSTER_WORKFLOW_KEY, readEmbeddedWorkflow } from './embedded-workflow.js'
+import type { AppMessageKey } from './locale.js'
+import type { AppFailure } from './request-failure.js'
 
 const MAX_JSON_BYTES = 8 * 1024 * 1024
 const MAX_PNG_TEXT_BYTES = 16 * 1024 * 1024
@@ -14,9 +16,10 @@ export type FileDropClassification =
   | { readonly kind: 'video'; readonly mediaType: 'video/mp4' | 'video/webm'; readonly embeddedWorkflow?: unknown; readonly embeddedPrompt?: JsonObject }
   | { readonly kind: 'audio'; readonly mediaType: 'audio/wav' | 'audio/flac' | 'audio/mpeg' | 'audio/ogg' | 'audio/mp4' }
   | { readonly kind: 'latent'; readonly metadata: LatentMetadata }
-  | { readonly kind: 'rejected'; readonly code: string; readonly message: string }
+  | { readonly kind: 'rejected'; readonly code: string; readonly failure: AppFailure }
 
-const rejected = (code: string, message: string): FileDropClassification => ({ kind: 'rejected', code, message })
+const rejected = (code: string, key: AppMessageKey, params?: MessageParams): Extract<FileDropClassification, { kind: 'rejected' }> =>
+  ({ kind: 'rejected', code, failure: { key, ...(params === undefined ? {} : { params }), retryable: false } })
 
 const startsWith = (bytes: Uint8Array, signature: readonly number[]): boolean =>
   signature.every((value, index) => bytes[index] === value)
@@ -75,7 +78,7 @@ export function watchFileDropGraphOwner(p: {
   }
 }
 
-const pngWorkflow = async (file: Pick<File, 'size' | 'slice'>): Promise<{ readonly ok: true; readonly workflow?: unknown; readonly prompt?: JsonObject } | { readonly ok: false; readonly message: string }> => {
+const pngWorkflow = async (file: Pick<File, 'size' | 'slice'>): Promise<FileDropClassification> => {
   let offset: number = PNG_SIGNATURE.length
   let chunks = 0
   let workflow: unknown | undefined
@@ -87,32 +90,32 @@ const pngWorkflow = async (file: Pick<File, 'size' | 'slice'>): Promise<{ readon
   let sawImageData = false
   while (offset < file.size) {
     chunks += 1
-    if (offset + 12 > file.size) return { ok: false, message: 'PNG has a truncated chunk header' }
+    if (offset + 12 > file.size) return rejected('fileDrop.invalidPngMetadata', 'fileDrop.png.truncatedHeader')
     const prefix = await file.slice(offset, offset + 8).arrayBuffer()
-    if (prefix.byteLength !== 8) return { ok: false, message: 'PNG has a truncated chunk header' }
+    if (prefix.byteLength !== 8) return rejected('fileDrop.invalidPngMetadata', 'fileDrop.png.truncatedHeader')
     const view = new DataView(prefix)
     const length = view.getUint32(0)
     const typeBytes = new Uint8Array(prefix, 4, 4)
     const type = String.fromCharCode(...typeBytes)
-    if (type === 'IHDR' && length !== 13) return { ok: false, message: 'PNG must begin with a valid IHDR chunk' }
+    if (type === 'IHDR' && length !== 13) return rejected('fileDrop.invalidPngMetadata', 'fileDrop.png.invalidHeader')
     const text = type === 'tEXt' || type === 'iTXt'
-    if (text && length > MAX_PNG_TEXT_BYTES) return { ok: false, message: 'PNG text exceeds the safe size limit' }
+    if (text && length > MAX_PNG_TEXT_BYTES) return rejected('fileDrop.invalidPngMetadata', 'fileDrop.png.textTooLarge')
     const end = offset + 12 + length
-    if (end > file.size) return { ok: false, message: 'PNG has a truncated chunk' }
+    if (end > file.size) return rejected('fileDrop.invalidPngMetadata', 'fileDrop.png.truncatedChunk')
     const data = new Uint8Array(type === 'IHDR' || text ? length : 0)
     let crc = updateCrc32(0xffffffff, typeBytes)
     for (let cursor = offset + 8; cursor < end - 4; cursor += 64 * 1024) {
       const pieceEnd = Math.min(cursor + 64 * 1024, end - 4)
       const piece = new Uint8Array(await file.slice(cursor, pieceEnd).arrayBuffer())
-      if (piece.byteLength !== pieceEnd - cursor) return { ok: false, message: 'PNG has a truncated chunk' }
+      if (piece.byteLength !== pieceEnd - cursor) return rejected('fileDrop.invalidPngMetadata', 'fileDrop.png.truncatedChunk')
       crc = updateCrc32(crc, piece)
       if (data.length !== 0) data.set(piece, cursor - offset - 8)
     }
     const checksum = await file.slice(end - 4, end).arrayBuffer()
-    if (checksum.byteLength !== 4) return { ok: false, message: 'PNG has a truncated chunk' }
-    if (((crc ^ 0xffffffff) >>> 0) !== new DataView(checksum).getUint32(0)) return { ok: false, message: 'PNG chunk checksum is invalid' }
+    if (checksum.byteLength !== 4) return rejected('fileDrop.invalidPngMetadata', 'fileDrop.png.truncatedChunk')
+    if (((crc ^ 0xffffffff) >>> 0) !== new DataView(checksum).getUint32(0)) return rejected('fileDrop.invalidPngMetadata', 'fileDrop.png.invalidChecksum')
     if (chunks === 1) {
-      if (type !== 'IHDR' || length !== 13) return { ok: false, message: 'PNG must begin with a valid IHDR chunk' }
+      if (type !== 'IHDR' || length !== 13) return rejected('fileDrop.invalidPngMetadata', 'fileDrop.png.invalidHeader')
       const header = new DataView(data.buffer, data.byteOffset, data.byteLength)
       const width = header.getUint32(0); const height = header.getUint32(4); const depth = data[8]!; const color = data[9]!
       const validDepth = (color === 0 && [1, 2, 4, 8, 16].includes(depth)) ||
@@ -120,10 +123,10 @@ const pngWorkflow = async (file: Pick<File, 'size' | 'slice'>): Promise<{ readon
         ((color === 4 || color === 6) && [8, 16].includes(depth))
       if (width === 0 || height === 0 || width > 32_768 || height > 32_768 || width * height > 100_000_000 ||
           !validDepth || data[10] !== 0 || data[11] !== 0 || (data[12] !== 0 && data[12] !== 1)) {
-        return { ok: false, message: 'PNG IHDR fields are invalid' }
+        return rejected('fileDrop.invalidPngMetadata', 'fileDrop.png.invalidHeaderFields')
       }
       sawHeader = true
-    } else if (type === 'IHDR') return { ok: false, message: 'PNG contains more than one IHDR chunk' }
+    } else if (type === 'IHDR') return rejected('fileDrop.invalidPngMetadata', 'fileDrop.png.duplicateHeader')
     if (type === 'IDAT') sawImageData = true
     let workflowBytes: Uint8Array | undefined
     let keyword: string | undefined
@@ -137,47 +140,47 @@ const pngWorkflow = async (file: Pick<File, 'size' | 'slice'>): Promise<{ readon
       const keywordEnd = data.indexOf(0)
       keyword = keywordEnd < 0 ? undefined : new TextDecoder().decode(data.subarray(0, keywordEnd))
       if (metadataKeyword(keyword)) {
-        if (keywordEnd + 3 > data.length) return { ok: false, message: 'PNG workflow text is malformed' }
+        if (keywordEnd + 3 > data.length) return rejected('fileDrop.invalidPngMetadata', 'fileDrop.png.malformedText')
         const compressed = data[keywordEnd + 1]
         const compressionMethod = data[keywordEnd + 2]
         let cursor = keywordEnd + 3
         const languageEnd = data.indexOf(0, cursor)
-        if (compressed !== 0 || compressionMethod !== 0 || languageEnd < 0) return { ok: false, message: 'PNG workflow text is compressed or malformed' }
+        if (compressed !== 0 || compressionMethod !== 0 || languageEnd < 0) return rejected('fileDrop.invalidPngMetadata', 'fileDrop.png.compressedText')
         const language = data.subarray(cursor, languageEnd)
         if (![...language].every((byte) => byte === 0x2d || byte >= 0x30 && byte <= 0x39 || byte >= 0x41 && byte <= 0x5a || byte >= 0x61 && byte <= 0x7a)) {
-          return { ok: false, message: 'PNG workflow language tag is malformed' }
+          return rejected('fileDrop.invalidPngMetadata', 'fileDrop.png.invalidLanguage')
         }
         cursor = languageEnd + 1
         const translatedEnd = data.indexOf(0, cursor)
-        if (translatedEnd < 0) return { ok: false, message: 'PNG workflow text is malformed' }
+        if (translatedEnd < 0) return rejected('fileDrop.invalidPngMetadata', 'fileDrop.png.malformedText')
         try { new TextDecoder('utf-8', { fatal: true }).decode(data.subarray(cursor, translatedEnd)) }
-        catch { return { ok: false, message: 'PNG workflow translated keyword is malformed' } }
+        catch { return rejected('fileDrop.invalidPngMetadata', 'fileDrop.png.invalidTranslatedKeyword') }
         workflowBytes = data.subarray(translatedEnd + 1)
       }
     }
     if (workflowBytes !== undefined) {
-      if (workflowBytes.byteLength > MAX_WORKFLOW_BYTES) return { ok: false, message: `PNG ${keyword} text exceeds the safe size limit` }
-      if ((keyword === 'workflow' ? workflow : keyword === 'prompt' ? prompt : dinkster) !== undefined) return { ok: false, message: `PNG contains more than one ${keyword} text entry` }
+      if (workflowBytes.byteLength > MAX_WORKFLOW_BYTES) return rejected('fileDrop.invalidPngMetadata', 'fileDrop.png.metadataTooLarge', { keyword: keyword! })
+      if ((keyword === 'workflow' ? workflow : keyword === 'prompt' ? prompt : dinkster) !== undefined) return rejected('fileDrop.invalidPngMetadata', 'fileDrop.png.duplicateMetadata', { keyword: keyword! })
       try {
         const decoded = decodeJson(workflowBytes)
         if (keyword === 'workflow') workflow = decoded
         else if (keyword === EMBEDDED_DINKSTER_WORKFLOW_KEY) dinkster = decoded
         else {
-          if (decoded === null || typeof decoded !== 'object' || Array.isArray(decoded)) return { ok: false, message: 'PNG prompt must be a JSON object' }
+          if (decoded === null || typeof decoded !== 'object' || Array.isArray(decoded)) return rejected('fileDrop.invalidPngMetadata', 'fileDrop.png.invalidPrompt')
           prompt = decoded as JsonObject
         }
       } catch {
-        return { ok: false, message: `PNG ${keyword} text is not valid UTF-8 JSON` }
+        return rejected('fileDrop.invalidPngMetadata', 'fileDrop.png.invalidJson', { keyword: keyword! })
       }
     }
     offset = end
     if (type === 'IEND') {
-      if (length !== 0 || offset !== file.size || !sawHeader || !sawImageData) return { ok: false, message: 'PNG has an invalid IEND or no image data' }
+      if (length !== 0 || offset !== file.size || !sawHeader || !sawImageData) return rejected('fileDrop.invalidPngMetadata', 'fileDrop.png.invalidEnd')
       workflow = dinkster ?? workflow
-      return { ok: true, ...(workflow !== undefined ? { workflow } : {}), ...(prompt !== undefined ? { prompt } : {}) }
+      return { kind: 'image', mediaType: 'image/png', ...(workflow !== undefined ? { embeddedWorkflow: workflow } : {}), ...(prompt !== undefined ? { embeddedPrompt: prompt } : {}) }
     }
   }
-  return { ok: false, message: 'PNG is missing its IEND chunk' }
+  return rejected('fileDrop.invalidPngMetadata', 'fileDrop.png.missingEnd')
 }
 
 interface Classifier {
@@ -191,18 +194,15 @@ const CLASSIFIERS: readonly Classifier[] = [
       let first = 0
       while (first < bytes.length && [9, 10, 13, 32].includes(bytes[first]!)) first += 1
       if (first < bytes.length && bytes[first] !== 0x7b && bytes[first] !== 0x5b) return undefined
-      if (file.size > MAX_JSON_BYTES) return rejected('fileDrop.jsonTooLarge', 'Workflow JSON exceeds the safe size limit')
+      if (file.size > MAX_JSON_BYTES) return rejected('fileDrop.jsonTooLarge', 'fileDrop.jsonTooLarge')
       try { return { kind: 'workflow', document: decodeJson(new Uint8Array(await file.slice(0, file.size).arrayBuffer())) } }
-      catch { return rejected('fileDrop.invalidJson', 'Dropped workflow is not valid UTF-8 JSON') }
+      catch { return rejected('fileDrop.invalidJson', 'fileDrop.invalidJson') }
     },
   },
   {
     classify: async (bytes, file) => {
       if (!startsWith(bytes, PNG_SIGNATURE)) return undefined
-      const metadata = await pngWorkflow(file)
-      return metadata.ok
-        ? { kind: 'image', mediaType: 'image/png', ...(metadata.workflow !== undefined ? { embeddedWorkflow: metadata.workflow } : {}), ...(metadata.prompt !== undefined ? { embeddedPrompt: metadata.prompt } : {}) }
-        : rejected('fileDrop.invalidPngMetadata', metadata.message)
+      return pngWorkflow(file)
     },
   },
   { classify: (bytes) => startsWith(bytes, [0xff, 0xd8, 0xff]) ? { kind: 'image', mediaType: 'image/jpeg' } : undefined },
@@ -224,16 +224,16 @@ const CLASSIFIERS: readonly Classifier[] = [
 ]
 
 export async function classifyDroppedFile(file: Pick<File, 'name' | 'size' | 'slice'>): Promise<FileDropClassification> {
-  if (!Number.isSafeInteger(file.size) || file.size <= 0) return rejected('fileDrop.invalidSize', 'Dropped file is empty or has an invalid size')
+  if (!Number.isSafeInteger(file.size) || file.size <= 0) return rejected('fileDrop.invalidSize', 'fileDrop.invalidSize')
   if (/\.(?:latent|safetensors)$/i.test(file.name)) {
     const result = await readLatentMetadata(file)
     return result.ok
       ? { kind: 'latent', metadata: result.metadata }
-      : rejected('fileDrop.invalidLatent', result.message)
+      : { kind: 'rejected', code: 'fileDrop.invalidLatent', failure: result.failure }
   }
   let bytes: Uint8Array
   try { bytes = new Uint8Array(await file.slice(0, 64 * 1024).arrayBuffer()) }
-  catch { return rejected('fileDrop.readFailed', 'Dropped file could not be read') }
+  catch { return rejected('fileDrop.readFailed', 'fileDrop.readFailed') }
   try {
     for (const classifier of CLASSIFIERS) {
       const result = await classifier.classify(bytes, file)
@@ -246,8 +246,8 @@ export async function classifyDroppedFile(file: Pick<File, 'name' | 'size' | 'sl
       }
       return result
     }
-  } catch { return rejected('fileDrop.readFailed', 'Dropped file could not be read') }
-  return rejected('fileDrop.unsupported', 'Unsupported dropped file type')
+  } catch { return rejected('fileDrop.readFailed', 'fileDrop.readFailed') }
+  return rejected('fileDrop.unsupported', 'fileDrop.noLoader')
 }
 
 /** The catalog node and its file field that a dropped file of this type becomes. */
@@ -262,7 +262,7 @@ const assetAccept = (item: InputSpec): readonly string[] | undefined => {
 }
 
 const visibleAssetField = (item: InputSpec): item is InputSpec & { readonly widget: NonNullable<InputSpec['widget']> } =>
-  item.hidden !== true && item.widget?.widgetType === 'ASSET'
+  item.hidden !== true && item.widget !== undefined && widgetValueOf(item.widget) === 'file'
 
 /**
  * The loader whose one visible file field takes this media type. A loader

@@ -5,6 +5,7 @@ import Cpu from 'lucide-solid/icons/cpu'
 import X from 'lucide-solid/icons/x'
 import Folder from 'lucide-solid/icons/folder'
 import { formatByteSize, uuidv4 } from '@dinkster/core'
+import { WSL2, WINDOWS } from '@dinkster/core/display-tokens'
 import { PageLoadError, ProductBrandMark, ProductButton, ProductDialog, ProductDisclosure, ProductErrorBanner, ProductFacts, ProductField, ProductInlineProblem, ProductLoading, ProductMenu, ProductNotice, ProductPageAnswer, ProductPageLoad, ProductPanel, ProductPanelMessage, ProductPath, ProductPathInput, ProductProgress, ProductProjectHeader, ProductSegmented } from '@dinkster/ui'
 import { createFolderChooser } from './ChooseFolder.js'
 import { graphicsCardName } from './graphics-card-name.js'
@@ -14,6 +15,7 @@ import { createWslJob, WslJobProgress } from './wsl-job.js'
 import { useAppMessage } from './locale.js'
 import { createSetupController, setupJobActive, type SetupJob, type SetupQuery, type UnusableGraphicsCard } from './setup-job.js'
 import { ProductRetryButton } from '@dinkster/ui'
+import { failureMessage } from './request-failure.js'
 
 export type SetupStatus = 'not-set-up' | 'setting-up'
 
@@ -190,7 +192,7 @@ export function SetupForm(props: {
       const selected = await folderChooser.choose(setup.plan()!.root)
       if (selected) await replanRoot(selected)
     } catch (failure) {
-      setFolderError(failure instanceof Error ? failure.message : String(failure))
+      setFolderError(failureMessage(failure))
     } finally {
       setFolderBusy(false)
     }
@@ -235,10 +237,10 @@ export function SetupForm(props: {
           </Show>
           </Show>
           <Show when={wslSupported()}><ProductField label={message('installations.host')} layout="responsive">{() =>
-            <Show when={setup.plan() && !busy() && canChange()} fallback={<span>{isWsl() ? 'WSL2' : 'Windows'}</span>}>
+            <Show when={setup.plan() && !busy() && canChange()} fallback={<span>{isWsl() ? WSL2 : WINDOWS}</span>}>
               <div><ProductSegmented label={message('installations.host')} value={isWsl() ? 'wsl' : 'windows'} options={[
-                { value: 'windows', label: 'Windows' },
-                { value: 'wsl', label: 'WSL2' },
+                { value: 'windows', label: WINDOWS },
+                { value: 'wsl', label: WSL2 },
               ]} onChange={(value) => { void changeHost(value) }} /></div>
             </Show>
           }</ProductField></Show>
@@ -277,6 +279,7 @@ export function SetupForm(props: {
           </Show>
           <Show when={!setup.plan() || hostReady()}>
           <ProductField label={message('setup.folder')} layout="responsive"
+            error={setup.error()?.code === 'invalid-root' ? message('setup.invalidRoot') : ''}
             description={!setup.plan() ? undefined : isWsl() ? message('wsl.folderDescription') : canChange() && !busy() && (!folderChooser.ready() || folderChooser.available())
               ? <folderChooser.Action label={message('setup.chooseFolder')} disabled={busy()} onClick={() => { void chooseFolder() }} /> : undefined}>{(attributes) =>
             <div class="setup-folder-value" data-failed={Boolean(setup.plan() && setup.page.error())}>
@@ -289,7 +292,7 @@ export function SetupForm(props: {
               onChange={(event) => {
                 const root = event.currentTarget.value.trim()
                 setTypedRoot(root)
-                if (!root || root === plan().root) return
+                if (!root || root === plan().root && !setup.page.error()) return
                 setFolderBusy(true)
                 void replanRoot(root).finally(() => setFolderBusy(false))
               }} onKeyDown={(event) => { if (event.key === 'Enter') event.currentTarget.blur() }} />
@@ -315,7 +318,7 @@ export function SetupForm(props: {
               <Show when={setup.plan() && canChange() && !busy() && plan().variant && (plan().choices?.length ?? 0) > 1}><ProductMenu fill="quiet" align="end" label={message('setup.changeBuild')} items={(plan().choices ?? []).map((choice) => ({
                 label: choice.label,
                 description: choice.reason,
-                checked: choice.variant === plan().variant,
+                selected: choice.variant === plan().variant,
                 onSelect: () => { void setup.refresh({ root: plan().root, channel: plan().channel, variant: choice.variant }) },
               }))} /></Show>
               <For each={cardNames()}>{(name) => <p class="dinkster-description">{name}</p>}</For>

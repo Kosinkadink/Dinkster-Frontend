@@ -1,5 +1,5 @@
 {
-  "map-gather.json": {
+  "repeat-gather.json": {
     "state": "completed",
     "output": "sum",
     "value": [
@@ -8,7 +8,7 @@
       18
     ]
   },
-  "map-zip.json": {
+  "repeat-zip.json": {
     "state": "completed",
     "output": "sum",
     "value": [
@@ -17,7 +17,7 @@
       33
     ]
   },
-  "map-cross-product.json": {
+  "repeat-cross-product.json": {
     "state": "completed",
     "output": "sum",
     "value": [
@@ -29,7 +29,7 @@
       32
     ]
   },
-  "map-broadcast-scalar.json": {
+  "repeat-broadcast-scalar.json": {
     "state": "completed",
     "output": "sum",
     "value": [
@@ -38,37 +38,18 @@
       109
     ]
   },
-  "fold-running-sum.json": {
+  "repeat-running-sum.json": {
     "state": "completed",
     "output": "total",
     "value": 10
   },
-  "while-computed-continue.json": {
-    "state": "completed",
-    "output": "count",
-    "value": 4
-  },
-  "nested-map-inside-fold.json": {
-    "state": "completed",
-    "output": "total",
-    "value": 5
-  },
-  "subgraph-with-promoted-widget-inside-map.json": {
+  "subgraph-with-promoted-widget-inside-repeat.json": {
     "state": "completed",
     "output": "result",
     "value": [
       11,
       12,
       13
-    ]
-  },
-  "lazy-gate-inside-map.json": {
-    "state": "completed",
-    "output": "result",
-    "value": [
-      1,
-      2,
-      3
     ]
   }
 }

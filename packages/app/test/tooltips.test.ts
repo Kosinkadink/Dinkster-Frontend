@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { asGraphDefId, asLinkId, asNodeId, asPortId, documentResolver, loadDocument, solveGraphTypes, typeDisplayNamesForCatalog, type GraphDef, type NodeSchema, type TypeExpr } from '@dinkster/core'
+import { asGraphDefId, asLinkId, asNodeId, asPortId, documentResolver, loadDocument, solveGraphTypes, typeDisplayNamesForCatalog, type GraphDef, type NodeSchema, type TypeExpr, builtInWidgetLooks } from '@dinkster/core'
 import { buildScene, defaultTokens } from '@dinkster/canvas'
 import { renamedNodeHeaderOriginalTitle, resolveCanvasTooltip, TooltipController } from '../src/tooltips.js'
 import '../src/locale.js'
+import { measureNumbers } from '../../canvas/test/number-row.js'
 
 afterEach(() => vi.useRealTimers())
 
@@ -159,7 +160,7 @@ describe('canvas tooltip provider', () => {
           binds: { kind: 'port', node: 'sample', port: 'steps' } }] } } }, view: { graphs: {} } }).document!
     const scene = buildScene({ document, graphId: 'root', resolve: documentResolver(document,
       (type) => type === 'Sampler' ? schema as NodeSchema : undefined), tokens: defaultTokens,
-      measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+      measure: (text) => text.length * 6, widgetMeasure: measureNumbers() })
     const panel = scene.boundaryNodes.find((panel) => panel.side === 'inputs')!
     const fieldPin = panel.layout.pins.find((pin) => pin.portId === 'count')!
     expect(resolveCanvasTooltip({ kind: 'boundary-pin', hit: { item: 'count', direction: 'out', type: fieldPin.type,
@@ -206,7 +207,7 @@ describe('canvas tooltip provider', () => {
           to: { node: asNodeId('c'), port: asPortId('value') } } } : {}, nets: {}, reroutes: {} }
         const loaded = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'constraints', root: 'g', graphs: { g: graph }, view: { graphs: {} } })
         const scene = buildScene({ document: loaded.document!, graphId: 'g', resolve, tokens: defaultTokens,
-          measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.line', rows: 1 }) })
+          measure: (text) => text.length * 6, widgetMeasure: Object.assign(() => ({ viewId: 'core.line', rows: 1 }), { representations: builtInWidgetLooks }) })
         expect(scene.diagnostics).toHaveLength(connected ? 1 : 0)
         const consumer = scene.nodes.find((item) => item.node.id === 'c')!
         const pin = consumer.layout.pins.find((item) => item.portId === 'value')!
@@ -232,6 +233,21 @@ describe('canvas tooltip provider', () => {
       'FLOAT',
       'May give nothing.',
     ])
+  })
+
+  it('distinguishes a picker accepting named choices from its selected value and the loaded output', () => {
+    const type = { kind: 'union', names: ['COMBO', 'ASSET'] }
+    const row = { kind: 'widget', inputId: 'source', label: 'Decoder', spec: { selection: true } }
+    const hit = { node: { ...node, layout: { rows: [row] } }, type, pin: { label: row.label, widgetBacked: true } }
+    const hover = (target: unknown) => resolveCanvasTooltip(target, { detailed: false })
+    expect(hover({ kind: 'pin', hit: { ...hit, direction: 'in', portId: 'source' } })).toEqual({
+      title: 'Decoder input: file or named choice', lines: ['COMBO or ASSET'],
+    })
+    expect(hover({ kind: 'widgetTap', hit: { ...hit, input: 'source' } })).toEqual({
+      title: 'Decoder picker: selected file or named choice', lines: ['COMBO or ASSET'],
+    })
+    expect(hover({ kind: 'pin', hit: { ...hit, direction: 'out', portId: 'VAE', pin: { label: 'vae' }, type: { kind: 'concrete', name: 'VAE' } } }))
+      .toEqual({ title: 'vae', lines: ['VAE'] })
   })
 
   it('renders a widget tap hover target as an output tooltip with its widget label and input-id fallback', () => {

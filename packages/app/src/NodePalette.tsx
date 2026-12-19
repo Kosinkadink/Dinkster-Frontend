@@ -9,7 +9,7 @@ import {
   type LinkDropContext, type LinkDoubleClickContext,
 } from '@dinkster/canvas'
 import {
-  autoConnectTarget, cardinalityOf, containsRecord, hasKnownLinkDropAnchorType, hintsMatchLinkDrop,
+  t, autoConnectTarget, cardinalityOf, containsRecord, hasKnownLinkDropAnchorType, hintsMatchLinkDrop,
   hintsMatchPortFilters, isDeprecated, parseSearchFilters, typeProblemWords,
   createNodeSearch, schemaForEditorRole, schemaInputTypes, schemaMatchesLinkDrop,
   schemaMatchesPortFilters, schemaOutputTypes, semanticDesignTokens, parseAssetTypeId, parseListTypeId, parseStreamTypeId, typeExprFromTypeId, typeIdOwner, typeListOwners,
@@ -142,7 +142,7 @@ export function buildCategoryTree(categories: readonly string[]): { folders: Cat
 export const typeLabelOf = (type: TypeExpr, names?: TypeDisplayNames): string => {
   if (type.kind === 'variable' && !hasKnownLinkDropAnchorType(type)) return 'Any'
   if (type.kind === 'list') return `${typeLabelOf(type.element, names)} list`
-  return productSearchTypeName(presentedType({ ...defaultTokens, typeDisplayNames: names }, type).label)
+  return productSearchTypeName(presentedType({ ...defaultTokens, typeDisplayNames: names }, type).label, (kind, type) => t(`palette.type.${kind}`, { type }))
 }
 
 /** The host owns corpus and placement; all browsing state lasts only for this open. */
@@ -168,6 +168,7 @@ export function NodePalette(props: {
   onClose: () => void
 }) {
   const message = useAppMessage()
+  const searchTypeName = (type: string) => productSearchTypeName(type, (kind, type) => message(`palette.type.${kind}`, { type }))
   const [query, setQuery] = createSignal('')
   const [kind, setKind] = createSignal('all')
   const [category, setCategory] = createSignal<string>()
@@ -312,7 +313,7 @@ export function NodePalette(props: {
       for (const type of (direction === 'in' ? descriptor?.boundaryInputs : descriptor?.boundaryOutputs) ?? []) found.add(type)
     }
     return productSearchTypeOptions(found, (type) =>
-      `${productSearchTypeName(typeIdDisplayLabel(type, props.typeDisplayNames))}\0${typeIdOwner(type, props.typeDisplayNames) ?? ''}`)
+      `${searchTypeName(typeIdDisplayLabel(type, props.typeDisplayNames))}\0${typeIdOwner(type, props.typeDisplayNames) ?? ''}`)
   }
   const typeShape = (type: string) => cardinalityOf(typeExprFromTypeId(type)) === 'list' ? 'diamond' as const : 'circle' as const
   let searchInput!: HTMLInputElement
@@ -371,9 +372,9 @@ export function NodePalette(props: {
       label={label()} title={label()}
       filter={{ label: message(direction === 'takes' ? 'palette.filter.inputTypes' : 'palette.filter.outputTypes'), placeholder: message('palette.filter.findType') }}
       items={options().map((type) => ({
-          label: message(direction === 'takes' ? 'palette.filter.inputType' : 'palette.filter.outputType', { type: productSearchTypeName(typeIdDisplayLabel(type, props.typeDisplayNames)) }),
+          label: message(direction === 'takes' ? 'palette.filter.inputType' : 'palette.filter.outputType', { type: searchTypeName(typeIdDisplayLabel(type, props.typeDisplayNames)) }),
           accessibleDescription: type,
-          labelContent: <ProductSearchTypeLabel label={productSearchTypeName(typeIdDisplayLabel(type, props.typeDisplayNames))} direction={direction} color={typeColor(defaultTokens, type)} shape={typeShape(type)} owner={owners().get(type)} pinAtEnd />,
+          labelContent: <ProductSearchTypeLabel label={searchTypeName(typeIdDisplayLabel(type, props.typeDisplayNames))} direction={direction} color={typeColor(defaultTokens, type)} shape={typeShape(type)} owner={owners().get(type)} pinAtEnd />,
           checked: selected(type),
           onSelect: () => change(type),
         }))} />
@@ -390,10 +391,10 @@ export function NodePalette(props: {
     <ProductMenu fill="quiet" align="end" label={message('palette.filter.category')}
       filter={{ label: message('palette.filter.categories'), placeholder: message('palette.filter.findCategory') }}
       items={[
-        { label: message('palette.category.back'), checked: category() === undefined,
+        { label: message('palette.category.back'), selected: category() === undefined,
           onSelect: () => { setCategory(undefined); setCurrent(undefined) } },
         ...categoryOptions().map((option) => ({
-          label: `${option.label} (${option.count})`, checked: category() === option.value,
+          label: `${option.label} (${option.count})`, selected: category() === option.value,
           onSelect: () => { setCategory(option.value); setCurrent(undefined); searchInput.focus({ preventScroll: true }) },
         })),
       ]} />
@@ -460,7 +461,7 @@ export function NodePalette(props: {
               ? wireDescription(props.anchor.splice, props.typeDisplayNames)
               : props.anchor.splice !== undefined
                 ? typeProblemWords(typeExprFromTypeId(item.type), 'name', props.typeDisplayNames)
-                : productSearchTypeName(typeIdDisplayLabel(item.type, props.typeDisplayNames))
+                : searchTypeName(typeIdDisplayLabel(item.type, props.typeDisplayNames))
             const name = message(item.direction === 'takes' ? 'palette.filter.inputType' : 'palette.filter.outputType', { type: `${label}${isRecordId(item.type) || label === item.type ? '' : ` (${item.type})`}` })
             return { label, name, direction: item.direction, color: typeColor(defaultTokens, item.type), shape: typeShape(item.type),
               removeLabel: message('palette.filter.removeType', { type: name }),

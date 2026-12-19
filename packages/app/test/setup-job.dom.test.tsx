@@ -51,13 +51,21 @@ it('replans a typed folder and never starts the old plan after a refused replan'
   fetch.mockImplementationOnce(async () => answer({ error: 'invalid-root', message: 'Use an absolute path.' }, 400))
   await setup.refresh({ root: 'relative' })
   expect(setup.error()?.code).toBe('invalid-root')
-  expect(setup.error()?.message).toBe('Use an absolute path.')
+  expect(setup.error()?.message).toBe('Choose an absolute path to a new or empty installation folder.')
+  expect(setup.page.error()?.message).toBe('Choose an absolute path to a new or empty installation folder.')
   expect(setup.canStart()).toBe(false)
   await setup.start()
   expect(fetch.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(0)
-  fetch.mockImplementationOnce(async () => answer({ plan: { ...plan, id: 'plan-2', root: '/new folder' }, activeJob: null }))
-  await setup.refresh({ root: '/new folder' })
-  expect(setup.plan()?.root).toBe('/new folder')
+  let finish!: (response: Response) => void
+  fetch.mockImplementationOnce(() => new Promise<Response>((resolve) => { finish = resolve }))
+  const recovery = setup.refresh({ root: plan.root })
+  expect(setup.canStart()).toBe(false)
+  await setup.start()
+  expect(fetch.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(0)
+  finish(answer({ plan: { ...plan, id: 'plan-2' }, activeJob: null }))
+  await recovery
+  expect(setup.plan()?.root).toBe(plan.root)
+  expect(setup.error()).toBeUndefined()
   expect(setup.canStart()).toBe(true)
   await setup.start()
   const start = fetch.mock.calls.find(([, init]) => init?.method === 'POST')!
@@ -88,7 +96,7 @@ it.each(['completed', 'cancelled'] as const)('keeps cancellation pending until c
   const installation = vi.fn()
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
     if (init?.method === 'DELETE') state = { ...running, state: 'cancelling' }
-    return answer(url.includes('?') ? { plan, activeJob: state } : state)
+    return answer(url.endsWith('/supervisor/setup') ? { plan, activeJob: state } : state)
   }))
   const setup = controller({ onInstallation: installation })
   await tick()
@@ -134,7 +142,7 @@ it('waits for maintenance without presenting, cancelling or completing it as set
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
     if (init?.method === 'DELETE') deletes++
     if (url.endsWith('/active')) return answer({ activeJob: state })
-    return answer(url.includes('?') ? { plan, activeJob: state } : state)
+    return answer(url.endsWith('/supervisor/setup') ? { plan, activeJob: state } : state)
   }))
   const setup = controller({ onInstallation: installation })
   await tick()

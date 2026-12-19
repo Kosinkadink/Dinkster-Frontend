@@ -1,7 +1,7 @@
-import { asConnectionId } from '@dinkster/core'
-import { DinksterConnection } from '@dinkster/client'
+import type { DinksterConnection } from '@dinkster/client'
 import { AppState } from './app-state.js'
-import { DEFAULT_PROJECT_ID, initializeProjectScope, migrateBrowserProjects, scopedStorageKey } from './projects.js'
+import { initializeProjectScope, scopedStorageKey } from './projects.js'
+import { sharedShellSession } from './shell-session.js'
 import { prepareRecoveryStorage } from './workflow-recovery-storage.js'
 
 export async function createAppState(): Promise<AppState> {
@@ -11,15 +11,10 @@ export async function createAppState(): Promise<AppState> {
   return new AppState()
 }
 
-export async function recoverBrowserProjectId(projectId: string): Promise<string> {
-  const connection = new DinksterConnection({ id: asConnectionId('project-opening'), baseUrl: '', clientId: 'project-opening' })
-  const retired = await migrateBrowserProjects(connection)
-  return retired.includes(projectId) ? DEFAULT_PROJECT_ID : projectId
-}
-
-export async function currentProjectPerson(): Promise<string> {
-  const connection = new DinksterConnection({ id: asConnectionId('project-opening'), baseUrl: '', clientId: 'project-opening' })
-  const principal = (await connection.fetchPrincipals()).find((candidate) => candidate.self)
+export async function currentProjectPerson(
+  connection: DinksterConnection = sharedShellSession().connection,
+): Promise<string> {
+  const principal = (await connection.api.identity.principals()).find((candidate) => candidate.self)
   if (principal === undefined) throw new Error('The current person could not be identified')
   return principal.principalId
 }
@@ -37,8 +32,7 @@ export async function restoreProjectEditor(app: AppState): Promise<AppState> {
 
 /** Resolve the person before reading any project workspace or joining its workers. */
 export async function openProjectEditor(projectId: string): Promise<AppState> {
-  const recovered = await recoverBrowserProjectId(projectId)
   const person = await currentProjectPerson()
-  initializeProjectScope(recovered, person)
+  initializeProjectScope(projectId, person)
   return restoreProjectEditor(await createAppState())
 }

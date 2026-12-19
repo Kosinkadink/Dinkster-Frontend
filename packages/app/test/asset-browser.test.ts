@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { DinksterConnection } from '@dinkster/client'
-import { asConnectionId } from '@dinkster/core'
-import { assetSourcesStatus, assetUploadPolicy, committableAssetRef, isBrowserPreviewable, isCompatible, mediaKindForAccept } from '../src/asset-browser/helpers.js'
+import { buildDinksterRegistry, DinksterConnection } from '@dinkster/client'
+import { asConnectionId, DINKSTER_SCHEMA_WIRE_VERSION } from '@dinkster/core'
+import { assetSourcesStatus, committableAssetRef, isBrowserPreviewable, isCompatible, mediaKindForAccept } from '../src/asset-browser/helpers.js'
 import { importAssetFile } from '../src/asset-browser/import-file.js'
+import { FileImportError } from '../src/desktop-bridge.js'
 import { assetCollectionSource, assetEntryOf, assetEntryPickable } from '../src/asset-browser/collection-adapter.js'
 import { clearMetadataCache, inspectAssetMetadata } from '../src/asset-browser/metadata.js'
 import { firstAssetFile, mountAssetSource, mountAssetSources, normalizeMountEntry } from '../src/asset-browser/mountAssetSource.js'
@@ -84,10 +85,45 @@ describe('asset browser helpers', () => {
         : Response.json({ kind: 'media/video', asset }),
     })
     await expect(importAssetFile(file, {
-      baseUrl: 'http://assets.test', connection, accept: ['video/*'], kind: 'media/video',
-      policy: assetUploadPolicy('media/video', undefined), destination: {},
+      baseUrl: 'http://assets.test', connection, accept: ['video/*'], kind: 'media/video', destination: {},
       current: () => true, signal: new AbortController().signal,
     })).resolves.toEqual({ asset, existing: false })
+  })
+
+  it('refuses only byte uploads, before sending, when the live catalog says the engine takes none', async () => {
+    const catalog = (header: Record<string, unknown>) =>
+      buildDinksterRegistry(asConnectionId('uploads'), { nodes: {}, dinkster: { version: 'test', schemaWire: DINKSTER_SCHEMA_WIRE_VERSION, ...header } }).uploadLimits
+    expect(catalog({})).toBe(false)
+    expect(catalog({ uploadLimits: null })).toBeNull()
+    const requests: string[] = []
+    const connection = new DinksterConnection({ id: asConnectionId('no-uploads'), baseUrl: 'http://assets.test', clientId: 'test',
+      fetchFn: async (url) => {
+        requests.push(new URL(url).pathname)
+        return Response.json({ schemaVersion: 1, epoch: 1, nodes: {}, dinkster: { version: 'test', schemaWire: DINKSTER_SCHEMA_WIRE_VERSION } })
+      },
+    })
+    await connection.fetchSchemas()
+    const file = new File(['x'], 'clip.mp4', { type: 'video/mp4' })
+    const options = { baseUrl: 'http://assets.test', connection, accept: ['video/*'], kind: 'media/video', destination: {},
+      current: () => true, signal: new AbortController().signal }
+    vi.stubGlobal('window', new EventTarget())
+    const refused = await importAssetFile(file, options).catch((error: unknown) => error)
+    expect(refused).toBeInstanceOf(FileImportError)
+    expect(refused).toMatchObject({ failure: { key: 'assets.import.uploadsUnavailable', retryable: false } })
+    expect((refused as Error).cause).toMatchObject({ code: 'uploads-unavailable', kind: 'media/video' })
+    expect(requests).toEqual(['/api/nodes'])
+    // A native copy is not a byte upload, so the engine still judges it.
+    const asset = { digest: `blake3:${'e'.repeat(64)}`, name: file.name, mediaType: file.type, size: 1, virtualPath: 'mounts/media/clip.mp4' }
+    vi.stubGlobal('window', Object.assign(new EventTarget(), {
+      location: { href: 'http://app.test/' },
+      dinksterDesktop: {
+        fileCapabilities: async () => ({ nativeFolderChoice: false, reveal: false }),
+        chooseDirectory: async () => undefined,
+        importFile: async () => ({ status: 'imported', asset }),
+      },
+    }))
+    await expect(importAssetFile(file, options)).resolves.toEqual({ asset, existing: false })
+    expect(requests).toEqual(['/api/nodes'])
   })
 
   it('imports 3D files through classified admission with their own cap and inferred MIME type', async () => {
@@ -99,8 +135,10 @@ describe('asset browser helpers', () => {
       const requests: string[] = []
       const connection = new DinksterConnection({ id: asConnectionId('3d-upload'), baseUrl: 'http://assets.test', clientId: 'test',
         fetchFn: async (url, init) => {
-          requests.push(url)
           const target = new URL(url)
+          if (target.pathname === '/api/nodes') return Response.json({ schemaVersion: 1, epoch: 1, nodes: {},
+            dinkster: { version: 'test', schemaWire: DINKSTER_SCHEMA_WIRE_VERSION, uploadLimits: limits, uploadLimitsPartial: true } })
+          requests.push(url)
           expect(target.pathname).toBe('/api/assets/media')
           expect(target.searchParams.get('kind')).toBe('media/model3d')
           expect(new Headers(init?.headers).get('Content-Type')).toBe(mediaType)
@@ -111,13 +149,19 @@ describe('asset browser helpers', () => {
           return Response.json({ kind: 'media/model3d', asset })
         },
       })
+      await connection.fetchSchemas()
       const options = { baseUrl: 'http://assets.test', connection, accept: [mediaType], kind: 'media/model3d',
-        policy: assetUploadPolicy('media/model3d', limits), destination: { mount: 'imports' },
-        current: () => true, signal: new AbortController().signal }
+        destination: { mount: 'imports' }, current: () => true, signal: new AbortController().signal }
       await expect(importAssetFile(source, options)).resolves.toEqual({ asset, existing: false })
       expect(requests).toHaveLength(1)
-      await expect(importAssetFile(new File([new Uint8Array(65)], name), options)).rejects.toThrow('up to 64 B')
-      await expect(importAssetFile(source, { ...options, kind: undefined, policy: assetUploadPolicy(undefined, limits) })).rejects.toThrow('up to 16 B')
+      await expect(importAssetFile(new File([new Uint8Array(65)], name), options)).rejects.toMatchObject({
+        failure: { key: 'assets.import.limitModels', params: { name, size: '65 B', limit: '64 B' } },
+        cause: { code: 'request-entity-too-large', kind: 'media/model3d', size: 65, maxBytes: 64 },
+      })
+      await expect(importAssetFile(source, { ...options, kind: undefined })).rejects.toMatchObject({
+        failure: { key: 'assets.import.limitFiles', params: { name, limit: '16 B' } },
+        cause: { code: 'request-entity-too-large', maxBytes: 16 },
+      })
       expect(requests).toHaveLength(1)
       const leaving = new Event('beforeunload', { cancelable: true })
       window.dispatchEvent(leaving)

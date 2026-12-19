@@ -1,5 +1,6 @@
 import {
-  analyzeSelectionExecution, asNodeId, boundaryItems, canonicalJson, changedWorkflowParts, companionSourcesOf, compile, compilePart, defaultValuesOf,
+  occurrenceWalker, type OccurrenceWalker,
+  analyzeSelectionExecution, asNodeId, asPortId, boundaryItems, canonicalJson, changedWorkflowParts, compile, compilePart, defaultValuesOf,
   documentOfParts, documentResolver, uncounted, workflowPartsWith,
   occurrencesForView, parseOccurrenceKey, schemaForEditorRole, scopeClosure, setLocale, subgraphDefIdOf, t,
   occurrenceKey, semanticHashOf,
@@ -38,8 +39,6 @@ export interface SelectionScopesInput {
   readonly nodeIds: readonly string[]
   readonly locale: string
   readonly heldFacts: boolean
-  readonly graphStack: readonly string[]
-  readonly path: readonly string[] | undefined
   readonly listCountChoices?: CompileInput['listCountChoices']
   readonly execution?: {
     readonly artifact: CompileArtifact
@@ -149,25 +148,22 @@ function workerCompileContext(input: ComparisonCompileInput, read?: (query: View
     comparisons.set(part, comparison)
     return comparison
   }
-  const inputFacts: NonNullable<CompileInput['inputFacts']> = (graphId, nodeId, path) => {
+  let walker: OccurrenceWalker | undefined
+  // Each use of a subgraph has its own facts, read in the occurrence compile names.
+  const inputFacts: NonNullable<CompileInput['inputFacts']> = (at, nodeId, path) => {
     if (!input.heldFacts) return undefined
-    const graph = document.graphs[graphId]
-    if (!graph) return undefined
-    const chosen = videoInputFacts(graph, base, compileInput.fileFacts, nodeId, path)
+    if (!document.graphs[at.graphId]) return undefined
+    walker ??= occurrenceWalker(document, base)
+    const chosen = videoInputFacts(walker, compileInput.fileFacts, { ...at, nodeId, inputId: path })
     if (chosen && !chosen.pending?.length) return chosen
     const execution = input.execution
-    if (!execution || !input.path || execution.connection !== input.connection ||
+    if (!execution || execution.connection !== input.connection ||
       execution.artifact.snapshot.lineage !== document.lineage) return chosen
-    const depth = input.graphStack.lastIndexOf(graphId)
-    if (depth < 0) return chosen
-    const source = companionSourcesOf(graph, undefined, (id, valueKey) => {
-      const node = graph.nodes[id], schema = node && base(node.type)
-      return schema ? defaultValuesOf(schema)[valueKey] as Json | undefined : undefined
-    }, base).get(nodeId)?.get(path)
+    const source = walker.sourceOf({ ...at, endpoint: { node: asNodeId(nodeId), tap: asPortId(path) } })
     if (source?.kind !== 'producer') return chosen
-    const comparison = runComparison(execution, graphId, source.node)
+    const comparison = runComparison(execution, source.graphId ?? at.graphId, source.node)
     if (comparison === undefined) return chosen
-    const ids = occurrencesForView({ instancePath: input.path.slice(0, depth), runtimeIds: new Set(execution.runtimeIds),
+    const ids = occurrencesForView({ instancePath: source.instancePath ?? at.instancePath, runtimeIds: new Set(execution.runtimeIds),
       toSource: execution.artifact.provenance.toSource }).own.get(asNodeId(source.node)) ?? []
     const runtimeId = ids.length === 1 ? ids[0] : undefined
     if (!runtimeId || liveExactnessFor(comparison, execution.artifact)?.(runtimeId) !== true) return chosen

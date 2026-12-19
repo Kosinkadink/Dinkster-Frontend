@@ -282,7 +282,7 @@ describe('Assets dock body', () => {
       id: asConnectionId('native'), baseUrl: 'http://native', clientId: 'test',
       fetchFn: async (url) => {
         const request = new URL(url); requests.push(request)
-        if (request.pathname === '/api/mounts') return new Response(JSON.stringify({ mounts, outputMount: 'output', activeOutputMount: 'output' }))
+        if (request.pathname === '/api/mounts') return new Response(JSON.stringify({ mounts, outputMount: 'output', activeOutputMount: 'output', mountChangesAllowed: false }))
         const page = request.searchParams.get('cursor') === 'last' ? { entries: [entry('last.bin')], total: 121 }
           : request.searchParams.has('cursor') ? { entries: Array.from({ length: 60 }, (_, index) => entry(`middle-${index}.bin`)), cursor: 'last', total: 121 }
           : request.pathname.includes('/output/') ? { entries: [entry('direct.bin')], total: 1,
@@ -416,7 +416,7 @@ describe('Assets dock body', () => {
     const connection = new DinksterConnection({
       id: asConnectionId('native'), baseUrl: 'http://native', clientId: 'test',
       fetchFn: async (url) => new Response(JSON.stringify(String(url).endsWith('/api/mounts')
-        ? { mounts: [{ id: 'inputs', mode: 'read', state: 'ready', entryCount: 1 }], outputMount: null, activeOutputMount: null }
+        ? { mounts: [{ id: 'inputs', mode: 'read', state: 'ready', entryCount: 1 }], outputMount: null, activeOutputMount: null, mountChangesAllowed: false }
         : { entries: [] })),
     })
     const root = document.createElement('div'); document.body.append(root)
@@ -642,11 +642,10 @@ describe('Shared asset selection', () => {
     const item = (name: string) => assetEntryOf({ id: name, name, kind: 'model/checkpoint', digest: `blake3:${'a'.repeat(64)}`,
       virtualPath: `mounts/models/${name}`, rawRef: { digest: `blake3:${'a'.repeat(64)}`, virtualPath: `mounts/models/${name}` }, source: { id: 'mount:models', label: 'Models' } })
     let finish!: () => void
-    const first = { hideModel: async () => { await new Promise<void>((resolve) => { finish = resolve }); return {
+    const first = { api: { models: { hideModel: async () => { await new Promise<void>((resolve) => { finish = resolve }); return {
       hiddenModels: [{ name: 'first.safetensors', kind: 'model/checkpoint', identities: ['local-file-identity'] }],
-    } as never }, unhideModel: vi.fn().mockResolvedValue({}), fetchAssetLocationDetails: async () => [],
-      principalGeneration: { get: () => 0, subscribe: () => () => {} }, onMountsChanged: () => () => {} }
-    const second = { ...first, hideModel: vi.fn() }
+    } as never }, unhideModel: vi.fn().mockResolvedValue({}) } }, fetchAssetLocationDetails: async () => [], principalGeneration: { get: () => 0, subscribe: () => () => {} }, onMountsChanged: () => () => {} }
+    const second = { ...first, api: { models: { ...first.api.models, hideModel: vi.fn() } } }
     const [connection, setConnection] = createSignal(first)
     const [entry, setEntry] = createSignal(item('first.safetensors'))
     const changed = vi.fn()
@@ -667,12 +666,12 @@ describe('Shared asset selection', () => {
         ;[...root.querySelectorAll<HTMLButtonElement>('button')].find((row) => row.textContent === 'Show')!.click()
         await Promise.resolve(); await Promise.resolve()
         expect(button()).toBeDefined()
-        expect(first.unhideModel).toHaveBeenCalledWith('local-file-identity')
+        expect(first.api.models.unhideModel).toHaveBeenCalledWith('local-file-identity')
         return
       }
       expect(changed).not.toHaveBeenCalled()
       expect(root.textContent).not.toContain('Hidden in this project:')
-      expect(second.hideModel).not.toHaveBeenCalled()
+      expect(second.api.models.hideModel).not.toHaveBeenCalled()
     } finally { dispose() }
   })
 

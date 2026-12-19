@@ -294,6 +294,59 @@ export function recoveryStorage(scope: string): RecoveryStorage | undefined {
   return local === undefined ? undefined : stores.get(local)?.get(scope) ?? local
 }
 
+class ReadonlyRecoverySnapshot implements RecoveryStorage {
+  private readonly keys: readonly string[]
+  constructor(private readonly records: ReadonlyMap<string, string>) {
+    this.keys = [...records.keys()]
+  }
+  get length(): number { return this.keys.length }
+  key(index: number): string | null { return this.keys[index] ?? null }
+  getItem(key: string): string | null { return this.records.get(key) ?? null }
+  removeItem(): void {}
+}
+
+/**
+ * Inspect a project's persisted recovery state without spawning a permanent
+ * `SharedWorker` or `BroadcastChannel` for unopened projects.
+ */
+export async function peekRecoveryStorage(scope: string): Promise<RecoveryStorage | undefined> {
+  const local = globalThis.localStorage
+  if (local === undefined) return undefined
+  const active = stores.get(local)?.get(scope)
+  if (active !== undefined) {
+    await active.refresh().catch(() => undefined)
+    return active
+  }
+  const records = new Map<string, string>()
+  if (typeof indexedDB !== 'undefined') {
+    try {
+      const stored = (await runRecoveryOperation(scope, { kind: 'read' })) as Map<string, string>
+      for (const [k, v] of stored) records.set(k, v)
+    } catch {
+      // Fallback to legacy localStorage and sessionStorage overlays below.
+    }
+  }
+  for (let index = 0; index < local.length; index += 1) {
+    const key = local.key(index)
+    if (key !== null && recoveryKey(scope, key) && !records.has(key)) {
+      const raw = local.getItem(key)
+      if (raw !== null) records.set(key, raw)
+    }
+  }
+  try {
+    const raw = globalThis.sessionStorage?.getItem(`${scope}.refresh`)
+    if (raw != null) {
+      const snapshot = JSON.parse(raw) as { key?: unknown; value?: unknown }
+      if (typeof snapshot.key === 'string' && typeof snapshot.value === 'string' && recoveryKey(scope, snapshot.key)) {
+        records.set(snapshot.key, snapshot.value)
+      }
+    }
+  } catch {
+    // Ignore unreadable window-local refresh snapshot during read-only inspection.
+  }
+  return new ReadonlyRecoverySnapshot(records)
+}
+
 export function refreshRecoveryStorage(storage: RecoveryStorage): Promise<void> | undefined {
   if (storage instanceof BrowserRecoveryStorage) return storage.refresh()
 }

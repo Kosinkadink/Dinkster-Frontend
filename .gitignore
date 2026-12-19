@@ -12,3 +12,7 @@ playwright-report/
 packages/e2e/bench/results/
 delegates/
 .ci/
+
+# Python bytecode
+__pycache__/
+*.py[cod]

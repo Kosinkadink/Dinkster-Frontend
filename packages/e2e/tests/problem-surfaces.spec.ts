@@ -33,7 +33,7 @@ const widenRail = async (page: Page): Promise<void> => {
 const reportTwoProblems = (page: Page): Promise<void> =>
   page.evaluate(() => {
     const app = window.__dinksterTest!.app
-    app.reportProblems(app.activeTab()!.id, [
+    app.problems.report(app.activeTab()!.id, [
       {
         severity: 'error', origin: 'runtime', code: 'proof.sourceBroken',
         message: 'Source node proof problem.',
@@ -120,7 +120,7 @@ for (const state of ['shared', 'isolated', 'host-refused'] as const) {
     await waitForWorkspaceReady(page)
     await expect.poll(() => page.evaluate(() => {
       const app = window.__dinksterTest!.app
-      return app.previewComparisonCompile(app.activeTab()!) !== undefined
+      return app.compilePreviews.previewComparisonCompile(app.activeTab()!) !== undefined
     })).toBe(true)
     const titleCompileCounts = await page.evaluate(async () => {
       const app = window.__dinksterTest!.app
@@ -242,7 +242,7 @@ test('the problem indicator is discoverable from every right-panel state and cle
   // No problems left: every badge clears.
   await page.evaluate(() => {
     const app = window.__dinksterTest!.app
-    app.clearProblems(app.activeTab()!.id)
+    app.problems.clear(app.activeTab()!.id)
   })
   await expect(problemsTab.getByTestId('panel-indicator')).toHaveCount(0)
   await expect(railToggle.getByTestId('panel-indicator')).toHaveCount(0)

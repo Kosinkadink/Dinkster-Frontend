@@ -149,8 +149,8 @@ it('offers disk cleanup only for available made folders, guards use and access, 
           return Response.json({ removed: true, remainingFiles: 0 })
         }
         if (init?.method !== 'DELETE') return Response.json({ folders, revision })
-        const body = JSON.parse(String(init.body))
-        if (!folder || folder.usedBy.length || !folder.writable || body.revision !== revision ||
+        const query = new URL(url).searchParams
+        if (!folder || folder.usedBy.length || !folder.writable || Number(query.get('revision')) !== revision ||
           !folder.createdByProject) return Response.json({ error: 'Not approved' }, { status: 409 })
         if (partial) return Response.json({ removed: false, remainingFiles: 3 })
         folders = folders.filter((row) => row !== folder)
@@ -268,16 +268,9 @@ it('lists a model folder and a mount on the same folder as one place, biggest fi
     { id: 'downloads', path: '/mnt/Models', mode: 'readwrite' as const, visibility: 'default-on' as const },
     { id: 'models', path: '/home/name/Models', mode: 'readwrite' as const, visibility: 'default-on' as const },
   ]
-  const connection = {
-    principalGeneration: createCoreSignal(0),
-    fetchMountSettings: async () => ({ mounts, outputMount: 'output', mountChangesAllowed: true }),
-    fetchMountLocations: async () => ({ mounts, importMount: 'imports' }),
-    fetchModelLocationChildren: async () => ({ children: { status: 'available', entries: [] } }),
-    fetchModelSettings: async () => ({ settings: { version: 1, locations, downloadLocation: 'downloads' },
+  const connection = { principalGeneration: createCoreSignal(0), fetchMountSettings: async () => ({ mounts, outputMount: 'output', mountChangesAllowed: true }), fetchMountLocations: async () => ({ mounts, importMount: 'imports' }), api: { models: { locationChildren: async () => ({ children: { status: 'available', entries: [] } }) } }, fetchModelSettings: async () => ({ settings: { version: 1, locations, downloadLocation: 'downloads' },
       locations: locations.map((row) => ({ ...row, enabled: true, active: true, mounts: [row.id === 'models' ? 'models-lora' : 'downloads-vae'] })),
-      revision: 'revision', project: 'default', changesAllowed: true, restartRequired: false, pendingRemovals: [] }),
-    onMountsChanged: () => () => {},
-  } as unknown as DinksterConnection
+      revision: 'revision', project: 'default', changesAllowed: true, restartRequired: false, pendingRemovals: [] }), onMountsChanged: () => () => {} } as unknown as DinksterConnection
   const root = document.createElement('div'); document.body.append(root)
   disposers.push(render(() => <StorageFolders connection={connection} backendUrl="" onOpenAssets={() => {}} />, root))
   const rows = () => [...root.querySelectorAll<HTMLElement>('ul[aria-label="Places"] > li')]
@@ -479,10 +472,10 @@ it('assigns uppercase children with unique valid ids and refuses stale undo with
   const root = document.createElement('div'); document.body.append(root)
   let selectedModelLocation: string | undefined
   disposers.push(render(() => <StorageFolders connection={connection} backendUrl="" onOpenAssets={() => {}} onOpenModels={(id) => { selectedModelLocation = id }} focus={{ modelLocationId: 'models' }} />, root))
-  await vi.waitFor(() => expect(root.textContent).toContain('Other sub-folders'))
-  const otherFolders = () => [...root.querySelectorAll<HTMLButtonElement>('button')].find((row) => row.textContent?.includes('Other sub-folders'))!
+  await vi.waitFor(() => expect(root.textContent).toContain('4 sub-folders Dinkster did not recognize'))
+  const otherFolders = () => [...root.querySelectorAll<HTMLButtonElement>('button')].find((row) => row.textContent?.includes('sub-folders Dinkster did not recognize'))!
   expect(otherFolders().getAttribute('aria-expanded')).toBe('false')
-  expect(otherFolders().textContent).toContain('4')
+  expect(otherFolders().textContent).toBe('4 sub-folders Dinkster did not recognize')
   expect(root.querySelector('[data-model-child]')).toBeNull()
   expect(root.textContent).not.toContain('Show these models')
   otherFolders().click()
@@ -571,12 +564,12 @@ it('loads the current account folders when an account switch supersedes the star
       throw new Error(`Unexpected request: ${path}`)
     },
   })
-  await connection.accountStatus()
+  await connection.api.identity.account()
   const root = document.createElement('div'); document.body.append(root)
   disposers.push(render(() => <StorageFolders connection={connection} backendUrl="" onOpenAssets={() => {}} />, root))
   await reading
   principalRevision = 'another-account'
-  await connection.accountStatus()
+  await connection.api.identity.account()
   release(json({ mounts: [{ id: 'obsolete', mode: 'read', state: 'ready' }], mountChangesAllowed: true }))
   await vi.waitFor(() => expect(root.querySelector('[data-mount-id="current"]')).not.toBeNull())
   expect(root.querySelector('[data-mount-id="obsolete"]')).toBeNull()
@@ -585,13 +578,13 @@ it('loads the current account folders when an account switch supersedes the star
 })
 
 it('groups matching child failures, preserves root and Mount warnings and retries each affected grant', async () => {
-  let mounts = [
-    { id: 'archive', path: '/offline/archive', mode: 'read' as const, state: 'failed', error: 'asset library root is not a directory: /offline/archive' },
-    { id: 'restricted', path: '/restricted', mode: 'read' as const, state: 'failed', error: 'Permission denied: /restricted' },
+  let mounts: MountDescriptor[] = [
+    { id: 'archive', path: '/offline/archive', mode: 'read' as const, state: 'failed', error: 'Permission denied: /offline/archive', errorCode: 'not-a-folder' },
+    { id: 'restricted', path: '/restricted', mode: 'read' as const, state: 'failed', error: 'Not a directory: /restricted', errorCode: 'permission-denied' },
     { id: 'models-lora', path: '/models/loras', mode: 'read' as const, state: 'failed', source: 'shared-models', error: 'model root unavailable' },
     { id: 'models-vae', path: '/models/vae', mode: 'read' as const, state: 'failed', source: 'shared-models', error: 'model root unavailable' },
-    { id: 'studio-lora', path: '/studio/loras', mode: 'read' as const, state: 'failed', source: 'shared-models', error: 'EACCES: /studio/loras' },
-    { id: 'studio-vae', path: '/studio/vae', mode: 'read' as const, state: 'failed', source: 'shared-models', error: 'Permission denied: /studio/vae' },
+    { id: 'studio-lora', path: '/studio/loras', mode: 'read' as const, state: 'failed', source: 'shared-models', error: 'EACCES: /studio/loras', errorCode: 'permission-denied' },
+    { id: 'studio-vae', path: '/studio/vae', mode: 'read' as const, state: 'failed', source: 'shared-models', error: 'Permission denied: /studio/vae', errorCode: 'permission-denied' },
     { id: 'studio-clip', path: '/studio/clip', mode: 'read' as const, state: 'failed', source: 'shared-models', error: 'network unavailable: /studio/clip' },
     { id: 'portraits-checkpoint', path: '/portraits/checkpoints', mode: 'read' as const, state: 'ready', source: 'shared-models', error: '' },
   ]
@@ -603,22 +596,12 @@ it('groups matching child failures, preserves root and Mount warnings and retrie
   let finishInspection!: () => void
   const inspection = new Promise<void>((resolve) => { finishInspection = resolve })
   disposers.push(() => finishInspection())
-  const connection = {
-    status: createCoreSignal('connected'),
-    principalGeneration: createCoreSignal(0),
-    folderRemovals: async () => { await inspection; return { folders: [], revision: 1 } },
-    fetchMountSettings: async () => ({ mounts, mountChangesAllowed: true }),
-    fetchMountLocations: async () => ({ mounts }),
-    fetchModelLocationChildren: async () => ({ children: { status: 'available', entries: [] }, knownKinds: [] }),
-    fetchModelSettings: async () => ({ settings: { version: 1, locations: [location, studio, portraits], downloadLocation: null }, locations: [
+  const connection = { status: createCoreSignal('connected'), principalGeneration: createCoreSignal(0), folderRemovals: async () => { await inspection; return { folders: [], revision: 1 } }, fetchMountSettings: async () => ({ mounts, mountChangesAllowed: true }), fetchMountLocations: async () => ({ mounts }), api: { mounts: { retry: async (id: string) => { retried.push(id); mounts = mounts.map((row) => row.id === id ? { ...row, state: 'ready', error: '' } : row) } }, models: { locationChildren: async () => ({ children: { status: 'available', entries: [] }, knownKinds: [] }) } }, fetchModelSettings: async () => ({ settings: { version: 1, locations: [location, studio, portraits], downloadLocation: null }, locations: [
       { ...location, enabled: true, active: true, mounts: ['models-lora', 'models-vae'],
-        ...(mounts.some((row) => row.id.startsWith('models-') && row.state === 'failed') ? { readError: 'model root unavailable' } : {}) },
+        ...(mounts.some((row) => row.id.startsWith('models-') && row.state === 'failed') ? { readError: 'Cannot scan /models' } : {}) },
       { ...studio, enabled: true, active: true, mounts: ['studio-lora', 'studio-vae', 'studio-clip'] },
       { ...portraits, enabled: true, active: true, mounts: ['portraits-checkpoint'] },
-    ], changesAllowed: true }),
-    onMountsChanged: (listener: () => void) => { mountsChanged = listener; return () => {} },
-    retryMount: async (id: string) => { retried.push(id); mounts = mounts.map((row) => row.id === id ? { ...row, state: 'ready', error: '' } : row) },
-  } as unknown as DinksterConnection
+    ], changesAllowed: true }), onMountsChanged: (listener: () => void) => { mountsChanged = listener; return () => {} } } as unknown as DinksterConnection
   const root = document.createElement('div'); document.body.append(root)
   const app = new AppState()
   const backend = app.backends.get()[0]!
@@ -645,10 +628,10 @@ it('groups matching child failures, preserves root and Mount warnings and retrie
   setLocale('zh')
   try {
     for (const count of [1, 2, 10]) {
-      expect(folderFailureMessage('EACCES', undefined, count)).toBe(count === 1
+      expect(folderFailureMessage('permission-denied', undefined, count)).toBe(count === 1
         ? 'Dinkster \u65e0\u6743\u8bfb\u53d6\u6b64\u6587\u4ef6\u5939\u3002'
         : 'Dinkster \u65e0\u6743\u8bfb\u53d6\u8fd9\u4e9b\u6587\u4ef6\u5939\u3002')
-      expect(folderFailureMessage('ENOTDIR', undefined, count)).toBe(count === 1
+      expect(folderFailureMessage('not-a-folder', undefined, count)).toBe(count === 1
         ? '\u8fd9\u4e0d\u662f\u6587\u4ef6\u5939\u3002'
         : '\u8fd9\u4e9b\u4e0d\u662f\u6587\u4ef6\u5939\u3002')
       expect(folderFailureMessage('offline', undefined, count)).toBe(count === 1
@@ -666,11 +649,17 @@ it('groups matching child failures, preserves root and Mount warnings and retrie
   expect(root.querySelector('[data-mount-id="archive"] .storage-folder-description code .dinkster-visually-hidden')?.textContent).toBe('/offline/archive')
   expect(warnings('[data-mount-id="archive"]')[0]?.querySelector('code')).toBeNull()
   const initialFailures = mounts.filter((mount) => mount.state === 'failed').map((mount) => mount.error)
-  expect(app.logs.get().filter((entry) => entry.source === 'Storage').map((entry) => entry.message)).toEqual(initialFailures)
+  const mountFailures = () => {
+    const details = app.logs.get().filter((entry) => entry.source === 'Storage').map((entry) => entry.message)
+    expect(details.filter((detail) => detail === 'Cannot scan /models')).toHaveLength(1)
+    return details.filter((detail) => detail !== 'Cannot scan /models')
+  }
+  expect(mountFailures()).toEqual(initialFailures)
   mounts = [...mounts, { id: 'new-folder', path: '/new-folder', mode: 'read', state: 'ready', error: '' }]
   mountsChanged()
   await vi.waitFor(() => expect(root.querySelector('[data-mount-id="new-folder"]')).not.toBeNull())
-  expect(app.logs.get().filter((entry) => entry.source === 'Storage').map((entry) => entry.message)).toEqual(initialFailures)
+  expect(mountFailures()).toEqual(initialFailures)
+  expect(root.textContent).not.toContain('Cannot scan /models')
   expect(root.textContent).not.toContain('Permission denied:')
   expect(root.textContent).not.toContain('model root unavailable')
   const retry = (row: Element) => [...row.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Retry')!.click()
@@ -694,11 +683,11 @@ it('groups matching child failures, preserves root and Mount warnings and retrie
   mounts = mounts.map((mount) => mount.id === 'archive' ? { ...mount, state: 'failed', error: initialFailures[0]! } : mount)
   mountsChanged()
   await vi.waitFor(() => expect(warnings('[data-mount-id="archive"]')).toHaveLength(1))
-  expect(app.logs.get().filter((entry) => entry.source === 'Storage').map((entry) => entry.message)).toEqual([...initialFailures, initialFailures[0]])
-  mounts = mounts.map((mount) => mount.id === 'archive' ? { ...mount, error: 'Permission denied: /offline/archive' } : mount)
+  expect(mountFailures()).toEqual([...initialFailures, initialFailures[0]])
+  mounts = mounts.map((mount) => mount.id === 'archive' ? { ...mount, error: 'EACCES: /offline/archive', errorCode: 'permission-denied' } : mount)
   mountsChanged()
   await vi.waitFor(() => expect(root.querySelector('[data-mount-id="archive"]')?.textContent).toContain('Dinkster is not allowed to read this folder.'))
-  expect(app.logs.get().filter((entry) => entry.source === 'Storage').map((entry) => entry.message)).toEqual([...initialFailures, initialFailures[0], 'Permission denied: /offline/archive'])
+  expect(mountFailures()).toEqual([...initialFailures, initialFailures[0], 'EACCES: /offline/archive'])
 })
 
 it.each([true, false])('adds a model folder from Model management with download destination enabled: %s, and returns there', async (download) => {
@@ -709,20 +698,12 @@ it.each([true, false])('adds a model folder from Model management with download 
     locations: [{ ...existing, enabled: true, active: true, mounts: [] }], revision: 'before', project: 'default', changesAllowed: true, restartRequired: false, pendingRemovals: [],
   }
   let refused = true
-  const connection = {
-    principalGeneration: createCoreSignal(0),
-    fetchMountSettings: async () => ({ mounts: [], mountChangesAllowed: true }),
-    fetchMountLocations: async () => ({ mounts: [] }),
-    fetchModelSettings: async () => state,
-    fetchModelProvider: async () => ({ provider: 'huggingface', configured: false }),
-    onMountsChanged: () => () => {},
-    updateModelSettings: async (settings: ModelSettingsState['settings'], revision: string) => {
+  const connection = { principalGeneration: createCoreSignal(0), fetchMountSettings: async () => ({ mounts: [], mountChangesAllowed: true }), fetchMountLocations: async () => ({ mounts: [] }), fetchModelSettings: async () => state, api: { models: { providerCredentials: async () => ({ provider: 'huggingface', configured: false }), saveSettings: async (settings: ModelSettingsState['settings'], revision: string) => {
       expect(revision).toBe('before')
       if (refused) throw new RequestFailure('PUT', '/api/models/settings', 400, 'Folder is unavailable')
       state = { ...state, settings, revision: 'after', locations: settings.locations.map((row) => ({ ...row, active: false, enabled: true, mounts: [] })) }
       return state
-    },
-  } as unknown as DinksterConnection
+    } } }, onMountsChanged: () => () => {} } as unknown as DinksterConnection
   const root = document.createElement('div'); document.body.append(root)
   disposers.push(render(() => <StorageFolders connection={connection} backendUrl="" onOpenAssets={() => {}} focus={{ hiddenModels: true }} />, root))
   const button = (text: string) => [...root.querySelectorAll<HTMLButtonElement>('button')].find((row) => row.textContent === text)
@@ -766,12 +747,12 @@ it.each([true, false])('keeps a refused mount form and adds with saving allowed:
     fetchMountLocations: async () => ({ mounts }),
     fetchModelSettings: async () => ({ locations: [], settings: { locations: [] }, changesAllowed: true }),
     onMountsChanged: () => () => {},
-    addMount: async (id: string, path: string, mode: 'read' | 'readwrite') => {
+    api: { mounts: { add: async (id: string, path: string, mode: 'read' | 'readwrite') => {
       if (refused) throw new RequestFailure('POST', '/api/mounts', 400, 'Folder cannot be written to')
       const mount: MountDescriptor = { id, path, mode, state: 'ready' }
       mounts.push(mount)
       return mount
-    },
+    } } },
   } as unknown as DinksterConnection
   const root = document.createElement('div'); document.body.append(root)
   disposers.push(render(() => <StorageFolders connection={connection} backendUrl="" onOpenAssets={() => {}} />, root))
@@ -807,15 +788,8 @@ it('shows live file and byte reading progress for mounts and grouped model folde
   ]
   const location = { id: 'models', path: '/models', mode: 'read' as const, visibility: 'default-on' as const }
   let changed = () => {}
-  const connection = {
-    principalGeneration: createCoreSignal(0),
-    fetchMountSettings: async () => ({ mounts, mountChangesAllowed: true }),
-    fetchMountLocations: async () => ({ mounts: mounts.map((mount) => ({ ...mount, path: `/${mount.id}` })) }),
-    fetchModelLocationChildren: async () => ({ children: { status: 'unavailable' } }),
-    fetchModelSettings: async () => ({ settings: { version: 1, locations: [location], downloadLocation: null },
-      locations: [{ ...location, enabled: true, active: true, mounts: ['models-lora', 'models-vae'] }], changesAllowed: true }),
-    onMountsChanged: (listener: () => void) => { changed = listener; return () => {} },
-  } as unknown as DinksterConnection
+  const connection = { principalGeneration: createCoreSignal(0), fetchMountSettings: async () => ({ mounts, mountChangesAllowed: true }), fetchMountLocations: async () => ({ mounts: mounts.map((mount) => ({ ...mount, path: `/${mount.id}` })) }), api: { models: { locationChildren: async () => ({ children: { status: 'unavailable' } }) } }, fetchModelSettings: async () => ({ settings: { version: 1, locations: [location], downloadLocation: null },
+      locations: [{ ...location, enabled: true, active: true, mounts: ['models-lora', 'models-vae'] }], changesAllowed: true }), onMountsChanged: (listener: () => void) => { changed = listener; return () => {} } } as unknown as DinksterConnection
   const root = document.createElement('div'); document.body.append(root)
   disposers.push(render(() => <StorageFolders connection={connection} backendUrl="" onOpenAssets={() => {}} />, root))
   await vi.waitFor(() => expect(root.textContent).toContain('Reading, 5 of 20'))
@@ -897,18 +871,10 @@ it('groups model grants under one folder and switches project membership without
     revision: 'revision', project: 'default', changesAllowed: true, restartRequired: false, pendingRemovals: [],
   }
   let refuseRemoval = true
-  const connection = {
-    principalGeneration: createCoreSignal(0),
-    fetchMountSettings: async () => settings,
-    fetchMountLocations: async () => ({ mounts: all }),
-    fetchModelLocationChildren: async () => ({ children: { status: 'unavailable' } }),
-    fetchModelSettings: async () => models,
-    onMountsChanged: () => () => {},
-    updateProjectFolders: async (ids: readonly string[], output: string) => {
+  const connection = { principalGeneration: createCoreSignal(0), fetchMountSettings: async () => settings, fetchMountLocations: async () => ({ mounts: all }), fetchModelSettings: async () => models, onMountsChanged: () => () => {}, api: { models: { locationChildren: async () => ({ children: { status: 'unavailable' } }) }, mounts: { project: async (ids: readonly string[], output: string) => {
       if (!ids.includes('plates') && refuseRemoval) throw new RequestFailure('PUT', '/api/projects/default/folders', 503, 'Folder changes are temporarily unavailable.')
       settings = { mounts: ids.map((id) => all.find((row) => row.id === id)!), outputMount: output, mountChangesAllowed: true }
-    },
-  } as unknown as DinksterConnection
+    } } } } as unknown as DinksterConnection
   const root = document.createElement('div'); document.body.append(root)
   const opened: string[] = []
   const assetsOpened: string[] = []
@@ -1087,7 +1053,7 @@ it('changes mount saving access, requires a usable replacement and preserves a r
   let mounts: MountDescriptor[] = [
     { id: 'renders', mode: 'readwrite', state: 'ready' },
     { id: 'exports', mode: 'read', state: 'ready' },
-    { id: 'offline', mode: 'readwrite', state: 'ready', saveError: 'Cannot save here: Permission denied' },
+    { id: 'offline', mode: 'readwrite', state: 'ready', saveError: 'Cannot save here: Permission denied', saveErrorCode: 'permission-denied' },
   ]
   let outputMount = 'renders'
   let revision = 'first'
@@ -1101,13 +1067,13 @@ it('changes mount saving access, requires a usable replacement and preserves a r
     fetchModelSettings: async () => { await holdRefresh?.(); return { locations: [], settings: { locations: [] }, changesAllowed: true } },
     onMountsChanged: (callback: () => void) => { mountsChanged = callback; return () => {} },
     selectOutputMount: async (id: string) => { outputMount = id; revision = 'replacement' },
-    retryMount: async () => {},
-    updateMountAccess: async (id: string, mode: 'read' | 'readwrite', expected: string) => {
+    api: { mounts: { retry: async () => {},
+    access: async (id: string, mode: 'read' | 'readwrite', expected: string) => {
       if (expected !== revision || refused) throw new RequestFailure('PUT', '/api/mounts/access', 409, 'Configuration changed')
       if (id === outputMount && mode === 'read') throw new Error('Choose a replacement first')
       mounts = mounts.map((row) => row.id === id ? { ...row, mode } : row)
       revision = 'changed'
-    },
+    } } },
   } as unknown as DinksterConnection
   const root = document.createElement('div'); document.body.append(root)
   disposers.push(render(() => <StorageFolders connection={connection} backendUrl="" onOpenAssets={() => {}} />, root))
@@ -1219,19 +1185,11 @@ it('orders places in the Order view: the downloads folder stays first, and only 
     revision: locations.map((row) => row.id).join(), changesAllowed: true,
   })
   const saved: string[] = []
-  const connection = {
-    principalGeneration: createCoreSignal(0),
-    fetchMountSettings: async () => ({ mounts, outputMount: 'alpha', mountChangesAllowed: true }),
-    fetchMountLocations: async () => ({ mounts }),
-    fetchModelSettings: async () => state(),
-    onMountsChanged: () => () => {},
-    updateProjectFolders: async (ids: readonly string[]) => { mounts = ids.map((id) => mounts.find((mount) => mount.id === id)!) },
-    updateModelSettings: async (settings: { locations: typeof locations }, revision: string) => {
+  const connection = { principalGeneration: createCoreSignal(0), fetchMountSettings: async () => ({ mounts, outputMount: 'alpha', mountChangesAllowed: true }), fetchMountLocations: async () => ({ mounts }), fetchModelSettings: async () => state(), onMountsChanged: () => () => {}, api: { mounts: { project: async (ids: readonly string[]) => { mounts = ids.map((id) => mounts.find((mount) => mount.id === id)!) } }, models: { saveSettings: async (settings: { locations: typeof locations }, revision: string) => {
       saved.push(revision)
       locations = settings.locations
       return state()
-    },
-  } as unknown as DinksterConnection
+    } } } } as unknown as DinksterConnection
   const root = document.createElement('div'); document.body.append(root)
   disposers.push(render(() => <StorageFolders connection={connection} backendUrl="" onOpenAssets={() => {}} />, root))
   await vi.waitFor(() => expect(root.querySelectorAll('ul[aria-label="Places"] > li')).toHaveLength(5))
@@ -1279,7 +1237,7 @@ it('keeps a pending folder removal visible when edit controls are activated', as
     fetchMountLocations: async () => ({ mounts }),
     fetchModelSettings: async () => ({ settings: { locations: [] }, locations: [], changesAllowed: true }),
     onMountsChanged: () => () => {},
-    updateProjectFolders: async () => gate,
+    api: { mounts: { project: async () => gate } },
   } as unknown as DinksterConnection
   const root = document.createElement('div'); document.body.append(root)
   disposers.push(render(() => <StorageFolders connection={connection} backendUrl="" onOpenAssets={() => {}} />, root))

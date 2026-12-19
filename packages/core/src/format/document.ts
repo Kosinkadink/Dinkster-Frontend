@@ -146,7 +146,7 @@ export function resolveDynamicAddress(
 
 /** Occurrence-local repetition contract for a subgraph instance. */
 export interface RegionContract {
-  readonly kind: 'map' | 'fold' | 'while' | 'repeat'
+  readonly kind: 'repeat'
   /** Occurrence-owned whole-number input used instead of element lists. */
   readonly countPort?: string
   /** Boundary output checked after the round; true stops repetition. */
@@ -166,11 +166,26 @@ export interface RegionContract {
     | { readonly kind: 'last' }
     | { readonly kind: 'state'; readonly statePort: string }
   >>
-  /** Boundary output consumed as the while continuation condition. */
-  readonly continueOutput?: string
   readonly binding?: 'zip' | 'cross' | 'broadcast'
-  readonly maxIterations?: number
   readonly cachePolicy?: 'reuse' | 'rerun'
+  /** Execution target ('auto' | 'local' | '@machine' | '@pool'). */
+  readonly executionTarget?: string
+}
+
+/** True when value is a syntactically valid execution target ('auto', 'local', '@machine', 'worker'). */
+export function isValidExecutionTarget(value: unknown): value is string {
+  if (typeof value !== 'string' || value.length === 0 || /\s/.test(value)) return false
+  const stripped = value.startsWith('@') ? value.slice(1) : value
+  return stripped.length > 0
+}
+
+/** Normalize an execution target to a placement worker name, or undefined for 'auto' / unset. */
+export function normalizeExecutionTarget(target: string | undefined): string | undefined {
+  if (target === undefined) return undefined
+  const trimmed = target.trim()
+  if (trimmed === '' || trimmed === 'auto') return undefined
+  if (trimmed === 'local') return 'local'
+  return trimmed.startsWith('@') ? trimmed.slice(1) : trimmed
 }
 
 export interface RegionShapeProblem {
@@ -185,13 +200,11 @@ export function regionContractShapeProblems(value: unknown): readonly RegionShap
   }
   const region = value as Record<string, unknown>
   const problems: RegionShapeProblem[] = []
-  const known = new Set(['kind', 'countPort', 'untilOutput', 'elementPorts', 'statePorts', 'outputRoles', 'continueOutput', 'binding', 'maxIterations', 'cachePolicy'])
+  const known = new Set(['kind', 'countPort', 'untilOutput', 'elementPorts', 'statePorts', 'outputRoles', 'binding', 'cachePolicy', 'executionTarget'])
   for (const key of Object.keys(region)) {
     if (!known.has(key)) problems.push({ field: `.${key}`, message: 'unknown region property' })
   }
-  if (region.kind !== 'map' && region.kind !== 'fold' && region.kind !== 'while' && region.kind !== 'repeat') {
-    problems.push({ field: '.kind', message: "expected one of 'map'|'fold'|'while'|'repeat'" })
-  }
+  if (region.kind !== 'repeat') problems.push({ field: '.kind', message: "expected 'repeat'" })
   for (const field of ['countPort', 'untilOutput'] as const) {
     if (region[field] !== undefined && (typeof region[field] !== 'string' || region[field].length === 0)) {
       problems.push({ field: `.${field}`, message: 'expected a non-empty string' })
@@ -245,18 +258,14 @@ export function regionContractShapeProblems(value: unknown): readonly RegionShap
       }
     }
   }
-  if (region.continueOutput !== undefined && (typeof region.continueOutput !== 'string' || region.continueOutput.length === 0)) {
-    problems.push({ field: '.continueOutput', message: 'expected a non-empty string' })
-  }
   if (region.binding !== undefined && region.binding !== 'zip' && region.binding !== 'cross' && region.binding !== 'broadcast') {
     problems.push({ field: '.binding', message: "expected 'zip', 'cross', or 'broadcast'" })
   }
-  if (region.maxIterations !== undefined &&
-      (typeof region.maxIterations !== 'number' || !Number.isSafeInteger(region.maxIterations) || region.maxIterations < 0)) {
-    problems.push({ field: '.maxIterations', message: 'expected a safe integer >= 0' })
-  }
   if (region.cachePolicy !== undefined && region.cachePolicy !== 'reuse' && region.cachePolicy !== 'rerun') {
     problems.push({ field: '.cachePolicy', message: "expected 'reuse' or 'rerun'" })
+  }
+  if (region.executionTarget !== undefined && !isValidExecutionTarget(region.executionTarget)) {
+    problems.push({ field: '.executionTarget', message: 'expected a non-empty execution target without whitespace' })
   }
   return problems
 }
@@ -283,6 +292,8 @@ export interface NodeData {
   readonly additionalInputs?: readonly string[]
   /** Present only on subgraph occurrences that execute as repetition regions. */
   readonly region?: RegionContract
+  /** Execution target override ('auto' | 'local' | '@machine' | '@pool'). */
+  readonly executionTarget?: string
   /** Node title override (semantic: appears in exports/diagnostics). */
   readonly title?: string
   /**
@@ -736,6 +747,8 @@ export interface GraphDef {
   readonly boundary?: Boundary
   /** Keep wall pins after their last inside wire is disconnected, for all uses. */
   readonly keepUnusedPins?: boolean
+  /** Default execution target for occurrences of this subgraph ('auto' | 'local' | '@machine' | '@pool'). */
+  readonly executionTarget?: string
   /** Monotonic ID allocation cursor; IDs are never reused within a definition. */
   readonly nextOrdinal: number
   /**
@@ -796,6 +809,8 @@ export interface NodeViewState {
     }>>>
   }
   readonly collapsed?: boolean
+  /** Keep this node in place during layout. */
+  readonly pinned?: boolean
   /** Playback presentation only; absent preferences default to true. */
   readonly video?: { readonly loop: boolean; readonly muted: boolean; readonly autoplay: boolean }
   /** Chosen schema widget representation id per input/value key. */
@@ -849,6 +864,7 @@ export const listCountAnswerKey = (instancePath: readonly string[], input: strin
 export interface GroupViewState {
   readonly id: string
   readonly title: string
+  readonly folded?: boolean
   readonly bounds: { readonly x: number; readonly y: number; readonly width: number; readonly height: number }
   readonly color?: string
   readonly ext?: ExtData
@@ -903,8 +919,6 @@ export interface GraphViewState {
   readonly groupSeq?: number
   /** Named wires hidden while their endpoint names remain visible. */
   readonly collapsedNets?: readonly string[]
-  /** Legacy guide display; loading moves these nets into collapsedNets and clears this list. */
-  readonly guideNets?: readonly string[]
   /** Boundary pseudo-node positions (subgraph definitions only). */
   readonly boundary?: Readonly<Partial<Record<BoundarySide, BoundaryNodeViewState>>>
   /** Body-local wall pin heights retained when their last binding is disconnected. */
@@ -939,17 +953,10 @@ interface ViewBookmarkBase {
   readonly ext?: ExtData
 }
 
-/** Saved world rectangle (current format), or a legacy raw canvas transform. */
-export type ViewBookmark = ViewBookmarkBase & (
-  | {
-      readonly view: { readonly x: number; readonly y: number; readonly width: number; readonly height: number }
-      readonly viewport?: never
-    }
-  | {
-      readonly viewport: { readonly x: number; readonly y: number; readonly scale: number }
-      readonly view?: never
-    }
-)
+/** Saved world rectangle. */
+export type ViewBookmark = ViewBookmarkBase & {
+  readonly view: { readonly x: number; readonly y: number; readonly width: number; readonly height: number }
+}
 
 export interface ViewState {
   readonly graphs: Readonly<Record<string, GraphViewState>>
@@ -1054,6 +1061,8 @@ export interface WorkflowDocument {
    * the semantic hash.
    */
   readonly previews?: PreviewMode
+  /** Opt-in reduced picture/mask storage; absent means full precision. */
+  readonly imageStorageFloat16?: boolean
   readonly meta?: {
     readonly title?: string
     readonly description?: string

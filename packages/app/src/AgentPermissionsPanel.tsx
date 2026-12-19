@@ -1,24 +1,71 @@
 import { createEffect, createMemo, createSignal, For, Index, onCleanup, Show } from 'solid-js'
-import type { Delegation, DinksterConnection, PrincipalSummary } from '@dinkster/client'
+import { PERMISSION_CATEGORIES, PERSON_ONLY_ROUTES, type Delegation, type DinksterConnection, type PermissionCapability, type PermissionCategory, type PrincipalSummary } from '@dinkster/client'
 import { ProductCheckbox } from './ProductControls.js'
-import { copyText, createPageLoad, retainedPageRead, invalidatePageReads, ProductCopyButton, ProductPageLoad, ProductPageRefreshProblem, ProductSelect } from '@dinkster/ui'
+import { copyText, createPageLoad, ProductButton, ProductCopyButton, ProductPageLoad, ProductPageRefreshProblem, ProductSelect, ProductTextInput } from '@dinkster/ui'
+import { dataRead, dataChanged } from './data-invalidation.js'
 import { ProductField, ProductNotice } from './ProductForm.js'
-import { useAppMessage } from './locale.js'
+import { useAppMessage, type AppMessageKey } from './locale.js'
 import { failureMessage, pageLoadFailure } from './request-failure.js'
 import { useSignal } from './solid-adapter.js'
-import { engineRead } from './engine-reads.js'
 
-type PermissionsConnection = Pick<DinksterConnection, 'principalGeneration' | 'fetchPrincipals' | 'updatePrincipalPermissions' | 'mintDelegation' | 'fetchDelegations' | 'revokeDelegation'>
+type PermissionsConnection = Pick<DinksterConnection, 'principalGeneration'> & { readonly api: { readonly identity: Pick<DinksterConnection['api']['identity'], 'principals' | 'permissions' | 'createDelegation' | 'delegations' | 'revokeDelegation'> } }
 
-const KNOWN_CATEGORIES = ['edit', 'execute', 'read', 'assets', 'settings', 'queue'] as const
-const CATEGORY_LABELS: Readonly<Record<string, string>> = {
+const KNOWN_CATEGORIES = Object.keys(PERMISSION_CATEGORIES) as PermissionCategory[]
+const CATEGORY_LABELS = {
   edit: 'agentPermissions.category.edit',
   execute: 'agentPermissions.category.execute',
   read: 'agentPermissions.category.read',
   assets: 'agentPermissions.category.assets',
   settings: 'agentPermissions.category.settings',
   queue: 'agentPermissions.category.queue',
+  operate: 'agentPermissions.category.operate',
+  share: 'agentPermissions.category.share',
+} as const satisfies Readonly<Record<PermissionCategory, AppMessageKey>>
+
+const CAPABILITY_DESCRIPTIONS = {
+  'sessions:write': 'agentPermissions.capability.sessionsWrite',
+  'sessions:share': 'agentPermissions.capability.sessionsShare',
+  'jobs:submit': 'agentPermissions.capability.jobsSubmit',
+  'jobs:cancel': 'agentPermissions.capability.jobsCancel',
+  'secrets:use': 'agentPermissions.capability.secretsUse',
+  'jobs:read': 'agentPermissions.capability.jobsRead',
+  'history:read': 'agentPermissions.capability.historyRead',
+  'sessions:read': 'agentPermissions.capability.sessionsRead',
+  'settings:read': 'agentPermissions.capability.settingsRead',
+  'assets:read': 'agentPermissions.capability.assetsRead',
+  'memory:read': 'agentPermissions.capability.memoryRead',
+  'cache:read': 'agentPermissions.capability.cacheRead',
+  'training:read': 'agentPermissions.capability.trainingRead',
+  'assets:write': 'agentPermissions.capability.assetsWrite',
+  'settings:write': 'agentPermissions.capability.settingsWrite',
+  'queue:control': 'agentPermissions.capability.queueControl',
+} as const satisfies Readonly<Record<PermissionCapability, AppMessageKey>>
+
+// The engine's route catalog decides which routes refuse every agent; this
+// only words them, and a new person-only route fails to typecheck until it
+// is worded here.
+const PERSON_ONLY_ACTIONS: Readonly<Record<typeof PERSON_ONLY_ROUTES[number], string>> = {
+  'identity.accountSignInCode': 'agentPermissions.personOnly.account',
+  'identity.cancelAccountSignIn': 'agentPermissions.personOnly.account',
+  'identity.deleteSecret': 'agentPermissions.personOnly.secrets',
+  'identity.signOutAccount': 'agentPermissions.personOnly.account',
+  'identity.startAccountSignIn': 'agentPermissions.personOnly.account',
+  'identity.stopMachineTrust': 'agentPermissions.personOnly.machines',
+  'identity.trustMachine': 'agentPermissions.personOnly.machines',
+  'identity.writeSecret': 'agentPermissions.personOnly.secrets',
+  'models.cancelProviderSignIn': 'agentPermissions.personOnly.huggingFace',
+  'models.clearProviderCredentials': 'agentPermissions.personOnly.huggingFace',
+  'models.pollProviderSignIn': 'agentPermissions.personOnly.huggingFace',
+  'models.saveProviderCredentials': 'agentPermissions.personOnly.huggingFace',
+  'models.startProviderSignIn': 'agentPermissions.personOnly.huggingFace',
+  'packExtensions.callFunction': 'agentPermissions.personOnly.packFunctions',
+  'packs.apply': 'agentPermissions.personOnly.packs',
+  'packs.preparationCancel': 'agentPermissions.personOnly.packs',
+  'packs.preparationStatus': 'agentPermissions.personOnly.packs',
+  'packs.prepare': 'agentPermissions.personOnly.packs',
+  'runtimeSettings.answerSecurity': 'agentPermissions.personOnly.security',
 }
+const personOnlyActions = [...new Set(PERSON_ONLY_ROUTES.map((route) => PERSON_ONLY_ACTIONS[route]))]
 
 const orderedCategories = (categories: Readonly<Record<string, boolean>>): readonly string[] => {
   const keys = Object.keys(categories)
@@ -45,24 +92,22 @@ export function AgentPermissionsPanel(props: { readonly connection: PermissionsC
     principal()()
     const connection = props.connection
     const page = createPageLoad<readonly PrincipalSummary[]>()
-    const principalsRead = engineRead(connection, 'fetchPrincipals')
-    const delegationsRead = engineRead(connection, 'fetchDelegations')
     let answerRevision = permissionRevision
-    const read = retainedPageRead(connection, principalsRead.retained.key, async () => {
+    const read = dataRead(connection, 'principals', [principal()()], async () => {
       const revision = permissionRevision
       try {
-        const principals = await principalsRead()
+        const principals = await connection.api.identity.principals()
         answerRevision = revision
         return principals
       } catch (cause) {
         throw pageLoadFailure(cause, message('agentPermissions.loadFailed'), message('agentPermissions.accessDenied'))
       }
-    }, () => answerRevision === permissionRevision && activeWrites === 0)
+    }, { live: false, cacheable: () => answerRevision === permissionRevision && activeWrites === 0 })
     const delegationsPage = createPageLoad<readonly Delegation[]>()
-    const readDelegations = retainedPageRead(connection, delegationsRead.retained.key, async () => {
-      try { return await delegationsRead() }
+    const readDelegations = dataRead(connection, 'delegations', [principal()()], async () => {
+      try { return await connection.api.identity.delegations() }
       catch (cause) { throw pageLoadFailure(cause, message('agentPermissions.loadFailed'), message('agentPermissions.accessDenied')) }
-    })
+    }, { live: false })
     return { connection, page, read, delegationsPage, readDelegations, answerRevision: () => answerRevision }
   })
   createEffect(() => {
@@ -104,7 +149,7 @@ export function AgentPermissionsPanel(props: { readonly connection: PermissionsC
   const authorityPending = () => load().page.pending() || !!load().page.error()
   const self = () => principals()?.find((principal) => principal.self && !principal.local)
   const categoryLabel = (category: string): string => {
-    const key = CATEGORY_LABELS[category]
+    const key = CATEGORY_LABELS[category as PermissionCategory]
     return key === undefined ? category : message(key)
   }
 
@@ -112,12 +157,12 @@ export function AgentPermissionsPanel(props: { readonly connection: PermissionsC
     if (authorityPending()) return
     const owner = load()
     const current = generation
-    invalidatePageReads(owner.connection)
+    dataChanged(owner.connection, 'principals', 'delegations')
     setBusy(true)
     setNotice('')
     setToken('')
     try {
-      const result = await owner.connection.mintDelegation({
+      const result = await owner.connection.api.identity.createDelegation({
         scope: scope(), displayName: name(),
         ...(sessionId().trim() ? { sessionId: sessionId().trim() } : {}),
       })
@@ -126,29 +171,29 @@ export function AgentPermissionsPanel(props: { readonly connection: PermissionsC
       await owner.page.load(owner.read)
       if (current === generation) await owner.delegationsPage.load(owner.readDelegations)
     } catch (error) { if (current === generation) setNotice(failureMessage(error, message('request.agentConnectFailed'))) }
-    finally { invalidatePageReads(owner.connection); if (current === generation) setBusy(false) }
+    finally { dataChanged(owner.connection, 'principals', 'delegations'); if (current === generation) setBusy(false) }
   }
 
   const revoke = async (id: string): Promise<void> => {
     const owner = load()
     if (authorityPending() || owner.delegationsPage.pending() || owner.delegationsPage.error()) return
     const current = generation
-    invalidatePageReads(owner.connection)
+    dataChanged(owner.connection, 'delegations')
     setBusy(true)
     setToken('')
     try {
-      await owner.connection.revokeDelegation(id)
+      await owner.connection.api.identity.revokeDelegation(id)
       if (current === generation) await owner.delegationsPage.load(owner.readDelegations)
     }
     catch (error) { if (current === generation) setNotice(failureMessage(error, message('request.revokeFailed'))) }
-    finally { invalidatePageReads(owner.connection); if (current === generation) setBusy(false) }
+    finally { dataChanged(owner.connection, 'delegations'); if (current === generation) setBusy(false) }
   }
 
   const toggle = async (principal: PrincipalSummary, category: string, value: boolean): Promise<void> => {
     if (authorityPending()) return
     const current = generation
     const connection = props.connection
-    invalidatePageReads(connection)
+    dataChanged(connection, 'principals')
     permissionRevision++
     activeWrites++
     const id = principal.principalId
@@ -160,7 +205,7 @@ export function AgentPermissionsPanel(props: { readonly connection: PermissionsC
     state.pending = state.pending.then(async () => {
       if (current !== generation) return
       try {
-        const stored = await connection.updatePrincipalPermissions(id, { [category]: value })
+        const stored = await connection.api.identity.permissions(id, { [category]: value })
         if (current !== generation) return
         state.stored = stored
         state.errors.delete(category)
@@ -168,7 +213,7 @@ export function AgentPermissionsPanel(props: { readonly connection: PermissionsC
         if (current !== generation) return
         state.errors.set(category, failureMessage(cause, message('request.permissionsSaveFailed')))
       } finally {
-        invalidatePageReads(connection)
+        dataChanged(connection, 'principals')
         if (current === generation) {
           permissionRevision++
           activeWrites--
@@ -187,12 +232,13 @@ export function AgentPermissionsPanel(props: { readonly connection: PermissionsC
     <span>{row.delegation.expiresAt === undefined
       ? message('agentPermissions.active', { scope: row.delegation.scope })
       : message('agentPermissions.expires', { scope: row.delegation.scope, time: new Date(row.delegation.expiresAt * 1000).toLocaleString() })}</span>
-    <Show when={row.sizing || !busy()}><button type="button" disabled={row.sizing || authorityPending() || load().delegationsPage.pending() || !!load().delegationsPage.error()} onClick={() => void revoke(row.delegation.id)}>{message('agentPermissions.revoke')}</button></Show>
+    <Show when={row.sizing || !busy()}><ProductButton intent="remove" disabled={row.sizing || authorityPending() || load().delegationsPage.pending() || !!load().delegationsPage.error()} onClick={() => void revoke(row.delegation.id)}>{message('agentPermissions.revoke')}</ProductButton></Show>
   </div>
 
   const PrincipalRow = (row: { principal: PrincipalSummary; sizing?: boolean }) => {
     const person = () => row.principal.kind === 'human'
-    const label = () => person() ? message('agentPermissions.you') : row.principal.principalId
+    const label = () => person() ? message('agentPermissions.allAgents')
+      : row.principal.displayName ?? (row.principal.local ? message('agentPermissions.builtInAgent') : row.principal.principalId)
     return <div class="agent-permissions-row dinkster-list-row" data-testid={row.sizing ? undefined : 'agent-permissions-row'}>
       <div class="agent-permissions-identity">
         <strong>{label()}</strong>
@@ -229,20 +275,32 @@ export function AgentPermissionsPanel(props: { readonly connection: PermissionsC
           <ProductPageRefreshProblem page={load().delegationsPage} read={load().readDelegations} message={message('request.refreshFailed')} />
         </div>
         <p>{message('agentPermissions.description')}</p>
+        <div class="agent-permissions-person-only" data-testid="agent-permissions-capabilities">
+          <p>{message('agentPermissions.capabilities.title')}</p>
+          <ul><For each={KNOWN_CATEGORIES}>{(category) => <li>
+            <strong>{categoryLabel(category)}</strong>: {' '}
+            <For each={PERMISSION_CATEGORIES[category]}>{(capability) => <>{message(CAPABILITY_DESCRIPTIONS[capability])}{' '}</>}</For>
+            <Show when={category === 'operate'}>{message('agentPermissions.capabilities.operate')}</Show>
+          </li>}</For></ul>
+        </div>
+        <div class="agent-permissions-person-only" data-testid="agent-permissions-person-only">
+          <p>{message('agentPermissions.personOnly.title')}</p>
+          <ul><For each={personOnlyActions}>{(action) => <li>{message(action)}</li>}</For></ul>
+        </div>
         <Show when={self()}>
           <div class="agent-permissions-row dinkster-list-row" data-testid="connect-agent">
             <h4>{message('agentPermissions.connect')}</h4>
             <ProductField controlId="delegate-name" label={message('agentPermissions.name')}>
-              <input id="delegate-name" spellcheck={false} value={name()} maxLength={64} disabled={authorityPending()} onInput={(event) => setName(event.currentTarget.value)} />
+              <ProductTextInput id="delegate-name" value={name()} maxLength={64} disabled={authorityPending()} onInput={(event) => setName(event.currentTarget.value)} />
             </ProductField>
             <ProductField controlId="delegate-scope" label={message('agentPermissions.scope')}>
               <ProductSelect id="delegate-scope" value={scope()} onChange={setScope} disabled={authorityPending()}
                 options={(self()?.scopes ?? []).map((value) => ({ value, label: value }))} />
             </ProductField>
             <ProductField controlId="delegate-session" label={message('agentPermissions.session')}>
-              <input id="delegate-session" spellcheck={false} value={sessionId()} disabled={authorityPending()} onInput={(event) => setSessionId(event.currentTarget.value)} />
+              <ProductTextInput id="delegate-session" value={sessionId()} disabled={authorityPending()} onInput={(event) => setSessionId(event.currentTarget.value)} />
             </ProductField>
-            <Show when={!busy() && scope() && name().trim()}><button type="button" disabled={authorityPending()} onClick={() => void connectAgent()}>{message('agentPermissions.mint')}</button></Show>
+            <Show when={!busy() && scope() && name().trim()}><ProductButton intent="add" disabled={authorityPending()} onClick={() => void connectAgent()}>{message('agentPermissions.mint')}</ProductButton></Show>
             <p>{message('agentPermissions.lifetime')}</p>
             <Show when={token()} keyed>{(shownToken) => <>
               <ProductNotice tone="status">{message('agentPermissions.created')}</ProductNotice>

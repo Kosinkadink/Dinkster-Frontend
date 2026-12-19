@@ -166,6 +166,7 @@ export interface SemanticDesignTokens {
     readonly neutralPressed: string
   }
   readonly shape: {
+    readonly none: number
     readonly small: number
     readonly control: number
     readonly card: number
@@ -536,6 +537,7 @@ export const semanticCssVariablesForTheme = (
     '--dinkster-info-wash': semanticDesignTokens.meaning.info.wash,
     '--dinkster-info-wash-pressed':
       semanticDesignTokens.meaning.info.washPressed,
+    '--dinkster-radius-none': px(semanticDesignTokens.shape.none),
     '--dinkster-radius-small': px(semanticDesignTokens.shape.small),
     '--dinkster-radius-control': px(semanticDesignTokens.shape.control),
     '--dinkster-radius-card': px(semanticDesignTokens.shape.card),

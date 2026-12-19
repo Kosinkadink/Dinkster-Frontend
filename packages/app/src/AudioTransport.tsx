@@ -1,11 +1,12 @@
 import { createEffect, createMemo, createSignal, on, onCleanup, Show } from 'solid-js'
 import type { NodePreview } from '@dinkster/canvas'
+import { fetchMediaBytes } from '@dinkster/client'
 import ChevronLeft from 'lucide-solid/icons/chevron-left'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
 import Pause from 'lucide-solid/icons/pause'
 import Play from 'lucide-solid/icons/play'
 import Repeat from 'lucide-solid/icons/repeat'
-import { ProductAudioWaveform, ProductFieldError, ProductIconButton, ProductPanelMessage } from '@dinkster/ui'
+import { formatMediaClock, ProductAudioWaveform, ProductFieldError, ProductIconButton, ProductPanelMessage } from '@dinkster/ui'
 import { MediaVolume } from './MediaVolume.js'
 import { audioNumber } from './audio-preview.js'
 import { useAppMessage } from './locale.js'
@@ -67,11 +68,7 @@ export function AudioTransport(props: {
   const active = () => props.onActiveChange?.(focused || playing())
   const canSeek = () => !failure() && duration() > 0 && (props.media.audio === undefined || props.media.audio.canScrub === true)
   const seek = (position: number) => { void load(Math.min(position, Math.max(0, duration() - 0.01)), batch(), playing() || resume) }
-  const clock = (seconds: number) => {
-    const whole = Math.max(0, Math.floor(seconds))
-    return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}`
-  }
-  const timeText = createMemo(() => `${clock(time())}${duration() > 0 ? ` / ${clock(duration())}` : ''}`)
+  const timeText = createMemo(() => `${formatMediaClock(time(), duration())}${duration() > 0 ? ` / ${formatMediaClock(duration(), duration())}` : ''}`)
   const [timeFits, setTimeFits] = createSignal(true)
   createEffect(() => {
     timeText()
@@ -159,10 +156,12 @@ export function AudioTransport(props: {
       onCleanup(() => request.abort())
       const decode = async () => {
         if (!media.src) return
-        const response = await fetch(media.src, { signal: request.signal })
-        if (!response.ok) throw new Error(`${response.status} ${response.statusText}`)
+        const { bytes } = await fetchMediaBytes(media.src, {
+          signal: request.signal,
+          errorMessage: (status, statusText) => `${status} ${statusText}`,
+        })
         const context = new OfflineAudioContext(1, 1, 44100)
-        const buffer = await context.decodeAudioData(await response.arrayBuffer())
+        const buffer = await context.decodeAudioData(bytes)
         if (!current || request.signal.aborted) return
         const channels = Array.from({ length: buffer.numberOfChannels }, (_, channel) => buffer.getChannelData(channel))
         const peaks = Array.from({ length: 72 }, (_, index) => {
@@ -183,7 +182,7 @@ export function AudioTransport(props: {
       if (props.decodeWaveform) void decode().catch((error: unknown) => {
         if (current && !request.signal.aborted) {
           element?.pause()
-          setFailure(`${message('audioPreview.loadFailed')} ${error instanceof Error ? error.message : String(error)}`)
+          setFailure(failureMessage(error, message('audioPreview.loadFailed')))
         }
       })
       const consume = async (): Promise<void> => {

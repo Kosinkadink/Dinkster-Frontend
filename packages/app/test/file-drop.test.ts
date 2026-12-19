@@ -182,23 +182,23 @@ describe('safe file-drop classification', () => {
 
   it('rejects latent uint64, header extent, UTF-8, duplicate-key, tensor, and retained metadata violations', async () => {
     const tooLarge = new Uint8Array(9); new DataView(tooLarge.buffer).setBigUint64(0, BigInt(4 * 1024 * 1024 + 8), true)
-    await expect(readLatentMetadata(file(tooLarge, 'bad.latent'))).resolves.toMatchObject({ ok: false, message: expect.stringContaining('size limit') })
+    await expect(readLatentMetadata(file(tooLarge, 'bad.latent'))).resolves.toMatchObject({ ok: false, failure: { key: 'fileDrop.latent.headerLimit' } })
     const beyond = new Uint8Array(9); new DataView(beyond.buffer).setBigUint64(0, 16n, true)
-    await expect(readLatentMetadata(file(beyond, 'bad.latent'))).resolves.toMatchObject({ ok: false, message: expect.stringContaining('beyond') })
+    await expect(readLatentMetadata(file(beyond, 'bad.latent'))).resolves.toMatchObject({ ok: false, failure: { key: 'fileDrop.latent.headerBeyond' } })
     const invalidUtf8 = new Uint8Array(16); new DataView(invalidUtf8.buffer).setBigUint64(0, 8n, true); invalidUtf8.fill(0x20, 8); invalidUtf8[8] = 0xff
-    await expect(readLatentMetadata(file(invalidUtf8, 'bad.latent'))).resolves.toMatchObject({ ok: false, message: expect.stringContaining('UTF-8') })
+    await expect(readLatentMetadata(file(invalidUtf8, 'bad.latent'))).resolves.toMatchObject({ ok: false, failure: { key: 'fileDrop.latent.invalidJson' } })
     const duplicateText = '{"latent_tensor":{"dtype":"F32","shape":[1],"data_offsets":[0,4]},"latent_tensor":{"dtype":"F32","shape":[1],"data_offsets":[0,4]}}   '
     const duplicateHeader = new TextEncoder().encode(duplicateText)
     const duplicate = new Uint8Array(9 + duplicateHeader.length); new DataView(duplicate.buffer).setBigUint64(0, BigInt(duplicateHeader.length), true); duplicate.set(duplicateHeader, 8)
     await expect(readLatentMetadata(file(duplicate, 'bad.latent'))).resolves.toMatchObject({ ok: false })
     const badOffsets = latent({}, Uint8Array.from([1, 2, 3]))
-    await expect(readLatentMetadata(file(badOffsets, 'bad.latent'))).resolves.toMatchObject({ ok: false, message: expect.stringContaining('tensor table') })
-    await expect(readLatentMetadata(file(latent({ dinkster_vae_hint: 'x'.repeat(8 * 1024 + 1) }), 'bad.latent'))).resolves.toMatchObject({ ok: false, message: expect.stringContaining('size limit') })
+    await expect(readLatentMetadata(file(badOffsets, 'bad.latent'))).resolves.toMatchObject({ ok: false, failure: { key: 'fileDrop.latent.tensorTable' } })
+    await expect(readLatentMetadata(file(latent({ dinkster_vae_hint: 'x'.repeat(8 * 1024 + 1) }), 'bad.latent'))).resolves.toMatchObject({ ok: false, failure: { key: 'fileDrop.latent.metadataTooLarge', params: { keyword: 'dinkster_vae_hint' } } })
 
     const gapRaw = new TextEncoder().encode(JSON.stringify({ latent_tensor: tensor('F32', [1], 1, 5) }))
     const gapHeader = new Uint8Array(gapRaw.length + (-gapRaw.length & 7)); gapHeader.set(gapRaw); gapHeader.fill(0x20, gapRaw.length)
     const gap = new Uint8Array(13 + gapHeader.length); new DataView(gap.buffer).setBigUint64(0, BigInt(gapHeader.length), true); gap.set(gapHeader, 8)
-    await expect(readLatentMetadata(file(gap, 'bad.latent'))).resolves.toMatchObject({ ok: false, message: expect.stringContaining('tensor table') })
+    await expect(readLatentMetadata(file(gap, 'bad.latent'))).resolves.toMatchObject({ ok: false, failure: { key: 'fileDrop.latent.tensorTable' } })
     const padded = latent(); const originalLength = Number(new DataView(padded.buffer).getBigUint64(0, true)); padded[8 + originalLength - 1] = 0x09
     await expect(readLatentMetadata(file(padded, 'bad.latent'))).resolves.toMatchObject({ ok: false })
   })
@@ -233,12 +233,12 @@ describe('safe file-drop classification', () => {
   it('rejects indexed-only, model, malformed markers, extra tensors, malformed native, and unaligned profiles', async () => {
     await expect(readLatentMetadata(file(safetensors({
       latent_tensor_0: tensor('F16', [1], 0, 2), latent_tensor_1: tensor('F16', [1], 2, 4),
-    }), 'indexed.latent'))).resolves.toMatchObject({ ok: false, message: expect.stringContaining('profile') })
+    }), 'indexed.latent'))).resolves.toMatchObject({ ok: false, failure: { key: 'fileDrop.latent.profile' } })
     await expect(readLatentMetadata(file(safetensors({ model_weight: tensor('F32', [1], 0, 4) }), 'model.safetensors')))
-      .resolves.toMatchObject({ ok: false, message: expect.stringContaining('profile') })
+      .resolves.toMatchObject({ ok: false, failure: { key: 'fileDrop.latent.profile' } })
     await expect(readLatentMetadata(file(safetensors({
       latent_tensor: tensor('F16', [1], 0, 2), extra: tensor('F16', [1], 2, 4),
-    }), 'extra-flat.latent'))).resolves.toMatchObject({ ok: false, message: expect.stringContaining('profile') })
+    }), 'extra-flat.latent'))).resolves.toMatchObject({ ok: false, failure: { key: 'fileDrop.latent.profile' } })
     for (const marker of [
       tensor('F16', [0], 4, 4),
       tensor('F32', [1], 4, 8),
@@ -253,7 +253,7 @@ describe('safe file-drop classification', () => {
       latent_tensor: tensor('F32', [1], 0, 4),
       extra: tensor('F16', [1], 4, 6),
       latent_format_version_0: tensor('F32', [0], 6, 6),
-    }, {}, new Uint8Array(6)), 'marker-extra.latent'))).resolves.toMatchObject({ ok: false, message: expect.stringContaining('profile') })
+    }, {}, new Uint8Array(6)), 'marker-extra.latent'))).resolves.toMatchObject({ ok: false, failure: { key: 'fileDrop.latent.profile' } })
 
     const schema = (version: number, extra = false) => JSON.stringify({
       format: 'LATENT', version, structure: 'single',
@@ -262,24 +262,24 @@ describe('safe file-drop classification', () => {
     for (const dinkster_latent_schema of [schema(2), schema(1, true), '{']) {
       await expect(readLatentMetadata(file(safetensors({ dinkster_samples: tensor('F32', [1], 0, 4) }, {
         dinkster_latent_schema,
-      }), 'native.latent'))).resolves.toMatchObject({ ok: false, message: expect.stringContaining('profile') })
+      }), 'native.latent'))).resolves.toMatchObject({ ok: false, failure: { key: 'fileDrop.latent.profile' } })
     }
     await expect(readLatentMetadata(file(safetensors({
       dinkster_samples: tensor('F32', [1], 0, 4), extra: tensor('F32', [1], 4, 8),
     }, { dinkster_latent_schema: schema(1) }, new Uint8Array(8)), 'extra.latent')))
-      .resolves.toMatchObject({ ok: false, message: expect.stringContaining('profile') })
+      .resolves.toMatchObject({ ok: false, failure: { key: 'fileDrop.latent.profile' } })
     const controlledRole = JSON.stringify({
       format: 'LATENT', version: 1, structure: 'multi',
       streams: [{ order: 0, role: 'video\nunsafe', tensor: 'dinkster_stream_0000', dtype: 'F32', shape: [1] }],
     })
     await expect(readLatentMetadata(file(safetensors({ dinkster_stream_0000: tensor('F32', [1], 0, 4) }, {
       dinkster_latent_schema: controlledRole,
-    }), 'controlled-role.latent'))).resolves.toMatchObject({ ok: false, message: expect.stringContaining('profile') })
+    }), 'controlled-role.latent'))).resolves.toMatchObject({ ok: false, failure: { key: 'fileDrop.latent.profile' } })
 
     const aligned = latent(); const length = Number(new DataView(aligned.buffer).getBigUint64(0, true))
     const unaligned = new Uint8Array(aligned.length - 1); unaligned.set(aligned.subarray(0, 8 + length - 1)); unaligned.set(aligned.subarray(8 + length), 8 + length - 1)
     new DataView(unaligned.buffer).setBigUint64(0, BigInt(length - 1), true)
-    await expect(readLatentMetadata(file(unaligned, 'unaligned.latent'))).resolves.toMatchObject({ ok: false, message: expect.stringContaining('alignment') })
+    await expect(readLatentMetadata(file(unaligned, 'unaligned.latent'))).resolves.toMatchObject({ ok: false, failure: { key: 'fileDrop.latent.headerLimit' } })
   })
 
   it('requires integer JSON tokens for tensor dimensions and offsets without restricting metadata JSON numbers', async () => {

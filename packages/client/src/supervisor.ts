@@ -19,7 +19,15 @@
  * grows additively, so unknown fields pass through unread.
  */
 import type { FetchLike } from './connection-contract.js'
-import { requestFetch, requestFailure, requestFailureReason } from './request-failure.js'
+import { supervisorApi } from './routes/index.js'
+import { SUPERVISOR_ABSENT_STATUSES } from './routes/supervisor.js'
+import {
+  fetchRequest,
+  RequestFailure,
+  requestFetch,
+  requestFailure,
+  requestFailureReason,
+} from './request-failure.js'
 
 export type SupervisorState = 'starting' | 'ready' | 'failed' | 'stopped'
 export type LibraryPause = 'updating' | 'moving'
@@ -49,8 +57,19 @@ export interface SupervisorStatus {
    * the installation whose engine is open, if any.
    */
   readonly role?: 'home'
+  readonly homeId?: string
   readonly installations?: number
-  readonly open?: { readonly root: string; readonly engine: string }
+  readonly installationFrontend?: string
+  readonly openFolder?: boolean
+  readonly projectsFolder?: string
+  readonly updating?: boolean
+  readonly frontendBuild?: string
+  readonly open?: {
+    readonly root: string
+    readonly engine: string
+    readonly name?: string
+    readonly installationId?: string
+  }
 }
 
 /** The always-on process answers and no installation's engine is open. */
@@ -96,7 +115,13 @@ export const parseSupervisorStatus = (raw: unknown): SupervisorStatus | undefine
     engine?: unknown
     progress?: unknown
     role?: unknown
+    homeId?: unknown
     installations?: unknown
+    installationFrontend?: unknown
+    openFolder?: unknown
+    projectsFolder?: unknown
+    updating?: unknown
+    frontendBuild?: unknown
     open?: unknown
   }
   if (typeof s.protocol !== 'number') return undefined
@@ -113,7 +138,7 @@ export const parseSupervisorStatus = (raw: unknown): SupervisorStatus | undefine
       : undefined
   const progress = parseProgress(s.progress)
   const reason = s.reason as { code?: unknown; detail?: unknown } | null | undefined
-  const open = s.open as { root?: unknown; engine?: unknown } | null | undefined
+  const open = s.open as { root?: unknown; engine?: unknown; name?: unknown; installationId?: unknown } | null | undefined
   return {
     protocol: s.protocol,
     state: s.state as SupervisorState,
@@ -126,67 +151,68 @@ export const parseSupervisorStatus = (raw: unknown): SupervisorStatus | undefine
     ...(engine !== undefined ? { engine } : {}),
     ...(progress !== undefined ? { progress } : {}),
     ...(s.role === 'home' ? { role: 'home' as const } : {}),
+    ...(typeof s.homeId === 'string' ? { homeId: s.homeId } : {}),
     ...(typeof s.installations === 'number' ? { installations: s.installations } : {}),
+    ...(typeof s.installationFrontend === 'string' ? { installationFrontend: s.installationFrontend } : {}),
+    ...(typeof s.openFolder === 'boolean' ? { openFolder: s.openFolder } : {}),
+    ...(typeof s.projectsFolder === 'string' ? { projectsFolder: s.projectsFolder } : {}),
+    ...(typeof s.updating === 'boolean' ? { updating: s.updating } : {}),
+    ...(typeof s.frontendBuild === 'string' ? { frontendBuild: s.frontendBuild } : {}),
     ...(typeof open === 'object' && open !== null && typeof open.root === 'string' && typeof open.engine === 'string'
-      ? { open: { root: open.root, engine: open.engine } }
+      ? {
+          open: {
+            root: open.root,
+            engine: open.engine,
+            ...(typeof open.name === 'string' ? { name: open.name } : {}),
+            ...(typeof open.installationId === 'string' ? { installationId: open.installationId } : {}),
+          },
+        }
       : {}),
   }
 }
 
+export function classifySupervisorBody(raw: unknown): SupervisorProbe {
+  const status = parseSupervisorStatus(raw)
+  // A 200 whose body is not a supervisor status is some OTHER responder
+  // (SPA fallback, unrelated service): conclusively not a supervisor.
+  return status ? { kind: 'status', status } : { kind: 'absent' }
+}
+
 /**
- * GET /supervisor/status. Never throws: every failure mode maps into the
- * probe union so a poll loop is a plain switch.
+ * Classify a supervisor status response or transport error into the trichotomous
+ * probe outcome without issuing HTTP requests directly.
  */
-export async function probeSupervisorStatus(
-  baseUrl: string,
-  fetchFn: FetchLike = (url, init) => fetch(url, init),
-): Promise<SupervisorProbe> {
-  let res: Response
-  try {
-    res = await requestFetch(fetchFn)(`${baseUrl}/supervisor/status`)
-  } catch (e) {
-    return { kind: 'unreachable', error: requestFailureReason(e) ?? 'The engine status could not be loaded.' }
-  }
+export async function classifySupervisorResponse(res: Response): Promise<SupervisorProbe> {
   // Only a conclusive miss reads as "no supervisor": 404/410 (standalone
   // dinkster-serve). A 5xx/auth failure is a supervisor that could not answer -
   // treating it as absence would stop the poll loop for good on a transient
   // hiccup and never fire onReady (the CL1 transient-vs-absent rule).
-  if (res.status === 404 || res.status === 410) return { kind: 'absent' }
+  if (SUPERVISOR_ABSENT_STATUSES.includes(res.status)) return { kind: 'absent' }
   if (!res.ok) {
     return { kind: 'unreachable', error: requestFailureReason(await requestFailure(res)) ?? 'The engine status could not be loaded.' }
   }
   try {
-    const status = parseSupervisorStatus(await res.json())
-    // A 200 whose body is not a supervisor status is some OTHER responder
-    // (SPA fallback, unrelated service): conclusively not a supervisor.
-    return status ? { kind: 'status', status } : { kind: 'absent' }
+    return classifySupervisorBody(await res.json())
   } catch {
     return { kind: 'absent' }
   }
 }
 
+export function classifySupervisorError(error: unknown): SupervisorProbe {
+  return { kind: 'unreachable', error: requestFailureReason(error) ?? 'The engine status could not be loaded.' }
+}
+
 /**
- * POST /supervisor/engine/restart. `ok: false` covers both the contract's
- * 409 {"error":"restart-unavailable"} and transport failures.
+ * Restart the open engine. `ok: false` carries a safe failure summary;
+ * the technical refusal remains in the request Log.
  */
 export async function restartSupervisorEngine(
   baseUrl: string,
-  fetchFn: FetchLike = (url, init) => fetch(url, init),
+  fetchFn: FetchLike = fetchRequest,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   try {
-    const res = await requestFetch(fetchFn)(`${baseUrl}/supervisor/engine/restart`, { method: 'POST' })
-    if (res.ok) return { ok: true }
-    let error = requestFailureReason(await requestFailure(res.clone())) ?? 'The engine could not be restarted.'
-    try {
-      const body = (await res.json()) as { error?: unknown; detail?: unknown; message?: unknown }
-      if (typeof body.error === 'string') error = body.error
-      if (typeof body.detail === 'string') error += `: ${body.detail}`
-      // The always-on process explains a refusal for people; show that alone.
-      if (typeof body.message === 'string') error = body.message
-    } catch {
-      /* A non-JSON body has no human-readable message. */
-    }
-    return { ok: false, error }
+    await supervisorApi(baseUrl, fetchFn).supervisor.restartEngine({ logDetail: true })
+    return { ok: true }
   } catch (e) {
     return { ok: false, error: requestFailureReason(e) ?? 'The engine could not be restarted.' }
   }
@@ -195,14 +221,13 @@ export async function restartSupervisorEngine(
 /** Read the open installation's real engine log; never substitute status or client logs. */
 export async function fetchSupervisorEngineLog(
   baseUrl: string,
-  fetchFn: FetchLike = (url, init) => fetch(url, init),
+  fetchFn: FetchLike = fetchRequest,
 ): Promise<
   | { readonly ok: true; readonly available: boolean; readonly text: string; readonly truncated: boolean }
   | { readonly ok: false; readonly error: string }
 > {
   try {
-    const response = await requestFetch(fetchFn)(`${baseUrl}/supervisor/engine/log`)
-    if (!response.ok) return { ok: false, error: requestFailureReason(await requestFailure(response, false)) ?? 'The engine log could not be loaded.' }
+    const response = await supervisorApi(baseUrl, fetchFn).home.engineLog()
     const body: unknown = await response.json()
     if (typeof body !== 'object' || body === null) return { ok: false, error: 'Invalid engine log response' }
     const log = body as { available?: unknown; text?: unknown; truncated?: unknown }
@@ -235,4 +260,209 @@ export const parseEngineNotReady = (raw: unknown): { state: string } | undefined
   const b = raw as { error?: unknown; state?: unknown }
   if (b.error !== 'engine-not-ready') return undefined
   return { state: typeof b.state === 'string' ? b.state : 'starting' }
+}
+
+function resolveSupervisorFetch(fetchFn: FetchLike | undefined): FetchLike {
+  return fetchFn === undefined ? fetchRequest : requestFetch(fetchFn)
+}
+
+/**
+ * Read the supervisor status at `origin`. A standalone engine's 404 or 410
+ * returns unread for `classifySupervisorResponse`; other refusals throw
+ * `RequestFailure`.
+ */
+export async function fetchSupervisorStatusResponse(
+  origin: string,
+  options?: {
+    readonly signal?: AbortSignal | undefined
+    readonly headers?: Readonly<Record<string, string>> | undefined
+    readonly fetchFn?: FetchLike | undefined
+  },
+): Promise<Response> {
+  return supervisorApi(origin, options?.fetchFn).supervisor.status({
+    signal: options?.signal,
+    headers: options?.headers,
+  })
+}
+
+/** Issue an observed `HEAD` reachability probe against `href`. */
+export async function probeOriginHead(
+  href: string,
+  options?: {
+    readonly signal?: AbortSignal | undefined
+    readonly fetchFn?: FetchLike | undefined
+  },
+): Promise<Response> {
+  return resolveSupervisorFetch(options?.fetchFn)(href, {
+    method: 'HEAD',
+    cache: 'no-store',
+    ...(options?.signal === undefined ? {} : { signal: options.signal }),
+  })
+}
+
+/**
+ * Issue an opaque `no-cors` probe against a cross-origin installation frontend.
+ * Opaque responses answer with status 0, so we bypass `requestFetch` failure
+ * classification and return `true` when the origin answers at all.
+ */
+export async function probeNoCorsOrigin(
+  href: string,
+  options?: {
+    readonly signal?: AbortSignal | undefined
+    readonly fetchFn?: typeof fetch | undefined
+  },
+): Promise<boolean> {
+  return (options?.fetchFn ?? fetch)(href, {
+    mode: 'no-cors',
+    cache: 'no-store',
+    ...(options?.signal === undefined ? {} : { signal: options.signal }),
+  }).then(
+    () => true,
+    () => false,
+  )
+}
+
+/** Open or switch the installation whose engine Home runs; answers Home's status. */
+export async function selectSupervisorEngine<T = SupervisorStatus & { message?: string; error?: string }>(
+  installation: { readonly root: string; readonly engine?: string },
+  options?: {
+    readonly baseUrl?: string | undefined
+    readonly fetchFn?: FetchLike | undefined
+  },
+): Promise<T> {
+  return (await supervisorApi(options?.baseUrl ?? '', options?.fetchFn).home.openEngine(installation)) as T
+}
+
+/** Stop or restart the open engine, throwing a detailed `RequestFailure` on refusal. */
+export async function controlSupervisorEngine(
+  operation: 'stop' | 'restart',
+  options?: {
+    readonly baseUrl?: string | undefined
+    readonly fetchFn?: FetchLike | undefined
+  },
+): Promise<void> {
+  const api = supervisorApi(options?.baseUrl ?? '', options?.fetchFn)
+  await (operation === 'stop'
+    ? api.home.stopEngine({ logDetail: true })
+    : api.supervisor.restartEngine({ logDetail: true }))
+}
+
+/** The installations Home knows; `allowNonOk` returns a refusal's status in place of throwing. */
+export async function fetchSupervisorInstallations<T = {
+  readonly installations: readonly {
+    readonly root: string
+    readonly name?: string
+    readonly installationId?: string
+    readonly frontend?: unknown
+  }[]
+}>(options?: {
+  readonly baseUrl?: string | undefined
+  readonly signal?: AbortSignal | undefined
+  readonly allowNonOk?: boolean | undefined
+  readonly fetchFn?: FetchLike | undefined
+}): Promise<{ readonly ok: boolean; readonly status: number; readonly data: T | undefined }> {
+  try {
+    const data = await supervisorApi(options?.baseUrl ?? '', options?.fetchFn)
+      .installations.listInstallations<T>({ signal: options?.signal })
+    return { ok: true, status: 200, data }
+  } catch (failure) {
+    if (options?.allowNonOk && failure instanceof RequestFailure && failure.status !== undefined)
+      return { ok: false, status: failure.status, data: undefined }
+    throw failure
+  }
+}
+
+/** The installation the project opens in; `root` is null when it has none. */
+export async function fetchSupervisorProjectInstallation(
+  project: string,
+  options?: {
+    readonly baseUrl?: string | undefined
+    readonly fetchFn?: FetchLike | undefined
+  },
+): Promise<{ readonly root: string | null; readonly installationId?: unknown }> {
+  return supervisorApi(options?.baseUrl ?? '', options?.fetchFn).home.projectInstallation(project)
+}
+
+/** Choose the installation the project opens in, at the project's revision. */
+export async function putSupervisorProjectInstallation(
+  project: string,
+  body: { readonly root: string; readonly revision: number },
+  options?: {
+    readonly baseUrl?: string | undefined
+    readonly fetchFn?: FetchLike | undefined
+  },
+): Promise<void> {
+  await supervisorApi(options?.baseUrl ?? '', options?.fetchFn).home.setProjectInstallation(project, body)
+}
+
+/** Show the project's Files folder in this machine's file manager. */
+export async function openSupervisorProjectFolder(
+  project: string,
+  options?: {
+    readonly baseUrl?: string | undefined
+    readonly fetchFn?: FetchLike | undefined
+  },
+): Promise<void> {
+  await supervisorApi(options?.baseUrl ?? '', options?.fetchFn).home.openProjectFolder(project)
+}
+
+/** The places Home's folder chooser starts from. */
+export async function fetchSupervisorFolderPlaces<T>(options?: {
+  readonly baseUrl?: string | undefined
+  readonly signal?: AbortSignal | undefined
+  readonly fetchFn?: FetchLike | undefined
+}): Promise<T> {
+  return supervisorApi(options?.baseUrl ?? '', options?.fetchFn).folders.places<T>(options?.signal)
+}
+
+/** A folder's child folders; a refusal returns its status. */
+export async function fetchSupervisorFolderListing<T>(
+  query: { readonly path: string; readonly nearest?: boolean | undefined },
+  options?: {
+    readonly baseUrl?: string | undefined
+    readonly signal?: AbortSignal | null | undefined
+    readonly fetchFn?: FetchLike | undefined
+  },
+): Promise<{ readonly ok: true; readonly listing: T } | { readonly ok: false; readonly status: number }> {
+  try {
+    const listing = await supervisorApi(options?.baseUrl ?? '', options?.fetchFn)
+      .folders.listing<T>(query, options?.signal ?? undefined)
+    return { ok: true, listing }
+  } catch (failure) {
+    if (failure instanceof RequestFailure && failure.status !== undefined)
+      return { ok: false, status: failure.status }
+    throw failure
+  }
+}
+
+/** Make a child folder in Home's folder chooser. */
+export async function createSupervisorFolder(
+  parent: string,
+  name: string,
+  options?: {
+    readonly baseUrl?: string | undefined
+    readonly fetchFn?: FetchLike | undefined
+  },
+): Promise<{ readonly path: string }> {
+  try {
+    return await supervisorApi(options?.baseUrl ?? '', options?.fetchFn).folders.create(parent, name)
+  } catch (failure) {
+    if (failure instanceof RequestFailure && failure.status !== undefined)
+      throw new Error('Could not make the folder.')
+    throw failure
+  }
+}
+
+/** The job Home is running or last ran; `undefined` when Home refuses or does not answer. */
+export async function fetchSupervisorActiveSetupJob<T>(options?: {
+  readonly baseUrl?: string | undefined
+  readonly fetchFn?: FetchLike | undefined
+}): Promise<T | null | undefined> {
+  try {
+    const body = await supervisorApi(options?.baseUrl ?? '', options?.fetchFn)
+      .setup.activeJob<{ readonly activeJob?: T | null }>()
+    return body.activeJob ?? null
+  } catch {
+    return undefined
+  }
 }

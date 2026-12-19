@@ -87,13 +87,13 @@ function mountPanel(
     problemReveal: createSignal<Diagnostic | undefined>(undefined),
     runProblems: createSignal(undefined),
     solveDiagnosticsLoading: createSignal(false),
-    workflowDependenciesChanged: createSignal(0),
-    comparisonCompilesChanged: createSignal(0),
-    modelDownloadTasks: createSignal(new Map()),
-    projectNeedsReview: createSignal(undefined),
+    workflowChecks: { workflowDependenciesChanged: createSignal(0), missingWorkflowModels: () => undefined },
+    compilePreviews: { comparisonCompilesChanged: createSignal(0) },
+    modelDownloads: { modelDownloadTasks: createSignal(new Map()) },
+    projectNeeds: { projectNeedsReview: createSignal(undefined) },
     activeTab: () => tab,
-    missingWorkflowModels: () => undefined,
     registryForTab: () => ({ schemas: new Map([[schema.type, schema]]), resolve: (type: string) => type === 'Sampler' ? schema : undefined }),
+    removedNodeNote: () => undefined,
   } as unknown as AppState
   const root = document.createElement('div')
   document.body.append(root)
@@ -113,6 +113,37 @@ afterEach(() => {
 })
 
 describe('ProblemsPanel browser interactions', () => {
+  it('keeps named failed opens independently expandable and translates the retained rows', async () => {
+    const app = prepareWorkflowApp(new AppState())
+    const root = document.createElement('div')
+    document.body.append(root)
+    const unmount = render(() => {
+      const entries = useSignal(app.problems)
+      return <ProblemsPanel app={app} diagnostics={entries} compatSkips={() => []} />
+    }, root)
+    try {
+      await app.openDocument({ format: 'invalid' }, 'Landscape.json')
+      await app.openDocument({ format: 'also-invalid' }, 'Portrait.json')
+      const actions = root.querySelector('[data-group="actions"]')!
+      expect(actions.textContent).toContain('The workflow document Landscape.json could not be opened.')
+      expect(actions.textContent).toContain('The workflow document Portrait.json could not be opened.')
+      const details = actions.querySelectorAll<HTMLDetailsElement>('.dinkster-problem-details details')
+      expect(details).toHaveLength(2)
+      expect([...details].map((entry) => entry.open)).toEqual([false, false])
+      details[0]!.open = true
+      details[0]!.dispatchEvent(new Event('toggle'))
+      expect(details[0]!.querySelector('code')?.textContent).toBe('not a recognizable workflow document')
+      expect(details[1]!.open).toBe(false)
+      expect(actions.querySelectorAll('[data-testid="problem-box-copy-action-details"]')).toHaveLength(2)
+      setLocale('zh')
+      expect(actions.textContent).toContain('\u65e0\u6cd5\u6253\u5f00\u5de5\u4f5c\u6d41\u6587\u6863 Landscape.json\u3002')
+      expect(actions.textContent).toContain('\u65e0\u6cd5\u6253\u5f00\u5de5\u4f5c\u6d41\u6587\u6863 Portrait.json\u3002')
+      const translatedDetails = actions.querySelectorAll<HTMLDetailsElement>('.dinkster-problem-details details')
+      expect(translatedDetails[0]!.querySelector('code')?.textContent).toBe('not a recognizable workflow document')
+      expect([...translatedDetails].map((entry) => entry.open)).toEqual([true, false])
+    } finally { unmount(); app.dispose(); root.remove() }
+  })
+
   it('keeps declared fix buttons short and shows their full words only through help', () => {
     for (const [label, description, buttonLabel, help] of [
       ['Use the project default.', undefined, 'Use the project default.', undefined],
@@ -288,13 +319,13 @@ describe('ProblemsPanel browser interactions', () => {
       hash: 'models', resolve: (type) => type === loader.type ? loader : undefined })
     vi.spyOn(backend.connection.status, 'get').mockReturnValue('connected')
     vi.spyOn(backend.connection, 'guessAssets').mockResolvedValue([])
-    vi.spyOn(backend.connection, 'checkModelPresence').mockImplementation(async (wanted) =>
+    vi.spyOn(backend.connection.api.models, "modelPresence").mockImplementation(async (wanted) =>
       wanted.map((model) => ({ ...model, status: 'missing', plannable: true })))
     vi.spyOn(backend.connection, 'checkAssetAvailability').mockResolvedValue([
       { digest: asset.digest, status: 'missing' }, { digest: media.digest, status: 'missing' },
     ])
-    vi.spyOn(backend.connection, 'fetchModelDownloads').mockResolvedValue({ instance: 'test', jobs: [] })
-    vi.spyOn(backend.connection, 'planModelDownload').mockResolvedValue({ status: 'destination-required' })
+    vi.spyOn(backend.connection.api.models, "downloads").mockResolvedValue({ instance: 'test', jobs: [] })
+    vi.spyOn(backend.connection.api.models, "planDownload").mockResolvedValue({ status: 'destination-required' })
     vi.spyOn(backend.connection, 'fetchModelSettings').mockResolvedValue({
       settings: { version: 1, locations: [], downloadLocation: null }, locations: [],
       revision: 'current', project: 'default', changesAllowed: true, restartRequired: false, pendingRemovals: [],
@@ -304,7 +335,7 @@ describe('ProblemsPanel browser interactions', () => {
     } } } }, 'Image starter')
     const tab = app.activeTab()!
     app.setTabTarget(tab.id, backend.id)
-    await vi.waitFor(() => expect(app.missingWorkflowModels(tab)?.models).toHaveLength(3))
+    await vi.waitFor(() => expect(app.workflowChecks.missingWorkflowModels(tab)?.models).toHaveLength(3))
     const root = document.createElement('div')
     document.body.append(root)
     const unmount = render(() => {
@@ -330,7 +361,7 @@ describe('ProblemsPanel browser interactions', () => {
       exactLine.querySelector<HTMLButtonElement>('[data-testid="problem-box-locate-asset"]')!.click()
       expect(app.diagnosticFocus.get()?.openAssetInput).toBe('exact')
       const requirement = { name: asset.name, kind: 'model/checkpoint', asset }
-      const downloads = app.modelDownloadsFor(backend)
+      const downloads = app.modelDownloads.modelDownloadsFor(backend)
       downloads.ensure([requirement])
       downloads.setSource(requirement, 'https://huggingface.co/example/model/resolve/main/same.safetensors')
       expect(exactLine.querySelector('button')?.textContent).toBe('Download')

@@ -1,6 +1,6 @@
 /** Bound metadata reads even when a transport ignores cancellation. */
 export async function requestWithDeadline<T>(read: (signal: AbortSignal) => Promise<T>,
-  timeoutMessage = 'Backend request timed out after 30 seconds. Retry to reconnect.', signal?: AbortSignal): Promise<T> {
+  timeoutMessage = 'Engine request timed out after 30 seconds. Retry to reconnect.', signal?: AbortSignal): Promise<T> {
   const controller = new AbortController()
   let timer: ReturnType<typeof setTimeout> | undefined
   let cancel: (() => void) | undefined

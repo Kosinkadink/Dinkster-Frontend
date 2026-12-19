@@ -17,7 +17,7 @@ export function AppToasts(props: {
   const notifications = useSignal(props.app.toastNotifications)
   const queueRefusal = useSignal(props.app.queueRefusal)
   const problems = useSignal(props.app.problems)
-  const projectPack = useSignal(props.app.projectPackNotification)
+  const projectPack = useSignal(props.app.projectNeeds.projectPackNotification)
   let sequence = 0
   const project = createMemo(() => {
     const notification = projectPack()
@@ -40,7 +40,11 @@ export function AppToasts(props: {
     }
   })
   const items = createMemo<readonly ProductToastItem[]>((previous) => {
-    const incoming = [...notifications(), ...(project() === undefined ? [] : [project()!]),
+    const incoming = [...notifications().map(({ message: summary, detail, ...item }): ProductToastItem => ({ ...item,
+      message: typeof summary === 'string' ? summary : message(summary.key, summary.params),
+      ...(detail === undefined ? {} : { detail: typeof detail === 'string'
+        ? detail : message(detail.key, detail.params) }),
+    })), ...(project() === undefined ? [] : [project()!]),
       ...(refusal() === undefined ? [] : [refusal()!])]
     const byId = new Map(incoming.map((item) => [item.id, item]))
     const kept = new Set(previous.map((item) => item.id))
@@ -49,11 +53,11 @@ export function AppToasts(props: {
   }, [])
   const dismissAdjusted = createMemo(() => {
     const tab = props.tab()
-    return () => { if (tab !== undefined) props.app.dismissAdjustmentNotice(tab.id) }
+    return () => { if (tab !== undefined) props.app.adjustments.dismissAdjustmentNotice(tab.id) }
   })
   return <ProductToastStack placement="canvas" notifications={items()} onDismiss={(id) => {
     props.app.toastNotifications.update((current) => current.filter((item) => item.id !== id))
-    if (id === project()?.id) props.app.projectPackNotification.set(undefined)
+    if (id === project()?.id) props.app.projectNeeds.projectPackNotification.set(undefined)
     if (id === `refusal:${queueRefusal()?.id}`) props.app.queueRefusal.set(undefined)
   }} adjusted={<Show when={props.tab()?.id} keyed>{(_id) => <FixesNotice app={props.app} tab={props.tab()!} />}</Show>}
   onDismissAdjusted={dismissAdjusted()} />

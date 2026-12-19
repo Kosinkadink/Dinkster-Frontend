@@ -17,6 +17,7 @@ import {
   type NodeSchema,
   type OutputSpec,
   type WorkflowDocument,
+  builtInWidgetLooks,
 } from '@dinkster/core'
 import { buildScene, defaultTokens } from '@dinkster/canvas'
 import { replacementSearchRequirements, replacementSelectionInvocation, replacementSlotMappings } from '../src/replacement-selection.js'
@@ -85,12 +86,12 @@ function fixture(
       resolve: documentResolver(document, (type) => byType.get(type)),
       tokens: defaultTokens,
       measure: (text) => text.length * 6,
-      widgetMeasure: () => undefined,
+      widgetMeasure: Object.assign(() => undefined, { representations: builtInWidgetLooks }),
     })
   const store = new DocumentStore(document, coreCommandRegistry())
   const replace = (selected: readonly string[], target: NodeSchema) => {
     const selection = new Set(selected)
-    const plan = replacementSlotMappings(scene(store.doc), selection, target, store.doc.graphs.g0!, (type) => byType.get(type), store.doc)
+    const plan = replacementSlotMappings(scene(store.doc), selection, target, store.doc.graphs.g0!, (type) => byType.get(type), store.doc, builtInWidgetLooks)
     const invocation = replacementSelectionInvocation(
       store.doc.graphs.g0!,
       selection,
@@ -532,7 +533,7 @@ describe('replace a node or selection', () => {
           schema('#parent', []),
           test.store.doc.graphs.g0!,
           (type) => [old, keeper, target, remote].find((item) => item.type === type),
-          test.store.doc,
+          test.store.doc, builtInWidgetLooks,
         ).stable,
       ).toBe(false)
       const plan = test.replace(['old'], target)
@@ -1048,7 +1049,7 @@ describe('replace a node or selection', () => {
       expect(occurrence ? solveOccurrenceTypes(test.document, resolve, 'g0', ['a' as never])!.diagnostics :
       solveGraphTypes(test.document.graphs.g0!, resolve, { promoteGhosts: false }).diagnostics).toEqual([])
       const selection = new Set(empty ? ['first'] : ['first', 'second'])
-      const plan = replacementSlotMappings(test.scene(test.document), selection, target, test.document.graphs.g0!, resolve, test.document)
+      const plan = replacementSlotMappings(test.scene(test.document), selection, target, test.document.graphs.g0!, resolve, test.document, builtInWidgetLooks)
       const invocation = replacementSelectionInvocation(test.document.graphs.g0!, selection, target, 'n100', { x: 80, y: 130 }, plan)
       expect(invocation).toBeDefined()
       const result = test.store.dispatch(invocation!)
@@ -1232,7 +1233,7 @@ describe('replace a node or selection', () => {
         target,
         test.document.graphs.g0!,
         resolve,
-        test.document,
+        test.document, builtInWidgetLooks,
       )
       const invocation = replacementSelectionInvocation(test.document.graphs.g0!, new Set(['old']), target, 'n100', { x: 0, y: 0 }, plan)
       expect(invocation).toBeDefined()
@@ -1304,7 +1305,7 @@ describe('replace a node or selection', () => {
           : {},
       )
       const selection = new Set(['old'])
-      const plan = replacementSlotMappings(test.scene(test.document), selection, target, test.document.graphs.g0!, resolve, test.document)
+      const plan = replacementSlotMappings(test.scene(test.document), selection, target, test.document.graphs.g0!, resolve, test.document, builtInWidgetLooks)
       const invocation = replacementSelectionInvocation(test.document.graphs.g0!, selection, target, 'n100', { x: 80, y: 130 }, plan)
       expect(invocation).toBeDefined()
       expect(test.store.dispatch(invocation!).ok).toBe(true)
@@ -1477,7 +1478,7 @@ describe('replace a node or selection', () => {
         target,
         test.document.graphs.g0!,
         (type) => [old, target, source].find((item) => item.type === type),
-        test.document,
+        test.document, builtInWidgetLooks,
       )
       expect(plan.losses).toHaveLength(0)
       expect(plan.rowLosses).toEqual([{ side: 'inputs', itemId: 'incoming', label: 'incoming' }])
@@ -1623,7 +1624,7 @@ describe('replace a node or selection', () => {
       target,
       test.document.graphs.g0!,
       (type) => [old, target, source].find((item) => item.type === type),
-      test.document,
+      test.document, builtInWidgetLooks,
     )
     expect(plan.rowLosses).toEqual([{ side: 'inputs', itemId: 'incoming', label: 'incoming' }])
     expect(plan.callerLosses.map(({ wire }) => wire.id)).toEqual(['incoming'])
@@ -2032,7 +2033,7 @@ describe('replace a node or selection', () => {
                 id: 'sink',
                 type: consumer === 'ordinary' ? 'sink' : '#consumer',
                 values: {},
-                ...(consumer.endsWith('region') ? { region: { kind: 'map', elementPorts: ['a', 'b'] } } : {}),
+                ...(consumer.endsWith('region') ? { region: { kind: 'repeat', elementPorts: ['a', 'b'] } } : {}),
               },
             },
             links: Object.fromEntries(
@@ -2083,7 +2084,7 @@ describe('replace a node or selection', () => {
     )
     const resolve = documentResolver(test.document, (type: string) => [old, target, sink].find((item) => item.type === type))
     const selection = new Set(['old'])
-    const plan = replacementSlotMappings(test.scene(test.document), selection, target, test.document.graphs.g0!, resolve, test.document)
+    const plan = replacementSlotMappings(test.scene(test.document), selection, target, test.document.graphs.g0!, resolve, test.document, builtInWidgetLooks)
     const invocation = replacementSelectionInvocation(test.document.graphs.g0!, selection, target, 'n100', { x: 0, y: 0 }, plan)
     if (consumer !== 'ordinary') expect(invocation).toBeUndefined()
     else {
@@ -2401,7 +2402,7 @@ describe('replace a node or selection', () => {
       target,
       test.document.graphs.g0!,
       (type) => (type === old.type ? old : undefined),
-      test.document,
+      test.document, builtInWidgetLooks,
     )
     expect(plan.losses).toEqual([])
     expect(replacementSelectionInvocation(test.document.graphs.g0!, selection, target, 'n100', { x: 0, y: 0 }, plan)).toBeUndefined()
@@ -2493,7 +2494,7 @@ describe('replace a node or selection', () => {
       target,
       test.document.graphs.g0!,
       resolve,
-      test.document,
+      test.document, builtInWidgetLooks,
     )
     const invocation = replacementSelectionInvocation(
       test.document.graphs.g0!,
@@ -2809,7 +2810,7 @@ describe('replace a node or selection', () => {
       if (localOutputs)
         expect(occurrenceDynamicView(test.document, resolve, ['inherited', 'instance']).dynamic.get('secondary')?.outs?.members).toEqual(['out0'])
       const selection = new Set(['primary'])
-      const plan = replacementSlotMappings(test.scene(test.document), selection, target, test.document.graphs.g0!, resolve, test.document)
+      const plan = replacementSlotMappings(test.scene(test.document), selection, target, test.document.graphs.g0!, resolve, test.document, builtInWidgetLooks)
       expect(replacementSelectionInvocation(test.document.graphs.g0!, selection, target, 'n100', { x: 0, y: 0 }, plan)).toBeUndefined()
       expect(test.store.doc).toEqual(test.document)
       return
@@ -3303,7 +3304,7 @@ describe('replace a node or selection', () => {
         target,
         test.document.graphs.g0!,
         (type) => [image, mask, old, target].find((schema) => schema.type === type),
-        test.document,
+        test.document, builtInWidgetLooks,
       )
       expect(plan.stable).toBe(false)
       expect(replacementSelectionInvocation(test.document.graphs.g0!, selection, target, 'n100', { x: 80, y: 130 }, plan)).toBeUndefined()
@@ -3489,7 +3490,7 @@ describe('replace a node or selection', () => {
         }, {
           root: 'parent', graphs: { parent: { id: 'parent', name: 'Repeated caller', nextOrdinal: 10,
             nodes: {
-              instance: { id: 'instance', type: '#g0', values: {}, region: { kind: 'map', elementPorts: ['item'],
+              instance: { id: 'instance', type: '#g0', values: {}, region: { kind: 'repeat', elementPorts: ['item'],
                 ...(role === 'gather' ? {} : { outputRoles: { kept: { kind: role }, dropped: { kind: role } } }),
               } },
               source: { id: 'source', type: 'source', values: {} },
@@ -3514,7 +3515,7 @@ describe('replace a node or selection', () => {
       expect(test.store.doc.graphs.parent!.links).toEqual({
         incoming: test.document.graphs.parent!.links.incoming, callerKeep, ...(lossy ? {} : { callerDrop }), unrelated, unresolvedWire: unresolved,
       })
-      expect(test.store.doc.graphs.parent!.nodes.instance!.region).toEqual({ kind: 'map', elementPorts: ['item'],
+      expect(test.store.doc.graphs.parent!.nodes.instance!.region).toEqual({ kind: 'repeat', elementPorts: ['item'],
         ...(role === 'gather' ? {} : { outputRoles: { kept: { kind: role }, ...(lossy ? {} : { dropped: { kind: role } }) } }),
       })
       test.undo()
@@ -3543,7 +3544,7 @@ describe('replace a node or selection', () => {
       unused: { id: 'unused', name: 'Unused caller', nextOrdinal: 0,
         nodes: {
           instance: { id: 'instance', type: '#g0', values: { saved: 7, seed: 0 }, dynamic: {},
-            region: { kind: role === 'state' ? 'fold' : 'map', elementPorts: ['item'],
+            region: { kind: 'repeat', elementPorts: ['item'],
               ...(role === 'state' ? { statePorts: ['seed'] } : {}),
               outputRoles: { kept: { kind: 'last' }, dropped: role === 'state' ? { kind: 'state', statePort: 'seed' } : { kind: 'last' } },
             },
@@ -3556,7 +3557,7 @@ describe('replace a node or selection', () => {
     } })
     if (role === 'state') {
       const plan = replacementSlotMappings(test.scene(test.document), new Set(['old']), target, test.document.graphs.g0!,
-        (type) => [old, target, source, sink].find((item) => item.type === type), test.document)
+        (type) => [old, target, source, sink].find((item) => item.type === type), test.document, builtInWidgetLooks)
       expect(replacementSelectionInvocation(test.document.graphs.g0!, new Set(['old']), target, 'n100', { x: 80, y: 130 }, plan)).toBeUndefined()
       expect(test.store.doc).toEqual(test.document)
       return

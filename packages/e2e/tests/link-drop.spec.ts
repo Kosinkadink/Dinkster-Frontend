@@ -187,8 +187,8 @@ test('node-body hover snaps the noodle and release connects the ranked input', a
   expect(overlay.ghostLink!.x2).toBeCloseTo(input.x - rect.x, 0)
   expect(overlay.ghostLink!.y2).toBeCloseTo(input.y - rect.y, 0)
   await page.mouse.up()
-  const links = Object.values((await activeDoc(page)).graphs['g0']!.links)
-  expect(links.some((l) => 'node' in l.to && l.to.node === 'n1' && l.to.port === 'input')).toBe(true)
+  await expect.poll(async () => Object.values((await activeDoc(page)).graphs['g0']!.links)
+    .some((l) => 'node' in l.to && l.to.node === 'n1' && l.to.port === 'input')).toBe(true)
 })
 
 for (const terminalEvent of ['pointercancel', 'lostpointercapture'] as const) {
@@ -197,6 +197,8 @@ for (const terminalEvent of ['pointercancel', 'lostpointercapture'] as const) {
     // synthetic terminal event exercises controller policy; physical Mac
     // validation must still prove the browser emits the expected sequence.
     await drag(page, await pinPoint(page, 'n1', 'in', 'input'), EMPTY)
+    await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().links.length))
+      .toBe(0)
     const from = await pinPoint(page, 'n0', 'out', 'IMAGE')
     const to = await pinPoint(page, 'n1', 'in', 'input')
     await page.mouse.move(from.x, from.y)
@@ -213,6 +215,7 @@ for (const terminalEvent of ['pointercancel', 'lostpointercapture'] as const) {
     }, { terminalEvent, x: to.x, y: to.y })
     await page.mouse.up()
 
+    await expect.poll(async () => Object.values((await activeDoc(page)).graphs['g0']!.links)).toHaveLength(1)
     const links = Object.values((await activeDoc(page)).graphs['g0']!.links)
     expect(links).toHaveLength(1)
     expect(links[0]).toMatchObject({
@@ -239,6 +242,10 @@ test('pointermove with buttons zero over a valid input commits once and ignores 
     }))
   }, to)
   await page.mouse.up()
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    await app.settleWorkflow(app.activeTab()!)
+  })
 
   const links = Object.values((await activeDoc(page)).graphs['g0']!.links)
   expect(links).toHaveLength(1)
@@ -261,10 +268,14 @@ test('mouse pointercancel over empty after a rewire drag disconnects', async ({ 
     }))
   })
   await page.mouse.up()
-  expect(Object.values((await activeDoc(page)).graphs['g0']!.links)).toHaveLength(0)
+  await expect.poll(async () => Object.values((await activeDoc(page)).graphs['g0']!.links)).toHaveLength(0)
 })
 
 test('node-body drop replaces an occupied compatible input', async ({ page }) => {
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    await app.settleWorkflow(app.activeTab()!)
+  })
   // The fixture's n1.input is occupied. Dropping the same producer on the
   // body exercises the occupied fallback and link.connect replacement path.
   await drag(page, await pinPoint(page, 'n0', 'out', 'IMAGE'), await nodeBodyPoint(page, 'n1'))
@@ -283,6 +294,10 @@ test('incompatible node-body drop cancels without opening the palette', async ({
 })
 
 test('output noodle dropped on empty opens input-compatible search; Escape cancels clean', async ({ page }) => {
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    await app.settleWorkflow(app.activeTab()!)
+  })
   // EmptyImage's IMAGE output must seek IMAGE inputs.
   await drag(page, await pinPoint(page, 'n0', 'out', 'IMAGE'), EMPTY)
   const palette = page.getByTestId('node-palette')
@@ -503,6 +518,10 @@ test('canvas drags never open search but two stationary clicks do', async ({ pag
 
 test('wire-drop picks stay held until placed or cancelled', async ({ page }, testInfo) => {
   const canvas = page.getByTestId('graph-canvas')
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    await app.settleWorkflow(app.activeTab()!)
+  })
   await identityViewport(page)
   const before = await activeDoc(page)
   for (const cancel of [true, false]) {
@@ -622,6 +641,12 @@ test('rewire dropped on empty still disconnects (no palette); a free input then 
 })
 
 test('dropped noodle stays visible while the palette is browsed; clears on Escape and commit', async ({ page }) => {
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    await app.settleWorkflow(app.activeTab()!)
+  })
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.id === 'n0')?.node.type))
+    .toBe((await activeDoc(page)).graphs.g0!.nodes.n0!.type)
   const from = await pinPoint(page, 'n0', 'out', 'IMAGE')
   await drag(page, from, EMPTY)
   await expect(page.getByTestId('node-palette')).toBeVisible()
@@ -670,6 +695,8 @@ test('subgraphs participate through their boundary-derived schema', async ({ pag
   // Free n1.input first (it is driven by the #g1 instance).
   await drag(page, await pinPoint(page, 'n1', 'in', 'input'), EMPTY)
   await expect(page.getByTestId('node-palette')).not.toBeVisible()
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().links.length))
+    .toBe(0)
 
   // Fresh drag from the free IMAGE input: #g1 ("Image source") produces
   // an IMAGE through its boundary, so it must appear and auto-connect.

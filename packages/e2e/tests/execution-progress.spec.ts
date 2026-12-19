@@ -51,9 +51,9 @@ test('whole-workflow and executing-node progress update from the same execution 
     const execution = { connection, prompt: 'progress-proof-run' }
     type Artifact = Parameters<typeof bridge.app.store.register>[1]
     const app = bridge.app as typeof bridge.app & {
-      compileTabCached(candidate: typeof tab): { ok: true; artifact: Artifact } | { ok: false } | undefined
+      compilePreviews: { compileTabCached(candidate: typeof tab): { ok: true; artifact: Artifact } | { ok: false } | undefined }
     }
-    const compiled = app.compileTabCached(tab)
+    const compiled = app.compilePreviews.compileTabCached(tab)
     if (compiled === undefined || !compiled.ok) throw new Error(`compile failed: ${JSON.stringify(compiled)}`)
     app.store.register(execution as never, compiled.artifact, Date.now())
     bridge.app.store.apply({ kind: 'started', execution, timestamp: Date.now() + 1 } as never)
@@ -65,9 +65,11 @@ test('whole-workflow and executing-node progress update from the same execution 
         [nodeIds[2]!]: { state: 'running', value: 0.5, max: 20 },
       },
     } as never)
-    bridge.renderer!.fitToScene()
     return { execution, runningNode: nodeIds[2]! }
   })
+  // A newly opened workflow is drawn, and framed, once its own workflow worker has built the scene.
+  await expect.poll(() => page.evaluate((runningNode) =>
+    window.__dinksterTest!.renderer!.getScene().nodes.some((node) => node.id === runningNode), seed.runningNode)).toBe(true)
   await settlePaint(page)
 
   const workflowProgress = page.getByTestId('workflow-progress')

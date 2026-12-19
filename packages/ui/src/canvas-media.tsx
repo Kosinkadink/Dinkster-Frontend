@@ -2,8 +2,23 @@ import { For, Show, createEffect, createSignal, onCleanup, onMount, type JSX } f
 import { paintContainedImage } from '@dinkster/canvas'
 import { ProductIconButton } from './controls.js'
 import { ProductImage } from './image.js'
+import { formatProductString, useProductStrings } from './strings.js'
 import Play from 'lucide-solid/icons/play'
 import Pause from 'lucide-solid/icons/pause'
+
+/** Capture a primary-pointer seek until release, with the caller owning its units. */
+export function createRulerPointer(enabled: () => boolean, seekAt: (event: PointerEvent) => void, finish?: () => void) {
+  let seeking: number | undefined
+  return {
+    onPointerDown: (event: PointerEvent & { currentTarget: HTMLElement }) => {
+      if (!enabled() || event.button !== 0) return
+      event.preventDefault(); seeking = event.pointerId; event.currentTarget.setPointerCapture(event.pointerId); seekAt(event)
+    },
+    onPointerMove: (event: PointerEvent) => { if (seeking === event.pointerId) seekAt(event) },
+    onPointerUp: () => { if (seeking !== undefined) finish?.(); seeking = undefined },
+    onPointerCancel: () => { if (seeking !== undefined) finish?.(); seeking = undefined },
+  }
+}
 
 /** Transport stays on the picture rather than taking a row away from the timeline. */
 export function CanvasMediaPlayback(props: {
@@ -131,9 +146,11 @@ export function CanvasTrimStrip(props: {
   startKnown?: boolean; endKnown?: boolean
   format: (value: number) => string
   onSeek?: ((value: number) => void) | undefined
+  onSeekEnd?: (() => void) | undefined
   onMove: (start: number, end: number, preview: number) => void
   onEnd: (cancelled: boolean) => void
 }) {
+  const strings = useProductStrings()
   let svg!: SVGSVGElement
   let rulerIn!: HTMLSpanElement
   const [knob, setKnob] = createSignal<HTMLSpanElement>()
@@ -155,9 +172,10 @@ export function CanvasTrimStrip(props: {
   const gap = () => props.minimumSpan ?? 0.001
   const clamp = (value: number, low: number, high: number) => Math.max(low, Math.min(high, value))
   const snap = (value: number) => Math.round(value / gap()) * gap()
-  const locked = (handle: string) => props.disabled || (handle === 'end' ? props.endFixed : props.startFixed)
+  const locked = (handle: string) => props.disabled || (handle === 'seek' ? !props.onSeek : handle === 'end' ? props.endFixed : props.startFixed)
   const change = (handle: string, value: number, from = props.start, to = props.end) => {
-    if (handle === 'move' || (handle === 'start' && props.endFixed)) {
+    if (handle === 'seek') seek(value)
+    else if (handle === 'move' || (handle === 'start' && props.endFixed)) {
       const start = clamp(snap(value), 0, props.total - (to - from))
       props.onMove(start, start + to - from, start)
     } else if (handle === 'end') {
@@ -177,28 +195,30 @@ export function CanvasTrimStrip(props: {
   }
   const end = (event: PointerEvent) => {
     if (drag?.id !== event.pointerId) return
+    const handle = drag.handle
     drag = undefined
-    props.onEnd(event.type !== 'pointerup')
+    if (handle === 'seek') props.onSeekEnd?.()
+    else props.onEnd(event.type !== 'pointerup')
   }
   const position = (value: number) => props.total > 0 ? value / props.total * width() : 0
   const seek = (value: number) => props.onSeek?.(clamp(snap(value), props.start, Math.max(props.start, props.end - gap())))
-  let seeking: number | undefined
   const seekAt = (event: PointerEvent) => {
     const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
     seek((event.clientX - rect.left) / rect.width * props.total)
   }
+  const rulerPointer = createRulerPointer(() => !!props.onSeek, seekAt, () => props.onSeekEnd?.())
   return <div class="dinkster-trim-strip">
     <div class="dinkster-trim-ruler" role="slider" tabindex={props.onSeek ? 0 : -1} aria-label={props.label}
       aria-valuemin={props.start} aria-valuemax={props.end} aria-valuenow={props.playhead ?? props.start}
       aria-valuetext={props.format(props.playhead ?? props.start)} aria-disabled={!props.onSeek}
-      onPointerDown={(event) => {
-        if (!props.onSeek || event.button !== 0) return
-        event.preventDefault(); seeking = event.pointerId; event.currentTarget.setPointerCapture(event.pointerId); seekAt(event)
-      }} onPointerMove={(event) => { if (seeking === event.pointerId) seekAt(event) }}
-      onPointerUp={() => { seeking = undefined }} onPointerCancel={() => { seeking = undefined }}
+      onPointerDown={rulerPointer.onPointerDown}
+      onPointerMove={rulerPointer.onPointerMove}
+      onPointerUp={rulerPointer.onPointerUp}
+      onPointerCancel={rulerPointer.onPointerCancel}
       onKeyDown={(event) => {
         if (!props.onSeek || !['ArrowLeft', 'ArrowRight'].includes(event.key)) return
         event.preventDefault(); seek((props.playhead ?? props.start) + (event.key === 'ArrowLeft' ? -1 : 1) * (event.shiftKey ? props.secondSpan ?? 1 : gap()))
+        props.onSeekEnd?.()
       }}>
       <span class="dinkster-trim-ruler-in" ref={rulerIn} />
       <Show when={props.playhead !== undefined}><span class="dinkster-trim-knob" ref={setKnob} /></Show>
@@ -229,11 +249,14 @@ export function CanvasTrimStrip(props: {
           data-fixed={locked('move')} x={position(props.start)} width={position(props.end - props.start)} height="30" />
         <path class="dinkster-trim-outline" d={`M${position(props.start)} 1H${position(props.end)} M${position(props.start)} 29H${position(props.end)}`} />
       </Show>
-      <Show when={props.playhead !== undefined}><line class="dinkster-trim-playhead"
-        x1={position(props.playhead!)} x2={position(props.playhead!)} y1="0" y2="30" /></Show>
+      <Show when={props.playhead !== undefined}>
+        <line class="dinkster-trim-playhead" x1={position(props.playhead!)} x2={position(props.playhead!)} y1="0" y2="30" />
+        <Show when={props.onSeek}><line class="dinkster-trim-playhead" data-handle="seek"
+          x1={position(props.playhead!)} x2={position(props.playhead!)} y1="0" y2="30" /></Show>
+      </Show>
       <For each={['start', 'end'] as const}>{(handle) => <Show when={handle === 'start' ? props.startKnown !== false : props.endKnown !== false}>
         <rect class="dinkster-trim-handle" data-handle={handle} data-fixed={locked(handle)} tabindex={locked(handle) ? -1 : 0}
-          role="slider" aria-label={`${props.label}: ${handle}`} aria-disabled={locked(handle)} aria-valuenow={props[handle]}
+          role="slider" aria-label={formatProductString(handle === 'start' ? strings.trimStart : strings.trimEnd, { label: props.label })} aria-disabled={locked(handle)} aria-valuenow={props[handle]}
           fill={handle === 'start' ? props.startColor : props.endColor}
           x={Math.max(0, Math.min(width() - 7, position(props[handle]) - 3))} width="7" height="30" />
       </Show>}</For>
@@ -273,10 +296,20 @@ export function CanvasMediaSurface(props: {
   </div>
 }
 
+export type CanvasMediaBlobLoader = (url: string, signal: AbortSignal) => Promise<Blob>
+
+let defaultCanvasMediaBlobLoader: CanvasMediaBlobLoader | undefined
+
+/** Wire the canonical `@dinkster/client` media blob loader so `@dinkster/ui` performs no direct network I/O. */
+export function setCanvasMediaBlobLoader(loader: CanvasMediaBlobLoader | undefined): void {
+  defaultCanvasMediaBlobLoader = loader
+}
+
 /** Draws only the upstream kept pixels and frames, without creating a new file. */
 export function CanvasMediaPicture(props: {
   src: string; video: boolean; sourceBox: CanvasCropBox
   fallbackSrc?: string | undefined
+  loadFallbackBlob?: CanvasMediaBlobLoader | undefined
   /** Use the player's pixels instead of creating a second playback element. */
   picture?: (() => { readonly image: HTMLVideoElement | HTMLImageElement; readonly sourceBox: CanvasCropBox; readonly revision: number } | undefined) | undefined
   frames?: readonly number[] | undefined; sourceFps?: number | undefined; fps?: number | undefined
@@ -294,15 +327,14 @@ export function CanvasMediaPicture(props: {
   let retry: () => boolean = () => false
   createEffect(() => {
     const source = props.src, fallback = props.video ? props.fallbackSrc : undefined
+    const loader = props.loadFallbackBlob ?? defaultCanvasMediaBlobLoader
     const controller = new AbortController()
     let url: string | undefined, requested = false
     setPlaybackSrc(source)
     retry = () => {
-      if (!fallback || requested) return false
+      if (!fallback || !loader || requested) return false
       requested = true
-      void fetch(fallback, { signal: controller.signal }).then(async (response) => {
-        if (!response.ok) throw new Error('Video rendition unavailable')
-        const blob = await response.blob()
+      void loader(fallback, controller.signal).then((blob) => {
         if (controller.signal.aborted) return
         // The rendition endpoint has no byte ranges; a local blob permits seeking.
         url = URL.createObjectURL(blob)

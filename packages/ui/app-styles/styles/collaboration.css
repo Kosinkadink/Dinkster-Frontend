@@ -9,8 +9,10 @@
   align-self: center;
 }
 
-/* Session status rides the dot (SharedSessionStatus): amber while catching
-   up, red once the session is closed or errored under the tab. */
+/* Session status rides the dot (SharedSessionStatus): amber while the event
+   socket connects or the session catches up, red once the session is closed
+   or errored under the tab. */
+.tab-collab[data-status='connecting'],
 .tab-collab[data-status='catching-up'] {
   background: var(--dinkster-warning-border);
 }
@@ -57,8 +59,9 @@
 .collab-session-identity h3,
 .collab-session-identity strong { margin: 0; color: var(--dinkster-text-primary); font-size: var(--dinkster-type-section-size); font-weight: var(--dinkster-weight-bold); line-height: var(--dinkster-type-section-line); overflow-wrap: anywhere; }
 .collab-status { display: inline-flex; align-items: center; gap: var(--dinkster-space-8); color: var(--dinkster-text-muted); font-size: var(--dinkster-type-metadata-size); line-height: var(--dinkster-type-metadata-line); }
-.collab-status > span { width: var(--dinkster-space-8); height: var(--dinkster-space-8); flex: none; background: var(--dinkster-info-border); border-radius: 50%; }
+.collab-status > span { width: var(--dinkster-space-8); height: var(--dinkster-space-8); flex: none; background: var(--dinkster-info-border); border-radius: var(--dinkster-radius-capsule); }
 .collab-status[data-status='live'] > span { background: var(--dinkster-success-border); }
+.collab-status[data-status='connecting'] > span,
 .collab-status[data-status='catching-up'] > span { background: var(--dinkster-warning-border); }
 .collab-participant-section { display: grid; min-width: 0; gap: var(--dinkster-space-8); }
 .collab-participants {
@@ -81,8 +84,9 @@
 .collab-swatch {
   width: var(--dinkster-space-8);
   height: var(--dinkster-space-8);
-  border-radius: 50%;
+  border-radius: var(--dinkster-radius-capsule);
   flex: none;
+  background: var(--collab-actor-color);
 }
 .collab-agent { color: var(--dinkster-text-muted); }
 .collection-badge[data-badge='agent'] { padding: 0 var(--dinkster-space-8); color: var(--dinkster-warning-foreground); background: var(--dinkster-warning-background); border: 1px solid var(--dinkster-warning-border); border-radius: var(--dinkster-radius-capsule); font-size: var(--dinkster-type-metadata-size); font-weight: var(--dinkster-weight-bold); line-height: var(--dinkster-type-metadata-line); }

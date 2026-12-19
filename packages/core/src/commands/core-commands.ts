@@ -157,9 +157,7 @@ function regionFromJson(value: Json | undefined): RegionContract | undefined {
     ...(region.elementPorts !== undefined ? { elementPorts: [...region.elementPorts] } : {}),
     ...(region.statePorts !== undefined ? { statePorts: [...region.statePorts] } : {}),
     ...(region.outputRoles !== undefined ? { outputRoles: structuredClone(region.outputRoles) } : {}),
-    ...(region.continueOutput !== undefined ? { continueOutput: region.continueOutput } : {}),
     ...(region.binding !== undefined ? { binding: region.binding } : {}),
-    ...(region.maxIterations !== undefined ? { maxIterations: region.maxIterations } : {}),
     ...(region.cachePolicy !== undefined ? { cachePolicy: region.cachePolicy } : {}),
   }
 }
@@ -252,7 +250,7 @@ const regionSetRepeat: CommandDefinition = {
     if (!node || !body) return [err('subgraph.missing', 'Repeat requires a subgraph node')]
     const { graphId, nodeId } = params
     if (params.enabled) {
-      if (node.region?.kind === 'repeat') return []
+      if (node.region !== undefined) return []
       const elementPorts = [...new Set(params.elementPorts as string[] | undefined ?? [])]
       const resolve = schemaResolverForCommand(doc, context)
       const schema = resolve && documentNodeResolver(doc, resolve)(graphId, node)
@@ -272,7 +270,7 @@ const regionSetRepeat: CommandDefinition = {
     const bodyInputs = new Set(boundaryItems(body.boundary, 'inputs').map((item) => String(item.id)))
     const countPorts = new Set([
       ...(node.region.countPort === undefined ? [] : [node.region.countPort]),
-      ...(node.region.kind === 'repeat' ? ['$times'] : []),
+      '$times',
     ])
     for (const port of countPorts) {
       if (bodyInputs.has(port)) continue
@@ -307,7 +305,6 @@ const regionSetCarriedPair: CommandDefinition = {
     const found = regionNode(doc, params, 'region.setCarriedPair')
     if (Array.isArray(found)) return found
     const { graphId, nodeId, region } = found as { graphId: string; nodeId: string; region: RegionContract }
-    if (region.kind !== 'repeat') return [err('region.notRepeating', 'Carry to next round requires Repeat')]
     const node = doc.graphs[graphId]!.nodes[nodeId]!
     const childId = subgraphDefIdOf(node.type)
     const child = childId === undefined ? undefined : doc.graphs[childId]
@@ -389,17 +386,15 @@ const regionSetPortRole: CommandDefinition = {
     if (elements.length === 0) delete next.elementPorts
     if (states.length === 0) delete next.statePorts
     if (Object.keys(outputRoles).length === 0) delete next.outputRoles
-    if (region.kind === 'repeat') {
-      if (elements.length > 0 && region.countPort !== undefined) {
-        const diagnostics = removeRegionCountInput(graphId, nodeId, region.countPort, tx, context)
-        if (diagnostics.some((diagnostic) => diagnostic.severity === 'error')) return diagnostics
-        delete next.countPort
-      } else if (elements.length === 0 && region.countPort === undefined) {
-        next.countPort = '$times'
-      }
+    if (elements.length > 0 && region.countPort !== undefined) {
+      const diagnostics = removeRegionCountInput(graphId, nodeId, region.countPort, tx, context)
+      if (diagnostics.some((diagnostic) => diagnostic.severity === 'error')) return diagnostics
+      delete next.countPort
+    } else if (elements.length === 0 && region.countPort === undefined) {
+      next.countPort = '$times'
     }
     tx.set(['graphs', graphId, 'nodes', nodeId, 'region'], next as Json)
-    if (region.kind === 'repeat' && (params.role === 'element' || params.role === 'broadcast')) {
+    if (params.role === 'element' || params.role === 'broadcast') {
       const resolve = schemaResolverForCommand(tx.current, context)
       if (resolve !== undefined) {
         const instancePath = Array.isArray(params.instancePath)
@@ -426,7 +421,7 @@ const regionSetPortRole: CommandDefinition = {
         }
       }
     }
-    if (region.kind === 'repeat' && params.role === 'broadcast' && region.elementPorts?.includes(params.portId)) {
+    if (params.role === 'broadcast' && region.elementPorts?.includes(params.portId)) {
       const resolve = schemaResolverForCommand(tx.current, context)
       if (resolve !== undefined) {
         const resolveNode = documentNodeResolver(tx.current, resolve)
@@ -468,30 +463,6 @@ const regionSetOutputRole: CommandDefinition = {
       outputRoles = { ...outputRoles, [params.outputId]: { kind: params.role } }
     }
     const next = { ...region } as Record<string, unknown>
-    if (region.continueOutput === params.outputId) delete next.continueOutput
-    if (Object.keys(outputRoles).length > 0) next.outputRoles = outputRoles
-    else delete next.outputRoles
-    tx.set(['graphs', graphId, 'nodes', nodeId, 'region'], next as Json)
-    return []
-  },
-}
-
-const regionSetContinueOutput: CommandDefinition = {
-  id: 'region.setContinueOutput',
-  run(doc, params, tx) {
-    if (!isObj(params) || (params.outputId !== undefined && (typeof params.outputId !== 'string' || params.outputId.length === 0))) {
-      return [err('params.invalid', 'region.setContinueOutput: params must be {graphId, nodeId, outputId?}')]
-    }
-    const found = regionNode(doc, params, 'region.setContinueOutput')
-    if (Array.isArray(found)) return found
-    const { graphId, nodeId, region } = found as { graphId: string; nodeId: string; region: RegionContract }
-    const outputRoles = { ...(region.outputRoles ?? {}) }
-    const next = { ...region } as Record<string, unknown>
-    if (params.outputId === undefined) delete next.continueOutput
-    else {
-      delete outputRoles[params.outputId]
-      next.continueOutput = params.outputId
-    }
     if (Object.keys(outputRoles).length > 0) next.outputRoles = outputRoles
     else delete next.outputRoles
     tx.set(['graphs', graphId, 'nodes', nodeId, 'region'], next as Json)
@@ -510,22 +481,6 @@ const regionSetBinding: CommandDefinition = {
     const next = { ...region } as Record<string, unknown>
     if (params.binding === 'zip') delete next.binding
     else next.binding = params.binding
-    tx.set(['graphs', graphId, 'nodes', nodeId, 'region'], next as Json)
-    return []
-  },
-}
-
-const regionSetMaxIterations: CommandDefinition = {
-  id: 'region.setMaxIterations',
-  run(doc, params, tx) {
-    if (!isObj(params) || (params.maxIterations !== null && (!Number.isSafeInteger(params.maxIterations) || (params.maxIterations as number) < 1)))
-      return [err('params.invalid', 'region.setMaxIterations: maxIterations must be null or a safe integer >= 1')]
-    const found = regionNode(doc, params, 'region.setMaxIterations')
-    if (Array.isArray(found)) return found
-    const { graphId, nodeId, region } = found as { graphId: string; nodeId: string; region: RegionContract }
-    const next = { ...region } as Record<string, unknown>
-    if (params.maxIterations === null) delete next.maxIterations
-    else next.maxIterations = params.maxIterations
     tx.set(['graphs', graphId, 'nodes', nodeId, 'region'], next as Json)
     return []
   },
@@ -1444,7 +1399,7 @@ const nodeSetMode: CommandDefinition = {
     for (const nodeId of params.nodeIds) {
       if (typeof nodeId !== 'string' || !def.nodes[nodeId])
         return [err('node.missing', `node.setMode: unknown node '${String(nodeId)}'`)]
-      if (mode === 'bypassed' && def.nodes[nodeId]!.region?.kind === 'repeat')
+      if (mode === 'bypassed' && def.nodes[nodeId]!.region !== undefined)
         return [err('compile.region.bypassUnsupported', 'A repeating frame cannot be bypassed. Mute it instead.')]
       tx.set(['graphs', graphId, 'nodes', nodeId, 'mode'], mode)
     }
@@ -1536,6 +1491,17 @@ const workflowSetPreviews: CommandDefinition = {
       if (doc.previews !== undefined) tx.remove(['previews'])
     }
     else tx.set(['previews'], previews)
+    return []
+  },
+}
+
+const workflowSetImageStorageFloat16: CommandDefinition = {
+  id: 'workflow.setImageStorageFloat16',
+  run(doc, params, tx) {
+    if (!isObj(params) || typeof params.enabled !== 'boolean')
+      return [err('params.invalid', 'workflow.setImageStorageFloat16: enabled must be a boolean')]
+    if (params.enabled) tx.set(['imageStorageFloat16'], true)
+    else if (doc.imageStorageFloat16 !== undefined) tx.remove(['imageStorageFloat16'])
     return []
   },
 }
@@ -1983,19 +1949,10 @@ const viewSetNetCollapsed: CommandDefinition = {
     const graphId = params.graphId as string
     const view = doc.view.graphs[graphId]
     const current = view?.collapsedNets ?? []
-    const guides = view?.guideNets ?? []
-    if (current.includes(params.netId) === params.collapsed && (params.collapsed || !guides.includes(params.netId)))
-      return [] // no-op
+    if (current.includes(params.netId) === params.collapsed) return [] // no-op
     const next = params.collapsed ? [...current, params.netId] : current.filter((n) => n !== params.netId)
     ensureViewGraph(tx, graphId)
-    if (current.includes(params.netId) !== params.collapsed) {
-      tx.set(['view', 'graphs', graphId, 'collapsedNets'], next)
-    }
-    // Expanding back to a noodle also leaves guide mode (guideNets is a
-    // subset of collapsedNets by invariant).
-    if (!params.collapsed && guides.includes(params.netId)) {
-      tx.set(['view', 'graphs', graphId, 'guideNets'], guides.filter((n) => n !== params.netId))
-    }
+    tx.set(['view', 'graphs', graphId, 'collapsedNets'], next)
     return []
   },
 }
@@ -2026,25 +1983,13 @@ const viewSetNetDisplay: CommandDefinition = {
     const netId = params.netId
     const view = doc.view.graphs[graphId]
     const currentCollapsed = view?.collapsedNets ?? []
-    const currentGuides = view?.guideNets ?? []
     const wantCollapsed = params.mode !== 'noodle'
-    const wantGuide = false
-    const isCollapsed = currentCollapsed.includes(netId)
-    const isGuide = currentGuides.includes(netId)
-    if (isCollapsed === wantCollapsed && isGuide === wantGuide) return [] // no-op
+    if (currentCollapsed.includes(netId) === wantCollapsed) return [] // no-op
     ensureViewGraph(tx, graphId)
-    if (isCollapsed !== wantCollapsed) {
-      tx.set(
-        ['view', 'graphs', graphId, 'collapsedNets'],
-        wantCollapsed ? [...currentCollapsed, netId] : currentCollapsed.filter((n) => n !== netId),
-      )
-    }
-    if (isGuide !== wantGuide) {
-      tx.set(
-        ['view', 'graphs', graphId, 'guideNets'],
-        wantGuide ? [...currentGuides, netId] : currentGuides.filter((n) => n !== netId),
-      )
-    }
+    tx.set(
+      ['view', 'graphs', graphId, 'collapsedNets'],
+      wantCollapsed ? [...currentCollapsed, netId] : currentCollapsed.filter((n) => n !== netId),
+    )
     return []
   },
 }
@@ -2053,7 +1998,7 @@ const viewSetNetDisplay: CommandDefinition = {
 // view.setAllNetsDisplay {graphId, mode: 'noodle'|'tags'}
 //
 // Sets every net in the graph to one display mode in a single undoable
-// step. Replaces both lists wholesale, which also drops dangling entries.
+// step. Replaces the list wholesale, which also drops dangling entries.
 // ---------------------------------------------------------------------------
 
 const viewSetAllNetsDisplay: CommandDefinition = {
@@ -2067,18 +2012,15 @@ const viewSetAllNetsDisplay: CommandDefinition = {
     const netIds = Object.keys(def.nets)
     const view = doc.view.graphs[graphId]
     const currentCollapsed = view?.collapsedNets ?? []
-    const currentGuides = view?.guideNets ?? []
     const nextCollapsed = params.mode === 'noodle' ? [] : netIds
-    const nextGuides: string[] = []
     const sameSet = (a: readonly string[], b: readonly string[]): boolean => {
       if (a.length !== b.length) return false
       const set = new Set(a)
       return b.every((entry) => set.has(entry))
     }
-    if (sameSet(currentCollapsed, nextCollapsed) && sameSet(currentGuides, nextGuides)) return [] // no-op
+    if (sameSet(currentCollapsed, nextCollapsed)) return [] // no-op
     ensureViewGraph(tx, graphId)
     tx.set(['view', 'graphs', graphId, 'collapsedNets'], nextCollapsed)
-    tx.set(['view', 'graphs', graphId, 'guideNets'], nextGuides)
     return []
   },
 }
@@ -2934,8 +2876,20 @@ const viewSetGroupBounds: CommandDefinition = {
 }
 
 // ---------------------------------------------------------------------------
-// view.setGroupTitle {graphId, groupId, title}
+// Group header actions
 // ---------------------------------------------------------------------------
+
+const viewToggleGroupFold: CommandDefinition = {
+  id: 'view.toggleGroupFold',
+  run(doc, params, tx) {
+    if (!isObj(params) || typeof params.graphId !== 'string' || typeof params.groupId !== 'string')
+      return [err('params.invalid', 'view.toggleGroupFold: expected graphId and groupId')]
+    const group = groupOf(doc, params.graphId, params.groupId)
+    if (!group) return [err('group.missing', `Unknown group '${params.groupId}'`)]
+    tx.set(['view', 'graphs', params.graphId, 'groups', params.groupId, 'folded'], !group.folded)
+    return []
+  },
+}
 
 const viewSetGroupTitle: CommandDefinition = {
   id: 'view.setGroupTitle',
@@ -3010,7 +2964,7 @@ const viewRemoveGroup: CommandDefinition = {
 }
 
 // ---------------------------------------------------------------------------
-// view.setBookmark {slot, graphStack, instancePath, view|viewport}
+// view.setBookmark {slot, graphStack, instancePath, view}
 //
 // RTS-style numbered camera shortcut. The whole navigation context is
 // validated against the CURRENT document at save time: the stack must start
@@ -3032,38 +2986,21 @@ const viewSetBookmark: CommandDefinition = {
       !Array.isArray(params.graphStack) ||
       !Array.isArray(params.instancePath)
     )
-      return [err('params.invalid', 'view.setBookmark: params must be {slot: 1..10, graphStack, instancePath, view|viewport}')]
+      return [err('params.invalid', 'view.setBookmark: params must be {slot: 1..10, graphStack, instancePath, view}')]
     const rawView = params.view
-    const rawViewport = params.viewport
-    if ((rawView !== undefined) === (rawViewport !== undefined))
-      return [err('params.invalid', 'view.setBookmark: exactly one of view or legacy viewport is required')]
-    let camera: JsonObject
-    if (rawView !== undefined) {
-      if (!isObj(rawView) ||
-        typeof rawView.x !== 'number' ||
-        typeof rawView.y !== 'number' ||
-        typeof rawView.width !== 'number' ||
-        typeof rawView.height !== 'number' ||
-        !Number.isFinite(rawView.x) ||
-        !Number.isFinite(rawView.y) ||
-        !Number.isFinite(rawView.width) ||
-        !Number.isFinite(rawView.height) ||
-        rawView.width <= 0 ||
-        rawView.height <= 0
-      ) return [err('params.invalid', 'view.setBookmark: view must be {x, y, width > 0, height > 0}')]
-      camera = { view: { x: rawView.x, y: rawView.y, width: rawView.width, height: rawView.height } }
-    } else {
-      if (!isObj(rawViewport) ||
-        typeof rawViewport.x !== 'number' ||
-        typeof rawViewport.y !== 'number' ||
-        typeof rawViewport.scale !== 'number' ||
-        !Number.isFinite(rawViewport.x) ||
-        !Number.isFinite(rawViewport.y) ||
-        !Number.isFinite(rawViewport.scale) ||
-        rawViewport.scale <= 0
-      ) return [err('params.invalid', 'view.setBookmark: viewport must be {x, y, scale > 0}')]
-      camera = { viewport: { x: rawViewport.x, y: rawViewport.y, scale: rawViewport.scale } }
-    }
+    if (!isObj(rawView) ||
+      typeof rawView.x !== 'number' ||
+      typeof rawView.y !== 'number' ||
+      typeof rawView.width !== 'number' ||
+      typeof rawView.height !== 'number' ||
+      !Number.isFinite(rawView.x) ||
+      !Number.isFinite(rawView.y) ||
+      !Number.isFinite(rawView.width) ||
+      !Number.isFinite(rawView.height) ||
+      rawView.width <= 0 ||
+      rawView.height <= 0
+    ) return [err('params.invalid', 'view.setBookmark: view must be {x, y, width > 0, height > 0}')]
+    const camera: JsonObject = { view: { x: rawView.x, y: rawView.y, width: rawView.width, height: rawView.height } }
     const stack = params.graphStack
     const path = params.instancePath
     if (stack.length < 1 || stack.some((g) => typeof g !== 'string'))
@@ -3341,9 +3278,7 @@ export const CORE_COMMANDS: readonly CommandDefinition[] = [
   regionSetCarriedPair,
   regionSetPortRole,
   regionSetOutputRole,
-  regionSetContinueOutput,
   regionSetBinding,
-  regionSetMaxIterations,
   nodeRemove,
   graphDeleteItems,
   nodeMove,
@@ -3360,6 +3295,7 @@ export const CORE_COMMANDS: readonly CommandDefinition[] = [
   nodeSetPreviews,
   nodeSetTitle,
   workflowSetPreviews,
+  workflowSetImageStorageFloat16,
   linkConnect,
   linkRewire,
   linkRewireSource,
@@ -3397,6 +3333,7 @@ export const CORE_COMMANDS: readonly CommandDefinition[] = [
   viewCreateGroup,
   viewMoveGroup,
   viewSetGroupBounds,
+  viewToggleGroupFold,
   viewSetGroupTitle,
   viewSetGroupColor,
   viewRemoveGroup,

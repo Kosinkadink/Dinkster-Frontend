@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import {
   asConnectionId,
   asNodeId,
+  attachReplacementRules,
   boundaryItems,
   compile,
   createLocalSession,
@@ -43,7 +44,10 @@ describe.skipIf(!LIVE_URL)('live Boundary sample execution', () => {
   it('imports a boundary-fed If/Else Switch and executes only its selected branch', async () => {
     const connection = new DinksterConnection({ id: asConnectionId('imported-switch'), baseUrl: LIVE_URL!, clientId: `imported-switch-${process.pid}` })
     const registry = await connection.fetchSchemas()
-    const schemas = [...registry.schemas.values()]
+    const replacementRules = registry.replacements
+      ? await connection.fetchReplacementRules(registry.replacements.hash)
+      : { byTarget: new Map(), removed: new Map(), diagnostics: [] }
+    const schemas = [...attachReplacementRules(registry.schemas, replacementRules).values()]
     const translations = schemas.flatMap((schema) => (schema.replacements ?? []).map((rule) => ({ rule, schema, interfaces: schemas })))
     const raw = {
       nodes: [

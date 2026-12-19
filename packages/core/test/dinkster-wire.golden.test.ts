@@ -15,9 +15,40 @@ const SELECTION_DEFAULTS: Record<string, string> = {
 }
 
 describe('Dinkster schema wire', () => {
+  it('keeps nodes with engine precision requirements in the executable catalog', () => {
+    const input = { kind: 'input', id: 'image', type: concrete('IMAGE') }
+    const choice = { kind: 'typeChoice', id: 'source', required: true,
+      variants: [{ key: 'image', type: concrete('IMAGE'), rows: [] }] }
+    const output = { kind: 'output', id: 'result', type: concrete('IMAGE') }
+    const rows = [input, choice, output]
+    for (const row of rows) {
+      for (const precision of [
+        { preservePrecision: false },
+        { preservePrecision: true },
+        ...(row.kind === 'output' ? [] : [{ allowRoundingWhen: { format: ['png', null, 8, true] } }]),
+      ]) {
+        const parsed = parseDinksterNodes({ dinkster: { version: 'test', schemaWire: DINKSTER_SCHEMA_WIRE_VERSION },
+          nodes: { Precision: { body: [{ ...row, ...precision }] } } })
+        expect(parsed.diagnostics).toEqual([])
+        expect(parsed.schemas.has('Precision')).toBe(true)
+      }
+      for (const preservePrecision of [null, 'false', 0]) {
+        expect(parseDinksterSchema('Invalid', { body: [{ ...row, preservePrecision }] }).schema).toBeUndefined()
+      }
+      expect(parseDinksterSchema('Unknown', { body: [{ ...row, unknownPrecision: false }] }).schema).toBeUndefined()
+      if (row.kind === 'output') continue
+      for (const allowRoundingWhen of [null, [], { format: [] }, { format: [undefined] },
+        { format: [{}] }, { format: [[8]] }, { format: [Infinity] }, { '': [8] }, { [row.id]: [8] }]) {
+        expect(parseDinksterSchema('Invalid', { body: [{ ...row, allowRoundingWhen }] }).schema).toBeUndefined()
+      }
+      expect(parseDinksterSchema('Conflict', { body: [{ ...row, preservePrecision: false,
+        allowRoundingWhen: { format: ['png'] } }] }).schema).toBeUndefined()
+    }
+  })
+
   it('keeps all captured catalog schemas and their recorded-edit input opt-ins', () => {
-    // Captured /api/nodes response from landed engine 0389d51d and nodes 00b54273;
-    // provenance: comfy-vibe-station#2246.
+    // Captured from engine 0389d51d and nodes 00b54273, comfy-vibe-station#2246.
+    // Its math completion declaration uses the source-array wire form.
     const result = parseDinksterNodes(recordedEditsCatalog)
     expect(Object.keys(recordedEditsCatalog.nodes)).toHaveLength(623)
     expect(result.schemas.size).toBe(623)
@@ -377,7 +408,7 @@ describe('Dinkster schema wire', () => {
       { kind: 'input', id: 'lora', type: concrete('COMBO'), widget: { type: 'COMBO', options: lookup('loras_in', 'category') } },
       { kind: 'input', id: 'frames', type: concrete('INT'),
         widget: { type: 'NUMBER', min: 0, max: { formula: 'count * 4' }, step: 4, offset: lookup('frame_start', 'category') } },
-      { kind: 'input', id: 'trigger', type: concrete('STRING'), widget: { type: 'STRING', completions: lookup('words', 'lora') } },
+      { kind: 'input', id: 'trigger', type: concrete('STRING'), widget: { type: 'STRING', completions: [{ items: lookup('words', 'lora') }] } },
     ] } as never)
     expect(diagnostics).toEqual([])
     const [category, lora, frames, trigger] = inputsOf(schema!)
@@ -388,8 +419,7 @@ describe('Dinkster schema wire', () => {
       looked: { max: { formula: 'count * 4' }, offset: { lookup: 'pack.frame_start', args: ['category'] } },
     })
     expect(frames!.widget!.options).not.toHaveProperty('max')
-    expect(trigger!.widget).toMatchObject({ looked: { completions: { lookup: 'pack.words', args: ['lora'] } } })
-    expect(trigger!.widget).not.toHaveProperty('textCompletions')
+    expect(trigger!.widget).toMatchObject({ completionSources: [{ items: { lookup: 'pack.words', args: ['lora'] } }] })
     // The field that is not sent is drawn but never reaches the run.
     const inputs = elabInputsOf(elaborateInterface(schema!, { values: {} }))
     expect(inputs.map((input) => [input.spec.id, input.apiName])).toEqual([
@@ -402,6 +432,33 @@ describe('Dinkster schema wire', () => {
     expect(parseDinksterSchema('Bad', { body: [
       { kind: 'input', id: 'x', type: concrete('COMBO'), widget: { type: 'COMBO', options: lookup('f'), remote: { route: '/api/choices/x' } } },
     ] } as never).schema).toBeUndefined()
+  })
+
+  it('decodes completion sources without dropping syntax and refuses the old wire form', () => {
+    const parse = (completions: unknown) => parseDinksterSchema('Prompt', { body: [
+      { kind: 'input', id: 'text', type: concrete('STRING'), widget: { type: 'STRING', completions } },
+    ] } as never)
+    const item = { value: 'sum', label: 'Sum', insertText: 'sum(', detail: 'Sum values', kind: 'identifier' }
+    const sources = parse([
+      { items: [item] },
+      { items: { formula: '["Image 1", "Image 2"]' }, opening: '<', prefix: '<', suffix: '>', detail: 'Image slot' },
+      { items: { lookup: 'pack.embeddings', args: [] }, opening: 'embedding:', prefix: 'embedding:', detail: 'Embedding' },
+    ])
+    expect(sources.diagnostics).toEqual([])
+    expect(inputsOf(sources.schema!)[0]!.widget!.completionSources).toEqual([
+      { items: [item], opening: '', prefix: '', suffix: '', detail: '' },
+      { items: { formula: '["Image 1", "Image 2"]' }, opening: '<', prefix: '<', suffix: '>', detail: 'Image slot' },
+      { items: { lookup: 'pack.embeddings', args: [] }, opening: 'embedding:', prefix: 'embedding:', suffix: '', detail: 'Embedding' },
+    ])
+    for (const invalid of [
+      { items: [item] },
+      { formula: '["old"]' },
+      { lookup: 'pack.words', args: [] },
+      [{ items: [item] }, { items: [item], opening: '' }],
+      [{ items: [item], prefix: false }],
+      [{ items: [{ value: false }] }],
+      [{ items: { lookup: 'pack.embeddings', args: false } }],
+    ]) expect(parse(invalid).schema).toBeUndefined()
   })
 
   it('keeps an editor row and the rows a widget writes and reads, apart from its params', () => {
@@ -493,7 +550,7 @@ describe('Dinkster schema wire', () => {
     }
   })
 
-  it.each(['positional', 'keyed'] as const)('omits only empty optional file widgets during %s import', (form) => {
+  it.each(['positional', 'keyed'] as const)('omits empty file widgets, optional or required, during %s import', (form) => {
     const descriptor = { digest: `blake3:${'a'.repeat(64)}`, name: 'paint.png', size: 17, mediaType: 'image/png', virtualPath: 'mounts/input/paint.png' }
     for (const [required, filename] of [[false, ''], [true, ''], [false, 'paint.png'], [false, 'missing.png'], [false, ' ']] as const) {
       const parsed = parseDinksterSchema('Paint', { body: [
@@ -506,12 +563,30 @@ describe('Dinkster schema wire', () => {
       const resolve = () => schema
       const imported = importLitegraph({ nodes: [{ id: 1, type: 'Paint', widgets_values: form === 'positional' ? [filename, 768, ''] : { mask: filename, width: 768, label: '' } }], links: [] }, resolve)
       expect(imported.document).toBeDefined()
-      const omitted = !required && filename === ''
+      const omitted = filename === ''
       expect(imported.document!.graphs.g0!.nodes.n1!.values).toEqual({ width: 768, label: '', ...(omitted ? {} : { mask: filename }) })
       const resolved = resolveImportedAssetLiterals(imported.document!, resolve, (name) => name === 'paint.png' ? descriptor : undefined)
       expect(resolved.unresolved).toEqual(omitted || filename === 'paint.png' ? [] : [{ graphId: 'g0', nodeId: 'n1', inputId: 'mask', name: filename }])
       expect(resolved.document.graphs.g0!.nodes.n1!.values).toEqual({ width: 768, label: '', ...(omitted ? {} : { mask: filename === 'paint.png' ? descriptor : filename }) })
     }
+  })
+
+  it('imports the empty frame a ComfyUI Webcam Capture saves as no frame', () => {
+    const parsed = parseDinksterSchema('dinkster.image.webcam_capture', { body: [
+      { kind: 'input', id: 'image', required: true, pin: false, type: concrete('IMAGE'),
+        widget: { type: 'WEBCAM', reads: { width: 'width', height: 'height', capture_on_queue: 'capture_on_queue' } } },
+      { kind: 'input', id: 'width', required: true, default: 0, type: concrete('INT'), widget: { type: 'NUMBER', min: 0, max: 16384, step: 1 } },
+      { kind: 'input', id: 'height', required: true, default: 0, type: concrete('INT'), widget: { type: 'NUMBER', min: 0, max: 16384, step: 1 } },
+      { kind: 'input', id: 'capture_on_queue', required: true, default: true, type: concrete('BOOLEAN'), widget: { type: 'BOOLEAN', labelOn: 'on', labelOff: 'off' } },
+      { kind: 'output', id: 'IMAGE', type: concrete('IMAGE') },
+    ] })
+    expect(parsed.diagnostics).toEqual([])
+    const schema = parsed.schema!
+    const resolve = () => schema
+    // What ComfyUI stores for a Webcam Capture: its frame is uploaded only when a prompt is built.
+    const imported = importLitegraph({ nodes: [{ id: 1, type: schema.type, widgets_values: ['', 480, 360, true, 'capture'] }], links: [] }, resolve)
+    expect(imported.document!.graphs.g0!.nodes.n1!.values).toEqual({ width: 480, height: 360, capture_on_queue: true })
+    expect(resolveImportedAssetLiterals(imported.document!, resolve, () => undefined).unresolved).toEqual([])
   })
 
   it('compiles required initial family positions without requiring an authored tail', () => {
@@ -747,7 +822,7 @@ describe('Dinkster schema wire', () => {
   })
 
   it('isolates a real catalog error from an additive widget warning', () => {
-    const header = { schemaVersion: DINKSTER_SCHEMA_WIRE_VERSION }
+    const header = { dinkster: { version: 'test', schemaWire: DINKSTER_SCHEMA_WIRE_VERSION } }
     const valid = { body: [{ kind: 'input', id: 'image', type: concrete('ASSET'), required: true,
       widget: { type: 'ASSET', accept: [], futureHint: true } }] }
     const warningOnly = parseDinksterNodes({ ...header, nodes: { Additive: valid } })
@@ -772,8 +847,8 @@ describe('Dinkster schema wire', () => {
     ['COMBO', 'COMBO', { remote: { route: '/api/choices/models', futureHint: true } }, { remote: { route: false } }],
     ['MULTI_COMBO', 'COMBO', { options: [{ value: 'a', futureHint: true }] }, { options: [{ value: false }] }],
     ['MULTI_COMBO', 'COMBO', { remote: { route: '/api/choices/models', futureHint: true } }, { remote: { route: false } }],
-    ['STRING', 'STRING', { completions: { items: [{ value: 'name' }], futureHint: true } }, { completions: { items: false } }],
-    ['STRING', 'STRING', { completions: { items: [{ value: 'name', futureHint: true }] } }, { completions: { items: [{ value: false }] } }],
+    ['STRING', 'STRING', { completions: [{ opening: '', items: [{ value: 'name' }], futureHint: true }] }, { completions: [{ opening: '', items: false }] }],
+    ['STRING', 'STRING', { completions: [{ opening: '', items: [{ value: 'name', futureHint: true }] }] }, { completions: [{ opening: '', items: [{ value: false }] }] }],
   ])('keeps %s widgets with additive nested fields but refuses malformed known fields', (kind, type, additive, malformed) => {
     const parse = (fields: object) => parseDinksterSchema('Additive', { body: [{
       kind: 'input', id: 'choice', type: kind === 'MULTI_COMBO'

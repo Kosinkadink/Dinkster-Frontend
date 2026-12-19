@@ -1,0 +1,260 @@
+import { describe, expect, it, vi } from 'vitest'
+import {
+  createMediaPreviewStore,
+  fetchAssetTextPreview,
+  fetchVideoFrameRendition,
+  probeMediaStatus,
+  resolveFragmentedVideoSource,
+  resolveVideoSource,
+} from '../src/media-resolver.js'
+import { subscribeRequestFailures } from '../src/request-failure.js'
+
+describe('MediaResolver', () => {
+  it('streams only proven native ranges and owns one complete blob for authenticated or non-range video', async () => {
+    const url = 'https://engine/api/assets/saved?scope=local'
+    const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+    const create = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:video')
+    const nativeFetch = vi.spyOn(globalThis, 'fetch')
+    try {
+      let cancelled = false
+      nativeFetch.mockResolvedValueOnce(new Response(new ReadableStream({ cancel() { cancelled = true } }), {
+        status: 206, headers: { 'Content-Range': 'bytes 0-0/12345' },
+      }))
+      const streamed = await resolveVideoSource(url, 'video/webm')
+      expect(streamed.src).toBe(url)
+      expect(new Headers(nativeFetch.mock.calls[0]?.[1]?.headers).get('Range')).toBe('bytes=0-0')
+      expect(cancelled).toBe(true)
+      expect(create).not.toHaveBeenCalled()
+      streamed.dispose()
+      expect(revoke).not.toHaveBeenCalled()
+      for (const authenticated of [false, true]) {
+        const response = new Response(new Uint8Array([1, 7, 3]))
+        const credentialed = vi.fn(async (_url: string, init?: RequestInit) => {
+          expect(new Headers(init?.headers).has('Range')).toBe(false)
+          return response
+        })
+        nativeFetch.mockResolvedValueOnce(response)
+        const resolved = await resolveVideoSource(url, 'video/webm', authenticated ? { fetchFn: credentialed } : undefined)
+        expect(resolved.src).toBe('blob:video')
+        expect(new Uint8Array(await (create.mock.calls.at(-1)![0] as Blob).arrayBuffer())).toEqual(new Uint8Array([1, 7, 3]))
+        if (authenticated) expect(credentialed).toHaveBeenCalledTimes(1)
+        resolved.dispose()
+      }
+      expect(revoke).toHaveBeenCalledTimes(2)
+    } finally { vi.restoreAllMocks() }
+  })
+
+  it('plays a completed fragmented MP4 incrementally', async () => {
+    let ended!: (reason?: EndOfStreamError) => void
+    let sourceBufferCodec: string | undefined
+    const completed = new Promise<EndOfStreamError | undefined>((resolve) => { ended = resolve })
+    class SourceBuffer extends EventTarget {
+      appendBuffer(_chunk: BufferSource): void { queueMicrotask(() => this.dispatchEvent(new Event('updateend'))) }
+    }
+    class FragmentedMediaSource extends EventTarget {
+      static isTypeSupported(type: string): boolean { return type === 'video/mp4; codecs="avc1.640028, mp4a.40.2"' }
+      readyState: 'open' | 'ended' = 'open'
+      constructor() { super(); queueMicrotask(() => this.dispatchEvent(new Event('sourceopen'))) }
+      addSourceBuffer(type: string): SourceBuffer { sourceBufferCodec = type; return new SourceBuffer() }
+      endOfStream(reason?: EndOfStreamError): void { this.readyState = 'ended'; ended(reason) }
+    }
+    vi.stubGlobal('MediaSource', FragmentedMediaSource)
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:fragmented')
+    const fetchFn = vi.fn(async (_url: string, init?: RequestInit) => {
+      expect(new Headers(init?.headers).get('Accept')).toBe('video/mp4;profile=fragmented')
+      return new Response(new ReadableStream<Uint8Array>({ start(controller) {
+        controller.enqueue(new Uint8Array([0, 0, 0, 8, 0x66, 0x74, 0x79, 0x70]))
+        controller.enqueue(new Uint8Array([0, 0, 0, 0x14, 0x6d, 0x6f, 0x6f, 0x76, 0x61, 0x76, 0x63, 0x43, 1, 0x64, 0, 0x28, 0x6d, 0x70, 0x34, 0x61, 0x00]))
+        controller.enqueue(new Uint8Array([0, 0, 0, 8, 0x66, 0x72, 0x65, 0x65])); controller.close()
+      } }), { headers: { 'Content-Type': 'video/mp4;profile=fragmented' } })
+    })
+    try {
+      const progress = vi.fn()
+      const source = await resolveFragmentedVideoSource('/api/assets/edited/video?edits=x', { fetchFn, onProgress: progress })
+      expect(source).toMatchObject({ src: 'blob:fragmented', mime: 'video/mp4' })
+      expect(await completed).toBeUndefined()
+      expect(sourceBufferCodec).toBe('video/mp4; codecs="avc1.640028, mp4a.40.2"')
+      expect(progress).toHaveBeenCalledTimes(4)
+      source.dispose()
+    } finally { vi.unstubAllGlobals(); vi.restoreAllMocks() }
+  })
+
+  it('omits AAC for a silent fragmented MP4 initialization segment', async () => {
+    let sourceBufferCodec: string | undefined
+    class SourceBuffer extends EventTarget {
+      appendBuffer(_chunk: BufferSource): void { queueMicrotask(() => this.dispatchEvent(new Event('updateend'))) }
+    }
+    class FragmentedMediaSource extends EventTarget {
+      static isTypeSupported(type: string): boolean { return type === 'video/mp4; codecs="avc1.640028"' }
+      readyState: 'open' | 'ended' = 'open'
+      constructor() { super(); queueMicrotask(() => this.dispatchEvent(new Event('sourceopen'))) }
+      addSourceBuffer(type: string): SourceBuffer { sourceBufferCodec = type; return new SourceBuffer() }
+      endOfStream(): void { this.readyState = 'ended' }
+    }
+    vi.stubGlobal('MediaSource', FragmentedMediaSource)
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:silent')
+    const fetchFn = vi.fn(async () => new Response(new ReadableStream<Uint8Array>({ start(controller) {
+      controller.enqueue(new Uint8Array([0, 0, 0, 0x14, 0x6d, 0x6f, 0x6f, 0x76, 0x61, 0x76, 0x63, 0x43, 1, 0x64, 0, 0x28, 0, 0, 0, 0]))
+      controller.enqueue(new Uint8Array([0, 0, 0, 8, 0x66, 0x72, 0x65, 0x65])); controller.close()
+    } }), { headers: { 'Content-Type': 'video/mp4;profile=fragmented' } }))
+    try {
+      const source = await resolveFragmentedVideoSource('/api/assets/edited/video?edits=x', { fetchFn })
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(sourceBufferCodec).toBe('video/mp4; codecs="avc1.640028"')
+      source.dispose()
+    } finally { vi.unstubAllGlobals(); vi.restoreAllMocks() }
+  })
+
+  it('reuses an older server plain MP4 response without another request', async () => {
+    class FragmentedMediaSource {
+      static isTypeSupported(): boolean { return true }
+    }
+    vi.stubGlobal('MediaSource', FragmentedMediaSource)
+    const create = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:plain')
+    const fetchFn = vi.fn(async () => new Response(new Uint8Array([1, 2, 3]), { headers: { 'Content-Type': 'video/mp4' } }))
+    const controller = new AbortController()
+    try {
+      const source = await resolveFragmentedVideoSource('/api/assets/edited/video?edits=x', { fetchFn, signal: controller.signal })
+      expect(source).toMatchObject({ src: 'blob:plain', mime: 'video/mp4' })
+      expect(fetchFn).toHaveBeenCalledOnce()
+      expect(await (create.mock.calls[0]![0] as Blob).arrayBuffer()).toEqual(new Uint8Array([1, 2, 3]).buffer)
+      source.dispose()
+      controller.abort()
+      expect(fetchFn).toHaveBeenCalledOnce()
+    } finally { vi.unstubAllGlobals(); vi.restoreAllMocks() }
+  })
+
+  it('sends bounded Range header and truncates multi-megabyte text previews cleanly', async () => {
+    let seenRange: string | null = null
+    let cancelled = false
+    const encoder = new TextEncoder()
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        controller.enqueue(encoder.encode('line1\nline2\n' + 'x'.repeat(2048)))
+      },
+      cancel() {
+        cancelled = true
+      },
+    })
+    const fetchFn = async (url: string, init?: RequestInit) => {
+      expect(
+        new URL(url, 'http://engine').searchParams.getAll('scope'),
+      ).toEqual(['shared:a?b', 'local'])
+      expect(new URL(url, 'http://engine').hash).toBe('')
+      const headers = new Headers(init?.headers)
+      seenRange = headers.get('Range')
+      return new Response(stream, {
+        status: 206,
+        headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+      })
+    }
+
+    const preview = await fetchAssetTextPreview(
+      '/nested/api/assets/test?scope=shared%3Aa?b&scope=local#preview',
+      {
+        maxBytes: 1024,
+        maxLines: 2,
+        fetchFn,
+      },
+    )
+    expect(seenRange).toBe('bytes=0-1023')
+    expect(preview).toEqual({
+      lines: ['line1', 'line2'],
+      truncated: true,
+    })
+    expect(cancelled).toBe(true)
+  })
+
+  it('keeps HEAD refusal bodies unread and lets callers choose silent statuses', async () => {
+    const signal = new AbortController().signal
+    for (const expectedStatuses of [undefined, [404]]) {
+      const response = new Response('missing', { status: 404 })
+      const failures: number[] = []
+      const unsubscribe = subscribeRequestFailures((failure) => {
+        failures.push(failure.status!)
+      })
+      try {
+        expect(
+          await probeMediaStatus(
+            'https://engine/nested/api/assets/blake3%3Aa%2Fb',
+            {
+              signal,
+              expectedStatuses,
+              fetchFn: async (url, init) => {
+                expect(url).toBe(
+                  'https://engine/nested/api/assets/blake3%3Aa%2Fb',
+                )
+                expect(init).toMatchObject({
+                  method: 'HEAD',
+                  signal,
+                })
+                return response
+              },
+            },
+          ),
+        ).toBe(404)
+        expect(response.bodyUsed).toBe(false)
+        expect(failures).toEqual(expectedStatuses === undefined ? [404] : [])
+      } finally {
+        unsubscribe()
+      }
+    }
+  })
+
+  it('decodes PNG video frame renditions and rejects malformed headers', async () => {
+    const okFetch = async (url: string) => {
+      expect(url).toContain('frame=2.5s')
+      return new Response(new Uint8Array([1, 2, 3, 4]), {
+        status: 200,
+        headers: {
+          'Content-Type': 'image/png',
+          'X-Dinkster-Frame-Index': '60',
+          'X-Dinkster-Frame-Time': '2.5',
+        },
+      })
+    }
+    const result = await fetchVideoFrameRendition('/api/assets/test', '2.5s', {
+      fetchFn: okFetch,
+    })
+    expect(result.available).toBe(true)
+    if (result.available) {
+      expect(result.frameIndex).toBe(60)
+      expect(result.frameTime).toBe(2.5)
+      expect(result.bytes.byteLength).toBe(4)
+    }
+  })
+
+  it('evicts oldest entries and revokes cached object URLs on MediaPreviewStore clear', async () => {
+    const revokeSpy = vi
+      .spyOn(URL, 'revokeObjectURL')
+      .mockImplementation(() => {})
+    try {
+      const store = createMediaPreviewStore<{ picture?: string }>(2)
+      let nextUrl = 0
+      const loader = vi.fn(async () => ({ picture: `blob:test/${++nextUrl}` }))
+
+      await expect(store.acquire('a', loader).promise).resolves.toEqual({
+        picture: 'blob:test/1',
+      })
+      await expect(store.acquire('a', loader).promise).resolves.toEqual({
+        picture: 'blob:test/1',
+      })
+      expect(loader).toHaveBeenCalledTimes(1)
+
+      await expect(store.acquire('b', loader).promise).resolves.toEqual({
+        picture: 'blob:test/2',
+      })
+      await expect(store.acquire('c', loader).promise).resolves.toEqual({
+        picture: 'blob:test/3',
+      })
+      expect(revokeSpy).toHaveBeenCalledWith('blob:test/1')
+
+      store.clear()
+      await Promise.resolve()
+      expect(revokeSpy).toHaveBeenCalledWith('blob:test/2')
+      expect(revokeSpy).toHaveBeenCalledWith('blob:test/3')
+    } finally {
+      revokeSpy.mockRestore()
+    }
+  })
+})

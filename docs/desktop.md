@@ -82,48 +82,6 @@ The Windows NSIS installer is currently unsigned. Windows may show an
 unknown-publisher or SmartScreen warning. electron-builder's normal certificate
 configuration remains available for signing a later release.
 
-## Library browser assets
-
-The frontend wheel includes `site/desktop-library.html` and its renderer for
-Desktop's no-engine library browser. It uses the shared Product components,
-stylesheet and bundled Noto fonts. Desktop supplies the `dinksterLibrary`
-preload bridge: saved local installations, project pages, saved-workflow pages
-and recorded-file pages. Each page contains display entries and an opaque
-continuation cursor. Workflows and files page independently within the selected
-project. The renderer has no engine URL, SQLite access or file-reading command.
-It displays only metadata, not file contents or model-folder inventory.
-
-When Desktop supplies its opening capability, the selected project's assets
-page offers Open project. It passes only the saved installation ID and library
-project ID to Desktop, which resolves and checks the environment before any
-switch. While opening, repeat activation and back navigation are disabled.
-Failure stays in a dismissible error banner and permits retry; success shows a
-corner notification. Older Desktop bridges without this capability keep the
-read-only browser and do not show Open project.
-
-When Desktop supplies its read-only history capability, the project page also
-shows Environment software history. These dated installation snapshots are
-separate from finished workflow runs. The page names the resolved installation
-and active snapshot, keeps history entry IDs distinct from snapshot numbers,
-and shows the recorded engine, base and whether substitutions were made. This
-record does not establish current recovery-input availability. Tools compatibility
-notices stay visible; a recorded exact snapshot does not establish that it can
-open a migrated library. Listing starts no engine. When Desktop also supplies
-restore review and Apply, the user chooses Every project on it or Only this
-project, reviews affected projects and software alternatives, then applies the
-retained approval. Changing scope or an expired or failed attempt requires a
-new review. A failed attempt may leave software or the project selection changed;
-it does not promise recovery of the prior state. Older bridges without restore
-keep read-only history, and bridges without history keep the existing library
-browser. A failed read is an error, not an empty history; selecting the project
-again retries it.
-
-The installation list, project list and project assets have loading and empty
-states. An unavailable bridge or unreadable library gets one plain by-the-way
-notice rather than an empty-library claim, raw storage diagnostics or an approval
-prompt. Back navigation takes effect without waiting for a query, and late
-responses from a page that was left cannot change the current page.
-
 ## Multiple windows
 
 Use the arrow-out action on a workflow tab to move that workflow into its own
@@ -147,8 +105,8 @@ Electron persists every workspace window, native workflow windows, native
 panel windows, maximized state, and display-relative bounds under the desktop
 data directory. Restart restores that arrangement. Bounds from disconnected
 displays are moved into a visible work area. The browser-only `.bat` and `.sh`
-launchers use the same shared-document authority and support workflow and panel
-pop-outs through ordinary browser windows.
+launchers keep tabs, splits, and floating panels inside the editor. Separate
+browser opens have independent document sessions.
 
 Each window is bound to one project (see [projects.md](projects.md)).
 Additional workspace windows can open on any project and close independently;
@@ -380,7 +338,7 @@ instead of replacing an existing environment or invalidating its snapshots.
 The host CUDA version check is not evidence that isolated pack workers can run
 an NVIDIA generation workload; that requires separate integration verification.
 
-On Windows with Node.js 26.12 or newer within 26.x and pnpm 11.28.8:
+On Windows with Node.js 26.15.1 or newer within 26.x and pnpm 11.28.8:
 
 ```powershell
 pnpm install --frozen-lockfile
@@ -571,7 +529,7 @@ Keep it on loopback and note its port. The examples below use backend port
 Backend acceleration and model support follow that guide, not the frontend's OS.
 No Desktop installer has been released for Windows, Linux, or macOS.
 
-Install Git, Node.js 26.12 or newer within 26.x and pnpm 11.28.8
+Install Git, Node.js 26.15.1 or newer within 26.x and pnpm 11.28.8
 (`npm install --global pnpm@11.28.8`). The repository's `packageManager`
 field pins that version. Repository access is required to clone this private
 frontend. From a terminal, clone it, select the reviewed frontend release tag

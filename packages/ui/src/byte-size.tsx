@@ -9,7 +9,7 @@ import {
   type ComponentProps,
 } from 'solid-js'
 import { ProductFieldError, ProductTextInput } from './controls.js'
-import { useProductStrings } from './strings.js'
+import { formatProductString, useProductStrings } from './strings.js'
 
 export function ProductByteSizeInput(
   props: Omit<
@@ -52,7 +52,7 @@ export function ProductByteSizeInput(
     submitted = undefined
     unchanged =
       typeof local.value === 'number'
-        ? formatByteSize(local.value, 'GB')
+        ? formatByteSize(local.value, local.value >= 1024 ** 3 ? 'GB' : undefined)
         : (local.value ?? '')
     setDraft(unchanged)
     setInvalid(undefined)
@@ -102,15 +102,12 @@ export function ProductByteSizeInput(
     }
     if (bytes < (local.minimum ?? 0)) {
       setInvalid(
-        strings.byteSizeMinimum.replace(
-          '{size}',
-          formatByteSize(local.minimum ?? 0),
-        ),
+        formatProductString(strings.byteSizeMinimum, { size: formatByteSize(local.minimum ?? 0) }),
       )
       return
     }
     submitted = draft()
-    unchanged = formatByteSize(bytes, 'GB')
+    unchanged = formatByteSize(bytes, bytes >= 1024 ** 3 ? 'GB' : undefined)
     setDraft(unchanged)
     setInvalid(undefined)
     if (bytes !== local.value) local.onCommit(bytes)

@@ -128,8 +128,8 @@ export function AssetModels(props: {
     if (!selected) return
     const assets = selected.variants.flatMap((variant) => models.localRef(selected.model, variant) ?? [])
     if (assets.length === 0) return
-    const show = () => change(async (connection) => { for (const asset of assets) await connection.unhideModel(asset.digest) })
-    if (await change(async (connection) => { for (const asset of assets) await connection.hideModel(asset, selected.model.kind) })) {
+    const show = () => change(async (connection) => { for (const asset of assets) await connection.api.models.unhideModel(asset.digest) })
+    if (await change(async (connection) => { for (const asset of assets) await connection.api.models.hideModel(asset, selected.model.kind) })) {
       setNotification({ message: message('modelVisibility.hidden', { name: selected.model.displayName }),
         action: { label: message('modelVisibility.undo'), icon: Undo2, onSelect: () => { void show() } } })
     }
@@ -138,15 +138,15 @@ export function AssetModels(props: {
     const selected = chosen(modelId, versionId)
     if (!selected) return
     return copyText(selected.variants.map((variant) => [
-      `${message('assets.fact.name')}: ${selected.model.displayName}`,
-      `${message('library.models.file')}: ${models.filePaths(selected.model, variant).join(', ') || message('assets.logicalModel.notDownloaded')}`,
-      `${message('library.models.folder')}: ${models.providersFor(variant).map((location) => location.id).join(', ')}`,
-      `${message('assets.fact.digest')}: ${variant.digest ?? ''}`,
+      message('assets.models.copyName', { name: selected.model.displayName }),
+      message('assets.models.copyFile', { file: models.filePaths(selected.model, variant).join(', ') || message('assets.logicalModel.notDownloaded') }),
+      message('assets.models.copyFolder', { folder: models.providersFor(variant).map((location) => location.id).join(', ') }),
+      message('assets.models.copyChecksum', { checksum: variant.digest ?? '' }),
     ].join('\n')).join('\n\n'))
   }
   const menu = (modelId: string, versionId: string | undefined) => modelId.startsWith(HIDDEN_PREFIX)
     ? [{ label: message('modelVisibility.show'), disabled: busy(), onSelect: () => {
-        void change((connection) => connection.unhideModel(modelId.slice(HIDDEN_PREFIX.length)).then(() => undefined))
+        void change((connection) => connection.api.models.unhideModel(modelId.slice(HIDDEN_PREFIX.length)).then(() => undefined))
       } }]
     : [
         ...(chosen(modelId, versionId)?.variants.some((variant) => models.localRef(chosen(modelId, versionId)!.model, variant) !== undefined)
@@ -164,7 +164,7 @@ export function AssetModels(props: {
     <div class="collection-toolbar">
       <span class="collection-search-field">
         <ProductSearchInput value={query()} placeholder={message('assets.models.search')} aria-label={message('assets.models.search')}
-          clearLabel={`Clear ${message('assets.models.search').toLocaleLowerCase()}`} density="panel" data-testid="asset-models-search"
+          clearLabel={message('assets.models.clearSearch')} density="panel" data-testid="asset-models-search"
           role="combobox" aria-autocomplete="list" aria-expanded="true" aria-haspopup="listbox"
           aria-controls={resultsId} aria-busy={models.loading()} autocomplete="off"
           onInput={(event) => setQuery(event.currentTarget.value)} />
@@ -203,9 +203,9 @@ export function AssetModels(props: {
         </Show>
       </Show>
       <Show when={models.reading()}>{(progress) => <div class="asset-scan-progress" role="status">
-        <span>{message('library.models.reading')}{progress().waitingForRun
-          ? `: ${message('library.models.waitingForRun')}`
-          : progress().filesTotal > 0 ? `: ${message('library.models.readCount', { done: progress().filesDone, total: progress().filesTotal })}` : ''}</span>
+        <span>{progress().waitingForRun
+          ? message('assets.models.readingWaiting')
+          : progress().filesTotal > 0 ? message('assets.models.readingCount', { done: progress().filesDone, total: progress().filesTotal }) : message('library.models.reading')}</span>
         <ProductProgress label={message('library.models.reading')} value={progress().bytesTotal > 0 ? progress().bytesDone / progress().bytesTotal : undefined} />
       </div>}</Show>
       <Show when={rows().length > 0 ? failure() : undefined} keyed>{(err) => <ProductPanelMessage tone="error" message={err.message}

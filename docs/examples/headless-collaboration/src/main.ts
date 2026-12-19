@@ -1,11 +1,14 @@
 import {
   CollabHttpConnection,
+  CollabRoutes,
   credentialFetch,
   closeCollabSession,
   createCollabSession,
-  encodePresence,
   getCollabSession,
   listCollabSessions,
+  PresenceChannel,
+  type AgentActivity,
+  type LocalPresence,
 } from '@dinkster/client'
 import {
   asGraphDefId,
@@ -16,6 +19,10 @@ import {
 } from '@dinkster/core'
 import { userInfo } from 'node:os'
 import { runDemoEdits } from './run.js'
+
+/** The session routes, called as this agent with its delegation token. */
+const agentRoutes = (baseUrl: string, token: string | undefined): CollabRoutes =>
+  new CollabRoutes({ baseUrl, fetchFn: credentialFetch({ token, actorKind: 'agent' }) })
 
 const SCOPE = 'shared'
 
@@ -120,17 +127,17 @@ export function minimalDocument(): WorkflowDocument {
 async function resolveSession(options: CliOptions): Promise<{ id: string; created: boolean }> {
   if (options.sessionId !== undefined) return { id: options.sessionId, created: false }
   if (options.list) {
-    const sessions = await listCollabSessions(options.baseUrl, SCOPE, credentialFetch({ token: options.token, actorKind: 'agent' }))
+    const sessions = await listCollabSessions(agentRoutes(options.baseUrl, options.token), SCOPE)
     const first = sessions[0]
     if (first === undefined) throw new Error(`no sessions found in scope '${SCOPE}'`)
     return { id: first.sessionId, created: false }
   }
   const document = minimalDocument()
-  const descriptor = await createCollabSession(options.baseUrl, {
+  const descriptor = await createCollabSession(agentRoutes(options.baseUrl, options.token), {
     scope: SCOPE,
     documentId: document.lineage,
     snapshot: document,
-  }, credentialFetch({ token: options.token, actorKind: 'agent' }))
+  })
   return { id: descriptor.sessionId, created: true }
 }
 
@@ -162,7 +169,7 @@ const settleEdits = async (
     if (status === 'closed' || status === 'error') {
       throw new Error(`session became ${status} while acknowledging edits`)
     }
-    const descriptor = await getCollabSession(baseUrl, sessionId, credentialFetch({ token, actorKind: 'agent' }))
+    const descriptor = await getCollabSession(agentRoutes(baseUrl, token), sessionId)
     if (descriptor === undefined) throw new Error('session ended while acknowledging edits')
     await waitForLive(session, descriptor.revision)
   }
@@ -170,9 +177,9 @@ const settleEdits = async (
 }
 
 async function main(): Promise<void> {
-  const [major, minor] = process.versions.node.split('.').map(Number)
-  if (major !== 26 || minor === undefined || minor < 12)
-    throw new Error(`Node 26.12 or newer within 26.x is required; found ${process.versions.node}`)
+  const [major, minor = 0, patch = 0] = process.versions.node.split('.').map(Number)
+  if (major !== 26 || minor < 15 || (minor === 15 && patch < 1))
+    throw new Error(`Node 26.15.1 or newer within 26.x is required; found ${process.versions.node}`)
   const options = parseArgs(process.argv.slice(2))
   const selected = await resolveSession(options)
   try {
@@ -199,23 +206,27 @@ async function main(): Promise<void> {
       connection.close()
       throw error
     }
-    const presence = encodePresence({
+    // The same presence channel a browser uses: it throttles, heartbeats and
+    // says goodbye, so peers see this agent and what it is doing.
+    const presence = new PresenceChannel(session, options.actorId)
+    const here: LocalPresence = {
       graph: session.doc.root,
       cursor: undefined,
       selection: [],
       identity: { kind: 'agent', displayName: 'headless-demo', harness: 'cli', owner: options.owner },
-    })
-    let presenceHeartbeat: ReturnType<typeof setInterval> | undefined
+    }
+    const report = (tool: string, status: AgentActivity['status']): void =>
+      presence.setLocal({ ...here, activity: { v: 1, type: 'agent_tool_call', tool, status, pendingAsks: [] } })
     try {
-      const descriptor = await getCollabSession(options.baseUrl, selected.id, credentialFetch({ token: options.token, actorKind: 'agent' }))
+      const descriptor = await getCollabSession(agentRoutes(options.baseUrl, options.token), selected.id)
       if (descriptor === undefined) throw new Error('session ended while joining')
       await waitForLive(session, descriptor.revision)
-      session.sendPresence(presence)
-      presenceHeartbeat = setInterval(() => session.sendPresence(presence), 2000)
+      presence.setLocal(here)
       console.log('session is live')
       const result = await runDemoEdits(session, {
         ...(options.type !== undefined ? { type: options.type } : {}),
         onDispatch: (invocation, outcome) => {
+          report(invocation.command, outcome.ok ? 'success' : 'error')
           console.log(`${invocation.command}: ${outcome.ok ? 'ok' : 'failed'}`, JSON.stringify(invocation.params))
           if (!outcome.ok) console.error(outcome.diagnostics)
         },
@@ -224,13 +235,13 @@ async function main(): Promise<void> {
       if (conflicts > 0) throw new Error(`${conflicts} edit${conflicts === 1 ? '' : 's'} conflicted during acknowledgement`)
       console.log(`acknowledged ${result.dispatchCount} edits; nodes ${result.firstNodeId}${result.secondNodeId === undefined ? '' : `, ${result.secondNodeId}`}`)
     } finally {
-      if (presenceHeartbeat !== undefined) clearInterval(presenceHeartbeat)
+      presence.dispose()
       session.close()
     }
     if (!options.endSession) console.log(`left session ${selected.id}; it remains available`)
   } finally {
     if (selected.created && options.endSession) {
-      await closeCollabSession(options.baseUrl, selected.id, credentialFetch({ token: options.token, actorKind: 'agent' }))
+      await closeCollabSession(agentRoutes(options.baseUrl, options.token), selected.id)
       console.log(`ended session ${selected.id}`)
     }
   }

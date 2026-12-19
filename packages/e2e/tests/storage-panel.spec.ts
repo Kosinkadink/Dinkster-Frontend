@@ -1,4 +1,133 @@
-import { expect, nativeTest as test, waitForWorkspaceReady } from './fixtures.js'
+import type { Page } from '@playwright/test'
+import { expect, mockProjectPacks, nativeTest as test, waitForWorkspaceReady } from './fixtures.js'
+import english from '../../app/src/locales/en.json' with { type: 'json' }
+import chinese from '../../app/src/locales/zh.json' with { type: 'json' }
+
+declare global {
+  interface Window {
+    storageReads?: number
+  }
+}
+
+// The scanning folders below keep the panel re-reading its places. An open
+// menu must still be open after the next read.
+const nextStorageRead = async (page: Page) => {
+  const seen = await page.evaluate(() => window.storageReads ?? 0)
+  await expect.poll(() => page.evaluate(() => window.storageReads ?? 0)).toBeGreaterThan(seen)
+}
+
+for (const locale of ['en', 'zh'] as const) test(`Storage uses folder codes, never diagnostic prose, and clears retries (${locale})`, async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 1440, height: 1800 })
+  const text = locale === 'en' ? english : chinese
+  const notFolder = locale === 'en' ? 'This is not a folder.' : '\u8fd9\u4e0d\u662f\u6587\u4ef6\u5939\u3002'
+  const denied = locale === 'en' ? 'Dinkster is not allowed to read this folder.' : 'Dinkster \u65e0\u6743\u8bfb\u53d6\u6b64\u6587\u4ef6\u5939\u3002'
+  const unreachable = locale === 'en' ? 'This folder cannot be reached' : '\u65e0\u6cd5\u8bbf\u95ee\u6b64\u6587\u4ef6\u5939'
+  await page.addInitScript((locale) => {
+    localStorage.setItem('dinkster.settings', JSON.stringify({ v: 1, values: { 'dinkster.locale': locale } }))
+  }, locale)
+  await page.route('/api/**', (route) => route.fulfill({ status: 503 }))
+  await mockProjectPacks(page)
+  await page.route('/supervisor/**', (route) => route.fulfill({ status: 404 }))
+  await page.route('/supervisor/folders/places', (route) => route.fulfill({ json: { places: [] } }))
+  await page.route('/memory/**', (route) => route.fulfill({ status: 503 }))
+  await page.routeWebSocket('**/api/events?*', () => {})
+  await page.route('**/api/nodes*', (route) => route.fulfill({ json: {
+    schemaVersion: 1, epoch: 1, dinkster: { version: 'e2e', schemaWire: 2 }, packs: {}, nodes: {},
+  } }))
+  let mounts = [
+    { id: 'archive', mode: 'read', state: 'failed', error: 'EACCES private diagnostic', errorCode: 'not-a-folder' },
+    { id: 'restricted', mode: 'read', state: 'failed', error: 'ENOTDIR private diagnostic', errorCode: 'permission-denied' },
+    { id: 'unknown', mode: 'read', state: 'failed', error: 'EACCES ENOTDIR private diagnostic', errorCode: 'future-code' },
+    { id: 'redacted', mode: 'read', state: 'failed', error: 'Permission denied private diagnostic' },
+    { id: 'missing', mode: 'read', state: 'failed', error: 'EACCES private diagnostic', errorCode: 'folder-missing' },
+    { id: 'model-grant', mode: 'read', state: 'failed', source: 'shared-models', error: 'ENOTDIR private diagnostic', errorCode: 'permission-denied' },
+    { id: 'disk', mode: 'readwrite', state: 'ready', saveError: 'EACCES private diagnostic', saveErrorCode: 'read-only-volume' },
+    { id: 'write', mode: 'readwrite', state: 'ready', saveError: 'EROFS private diagnostic', saveErrorCode: 'permission-denied' },
+    { id: 'unknown-write', mode: 'readwrite', state: 'ready', saveError: 'EROFS private diagnostic', saveErrorCode: 'future-code' },
+    { id: 'access', mode: 'read', state: 'ready' },
+  ]
+  let rootFailed = true
+  let grantCode: string | undefined = 'not-a-folder'
+  const location = { id: 'models', path: '/models', mode: 'read', visibility: 'default-on' }
+  await page.route('**/api/mounts?*', (route) => route.fulfill({ json: { mounts, revision: 'one', mountChangesAllowed: true } }))
+  await page.route('**/api/mounts', (route) => route.request().method() === 'GET'
+    ? route.fulfill({ json: { mounts, revision: 'one', mountChangesAllowed: true } })
+    : route.fulfill({ status: 400, json: { error: 'mount-directory-missing', ...(grantCode === undefined ? {} : { folderErrorCode: grantCode }), message: 'EACCES ENOTDIR private grant diagnostic' } }))
+  await page.route('**/api/mounts/locations*', (route) => route.fulfill({ json: { mounts: mounts.map((mount) => ({ ...mount, path: `/${mount.id}` })) } }))
+  await page.route('**/api/mounts/removal', (route) => route.fulfill({ json: { folders: [], revision: 1 } }))
+  await page.route('**/api/models/settings*', (route) => route.request().method() === 'GET'
+    ? route.fulfill({ json: { settings: { version: 1, locations: [location], downloadLocation: null },
+      locations: [{ ...location, enabled: true, active: true, mounts: ['model-grant'], ...(rootFailed ? { readError: 'ENOTDIR private root diagnostic', readErrorCode: 'permission-denied' } : {}) }],
+      revision: 'one', project: 'default', changesAllowed: true, restartRequired: false, pendingRemovals: [] } })
+    : route.fulfill({ status: 400, json: { error: 'invalid-request', folderErrorCode: 'permission-denied', message: 'ENOTDIR private model diagnostic' } }))
+  await page.route('**/api/models/inspect*', (route) => route.fulfill({ json: { path: '/new-models', knownKinds: [], children: { status: 'available', entries: [] } } }))
+  await page.route('**/api/mounts/*/retry', (route) => {
+    const id = route.request().url().split('/').at(-2)!
+    mounts = mounts.map((row) => row.id === id ? { id: row.id, mode: row.mode, state: 'ready' } : row)
+    if (id === 'model-grant') rootFailed = false
+    return route.fulfill({ json: { ok: true } })
+  })
+  let accessRefused = true
+  await page.route('**/api/mounts/access/access?*', (route) => {
+    if (accessRefused) return route.fulfill({ status: 400, json: { error: 'mount-not-writable', folderErrorCode: 'read-only-volume', message: 'EACCES private access diagnostic' } })
+    mounts = mounts.map((row) => row.id === 'access' ? { ...row, mode: 'readwrite' } : row)
+    return route.fulfill({ json: { ok: true } })
+  })
+  await page.goto('/')
+  await waitForWorkspaceReady(page, 0)
+  await expect(page.locator('html')).toHaveAttribute('lang', locale)
+  await page.getByTestId('storage-sidebar-toggle').click()
+  const panel = page.getByTestId('storage-panel')
+  const row = (id: string) => panel.locator(`[data-mount-id="${id}"]`)
+  await expect(row('archive')).toContainText(notFolder)
+  await expect(row('restricted')).toContainText(denied)
+  await expect(row('missing')).toContainText(text['product.folderMissing'])
+  for (const id of ['unknown', 'redacted']) await expect(row(id)).toContainText(unreachable)
+  await expect(row('disk')).toContainText(text['storagePanel.readOnlyDisk'])
+  await expect(row('write')).toContainText(text['storagePanel.writeDenied'])
+  await expect(row('unknown-write')).toContainText(text['storagePanel.writeFailed'])
+  const model = panel.locator('[data-model-location="models"]')
+  await expect(model).toContainText(denied)
+  await expect(panel).not.toContainText('private diagnostic')
+  expect(await page.evaluate(() => window.__dinksterTest!.app.logs.get().filter((entry) => entry.source === 'Storage').map((entry) => entry.message)))
+    .toEqual(expect.arrayContaining(['EACCES private diagnostic', 'ENOTDIR private diagnostic', 'EROFS private diagnostic']))
+  await panel.screenshot({ path: testInfo.outputPath(`folder-codes-${locale}.png`) })
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await row('archive').getByRole('button', { name: text['common.retry'], exact: true }).click()
+  await expect(row('archive')).not.toContainText(notFolder)
+  await row('disk').getByRole('button', { name: text['common.retry'], exact: true }).click()
+  await expect(row('disk')).not.toContainText(text['storagePanel.readOnlyDisk'])
+  await model.getByRole('button', { name: text['common.retry'], exact: true }).click()
+  await expect(model).not.toContainText(denied)
+  await expect(row('restricted')).toContainText(denied)
+  await row('access').getByRole('button', { name: text['storagePanel.actions'].replace('{folder}', 'access'), exact: true }).click()
+  await page.getByRole('menuitemcheckbox', { name: text['storagePanel.readOnly'], exact: true }).click()
+  await expect(panel.getByRole('alert')).toContainText(text['storagePanel.readOnlyDisk'])
+  await panel.getByRole('alert').scrollIntoViewIfNeeded()
+  await panel.screenshot({ path: testInfo.outputPath(`folder-access-${locale}.png`) })
+  accessRefused = false
+  await row('access').getByRole('button', { name: text['storagePanel.actions'].replace('{folder}', 'access'), exact: true }).click()
+  await page.getByRole('menuitemcheckbox', { name: text['storagePanel.readOnly'], exact: true }).click()
+  await expect(panel.getByRole('alert')).toHaveCount(0)
+  await panel.getByRole('button', { name: text['storagePanel.add'], exact: true }).click()
+  await page.getByRole('menuitem', { name: text['storagePanel.addMount'], exact: true }).click()
+  await panel.getByRole('textbox', { name: text['storagePanel.mountFolder'], exact: true }).fill('/new-folder')
+  await panel.getByRole('button', { name: text['storagePanel.addMountAction'], exact: true }).click()
+  await expect(panel.getByRole('alert')).toContainText(notFolder)
+  await panel.screenshot({ path: testInfo.outputPath(`folder-grant-${locale}.png`) })
+  for (const code of ['future-code', undefined]) {
+    grantCode = code
+    await panel.getByRole('button', { name: text['storagePanel.addMountAction'], exact: true }).click()
+    await expect(panel.getByRole('alert')).toContainText(unreachable)
+  }
+  await panel.getByRole('button', { name: text['projectFolders.cancel'], exact: true }).click()
+  await panel.getByRole('button', { name: text['storagePanel.add'], exact: true }).click()
+  await page.getByRole('menuitem', { name: text['storagePanel.addModelFolder'], exact: true }).click()
+  await panel.getByRole('textbox', { name: text['storagePanel.mountFolder'], exact: true }).fill('/new-models')
+  await panel.getByRole('button', { name: text['storagePanel.addFolder'], exact: true }).click()
+  await expect(panel.getByRole('alert')).toContainText(denied)
+  await panel.screenshot({ path: testInfo.outputPath(`folder-model-${locale}.png`) })
+})
 
 test('Storage keeps plain folder problems and logs the detail until retry succeeds', async ({ page }, testInfo) => {
   await page.goto('/')
@@ -7,15 +136,15 @@ test('Storage keeps plain folder problems and logs the detail until retry succee
     const backend = window.__dinksterTest!.app.backends.get().find((row) => row.protocol === 'dinkster')!
     if (backend.protocol !== 'dinkster') throw new Error('Native backend missing')
     let mounts = [
-      { id: 'archive', path: '/offline/archive', mode: 'read' as const, state: 'failed', error: 'asset library root is not a directory: /offline/archive' },
-      { id: 'restricted', path: '/restricted', mode: 'read' as const, state: 'failed', error: 'Permission denied: /restricted' },
+      { id: 'archive', path: '/offline/archive', mode: 'read' as const, state: 'failed', error: 'asset library root is not a directory: /offline/archive', errorCode: 'not-a-folder' },
+      { id: 'restricted', path: '/restricted', mode: 'read' as const, state: 'failed', error: 'Permission denied: /restricted', errorCode: 'permission-denied' },
       { id: 'models-lora', path: '/models/loras', mode: 'read' as const, state: 'failed', source: 'shared-models', kind: 'model/lora', error: 'model root unavailable' },
     ]
     const location = { id: 'models', path: '/models', mode: 'read' as const, visibility: 'default-on' as const }
     backend.connection.fetchMountSettings = async () => ({ mounts, mountChangesAllowed: true })
     backend.connection.fetchMountLocations = async () => ({ mounts })
     backend.connection.fetchModelSettings = async () => ({ settings: { version: 1, locations: [location], downloadLocation: null }, locations: [{ ...location, enabled: true, active: true, mounts: ['models-lora'] }], revision: 'failed-fixture', project: 'default', changesAllowed: true, restartRequired: false, pendingRemovals: [] })
-    backend.connection.retryMount = async (id) => { mounts = mounts.map((row) => row.id === id ? { ...row, state: 'ready', error: '' } : row) }
+    backend.connection.api.mounts.retry = async (id) => { mounts = mounts.map((row) => row.id === id ? { ...row, state: 'ready', error: '' } : row) }
   })
   await page.getByTestId('storage-sidebar-toggle').click()
   const panel = page.getByTestId('storage-panel')
@@ -61,8 +190,18 @@ test('Storage shows engine file and byte reading progress on model folders and m
     ]
     const location = { id: 'ComfyUI', path: '/home/kosin/ComfyUI/models', mode: 'read' as const, visibility: 'default-on' as const }
     const unused = { id: 'shared', path: '/network/projects/shared-models', mode: 'read' as const, visibility: 'opt-in' as const }
-    backend.connection.fetchMountSettings = async () => ({ mounts, outputMount: 'renders', mountChangesAllowed: true })
-    backend.connection.fetchMountLocations = async () => ({ mounts: [...mounts, { id: 'archive', path: '/home/kosin/comfy-vibe-station/lanes/retained-projects/source-footage/from-last-month/archive', mode: 'read', state: 'ready', entryCount: 37, folderSize: { status: 'available', files: 37, bytes: 4096, folder: 'archive' } }], importMount: 'input' })
+    backend.connection.fetchMountSettings = async () => {
+      window.storageReads = (window.storageReads ?? 0) + 1
+      return { mounts, outputMount: 'renders', mountChangesAllowed: true }
+    }
+    // A mount on the unused model folder's own folder, whose reading advances on every read.
+    let pairedReads = 0
+    const paired = () => {
+      pairedReads += 1
+      return { id: 'shared-folder', path: unused.path, mode: 'read' as const, state: 'scanning',
+        scanProgress: { filesDone: pairedReads, filesTotal: 50, bytesDone: pairedReads * 1024 ** 2, bytesTotal: 50 * 1024 ** 2, elapsedSeconds: pairedReads } }
+    }
+    backend.connection.fetchMountLocations = async () => ({ mounts: [...mounts, paired(), { id: 'archive', path: '/home/kosin/comfy-vibe-station/lanes/retained-projects/source-footage/from-last-month/archive', mode: 'read', state: 'ready', entryCount: 37, folderSize: { status: 'available', files: 37, bytes: 4096, folder: 'archive' } }], importMount: 'input' })
     backend.connection.fetchModelSettings = async () => ({ settings: { version: 1, locations: [location, unused], downloadLocation: null },
       locations: [{ ...location, enabled: true, active: true, mounts: mounts.filter((row) => row.source === 'shared-models').map((row) => row.id) }, { ...unused, enabled: false, active: true, mounts: [] }], revision: 'reading-fixture', project: 'default', changesAllowed: true, restartRequired: false, pendingRemovals: [] })
   })
@@ -84,9 +223,26 @@ test('Storage shows engine file and byte reading progress on model folders and m
   await expect(unused.locator('[data-model-location="shared"]')).toBeVisible()
   await expect(unused.locator('[data-mount-id="archive"]')).toContainText('37 files')
   const archivePath = unused.locator('[data-mount-id="archive"] code')
-  await expect(archivePath).toHaveAttribute('data-tooltip-label', '/home/kosin/comfy-vibe-station/lanes/retained-projects/source-footage/from-last-month/archive')
   await expect(archivePath.locator(':scope > span').last()).toHaveText(/^\/home(?:\/[^/]+)*\/\.\.\.\/(?:[^/]+\/)*archive$/)
+  const pathDisclosure = unused.locator('[data-mount-id="archive"] button[aria-haspopup="dialog"]')
+  await pathDisclosure.click()
+  const fullPath = '/home/kosin/comfy-vibe-station/lanes/retained-projects/source-footage/from-last-month/archive'
+  const pathDialog = page.getByRole('dialog', { name: fullPath, exact: true })
+  await expect(pathDialog.locator('code')).toHaveText(fullPath)
+  await expect(pathDialog.getByRole('button', { name: 'Copy', exact: true })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(pathDialog).not.toBeVisible()
+  await expect(pathDisclosure).toBeFocused()
   await panel.screenshot({ path: testInfo.outputPath('storage-unused-open-dark.png') })
+  // The row's reading moves on in place under its open menu.
+  const shared = unused.locator('[data-model-location="shared"]')
+  const sharedRead = async () => Number((await shared.textContent())?.match(/Reading, (\d+) of 50/)?.[1] ?? 0)
+  await shared.getByRole('button', { name: 'Actions for shared', exact: true }).click()
+  await expect(page.getByRole('menuitem', { name: 'Edit model folder', exact: true })).toBeVisible()
+  const sharedBefore = await sharedRead()
+  await expect.poll(sharedRead).toBeGreaterThan(sharedBefore)
+  await expect(page.getByRole('menuitem', { name: 'Edit model folder', exact: true })).toBeVisible()
+  await page.keyboard.press('Escape')
   await unused.locator('summary').click()
   const model = panel.locator('[data-model-location="ComfyUI"]')
   const toggle = model.locator('button[aria-expanded]').first()
@@ -97,6 +253,8 @@ test('Storage shows engine file and byte reading progress on model folders and m
   await expect(model.getByRole('progressbar')).toBeVisible()
   await panel.screenshot({ path: testInfo.outputPath('storage-model-open-dark.png') })
   await model.getByRole('button', { name: 'Actions for ComfyUI', exact: true }).click()
+  await expect(page.getByRole('menuitem', { name: 'Edit model folder', exact: true })).toBeVisible()
+  await nextStorageRead(page)
   await expect(page.getByRole('menuitem', { name: 'Edit model folder', exact: true })).toBeVisible()
   await page.screenshot({ path: testInfo.outputPath('storage-model-menu-dark.png') })
   await page.keyboard.press('Escape')
@@ -109,20 +267,6 @@ test('Storage shows engine file and byte reading progress on model folders and m
   await page.setViewportSize({ width: 1280, height: 900 })
   await toggle.click()
   await expect(model.getByRole('progressbar')).toBeVisible()
-  await panel.getByRole('button', { name: 'Order', exact: true }).click()
-  await expect(panel.getByRole('heading', { name: 'Order', exact: true })).toBeVisible()
-  const others = panel.getByRole('list', { name: 'Other places', exact: true }).locator(':scope > li')
-  const before = await others.evaluateAll((rows) => rows.map((row) => row.getAttribute('data-order-id')))
-  const handle = await others.first().getByRole('button').boundingBox()
-  const saved = page.waitForRequest((request) => request.method() === 'PUT' && request.url().includes('/api/mounts/projects/'))
-  await page.mouse.move(handle!.x + handle!.width / 2, handle!.y + handle!.height / 2)
-  await page.mouse.down()
-  for (let step = 1; step <= 8; step++) await page.mouse.move(handle!.x + handle!.width / 2, handle!.y + handle!.height / 2 + step * 8)
-  await page.mouse.up()
-  const moved = (await saved).postDataJSON() as { mounts: string[] }
-  expect(moved.mounts.filter((id) => before.includes(id)).slice(0, 2)).toEqual([before[1], before[0]])
-  await expect(others.first()).toHaveAttribute('data-order-id', before[1]!)
-  await panel.getByRole('button', { name: 'Back to Storage', exact: true }).click()
   const renders = panel.locator('[data-mount-id="renders"]')
   await renders.getByRole('button', { name: 'Actions for renders' }).click()
   await expect(page.getByRole('menuitem', { name: 'Move up', exact: true })).toHaveCount(0)
@@ -137,12 +281,13 @@ test('Storage shows engine file and byte reading progress on model folders and m
   await panel.screenshot({ path: testInfo.outputPath('storage-stop-using-dark.png') })
   await replacement.click()
   await expect(page.getByRole('option', { name: 'Choose a mount', exact: true })).toBeDisabled()
+  await nextStorageRead(page)
   await page.getByRole('option', { name: 'Inputs', exact: true }).click()
   await expect(stop).toBeEnabled()
   await page.route('**/api/mounts/projects/*', async (route) => {
     expect(route.request().method()).toBe('PUT')
     expect(route.request().postDataJSON()).toMatchObject({ outputMount: 'input' })
-    await route.fulfill({ status: 503, json: { message: 'Unable to write config at /private/project' } })
+    await route.fulfill({ status: 503, json: { error: 'mount-settings-unavailable', message: 'Unable to write config at /private/project' } })
   })
   await stop.click()
   await expect(renders.getByRole('alert')).toHaveText('Could not stop using "renders". The engine reported an error.')
@@ -164,7 +309,7 @@ test('Storage shows engine file and byte reading progress on model folders and m
   await page.route('**/api/mounts', async (route) => {
     if (route.request().method() !== 'POST') { await route.continue(); return }
     expect(route.request().postDataJSON()).toMatchObject({ id: 'footage', path: '/archive/source-footage', mode: 'readwrite' })
-    await route.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ error: 'not a directory: /archive/source-footage' }) })
+    await route.fulfill({ status: 400, json: { error: 'mount-directory-missing', message: 'Not a directory: /archive/source-footage.', folderErrorCode: 'not-a-folder' } })
   })
   await panel.getByRole('button', { name: 'Add mount', exact: true }).click()
   await expect(panel.getByRole('alert')).toContainText('This is not a folder.')
@@ -195,7 +340,7 @@ test('Storage shows engine file and byte reading progress on model folders and m
   await page.route('**/api/models/settings?*', async (route) => {
     if (route.request().method() !== 'PUT') { await route.continue(); return }
     expect(route.request().postDataJSON()).toMatchObject({ settings: { downloadLocation: 'models', locations: [expect.anything(), expect.anything(), { id: 'models', path: '/mnt/big/models', mode: 'readwrite', visibility: 'always-on' }] } })
-    await route.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ error: 'Folder is unavailable' }) })
+    await route.fulfill({ status: 400, json: { error: 'invalid-request', message: 'Folder is unavailable' } })
   })
   await panel.getByRole('button', { name: 'Add folder', exact: true }).click()
   await expect(panel.getByRole('alert')).toContainText('This folder cannot be reached')
@@ -239,7 +384,7 @@ test('Storage shows engine file and byte reading progress on model folders and m
     return backend.id
   })
   await page.getByTestId('storage-sidebar-toggle').click()
-  const backendPicker = panel.getByRole('combobox', { name: 'Backend folders' })
+  const backendPicker = panel.getByRole('combobox', { name: 'Machine folders' })
   await expect(backendPicker).toBeVisible()
   await panel.screenshot({ path: testInfo.outputPath('storage-multiple-backends-dark.png') })
   await backendPicker.click()

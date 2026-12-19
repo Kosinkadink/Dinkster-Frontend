@@ -36,6 +36,8 @@ type GroupPart = 'header' | 'nw' | 'se' | 'body'
 
 /** Page coordinates of a feature of a scene group (assumes identity viewport). */
 async function groupPoint(page: Page, groupId: string, part: GroupPart): Promise<{ x: number; y: number }> {
+  await page.waitForFunction((groupId) => window.__dinksterTest!.renderer!.getScene().groups.some((group) => group.id === groupId),
+    groupId, { timeout: 5000 })
   return page.evaluate(
     ({ groupId, part }) => {
       const r = window.__dinksterTest!.renderer!
@@ -137,7 +139,32 @@ test('canvas menu Add Group creates a view-only rectangle; undo removes it', asy
   expect(await page.evaluate(() => window.__dinksterTest!.renderer!.getScene().groups)).toHaveLength(0)
 })
 
+test('folding hides members, dragging carries them and the group menu unfolds them', async ({ page }) => {
+  const id = await groupAroundN0(page)
+  const before = await activeDoc(page)
+  const corner = await groupPoint(page, id, 'nw')
+  await page.mouse.click(corner.x + 13, corner.y + 13)
+  const visible = () => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.some((node) => node.id === 'n0'))
+  await expect.poll(visible).toBe(false)
+  const start = await groupPoint(page, id, 'header')
+  await drag(page, start, { x: start.x + 35, y: start.y + 57 })
+  const pos = before.view.graphs.g0!.nodes.n0!.position!
+  await expect.poll(async () => (await activeDoc(page)).view.graphs.g0!.nodes.n0!.position).toEqual({ x: pos.x + 35, y: pos.y + 57 })
+  await page.mouse.click(...xy(await groupPoint(page, id, 'header')), { button: 'right' })
+  await menuItem(page, 'core.group.fold').click()
+  await expect.poll(visible).toBe(true)
+  await page.keyboard.press('Control+z')
+  await expect.poll(visible).toBe(false)
+  expect((await activeDoc(page)).graphs).toEqual(before.graphs)
+})
+
 test('Group Node wraps the selection; header drag carries members in ONE undo step', async ({ page }) => {
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    await app.settleWorkflow(app.activeTab()!)
+  })
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.id === 'n0')?.node.type))
+    .toBe((await activeDoc(page)).graphs.g0!.nodes.n0!.type)
   const id = await groupAroundN0(page)
   // n0 is still selected, so its selection toolbox floats exactly over the
   // group's title band; clear the selection before grabbing the header.
@@ -291,6 +318,36 @@ test('group rename covers the title across zoom levels; Enter commits and Escape
   expect((await groupsInDoc(page))[id]!.title).toBe('Loaders')
 })
 
+test('a canvas press or a tab switch closes the group name prompt without renaming', async ({ page }) => {
+  const id = await groupAroundN0(page)
+  const title = (await groupsInDoc(page))[id]!.title
+  const input = page.getByTestId('group-prompt-input')
+  const open = async () => {
+    await page.mouse.click(...xy(await groupPoint(page, id, 'header')), { button: 'right' })
+    await menuItem(page, 'core.group.rename').click()
+    await expect(input).toBeVisible()
+    await expect(menu(page)).toBeHidden()
+    await input.fill('Cancelled name')
+  }
+  // The prompt does not consume the press: it closes and the press still selects n1.
+  await open()
+  await page.mouse.click(...xy(await headerPoint(page, 'n1')))
+  await expect(input).toHaveCount(0)
+  expect(await page.evaluate(() => [...window.__dinksterTest!.controller!.getSelection()])).toEqual(['n1'])
+
+  // A tab switch that does not move focus still closes it.
+  await open()
+  const tabs = await page.evaluate(() => {
+    const app = window.__dinksterTest!.app
+    return { basic: app.activeTabId.get(), other: app.tabs.get().find((tab) => tab.id !== app.activeTabId.get())!.id }
+  })
+  await page.evaluate((id) => window.__dinksterTest!.app.activeTabId.set(id), tabs.other)
+  await expect(input).toHaveCount(0)
+  await page.evaluate((id) => window.__dinksterTest!.app.activeTabId.set(id), tabs.basic)
+  await expect(input).toHaveCount(0)
+  expect((await groupsInDoc(page))[id]!.title).toBe(title)
+})
+
 test('Group belongs to one drawn surface and covers selected frame descendants', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' })
   const diagnostics = await page.evaluate(() => window.__dinksterTest!.app.openDocument({
@@ -389,7 +446,9 @@ test('Group belongs to one drawn surface and covers selected frame descendants',
   const groupDefinition = groupExtracted.graphs[groupDefinitionId]!
   expect(Object.keys(groupDefinition.nodes)).toHaveLength(2)
   expect(Object.keys(groupDefinition.reroutes)).toHaveLength(1)
-  expect(Object.keys(groupExtracted.view.graphs[groupDefinitionId]!.groups!)).toHaveLength(1)
+  expect(groupExtracted.view.graphs[groupDefinitionId]!.groups).toEqual({})
+  expect(groupDefinition).toMatchObject({ name: Object.values(grouped.view.graphs.leaf!.groups!)[0]!.title })
+  expect(groupExtracted.view.graphs.leaf!.nodes[groupReplacement.id]!.frame?.open).toBe(true)
   await page.keyboard.press('Control+z')
   expect((await activeDoc(page)).view.graphs.leaf!.groups).toEqual(grouped.view.graphs.leaf!.groups)
   await page.keyboard.press('Control+z')
@@ -624,7 +683,7 @@ test('color preset and delete via the group menu; undo restores the colored grou
 
   await page.mouse.click(...xy(header), { button: 'right' })
   await menuItem(page, 'core.group.color').hover()
-  await expect(menuItem(page, 'core.group.color.blue')).toHaveClass(/checked/)
+  await expect(menuItem(page, 'core.group.color.blue')).toHaveAttribute('data-checked', '')
   await menuItem(page, 'core.group.delete').click()
   expect(Object.keys(await groupsInDoc(page))).toHaveLength(0)
 

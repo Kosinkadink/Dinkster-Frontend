@@ -103,10 +103,13 @@ activation, without re-importing. Host refusals (including disabled routes),
 expired plans and installation failures remain visible in the report; apply
 is never retried automatically. The document stays editable during requests.
 
-An empty string in an optional file widget omits that input while consuming its
-original widget position. Required file widgets, nonempty filenames and named
-source selections stay unchanged. Empty strings on ordinary text widgets remain
-text; no file is inferred from an omitted optional input.
+An empty string in a file-valued widget names no file, so import omits that
+input while consuming its original widget position; the field then has no value,
+as on a node just added, and a required one reports its missing input. This holds
+for every widget whose stored value is a file (`widgetValueOf` is `file`), such as
+Load Image, Webcam Capture, Record Audio and the painter. Nonempty filenames,
+whitespace-only names and named source selections stay unchanged. Empty strings
+on ordinary text widgets remain text; no file is inferred from an omitted input.
 
 ASSET descriptors with `selection: true` retain named source choices rather than
 ordinary file literals. Their exact kind is `model/vae`, `model/diffusers`,
@@ -163,7 +166,7 @@ envelopes as single elements, without inspecting payload shape. A list-valued
 index is admitted only when the input declares whole-list consumption.
 
 Declared list outputs feeding ordinary scalar inputs are persisted as explicit
-map regions. Linked scalar inputs consume elements while other widget values
+Repeat regions over those lists. Linked scalar inputs consume elements while other widget values
 broadcast unchanged. Mapping propagates through connected consumers regardless
 of serialized node order, including reroutes and named nets. Output-only
 consumers are mapped as well. Expanding controls retain their native paths.

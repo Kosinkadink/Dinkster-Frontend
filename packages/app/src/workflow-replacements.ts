@@ -1,12 +1,15 @@
 import {
-  coreCommandRegistry, createReplacementRegistry, createTransactionBuilder, registerSchemaRules, replacementInvocation, scanReplacements,
+  diag, t,
+  coreCommandRegistry, createReplacementRegistry, createTransactionBuilder, documentNeedsReplacementRules, registerSchemaRules, replacementInvocation, scanReplacements,
   type CommandInvocation, type Diagnostic, type Json, type NodeReplacePlan, type NodeSchema, type ReplacementRule,
   type SchemaResolver, type WorkflowDocument,
 } from '@dinkster/core'
 
 export interface WorkflowReplacementsInput {
+  readonly safeOnly?: boolean
   readonly document: WorkflowDocument
   readonly schemas: ReadonlyMap<string, NodeSchema>
+  readonly sources?: ReadonlySet<string>
   readonly onlyNodes?: ReadonlySet<string>
   readonly actor?: string | undefined
   readonly extraRules: readonly { readonly layer: 'pack' | 'core'; readonly rule: ReplacementRule }[]
@@ -28,11 +31,16 @@ export interface WorkflowReplacements {
 
 /** Planning and guarded command recomposition share one captured registry. */
 export function workflowReplacements(input: WorkflowReplacementsInput): WorkflowReplacements {
+  const needsSchemaRules = input.sources === undefined ||
+    documentNeedsReplacementRules(input.document, input.sources, input.schemas)
+  if (!needsSchemaRules && input.extraRules.length === 0) {
+    return { items: [], diagnostics: [], invocation: undefined }
+  }
   const resolve = Object.assign((type: string) => input.schemas.get(type), {
     typeDisplayNames: input.typeDisplayNames, typeAcceptance: () => input.typeAcceptance,
   })
   const registry = createReplacementRegistry()
-  const diagnostics = [...registerSchemaRules(registry, input.schemas.values())]
+  const diagnostics = needsSchemaRules ? [...registerSchemaRules(registry, input.schemas.values())] : []
   for (const { layer, rule } of input.extraRules) diagnostics.push(...registry.register(layer, rule))
   const pending = new Set(Object.values(input.document.graphs).flatMap((graph) =>
     Object.values(graph.nodes).map((node) => JSON.stringify([graph.id, node.id])))
@@ -44,8 +52,14 @@ export function workflowReplacements(input: WorkflowReplacementsInput): Workflow
   // A join may need its producer or consumer to migrate first. Retry only
   // untouched original nodes; each node keeps the scanner's cycle guards.
   while (pending.size > 0) {
-    const scanned = scanReplacements(document, registry, resolve, input.schemas.values())
-      .filter((item) => item.hops.length > 0 && pending.has(JSON.stringify([item.graphId, item.nodeId])))
+    const candidates = scanReplacements(document, registry, resolve, input.schemas.values())
+      .filter(item => pending.has(JSON.stringify([item.graphId, item.nodeId])))
+    const scanned = candidates.filter(item => item.hops.length > 0 && (!input.safeOnly || item.safe))
+    if (input.safeOnly && !scanned.length) {
+      for (const item of candidates) diagnostics.push(...item.diagnostics, diag('error', 'schema', 'replace.review',
+        t('diagnostic.savedReplacement', { type: item.sourceType, path: `${item.graphId}/${item.nodeId}` }),
+        { refs: [{ graphId: item.graphId, nodeId: item.nodeId }] }))
+    }
     if (scanned.length === 0) break
     const invocation = replacementInvocation(scanned, document, resolve, input.schemas.values(), input.actor)
     if (invocation === undefined) return { items: [], diagnostics, invocation: undefined }

@@ -7,6 +7,7 @@ import {
 import { buildScene } from '../src/scene.js'
 import { planNodeDrop } from '../src/node-drop.js'
 import { defaultTokens } from '../src/tokens.js'
+import { measureNumbers } from './number-row.js'
 
 it.each([false, true])('moves an expanded frame and its contents with its group in one undoable drop (nested: %s)', (nested) => {
   const loaded = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'frame-group-drop', root: 'root', graphs: {
@@ -30,7 +31,7 @@ it.each([false, true])('moves an expanded frame and its contents with its group 
   const schema: NodeSchema = { type: 'Text', displayName: 'Text', category: 'test', source: 'v3', isOutputNode: false, body: [] }
   const sceneOf = (document: WorkflowDocument) => buildScene({ document, graphId: 'root',
     resolve: documentResolver(document, () => schema), tokens: defaultTokens, measure: (text) => text.length * 7,
-    widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+    widgetMeasure: measureNumbers() })
   const registry = coreCommandRegistry()
   const store = new DocumentStore(before, registry)
   const scene = sceneOf(before)
@@ -112,7 +113,7 @@ it.each([[false, false, false, false], [true, false, false, false], [false, true
   const store = new DocumentStore(initial, registry)
   const sceneOf = (document: WorkflowDocument) => buildScene({ document, graphId: 'root',
     resolve: documentResolver(document, () => schema), tokens: defaultTokens, measure: (text) => text.length * 7,
-    widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+    widgetMeasure: measureNumbers() })
   const drop = (id: string, x: number, y: number) => {
     const before = store.doc
     const scene = sceneOf(before)
@@ -204,7 +205,7 @@ it.each([false, true])('moves a wired selection with its reroute and group, pres
   const store = new DocumentStore(initial, registry)
   const sceneOf = (document: WorkflowDocument) => buildScene({ document, graphId: 'root',
     resolve: documentResolver(document, () => schema), tokens: defaultTokens, measure: (text) => text.length * 7,
-    widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+    widgetMeasure: measureNumbers() })
   const drop = (inside: boolean) => {
     const before = store.doc, scene = sceneOf(before)
     const graphId = inside ? 'root' : 'body'
@@ -332,7 +333,7 @@ it.each([false, true])('moves an occurrence-wired node out without losing its re
   expect(store.dispatch(otherLocal!.invocation).ok).toBe(true)
   const before = store.doc
   const sceneOf = (document: WorkflowDocument) => buildScene({ document, graphId: 'root', resolve: documentResolver(document, resolve),
-    tokens: defaultTokens, measure: (text) => text.length * 7, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+    tokens: defaultTokens, measure: (text) => text.length * 7, widgetMeasure: measureNumbers() })
   const scene = sceneOf(before), moving = scene.nodes.find((node) => node.source?.nodeId === 'moving')!
   const planned = planNodeDrop(scene, before, { [moving.id]: { x: 250, y: 300 } }, { x: 270, y: 310 }, (invocation, document) => {
     const tx = createTransactionBuilder(document)
@@ -395,7 +396,7 @@ it.each([false, true])('preserves forwarded group member wires when dropping the
   expect(loaded.diagnostics).toEqual([])
   const before = loaded.document!, registry = coreCommandRegistry()
   const sceneOf = (document: WorkflowDocument) => buildScene({ document, graphId: 'root', resolve: documentResolver(document, resolve),
-    tokens: defaultTokens, measure: (text) => text.length * 7, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+    tokens: defaultTokens, measure: (text) => text.length * 7, widgetMeasure: measureNumbers() })
   const scene = sceneOf(before), moving = scene.nodes.find((node) => node.source?.nodeId === 'moving')!
   const planned = planNodeDrop(scene, before, { [moving.id]: { x: 250, y: 300 } }, { x: 270, y: 310 }, (invocation, document) => {
     const tx = createTransactionBuilder(document)

@@ -20,6 +20,7 @@ export const colorEditingSchema: NodeSchema = {
   category: 'gallery',
   source: 'v3',
   isOutputNode: false,
+  previewSection: false,
   body: [
     { kind: 'output', id: 'IMAGE', type: { kind: 'concrete', name: 'IMAGE' } },
     {

@@ -1,8 +1,11 @@
 import { mkdirSync, writeFileSync } from 'node:fs'
-import { expect, nativeTest as test, waitForWorkspaceReady, type Page } from './fixtures.js'
+import { expect, nativeTest as test, settleWorkflow, waitForWorkspaceReady, type Page } from './fixtures.js'
 import { evidencePath, evidenceGroupDir } from './evidence-output.js'
 
-const activeDoc = (page: Page) => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc)
+const activeDoc = async (page: Page) => {
+  await settleWorkflow(page)
+  return page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc)
+}
 const xy = (point: { x: number; y: number }): [number, number] => [point.x, point.y]
 
 async function nodePoint(page: Page, nodeId: string, part: 'header' | 'body' | 'input' | 'output') {
@@ -216,6 +219,28 @@ test('minimize shortcuts inside shared frames use the selected definitions and u
   expect((await activeDoc(page)).view.graphs).toEqual(before.view.graphs)
 })
 
+test('a menu left open reverses the accepted minimize state and ignores a deleted target', async ({ page }) => {
+  await openProof(page)
+  const toggle = page.locator('[data-item-id="core.node.minimize"]')
+  for (const remove of [false, true]) {
+    await page.mouse.click(...xy(await nodePoint(page, 'target', 'header')), { button: 'right' })
+    await expect(toggle).toContainText('Minimize')
+    await page.evaluate(async (remove) => {
+      const app = window.__dinksterTest!.app
+      const result = await app.dispatchTo(app.activeTab()!, remove
+        ? { command: 'graph.deleteItems', params: { graphId: 'g0', nodeIds: ['target'], linkIds: [], rerouteIds: [] } }
+        : { command: 'view.setNodeCollapsed', params: { graphId: 'g0', nodeIds: ['target'], collapsed: true } })
+      if (!result.ok) throw new Error(JSON.stringify(result.diagnostics))
+    }, remove)
+    await toggle.click()
+    const doc = await activeDoc(page)
+    if (remove) {
+      expect(doc.graphs.g0!.nodes.target).toBeUndefined()
+      expect(doc.view.graphs.g0!.nodes.target).toBeUndefined()
+    } else expect(doc.view.graphs.g0!.nodes.target!.collapsed).not.toBe(true)
+  }
+})
+
 test('title-bar arrow, title, shortcut, context menu, save, and clipboard preserve minimized state', async ({ page }, testInfo) => {
   await openProof(page)
   await capture(page, 'expanded', testInfo.project.name, testInfo.outputPath('expanded.png'), async (path) => {
@@ -239,6 +264,7 @@ test('title-bar arrow, title, shortcut, context menu, save, and clipboard preser
   await page.mouse.click(...xy(await minimizeArrowPoint(page, 'target')))
   expect((await activeDoc(page)).view.graphs.g0!.nodes.target!.collapsed).not.toBe(true)
   await page.mouse.click(...xy(await minimizeArrowPoint(page, 'target')))
+  await settleWorkflow(page)
 
   const minimized = await page.evaluate(() => {
     const renderer = window.__dinksterTest!.renderer!
@@ -265,9 +291,8 @@ test('title-bar arrow, title, shortcut, context menu, save, and clipboard preser
       expectedOutput: { x: node.x + node.layout.width, y: node.y + node.layout.headerHeight / 2 },
     }
   })
-  // The node keeps its open width and has no strip until a picture arrives.
-  expect(minimized.bare).toMatchObject({ minimized: true, rows: [], width: 360 })
-  expect(minimized.bare.preview).toBeUndefined()
+  expect(minimized.bare).toMatchObject({ minimized: true, rows: [], width: 360, preview: { compact: true } })
+  expect(minimized.bare.height).toBe(minimized.layout.height)
   expect(minimized.layout).toMatchObject({ minimized: true, rows: [], width: 360, preview: { compact: true } })
   expect(minimized.incoming).toEqual(minimized.expectedInput)
   expect(minimized.outgoing).toEqual(minimized.expectedOutput)
@@ -314,6 +339,7 @@ test('title-bar arrow, title, shortcut, context menu, save, and clipboard preser
 
   await page.evaluate(() => window.__dinksterTest!.controller!.setSelection(['target']))
   await page.keyboard.press('Alt+c')
+  await settleWorkflow(page)
   const reopened = await page.evaluate(async () => {
     const app = window.__dinksterTest!.app
     const exported = app.exportDocument(app.activeTab()!.id)!
@@ -349,6 +375,10 @@ test('minimized aggregate proxies are not link sources and compact body drops st
   await openProof(page)
   await page.evaluate(() => window.__dinksterTest!.controller!.setSelection(['target']))
   await page.keyboard.press('Alt+c')
+  // The drop point comes from the drawn scene, which minimizes after the document does.
+  await expect.poll(() => page.evaluate(() =>
+    window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.id === 'target')?.layout.minimized,
+  )).toBe(true)
 
   await drag(page, await nodePoint(page, 'replacement', 'output'), await nodePoint(page, 'target', 'body'))
   let links = Object.values((await activeDoc(page)).graphs.g0!.links)

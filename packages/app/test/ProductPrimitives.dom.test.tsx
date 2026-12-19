@@ -1,5 +1,5 @@
 import { createSignal, type JSX } from 'solid-js'
-import { ProductByteSizeInput, ProductField } from '@dinkster/ui'
+import { formatMediaClock, formatProductString, ProductAudioWaveform, ProductByteSizeInput, ProductField } from '@dinkster/ui'
 import { render } from 'solid-js/web'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ProductButton } from '../src/ProductControls.js'
@@ -14,6 +14,30 @@ function mount(view: () => JSX.Element): HTMLElement {
 afterEach(() => document.body.replaceChildren())
 
 describe('product control primitives', () => {
+  it('fills repeated named placeholders literally and rejects incomplete product strings', () => {
+    expect(formatProductString('{label}: {count}, {count} ({value})', {
+      label: '$& {value}', count: 1200, value: '{label}',
+    })).toBe('$& {value}: 1200, 1200 ({label})')
+    expect(() => formatProductString('{label}: {value}', { label: 'Name' })).toThrow('Missing product string parameter: value')
+    expect(() => formatProductString('{label}', { label: 'Name', value: 'Value' })).toThrow('Unused product string parameter: value')
+    expect(() => formatProductString('{toString}', {})).toThrow('Missing product string parameter: toString')
+  })
+
+  it('cuts player clocks down to tenths only when the whole clip is under ten seconds', () => {
+    for (const [position, duration, expected] of [
+      [0.48, 0.98, '0:00.4 / 0:00.9'],
+      [2.39, 5, '0:02.3 / 0:05.0'],
+      [9.99, 9.99, '0:09.9 / 0:09.9'],
+      [2.39, 10, '0:02 / 0:10'],
+      [10, 10, '0:10 / 0:10'],
+      [59.99, 65.98, '0:59 / 1:05'],
+    ] as const) {
+      expect(`${formatMediaClock(position, duration)} / ${formatMediaClock(duration, duration)}`).toBe(expected)
+      const root = mount(() => <ProductAudioWaveform value={position} duration={duration} ariaLabel="Audio position" onSeek={() => {}} />)
+      expect(root.querySelector('.dinkster-audio-time')?.textContent).toBe(expected)
+    }
+  })
+
   it('preserves native button activation while loading is disabled and announced', () => {
     const activate = vi.fn()
     const root = mount(() => (
@@ -99,7 +123,7 @@ describe('product control primitives', () => {
       expect(commit).not.toHaveBeenCalled()
       setValue(4097)
       await flush()
-      expect(input.value).toBe('0 GB')
+      expect(input.value).toBe('4 KB')
       blur()
       expect(commit).not.toHaveBeenCalled()
       setValue(129385889793)

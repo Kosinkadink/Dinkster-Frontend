@@ -1,14 +1,49 @@
 import { describe, expect, it, vi } from 'vitest'
-import { asNodeId, asPortId, asPromptId, buildGraphConnectivity, elaborateInterface, elabInputsOf, loadDocument, parseDinksterNodes, type GraphDef, type NodeSchema } from '@dinkster/core'
+import { asNodeId, asPortId, asPromptId, buildGraphConnectivity, countWork, elaborateInterface, elabInputsOf, loadDocument, occurrenceWalker, parseDinksterNodes, type GraphDef, type NodeSchema, type WorkflowDocument } from '@dinkster/core'
 import { buildDinksterRegistry } from '@dinkster/client'
 import { applyMediaEdits, mediaBeforeRun, pickFrames, registerMediaPassThrough } from '../src/media-before-run.js'
 import { pictureDescriptorFacts, videoFramesEdit, videoInputFacts } from '../src/video-frames.js'
 import { createWorkflowApp } from './fixtures/workflow-app.js'
-import { workflowScenes } from '../src/workflow-scenes.js'
+import { workflowScenes, type WorkflowSceneKeeps } from '../src/workflow-scenes.js'
+
+// One graph shown as the workflow's root.
+const walkerOf = (graph: GraphDef, resolve: (type: string) => NodeSchema | undefined) =>
+  occurrenceWalker({ root: graph.id, graphs: { [graph.id]: graph }, view: { graphs: {} } } as unknown as WorkflowDocument, resolve)
+const root = { graphId: 'g0', instancePath: [] }
 
 describe('media before a run', () => {
+  it('selects the rendition from the effective input and never guesses a computed wire', () => {
+    const text = { kind: 'concrete', types: ['STRING'] }
+    const { schemas, diagnostics } = parseDinksterNodes({ dinkster: { version: 'test', schemaWire: 3 }, nodes: {
+      File: { nodeType: 'File', schemaVersion: 3, body: [
+        { kind: 'input', id: 'file', type: { kind: 'concrete', types: ['ASSET'] } },
+        { kind: 'input', id: 'mode', type: text, default: 'keep' },
+        { kind: 'output', id: 'picture', type: { kind: 'concrete', types: ['IMAGE'] }, represents: {
+          input: 'file', rendition: { formula: "'decoded-image' if mode == 'keep' else 'decoded-image-rgb'" },
+        } },
+      ] },
+      Source: { nodeType: 'Source', body: [
+        { kind: 'input', id: 'setting', type: text },
+        { kind: 'output', id: 'computed', type: text },
+      ] },
+    } })
+    expect(diagnostics).toEqual([])
+    const file = { digest: `blake3:${'a'.repeat(64)}`, name: 'image.png', size: 12, mediaType: 'image/png', virtualPath: '' }
+    const rendition = (from?: { tap: string } | { port: string }) => {
+      const graph = { id: 'g0', name: 'root', nextOrdinal: 3, nets: {}, reroutes: {}, nodes: {
+        source: { id: 'source', type: 'Source', values: { setting: 'drop' } },
+        load: { id: 'load', type: 'File', values: { file } },
+      }, links: from ? { wire: { id: 'wire', from: { node: 'source', ...from }, to: { node: 'load', port: 'mode' } } } : {} }
+      return mediaBeforeRun(walkerOf(graph as unknown as GraphDef, type => schemas.get(type)),
+        { ...root, nodeId: 'load', outputId: 'picture' })?.rendition
+    }
+    expect(rendition()).toBe('decoded-image')
+    expect(rendition({ tap: 'setting' })).toBe('decoded-image-rgb')
+    expect(rendition({ port: 'computed' })).toBeUndefined()
+  })
+
   it('shows chain auto numbers from the same chosen-file and recorded facts as previews', () => {
-    const parsed = parseDinksterNodes({ schemaVersion: 2, nodes: {
+    const parsed = parseDinksterNodes({ dinkster: { version: 'test', schemaWire: 2 }, nodes: {
       Source: { nodeType: 'Source', body: [
         { kind: 'input', id: 'file', type: { kind: 'concrete', types: ['ASSET'] } },
         { kind: 'output', id: 'image', type: { kind: 'concrete', types: ['IMAGE'] }, mediaFacts: {
@@ -58,7 +93,7 @@ describe('media before a run', () => {
   })
 
   it('shows produced media facts, waits quietly only on safe runtime defaults, and keeps invalid-fact warnings', () => {
-    const { schemas: parsed, diagnostics } = parseDinksterNodes({ schemaVersion: 2, nodes: {
+    const { schemas: parsed, diagnostics } = parseDinksterNodes({ dinkster: { version: 'test', schemaWire: 2 }, nodes: {
       Image: { nodeType: 'Image', body: [
         { kind: 'input', id: 'width', type: { kind: 'concrete', types: ['INT'] }, default: 24 },
         { kind: 'output', id: 'image', type: { kind: 'concrete', types: ['IMAGE'] }, mediaFacts: {
@@ -93,7 +128,7 @@ describe('media before a run', () => {
     const resolve = (type: string) => schemas.get(type)
     const read = () => elaborateInterface(schemas.get('Read')!, graph.nodes['read']!,
       buildGraphConnectivity(graph)(asNodeId('read')), {
-        inputFacts: path => videoInputFacts(graph, resolve, () => undefined, 'read', path),
+        inputFacts: path => videoInputFacts(walkerOf(graph, resolve), () => undefined, { ...root, nodeId: 'read', inputId: path }),
       })
     expect(elabInputsOf(read()).filter(row => row.automatic).map(row => row.automatic?.value)).toEqual([24, 16, 5, 24])
     expect(read().diagnostics).toEqual([])
@@ -121,6 +156,25 @@ describe('media before a run', () => {
     expect(sceneValues(true)).toEqual([71, 16, 5, 24])
     imageValues['width'] = 37
     expect(sceneValues()).toEqual([37, 16, 5, 24])
+    // A kept reader asks for its facts again, so an edit upstream reaches it while an unrelated picture lays nothing out.
+    const keptDocument = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'media-facts', root: 'g0',
+      graphs: { g0: { ...graph, nodes: { ...graph.nodes, image: { ...graph.nodes['image']!, values: {} } },
+        links: Object.fromEntries(Object.entries(graph.links).map(([id, link]) => [`wire-${id}`, { ...link, id: `wire-${id}` }])) } },
+      view: { graphs: {} } }).document!
+    let prior: WorkflowSceneKeeps['prior'] = new Map()
+    const keptValues = (document: WorkflowDocument) => countWork(() => {
+      const keeps = { prior, next: new Map(prior) }
+      const scene = workflowScenes({ document, schemas, typeDisplayNames: undefined, typeAcceptance: undefined, locale: 'en',
+        seedControllerEnabled: false, schemasPending: false, live: true, onlyCurrent: true, current: { graphId: 'g0', path: [], presentation: {} } },
+      () => undefined, undefined, keeps)[0]!.scene
+      prior = keeps.next
+      return elabInputsOf(scene.nodes.find(node => node.id === 'read')!.elaborated!).filter(row => row.automatic).map(row => row.automatic?.value)
+    })
+    expect(keptValues(keptDocument).result).toEqual([24, 16, 5, 24])
+    expect(keptValues(keptDocument).counts.nodeLayouts).toBe(0)
+    const keptGraph = keptDocument.graphs['g0']!
+    expect(keptValues({ ...keptDocument, graphs: { g0: { ...keptGraph, nodes: { ...keptGraph.nodes,
+      image: { ...keptGraph.nodes['image']!, values: { width: 37 } } } } } }).result).toEqual([37, 16, 5, 24])
     imageValues['width'] = 0
     expect(read().diagnostics.filter(problem => problem.code === 'automatic.default')).toHaveLength(1)
     delete imageValues['width']
@@ -144,7 +198,7 @@ describe('media before a run', () => {
     } } as unknown as GraphDef
     const transformedRead = () => elaborateInterface(schemas.get('Read')!, transformed.nodes['read']!,
       buildGraphConnectivity(transformed)(asNodeId('read')), {
-        inputFacts: path => videoInputFacts(transformed, resolve, () => undefined, 'read', path),
+        inputFacts: path => videoInputFacts(walkerOf(transformed, resolve), () => undefined, { ...root, nodeId: 'read', inputId: path }),
       })
     expect(elabInputsOf(transformedRead()).filter(row => row.automatic).map(row => row.automatic?.value)).toEqual([null, null, 3, 12])
     expect(transformedRead().diagnostics).toEqual([])
@@ -212,7 +266,7 @@ describe('media before a run', () => {
           g0: { id: 'g0', name: 'root', nextOrdinal: 3, nets: {}, reroutes: {}, nodes: {
             source: { id: 'source', type: 'Source', values: {} },
             each: { id: 'each', type: '#body', values: {}, region: {
-              kind: 'map', elementPorts: ['item'], outputRoles: { result: { kind: 'gather' } },
+              kind: 'repeat', elementPorts: ['item'], outputRoles: { result: { kind: 'gather' } },
             } },
             read: { id: 'read', type: 'Read', values: {} },
           }, links: {
@@ -239,11 +293,11 @@ describe('media before a run', () => {
         ] },
       } })
       app.store.apply({ kind: 'completed', execution: ref, timestamp: 2 })
-      expect(app.inputFactsForTab(tab, 'g0', 'read', 'list')).toEqual({ kind: type === 'MASK' ? 'mask' : 'latent', sizes: ['13 x 29', '11 x 17'] })
+      expect(app.compilePreviews.inputFactsForTab(tab, { graphId: 'g0', instancePath: [] }, 'read', 'list')).toEqual({ kind: type === 'MASK' ? 'mask' : 'latent', sizes: ['13 x 29', '11 x 17'] })
       tab.store.dispatch({ command: 'node.setValue', params: { graphId: 'g0', nodeId: 'read', inputId: 'amount', value: 3 } })
-      expect(app.inputFactsForTab(tab, 'g0', 'read', 'list')).toEqual({ kind: type === 'MASK' ? 'mask' : 'latent', sizes: ['13 x 29', '11 x 17'] })
+      expect(app.compilePreviews.inputFactsForTab(tab, { graphId: 'g0', instancePath: [] }, 'read', 'list')).toEqual({ kind: type === 'MASK' ? 'mask' : 'latent', sizes: ['13 x 29', '11 x 17'] })
       tab.store.dispatch({ command: 'node.setValue', params: { graphId: 'body', nodeId: 'pass', inputId: 'amount', value: 2 } })
-      expect(app.inputFactsForTab(tab, 'g0', 'read', 'list')).toBeUndefined()
+      expect(app.compilePreviews.inputFactsForTab(tab, { graphId: 'g0', instancePath: [] }, 'read', 'list')).toBeUndefined()
     } finally {
       app.dispose()
       vi.restoreAllMocks()
@@ -296,7 +350,7 @@ describe('media before a run', () => {
       expect(facts).not.toHaveProperty('frames')
       expect(facts).not.toHaveProperty('frameSizes')
     }
-    const { schemas, diagnostics } = parseDinksterNodes({ schemaVersion: 2, nodes: {
+    const { schemas, diagnostics } = parseDinksterNodes({ dinkster: { version: 'test', schemaWire: 2 }, nodes: {
       Readout: { nodeType: 'Readout', body: [
         { kind: 'input', id: 'latent', type: { kind: 'concrete', types: ['LATENT'] } },
         { kind: 'note', id: 'range', text: { formula: 'str(sum([frame_sizes(latent)[i] for i in range(2)])) + " / " + str(frames(latent))' } },
@@ -431,29 +485,29 @@ describe('media before a run', () => {
     } as unknown as NodeSchema
     const resolve = (type: string) => ({ Loader: loader, Reader: reader, Cropper: cropper, Picker: picker } as Record<string, NodeSchema>)[type]
     try {
-      expect(mediaBeforeRun(graph('on'), resolve, { nodeId: 'read', inputId: 'video' })).toEqual({ asset, rendition: 'video',
+      expect(mediaBeforeRun(walkerOf(graph('on'), resolve), { ...root, nodeId: 'read', inputId: 'video' })).toEqual({ asset, rendition: 'video',
         edits: [{ kind: 'frames', start: 5, count: 0, pick: { kind: 'every-nth', nth: 1 }, fps: 0, width: 0, height: 0 }] })
-      expect(mediaBeforeRun(graph('on'), resolve, { nodeId: 'load', outputId: 'video' })).toEqual({ asset, rendition: 'video',
+      expect(mediaBeforeRun(walkerOf(graph('on'), resolve), { ...root, nodeId: 'load', outputId: 'video' })).toEqual({ asset, rendition: 'video',
         edits: [{ kind: 'frames', start: 5, count: 0, pick: { kind: 'every-nth', nth: 1 }, fps: 0, width: 0, height: 0 }] })
-      expect(mediaBeforeRun(graph('off'), resolve, { nodeId: 'read', inputId: 'video' })).toEqual({ asset, rendition: 'video', edits: [] })
+      expect(mediaBeforeRun(walkerOf(graph('off'), resolve), { ...root, nodeId: 'read', inputId: 'video' })).toEqual({ asset, rendition: 'video', edits: [] })
       const fromOutput = (frames: string, port: string) => ({ ...graph(frames), links: {
         l: { ...graph(frames).links['l']!, from: { node: asNodeId('load'), port: asPortId(port) } },
       } })
       const fromFile = { ...graph('on'), links: {
         l: { ...graph('on').links['l']!, from: { node: asNodeId('load'), tap: asPortId('file') } },
       } } as unknown as GraphDef
-      expect(mediaBeforeRun(fromFile, resolve, { nodeId: 'read', inputId: 'video' }))
+      expect(mediaBeforeRun(walkerOf(fromFile, resolve), { ...root, nodeId: 'read', inputId: 'video' }))
         .toEqual({ asset, rendition: 'video', edits: [] })
-      expect(mediaBeforeRun(fromOutput('on', 'frames.images'), resolve, { nodeId: 'read', inputId: 'video' }))
+      expect(mediaBeforeRun(walkerOf(fromOutput('on', 'frames.images'), resolve), { ...root, nodeId: 'read', inputId: 'video' }))
         .toEqual({ asset, rendition: 'video', edits: [
           { kind: 'frames', start: 5, count: 0, pick: { kind: 'every-nth', nth: 1 }, fps: 0, width: 0, height: 0 },
         ] })
-      expect(mediaBeforeRun(fromOutput('off', 'frames.images'), resolve, { nodeId: 'read', inputId: 'video' })).toBeUndefined()
-      expect(mediaBeforeRun(fromOutput('on', 'frames.fps'), resolve, { nodeId: 'read', inputId: 'video' })).toBeUndefined()
+      expect(mediaBeforeRun(walkerOf(fromOutput('off', 'frames.images'), resolve), { ...root, nodeId: 'read', inputId: 'video' })).toBeUndefined()
+      expect(mediaBeforeRun(walkerOf(fromOutput('on', 'frames.fps'), resolve), { ...root, nodeId: 'read', inputId: 'video' })).toBeUndefined()
       // With nothing stored, the nested field reads its own default.
       const fresh = graph('on')
       delete (fresh.nodes['load']!.values as Record<string, unknown>)['frames.start']
-      expect(mediaBeforeRun(fresh, resolve, { nodeId: 'read', inputId: 'video' })?.edits).toEqual([
+      expect(mediaBeforeRun(walkerOf(fresh, resolve), { ...root, nodeId: 'read', inputId: 'video' })?.edits).toEqual([
         { kind: 'frames', start: 2, count: 0, pick: { kind: 'every-nth', nth: 1 }, fps: 0, width: 0, height: 0 }])
       // A unit wired from a node only a run works out leaves the crop unknown, not pixels.
       const cropped = (wired: boolean) => ({ ...graph('off'),
@@ -463,9 +517,9 @@ describe('media before a run', () => {
           b: { id: 'b', from: { node: asNodeId('crop'), port: asPortId('video') }, to: { node: asNodeId('read'), port: asPortId('video') } },
           ...(wired ? { c: { id: 'c', from: { node: asNodeId('pick'), port: asPortId('unit') }, to: { node: asNodeId('crop'), port: asPortId('unit') } } } : {}),
         } }) as unknown as GraphDef
-      expect(mediaBeforeRun(cropped(false), resolve, { nodeId: 'read', inputId: 'video' })?.edits).toEqual([
+      expect(mediaBeforeRun(walkerOf(cropped(false), resolve), { ...root, nodeId: 'read', inputId: 'video' })?.edits).toEqual([
         { kind: 'crop', setBy: 'edges', unit: 'pixels', numbers: [2, 0, 0, 0], multipleOf: 1 }])
-      expect(mediaBeforeRun(cropped(true), resolve, { nodeId: 'read', inputId: 'video' })).toBeUndefined()
+      expect(mediaBeforeRun(walkerOf(cropped(true), resolve), { ...root, nodeId: 'read', inputId: 'video' })).toBeUndefined()
     } finally {
       dispose()
     }

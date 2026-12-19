@@ -29,6 +29,7 @@ import {
   type Scene,
   type TextMeasurer,
   type WidgetMeasure,
+  registryWidgetMeasure,
 } from "@dinkster/canvas";
 import {
   createWidgetRegistry,
@@ -59,6 +60,7 @@ const retimeSchema: NodeSchema = {
   category: "gallery",
   source: "v3",
   isOutputNode: false,
+  previewSection: false,
   body: [
     {
       kind: "input",
@@ -400,15 +402,7 @@ function AutomaticExampleView(props: {
           measureContext.font = `${title ? `${canvasPaintTokens.type.semiboldWeight} ` : ""}${title ? tokens.titleFontSize : tokens.fontSize}px ${tokens.fontFamily}`;
           return measureContext.measureText(text).width;
         };
-        const widgetMeasure: WidgetMeasure = (spec) => {
-          const kind = props.registry.kind(spec.widgetType);
-          const view = props.registry
-            .viewsFor(spec.widgetType)
-            .find((view) => view.id === kind?.defaultView(spec));
-          return view
-            ? { viewId: view.id, rows: view.measure(spec).rows }
-            : undefined;
-        };
+        const widgetMeasure = registryWidgetMeasure(props.registry);
         const closedAutomatic =
           example.open === undefined ? example.automatic : undefined;
         const automaticScene = withAutomatic(
@@ -487,7 +481,7 @@ function AutomaticExampleView(props: {
         result={props.example.open?.text ? `= ${props.example.open.text}` : "Enter keeps it automatic."}
         {...(automatic.state === "default" ? { problem: WARNING } : {})}
         facts={[...numberFieldFacts(target.row.spec).map((fact) => ({
-          key: t(fact.key === "default" ? "fieldSide.fieldDefault" : `fieldSide.${fact.key}`),
+          key: t(fact.key === "default" ? "product.fieldDefault" : `fieldSide.${fact.key}`),
           value:
             fact.key === "default" ? (
               <span class="dinkster-canvas-side-loading">

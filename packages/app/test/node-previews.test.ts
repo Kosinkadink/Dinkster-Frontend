@@ -219,9 +219,38 @@ describe('input preview recovery', () => {
       l.resolve(source)
       await flush()
       expect(presence).toHaveBeenCalledTimes(2)
-      expect(bytes).toHaveBeenCalledTimes(1)
+      expect(bytes).toHaveBeenCalledTimes(2)
     } finally { l.dispose() }
   })
+})
+
+it('defers the original when Frames keeps the whole clip and keeps a changed window sequential', async () => {
+  const requests: URL[] = []
+  const l = createPreviewLoader({
+    assetUrlForExecution: () => '', assetUrlForInput: () => 'http://backend/api/assets/clip',
+    inputVideoAvailable: async () => true,
+    inputFileFacts: async () => ({ width: 320, height: 180, frames: 48, fps: 24, duration: 2 }),
+    fetchRecordedOutput: async (url) => {
+      requests.push(new URL(String(url)))
+      return new Response('', { status: 404 })
+    },
+    onDecoded: () => {},
+  })
+  try {
+    for (const start of [0, 1]) {
+      const source = l.inputAssetSource!('clip', 'video/mp4', 'video', [
+        { kind: 'frames', start, count: 48, fps: 24, pick: { kind: 'every-nth', nth: 1 }, width: 0, height: 0 },
+      ])!
+      if (start === 0) await expect(source.load()).resolves.toMatchObject({ kind: 'video', src: 'http://backend/api/assets/clip' })
+      else expect(await source.load()).toMatchObject({ kind: 'video', mime: 'video/mp4', videoSource: expect.anything() })
+    }
+    expect(requests.map((url) => url.pathname)).toEqual(['/api/assets/clip/thumbnail', '/api/assets/clip/video'])
+    expect(requests[1]!.searchParams.get('frame')).toBe('0')
+    const changed = await l.inputAssetSource!('clip', 'video/mp4', 'video', [
+      { kind: 'frames', start: 1, count: 48, fps: 24, pick: { kind: 'every-nth', nth: 1 }, width: 0, height: 0 },
+    ])!.load()
+    expect(JSON.parse(new URL(changed.src!, 'http://backend').searchParams.get('edits')!)).toMatchObject([{ frames: { start_frame: 1 } }])
+  } finally { l.dispose() }
 })
 
 it('leaves an uncomputable before-run trim empty instead of marking its source unavailable', async () => {
@@ -381,7 +410,7 @@ describe('sourceFor', () => {
     expect(loader().sourceFor(e, ['n1'], false)?.key).toMatch(/^frame:k1:n1:5:\d+$/)
   })
 
-  it('routes saved images and audio but leaves videos to bounded value renditions', async () => {
+  it('routes saved media without live output values and keeps each video attached to its original', async () => {
     const artifact = (nodeId: string, digit: string, mediaType: string, name: string) => ({
       nodeId,
       digest: `blake3:${digit.repeat(64)}`,
@@ -403,7 +432,17 @@ describe('sourceFor', () => {
       artifact('video', 'f', 'video/mp4', 'first.mp4'),
       artifact('video', 'c', 'video/webm', 'second.webm'),
     ] }), ['video'], false, 1)!
-    expect(video).toBeUndefined()
+    expect(video).toMatchObject({ mediaKind: 'video', output: { index: 1, count: 2 } })
+    const loadedVideo = await video.load()
+    expect(loadedVideo).toMatchObject({ kind: 'video', mime: 'video/webm',
+      src: `http://backend/api/assets/blake3:${'c'.repeat(64)}`,
+      download: { src: `http://backend/api/assets/blake3:${'c'.repeat(64)}`, name: 'second.webm' },
+      videoSource: { load: expect.any(Function), fallback: expect.any(Function) } })
+    const firstVideo = l.sourceFor(exec({ artifacts: [
+      artifact('video', 'f', 'video/mp4', 'first.mp4'),
+      artifact('video', 'c', 'video/webm', 'second.webm'),
+    ] }), ['video'], false, 0)!
+    expect(firstVideo.key).not.toBe(video.key)
 
     const audio = l.sourceFor(exec({ artifacts: [artifact('audio', 'a', 'audio/wav', 'result.wav')] }), ['audio'], false)!
     expect(audio).toMatchObject({
@@ -444,12 +483,12 @@ describe('sourceFor', () => {
       const loaded = await source.load()
       expect(loaded.image).toBeInstanceOf(FakeImage)
       expect(loaded).toMatchObject({ width: 12, height: 8 })
-      expect(fetchRecordedOutput).toHaveBeenCalledExactlyOnceWith(`http://backend/api/assets/${previewDigest}`, undefined)
+      expect(fetchRecordedOutput).toHaveBeenCalledExactlyOnceWith(`http://backend/api/assets/${encodeURIComponent(previewDigest)}`, { method: 'GET', expectedStatuses: [] })
       expect(loaded.download).toMatchObject({ src: `http://backend/api/assets/${originalDigest}`, name: 'frame-64.exr' })
       expect(loaded.download?.previewOnly).toBeUndefined()
       const signal = new AbortController().signal
       const blob = await loaded.download!.load!(signal)
-      expect(fetchRecordedOutput).toHaveBeenLastCalledWith(`http://backend/api/assets/${originalDigest}`, { signal })
+      expect(fetchRecordedOutput).toHaveBeenLastCalledWith(`http://backend/api/assets/${encodeURIComponent(originalDigest)}`, { method: 'GET', signal, expectedStatuses: [] })
       expect(blob.type).toBe('image/x-exr')
       expect(source.key).not.toBe(l.sourceFor(exec({ artifacts }), ['save'], false, 63)!.key)
     } finally {
@@ -470,7 +509,7 @@ describe('sourceFor', () => {
       preview: { digest: `blake3:${'8'.repeat(64)}`, name: 'preview.jpg', size: 24, mediaType: 'image/jpeg', virtualPath: `previews/${'8'.repeat(64)}/preview.jpg` },
     }] }), ['save'], false)!.load()
     expect(loaded).toMatchObject({ status: 'failed', statusMessage: 'Preview unavailable', download: { src: `http://backend/api/assets/blake3:${'7'.repeat(64)}`, name: 'original.exr' } })
-    expect(fetchRecordedOutput).toHaveBeenCalledExactlyOnceWith(`http://backend/api/assets/blake3:${'8'.repeat(64)}`, undefined)
+    expect(fetchRecordedOutput).toHaveBeenCalledExactlyOnceWith(`http://backend/api/assets/blake3%3A${'8'.repeat(64)}`, { method: 'GET', expectedStatuses: [] })
   })
 
   it('fetches cross-origin recorded audio only for an explicit download and sanitizes the filename', async () => {
@@ -497,7 +536,7 @@ describe('sourceFor', () => {
     expect(loaded.download).toMatchObject({ src: url, name: '_unsafe_name_.webm' })
     const signal = new AbortController().signal
     const blob = await loaded.download!.load!(signal)
-    expect(fetchRecordedOutput).toHaveBeenCalledWith(url, { signal })
+    expect(fetchRecordedOutput).toHaveBeenCalledWith(`https://outputs.example/api/assets/${encodeURIComponent(digest)}`, { method: 'GET', signal, expectedStatuses: [] })
     expect(blob.type).toBe('audio/wav')
     expect(new Uint8Array(await blob.arrayBuffer())).toEqual(new Uint8Array([7, 8, 9]))
   })
@@ -521,7 +560,7 @@ describe('sourceFor', () => {
       await flush()
       const loaded = l.resolve(source)
       expect(loaded?.src).toMatch(/^blob:/)
-      expect(fetchRecordedOutput).toHaveBeenCalledWith(`http://selected/api/assets/${digest}`, expect.objectContaining({ signal: expect.any(AbortSignal) }))
+      expect(fetchRecordedOutput).toHaveBeenCalledWith(`http://selected/api/assets/${encodeURIComponent(digest)}`, expect.objectContaining({ signal: expect.any(AbortSignal) }))
       const blob = objects.mock.calls.at(-1)![0] as Blob
       expect(blob.type).toBe('model/gltf-binary')
       expect(new Uint8Array(await blob.arrayBuffer())).toEqual(new Uint8Array([19, 0, 241]))

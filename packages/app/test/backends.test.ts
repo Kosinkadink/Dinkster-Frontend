@@ -9,13 +9,16 @@ import { readFileSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { asConnectionId, asPromptId, DINKSTER_SCHEMA_WIRE_VERSION, resolveImportedNodePacks, setLocale, type ComfyTranslation, type DinksterNodesPayload, type ExecutionRef, type NodeSchema, boundaryOf } from '@dinkster/core'
+import { asConnectionId, asPromptId, diag, DINKSTER_SCHEMA_WIRE_VERSION, resolveImportedNodePacks, setLocale, t, type ComfyTranslation, type DinksterNodesPayload, type ExecutionRef, type NodeSchema, boundaryOf, builtInWidgetLooks } from '@dinkster/core'
 import { buildDinksterRegistry, EngineNotReadyError, type DinksterJobRecord, type ModelDownloadJob, type SchemaRegistry, type WorkerInfo } from '@dinkster/client'
 import { buildScene, defaultTokens } from '@dinkster/canvas'
 import { AppState, type Backend, type Tab } from '../src/app-state.js'
 import { installAssetConsent } from '../src/dialog-requests.js'
 import { historicalSchemas } from './historical-schemas.js'
 import { createWorkflowApp } from './fixtures/workflow-app.js'
+import { problemDisplay } from '../src/problem-display.js'
+import { DinksterConnection } from '@dinkster/client'
+import { savedWorkflow } from '../src/saved-workflow.js'
 
 ;(globalThis as { location?: unknown }).location = { protocol: 'http:', host: 'test' }
 
@@ -141,6 +144,49 @@ afterEach(() => {
 
 describe('default backend', () => {
 
+  it('sends the GUI subgraph request for a saved file and recovers a lost acceptance without reposting', async () => {
+    const raw = JSON.parse(readFileSync(join(root, 'fixtures/workflows/exec-subgraph.json'), 'utf8'))
+    raw.graphs.g1.nodes.n0.type = 'comfy.EmptyImage'
+    raw.graphs.g1.boundary.body[1].binds.port = 'image'
+    raw.graphs.g0.nodes.n1.type = 'comfy.PreviewImage'
+    const original = structuredClone(raw)
+    const requests: Record<string, unknown>[] = []
+    let stale = false
+    const connection = new DinksterConnection({ id: app.connection.id, clientId: 'cli', jobIdFactory: () => 'once',
+      baseUrl: 'https://engine', project: 'film', fetchFn: async (url, init) => {
+        const path = new URL(url).pathname
+        if (path === '/api/nodes') return Response.json(stale ? { ...nodesPayload, epoch: 3 } : nodesPayload)
+        if (path === '/api/jobs' || path === '/api/workflows/check') {
+          requests.push(JSON.parse(String(init?.body)))
+          if (path.endsWith('/check')) return Response.json({ checked: true })
+          throw new TypeError('lost acknowledgement')
+        }
+        if (path === '/api/jobs/cli/once') return Response.json({ clientId: 'cli', jobId: 'once', jobRef: 'run', state: 'completed' })
+        throw new Error(url)
+      } })
+    app.registry.set(await connection.fetchSchemas())
+    await app.openDocument(raw, 'Example')
+    const tab = app.activeTab()!
+    const scope = { kind: 'full' } as const
+    const gui = app.compileTab(tab, scope)
+    if (!gui?.ok) throw new Error(JSON.stringify(gui))
+    await connection.checkWorkflow(gui.artifact, { workflowName: 'Example', previews: { mode: 'off' } })
+    expect(await savedWorkflow(connection, raw, scope, 'Example', 'check', 'once')).toMatchObject({ ok: true })
+    expect(await savedWorkflow(connection, raw, scope, 'Example', 'run', 'once')).toMatchObject({ ok: true, jobRef: 'run', state: 'completed' })
+    expect(requests[0]).toMatchObject({ project: 'film', targets: ['n1'] })
+    expect(requests).toEqual([requests[0], requests[0], requests[0]])
+    expect(raw).toEqual(original)
+    const fetchSchemas = connection.fetchSchemas.bind(connection)
+    vi.spyOn(connection, 'fetchSchemas').mockImplementation(options => {
+      stale = !!options
+      return fetchSchemas(options)
+    })
+    expect(await savedWorkflow(connection, raw, scope, 'Example', 'run', 'once')).toMatchObject({
+      ok: false, diagnostics: [{ code: 'submit.staleSchemas' }],
+    })
+    expect(requests).toHaveLength(3)
+  })
+
   it('keeps catalog failure causes and version details for the editor, in plain words and out of Problems', async () => {
     let answer = () => Response.json({ schemaVersion: 1, dinkster: { version: '0.0.18', schemaWire: 1 }, nodes: {} })
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
@@ -149,19 +195,19 @@ describe('default backend', () => {
     })
     const backend = app.backends.get()[0]!
     await app.refreshBackendSchemas(backend)
-    const detail = 'schema wire version mismatch: this build decodes 2; the server encodes 1; engine version 0.0.18'
+    const detail = 'schema wire version mismatch: this build decodes 2 through 3; the server encodes 1; engine version 0.0.18'
     expect(backend.registry.get()).toBeUndefined()
-    expect(backend.schemaState.get()).toEqual(expect.objectContaining({ status: 'error', reason: 'older', message: detail }))
+    expect(backend.schemaState.get()).toMatchObject({ status: 'error', reason: 'older', failure: { key: 'catalog.nodesUnavailable', retryable: false, detail } })
     expect(app.problems.get().filter((problem) => problem.origin === 'schema')).toEqual([])
     const cases = [
-      { reason: 'newer', answer: () => Response.json({ schemaVersion: 1, dinkster: { version: '0.0.19', schemaWire: 3 }, nodes: {} }) },
+      { reason: 'newer', answer: () => Response.json({ schemaVersion: 1, dinkster: { version: '0.0.19', schemaWire: 4 }, nodes: {} }) },
       { reason: 'incompatible', answer: () => Response.json({ schemaVersion: 1, nodes: {} }) },
       { reason: 'incompatible', answer: () => Response.json({ schemaVersion: 1, dinkster: { version: '0.0.20', schemaWire: '3' }, nodes: {} }) },
-      { reason: 'access', answer: () => new Response(null, { status: 401 }), message: 'You do not have access.' },
-      { reason: 'access', answer: () => new Response(null, { status: 403 }), message: 'You do not have access.' },
-      { reason: 'server', answer: () => new Response(null, { status: 502 }), message: 'The engine reported an error.' },
-      { reason: 'server', answer: () => Response.json({ message: 'Disk is full' }, { status: 500 }), message: 'Disk is full' },
-      { reason: 'unanswered', answer: () => { throw new TypeError('fetch failed') }, message: 'The engine did not answer.' },
+      { reason: 'access', answer: () => new Response(null, { status: 401 }), key: 'request.reason.access' },
+      { reason: 'access', answer: () => new Response(null, { status: 403 }), key: 'request.reason.access' },
+      { reason: 'server', answer: () => new Response(null, { status: 502 }), key: 'catalog.nodesUnavailable' },
+      { reason: 'server', answer: () => Response.json({ message: 'Disk is full' }, { status: 500 }), key: 'catalog.nodesUnavailable' },
+      { reason: 'unanswered', answer: () => { throw new TypeError('fetch failed') }, key: 'catalog.nodesUnavailable' },
       { reason: 'unreadable', answer: () => new Response('{') },
       { reason: 'packs', answer: () => Response.json({ schemaVersion: 1, dinkster: { version: '0.0.18', schemaWire: 2 }, nodes: {}, extensionSnapshotDigest: `sha256:${'a'.repeat(64)}` }) },
     ]
@@ -171,8 +217,9 @@ describe('default backend', () => {
       const state = backend.schemaState.get()
       expect(state).toMatchObject({ status: 'error', reason: failure.reason })
       if (state.status !== 'error') throw new Error('Expected failed catalog read')
-      if ('message' in failure) expect(state.message).toBe(failure.message)
-      expect(state.message).not.toMatch(/\/api\/|\b[45]\d\d\b/)
+      if ('key' in failure) expect(state.failure.key).toBe(failure.key)
+      expect(state.failure.cause).toBeInstanceOf(Error)
+      expect(state.failure.detail ?? '').not.toContain('Disk is full')
       expect(app.problems.get().filter((problem) => problem.origin === 'schema')).toEqual([])
       expect(backend.registry.get()).toBeUndefined()
     }
@@ -194,11 +241,11 @@ describe('default backend', () => {
     })
     const backend = app.backends.get()[0]!
     if (backend.protocol !== 'dinkster') throw new Error('native backend expected')
-    await backend.connection.accountStatus()
+    await backend.connection.api.identity.account()
     const initial = app.refreshBackendSchemas(backend)
     await vi.waitFor(() => expect(finishCatalog).toBeTypeOf('function'))
     principalRevision = 'another-account'
-    await backend.connection.accountStatus()
+    await backend.connection.api.identity.account()
     finishCatalog(Response.json(nodesPayload))
     await initial
     expect(backend.registry.get()).toBeUndefined()
@@ -228,13 +275,13 @@ describe('default backend', () => {
     })
     const backend = app.backends.get()[0]!
     if (backend.protocol !== 'dinkster') throw new Error('native backend expected')
-    await backend.connection.accountStatus()
+    await backend.connection.api.identity.account()
     const call = { nodeType: 'test.node', node: 'test', function: 'pack.list', args: [] }
     expect(await backend.lookups.request(call)).toEqual({ state: 'ready', answer: 'account-a' })
     expect(await backend.scopedClient.remoteChoices('/api/choices/test')).toEqual(['account-a'])
     expect(await backend.scopedClient.query('/api/test', {})).toEqual({ owner: 'account-a' })
     principal = 'account-b'
-    await backend.connection.accountStatus()
+    await backend.connection.api.identity.account()
     expect(backend.lookups.entry(call)).toBeUndefined()
     expect(await backend.lookups.request(call)).toEqual({ state: 'ready', answer: 'account-b' })
     expect(await backend.scopedClient.remoteChoices('/api/choices/test')).toEqual(['account-b'])
@@ -264,7 +311,7 @@ describe('compileInputForTab capabilities', () => {
     const other = addOffline('http://other:8188', 'Other')
     other.registry.set(buildDinksterRegistry(other.id, withTypedLiteral(nodesPayload)))
     app.setTabTarget(basic.id, other.id)
-    const input = app.compileInputForTab(basic, { kind: 'full' })
+    const input = app.compilePreviews.compileInputForTab(basic, { kind: 'full' })
     expect(input?.connection).toBe(other.id)
     expect(input?.graphFeatures).toEqual(['typedLiteral'])
   })
@@ -293,18 +340,18 @@ describe('addBackend / removeBackend', () => {
     })
     const backend = addOffline('http://download-observer.test')
     if (backend.protocol !== 'dinkster') throw new Error('Expected native backend')
-    const inventory = app.modelDownloadJobsFor(backend)
-    const state = app.modelDownloadStateFor(backend, requirement)
+    const inventory = app.modelDownloads.modelDownloadJobsFor(backend)
+    const state = app.modelDownloads.modelDownloadStateFor(backend, requirement)
     let stopInventory = () => {}
     let stopState = () => {}
     try {
-      await backend.connection.accountStatus()
+      await backend.connection.api.identity.account()
       stopInventory = inventory.subscribe((jobs) => { if (jobs.length === 0) stopInventory() })
       stopState = state.subscribe(() => {})
       await vi.advanceTimersByTimeAsync(0)
       expect(inventory.get().map((job) => job.jobId)).toEqual(['first'])
       principal = 'live-observer'
-      await backend.connection.accountStatus()
+      await backend.connection.api.identity.account()
       await vi.advanceTimersByTimeAsync(0)
       expect(state.get()?.job?.jobId).toBe(principal)
       const liveReads = reads
@@ -320,7 +367,7 @@ describe('addBackend / removeBackend', () => {
       await vi.advanceTimersByTimeAsync(0)
       expect(inventory.get().map((job) => job.jobId)).toEqual(['live-observer'])
       principal = 'last-unsubscribe'
-      await backend.connection.accountStatus()
+      await backend.connection.api.identity.account()
       await vi.advanceTimersByTimeAsync(0)
       const resetReads = reads
       await vi.advanceTimersByTimeAsync(5000)
@@ -340,7 +387,7 @@ describe('addBackend / removeBackend', () => {
       expect(inventory.get()).toEqual([])
       const removedReads = reads
       principal = 'removed'
-      await backend.connection.accountStatus()
+      await backend.connection.api.identity.account()
       await vi.advanceTimersByTimeAsync(5000)
       expect(reads).toBe(removedReads)
     } finally {
@@ -369,10 +416,10 @@ describe('addBackend / removeBackend', () => {
         : { instance: 'engine', jobs }))
     })
     const backend = addOffline('http://model-owner:8188')
-    const state = app.modelDownloadStateFor(backend, requirement)
+    const state = app.modelDownloads.modelDownloadStateFor(backend, requirement)
     const values: (number | undefined)[] = []
     let unsubscribe = () => {}
-    const inventory = app.modelDownloadJobsFor(backend)
+    const inventory = app.modelDownloads.modelDownloadJobsFor(backend)
     const observations: (readonly ModelDownloadJob[])[] = []
     const stopInventory = inventory.subscribe((rows) => observations.push(rows))
     try {
@@ -380,17 +427,17 @@ describe('addBackend / removeBackend', () => {
       unsubscribe = state.subscribe((row) => values.push(row?.job?.received))
       expect(state.get()?.job?.jobId).toBe('external')
       expect(inventory.get().map((job) => job.jobId)).toEqual(['external', 'wrong-hash', 'wrong-kind'])
-      expect(app.modelDownloadJobsFor(backend, 'elsewhere').get().map((job) => job.jobId)).toEqual(['wrong-project'])
-      expect(app.modelDownloadJobsFor(app.backends.get()[0]!).get()).toEqual([])
-      expect(app.modelDownloadStateFor(backend, { name, kind: requirement.kind }).get()).toBeUndefined()
-      expect(app.modelDownloadStateFor(app.backends.get()[0]!, requirement).get()).toBeUndefined()
+      expect(app.modelDownloads.modelDownloadJobsFor(backend, 'elsewhere').get().map((job) => job.jobId)).toEqual(['wrong-project'])
+      expect(app.modelDownloads.modelDownloadJobsFor(app.backends.get()[0]!).get()).toEqual([])
+      expect(app.modelDownloads.modelDownloadStateFor(backend, { name, kind: requirement.kind }).get()).toBeUndefined()
+      expect(app.modelDownloads.modelDownloadStateFor(app.backends.get()[0]!, requirement).get()).toBeUndefined()
       jobs = []
-      await app.modelDownloadsFor(backend).refresh()
+      await app.modelDownloads.modelDownloadsFor(backend).refresh()
       expect(inventory.get()).toEqual([])
       expect(observations.at(-1)).toEqual([])
       const page = new AbortController()
       let pageCurrent = true
-      const open = () => app.openModelDownloads(backend, [{ ...requirement, source }], {
+      const open = () => app.modelDownloads.openModelDownloads(backend, [{ ...requirement, source }], {
         workflowTitle: 'Example', signal: page.signal, stillCurrent: () => pageCurrent,
       })
       open()
@@ -411,44 +458,44 @@ describe('addBackend / removeBackend', () => {
       expect(app.assetConsent.get()).toBeUndefined()
       app.assetConsent.set(undefined)
       jobs = [{ ...selection, jobId: 'external-new', status: 'downloading', received: 4093 }]
-      await app.modelDownloadsFor(backend).refresh()
-      app.openModelDownloads(backend, [requirement])
+      await app.modelDownloads.modelDownloadsFor(backend).refresh()
+      app.modelDownloads.openModelDownloads(backend, [requirement])
       await app.assetConsent.get()!.reviewModel!(0)
       expect(app.assetConsent.get()?.models?.[0]?.job?.received).toBe(4093)
       jobs = [{ ...jobs[0]!, status: 'completed', received: 8192, asset,
         path: selection.destination, reused: false, renamed: false }]
-      await app.modelDownloadsFor(backend).refresh()
+      await app.modelDownloads.modelDownloadsFor(backend).refresh()
       expect(state.get()?.job?.status).toBe('completed')
       expect(inventory.get()[0]?.status).toBe('completed')
       jobs = [{ ...selection, jobId: 'another-window', status: 'downloading', received: 6053 }]
-      await app.modelDownloadsFor(backend).refresh()
+      await app.modelDownloads.modelDownloadsFor(backend).refresh()
       expect(state.get()?.job?.received).toBe(6053)
       jobs = [{ ...jobs[0]!, status: 'completed', received: 8192, asset,
         path: selection.destination, reused: false, renamed: false }]
-      await app.modelDownloadsFor(backend).refresh()
+      await app.modelDownloads.modelDownloadsFor(backend).refresh()
       expect(state.get()?.job?.jobId).toBe('another-window')
       expect(state.get()?.job?.status).toBe('completed')
-      app.modelDownloadsFor(backend).invalidate(requirement)
-      await app.modelDownloadsFor(backend).refresh()
+      app.modelDownloads.modelDownloadsFor(backend).invalidate(requirement)
+      await app.modelDownloads.modelDownloadsFor(backend).refresh()
       expect(state.get()?.job).toBeUndefined()
       jobs = [{ ...selection, jobId: 'after-invalidation', status: 'downloading', received: 7147 }]
-      await app.modelDownloadsFor(backend).refresh()
+      await app.modelDownloads.modelDownloadsFor(backend).refresh()
       expect(state.get()?.job?.received).toBe(7147)
       jobs = [{ ...jobs[0]!, status: 'completed', received: 8192, asset,
         path: selection.destination, reused: false, renamed: false }]
-      await app.modelDownloadsFor(backend).refresh()
+      await app.modelDownloads.modelDownloadsFor(backend).refresh()
       expect(state.get()?.job?.status).toBe('completed')
-      app.openModelDownloads(backend, [requirement], { missing: [requirement] })
+      app.modelDownloads.openModelDownloads(backend, [requirement], { missing: [requirement] })
       expect(app.assetConsent.get()?.models?.[0]?.job).toBeUndefined()
       await app.assetConsent.get()!.reviewModel!(0)
       expect(app.assetConsent.get()?.models?.[0]?.plan?.status).toBe('consent-required')
       jobs = [{ ...selection, jobId: 'completion-after-missing', status: 'downloading', received: 7181 }]
-      await app.modelDownloadsFor(backend).refresh()
-      app.openModelDownloads(backend, [requirement], { missing: [requirement] })
+      await app.modelDownloads.modelDownloadsFor(backend).refresh()
+      app.modelDownloads.openModelDownloads(backend, [requirement], { missing: [requirement] })
       expect(app.assetConsent.get()?.models?.[0]?.job?.received).toBe(7181)
       jobs = [{ ...jobs[0]!, status: 'completed', received: 8192, asset,
         path: selection.destination, reused: false, renamed: false }]
-      await app.modelDownloadsFor(backend).refresh()
+      await app.modelDownloads.modelDownloadsFor(backend).refresh()
       expect(app.assetConsent.get()?.models?.[0]?.job).toBeUndefined()
       await vi.waitFor(() => expect(app.assetConsent.get()?.models?.[0]?.plan?.status).toBe('consent-required'))
       app.removeBackend(backend.id)
@@ -458,9 +505,9 @@ describe('addBackend / removeBackend', () => {
       expect(observations.at(-1)).toEqual([])
       expect(values.at(-1)).toBeUndefined()
       const replacement = addOffline('http://model-owner:8188')
-      app.openModelDownloads(backend, [requirement])
+      app.modelDownloads.openModelDownloads(backend, [requirement])
       expect(app.assetConsent.get()).toBeUndefined()
-      expect(app.modelDownloadStateFor(replacement, requirement).get()).toBeUndefined()
+      expect(app.modelDownloads.modelDownloadStateFor(replacement, requirement).get()).toBeUndefined()
       expect(requests.some((request) => request.url.includes('/start') || request.url.includes('/api/jobs'))).toBe(false)
     } finally { unsubscribe(); stopInventory() }
   })
@@ -468,7 +515,7 @@ describe('addBackend / removeBackend', () => {
   it('disconnect retires only its own download dialog and permits a fresh review', async () => {
     const first = addOffline('http://first:8188')
     const second = addOffline('http://second:8188')
-    const controller = app.modelDownloadsFor(first, 'studio')
+    const controller = app.modelDownloads.modelDownloadsFor(first, 'studio')
     const open = () => installAssetConsent({ models: [{ name: 'weights.safetensors', kind: 'model/vae' }],
       slot: app.assetConsent, modelDownloads: { connection: first.connection, project: 'studio', controller } })
     open()
@@ -477,12 +524,12 @@ describe('addBackend / removeBackend', () => {
     expect(app.assetConsent.get()).toBe(request)
     app.disconnectBackend(first)
     expect(app.assetConsent.get()).toBeUndefined()
-    const replacement = app.modelDownloadsFor(first, 'studio')
+    const replacement = app.modelDownloads.modelDownloadsFor(first, 'studio')
     expect(replacement).not.toBe(controller)
     installAssetConsent({ models: [{ name: 'weights.safetensors', kind: 'model/vae' }], slot: app.assetConsent,
       modelDownloads: { connection: first.connection, project: 'studio', controller: replacement } })
-    vi.spyOn(first.connection, 'fetchModelDownloads').mockResolvedValue({ instance: 'engine', jobs: [] })
-    vi.spyOn(first.connection, 'planModelDownload').mockResolvedValue({ status: 'destination-required' })
+    vi.spyOn(first.connection.api.models, "downloads").mockResolvedValue({ instance: 'engine', jobs: [] })
+    vi.spyOn(first.connection.api.models, "planDownload").mockResolvedValue({ status: 'destination-required' })
     await app.assetConsent.get()!.reviewModel!(0)
     expect(app.assetConsent.get()?.models?.[0]?.plan).toEqual({ status: 'destination-required' })
   })
@@ -663,7 +710,7 @@ describe('addBackend / removeBackend', () => {
       resolve: app.registryForTab(tab)!.resolve,
       tokens: defaultTokens,
       measure: (text) => text.length * 7,
-      widgetMeasure: () => ({ viewId: 'core.select', rows: 1 }),
+      widgetMeasure: Object.assign(() => ({ viewId: 'core.select', rows: 1 }), { representations: builtInWidgetLooks }),
     })
     const nested = buildScene({
       document: tab.store.doc,
@@ -671,7 +718,7 @@ describe('addBackend / removeBackend', () => {
       resolve: app.registryForTab(tab)!.resolve,
       tokens: defaultTokens,
       measure: (text) => text.length * 7,
-      widgetMeasure: () => ({ viewId: 'core.select', rows: 1 }),
+      widgetMeasure: Object.assign(() => ({ viewId: 'core.select', rows: 1 }), { representations: builtInWidgetLooks }),
     })
 
     expect(root.nodes.find((node) => node.id === 'rootChoice')?.layout.rows
@@ -746,9 +793,102 @@ describe('addBackend / removeBackend', () => {
     setLocale('en')
   })
 
+  it('says what a pack that removed a node type says, in the catalog translation when there is one', async () => {
+    const digest = `sha256:${'c'.repeat(64)}`
+    const hash = 'd'.repeat(64)
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input)
+      const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      if (url.includes('/api/nodes/replacements/')) return json({
+        'pack:alpha': [{ from: 'Gone', note: 'Gone was removed. Use Kept.', cases: [] }],
+        'pack:beta': [{ from: 'Lost', note: 'Lost was removed. Use Found.', cases: [] }],
+      })
+      if (url.includes('/api/nodes')) return json({
+        schemaVersion: 1,
+        dinkster: { version: 'removed-test', schemaWire: 2, replacements: { hash, sources: ['Gone', 'Lost'] } },
+        packs: { alpha: { displayName: 'Alpha', locales: { de: digest } }, beta: { displayName: 'Beta' } },
+        nodes: {},
+      })
+      return json({ removed: { Gone: 'Gone wurde entfernt. Nimm Kept.', Lost: 'not this pack' } })
+    })
+    setLocale('de-DE')
+    try {
+      const backend = app.addBackend('http://native:8000', 'Native', false, 'dinkster')
+      if (backend?.protocol !== 'dinkster') throw new Error('native backend rejected')
+      expect(await app.openDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'removed-notes', root: 'g0',
+        graphs: { g0: { id: 'g0', name: 'root', nextOrdinal: 4, nets: {}, reroutes: {}, links: {},
+          nodes: Object.fromEntries(['Gone', 'Lost', 'PerpNeg'].map((type) => [type, { id: type, type, values: {} }])) } },
+        view: { graphs: { g0: { nodes: {} } } } } as never,
+      'Removed')).toEqual([])
+      const tab = app.activeTab()!
+      app.setTabTarget(tab.id, backend.id)
+      await app.refreshBackendSchemas(backend)
+      const said = (nodeType: string) => problemDisplay(
+        diag('warning', 'schema', 'schema.unresolvedType', `unknown node type '${nodeType}'`, { data: { nodeType } }),
+        tab.store.doc, app.registryForTab(tab), (type) => app.removedNodeNote(tab, type))
+      await vi.waitFor(() => {
+        app.scanTabReplacements(tab)
+        expect(said('Gone')).toBe('Gone wurde entfernt. Nimm Kept.')
+      })
+      // A pack without a translation gives its own note; another pack's catalog does not translate it.
+      expect(said('Lost')).toBe('Lost was removed. Use Found.')
+      // A name no enabled pack declares is only unavailable; the app names no node types itself.
+      expect(said('PerpNeg')).toBe(t('problemBox.nodeUnavailable'))
+    } finally {
+      setLocale('en')
+    }
+  })
+
+  it('keeps the localized schema registry in place when a schema refresh returns an unchanged registry', async () => {
+    const digest = (character: string): string => `sha256:${character.repeat(64)}`
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input)
+      if (url.includes('/api/nodes')) return new Response(JSON.stringify({
+        schemaVersion: 1,
+        dinkster: { version: 'locale-test', schemaWire: 2 },
+        packs: { demo: { displayName: 'Demo', locales: { en: digest('a') } } },
+        nodes: {
+          'demo.localized': {
+            schemaVersion: 2,
+            displayName: 'RAW pack node',
+            pack: 'demo',
+            body: [],
+          },
+        },
+      }), { status: 200, headers: { 'Content-Type': 'application/json', ETag: '"locale-etag-1"' } })
+      return new Response(JSON.stringify({
+        nodes: { 'demo.localized': { displayName: 'English pack node' } },
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    })
+    setLocale('en')
+    const backend = app.addBackend('http://native:8000', 'Native', false, 'dinkster')
+    if (backend?.protocol !== 'dinkster') throw new Error('native backend rejected')
+
+    app.setTabTarget(app.activeTab()!.id, backend.id)
+    await app.refreshBackendSchemas(backend)
+    await vi.waitFor(() => expect(backend.registry.get()?.resolve('demo.localized')?.displayName)
+      .toBe('English pack node'))
+
+    const initialLocalized = backend.registry.get()
+    const seenDisplayNames: (string | undefined)[] = []
+    const unsubscribe = backend.registry.subscribe((next) => {
+      seenDisplayNames.push(next?.resolve('demo.localized')?.displayName)
+    })
+    const scanSpy = vi.spyOn(app, 'scanTabProblemFixes')
+    vi.spyOn(backend.connection, 'fetchSchemas').mockResolvedValue(backend.connection.currentRegistry!)
+
+    await app.refreshBackendSchemas(backend)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    unsubscribe()
+
+    expect(seenDisplayNames).toEqual([])
+    expect(backend.registry.get()).toBe(initialLocalized)
+    expect(scanSpy).not.toHaveBeenCalled()
+  })
 
 
-  it('loads workers only for placement-capable schemas and rejects stale catalog responses', async () => {
+
+  it('does not poll workers on schema refresh and loads workers on demand while rejecting stale responses', async () => {
     const backend = app.addBackend('http://native:8000', 'Native', false, 'dinkster')
     if (backend?.protocol !== 'dinkster') throw new Error('native backend rejected')
     const placementRegistry = buildDinksterRegistry(backend.id, {
@@ -767,9 +907,13 @@ describe('addBackend / removeBackend', () => {
       }])
 
     await app.refreshBackendSchemas(backend)
-    expect(backend.workerCatalog.get()).toEqual({ status: 'loading' })
-    await app.refreshBackendSchemas(backend)
-    await vi.waitFor(() => expect(backend.workerCatalog.get()).toEqual({
+    expect(backend.workerCatalog.get()).toEqual({ status: 'ready', workers: [] })
+    expect(backend.connection.fetchWorkers).not.toHaveBeenCalled()
+
+    const first = app.refreshBackendWorkers(backend)
+    const second = app.refreshBackendWorkers(backend)
+    await second
+    expect(backend.workerCatalog.get()).toEqual({
       status: 'ready',
       workers: [{
         name: 'new-worker',
@@ -777,7 +921,7 @@ describe('addBackend / removeBackend', () => {
         routedNodeTypes: ['EmptyImage'],
         deviceQualifiers: [],
       }],
-    }))
+    })
 
     resolveFirst([{
       name: 'stale-worker',
@@ -785,7 +929,7 @@ describe('addBackend / removeBackend', () => {
       routedNodeTypes: ['PreviewImage'],
       deviceQualifiers: [],
     }])
-    await Promise.resolve()
+    await first
     expect(backend.workerCatalog.get()).toMatchObject({
       status: 'ready',
       workers: [{ name: 'new-worker' }],

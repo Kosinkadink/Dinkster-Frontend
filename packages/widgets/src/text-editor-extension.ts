@@ -1,4 +1,4 @@
-import type { WidgetSpec } from '@dinkster/core'
+import { widgetValueOf, type TextCompletionItemSpec, type TextCompletionSourceSpec, type WidgetSpec } from '@dinkster/core'
 
 export interface TextWidgetEditorContext {
   readonly graphId: string
@@ -93,207 +93,53 @@ const completionTokenKindAt = (
   return undefined
 }
 
-/** Generic runtime adapter for schema wire-36 text completion declarations. */
+/** The most specific declared opening at the caret; an empty opening is the fallback. */
+export function textCompletionSourceAt(request: Pick<TextCompletionRequest, 'spec' | 'text' | 'caret'>): {
+  readonly source: TextCompletionSourceSpec
+  readonly index: number
+  readonly start: number
+  readonly query: string
+} | undefined {
+  const caret = Math.max(0, Math.min(request.caret, request.text.length))
+  const before = request.text.slice(0, caret)
+  let match: ReturnType<typeof textCompletionSourceAt>
+  for (const [index, source] of (request.spec.completionSources ?? []).entries()) {
+    const start = source.opening === '' ? caret : before.lastIndexOf(source.opening)
+    if (start < 0 || (source.opening !== '' && start > 0 && !/\s/.test(before[start - 1]!))) continue
+    const query = before.slice(start + source.opening.length)
+    if (/\s/.test(query)) continue
+    if (match !== undefined && match.source.opening.length >= source.opening.length) continue
+    match = { source, index, start, query: query.normalize('NFKC').toLowerCase() }
+  }
+  return match
+}
+
+/** Completion candidates and insertion syntax come only from the field's declaration. */
 export class SchemaTextCompletionProvider implements TextWidgetEditorExtension {
   readonly id = 'core.schema-text-completions'
 
   supports(context: TextWidgetEditorContext): boolean {
-    return context.spec.widgetType === 'STRING' && context.spec.textCompletions !== undefined
-  }
-
-  complete(request: TextCompletionRequest): readonly TextCompletion[] {
-    const declared = request.spec.textCompletions
-    if (declared === undefined || request.signal.aborted) return []
-    const tokenKind = completionTokenKindAt(request.text, request.caret)
-    return declared.items.flatMap((item, index) => {
-      if (tokenKind !== undefined && item.kind !== tokenKind) return []
-      const range = completionTokenRange(request.text, request.caret, item.kind)
-      if (!item.value.normalize('NFKC').toLowerCase().startsWith(range.query)) return []
-      return [{
-        id: `schema:${item.kind}:${item.value}:${index}`,
-        label: item.label,
-        replacement: { start: range.start, end: range.end, text: item.insertText },
-        ...(item.detail === '' ? {} : { detail: item.detail }),
-      }]
-    })
-  }
-}
-
-export interface EmbeddingAndLoraCatalog {
-  readonly embeddings: readonly string[]
-  readonly loras: readonly string[]
-}
-
-interface EmbeddingAndLoraMatch {
-  readonly route: EmbeddingAndLoraChoiceRoute
-  readonly query: string
-  readonly start: number
-  readonly caret: number
-}
-
-export type EmbeddingAndLoraChoiceRoute =
-  | '/api/choices/comfy.files.embeddings'
-  | '/api/choices/comfy.files.loras'
-
-export interface TextCompletionInventoryRequest {
-  readonly text: string
-  readonly caret: number
-  readonly signal: AbortSignal
-  readonly refresh?: boolean
-}
-
-export interface TextCompletionInventoryItem {
-  readonly completion: TextCompletion
-  readonly filterText: string
-  readonly sourceOrder: number
-}
-
-interface TextCompletionInventoryStateCommon {
-  readonly scopeId: string
-  readonly query: string
-}
-
-export type TextCompletionInventoryLoadingState = TextCompletionInventoryStateCommon & {
-  readonly status: 'loading'
-}
-
-export type TextCompletionInventorySettledState = TextCompletionInventoryStateCommon & (
-  | { readonly status: 'ready'; readonly items: readonly TextCompletionInventoryItem[] }
-  | { readonly status: 'empty' }
-  | { readonly status: 'error'; readonly message: string }
-)
-
-export interface TextCompletionInventoryRequestHandle {
-  readonly loading: TextCompletionInventoryLoadingState
-  /** Undefined means the request was cancelled, superseded, or changed scope. */
-  readonly settled: Promise<TextCompletionInventorySettledState | undefined>
-}
-
-const normalizeCompletionFilterText = (value: string): string =>
-  value.normalize('NFKC').toLowerCase()
-
-function embeddingAndLoraMatch(request: { readonly text: string; readonly caret: number }): EmbeddingAndLoraMatch | undefined {
-  const caret = Math.max(0, Math.min(request.caret, request.text.length))
-  let start = caret
-  while (start > 0 && !/\s/.test(request.text[start - 1]!)) start -= 1
-  const token = request.text.slice(start, caret)
-  const route = token.startsWith('embedding:')
-    ? '/api/choices/comfy.files.embeddings' as const
-    : token.startsWith('<lora:')
-      ? '/api/choices/comfy.files.loras' as const
-      : undefined
-  if (route === undefined) return undefined
-  const prefix = route === '/api/choices/comfy.files.embeddings' ? 'embedding:' : '<lora:'
-  return { route, query: normalizeCompletionFilterText(token.slice(prefix.length)), start, caret }
-}
-
-function embeddingAndLoraCompletions(
-  match: EmbeddingAndLoraMatch,
-  names: readonly string[],
-): readonly TextCompletion[] {
-  return names
-    .filter((name) => normalizeCompletionFilterText(name).startsWith(match.query))
-    .map((name) => embeddingAndLoraCompletion(match, name))
-}
-
-function embeddingAndLoraCompletion(match: EmbeddingAndLoraMatch, name: string): TextCompletion {
-  return match.route === '/api/choices/comfy.files.embeddings'
-    ? {
-        id: `embedding:${name}`,
-        label: `embedding:${name}`,
-        replacement: { start: match.start, end: match.caret, text: `embedding:${name}` },
-        detail: 'Embedding',
-      }
-    : {
-        id: `lora:${name}`,
-        label: `<lora:${name}:1.0>`,
-        replacement: { start: match.start, end: match.caret, text: `<lora:${name}:1.0>` },
-        detail: 'LoRA',
-      }
-}
-
-export class EmbeddingAndLoraCompletionProvider implements TextWidgetEditorExtension {
-  readonly id = 'core.embedding-and-lora-completions'
-
-  constructor(private readonly catalog: EmbeddingAndLoraCatalog) {}
-
-  supports(context: TextWidgetEditorContext): boolean {
-    return context.spec.widgetType === 'STRING'
+    return widgetValueOf(context.spec) === 'text' && (context.spec.completionSources?.length ?? 0) > 0
   }
 
   complete(request: TextCompletionRequest): readonly TextCompletion[] {
     if (request.signal.aborted) return []
-    const match = embeddingAndLoraMatch(request)
-    if (match === undefined) return []
-    return embeddingAndLoraCompletions(
-      match,
-      match.route === '/api/choices/comfy.files.embeddings' ? this.catalog.embeddings : this.catalog.loras,
-    )
-  }
-}
-
-export interface TextCompletionChoiceSource {
-  choices(
-    route: EmbeddingAndLoraChoiceRoute,
-    options: { readonly signal: AbortSignal; readonly refresh?: boolean },
-  ): Promise<readonly string[]>
-}
-
-export interface TextCompletionInventoryScope {
-  readonly id: string
-  readonly source: TextCompletionChoiceSource
-  readonly isCurrent: () => boolean
-}
-
-export interface TextCompletionInventoryScopeSource {
-  capture(): TextCompletionInventoryScope | undefined
-}
-
-const immutableCompletion = (completion: TextCompletion): TextCompletion => Object.freeze({
-  ...completion,
-  replacement: Object.freeze({ ...completion.replacement }),
-})
-
-const inventoryMessage = (error: unknown): string => error instanceof Error ? error.message : String(error)
-
-export class LiveEmbeddingAndLoraInventoryProvider {
-  private generation = 0
-
-  constructor(private readonly scopes: TextCompletionInventoryScopeSource) {}
-
-  isScopeCurrent(scopeId: string): boolean {
-    const scope = this.scopes.capture()
-    return scope?.id === scopeId && scope.isCurrent()
-  }
-
-  load(request: TextCompletionInventoryRequest): TextCompletionInventoryRequestHandle | undefined {
-    const mine = ++this.generation
-    const match = embeddingAndLoraMatch(request)
-    if (match === undefined || request.signal.aborted) return undefined
-    const scope = this.scopes.capture()
-    if (scope === undefined) return undefined
-    const common = Object.freeze({ scopeId: scope.id, query: match.query })
-    const loading = Object.freeze({ ...common, status: 'loading' as const })
-    const settled = (async (): Promise<TextCompletionInventorySettledState | undefined> => {
-      let names: readonly string[]
-      try {
-        names = await scope.source.choices(match.route, {
-          signal: request.signal,
-          ...(request.refresh === true ? { refresh: true } : {}),
-        })
-      } catch (error) {
-        if (request.signal.aborted || mine !== this.generation || !scope.isCurrent()) return undefined
-        return Object.freeze({ ...common, status: 'error', message: inventoryMessage(error) })
-      }
-      if (request.signal.aborted || mine !== this.generation || !scope.isCurrent()) return undefined
-      if (names.length === 0) return Object.freeze({ ...common, status: 'empty' })
-      const items = Object.freeze(names.map((name, sourceOrder) => Object.freeze({
-        completion: immutableCompletion(embeddingAndLoraCompletion(match, name)),
-        filterText: normalizeCompletionFilterText(name),
-        sourceOrder,
-      })))
-      return Object.freeze({ ...common, status: 'ready', items })
-    })()
-    return Object.freeze({ loading, settled })
+    const match = textCompletionSourceAt(request)
+    if (match === undefined || !Array.isArray(match.source.items)) return []
+    const { source, index: sourceIndex } = match
+    const tokenKind = completionTokenKindAt(request.text, request.caret)
+    return (source.items as readonly TextCompletionItemSpec[]).flatMap((item, index) => {
+      if (source.opening === '' && tokenKind !== undefined && item.kind !== tokenKind) return []
+      const range = source.opening === '' ? completionTokenRange(request.text, request.caret, item.kind)
+        : { start: match.start, end: Math.max(0, Math.min(request.caret, request.text.length)), query: match.query }
+      if (!item.value.normalize('NFKC').toLowerCase().startsWith(range.query)) return []
+      const detail = item.detail || source.detail
+      return [{
+        id: `schema:${sourceIndex}:${item.kind}:${item.value}:${index}`,
+        label: `${source.prefix}${item.label}${source.suffix}`,
+        replacement: { start: range.start, end: range.end, text: `${source.prefix}${item.insertText}${source.suffix}` },
+        ...(detail === '' ? {} : { detail }),
+      }]
+    })
   }
 }

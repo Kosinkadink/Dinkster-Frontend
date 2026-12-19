@@ -1,27 +1,31 @@
 import { canvasPaintTokens } from '@dinkster/canvas'
 import { Check, CircleX, Eraser, Images, X } from 'lucide-solid'
-import { defaultRenditionOf, RequestFailure } from '@dinkster/client'
-import { asNodeId, asPortId, buildRerouteIndex, companionSourcesOf, isAssetRefValue, occurrencesForView, portRefKey } from '@dinkster/core'
+import { defaultRenditionOf, UploadRefusal, uploadAdmission } from '@dinkster/client'
+import { asNodeId, asPortId, buildRerouteIndex, isAssetRefValue, occurrenceWalker, portRefKey, type CompanionSource } from '@dinkster/core'
 import { ProductColorInput, ProductScrollbar } from '@dinkster/ui'
 import { createSignal, onCleanup, onMount, Show, type Component } from 'solid-js'
 import { viewInstancePath } from '../app-state.js'
 import { liveExactnessFor } from '../companion-display.js'
 import { ProductButton, ProductFileInput } from '../ProductControls.js'
 import { ProductActionFooter, ProductField, ProductNotice } from '../ProductForm.js'
-import { ProductNumberInput } from '../ProductNumberInput.js'
+import { ProductNumberInput } from '@dinkster/ui'
 import { useAppMessage } from '../locale.js'
-import { failureMessage } from '../request-failure.js'
+import { AppFailureError, failureMessage } from '../request-failure.js'
 import { activeProjectId } from '../projects.js'
 import { useSignal } from '../solid-adapter.js'
 import { UploadDestination } from '../UploadDestination.js'
 import { readUploadDestination, saveUploadDestination } from '../upload-destination.js'
-import { partRow, WidgetEditorController, type WidgetEditorImplementationProps, type WidgetEditorProps } from '../WidgetEditorController.js'
+import { producerValue } from '../in-node-editor-source.js'
+import { editorPlace, partRow, WidgetEditorController, type WidgetEditorImplementationProps, type WidgetEditorProps } from '../WidgetEditorController.js'
 
 const PainterImplementation: Component<WidgetEditorImplementationProps> = (props) => {
   const message = useAppMessage()
   const ed = props.editor.ed
   const backend = props.editor.app.backendForTab(ed.tab)
   const backends = useSignal(props.editor.app.backends)
+  // Apply saves the painting as a byte upload, so it follows the engine's live upload admission.
+  const uploadLimits = backend.protocol === 'dinkster' ? useSignal(backend.connection.uploadLimits) : () => false as const
+  const uploads = (): boolean => uploadAdmission(uploadLimits(), 'media/image').uploads
   const project = activeProjectId()
   const [destination, setDestination] = createSignal(readUploadDestination(String(backend.id), project))
   const [destinationAvailable, setDestinationAvailable] = createSignal(false)
@@ -54,15 +58,22 @@ const PainterImplementation: Component<WidgetEditorImplementationProps> = (props
   let sourceCurrent = (): boolean => true
   let point: { x: number; y: number } | undefined
   const abort = new AbortController()
+  const at = target.kind === 'input' ? editorPlace(ed, target) : undefined
+  // Where each row's value comes from in the painted node's own occurrence.
+  const sourcesNow = (): ((row: string) => CompanionSource | undefined) => {
+    const resolve = props.editor.app.registryForTab?.(ed.tab)?.resolve
+    const walker = at === undefined || resolve === undefined ? undefined : occurrenceWalker(ed.tab.store.doc, resolve)
+    return (row) => at === undefined ? undefined
+      : walker?.sourceOf({ ...at, endpoint: { node: asNodeId(at.nodeId), tap: asPortId(row) } })
+  }
   const inputState = (): string => {
     const currentGraph = ed.tab.store.doc.graphs[graphId]
     const currentNode = target.kind === 'input'
       ? currentGraph?.nodes[target.familyOwner?.nodeId ?? target.nodeId] : undefined
-    const sources = currentGraph && currentNode && companionSourcesOf(currentGraph, undefined, undefined,
-      props.editor.app.registryForTab?.(ed.tab)?.resolve).get(currentNode.id)
+    const sourceOf = sourcesNow()
     const keys = target.kind === 'input'
       ? [...new Set([target.valueKey, ...Object.values(target.parts?.reads ?? {}), ...Object.values(target.parts?.writes ?? {})])] : []
-    return JSON.stringify([currentNode?.type, keys.map((key) => [key, currentNode?.values[key], sources?.get(key)])])
+    return JSON.stringify([currentNode?.type, keys.map((key) => [key, currentNode?.values[key], sourceOf(key)])])
   }
   const inputsAtOpen = inputState()
   let checkedStore = ed.tab.store
@@ -80,7 +91,7 @@ const PainterImplementation: Component<WidgetEditorImplementationProps> = (props
   }
   ed.contentCurrent = current
   const requireCurrent = (): void => {
-    if (!current()) throw new Error(message('painterWidget.stale'))
+    if (!current()) throw new AppFailureError({ key: 'painterWidget.stale', retryable: false })
   }
   onCleanup(() => { live = false; abort.abort() })
   props.editor.bindClickAway?.(props.close)
@@ -91,7 +102,7 @@ const PainterImplementation: Component<WidgetEditorImplementationProps> = (props
     try {
       requireCurrent()
       const context = canvas.getContext('2d')
-      if (!context) throw new Error(message('painterWidget.unavailable'))
+      if (!context) throw new AppFailureError({ key: 'painterWidget.unavailable', retryable: false })
       context.clearRect(0, 0, width, height)
       context.drawImage(image, 0, 0, width, height)
       ready = baseReady
@@ -99,20 +110,19 @@ const PainterImplementation: Component<WidgetEditorImplementationProps> = (props
   }
   onMount(() => {
     void (async () => {
-      if (backend.protocol !== 'dinkster' || !canvas.getContext('2d')) throw new Error(message('painterWidget.unavailable'))
-      const sources = graph && node && companionSourcesOf(graph, undefined, undefined,
-        props.editor.app.registryForTab?.(ed.tab)?.resolve).get(node.id)
+      if (backend.protocol !== 'dinkster' || !canvas.getContext('2d')) throw new AppFailureError({ key: 'painterWidget.unavailable', retryable: false })
+      const sourceOf = sourcesNow()
       const imageRow = rowOf('image')
       const colorRow = rowOf('bg_color')
-      const imageSource = imageRow === undefined ? undefined : sources?.get(imageRow)
-      const colorSource = colorRow === undefined ? undefined : sources?.get(colorRow)
+      const imageSource = imageRow === undefined ? undefined : sourceOf(imageRow)
+      const colorSource = colorRow === undefined ? undefined : sourceOf(colorRow)
       if (graph && node) {
         const index = buildRerouteIndex(graph)
         for (const input of [imageRow, colorRow]) {
           if (input === undefined) continue
           const key = portRefKey({ node: node.id, port: asPortId(input) })
-          if ((index.inputDriverOf.has(key) || index.netSourceOf.has(key)) && !sources?.has(input)) {
-            throw new Error(message('painterWidget.sourceUnavailable'))
+          if ((index.inputDriverOf.has(key) || index.netSourceOf.has(key)) && sourceOf(input) === undefined) {
+            throw new AppFailureError({ key: 'painterWidget.sourceUnavailable', retryable: false })
           }
         }
       }
@@ -120,31 +130,25 @@ const PainterImplementation: Component<WidgetEditorImplementationProps> = (props
       let background = colorSource?.kind === 'literal' ? colorSource.value
         : (colorRow === undefined ? undefined : node?.values[colorRow]) ?? canvasPaintTokens.editor.painter.backgroundColor
       if (source !== undefined) {
-        const unavailable = (): Error => { return new Error(message('painterWidget.sourceUnavailable')) }
-        if (source.kind !== 'producer') throw unavailable()
+        const unavailable = (): Error => { return new AppFailureError({ key: 'painterWidget.sourceUnavailable', retryable: false }) }
+        const compiled = props.editor.app.compilePreviews.compileTabCached(ed.tab)
         const execution = props.editor.app.executionForTab(ed.tab)
-        const compiled = props.editor.app.compileTabCached(ed.tab)
-        const path = viewInstancePath(ed.tab)
-        const ownerDepth = ed.tab.graphStack.get().lastIndexOf(graphId)
-        if (!execution || execution.status !== 'completed' || !execution.artifact || !compiled?.ok || !path || ownerDepth < 0
-          || execution.ref.connection !== backend.id || compiled.artifact.connection !== backend.id
-          || execution.artifact.snapshot.lineage !== ed.tab.store.doc.lineage) throw unavailable()
-        const runtimeIds = occurrencesForView({ instancePath: path.slice(0, ownerDepth),
-          runtimeIds: new Set([...Object.keys(execution.nodes), ...Object.keys(execution.outputs)]),
-          toSource: execution.artifact.provenance.toSource }).own.get(asNodeId(source.node)) ?? []
-        const runtimeId = runtimeIds.length === 1 ? runtimeIds[0] : undefined
-        if (!runtimeId || liveExactnessFor(compiled.artifact, execution.artifact)?.(runtimeId) !== true) throw unavailable()
-        const values = backend.connection.values()
+        const schemaHash = compiled?.ok ? compiled.artifact.schemaHash : undefined
+        const producer = source.kind !== 'producer' || at === undefined || schemaHash === undefined || !execution?.artifact ? undefined
+          : producerValue(props.editor.app, ed.tab, source, at, abort.signal, () => compiled)
+        if (producer === undefined) throw unavailable()
+        const { values, query } = producer
+        const ran = execution!.artifact!
+        const path = viewInstancePath(ed.tab) ?? []
+        // Later edits that leave the painted inputs alone keep the picture, while the run still matches them.
         sourceCurrent = () => {
           const navigation = viewInstancePath(ed.tab)
-          const fresh = props.editor.app.compileTabCached(ed.tab)
-          return backend.connection.values() === values && props.editor.app.executionForTab(ed.tab)?.key === execution.key && fresh?.ok === true
-            && fresh.artifact.schemaHash === compiled.artifact.schemaHash && navigation?.length === path.length
+          const fresh = props.editor.app.compilePreviews.compileTabCached(ed.tab)
+          return backend.connection.values() === values && props.editor.app.executionForTab(ed.tab)?.key === execution!.key && fresh?.ok === true
+            && fresh.artifact.schemaHash === schemaHash && navigation?.length === path.length
             && navigation.every((id, index) => id === path[index])
-            && liveExactnessFor(fresh.artifact, execution.artifact)?.(runtimeId) === true
+            && liveExactnessFor(fresh.artifact, ran)?.(query.nodeId) === true
         }
-        const outputId = execution.artifact.provenance.outputAliases?.[runtimeId]?.[source.output] ?? source.output
-        const query = { jobId: execution.ref.prompt, nodeId: runtimeId, outputId }
         const peek = await values.peek(query, { signal: abort.signal })
         if (!peek.available) throw unavailable()
         if (imageSource === undefined) {
@@ -188,30 +192,30 @@ const PainterImplementation: Component<WidgetEditorImplementationProps> = (props
         const local = ref?.verification === 'unverified' && typeof ref.localBinding === 'string' && ref.localBinding !== '' && !('digest' in ref)
           && typeof ref.name === 'string' && typeof ref.mediaType === 'string' && typeof ref.virtualPath === 'string'
           && typeof ref.size === 'number' && Number.isSafeInteger(ref.size) && ref.size >= 0
-        if (!ref || !(local || isAssetRefValue(initial))) throw new Error(message('painterWidget.unavailable'))
+        if (!ref || !(local || isAssetRefValue(initial))) throw new AppFailureError({ key: 'painterWidget.unavailable', retryable: false })
         const load = async () => {
           requireCurrent()
           const bytes = local
             ? await backend.connection.fetchLocalAssetBytes(ref.localBinding as string, abort.signal)
             : await backend.connection.fetchAssetBytes(ref.digest as string, abort.signal)
           requireCurrent()
-          if (!bytes) throw new Error(message('painterWidget.unavailable'))
+          if (!bytes) throw new AppFailureError({ key: 'painterWidget.unavailable', retryable: false })
           await drawImage(new Blob([bytes], { type: ref.mediaType as string }))
         }
         await load()
       }
       ready = true
-    })().catch((reason: unknown) => { if (live) setError(reason instanceof RequestFailure ? failureMessage(reason, message('painterWidget.unavailable')) : reason instanceof Error ? reason.message : message('painterWidget.unavailable')) })
+    })().catch((reason: unknown) => { if (live) setError(failureMessage(reason, message('painterWidget.unavailable'))) })
       .finally(() => { if (live) setBusy(false) })
   })
   const pickFile = async (file: File): Promise<void> => {
     setBusy(true)
     setError(undefined)
     try {
-      if (!baseReady) throw new Error(message('painterWidget.sourceUnavailable'))
+      if (!baseReady) throw new AppFailureError({ key: 'painterWidget.sourceUnavailable', retryable: false })
       await drawImage(file)
     }
-    catch (reason) { if (live) setError(reason instanceof Error ? reason.message : String(reason)) }
+    catch (reason) { if (live) setError(failureMessage(reason, message('painterWidget.unavailable'))) }
     finally { if (live) setBusy(false) }
   }
   const stroke = (event: PointerEvent): void => {
@@ -243,10 +247,10 @@ const PainterImplementation: Component<WidgetEditorImplementationProps> = (props
     setError(undefined)
     try {
       requireCurrent()
-      if (!baseReady) throw new Error(message('painterWidget.sourceUnavailable'))
-      if (!ready || backend.protocol !== 'dinkster') throw new Error(message('painterWidget.unavailable'))
+      if (!baseReady) throw new AppFailureError({ key: 'painterWidget.sourceUnavailable', retryable: false })
+      if (!ready || backend.protocol !== 'dinkster') throw new AppFailureError({ key: 'painterWidget.unavailable', retryable: false })
       const blob = await new Promise<Blob>((resolve, reject) => canvas.toBlob((value) => value
-        ? resolve(value) : reject(new Error(message('painterWidget.unavailable'))), 'image/png'))
+        ? resolve(value) : reject(new AppFailureError({ key: 'painterWidget.unavailable', retryable: false })), 'image/png'))
       requireCurrent()
       const choice = destination()
       const ref = await backend.connection.uploadMediaAsset(new File([blob], 'painting.png', { type: 'image/png' }),
@@ -255,7 +259,7 @@ const PainterImplementation: Component<WidgetEditorImplementationProps> = (props
       requireCurrent()
       try { saveUploadDestination(String(backend.id), project, choice) } catch { /* Storage failure does not discard a successful upload. */ }
       props.commitValue(ref)
-    } catch (reason) { if (live) setError(reason instanceof RequestFailure ? failureMessage(reason, message('painterWidget.unavailable')) : reason instanceof Error ? reason.message : String(reason)) }
+    } catch (reason) { if (live) setError(reason instanceof UploadRefusal ? message('painterWidget.noUploads') : failureMessage(reason, message('painterWidget.unavailable'))) }
     finally { if (live) setBusy(false) }
   }
 
@@ -285,12 +289,12 @@ const PainterImplementation: Component<WidgetEditorImplementationProps> = (props
       onPointerCancel={() => { point = undefined }} onLostPointerCapture={() => { point = undefined }} />
     </div>
     <UploadDestination connection={backend.connection} machine={backend.label} multipleMachines={backends().length > 1} value={destination()} disabled={busy()} onChange={setDestination} onAvailabilityChange={setDestinationAvailable} />
-    <Show when={error()}>{(detail) => <ProductNotice tone="error">{detail()}</ProductNotice>}</Show>
+    <Show when={error() ?? (uploads() ? undefined : message('painterWidget.noUploads'))}>{(detail) => <ProductNotice tone="error">{detail()}</ProductNotice>}</Show>
     </div>
     <ProductScrollbar />
     <ProductActionFooter>
       <ProductButton icon={X} onClick={props.close}>{message('common.cancel')}</ProductButton>
-      <ProductButton icon={Check} variant="primary" disabled={!destinationAvailable() || busy()} loading={busy()} onClick={() => void apply()}>{message('common.apply')}</ProductButton>
+      <ProductButton icon={Check} variant="primary" disabled={!destinationAvailable() || !uploads() || busy()} loading={busy()} onClick={() => void apply()}>{message('common.apply')}</ProductButton>
     </ProductActionFooter>
     <ProductScrollbar inside />
   </div>

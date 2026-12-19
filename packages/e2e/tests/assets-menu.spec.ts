@@ -65,7 +65,7 @@ test('global Assets browse surface is aggregated, persistent, and read-only', as
     dinkster: { version: 'assets-menu-e2e', schemaWire: 2 },
     nodes: {},
   } }))
-  await page.route('**/api/mounts', (route) => void route.fulfill({ json: { mounts: [
+  await page.route('**/api/mounts', (route) => void route.fulfill({ json: { mountChangesAllowed: false, mounts: [
     { id: 'alpha', name: 'Alpha', mode: 'read', state: 'ready' },
     { id: 'beta', name: 'Beta', mode: 'read', state: 'ready' },
   ] } }))
@@ -99,20 +99,25 @@ test('global Assets browse surface is aggregated, persistent, and read-only', as
 
   const sourceSelect = assetsPanel.getByRole('button', { name: 'Place', exact: true })
   await assetsPanel.getByRole('button', { name: 'Options', exact: true }).click()
-  await page.getByRole('menuitemcheckbox', { name: 'Name', exact: true }).click()
+  await page.getByRole('menuitemradio', { name: 'Name', exact: true }).click()
   await page.keyboard.press('Escape')
   const titles = page.locator('[data-testid="collection-entry"] .asset-card-name')
   await expect(titles).toHaveText(['amber.png', 'blue.png', 'zeta.safetensors'])
   await page.screenshot({ path: `${PROOF}/02-all-assets-interleaved.png`, fullPage: true })
 
   await sourceSelect.click()
-  await page.getByRole('menuitem', { name: 'Alpha', exact: true }).click()
+  const alphaPlace = page.getByRole('menuitemradio', { name: 'Alpha', exact: true })
+  await expect(alphaPlace).not.toBeChecked()
+  await expect(alphaPlace.locator(':scope > .dinkster-icon')).toBeVisible()
+  await alphaPlace.click()
   await expect(page.getByRole('option', { name: /amber\.png/ })).toBeVisible()
   await expect(page.getByRole('option', { name: /blue\.png/ })).toHaveCount(0)
   await page.screenshot({ path: `${PROOF}/03-single-mount.png`, fullPage: true })
 
   await sourceSelect.click()
-  await page.getByRole('menuitem', { name: 'All', exact: true }).click()
+  await expect(alphaPlace).toBeChecked()
+  await expect(alphaPlace.locator('.dinkster-canvas-list-check')).toHaveCSS('color', 'rgb(50, 230, 197)')
+  await page.getByRole('menuitemradio', { name: 'All', exact: true }).click()
   await assetsPanel.getByTestId('collection-search').fill('blue')
   await expect(page.getByRole('option', { name: /blue\.png/ })).toBeVisible()
   await expect(page.getByRole('option', { name: /amber\.png/ })).toHaveCount(0)
@@ -140,12 +145,16 @@ test('global Assets browse surface is aggregated, persistent, and read-only', as
   await page.waitForTimeout(400)
   await page.screenshot({ path: `${PROOF}/06-selection-panel.png`, fullPage: true })
   await selection.getByTestId('asset-rail-details').locator('summary').click()
-  await expect(selection).toContainText(`${ZETA_DIGEST.slice(0, 12)}...${ZETA_DIGEST.slice(-8)}`)
-  await expect(selection.locator('.asset-digest code')).toHaveAttribute('data-tooltip-label', ZETA_DIGEST)
-  await expect(selection.locator('.asset-digest').getByRole('button', { name: 'Copy', exact: true })).toBeVisible()
+  await selection.getByRole('button', { name: /^blake3:/ }).click()
+  const checksum = page.getByRole('dialog', { name: ZETA_DIGEST, exact: true })
+  await expect(checksum).toContainText(ZETA_DIGEST)
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+  await checksum.getByRole('button', { name: 'Copy', exact: true }).click()
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(ZETA_DIGEST)
   await page.mouse.move(1000, 700)
   await page.waitForTimeout(400)
   await page.screenshot({ path: `${PROOF}/06a-digest-details.png`, fullPage: true })
+  await page.keyboard.press('Escape')
   await selection.getByRole('button', { name: 'Inspect model metadata' }).click()
   await page.getByRole('option', { name: /amber\.png/ }).click()
   await expect(selection.getByRole('heading', { name: 'amber.png' })).toBeVisible()

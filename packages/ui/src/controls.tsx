@@ -131,6 +131,7 @@ function Button(
     icon?: LucideIcon | undefined
     labels?: readonly string[] | undefined
     iconOnly?: boolean
+    menuTrigger?: boolean
   },
 ) {
   useFieldFocus()
@@ -141,6 +142,7 @@ function Button(
     'icon',
     'labels',
     'iconOnly',
+    'menuTrigger',
     'disabled',
     'onClick',
     'ref',
@@ -167,7 +169,7 @@ function Button(
         ;(local.ref as ((node: HTMLButtonElement) => void) | undefined)?.(node)
       }}
       type={button.type ?? 'button'}
-      class="dinkster-button"
+      class={local.menuTrigger ? 'dinkster-button dinkster-menu-trigger' : 'dinkster-button'}
       data-role={local.intent ?? 'neutral'}
       data-fill={local.fill}
       data-icon-only={local.iconOnly ? '' : undefined}
@@ -335,17 +337,20 @@ export function ProductIconButton(
   props: Omit<ButtonAttributes, 'children' | 'aria-label' | 'title'> & {
     label: string
     labelContent?: JSX.Element
+    /** Non-interactive attention drawn over the icon's corner. */
+    badge?: JSX.Element
     icon: LucideIcon
-    intent?: ProductRole
+    intent?: ProductRole | undefined
     /** outline: the dim filled body of its role, for a row of media transport controls. */
     fill?: 'quiet' | 'outline'
     pending?: boolean
-    'data-tooltip-label'?: string
+    'data-tooltip-label'?: string | undefined
   },
 ) {
   const [local, button] = splitProps(props, [
     'label',
     'labelContent',
+    'badge',
     'icon',
     'intent',
     'fill',
@@ -359,10 +364,12 @@ export function ProductIconButton(
       pending={local.pending}
       icon={local.icon}
       iconOnly={local.labelContent === undefined}
+      menuTrigger={button['aria-haspopup'] === 'menu'}
       aria-label={local.label}
-      data-tooltip-label={button['data-tooltip-label'] ?? (local.labelContent === undefined ? local.label : undefined)}
+      data-tooltip-label={'data-tooltip-label' in button ? button['data-tooltip-label'] : (local.labelContent === undefined ? local.label : undefined)}
     >
       {local.labelContent}
+      <Show when={local.badge}><span class="dinkster-icon-button-badge">{local.badge}</span></Show>
     </Button>
   )
 }

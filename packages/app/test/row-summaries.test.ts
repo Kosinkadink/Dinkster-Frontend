@@ -3,7 +3,7 @@
  * painter over the core widget views, and what pointing at the row reads
  * out. Text is measured at 6 px a character.
  */
-import { createRegistryPainter, defaultTokens, paintToolboxIcon, widgetValueText, type CanvasIconName, type LayoutRow, type WidgetPaintArgs } from '@dinkster/canvas'
+import { createRegistryPainter, defaultTokens, paintToolboxIcon, widgetValueText, type CanvasIconName, type LayoutRow, type WidgetPaintArgs, registryWidgetMeasure } from '@dinkster/canvas'
 import { registerCatalog, type Json, type WidgetSpec } from '@dinkster/core'
 import { createWidgetRegistry, registerCoreWidgets, widgetRegistrationDoors } from '@dinkster/widgets'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -301,11 +301,7 @@ describe('a value that does not fit gives way in order', () => {
 
 describe('a value arriving down a wire uses the same summary', () => {
   it('composes mapped Save inputs from their own wires, defaults and stored values without revealing dormant values', () => {
-    const measure = (spec: WidgetSpec) => {
-      const viewId = registry.kind(spec.widgetType)!.defaultView(spec)
-      const view = registry.viewsFor(spec.widgetType).find((view) => view.id === viewId)!
-      return { viewId, rows: view.measure(spec).rows }
-    }
+    const measure = registryWidgetMeasure(registry)
     const scene = createSaveTargetScene(defaultTokens, (text) => text.length * 6, measure,
       { x: 0, y: 0 }, { mount: 'stored-mount', prefix: 'stored/name' }, { mapped: true })
     const node = scene.nodes.find((node) => node.node.values['filename_prefix'] === 'stored/name')!

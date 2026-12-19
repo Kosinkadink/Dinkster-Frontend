@@ -1,8 +1,8 @@
 import { Show, createEffect, createMemo, createSignal, on, onCleanup, untrack, type Component } from 'solid-js'
+import { matchesCommandKey } from '../settings.js'
 import { createStore, reconcile } from 'solid-js/store'
 import { effectiveWidgetDefault, formatWidgetValue, jsonSameValue, type Json } from '@dinkster/core'
 import { defaultTokens, presentedType } from '@dinkster/canvas'
-import type { MountSettings } from '@dinkster/client'
 import {
   createPageLoad,
   CanvasListSideLink,
@@ -17,13 +17,15 @@ import {
   type CanvasListStatus,
 } from '@dinkster/ui'
 import { comboOptions } from '../app-view-rows.js'
+import { watchData } from '../data-invalidation.js'
 import { comboMenuEntries, comboRenderWindow, type ComboOption, type ComboRenderWindow } from '../combo-search.js'
 import type { WidgetEditorImplementationProps } from '../WidgetEditorController.js'
 import { createRemoteCombo } from './ComboEditorImplementation.js'
 import { ComboOptionsEditor } from './ComboOptionsEditor.js'
 import { placeRow, rowPlacement, visibleCanvas } from './row-placement.js'
 import { useAppMessage } from '../locale.js'
-import { savePlacesRead, placeLabel } from '../storage-places.js'
+import { savePlacesRead, placeLabel, type SavePlaceSettings } from '../storage-places.js'
+import { engineMountSettingsRead } from '../engine-reads.js'
 import X from 'lucide-solid/icons/x'
 import RotateCw from 'lucide-solid/icons/rotate-cw'
 import RotateCcw from 'lucide-solid/icons/rotate-ccw'
@@ -107,7 +109,7 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps 
   const bounds = visibleCanvas(host.boundary)
   const message = useAppMessage()
   const mount = ed.viewId === 'core.mount'
-  const mounts = createPageLoad<MountSettings>()
+  const mounts = createPageLoad<SavePlaceSettings>()
   const mountSettings = mounts.value
   let live = true
   onCleanup(() => { live = false })
@@ -118,8 +120,12 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps 
   }
   if (mount) {
     loadMounts()
-    const connection = host.app.backendForTab(ed.tab).connection
-    onCleanup(connection.onMountsChanged(loadMounts))
+    const backend = host.app.backendForTab(ed.tab)
+    if (backend.protocol === 'dinkster') {
+      const baseSettings = engineMountSettingsRead(backend.connection)
+      onCleanup(watchData(baseSettings, loadMounts))
+    }
+    const connection = backend.connection
     onCleanup(connection.principalGeneration.subscribe(loadMounts))
   }
 
@@ -171,7 +177,7 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps 
       const settings = mountSettings()
       if (settings === undefined) return []
       const ready = settings.mounts.filter((entry) => entry.mode === 'readwrite' && entry.state === 'ready' && !entry.saveError)
-      const available = ready.map((entry) => ({ value: entry.id, label: placeLabel(message, entry) }))
+      const available = ready.filter((entry) => !settings.hiddenMounts?.includes(entry.id)).map((entry) => ({ value: entry.id, label: placeLabel(message, entry) }))
       return [
         ...(typeof stored === 'string' && stored !== '' && !ready.some((entry) => entry.id === stored)
           ? [{ value: stored, label: stored, info: message('mountWidget.notAvailable') }] : []),
@@ -401,6 +407,15 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps 
   const onKeyDown = (event: KeyboardEvent): void => {
     // A composed character is typed into the filter; its keys pick nothing.
     if (event.isComposing) return
+    if (matchesCommandKey(host.app, event, 'workflow.queue', true)) {
+      // Queue runs with the stored value; the highlight is not a pick.
+      event.preventDefault()
+      if (props.commitPending()) return
+      props.close()
+      const queue = host.app.commands.get('workflow.queue')
+      if (queue?.enabled?.() !== false) queue?.run()
+      return
+    }
     const total = count()
     const move = (index: number): void => {
       event.preventDefault()
@@ -414,14 +429,7 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps 
     else if (event.key === 'ArrowUp') move((highlight() ?? 1) - 1)
     else if (event.key === 'Home' && !event.shiftKey) move(0)
     else if (event.key === 'End' && !event.shiftKey) move(total - 1)
-    else if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
-      // Ctrl+Enter runs with the stored value; the highlight is not a pick.
-      event.preventDefault()
-      if (props.commitPending()) return
-      props.close()
-      const queue = host.app.commands.get('workflow.queue')
-      if (queue?.enabled?.() !== false) queue?.run()
-    } else if (event.key === 'Enter') {
+    else if (event.key === 'Enter') {
       event.preventDefault()
       if (zone().kind !== 'list') { runZone(); return }
       const index = highlight()
@@ -506,7 +514,7 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps 
   const side = createMemo(() => {
     const facts = [
       ...(defaultValue === undefined ? [] : [{
-        key: message('fieldSide.fieldDefault'),
+        key: message('product.fieldDefault'),
         unbounded: true,
         value: (
           <CanvasListSideLink focused={zone().kind === 'default'} disabled={props.commitPending()} onClick={storeDefault}>
@@ -514,7 +522,7 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps 
           </CanvasListSideLink>
         ),
       }]),
-      ...(missing() ? [{ key: message('fieldSide.fieldSaved'), value: multi ? formatWidgetValue(selectedValues(), spec) : String(stored), unbounded: true, transient: true }] : []),
+      ...(missing() ? [{ key: message('product.fieldSaved'), value: multi ? formatWidgetValue(selectedValues(), spec) : String(stored), unbounded: true, transient: true }] : []),
       // Shown only while the highlighted option is cut short, so the side part
       // keeps no empty room; known names reserve the widest of them meanwhile.
       ...(cut() === undefined ? [] : [{ key: message('choiceList.highlighted'), value: cut()!.label, unbounded: true,
@@ -616,7 +624,7 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps 
           }}
           inputLabel={label}
           listLabel={message('choiceList.options', { label })}
-          savedLabel={message('fieldSide.fieldSaved')}
+          savedLabel={message('product.fieldSaved')}
           earlierLabel={(count) => message('choiceList.earlier', { count })}
           moreLabel={(count) => message('choiceList.more', { count })}
           placeholder={multi ? formatWidgetValue(selectedValues(), spec) || message('choiceList.filter') : message('choiceList.filter')}

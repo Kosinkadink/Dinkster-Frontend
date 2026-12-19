@@ -38,6 +38,7 @@ import {
   normalizedComboOptions,
   numericStepConstraints,
   resettableWidgetsOf,
+  widgetLooksOf,
   resolveWidgetRepresentation,
   selectedMember,
   selectorMembersOf,
@@ -63,6 +64,9 @@ import {
   type SourceFilenameSpec,
   type TypeExpr,
   type WidgetKind,
+  type WidgetLooks,
+  type WidgetView,
+  type WidgetRegistry,
   type WidgetParts,
   type WidgetSpec,
   noteWork,
@@ -132,6 +136,25 @@ export function noteLookupRetryRect(row: Extract<LayoutRow, { kind: 'note' }>, n
 /** Injected text measurement (canvas measureText in the app; approximate in tests). */
 export type TextMeasurer = (text: string, role: 'title' | 'renamedTitle' | 'label' | 'value') => number
 
+/** A view's rows and the host presentation its registration asks for. */
+export interface ViewMeasure {
+  viewId: string
+  rows: number
+  editorControls?: number
+  filePicker?: true
+  numberField?: true
+}
+
+/** What `view` gives the host for `spec`: its rows and its presentation flags. */
+export function viewMeasure(view: WidgetView, spec: WidgetSpec): ViewMeasure {
+  return {
+    viewId: view.id,
+    rows: view.measure(spec).rows,
+    ...(view.filePicker === true ? { filePicker: true as const } : {}),
+    ...(view.numberField === true ? { numberField: true as const } : {}),
+  }
+}
+
 /**
  * How the host draws a widget: its view and rows. `editorControls`, for an
  * editor shown in the node, is the height its own controls take when the
@@ -139,11 +162,39 @@ export type TextMeasurer = (text: string, role: 'title' | 'renamedTitle' | 'labe
  * a backend that cannot take uploads, which shows one sentence instead.
  */
 export interface WidgetMeasure {
-  (spec: WidgetSpec): { viewId: string; rows: number; editorControls?: number } | undefined
-  /** Kind-owned alternatives, resolved through the same registry as measurement. */
-  representations?: WidgetKind['representations']
+  (spec: WidgetSpec): ViewMeasure | undefined
+  /**
+   * The looks the widget kinds offer, from the same registry as measurement.
+   * Required so a measure cannot silently drop a pack's looks; a gallery or
+   * test that has no registry passes `builtInWidgetLooks` by name.
+   */
+  representations: WidgetLooks
   /** A kind this version cannot draw: the node leaves its field out, and an input keeps only its pin. */
   unavailable?: (spec: WidgetSpec) => boolean
+}
+
+/**
+ * The measure a widget registry gives the canvas: a field's kind picks its
+ * default view, which gives the rows and presentation flags. The measure also
+ * asks the kinds for their looks, and leaves out a field whose kind is not
+ * registered. `adjust` changes a measured view, such as a host that knows an
+ * editor's own controls take a different height.
+ */
+export function registryWidgetMeasure(
+  registry: Pick<WidgetRegistry, 'kind' | 'viewsFor'>,
+  adjust?: (measured: ViewMeasure, spec: WidgetSpec) => ViewMeasure,
+): WidgetMeasure {
+  const measure = (spec: WidgetSpec): ViewMeasure | undefined => {
+    const viewId = registry.kind(spec.widgetType)?.defaultView(spec)
+    const view = viewId === undefined ? undefined : registry.viewsFor(spec.widgetType).find((candidate) => candidate.id === viewId)
+    if (view === undefined) return undefined
+    const measured = viewMeasure(view, spec)
+    return adjust === undefined ? measured : adjust(measured, spec)
+  }
+  return Object.assign(measure, {
+    representations: widgetLooksOf(registry),
+    unavailable: (spec: WidgetSpec) => registry.kind(spec.widgetType) === undefined,
+  })
 }
 
 export interface DynamicEditOwner {
@@ -284,6 +335,10 @@ export type LayoutRow = (
       readonly type: TypeExpr
       readonly viewId: string
       readonly rows: number
+      /** The row's view is edited through the host's file picker (`WidgetView.filePicker`). */
+      readonly filePicker?: true
+      /** The host draws and edits the row as its number field (`WidgetView.numberField`). */
+      readonly numberField?: true
       /** The schema widget spec, so painters are self-contained. */
       readonly spec: WidgetSpec
       /** Keep the editor and outgoing value tap without an incoming socket. */
@@ -483,6 +538,8 @@ export type LayoutRow = (
       readonly subgraphMark?: { readonly item: string; readonly label: string }
       /** Effective state: view override if present, else collapsedByDefault. */
       readonly collapsed: boolean
+      /** Declaration default, independent of the displayed view override. */
+      readonly collapsedByDefault?: true
       /** An open box that shows no name: the row is the tab strip above its rows. */
       readonly tab?: true
       /** Distance of the box's outline from the node's left edge. */
@@ -550,6 +607,13 @@ export interface CurveHistogramPin extends DynamicAnnotations {
 
 /** A port inside a closed box: a pin once a wire reaches it. */
 export type HiddenPort = Omit<PinLayout, 'y'>
+
+export function editorUnfoldedByDefault(
+  row: Pick<Extract<LayoutRow, { kind: 'widget' }>, 'familyMember' | 'spec'>,
+  startFolded = false,
+): boolean {
+  return !startFolded && row.familyMember !== true && row.spec.options['unfolded'] === true
+}
 
 /** A shared field line and the rail beside its unfolded rows. */
 export interface LayoutLine {
@@ -1370,6 +1434,7 @@ export function layoutNode(
     readonly kind: LayoutBox['kind']
     readonly label: string
     readonly closed: boolean
+    readonly collapsedByDefault?: true
     readonly tab: boolean
     /** Keys of the declared boxes around this one, outermost first. */
     readonly parents: readonly string[]
@@ -1464,6 +1529,7 @@ export function layoutNode(
         kind: 'section',
         label: item.spec.displayName ?? item.spec.id,
         closed: options.allBoxesOpen !== true && (options.sectionOverrides?.[item.spec.id] ?? item.spec.collapsedByDefault ?? false),
+        ...(item.spec.collapsedByDefault === true ? { collapsedByDefault: true as const } : {}),
         tab: item.spec.openName === false,
         parents: item.boxes ?? (item.section !== undefined ? [item.section] : []),
       })
@@ -1675,6 +1741,11 @@ export function layoutNode(
       hold(chain)
       if (isHidden(chain)) continue
       const measured = widgetMeasure(item.widget) ?? { viewId: 'core.unknown', rows: 1 }
+      // A file's video preview already plays and steps the edited window.
+      // Keep the editor in elaboration so media tracing still applies its edits.
+      if (measured.viewId === 'core.videoFrames' && items.some(output => output.kind === 'output' &&
+          output.spec.preview && output.spec.represents?.rendition === 'video' &&
+          output.spec.represents.input === item.parts.reads['video'])) continue
       // The compact view shows the one row the editor writes, when it writes exactly one.
       const written = Object.values(item.parts.writes)
       const mapped = saveTargetInputs.get(item.id)
@@ -1844,7 +1915,7 @@ export function layoutNode(
     const representation = resolveWidgetRepresentation(
       widget,
       options.widgetRepresentations?.[valueKey],
-      widgetMeasure.representations?.(widget),
+      widgetMeasure.representations,
     )
     const { editorControls, ...measured } = widgetMeasure(representation.spec) ?? { viewId: 'core.unknown', rows: 1 }
     if (editorControls !== undefined && Number.isFinite(editorControls)) editorControlHeights.set(valueKey, Math.max(0, editorControls))
@@ -1874,6 +1945,8 @@ export function layoutNode(
         type: pinType,
         viewId: w.viewId,
         rows: w.rows,
+        ...(w.filePicker === true ? { filePicker: true as const } : {}),
+        ...(w.numberField === true ? { numberField: true as const } : {}),
         spec: representation.spec,
         ...(spec.socketless ? { socketless: true as const } : {}),
         ...(spec.secret === true ? { secret: true as const } : {}),
@@ -2037,7 +2110,7 @@ export function layoutNode(
       const w = cell.widget
       const editor = w === undefined ? undefined : IN_NODE_EDITORS[w.viewId]
       if (w === undefined || editor === undefined) continue
-      const declared = options.editorsStartFolded !== true && w.familyMember !== true && w.spec.options['unfolded'] === true
+      const declared = editorUnfoldedByDefault(w, options.editorsStartFolded)
       if (!(options.editorUnfolded?.[w.valueKey] ?? declared)) continue
       // Unfolded, the row is the editor's one-row header: what the folded row
       // shows in small (the curve's sketch) is the editor itself under it.
@@ -2221,6 +2294,7 @@ export function layoutNode(
           box: decl.kind === 'group' ? 'group' as const : 'section' as const,
           label: decl.label,
           collapsed: decl.closed,
+          ...(decl.collapsedByDefault === true ? { collapsedByDefault: true as const } : {}),
           inset: outlineX(depth),
           count,
           ...(decl.kind === 'group' && decl.maxMembers !== undefined ? { maxCount: decl.maxMembers } : {}),

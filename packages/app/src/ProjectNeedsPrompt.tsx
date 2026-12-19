@@ -3,23 +3,23 @@ import Workflow from 'lucide-solid/icons/workflow'
 import Package from 'lucide-solid/icons/package'
 import Eye from 'lucide-solid/icons/eye'
 import X from 'lucide-solid/icons/x'
-import { PackInstallError, RequestFailure, type PackPreparationProgress } from '@dinkster/client'
+import type { PackPreparationProgress } from '@dinkster/client'
 import { ProductErrorBanner, ProductIcon, ProductListRow as ProductWorkflowRow, ProductNotice, ProductScrollbar } from '@dinkster/ui'
 import { PackPreparationStatus } from './PackPreparationStatus.js'
 import type { AppState, ProjectNeedsReview, ProjectPackInstallationReview } from './app-state.js'
-import { ModalSurface } from './ModalSurface.js'
+import { ProductModalSurface as ModalSurface } from '@dinkster/ui'
 import { ProductButton } from './ProductControls.js'
 import { ProductActionFooter } from './ProductForm.js'
 import { ProductListRow } from './ProductSurfaces.js'
 import { useAppMessage } from './locale.js'
-import { failureMessage, ProjectNeedsCheckError } from './request-failure.js'
+import { AppFailureError, failureMessage, ProjectNeedsCheckError } from './request-failure.js'
 
 export function ProjectNeedsPrompt(props: { readonly app: AppState; readonly review: ProjectNeedsReview }) {
   const message = useAppMessage()
   const [busy, setBusy] = createSignal(false)
   const [checking, setChecking] = createSignal(false)
   const [checkFailed, setCheckFailed] = createSignal(false)
-  const [uncertain] = createSignal(props.app.projectPackInstallations.has(props.review.backend))
+  const [uncertain] = createSignal(props.app.projectNeeds.projectPackInstallations.has(props.review.backend))
   const [error, setError] = createSignal<string | undefined>(uncertain() ? message('search.installUnknown') : undefined)
   const [plan, setPlan] = createSignal<ProjectPackInstallationReview>()
   const [progress, setProgress] = createSignal<PackPreparationProgress>()
@@ -28,7 +28,7 @@ export function ProjectNeedsPrompt(props: { readonly app: AppState; readonly rev
   let expiry: ReturnType<typeof setTimeout> | undefined
   let disposed = false
   onCleanup(() => { disposed = true; controller?.abort(); clearTimeout(expiry) })
-  const close = (): void => { if (props.app.projectNeedsReview.get() === props.review) props.app.projectNeedsReview.set(undefined) }
+  const close = (): void => { if (props.app.projectNeeds.projectNeedsReview.get() === props.review) props.app.projectNeeds.projectNeedsReview.set(undefined) }
   const reviewInstallation = async (): Promise<void> => {
     if (busy() || uncertain()) return
     controller?.abort()
@@ -40,25 +40,25 @@ export function ProjectNeedsPrompt(props: { readonly app: AppState; readonly rev
     setPlan(undefined)
     setProgress(undefined)
     try {
-      const result = await props.app.reviewProjectPackInstallation(props.review, controller.signal, (value) => {
+      const result = await props.app.projectNeeds.reviewProjectPackInstallation(props.review, controller.signal, (value) => {
         if (!disposed) setProgress(value)
       })
       if (!disposed) {
-        if (performance.now() >= result.expiresAt) throw new Error(message('search.installExpired'))
+        if (performance.now() >= result.expiresAt) throw new AppFailureError({ key: 'search.installExpired', retryable: false })
         setPlan(result)
         expiry = setTimeout(() => {
           setPlan(undefined)
           setError(message('search.installExpired'))
         }, Math.min(result.expiresAt - performance.now(), 2_147_483_647))
       }
-    } catch (cause) { if (!disposed) setError(cause instanceof RequestFailure || cause instanceof PackInstallError ? failureMessage(cause) : cause instanceof Error ? cause.message : String(cause)) }
+    } catch (cause) { if (!disposed) setError(failureMessage(cause)) }
     finally { if (!disposed) { setBusy(false); setPreparing(false) } }
   }
   const enable = async (): Promise<void> => {
     if (busy() || uncertain()) return
     setBusy(true)
     setError(undefined)
-    try { await props.app.enableReviewedProjectPacks(props.review) }
+    try { await props.app.projectNeeds.enableReviewedProjectPacks(props.review) }
     catch (cause) { setError(failureMessage(cause)) }
     finally { setBusy(false) }
   }
@@ -69,7 +69,7 @@ export function ProjectNeedsPrompt(props: { readonly app: AppState; readonly rev
     setProgress(undefined)
     setBusy(true)
     setChecking(true)
-    try { await props.app.checkProjectNeeds(props.review.backend) }
+    try { await props.app.projectNeeds.checkProjectNeeds(props.review.backend) }
     catch (cause) {
       if (!disposed) {
         if (cause instanceof ProjectNeedsCheckError) setCheckFailed(true)

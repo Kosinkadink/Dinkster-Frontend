@@ -41,6 +41,20 @@ export async function waitForWorkspaceReady(page: Page, expectedSchemaCount?: nu
       (expectedCount === undefined || registry.schemas.size === expectedCount) &&
       app.tabs.get().every((tab) => tab.execution !== undefined || 'status' in tab.store)
   }, expectedSchemaCount), { timeout: 30_000 }).toBe(true)
+  await settleWorkflow(page)
+}
+
+/** Wait for accepted edits and their displayed scene before reading or exporting a document. */
+export async function settleWorkflow(page: Page): Promise<void> {
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest?.app
+    const tab = app?.activeTab()
+    // An engine that is still starting or composing packs keeps its catalog pending,
+    // and settling would wait for it to finish; such a workspace is ready as it stands.
+    if (app && tab && !tab.execution && !app.workflowCatalogPending(tab)) {
+      await app.settleWorkflow(tab)
+    }
+  })
 }
 
 export async function skipWithoutNativeCatalog(request: APIRequestContext, testInfo: TestInfo): Promise<void> {
@@ -136,6 +150,16 @@ export async function unfoldNodeEditor(page: Page, nodeId: string, inputId: stri
   await page.mouse.click(x, y)
   await expect(editor).toBeVisible()
   return editor
+}
+
+export async function expectRunFailure(row: Locator, detail: string): Promise<void> {
+  const page = row.page()
+  await expect(row.getByTestId('chosen-run').getByRole('status')).toHaveText('Run failed.')
+  await expect(row).not.toContainText(detail)
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+  await row.getByRole('button', { name: /^More for / }).click()
+  await page.getByRole('menuitem', { name: 'Copy details', exact: true }).click()
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toContain(detail)
 }
 
 /** Opens a finished run's Details menu action or a pending run's Details fold. */

@@ -4,7 +4,7 @@
  * passing through them, nodes beat dots).
  */
 import { describe, expect, it } from 'vitest'
-import { asGraphDefId, asLineageId, asLinkId, asNodeId, asPortId, asRerouteId, documentResolver, type GraphDef, type WorkflowDocument } from '@dinkster/core'
+import { asGraphDefId, asLineageId, asLinkId, asNodeId, asPortId, asRerouteId, documentResolver, type GraphDef, type WorkflowDocument, builtInWidgetLooks } from '@dinkster/core'
 import { historicalSchemas as schemas } from './historical-schemas.js'
 import { buildScene, REROUTE_SOCKET_OFFSET, type Scene } from '../src/scene.js'
 import { hitTest, hitTestReroute, hitTestRerouteRevealZone, REROUTE_HIT_RADIUS, REROUTE_REVEAL_RADIUS, REROUTE_SOCKET_HIT_RADIUS } from '../src/hit.js'
@@ -12,7 +12,7 @@ import { defaultTokens } from '../src/tokens.js'
 import type { TextMeasurer, WidgetMeasure } from '../src/layout.js'
 
 const measure: TextMeasurer = (text) => text.length * 6
-const widgetMeasure: WidgetMeasure = () => ({ viewId: 'core.line', rows: 1 })
+const widgetMeasure: WidgetMeasure = Object.assign(() => ({ viewId: 'core.line', rows: 1 }), { representations: builtInWidgetLooks })
 
 const port = (node: string, portId: string) => ({ node: asNodeId(node), port: asPortId(portId) })
 const rr = (id: string) => ({ reroute: asRerouteId(id) })

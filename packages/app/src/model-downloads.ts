@@ -21,7 +21,7 @@ export interface ModelDownloadTask {
   readonly queued: boolean
 }
 
-type Connection = Pick<DinksterConnection, 'planModelDownload' | 'startModelDownload' | 'fetchModelDownloads' | 'fetchModelDownload' | 'cancelModelDownload'> & Partial<Pick<DinksterConnection, 'onModelDownloadsChanged'>>
+type Connection = ({ readonly api: { readonly models: Pick<DinksterConnection["api"]["models"], "planDownload" | "startDownload" | "downloads" | "downloadJob" | "cancelDownload"> } }) & Partial<Pick<DinksterConnection, 'onModelDownloadsChanged'>>
 const keyOf = (requirement: ModelDownloadRequirement): string => JSON.stringify([requirement.name, requirement.kind, requirement.asset?.digest])
 const active = (job: ModelDownloadJob): boolean => !['completed', 'cancelled', 'failed'].includes(job.status)
 
@@ -88,7 +88,7 @@ export class ModelDownloadsController {
   }
 
   private async discover(): Promise<readonly ModelDownloadJob[]> {
-    const { jobs } = await this.connection.fetchModelDownloads(this.observation.signal)
+    const { jobs } = await this.connection.api.models.downloads(this.observation.signal)
     this.hasActiveRemoteJobs = jobs.some(active)
     if (!this.disposed) this.onJobs?.(jobs)
     return jobs
@@ -218,7 +218,7 @@ export class ModelDownloadsController {
       if (this.disposed || this.row(requirement) !== pending) return
       try {
         if (row.job && active(row.job)) {
-          const job = await this.connection.fetchModelDownload(row.job.jobId, this.observation.signal)
+          const job = await this.connection.api.models.downloadJob(row.job.jobId, this.observation.signal)
           if (job && !this.matches(job, requirement)) throw new Error('Model job no longer matches the captured project and requirement')
           this.update(pending, { requirement: row.requirement, pending: false,
             ...(row.source === undefined ? {} : { source: row.source }),
@@ -235,7 +235,7 @@ export class ModelDownloadsController {
         if (job) this.update(pending, { ...base, job })
         else {
           if (this.row(requirement) !== pending) return
-          const plan = await this.connection.planModelDownload(requirement, this.observation.signal, row.source || undefined, location)
+          const plan = await this.connection.api.models.planDownload(requirement, this.observation.signal, row.source || undefined, location)
           if (plan.status === 'consent-required' && !this.matches(plan, requirement))
             throw new Error('Model plan does not match the captured project and requirement')
           const completed = plan.status === 'local' ? [...jobs].reverse().find((job) => this.matches(job, requirement) && job.status === 'completed') : undefined
@@ -285,7 +285,7 @@ export class ModelDownloadsController {
         this.starting.set(pending, start)
         if (!this.update(queued, pending)) { this.starting.delete(pending); continue }
         try {
-          const job = await this.connection.startModelDownload(plan.planId, this.observation.signal)
+          const job = await this.connection.api.models.startDownload(plan.planId, this.observation.signal)
           if (!this.matches(job, queued.requirement)) throw new Error('Model job does not match the captured project and requirement')
           running.push(job)
           this.update(pending, { requirement: queued.requirement, pending: false, job,
@@ -323,7 +323,7 @@ export class ModelDownloadsController {
     const pending = { ...row, pending: true }
     if (!this.update(row, pending)) return
     try {
-      const job = await this.connection.cancelModelDownload(row.job.jobId, this.observation.signal)
+      const job = await this.connection.api.models.cancelDownload(row.job.jobId, this.observation.signal)
       if (!this.matches(job, requirement)) throw new Error('Model job no longer matches the captured project and requirement')
       this.update(pending, { ...row, pending: false, job })
     } catch (error) {

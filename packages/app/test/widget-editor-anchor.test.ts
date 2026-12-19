@@ -37,6 +37,7 @@ function editorState(overrides: Partial<WidgetEditorState> = {}): WidgetEditorSt
     target: { kind: 'input', nodeId: 'n0', valueKey: 'files' },
     label: 'Files',
     spec: assetSpec,
+    ...('spec' in overrides ? {} : { filePicker: true as const }),
     declaredType: assetType,
     multiline: false,
     rect: { x: 0, y: 0, width: 100, height: 24 },
@@ -178,6 +179,10 @@ describe('widgetEditorAnchorAlive', () => {
     const ed = editorState({ spec, declaredType: type, multiline: true })
     const nodes = [node([widgetRow({ spec, type } as never)])]
     expect(widgetEditorAnchorAlive(ed, nodes, 't0', 'g0', undefined, false)).toBe(true)
+    const answered: WidgetSpec = { ...spec, completionSources: [{ opening: '<', prefix: '<', suffix: '>', detail: '',
+      items: [{ value: 'Image 1', label: 'Image 1', insertText: 'Image 1', detail: '', kind: 'identifier' }] }] }
+    expect(widgetEditorAnchorAlive(ed, [node([widgetRow({ spec: answered, type })])], 't0', 'g0', undefined, false)).toBe(true)
+    expect(widgetEditorAnchorAlive(ed, [node([widgetRow({ spec: { ...answered, options: { multiline: false } }, type })])], 't0', 'g0', undefined, false)).toBe(false)
   })
 
   it('closes when a registry change flips the multi-select decision', () => {

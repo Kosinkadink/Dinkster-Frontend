@@ -6,7 +6,7 @@ async function installRoutes(page: Page): Promise<void> {
   await page.route('/supervisor/status', (route) => route.fulfill({ status: 502, body: 'isolated proof' }))
   await page.route('/system_stats', (route) => route.fulfill({ json: { system: { os: 'e2e' }, devices: [] } }))
   await page.route('/api/diagnostics*', (route) => route.fulfill({ json: { diagnostics: [] } }))
-  await page.route('/api/nodes*', (route) => route.fulfill({ json: { schemaVersion: 1, epoch: 1, dinkster: { version: 'proof', schemaWire: 2 }, nodes: {} } }))
+  await page.route('/api/nodes*', (route) => route.fulfill({ json: { schemaVersion: 1, epoch: 1, dinkster: { uploadLimits: null, version: 'proof', schemaWire: 2 }, nodes: {} } }))
   const mounts = [
     { id: 'comfy-input', mode: 'readwrite', state: 'ready', kind: 'media/image' },
     { id: 'comfy-output', mode: 'read', state: 'ready', kind: 'media/image' },
@@ -18,7 +18,7 @@ async function installRoutes(page: Page): Promise<void> {
     settings: { version: 1, downloadLocation: null, locations: [{ id: 'models', path: '/models', mode: 'read', visibility: 'always-on' }] }, revision: '1', project: 'default',
     changesAllowed: false, restartRequired: false, pendingRemovals: [],
   } }))
-  await page.route('**/api/mounts', (route) => route.fulfill({ json: { mounts, importMount: 'comfy-input' } }))
+  await page.route('**/api/mounts', (route) => route.fulfill({ json: { mountChangesAllowed: false, mounts, importMount: 'comfy-input' } }))
   await page.route('**/api/mounts/locations', (route) => {
     const locations = mounts.map((mount) => ({ ...mount, path: `/fixture/${mount.id}` }))
     return route.fulfill({ json: { mounts: locations, activeMounts: locations, importMount: 'comfy-input' } })

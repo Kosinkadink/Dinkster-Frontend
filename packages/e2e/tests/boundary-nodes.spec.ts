@@ -185,27 +185,29 @@ test('dragging a panel persists ONE view.moveBoundaryNode; undo/redo round-trips
   await drag(page, start, { x: start.x + 120, y: start.y + 60 })
 
   const expected = { x: before.x + 120, y: before.y + 60 }
-  const moved = await activeDoc(page)
   const savedBoundary = {
-    inputs: { position: expected },
-    outputs: { position: { x: outputsBefore.x, y: outputsBefore.y } },
+    inputs: { position: expected, width: before.layout.width },
+    outputs: { position: { x: outputsBefore.x, y: outputsBefore.y }, width: outputsBefore.layout.width },
   }
-  expect(moved.view.graphs['sub']!.boundary).toEqual(savedBoundary)
-  const movedPanel = (await boundaryNodes(page)).find((b) => b.side === 'inputs')!
-  expect({ x: movedPanel.x, y: movedPanel.y }).toEqual(expected)
+  await expect.poll(async () => (await activeDoc(page)).view.graphs['sub']!.boundary).toEqual(savedBoundary)
+  await expect.poll(async () => {
+    const panel = (await boundaryNodes(page)).find((b) => b.side === 'inputs')!
+    return { x: panel.x, y: panel.y }
+  }).toEqual(expected)
   // Pure view state: the boundary definition itself is untouched.
+  const moved = await activeDoc(page)
   expect(moved.graphs['sub']!.nodes['n1']).toBeDefined()
 
   // ONE undo returns to the derived default placement.
   await page.keyboard.press('Control+z')
-  const undone = await activeDoc(page)
-  expect(undone.view.graphs['sub']!.boundary).toBeUndefined()
-  const undonePanel = (await boundaryNodes(page)).find((b) => b.side === 'inputs')!
-  expect({ x: undonePanel.x, y: undonePanel.y }).toEqual({ x: before.x, y: before.y })
+  await expect.poll(async () => (await activeDoc(page)).view.graphs['sub']!.boundary).toBeUndefined()
+  await expect.poll(async () => {
+    const panel = (await boundaryNodes(page)).find((b) => b.side === 'inputs')!
+    return { x: panel.x, y: panel.y }
+  }).toEqual({ x: before.x, y: before.y })
 
   await page.keyboard.press('Control+Shift+z')
-  const redone = await activeDoc(page)
-  expect(redone.view.graphs['sub']!.boundary).toEqual(savedBoundary)
+  await expect.poll(async () => (await activeDoc(page)).view.graphs['sub']!.boundary).toEqual(savedBoundary)
 })
 
 test('double-clicking boundary row labels renames input and output ports', async ({ page }) => {
@@ -226,6 +228,26 @@ test('double-clicking boundary row labels renames input and output ports', async
       return item !== undefined && 'displayName' in item ? item.displayName : undefined
     }, { side, id })).toBe(name)
   }
+
+  // Escape, a canvas press, and leaving the definition each close the prompt without renaming.
+  const input = page.getByTestId('boundary-prompt-input')
+  const open = async () => {
+    const point = await boundaryRowPoint(page, 'inputs', 'source')
+    await page.mouse.dblclick(point.x, point.y)
+    await expect(input).toBeVisible()
+    await input.fill('Cancelled name')
+  }
+  await open()
+  await input.press('Escape')
+  await expect(input).toHaveCount(0)
+  await open()
+  const outputs = await boundaryHeaderPoint(page, 'outputs')
+  await page.mouse.click(outputs.x, outputs.y)
+  await expect(input).toHaveCount(0)
+  await open()
+  await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.graphStack.set(['g0']))
+  await expect(input).toHaveCount(0)
+
   const doc = await activeDoc(page)
   const graph = doc.graphs.sub! as unknown as { boundary: Boundary }
   expect(boundaryItems(graph.boundary, 'inputs')[0]).toMatchObject({ id: 'source', displayName: 'Source Image' })

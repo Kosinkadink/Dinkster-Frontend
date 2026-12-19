@@ -12,15 +12,17 @@ async function openProjects(page: Page): Promise<void> {
   await page.evaluate(async () => {
     const componentPath = '/src/projects-page/ProjectsPage.tsx'
     const rendererPath = '/@id/solid-js/web'
+    const stringsPath = '/src/product-strings.tsx'
     const { ProjectsView, processSource } = await import(componentPath)
     const { render } = await import(rendererPath)
+    const { AppProductStringsProvider } = await import(stringsPath)
     const connection = window.__dinksterTest!.app.backends.get()[0]!.connection
-    const status = await connection.accountStatus() as AccountStatus
+    const status = await connection.api.identity.account() as AccountStatus
     const host = document.createElement('section')
     host.style.cssText = 'position:fixed;inset:0;z-index:100;background:var(--dinkster-surface-panel)'
     host.dataset['testid'] = 'projects-fixture'
     document.body.append(host)
-    render(() => ProjectsView({
+    render(() => AppProductStringsProvider({ get children() { return ProjectsView({
       source: {
         ...processSource(connection),
         installations: async () => ({ all: [{ root: '/studio', engine: 'main', name: 'Studio' }] }),
@@ -39,7 +41,7 @@ async function openProjects(page: Page): Promise<void> {
       accountConnection: status.available ? connection : undefined,
       onSignIn: () => { host.dataset['signInRequested'] = 'true' },
       onOpenWindow: (id: string) => { host.dataset['opened'] = id },
-    }), host)
+    }) } }), host)
   })
   await expect(page.getByTestId('projects-content')).toBeVisible()
 }

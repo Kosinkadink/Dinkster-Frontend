@@ -40,19 +40,19 @@ function fixture(value: Json, tap = false, peeked?: ValuePeekResult) {
         fingerprint: peeked?.available ? peeked.descriptor.fingerprint : 'curve', bytes: new TextEncoder().encode(JSON.stringify(value)).buffer }
     },
   }
-  const connection = { values: () => values, fetchAssetBytes: async () => {
+  const connection = { values: () => values, principalGeneration: { get: () => 0 }, fetchAssetBlob: async () => {
     await pause
-    return new Uint8Array([2, 4, 6]).buffer
+    return new Blob([new Uint8Array([2, 4, 6])])
   } }
   const app = { registryForTab: () => ({ resolve: () => schema }),
     backendForTab: () => ({ id: 'owner', protocol: 'dinkster', connection }),
     executionForTab: () => ({ key: 'owner:job', ref: { connection: 'owner', prompt: 'job' }, status: 'completed',
       artifact, nodes: { runtime: { state: 'completed' } }, outputs: {} }),
-    compileTabCached: () => ({ ok: true, artifact: live }),
+    compilePreviews: { compileTabCached: () => ({ ok: true, artifact: live }) },
     compileTab: () => ({ ok: true, artifact: live }),
   } as unknown as AppState
   const tab = { store, graphStack: { get: () => ['g0'] }, instancePath: { get: () => [] } } as unknown as Tab
-  return { app, tab, at: { graphId: 'g0', nodeId: 'n1', inputId: 'input' },
+  return { app, tab, at: { graphId: 'g0', instancePath: [], nodeId: 'n1', inputId: 'input' },
     stale: () => { live = { ...artifact, prompt: { runtime: { class_type: schema.type, inputs: { input: 99 } } } } },
     pause: () => { pause = new Promise<void>((resolve) => { finish = resolve }) }, finish: () => finish!() }
 }
@@ -75,7 +75,7 @@ it('does not publish a curve rendition when rewired while the read was pending',
 })
 
 it('opens the complete generated video timeline at rendition pixel size, but leaves a shortened rendition as a still', async () => {
-  let duration = 2
+  let duration = 2.024
   vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => {})
   vi.spyOn(HTMLMediaElement.prototype, 'src', 'set').mockImplementation(function (this: HTMLVideoElement) {
     Object.defineProperties(this, { videoWidth: { value: 640 }, videoHeight: { value: 360 }, duration: { value: duration } })

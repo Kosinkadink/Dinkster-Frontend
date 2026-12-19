@@ -1,4 +1,5 @@
 import { ProductScrollbar } from '@dinkster/ui'
+import { markdownKind } from '@dinkster/widgets'
 import { createMemo, createSignal, onCleanup, Show, type Component } from 'solid-js'
 import { Check, Eye, Pencil, X } from 'lucide-solid'
 import { ProductButton, ProductTextArea } from '../ProductControls.js'
@@ -30,8 +31,8 @@ const MarkdownImplementation: Component<WidgetEditorImplementationProps> = (prop
   props.editor.bindClickAway?.(props.close)
   onCleanup(() => props.editor.bindClickAway?.(undefined))
 
-  return <div ref={props.bindPopover} class="widget-editor floating-surface widget-editor-popover markdown-editor" data-testid="markdown-editor" data-editor-surface="popover" role="dialog" aria-label={`Edit ${ed.label} MARKDOWN`}>
-    <props.header type="MARKDOWN" />
+  return <div ref={props.bindPopover} class="widget-editor floating-surface widget-editor-popover markdown-editor" data-testid="markdown-editor" data-editor-surface="popover" role="dialog" aria-label={message('widgetEditor.editTyped', { label: ed.label, type: markdownKind.type })}>
+    <props.header type={markdownKind.type} />
     <Show when={editing()} fallback={
       <><div class="markdown-editor-preview" role="region" aria-label={message('markdownWidget.preview')} tabIndex={0} onDblClick={edit} ref={(el) => queueMicrotask(() => el.focus())}>
         <Markdown blocks={blocks()} />

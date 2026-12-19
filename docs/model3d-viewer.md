@@ -106,7 +106,6 @@ the scene it served.
 jsdom has no WebGL: unit tests inject a fake poster renderer through the
 `renderModel3dPoster` loader dependency rather than importing the real
 viewer module. Real poster and orbit rendering run in Chromium through the
-isolated `e2e/tests/model3d-preview-proof.spec.ts`
-(`playwright.model3d-proof.config.ts`), which mocks every backend route and
+isolated `e2e/tests/model3d-preview-proof.spec.ts`, which mocks every backend route and
 serves a generated single-triangle GLB plus a generated four-gaussian
 binary 3DGS PLY.

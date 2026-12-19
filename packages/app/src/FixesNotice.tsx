@@ -7,7 +7,9 @@ import {
 } from '@dinkster/ui'
 import type { Adjustment, AdjustmentNotice, AppState, Tab } from './app-state.js'
 import { adjustmentNoticeStatus } from './adjustment-replay.js'
+import { WORKFLOW_PRIORITY_READERS } from './workflow-thread.js'
 import { WorkflowViewWorker } from './workflow-view-worker.js'
+import { usedSchemasForDocument } from './workflow-worker-snapshot.js'
 import { useAppMessage } from './locale.js'
 import { useSignal } from './solid-adapter.js'
 
@@ -40,40 +42,88 @@ export function useFixesNoticeStrings(): () => FixesNoticeStrings {
 export function FixesNotice(props: { app: AppState; tab: Tab }) {
   const message = useAppMessage()
   const strings = useFixesNoticeStrings()
-  const notices = useSignal(props.app.adjustmentNotices)
-  const document = createMemo(() => useSignal(props.tab.store.document))
+  const notices = useSignal(props.app.adjustments.adjustmentNotices)
   const notice = () => notices().get(props.tab.id)
-  const registry = createMemo(() => useSignal(props.app.backendForTab(props.tab).registry))
+  const shownNotice = createMemo(() => {
+    const current = notice()
+    return current === undefined || current.dismissed ? undefined : current
+  })
+  const isShown = createMemo(() => shownNotice() !== undefined)
+  const document = createMemo(() => isShown() ? useSignal(props.tab.store.document) : undefined)
+  const registry = createMemo(() => isShown() ? useSignal(props.app.backendForTab(props.tab).registry) : undefined)
   const extensionRevision = useSignal(props.app.extensionRevision)
+  const emptySchemaState = {
+    schemas: new Map<string, NodeSchema>(),
+    editorRoles: new Map<string, NodeSchema>(),
+    schemasAvailable: false,
+    typeAcceptance: undefined as ReturnType<NonNullable<import('@dinkster/core').SchemaResolver['typeAcceptance']>>,
+  }
+  const collectRecordTypes = (current: AdjustmentNotice): ReadonlySet<string> => {
+    const found = new Set<string>()
+    const visit = (value: unknown): void => {
+      if (value === null || typeof value !== 'object') return
+      if (Array.isArray(value)) {
+        for (const item of value) visit(item)
+        return
+      }
+      const record = value as Record<string, unknown>
+      if (typeof record['type'] === 'string' && !record['type'].startsWith('#')) found.add(record['type'])
+      for (const child of Object.values(record)) visit(child)
+    }
+    for (const entry of current.records) {
+      visit(entry.forward)
+      visit(entry.inverse)
+    }
+    if (current.undone !== undefined) visit(current.undone.redo)
+    return found
+  }
   const schemas = createMemo(() => {
+    const current = shownNotice()
+    if (current === undefined) return emptySchemaState
     extensionRevision()
-    const backend = registry()()
+    const doc = document()?.() ?? props.tab.store.doc
+    const backend = registry()?.()
     const virtual = [...props.app.virtualNodeKinds.values()].map((kind) => kind.schema)
-    const merged = new Map([...backend?.schemas ?? [], ...[...props.app.virtualNodeKinds].map(([id, kind]) => [id, kind.schema] as const)])
     const editorRoles = new Map<string, NodeSchema>()
-    for (const schema of merged.values()) {
+    for (const schema of virtual) {
       if (schema.editorRole === undefined || editorRoles.has(schema.editorRole)) continue
       const resolved = schemaForEditorRole(virtual, schema.editorRole) ?? backend?.resolve.forEditorRole?.(schema.editorRole)
       if (resolved !== undefined) editorRoles.set(schema.editorRole, resolved)
     }
-    return { schemas: merged, editorRoles }
+    const used = usedSchemasForDocument(
+      doc,
+      (type) => props.app.virtualNodeSchema(type) ?? backend?.schemas.get(type),
+      collectRecordTypes(current),
+      editorRoles.values(),
+    )
+    return {
+      schemas: used,
+      authoritativeSchemas: backend !== undefined,
+      editorRoles,
+      schemasAvailable: backend !== undefined,
+      typeAcceptance: backend?.resolve.typeAcceptance?.(),
+    }
   })
   const [tick, setTick] = createSignal(0)
   const worker = new WorkflowViewWorker(
-    () => new Worker(new URL('./adjustment-notice-worker-entry.ts', import.meta.url), { type: 'module' }),
-    adjustmentNoticeStatus, () => setTick((tick) => tick + 1))
+    undefined,
+    adjustmentNoticeStatus, () => setTick((tick) => tick + 1), {
+      ...(props.app.workflowThreads === undefined ? {} : {
+        thread: { pool: props.app.workflowThreads, kind: 'adjustmentNotice', priority: WORKFLOW_PRIORITY_READERS, keepAllProvidedSchemas: true },
+      }),
+    })
   onCleanup(() => worker.dispose())
   let previousNotice: AdjustmentNotice | undefined
   let noticeGeneration = 0
   const state = createMemo(() => {
+    const current = shownNotice()
+    if (current === undefined) { worker.dispose(); return undefined }
     tick()
-    const current = notice()
-    if (current === undefined || current.dismissed) { worker.dispose(); return undefined }
+    const doc = document()?.() ?? props.tab.store.doc
     if (previousNotice !== current) { previousNotice = current; noticeGeneration++ }
     const result = worker.snapshot('notice', {
-      document: document()(), history: props.tab.store.historySnapshot(), notice: current, revision: props.tab.store.revision,
-      ...schemas(), schemasAvailable: registry()() !== undefined,
-      typeAcceptance: registry()()?.resolve.typeAcceptance?.(),
+      document: doc, history: props.tab.store.historySnapshot(), notice: current, revision: props.tab.store.revision,
+      ...schemas(),
     }, `${props.tab.id}:${noticeGeneration}:${props.tab.store.revision}`)
     return { state: result.result ?? 'ready', pending: result.pending || result.result === undefined }
   })
@@ -112,9 +162,9 @@ export function FixesNotice(props: { app: AppState; tab: Tab }) {
             strings={notice()!.undone?.kept ? { ...strings(), undone: message('fixesNotice.undoneKept', { count: notice()!.undone!.kept }) } : strings()}
             reviewOpen={notice()!.reopened === true}
             onChoose={choose}
-            onUndo={() => props.app.undoAdjustments(props.tab.id)}
-            onRedo={() => props.app.redoAdjustments(props.tab.id)}
-            onDismiss={() => props.app.dismissAdjustmentNotice(props.tab.id)}
+            onUndo={() => props.app.adjustments.undoAdjustments(props.tab.id)}
+            onRedo={() => props.app.adjustments.redoAdjustments(props.tab.id)}
+            onDismiss={() => props.app.adjustments.dismissAdjustmentNotice(props.tab.id)}
             onSettings={() => props.app.openSettings({ category: 'automaticFixes', id: 'execution.reviewUpgrades' })}
           />
         </div>

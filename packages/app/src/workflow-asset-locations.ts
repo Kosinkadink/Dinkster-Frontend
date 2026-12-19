@@ -1,10 +1,11 @@
-import { asNodeId, buildGraphConnectivity, documentNodeResolver, effectiveOccurrenceTopology, effectiveWidgetDefault, elabInputsOf, elaborateInterface, isAssetWidgetInput, occurrenceDynamicView, occurrenceKey, readWhenUnset, subgraphDefIdOf, valueKeyOf, type AssetRef, type ElaborateOptions, type Json, type LinkId, type SchemaResolver, type WorkflowDocument } from '@dinkster/core'
+import { asNodeId, buildGraphConnectivity, documentNodeResolver, effectiveOccurrenceTopology, effectiveWidgetDefault, elabInputsOf, elaborateInterface, occurrenceDynamicView, occurrenceKey, readWhenUnset, subgraphDefIdOf, valueKeyOf, widgetValueOf, type AssetRef, type ElaborateOptions, type Json, type LinkId, type SchemaResolver, type WorkflowDocument } from '@dinkster/core'
 import type { LookupAnswerState, NodeSchema } from '@dinkster/core'
 import { lookupArgsJson, type LookupEntry } from '@dinkster/client'
 
 export interface WorkflowDependenciesInput {
   readonly document: WorkflowDocument
   readonly schemas: ReadonlyMap<string, NodeSchema>
+  readonly authoritativeSchemas?: boolean
   readonly typeDisplayNames: SchemaResolver['typeDisplayNames']
   readonly typeAcceptance: ReturnType<NonNullable<SchemaResolver['typeAcceptance']>>
   readonly lookupEntries: ReadonlyMap<string, LookupEntry>
@@ -130,7 +131,7 @@ function workflowNamedAssetOccurrences(
         const widget = item.spec.widget
         const input = valueKeyOf(item)
         if (item.apiName === undefined || item.spec.sent === false || connected.isInputConnected(input) ||
-            !isAssetWidgetInput(item.spec) || widget?.selection === true || widget?.place === true || widget === undefined) return []
+            widgetValueOf(item.spec.widget) !== 'file' || widget?.selection === true || widget?.place === true || widget === undefined) return []
         const value = item.derivedValue ?? node.values[input] ?? item.automatic?.value ?? effectiveWidgetDefault(widget)
         const asset = isAssetRef(value) ? value : undefined
         const name = asset?.name ?? value

@@ -52,7 +52,7 @@ async function installMockBackend(page: Page, requests: Request[]): Promise<void
   await page.route('**/api/nodes*', (route) => void route.fulfill({ json: {
     schemaVersion: 1,
     epoch: 1,
-    dinkster: { version: 'test', schemaWire: 2 },
+    dinkster: { uploadLimits: null, version: 'test', schemaWire: 2 },
     nodes: {},
   } }))
   await page.route('**/api/mounts**', async (route) => {
@@ -64,7 +64,7 @@ async function installMockBackend(page: Page, requests: Request[]): Promise<void
       // once said 'readonly', which let the frontend ship a decoder that
       // silently hid every real read mount - the fixture must speak the
       // server vocabulary, never the frontend's guess.
-      await route.fulfill({ json: { mounts: [
+      await route.fulfill({ json: { mountChangesAllowed: false, mounts: [
         { id: 'input', mode: 'read', state: 'ready' },
         { id: 'shared', mode: 'readwrite', state: 'ready' },
         { id: 'indexing', mode: 'read', state: 'scanning' },
@@ -169,7 +169,7 @@ test.beforeEach(async ({ page }) => {
   await waitForWorkspaceReady(page)
   await page.evaluate(() => localStorage.setItem('dinkster.assetBrowser.view.v1', 'list'))
   await page.getByTestId('status-connection').click()
-  await page.getByRole('button', { name: 'Add backend', exact: true }).click()
+  await page.getByRole('button', { name: 'Add machine', exact: true }).click()
   await page.getByTestId('backend-url-input').fill(MOCK)
   await page.getByTestId('backend-add').click()
   await selectProductOption(page, page.getByTestId('tab-target'), MOCK)

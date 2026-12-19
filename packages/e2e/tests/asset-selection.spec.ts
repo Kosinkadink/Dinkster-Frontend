@@ -8,7 +8,7 @@ test('asset chooser gaps and preview resize and remember their sizes across wind
   await page.route(/\/api\/assets\/blake3[^/]+(?:\/thumbnail)?(?:\?.*)?$/, (route) => route.fulfill({
     contentType: 'image/png', path: new URL('../fixtures/media-overlay/with_metadata.png', import.meta.url).pathname,
   }))
-  await page.route('/api/mounts', (route) => route.fulfill({ json: { mounts: [
+  await page.route('/api/mounts', (route) => route.fulfill({ json: { mountChangesAllowed: false, mounts: [
     { id: 'pictures', mode: 'read', state: 'ready', kind: 'media/image' },
   ] } }))
   await page.route(/\/api\/mounts\/(?:pictures\/)?entries/, (route) => route.fulfill({ json: { entries: [
@@ -16,7 +16,7 @@ test('asset chooser gaps and preview resize and remember their sizes across wind
       size: 42, mediaType: 'image/png', kind: 'media/image' },
   ] } }))
   await page.route('/api/nodes*', (route) => route.fulfill({ json: {
-    schemaVersion: 1, epoch: 1, dinkster: { version: 'asset-widths', schemaWire: 2 },
+    schemaVersion: 1, epoch: 1, dinkster: { uploadLimits: null, version: 'asset-widths', schemaWire: 2 },
     nodes: Object.fromEntries(['ImageFile', 'AudioFile', 'ModelFile'].map((type) => [type, { schemaVersion: 2, displayName: type, body: [
       { kind: 'input', id: 'file', type: { kind: 'concrete', types: ['ASSET'] },
         widget: { type: 'ASSET', kind: type === 'ModelFile' ? 'model/checkpoint' : type === 'ImageFile' ? 'media/image' : 'media/audio',
@@ -186,7 +186,7 @@ test('asset chooser gaps and preview resize and remember their sizes across wind
 test('node-opened asset lists keep screen size at every canvas zoom', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 1000 })
   await page.route(/\/api\//, (route) => route.fulfill({ status: 503 }))
-  await page.route('/api/mounts', (route) => route.fulfill({ json: { mounts: [
+  await page.route('/api/mounts', (route) => route.fulfill({ json: { mountChangesAllowed: false, mounts: [
     { id: 'pictures', mode: 'read', state: 'ready', kind: 'media/image' },
   ] } }))
   await page.route(/\/api\/mounts\/(?:pictures\/)?entries/, (route) => route.fulfill({ json: { entries: [
@@ -194,7 +194,7 @@ test('node-opened asset lists keep screen size at every canvas zoom', async ({ p
       size: 42, mediaType: 'image/png', kind: 'media/image' },
   ] } }))
   await page.route('/api/nodes*', (route) => route.fulfill({ json: {
-    schemaVersion: 1, epoch: 1, dinkster: { version: 'screen-size-lists', schemaWire: 2, mergeableTypes: ['IMAGE'] },
+    schemaVersion: 1, epoch: 1, dinkster: { uploadLimits: null, version: 'screen-size-lists', schemaWire: 2, mergeableTypes: ['IMAGE'] },
     nodes: { LoadImage: { schemaVersion: 2, displayName: 'Load Image', body: [
       // The engine's Load Image: its pin carries IMAGE, which is mergeable, but the field stores one file.
       { kind: 'input', id: 'image', type: { kind: 'union', types: ['ASSET', 'IMAGE'] },
@@ -276,12 +276,12 @@ test('refused file notes retain specific reasons and keep Details usable on narr
   await page.setViewportSize({ width: 1440, height: 900 })
   let knownReason = true
   await page.route(/\/api\//, (route) => route.fulfill({ status: 503 }))
-  await page.route('/api/mounts', (route) => route.fulfill({ json: { mounts: [] } }))
-  await page.route('/api/assets/media*', (route) => route.fulfill({ status: 400,
-    json: knownReason ? { message: 'Unsupported image' } : {},
+  await page.route('/api/mounts', (route) => route.fulfill({ json: { mountChangesAllowed: false, mounts: [] } }))
+  await page.route('/api/assets/media*', (route) => route.fulfill({ status: 415,
+    json: knownReason ? { error: 'unsupported-media', message: 'uploaded bytes are malformed or unsupported' } : {},
   }))
   await page.route('/api/nodes*', (route) => route.fulfill({ json: {
-    schemaVersion: 1, epoch: 1, dinkster: { version: 'file-note-reasons', schemaWire: 2 },
+    schemaVersion: 1, epoch: 1, dinkster: { uploadLimits: null, version: 'file-note-reasons', schemaWire: 2 },
     nodes: { File: { schemaVersion: 2, displayName: 'File', body: [
       { kind: 'input', id: 'file', type: { kind: 'concrete', types: ['ASSET'] },
         widget: { type: 'ASSET', kind: 'media/image', accept: ['image/png'], allowUpload: true },
@@ -331,7 +331,7 @@ test('refused file notes retain specific reasons and keep Details usable on narr
     await page.screenshot({ path: testInfo.outputPath(`note-${width}.png`) })
     await details.click()
     await expect(popup).toContainText('File not added')
-    await expect(popup).toContainText('Unsupported image')
+    await expect(popup).toContainText('The file refused.png is malformed or unsupported.')
     await expect(popup).not.toContainText('The action could not be completed.')
     await page.screenshot({ path: testInfo.outputPath(`details-${width}.png`) })
     await page.keyboard.press('Escape')
@@ -362,16 +362,16 @@ test('file picker distinguishes empty folders, failed lists and selected-file fa
   } }))
   await page.route('/api/mounts', (route) => {
     mountRequests++
-    return mountsFail ? route.fulfill({ status: 503 }) : route.fulfill({ json: { mounts: listedMount ? [mount] : [] } })
+    return mountsFail ? route.fulfill({ status: 503 }) : route.fulfill({ json: { mountChangesAllowed: false, mounts: listedMount ? [mount] : [] } })
   })
   await page.route('/api/assets/catalog*', (route) => route.fulfill({ json: { assets: [] } }))
   await page.route('/api/assets/availability*', (route) => route.fulfill({ json: { statuses: [] } }))
   await page.route('/api/assets/blake3%3A*', (route) => previewFails
     ? route.fulfill({ status: 503 }) : route.fulfill({ status: 404 }))
-  await page.route('**/api/mounts/*/entries*', (route) => entriesFail
+  await page.route('/api/mounts/entries?*', (route) => entriesFail
     ? route.fulfill({ status: 503 }) : route.fulfill({ json: { entries: [] } }))
   await page.route('/api/nodes*', (route) => route.fulfill({ json: {
-    schemaVersion: 1, epoch: 1, dinkster: { version: 'picker-folder-messages', schemaWire: 2 },
+    schemaVersion: 1, epoch: 1, dinkster: { uploadLimits: null, version: 'picker-folder-messages', schemaWire: 2 },
     nodes: Object.fromEntries(kinds.map((kind) => [kind, { schemaVersion: 2, displayName: 'File', body: [
       { kind: 'input', id: 'file', type: { kind: 'concrete', types: ['ASSET'] },
         widget: { type: 'ASSET', kind, accept: [], ...(!kind.startsWith('model/') ? { allowUpload: true } : {}) },
@@ -428,7 +428,7 @@ test('file picker distinguishes empty folders, failed lists and selected-file fa
     mountsFail = true
     previewFails = true
     await page.evaluate(() => (window.__dinksterTest!.app.backends.get()[0]!.connection as DinksterConnection).disconnect())
-    await expect(editor.locator('.asset-chooser-files').getByRole('status')).toHaveText('The backend is not connected.')
+    await expect(editor.locator('.asset-chooser-files').getByRole('status')).toHaveText('The engine is not connected.')
     await expect(editor.getByRole('alert')).toHaveCount(0)
     await expect(editor.getByTestId('asset-upload-trigger')).toHaveCount(0)
     await expect(editor).not.toContainText('Could not load')
@@ -443,7 +443,10 @@ test('file picker distinguishes empty folders, failed lists and selected-file fa
     entriesFail = true
     await open()
     editor = page.getByTestId('asset-editor')
-    await expect(editor.getByRole('alert')).toHaveText('Could not load files. Retry')
+    await expect(editor.getByRole('alert').locator('[data-message-copy]')).toContainText('Could not load files.')
+    await expect(editor.getByRole('alert').locator('.dinkster-message-detail')).toHaveText('GET /api/mounts/entries failed: 503')
+    await expect(editor.getByRole('alert').locator('.dinkster-message-detail')).toBeVisible()
+    await expect(editor.getByRole('button', { name: 'Retry', exact: true })).toBeEnabled()
     await expect(editor.getByTestId('asset-upload-trigger')).toBeVisible()
     await page.screenshot({ path: testInfo.outputPath(`list-only-failed-${width}.png`) })
     listedMount = false
@@ -474,7 +477,7 @@ test('native source choices preserve names, cancel, unavailable values and backe
   const queries: string[] = []
   await page.route(/\/api\//, (route) => route.fulfill({ status: 503 }))
   await page.route('/api/nodes*', (route) => route.fulfill({ json: {
-    schemaVersion: 1, epoch: 1, dinkster: { version: 'source-choice-contract', schemaWire: 2 },
+    schemaVersion: 1, epoch: 1, dinkster: { uploadLimits: null, version: 'source-choice-contract', schemaWire: 2 },
     nodes: { SourceChoice: { schemaVersion: 2, displayName: 'Source choice', body: [
       { kind: 'input', id: 'source', type: { kind: 'concrete', types: ['COMBO'] }, default: 'old/source', widget: { type: 'ASSET', accept: [], kind: 'directory/dataset', selection: true } },
     ] } },
@@ -557,7 +560,7 @@ test('VAE source picker preserves file identity and rejects closed-editor and st
   let staleFinished = false
   await page.route(/\/api\//, (route) => route.fulfill({ status: 503 }))
   await page.route('/api/nodes*', (route) => route.fulfill({ json: {
-    schemaVersion: 1, epoch: 1, dinkster: { version: 'vae-source-contract', schemaWire: 2 },
+    schemaVersion: 1, epoch: 1, dinkster: { uploadLimits: null, version: 'vae-source-contract', schemaWire: 2 },
     nodes: { VaeSource: { schemaVersion: 2, displayName: 'VAE source', body: [
       { kind: 'input', id: 'source', type: { kind: 'union', types: ['COMBO', 'ASSET'] }, widget: { type: 'ASSET', accept: [], kind: 'model/vae', selection: true } },
     ] } },

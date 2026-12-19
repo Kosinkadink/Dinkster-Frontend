@@ -16,9 +16,8 @@ import {
   getCollabSession,
   listCollabSessions,
   renameCollabSession,
-  requestFetch,
-  requestFailure,
-  type FetchLike,
+  bindCollabSessionActor,
+  type CollabRoutes,
 } from '@dinkster/client'
 import { isValidActorId, uuidv4, type CollabConnection, type CollabDocumentKind, type CollabSessionDescriptor } from '@dinkster/core'
 
@@ -79,38 +78,36 @@ export interface CollabTransport {
   ): Promise<CollabSessionDescriptor>
   list(baseUrl: string, scope: string): Promise<readonly CollabSessionDescriptor[]>
   get(baseUrl: string, sessionId: string): Promise<CollabSessionDescriptor | undefined>
-  rename?(baseUrl: string, sessionId: string, title: string): Promise<CollabSessionDescriptor>
+  rename(baseUrl: string, sessionId: string, title: string): Promise<CollabSessionDescriptor>
   /** DELETE the session for every participant. */
   end(baseUrl: string, sessionId: string): Promise<void>
   connect(config: { readonly baseUrl: string; readonly sessionId: string; readonly actorId: string }): CollabConnection
 }
 
-export function httpCollabTransport(): CollabTransport {
+/** Sessions go through each machine's collaboration routes (`connection.api.collab`). */
+export function httpCollabTransport(routesFor: (baseUrl: string) => CollabRoutes): CollabTransport {
   return {
-    bindActor: bindBrowserActor,
-    create: createCollabSession,
-    list: listCollabSessions,
-    get: getCollabSession,
-    rename: renameCollabSession,
-    end: closeCollabSession,
+    bindActor: (baseUrl, sessionId, actorId) => bindBrowserActor(routesFor(baseUrl), sessionId, actorId),
+    create: (baseUrl, args) => createCollabSession(routesFor(baseUrl), args),
+    list: (baseUrl, scope) => listCollabSessions(routesFor(baseUrl), scope),
+    get: (baseUrl, sessionId) => getCollabSession(routesFor(baseUrl), sessionId),
+    rename: (baseUrl, sessionId, title) => renameCollabSession(routesFor(baseUrl), sessionId, title),
+    end: (baseUrl, sessionId) => closeCollabSession(routesFor(baseUrl), sessionId),
     connect: (config) => new CollabHttpConnection(config),
   }
 }
 
 /** Bind before allocating document ids; a collision gets one fresh identity. */
-export async function bindBrowserActor(baseUrl: string, sessionId: string, actorId: string, fetchFn: FetchLike = fetch): Promise<string> {
+export async function bindBrowserActor(routes: CollabRoutes, sessionId: string, actorId: string): Promise<string> {
   for (let attempt = 0; attempt < 2; attempt += 1) {
-    const response = await requestFetch(fetchFn)(`${baseUrl}/api/sessions/${encodeURIComponent(sessionId)}/actors`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ actorId }),
-    })
-    if (response.ok) return actorId
-    const body = await response.clone().json().catch(() => null) as { error?: string } | null
-    if (attempt === 0 && response.status === 409 && body?.error === 'actor-principal-mismatch') {
+    const result = await bindCollabSessionActor(routes, sessionId, actorId)
+    if (result.ok) return actorId
+    if (attempt === 0 && result.mismatch) {
       actorId = uuidv4()
       try { safeStorage()?.setItem(COLLAB_ACTOR_ID_KEY, actorId) } catch { /* Session-only identity. */ }
       continue
     }
-    throw await requestFailure(response)
+    throw result.failure
   }
   throw new Error('Actor binding refused')
 }

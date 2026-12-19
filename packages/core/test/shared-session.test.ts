@@ -23,7 +23,6 @@ import {
   type CollabSessionDescriptor,
   type FetchOpsOutcome,
   type PostOpOutcome,
-  type PutSnapshotOutcome,
   type SessionConflict,
   type SharedDocumentSession,
   type SharedSessionOptions,
@@ -180,19 +179,20 @@ class FakeConnection implements CollabConnection {
   wsAuto = true
   /** One-shot hook awaited at the top of postOp (gating/fault injection). */
   postHook: ((op: CollabClientOp) => Promise<void> | void) | undefined
-  /** Force the next post to answer 409 snapshot-required. */
-  snapshotRequiredOnce = false
+  /** Answer this many next posts with 409 patch-conflict: the patch does not apply here. */
+  diverging = 0
   /** Force every post to answer 406 protocol-unsupported. */
   protocolBroken = false
   /** Answer 422 with this message for an op it returns one for; nothing is stored. */
   refuse: ((op: CollabClientOp) => string | undefined) | undefined
+  /** Answer 403 session-role: this participant may view but not edit. */
+  viewOnly = false
   /** Answer 410 resync-required for fetchOps with after < this value. */
   retentionFloor: number | undefined
 
   readonly postedOps: CollabClientOp[] = []
+  snapshotFetches = 0
   readonly sentPresence: Json[] = []
-  readonly putSnapshots: number[] = []
-  readonly putSnapshotDocuments: WorkflowDocument[] = []
   closed = false
 
   constructor(document: unknown, revision = 0) {
@@ -239,11 +239,15 @@ class FakeConnection implements CollabConnection {
     }
     const dup = this.seen.get(op.opId)
     if (dup) return { kind: 'accepted', op: { ...dup, replayed: true } }
-    if (this.snapshotRequiredOnce) {
-      this.snapshotRequiredOnce = false
-      return { kind: 'snapshot-required' }
+    if (this.diverging > 0) {
+      this.diverging--
+      return { kind: 'diverged', message: 'the patch does not apply' }
     }
     if (op.baseRevision !== this.revision) return { kind: 'stale-base', revision: this.revision }
+    if (this.viewOnly) {
+      return { kind: 'forbidden', diagnostic: { version: 1, type: 'collab.denial', code: 'session-role', status: 403,
+        message: 'session-role', sessionId: this.sessionId, actorId: op.actorId, opId: op.opId } }
+    }
     const refusal = this.refuse?.(op)
     if (refusal !== undefined) return { kind: 'refused', code: 'value-outside-limits', message: refusal }
     const server: CollabServerOp = {
@@ -262,6 +266,7 @@ class FakeConnection implements CollabConnection {
   }
 
   async fetchSnapshot(): Promise<{ readonly revision: number; readonly document: unknown }> {
+    this.snapshotFetches++
     return { revision: this.snapshotRevision, document: this.snapshotDoc }
   }
 
@@ -272,12 +277,9 @@ class FakeConnection implements CollabConnection {
     return { kind: 'ops', ops: this.log.filter((o) => o.revision > after) }
   }
 
-  async putSnapshot(revision: number, document: WorkflowDocument): Promise<PutSnapshotOutcome> {
-    this.putSnapshots.push(revision)
-    this.putSnapshotDocuments.push(document)
-    this.snapshotDoc = document
-    this.snapshotRevision = revision
-    return { kind: 'ok' }
+  /** The server no longer recognizes this opId (folded past its retained tail). */
+  forget(opId: string): void {
+    this.seen.delete(opId)
   }
 
   sendPresence(payload: Json): void {
@@ -286,6 +288,8 @@ class FakeConnection implements CollabConnection {
 
   onEvent(listener: (event: CollabConnectionEvent) => void): () => void {
     this.listeners.add(listener)
+    // Like the real transport: the socket's descriptor frame reaches the first subscriber.
+    if (this.listeners.size === 1) listener({ kind: 'connected', descriptor: this.descriptor() })
     return () => this.listeners.delete(listener)
   }
 
@@ -322,27 +326,6 @@ async function makeShared(
   })
   const ops: SessionOp[] = []
   session.onOp((op) => ops.push(op))
-  return { conn, session, ops, conflicts, errors }
-}
-
-async function makePublishingShared(
-  options: { readonly clock?: () => number; readonly snapshotRandom?: () => number } = {},
-): Promise<Harness> {
-  const conn = new FakeConnection(baseDoc())
-  const conflicts: SessionConflict[] = []
-  const errors: string[] = []
-  const session = await connectSharedSession(conn, coreCommandRegistry(), {
-    actorId: 'actorA',
-    retryDelay: () => tick(),
-    snapshotRandom: options.snapshotRandom ?? (() => 0),
-    ...(options.clock !== undefined && { clock: options.clock }),
-    onConflict: (c) => conflicts.push(c),
-    onError: (m) => errors.push(m),
-    onListenerError: () => {},
-  })
-  const ops: SessionOp[] = []
-  session.onOp((op) => ops.push(op))
-  conn.emit({ kind: 'connected', descriptor: conn.descriptor() })
   return { conn, session, ops, conflicts, errors }
 }
 
@@ -1544,6 +1527,41 @@ describe('shared DocumentSession', () => {
     expect(session.revision).toBe(2)
   })
 
+  it('refuses edits locally once edit right is withdrawn, and the session stays live', async () => {
+    const { conn, session, conflicts, errors } = await makeShared('actorA')
+    conn.viewOnly = true
+    expect(session.dispatch(setTitle('n1', 'refused')).ok).toBe(true)
+    await until(() => conflicts.length === 1, 'server refusal')
+    expect(session.status.get()).toBe('live')
+    expect(session.canEdit.get()).toBe(false)
+    expect((session.doc.graphs.g0!.nodes.n1 as { title?: string }).title).toBeUndefined()
+    const posted = conn.postedOps.length
+    const local = session.dispatch(setTitle('n2', 'refused locally'))
+    expect(local.ok).toBe(false)
+    expect(local.ok ? [] : local.diagnostics.map((d) => d.code)).toEqual(['session.viewOnly'])
+    expect(conn.postedOps).toHaveLength(posted)
+    conn.viewOnly = false
+    conn.emit({ kind: 'session-permissions', canEdit: true })
+    expect(session.dispatch(setTitle('n2', 'kept')).ok).toBe(true)
+    await session.settle()
+    expect((session.doc.graphs.g0!.nodes.n2 as { title?: string }).title).toBe('kept')
+    expect(errors).toEqual([])
+  })
+
+  it('applies a confirmed rename at once, unless a newer title arrived while it was in flight', async () => {
+    const { conn, session } = await makeShared('actorA')
+    await session.rename('Mine', async (title) => ({ title }))
+    expect(session.title.get()).toBe('Mine')
+    // Another participant renames while this rename's response is on its way;
+    // the host's frames then carry both titles in its order.
+    await session.rename('Mine again', async (title) => {
+      conn.emit({ kind: 'session-title', title })
+      conn.emit({ kind: 'session-title', title: 'Theirs, later' })
+      return { title }
+    })
+    expect(session.title.get()).toBe('Theirs, later')
+  })
+
   it('drops an intention the server refuses, keeps the ones queued after it, and stays live', async () => {
     const { conn, session, conflicts } = await makeShared('actorA')
     const refusal = 'Sampler: steps = 12000 refused. Allowed: 1 to 10000. Nothing stored.'
@@ -1656,11 +1674,11 @@ describe('shared DocumentSession', () => {
   })
 
   it.each([
-    ['unknown key', { kind: 'map', surprise: true }],
-    ['legacy outputModes', { kind: 'map', outputModes: { items: 'gather' } }],
-    ['wrong binding type', { kind: 'map', binding: 17 }],
-    ['non-numeric maxIterations', { kind: 'map', maxIterations: 'unbounded' }],
-    ['malformed output role', { kind: 'fold', statePorts: ['state'], outputRoles: { result: { kind: 'state' } } }],
+    ['unknown key', { kind: 'repeat', surprise: true }],
+    ['legacy outputModes', { kind: 'repeat', outputModes: { items: 'gather' } }],
+    ['wrong binding type', { kind: 'repeat', binding: 17 }],
+    ['retired kind', { kind: 'map', elementPorts: ['items'] }],
+    ['malformed output role', { kind: 'repeat', statePorts: ['state'], outputRoles: { result: { kind: 'state' } } }],
   ])('rejects a foreign op with malformed region shape and resyncs: %s', async (_label, region) => {
     const { conn, session, ops } = await makeShared()
     conn.snapshotDoc = baseDoc()
@@ -1681,33 +1699,51 @@ describe('shared DocumentSession', () => {
     expect(ops.filter((o) => o.origin === 'remote')).toHaveLength(0)
   })
 
-  it('checkpoints and resubmits on 409 snapshot-required', async () => {
+  it('resyncs and resubmits when the server says the patch does not apply', async () => {
     const { conn, session } = await makeShared()
-    conn.snapshotRequiredOnce = true
+    conn.diverging = 1
+    conn.snapshotDoc = doc({ g0: graph({ id: 'g0', nodes: { n1: node('n1'), n2: node('n2'), n3: node('n3') } }) })
     session.dispatch(setTitle('n1', 'mine'))
+    await until(() => session.status.get() === 'live' && session.revision === 1, 'resync and resubmit')
     await session.settle()
-    expect(conn.putSnapshots).toEqual([0]) // checkpoint at confirmed head
-    expect(session.revision).toBe(1)
+    expect(nodeIds(session)).toContain('n3') // the server's document, not this client's
+    expect(session.doc.graphs.g0!.nodes.n1!.title).toBe('mine')
   })
 
-  it('publishes revision 200 from confirmed state without optimistic pending contamination', async () => {
-    const info = vi.spyOn(console, 'info').mockImplementation(() => {})
-    const { conn, session } = await makePublishingShared()
-    appendForeignTitles(conn, 1, 199)
-    const postGate = deferred()
-    conn.postHook = () => postGate.promise
-    session.dispatch(setTitle('n2', 'optimistic-only'))
-    await until(() => conn.postedOps.length === 1, 'pending local POST')
-    appendForeignTitles(conn, 200, 200)
-    await until(() => conn.putSnapshots.length === 1, 'periodic checkpoint')
-    expect(conn.putSnapshots).toEqual([200])
-    const published = conn.putSnapshotDocuments[0]!
-    expect((published.graphs.g0!.nodes.n1 as { title?: string }).title).toBe('remote-200')
-    expect((published.graphs.g0!.nodes.n2 as { title?: string }).title).toBeUndefined()
-    expect((session.doc.graphs.g0!.nodes.n2 as { title?: string }).title).toBe('optimistic-only')
-    postGate.resolve()
+  it('re-executes a refused edit on a folded snapshot: a patch-conflict stored nothing', async () => {
+    const { conn, session, conflicts } = await makeShared()
+    // A peer's commit reached the server but not this client, and the server
+    // folded it into its snapshot past the retained tail.
+    conn.appendForeign('peer', foreignAddNode('n3'), false)
+    conn.snapshotDoc = doc({ g0: graph({ id: 'g0', nodes: { n1: node('n1'), n2: node('n2'), n3: node('n3') } }) })
+    conn.snapshotRevision = 1
+    conn.retentionFloor = 1
+    conn.diverging = 1
+    session.dispatch(setTitle('n1', 'mine'))
+    await until(() => session.status.get() === 'live' && session.revision === 2, 'resubmitted on the fold')
     await session.settle()
-    info.mockRestore()
+    expect(conflicts).toEqual([])
+    expect(conn.log.map((op) => op.actorId)).toEqual(['peer', 'actorA'])
+    expect(nodeIds(session)).toContain('n3')
+    expect(session.doc.graphs.g0!.nodes.n1!.title).toBe('mine')
+  })
+
+  it('drops an intention the server refuses as patch-conflict again on its own document', async () => {
+    const { conn, session, conflicts } = await makeShared()
+    conn.diverging = 2
+    const joinFetches = conn.snapshotFetches
+    session.dispatch(setTitle('n1', 'mine'))
+    await until(() => conflicts.length === 1, 'second refusal drops the intention')
+    await session.settle()
+    expect(conflicts[0]!.during).toBe('refused')
+    expect(conflicts[0]!.diagnostics[0]!.code).toBe('session.refused.patch-conflict')
+    expect(conn.postedOps).toHaveLength(2)
+    expect(conn.snapshotFetches - joinFetches).toBe(1)
+    expect(session.status.get()).toBe('live')
+    expect(session.doc.graphs.g0!.nodes.n1!.title).not.toBe('mine')
+    session.dispatch(setTitle('n1', 'next'))
+    await session.settle()
+    expect(session.revision).toBe(1)
   })
 
   it('fails loudly on protocol mismatch: 406 is refusal, never negotiation', async () => {
@@ -2469,6 +2505,30 @@ describe('shared DocumentSession', () => {
     expect(conflicts[0]!.during).toBe('rebase')
   })
 
+  it('drops an intention whose acknowledgment was lost once the server folds past it', async () => {
+    const { conn, session, conflicts } = await makeShared('actorA')
+    conn.wsAuto = false
+    const orig = conn.postOp.bind(conn)
+    conn.postOp = async (op) => {
+      conn.postOp = orig
+      const out = await orig(op) // the node.add commits at revision 1
+      if (out.kind !== 'accepted') return out
+      // The server folds the commit into its snapshot past the retained
+      // tail, so a retry with the same opId is no longer recognized.
+      conn.snapshotDoc = session.doc // optimistic == confirmed + the commit
+      conn.snapshotRevision = 1
+      conn.retentionFloor = 1
+      conn.forget(op.opId)
+      return { kind: 'error', message: 'connection reset' } // the response never arrives
+    }
+    session.dispatch(addNode)
+    await until(() => session.status.get() === 'live' && session.revision === 1 && conflicts.length === 1, 'resync onto the fold')
+    await session.settle()
+    expect(conn.log).toHaveLength(1) // never committed twice
+    expect(nodeIds(session)).toHaveLength(3) // the committed node exactly once
+    expect(conflicts[0]!.diagnostics[0]!.code).toBe('session.delivery-ambiguous')
+  })
+
   it('does not mutate state when closed while a resync snapshot fetch is in flight', async () => {
     const { conn, session } = await makeShared()
     const gate = deferred()
@@ -2516,5 +2576,98 @@ describe('shared DocumentSession', () => {
     await session.settle()
     expect(seen).toEqual([1])
     expect(failures).toHaveLength(1)
+  })
+})
+
+describe('shared history after foreign edits', () => {
+  // A rebase replays the whole history only when some record reads where
+  // the document or the history changed. A session that always replays is
+  // the oracle: both must keep the same records over generated histories.
+  it('keeps the same history as a full replay', async () => {
+    const start = doc({
+      g0: graph({
+        id: 'g0',
+        nodes: { n1: node('n1'), n2: node('n2'), frame: { ...node('frame'), type: '#body' } },
+        actorCursors: { peer: 1000 },
+      }),
+      body: graph({ id: 'body', nodes: { inner: node('inner') } }),
+    })
+    const outcomes = { skipped: 0, replayed: 0, dropped: 0 }
+    const peerCommands = coreCommandRegistry()
+    for (let seed = 1; seed <= 40; seed++) {
+      let state = seed
+      const pick = (count: number): number => {
+        state = (state + 0x6d2b79f5) | 0
+        let t = Math.imul(state ^ (state >>> 15), 1 | state)
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+        return (((t ^ (t >>> 14)) >>> 0) % count)
+      }
+      const fast = await makeShared('actorA', start)
+      const oracle = await makeShared('actorA', start)
+      const probe = fast.session as unknown as { historyBelowMayNotReplay(...args: unknown[]): boolean }
+      const check = probe.historyBelowMayNotReplay.bind(probe)
+      probe.historyBelowMayNotReplay = (...args) => {
+        const replays = check(...args)
+        outcomes[replays ? 'replayed' : 'skipped']++
+        return replays
+      }
+      ;(oracle.session as unknown as { historyBelowMayNotReplay(): boolean }).historyBelowMayNotReplay = () => true
+      const both = [fast, oracle]
+      const edit = (): Parameters<SharedDocumentSession['dispatch']>[0] => {
+        const nodes = nodeIds(fast.session)
+        const target = nodes[pick(nodes.length)]!
+        const item = `item${pick(4)}`
+        switch (pick(9)) {
+          case 0: return { command: 'node.setTitle', params: { graphId: 'g0', nodeId: target, title: `t${pick(3)}` } }
+          case 1: return { command: 'node.move', params: { graphId: 'g0', positions: { [target]: { x: pick(3) * 40, y: pick(3) * 40 } } } }
+          case 2: {
+            // Opening a frame pushes a neighbour aside and keeps where it was.
+            const open = pick(2) === 0
+            const neighbour = target === 'frame' ? nodes[0]! : target
+            return { command: 'view.setSubgraphFrame', params: { graphId: 'g0', nodeId: 'frame', open,
+              ...(open ? { neighbours: { [neighbour]: { x: 400 + pick(3) * 40, y: 0 } } } : {}) } }
+          }
+          case 3: return addNode
+          case 4: return { command: 'node.remove', params: { graphId: 'g0', nodeIds: [target === 'frame' ? nodes[0]! : target] } }
+          case 5: return { command: 'view.createGroup', params: { graphId: 'g0', title: 'g', bounds: { x: 0, y: 0, width: 200, height: 200 } } }
+          // App layout items are an array: adding at the front moves every later index.
+          case 6: return { command: 'app.layout.add', params: { item: { id: item, kind: 'text', role: 'body', text: 'new' }, index: 0 } }
+          case 7: return { command: 'app.layout.setText', params: { id: item, text: `text${pick(3)}` } }
+          default: return { command: 'app.layout.remove', params: { id: item } }
+        }
+      }
+      // The peer runs the same commands against the shared document.
+      const foreignEdit = (): WirePatchOp[] => {
+        // Or it drops the open frame's record of where it pushed neighbours from.
+        if (fast.session.doc.view.graphs.g0?.nodes.frame?.frame?.neighbours !== undefined && pick(2) === 0) {
+          return [{ op: 'remove', path: ['view', 'graphs', 'g0', 'nodes', 'frame', 'frame', 'neighbours'] }]
+        }
+        const outcome = new DocumentStore(fast.session.doc, peerCommands).dispatch({ ...edit(), actor: 'peer' })
+        return outcome.ok ? outcome.forward as unknown as WirePatchOp[] : []
+      }
+      for (let step = 0; step < 30; step++) {
+        const kind = pick(5)
+        // Computed on the settled document, as the server holds it.
+        const patch = kind >= 1 ? foreignEdit() : []
+        if (kind === 0 || kind === 1) {
+          const invocation = edit()
+          expect(new Set(both.map(({ session }) => session.dispatch(invocation).ok)).size).toBe(1)
+        } else if (kind === 2) {
+          const undo = pick(2) === 0
+          expect(new Set(both.map(({ session }) => undo ? session.undo() : session.redo())).size).toBe(1)
+        }
+        if (patch.length > 0) for (const { conn } of both) conn.appendForeign('peer', patch)
+        await Promise.all(both.map(({ session }) => session.settle()))
+        expect(fast.session.doc).toEqual(oracle.session.doc)
+        expect(fast.session.historySnapshot()).toEqual(oracle.session.historySnapshot())
+        expect(fast.conflicts.map((conflict) => conflict.diagnostics[0]?.code))
+          .toEqual(oracle.conflicts.map((conflict) => conflict.diagnostics[0]?.code))
+      }
+      outcomes.dropped += fast.conflicts.filter((conflict) => conflict.diagnostics[0]?.code === 'session.history.stale').length
+      for (const { session } of both) session.close()
+    }
+    expect(outcomes.skipped).toBeGreaterThan(0)
+    expect(outcomes.replayed).toBeGreaterThan(0)
+    expect(outcomes.dropped).toBeGreaterThan(0)
   })
 })

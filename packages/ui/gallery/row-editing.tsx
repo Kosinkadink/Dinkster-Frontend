@@ -11,6 +11,7 @@ import {
   formatWidgetValue,
   numericStepConstraints,
   t,
+  widgetLooksOf,
   widgetRepresentationChoices,
   type Json,
   type NodeSchema,
@@ -30,6 +31,7 @@ import {
   type Scene,
   type TextMeasurer,
   type WidgetMeasure,
+  registryWidgetMeasure,
 } from '@dinkster/canvas'
 import {
   createWidgetRegistry,
@@ -446,17 +448,7 @@ export function RowEditingExample(props: {
           measureContext.font = `${role === 'title' || role === 'renamedTitle' ? `${canvasPaintTokens.type.semiboldWeight} ` : ''}${role === 'title' || role === 'renamedTitle' ? tokens.titleFontSize : tokens.fontSize}px ${tokens.fontFamily}`
           return measureContext.measureText(text).width
         }
-        const widgetMeasure: WidgetMeasure = (spec) => {
-          const kind = props.registry.kind(spec.widgetType)
-          const view = props.registry
-            .viewsFor(spec.widgetType)
-            .find((view) => view.id === kind?.defaultView(spec))
-          return view
-            ? { viewId: view.id, rows: view.measure(spec).rows }
-            : undefined
-        }
-        widgetMeasure.representations = (spec) =>
-          props.registry.kind(spec.widgetType)?.representations?.(spec)
+        const widgetMeasure = registryWidgetMeasure(props.registry)
         const width = example.nodeWidth ?? NODE_WIDTH
         const built =
           example.build !== undefined
@@ -562,7 +554,7 @@ export function RowEditingExample(props: {
     const looks =
       props.example.representation === undefined
         ? undefined
-        : widgetRepresentationChoices(row.spec, row.representationId)
+        : widgetRepresentationChoices(row.spec, row.representationId, widgetLooksOf(props.registry))
     const representation =
       looks === undefined
         ? {}
@@ -622,7 +614,7 @@ export function RowEditingExample(props: {
             }
           : {})}
         facts={facts.map((fact) => ({
-          key: t(fact.key === 'default' ? 'fieldSide.fieldDefault' : `fieldSide.${fact.key}`),
+          key: t(fact.key === 'default' ? 'product.fieldDefault' : `fieldSide.${fact.key}`),
           value:
             fact.key === 'default' ? (
               <CanvasSideLink onClick={() => undefined}>

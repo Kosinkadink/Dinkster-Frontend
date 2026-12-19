@@ -22,7 +22,7 @@ import LayoutGrid from 'lucide-solid/icons/layout-grid'
 import LogOut from 'lucide-solid/icons/log-out'
 import Plus from 'lucide-solid/icons/plus'
 import User from 'lucide-solid/icons/user'
-import { ProductIcon, ProductTextInput, type ProductRole } from './controls.js'
+import { ProductIcon, ProductIconButton, ProductTextInput, type ProductRole } from './controls.js'
 import { ProductStringsProvider, useProductStrings } from './strings.js'
 import { ProductTooltip } from './tooltip.js'
 import { ProductToast } from './messages.js'
@@ -57,6 +57,8 @@ export interface ProductMenuItem {
   /** Keep an unavailable action visible and explain what prevents it. */
   disabledReason?: string
   checked?: boolean
+  /** One choice in a mutually exclusive set; checked toggles remain independent. */
+  selected?: boolean
   attention?: ProductAttention | undefined
   /** Shortcut keys rendered with the shared key chips at the row's end. */
   keys?: readonly string[] | undefined
@@ -103,6 +105,10 @@ function Menu(props: {
   rail?: boolean | undefined
   project?: boolean
   iconOnly?: boolean | undefined
+  triggerIcon?: LucideIcon | undefined
+  triggerTestId?: string | undefined
+  menuTestId?: string | undefined
+  triggerBadge?: JSX.Element
   windowAction?: boolean | undefined
   density?: 'panel' | undefined
   disabled?: boolean | undefined
@@ -342,6 +348,25 @@ function Menu(props: {
       document.removeEventListener('pointerdown', outside)
     })
   })
+  const triggerAttributes = {
+    ref: (element: HTMLButtonElement) => { trigger = element },
+    get disabled() { return props.disabled },
+    get 'data-testid'() { return props.triggerTestId },
+    get 'aria-haspopup'() { return props.onTrigger ? undefined : 'menu' as const },
+    get 'aria-expanded'() { return props.onTrigger ? undefined : open() },
+    get 'aria-controls'() { return open() ? id : undefined },
+    get 'data-tooltip-label'() { return open() ? undefined : props.title ?? (props.iconOnly ? props.triggerName : undefined) },
+    onClick: () => props.onTrigger ? props.onTrigger() : open() ? close() : show(),
+    onKeyDown: (event: KeyboardEvent) => {
+      if (!props.onTrigger && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+        event.preventDefault()
+        show(event.key === 'ArrowUp')
+      }
+    },
+  }
+  const triggerLabel = () => props.attention
+    ? `${props.triggerName}${strings.statusSeparator}${props.attention.label}`
+    : props.triggerName
   return (
     <div
       class={props.onActivate ? 'dinkster-menu-anchor dinkster-context-menu'
@@ -383,11 +408,11 @@ function Menu(props: {
       }}
     >
       <Show when={!props.contextMenu} fallback={props.children}>
+      <Show when={props.triggerIcon} fallback={
       <button
-        ref={trigger}
+        {...triggerAttributes}
         class="dinkster-button dinkster-menu-trigger"
         data-density={props.density}
-        disabled={props.disabled}
         data-fill={props.fill}
         data-role={props.intent}
         data-account={props.account ? '' : undefined}
@@ -395,28 +420,8 @@ function Menu(props: {
         data-project={props.project ? '' : undefined}
         data-icon-only={props.iconOnly ? '' : undefined}
         type="button"
-        aria-haspopup={props.onTrigger ? undefined : 'menu'}
-        aria-label={
-          props.attention
-            ? `${props.triggerName}${strings.statusSeparator}${props.attention.label}`
-            : props.triggerName
-        }
+        aria-label={triggerLabel()}
         aria-busy={props.busy || undefined}
-        data-tooltip-label={props.title ?? (props.iconOnly ? props.triggerName : undefined)}
-        aria-expanded={props.onTrigger ? undefined : open()}
-        aria-controls={open() ? id : undefined}
-        onClick={() =>
-          props.onTrigger ? props.onTrigger() : open() ? close() : show()
-        }
-        onKeyDown={(event) => {
-          if (
-            !props.onTrigger &&
-            (event.key === 'ArrowDown' || event.key === 'ArrowUp')
-          ) {
-            event.preventDefault()
-            show(event.key === 'ArrowUp')
-          }
-        }}
       >
         {props.children}
         <Show when={!props.iconOnly}><ProductIcon icon={ChevronDown} /></Show>
@@ -424,10 +429,15 @@ function Menu(props: {
           {(attention) => <Attention attention={attention()} />}
         </Show>
       </button>
+      }>{(icon) => <>
+        <ProductIconButton {...triggerAttributes} icon={icon()} label={triggerLabel()} fill={props.fill ?? 'outline'} intent={props.intent} data-density={props.density}
+          badge={props.triggerBadge ?? <Show when={props.attention}>{(attention) => <Attention attention={attention()} />}</Show>} />
+      </>}</Show>
       </Show>
       <Show when={presence.value()}>
         <div
           ref={menu}
+          data-testid={props.menuTestId}
           id={props.filter ? `${id}-surface` : id}
           class="dinkster-menu dinkster-menu-popover"
           popover="manual"
@@ -548,11 +558,10 @@ function Menu(props: {
                         id={`${descriptionId}-item`}
                         type="button"
                         role={
-                          item().checked === undefined
-                            ? 'menuitem'
-                            : 'menuitemcheckbox'
+                          item().selected !== undefined ? 'menuitemradio'
+                            : item().checked !== undefined ? 'menuitemcheckbox' : 'menuitem'
                         }
-                        aria-checked={item().checked}
+                        aria-checked={item().selected ?? item().checked}
                         aria-describedby={description() ? descriptionId : undefined}
                         aria-description={item().accessibleDescription}
                         tabindex="-1"
@@ -571,15 +580,8 @@ function Menu(props: {
                         disabled={item().disabled || !!item().disabledReason}
                         onClick={() => select(item())}
                       >
-                        <Show
-                          when={item().checked !== undefined}
-                          fallback={
-                            <Show when={item().icon}>
-                              {(icon) => <ProductIcon icon={icon()} />}
-                            </Show>
-                          }
-                        >
-                          <ProductIcon icon={Check} />
+                        <Show when={item().icon}>
+                          {(icon) => <ProductIcon icon={icon()} />}
                         </Show>
                         <Show when={description()} fallback={<span class="dinkster-menu-item-label" data-tooltip-visible-label data-custom-label={item().labelContent !== undefined ? '' : undefined}>{item().labelContent ?? item().label}</span>}>
                           {(description) => (
@@ -594,6 +596,11 @@ function Menu(props: {
                         </Show>
                         <Show when={item().keys}>
                           {(keys) => <span class="dinkster-menu-item-keys" aria-hidden="true"><ProductShortcut keys={keys()} /></span>}
+                        </Show>
+                        <Show when={item().selected !== undefined || item().checked !== undefined}>
+                          <span class="menu-check" aria-hidden="true">
+                            <Show when={item().selected ?? item().checked}><Check class="dinkster-canvas-list-check" /></Show>
+                          </span>
                         </Show>
                       </button>
                     )
@@ -660,6 +667,10 @@ export function ProductMenu(props: {
   identity?: MenuIdentity
   icon?: LucideIcon
   iconOnly?: boolean
+  triggerTestId?: string
+  menuTestId?: string
+  /** Non-interactive host badge; triggerName includes its accessible explanation. */
+  triggerBadge?: JSX.Element
   /** Uses the same chrome wrapper as ProductWindowAction. */
   windowAction?: boolean
   /** panel: the small trigger, as tall as a list row, as on ProductButton. */
@@ -685,6 +696,10 @@ export function ProductMenu(props: {
       items={props.items}
       identity={props.identity}
       iconOnly={props.iconOnly}
+      triggerIcon={props.iconOnly ? props.icon : undefined}
+      triggerTestId={props.triggerTestId}
+      menuTestId={props.menuTestId}
+      triggerBadge={props.triggerBadge}
       windowAction={props.windowAction}
       density={props.density}
       disabled={props.disabled}
@@ -884,6 +899,7 @@ export function ProductProjectMenu(props: {
               .slice(0, projectMenuLimit)
               .map((project) => ({
                 label: project.name,
+                selected: false,
                 onSelect: () => props.onSwitch(project.id),
                 rowAction: {
                   label: strings.openInNewWindow,
@@ -903,7 +919,7 @@ export function ProductProjectMenu(props: {
       identity={undefined}
       onOpen={props.onOpen}
       items={[
-        { label: props.name, checked: true, onSelect: () => {} },
+        { label: props.name, selected: true, onSelect: () => {} },
         'separator',
         ...others(),
         {

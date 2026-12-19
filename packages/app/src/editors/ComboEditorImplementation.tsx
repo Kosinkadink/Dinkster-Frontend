@@ -1,6 +1,7 @@
 import type { Json, WidgetSpec } from '@dinkster/core'
-import { isComboValue } from '@dinkster/core'
-import { createPageLoad, invalidatePageReads, retainedPageRead } from '@dinkster/ui'
+import { isComboValue, t } from '@dinkster/core'
+import { createPageLoad } from '@dinkster/ui'
+import { dataRead, dataChanged } from '../data-invalidation.js'
 import { batch, createMemo, createSignal, onCleanup, type Component } from 'solid-js'
 import { comboOptions, remoteComboRefreshCanAdvance } from '../app-view-rows.js'
 import type { ComboOption } from '../combo-search.js'
@@ -95,9 +96,9 @@ export function createComboChoices(props: {
     const error = choices.error()
     if (choices.value() !== undefined) return {
       state: error ? 'stale' : 'ready', source: current, options: options(), refreshing: explicitRefresh() && choices.pending(),
-      ...(error ? { message: failureMessage(error, 'Choices could not be loaded.') } : {}),
+      ...(error ? { message: failureMessage(error, t('request.choicesLoadFailed')) } : {}),
     }
-    return error ? { state: 'unavailable', source: current, message: failureMessage(error, 'Choices could not be loaded.') }
+    return error ? { state: 'unavailable', source: current, message: failureMessage(error, t('request.choicesLoadFailed')) }
       : { state: 'loading', source: current }
   }
   const availableOptions = (): readonly ComboOption[] => {
@@ -119,12 +120,12 @@ export function createComboChoices(props: {
     const client = plan?.client ?? props.client()
     const current = { client, route: sourceSpec.route, authority: client.remoteChoiceAuthority() }
     let received: readonly string[] | undefined
-    const read = retainedPageRead(client, JSON.stringify(['remote-choices', current.authority, sourceSpec.route]), async () => {
+    const read = dataRead(client, 'remote-choices', [current.authority, sourceSpec.route], async () => {
       const result = await client.remoteChoices(sourceSpec.route, { refresh, signal: abort.signal, ...(sourceSpec.timeoutMs === undefined ? {} : { timeoutMs: sourceSpec.timeoutMs }), ...(sourceSpec.maxRetries === undefined ? {} : { maxRetries: sourceSpec.maxRetries }), ...(sourceSpec.refreshMs === undefined ? {} : { refreshMs: sourceSpec.refreshMs }) })
       if (client.remoteChoiceAuthority() !== current.authority) throw new DOMException('Choice authority changed', 'AbortError')
       received = result
       return result
-    })
+    }, { live: false })
     const loaded = batch(() => {
       setSource(current)
       setExplicitRefresh(refresh)
@@ -136,8 +137,8 @@ export function createComboChoices(props: {
       return plan?.complete(received)
     }).catch((error: unknown) => {
       if (!live || token !== requestToken || client.remoteChoiceAuthority() !== current.authority) return
-      invalidatePageReads(client)
-      const message = failureMessage(error, 'Choices could not be loaded.')
+      dataChanged(client, 'remote-choices')
+      const message = failureMessage(error, t('request.choicesLoadFailed'))
       setCompletionFailure(previous?.state === 'ready' || previous?.state === 'stale'
         ? { ...previous, state: 'stale', refreshing: false, message } : { state: 'unavailable', source: current, message })
     })

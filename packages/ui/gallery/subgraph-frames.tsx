@@ -12,9 +12,10 @@ import {
   subgraphBadge,
   type DesignTokens,
   type TextMeasurer,
-  type WidgetMeasure,
+  registryWidgetMeasure,
 } from '@dinkster/canvas'
 import { sceneOf, type Graph } from '../../canvas/gallery/switch-primitive.js'
+import { staticDiagram } from './static-diagram.js'
 import { ProductButton, ProductScrollbar } from '../src/index.js'
 
 const image = { kind: 'concrete' as const, name: 'IMAGE' }
@@ -68,11 +69,7 @@ function FrameExample(props: { id: Example; registry: WidgetRegistry; theme: 'da
       context.font = `${title ? `${canvasPaintTokens.type.semiboldWeight} ` : ''}${title ? tokens.titleFontSize : tokens.fontSize}px ${tokens.fontFamily}`
       return context.measureText(text).width
     }
-    const widgetMeasure: WidgetMeasure = (spec) => {
-      const kind = props.registry.kind(spec.widgetType)
-      const view = props.registry.viewsFor(spec.widgetType).find((view) => view.id === kind?.defaultView(spec))
-      return view ? { viewId: view.id, rows: view.measure(spec).rows } : undefined
-    }
+    const widgetMeasure = registryWidgetMeasure(props.registry)
     const body: Graph = {
       name: 'Upscale pass',
       nodes: { up: { type: upscale, x: 0, y: 0 } },
@@ -144,7 +141,7 @@ function FrameExample(props: { id: Example; registry: WidgetRegistry; theme: 'da
     const renderer = new CanvasRenderer(canvas, tokens, createRegistryPainter(props.registry))
     renderer.setReducedMotion(true)
     renderer.setViewport({ x: 0, y: 0, scale: 0.9 })
-    renderer.setScene(scene)
+    renderer.setScene(staticDiagram(scene))
     const marks = [subgraphBadge(1), { id: 'gallery.close', glyph: 'Close', icon: 'panel-top-close' as const,
       placement: 'title' as const, color: tokens.colors.label }]
     renderer.setBadges(open ? { frame: marks, 'closed-comparison': [subgraphBadge(1)],

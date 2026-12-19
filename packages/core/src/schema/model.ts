@@ -15,6 +15,7 @@ import type { ReplacementRule } from '../replace/model.js'
 import type { ImportRule } from '../replace/import-model.js'
 import type { GraphDef, Json, NodeData } from '../format/document.js'
 import { t } from '../i18n/index.js'
+import { BUILT_IN_WIDGETS, widgetValueOf } from './widget-value.js'
 
 export type SchemaSource = 'v3' | 'v1' | 'subgraph'
 
@@ -328,8 +329,8 @@ export interface WidgetDescriptorSpec {
   readonly fitOptions?: true
   /** With editableOptions: the hidden list<STRING> input the compiler fills with the authored options. */
   readonly optionsInput?: string
-  /** Schema-declared text completion vocabulary (wire 36). */
-  readonly textCompletions?: TextCompletionsSpec
+  /** Declared completion sources, each with its own activation and insertion syntax. */
+  readonly completionSources?: readonly TextCompletionSourceSpec[]
   /** A text hint worked out in the field's scope, never a stored value. */
   readonly placeholder?: FormulaSpec
   /** Number rows sharing one declared chain control. */
@@ -341,7 +342,7 @@ export interface WidgetDescriptorSpec {
   readonly autoValue?: FormulaSpec
   /**
    * Fields declared as a formula the editor works out or a lookup the host
-   * calls, in place of the literal in `options` or `textCompletions`. None of
+   * calls, in place of a literal widget field. None of
    * them is workflow state, and none decides the stored value.
    */
   readonly looked?: Readonly<Partial<Record<LookedWidgetField, FormulaSpec | LookupSpec>>>
@@ -364,8 +365,12 @@ export interface TextCompletionItemSpec {
   readonly kind: 'identifier' | 'operator'
 }
 
-export interface TextCompletionsSpec {
-  readonly items: readonly TextCompletionItemSpec[]
+export interface TextCompletionSourceSpec {
+  readonly items: readonly TextCompletionItemSpec[] | FormulaSpec | LookupSpec
+  readonly opening: string
+  readonly prefix: string
+  readonly suffix: string
+  readonly detail: string
 }
 
 /** One stable schema-authored name for one widget presentation. */
@@ -401,43 +406,32 @@ export interface ResolvedWidgetRepresentation {
 }
 
 /**
- * Ordinary strings and bounded FLOATs support value-compatible views. An
- * explicit representation set takes authority, including a locked set with
- * userSwitchable false or only one representation.
+ * The looks a field offers when its schema declares none. A caller passes the
+ * widget registry's answer (`widgetLooksOf`); a caller with no registry by
+ * design passes one of the named answers below.
  */
-export function widgetRepresentationsOf(spec: WidgetSpec, registered?: WidgetRepresentationsSpec): WidgetRepresentationsSpec | undefined {
-  if (spec.representations !== undefined) return spec.representations
-  if (registered !== undefined) return registered
-  if (spec.widgetType === 'FLOAT') {
-    const { min, max } = spec.options
-    const finiteMin = typeof min === 'number' && Number.isFinite(min)
-    const finiteMax = typeof max === 'number' && Number.isFinite(max)
-    // Worked-out limits can disappear without removing the declared choice.
-    const workedRange = (spec.looked?.min !== undefined || spec.looked?.max !== undefined) &&
-      (finiteMin || spec.looked?.min !== undefined) && (finiteMax || spec.looked?.max !== undefined)
-    if (!workedRange && (!finiteMin || !finiteMax || max <= min || !Number.isFinite(max - min))) return undefined
-    return {
-      default: spec.options['display'] === 'slider' ? 'slider' : 'number',
-      userSwitchable: true,
-      representations: [
-        { id: 'number', displayName: 'Number', widget: { ...spec, options: { ...spec.options, display: 'number' } } },
-        { id: 'slider', displayName: 'Slider', widget: { ...spec, options: { ...spec.options, display: 'slider' } } },
-      ],
-    }
-  }
-  if (spec.widgetType !== 'STRING') return undefined
-  const descriptor = (multiline: boolean): WidgetDescriptorSpec => ({
-    ...spec,
-    options: { ...spec.options, multiline },
-  })
-  return {
-    default: spec.options['multiline'] === true ? 'multiline' : 'single-line',
-    userSwitchable: true,
-    representations: [
-      { id: 'single-line', displayName: 'Single line', widget: descriptor(false) },
-      { id: 'multiline', displayName: 'Multiline', widget: descriptor(true) },
-    ],
-  }
+export type WidgetLooks = (spec: WidgetSpec) => WidgetRepresentationsSpec | undefined
+
+/**
+ * The built-in widget table's looks, which the built-in kinds register. For a
+ * caller drawn without the widget registry, such as a gallery; a pack
+ * widget's looks are left out.
+ */
+export const builtInWidgetLooks: WidgetLooks = (spec) => BUILT_IN_WIDGETS.get(spec.widgetType)?.representations?.(spec)
+
+/**
+ * Only the looks the schema declares. For a caller whose answer must not
+ * depend on how a widget kind draws its value, such as what a job submits.
+ */
+export const declaredWidgetLooksOnly: WidgetLooks = () => undefined
+
+/**
+ * The looks a field offers. An explicit set from the schema takes authority,
+ * including a locked set with userSwitchable false or only one look; without
+ * one, `looks` answers.
+ */
+export function widgetRepresentationsOf(spec: WidgetSpec, looks: WidgetLooks): WidgetRepresentationsSpec | undefined {
+  return spec.representations ?? looks(spec)
 }
 
 /**
@@ -446,12 +440,12 @@ export function widgetRepresentationsOf(spec: WidgetSpec, registered?: WidgetRep
  * when the chosen look cannot be drawn yet. Undefined when the set is locked
  * or has fewer than two choices.
  */
-export function widgetRepresentationChoices(spec: WidgetSpec, selected: string | undefined): {
+export function widgetRepresentationChoices(spec: WidgetSpec, selected: string | undefined, looks: WidgetLooks): {
   readonly choices: readonly { readonly id: string; readonly label: string }[]
   readonly selected: string
   readonly note?: string
 } | undefined {
-  const set = widgetRepresentationsOf(spec)
+  const set = widgetRepresentationsOf(spec, looks)
   if (set === undefined || !set.userSwitchable || set.representations.length < 2) return undefined
   const chosen = set.representations.find((representation) => representation.id === selected)
     ?? set.representations.find((representation) => representation.id === set.default)
@@ -475,10 +469,10 @@ export function widgetRepresentationChoices(spec: WidgetSpec, selected: string |
  */
 export function resolveWidgetRepresentation(
   spec: WidgetSpec,
-  selected?: string,
-  registered?: WidgetRepresentationsSpec,
+  selected: string | undefined,
+  looks: WidgetLooks,
 ): ResolvedWidgetRepresentation {
-  const set = widgetRepresentationsOf(spec, registered)
+  const set = widgetRepresentationsOf(spec, looks)
   if (set === undefined) return { spec }
   const representation = set.representations.find((candidate) => candidate.id === selected) ??
     set.representations.find((candidate) => candidate.id === set.default)
@@ -539,7 +533,7 @@ export const isUpstreamSpec = (value: unknown): value is UpstreamSpec =>
 /** A number field's constraints and presentation that may be worked out. */
 export type LookedNumberField = 'min' | 'max' | 'step' | 'offset' | 'precision' | 'unit'
 /** Widget fields that may be a formula or a lookup. */
-export type LookedWidgetField = 'options' | 'completions' | LookedNumberField
+export type LookedWidgetField = 'options' | `completion:${number}` | LookedNumberField
 
 /** A literal, or a formula that works it out. */
 export type Formulated<T> = T | FormulaSpec
@@ -730,7 +724,7 @@ export interface OutputRepresents {
   /** Top-level asset-widget input carrying the selected asset, or a state row holding a value drawn in the node. */
   readonly input: string
   /** Client-side conversion from the held value to the output. */
-  readonly rendition: string
+  readonly rendition: Formulated<string>
   /** Required choice selections for which the representation is sound. */
   readonly applies?: Readonly<Record<string, readonly string[]>>
   /** The node states where the representation is sound; elaboration keeps it only where this is true. */
@@ -740,7 +734,8 @@ export interface OutputRepresents {
 /** True when this frontend can render the declared output rendition. */
 export const supportsOutputRepresentation = (
   represents: OutputRepresents | undefined,
-): represents is OutputRepresents => represents?.rendition === 'decoded-image'
+): represents is OutputRepresents & { readonly rendition: 'decoded-image' | 'decoded-image-rgb' } =>
+  represents?.rendition === 'decoded-image' || represents?.rendition === 'decoded-image-rgb'
 
 /** A limit of a known value that one of the node's own inputs may hold. */
 export type KnownValueLimit = 'min' | 'max' | 'step' | 'default'
@@ -1030,6 +1025,18 @@ export interface TypeChoiceSpec {
   readonly visibleWhen?: readonly ScopedVisibility[]
 }
 
+/** The declared domain of an unselected type choice. */
+export function typeChoiceDomain(choice: TypeChoiceSpec): TypeExpr {
+  if (choice.type !== undefined) return choice.type
+  const variants = choice.variants ?? []
+  if (variants.length === 1) return variants[0]!.type
+  if (variants.length > 1 && variants.every((variant) => variant.type.kind === 'concrete')) {
+    const names = [...new Set(variants.map((variant) => (variant.type as Extract<TypeExpr, { kind: 'concrete' }>).name))]
+    return names.length === 1 ? { kind: 'concrete', name: names[0]! } : { kind: 'union', names }
+  }
+  return { kind: 'wildcard' }
+}
+
 /** Rows listed by a stored description, stored under the row's own id. */
 export interface DescribedSpec {
   readonly kind: 'described'
@@ -1217,6 +1224,16 @@ export interface PackBlueprintDescriptor {
 }
 
 /**
+ * A host role and the rows it wires: each part names a top-level input,
+ * output or input group of the node. The engine serves at most one node per
+ * role.
+ */
+export interface NodeHostRole {
+  readonly name: string
+  readonly parts: Readonly<Record<string, string>>
+}
+
+/**
  * A Switch the server routes itself: the `input` row picks one member of the
  * group of inputs `group`, and the node's one output passes it on. A stored
  * pick is a member key; a key that is no longer a member, or no pick, picks
@@ -1322,6 +1339,8 @@ export interface NodeSchema {
   readonly category: string
   /** Backend-declared role used to bind rich editors without node-type knowledge. */
   readonly editorRole?: string
+  /** The role the host asks for this node by, such as the node it inserts to make a list. */
+  readonly hostRole?: NodeHostRole
   /**
    * Owning pack id, host-attached by the backend at schema collection
    * (never self-claimed by the schema): 'core' for Dinkster std nodes, the
@@ -1415,6 +1434,11 @@ export interface NodeSchema {
   readonly ext?: Readonly<Record<string, unknown>>
 }
 
+export function schemaForHostRole(schemas: Iterable<NodeSchema>, name: string): NodeSchema | undefined {
+  for (const schema of schemas) if (schema.hostRole?.name === name) return schema
+  return undefined
+}
+
 export function schemaForEditorRole(schemas: Iterable<NodeSchema>, role: string): NodeSchema | undefined {
   const matches = [...schemas].filter((schema) => schema.editorRole === role)
   return matches.length === 1 ? matches[0] : undefined
@@ -1474,12 +1498,9 @@ export function allRowsOf(rows: readonly OptionRow[]): readonly OptionRow[] {
   return found
 }
 
-/** An input whose concrete COMBO value is edited by a combo dropdown. */
+/** An input whose widget stores one of its offered choices. */
 export const isComboWidgetInput = (spec: Pick<InputSpec, 'widget'>): boolean =>
-  spec.widget?.widgetType === 'COMBO'
-
-export const isAssetWidgetInput = (spec: Pick<InputSpec, 'widget'>): boolean =>
-  spec.widget?.widgetType === 'ASSET'
+  widgetValueOf(spec.widget) === 'choice'
 
 /** File rows draw their content type, not their stored file reference. */
 export const fileRowPinType = (spec: InputSpec): TypeExpr => {
@@ -1496,13 +1517,15 @@ export const fileRowLiteralType = (spec: { readonly type: TypeExpr; readonly fil
   : spec.type.kind === 'list' ? { kind: 'list', element: { kind: 'concrete', name: 'ASSET' } }
     : { kind: 'concrete', name: 'ASSET' }
 
-/** A widget edited as a number field: INT or FLOAT. */
-export const isNumberWidget = (widget: Pick<WidgetSpec, 'widgetType'> | undefined): boolean =>
-  widget?.widgetType === 'INT' || widget?.widgetType === 'FLOAT'
+/** A widget that stores a number, whole or with a fraction. */
+export const isNumberWidget = (widget: Pick<WidgetSpec, 'widgetType'> | undefined): boolean => {
+  const stored = widgetValueOf(widget)
+  return stored === 'integer' || stored === 'decimal'
+}
 
 export const isImageAssetInput = (spec: InputSpec): boolean => {
   const type = canonicalTypeIdOf(spec.type)
-  return spec.hidden !== true && isAssetWidgetInput(spec) &&
+  return spec.hidden !== true && widgetValueOf(spec.widget) === 'file' &&
     (type === 'asset<IMAGE>' || type === 'asset<comfy.IMAGE>' ||
       ((type === 'ASSET' || spec.fileReader !== undefined) && spec.widget?.kind === 'media/image'))
 }

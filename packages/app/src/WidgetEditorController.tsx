@@ -10,6 +10,7 @@
  */
 
 import { createMemo, createSignal, onCleanup, Show, type Component, type JSX } from 'solid-js'
+import { ProductSearchTypeLabel, productGeometry } from '@dinkster/ui'
 import type { LocalEditRequest } from './button-presses.js'
 import {
   asNodeId,
@@ -28,6 +29,7 @@ import {
   type LookedState,
   type LookedWidgetField,
   type MaterializeFrame,
+  type OccurrencePlace,
   type SourceFilenameSpec,
   type TypeExpr,
   type WidgetParts,
@@ -39,15 +41,15 @@ import type { AppState, Tab } from './app-state.js'
 import { isReadOnlyTab } from './editors.js'
 import { RequestFailure } from '@dinkster/client'
 import { failureMessage } from './request-failure.js'
-import { ModalSurface } from './ModalSurface.js'
+import { ProductModalSurface as ModalSurface } from '@dinkster/ui'
 import { ProductNotice } from './ProductForm.js'
 import { placeFloatingSurface } from '@dinkster/core/floating-surface'
 import { HostUiProviderHost } from './host-ui.js'
 import type { RowRepresentation } from './editors/RowFocusOverlay.js'
 import { useAppMessage } from './locale.js'
 import { widgetInputValueCommand } from './widget-editor-command.js'
+import { resolveTextCommit } from './widget-commit.js'
 import {
-  contrastingTextColor,
   editorScreenAnchor,
 } from './widget-editor-position.js'
 
@@ -103,6 +105,18 @@ export type EditorTarget =
  * that part name. Undefined when the widget's mapping lacks the part, which
  * the editor treats as absent.
  */
+/** The node an input editor writes, in the occurrence it was opened from. */
+export function editorPlace(
+  ed: WidgetEditorState,
+  target: Extract<EditorTarget, { kind: 'input' }>,
+): OccurrencePlace & { readonly nodeId: string } {
+  return {
+    graphId: target.familyOwner?.graphId ?? ed.graphId,
+    instancePath: ed.instancePath ?? [],
+    nodeId: target.familyOwner?.nodeId ?? target.nodeId,
+  }
+}
+
 export function partRow(target: EditorTarget, part: string): string | undefined {
   const parts = target.kind === 'input' ? target.parts : undefined
   if (parts === undefined) return undefined
@@ -137,8 +151,12 @@ export interface WidgetEditorState {
   readonly label: string
   /** Effective widget spec. Undefined = the raw JSON fallback editor. */
   readonly spec: WidgetSpec | undefined
+  /** The row's declared lookups as the scene updates, in either editor presentation. */
+  readonly lookups?: RowLookups
   /** Resolved row view, including a user-selected presentation override. */
   readonly viewId?: string
+  /** The row's view is edited through the host's file picker (`WidgetView.filePicker`). */
+  readonly filePicker?: true
   /** Row contract for raw fallback, or the anticipated contract of an options edit. */
   anchorSpec?: WidgetSpec
   /** A source-backed draft checks its own inputs rather than unrelated document revisions. */
@@ -198,13 +216,12 @@ export interface WidgetEditorState {
     readonly caret?: { readonly x: number; readonly y: number }
     /** Draw the row while its editor shows a popover; false restores the in-row editor. */
     readonly handOff?: (popover?: boolean) => void
-    /** The row's fields worked out by a declared lookup; absent when it declares none. */
-    readonly lookups?: RowLookups
   }
   /** Where a click opened a text box, in client coordinates. */
   readonly caret?: { readonly x: number; readonly y: number }
   /** How far a text box's row extends above and below `rect`, in world units; its bar sits near the row's bottom. */
   readonly rowInsetY?: number
+  readonly textScroll?: { readonly top: number; set(top: number): void } | undefined
   /** Editor anchor rect in canvas world coordinates. */
   readonly rect: { x: number; y: number; width: number; height: number }
   readonly initial: Json | undefined
@@ -212,6 +229,7 @@ export interface WidgetEditorState {
   readonly stagedFile?: File
   /** A known-missing stored ref must not issue an initial preview byte read. */
   readonly missingAssetDigest?: string
+  /** The occurrence that holds the edited value; the root graph's when absent. */
   readonly instancePath?: readonly string[]
   /** Host-decoded declarative editor supplied by the resolved WidgetView. */
   readonly hostUi?: {
@@ -268,6 +286,37 @@ export interface WidgetEditorModalConfiguration {
   dismissBlocked?: () => boolean
   onRequestClose?: (close: () => void) => void
   type: string
+}
+
+/** Settle the draft before changing only the row's representation. */
+export function chooseRowRepresentation(host: WidgetEditorProps, representation: RowRepresentation, id: string, commit: () => Promise<boolean>): void {
+  if (id === representation.selected) return
+  void commit().then((closed) => {
+    if (!closed) return
+    void host.app.dispatchTo(host.ed.tab, { command: 'view.setWidgetRepresentation', params: {
+      graphId: representation.graphId,
+      nodeId: representation.nodeId,
+      inputId: representation.inputId,
+      representation: id,
+    } })
+  })
+}
+
+/** Rebase a text edit onto the current stored value before sending its splice. */
+export function commitEditorText(props: WidgetEditorImplementationProps, value: string): Promise<boolean> {
+  const ed = props.editor.ed
+  if (ed.target.kind === 'input') {
+    const graphId = ed.target.familyOwner?.graphId ?? ed.graphId
+    const nodeId = ed.target.familyOwner?.nodeId ?? ed.target.nodeId
+    const inputId = ed.target.familyOwner?.valueKey ?? ed.target.valueKey
+    const current = ed.tab.store.doc.graphs[graphId]?.nodes[nodeId]?.values[inputId]
+    const resolution = resolveTextCommit(ed.initial, value, current)
+    if (resolution.kind === 'none') { props.close(); return Promise.resolve(true) }
+    if (resolution.kind === 'splice') {
+      return props.commitCommand({ command: 'text.splice', params: { graphId, nodeId, inputId, ...resolution.splice } })
+    }
+  }
+  return props.commitValue(value)
 }
 
 export interface WidgetEditorControllerProps extends WidgetEditorProps {
@@ -435,7 +484,6 @@ export function WidgetEditorController(props: WidgetEditorControllerProps) {
   const pillBackground = typeColor(defaultTokens, ed.declaredType === undefined
     ? ed.spec?.widgetType ?? 'JSON'
     : canonicalTypeIdOf(ed.declaredType) ?? ed.spec?.widgetType ?? 'JSON')
-  const pillStyle = { color: contrastingTextColor(pillBackground), background: pillBackground }
   const EditorHeader = (headerProps: { type?: string; label?: string }) => {
     return (
       <>
@@ -443,7 +491,7 @@ export function WidgetEditorController(props: WidgetEditorControllerProps) {
         <span data-testid="widget-editor-label">{headerProps.label ?? ed.label}</span>
         <Show when={headerProps.type}>
           <span class="widget-editor-header-actions">
-            <span class="widget-editor-type" data-testid="widget-editor-type" style={pillStyle}>{headerProps.type}</span>
+            <span class="widget-editor-type" data-testid="widget-editor-type"><ProductSearchTypeLabel label={headerProps.type} direction="takes" color={pillBackground} /></span>
           </span>
         </Show>
       </header>
@@ -489,9 +537,9 @@ export function WidgetEditorController(props: WidgetEditorControllerProps) {
       data-editor-mode={ed.spec?.widgetType ?? 'raw'}
       data-editor-surface="popover"
       role="dialog"
-      aria-label={`Edit ${ed.label} ${modalDisplayType()}`}
+      aria-label={message('widgetEditor.editTyped', { label: ed.label, type: modalDisplayType() })}
       tabIndex={-1}
-      style={hostUiPopoverStyle()}
+      use:productGeometry={hostUiPopoverStyle()}
     >
       <EditorHeader type={ed.spec?.widgetType ?? 'JSON'} />
       <div class="widget-editor-host-ui-content" data-testid="widget-editor-host-ui">
@@ -502,7 +550,7 @@ export function WidgetEditorController(props: WidgetEditorControllerProps) {
           surface="widget-editor"
           commands={props.app.commands}
           replaceProblems={(owner, diagnostics) => props.app.replaceProblems(owner, diagnostics)}
-          errorText="Unable to render extension widget editor."
+          errorText={message('widgetEditor.extensionUnavailable')}
         />
       </div>
       <ProductScrollbar />
@@ -542,12 +590,14 @@ export function WidgetEditorController(props: WidgetEditorControllerProps) {
           }
         >
           <ModalSurface
-                title={props.modal?.title ?? `${ed.label} ${modalDisplayType()}`}
-                ariaLabel={props.modal?.title ?? `Edit ${ed.label} ${modalDisplayType()}`}
+                title={props.modal?.title ?? message('widgetEditor.typedTitle', { label: ed.label, type: modalDisplayType() })}
+                ariaLabel={props.modal?.title ?? message('widgetEditor.editTyped', { label: ed.label, type: modalDisplayType() })}
                 {...(props.modal?.help ? { describedBy: 'widget-editor-description' } : {})}
                 modalId={modalId}
                 testId="widget-modal-surface"
-                closeLabel={`Close ${props.modal?.title ?? `${ed.label} ${modalDisplayType()} editor`}`}
+                closeLabel={props.modal?.title === undefined
+                  ? message('widgetEditor.closeTyped', { label: ed.label, type: modalDisplayType() })
+                  : message('widgetEditor.closeNamed', { title: props.modal.title })}
                 dismissBlocked={props.modal?.dismissBlocked?.() === true}
                 onRequestClose={() => {
                   if (props.modal?.onRequestClose !== undefined) {

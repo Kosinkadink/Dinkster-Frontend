@@ -6,7 +6,7 @@ import { ProductInlineProblem, ProductLoading } from '@dinkster/ui'
 import { CollectionPanel } from '../CollectionPanel.js'
 import { AssetBrowserNavigation } from '../asset-browser/AssetBrowserNavigation.js'
 import { assetCollectionSource } from '../asset-browser/collection-adapter.js'
-import { createAssetSourceDiscovery } from '../asset-browser/asset-source-discovery.js'
+import { createAssetSourceDiscovery, createDiscoveryWaiter } from '../asset-browser/asset-source-discovery.js'
 import { assetPlaceLabel } from '../asset-browser/control-bar.js'
 import { AssetEntryContent } from '../asset-browser/presentation.js'
 import { ProductButton } from '../ProductControls.js'
@@ -35,38 +35,14 @@ export function ImagePlacePicker(props: {
     const failure = discovery.page.error()
     return failure === undefined ? undefined : pageLoadFailure(failure, message('assets.place.loadFailed'))
   })
-  let discoveryWaiters: (() => void)[] = []
   let thrownDiscoveryError: unknown
-  createEffect(() => {
-    const settled = ready() || discoveryError() !== undefined || !discovery.page.pending()
-    if (settled) {
-      const waiters = discoveryWaiters
-      discoveryWaiters = []
-      for (const wake of waiters) wake()
-    }
-  })
-  const waitForDiscovery = (signal?: AbortSignal): Promise<void> => new Promise<void>((resolve, reject) => {
-    if (signal?.aborted) { reject(signal.reason); return }
-    const wake = () => {
-      signal?.removeEventListener('abort', onAbort)
-      resolve()
-    }
-    const onAbort = () => {
-      discoveryWaiters = discoveryWaiters.filter((entry) => entry !== wake)
-      reject(signal!.reason)
-    }
-    signal?.addEventListener('abort', onAbort, { once: true })
-    discoveryWaiters.push(wake)
-  })
+  const waitForDiscovery = createDiscoveryWaiter(() => ready() || discoveryError() !== undefined || !discovery.page.pending())
   const [countState, setCountState] = createSignal<PlaceCountState>()
   const [countPending, setCountPending] = createSignal(false)
   let request: AbortController | undefined
   let activePlaceKey = ''
   onCleanup(() => {
     request?.abort()
-    const waiters = discoveryWaiters
-    discoveryWaiters = []
-    for (const wake of waiters) wake()
   })
 
   const navigate = (source: string, folder: string, force = false) => {

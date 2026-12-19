@@ -6,8 +6,9 @@
  * registry lookup and availability remain owned by the app.
  */
 
-import type { Hit, OccurrenceMutationPlanner, Scene } from '@dinkster/canvas'
-import { boundaryItems, catalogTypesCompatible, constructsOf, coreCommandRegistry, createTransactionBuilder, deriveBoundarySchema, effectiveOccurrenceTopology, elabInputsOf, elabOutputsOf, elaborateInterface, executeCommand, isPortEndpoint, occurrenceDynamicView, subgraphDefIdOf, typesCompatible, widgetRepresentationsOf, type BoundaryBinding, type CommandInvocation, type Json, type LinkEndpoint, type MenuContext, type MenuItem, type MenuRegistry, type MenuTarget, type NodeSchema, type ResolvedMenuGroup, type SchemaResolver, type WidgetSpec, type WorkflowDocument } from '@dinkster/core'
+import { sceneNodeTarget, type Hit, type OccurrenceMutationPlanner, type Scene } from '@dinkster/canvas'
+import { enclosingGroupBounds, t } from '@dinkster/core'
+import { boundaryItems, catalogTypesCompatible, constructsOf, coreCommandRegistry, createTransactionBuilder, deriveBoundarySchema, effectiveOccurrenceTopology, elabInputsOf, elabOutputsOf, elaborateInterface, executeCommand, isPortEndpoint, occurrenceDynamicView, subgraphDefIdOf, typesCompatible, widgetRepresentationsOf, type BoundaryBinding, type CommandInvocation, type Json, type LinkEndpoint, type MenuContext, type MenuItem, type MenuRegistry, type MenuTarget, type NodeSchema, type ResolvedMenuGroup, type SchemaResolver, type WidgetLooks, type WidgetSpec, type WorkflowDocument } from '@dinkster/core'
 
 /** Where and on what the menu opened; anchored in canvas-pane CSS px. */
 export interface MenuAnchor {
@@ -116,7 +117,6 @@ export function selectionOnSurface(
 /** Group bounds belong to one drawn surface, not merely one graph definition. */
 export function selectionGroupInvocation(
   scene: Scene,
-  graphId: string,
   selection: { readonly nodes: ReadonlySet<string>; readonly reroutes: ReadonlySet<string>; readonly groups: ReadonlySet<string> },
 ): CommandInvocation | undefined {
   const selected = selectionOnSurface(scene, selection)?.nodes
@@ -126,17 +126,12 @@ export function selectionGroupInvocation(
   const minY = Math.min(...selected.map((node) => node.y)) - (source?.offsetY ?? 0)
   const maxX = Math.max(...selected.map((node) => node.x + node.layout.width)) - (source?.offsetX ?? 0)
   const maxY = Math.max(...selected.map((node) => node.y + node.layout.height)) - (source?.offsetY ?? 0)
-  const pad = 20
-  const headroom = 30
   return {
     command: 'view.createGroup',
     params: {
-      graphId: source?.graphId ?? graphId,
+      graphId: sceneNodeTarget(scene, selected[0]!).graphId,
       title: 'Group',
-      bounds: {
-        x: Math.round(minX - pad), y: Math.round(minY - pad - headroom),
-        width: Math.round(maxX - minX + pad * 2), height: Math.round(maxY - minY + pad * 2 + headroom),
-      },
+      bounds: enclosingGroupBounds({ x: minX, y: minY, width: maxX - minX, height: maxY - minY }),
     },
   }
 }
@@ -155,7 +150,7 @@ export function resolveNodeMenuGroups(
     items: group.items.filter((item) => item.id !== 'core.node.groupSelection' || groupSelectionAvailable).map((item) =>
       item.id === 'core.node.queueSelection' && !queueUpToAvailable
         ? { ...item, disabled: true, ...(queueUpToReason === undefined ? {} : { disabledReason: queueUpToReason }) }
-        : (item.id === 'core.canvas.createSubgraph' || item.id.startsWith('core.canvas.create') && item.id.endsWith('Region')) && !createSubgraphAvailable
+        : item.id === 'core.canvas.createSubgraph' && !createSubgraphAvailable
           ? { ...item, disabled: true }
           : item),
   }))
@@ -194,7 +189,7 @@ export function ancestorPromotionMenuGroup(
       !candidates.some((item) => item.id.startsWith('core.widget.subgraphNode.')) &&
       boundaryItems(doc.graphs[graphId]?.boundary, 'inputs').some((item) => item.promoted === true &&
         [item.binds, ...(item.alsoBinds ?? [])].some((binding) => binding.kind === 'port' && binding.node === target.nodeId && binding.port === target.address!.port))) {
-    candidates.push({ id: 'core.widget.subgraphNode.show', label: 'Show on subgraph node', action: {
+    candidates.push({ id: 'core.widget.subgraphNode.show', label: t('canvas.menu.showOnSubgraphNode'), action: {
       kind: 'command', invocation: { command: 'boundary.showOnSubgraphNode', params: { graphId, node: target.nodeId, port: target.address.port } },
     } })
   }
@@ -230,16 +225,17 @@ export function widgetRepresentationMenuGroup(input: {
   readonly nodeId: string
   readonly inputId: string
   readonly spec: WidgetSpec
+  readonly looks: WidgetLooks
   readonly selected?: string
   readonly disabled?: boolean
 }): ResolvedMenuGroup | undefined {
-  const set = widgetRepresentationsOf(input.spec)
+  const set = widgetRepresentationsOf(input.spec, input.looks)
   if (set === undefined || !set.userSwitchable || set.representations.length < 2) return undefined
   return {
     group: '45-widget-representation',
     items: [{
       id: 'core.widget.representation',
-      label: 'Display',
+      label: t('canvas.menu.display'),
       ...(input.disabled === undefined ? {} : { disabled: input.disabled }),
       children: set.representations.map((representation) => ({
         id: `core.widget.representation.${representation.id}`,
@@ -294,7 +290,7 @@ export function carriedPairMenuGroup(input: {
 }): ResolvedMenuGroup | undefined {
   const node = input.document.graphs[input.graphId]?.nodes[input.nodeId]
   const region = node?.region
-  if (node === undefined || region?.kind !== 'repeat') return undefined
+  if (node === undefined || region === undefined) return undefined
   const bodyId = subgraphDefIdOf(node.type)
   const body = bodyId === undefined ? undefined : input.document.graphs[bodyId]
   if (body === undefined || input.side === 'in' &&
@@ -317,7 +313,7 @@ export function carriedPairMenuGroup(input: {
     command: 'region.setCarriedPair', params: { graphId: input.graphId, nodeId: input.nodeId, inputId, outputId, carried },
   } })
   const unpair = existing?.[1].kind === 'state' ? {
-    id: 'core.repeat.carry', label: 'Carry to next round', checked: true, disabled: input.disabled,
+    id: 'core.repeat.carry', label: t('canvas.menu.carryToNextRound'), checked: true, disabled: input.disabled,
     action: action(existing[1].statePort, existing[0], false),
   } : undefined
   const target = (input.side === 'in' ? inputs : outputs).find((pin) => pin.id === input.port)
@@ -336,7 +332,7 @@ export function carriedPairMenuGroup(input: {
   if (unpair !== undefined && (candidates.length <= 1 || !candidates.some((pin) => pin.checked)))
     return { group: '41-repeat-carry', items: [unpair] }
   if (candidates.length === 0) return undefined
-  return { group: '41-repeat-carry', items: [{ id: 'core.repeat.carry', label: 'Carry to next round', disabled: input.disabled,
+  return { group: '41-repeat-carry', items: [{ id: 'core.repeat.carry', label: t('canvas.menu.carryToNextRound'), disabled: input.disabled,
     ...(candidates.length === 1 ? { action: candidates[0]!.action! } : { children: candidates }),
   }] }
 }
@@ -359,7 +355,7 @@ export function regionControlMenuGroup(input: {
   })
   if (planned === undefined || !planned.ok) return undefined
   return { group: '30-region-control', items: [{
-    id: 'core.region.until.disconnect', label: 'Disconnect', disabled: input.disabled,
+    id: 'core.region.until.disconnect', label: t('canvas.menu.disconnect'), disabled: input.disabled,
     action: { kind: 'command', invocation: planned.invocation },
   }] }
 }
@@ -428,7 +424,7 @@ export function curveHistogramMenuGroup(input: {
   return {
     group: '45-curve-histogram',
     items: [{
-      id: 'core.widget.histogramVisibility', label: shown ? 'Hide histogram input' : 'Show histogram input',
+      id: 'core.widget.histogramVisibility', label: t(shown ? 'canvas.menu.hideHistogramInput' : 'canvas.menu.showHistogramInput'),
       disabled: input.disabled || disabledReason !== undefined,
       ...(disabledReason === undefined ? {} : { disabledReason }),
       action: { kind: 'command', invocation: invocations.length === 1 ? invocations[0]! : { command: 'batch', params: { invocations: invocations as unknown as Json } } },
@@ -596,6 +592,8 @@ export function menuTargetOf(hit: Hit): MenuTarget {
         kind: 'section',
         nodeId: hit.node.id,
         sectionId: hit.row.sectionId,
+        ...(hit.bnode === undefined ? {} : { inputsPanel: true }),
+        collapsedByDefault: hit.row.collapsedByDefault === true,
         collapsed: hit.row.collapsed,
       }
     case 'netStub':

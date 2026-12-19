@@ -13,7 +13,7 @@ import {
   PROBLEM_WARNING_BADGE,
   type DesignTokens,
   type TextMeasurer,
-  type WidgetMeasure,
+  registryWidgetMeasure,
 } from '@dinkster/canvas'
 import {
   createWidgetRegistry,
@@ -75,14 +75,14 @@ function problemPanelApp(graphId: string, nodes: readonly NodeData[]): AppState 
   // Gallery navigation stays local; diagnostic grouping still reads an actual document.
   return {
     tabs: coreSignal<readonly Tab[]>([tab]), activeTabId: coreSignal(tab.id), activeTab: () => tab,
-    registryForTab: () => undefined, missingWorkflowModels: () => undefined, diagnosticFocus: coreSignal(undefined),
+    registryForTab: () => undefined, diagnosticFocus: coreSignal(undefined),
     problemReveal: coreSignal(undefined),
     runProblems: coreSignal(undefined),
     solveDiagnosticsLoading: coreSignal(false),
-    workflowDependenciesChanged: coreSignal(0),
-    comparisonCompilesChanged: coreSignal(0),
-    modelDownloadTasks: coreSignal(new Map()),
-    projectNeedsReview: coreSignal(undefined),
+    workflowChecks: { workflowDependenciesChanged: coreSignal(0), missingWorkflowModels: () => undefined },
+    compilePreviews: { comparisonCompilesChanged: coreSignal(0) },
+    modelDownloads: { modelDownloadTasks: coreSignal(new Map()) },
+    projectNeeds: { projectNeedsReview: coreSignal(undefined) },
   } as unknown as AppState
 }
 
@@ -250,11 +250,7 @@ export function ProblemBoxGallery(props: { theme: 'dark' | 'light' }) {
       measureContext.font = `${title ? `${canvasPaintTokens.type.semiboldWeight} ` : ''}${title ? tokens.titleFontSize : tokens.fontSize}px ${tokens.fontFamily}`
       return measureContext.measureText(text).width
     }
-    const widgetMeasure: WidgetMeasure = (spec) => {
-      const kind = registry.kind(spec.widgetType)
-      const view = registry.viewsFor(spec.widgetType).find((candidate) => candidate.id === kind?.defaultView(spec))
-      return view ? { viewId: view.id, rows: view.measure(spec).rows } : undefined
-    }
+    const widgetMeasure = registryWidgetMeasure(registry)
     return problemBoxGallery(tokens, measure, widgetMeasure)
   }
   const ids = cardsFor(defaultTokens).map((card) => card.id)

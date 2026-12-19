@@ -8,6 +8,8 @@ export function isRepeatOutputTypeProblem(diagnostic: Diagnostic): boolean {
 
 /** The problems the canvas shows before a run that only a compile for the target engine finds. */
 export function isAvailabilityProblem(diagnostic: Diagnostic): boolean {
-  return diagnostic.code === 'dinksterGraph.residentProcessBoundary' || diagnostic.code === 'dinksterGraph.nodeUnavailable' ||
+  return diagnostic.code === 'dinksterGraph.residentProcessBoundary' ||
+    diagnostic.code === 'dinksterGraph.crossMachineResidentBoundary' ||
+    diagnostic.code === 'dinksterGraph.nodeUnavailable' ||
     isRepeatOutputTypeProblem(diagnostic)
 }

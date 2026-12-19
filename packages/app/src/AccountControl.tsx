@@ -5,7 +5,7 @@ import { copyText, ProductAccountMenu, ProductButton, ProductCopyButton, Product
 import { useAppMessage } from './locale.js'
 import KeyRound from 'lucide-solid/icons/key-round'
 
-type AccountConnection = Pick<DinksterConnection, 'accountStatus' | 'startAccountSignIn' | 'cancelAccountSignIn' | 'signOutAccount' | 'accountSignInCode'>
+type AccountConnection = { readonly api: { readonly identity: Pick<DinksterConnection['api']['identity'], 'account' | 'startAccountSignIn' | 'cancelAccountSignIn' | 'signOutAccount' | 'accountSignInCode'> } }
 
 /** What the "Sign in" dialog of a machine sign-in shows; undefined while it is closed. */
 export type MachineSignInState = 'waiting' | 'denied' | 'expired'
@@ -71,7 +71,7 @@ export function createAccountSession(connection: Accessor<AccountConnection>, ba
     const current = generation
     const reading = {}
     refreshing = reading
-    connection().accountStatus().then((value) => {
+    connection().api.identity.account().then((value) => {
       if (current === generation) accept(value)
     }, (error: unknown) => { if (current === generation) report(error) }).finally(() => {
       if (refreshing === reading) refreshing = undefined
@@ -91,9 +91,9 @@ export function createAccountSession(connection: Accessor<AccountConnection>, ba
     // Notifications carry no identity; only the engine's reply can change authority.
     channel?.addEventListener('message', () => {
       if (changing) refreshNotified = true
-      else request(() => selected.accountStatus(), accept)
+      else request(() => selected.api.identity.account(), accept)
     })
-    request(() => selected.accountStatus(), accept)
+    request(() => selected.api.identity.account(), accept)
     onCleanup(() => {
       generation += 1
       notifications = undefined
@@ -103,13 +103,11 @@ export function createAccountSession(connection: Accessor<AccountConnection>, ba
   const pending = () => status()?.signIn === 'pending'
   createEffect(() => {
     if (!pending()) setAuthorizationUrl(undefined)
-    if (!status()?.available) return
+    if (!status()?.available || (!pending() && !status()?.signedIn)) return
     // Native expiry and sign-out in another window must retire this window's authority too.
     const timer = setInterval(refresh, pending() ? ACCOUNT_POLL_MS : 30_000)
-    window.addEventListener('focus', refresh)
     onCleanup(() => {
       clearInterval(timer)
-      window.removeEventListener('focus', refresh)
     })
   })
   const machineSignIn = createMemo((): MachineSignInState | undefined => {
@@ -133,7 +131,7 @@ export function createAccountSession(connection: Accessor<AccountConnection>, ba
     machineSignIn,
     signInCode,
     signIn() {
-      request(() => connection().startAccountSignIn(), (started) => {
+      request(() => connection().api.identity.startAccountSignIn(), (started) => {
         accept(started)
         setAuthorizationUrl(started.authorizationUrl)
         setSignInCode(undefined)
@@ -143,9 +141,9 @@ export function createAccountSession(connection: Accessor<AccountConnection>, ba
     },
     cancelSignIn() {
       setDialogOpen(false)
-      request(() => connection().cancelAccountSignIn(), accept)
+      request(() => connection().api.identity.cancelAccountSignIn(), accept)
     },
-    signOut() { request(() => connection().signOutAccount(), accept) },
+    signOut() { request(() => connection().api.identity.signOutAccount(), accept) },
     openSignInPage() {
       const url = authorizationUrl()
       if (url !== undefined) open(url)
@@ -153,7 +151,7 @@ export function createAccountSession(connection: Accessor<AccountConnection>, ba
     requestSignInCode() {
       const selected = connection()
       setSignInCode(undefined)
-      selected.accountSignInCode().then((code) => {
+      selected.api.identity.accountSignInCode().then((code) => {
         if (connection() === selected && machineSignIn() === 'waiting') setSignInCode({ code })
       }, () => {
         if (connection() === selected && machineSignIn() === 'waiting') setSignInCode({ failed: true })

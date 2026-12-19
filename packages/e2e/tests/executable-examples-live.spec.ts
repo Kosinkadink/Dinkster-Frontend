@@ -46,9 +46,9 @@ async function importExample(page: Page, file: string): Promise<void> {
   )).toBe(true)
   await expect.poll(() => page.evaluate(() => {
     const app = window.__dinksterTest!.app
-    const selectionExecutionScopes = (app as unknown as {
+    const selectionExecutionScopes = (app.compilePreviews as unknown as {
       selectionExecutionScopes(tab: unknown, ids: readonly string[]): { readonly upTo?: unknown } | undefined
-    }).selectionExecutionScopes.bind(app)
+    }).selectionExecutionScopes.bind(app.compilePreviews)
     return selectionExecutionScopes(app.activeTab()!, ['region'])?.upTo !== undefined
   })).toBe(true)
   expect(Object.keys(document.graphs).length).toBeGreaterThan(1)

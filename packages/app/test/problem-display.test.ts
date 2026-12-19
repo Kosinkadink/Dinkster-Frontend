@@ -28,7 +28,8 @@ import {
 } from '@dinkster/core'
 import { outputRowKey } from '@dinkster/canvas'
 import { ExecutionStore } from '@dinkster/client'
-import { compilerProblemMessage, composeCanvasProblemDiagnostics, deriveNodeProblems, deriveProblemProjection, executionProblemDiagnostics, groupNodeProblems, uniqueProblemDiagnostics, problemDisplay } from '../src/problem-display.js'
+import { compilerProblemMessage, composeCanvasProblemDiagnostics, deriveNodeProblems, deriveProblemProjection,
+  deriveProblemProjectionKept, executionProblemDiagnostics, groupNodeProblems, uniqueProblemDiagnostics, problemDisplay } from '../src/problem-display.js'
 import { problemBoxLines, problemWireRemoval } from '../src/problem-box.js'
 import '../src/locale.js'
 
@@ -123,12 +124,12 @@ describe('problemDisplay', () => {
     const original = document('Image sampler')
     const saved = { ...original, graphs: { g0: { ...original.graphs.g0!, actorCursors: { a1b2: 6, c3d4: 7 } } }, view: { graphs: { g0: {
       nodes: { 'n5-a1b2': { position: { x: 40, y: 80 } }, sink: { position: { x: 90, y: 30 } } },
-      reroutes: { gone: { position: { x: 15, y: 25 } } }, collapsedNets: ['gone'], guideNets: ['gone'],
+      reroutes: { gone: { position: { x: 15, y: 25 } } }, collapsedNets: ['gone'],
     }, absent: { nodes: {} } } } }
     const loaded = loadDocument(saved)
     expect(loaded.diagnostics.filter((entry) => entry.severity === 'error')).toEqual([])
     expect(loaded.document?.view.graphs).toEqual({ g0: {
-      nodes: { 'n5-a1b2': { position: { x: 40, y: 80 } } }, reroutes: {}, collapsedNets: [], guideNets: [],
+      nodes: { 'n5-a1b2': { position: { x: 40, y: 80 } } }, reroutes: {}, collapsedNets: [],
     } })
     expect(loaded.diagnostics.some((entry) => entry.code === 'doc.view.danglingNode')).toBe(true)
     expect(saved.view.graphs.g0.nodes.sink).toEqual({ position: { x: 90, y: 30 } })
@@ -1233,4 +1234,50 @@ describe('deriveNodeProblems', () => {
     }
   })
 
+  it('reuses kept per-node problem markers for untouched nodes and recomputes changed diagnostics and edited nodes', () => {
+    const doc1 = loadDocument({
+      format: 'dinkster-workflow', formatVersion: 1, lineage: 'kept-projection', root: 'root',
+      graphs: { root: { id: 'root', name: 'Root', nextOrdinal: 4, nodes: {
+        a: { id: 'a', type: 'Sampler', values: { steps: 1 } },
+        b: { id: 'b', type: 'Sampler', values: { steps: 2 } },
+        c: { id: 'c', type: 'Sampler', values: { steps: 3 } },
+      }, links: {}, nets: {}, reroutes: {} } },
+      view: { graphs: {} },
+    }).document!
+    const va = { id: 'a' }
+    const vb = { id: 'b' }
+    const vc = { id: 'c' }
+    const da = diag('warning', 'compile', 'node.rule.failed', 'Bad steps on a', {
+      refs: [{ graphId: 'root', nodeId: 'a', valueKey: 'steps', direction: 'input' }],
+      data: { rule: 'r1' },
+    })
+    const db = diag('error', 'compile', 'compile.input.missing', 'Missing input on b', {
+      refs: [{ graphId: 'root', nodeId: 'b', portId: 'model', direction: 'input' }],
+    })
+    const first = deriveProblemProjectionKept({
+      diagnostics: [da, db], document: doc1, graphId: 'root', instancePath: [], visibleNodes: [va, vb, vc], locale: 'en',
+    }, undefined)
+    expect(Object.keys(first.projection.nodes).sort()).toEqual(['a', 'b'])
+
+    // Edit node c and replace diagnostic db with dc on c; node a's lines array is reused by identity.
+    const doc2: WorkflowDocument = {
+      ...doc1,
+      graphs: { ...doc1.graphs, root: { ...doc1.graphs.root!, nodes: {
+        ...doc1.graphs.root!.nodes,
+        c: { id: asNodeId('c'), type: 'Sampler', values: { steps: 99 } },
+      } } },
+    }
+    const dc = diag('warning', 'compile', 'node.rule.failed', 'Bad steps on c', {
+      refs: [{ graphId: 'root', nodeId: 'c', valueKey: 'steps', direction: 'input' }],
+      data: { rule: 'r2' },
+    })
+    const vc2 = { id: 'c' }
+    const second = deriveProblemProjectionKept({
+      diagnostics: [da, dc], document: doc2, graphId: 'root', instancePath: [], visibleNodes: [va, vb, vc2], locale: 'en',
+    }, first.keep)
+    expect(Object.keys(second.projection.nodes).sort()).toEqual(['a', 'c'])
+    expect(second.projection.nodes['a']).toBe(first.projection.nodes['a'])
+    expect(second.projection.nodes['b']).toBeUndefined()
+    expect(second.projection.nodes['c']).toHaveLength(1)
+  })
 })

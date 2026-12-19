@@ -1,6 +1,7 @@
 import { createEffect, createMemo, createSignal, Index, onCleanup, Show, untrack } from 'solid-js'
 import { RequestFailure, type DinksterConnection, type MachineInfo } from '@dinkster/client'
-import { createPageLoad, retainedPageRead, invalidatePageReads, PageLoadError, ProductConfirmation, ProductInlineProblem, ProductLink, ProductSettingsSection, ProductSettingRow, ProductSwitch, ProductButton } from '@dinkster/ui'
+import { createPageLoad, PageLoadError, ProductConfirmation, ProductInlineProblem, ProductLink, ProductSettingsSection, ProductSettingRow, ProductSwitch, ProductButton } from '@dinkster/ui'
+import { dataRead, dataChanged } from './data-invalidation.js'
 import { useAppMessage } from './locale.js'
 import { failureMessage, pageLoadFailure } from './request-failure.js'
 import Square from 'lucide-solid/icons/square'
@@ -12,7 +13,7 @@ import { useSignal } from './solid-adapter.js'
  * always trusted, and a machine without a verified identity never is.
  */
 export function MachineTrustSettings(props: {
-  readonly connection: Pick<DinksterConnection, 'fetchMachines' | 'setMachineTrust' | 'stopMachineTrust' | 'principalGeneration'>
+  readonly connection: Pick<DinksterConnection, 'principalGeneration'> & { readonly api: { readonly identity: Pick<DinksterConnection['api']['identity'], 'machines' | 'trustMachine' | 'stopMachineTrust'> } }
   readonly accountMachinesUrl?: string | undefined
   /** The machine whose trust control takes the keyboard once the list arrives. */
   readonly focusMachine?: string | undefined
@@ -26,10 +27,10 @@ export function MachineTrustSettings(props: {
   const principal = createMemo(() => useSignal(props.connection.principalGeneration))
   const read = createMemo(() => {
     const connection = props.connection
-    return retainedPageRead(connection, JSON.stringify(['machine-trust', principal()()]), async () => {
-      try { return await connection.fetchMachines() }
+    return dataRead(connection, 'machine-trust', [principal()()], async () => {
+      try { return await connection.api.identity.machines() }
       catch (cause) { throw pageLoadFailure(cause, message('machineSettings.loadFailed')) }
-    })
+    }, { live: false })
   })
   const [machines, setMachines] = createSignal<readonly MachineInfo[]>([])
   const [saving, setSaving] = createSignal<string>()
@@ -50,8 +51,7 @@ export function MachineTrustSettings(props: {
   const acceptMachine = async (next: MachineInfo) => {
     const list = machines().map((entry) => entry.name === next.name ? next : entry)
     setMachines(list)
-    const identity = read().retained
-    await page.load(retainedPageRead(identity.owner, identity.key, async () => list))
+    await page.load(dataRead<readonly MachineInfo[]>(props.connection, 'machine-trust', [principal()()], async () => list, { live: false }))
   }
 
   const change = async (machine: MachineInfo, trusted: boolean): Promise<void> => {
@@ -59,9 +59,9 @@ export function MachineTrustSettings(props: {
     const owner = generation
     setSaving(machine.name)
     setError(undefined)
-    invalidatePageReads(props.connection)
+    dataChanged(props.connection, 'machine-trust')
     try {
-      const next = await props.connection.setMachineTrust(machine.name, machine.machineId, trusted)
+      const next = await props.connection.api.identity.trustMachine(machine.name, machine.machineId, trusted)
       if (owner !== generation) return
       await acceptMachine(next)
       if (owner !== generation) return
@@ -81,9 +81,9 @@ export function MachineTrustSettings(props: {
     const owner = generation
     setSaving(machine.name)
     setError(undefined)
-    invalidatePageReads(props.connection)
+    dataChanged(props.connection, 'machine-trust')
     try {
-      const next = await props.connection.stopMachineTrust(machine.name, machine.machineId)
+      const next = await props.connection.api.identity.stopMachineTrust(machine.name, machine.machineId)
       if (owner !== generation) return
       await acceptMachine(next)
       if (owner !== generation) return

@@ -8,7 +8,7 @@
 import { describe, expect, it } from 'vitest'
 import type { GraphDef, WorkflowDocument } from '../src/format/document.js'
 import { documentResolver } from '../src/compile/compile.js'
-import { companionSourcesOf } from '../src/companion.js'
+import { occurrenceWalker } from '../src/companion.js'
 import {
   asGraphDefId,
   asLinkId,
@@ -16,8 +16,22 @@ import {
   asNodeId,
   asPortId,
 } from '../src/ids.js'
-import { deriveMirrorEstimates } from '../src/mirror/estimate.js'
+import { deriveMirrorEstimates, type MirrorEstimateOptions } from '../src/mirror/estimate.js'
 import type { MirrorSpec, NodeSchema, OutputSpec } from '../src/schema/model.js'
+
+/**
+ * A fresh copy of the document for each read: the cases below change graphs
+ * in place between reads, which a live document never does.
+ */
+const copyOf = (document: WorkflowDocument): WorkflowDocument => ({ ...document, graphs: { ...document.graphs } })
+const docOf = (def: GraphDef): WorkflowDocument => ({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'estimate',
+  root: def.id, graphs: { [def.id]: def }, view: { graphs: {} } }) as unknown as WorkflowDocument
+const estimatesOf = (def: GraphDef, resolve: (type: string) => NodeSchema | undefined,
+  options: MirrorEstimateOptions & { readonly occurrence?: { readonly document: WorkflowDocument; readonly instancePath: readonly string[] } } = {}) => {
+  const { occurrence, ...rest } = options
+  return deriveMirrorEstimates(occurrence === undefined ? docOf(def) : copyOf(occurrence.document), resolve,
+    { graphId: def.id, instancePath: occurrence?.instancePath ?? [] }, rest)
+}
 
 const port = (node: string, portId: string) => ({ node: asNodeId(node), port: asPortId(portId) })
 /** Document address of one `values` group member: its flattened id (`values.a`). */
@@ -130,7 +144,7 @@ const schemas = new Map<string, NodeSchema>([
 const resolve = (type: string): NodeSchema | undefined => schemas.get(type)
 
 const estimateOf = (def: GraphDef, nodeId = 'm1') =>
-  deriveMirrorEstimates(def, resolve).get(nodeId)
+  estimatesOf(def, resolve).get(nodeId)
 
 describe('deriveMirrorEstimates', () => {
   it('uses the solved generic list element type without guessing unresolved integer kinds', () => {
@@ -156,10 +170,10 @@ describe('deriveMirrorEstimates', () => {
       c: link('c', vsrc('c'), member('list', 'c')), gate: link('gate', port('list', 'list'), port('gate', 'value')),
     } })
     const lookup = (type: string) => type === list.type ? list : type === gate.type ? gate : resolve(type)
-    expect(deriveMirrorEstimates(def, lookup).get('gate')?.outputs).toEqual({ value: [4, 19, 8] })
+    expect(estimatesOf(def, lookup).get('gate')?.outputs).toEqual({ value: [4, 19, 8] })
     const unresolved = { ...def, links: { gate: def.links.gate! } }
-    expect(deriveMirrorEstimates(unresolved, lookup, { producerValue: () => [4, 19, 8] }).get('gate')).toBeUndefined()
-    expect(deriveMirrorEstimates(unresolved, lookup, { producerValue: () => [] }).get('gate')?.outputs).toEqual({ value: [] })
+    expect(estimatesOf(unresolved, lookup, { producerValue: () => [4, 19, 8] }).get('gate')).toBeUndefined()
+    expect(estimatesOf(unresolved, lookup, { producerValue: () => [] }).get('gate')?.outputs).toEqual({ value: [] })
   })
   it('uses boundary deliveries rather than dormant values in each entered occurrence', () => {
     for (const depth of [1, 2]) {
@@ -181,7 +195,7 @@ describe('deriveMirrorEstimates', () => {
         graphs: { root, detail, ...(depth === 2 ? { portrait } : {}) }, view: { graphs: {} } } as unknown as WorkflowDocument
       const resolver = documentResolver(document, resolve)
       const estimate = (owner: string, producerValue?: (nodeId: string, outputId: string, path?: readonly string[]) => number | undefined) =>
-        deriveMirrorEstimates(detail, resolver, { occurrence: { document, instancePath: depth === 1 ? [owner] : [owner, 'detail'] },
+        estimatesOf(detail, resolver, { occurrence: { document, instancePath: depth === 1 ? [owner] : [owner, 'detail'] },
           ...(producerValue === undefined ? {} : { producerValue }) }).get('math')?.outputs.float
       expect(estimate('first')).toBe(9.1)
       expect(estimate('second')).toBe(8.1)
@@ -213,14 +227,13 @@ describe('deriveMirrorEstimates', () => {
         links: { local: { id: asLinkId('local'), from: { kind: 'body', endpoint: vsrc('literal') }, to: { kind: 'body', endpoint: port('known', 'steps') } } },
       } } })
       Object.assign(root, { nodes: { ...root.nodes, first: node('first', '#portrait'), second: node('second', '#portrait') } })
-      const nestedEstimate = (owner: string) => deriveMirrorEstimates(detail, documentResolver(document, resolve), {
+      const nestedEstimate = (owner: string) => estimatesOf(detail, documentResolver(document, resolve), {
         occurrence: { document, instancePath: [owner, 'detail'] },
       }).get('math')?.outputs.float
       expect(nestedEstimate('first')).toBe(9.1)
       expect(nestedEstimate('second')).toBe(2.1)
-      const arriving = (owner: string) => companionSourcesOf(detail, undefined, undefined, documentResolver(document, resolve), {
-        document, instancePath: [owner, 'detail'],
-      }).get('math')?.get('values.a')
+      const arriving = (owner: string) => occurrenceWalker(copyOf(document), documentResolver(document, resolve))
+        .sourcesOf({ graphId: detail.id, instancePath: [owner, 'detail'] }).get('math')?.get('values.a')
       expect(arriving('first')).toEqual({ kind: 'literal', value: 0.9 })
       expect(arriving('second')).toEqual({ kind: 'literal', value: 0.2 })
       Object.assign(document, { occurrenceTopologies: {} })
@@ -251,7 +264,7 @@ describe('deriveMirrorEstimates', () => {
         { ...output('lazy', 'INT'), mirror: { formula: '42 if True else missing' } },
       ],
     }
-    const preview = (value: unknown, keys: string[] = ['b', 'a']) => deriveMirrorEstimates(graph({
+    const preview = (value: unknown, keys: string[] = ['b', 'a']) => estimatesOf(graph({
       id: 'g0', nodes: { f: node('f', schema.type, { value, 'values.a': false, 'values.b': 7, 'values.c': 'removed' }, keys) },
     }), () => schema).get('f')?.outputs
     expect(preview(null)).toEqual({ held: null, list: [7, false], lazy: 42 })
@@ -262,8 +275,8 @@ describe('deriveMirrorEstimates', () => {
       f: node('f', schema.type), producer: node('producer', 'IntNode'),
     }, links: { l: link('l', port('producer', 'out'), port('f', 'value')) } })
     const resolve = (type: string) => type === schema.type ? schema : intSchema
-    expect(deriveMirrorEstimates(linked, resolve).get('f')?.outputs).toEqual({ list: [], lazy: 42 })
-    expect(deriveMirrorEstimates(linked, resolve, { producerValue: () => null }).get('f')?.outputs).toEqual({ held: null, list: [], lazy: 42 })
+    expect(estimatesOf(linked, resolve).get('f')?.outputs).toEqual({ list: [], lazy: 42 })
+    expect(estimatesOf(linked, resolve, { producerValue: () => null }).get('f')?.outputs).toEqual({ held: null, list: [], lazy: 42 })
 
     const memberSchema: NodeSchema = { ...schema,
       mirrorBindings: { held: { input: 'values.value', shape: 'scalar', members: false } },
@@ -275,7 +288,7 @@ describe('deriveMirrorEstimates', () => {
         ],
       }],
     }
-    expect(deriveMirrorEstimates(graph({ id: 'g0', nodes: {
+    expect(estimatesOf(graph({ id: 'g0', nodes: {
       f: node('f', memberSchema.type, { 'values.a.value': false, 'values.b.value': 7, 'values.c.value': 'removed' }, ['b', 'a']),
     } }), () => memberSchema).get('f')?.outputs).toEqual({
       'values.b.result': '7:b:0', 'values.a.result': 'False:a:1',
@@ -297,13 +310,13 @@ describe('deriveMirrorEstimates', () => {
       producer: node('producer', producer.type, {}, ['a']), f: node('f', consumer.type, { steps: 9 }),
     }, links: { l: link('l', port('producer', 'values.a.float'), port('f', 'steps')) } })
     const resolveDriven = (type: string) => type === producer.type ? producer : consumer
-    expect(deriveMirrorEstimates(driven, resolveDriven, { producerValue: () => 7 }).get('f')?.outputs)
+    expect(estimatesOf(driven, resolveDriven, { producerValue: () => 7 }).get('f')?.outputs)
       .toEqual({ ordinary: 14 })
     const integerDriven = { ...driven, links: { l: link('l', port('producer', 'values.a.int'), port('f', 'steps')) } }
-    expect(deriveMirrorEstimates(integerDriven, resolveDriven, { producerValue: () => 7 }).get('f')?.outputs)
+    expect(estimatesOf(integerDriven, resolveDriven, { producerValue: () => 7 }).get('f')?.outputs)
       .toEqual({ ordinary: 14, text: '7' })
     const removedDriven = { ...driven, links: { l: link('l', port('producer', 'values.removed.int'), port('f', 'steps')) } }
-    expect(deriveMirrorEstimates(removedDriven, resolveDriven, { producerValue: () => 7 }).get('f')).toBeUndefined()
+    expect(estimatesOf(removedDriven, resolveDriven, { producerValue: () => 7 }).get('f')).toBeUndefined()
     const floatIdentity: NodeSchema = { ...knownIntSchema, type: 'KnownFloatNode', body: [
       { ...intSchema.body[0]!, type: { kind: 'concrete', name: 'FLOAT' } } as NodeSchema['body'][number],
       { ...output('out', 'FLOAT'), knownValue: { input: 'steps' } },
@@ -312,7 +325,7 @@ describe('deriveMirrorEstimates', () => {
       const literalDriven = graph({ id: 'g0', nodes: {
         literal: node('literal', floatIdentity.type, { steps: 7 }), f: node('f', consumer.type),
       }, links: { l: link('l', from, port('f', 'steps')) } })
-      expect(deriveMirrorEstimates(literalDriven, (type) => type === floatIdentity.type ? floatIdentity : consumer)
+      expect(estimatesOf(literalDriven, (type) => type === floatIdentity.type ? floatIdentity : consumer)
         .get('f')?.outputs).toEqual({ ordinary: 14 })
     }
 
@@ -334,7 +347,7 @@ describe('deriveMirrorEstimates', () => {
         { ...output('lazy', 'INT'), mirror: { formula: '42' } },
       ],
     }
-    const countPreview = (count?: number) => deriveMirrorEstimates(graph({ id: 'g0', nodes: {
+    const countPreview = (count?: number) => estimatesOf(graph({ id: 'g0', nodes: {
       f: node('f', counted.type, { ...(count === undefined ? {} : { count }), 'values.a.value': 5, 'values.b.value': 11 }),
     } }), () => counted).get('f')?.outputs
     expect(countPreview(0)).toEqual({ list: [], lazy: 42 })
@@ -345,7 +358,7 @@ describe('deriveMirrorEstimates', () => {
 
   it('keeps portable arithmetic previews but abstains only for evaluated floating-point sums', () => {
     const schema = mathSchema({ ...EXPRESSION_MIRROR, grammarVersion: 3 })
-    const preview = (expression: string, a: number | boolean = 7) => deriveMirrorEstimates(graph({
+    const preview = (expression: string, a: number | boolean = 7) => estimatesOf(graph({
       id: 'g0',
       nodes: { math: node('math', schema.type, { expression, 'values.a': a }, ['a']) },
     }), () => schema).get('math')
@@ -369,9 +382,9 @@ describe('deriveMirrorEstimates', () => {
       src: node('src', producer.type), math: node('math', schema.type, { expression: 'sum(a, 2)' }, ['a']),
     }, links: { l1: link('l1', port('src', 'out'), member('math', 'a')) } })
     const resolve = (type: string) => type === producer.type ? producer : schema
-    expect(deriveMirrorEstimates(linked, resolve, { producerValue: () => 1 }).get('math')).toBeUndefined()
+    expect(estimatesOf(linked, resolve, { producerValue: () => 1 }).get('math')).toBeUndefined()
     ;(linked.nodes['math']!.values as Record<string, unknown>)['expression'] = 'sum(a, a, 1, -a, -a)'
-    expect(deriveMirrorEstimates(linked, resolve, { producerValue: () => 4503599627370496 }).get('math')).toBeUndefined()
+    expect(estimatesOf(linked, resolve, { producerValue: () => 4503599627370496 }).get('math')).toBeUndefined()
   })
 
   it('previews current Math Expression outputs only from the inputs the expression needs', () => {
@@ -382,7 +395,7 @@ describe('deriveMirrorEstimates', () => {
         output('FLOAT', 'FLOAT'), output('INT', 'INT'), output('BOOL', 'BOOLEAN'),
       ],
     }
-    const preview = (expression: string, a = -7) => deriveMirrorEstimates(graph({
+    const preview = (expression: string, a = -7) => estimatesOf(graph({
       id: 'g0',
       nodes: { math: node('math', schema.type, { expression, 'values.a': a }, ['a', 'b']) },
     }), () => schema).get('math')
@@ -496,7 +509,7 @@ describe('deriveMirrorEstimates', () => {
         l3: link('l3', port('m1', 'float'), member('m2', 'a')),
       },
     })
-    const estimates = deriveMirrorEstimates(def, resolve)
+    const estimates = estimatesOf(def, resolve)
     expect(estimates.get('m1')?.outputs['float']).toBe(2.5)
     expect(estimates.get('m2')?.outputs['float']).toBe(3.5)
   })
@@ -543,7 +556,7 @@ describe('deriveMirrorEstimates', () => {
     })
     const producerValue = (nodeId: string, outputId: string) =>
       nodeId === 'src' && outputId === 'out' ? 7 : undefined
-    expect(deriveMirrorEstimates(linked, resolve, { producerValue }).get('m1')).toEqual({
+    expect(estimatesOf(linked, resolve, { producerValue }).get('m1')).toEqual({
       outputs: { float: 3.5, int: 3, boolean: true },
     })
 
@@ -560,7 +573,7 @@ describe('deriveMirrorEstimates', () => {
         } as GraphDef['nets'][string],
       },
     })
-    expect(deriveMirrorEstimates(netDriven, resolve, { producerValue }).get('m1')).toEqual({
+    expect(estimatesOf(netDriven, resolve, { producerValue }).get('m1')).toEqual({
       outputs: { float: 3.5, int: 3, boolean: true },
     })
   })
@@ -580,7 +593,7 @@ describe('deriveMirrorEstimates', () => {
         l3: link('l3', port('second', 'boolean'), member('third', 'a')),
       },
     })
-    const estimates = deriveMirrorEstimates(def, resolve)
+    const estimates = estimatesOf(def, resolve)
     expect(estimates.get('first')?.outputs).toEqual({ float: 2.5, int: 2, boolean: true })
     expect(estimates.get('second')?.outputs).toEqual({ float: 5, int: 5, boolean: true })
     expect(estimates.get('third')?.outputs).toEqual({ float: 0, int: 0, boolean: false })
@@ -599,7 +612,7 @@ describe('deriveMirrorEstimates', () => {
         l2: link('l2', port('first', 'float'), member('second', 'a')),
       },
     })
-    const estimates = deriveMirrorEstimates(def, resolve, {
+    const estimates = estimatesOf(def, resolve, {
       producerValue: (nodeId, outputId) =>
         nodeId === 'first' && outputId === 'float' ? 9 : undefined,
     })
@@ -620,7 +633,7 @@ describe('deriveMirrorEstimates', () => {
         l2: link('l2', port('first', 'float'), member('second', 'a')),
       },
     })
-    expect(deriveMirrorEstimates(invalid, resolve)).toEqual(new Map([
+    expect(estimatesOf(invalid, resolve)).toEqual(new Map([
       ['first', { outputs: {}, error: 'Division by zero' }],
     ]))
 
@@ -635,7 +648,7 @@ describe('deriveMirrorEstimates', () => {
         l2: link('l2', port('first', 'float'), member('second', 'a')),
       },
     })
-    expect(deriveMirrorEstimates(cyclic, resolve).size).toBe(0)
+    expect(estimatesOf(cyclic, resolve).size).toBe(0)
   })
 
   it('yields no estimate for non-scalar or non-numeric resident values', () => {

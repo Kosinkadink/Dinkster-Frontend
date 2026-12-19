@@ -12,7 +12,7 @@ import { asGraphDefId, asLineageId, asNodeId } from '../src/ids.js'
 import { buildGraphConnectivity, elabInputsOf, elabOutputsOf, elaborateInterface, ElaborationMemory, EMPTY_CONNECTIVITY, inGoneMember, lookupAnswerFits, lookupSitesOf, type Connectivity, type FormulaContext, type LookupAnswerState } from '../src/schema/elaborate.js'
 import { UNKNOWN } from '../src/mirror/formula.js'
 import { checkBody, initialDynamicStateOf } from '../src/schema/body.js'
-import { resolveWidgetRepresentation } from '../src/schema/model.js'
+import { declaredWidgetLooksOnly, resolveWidgetRepresentation } from '../src/schema/model.js'
 import type { BodyRow, ChoiceSpec, GroupSpec, InputSpec, NodeSchema, OutputSpec, TypeChoiceSpec } from '../src/schema/model.js'
 import { parseDinksterSchema } from '../src/schema/dinkster-wire.js'
 import { registerCatalog } from '../src/i18n/index.js'
@@ -1612,8 +1612,8 @@ describe('formula properties', () => {
       expect(decoded.diagnostics).toEqual([])
       const result = elaborateInterface(decoded.schema!, { values: { subject: 'cat', prompt: '' } }, connected ? wired(['subject']) : EMPTY_CONNECTIVITY)
       const widget = elabInputsOf(result).find((item) => item.spec.id === 'prompt')!.spec.widget!
-      expect(resolveWidgetRepresentation(widget, 'plain').spec.options['placeholder']).toBe('Plain hint')
-      expect(resolveWidgetRepresentation(widget, 'computed').spec.options['placeholder']).toBe(expected)
+      expect(resolveWidgetRepresentation(widget, 'plain', declaredWidgetLooksOnly).spec.options['placeholder']).toBe('Plain hint')
+      expect(resolveWidgetRepresentation(widget, 'computed', declaredWidgetLooksOnly).spec.options['placeholder']).toBe(expected)
       expect(elabInputsOf(result).find((item) => item.spec.id === 'lines')!.spec.widget!.element!.options['placeholder']).toBe(expected)
     }
     const fallback = { formula: '1', fallback: '' }
@@ -1688,7 +1688,7 @@ describe('formula properties', () => {
       { kind: 'input', id: 'category', type: type('COMBO'), pin: false, sent: false, widget: { type: 'COMBO', options: ['sd', 'sdxl'] } },
       { kind: 'input', id: 'lora', type: type('COMBO'), widget: { type: 'COMBO', options: lookup('loras', 'category') } },
       { kind: 'input', id: 'frames', type: int, widget: { type: 'NUMBER', min: 0, max: lookup('most', 'category'), step: 4, offset: lookup('start', 'category') } },
-      { kind: 'input', id: 'trigger', type: type('STRING'), widget: { type: 'STRING', completions: lookup('words', 'lora') } },
+      { kind: 'input', id: 'trigger', type: type('STRING'), widget: { type: 'STRING', completions: [{ items: lookup('words', 'lora') }] } },
       { kind: 'note', id: 'count', text: lookup('count', 'category'), unknown: 'Counting...' },
     ] } as never)
     const run = (category: string, held: Record<string, LookupAnswerState> = {}, connectivity = EMPTY_CONNECTIVITY) => {
@@ -1705,7 +1705,7 @@ describe('formula properties', () => {
     expect(first.input('lora').spec.widget!.options).not.toHaveProperty('options')
     expect(first.input('frames').spec.widget!.options).toEqual({ min: 0, step: 4, offsetUnknown: true })
     expect(first.note).toMatchObject({ text: 'Counting...', unknown: true, lookup: { state: 'loading' } })
-    expect(first.input('trigger').looked).toEqual({ completions: { state: 'loading', call: { lookup: 'pack.words', args: ['a.safetensors'] } } })
+    expect(first.input('trigger').looked).toEqual({ 'completion:0': { state: 'loading', call: { lookup: 'pack.words', args: ['a.safetensors'] } } })
 
     // Answers for sd are never shown for sdxl.
     const forSd = { [key('loras', 'sd')]: { state: 'ready', answer: ['old.safetensors'] }, [key('count', 'sd')]: { state: 'ready', answer: '3 LoRAs' } } as const
@@ -1725,9 +1725,11 @@ describe('formula properties', () => {
     expect(ready.input('frames').spec.widget!.options).toEqual({ min: 0, max: 40, step: 4, offset: 2 })
     expect(ready.note).toEqual(expect.objectContaining({ text: '2 LoRAs', lookup: { state: 'stale', call: { lookup: 'pack.count', args: ['sdxl'] }, reason: 'timeout' } }))
     expect(ready.note).not.toHaveProperty('unknown')
-    expect(ready.input('trigger').looked!.completions).toMatchObject({ state: 'ready', refreshing: true })
-    expect(ready.input('trigger').spec.widget!.textCompletions!.items.map((item) => [item.value, item.label, item.detail]))
-      .toEqual([['glow', 'glow', ''], ['mist', 'mist', 'soft']])
+    expect(ready.input('trigger').looked!['completion:0']).toMatchObject({ state: 'ready', refreshing: true })
+    expect(ready.input('trigger').spec.widget!.completionSources![0]!.items).toEqual([
+      { value: 'glow', label: 'glow', insertText: 'glow', detail: '', kind: 'identifier' },
+      { value: 'mist', label: 'mist', insertText: 'mist', detail: 'soft', kind: 'identifier' },
+    ])
 
     // A max below min, a whole-number field given a fraction, or a note given a number is a wrong shape, never repaired.
     const wrong = run('sdxl', {
@@ -1744,7 +1746,7 @@ describe('formula properties', () => {
 
     // A wired argument is not known: nothing is called, and the row names the input it waits for.
     const wired = run('sd', {}, { ...EMPTY_CONNECTIVITY, isInputConnected: (port: string) => port === 'lora' })
-    expect(wired.input('trigger').looked).toEqual({ completions: { state: 'waiting', input: 'lora' } })
+    expect(wired.input('trigger').looked).toEqual({ 'completion:0': { state: 'waiting', input: 'lora' } })
     // Without lookup answers (search, registry previews) lookups are off.
     const off = elaborateInterface(schema!, { values: { category: 'sd' } })
     expect(elabInputsOf(off).find((item) => item.spec.id === 'lora')!.looked).toEqual({ options: { state: 'off' } })
@@ -1846,6 +1848,33 @@ describe('formula properties', () => {
       .toEqual([['error', 'node.rule.failed', 'Too big', { rule: 0, hasFix: false, fields: ['g.item0.s', 'g.item1.s'] }, undefined]])
     expect(rules('pick.under > 5')({}, { pick: { selected: 'b' } })).toEqual([])
     expect(rules('1 // 0 > 5')({ w: 3 })).toEqual([])
+  })
+
+  it("asks the host for a place's file count, bounded by the rule, and passes while the count is unknown or the place is wired", () => {
+    // A pack's own node: the host knows nothing of it beyond its declared rule.
+    const { schema, diagnostics } = parseDinksterSchema('acme.scan', { body: [
+      { kind: 'input', id: 'folder', required: true, type: { kind: 'concrete', types: ['STRING'] },
+        widget: { type: 'ASSET', accept: ['image/png'], place: true } },
+      field('skip'),
+    ], validate: [
+      { check: { formula: 'file_count(folder, False, skip + 1) > skip' }, message: 'Nothing past the skip.', severity: 'warning' },
+    ] } as never)
+    expect(diagnostics).toEqual([])
+    const asked: unknown[] = []
+    const failed = (count: number | undefined, connectivity = EMPTY_CONNECTIVITY) =>
+      elaborateInterface(schema!, { values: { folder: 'mounts/shots', skip: 2 } } as never, connectivity, {
+        placeFileCount: (place, accept, recursive, atMost) => {
+          asked.push([place, accept, recursive, atMost])
+          return count
+        },
+      }).diagnostics.filter((item) => item.code === 'node.rule.failed').map((item) => [item.severity, item.message])
+    expect(failed(2)).toEqual([['warning', 'Nothing past the skip.']])
+    expect(asked).toEqual([['mounts/shots', ['image/png'], false, 3]])
+    expect(failed(3)).toEqual([])
+    expect(failed(undefined)).toEqual([])
+    asked.length = 0
+    expect(failed(0, connectedInputs('folder'))).toEqual([])
+    expect(asked).toEqual([])
   })
 
   it('names differing group sizes in stored order only when every active member is known', () => {

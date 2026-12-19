@@ -64,7 +64,7 @@ import type { CommandDefinition, CommandExecutionContext, TransactionBuilder } f
 import { createTransactionBuilder } from './contract.js'
 import { newBoundaryDisplayName } from './command-support.js'
 import { groupAllocationFloor } from '../group-alloc.js'
-import { belongsToGroup, initialGroupMembership, remapGroupMembership } from '../group-membership.js'
+import { belongsToGroup, enclosingGroupBounds, initialGroupMembership, remapGroupMembership } from '../group-membership.js'
 import { decodeModePanelConfig, MODE_PANEL_TYPE } from '../surfaces/mode-panel.js'
 import { planSubgraphDefinitionCleanup } from '../lifecycle/definition-cleanup.js'
 import { NET_VIEWS_EXT_KEY, netViewToJson, parseNetViewPosition, type NetViewGeometry } from '../format/net-views.js'
@@ -515,10 +515,10 @@ const subgraphExtract: CommandDefinition = {
     }
     if (params.repeat !== undefined && typeof params.repeat !== 'boolean')
       return [err('params.invalid', 'subgraph.extract: repeat must be a boolean')]
-    if (params.repeatFrameOrigin !== undefined && (!isObj(params.repeatFrameOrigin) ||
-        typeof params.repeatFrameOrigin.x !== 'number' || !Number.isFinite(params.repeatFrameOrigin.x) ||
-        typeof params.repeatFrameOrigin.y !== 'number' || !Number.isFinite(params.repeatFrameOrigin.y)))
-      return [err('params.invalid', 'subgraph.extract: repeatFrameOrigin must be a finite {x,y}')]
+    if (params.frameOrigin !== undefined && (!isObj(params.frameOrigin) ||
+        typeof params.frameOrigin.x !== 'number' || !Number.isFinite(params.frameOrigin.x) ||
+        typeof params.frameOrigin.y !== 'number' || !Number.isFinite(params.frameOrigin.y)))
+      return [err('params.invalid', 'subgraph.extract: frameOrigin must be a finite {x,y}')]
     if (params.repeatListInputs !== undefined && (!Array.isArray(params.repeatListInputs) ||
         params.repeatListInputs.some((value) => portRefFromJson(value) === undefined)))
       return [err('params.invalid', 'subgraph.extract: repeatListInputs must contain input port references')]
@@ -544,6 +544,10 @@ const subgraphExtract: CommandDefinition = {
       rerouteIds: (params.selection.rerouteIds ?? []) as string[],
       groupIds: (params.selection.groupIds ?? []) as string[],
     })
+    const sourceGroup = typeof params.groupId === 'string'
+      ? doc.view.graphs[graphId]?.groups?.[params.groupId] : undefined
+    if (params.groupId !== undefined && (sourceGroup === undefined || !selection.groupIds.includes(sourceGroup.id)))
+      return [err('params.invalid', 'subgraph.extract: groupId must name a selected group')]
     if (!hasSemanticLifecycleSelection(selection)) {
       return [lifecycleError('subgraph.extract.empty', 'subgraph.extract: at least one node must be selected', graphId, instancePath)]
     }
@@ -665,7 +669,6 @@ const subgraphExtract: CommandDefinition = {
     }
     const parentView = doc.view.graphs[graphId]
     const collapsedNets = new Set(parentView?.collapsedNets ?? [])
-    const guideNets = new Set(parentView?.guideNets ?? [])
 
     const freshGraphId = freshDefinitionId(doc)
     const dag = checkProspectiveExtractionDag(doc, graphId, freshGraphId, selection.nodeIds)
@@ -891,7 +894,7 @@ const subgraphExtract: CommandDefinition = {
     const innerCursor = innerAllocator.cursor()
     const freshDefinition: GraphDef = {
       id: asGraphDefId(freshGraphId),
-      name: typeof params.name === 'string' && params.name.trim().length > 0 ? params.name : freshDefinitionName(doc),
+      name: sourceGroup?.title ?? (typeof params.name === 'string' && params.name.trim().length > 0 ? params.name : freshDefinitionName(doc)),
       nodes: innerNodes,
       links: innerLinks,
       nets: innerNets,
@@ -937,9 +940,10 @@ const subgraphExtract: CommandDefinition = {
     const groupIds = new Map<string, string>()
     for (const [index, oldId] of selection.groupIds.entries()) {
       const group = parentViewState.groups![oldId]!
+      delete parentGroups[oldId]
+      if (oldId === sourceGroup?.id) continue
       const id = `grp${index}`
       groupIds.set(oldId, id)
-      delete parentGroups[oldId]
       const position = translatedPosition(translatedGeometry, 'group', oldId)
       innerGroups[id] = { ...group, id, bounds: { ...group.bounds, ...position } }
     }
@@ -947,11 +951,6 @@ const subgraphExtract: CommandDefinition = {
       .filter((id) => !innerNetIds.has(id) || Object.hasOwn(parentNets, id))
     const innerCollapsedNets = [...innerNetIds]
       .filter(([oldId]) => collapsedNets.has(oldId))
-      .map(([, newId]) => newId)
-    const parentGuideNets = (parentViewState.guideNets ?? [])
-      .filter((id) => !innerNetIds.has(id) || Object.hasOwn(parentNets, id))
-    const innerGuideNets = [...innerNetIds]
-      .filter(([oldId]) => guideNets.has(oldId))
       .map(([, newId]) => newId)
     const freshView: GraphViewState = {
       nodes: innerViewNodes,
@@ -961,14 +960,15 @@ const subgraphExtract: CommandDefinition = {
       ...(selection.rerouteIds.length > 0 ? { reroutes: innerViewReroutes } : {}),
       ...(selection.groupIds.length > 0 ? { groups: innerGroups, groupSeq: selection.groupIds.length } : {}),
       ...(innerCollapsedNets.length > 0 ? { collapsedNets: innerCollapsedNets } : {}),
-      ...(innerGuideNets.length > 0 ? { guideNets: innerGuideNets } : {}),
     }
-    const frameOrigin = params.repeat === true ? params.repeatFrameOrigin as { x: number; y: number } | undefined : undefined
+    const open = params.repeat === true || sourceGroup !== undefined
+    const frameOrigin = open ? params.frameOrigin as { x: number; y: number } | undefined : undefined
     const occurrenceView = { position: {
       x: geometryPlan.center.x - (frameOrigin?.x ?? 0),
       y: geometryPlan.center.y - (frameOrigin?.y ?? 0),
     },
-      ...(params.repeat === true ? { frame: { open: true, ...(frameOrigin === undefined ? {} : { origin: frameOrigin }) } } : {}),
+      ...(sourceGroup?.color !== undefined ? { color: sourceGroup.color } : {}),
+      ...(open ? { frame: { open: true, ...(frameOrigin === undefined ? {} : { origin: frameOrigin }) } } : {}),
     }
     parentViewNodes[occurrenceId] = occurrenceView
 
@@ -1015,7 +1015,6 @@ const subgraphExtract: CommandDefinition = {
         ...(Object.keys(parentViewReroutes).length > 0 ? { reroutes: parentViewReroutes } : {}),
         ...(Object.keys(parentGroups).length > 0 ? { groups: parentGroups } : {}),
         ...(parentCollapsedNets.length > 0 ? { collapsedNets: parentCollapsedNets } : {}),
-        ...(parentGuideNets.length > 0 ? { guideNets: parentGuideNets } : {}),
       } as unknown as Json)
     } else {
       tx.set(['view', 'graphs', graphId, 'nodes'], parentViewNodes as unknown as Json)
@@ -1027,16 +1026,19 @@ const subgraphExtract: CommandDefinition = {
       if (parentViewState.collapsedNets !== undefined || parentCollapsedNets.length > 0) {
         tx.set(['view', 'graphs', graphId, 'collapsedNets'], parentCollapsedNets as unknown as Json)
       }
-      if (parentViewState.guideNets !== undefined || parentGuideNets.length > 0) {
-        tx.set(['view', 'graphs', graphId, 'guideNets'], parentGuideNets as unknown as Json)
-      }
     }
-    if (parentViewState.groupMembership !== undefined || params.groupMembership !== undefined) tx.set(['view', 'graphs', graphId, 'groupMembership'], remapGroupMembership(parentMembership, {
-      nodes: new Map(Object.keys(parentViewNodes).map((id) => [id, id])),
-      reroutes: new Map(Object.keys(parentViewReroutes).map((id) => [id, id])),
-      groups: new Map(Object.keys(parentGroups).map((id) => [id, id])),
-      boundary: new Map(['inputs', 'outputs'].map((side) => [side, side])),
-    }) as unknown as Json)
+    if (parentViewState.groupMembership !== undefined || params.groupMembership !== undefined) {
+      const retained = remapGroupMembership(parentMembership, {
+        nodes: new Map(Object.keys(parentViewNodes).map((id) => [id, id])),
+        reroutes: new Map(Object.keys(parentViewReroutes).map((id) => [id, id])),
+        groups: new Map(Object.keys(parentGroups).map((id) => [id, id])),
+        boundary: new Map(['inputs', 'outputs'].map((side) => [side, side])),
+      })
+      const container = sourceGroup && parentMembership.groups[sourceGroup.id]
+      tx.set(['view', 'graphs', graphId, 'groupMembership'], container === undefined ? retained as unknown as Json : {
+        ...retained, nodes: { ...retained.nodes, [occurrenceId]: container },
+      })
+    }
     const listCounts = { ...doc.occurrenceListCounts }
     const moveOwner = (owner: OccurrenceRef): OccurrenceRef => {
       const depth = occurrenceGraphDepth(doc, owner, graphId)
@@ -1614,6 +1616,7 @@ const subgraphFlatten: CommandDefinition = {
     const graphId = params.graphId
     const instancePath = params.instancePath as string[]
     const nodeId = params.nodeId
+    const intoGroup = params.intoGroup === true
     if (!contextResolves(doc, graphId, instancePath)) {
       return [lifecycleError('subgraph.lifecycle.contextInvalid', `subgraph.flatten: instance path does not resolve to graph '${graphId}'`, graphId, instancePath, nodeId)]
     }
@@ -1813,7 +1816,7 @@ const subgraphFlatten: CommandDefinition = {
       return [lifecycleError('subgraph.lifecycle.idExhausted', 'subgraph.flatten: parent graph id space is exhausted', graphId, instancePath, nodeId)]
     }
     const groupFloor = groupAllocationFloor(doc, graphId)
-    const groupCount = bodySelection.groupIds.length
+    const groupCount = bodySelection.groupIds.length + (intoGroup ? 1 : 0)
     if (!Number.isSafeInteger(groupFloor + groupCount) || groupFloor + groupCount > Number.MAX_SAFE_INTEGER) {
       return [lifecycleError('subgraph.lifecycle.idExhausted', 'subgraph.flatten: parent group id space is exhausted', graphId, instancePath, nodeId)]
     }
@@ -2167,14 +2170,24 @@ const subgraphFlatten: CommandDefinition = {
       ...(parentView.collapsedNets ?? []).filter((id) => !removedParentNetIds.has(id)),
       ...(bodyView?.collapsedNets ?? []).map((id) => clonedNetIds.get(id)).filter((id): id is string => id !== undefined),
     ]
-    const guideNets = [
-      ...(parentView.guideNets ?? []).filter((id) => !removedParentNetIds.has(id)),
-      ...(bodyView?.guideNets ?? []).map((id) => clonedNetIds.get(id)).filter((id): id is string => id !== undefined),
-    ]
     const bodyMembership = bodyView?.groupMembership ?? initialGroupMembership(bodyItems!.map((item) => ({
       ...item, kind: item.kind === 'group' ? 'groups' as const : item.kind === 'node' ? 'nodes' as const : 'reroutes' as const,
     })))
     const clonedMembership = remapGroupMembership(bodyMembership, { nodes: nodeIds, reroutes: rerouteIds, groups: groupIds, boundary: new Map() })
+    if (intoGroup) {
+      const id = `grp${groupFloor + bodySelection.groupIds.length}`
+      const occurrenceView = parentView.nodes[nodeId]
+      const box = geometryPlan.bounds ?? occurrenceGeometry!
+      const parent = parentView.groupMembership?.nodes[nodeId]
+      if (parent !== undefined) Object.assign(clonedMembership.groups, { [id]: parent })
+      groups[id] = { id, title: occurrence.title ?? body.name,
+        bounds: enclosingGroupBounds(box),
+        ...(occurrenceView?.color === undefined ? {} : { color: occurrenceView.color }) }
+      for (const [kind, ids] of [['nodes', nodeIds], ['reroutes', rerouteIds], ['groups', groupIds]] as const) {
+        const members = clonedMembership[kind] as Record<string, string>
+        for (const freshId of ids.values()) if (members[freshId] === undefined) members[freshId] = id
+      }
+    }
     const parentMembership = parentView.groupMembership === undefined ? undefined : remapGroupMembership(parentView.groupMembership, {
       nodes: new Map(Object.keys(viewNodes).map((id) => [id, id])),
       reroutes: new Map(Object.keys(viewReroutes).map((id) => [id, id])),
@@ -2194,7 +2207,6 @@ const subgraphFlatten: CommandDefinition = {
       ...(Object.keys(groups).length > 0 || parentView.groups !== undefined ? { groups } : {}),
       ...(groupCount > 0 ? { groupSeq: groupFloor + groupCount } : {}),
       ...(collapsedNets.length > 0 || parentView.collapsedNets !== undefined ? { collapsedNets } : {}),
-      ...(guideNets.length > 0 || parentView.guideNets !== undefined ? { guideNets } : {}),
     }
     const endingCursor = allocationStart + requiredIds
     const stagedParent: GraphDef = {

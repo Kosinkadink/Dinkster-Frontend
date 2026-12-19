@@ -35,6 +35,62 @@ it('shows only the empty picture message when a crop has no source, even with st
   }
 })
 
+it('retains derived pictures across unanswered frame reads and clears a genuine refusal after recovery', async () => {
+  vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(function (this: HTMLMediaElement) {
+    if (!this.getAttribute('src')) return
+    Object.defineProperties(this, {
+      duration: { configurable: true, value: 6 }, readyState: { configurable: true, value: 2 },
+      videoWidth: { configurable: true, value: 800 }, videoHeight: { configurable: true, value: 400 },
+    })
+    this.dispatchEvent(new Event('loadedmetadata'))
+    this.dispatchEvent(new Event('loadeddata'))
+  })
+  vi.spyOn(HTMLImageElement.prototype, 'decode').mockResolvedValue(undefined)
+  const refreshes = new Set<() => void>()
+  let status = 200
+  const inspection = fileVideoInspection({ fps: 24, frames: 144, duration: 6 }, {
+    url: '/source/video?edits=[]',
+    onRefresh: (listener) => { refreshes.add(listener); return () => { refreshes.delete(listener) } },
+    fetch: async (url) => {
+      const frame = new URL(url, 'http://engine').searchParams.get('frame')!
+      const index = frame.endsWith('s') ? Math.floor(Number(frame.slice(0, -1)) * 24) : Number(frame)
+      const response = status === 200 ? new Response(new Uint8Array([1]), { headers: {
+        'Content-Type': 'image/png', 'X-Dinkster-Frame-Index': String(index), 'X-Dinkster-Frame-Time': String(index / 24),
+      } }) : new Response(JSON.stringify({ error: status === 502 ? 'engine-unreachable' : 'asset-not-found' }), { status })
+      return response
+    },
+  })!
+  const video = { ...source, src: '/source.mp4', video: true, inspection }
+  const [start, setStart] = createSignal(0)
+  const element = root()
+  dispose = render(() => <>
+    <TrimSpace source={video} field={(part) => part === 'start_time' ? start() : 0}
+      choice={() => 'time'} fixed={() => false} commit={() => {}} />
+    <CropSpace source={video} field={(part) => part === 'multiple_of' ? 1 : 0}
+      choice={() => 'edges'} fixed={() => false} commit={() => {}} />
+  </>, element)
+  await vi.waitFor(() => expect(element.textContent).toContain('keeps 0.00 s to the end, 144 frames'))
+  const slider = element.querySelector('[aria-label="Video position"]')!
+  const disabled = () => slider.getAttribute('aria-disabled') === 'true'
+  await vi.waitFor(() => expect(disabled()).toBe(false))
+  status = 502
+  slider.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }))
+  expect(disabled()).toBe(true)
+  await vi.waitFor(() => expect({ disabled: disabled(), unavailable: element.textContent!.includes('Picture unavailable') })
+    .toEqual({ disabled: false, unavailable: false }))
+  status = 200
+  for (const refresh of refreshes) refresh()
+  await vi.waitFor(() => expect(element.textContent).toContain('0:05.9 / 0:06.0'))
+  expect(element.textContent).not.toContain('Picture unavailable')
+  status = 404
+  setStart(2)
+  await vi.waitFor(() => expect(element.textContent).toContain('Picture unavailable'))
+  status = 200
+  for (const refresh of refreshes) refresh()
+  await vi.waitFor(() => expect(element.textContent).not.toContain('Picture unavailable'))
+  expect(element.textContent).toContain('keeps 2.00 s to the end, 96 frames')
+})
+
 it('previews crop numbers during a drag and holds the released box until acceptance', async () => {
   const [values, setValues] = createSignal<Record<string, number | string>>({ left: 10, top: 20, right: 30, bottom: 10, multiple_of: 1, unit: 'percent' })
   let written: unknown
@@ -69,7 +125,7 @@ it('previews crop numbers during a drag and holds the released box until accepta
   expect(element.textContent).toContain('keeps 602 x 201')
 })
 
-it('writes a trim duration, not its end time, and zero when the end reaches the source end', () => {
+it('writes the visible trim duration even when the end reaches the source end', () => {
   const values = { start_time: 0.5, duration: 2 }
   const video = { ...source, sourceFps: 100, media: { ...source.media, fps: 100 } }
   let written: unknown
@@ -77,17 +133,68 @@ it('writes a trim duration, not its end time, and zero when the end reaches the 
   const element = root()
   dispose = render(() => <TrimSpace source={video} field={(part) => part === 'last_duration' ? 6 : values[part as keyof typeof values]}
     choice={() => 'time'} fixed={() => false} preview={(value) => { preview = value }} commit={(value) => { written = value }} />, element)
+  drag(element, '[data-handle="seek"]', [0, 10], [300, 10])
+  expect(written).toBeUndefined()
+  expect(preview).toBeUndefined()
   drag(element, '[data-handle="end"]', [417, 10], [750, 10], () => {
     expect(preview).toEqual({ start_time: 0.5, duration: 4 })
     expect(written).toBeUndefined()
   })
   expect(written).toEqual({ start_time: 0.5, duration: 4 })
   drag(element, '[data-handle="end"]', [417, 10], [1000, 10])
-  expect(written).toEqual({ start_time: 0.5, duration: 0 })
+  expect(written).toEqual({ start_time: 0.5, duration: 5.5 })
   drag(element, '[data-handle="start"]', [83, 10], [58.3333333333, 10], () => {
-    expect(preview).toEqual({ start_time: 0.35, duration: 0 })
+    expect(preview).toEqual({ start_time: 0.35, duration: 5.65 })
   })
-  expect(written).toEqual({ start_time: 0.35, duration: 0 })
+  expect(written).toEqual({ start_time: 0.35, duration: 5.65 })
+})
+
+it('previews both outward trim edges natively and restores committed bounds on cancellation', async () => {
+  let native!: HTMLMediaElement
+  vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(function (this: HTMLMediaElement) {
+    if (!this.getAttribute('src')) return
+    native = this
+    Object.defineProperties(this, {
+      duration: { configurable: true, value: 2 }, readyState: { configurable: true, value: 2 },
+    })
+    this.dispatchEvent(new Event('loadedmetadata'))
+  })
+  vi.spyOn(HTMLImageElement.prototype, 'decode').mockResolvedValue(undefined)
+  let reads = 0, commits = 0
+  const inspection = fileVideoInspection({ fps: 24, frames: 48, duration: 2 }, {
+    url: '/source/video', fetch: async (url) => {
+      reads++
+      const selector = new URL(url, 'http://engine').searchParams.get('frame')!
+      const index = Math.max(0, Math.min(47, selector.endsWith('s') ? Math.floor(parseFloat(selector) * 24) : Number(selector)))
+      return new Response(new Uint8Array([index]), { headers: {
+        'Content-Type': 'image/png', 'X-Dinkster-Frame-Index': String(index), 'X-Dinkster-Frame-Time': String(index / 24),
+      } })
+    },
+  })!
+  const element = root()
+  dispose = render(() => <TrimSpace source={{ ...source, video: true, src: '/source.mp4', duration: 2, count: 48, inspection }}
+    field={(part) => part === 'start_time' ? 0.25 : 1.25} choice={() => 'time'} fixed={() => false}
+    commit={() => { commits++ }} />, element)
+  const position = () => Number(element.querySelector('[aria-label="Video position"]')!.getAttribute('aria-valuenow'))
+  await vi.waitFor(() => expect(position()).toBe(0.25))
+  for (const [handle, origin, target, expected] of [['end', 750, 900, 1.75], ['start', 125, 50, 0.0833333333]] as const) {
+    const before = reads
+    drag(element, `[data-handle="${handle}"]`, [origin, 10], [target, 10], () => {
+      expect(native.currentTime).toBeCloseTo(expected)
+      native.dispatchEvent(new Event('seeked'))
+      native.dispatchEvent(new Event('timeupdate'))
+      expect(position()).toBeCloseTo(expected)
+      expect(reads).toBe(before)
+    }, true)
+    await vi.waitFor(() => expect(position()).toBeCloseTo(handle === 'end' ? 35 / 24 : 0.25))
+    expect(commits).toBe(0)
+  }
+  // Ordinary playhead scrubbing still stays within the kept interval.
+  drag(element, '[data-handle="seek"]', [125, 10], [1000, 10], () => {
+    expect(native.currentTime).toBeCloseTo(35 / 24)
+    expect(position()).toBeCloseTo(35 / 24)
+  })
+  await vi.waitFor(() => expect(position()).toBeCloseTo(35 / 24))
 })
 
 it('keeps the released trim range until acceptance, including a cancelled following drag, then follows Undo', async () => {

@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, on, onCleanup, Show } from 'solid-js'
 import Folder from 'lucide-solid/icons/folder'
 import X from 'lucide-solid/icons/x'
-import type { MountDescriptor, MountGrantOptions } from '@dinkster/client'
+import { createSerialMutation, type DinksterConnection } from '@dinkster/client'
 import { ProductButton as SharedButton, ProductSwitch, ProductField as SharedField, ProductFullPath, ProductPathInput, ProductTextInput as SharedInput } from '@dinkster/ui'
 import { useAppMessage } from './locale.js'
 import { createFolderChooser } from './ChooseFolder.js'
@@ -12,7 +12,7 @@ import { activeProjectId } from './projects.js'
 import { failureMessage, folderFailureMessage } from './request-failure.js'
 
 export interface MountFolderConnection {
-  addMount(id: string, path: string, mode: 'read' | 'readwrite', options?: MountGrantOptions): Promise<MountDescriptor>
+  readonly api: { readonly mounts: Pick<DinksterConnection['api']['mounts'], 'add'> }
 }
 
 type StatusMessage = { readonly key: string } | { readonly raw: string }
@@ -43,6 +43,7 @@ export function MountFolderForm(props: {
   const busy = (): boolean => submitting() || choosing()
   const [status, setStatus] = createSignal<StatusMessage>()
   const folderChooser = createFolderChooser(() => backendUrl() ?? '')
+  const mutation = createSerialMutation()
   let generation = 0
   createEffect(on(() => [backendUrl(), connection()] as const, () => {
     setMountPath('')
@@ -84,19 +85,21 @@ export function MountFolderForm(props: {
     const request = generation
     setSubmitting(true)
     setStatus(undefined)
-    try {
-      await props.connection.addMount(mountId().trim(), path, mode(), { project: activeProjectId(), shared: shared(), kind: kind().trim() })
-      if (request !== generation) return
-      setMountPath('')
-      setMountId('')
-      setStatus({ key: 'desktopManagement.folders.granted' })
-      props.onGranted?.()
-    } catch (error) {
-      if (request === generation) setStatus({ raw: props.variant === 'storage'
-        ? folderFailureMessage(error, props.onFailure) : failureMessage(error, message('request.folderGrantFailed')) })
-    } finally {
-      if (request === generation) setSubmitting(false)
-    }
+    await mutation.run(async () => {
+      try {
+        await props.connection.api.mounts.add(mountId().trim(), path, mode(), { project: activeProjectId(), shared: shared(), kind: kind().trim() })
+        if (request !== generation) return
+        setMountPath('')
+        setMountId('')
+        setStatus({ key: 'desktopManagement.folders.granted' })
+        props.onGranted?.()
+      } catch (error) {
+        if (request === generation) setStatus({ raw: props.variant === 'storage'
+          ? folderFailureMessage(error, props.onFailure) : failureMessage(error, message('request.folderGrantFailed')) })
+      } finally {
+        if (request === generation) setSubmitting(false)
+      }
+    })
   }
 
   const statusText = (): string => {

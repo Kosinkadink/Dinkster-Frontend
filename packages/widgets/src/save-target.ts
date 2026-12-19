@@ -1,5 +1,4 @@
-import { jsonSameValue, type Json } from '@dinkster/core'
-import { isProjectDefaultTarget, isSaveTarget } from './kinds.js'
+import { isProjectDefaultTarget, isSaveTarget, jsonSameValue, type Json } from '@dinkster/core'
 
 /** What an open save target's box holds. */
 export interface SaveTargetDraftInput {
@@ -46,6 +45,16 @@ export function saveTargetDraft(input: SaveTargetDraftInput): SaveTargetDraft {
     mountGone,
     prefixInvalid: input.prefix !== '' && !prefixUsable,
   }
+}
+
+/**
+ * A save target editor's value from its `mount` and `name` parts: a null
+ * mount is Project default. Undefined while either part holds nothing.
+ */
+export function saveTargetFromParts(parts: Readonly<Record<string, Json | undefined>>): Json | undefined {
+  const mount = parts['mount']
+  const prefix = parts['name']
+  return mount === undefined || prefix === undefined ? undefined : { ...(mount === null ? {} : { mount }), prefix }
 }
 
 /** A stored target as the row and the side part show it, or undefined for an empty one. */

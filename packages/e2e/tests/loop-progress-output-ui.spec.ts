@@ -54,7 +54,7 @@ async function installLoopExecution(page: Page): Promise<void> {
     store.apply({ kind: 'started', execution: ref, timestamp: now + 1 })
     store.apply({
       kind: 'regionExpanded', execution: ref, timestamp: now + 2, runtimeNodeId: 'mapImages',
-      regionKind: 'map', binding: 'zip', iterations: 3,
+      regionKind: 'repeat', binding: 'zip', iterations: 3,
     })
     store.apply({
       kind: 'regionIteration', execution: ref, timestamp: now + 3,

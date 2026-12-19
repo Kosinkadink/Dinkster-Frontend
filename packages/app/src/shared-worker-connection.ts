@@ -12,7 +12,7 @@ import {
   type WirePatchOp,
   type WorkflowDocument,
 } from '@dinkster/core'
-import { scopedSharedName } from './projects.js'
+import { documentAuthorityName } from './projects.js'
 import type { WorkerPortLike, WorkerRequest, WorkerResponse } from './shared-worker-authority.js'
 
 export type SharedWorkerPortFactory = (sessionId: string) => WorkerPortLike
@@ -25,7 +25,7 @@ type RequestWithoutId = WorkerRequest extends infer Request
 const browserPortFactory: SharedWorkerPortFactory = (sessionId) => {
   const worker = new SharedWorker(new URL('./shared-worker-entry.ts', import.meta.url), {
     type: 'module',
-    name: scopedSharedName(`dinkster-document-${sessionId}`),
+    name: documentAuthorityName(`dinkster-document-${sessionId}`),
   })
   return worker.port
 }
@@ -106,9 +106,6 @@ export class SharedWorkerCollabConnection implements CollabConnection {
   }
   fetchOps(after: number): ReturnType<CollabConnection['fetchOps']> {
     return this.request({ kind: 'fetch-ops', after }) as ReturnType<CollabConnection['fetchOps']>
-  }
-  putSnapshot(revision: number, document: WorkflowDocument): ReturnType<CollabConnection['putSnapshot']> {
-    return this.request({ kind: 'put-snapshot', revision, document }) as ReturnType<CollabConnection['putSnapshot']>
   }
   adoptExclusive(document: WorkflowDocument): Promise<boolean> {
     return this.adopt(document, 'adopt-exclusive')

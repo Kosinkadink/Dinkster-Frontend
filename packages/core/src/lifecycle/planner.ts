@@ -792,7 +792,6 @@ interface FingerprintProjection {
   readonly boundary: readonly unknown[]
   readonly listCounts: readonly unknown[]
   readonly collapsedNets: readonly string[]
-  readonly guideNets: readonly string[]
   readonly groupMembership?: GroupMembership
 }
 
@@ -865,7 +864,6 @@ export function lifecycleSelectionProjection(
       return depth !== undefined && selected.nodes.has(state.owner.instancePath[depth] ?? state.owner.node)
     }).sort((a, b) => compareStrings(canonicalJson(a.owner), canonicalJson(b.owner))),
     collapsedNets: sortedUnique(graphView?.collapsedNets),
-    guideNets: sortedUnique(graphView?.guideNets),
     ...(graphView?.groupMembership !== undefined ? { groupMembership: graphView.groupMembership } : {}),
   }
 }
@@ -963,7 +961,6 @@ export function lifecycleFlattenProjection(
       return depth !== undefined && (state.owner.instancePath[depth] ?? state.owner.node) === occurrenceNodeId
     }).sort((a, b) => compareStrings(canonicalJson(a.owner), canonicalJson(b.owner))),
     collapsedNets: sortedUnique(graphView?.collapsedNets),
-    guideNets: sortedUnique(graphView?.guideNets),
   }
 }
 
@@ -1548,12 +1545,9 @@ export function checkProspectiveFlattenDag(
 export type FlattenShellRefusal =
   | 'subgraph.flatten.modeUnsupported'
   | 'subgraph.flatten.repeatUnsupported'
-  | 'subgraph.flatten.regionUnsupported'
 
 export function flattenShellRefusal(node: Pick<NodeData, 'mode' | 'region'>): FlattenShellRefusal | undefined {
-  const kind: string | undefined = node.region?.kind
-  if (kind === 'repeat') return 'subgraph.flatten.repeatUnsupported'
-  if (node.region !== undefined) return 'subgraph.flatten.regionUnsupported'
+  if (node.region !== undefined) return 'subgraph.flatten.repeatUnsupported'
   // A muted subgraph node flattens to muted nodes; a bypassed one has no plain equivalent.
   if (node.mode === 'bypassed') return 'subgraph.flatten.modeUnsupported'
   return undefined
@@ -1570,9 +1564,7 @@ export function flattenShellRefusalDiagnostic(
     'error',
     'command',
     code,
-    code === 'subgraph.flatten.repeatUnsupported'
-      ? 'A repeating subgraph cannot be flattened.'
-      : node.region !== undefined ? 'A subgraph with a region cannot be flattened.' : 'A bypassed subgraph cannot be flattened.',
+    code === 'subgraph.flatten.repeatUnsupported' ? 'A repeating subgraph cannot be flattened.' : 'A bypassed subgraph cannot be flattened.',
     {
       refs: [{ graphId, nodeId }],
       anchor: { occurrence: { instancePath: instancePath.map(asNodeId), node: asNodeId(nodeId) } },

@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import '../src/locale.js'
 import { SettingsDialog } from '../src/SettingsDialog.js'
 import { LibraryStorageSettings } from '../src/LibraryStorageSettings.js'
-import type { Backend } from '../src/app-state.js'
+import { AppState, type Backend } from '../src/app-state.js'
 import { CommandRegistry, KeybindingRegistry, SettingsRegistry, SETTINGS_STORAGE_KEY } from '../src/settings.js'
 import { registerAutomaticFixSettings } from '../src/automatic-fixes.js'
 
@@ -60,7 +60,7 @@ it.each(['runtime', 'principals'])('publishes independent engine settings while 
 const readingPreferences = () => {
   const state: ModelSettingsState = { settings: { version: 1, locations: [], downloadLocation: null },
     locations: [], revision: 'initial', project: 'default', changesAllowed: true, restartRequired: false, pendingRemovals: [] }
-  return { principalGeneration: coreSignal(0), fetchModelSettings: async () => state, updateModelSettings: async () => state }
+  return { principalGeneration: coreSignal(0), fetchModelSettings: async () => state, api: { models: { saveSettings: async () => state } } }
 }
 
 const mountDialog = () => {
@@ -111,6 +111,19 @@ afterEach(() => {
 })
 
 describe('SettingsDialog search', () => {
+  it('finds the Machines shortcut when searching for backend', () => {
+    const app = new AppState()
+    const root = document.createElement('div')
+    document.body.append(root)
+    const unmount = render(() => <SettingsDialog settings={app.settings} commands={app.commands} keybindings={app.keybindings} />, root)
+    try {
+      searchFor(root, 'backend')
+      const row = root.querySelector('[data-command-id="backend.open"]')
+      expect(row?.textContent).toContain('Open machines')
+      expect(row?.closest('.dinkster-search-row')).not.toBeNull()
+    } finally { unmount(); app.dispose() }
+  })
+
   it('omits unavailable pages and leaves a page when its engine disappears', async () => {
     const settings = isolatedSettings()
     settings.register({ id: 'dinkster.locale', name: 'Language', type: 'string', defaultValue: 'en' })
@@ -267,8 +280,9 @@ describe('SettingsDialog search', () => {
       policyAvailable: true, limitBytes: 8193 }
     let resolve!: (value: LibraryStorage) => void
     const pending = new Promise<LibraryStorage>((done) => { resolve = done })
-    const [connection, setConnection] = createSignal({ ...readingPreferences(), fetchLibraryStorage: () => pending,
-      updateLibraryStorageLimit: async () => {}, clearLibraryStorage: async () => { throw new Error('Clear must remain blocked') } })
+    const preferences = readingPreferences()
+    const [connection, setConnection] = createSignal({ ...preferences, api: { ...preferences.api, storageCleanup: { status: () => pending,
+      policy: async () => {}, clear: async () => { throw new Error('Clear must remain blocked') } } } })
     const root = document.createElement('div')
     document.body.append(root)
     const unmount = render(() => <SettingsDialog settings={settings} commands={new CommandRegistry()}
@@ -276,8 +290,8 @@ describe('SettingsDialog search', () => {
       request={{ category: 'storage', id: 'library-storage-limit' }} />, root)
     expect(root.querySelector('[role="switch"]')).toBeNull()
     expect(root.querySelector('#library-storage-temporaryBytes')).toBeNull()
-    setConnection({ ...readingPreferences(), fetchLibraryStorage: async () => status, updateLibraryStorageLimit: async () => {},
-      clearLibraryStorage: async () => { throw new Error('Clear must remain blocked') } })
+    setConnection({ ...preferences, api: { ...preferences.api, storageCleanup: { status: async () => status, policy: async () => {},
+      clear: async () => { throw new Error('Clear must remain blocked') } } } })
     await vi.waitFor(() => expect(root.querySelector('#library-storage-temporaryBytes')?.textContent).toBe('37 bytes'))
     resolve({ ...status, temporaryBytes: 999 })
     await Promise.resolve()
@@ -289,13 +303,16 @@ describe('SettingsDialog search', () => {
   it('distinguishes unknown storage from zero and saves a limit without enabling Clear', async () => {
     let limit: number | null = 8193
     let write = Promise.resolve()
+    const preferences = readingPreferences()
     const connection = {
-      ...readingPreferences(),
-      fetchLibraryStorage: async () => ({ temporaryBytes: 8193, vaultBytes: 8193, adoptedBytes: 0,
+      ...preferences,
+      api: { ...preferences.api, storageCleanup: {
+      status: async () => ({ temporaryBytes: 8193, vaultBytes: 8193, adoptedBytes: 0,
         reclaimableBytes: null, blocked: ['owner_completeness_unknown'], collectionEnabled: false,
         policyAvailable: true, limitBytes: limit }),
-      updateLibraryStorageLimit: async (next: number | null) => { await write; limit = next },
-      clearLibraryStorage: async () => { throw new Error('Clear must remain blocked') },
+      policy: async (next: number | null) => { await write; limit = next },
+      clear: async () => { throw new Error('Clear must remain blocked') },
+      } },
     }
     const root = document.createElement('div')
     document.body.append(root)
@@ -330,7 +347,7 @@ describe('SettingsDialog search', () => {
     await vi.waitFor(() => expect(limit).toBeNull())
     await vi.waitFor(() => expect(root.querySelector('#library-storage-limit')).toBeNull())
     expect(clear()).toBeUndefined()
-    expect(root.textContent).toContain('The backend cannot confirm which files are in use.')
+    expect(root.textContent).toContain('The engine cannot confirm which files are in use.')
     expect(root.querySelector('dialog')).toBeNull()
     expect(root.textContent).not.toContain('Apply limit')
     unmount()
@@ -349,10 +366,7 @@ describe('SettingsDialog search', () => {
     let storageRead = Promise.resolve(status)
     let finishWrite!: (value: ModelSettingsState) => void
     const write = new Promise<ModelSettingsState>((resolve) => { finishWrite = resolve })
-    const connection = { ...preferences, fetchModelSettings: () => settingsRead,
-      updateModelSettings: () => write,
-      fetchLibraryStorage: () => storageRead, updateLibraryStorageLimit: async () => {},
-      clearLibraryStorage: async () => { throw new Error('Clear must remain blocked') } }
+    const connection = { ...preferences, fetchModelSettings: () => settingsRead, api: { models: { ...preferences.api.models, saveSettings: () => write }, storageCleanup: { status: () => storageRead, policy: async () => {}, clear: async () => { throw new Error('Clear must remain blocked') } } } }
     const root = document.createElement('div'); document.body.append(root)
     const [visible, setVisible] = createSignal(true)
     const unmount = render(() => <Show when={visible()}><LibraryStorageSettings connection={connection} /></Show>, root)
@@ -431,19 +445,22 @@ describe('SettingsDialog search', () => {
     let fail = true
     let clearRequests = 0
     let pending = new Promise<void>((resolve) => { finish = resolve })
+    const preferences = readingPreferences()
     const connection = {
-      ...readingPreferences(),
-      fetchLibraryStorage: async () => ({ temporaryBytes: 37, vaultBytes: 513, adoptedBytes: 299,
+      ...preferences,
+      api: { ...preferences.api, storageCleanup: {
+      status: async () => ({ temporaryBytes: 37, vaultBytes: 513, adoptedBytes: 299,
         reclaimableBytes: enabled ? 113 : null, blocked: enabled ? [] : ['owner_completeness_unknown'],
         collectionEnabled: enabled, policyAvailable: true, limitBytes: 21474836480 }),
-      updateLibraryStorageLimit: async () => {},
-      clearLibraryStorage: async () => {
+      policy: async () => {},
+      clear: async () => {
         clearRequests += 1
         await pending
         if (fail) throw new RequestFailure('POST', '/api/library/storage/clear', 503, 'Cleanup unavailable')
         return { collectionEnabled: enabled, blocked: enabled ? [] : ['owner_completeness_unknown'],
           reclaimedBytes: enabled ? 113 : 0, reclaimedFiles: enabled ? 2 : 0 }
       },
+      } },
     }
     const root = document.createElement('div')
     document.body.append(root)
@@ -464,7 +481,7 @@ describe('SettingsDialog search', () => {
     expect(root.querySelector('dialog')?.textContent).toContain('Clearing run files...')
     expect(clearRequests).toBe(1)
     finish()
-    await vi.waitFor(() => expect(root.querySelector('[role="alert"]')?.textContent).toBe('Cleanup unavailable'))
+    await vi.waitFor(() => expect(root.querySelector('[role="alert"]')?.textContent).toBe('The engine reported an error.'))
     expect(root.querySelector('[role="alert"]')?.closest('.dinkster-settings-section')).not.toBeNull()
     expect(clear()).toBeDefined()
     fail = false
@@ -478,7 +495,7 @@ describe('SettingsDialog search', () => {
     enabled = false
     clear().click()
     confirm().click()
-    await vi.waitFor(() => expect(root.textContent).toContain('The backend cannot confirm which files are in use.'))
+    await vi.waitFor(() => expect(root.textContent).toContain('The engine cannot confirm which files are in use.'))
     expect(clear()).toBeUndefined()
     expect(root.querySelector('dialog')).toBeNull()
     expect(root.textContent).not.toContain('owner_completeness_unknown')
@@ -487,13 +504,16 @@ describe('SettingsDialog search', () => {
 
   it('does not present an unavailable policy as unlimited or accept a failed write', async () => {
     let available = false
+    const preferences = readingPreferences()
     const connection = {
-      ...readingPreferences(),
-      fetchLibraryStorage: async () => ({ temporaryBytes: null, vaultBytes: null, adoptedBytes: null,
+      ...preferences,
+      api: { ...preferences.api, storageCleanup: {
+      status: async () => ({ temporaryBytes: null, vaultBytes: null, adoptedBytes: null,
         reclaimableBytes: null, blocked: ['reference_state_unavailable'], collectionEnabled: false,
         policyAvailable: available, limitBytes: available ? 8193 : null }),
-      updateLibraryStorageLimit: async () => { throw new RequestFailure('PATCH', '/api/library/storage', 403, 'Operator permission denied') },
-      clearLibraryStorage: async () => { throw new Error('Clear must remain blocked') },
+      policy: async () => { throw new RequestFailure('PUT', '/api/library/storage/policy', 403, 'Operator permission denied') },
+      clear: async () => { throw new Error('Clear must remain blocked') },
+      } },
     }
     const root = document.createElement('div')
     document.body.append(root)
@@ -506,14 +526,14 @@ describe('SettingsDialog search', () => {
     await vi.waitFor(() => expect(root.querySelector('button#library-storage-limited')).not.toBeNull())
     const limited = root.querySelector<HTMLButtonElement>('#library-storage-limited')!
     limited.click()
-    await vi.waitFor(() => expect(root.querySelector('[role="alert"]')?.textContent).toBe('Operator permission denied'))
+    await vi.waitFor(() => expect(root.querySelector('[role="alert"]')?.textContent).toBe('You do not have access.'))
     expect(limited.getAttribute('aria-checked')).toBe('true')
     expect(root.querySelector('#library-storage-temporaryBytes')?.textContent).toBe('Not known')
     const input = root.querySelector<HTMLInputElement>('#library-storage-limit')!
     input.value = '4097 B'
     input.dispatchEvent(new InputEvent('input', { bubbles: true }))
     input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
-    await vi.waitFor(() => expect(root.querySelector(`[id="${input.getAttribute('aria-describedby')}"]`)?.textContent).toBe('Operator permission denied'))
+    await vi.waitFor(() => expect(root.querySelector(`[id="${input.getAttribute('aria-describedby')}"]`)?.textContent).toBe('You do not have access.'))
     expect(input.value).toBe('4097 B')
     unmount()
   })
@@ -545,7 +565,7 @@ describe('SettingsDialog search', () => {
       }
       throw new Error(`Unexpected route: ${url}`)
     } })
-    await connection.accountStatus()
+    await connection.api.identity.account()
     const settings = isolatedSettings()
     const root = document.createElement('div'); document.body.append(root)
     const unmount = render(() => <SettingsDialog settings={settings} commands={new CommandRegistry()}
@@ -576,7 +596,7 @@ describe('SettingsDialog search', () => {
     const old = state
     state = { ...state, settings: { ...state.settings, readFoldersWhileRunning: true }, revision: 'other', changesAllowed: false }
     principal = 'other'
-    await connection.accountStatus()
+    await connection.api.identity.account()
     await vi.waitFor(() => expect(root.querySelector('output#library-storage-reading')?.textContent).toBe('On'))
     expect(readingSwitch()).toBeNull()
     finish(response(old))
@@ -975,7 +995,7 @@ describe('SettingsDialog search', () => {
     const settings = isolatedSettings()
     const root = document.createElement('div')
     document.body.append(root)
-    const client = { principalGeneration: coreSignal(0), fetchPackSettings, updatePackSettings }
+    const client = { principalGeneration: coreSignal(0), api: { packs: { settings: fetchPackSettings, updateSettings: updatePackSettings } } }
     const unmount = render(() => <SettingsDialog settings={settings} commands={new CommandRegistry()} keybindings={new KeybindingRegistry(settings)} packSettings={{ client, packs: () => [{ id: 'render.pack', displayName: 'Render Pack' }] }} />, root)
 
     root.querySelector<HTMLAnchorElement>('a[href="#packs"]')!.click()
@@ -1027,8 +1047,10 @@ describe('SettingsDialog search', () => {
     let resolveSave!: (value: PackSettings) => void
     const client = {
       principalGeneration: coreSignal(0),
-      fetchPackSettings: vi.fn(() => new Promise<PackSettings>((resolve, reject) => { resolveRead = resolve; rejectRead = reject })),
-      updatePackSettings: vi.fn(() => new Promise<PackSettings>((resolve) => { resolveSave = resolve })),
+      api: { packs: {
+        settings: vi.fn(() => new Promise<PackSettings>((resolve, reject) => { resolveRead = resolve; rejectRead = reject })),
+        updateSettings: vi.fn(() => new Promise<PackSettings>((resolve) => { resolveSave = resolve })),
+      } },
     }
     const [currentClient, replaceClient] = createSignal(client)
     const unmount = render(() => <SettingsDialog settings={settings} commands={new CommandRegistry()} keybindings={new KeybindingRegistry(settings)} packSettings={{
@@ -1043,22 +1065,22 @@ describe('SettingsDialog search', () => {
       await vi.waitFor(() => expect(root.textContent).toContain('Could not load pack settings'))
       expect(root.querySelector('[data-pack-setting-id]')).toBeNull()
       retry().click()
-      await vi.waitFor(() => expect(client.fetchPackSettings).toHaveBeenCalledTimes(2))
+      await vi.waitFor(() => expect(client.api.packs.settings).toHaveBeenCalledTimes(2))
       resolveRead(answer)
       const toggle = () => root.querySelector<HTMLButtonElement>('[data-pack-setting-id="enabled"] [role="switch"]')!
       await vi.waitFor(() => expect(toggle()?.getAttribute('aria-checked')).toBe('true'))
       toggle().click()
-      await vi.waitFor(() => expect(client.updatePackSettings).toHaveBeenCalledTimes(1))
+      await vi.waitFor(() => expect(client.api.packs.updateSettings).toHaveBeenCalledTimes(1))
       toggle().click()
-      const next = { principalGeneration: coreSignal(0), fetchPackSettings: vi.fn(async () => answer), updatePackSettings: vi.fn(async () => answer) }
+      const next = { principalGeneration: coreSignal(0), api: { packs: { settings: vi.fn(async () => answer), updateSettings: vi.fn(async () => answer) } } }
       replaceClient(next as typeof client)
       await vi.waitFor(() => expect(toggle()?.getAttribute('aria-checked')).toBe('true'))
       resolveSave({ ...answer, values: { enabled: false } })
       await Promise.resolve(); await Promise.resolve(); await Promise.resolve()
       expect(toggle().getAttribute('aria-checked')).toBe('true')
-      expect(client.updatePackSettings).toHaveBeenCalledTimes(1)
+      expect(client.api.packs.updateSettings).toHaveBeenCalledTimes(1)
       replaceClient(client)
-      await vi.waitFor(() => expect(client.fetchPackSettings).toHaveBeenCalledTimes(3))
+      await vi.waitFor(() => expect(client.api.packs.settings).toHaveBeenCalledTimes(3))
       const oldRead = resolveRead
       replaceClient(next as typeof client)
       await vi.waitFor(() => expect(toggle()?.getAttribute('aria-checked')).toBe('true'))
@@ -1066,10 +1088,10 @@ describe('SettingsDialog search', () => {
       await Promise.resolve(); await Promise.resolve(); await Promise.resolve()
       expect(toggle().getAttribute('aria-checked')).toBe('true')
       replaceClient(client)
-      await vi.waitFor(() => expect(client.fetchPackSettings).toHaveBeenCalledTimes(4))
+      await vi.waitFor(() => expect(client.api.packs.settings).toHaveBeenCalledTimes(4))
       const previousPrincipalRead = resolveRead
       client.principalGeneration.set(1)
-      await vi.waitFor(() => expect(client.fetchPackSettings).toHaveBeenCalledTimes(5))
+      await vi.waitFor(() => expect(client.api.packs.settings).toHaveBeenCalledTimes(5))
       expect(root.querySelector('[data-pack-setting-id]')).toBeNull()
       resolveRead(answer)
       await vi.waitFor(() => expect(toggle()?.getAttribute('aria-checked')).toBe('true'))
@@ -1079,14 +1101,14 @@ describe('SettingsDialog search', () => {
       let releaseMiddle!: (value: PackSettings) => void
       const together = {
         principalGeneration: coreSignal(0),
-        fetchPackSettings: vi.fn((id: string) => id === 'middle'
+        api: { packs: { settings: vi.fn((id: string) => id === 'middle'
           ? new Promise<PackSettings>((resolve) => { releaseMiddle = resolve })
           : Promise.resolve({ ...answer, packId: id })),
-        updatePackSettings: vi.fn(async () => answer),
+        updateSettings: vi.fn(async () => answer), } },
       }
       setPacks(['first', 'middle', 'last'].map((id) => ({ id, displayName: `${id} pack` })))
       replaceClient(together as typeof client)
-      await vi.waitFor(() => expect(together.fetchPackSettings).toHaveBeenCalledTimes(3))
+      await vi.waitFor(() => expect(together.api.packs.settings).toHaveBeenCalledTimes(3))
       await Promise.resolve(); await Promise.resolve()
       expect(root.querySelector('[data-pack-id]')).toBeNull()
       expect(root.textContent).not.toContain('first pack')
@@ -1095,7 +1117,7 @@ describe('SettingsDialog search', () => {
       expect(root.querySelector('[data-pack-id="middle"]')?.textContent).toContain('No settings')
       expect(root.querySelectorAll('[role="switch"]')).toHaveLength(2)
       let finishLast!: (value: PackSettings) => void
-      together.fetchPackSettings.mockImplementation((id: string) => id === 'last'
+      together.api.packs.settings.mockImplementation((id: string) => id === 'last'
         ? new Promise<PackSettings>((resolve) => { finishLast = resolve })
         : Promise.resolve(id === 'middle'
           ? { ...answer, packId: id, schema: { ...answer.schema, properties: {}, required: [] }, values: {} }
@@ -1107,7 +1129,7 @@ describe('SettingsDialog search', () => {
       finishLast({ ...answer, packId: 'last', values: { enabled: false } })
       await vi.waitFor(() => expect(root.querySelector('[data-pack-id="last"] [role="switch"]')?.getAttribute('aria-checked')).toBe('false'))
       expect(root.querySelector('[data-pack-id="first"] [role="switch"]')).toBe(firstControl)
-      together.fetchPackSettings.mockImplementation(async () => { throw new RequestFailure('GET', '/api/packs/test/settings', 403) })
+      together.api.packs.settings.mockImplementation(async () => { throw new RequestFailure('GET', '/api/packs/test/settings', 403) })
       together.principalGeneration.set(1)
       await vi.waitFor(() => expect(root.textContent).toContain('You do not have access to pack settings'))
       expect(root.textContent?.match(/You do not have access to pack settings/g)).toHaveLength(1)

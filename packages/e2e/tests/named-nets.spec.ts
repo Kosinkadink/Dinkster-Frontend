@@ -42,6 +42,12 @@ async function pinPoint(
   portId: string,
   direction: 'in' | 'out',
 ): Promise<{ x: number; y: number }> {
+  // The scene is built off the main thread, so a graph that was just opened
+  // or entered has no nodes to measure yet.
+  await page.waitForFunction(
+    (nodeId) => window.__dinksterTest!.renderer!.getScene().nodes.some((n) => n.id === nodeId),
+    nodeId,
+  )
   return page.evaluate(
     ({ nodeId, portId, direction }) => {
       const r = window.__dinksterTest!.renderer!
@@ -692,14 +698,35 @@ test('connecting a net displaces the direct link driving that input', async ({ p
   expect(doc.graphs['g0']!.nets['net101']!.sinks).toEqual([])
 })
 
-test('escape dismisses the name prompt without committing anything', async ({ page }) => {
-  await page.mouse.click(...xy(await pinPoint(page, 'p0', 'out0', 'out')), { button: 'right' })
-  await menuItem(page, 'core.pin.promoteToNet').click()
+test('escape, a canvas press, or a tab switch dismisses the name prompt without committing anything', async ({ page }) => {
   const prompt = page.getByTestId('net-prompt-input')
-  await expect(prompt).toBeVisible()
-  await prompt.fill('doomed')
+  const open = async () => {
+    await page.mouse.click(...xy(await pinPoint(page, 'p0', 'out0', 'out')), { button: 'right' })
+    await menuItem(page, 'core.pin.promoteToNet').click()
+    await expect(prompt).toBeVisible()
+    await expect(page.getByTestId('context-menu')).toBeHidden()
+    await prompt.fill('doomed')
+  }
+  await open()
   await prompt.press('Escape')
   await expect(page.getByTestId('net-prompt')).not.toBeVisible()
+
+  // The prompt does not consume the press: it closes and the press still selects c1.
+  await open()
+  await page.mouse.click(...xy(await headerPoint(page, 'c1')))
+  await expect(page.getByTestId('net-prompt')).not.toBeVisible()
+  expect(await page.evaluate(() => [...window.__dinksterTest!.controller!.getSelection()])).toEqual(['c1'])
+
+  // A tab switch that does not move focus still closes it.
+  await open()
+  const tabs = await page.evaluate(() => {
+    const app = window.__dinksterTest!.app
+    return { nets: app.activeTabId.get(), other: app.tabs.get().find((tab) => tab.id !== app.activeTabId.get())!.id }
+  })
+  await page.evaluate((id) => window.__dinksterTest!.app.activeTabId.set(id), tabs.other)
+  await expect(page.getByTestId('net-prompt')).toHaveCount(0)
+  await page.evaluate((id) => window.__dinksterTest!.app.activeTabId.set(id), tabs.nets)
+  await expect(page.getByTestId('net-prompt')).toHaveCount(0)
   const doc = await activeDoc(page)
   expect(Object.keys(doc.graphs['g0']!.nets)).toHaveLength(0)
 })
@@ -878,7 +905,7 @@ const netViewState = (page: Page) =>
   page.evaluate(() => {
     const doc = window.__dinksterTest!.app.activeTab()!.store.doc
     const view = doc.view.graphs['g0']
-    return { collapsed: view?.collapsedNets ?? [], guides: view?.guideNets ?? [] }
+    return { collapsed: view?.collapsedNets ?? [] }
   })
 
 test('the minimap toggle shows or hides all named wires and restores mixed state with undo', async ({ page }) => {
@@ -948,37 +975,33 @@ test('per-net wires are shown or hidden and display changes are undoable', async
   // A fresh net shows wires; there are exactly two choices.
   await page.mouse.click(...xy(await netLinkPoint(page, 'net100:0')), { button: 'right' })
   await menuItem(page, 'core.net.display').hover()
-  await expect(menuItem(page, 'core.net.display.noodle')).toHaveClass(/checked/)
+  await expect(menuItem(page, 'core.net.display.noodle')).toHaveAttribute('data-checked', '')
   await expect(menuItem(page, 'core.net.display.noodle')).toHaveText('Show wires')
   await expect(menuItem(page, 'core.net.display.tags')).toHaveText('Hide wires')
   await expect(menuItem(page, 'core.net.display.guide')).toHaveCount(0)
   await evidenceShot(page, 'display-submenu.png')
 
+  const hiddenWires = async () => (await sceneShape(page)).netLinks.map((link) => link.hidden === true)
   const revisionBefore = await revisionOf(page)
   await menuItem(page, 'core.net.display.tags').click()
-  expect(await netViewState(page)).toEqual({ collapsed: ['net100'], guides: [] })
+  await expect.poll(hiddenWires).toEqual([true, true])
+  expect(await netViewState(page)).toEqual({ collapsed: ['net100'] })
   expect(await revisionOf(page)).toBeGreaterThan(revisionBefore)
-  await expect.poll(() => page.evaluate(() => {
-    const s = window.__dinksterTest!.renderer!.getScene()
-    return s.links.filter((l) => l.netId !== undefined && l.hidden === true).length
-  })).toBe(2)
 
   // The hidden choice stays checked when opened from an end.
   await page.mouse.click(...xy(await stubPoint(page, 'p0')), { button: 'right' })
   await menuItem(page, 'core.net.display').hover()
-  await expect(menuItem(page, 'core.net.display.tags')).toHaveClass(/checked/)
-  await expect(menuItem(page, 'core.net.display.noodle')).not.toHaveClass(/checked/)
+  await expect(menuItem(page, 'core.net.display.tags')).toHaveAttribute('data-checked', '')
+  await expect(menuItem(page, 'core.net.display.noodle')).not.toHaveAttribute('data-checked', '')
   await page.keyboard.press('Escape')
   await expect(menu(page)).not.toBeVisible()
 
   await page.keyboard.press('Control+z')
-  expect(await netViewState(page)).toEqual({ collapsed: [], guides: [] })
-  await expect.poll(() => page.evaluate(() => {
-    const s = window.__dinksterTest!.renderer!.getScene()
-    return s.links.filter((l) => l.netId !== undefined && l.hidden === true).length
-  })).toBe(0)
+  await expect.poll(hiddenWires).toEqual([false, false])
+  expect(await netViewState(page)).toEqual({ collapsed: [] })
   await page.keyboard.press('Control+Shift+z')
-  expect(await netViewState(page)).toEqual({ collapsed: ['net100'], guides: [] })
+  await expect.poll(hiddenWires).toEqual([true, true])
+  expect(await netViewState(page)).toEqual({ collapsed: ['net100'] })
 
   // The display mode never touches the graph itself: net and sinks intact.
   const doc = await activeDoc(page)

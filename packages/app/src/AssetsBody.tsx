@@ -1,7 +1,9 @@
+import Images from 'lucide-solid/icons/images'
+import type { PanelDescriptor } from './panels.js'
 import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from 'solid-js'
 import { classifyLibraryChange, type DinksterConnection, type ModelDownloadJob, type MountSettings } from '@dinkster/client'
 import { formatNumber, type CollectionEntry, type CollectionSource, type MessageParams, type ReadonlySignal } from '@dinkster/core'
-import { createPageLoad, sharedPageRead, type PageLoadError, ProductButton as ProductFilledButton, ProductLoading, ProductNotice, ProductPanelMessage, ProductProgress } from '@dinkster/ui'
+import { createPageLoad, type PageLoadError, ProductButton as ProductFilledButton, ProductLoading, ProductNotice, ProductPanelMessage, ProductProgress } from '@dinkster/ui'
 import Folder from 'lucide-solid/icons/folder'
 import FolderOpen from 'lucide-solid/icons/folder-open'
 import Info from 'lucide-solid/icons/info'
@@ -9,7 +11,7 @@ import LayoutGrid from 'lucide-solid/icons/layout-grid'
 import type { LucideIcon } from 'lucide-solid'
 import { CollectionPanel, type CollectionPanelState } from './CollectionPanel.js'
 import type { CollectionViewMode } from './collections.js'
-import { assetCollectionSource } from './asset-browser/collection-adapter.js'
+import { assetCollectionSource, assetItemOf } from './asset-browser/collection-adapter.js'
 import { mountAssetSource } from './asset-browser/mountAssetSource.js'
 import { ASSET_FAMILY_ICONS, AssetCard, AssetRow } from './asset-browser/asset-tiles.js'
 import { AssetFolderRows, AssetOptionsMenu, AssetPlaceMenu, AssetViewSwitch, assetPlaceLabel, assetSort, setAssetSort } from './asset-browser/control-bar.js'
@@ -22,6 +24,8 @@ import { ProductEmptyState } from './ProductSurfaces.js'
 import { pageLoadFailure } from './request-failure.js'
 import { activeProjectId } from './projects.js'
 import { useSignal } from './solid-adapter.js'
+import { dataRead, invalidateMountsStore, watchData } from './data-invalidation.js'
+import { engineMountSettingsRead } from './engine-reads.js'
 import { draggableMediaAsset, endAssetDrag, startAssetDrag, type AssetDrag } from './asset-browser/drag.js'
 import { ProductRetryButton } from '@dinkster/ui'
 import Search from 'lucide-solid/icons/search'
@@ -64,6 +68,7 @@ function assetState(state: CollectionPanelState, message: AssetMessage, widen?: 
 export function AssetsBody(props: {
   readonly connection: DinksterConnection; readonly backendId: string; readonly baseUrl?: string; readonly backendLabel?: string
   readonly onOpenStorage?: () => void; readonly mountFocus?: { readonly mountId: string } | undefined
+  readonly assetFocus?: { readonly digest: string; readonly name: string } | undefined
   /** Opens the kind Models at one model folder. */
   readonly modelsFocus?: { readonly modelLocationId: string } | undefined
   readonly onAddModelFolder?: () => void
@@ -107,8 +112,9 @@ export function AssetsBody(props: {
       if (timer !== undefined) clearTimeout(timer)
       try {
         const hadMounts = untrack(() => discovery.value()) !== undefined
-        await discovery.load(sharedPageRead(connection, JSON.stringify(['asset-mounts', principal]), async () => {
-          try { return await connection.fetchMountSettings() }
+        const baseSettings = engineMountSettingsRead(connection)
+        await discovery.load(dataRead(connection, 'asset-folders', [principal], async () => {
+          try { return await baseSettings() }
           catch (reason) {
             throw pageLoadFailure(
               reason,
@@ -116,14 +122,17 @@ export function AssetsBody(props: {
               message('request.access.assets'),
             )
           }
-        }, (answer) => {
-          scanning = answer.mounts.some((mount) => !mount.kind?.startsWith('model/')
-            && (mount.state === 'pending' || mount.state === 'scanning'))
-          return !scanning
+        }, {
+          live: false,
+          shared: (answer) => {
+            scanning = answer.mounts.some((mount) => !mount.kind?.startsWith('model/')
+              && (mount.state === 'pending' || mount.state === 'scanning'))
+            return !scanning
+          },
         }))
         if (!active || request !== generation) return
         if (scanning) {
-          timer = setTimeout(() => { void discover() }, 1000)
+          timer = setTimeout(() => { invalidateMountsStore(connection); void discover() }, 1000)
         }
       } finally {
         if (active && request === generation && !discovery.pending() && discovery.value() !== undefined) finishDiscovery()
@@ -132,7 +141,8 @@ export function AssetsBody(props: {
     const unsubscribe = connection.onEvent((event) => {
       if (event.kind === 'nodeOutput' || event.kind === 'completed') setRefreshTick((tick) => tick + 1)
     })
-    const unsubscribeMounts = connection.onMountsChanged(() => { void discover() })
+    const watchedMounts = engineMountSettingsRead(connection)
+    const unsubscribeMounts = watchData(watchedMounts, () => { void discover() })
     const unsubscribeLibrary = connection.onLibraryChanged((kinds) => {
       if (classifyLibraryChange(kinds) !== 'authority') setRefreshTick((tick) => tick + 1)
     })
@@ -151,6 +161,7 @@ export function AssetsBody(props: {
   const searchLabel = () => kindId() === 'all' ? message('assets.search') : message('assets.search.kind', { kind: message(`assets.kind.${kindId()}`).toLocaleLowerCase() })
   createEffect(() => { if (!kinds().some((choice) => choice.id === kindId())) setKindId('all') })
   createEffect(() => { if (props.modelsFocus !== undefined) setKindId('models') })
+  createEffect(() => { if (props.assetFocus) { setKindId('all'); setRecursive(true) } })
   const placeLabel = (id: string) => assetPlaceLabel(id, message, mounts().find((mount) => mount.id === id)?.name)
   const assetUrl = (digest: string) => props.connection.assetUrl(digest)
 
@@ -191,9 +202,9 @@ export function AssetsBody(props: {
         ? <ProductRetryButton pending={discovery.pending()} data-testid="assets-retry" onClick={() => { setRetryTick((tick) => tick + 1) }} /> : undefined} />
     }</Show>
     <For each={mounts().filter((mount) => mount.state === 'scanning')}>{(mount) => {
-      const label = `${placeLabel(mount.id)}: ${mount.scanProgress
-        ? message('projectFolders.scanning', { done: mount.scanProgress.filesDone, total: mount.scanProgress.filesTotal })
-        : message('assets.readingFolder')}`
+      const label = mount.scanProgress
+        ? message('assets.place.scanning', { place: placeLabel(mount.id), done: mount.scanProgress.filesDone, total: mount.scanProgress.filesTotal })
+        : message('assets.place.reading', { place: placeLabel(mount.id) })
       return <div class="asset-scan-progress" data-testid="assets-reading-folder" role="status">
         <span>{label}</span>
         <ProductProgress label={label} value={mount.scanProgress && mount.scanProgress.filesTotal > 0
@@ -206,6 +217,7 @@ export function AssetsBody(props: {
     <Show when={kindId() !== 'models'} fallback={<AssetModels connection={props.connection} kinds={<KindRow />} onOpenStorage={props.onOpenStorage}
       onAddModelFolder={props.onAddModelFolder} downloadJobs={props.modelDownloads} onDownload={props.onModelDownload} focus={props.modelsFocus} />}>
       <CollectionPanel sources={sources()} pageSize={60} pagination="scroll" virtualize recursive={recursive()} sort={assetSort()}
+        reveal={props.assetFocus && { query: props.assetFocus.name, matches: (entry) => assetItemOf(entry)?.digest === props.assetFocus?.digest }}
         hostFolders hideCount keepControlsOnError afterItems={DiscoveryStatus} hostFilters={kind().kind === undefined ? {} : { kind: kind().kind! }}
         drag={{
           enabled: (entry, owner) => owner === (props.baseUrl ?? '') && activeProjectId() === project && draggableMediaAsset(entry) !== undefined,
@@ -278,4 +290,22 @@ export function AssetsBody(props: {
       />
     </Show>
   </div>
+}
+
+export function assetsPanel(context: {
+  message: (key: string) => string
+  component: PanelDescriptor['component']
+}): PanelDescriptor {
+  return {
+    id: 'assets',
+    get title() { return context.message('shell.panel.assets.title') },
+    icon: Images,
+    get description() { return context.message('shell.panel.assets.description') },
+    get ariaLabel() { return context.message('shell.panel.assets.title') },
+    placement: 'dock',
+    allowedPlacements: ['dock', 'rail', 'bottom', 'floating', 'window'],
+    order: 15,
+    toggleTestId: 'assets-toggle',
+    component: context.component,
+  }
 }

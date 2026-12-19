@@ -80,8 +80,6 @@ def build(
         "callback.html",
         "about.html",
         "about.js",
-        "desktop-library.html",
-        "desktop-library.js",
         "desktop-chrome.js",
         "desktop-chrome.json",
         "account-view.js",
@@ -173,25 +171,8 @@ def build(
         b"Wheel-Version: 1.0\nGenerator: dinkster-frontend\nRoot-Is-Purelib: true\n"
         b"Tag: py3-none-any\n"
     )
-    record = io.StringIO(newline="")
-    writer = csv.writer(record, lineterminator="\n")
-    for name, payload in sorted(files.items()):
-        digest = (
-            base64.urlsafe_b64encode(hashlib.sha256(payload).digest())
-            .rstrip(b"=")
-            .decode()
-        )
-        writer.writerow((name, f"sha256={digest}", len(payload)))
-    writer.writerow((f"{metadata}/RECORD", "", ""))
-    files[f"{metadata}/RECORD"] = record.getvalue().encode()
-    output.mkdir(parents=True, exist_ok=True)
     wheel = output / f"dinkster_frontend-{version}-py3-none-any.whl"
-    with zipfile.ZipFile(wheel, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-        for name, payload in sorted(files.items()):
-            entry = zipfile.ZipInfo(name)
-            entry.external_attr = 0o100644 << 16
-            entry.compress_type = zipfile.ZIP_DEFLATED
-            archive.writestr(entry, payload)
+    write_wheel(wheel, metadata, files)
     release = {
         **manifest,
         "file": wheel.name,
@@ -209,6 +190,29 @@ def build(
         encoding="ascii",
     )
     return wheel
+
+
+def write_wheel(
+    wheel: Path, metadata: str, files: dict[str, bytes], executable: str | None = None
+) -> None:
+    record = io.StringIO(newline="")
+    writer = csv.writer(record, lineterminator="\n")
+    for name, payload in sorted(files.items()):
+        digest = (
+            base64.urlsafe_b64encode(hashlib.sha256(payload).digest())
+            .rstrip(b"=")
+            .decode()
+        )
+        writer.writerow((name, f"sha256={digest}", len(payload)))
+    writer.writerow((f"{metadata}/RECORD", "", ""))
+    files[f"{metadata}/RECORD"] = record.getvalue().encode()
+    wheel.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(wheel, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        for name, payload in sorted(files.items()):
+            entry = zipfile.ZipInfo(name)
+            entry.external_attr = (0o100755 if name == executable else 0o100644) << 16
+            entry.compress_type = zipfile.ZIP_DEFLATED
+            archive.writestr(entry, payload)
 
 
 if __name__ == "__main__":

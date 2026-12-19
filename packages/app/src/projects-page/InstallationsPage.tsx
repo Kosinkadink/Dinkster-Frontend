@@ -1,11 +1,9 @@
-import { createEffect, createMemo, createSignal, createUniqueId, For, on, onCleanup, onMount, Show, type JSX } from 'solid-js'
+import { createEffect, createMemo, createSignal, createUniqueId, For, on, Show, untrack, type JSX } from 'solid-js'
 import Ellipsis from 'lucide-solid/icons/ellipsis'
 import Square from 'lucide-solid/icons/square'
 import ExternalLink from 'lucide-solid/icons/external-link'
 import {
   createPageLoad,
-  retainedPageRead,
-  invalidatePageReads,
   PageLoadError,
   ProductButton,
   ProductRetryButton,
@@ -29,8 +27,9 @@ import {
   useProductStrings,
 } from '@dinkster/ui'
 import { activeLocale, formatByteSize } from '@dinkster/core'
-import { requestFailure, requestFetch } from '@dinkster/client'
+import { controlSupervisorEngine, supervisorApi } from '@dinkster/client'
 import { useAppMessage } from '../locale.js'
+import { dataRead, dataChanged } from '../data-invalidation.js'
 import { useSignal } from '../solid-adapter.js'
 import { SetupForm, type SetupStatus } from '../SetupForm.js'
 import { pageLoadFailure } from '../request-failure.js'
@@ -51,8 +50,6 @@ import CircleArrowUp from 'lucide-solid/icons/circle-arrow-up'
 import RotateCcw from 'lucide-solid/icons/rotate-ccw'
 import X from 'lucide-solid/icons/x'
 
-const fetchRequest = requestFetch((url, init) => fetch(url, init))
-
 interface InstallationFacts {
   readonly host: { readonly kind: 'local' | 'wsl'; readonly distribution?: string }
   readonly build: { readonly version: string; readonly variant: string; readonly label: string;
@@ -67,22 +64,19 @@ function SelectedInstallationHeader(props: { readonly root: string; readonly nam
   const message = useAppMessage()
   const strings = useProductStrings()
   const usage = createPageLoad<{ readonly projects: number | null }>()
-  const read = createMemo(() => retainedPageRead(fetch, JSON.stringify(['installation-usage', props.root]), async () => {
+  const read = createMemo(() => dataRead('', 'installation-usage', [props.root], async () => {
     const root = props.root
     try {
-      const response = await fetchRequest(`/supervisor/installations/usage?${new URLSearchParams({ root })}`, { cache: 'no-store' })
-      if (!response.ok) throw await requestFailure(response, true, { logDetail: true })
-      return await response.json() as { readonly projects: number | null }
+      return await supervisorApi('').installations.usage<{ readonly projects: number | null }>(
+        root,
+        { logDetail: true },
+      )
     } catch (failure) {
       throw pageLoadFailure(failure, message('installations.usageFailed'), message('request.access.usage'))
     }
-  }))
+  }, { live: false }))
   const refresh = () => { void usage.load(read()) }
   createEffect(() => { void props.revision; refresh() })
-  onMount(() => {
-    globalThis.addEventListener('focus', refresh)
-    onCleanup(() => globalThis.removeEventListener('focus', refresh))
-  })
   const detail = () => {
     if (usage.value() === undefined) return usage.error() ? undefined : strings.loading
     const count = usage.value()?.projects
@@ -110,21 +104,15 @@ function SelectedInstallationHistory(props: { readonly root: string; readonly re
   const message = useAppMessage()
   const locale = useSignal(activeLocale)
   const page = createPageLoad<InstallationHistory>()
-  const read = createMemo(() => retainedPageRead(fetch, JSON.stringify(['installation-history', props.root]), async () => {
+  const read = createMemo(() => dataRead('', 'installation-history', [props.root], async () => {
     try {
-      const response = await fetchRequest(`/supervisor/installations/history?${new URLSearchParams({ root: props.root })}`, { cache: 'no-store' })
-      if (!response.ok) throw await requestFailure(response)
-      return await response.json() as InstallationHistory
+      return await supervisorApi('').installations.history<InstallationHistory>(props.root)
     } catch (failure) {
       throw pageLoadFailure(failure, message('installations.history.readFailed'))
     }
-  }))
+  }, { live: false }))
   const refresh = () => { void page.load(read()) }
   createEffect(() => { void props.revision; refresh() })
-  onMount(() => {
-    globalThis.addEventListener('focus', refresh)
-    onCleanup(() => globalThis.removeEventListener('focus', refresh))
-  })
   const title = (entry: InstallationHistory['history'][number]) => {
     if (entry.buildKind === 'development') return message('installations.history.development')
     const reason = entry.kind === 'import' ? 'import' : entry.reason
@@ -165,10 +153,7 @@ function SelectedInstallationFacts(props: { readonly root: string; readonly revi
   const openFolder = async () => {
     setOpeningFolder(true)
     try {
-      const response = await fetchRequest('/supervisor/installations/folder', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ root: props.root }),
-      })
-      if (!response.ok) throw await requestFailure(response, true, { logDetail: true })
+      await supervisorApi('').installations.openFolder(props.root, { logDetail: true })
       setFolderError(undefined)
     } catch {
       setFolderError(message('installations.folderFailed'))
@@ -176,38 +161,38 @@ function SelectedInstallationFacts(props: { readonly root: string; readonly revi
       setOpeningFolder(false)
     }
   }
-  const read = createMemo(() => retainedPageRead(fetch, JSON.stringify(['installation-facts', props.root]), async () => {
+  const read = createMemo(() => dataRead('', 'installation-facts', [props.root], async () => {
     try {
-      const response = await fetchRequest(`/supervisor/installations/facts?${new URLSearchParams({ root: props.root })}`, { cache: 'no-store' })
-      if (!response.ok) throw await requestFailure(response)
-      return await response.json() as InstallationFacts
+      return await supervisorApi('').installations.facts<InstallationFacts>(props.root)
     } catch (failure) {
       throw pageLoadFailure(failure, message('installations.factsReadFailed'))
     }
-  }))
-  const readSpace = createMemo(() => retainedPageRead(fetch, JSON.stringify(['installation-space', props.root]), async () => {
+  }, { live: false }))
+  const readSpace = createMemo(() => dataRead('', 'installation-space', [props.root], async () => {
     try {
-      const response = await fetchRequest(`/supervisor/installations/space?${new URLSearchParams({ root: props.root })}`, { cache: 'no-store' })
-      if (!response.ok) throw await requestFailure(response, true, { logDetail: true })
-      return await response.json() as InstallationSpace
+      return await supervisorApi('').installations.space<InstallationSpace>(
+        { root: props.root },
+        { logDetail: true },
+      )
     } catch (failure) {
       throw pageLoadFailure(failure, message('installations.sizeFailed'), message('request.access.installationSize'))
     }
-  }))
-  const refresh = () => { void page.load(read()); void space.load(readSpace()) }
+  }, { live: false }))
+  const loadUpdate = () => {
+    void update.load(async () => {
+      return await supervisorApi('').setup.planUpdate(props.root)
+    })
+  }
+  const refresh = () => {
+    void page.load(read())
+    void space.load(readSpace())
+    if (untrack(() => page.value())?.build?.source === 'published') loadUpdate()
+  }
   createEffect(() => { void props.revision; refresh() })
   createEffect(on(() => page.value(), (facts) => {
     if (facts?.build?.source !== 'published') return
-    void update.load(async () => {
-      const response = await fetchRequest(`/supervisor/installations/update?${new URLSearchParams({ root: props.root })}`, { cache: 'no-store' })
-      if (!response.ok) throw await requestFailure(response)
-      return await response.json()
-    })
+    loadUpdate()
   }))
-  onMount(() => {
-    globalThis.addEventListener('focus', refresh)
-    onCleanup(() => globalThis.removeEventListener('focus', refresh))
-  })
 
   const facts = page.value
   const FactProblem = () => <Show when={page.error()}>
@@ -269,7 +254,7 @@ export function InstallationsView(props: {
   const read = createMemo(() => {
     readRevision()()
     const identity = source().readIdentity?.() ?? { owner: source(), key: '' }
-    return retainedPageRead(identity.owner, JSON.stringify(['installations', identity.key]), () => props.source.installations())
+    return dataRead(identity.owner, 'installations', [identity.key], () => props.source.installations(), { live: false })
   })
   const refresh = () => page.load(read())
   const [chosen, setChosen] = createSignal<string>()
@@ -305,8 +290,8 @@ export function InstallationsView(props: {
     return message(`installations.${job.operation}.state.${job.state}`)
   }
   const jobs = createInstallationJobs((job) => {
-    invalidatePageReads(fetch)
-    invalidatePageReads(source().readIdentity?.().owner ?? source())
+    dataChanged('', 'installation-usage', 'installation-history', 'installation-facts', 'installation-space', 'installation-sandbox', 'installation-sandbox-running', 'installation-sandbox-packs', 'installation-addresses')
+    dataChanged(source().readIdentity?.().owner ?? source(), 'installations')
     setRevisions((previous) => new Map(previous).set(job.root, (previous.get(job.root) ?? 0) + 1))
     if (job.operation === 'move' && job.state === 'completed' && job.installation && chosen() === job.root) {
       setChosen(job.installation.root)
@@ -350,13 +335,12 @@ export function InstallationsView(props: {
     setEngineChanging(true)
     setEngineError(undefined)
     try {
-      const response = await fetchRequest(`/supervisor/engine/${operation}`, { method: 'POST', cache: 'no-store' })
-      if (!response.ok) throw await requestFailure(response, true, { logDetail: true })
+      await controlSupervisorEngine(operation)
       setNotification({ message: message(`installations.${operation}.completed`) })
     } catch {
       setEngineError(message(`installations.${operation}.failed`))
     } finally {
-      invalidatePageReads(source().readIdentity?.().owner ?? source())
+      dataChanged(source().readIdentity?.().owner ?? source(), 'installations')
       await refresh()
       setEngineChanging(false)
     }
@@ -369,11 +353,6 @@ export function InstallationsView(props: {
       ...(found.open ? { open: found.open } : {}),
       notSetUp: found.all.length === 0,
     })
-  })
-  onMount(() => {
-    const reread = () => { void refresh() }
-    globalThis.addEventListener('focus', reread)
-    onCleanup(() => globalThis.removeEventListener('focus', reread))
   })
 
   const JobsReadFailure = () => <Show when={jobs.page.error()}>{(error) => <ProductPanelMessage tone="error" message={error().message}
@@ -428,7 +407,7 @@ export function InstallationsView(props: {
           <Show when={developing()} keyed fallback={<Show when={selected()}>
             {(installation) => <div class="projects-page-detail installations-page-detail">
               <Show when={installation().root} keyed>{(root) => <>
-                <SelectedInstallationHeader root={root} name={installation().name} status={stateLabel(installation())} revision={revisions().get(root)}
+                <SelectedInstallationHeader root={root} name={installation().name} status={stateLabel(installation())} revision={(revisions().get(root) ?? 0) + readRevision()()}
                   actions={<Show when={actionsAvailable()}>
                     <ProductMenu label={message('installations.menu')} icon={Ellipsis} iconOnly items={[{
                       label: message('projects.menu.rename'),
@@ -451,14 +430,14 @@ export function InstallationsView(props: {
                       onClick={() => { void changeEngine(installation(), 'stop') }}>{message('installations.stop.action')}</ProductButton></Show>
                   </Show>} />
                 <JobsReadFailure />
-                <SelectedInstallationFacts root={root} revision={revisions().get(root)} openFolder={page.value()?.openFolder === true}
+                <SelectedInstallationFacts root={root} revision={(revisions().get(root) ?? 0) + readRevision()()} openFolder={page.value()?.openFolder === true}
                   disabled={engineChanging() || page.pending() || Boolean(page.error()) || jobs.blocked()}
                   onUpdate={(planId) => { void jobs.start({ operation: 'update', planId }) }} />
                 <InstallationSandbox root={root} engine={installation().engine}
                   onSetupWsl={canSetupWsl() && actionsAvailable() ? () => { setSetupHost('wsl'); setSettingUp(true); setNarrowDetail(true) } : undefined}
                   restartDisabled={engineChanging() || page.pending() || Boolean(page.error()) || jobs.blocked()}
                   onRestart={canStop(installation()) ? () => changeEngine(installation(), 'restart') : undefined} />
-                <SelectedInstallationHistory root={root} revision={revisions().get(root)} disabled={engineChanging() || jobs.blocked()}
+                <SelectedInstallationHistory root={root} revision={(revisions().get(root) ?? 0) + readRevision()()} disabled={engineChanging() || jobs.blocked()}
                   onRestore={(entry, time) => setRestoring({ root, name: installation().name, entry, time })} />
               </>}</Show>
             </div>}
@@ -474,11 +453,8 @@ export function InstallationsView(props: {
         onDismiss={() => setRemoving(undefined)} />}</Show>
       <Show when={renaming()} keyed>{(target) => <RenameDialog title={message('installations.rename.title')} name={target.name}
         onDismiss={() => setRenaming(undefined)} onSave={async (name) => {
-          const response = await fetchRequest('/supervisor/installations/name', {
-            method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ root: target.root, name }),
-          })
-          if (!response.ok) throw await requestFailure(response)
-          invalidatePageReads(source().readIdentity?.().owner ?? source())
+          await supervisorApi('').installations.rename(target.root, name)
+          dataChanged(source().readIdentity?.().owner ?? source(), 'installations')
           await refresh()
         }} />}</Show>
     </ProductProjectsView>

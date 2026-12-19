@@ -11,6 +11,7 @@ import type { Json } from '../format/document.js'
 import { isReplacementRule, type ReplacementRule } from '../replace/model.js'
 import { isImportRule, type ImportRule } from '../replace/import-model.js'
 import { allRowsOf, canonicalTypeIdOf, inputsOf, isFormulaSpec, isUpstreamSpec, KNOWN_VALUE_LIMITS, outputsOf, scopeRowsOf, UPSTREAM_SETTINGS } from './model.js'
+import { widgetValueOf } from './widget-value.js'
 import { checkBody, formulaTablesOf, isLayoutId, isMemberKey, isOptionKey, isRowId, isVariantKey, MAX_GROUP_MEMBERS } from './body.js'
 import { isCanonicalUnsafeInteger } from './numeric-step.js'
 import { isComboValue } from './combo-options.js'
@@ -36,6 +37,7 @@ import type {
   MirrorBinding,
   MirrorSpec,
   MirrorTolerance,
+  NodeHostRole,
   NodeSelectorSpec,
   NodeSchema,
   OutputKnownValue,
@@ -53,7 +55,8 @@ import type {
   SearchVisibility,
   SourceFilenameSpec,
   StepSpec,
-  TextCompletionsSpec,
+  TextCompletionItemSpec,
+  TextCompletionSourceSpec,
   TypeExpr,
   UpstreamSetting,
   UpstreamSpec,
@@ -64,8 +67,10 @@ import type {
 } from './model.js'
 import { primitiveWidgetFor } from './widget-defaults.js'
 
-/** The single schema wire contract decoded by this frontend. */
-export const DINKSTER_SCHEMA_WIRE_VERSION = 2
+/** Wire 3 adds formula renditions. Published wire 2 catalogs use the same body tree. */
+export const DINKSTER_SCHEMA_WIRE_VERSION = 3
+export const supportsSchemaWire = (version: unknown): boolean =>
+  version === 2 || version === DINKSTER_SCHEMA_WIRE_VERSION
 
 const ABSENT_POLICIES: ReadonlySet<string> = new Set(['skip', 'accept', 'fail', 'omit'])
 
@@ -198,6 +203,7 @@ export interface DinksterWireSchema {
   readonly category?: unknown
   readonly description?: unknown
   readonly editorRole?: unknown
+  readonly hostRole?: unknown
   readonly idempotent?: unknown
   /** Legacy flat entry list; version 2 carries the node body instead and refuses a non-empty list. */
   readonly interface?: unknown
@@ -239,6 +245,18 @@ export interface DinksterWireSchema {
   readonly mirror?: unknown
   readonly mirrorBindings?: unknown
   readonly chunkSafe?: unknown
+}
+
+function decodeWireHostRole(wire: unknown): NodeHostRole | undefined {
+  if (wire === undefined) return undefined
+  const role = wireObject(wire, 'hostRole')
+  if (Object.keys(role).some((key) => key !== 'name' && key !== 'parts')) throw new Error('hostRole must contain name and parts')
+  const parts = wireObject(role['parts'], 'hostRole.parts')
+  if (typeof role['name'] !== 'string' || role['name'] === '' || Object.keys(parts).length === 0 ||
+    Object.values(parts).some((row) => typeof row !== 'string' || row === '')) {
+    throw new Error('hostRole needs a name and parts that name rows')
+  }
+  return { name: role['name'], parts: parts as Record<string, string> }
 }
 
 function decodeWireSelector(
@@ -457,16 +475,10 @@ function validateComboOption(value: unknown, where: string, diags: Diagnostic[],
   }
 }
 
-function decodeTextCompletions(value: unknown, where: string, diags: Diagnostic[] = []): TextCompletionsSpec {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-    throw new Error(`${where} must be an object`)
-  }
-  const raw = value as Record<string, unknown>
-  checkWidgetFields(raw, ['items'], where, diags)
-  const rawItems = raw['items'] ?? []
-  if (!Array.isArray(rawItems)) throw new Error(`${where}.items must be an array`)
-  const items = rawItems.map((value, index) => {
-    const itemWhere = `${where}.items[${index}]`
+function decodeTextCompletionItems(value: unknown, where: string, diags: Diagnostic[]): readonly TextCompletionItemSpec[] {
+  if (!Array.isArray(value)) throw new Error(`${where} must be an array`)
+  const items = value.map((value, index) => {
+    const itemWhere = `${where}[${index}]`
     if (typeof value !== 'object' || value === null || Array.isArray(value)) {
       throw new Error(`${itemWhere} must be an object`)
     }
@@ -496,7 +508,34 @@ function decodeTextCompletions(value: unknown, where: string, diags: Diagnostic[
     } as const
   })
   if (items.length === 0) throw new Error(`${where} must declare items`)
-  return { items }
+  return items
+}
+
+function decodeTextCompletions(value: unknown, where: string, diags: Diagnostic[] = []): Pick<WidgetDescriptorSpec, 'completionSources'> {
+  if (!Array.isArray(value)) throw new Error(`${where} must be an array of sources`)
+  const openings = new Set<string>()
+  const completionSources = value.map((value, index): TextCompletionSourceSpec => {
+    const sourceWhere = `${where}[${index}]`
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new Error(`${sourceWhere} must be an object`)
+    const source = value as Record<string, unknown>
+    checkWidgetFields(source, ['items', 'opening', 'prefix', 'suffix', 'detail'], sourceWhere, diags)
+    for (const field of ['opening', 'prefix', 'suffix', 'detail'] as const) {
+      if (source[field] !== undefined && typeof source[field] !== 'string') throw new Error(`${sourceWhere}.${field} must be text`)
+    }
+    const opening = source['opening'] as string | undefined ?? ''
+    if (openings.has(opening)) throw new Error(`${where} sources must have distinct openings`)
+    openings.add(opening)
+    const items = isLookedWire(source['items'])
+      ? wireLookedValue(source['items'], `${sourceWhere}.items`)
+      : decodeTextCompletionItems(source['items'], `${sourceWhere}.items`, diags)
+    return {
+      items, opening,
+      prefix: source['prefix'] as string | undefined ?? '',
+      suffix: source['suffix'] as string | undefined ?? '',
+      detail: source['detail'] as string | undefined ?? '',
+    }
+  })
+  return { completionSources }
 }
 
 function validateStrictWidgetDescriptor(descriptor: Record<string, unknown>, where: string, diags: Diagnostic[]): void {
@@ -585,7 +624,7 @@ function validateStrictWidgetDescriptor(descriptor: Record<string, unknown>, whe
         const r = remote as Record<string, unknown>
         checkWidgetFields(r, ['route', 'refreshButton', 'controlAfterRefresh', 'timeoutMs', 'maxRetries', 'refreshMs'], `${where}.remote`, diags)
         if (typeof r['route'] !== 'string' || !/^\/api\/choices\/[A-Za-z0-9._-]+$/.test(r['route'])) {
-          throw new Error(`${where}.remote.route must be /api/choices/{choice_id}`)
+          throw new Error(`${where}.remote.route must name a registered choice source`)
         }
         if (r['refreshButton'] !== undefined && typeof r['refreshButton'] !== 'boolean') {
           throw new Error(`${where}.remote.refreshButton must be a boolean`)
@@ -697,7 +736,7 @@ function validateStrictWidgetDescriptor(descriptor: Record<string, unknown>, whe
       if (descriptor['dynamicPrompts'] !== undefined && typeof descriptor['dynamicPrompts'] !== 'boolean') {
         throw new Error(`${where}.dynamicPrompts must be a boolean`)
       }
-      if (descriptor['completions'] !== undefined && !isLookedWire(descriptor['completions'])) {
+      if (descriptor['completions'] !== undefined) {
         decodeTextCompletions(descriptor['completions'], `${where}.completions`, diags)
       }
       if (
@@ -1258,19 +1297,15 @@ function widgetFor(
           : wireFormulated<string>(descriptor.placeholder, `${nodeType}.${id} widget.placeholder`, 'string')
         if (typeof placeholder === 'string') options['placeholder'] = placeholder
         if (descriptor.dynamicPrompts !== undefined) options['dynamicPrompts'] = descriptor.dynamicPrompts
-        const lookedCompletions = isLookedWire(descriptor.completions)
-          ? wireLookedValue(descriptor.completions, `${nodeType}.${id} widget.completions`)
-          : undefined
-        const textCompletions =
-          descriptor.completions === undefined || lookedCompletions !== undefined
+        const completions =
+          descriptor.completions === undefined
             ? undefined
             : decodeTextCompletions(descriptor.completions, `${nodeType}.${id} widget.completions`)
         return {
           widgetType: 'STRING',
           options,
           ...(typeof placeholder === 'object' ? { placeholder } : {}),
-          ...(textCompletions === undefined ? {} : { textCompletions }),
-          ...(lookedCompletions !== undefined ? { looked: { completions: lookedCompletions } } : {}),
+          ...completions,
           ...(dflt !== undefined ? { default: dflt } : {}),
         }
       } else {
@@ -1421,7 +1456,7 @@ function decodeInput(nodeType: string, entry: WireEntry, diags: Diagnostic[], no
     if (!scalarAsset && !listedAsset) {
       throw new Error(`${nodeType}.${id}.sourceFilename requires an asset-typed input (ASSET, asset<T>, or a list of either)`)
     }
-    if (widget?.representations !== undefined || widget?.widgetType !== 'ASSET' || widget.allowUpload !== true || widget.kind !== source['kind']) {
+    if (widget === undefined || widget.representations !== undefined || widgetValueOf(widget) !== 'file' || widget.allowUpload !== true || widget.kind !== source['kind']) {
       throw new Error(`${nodeType}.${id}.sourceFilename requires a matching upload-enabled ASSET widget`)
     }
     sourceFilename = { kind: source['kind'], category: source['category'] }
@@ -1644,7 +1679,7 @@ function wireType(value: unknown, where: string): TypeExpr {
 }
 
 // ---------------------------------------------------------------------------
-// The node body on schema wire version 2
+// The node body on schema wires 2 and 3
 // ---------------------------------------------------------------------------
 
 const AFTER_RUN_MODES: ReadonlySet<string> = new Set(['fixed', 'increment', 'decrement', 'randomize'])
@@ -1810,7 +1845,29 @@ const INPUT_FIELDS = [
   'kind', 'id', 'type', 'required', 'default', 'onAbsent', 'widget', 'tooltip', 'label', 'pinFirst', 'pin',
   'afterRun', 'onEdit', 'hidden', 'lazy', 'acceptsStorage', 'acceptsStream', 'acceptsList', 'acceptsEdits', 'sourceFilename', 'fileReader', 'seed',
   'alphaPolicy', 'maskPolarity', 'maskSemantic', 'visible', 'automatic', 'automaticFallbackSafe', 'sent', 'readOnly', 'disabled', 'disabledReason', 'secret', 'listCountOf',
+  'preservePrecision', 'allowRoundingWhen',
 ]
+
+/** Precision requirements govern engine storage, not frontend port elaboration. */
+function wirePrecisionRequirements(entry: Record<string, unknown>, where: string): void {
+  const preservePrecision = wireBoolean(entry['preservePrecision'], `${where}.preservePrecision`, true)
+  if (entry['allowRoundingWhen'] === undefined) return
+  const conditions = wireObject(entry['allowRoundingWhen'], `${where}.allowRoundingWhen`)
+  if (!preservePrecision && Object.keys(conditions).length > 0) {
+    throw new Error(`${where}: conditional rounding requires preservePrecision`)
+  }
+  for (const [setting, raw] of Object.entries(conditions)) {
+    if (setting === '' || setting === entry['id']) {
+      throw new Error(`${where}.allowRoundingWhen must name a sibling setting`)
+    }
+    const values = wireList(raw, `${where}.allowRoundingWhen.${setting}`)
+    if (values.length === 0 || !values.every(value => value === null
+      || typeof value === 'string' || typeof value === 'boolean'
+      || (typeof value === 'number' && Number.isFinite(value)))) {
+      throw new Error(`${where}.allowRoundingWhen.${setting} must contain finite JSON scalars`)
+    }
+  }
+}
 
 /** A port's label, literal or worked out by formula, and whether it shows. */
 function wirePortCommon(entry: Record<string, unknown>, where: string): Pick<InputSpec, 'displayName' | 'labelFormula' | 'visible'> {
@@ -1823,6 +1880,7 @@ function wirePortCommon(entry: Record<string, unknown>, where: string): Pick<Inp
 
 function decodeBodyInput(nodeType: string, entry: Record<string, unknown>, where: string, diags: Diagnostic[], historicalInputIds = false): InputSpec {
   rejectUnknownFields(entry, INPUT_FIELDS, where)
+  wirePrecisionRequirements(entry, where)
   // Saved source names can be model-key prefixes such as "input_blocks.0.".
   // They are copied during import, never used as native formula identifiers.
   const id = historicalInputIds ? wireString(entry['id'], `${where}.id`) : wireRowId(entry['id'], `${where}.id`)
@@ -1937,11 +1995,12 @@ function decodeBodyInput(nodeType: string, entry: Record<string, unknown>, where
 
 const OUTPUT_FIELDS = [
   'kind', 'id', 'type', 'optional', 'tooltip', 'label', 'preview', 'represents', 'knownValue', 'mirror', 'mediaFacts', 'listCount',
-  'alphaPolicy', 'maskPolarity', 'maskSemantic', 'visible', 'typeFromFirst', 'ownRow',
+  'alphaPolicy', 'maskPolarity', 'maskSemantic', 'preservePrecision', 'visible', 'typeFromFirst', 'ownRow',
 ]
 
 function decodeBodyOutput(nodeType: string, entry: Record<string, unknown>, where: string, diags: Diagnostic[]): OutputSpec {
   rejectUnknownFields(entry, OUTPUT_FIELDS, where)
+  wirePrecisionRequirements(entry, where)
   const id = wireRowId(entry['id'], `${where}.id`)
   const tooltip = wireOptionalString(entry['tooltip'], `${where}.tooltip`)
   return {
@@ -2217,7 +2276,8 @@ function decodeOptionRow(nodeType: string, raw: unknown, where: string, diags: D
       }
     }
     case 'typeChoice': {
-      rejectUnknownFields(entry, ['kind', 'id', 'variants', 'type', 'rows', 'required', 'typeVariable', 'default', 'acceptsEdits', ...COMMON_FIELDS], where)
+      rejectUnknownFields(entry, ['kind', 'id', 'variants', 'type', 'rows', 'required', 'typeVariable', 'default', 'acceptsEdits', 'preservePrecision', 'allowRoundingWhen', ...COMMON_FIELDS], where)
+      wirePrecisionRequirements(entry, where)
       const id = wireRowId(entry['id'], `${where}.id`)
       if ((entry['variants'] === undefined) === (entry['type'] === undefined)) {
         throw new Error(`${where}: type choice ${id} declares exactly one of variants and type`)
@@ -2356,11 +2416,11 @@ function decodeBodySchema(nodeType: string, wire: DinksterWireSchema, diags: Dia
 export function parseDinksterSchema(nodeType: string, wire: DinksterWireSchema, options: { historicalInputIds?: boolean } = {}): DinksterParseResult {
   const diags: Diagnostic[] = []
   try {
-    if (wire.schemaVersion !== undefined && wire.schemaVersion !== DINKSTER_SCHEMA_WIRE_VERSION) {
-      throw new Error(`expected schema wire version ${DINKSTER_SCHEMA_WIRE_VERSION}, received ${String(wire.schemaVersion)}`)
+    if (wire.schemaVersion !== undefined && !supportsSchemaWire(wire.schemaVersion)) {
+      throw new Error(`unsupported schema wire version ${String(wire.schemaVersion)}`)
     }
     if (wire.interface !== undefined && (!Array.isArray(wire.interface) || wire.interface.length > 0)) {
-      throw new Error('schema wire version 2 carries the node body, not an interface list')
+      throw new Error('schema wire carries the node body, not an interface list')
     }
     const bodySchema = decodeBodySchema(nodeType, wire, diags, options.historicalInputIds)
     const idempotent = wire.idempotent !== false
@@ -2391,11 +2451,13 @@ export function parseDinksterSchema(nodeType: string, wire: DinksterWireSchema, 
         }),
       }
     }
+    const hostRole = decodeWireHostRole(wire.hostRole)
     const baseSchema: NodeSchema = {
       type: nodeType,
       displayName: typeof wire.displayName === 'string' && wire.displayName !== '' ? wire.displayName : nodeType.charAt(0).toUpperCase() + nodeType.slice(1),
       category: typeof wire.category === 'string' ? wire.category : '',
       ...(typeof wire.editorRole === 'string' && wire.editorRole !== '' ? { editorRole: wire.editorRole } : {}),
+      ...(hostRole !== undefined ? { hostRole } : {}),
       ...(typeof wire.pack === 'string' && wire.pack !== '' ? { pack: wire.pack } : {}),
       ...(typeof wire.signature === 'string' && wire.signature !== '' ? { signature: wire.signature } : {}),
       ...(executionArms.length > 0 ? { executionArms: [...new Set(executionArms)] } : {}),
@@ -2655,8 +2717,8 @@ function decodeOutputRepresents(raw: unknown): OutputRepresents | undefined {
   if (typeof input !== 'string' || input === '') {
     throw new Error('output.represents.input must be a non-empty string')
   }
-  const rendition = represents['rendition']
-  if (typeof rendition !== 'string' || rendition === '') {
+  const rendition = wireFormulated<string>(represents['rendition'], 'output.represents.rendition', 'string')
+  if (rendition === '') {
     throw new Error('output.represents.rendition must be a non-empty string')
   }
   const applies = represents['applies'] === undefined ? undefined : decodeApplies(represents['applies'], 'output.represents.applies')
@@ -2834,11 +2896,48 @@ function decodeSearchVisibility(nodeType: string, wire: unknown, diags: Diagnost
   return undefined
 }
 
-/** Malformed migration advice must not hide an otherwise valid current node. */
-function decodeReplacements(nodeType: string, wire: unknown, diags: Diagnostic[]): {
+export interface DecodedSchemaReplacements {
   readonly replacements?: readonly ReplacementRule[]
   readonly importRules?: readonly ImportRule[]
-} {
+}
+
+/** A node type an enabled pack no longer serves, with the pack's note saying what to use instead. */
+export interface RemovedNode {
+  readonly pack: string
+  readonly note: string
+}
+
+export interface DecodedReplacementRules {
+  readonly byTarget: ReadonlyMap<string, DecodedSchemaReplacements>
+  /** Removed node types by name, from the table's `pack:<id>` entries. */
+  readonly removed: ReadonlyMap<string, RemovedNode>
+  readonly diagnostics: readonly Diagnostic[]
+}
+
+/**
+ * A pack's `[[pack.removed]]` entries ride the replacement table under
+ * `pack:<id>` as rules without cases. No node type starts with `pack:`,
+ * because pack claims never contain a colon, so the prefix is read only here.
+ */
+const REMOVED_PREFIX = 'pack:'
+
+function decodeRemovedNodes(key: string, wire: unknown, removed: Map<string, RemovedNode>, diags: Diagnostic[]): void {
+  const pack = key.slice(REMOVED_PREFIX.length)
+  const rules = Array.isArray(wire) ? wire : []
+  if (!Array.isArray(wire)) diags.push(diag('warning', 'schema', 'schema.dinkster.badReplacements', `${key}: removed nodes is not an array`))
+  for (const [i, rule] of rules.entries()) {
+    const entry = typeof rule === 'object' && rule !== null && !Array.isArray(rule) ? rule as Record<string, unknown> : {}
+    const { from, note, cases } = entry
+    if (typeof from !== 'string' || from === '' || typeof note !== 'string' || note.trim() === '' || !Array.isArray(cases) || cases.length > 0) {
+      diags.push(diag('warning', 'schema', 'schema.dinkster.badReplacements', `${key}: removed[${i}] is malformed`))
+      continue
+    }
+    if (!removed.has(from)) removed.set(from, { pack, note })
+  }
+}
+
+/** Malformed migration advice must not hide an otherwise valid current node. */
+function decodeReplacements(nodeType: string, wire: unknown, diags: Diagnostic[]): DecodedSchemaReplacements {
   if (wire === undefined) return {}
   if (!Array.isArray(wire)) {
     diags.push(diag('warning', 'schema', 'schema.dinkster.badReplacements', `${nodeType}: replacements is not an array`))
@@ -2867,6 +2966,47 @@ function decodeReplacements(nodeType: string, wire: unknown, diags: Diagnostic[]
   }
 }
 
+/** Decode a standalone GET /api/nodes/replacements/{hash} payload keyed by successor type. */
+export function decodeReplacementRulesPayload(raw: unknown): DecodedReplacementRules {
+  const diagnostics: Diagnostic[] = []
+  const byTarget = new Map<string, DecodedSchemaReplacements>()
+  const removed = new Map<string, RemovedNode>()
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+    diagnostics.push(diag('warning', 'schema', 'schema.dinkster.badReplacements', 'replacements payload is not an object'))
+    return { byTarget, removed, diagnostics }
+  }
+  for (const [nodeType, wire] of Object.entries(raw)) {
+    if (nodeType.startsWith(REMOVED_PREFIX)) {
+      decodeRemovedNodes(nodeType, wire, removed, diagnostics)
+      continue
+    }
+    const decoded = decodeReplacements(nodeType, wire, diagnostics)
+    if (decoded.replacements !== undefined || decoded.importRules !== undefined) {
+      byTarget.set(nodeType, decoded)
+    }
+  }
+  return { byTarget, removed, diagnostics }
+}
+
+/** Merge decoded external replacement rules onto an existing schema map. */
+export function attachReplacementRules(
+  schemas: ReadonlyMap<string, NodeSchema>,
+  decoded: DecodedReplacementRules,
+): ReadonlyMap<string, NodeSchema> {
+  if (decoded.byTarget.size === 0) return schemas
+  const out = new Map(schemas)
+  for (const [nodeType, entry] of decoded.byTarget) {
+    const schema = out.get(nodeType)
+    if (schema === undefined) continue
+    out.set(nodeType, {
+      ...schema,
+      ...(entry.replacements !== undefined ? { replacements: entry.replacements } : {}),
+      ...(entry.importRules !== undefined ? { importRules: entry.importRules } : {}),
+    })
+  }
+  return out
+}
+
 // ---------------------------------------------------------------------------
 // Schemas
 // ---------------------------------------------------------------------------
@@ -2883,18 +3023,17 @@ export function parseDinksterNodes(payload: DinksterNodesPayload): {
 } {
   const schemas = new Map<string, NodeSchema>()
   const diagnostics: Diagnostic[] = []
-  // Wire-format version: current backends carry it in the dinkster header
-  // (schemaWire) and per node entry; TOP-LEVEL schemaVersion there is the
-  // API surface version (1, a different axis). Payloads without the header
-  // (older shape / fixtures) carried the wire version top-level instead.
-  const wireVersion = serverInfoFromDinksterWire(payload)?.schemaWire ?? payload.schemaVersion
-  if (wireVersion !== DINKSTER_SCHEMA_WIRE_VERSION) {
+  // Wire-format version: the dinkster header (schemaWire) and each node entry
+  // carry it; TOP-LEVEL schemaVersion is the API surface version (1, a
+  // different axis).
+  const wireVersion = serverInfoFromDinksterWire(payload)?.schemaWire
+  if (!supportsSchemaWire(wireVersion)) {
     diagnostics.push(
       diag(
         'error',
         'schema',
         'schema.dinkster.wireVersion',
-        `unsupported Dinkster schema wire version ${String(wireVersion)}; this build speaks ${DINKSTER_SCHEMA_WIRE_VERSION}`,
+        `unsupported Dinkster schema wire version ${String(wireVersion)}; this build speaks 2 through ${DINKSTER_SCHEMA_WIRE_VERSION}`,
       ),
     )
     return { schemas, diagnostics }
@@ -2902,7 +3041,7 @@ export function parseDinksterNodes(payload: DinksterNodesPayload): {
   const nodes = typeof payload.nodes === 'object' && payload.nodes !== null ? (payload.nodes as Record<string, DinksterWireSchema>) : {}
   for (const [type, wire] of Object.entries(nodes)) {
     try {
-      if (wire.schemaVersion !== undefined && wire.schemaVersion !== DINKSTER_SCHEMA_WIRE_VERSION) {
+      if (wire.schemaVersion !== undefined && !supportsSchemaWire(wire.schemaVersion)) {
         diagnostics.push(
           diag(
             'error',
@@ -2948,7 +3087,7 @@ export function parseDinksterNodes(payload: DinksterNodesPayload): {
  */
 export function packsFromDinksterWire(payload: DinksterNodesPayload): ReadonlyMap<string, PackInfo> {
   const out = new Map<string, PackInfo>()
-  const wireVersion = serverInfoFromDinksterWire(payload)?.schemaWire ?? payload.schemaVersion
+  const wireVersion = serverInfoFromDinksterWire(payload)?.schemaWire
   const table = typeof payload.packs === 'object' && payload.packs !== null && !Array.isArray(payload.packs) ? (payload.packs as Record<string, unknown>) : {}
   for (const [packId, raw] of Object.entries(table)) {
     if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) continue
@@ -3162,10 +3301,15 @@ export function graphFeaturesFromDinksterWire(payload: DinksterNodesPayload): re
   return raw.filter((f): f is string => typeof f === 'string')
 }
 
-/** Null disables admission limits; absent or malformed metadata keeps older-client defaults. */
-export function uploadLimitsFromDinksterWire(payload: DinksterNodesPayload): Readonly<Record<string, number>> | null | undefined {
+/**
+ * The engine's upload admission: per-kind byte limits, null when uncapped, or
+ * false when its catalog carries no limits because it takes no uploads (an
+ * engine without a library). Malformed limits are undefined: unknown.
+ */
+export function uploadLimitsFromDinksterWire(payload: DinksterNodesPayload): Readonly<Record<string, number>> | null | false | undefined {
   const header = payload.dinkster
   if (typeof header !== 'object' || header === null || Array.isArray(header)) return undefined
+  if (!Object.hasOwn(header, 'uploadLimits')) return false
   const limits = (header as { uploadLimits?: unknown }).uploadLimits
   if (limits === null) return null
   if (typeof limits !== 'object' || limits === null || Array.isArray(limits)) return undefined
@@ -3208,4 +3352,21 @@ export function typeAcceptanceFromDinksterWire(payload: DinksterNodesPayload): T
     atoms: Object.fromEntries(Object.entries(atoms).map(([name, sources]) => [name, [...sources as string[]]])),
     assetDecoders: [...assetDecoders], batchMerges: [...batchMerges],
   }
+}
+
+export interface DinksterReplacementsHeader {
+  readonly hash: string
+  readonly sources: readonly string[]
+}
+
+/** Decode the /api/nodes "dinkster.replacements" header when rules are served separately. */
+export function replacementsHeaderFromDinksterWire(payload: DinksterNodesPayload): DinksterReplacementsHeader | undefined {
+  const header = payload.dinkster
+  if (typeof header !== 'object' || header === null || Array.isArray(header)) return undefined
+  const raw = (header as { replacements?: unknown }).replacements
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return undefined
+  const { hash, sources } = raw as { hash?: unknown; sources?: unknown }
+  if (typeof hash !== 'string' || !/^[0-9a-f]{64}$/.test(hash)) return undefined
+  if (!Array.isArray(sources) || !sources.every((item): item is string => typeof item === 'string' && item.length > 0)) return undefined
+  return { hash, sources: [...sources] }
 }

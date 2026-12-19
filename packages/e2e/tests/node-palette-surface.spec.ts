@@ -140,7 +140,7 @@ test('places a node in a fresh workflow before its first scene is ready', async 
   } finally {
     release()
   }
-  await expect(page.getByText('1 nodes, 1 selected', { exact: true })).toBeVisible()
+  await expect(page.getByText('1 node, 1 selected', { exact: true })).toBeVisible()
 })
 
 test('new file nodes choose the first compatible file in the placement undo step and allow empty catalogs', async ({ page }) => {
@@ -148,7 +148,7 @@ test('new file nodes choose the first compatible file in the placement undo step
   const chosen = { digest: `blake3:${'b'.repeat(64)}`, name: 'z-newest.png', size: 27,
     mediaType: 'image/png', virtualPath: 'mounts/input/z-newest.png' }
   await page.route('**/api/mounts', (route) => route.fulfill({ json: {
-    mounts: [{ id: 'input', mode: 'read', state: 'ready', kind: 'media/image' }],
+    mountChangesAllowed: false, mounts: [{ id: 'input', mode: 'read', state: 'ready', kind: 'media/image' }],
   } }))
   await page.route('**/api/mounts/entries?*', (route) => route.fulfill({ json: { entries: empty ? [] : [
     { ...chosen, name: 'unsupported.tiff', mediaType: 'image/tiff' }, chosen,
@@ -158,10 +158,14 @@ test('new file nodes choose the first compatible file in the placement undo step
   await page.evaluate(() => window.__dinksterTest!.app.registerSchemas([{
     type: 'PaletteFile', displayName: 'Palette file', category: 'test', source: 'v3', isOutputNode: false,
     body: [{ kind: 'input', id: 'image', type: { kind: 'concrete', name: 'ASSET' }, optional: false,
-      widget: { widgetType: 'ASSET', default: null, options: { accept: ['image/png'] }, kind: 'media/image' } }],
+      widget: { widgetType: 'ASSET', default: null, options: { accept: ['image/png'] }, kind: 'media/image' } },
+    { kind: 'choice', id: 'to', required: true, default: 'size', shared: [], options: [
+      { key: 'size', rows: [{ kind: 'input', id: 'width', type: { kind: 'concrete', name: 'INT' }, optional: false,
+        widget: { widgetType: 'INT', default: 512, options: {} } }] },
+    ] }],
   }]))
   const values = () => page.evaluate(() => Object.values(window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes)
-    .map((node) => node.values.image))
+    .map((node) => node.values))
   const place = async () => {
     await openPalette(page)
     await page.getByTestId('palette-search').fill('Palette file')
@@ -170,12 +174,12 @@ test('new file nodes choose the first compatible file in the placement undo step
     await page.getByTestId('graph-canvas').click({ position: { x: 450, y: 300 } })
   }
   await place()
-  await expect.poll(values).toEqual([chosen])
+  await expect.poll(values).toEqual([{ image: chosen }])
   await page.keyboard.press('Control+z')
   await expect.poll(values).toEqual([])
   empty = true
   await place()
-  await expect.poll(values).toEqual([null])
+  await expect.poll(values).toEqual([{ image: null }])
 })
 
 test('paste, palette placement and double click use the innermost frame body', async ({ page, context }, testInfo) => {
@@ -547,7 +551,7 @@ test('semantic result ownership, filters, focus, and placement stay mutation fre
 
   await input.fill('')
   await palette.getByRole('button', { name: 'Category', exact: true }).click()
-  await palette.getByRole('menuitemcheckbox', { name: 'Image (29)', exact: true }).click()
+  await palette.getByRole('menuitemradio', { name: 'Image (29)', exact: true }).click()
   await expect(palette.getByRole('button', { name: 'Remove category: Image' })).toBeVisible()
   await input.fill('Palette transform')
   const inputFilter = palette.getByRole('button', { name: 'Inputs', exact: true })
@@ -626,7 +630,7 @@ test('semantic result ownership, filters, focus, and placement stay mutation fre
   await input.press('Enter')
   await expect(palette).toHaveCount(0)
   expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.revision)).toBe(revision)
-  await page.mouse.move(canvasBox.x + canvasBox.width / 2, canvasBox.y + canvasBox.height / 2)
+  await page.mouse.move(canvasBox.x + 20, canvasBox.y + 400)
   await expect(canvas).toHaveAttribute('data-placement-ghost', 'visible')
   await page.keyboard.press('Escape')
   await expect(canvas).not.toHaveAttribute('data-placement-ghost', 'visible')

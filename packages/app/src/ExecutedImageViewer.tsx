@@ -1,6 +1,8 @@
 import { batch, createEffect, createMemo, createSignal as createSolidSignal, For, onCleanup, onMount, Show, untrack, type JSX } from 'solid-js'
-import type { ConnectionStatus, ExecutionState, SchemaRegistry } from '@dinkster/client'
-import { documentIdentityOf, documentResolver } from '@dinkster/core'
+import { productGeometry } from '@dinkster/ui'
+import { assetRenditionUrl, fetchMediaBlob, fetchMediaBytes, probeMediaStatus, type ConnectionStatus, type ExecutionState, type SchemaRegistry } from '@dinkster/client'
+import { documentIdentityOf, documentResolver, t } from '@dinkster/core'
+import { COMPARISON_A, COMPARISON_B } from '@dinkster/core/display-tokens'
 import AudioLines from 'lucide-solid/icons/audio-lines'
 import ChevronLeft from 'lucide-solid/icons/chevron-left'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
@@ -17,11 +19,11 @@ import X from 'lucide-solid/icons/x'
 import type { LucideIcon } from 'lucide-solid'
 import type { NodePreview } from '@dinkster/canvas'
 import { resolveNodeOccurrence } from './problem-display.js'
-import { ModalSurface } from './ModalSurface.js'
+import { ProductModalSurface as ModalSurface } from '@dinkster/ui'
 import { executedImageLabel, isPlayableMedia, type ExecutedImage, type ExecutedImageBatch } from './executed-image-inventory.js'
 import { VideoPreview } from './VideoPreview.js'
 import { AudioTransport } from './AudioTransport.js'
-import { VideoPlaybackMemory, fileVideoInspection, type VideoInspection, type VideoNodePreview } from './video-preview.js'
+import { VideoPlaybackMemory, fileVideoInspection, fileVideoSource, type VideoInspection, type VideoNodePreview } from './video-preview.js'
 import { useAppMessage } from './locale.js'
 import { ProductButton } from './ProductControls.js'
 import { ProductNotice } from './ProductForm.js'
@@ -29,7 +31,8 @@ import { PreviewDownload } from './PreviewDownload.js'
 import { assetPlaceLabel } from './asset-browser/control-bar.js'
 import { ProductButton as SharedProductButton, ProductCopyButton, ProductIcon, ProductIconButton, ProductImage, ProductImageUnavailable, ProductMenu, ProductScrollbar } from '@dinkster/ui'
 import { desktopFileBridge } from './desktop-bridge.js'
-import { activeProjectId, scopedStorageKey } from './projects.js'
+import { activeProjectId } from './projects.js'
+import { readScopedJsonArray, writeScopedJsonArray } from './scoped-browser-storage.js'
 import { failureMessage } from './request-failure.js'
 import type { PageTabDescriptor } from './page-tabs.js'
 import type { WorkflowTabItem } from './WorkflowTabs.js'
@@ -58,7 +61,7 @@ export function executionOutputProvenance(
   const snapshot = artifact?.snapshot
   return {
     backendId: String(execution.ref.connection),
-    backendLabel: backend?.label ?? 'Removed backend',
+    backendLabel: backend?.label ?? t('viewer.removedMachine'),
     backendAvailable: backend?.connection.status.get() === 'connected',
     showBackend,
     workflowName: execution.workflowName ?? (snapshot && snapshot.graphs[snapshot.root]?.name),
@@ -71,9 +74,6 @@ export function executionOutputProvenance(
     },
   }
 }
-
-/** What a result without a file name or a known node is called. */
-const UNNAMED_OUTPUT = 'Output'
 
 /** The engine's facts for a saved file, by digest: size, frame count, frame rate and length. */
 export type ViewerVideoFacts = (digest: string) => Promise<Partial<Record<'width' | 'height' | 'frames' | 'fps' | 'duration', number>> | undefined>
@@ -92,6 +92,7 @@ export function ViewerImage(props: {
   readonly onLoad?: (element: HTMLImageElement) => void
   readonly onError: (message?: string) => void
 }) {
+  const message = useAppMessage()
   const [url, setUrl] = createSolidSignal(props.image.load === undefined ? props.image.url : '')
   const [color, setColor] = createSolidSignal<string>()
   const [ready, setReady] = createSolidSignal(false)
@@ -110,10 +111,14 @@ export function ViewerImage(props: {
     const load = async () => {
       if (controller.signal.aborted) return
       const result = image.load === undefined
-        ? await fetch(image.url, { signal: controller.signal }).then(async (response) => {
-            if (!response.ok) throw new Error(`Image unavailable: ${response.status}`)
-            return { available: true as const, bytes: await response.arrayBuffer(), mime: response.headers.get('content-type') ?? image.mediaType }
-          })
+        ? await fetchMediaBytes(image.url, {
+            signal: controller.signal,
+            errorMessage: (status) => `Image unavailable: ${status}`,
+          }).then(({ bytes, contentType }) => ({
+            available: true as const,
+            bytes,
+            mime: contentType ?? image.mediaType,
+          }))
         : await image.load(controller.signal)
       if (controller.signal.aborted) return
       if (!result.available) { props.onError(`${result.reason}: ${result.error}`); return }
@@ -126,7 +131,7 @@ export function ViewerImage(props: {
       setUrl(ownedUrl)
     }
     void load().catch((error: unknown) => {
-      if (!controller.signal.aborted) props.onError(failureMessage(error, 'Image unavailable.'))
+      if (!controller.signal.aborted) props.onError(failureMessage(error, message('request.imageUnavailable')))
     })
     onCleanup(() => {
       controller.abort()
@@ -140,7 +145,7 @@ export function ViewerImage(props: {
         loading="eager" draggable fallback={<></>}
         onLoad={(event) => { setReady(true); props.onLoad?.(event.currentTarget) }} onError={() => props.onError()} />
     </Show>
-    <Show when={color()}>{(label) => <span class="output-preview-color">Preview color: {label()} (display only)</span>}</Show>
+    <Show when={color()}>{(label) => <span class="output-preview-color">{message('preview.displayColor', { color: label() })}</span>}</Show>
   </>
 }
 
@@ -161,6 +166,7 @@ function ViewerMedia(props: {
   readonly onInspectionChange: (inspection: VideoInspection | undefined) => void
   readonly videoFacts?: ViewerVideoFacts | undefined
 }) {
+  const message = useAppMessage()
   const kind = () => props.item.mediaType.startsWith('video/') ? 'video' as const : 'audio' as const
   const [media, setMedia] = createSolidSignal<NodePreview>()
   createEffect(() => {
@@ -178,18 +184,30 @@ function ViewerMedia(props: {
     const facts = kind() === 'video' && item.digest !== undefined && props.videoFacts !== undefined
       ? props.videoFacts(item.digest).catch(() => undefined)
       : Promise.resolve(undefined)
-    void fetch(item.url, { signal: controller.signal }).then(async (response) => {
-      if (!response.ok) throw new Error(`Media unavailable: ${response.status}`)
-      const blob = new Blob([await response.arrayBuffer()], { type: item.mediaType })
+    void (async () => {
       const known = await facts
       const videoInspection = fileVideoInspection(known,
-        kind() === 'video' && item.digest !== undefined ? { url: `${item.url}/video` } : undefined)
+        kind() === 'video' && item.digest !== undefined ? { url: assetRenditionUrl(item.url, 'video') } : undefined)
       if (controller.signal.aborted) return
       if (known?.fps !== undefined) props.onFrameRate(known.fps)
+      if (kind() === 'video' && item.digest !== undefined) {
+        const current: VideoNodePreview = { kind: 'video', mime: item.mediaType, src: item.url,
+          videoSource: fileVideoSource(item.url, item.mediaType),
+          download: { src: item.url, name: item.name ?? item.digest,
+            load: async (signal) => (await fetchMediaBlob(item.url, { signal, mediaType: item.mediaType })).blob },
+          ...(videoInspection === undefined ? {} : { videoInspection }) }
+        setMedia(current)
+        return
+      }
+      const { blob } = await fetchMediaBlob(item.url, {
+        signal: controller.signal, mediaType: item.mediaType,
+        errorMessage: (status) => `Media unavailable: ${status}`,
+      })
+      if (controller.signal.aborted) return
       ownedUrl = URL.createObjectURL(blob)
       setMedia({ kind: kind(), mime: item.mediaType, src: ownedUrl, ...(videoInspection === undefined ? {} : { videoInspection }) } as VideoNodePreview)
-    }).catch((error: unknown) => {
-      if (!controller.signal.aborted) props.onError(failureMessage(error, 'Media unavailable.'))
+    })().catch((error: unknown) => {
+      if (!controller.signal.aborted) props.onError(failureMessage(error, message('request.mediaUnavailable')))
     })
     onCleanup(() => {
       controller.abort()
@@ -270,25 +288,16 @@ interface SavedViewerTab {
 
 /** Larger result sets keep their tab for the session only. */
 const SAVED_RESULTS_LIMIT = 500
-const viewerTabsKey = (): string => scopedStorageKey('dinkster.viewerTabs')
+const isSavedViewerTab = (entry: unknown): entry is SavedViewerTab =>
+  typeof (entry as SavedViewerTab | null)?.pageId === 'string' &&
+  Array.isArray((entry as SavedViewerTab | null)?.results)
 
 function readSavedViewerTabs(): SavedViewerTab[] {
-  try {
-    const value: unknown = JSON.parse(globalThis.localStorage?.getItem(viewerTabsKey()) ?? '[]')
-    return Array.isArray(value)
-      ? value.filter((entry): entry is SavedViewerTab => typeof entry?.pageId === 'string' && Array.isArray(entry.results))
-      : []
-  } catch {
-    return []
-  }
+  return readScopedJsonArray('dinkster.viewerTabs', isSavedViewerTab)
 }
 
 function writeSavedViewerTabs(update: (tabs: SavedViewerTab[]) => SavedViewerTab[]): void {
-  try {
-    globalThis.localStorage?.setItem(viewerTabsKey(), JSON.stringify(update(readSavedViewerTabs())))
-  } catch {
-    // Without browser storage the tab still works; it ends with the session.
-  }
+  writeScopedJsonArray('dinkster.viewerTabs', isSavedViewerTab, update)
 }
 
 /**
@@ -331,7 +340,7 @@ function registerViewerTab(host: ViewerTabHost, pageId: string, results: ViewerR
   const shown = results.images.find((image) => image.key === opened) ?? imageAt(shownIndex)!
   const unregister = host.register({
     id: pageId,
-    title: shown.name ?? results.provenance.nodeTitle(shown.runtimeId) ?? UNNAMED_OUTPUT,
+    title: shown.name ?? results.provenance.nodeTitle(shown.runtimeId) ?? t('viewer.unnamedOutput'),
     icon: kindIcon(kindOf(shown.mediaType)),
     component: () => <ViewerBody images={results.images} batch={results.batch} provenance={results.provenance}
       backendUrl={results.backendUrl} videoFacts={results.videoFacts} videoPlayback={videoPlayback}
@@ -384,7 +393,7 @@ export async function restoreViewerTabs(host: ViewerTabHost, videoFactsFor: (bac
   await Promise.all(readSavedViewerTabs().map(async (saved) => {
     const shown = saved.results[saved.index]
     if (shown === undefined || host.descriptor(saved.pageId) !== undefined) return
-    const status = await fetch(shown.url, { method: 'HEAD' }).then((response) => response.status, () => undefined)
+    const status = await probeMediaStatus(shown.url, { expectedStatuses: [404, 410] })
     if (status === 404 || status === 410) {
       writeSavedViewerTabs((tabs) => tabs.filter((tab) => tab.pageId !== saved.pageId))
       return
@@ -408,9 +417,12 @@ async function pictureBlob(image: ExecutedImage, signal?: AbortSignal): Promise<
     if (!result.available) throw new Error(result.error)
     return new Blob([result.bytes], { type: result.mime })
   }
-  const response = await fetch(image.url, signal === undefined ? {} : { signal })
-  if (!response.ok) throw new Error(`Image unavailable: ${response.status}`)
-  return new Blob([await response.arrayBuffer()], { type: image.mediaType })
+  const { blob } = await fetchMediaBlob(image.url, {
+    ...(signal === undefined ? {} : { signal }),
+    mediaType: image.mediaType,
+    errorMessage: (status) => `Image unavailable: ${status}`,
+  })
+  return blob
 }
 
 /** The clipboard takes pictures as PNG only. */
@@ -523,7 +535,7 @@ function PicturePane(props: {
     handle.addEventListener('pointercancel', end)
   }
   return (
-    <div class="viewer-pane" ref={element} style={paneStyle()}>
+    <div class="viewer-pane" ref={element} use:productGeometry={paneStyle()}>
       <For each={props.layers}>{(layer) => (
         <div class="viewer-layer" data-clipped={layer.clipped ? '' : undefined}>
           <Show when={props.failure(layer.image)} fallback={
@@ -556,19 +568,38 @@ function PicturePane(props: {
 }
 
 /** The small pictures along the bottom. Only the tiles in view are mounted, so a long batch loads a screenful. */
-function ResultStrip(props: {
+export function ResultStrip(props: {
+  readonly compact?: ReadonlySet<number>
   readonly count: number
   readonly imageAt: (index: number) => ExecutedImage | undefined
   readonly shown: number
   readonly compared?: { readonly a: number; readonly b: number } | undefined
-  readonly title: (image: ExecutedImage) => string
-  readonly failure: (image: ExecutedImage) => string | undefined
-  readonly onLoad: (image: ExecutedImage, element: HTMLImageElement) => void
-  readonly onError: (image: ExecutedImage, message?: string) => void
+  readonly title?: (image: ExecutedImage) => string
+  readonly failure?: (image: ExecutedImage) => string | undefined
+  readonly onLoad?: (image: ExecutedImage, element: HTMLImageElement) => void
+  readonly onError?: (image: ExecutedImage, message?: string) => void
   readonly onChoose: (index: number) => void
 }) {
   const message = useAppMessage()
   let scroller!: HTMLDivElement
+  const pitch = props.compact ? 40 : TILE
+  const gap = props.compact ? 4 : 8
+  const overscan = props.compact ? 1 : 4
+  let drag: number | undefined
+  let pending = 0
+  const stop = () => { drag = undefined; cancelAnimationFrame(pending); pending = 0 }
+  onCleanup(stop)
+  const scrub = (event: PointerEvent) => {
+    if (event.pointerId !== drag) return
+    const bounds = scroller.getBoundingClientRect()
+    const x = (event.clientX - bounds.left) * scroller.clientWidth / bounds.width + scroller.scrollLeft
+    const index = Math.min(props.count - 1, Math.max(0, Math.floor(x / pitch)))
+    cancelAnimationFrame(pending)
+    if (event.type === 'pointerup') {
+      stop()
+      props.onChoose(index)
+    } else pending = requestAnimationFrame(() => props.onChoose(index))
+  }
   const [view, setView] = createSolidSignal({ left: 0, width: 0 })
   const measure = () => setView({ left: scroller.scrollLeft, width: scroller.clientWidth })
   onMount(() => {
@@ -579,37 +610,65 @@ function ResultStrip(props: {
     onCleanup(() => observer.disconnect())
   })
   createEffect(() => {
-    const left = (props.compared?.b ?? props.shown) * TILE
+    const left = (props.compared?.b ?? props.shown) * pitch
     const width = scroller.clientWidth
-    if (width <= 0 || (left >= scroller.scrollLeft && left + TILE <= scroller.scrollLeft + width)) return
-    scroller.scrollLeft = left - (width - TILE) / 2
+    if (drag !== undefined || width <= 0 || (left >= scroller.scrollLeft && left + pitch - gap <= scroller.scrollLeft + width)) return
+    // Advance by one tile during playback so the next picture is already mounted.
+    scroller.scrollLeft = props.compact
+      ? left < scroller.scrollLeft ? left : left + pitch - gap - width
+      : left - (width - pitch) / 2
     measure()
   })
   const indexes = createMemo(() => {
     // Without layout (a hidden viewer) the tiles around the shown result stand in for the view.
+    if (props.compact && !view().width) return []
     const width = view().width > 0 ? view().width : 960
-    const left = view().width > 0 ? view().left : Math.max(0, props.shown * TILE - width / 2)
-    const first = Math.max(0, Math.floor(left / TILE) - 4)
-    const last = Math.min(props.count, Math.ceil((left + width) / TILE) + 4)
+    const left = view().width > 0 ? view().left : Math.max(0, props.shown * pitch - width / 2)
+    const first = Math.max(0, Math.floor(left / pitch) - overscan)
+    const last = Math.min(props.count, Math.ceil((left + width) / pitch) + overscan)
     return Array.from({ length: Math.max(0, last - first) }, (_, offset) => first + offset)
   })
   return (<>
-    <div class="viewer-strip" ref={scroller} onScroll={measure}>
-      <div class="viewer-strip-track" role="list" aria-label={message('viewer.results')}
-        style={{ width: `${props.count * TILE - (TILE - 64)}px`, 'padding-left': `${(indexes()[0] ?? 0) * TILE}px` }}>
+    <div class="viewer-strip" ref={scroller} onScroll={measure}
+      onWheel={(event) => {
+        if (!props.compact || event.ctrlKey || event.metaKey) return
+        event.stopPropagation()
+        event.preventDefault()
+        scroller.scrollLeft += event.deltaX || event.deltaY
+      }}
+      onPointerDown={(event) => {
+        if (!props.compact || event.button !== 0 || event.pointerType === 'touch') return
+        drag = event.pointerId
+        scroller.setPointerCapture(drag)
+        scrub(event)
+      }} onPointerMove={scrub} onPointerUp={scrub} onLostPointerCapture={stop}>
+      <div class="viewer-strip-track" role="list" aria-label={message(props.compact ? 'preview.value.strip' : 'viewer.results')}
+        use:productGeometry={{ width: `${props.count * pitch - gap}px`, 'padding-left': `${(indexes()[0] ?? 0) * pitch}px` }}>
         <For each={indexes()}>{(index) => {
-          const image = () => props.imageAt(index)
-          const mark = () => props.compared === undefined ? undefined : index === props.compared.a ? 'A' : index === props.compared.b ? 'B' : undefined
+          const image = createMemo(() => props.imageAt(index), undefined, {
+            equals: (a, b) => a?.key === b?.key && a?.url === b?.url,
+          })
+          const [fallback, setFallback] = createSolidSignal<string>()
+          const tile = createMemo(() => {
+            const item = image()!
+            return props.compact && item?.digest && fallback() !== item.key
+              ? { ...item, url: assetRenditionUrl(item.url, 'thumbnail') } : item
+          })
+          const mark = () => props.compared === undefined ? undefined : index === props.compared.a ? COMPARISON_A : index === props.compared.b ? COMPARISON_B : undefined
           return <Show when={image()}>{(item) => (
             <div role="listitem">
               <ProductButton class="viewer-strip-tile" type="button" size="compact"
-                aria-label={`${props.title(item())}, ${message('outputs.image.position', { index: index + 1, count: props.count })}`}
+                aria-label={props.compact ? message('preview.value.stripItem', { index: index + 1, count: props.count }) : message('viewer.namedPosition', { title: props.title!(item()), index: index + 1, count: props.count })}
+                data-group-start={props.compact?.has(index) ? '' : undefined}
                 aria-current={props.compared === undefined && index === props.shown ? 'true' : undefined}
                 data-mark={mark()}
                 onClick={() => props.onChoose(index)}>
                 <Show when={kindOf(item().mediaType) === 'picture'} fallback={<ProductIcon icon={kindIcon(kindOf(item().mediaType))} />}>
-                  <Show when={!props.failure(item())} fallback={<ProductImageUnavailable />}>
-                    <ViewerImage image={item()} alt="" checker onLoad={(element) => props.onLoad(item(), element)} onError={(reason) => props.onError(item(), reason)} />
+                  <Show when={!props.failure?.(item())} fallback={<ProductImageUnavailable />}>
+                    <ViewerImage image={tile()} alt="" checker onLoad={(element) => props.onLoad?.(item(), element)} onError={(reason) => {
+                      if (tile() !== item()) setFallback(item().key)
+                      else props.onError?.(item(), reason)
+                    }} />
                   </Show>
                 </Show>
                 <Show when={mark()}>{(letter) => <span class="viewer-mark" data-side={letter()}>{letter()}</span>}</Show>
@@ -750,7 +809,7 @@ export function ViewerBody(props: ViewerResults & {
     navigator.clipboard.write([new ClipboardItem({ 'image/png': pictureBlob(image).then(pngOf) })])
   const download = (image: ExecutedImage): NonNullable<NodePreview['download']> | undefined => {
     if (image.media !== undefined && image.mediaType.startsWith('video/')) return videoDownload()
-    const name = image.name ?? `${props.provenance.nodeTitle(image.runtimeId) ?? UNNAMED_OUTPUT}.${(image.mediaType.split('/').at(-1) ?? 'png').replace(/^x-/, '')}`
+    const name = image.name ?? `${props.provenance.nodeTitle(image.runtimeId) ?? message('viewer.unnamedOutput')}.${(image.mediaType.split('/').at(-1) ?? 'png').replace(/^x-/, '')}`
     const media = image.media?.download
     if (media !== undefined) return media
     if (image.load !== undefined) return { src: image.url || '#', name, load: (signal) => pictureBlob(image, signal) }
@@ -760,7 +819,7 @@ export function ViewerBody(props: ViewerResults & {
   const title = (image: ExecutedImage) => {
     const name = image.mediaType.startsWith('video/') && image.media !== undefined
       ? originalVideoDownload(image, inspections().get(image.key))?.name : image.name
-    return name ?? props.provenance.nodeTitle(image.runtimeId) ?? UNNAMED_OUTPUT
+    return name ?? props.provenance.nodeTitle(image.runtimeId) ?? message('viewer.unnamedOutput')
   }
   const facts = createMemo(() => {
     const image = current()
@@ -865,9 +924,9 @@ export function ViewerBody(props: ViewerResults & {
           )}</Show>
           <Show when={current() !== undefined && kind() === 'picture'}>
             <ProductMenu label={message('viewer.zoom')} labelContent={zoomLabel()} align="end" items={[
-              { label: message('viewer.zoom.fit'), checked: zoom() === 'fit', onSelect: resetView },
+              { label: message('viewer.zoom.fit'), selected: zoom() === 'fit', onSelect: resetView },
               ...ZOOM_STEPS.map((value) => ({
-                label: `${value * 100}%`, checked: zoom() === value,
+                label: `${value * 100}%`, selected: zoom() === value,
                 onSelect: () => batch(() => { setZoom(value); setPan({ x: 0, y: 0 }) }),
               })),
             ]} />
@@ -894,7 +953,7 @@ export function ViewerBody(props: ViewerResults & {
         <Show when={current()} keyed fallback={<div class="output-viewer-unavailable" role="alert">{message('viewer.empty')}</div>}>{(image) => (
           <div class="viewer-stage" data-testid="output-viewer-image" data-media={kind() === 'picture' ? undefined : kind() === 'video' ? 'video' : 'audio'}
             data-scale={kind() === 'picture' ? (zoom() === 'fit' ? 'fit' : String(Math.round((zoom() as number) * 100))) : undefined}
-            style={kind() === 'video' && sizes().has(image.key) ? { '--viewer-video-aspect': `${sizes().get(image.key)!.width} / ${sizes().get(image.key)!.height}` } : undefined}
+            use:productGeometry={kind() === 'video' && sizes().has(image.key) ? { '--viewer-video-aspect': `${sizes().get(image.key)!.width} / ${sizes().get(image.key)!.height}` } : undefined}
             onWheel={onWheel} onPointerDown={onPointerDown}>
             <Show when={kind() === 'picture'} fallback={
               <Show when={!failure(image)} fallback={<div class="output-viewer-unavailable" role="alert"><strong>{failure(image)}</strong><Show when={image.name}><span>{image.name}</span></Show></div>}>
@@ -943,7 +1002,7 @@ export function ViewerBody(props: ViewerResults & {
               <div><dt>{message('viewer.fact.kind')}</dt><dd>{kindOf(image().mediaType) === 'video' && format(image(), inspections().get(image().key)) === ''
                 ? message('assets.kind.video')
                 : message(`viewer.kind.${kindOf(image().mediaType)}`, { format: format(image(), inspections().get(image().key)) }).trim()}</dd></div>
-              <Show when={kindOf(image().mediaType) === 'sound' ? undefined : sizes().get(image().key)}>{(size) => <div><dt>{message('assets.fact.size')}</dt><dd>{size().width} x {size().height}</dd></div>}</Show>
+              <Show when={kindOf(image().mediaType) === 'sound' ? undefined : sizes().get(image().key)}>{(size) => <div><dt>{message('assets.fact.size')}</dt><dd>{message('preview.dimensions', { width: size().width, height: size().height })}</dd></div>}</Show>
               <Show when={kindOf(image().mediaType) !== 'picture' && (lengths().get(image().key) ?? 0) > 0}><div><dt>{message('outputs.media.length')}</dt><dd>{clock(lengths().get(image().key)!)}</dd></div></Show>
               <Show when={image().virtualPath ? savedIn(image().virtualPath!, message) : ''}>{(place) => <div><dt>{message('viewer.fact.savedIn')}</dt><dd>{place()}</dd></div>}</Show>
               <Show when={props.provenance.nodeTitle(image().runtimeId)}>{(node) => <div><dt>{message('viewer.fact.madeBy')}</dt><dd>{node()}</dd></div>}</Show>
@@ -983,9 +1042,9 @@ export function ExecutedImageViewer(props: ViewerResults & {
       title={message('viewer.title')}
       modalId="execution-images"
       testId="output-viewer"
-      style={{
-        width: `calc(100vw / ${pageZoom} - 16px)`,
-        height: `calc(100vh / ${pageZoom} - 16px)`,
+      ref={(element) => {
+        element.style.width = `calc(100vw / ${pageZoom} - 16px)`
+        element.style.height = `calc(100vh / ${pageZoom} - 16px)`
       }}
       onRequestClose={props.onRequestClose}
     >

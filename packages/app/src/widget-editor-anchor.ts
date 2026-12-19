@@ -1,4 +1,4 @@
-import { assetMultiSelect, fileRowLiteralType, jsonSameValue, type Json, type WorkflowDocument } from '@dinkster/core'
+import { assetMultiSelect, fileRowLiteralType, jsonSameValue, widgetValueOf, type Json, type WorkflowDocument } from '@dinkster/core'
 import type { LayoutRow } from '@dinkster/canvas'
 import type { Tab } from './app-state.js'
 import type { WidgetEditorState } from './WidgetEditor.js'
@@ -31,7 +31,9 @@ export function widgetEditorTarget(
     JSON.stringify(item.parts ?? null) === JSON.stringify(target.parts ?? null) &&
     (item.valueKey === target.valueKey || (item.editor === true && item.viewId === ed.viewId)))
   if (node === undefined || row?.kind !== 'widget' || row.readOnly || row.disabled) return undefined
-  const sameContract = JSON.stringify(row.spec) === JSON.stringify(ed.anchorSpec ?? ed.spec) &&
+  // Completion answers change the offered text, never the row's write contract.
+  const contract = (spec: unknown): string | undefined => JSON.stringify(spec, (key, value) => key === 'completionSources' ? undefined : value)
+  const sameContract = contract(row.spec) === contract(ed.anchorSpec ?? ed.spec) &&
     JSON.stringify(fileRowLiteralType(row)) === JSON.stringify(ed.declaredType) &&
     JSON.stringify(row.familyOwner ?? null) === JSON.stringify(target.familyOwner ?? null) &&
     JSON.stringify(row.materialize ?? null) === JSON.stringify(target.materialize ?? null) &&
@@ -72,9 +74,9 @@ export function widgetEditorAnchorAlive(
     if (target.selector !== undefined && !jsonSameValue((row.derivedValue ?? null) as Json, (ed.initial ?? null) as Json)) return false
     return true
   }
-  if (ed.multiline && ed.spec?.widgetType === 'STRING') return true
+  if (ed.multiline && widgetValueOf(ed.spec) === 'text') return true
   if (ed.contentCurrent !== undefined) return ed.contentCurrent()
-  if (ed.spec?.widgetType !== 'ASSET') return documentUnchanged
+  if (ed.filePicker !== true) return documentUnchanged
   const multiAtOpen = ed.declaredType !== undefined && assetMultiSelect(ed.declaredType, ed.mergeableTypes)
   const multiNow = row.type !== undefined && assetMultiSelect(fileRowLiteralType(row), currentMergeableTypes)
   return multiAtOpen === multiNow

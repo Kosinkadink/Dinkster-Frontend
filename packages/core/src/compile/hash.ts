@@ -28,7 +28,7 @@ import type {
 } from '../format/document.js'
 import { isRerouteRef, occurrenceKey } from '../ids.js'
 import { buildRerouteIndex, traceEndpoint } from '../reroute.js'
-import { boundaryItems } from '../format/document.js'
+import { boundaryItems, normalizeExecutionTarget } from '../format/document.js'
 
 /** Serialize JSON with object keys sorted, so equal values hash equally. */
 export function canonicalJson(value: unknown): string {
@@ -174,6 +174,7 @@ function semanticDynamic(dyn: NonNullable<NodeData['dynamic']>): Json | undefine
 /** The execution-semantic subset of one node (title excluded). */
 function semanticNode(n: NodeData): Json {
   const dynamic = n.dynamic ? semanticDynamic(n.dynamic) : undefined
+  const executionTarget = normalizeExecutionTarget(n.region?.executionTarget ?? n.executionTarget)
   return {
     id: n.id,
     type: n.type,
@@ -182,6 +183,8 @@ function semanticNode(n: NodeData): Json {
     ...(n.mode && n.mode !== 'active' ? { mode: n.mode } : {}),
     ...(n.additionalInputs?.length ? { additionalInputs: n.additionalInputs } : {}),
     ...(dynamic !== undefined ? { dynamic } : {}),
+    ...(n.region ? { region: n.region } : {}),
+    ...(executionTarget !== undefined ? { executionTarget } : {}),
     ...(n.ext ? { ext: n.ext } : {}),
   } as unknown as Json
 }
@@ -232,6 +235,7 @@ function semanticBoundaryItem({ displayName: _displayName, tooltip: _tooltip, li
 }
 
 function semanticGraph(g: GraphDef, isVirtualType: (type: string) => boolean, bypassed = false): Json {
+  const executionTarget = normalizeExecutionTarget(g.executionTarget)
   return {
     nodes: Object.fromEntries(
       Object.entries(g.nodes)
@@ -240,6 +244,7 @@ function semanticGraph(g: GraphDef, isVirtualType: (type: string) => boolean, by
     ),
     links: semanticConnections(g),
     nets: g.nets,
+    ...(executionTarget !== undefined ? { executionTarget } : {}),
     // Where a row sits among sections and lines, whether it keeps its own
     // row, whether a boundary input's wire is drawn, and a row's help text,
     // limits and condition are presentation only. Bypass separately keeps
@@ -417,6 +422,7 @@ export function semanticHashOf(
     Object.values(graph.nodes).filter((node) => node.mode === 'bypassed').map((node) => node.type)))
   const semantic = {
     root: doc.root,
+    ...(doc.imageStorageFloat16 === true ? { imageStorageFloat16: true } : {}),
     graphs: Object.fromEntries(Object.entries(doc.graphs).map(([k, g]) => [k, semanticGraph(g, isVirtualType, bypassedTypes.has(`#${k}`))])),
     ...(Object.keys(doc.occurrenceListCounts ?? {}).length > 0
       ? { occurrenceListCounts: doc.occurrenceListCounts }

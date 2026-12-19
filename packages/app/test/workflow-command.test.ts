@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { applyOps, coreCommandRegistry, documentResolver, DocumentStore, loadDocument, parseDinksterSchema, type CommandInvocation, type Json, type NodeSchema, type WorkflowDocument } from '@dinkster/core'
+import { applyOps, coreCommandRegistry, countWorkUntilDone, documentResolver, DocumentStore, loadDocument, parseDinksterSchema, type CommandInvocation, type Json, type NodeSchema, type WorkflowDocument, builtInWidgetLooks } from '@dinkster/core'
 import { buildScene, commandForScene, defaultTokens, groupItemGeometry } from '@dinkster/canvas'
 import { workflowCommand, type WorkflowCommandInput } from '../src/workflow-command.js'
 import { WorkflowWorkerReceiver, WorkflowWorkerSender, type WorkflowWorkerSnapshot } from '../src/workflow-worker-snapshot.js'
@@ -205,7 +205,7 @@ it('reports a refused drop when moving a frame into another use would make it re
     second: { position: { x: 600, y: 0 }, frame: { open: true, width: 500, height: 500 } },
   } }, body: { nodes: {} } } } }).document!
   const scene = buildScene({ document, graphId: 'root', resolve: documentResolver(document, () => undefined), tokens: defaultTokens,
-    measure: (text) => text.length * 7, widgetMeasure: () => undefined })
+    measure: (text) => text.length * 7, widgetMeasure: Object.assign(() => undefined, { representations: builtInWidgetLooks }) })
   const result = await workflowCommand({ document, schemas: new Map(), typeDisplayNames: undefined,
     typeAcceptance: { atoms: {}, assetDecoders: [], batchMerges: [] }, locale: 'en', seedControllerEnabled: false,
     graphId: 'root', path: [], invocation: commandForScene(scene, { command: 'node.drop', params: {
@@ -236,7 +236,7 @@ it.each([false, true])('uses measured drop bounds only while the edit preserves 
     }, ...(openFrame ? { body: { nodes: { inner: { position: { x: 30, y: 40 } } } } } : {}) } },
   }).document!
   const source = buildScene({ document, graphId: 'root', resolve: documentResolver(document, () => schema), tokens: defaultTokens,
-    measure: (text) => text.length * 7, widgetMeasure: () => undefined })
+    measure: (text) => text.length * 7, widgetMeasure: Object.assign(() => undefined, { representations: builtInWidgetLooks }) })
   const move: CommandInvocation = { command: 'node.move', params: { graphId: 'root', positions: { node: { x: 30, y: 50 } } } }
   const input: WorkflowCommandInput = { document, schemas: new Map([[schema.type, schema]]),
     typeDisplayNames: undefined, typeAcceptance: { atoms: {}, assetDecoders: [], batchMerges: [] },
@@ -286,4 +286,94 @@ it('gives the command worker the documents before and after an edit with their u
   // A document from anywhere else is still copied before a store holds it.
   const foreign = JSON.parse(JSON.stringify(before)) as WorkflowDocument
   expect(new DocumentStore(foreign, coreCommandRegistry()).doc).not.toBe(foreign)
+})
+
+it('measures only changed items that can fit inside a group when updating group membership', async () => {
+  const schema: NodeSchema = { type: 'plain', displayName: 'Plain', category: 'test', source: 'v3', isOutputNode: false, body: [] }
+  const nodes: Record<string, { id: string; type: string; values: Record<string, never> }> = {}
+  const viewNodes: Record<string, { position: { x: number; y: number } }> = {}
+  for (let i = 0; i < 40; i++) {
+    const id = `item_${i}`
+    nodes[id] = { id, type: schema.type, values: {} }
+    viewNodes[id] = { position: { x: 2000 + i * 220, y: 500 } }
+  }
+  const loaded = loadDocument({
+    format: 'dinkster-workflow', formatVersion: 1, lineage: 'incremental-group-membership', root: 'root',
+    graphs: { root: { id: 'root', name: 'Root', nextOrdinal: 1, nodes, links: {}, nets: {}, reroutes: {} } },
+    view: { graphs: { root: {
+      nodes: viewNodes,
+      groups: { grp0: { id: 'grp0', title: 'Region', bounds: { x: 0, y: 0, width: 500, height: 500 } } },
+      groupMembership: { nodes: {}, reroutes: {}, groups: {}, boundary: {} },
+    } } },
+  })
+  expect(loaded.diagnostics).toEqual([])
+  const document = loaded.document!
+  const read = (query: { method: string; args: readonly unknown[] }) => query.method === 'measure' ? String(query.args[0]).length * 7 : undefined
+  const baseInput: Omit<WorkflowCommandInput, 'invocation'> = {
+    document, schemas: new Map([[schema.type, schema]]),
+    typeDisplayNames: undefined, typeAcceptance: { atoms: {}, assetDecoders: [], batchMerges: [] },
+    locale: 'en', seedControllerEnabled: false, graphId: 'root', path: [],
+  }
+
+  const { result: movedIn, counts: inCounts } = await countWorkUntilDone(() => workflowCommand({
+    ...baseInput,
+    invocation: { command: 'node.move', params: { graphId: 'root', positions: { item_0: { x: 40, y: 60 } } } },
+  }, read))
+  expect(movedIn.ok).toBe(true)
+  expect(inCounts.nodeLayouts).toBe(1)
+  expect(inCounts.scenes).toBe(0)
+  if (!movedIn.ok) return
+  const docAfterIn = applyOps(document as unknown as Json, movedIn.forward) as unknown as WorkflowDocument
+  expect(docAfterIn.view.graphs.root!.groupMembership!.nodes).toEqual({ item_0: 'grp0' })
+
+  const { result: movedOut, counts: outCounts } = await countWorkUntilDone(() => workflowCommand({
+    ...baseInput,
+    document: docAfterIn,
+    invocation: { command: 'node.move', params: { graphId: 'root', positions: { item_0: { x: 1800, y: 500 } } } },
+  }, read))
+  expect(movedOut.ok).toBe(true)
+  expect(outCounts.nodeLayouts).toBe(0)
+  expect(outCounts.scenes).toBe(0)
+  if (!movedOut.ok) return
+  const docAfterOut = applyOps(docAfterIn as unknown as Json, movedOut.forward) as unknown as WorkflowDocument
+  expect(docAfterOut.view.graphs.root!.groupMembership!.nodes).toEqual({})
+})
+
+it('sends only incremental history changes across worker snapshots once initialized', () => {
+  const node = (id: string) => ({ id, type: 'plain', values: { amount: 1 } })
+  const store = new DocumentStore(loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'incremental-history', root: 'root',
+    graphs: { root: { id: 'root', name: 'Root', nextOrdinal: 3, nodes: { a: node('a'), b: node('b') }, links: {}, nets: {}, reroutes: {} } },
+    view: { graphs: {} },
+  }).document!, coreCommandRegistry())
+  expect(store.dispatch({ command: 'node.setTitle', params: { graphId: 'root', nodeId: 'a', title: 'Initial' } }).ok).toBe(true)
+
+  const sender = new WorkflowWorkerSender()
+  const receiver = new WorkflowWorkerReceiver()
+  type Input = { document: WorkflowDocument; schemas: ReadonlyMap<string, NodeSchema>; history: ReturnType<DocumentStore['historySnapshot']> }
+  let lastWire: WorkflowWorkerSnapshot<Input> | undefined
+  const cross = (): Input => {
+    const input: Input = { document: store.doc, schemas: new Map(), history: store.historySnapshot() }
+    sender.send({ postMessage: (message: WorkflowWorkerSnapshot<Input>) => { lastWire = structuredClone(message) } }, 1, input)
+    return receiver.receive(lastWire!)
+  }
+
+  const first = cross()
+  expect(lastWire?.history && 'value' in lastWire.history).toBe(true)
+  expect(first.history).toEqual(store.historySnapshot())
+
+  expect(store.dispatch({ command: 'node.setTitle', params: { graphId: 'root', nodeId: 'b', title: 'Second' } }).ok).toBe(true)
+  const second = cross()
+  expect(lastWire?.history && 'patch' in lastWire.history).toBe(true)
+  if (lastWire?.history && 'patch' in lastWire.history) {
+    expect(lastWire.history.patch.undoKeep).toBe(1)
+    expect(lastWire.history.patch.undoAdd).toHaveLength(1)
+  }
+  expect(second.history).toEqual(store.historySnapshot())
+  // Unchanged earlier history record keeps object identity on the worker.
+  expect(second.history.undo[0]).toBe(first.history.undo[0])
+
+  expect(store.undo()).toBe(true)
+  const afterUndo = cross()
+  expect(afterUndo.history).toEqual(store.historySnapshot())
+  expect(afterUndo.history.undo[0]).toBe(first.history.undo[0])
 })

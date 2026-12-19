@@ -17,20 +17,12 @@ pnpm ci:fast
 This command runs `check-extension-literals`, `check-ui-strings`, and
 `typecheck` (the latter also runs `check-path-case`). Run `pnpm test` for the
 complete kept unit suite, including its performance budgets.
-The extension check binds every intentional backend node-id literal and widget
-type comparison to its source file, symbol, owning issue, and non-increasing
-ceiling. A line or column shift does not change that ownership. The fast check
-rejects new unowned sites, increased occurrence counts and raised merge-base
-ceilings. Removing sites or reordering baseline entries does not fail checks.
-UI-string and raw-control checks likewise allow removals while rejecting new
-literals or controls beyond their per-file upper bounds. Refresh a reduced
-baseline with the matching `--write` command when useful; no refresh is required
-just to admit a removal. The six region starter occurrences have separate
-`nodeIdExceptions` entries naming their exact file, node ID and owning
-[issue 813](https://github.com/Kosinkadink/comfy-vibe-station/issues/813).
-They do not raise the zero node-ID ceiling: an additional occurrence, another
-ID or the same ID in another file still fails. `--write` refreshes locations,
-not the permitted file, ID or number of occurrences. The Prettier check is limited
+The extension check rejects any backend node-id literal and any widget type
+comparison in host code: behavior comes from what a node or widget declares.
+UI-string and raw-control checks allow removals while rejecting new literals or
+controls beyond their per-file upper bounds. Refresh a reduced baseline with the
+matching `--write` command when useful; no refresh is required just to admit a
+removal. The Prettier check is limited
 to `scripts/ci-fast.mjs`; it does not impose formatting
 on existing application files. There is no repository-wide formatter or
 linter configuration.

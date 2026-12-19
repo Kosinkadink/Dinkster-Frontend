@@ -120,15 +120,22 @@ export interface PrimitiveShape {
   readonly limits: Readonly<Partial<Record<KnownValueLimit, string>>>
 }
 
+const primitiveShapes = new WeakMap<NodeSchema, PrimitiveShape | null>()
+
 /** The primitive shape of a schema, when one of its outputs declares a known value. */
 export function primitiveOf(schema: NodeSchema): PrimitiveShape | undefined {
+  const cached = primitiveShapes.get(schema)
+  if (cached !== undefined) return cached ?? undefined
   for (const output of outputsOf(schema)) {
     const known = output.knownValue
     if (known === undefined) continue
     const value = inputsOf(schema).find((input) => input.id === known.input)
     if (value === undefined) continue
-    return { value, output, limits: known.limits ?? {} }
+    const shape: PrimitiveShape = { value, output, limits: known.limits ?? {} }
+    primitiveShapes.set(schema, shape)
+    return shape
   }
+  primitiveShapes.set(schema, null)
   return undefined
 }
 
@@ -157,6 +164,9 @@ export function primitiveForField(schemas: Iterable<NodeSchema>, field: InputSpe
  */
 export function withPrimitiveValue(schema: NodeSchema, shape: PrimitiveShape, effective: EffectivePrimitiveSpec): NodeSchema {
   if (effective.spec === undefined && effective.label === undefined && effective.derived.size === 0) return schema
+  let byEffective = valuedSchemasByEffective.get(schema)
+  const direct = byEffective?.get(effective)
+  if (direct !== undefined) return direct
   // The same value field gives the same object, so whatever is kept by declaration stands while the fed fields do.
   const key = JSON.stringify([shape.value.id, effective.spec, effective.label, [...effective.derived]])
   let known = valuedSchemas.get(schema)
@@ -164,12 +174,23 @@ export function withPrimitiveValue(schema: NodeSchema, shape: PrimitiveShape, ef
   let valued = known.get(key)
   if (valued === undefined) {
     if (known.size >= VALUED_SCHEMAS_PER_DECLARATION) known.delete(known.keys().next().value!)
-    known.set(key, valued = primitiveWithValue(schema, shape, effective))
+    valued = primitiveWithValue(schema, shape, effective)
+    primitiveBaseDeclarations.set(valued, primitiveBaseDeclarations.get(schema) ?? schema)
+    known.set(key, valued)
   }
+  if (byEffective === undefined) valuedSchemasByEffective.set(schema, byEffective = new WeakMap())
+  byEffective.set(effective, valued)
   return valued
 }
 
 const valuedSchemas = new WeakMap<NodeSchema, Map<string, NodeSchema>>()
+const primitiveBaseDeclarations = new WeakMap<NodeSchema, NodeSchema>()
+
+/** Base node-type declaration behind a consumer-narrowed primitive schema, if any. */
+export function primitiveBaseDeclarationOf(schema: NodeSchema): NodeSchema | undefined {
+  return primitiveBaseDeclarations.get(schema)
+}
+const valuedSchemasByEffective = new WeakMap<NodeSchema, WeakMap<EffectivePrimitiveSpec, NodeSchema>>()
 const VALUED_SCHEMAS_PER_DECLARATION = 256
 
 function primitiveWithValue(schema: NodeSchema, shape: PrimitiveShape, effective: EffectivePrimitiveSpec): NodeSchema {

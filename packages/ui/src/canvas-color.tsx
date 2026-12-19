@@ -18,7 +18,7 @@ import {
   type CanvasSideRepresentationProps,
   type CanvasSideSize,
 } from './canvas-field.js'
-import { useProductStrings } from './strings.js'
+import { formatProductString, useProductStrings } from './strings.js'
 
 /** A color with opacity: a `#rrggbbaa` code short of fully opaque. */
 const hasOpacity = (code: string): boolean =>
@@ -216,6 +216,7 @@ export function CanvasColorPicker(props: {
   focused?: CanvasColorControl
   disabled?: boolean
 }) {
+  const strings = useProductStrings()
   const id = createUniqueId()
   const [squareRef, square] = useSize()
   const [hueRef, hue] = useSize()
@@ -284,7 +285,6 @@ export function CanvasColorPicker(props: {
       props.onKeyDown?.(event, control)
     }
 
-  const percent = (value: number) => `${Math.round(value * 100)}%`
   return (
     <div class="dinkster-canvas-color-picker" data-disabled={props.disabled === true}>
       <div
@@ -292,11 +292,11 @@ export function CanvasColorPicker(props: {
         class="dinkster-canvas-color-area"
         role="slider"
         tabindex="-1"
-        aria-label="Saturation and value"
+        aria-label={strings.colorSaturationValue}
         aria-valuemin={0}
         aria-valuemax={100}
         aria-valuenow={Math.round(props.point.s * 100)}
-        aria-valuetext={`Saturation ${percent(props.point.s)}, value ${percent(props.point.v)}`}
+        aria-valuetext={formatProductString(strings.fieldSaturationValue, { saturation: Math.round(props.point.s * 100), value: Math.round(props.point.v * 100) })}
         aria-disabled={props.disabled === true}
         data-testid="color-picker-square"
         data-focused={props.focused === 'square'}
@@ -333,11 +333,11 @@ export function CanvasColorPicker(props: {
         class="dinkster-canvas-color-strip"
         role="slider"
         tabindex="-1"
-        aria-label="Hue"
+        aria-label={strings.colorHue}
         aria-valuemin={0}
         aria-valuemax={359}
         aria-valuenow={Math.round(props.point.h)}
-        aria-valuetext={`Hue ${Math.round(props.point.h)} degrees`}
+        aria-valuetext={formatProductString(strings.fieldHue, { hue: Math.round(props.point.h) })}
         aria-disabled={props.disabled === true}
         data-testid="color-picker-hue"
         data-focused={props.focused === 'hue'}
@@ -372,11 +372,11 @@ export function CanvasColorPicker(props: {
           class="dinkster-canvas-color-strip"
           role="slider"
           tabindex="-1"
-          aria-label="Opacity"
+          aria-label={strings.colorOpacity}
           aria-valuemin={0}
           aria-valuemax={100}
           aria-valuenow={Math.round((props.point.a / 255) * 100)}
-          aria-valuetext={`Opacity ${percent(props.point.a / 255)}`}
+          aria-valuetext={formatProductString(strings.fieldOpacity, { opacity: Math.round(props.point.a / 255 * 100) })}
           aria-disabled={props.disabled === true}
           data-testid="color-picker-opacity"
           data-focused={props.focused === 'opacity'}
@@ -411,7 +411,7 @@ export function CanvasColorPicker(props: {
           class="dinkster-canvas-color-swatches"
           role="listbox"
           tabindex="-1"
-          aria-label="Swatches"
+          aria-label={strings.colorSwatches}
           aria-disabled={props.disabled === true}
           aria-activedescendant={
             props.candidate === undefined ? undefined : `${id}-swatch-${props.candidate}`
@@ -426,7 +426,7 @@ export function CanvasColorPicker(props: {
                 id={`${id}-swatch-${index()}`}
                 class="dinkster-canvas-color-swatch"
                 role="option"
-                aria-label={index() === 0 && !props.noDefault ? `${code}, default` : code}
+                aria-label={index() === 0 && !props.noDefault ? formatProductString(strings.colorDefaultSwatch, { color: code }) : code}
                 aria-selected={code === props.chosen}
                 data-candidate={index() === props.candidate}
                 data-default={index() === 0 && !props.noDefault}
@@ -502,16 +502,16 @@ export function CanvasColorKeys(props: {
     <Switch>
       <Match when={control === 'square'}>
         <CanvasColorLine>
-          {strings.fieldSaturationValue.replace('{saturation}', String(percent(point.s))).replace('{value}', String(percent(point.v)))}
+          {formatProductString(strings.fieldSaturationValue, { saturation: percent(point.s), value: percent(point.v) })}
         </CanvasColorLine>
         <CanvasColorLine>{strings.fieldSquareKeys}</CanvasColorLine>
       </Match>
       <Match when={control === 'hue'}>
-        <CanvasColorLine>{strings.fieldHue.replace('{hue}', String(Math.round(point.h)))}</CanvasColorLine>
+        <CanvasColorLine>{formatProductString(strings.fieldHue, { hue: Math.round(point.h) })}</CanvasColorLine>
         <CanvasColorLine>{strings.fieldHueKeys}</CanvasColorLine>
       </Match>
       <Match when={control === 'opacity'}>
-        <CanvasColorLine>{strings.fieldOpacity.replace('{opacity}', String(percent(point.a / 255)))}</CanvasColorLine>
+        <CanvasColorLine>{formatProductString(strings.fieldOpacity, { opacity: percent(point.a / 255) })}</CanvasColorLine>
         <CanvasColorLine>{strings.fieldOpacityKeys}</CanvasColorLine>
       </Match>
       <Match when={control === 'swatches'}>

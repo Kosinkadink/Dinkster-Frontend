@@ -8,8 +8,8 @@
  *
  * Proves the transport end to end: session create/discover, snapshot join,
  * HTTP op submission, descriptor-first WS delivery, cross-client
- * convergence in both directions, client checkpoint publication and a join
- * from that checkpoint, presence relay (never echoed), and the session_closed
+ * convergence in both directions, a join from the server-folded snapshot,
+ * presence relay (never echoed), and the session_closed
  * broadcast on DELETE.
  */
 import { afterAll, describe, expect, it } from 'vitest'
@@ -25,6 +25,7 @@ import {
 } from '@dinkster/core'
 import {
   CollabHttpConnection,
+  CollabRoutes,
   closeCollabSession,
   createCollabSession,
   getCollabSession,
@@ -73,28 +74,29 @@ const wsFactory = (url: string): WebSocketLike => new WebSocket(url) as unknown 
 
 describe.skipIf(!LIVE_URL)('live collab loop (:8765)', () => {
   const base = LIVE_URL!
+  const api = new CollabRoutes({ baseUrl: base, fetchFn: fetch })
   const cleanups: (() => void | Promise<void>)[] = []
   afterAll(async () => {
     for (const fn of cleanups) await fn()
   })
 
-  it('two clients converge, publish a checkpoint, join from it, relay presence, and see the close', async () => {
+  it('two clients converge, join from the server-folded snapshot, relay presence, and see the close', async () => {
     const documentId = `live-collab-${Date.now()}`
-    const created = await createCollabSession(base, {
+    const created = await createCollabSession(api, {
       scope: 'local',
       documentId,
       snapshot: snapshotDoc(),
     })
     // Registered up front so a mid-test failure never orphans the session
     // on the shared server (closeCollabSession tolerates already-gone).
-    cleanups.push(() => closeCollabSession(base, created.sessionId))
+    cleanups.push(() => closeCollabSession(api, created.sessionId))
     expect(created.protocolVersion).toBe(1)
     expect(created.revision).toBe(0)
 
     // Discovery: the descriptor is listed under its scope and fetchable by id.
-    const listed = await listCollabSessions(base, 'local')
+    const listed = await listCollabSessions(api, 'local')
     expect(listed.some((s) => s.sessionId === created.sessionId)).toBe(true)
-    expect((await getCollabSession(base, created.sessionId))?.documentId).toBe(documentId)
+    expect((await getCollabSession(api, created.sessionId))?.documentId).toBe(documentId)
 
     const connect = async (actorId: string): Promise<[CollabHttpConnection, SharedDocumentSession]> => {
       const connection = new CollabHttpConnection({
@@ -135,10 +137,10 @@ describe.skipIf(!LIVE_URL)('live collab loop (:8765)', () => {
       "alice to see bob's title",
     )
 
-    // Reach the hard checkpoint threshold. The publisher always sends its
-    // confirmed document, and a subsequent client joins from that revision
-    // rather than replaying the folded prefix.
-    for (let i = 3; i <= 200; i++) {
+    // Revision 257 crosses the server's fold threshold (more than 256
+    // retained ops): it folds all but the newest 128 into its snapshot, and a
+    // later client joins from that revision instead of replaying the prefix.
+    for (let i = 3; i <= 257; i++) {
       expect(
         alice.dispatch({
           command: 'node.setTitle',
@@ -147,14 +149,11 @@ describe.skipIf(!LIVE_URL)('live collab loop (:8765)', () => {
       ).toBe(true)
     }
     await alice.settle()
-    await until(() => (bob.revision === 200 ? true : undefined), 'bob at revision 200')
-    await until(async () => {
-      const snapshot = await connA.fetchSnapshot()
-      return snapshot.revision === 200 ? true : undefined
-    }, 'client-published revision 200 checkpoint')
+    await until(() => (bob.revision === 257 ? true : undefined), 'bob at revision 257')
+    expect((await connA.fetchSnapshot()).revision).toBe(129)
     const [, charlie] = await connect('charlie')
-    await until(() => (charlie.revision === 200 ? true : undefined), 'charlie joined at checkpoint')
-    expect(charlie.doc.graphs.g0!.nodes.n1!.title).toBe('checkpoint-200')
+    await until(() => (charlie.revision === 257 ? true : undefined), 'charlie joined past the fold')
+    expect(charlie.doc.graphs.g0!.nodes.n1!.title).toBe('checkpoint-257')
 
     // Presence: relayed to the OTHER subscriber, never echoed.
     const bobSaw: { actorId: string; payload?: Json }[] = []
@@ -171,9 +170,9 @@ describe.skipIf(!LIVE_URL)('live collab loop (:8765)', () => {
     expect(aliceSaw).toHaveLength(0) // never echoed to the sender
 
     // DELETE broadcasts session_closed; both sessions settle terminal.
-    await closeCollabSession(base, created.sessionId)
+    await closeCollabSession(api, created.sessionId)
     await until(() => (alice.status.get() === 'closed' ? true : undefined), 'alice closed')
     await until(() => (bob.status.get() === 'closed' ? true : undefined), 'bob closed')
-    expect(await getCollabSession(base, created.sessionId)).toBeUndefined()
+    expect(await getCollabSession(api, created.sessionId)).toBeUndefined()
   }, 45_000)
 })

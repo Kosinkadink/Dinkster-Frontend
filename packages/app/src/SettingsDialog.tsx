@@ -6,6 +6,8 @@
  * while a keybinding capture is active or a nonempty search is cleared.
  * Controls that own Escape handle it before the body fallback.
  */
+import type { Component } from 'solid-js'
+import type { PanelDescriptor } from './panels.js'
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from 'solid-js'
 import RotateCcw from 'lucide-solid/icons/rotate-ccw'
 import FolderOpen from 'lucide-solid/icons/folder-open'
@@ -18,10 +20,11 @@ import { buildSettingsSearchIndex, querySettingsIndex, searchableSettingsDefinit
 import { useAppMessage } from './locale.js'
 import { useSignal } from './solid-adapter.js'
 import { productFieldIds } from './ProductForm.js'
-import { ProductNumberInput } from './ProductNumberInput.js'
+import { ProductNumberInput } from '@dinkster/ui'
 import { LibraryStorageSettings } from './LibraryStorageSettings.js'
 import { MachineTrustSettings } from './MachineTrustSettings.js'
-import { copyText, createPageLoad, retainedPageRead, invalidatePageReads, PageLoadError, ProductPageLoad, ProductButton, ProductShortcutBindings, ProductShortcutText, productShortcutKeys, ProductSwitch, ProductSelect, ProductTextInput, ProductSettingRow, ProductSettingsPage, ProductSettingsSection, ProductToast, ProductSearchText, productSearchMarks, type ProductSearchGroup } from '@dinkster/ui'
+import { copyText, createPageLoad, PageLoadError, ProductPageLoad, ProductButton, ProductShortcutBindings, ProductShortcutText, productShortcutKeys, ProductSwitch, ProductSelect, ProductTextInput, ProductSettingRow, ProductSettingsPage, ProductSettingsSection, ProductToast, ProductSearchText, productSearchMarks, type ProductSearchGroup } from '@dinkster/ui'
+import { dataRead, dataChanged } from './data-invalidation.js'
 import { AgentPermissionsPanel } from './AgentPermissionsPanel.js'
 import { RuntimeSettingsPanel } from './RuntimeSettingsPanel.js'
 import type { Backend } from './app-state.js'
@@ -29,11 +32,7 @@ import { failureMessage, pageLoadFailure } from './request-failure.js'
 import { DinksterPackGroup, isDinksterPack, packDisplayName } from './pack-display.js'
 
 export interface PackSettingsClient extends Pick<DinksterConnection, 'principalGeneration'> {
-  fetchPackSettings(packId: string): Promise<PackSettings>
-  updatePackSettings(
-    packId: string,
-    values: Readonly<Record<string, string | number | boolean>>,
-  ): Promise<PackSettings>
+  readonly api: { readonly packs: Pick<DinksterConnection['api']['packs'], 'settings' | 'updateSettings'> }
 }
 
 interface PackSettingsLoad {
@@ -54,15 +53,15 @@ function PackSettingsPage(props: {
     const generation = principal()()
     const client = props.client
     const packs = props.packs()
-    const read = retainedPageRead(client, JSON.stringify(['pack-settings', generation, packs]), async () => {
+    const read = dataRead(client, 'pack-settings', [generation, packs], async () => {
       const answers = await Promise.all(packs.map(async (pack) => {
-        try { return { ...pack, settings: await client.fetchPackSettings(pack.id), error: undefined } }
+        try { return { ...pack, settings: await client.api.packs.settings(pack.id), error: undefined } }
         catch (cause) { return { ...pack, settings: undefined, error: pageLoadFailure(cause, message('settingsDialog.pack.loadFailed'), message('settingsDialog.pack.accessDenied')) } }
       }))
       if (answers.length > 0 && answers.every((pack) => pack.error && !pack.error.retryable))
         throw new PageLoadError(message('settingsDialog.pack.accessDenied'), false)
       return answers
-    }, (answers) => answers.every((pack) => pack.settings !== undefined))
+    }, { live: false, cacheable: (answers) => answers.every((pack) => pack.settings !== undefined) })
     return { page: createPageLoad<Awaited<ReturnType<typeof read>>>(), read, client }
   })
   createEffect(() => { const owner = load(); void owner.page.load(owner.read) })
@@ -75,7 +74,7 @@ function PackSettingsPage(props: {
         const client = load().client
         const page = createPageLoad<PackSettings>(pack.settings)
         const read = async () => {
-          try { return await client.fetchPackSettings(pack.id) }
+          try { return await client.api.packs.settings(pack.id) }
           catch (cause) { throw pageLoadFailure(cause, message('settingsDialog.pack.loadFailed'), message('settingsDialog.pack.accessDenied')) }
         }
         if (pack.error) void page.load(async () => { throw pack.error })
@@ -125,7 +124,7 @@ function PackSettingsPanel(props: {
     if (current === undefined) return
     const owner = load()
     const active = generation
-    invalidatePageReads(owner.client)
+    dataChanged(owner.client, 'pack-settings')
     const next = { ...current.values, [name]: value }
     const submitted = ++revision
     setSettings({ ...current, values: next })
@@ -134,7 +133,7 @@ function PackSettingsPanel(props: {
     writes = writes.then(async () => {
       if (active !== generation) return
       try {
-        const saved = await owner.client.updatePackSettings(owner.packId, next)
+        const saved = await owner.client.api.packs.updateSettings(owner.packId, next)
         if (active !== generation) return
         stored = saved
         if (submitted === revision) setSettings(stored)
@@ -349,13 +348,13 @@ export function SettingsDialog(props: {
   readonly backends?: readonly Pick<Backend, 'protocol' | 'label' | 'connection'>[]
   readonly onOpenStorage?: () => void
   readonly accountMachinesUrl?: string | undefined
-  readonly storageConnection?: Pick<DinksterConnection, 'fetchLibraryStorage' | 'updateLibraryStorageLimit' | 'clearLibraryStorage' | 'fetchModelSettings' | 'updateModelSettings' | 'principalGeneration'> | undefined
+  readonly storageConnection?: (Pick<DinksterConnection, "fetchModelSettings" | "principalGeneration"> & { readonly api: { readonly models: Pick<DinksterConnection["api"]["models"], "saveSettings">; readonly storageCleanup: Pick<DinksterConnection["api"]["storageCleanup"], "status" | "policy" | "clear"> } }) | undefined
   readonly packSettings?: {
     readonly client: PackSettingsClient
     readonly packs: () => readonly { readonly id: string; readonly displayName: string }[]
   } | undefined
   readonly machines?: {
-    readonly connection: Pick<DinksterConnection, 'fetchMachines' | 'setMachineTrust' | 'stopMachineTrust' | 'principalGeneration'>
+    readonly connection: Pick<DinksterConnection, 'principalGeneration'> & { readonly api: { readonly identity: Pick<DinksterConnection['api']['identity'], 'machines' | 'trustMachine' | 'stopMachineTrust'> } }
     readonly onTrusted: (machine: string) => void
   } | undefined
 }) {
@@ -462,7 +461,7 @@ export function SettingsDialog(props: {
   const matches = createMemo(() => querySettingsIndex(index(), query()).flatMap((entry) => entry.matches).filter((match) => {
     if (match.id === 'canvas.detailMinPercent' && automaticDetails()) return false
     const place = match.source === 'setting' ? location(match.definition) : { group: 'shortcuts', section: match.id.split('.')[0]! }
-    const section = `${groupLabel(place.group)} - ${sectionLabel(place.group, place.section)}`
+    const section = message('settingsPage.searchSection', { group: groupLabel(place.group), section: sectionLabel(place.group, place.section) })
     const description = match.source === 'setting' ? match.definition.description ?? '' : ''
     return [match.name, description, section, match.id].some((text) => productSearchMarks(text, query()).length > 0)
   }))
@@ -536,7 +535,7 @@ export function SettingsDialog(props: {
       const key = `${place.group}:${place.section}`
       let section = groups.get(key)
       if (!section) {
-        section = { key, label: `${groupLabel(place.group)} - ${sectionLabel(place.group, place.section)}`, rows: [] }
+        section = { key, label: message('settingsPage.searchSection', { group: groupLabel(place.group), section: sectionLabel(place.group, place.section) }), rows: [] }
         groups.set(key, section)
       }
       section.rows.push({ key: `${match.source}:${match.id}`, title: match.name,
@@ -602,4 +601,18 @@ export function SettingsDialog(props: {
       <ProductToast notification={toast()} onDismiss={() => setToast(undefined)} />
     </div>
   )
+}
+
+export function settingsPanel(context: {
+  message: (key: string) => string
+  content: Component<{ modal?: boolean }>
+}): PanelDescriptor {
+  return {
+    id: 'settings',
+    get title() { return context.message('shell.panel.settings.title') },
+    placement: 'modal',
+    allowedPlacements: ['modal'],
+    order: 19,
+    component: () => <context.content modal />,
+  }
 }

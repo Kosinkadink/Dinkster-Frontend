@@ -110,7 +110,7 @@ describe('BackendsPanel', () => {
           : suffix === 'access' ? 'Studio refused access.'
           : suffix === 'server' ? 'The server at Studio reported an error.'
           : 'Studio did not answer as a Dinkster engine.'
-        button(root, 'Add backend').click()
+        button(root, 'Add machine').click()
         const input = root.querySelector<HTMLInputElement>('[data-testid="backend-url-input"]')!
         const address = `http://added-${index}.test`
         input.value = address
@@ -134,7 +134,7 @@ describe('BackendsPanel', () => {
     if (backend.protocol !== 'dinkster') throw new Error('Expected native backend')
     backend.supervisor.set({ protocol: 1, state: 'ready' })
     let queue = { running: ['another-browser-job'], queued: 0 }
-    const workState = vi.spyOn(backend.connection, 'fetchMemoryStatus').mockImplementation(async () => ({
+    const workState = vi.spyOn(backend.connection.api.memory, 'status').mockImplementation(async () => ({
       devices: {}, queue: { ...queue, maxRunningJobs: 1, paused: false }, memoryGovernor: null, leases: null,
     }))
     const restart = vi.spyOn(app, 'restartEngine').mockResolvedValue(true)
@@ -184,12 +184,12 @@ describe('BackendsPanel', () => {
     const app = new AppState()
     const backend = app.addBackend('http://studio.test:8188', 'Studio', false, 'dinkster')!
     ;(backend.connection.status as Signal<ConnectionStatus>).set('connected')
-    backend.schemaState.set({ status: 'error', reason: 'server', message: '502 Bad Gateway' })
+    backend.schemaState.set({ status: 'error', reason: 'server', failure: { key: 'request.reason.server', retryable: true } })
     vi.spyOn(app, 'refreshBackendSchemas').mockImplementation(async () => {
       backend.schemaState.set({ status: 'ready' })
     })
     const { root } = mount(app)
-    expect(root.querySelector('[data-testid="backends-panel"]')?.getAttribute('aria-label')).toBe('Backends')
+    expect(root.querySelector('[data-testid="backends-panel"]')?.getAttribute('aria-label')).toBe('Machines')
     expect(root.querySelector('h2')).toBeNull()
     expect(root.textContent).not.toContain('Backend connections')
     const row = root.querySelector(`[data-connection="${backend.id}"]`)!
@@ -213,7 +213,7 @@ describe('BackendsPanel', () => {
   it('uses the address host as the optional name hint and cancels without connecting', () => {
     const { app, root } = mount()
     const connect = vi.spyOn(app, 'addBackendByUrl')
-    button(root, 'Add backend').click()
+    button(root, 'Add machine').click()
     const input = root.querySelector<HTMLInputElement>('[data-testid="backend-url-input"]')!
     input.value = 'https://render.test:9443/api'
     input.dispatchEvent(new InputEvent('input', { bubbles: true }))
@@ -227,7 +227,7 @@ describe('BackendsPanel', () => {
   it('shows address errors under the field without connecting and keeps the add form open', async () => {
     const { app, root } = mount()
     const connect = vi.spyOn(app, 'addBackendByUrl')
-    button(root, 'Add backend').click()
+    button(root, 'Add machine').click()
     const input = root.querySelector<HTMLInputElement>('[data-testid="backend-url-input"]')!
     const submit = root.querySelector<HTMLButtonElement>('[data-testid="backend-add"]')!
     expect(submit.disabled).toBe(false)
@@ -257,7 +257,7 @@ describe('BackendsPanel', () => {
     const label = 'A backend with a deliberately long descriptive name'
     const extra = app.addBackend('http://example.test/a/long/backend/path', label, false, 'dinkster')!
     ;(extra.connection.status as Signal<ConnectionStatus>).set('reconnecting')
-    extra.schemaState.set({ status: 'error', message: 'catalog decode refused at node 418' })
+    extra.schemaState.set({ status: 'error', failure: { key: 'catalog.nodesUnavailable', retryable: true, cause: new Error('catalog decode refused at node 418') } })
     extra.supervisor.set({ protocol: 1, state: 'failed', detail: 'worker exited', engine: { exitCode: 2 } })
 
     expect(root.querySelectorAll('[data-testid="backend-row"]')).toHaveLength(2)
@@ -279,13 +279,13 @@ describe('BackendsPanel', () => {
     expect(root.querySelector('[data-testid="backend-url-input"]')).toBeNull()
 
     card.querySelector<HTMLButtonElement>('[aria-haspopup="menu"]')!.click()
-    button(card, 'Remove backend').click()
+    button(card, 'Remove machine').click()
     expect(app.backendFor(extra.id)).toBeDefined()
     button(card, 'Cancel').click()
     expect(app.backendFor(extra.id)).toBeDefined()
     card.querySelector<HTMLButtonElement>('[aria-haspopup="menu"]')!.click()
-    button(card, 'Remove backend').click()
-    button(card, 'Remove backend').click()
+    button(card, 'Remove machine').click()
+    button(card, 'Remove machine').click()
     await vi.waitFor(() => expect(app.backendFor(extra.id)).toBeUndefined())
   })
 
@@ -301,14 +301,14 @@ describe('BackendsPanel', () => {
     try {
       const row = root.querySelector(`[data-connection="${backend.id}"]`)!
       row.querySelector<HTMLButtonElement>('[aria-haspopup="menu"]')!.click()
-      button(row, 'Remove backend').click()
-      button(row, 'Remove backend').click()
+      button(row, 'Remove machine').click()
+      button(row, 'Remove machine').click()
       await flush()
       const toggle = row.querySelector<HTMLButtonElement>('button[aria-controls]')!
       toggle.click()
       expect(toggle.getAttribute('aria-expanded')).toBe('true')
       expect(row.querySelector('.dinkster-confirmation')?.textContent).toContain('Remove "Studio"?')
-      expect(button(row, 'Remove backend').getAttribute('aria-busy')).toBe('true')
+      expect(button(row, 'Remove machine').getAttribute('aria-busy')).toBe('true')
       expect(app.backendFor(backend.id)).toBe(backend)
       const otherToggle = root.querySelector<HTMLButtonElement>('[data-connection="local"] button[aria-controls]')!
       expect(otherToggle.getAttribute('aria-expanded')).toBe('true')
@@ -340,12 +340,12 @@ describe('BackendsPanel', () => {
     const app = new AppState()
     const backend = app.addBackend('http://raw.example.test:9000/path', 'Raw backend label', false, 'dinkster')!
     ;(backend.connection.status as Signal<ConnectionStatus>).set('reconnecting')
-    backend.schemaState.set({ status: 'error', message: 'raw.schema.failure' })
+    backend.schemaState.set({ status: 'error', failure: { key: 'catalog.nodesUnavailable', retryable: true, cause: new Error('raw.schema.failure') } })
     backend.supervisor.set({ protocol: 1, state: 'failed', detail: 'raw.engine.detail', engine: { exitCode: 2 } })
     let finish!: () => void
     vi.spyOn(app, 'restartEngine').mockImplementation(() => new Promise((resolve) => { finish = () => resolve(true) }))
     const { root } = mount(app)
-    button(root, 'Add backend').click()
+    button(root, 'Add machine').click()
     const input = root.querySelector<HTMLInputElement>('[data-testid="backend-url-input"]')!
     input.value = 'http://entered.example.test:7000/raw'
     input.dispatchEvent(new InputEvent('input', { bubbles: true }))
@@ -400,12 +400,12 @@ describe('BackendsPanel', () => {
     let finish!: () => void
     const discover = vi.spyOn(app, 'addBackendByUrl').mockImplementation(() => new Promise((resolve) => { finish = () => resolve(undefined) }))
     expect(root.querySelector('[data-testid="backend-url-input"]')).toBeNull()
-    button(root, 'Add backend').click()
+    button(root, 'Add machine').click()
     const input = root.querySelector<HTMLInputElement>('[data-testid="backend-url-input"]')!
     const enter = (value: string) => { input.value = value; input.dispatchEvent(new InputEvent('input', { bubbles: true })) }
     enter('/')
     input.closest('form')!.requestSubmit()
-    expect(root.querySelector('[role="alert"]')?.textContent).toBe('This is the same backend as Local.')
+    expect(root.querySelector('[role="alert"]')?.textContent).toBe('This is the same machine as Local.')
     expect(discover).not.toHaveBeenCalled()
     enter('http://new.test:9000')
     input.closest('form')!.requestSubmit()
@@ -421,12 +421,12 @@ describe('BackendsPanel', () => {
     input.closest('form')!.requestSubmit()
     await flush()
     expect(root.querySelector('[data-testid="backend-url-input"]')).toBeNull()
-    button(root, 'Add backend').click()
+    button(root, 'Add machine').click()
     const next = root.querySelector<HTMLInputElement>('[data-testid="backend-url-input"]')!
     next.value = 'http://new.test:9000/'
     next.dispatchEvent(new InputEvent('input', { bubbles: true }))
     next.closest('form')!.requestSubmit()
-    expect(root.querySelector('[role="alert"]')?.textContent).toBe('This is the same backend as New.')
+    expect(root.querySelector('[role="alert"]')?.textContent).toBe('This is the same machine as New.')
     expect(discover).toHaveBeenCalledTimes(2)
   })
 })

@@ -6,6 +6,8 @@ import {
   on,
 } from 'solid-js'
 import { useFieldFocus } from './field-focus.js'
+import { formatMediaClock } from './media-clock.js'
+import { formatProductString, useProductStrings } from './strings.js'
 
 export function ProductAudioWaveform(props: {
   readonly value: number
@@ -19,6 +21,7 @@ export function ProductAudioWaveform(props: {
   readonly onSeek: (seconds: number) => void
   readonly onImageError?: () => void
 }) {
+  const strings = useProductStrings()
   useFieldFocus()
   const clip = createUniqueId()
   const mask = createUniqueId()
@@ -29,10 +32,6 @@ export function ProductAudioWaveform(props: {
   ).join(' ')
   const [position, setPosition] = createSignal(props.value)
   let track!: SVGSVGElement
-  const time = (seconds: number) => {
-    const whole = Math.max(0, Math.floor(seconds))
-    return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}`
-  }
   createEffect(
     on(
       () => [props.value, props.duration] as const,
@@ -78,7 +77,7 @@ export function ProductAudioWaveform(props: {
         aria-valuetext={
           props.interactive === false
             ? undefined
-            : `${position().toFixed(1)} of ${props.duration.toFixed(1)} seconds`
+            : formatProductString(strings.audioPosition, { position: position().toFixed(1), duration: props.duration.toFixed(1) })
         }
         aria-orientation={
           props.interactive === false ? undefined : 'horizontal'
@@ -180,8 +179,8 @@ export function ProductAudioWaveform(props: {
         />
       </svg>
       <Show when={props.showTime !== false}><span class="dinkster-audio-time">
-        {time(position())} /{' '}
-        {props.duration > 0 ? time(Math.round(props.duration)) : '--:--'}
+        {formatMediaClock(position(), props.duration)} /{' '}
+        {props.duration > 0 ? formatMediaClock(props.duration, props.duration) : '--:--'}
       </span></Show>
     </div>
   )

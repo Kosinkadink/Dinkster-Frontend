@@ -59,8 +59,7 @@ test('library pause wait notices keep existing content in place, surface bounded
         return route.fulfill({
           status: 503,
           json: {
-            error: moving ? 'Moving library...' : 'Updating library...',
-            code: moving ? 'library-moving' : 'library-updating',
+            error: moving ? 'library-moving' : 'library-updating',
             message: moving ? 'Moving library...' : 'Updating library...',
           },
         })
@@ -123,8 +122,7 @@ test('library pause wait notices keep existing content in place, surface bounded
       return route.fulfill({
         status: 503,
         json: {
-          error: 'Lost the library connection. Your last change may have saved; check it before trying again.',
-          code: 'disconnected',
+          error: 'disconnected',
           message: 'Lost the library connection. Your last change may have saved; check it before trying again.',
         },
       })

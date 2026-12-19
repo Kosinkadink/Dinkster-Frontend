@@ -79,12 +79,15 @@ test('compares selected files without a run and clears only the side whose input
   await expect(editor.getByRole('button', { name: /^image [ab] frame/ })).toHaveCount(0)
   const nodeHeight = () => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.id === 'compare')!.layout.height)
   await expect.poll(() => editor.locator('.dinkster-canvas-editor-controls').evaluate((element) => (element as HTMLElement).offsetHeight)).toBeGreaterThan(0)
+  // The canvas allocates the controls' measured height in a later scene.
+  await expect.poll(() => editor.locator('.dinkster-canvas-editor-controls').evaluate((element) =>
+    element.getBoundingClientRect().bottom <= element.parentElement!.getBoundingClientRect().bottom)).toBe(true)
   const twoSideHeight = await nodeHeight()
   const pixel = (at: number) => picture.evaluate((element, at) => {
     const canvas = element as HTMLCanvasElement
     return [...canvas.getContext('2d')!.getImageData(Math.round(canvas.width * at), Math.round(canvas.height / 2), 1, 1).data]
   }, at)
-  await expect.poll(() => pixel(0.3)).toEqual([255, 0, 0, 255])
+  await expect.poll(() => pixel(0.3)).toEqual([255, 0, 0, 128])
   await expect.poll(() => pixel(0.7)).toEqual([0, 0, 255, 255])
   await page.screenshot({ path: testInfo.outputPath('compare-files-without-run.png') })
   expect(await page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.id === 'compare')!.layout.pins
@@ -102,17 +105,31 @@ test('compares selected files without a run and clears only the side whose input
   await expect(editor).not.toBeVisible()
   await unfoldNodeEditor(page, 'compare', 'comparison')
   await expect(picture).toHaveAttribute('data-images', '2')
+  const originals: string[] = []
+  page.on('request', request => {
+    const path = decodeURIComponent(new URL(request.url()).pathname)
+    if (/^\/api\/assets\/blake3:[0-9a-f]+$/.test(path)) originals.push(path)
+  })
   await page.evaluate(async () => {
     const app = window.__dinksterTest!.app
     const tab = app.activeTab()!
     await app.dispatchTo(tab, { command: 'node.setValue', params: { graphId: 'g0', nodeId: 'b', inputId: 'image', value: null } })
   })
   await expect(picture).toHaveAttribute('data-images', '1')
-  await expect.poll(() => pixel(0.7)).toEqual([255, 0, 0, 255])
+  await expect.poll(() => pixel(0.7)).toEqual([255, 0, 0, 128])
+  expect(originals).toEqual([])
   await expect(editor.locator('.dinkster-canvas-editor-line')).toHaveCount(0)
   await expect.poll(nodeHeight).toBeLessThan(twoSideHeight)
   const oneSideHeight = await nodeHeight()
   await page.screenshot({ path: testInfo.outputPath('compare-one-known-input.png') })
+  const channels = (value: string) => page.evaluate(async value => {
+    const app = window.__dinksterTest!.app
+    await app.dispatchTo(app.activeTab()!, { command: 'node.setValue', params: { graphId: 'g0', nodeId: 'a', inputId: 'channels', value } })
+  }, value)
+  await channels('RGB only')
+  await expect.poll(() => pixel(0.7)).toEqual([255, 0, 0, 255])
+  await channels('Keep source alpha')
+  await expect.poll(() => pixel(0.7)).toEqual([255, 0, 0, 128])
   await page.evaluate(async () => {
     const app = window.__dinksterTest!.app
     await app.dispatchTo(app.activeTab()!, { command: 'node.setValue', params: { graphId: 'g0', nodeId: 'a', inputId: 'image', value: null } })
@@ -224,7 +241,7 @@ test('compares real completed image batches in the node with independent keyboar
   expect(await page.evaluate(() => window.__dinksterTest!.app.problems.get().filter((problem) => problem.message.includes('IMAGECOMPARE')))).toEqual([])
   await openDocument(true)
   await run()
-  editor = await unfoldNodeEditor(page, 'compare', 'comparison')
+  await expect(editor).toBeVisible()
   await expect(picture()).toHaveAttribute('data-images', '1')
   await expect.poll(() => pixel(0.7)).toEqual([255, 0, 0, 255])
   await expect(editor.getByRole('button', { name: /^image b frame/ })).toHaveCount(0)

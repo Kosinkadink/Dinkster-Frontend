@@ -1,14 +1,15 @@
 import type { AssetBrowserItem } from './types.js'
-import { formatByteSize } from '@dinkster/core'
+import { formatByteSize, t } from '@dinkster/core'
+import type { AppFailure } from '../request-failure.js'
+import type { UploadRefusal } from '@dinkster/client'
 
 /**
  * The asset picker's persisted grid/list mode key, shared across all its
  * embeddings and handed to the common collection surface as its modeKey.
- * The legacy 'tile' value is decoded as 'grid' by readCollectionViewMode.
  */
 export const VIEW_PREFERENCE_KEY = 'dinkster.assetBrowser.view.v1'
 
-export const missingAssetText = (name: string, backend: string): string => `${name} is missing on ${backend}.`
+export const missingAssetText = (name: string, backend: string): string => t('assets.missingOn', { name, backend })
 
 export function isBrowserPreviewable(item: Pick<AssetBrowserItem, 'kind' | 'mediaType' | 'digest' | 'availability'>): boolean {
   if ((item.availability !== undefined && item.availability !== 'available') || !item.digest || !item.mediaType || !item.mediaType.startsWith('image/')) return false
@@ -86,27 +87,16 @@ export function assetSourcesStatus(sources: readonly unknown[] | undefined, erro
   return sources.length === 0 ? 'empty' : 'ready'
 }
 
-/** Both the chooser entry point and import validation use the opened engine's policy. */
-export function assetUploadPolicy(kind: string | undefined, limits: Readonly<Record<string, number>> | null | undefined): {
-  readonly maxBytes: number | undefined
-  readonly label: string | undefined
-} {
-  const media = kind === 'media/image' || kind === 'media/audio' || kind === 'media/video' || kind === 'media/model3d'
-  const gibibyte = 1024 * 1024 * 1024
-  const legacyMaxBytes = kind === 'media/image' ? 256 * 1024 * 1024
-    : media || kind === 'data/latent' ? gibibyte : 16 * 1024 * 1024
-  const maxBytes = limits === null ? undefined : limits === undefined ? legacyMaxBytes
-    : limits[media || kind === 'data/latent' ? kind! : 'generic']
-  const label = maxBytes === undefined || (limits === undefined && kind?.startsWith('model/') === true)
-    ? undefined : formatByteSize(maxBytes)
-  return { maxBytes, label }
-}
-
-/** This policy applies to byte uploads, not authorized native copies or mounted files. */
-export function assetUploadSizeProblem(file: Pick<File, 'name' | 'size'>, kind: string | undefined, policy: ReturnType<typeof assetUploadPolicy>): string | undefined {
-  if (policy.maxBytes === undefined || file.size <= policy.maxBytes) return undefined
-  const files = kind === 'media/image' ? 'images' : kind === 'media/video' ? 'videos'
-    : kind === 'media/audio' ? 'audio files' : kind === 'media/model3d' ? '3D models'
-      : kind === 'data/latent' ? 'latents' : 'files'
-  return `${file.name} is ${formatByteSize(file.size)}. This engine takes ${files} up to ${policy.label ?? formatByteSize(policy.maxBytes)}. Its owner can turn on No upload size limit.`
+/** Keyed guidance preserves the live admission refusal as its technical cause. */
+export function assetUploadFailure(file: Pick<File, 'name' | 'size'>, refusal: UploadRefusal): AppFailure {
+  if (refusal.code === 'uploads-unavailable') return { key: 'assets.import.uploadsUnavailable', retryable: false, cause: refusal }
+  const kind = refusal.kind
+  return {
+    key: kind === 'media/image' ? 'assets.import.limitImages' : kind === 'media/video' ? 'assets.import.limitVideos'
+      : kind === 'media/audio' ? 'assets.import.limitAudio' : kind === 'media/model3d' ? 'assets.import.limitModels'
+        : kind === 'data/latent' ? 'assets.import.limitLatents' : 'assets.import.limitFiles',
+    params: { name: file.name, size: formatByteSize(file.size), limit: formatByteSize(refusal.maxBytes ?? 0) },
+    retryable: false,
+    cause: refusal,
+  }
 }

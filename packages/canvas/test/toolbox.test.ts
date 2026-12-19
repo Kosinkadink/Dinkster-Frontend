@@ -11,6 +11,7 @@ import {
   documentResolver,
   loadDocument,
   type WorkflowDocument,
+  builtInWidgetLooks,
 } from '@dinkster/core'
 import { historicalSchemas as schemas } from './historical-schemas.js'
 import { boundarySceneId, buildScene, type Scene } from '../src/scene.js'
@@ -36,7 +37,7 @@ const coreRoot = join(dirname(fileURLToPath(import.meta.url)), '../../core')
 const readJson = (rel: string): unknown => JSON.parse(readFileSync(join(coreRoot, rel), 'utf8'))
 
 const measure: TextMeasurer = (text) => text.length * 6
-const widgetMeasure: WidgetMeasure = () => ({ viewId: 'core.line', rows: 1 })
+const widgetMeasure: WidgetMeasure = Object.assign(() => ({ viewId: 'core.line', rows: 1 }), { representations: builtInWidgetLooks })
 
 function sceneOf(workflow: string, graphId = 'g0'): Scene {
   const doc = loadDocument(readJson(`fixtures/workflows/${workflow}.json`)).document as WorkflowDocument
@@ -63,7 +64,7 @@ const BOTTOM_ROW: ToolboxRow = [
   toolboxSeparator(),
   toolboxButton({ id: 'core.more', glyph: '...', label: 'More actions' }),
 ]
-const TOP_ROW: ToolboxRow = partialExecutionButtons({}).map(toolboxButton)
+const TOP_ROW: ToolboxRow = partialExecutionButtons({}, true).map(toolboxButton)
 const ROWS = [TOP_ROW, BOTTOM_ROW] as const
 
 function paintedSelectionOutlineTop(scene: Scene, ids: readonly string[], scale: number): number {
@@ -217,12 +218,12 @@ describe('hitTestToolbox', () => {
 
 describe('partialExecutionButtons', () => {
 
-  it('keeps unavailable modes visible and carries their refusal reason', () => {
-    expect(partialExecutionButtons({ between: 'requires a contiguous multi-node selection' })).toMatchObject([
+  it('keeps eligible modes visible and carries their refusal reason', () => {
+    expect(partialExecutionButtons({ between: 'engine is disabled' }, true)).toMatchObject([
       { id: 'core.queueUpToHere' },
       {
         id: 'core.queueBetween',
-        reason: 'requires a contiguous multi-node selection',
+        reason: 'engine is disabled',
       },
       { id: 'core.queueFromHere' },
     ])

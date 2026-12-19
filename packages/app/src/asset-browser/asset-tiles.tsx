@@ -7,7 +7,14 @@
  */
 
 import { children, createEffect, createSignal, Match, onCleanup, Show, Switch, type JSX } from 'solid-js'
-import { formatByteSize, type CollectionEntry } from '@dinkster/core'
+import { formatByteSize, t, type CollectionEntry } from '@dinkster/core'
+import {
+  assetRenditionUrl,
+  createMediaPreviewStore,
+  fetchAssetTextPreview,
+  fetchAssetThumbnail,
+  type MediaPreviewStore,
+} from '@dinkster/client'
 import { LOADING_DELAY_MS, ProductImage } from '@dinkster/ui'
 import AudioLines from 'lucide-solid/icons/audio-lines'
 import Box from 'lucide-solid/icons/box'
@@ -22,6 +29,7 @@ import type { LucideIcon } from 'lucide-solid'
 import { FileName } from '../FileName.js'
 import { Icon } from '../Icon.js'
 import { useAppMessage, useModelKindLabel } from '../locale.js'
+import { activeProjectId } from '../projects.js'
 import { assetEntryKindOf, assetItemOf } from './collection-adapter.js'
 import { AssetModifiedTime } from './presentation.js'
 
@@ -62,63 +70,18 @@ export interface AssetPreview {
 const TEXT_PREVIEW_LINES = 8
 const PREVIEW_CACHE_SIZE = 400
 
-interface PreviewLoad {
-  readonly promise: Promise<AssetPreview>
-  readonly controller: AbortController
-  value?: AssetPreview
-  waiters: number
-  settled: boolean
-}
-const previews = new Map<string, PreviewLoad>()
+const defaultPreviewStore = createMediaPreviewStore<AssetPreview>(PREVIEW_CACHE_SIZE)
+const previewStoresByFetch = new WeakMap<Function, MediaPreviewStore<AssetPreview>>()
 
-function forget(key: string, load: PreviewLoad): void {
-  if (previews.get(key) !== load) return
-  previews.delete(key)
-  void load.promise.then((preview) => { if (preview.picture?.startsWith('blob:')) URL.revokeObjectURL(preview.picture) }, () => undefined)
-}
-
-/**
- * One load per file, shared by every card and row showing it. A load whose
- * every viewer left before it finished is aborted, so scrolling past files
- * does not keep their requests going.
- */
-function acquirePreview(key: string, load: (signal: AbortSignal) => Promise<AssetPreview>): { readonly promise: Promise<AssetPreview>; readonly value: AssetPreview | undefined; readonly release: () => void } {
-  let current = previews.get(key)
-  if (current === undefined) {
-    const controller = new AbortController()
-    const entry: PreviewLoad = { promise: load(controller.signal), controller, waiters: 0, settled: false }
-    entry.promise.then((value) => { entry.value = value; entry.settled = true }, () => { entry.settled = true; if (previews.get(key) === entry) previews.delete(key) })
-    previews.set(key, entry)
-    while (previews.size > PREVIEW_CACHE_SIZE) {
-      const [oldest, value] = previews.entries().next().value!
-      forget(oldest, value)
-    }
-    current = entry
-  } else {
-    previews.delete(key)
-    previews.set(key, current)
+function currentPreviewStore(): MediaPreviewStore<AssetPreview> {
+  const fn = typeof globalThis.fetch === 'function' ? globalThis.fetch : undefined
+  if (fn === undefined) return defaultPreviewStore
+  let store = previewStoresByFetch.get(fn)
+  if (store === undefined) {
+    store = createMediaPreviewStore<AssetPreview>(PREVIEW_CACHE_SIZE)
+    previewStoresByFetch.set(fn, store)
   }
-  const held = current
-  held.waiters++
-  let released = false
-  return {
-    promise: held.promise,
-    value: held.value,
-    release: () => {
-      if (released) return
-      released = true
-      held.waiters--
-      if (held.waiters === 0 && !held.settled) {
-        held.controller.abort()
-        if (previews.get(key) === held) previews.delete(key)
-      }
-    },
-  }
-}
-
-const sourceSize = (header: string | null): { width?: number; height?: number } => {
-  const match = /^(\d+)x(\d+)$/u.exec(header ?? '')
-  return match ? { width: Number(match[1]), height: Number(match[2]) } : {}
+  return store
 }
 
 async function loadPreview(entry: CollectionEntry, family: AssetFamily, assetUrl: (digest: string) => string, signal: AbortSignal): Promise<AssetPreview> {
@@ -127,43 +90,32 @@ async function loadPreview(entry: CollectionEntry, family: AssetFamily, assetUrl
   if (family === 'model3d' && entry.thumbRender !== undefined) return { picture: await entry.thumbRender(signal) }
   if (digest === undefined || (item?.availability !== undefined && item.availability !== 'available')) return {}
   if (family === 'image' || family === 'video' || family === 'audio') {
-    const response = await fetch(`${assetUrl(digest)}/thumbnail`, { signal })
-    if (!response.ok) throw new Error(`Thumbnail request failed (${response.status})`)
-    const duration = Number(response.headers.get('Duration') ?? Number.NaN)
+    const thumb = await fetchAssetThumbnail(assetRenditionUrl(assetUrl(digest), 'thumbnail'), family, { signal })
     if (family === 'audio') {
-      const body = await response.json() as { duration?: unknown; peaks?: unknown }
-      const peaks = Array.isArray(body.peaks)
-        ? body.peaks.map((pair: unknown) => Array.isArray(pair) ? Math.min(1, Math.max(...pair.map((value: unknown) => Math.abs(Number(value) || 0)))) : 0)
-        : undefined
-      return { ...(typeof body.duration === 'number' ? { duration: body.duration } : {}), ...(peaks !== undefined ? { peaks } : {}) }
+      return {
+        ...(thumb.duration !== undefined ? { duration: thumb.duration } : {}),
+        ...(thumb.peaks !== undefined ? { peaks: thumb.peaks } : {}),
+      }
     }
-    const body = await response.blob()
     signal.throwIfAborted()
-    const picture = URL.createObjectURL(body)
-    return { picture, ...sourceSize(response.headers.get('X-Dinkster-Source-Size')), ...(Number.isFinite(duration) ? { duration } : {}) }
+    const picture = thumb.blob !== undefined ? URL.createObjectURL(thumb.blob) : undefined
+    return {
+      ...(picture !== undefined ? { picture } : {}),
+      ...(thumb.width !== undefined ? { width: thumb.width } : {}),
+      ...(thumb.height !== undefined ? { height: thumb.height } : {}),
+      ...(thumb.duration !== undefined ? { duration: thumb.duration } : {}),
+    }
   }
   if (family === 'text') {
-    // Streamed, so a large file is counted without holding it: only the
-    // first lines are kept as text.
-    const response = await fetch(assetUrl(digest), { signal })
-    if (!response.ok || response.body === null) throw new Error(`Text request failed (${response.status})`)
-    const reader = response.body.getReader()
-    const decoder = new TextDecoder()
-    let head = ''
-    let breaks = 0
-    let last = ''
-    for (;;) {
-      const { done, value } = await reader.read()
-      if (done) break
-      const chunk = decoder.decode(value, { stream: true })
-      if (chunk === '') continue
-      if (breaks < TEXT_PREVIEW_LINES) head += chunk
-      for (let at = chunk.indexOf('\n'); at >= 0; at = chunk.indexOf('\n', at + 1)) breaks++
-      last = chunk.at(-1)!
+    const textPreview = await fetchAssetTextPreview(assetUrl(digest), {
+      maxLines: TEXT_PREVIEW_LINES,
+      knownSize: item?.size,
+      signal,
+    })
+    return {
+      lines: textPreview.lines,
+      ...(textPreview.lineCount !== undefined ? { lineCount: textPreview.lineCount } : {}),
     }
-    signal.throwIfAborted()
-    const lineCount = breaks + (last !== '' && last !== '\n' ? 1 : 0)
-    return { lines: head.split(/\r?\n/u).slice(0, Math.min(TEXT_PREVIEW_LINES, lineCount)), lineCount }
   }
   return {}
 }
@@ -200,8 +152,8 @@ export function createAssetPreview(entry: () => CollectionEntry, assetUrl: (dige
     setPreview(undefined)
     if (!seen() || family === 'model' || family === 'latent' || family === 'file') return
     const item = assetItemOf(current)
-    const key = `${assetUrl(item?.digest ?? '')}|${item?.digest ?? current.id}|${family}`
-    const held = acquirePreview(key, (signal) => loadPreview(current, family, assetUrl, signal))
+    const key = `${activeProjectId()}|${assetUrl(item?.digest ?? '')}|${item?.digest ?? current.id}|${family}`
+    const held = currentPreviewStore().acquire(key, (signal) => loadPreview(current, family, assetUrl, signal))
     setPreview(held.value)
     let live = true
     held.promise.then((value) => { if (live) setPreview(value) }, () => { if (live) setPreview({}) })
@@ -229,7 +181,7 @@ export function assetFacts(entry: CollectionEntry, preview: AssetPreview | undef
   const family = assetFamilyOf(entry)
   const item = assetItemOf(entry)
   const size = item?.size !== undefined ? formatByteSize(item.size) : undefined
-  const pixels = preview?.width !== undefined && preview.height !== undefined ? `${preview.width} x ${preview.height}` : undefined
+  const pixels = preview?.width !== undefined && preview.height !== undefined ? t('assets.selection.dimensions', { width: String(preview.width), height: String(preview.height) }) : undefined
   const length = preview?.duration !== undefined ? formatAssetLength(preview.duration) : undefined
   const facts = family === 'image' ? [pixels]
     : family === 'video' ? [pixels, length]

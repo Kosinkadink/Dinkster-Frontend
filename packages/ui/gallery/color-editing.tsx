@@ -18,7 +18,7 @@ import {
   type LayoutRow,
   type Scene,
   type TextMeasurer,
-  type WidgetMeasure,
+  registryWidgetMeasure,
 } from '@dinkster/canvas'
 import {
   colorFieldDraft,
@@ -118,13 +118,7 @@ function ColorEditingExampleCard(props: {
           measureContext.font = `${title ? `${canvasPaintTokens.type.semiboldWeight} ` : ''}${title ? tokens.titleFontSize : tokens.fontSize}px ${tokens.fontFamily}`
           return measureContext.measureText(text).width
         }
-        const widgetMeasure: WidgetMeasure = (spec) => {
-          const kind = props.registry.kind(spec.widgetType)
-          const view = props.registry
-            .viewsFor(spec.widgetType)
-            .find((view) => view.id === kind?.defaultView(spec))
-          return view ? { viewId: view.id, rows: view.measure(spec).rows } : undefined
-        }
+        const widgetMeasure = registryWidgetMeasure(props.registry)
         const built = createColorEditingScene(
           tokens,
           measure,

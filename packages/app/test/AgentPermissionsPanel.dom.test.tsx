@@ -3,7 +3,7 @@
 import { render } from 'solid-js/web'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { asConnectionId, createSignal, registerCatalog, setLocale } from '@dinkster/core'
-import { DinksterConnection, PrincipalsError, RequestFailure, type Delegation, type PrincipalSummary } from '@dinkster/client'
+import { DinksterConnection, RequestFailure, type Delegation, type PrincipalSummary } from '@dinkster/client'
 import { AgentPermissionsPanel } from '../src/AgentPermissionsPanel.js'
 
 const flush = async (): Promise<void> => { await Promise.resolve(); await Promise.resolve(); await Promise.resolve() }
@@ -24,7 +24,17 @@ function mount(fetchPrincipals: () => Promise<readonly PrincipalSummary[]>, upda
   }
   const root = document.createElement('div')
   document.body.append(root)
-  const unmount = render(() => <AgentPermissionsPanel connection={connection} backendLabel="Local" />, root)
+  const client = {
+    principalGeneration: connection.principalGeneration,
+    api: { identity: {
+      principals: connection.fetchPrincipals,
+      permissions: connection.updatePrincipalPermissions,
+      createDelegation: connection.mintDelegation,
+      delegations: connection.fetchDelegations,
+      revokeDelegation: connection.revokeDelegation,
+    } },
+  }
+  const unmount = render(() => <AgentPermissionsPanel connection={client} backendLabel="Local" />, root)
   return { connection, root, unmount }
 }
 
@@ -140,7 +150,7 @@ describe('AgentPermissionsPanel', () => {
       await flush()
       expect(root.querySelector('[data-category="execute"]')?.getAttribute('aria-checked')).toBe('false')
       for (const status of [401, 403, 503]) {
-        connection.fetchPrincipals.mockRejectedValueOnce(new PrincipalsError(status))
+        connection.fetchPrincipals.mockRejectedValueOnce(new RequestFailure('GET', '/api/principals', status))
         connection.principalGeneration.set(status)
         await flush()
         await vi.waitFor(() => expect(root.textContent).toContain(status === 503
@@ -166,7 +176,7 @@ describe('AgentPermissionsPanel', () => {
     setLocale('de-DE')
     expect(root.querySelector('h3')?.textContent).toBe('[Agentenrechte]')
     expect(root.querySelector('section')?.getAttribute('aria-label')).toBe('[Rechte: Local]')
-    expect(root.querySelector('[data-category="edit"]')?.getAttribute('aria-label')).toBe('[You: [Dokumente bearbeiten]]')
+    expect(root.querySelector('[data-category="edit"]')?.getAttribute('aria-label')).toBe('[All your agents: [Dokumente bearbeiten]]')
     expect(root.querySelector('label[for="delegate-name"]')?.textContent).toBe('[Agentenname]')
     expect(root.querySelector<HTMLInputElement>('#delegate-name')?.value).toBe('My agent')
     expect(root.textContent).toContain('Run jobs')
@@ -224,21 +234,28 @@ describe('AgentPermissionsPanel', () => {
     expect(connection.updatePrincipalPermissions).toHaveBeenCalledWith('user-one', { execute: true })
   })
 
-  it('renders agent rows in category order, names the signed-in person You, and excludes other humans', async () => {
+  it('renders agent rows in category order, names each agent and the signed-in person\'s defaults, and excludes other humans', async () => {
     const { root } = mount(async () => [
       agent({ categories: { future: true, queue: false, edit: true, read: false } }),
       agent({ principalId: 'human-one', kind: 'human', categories: { edit: true } }),
       agent({ principalId: 'local', kind: 'human', local: true, self: true, categories: { read: true } }),
+      agent({ principalId: 'agent:d1', ownerId: 'local', displayName: 'Research bot' }),
+      agent({ principalId: 'agent:local', ownerId: 'local', local: true }),
     ])
     await flush()
 
     expect(root.querySelector('[data-testid="agent-permissions"]')).not.toBeNull()
     const identities = [...root.querySelectorAll('[data-testid="agent-permissions-row"] .agent-permissions-identity')].map((item) => item.textContent)
-    expect(identities).toEqual(['agent-oneagent', 'You'])
+    expect(identities).toEqual(['agent-oneagent', 'All your agents', 'Research botagent', 'Built-in agentagent'])
     expect(root.textContent).not.toContain('human-one')
     expect([...root.querySelectorAll('[data-testid="agent-permissions-row"]')[0]!.querySelectorAll('[data-testid="agent-permission-toggle"]')].map((item) => item.getAttribute('data-category'))).toEqual(['edit', 'read', 'queue', 'future'])
     expect(root.textContent).toContain('Edit documents')
     expect(root.textContent).toContain('future')
+    // Worded once per action, including a person-only route the frontend never calls.
+    expect([...root.querySelectorAll('[data-testid="agent-permissions-person-only"] li')].map((item) => item.textContent)).toEqual([
+      'Sign in to or out of your account', 'Save or delete secrets', 'Trust a machine or stop trusting it',
+      'Sign in to Hugging Face or change its token', 'Call a pack function from a button', 'Review and confirm pack installation', 'Answer security questions',
+    ])
   })
 
   it('keeps permission toggles usable during saves and stores the last category choices', async () => {

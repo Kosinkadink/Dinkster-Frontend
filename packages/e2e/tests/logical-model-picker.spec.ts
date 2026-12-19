@@ -26,7 +26,7 @@ async function installRoutes(page: Page): Promise<void> {
   await page.route('**/api/nodes*', (route) => void route.fulfill({ json: {
     schemaVersion: 1,
     epoch: 1,
-    dinkster: { version: 'test', schemaWire: 2 },
+    dinkster: { uploadLimits: null, version: 'test', schemaWire: 2 },
     nodes: {},
   } }))
   const imports = { id: 'imports', path: '/imports', mode: 'readwrite', state: 'ready', kind: 'media/image' }
@@ -38,7 +38,7 @@ async function installRoutes(page: Page): Promise<void> {
   await page.route('**/api/mounts**', async (route) => {
     const url = new URL(route.request().url())
     if (url.pathname === '/api/mounts') {
-      await route.fulfill({ json: { mounts: [
+      await route.fulfill({ json: { mountChangesAllowed: false, mounts: [
         { id: 'left', mode: 'read', state: 'ready' },
         { id: 'right', mode: 'read', state: 'ready' },
         imports,
@@ -86,7 +86,7 @@ test('groups model versions and stages exact assets before applying', async ({ p
   await page.goto('/')
   await page.waitForFunction(() => window.__dinksterTest !== undefined)
   await page.getByTestId('status-connection').click()
-  await page.getByRole('button', { name: 'Add backend', exact: true }).click()
+  await page.getByRole('button', { name: 'Add machine', exact: true }).click()
   await page.getByTestId('backend-url-input').fill(MOCK)
   await page.getByTestId('backend-add').click()
   await selectProductOption(page, page.getByTestId('tab-target'), MOCK)

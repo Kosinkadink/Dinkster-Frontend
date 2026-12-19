@@ -112,7 +112,9 @@ export type MenuTarget =
       readonly kind: 'section'
       readonly nodeId: string
       readonly sectionId: string
-      /** Effective collapse state at click time. */
+      readonly inputsPanel?: true
+      readonly collapsedByDefault?: boolean
+      /** Displayed state, which can lag the document. */
       readonly collapsed: boolean
     }
 
@@ -166,6 +168,8 @@ interface MenuItemBase {
   /** Stable id, namespaced by the contributor ('core.node.mode.muted'). */
   readonly id: string
   readonly label: string
+  /** Supporting text displayed beneath the label. */
+  readonly description?: string
   /** Optional frontend-local decorative icon name. */
   readonly icon?: string
   /** Socket kind shown before the label using its shared type presentation. */

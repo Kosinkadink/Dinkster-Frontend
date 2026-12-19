@@ -7,14 +7,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { buildDinksterRegistry, DinksterConnection, type ModelPresence } from '@dinkster/client'
 import { AppState, GLOBAL_PROBLEMS_OWNER, visibleProblems, type Backend, type Tab } from '../src/app-state.js'
-import { asNodeId, diag, DINKSTER_SCHEMA_WIRE_VERSION, type DinksterNodesPayload, type InputSpec, type Json, type NodeSchema } from '@dinkster/core'
+import { asNodeId, diag, DINKSTER_SCHEMA_WIRE_VERSION, messagePlainText, type DinksterNodesPayload, type InputSpec, type Json, type NodeSchema } from '@dinkster/core'
 import { createWorkflowApp } from './fixtures/workflow-app.js'
-import { deriveProblemProjection, groupNodeProblems, uniqueProblemDiagnostics } from '../src/problem-display.js'
+import { compilerProblemMessage, deriveProblemProjection, groupNodeProblems, uniqueProblemDiagnostics } from '../src/problem-display.js'
 import { buildParamRows } from '../src/app-view-rows.js'
+import english from '../src/locales/en.json'
 
 const INT = { kind: 'concrete', types: ['INT'] }
 const nodesPayload: DinksterNodesPayload = {
-  schemaVersion: DINKSTER_SCHEMA_WIRE_VERSION,
+  dinkster: { version: 'test', schemaWire: DINKSTER_SCHEMA_WIRE_VERSION },
   nodes: {
     'std.math.add_ints': {
       nodeType: 'std.math.add_ints', schemaVersion: DINKSTER_SCHEMA_WIRE_VERSION, version: 1,
@@ -69,8 +70,8 @@ describe('problems ownership', () => {
   it('dismisses only the selected workflow import notices', async () => {
     const a = (await open('lin-import-a'))
     const b = (await open('lin-import-b'))
-    app.reportProblems(a.id, [diag('info', 'import', 'import.notice', 'Seed format is upgraded')])
-    app.reportProblems(b.id, [
+    app.problems.report(a.id, [diag('info', 'import', 'import.notice', 'Seed format is upgraded')])
+    app.problems.report(b.id, [
       diag('info', 'import', 'import.notice', 'Seed format is upgraded'),
       diag('error', 'compile', 'compile.input.missing', 'Sampler model: required input has no connection'),
     ])
@@ -82,13 +83,13 @@ describe('problems ownership', () => {
   it('deduplicates report ingress and accepts an entry again after clearing', async () => {
     const tab = (await open('lin-dedupe'))
     const diagnostic = diag('warning', 'command', 'boundary.bindKind', 'family forwarding cannot fan out')
-    app.reportProblems(tab.id, [diagnostic])
-    app.reportProblems(tab.id, [diagnostic])
+    app.problems.report(tab.id, [diagnostic])
+    app.problems.report(tab.id, [diagnostic])
     expect(app.problems.get().filter((entry) => entry.code === diagnostic.code)).toHaveLength(1)
 
     await open('lin-dedupe')
     expect(app.problems.get().filter((entry) => entry.code === diagnostic.code)).toHaveLength(0)
-    app.reportProblems(tab.id, [diagnostic])
+    app.problems.report(tab.id, [diagnostic])
     expect(app.problems.get().filter((entry) => entry.code === diagnostic.code)).toHaveLength(1)
   })
 
@@ -105,8 +106,8 @@ describe('problems ownership', () => {
   it('hides an inactive workflow\'s diagnostics and shows them again on switch', async () => {
     const a = (await open('lin-a'))
     const b = (await open('lin-b'))
-    app.reportProblems(a.id, [diag('error', 'compile', 'compile.tap.novalue', 'from A')])
-    app.reportProblems(b.id, [diag('warning', 'compile', 'compile.input.missing', 'from B')])
+    app.problems.report(a.id, [diag('error', 'compile', 'compile.tap.novalue', 'from A')])
+    app.problems.report(b.id, [diag('warning', 'compile', 'compile.input.missing', 'from B')])
     expect(shownCodes(a.id)).toEqual(['compile.tap.novalue'])
     expect(shownCodes(b.id)).toEqual(['compile.input.missing'])
   })
@@ -114,7 +115,7 @@ describe('problems ownership', () => {
   it('keeps app-scoped globals visible regardless of the active tab', async () => {
     const a = (await open('lin-a'))
     const b = (await open('lin-b'))
-    app.reportProblems(GLOBAL_PROBLEMS_OWNER, [diag('error', 'schema', 'schema.fetchFailed', 'backend down')])
+    app.problems.report(GLOBAL_PROBLEMS_OWNER, [diag('error', 'schema', 'schema.fetchFailed', 'backend down')])
     expect(shownCodes(a.id)).toContain('schema.fetchFailed')
     expect(shownCodes(b.id)).toContain('schema.fetchFailed')
   })
@@ -123,8 +124,8 @@ describe('problems ownership', () => {
     const appOwner = Symbol('provider-problems')
     const otherOwner = Symbol('other-app-problems')
     const tab = (await open('lin-symbol-owner'))
-    app.reportProblems(tab.id, [diag('warning', 'compile', 'tab.problem', 'tab stays')])
-    app.reportProblems(otherOwner, [diag('error', 'schema', 'other.problem', 'other app stays')])
+    app.problems.report(tab.id, [diag('warning', 'compile', 'tab.problem', 'tab stays')])
+    app.problems.report(otherOwner, [diag('error', 'schema', 'other.problem', 'other app stays')])
 
     app.replaceProblems(appOwner, [diag('error', 'extension', 'host-ui.provider-failed', 'first failure')])
     expect(visibleProblems(app.problems.get(), new Set())).toEqual(expect.arrayContaining([
@@ -146,6 +147,10 @@ describe('problems ownership', () => {
     expect(app.problems.get().some((entry) => entry.owner === appOwner)).toBe(false)
     expect(app.problems.get().some((entry) => entry.owner === otherOwner)).toBe(true)
     expect(app.problems.get().some((entry) => entry.owner === tab.id)).toBe(true)
+
+    const settled = app.problems.get()
+    app.problems.clear(appOwner)
+    expect(app.problems.get()).toBe(settled)
   })
 
   it('publishes node decoration failures only when their result changes', () => {
@@ -154,7 +159,8 @@ describe('problems ownership', () => {
     expect(failed).toEqual([
       expect.objectContaining({
         code: 'extension.node-decoration-failed',
-        message: "Node decoration 'pack.decorator' failed: failed",
+        message: "Node decoration 'pack.decorator' failed.",
+        data: expect.objectContaining({ detail: 'failed' }),
       }),
     ])
 
@@ -168,9 +174,9 @@ describe('problems ownership', () => {
   it('drops a closed tab\'s diagnostics and keeps everyone else\'s', async () => {
     const a = (await open('lin-a'))
     const b = (await open('lin-b'))
-    app.reportProblems(a.id, [diag('error', 'compile', 'a.problem', 'A')])
-    app.reportProblems(b.id, [diag('error', 'compile', 'b.problem', 'B'), diag('info', 'import', 'import.notice', 'B: saved seed format is upgraded')])
-    app.reportProblems(GLOBAL_PROBLEMS_OWNER, [diag('error', 'schema', 'global.problem', 'G')])
+    app.problems.report(a.id, [diag('error', 'compile', 'a.problem', 'A')])
+    app.problems.report(b.id, [diag('error', 'compile', 'b.problem', 'B'), diag('info', 'import', 'import.notice', 'B: saved seed format is upgraded')])
+    app.problems.report(GLOBAL_PROBLEMS_OWNER, [diag('error', 'schema', 'global.problem', 'G')])
     app.closeTab(b.id)
     const codes = app.problems.get().map((d) => d.code)
     expect(codes).toContain('a.problem')
@@ -182,12 +188,31 @@ describe('problems ownership', () => {
   it('replacing a document (same lineage) replaces its diagnostics, not others\'', async () => {
     const a = (await open('lin-a'))
     const b = (await open('lin-b'))
-    app.reportProblems(a.id, [diag('error', 'compile', 'a.stale', 'stale A')])
-    app.reportProblems(b.id, [diag('error', 'compile', 'b.keeps', 'B keeps this')])
+    app.problems.report(a.id, [diag('error', 'compile', 'a.stale', 'stale A')])
+    app.problems.report(b.id, [diag('error', 'compile', 'b.keeps', 'B keeps this')])
     await open('lin-a') // same lineage -> same tab id -> entries replaced by load diagnostics ([])
     const codes = app.problems.get().map((d) => d.code)
     expect(codes).not.toContain('a.stale')
     expect(codes).toContain('b.keeps')
+  })
+
+  it('automatic preview sizing does not send unchanged run errors back to the canvas', async () => {
+    await app.openDocument(CHAIN_DOC, 'Preview')
+    const tab = app.activeTab()!
+    app.problems.report(tab.id, [diag('error', 'runtime', 'runtime.decode', 'Decode failed')])
+    const size = () => app.dispatchTo(tab, {
+      command: 'view.initializePreviewSize',
+      params: { graphId: 'g0', nodeId: 'n0', position: { x: 0, y: 0 }, size: { width: 240, height: 320 }, previewHeight: 200 },
+    }, undefined, 'automatic')
+    expect((await size()).ok).toBe(true)
+    // The displayed scene can still lack the height until its worker replies.
+    const refresh = vi.fn()
+    const stop = app.problems.subscribe(refresh)
+    const repeated = size()
+    stop()
+    expect((await repeated).ok).toBe(true)
+    expect(refresh).not.toHaveBeenCalled()
+    expect(shownCodes(tab.id)).toContain('runtime.decode')
   })
 
   it('rejected commands land under the dispatching tab', async () => {
@@ -269,21 +294,21 @@ it('counts missing files on wired loads and keeps all affected rows without coun
   } } }, 'Missing run files')).toEqual([])
   const tab = app.activeTab()!
   app.setTabTarget(tab.id, backend.id)
-  const comparison = app.compileTabCached(tab)
+  const comparison = app.compilePreviews.compileTabCached(tab)
   expect(comparison?.ok).toBe(true)
-  await vi.waitFor(() => expect(app.missingRunAssets(tab).files).toBe(1))
-  expect(app.missingRunAssets(tab).diagnostics.map((entry) => entry.refs?.[0]?.nodeId).sort()).toEqual(['n0', 'second'])
-  expect(app.missingRunAssets(tab).models).toBe(0)
+  await vi.waitFor(() => expect(app.workflowChecks.missingRunAssets(tab).files).toBe(1))
+  expect(app.workflowChecks.missingRunAssets(tab).diagnostics.map((entry) => entry.refs?.[0]?.nodeId).sort()).toEqual(['n0', 'second'])
+  expect(app.workflowChecks.missingRunAssets(tab).models).toBe(0)
   backend.lookupGeneration.update(value => value + 1)
-  expect(app.missingRunAssets(tab).files).toBe(1)
+  expect(app.workflowChecks.missingRunAssets(tab).files).toBe(1)
   backend.composition.set({ done: 1, total: 3, phase: 'packs' })
-  expect(app.compileTabCached(tab)).toBeUndefined()
-  expect(app.missingRunAssets(tab).files).toBe(1)
+  expect(app.compilePreviews.compileTabCached(tab)).toBeUndefined()
+  expect(app.workflowChecks.missingRunAssets(tab).files).toBe(1)
   backend.composition.set(undefined)
-  expect(app.compileTabCached(tab)?.ok).toBe(true)
+  expect(app.compilePreviews.compileTabCached(tab)?.ok).toBe(true)
   await app.dispatchTo(tab, { command: 'node.setValue', params: { graphId: 'g0', nodeId: 'n0', inputId: 'file', value: null } })
   await app.dispatchTo(tab, { command: 'node.setValue', params: { graphId: 'g0', nodeId: 'second', inputId: 'file', value: null } })
-  await vi.waitFor(() => expect(app.missingRunAssets(tab)).toEqual({ files: 0, models: 0, diagnostics: [] }))
+  await vi.waitFor(() => expect(app.workflowChecks.missingRunAssets(tab)).toEqual({ files: 0, models: 0, diagnostics: [] }))
 })
 
 /** A promise whose settlement the test controls. */
@@ -312,7 +337,7 @@ describe('workflow model presence', () => {
     const schema: NodeSchema = { type: 'ModelLoader', displayName: 'Load model', category: 'test', source: 'v3', isOutputNode: false, body }
     backend.registry.set({ ...backend.registry.get()!, resolve: (type) => type === schema.type ? schema : undefined,
       schemas: new Map([[schema.type, schema]]) })
-    const presence = vi.spyOn(backend.connection, 'checkModelPresence').mockImplementation(async (wanted) =>
+    const presence = vi.spyOn(backend.connection.api.models, "modelPresence").mockImplementation(async (wanted) =>
       wanted.map((model) => ({ ...model, status: 'missing', plannable: true })))
     await app.openDocument({ ...CHAIN_DOC, lineage: 'models', graphs: { g0: { ...CHAIN_DOC.graphs.g0,
       nodes: { n0: { id: 'n0', type: schema.type, values } }, links: {},
@@ -359,7 +384,7 @@ describe('workflow model presence', () => {
     const projection = deriveProblemProjection({ diagnostics: models(tab), document: tab.store.doc, graphId: 'g0', instancePath: [] })
     expect(projection.rows).toEqual({ n0: { first: 'error', second: 'error' }, n1: { first: 'error', second: 'error' } })
     for (const diagnostic of models(tab)) {
-      app.reviewModelDownload(tab, diagnostic)
+      app.modelDownloads.reviewModelDownload(tab, diagnostic)
       expect(app.assetConsent.get()?.models?.[0]?.requirement).toEqual({ name: 'same.safetensors', kind: 'model/checkpoint' })
       app.assetConsent.set(undefined)
     }
@@ -435,9 +460,9 @@ describe('workflow model presence', () => {
     ])
     await vi.waitFor(() => expect(models(tab)).toHaveLength(4))
     const diagnostic = models(tab).find((entry) => entry.data?.['name'] === 'second.safetensors')!
-    vi.spyOn(backend.connection, 'planModelDownload').mockResolvedValue({ status: 'destination-required' })
-    vi.spyOn(backend.connection, 'fetchModelDownloads').mockResolvedValue({ instance: 'test', jobs: [] })
-    app.reviewModelDownload(tab, diagnostic)
+    vi.spyOn(backend.connection.api.models, "planDownload").mockResolvedValue({ status: 'destination-required' })
+    vi.spyOn(backend.connection.api.models, "downloads").mockResolvedValue({ instance: 'test', jobs: [] })
+    app.modelDownloads.reviewModelDownload(tab, diagnostic)
     const request = app.assetConsent.get()!
     expect(request.models?.map((entry) => entry.requirement)).toEqual([
       { name: 'first.safetensors', kind: 'model/checkpoint' },
@@ -448,7 +473,7 @@ describe('workflow model presence', () => {
     expect(request.focusedModel).toEqual({ name: 'second.safetensors', kind: 'model/checkpoint' })
     expect(request.retry).toBeUndefined()
     app.assetConsent.set(undefined)
-    app.reviewModelDownload(tab)
+    app.modelDownloads.reviewModelDownload(tab)
     expect(app.assetConsent.get()?.models?.map((entry) => entry.requirement)).toEqual(request.models?.map((entry) => entry.requirement))
     expect(app.assetConsent.get()?.workflowTitle).toBe(tab.title)
     expect(app.assetConsent.get()?.focusedModel).toBeUndefined()
@@ -458,20 +483,20 @@ describe('workflow model presence', () => {
       graphId: 'g0', nodeId: 'n0', inputId: 'second', value: 'replacement.safetensors',
     } })
     expect(app.assetConsent.get()).toBeUndefined()
-    app.reviewModelDownload(tab, diagnostic)
+    app.modelDownloads.reviewModelDownload(tab, diagnostic)
     expect(app.assetConsent.get()).toBeUndefined()
   })
 
   it('locates the reviewed model field or its storage without letting an old request navigate', async () => {
     const { backend, tab } = await setup({ first: 'first.safetensors', second: 'second.safetensors' }, [field('first'), field('second')])
-    vi.spyOn(backend.connection, 'fetchModelDownloads').mockResolvedValue({ instance: 'test', jobs: [] })
-    vi.spyOn(backend.connection, 'planModelDownload').mockImplementation(async (requirement) =>
+    vi.spyOn(backend.connection.api.models, "downloads").mockResolvedValue({ instance: 'test', jobs: [] })
+    vi.spyOn(backend.connection.api.models, "planDownload").mockImplementation(async (requirement) =>
       ({ status: requirement.name === 'second.safetensors' ? 'duplicate' : 'destination-required' }))
-    app.reviewModelDownload(tab)
+    app.modelDownloads.reviewModelDownload(tab)
     await app.assetConsent.get()!.reviewModel!(1)
     const stale = app.assetConsent.get()!
     app.assetConsent.set(undefined)
-    app.reviewModelDownload(tab)
+    app.modelDownloads.reviewModelDownload(tab)
     const current = app.assetConsent.get()!
     stale.locateModel!(1)
     expect(app.assetConsent.get()).toBe(current)
@@ -483,11 +508,11 @@ describe('workflow model presence', () => {
     expect(app.diagnosticFocus.get()).toEqual({ tab, openAssetInput: 'second',
       anchor: { occurrence: { instancePath: [], node: asNodeId('n0') } },
     })
-    app.reviewModelDownload(tab)
+    app.modelDownloads.reviewModelDownload(tab)
     await app.assetConsent.get()!.reviewModel!(0)
     app.assetConsent.get()!.locateModel!(0)
     expect(app.assetConsent.get()).toBeUndefined()
-    expect(app.storageOpenRequest.get()).toEqual({ id: backend.id, hiddenModels: false })
+    expect(app.modelDownloads.storageOpenRequest.get()).toEqual({ id: backend.id, hiddenModels: false })
     expect(app.store.executions.get().size).toBe(0)
   })
 
@@ -511,7 +536,7 @@ describe('workflow model presence', () => {
     app.setTabTarget(reopened.id, backend.id)
     await vi.waitFor(() => expect(app.problems.get().some((entry) => entry.owner === reopened.id &&
       entry.code === 'asset.availability.missing')).toBe(true))
-    app.reviewModelDownload(reopened)
+    app.modelDownloads.reviewModelDownload(reopened)
     expect(app.assetConsent.get()?.models?.map((entry) => entry.requirement)).toEqual([
       { name: 'active.safetensors', kind: 'model/checkpoint' },
       { name: 'stored.safetensors', kind: 'model/checkpoint', asset: tab.store.doc.graphs['g0']!.nodes['n0']!.values['digest'] },
@@ -560,14 +585,14 @@ describe('workflow model presence', () => {
     const { backend, tab } = await setup({ model: 'first.safetensors' })
     await vi.waitFor(() => expect(models(tab)).toHaveLength(1))
     const diagnostic = models(tab)[0]!
-    app.reviewModelDownload(tab, diagnostic)
+    app.modelDownloads.reviewModelDownload(tab, diagnostic)
     const request = app.assetConsent.get()!
     expect(request.models?.[0]?.requirement.name).toBe('first.safetensors')
     const other = app.backends.get().find((entry) => entry.id !== backend.id)!
     app.setTabTarget(tab.id, other.id)
     expect(app.assetConsent.get()).toBeUndefined()
     await request.reviewModel!(0)
-    app.reviewModelDownload(tab, diagnostic)
+    app.modelDownloads.reviewModelDownload(tab, diagnostic)
     expect(app.assetConsent.get()).toBeUndefined()
     expect(models(tab)).toEqual([])
     expect(app.store.executions.get().size).toBe(0)
@@ -597,7 +622,7 @@ describe('workflow asset presence', () => {
       const facts = deferred<unknown>()
       check.mockReturnValue(presence.promise)
       metadata.mockImplementation((digest) => digest === first.digest ? facts.promise : Promise.resolve({
-        digest, metadata: { factsError: 'The file is corrupt.' },
+        digest, metadata: { factsError: 'Cannot read file facts: corrupt image data' },
       }))
       await app.openDocument({ ...document, lineage: `missing-and-unreadable-${factsFirst}` }, 'Files')
       const tab = app.activeTab()!
@@ -628,11 +653,14 @@ describe('workflow asset presence', () => {
         expect(problems.filter((problem) => problem.code === 'asset.availability.missing')).toHaveLength(2)
         expect(problems.filter((problem) => problem.code === 'asset.facts.failed')).toEqual([
           expect.objectContaining({ refs: [{ graphId: 'g0', nodeId: 'n0', valueKey: 'b', direction: 'input' }],
-            message: 'portrait.png: The file is corrupt.' }),
+            message: `portrait.png: ${english['request.fileFactsFailed']}` }),
         ])
+        const unreadable = problems.find((problem) => problem.code === 'asset.facts.failed')!
+        expect(messagePlainText(compilerProblemMessage(unreadable, tab.store.doc, undefined)!)).toBe(english['request.fileFactsFailed'])
       })
       stop()
       expect(duplicates).toEqual([])
+      expect(app.logs.get().some((entry) => entry.message === 'Cannot read file facts: corrupt image data')).toBe(true)
       check.mockResolvedValue([
         { digest: first.digest, status: 'available' }, { digest: other.digest, status: 'available' },
       ])
@@ -718,7 +746,7 @@ describe('workflow asset presence', () => {
     const tab = app.activeTab()!
     app.setTabTarget(tab.id, backend.id)
     const width = () => {
-      const row = buildParamRows(tab.store.doc, backend.registry.get()!.resolve, undefined, backend.fileFacts.read)[0]!
+      const row = buildParamRows(tab.store.doc, backend.registry.get()!.resolve, app.widgetRegistryForTab(tab), undefined, backend.fileFacts.read)[0]!
       if (row.kind !== 'live') throw new Error('expected live width row')
       return row.value
     }
@@ -736,7 +764,7 @@ describe('workflow asset presence', () => {
     denied.reject(new Error('This file is no longer readable in this library.'))
     await vi.waitFor(() => expect(app.problems.get()).toContainEqual(expect.objectContaining({
       owner: tab.id, code: 'asset.facts.failed',
-      message: 'portrait.png: This file is no longer readable in this library.',
+      message: `portrait.png: ${english['request.fileReadFailed']}`,
       refs: [{ graphId: 'g0', nodeId: 'n0', valueKey: 'image', direction: 'input' }],
     })))
     expect(width()).toBe(-1)
@@ -746,7 +774,8 @@ describe('workflow asset presence', () => {
     backend.connection.ingest({ type: 'mounts_changed', progressOnly: true })
     await backend.fileFacts.ensure(first.digest)
     expect(metadata).toHaveBeenCalledTimes(failedReads)
-    expect(backend.fileFacts.reason(first.digest)).toBe('This file is no longer readable in this library.')
+    expect(backend.fileFacts.reason(first.digest)).toBe(english['request.fileReadFailed'])
+    expect(app.logs.get().some((entry) => entry.message === 'This file is no longer readable in this library.')).toBe(true)
   })
 
   it('exports last-known paths per occurrence and displays them read-only after reopen on an empty library', async () => {
@@ -860,7 +889,7 @@ describe('workflow asset presence', () => {
     const tab = app.activeTab()!
     const before = JSON.stringify(tab.store.doc)
     const revision = tab.store.revision
-    app.reportProblems(tab.id, [diag('info', 'command', 'unrelated.notice', 'Keep me')])
+    app.problems.report(tab.id, [diag('info', 'command', 'unrelated.notice', 'Keep me')])
     app.setTabTarget(tab.id, backend.id)
     expect(shownCodes(tab.id)).not.toContain('asset.availability.unchecked')
     expect(shownCodes(tab.id)).not.toContain('asset.availability.missing')
@@ -875,7 +904,7 @@ describe('workflow asset presence', () => {
     const missing = app.problems.get().filter((problem) => problem.code === 'asset.availability.missing')
     expect(missing).toHaveLength(1)
     expect(missing[0]).toMatchObject({
-      message: 'portrait.png is missing on Native: g0/n0/b [1].',
+      message: 'portrait.png is missing on Native.',
       refs: [{ graphId: 'g0', nodeId: 'n0', valueKey: 'b', direction: 'input' }],
       data: { digest: other.digest, index: 0 },
     })
@@ -909,7 +938,7 @@ describe('workflow asset presence', () => {
       graphId: 'g0', nodeId: 'n0', inputId: 'a', value: 37,
     } })
     await vi.waitFor(() => expect(shownCodes(tab.id)).toContain('asset.availability.missing'))
-    app.reportProblems(tab.id, [diag('info', 'command', 'unrelated.notice', 'Keep me')])
+    app.problems.report(tab.id, [diag('info', 'command', 'unrelated.notice', 'Keep me')])
     const before = JSON.stringify(tab.store.doc)
     const revision = tab.store.revision
     expect(app.dirtyTabs.get().has(tab.id)).toBe(true)
@@ -988,7 +1017,7 @@ describe('late async results and dead owners', () => {
       onmessage = null
       onerror = null
       constructor(readonly url: URL) {}
-      postMessage() { if (this.url.pathname.endsWith('workflow-command-worker-entry.ts')) started = true }
+      postMessage() { if (this.url.pathname.endsWith('workflow-scenes-thread-worker-entry.ts')) started = true }
       terminate() {}
     }
     app.settings.set('execution.reviewUpgrades', true)
@@ -1113,8 +1142,8 @@ describe('late async results and dead owners', () => {
   it('blocks a retired session captured-body retry before transport', async () => {
     const { backend, tab } = (await nativeSetup())
     vi.spyOn(backend.connection, 'uploadAsset').mockResolvedValue('blake3:' + 'a'.repeat(64))
-    vi.spyOn(backend.connection, 'planModelDownload').mockResolvedValue({ name: 'held.safetensors', kind: 'model/checkpoint', status: 'local' })
-    vi.spyOn(backend.connection, 'fetchModelDownloads').mockResolvedValue({ instance: 'test', jobs: [] })
+    vi.spyOn(backend.connection.api.models, "planDownload").mockResolvedValue({ name: 'held.safetensors', kind: 'model/checkpoint', status: 'local' })
+    vi.spyOn(backend.connection.api.models, "downloads").mockResolvedValue({ instance: 'test', jobs: [] })
     const retryWithAssets = vi.fn()
     vi.spyOn(backend.connection, 'submit').mockResolvedValue({
       ok: false,
@@ -1182,7 +1211,7 @@ describe('late async results and dead owners', () => {
     await callStarted(submitSpy)
     expect((await app.openDocument(CHAIN_DOC, 'Chain (reopened)'))).toEqual([])
     const replacement = app.activeTab()!
-    app.reportProblems(replacement.id, [diag('info', 'command', 'replacement.keeps', 'stays')])
+    app.problems.report(replacement.id, [diag('info', 'command', 'replacement.keeps', 'stays')])
     submit.resolve({ ok: false, diagnostics: [diag('error', 'validation', 'late.rejection', 'from the dead session')] })
     await queueing
     const owned = app.problems.get().filter((d) => d.owner === replacement.id).map((d) => d.code)

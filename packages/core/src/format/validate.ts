@@ -16,6 +16,7 @@ import { diag, type Diagnostic } from '../diagnostics.js'
 import { isValidActorId } from '../ids.js'
 import {
   FORMAT_VERSION,
+  isValidExecutionTarget,
   regionContractShapeProblems,
   suppressedDeliveryKey,
   type SuppressedDelivery,
@@ -373,6 +374,9 @@ function checkNode(c: ShapeChecker, v: unknown, path: string): void {
     }
   }
   if (v['region'] !== undefined) checkRegion(c, v['region'], `${path}.region`)
+  if (v['executionTarget'] !== undefined && !isValidExecutionTarget(v['executionTarget'])) {
+    c.fail(`${path}.executionTarget`, 'expected a non-empty execution target without whitespace')
+  }
   c.optStr(v['title'], `${path}.title`)
   if (v['previews'] !== undefined && (typeof v['previews'] !== 'string' || !PREVIEW_MODES.has(v['previews']))) {
     c.fail(`${path}.previews`, `expected one of ${[...PREVIEW_MODES].join('|')}`)
@@ -588,6 +592,9 @@ function checkGraphDef(c: ShapeChecker, v: unknown, path: string): void {
   if (v['valueSources'] !== undefined) c.fail(`${path}.valueSources`, 'value sources are no longer supported; use primitive nodes')
   if (v['selectors'] !== undefined) c.fail(`${path}.selectors`, 'selectors are no longer supported; use a Switch node')
   c.optBool(v['keepUnusedPins'], `${path}.keepUnusedPins`)
+  if (v['executionTarget'] !== undefined && !isValidExecutionTarget(v['executionTarget'])) {
+    c.fail(`${path}.executionTarget`, 'expected a non-empty execution target without whitespace')
+  }
   if (v['boundary'] !== undefined && c.obj(v['boundary'], `${path}.boundary`)) {
     const boundary = v['boundary']
     if (boundary['body'] === undefined && (boundary['inputs'] !== undefined || boundary['outputs'] !== undefined)) {
@@ -663,6 +670,7 @@ function checkNodeView(c: ShapeChecker, v: unknown, path: string): void {
     }
   }
   c.optBool(v['collapsed'], `${path}.collapsed`)
+  c.optBool(v['pinned'], `${path}.pinned`)
   if (v['views'] !== undefined && c.obj(v['views'], `${path}.views`)) {
     for (const [k, view] of Object.entries(v['views'])) c.str(view, `${path}.views.${k}`)
   }
@@ -700,6 +708,7 @@ function checkGroupView(c: ShapeChecker, key: string, v: unknown, path: string):
     c.fail(`${path}.id`, `group key '${key}' != id '${v['id']}'`)
   }
   c.str(v['title'], `${path}.title`)
+  c.optBool(v['folded'], `${path}.folded`)
   if (c.obj(v['bounds'], `${path}.bounds`)) {
     for (const f of ['x', 'y', 'width', 'height'] as const) {
       c.num(v['bounds'][f], `${path}.bounds.${f}`)
@@ -736,9 +745,6 @@ function checkGraphView(c: ShapeChecker, v: unknown, path: string): void {
   if (v['groupSeq'] !== undefined) c.int(v['groupSeq'], `${path}.groupSeq`, 0)
   if (v['collapsedNets'] !== undefined && c.arr(v['collapsedNets'], `${path}.collapsedNets`)) {
     v['collapsedNets'].forEach((n, i) => c.str(n, `${path}.collapsedNets[${i}]`))
-  }
-  if (v['guideNets'] !== undefined && c.arr(v['guideNets'], `${path}.guideNets`)) {
-    v['guideNets'].forEach((n, i) => c.str(n, `${path}.guideNets[${i}]`))
   }
   if (v['boundary'] !== undefined && c.obj(v['boundary'], `${path}.boundary`)) {
     for (const [k, b] of Object.entries(v['boundary'])) {
@@ -803,16 +809,7 @@ function checkBookmark(c: ShapeChecker, v: unknown, path: string): void {
   if (c.arr(v['instancePath'], `${path}.instancePath`)) {
     v['instancePath'].forEach((n, i) => c.str(n, `${path}.instancePath[${i}]`))
   }
-  const hasViewport = v['viewport'] !== undefined
-  const hasView = v['view'] !== undefined
-  if (hasViewport === hasView) c.fail(path, "bookmark must contain exactly one of 'view' or legacy 'viewport'")
-  if (hasViewport && c.obj(v['viewport'], `${path}.viewport`)) {
-    c.num(v['viewport']['x'], `${path}.viewport.x`)
-    c.num(v['viewport']['y'], `${path}.viewport.y`)
-    if (c.num(v['viewport']['scale'], `${path}.viewport.scale`) && v['viewport']['scale'] <= 0)
-      c.fail(`${path}.viewport.scale`, 'scale must be > 0')
-  }
-  if (hasView && c.obj(v['view'], `${path}.view`)) {
+  if (c.obj(v['view'], `${path}.view`)) {
     c.num(v['view']['x'], `${path}.view.x`)
     c.num(v['view']['y'], `${path}.view.y`)
     for (const field of ['width', 'height'] as const) {
@@ -913,6 +910,9 @@ export function validateDocumentShape(
   if (json['surfaceSeq'] !== undefined) c.int(json['surfaceSeq'], '$.surfaceSeq', 0)
   if (json['previews'] !== undefined && (typeof json['previews'] !== 'string' || !PREVIEW_MODES.has(json['previews']))) {
     c.fail('$.previews', `expected one of ${[...PREVIEW_MODES].join('|')}`)
+  }
+  if (json['imageStorageFloat16'] !== undefined && typeof json['imageStorageFloat16'] !== 'boolean') {
+    c.fail('$.imageStorageFloat16', 'expected boolean')
   }
   checkView(c, json['view'], '$.view')
   if (json['meta'] !== undefined && c.obj(json['meta'], '$.meta')) {

@@ -2,6 +2,7 @@
 
 import { createSignal } from 'solid-js'
 import { render } from 'solid-js/web'
+import '../src/locale.js'
 import Folder from 'lucide-solid/icons/folder'
 import { afterEach, describe, expect, it } from 'vitest'
 import {

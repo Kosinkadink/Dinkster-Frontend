@@ -6,10 +6,11 @@ import {
   coreCommandRegistry,
   documentNodeResolver,
   documentResolver,
-  isAssetWidgetInput,
+  widgetValueOf,
   normalizeComboOption,
   occurrenceDynamicView,
   runPress,
+  t,
   type ActionHost,
   type AskRequest,
   type ButtonAvailability,
@@ -32,7 +33,7 @@ import { canvasMeasures } from './canvas-measures.js'
 import { lookupAnswersOf } from './lookup-demand.js'
 import { pastedImageName, readClipboardImage } from './clipboard-image.js'
 import { desktopSaveBridge } from './desktop-bridge.js'
-import { RequestFailure, requestWithDeadline } from '@dinkster/client'
+import { requestWithDeadline } from '@dinkster/client'
 import { failureMessage } from './request-failure.js'
 import { isAssetRef } from './workflow-asset-locations.js'
 
@@ -128,7 +129,7 @@ export function createActionHost(app: AppState, surfaces: ButtonSurfaces | undef
     const resolve = resolverOf(tab)
     const editorFor = (field: ElaboratedInput) => {
       const spec = field.spec.widget
-      if (surfaces === undefined || spec === undefined || NO_HOST_EDITOR.has(spec.widgetType) || isAssetWidgetInput(field.spec)) return undefined
+      if (surfaces === undefined || spec === undefined || NO_HOST_EDITOR.has(spec.widgetType) || widgetValueOf(spec) === 'file') return undefined
       if (app.widgetRegistryForTab(tab).kind(spec.widgetType) === undefined) return undefined
       return (signal: AbortSignal, initial: Json | undefined) =>
         surfacesOf().edit({ place, label: field.spec.displayName ?? field.spec.id, spec, initial }, signal)
@@ -207,7 +208,7 @@ export function createActionHost(app: AppState, surfaces: ButtonSurfaces | undef
         if (entry.state === 'paused') return { state: 'paused' }
         return { state: 'failed', reason: entry.state === 'loading' ? 'failed' : entry.reason }
       },
-      call: (request, progress, signal) => backend.connection.callPackFunction(request, progress, signal),
+      call: (request, progress, signal) => backend.connection.api.packExtensions.callFunction(request, progress, signal),
       pick: (request, signal) => pick(place, request, signal),
       ask: (request, signal) => surfacesOf().ask(place, request, signal),
       openPicker: (field, signal) => {
@@ -375,7 +376,7 @@ export function createButtonPresses(app: AppState, surfaces: ButtonSurfaces) {
         })
         report(place, outcome)
       } catch (error) {
-        report(place, { kind: 'failed', warning: true, message: error instanceof RequestFailure ? failureMessage(error, 'Nothing was changed.') : `Nothing was changed. ${error instanceof Error ? error.message : String(error)}`, skipped: [], notes: [] })
+        report(place, { kind: 'failed', warning: true, message: failureMessage(error, t('request.nothingChanged')), skipped: [], notes: [] })
       } finally {
         running.delete(key)
         // Focused buttons read both the result and whether a press is still running.

@@ -204,7 +204,7 @@ describe('LiteGraph subgraphs', () => {
         links: [link(1, 1, 0, 2, 0), link(2, 2, 0, -20, 0), ...(unresolved ? [link(3, -10, 0, 3, 0)] : [])],
       }] },
     }, resolver)
-    expect(doc.graphs.g0!.nodes.n20!.region).toMatchObject({ kind: 'map', elementPorts: ['value'] })
+    expect(doc.graphs.g0!.nodes.n20!.region).toMatchObject({ kind: 'repeat', elementPorts: ['value'] })
     expect(boundaryItems(doc.graphs['list-map-n20']!.boundary, 'outputs')[0]!.id).toBe('output.value')
     if (unresolved) return
     const result = compile({ document: doc, revision: 1, resolve: resolver, scope: { kind: 'full' },
@@ -383,6 +383,20 @@ describe('LiteGraph subgraphs', () => {
     expect(compiled['n2.n1.n1']!.inputs.value).toEqual(linked ? ['n8', 0] : 31)
   })
 
+  it('retains native bends on both boundaries without changing the compiled connection', () => {
+    const def = { ...definition(), nodes: [{ ...relay(), flags: { pinned: true } }],
+      reroutes: [{ id: 1, pos: [30, 40] }, { id: 2, pos: [50, 60] }],
+      links: definition().links.map((wire) => ({ ...wire, parentId: wire.id })) }
+    const sink = { ...relay(9), inputs: [{ name: 'value', link: 10 }] }
+    const doc = imported({ nodes: [instance(1), sink], links: [link(10, 1, 0, 9, 0)], definitions: { subgraphs: [def] } })
+    expect(doc.view.graphs.inner!.nodes.n1!.pinned).toBe(true)
+    expect(boundaryItems(doc.graphs.inner!.boundary, 'inputs')[0]!.binds.viaReroute).toBe('rn1')
+    expect(boundaryItems(doc.graphs.inner!.boundary, 'outputs')[0]!.binds.viaReroute).toBe('rn2')
+    const compiled = prompt(doc)
+    expect(compiled['n1.n1']!.inputs.value).toBe(19)
+    expect(compiled.n9!.inputs.value).toEqual(['n1.n1', 0])
+  })
+
   it('resolves output reroute chains while preserving unrelated internal links', () => {
     const def = { ...definition(), nodes: [relay(), relay(2),
       { id: 3, type: 'Reroute', pos: [100, 200], inputs: [{ name: '', link: 3 }], outputs: [{ name: '' }] },
@@ -392,7 +406,7 @@ describe('LiteGraph subgraphs', () => {
     const sink = { ...relay(9), inputs: [{ name: 'value', link: 10 }] }
     const doc = imported({ nodes: [instance(1), sink], links: [link(10, 1, 0, 9, 0)],
       definitions: { subgraphs: [def] } })
-    expect(boundaryItems(doc.graphs.inner!.boundary, 'outputs')[0]!.binds).toEqual({ kind: 'port', node: 'n2', port: 'result' })
+    expect(boundaryItems(doc.graphs.inner!.boundary, 'outputs')[0]!.binds).toEqual({ kind: 'port', node: 'n2', port: 'result', viaReroute: 'r4' })
     expect(Object.values(doc.graphs.inner!.links).map(({ from, to }) => ({ from, to }))).toEqual([
       { from: { node: 'n1', port: 'result' }, to: { node: 'n2', port: 'value' } },
       { from: { node: 'n2', port: 'result' }, to: { reroute: 'r3' } },

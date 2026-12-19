@@ -99,6 +99,31 @@ describe('connection queue status', () => {
     })
   })
 
+  it('retires unfinished siblings only when their own job fails, including across reconnect', () => {
+    const store = new ExecutionStore()
+    const connection = asConnectionId('local')
+    const execution = { connection, prompt: asPromptId('decode') }
+    const normalizer = new DinksterNormalizer(connection, () => 17)
+    const receive = (wire: Parameters<typeof normalizer.normalize>[0]): void => {
+      for (const event of normalizer.normalize(wire)) store.apply(event)
+    }
+    for (const jobId of ['decode', 'other']) receive({ type: 'node_started', jobId, nodeId: 'slow' })
+    receive({ type: 'node_finished', jobId: 'decode', nodeId: 'source', detail: { outputs: { out: { typeId: 'INT', value: 42 } } } })
+    receive({ type: 'node_failed', jobId: 'decode', nodeId: 'bad' })
+    expect(store.get(execution)?.nodes['slow']?.state).toBe('running')
+    receive({ type: 'job_state', jobId: 'decode', state: 'failed', error: { nodeId: 'bad', message: 'decode failed' },
+      nodeStates: { source: 'completed', slow: 'interrupted', recovered: 'completed', bad: 'failed' },
+    })
+    expect(store.get(execution)?.nodes['slow']).toBeUndefined()
+    store.apply({ kind: 'nodeStates', execution, timestamp: 18, snapshot: true, nodes: { slow: { state: 'running' }, cached: { state: 'cached' } } })
+    expect(store.get(execution)?.nodes).toEqual({
+      source: { state: 'done', outputs: { out: { typeId: 'INT', value: 42 } } },
+      bad: { state: 'error' }, cached: { state: 'cached' }, recovered: { state: 'done' },
+    })
+    expect(store.get(execution)?.errors[0]?.message).toBe('decode failed')
+    expect(store.get({ connection, prompt: asPromptId('other') })?.nodes['slow']?.state).toBe('running')
+  })
+
   it('keeps cancellation distinct from failure and stops late node progress', () => {
     const store = new ExecutionStore()
     const connection = asConnectionId('local')
@@ -939,7 +964,7 @@ describe('recorded stream replay', () => {
       execution,
       timestamp: 1,
       runtimeNodeId: 'r',
-      regionKind: 'map',
+      regionKind: 'repeat',
       binding: 'zip',
       iterations: 3,
     })
@@ -977,7 +1002,7 @@ describe('recorded stream replay', () => {
     })
     expect(store.get(execution)!.regions).toEqual({
       r: {
-        kind: 'map',
+        kind: 'repeat',
         binding: 'zip',
         iterations: 3,
         finishedIterations: 3,

@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs'
-import { expect, nativeTest as base, mockProjectPacks, waitForWorkspaceReady, type Page } from './fixtures.js'
+import { expect, nativeTest as base, mockProjectPacks, unfoldNodeEditor, waitForWorkspaceReady, type Page } from './fixtures.js'
 import { waitForProductFonts } from '../visual.js'
 
 const test = base.extend<{ widgetDocument: boolean }>({ widgetDocument: [true, { option: true }] })
@@ -376,7 +376,7 @@ catalogTest('secret rows save and remove through the selected connection without
   await waitForWorkspaceReady(page)
   await page.evaluate(async () => {
     const app = window.__dinksterTest!.app
-    await app.backends.get()[0]!.connection.accountStatus()
+    await app.backends.get()[0]!.connection.api.identity.account()
     app.registerSchemas([{
       type: 'SecretCaption', displayName: 'Caption image', source: 'v3', category: 'test', isOutputNode: false,
       body: [{ kind: 'section', id: 'access', displayName: 'Access', rows: [
@@ -423,7 +423,7 @@ catalogTest('secret rows save and remove through the selected connection without
     await expect.poll(() => page.evaluate(() => {
       const app = window.__dinksterTest!.app
       const tab = app.activeTab()!
-      return (app as typeof app & {
+      return (app.compilePreviews as typeof app.compilePreviews & {
         compileTabCached(candidate: typeof tab): { ok: boolean } | undefined
       }).compileTabCached(tab)?.ok
     })).toBe(true)
@@ -431,7 +431,7 @@ catalogTest('secret rows save and remove through the selected connection without
       const app = window.__dinksterTest!.app
       const tab = app.activeTab()!
       type Artifact = Parameters<typeof app.store.register>[1]
-      const compiled = (app as typeof app & {
+      const compiled = (app.compilePreviews as typeof app.compilePreviews & {
         compileTabCached(candidate: typeof tab): { ok: true; artifact: Artifact } | { ok: false } | undefined
       }).compileTabCached(tab)
       if (compiled === undefined || !compiled.ok) throw new Error('Secret fixture did not compile')
@@ -526,7 +526,7 @@ catalogTest('secret rows save and remove through the selected connection without
   await dialog.getByLabel('Secret value', { exact: true }).fill('unsaved-account-a-credential')
   source = null
   principal = 'account-b'
-  await page.evaluate(() => window.__dinksterTest!.app.backends.get()[0]!.connection.accountStatus())
+  await page.evaluate(() => window.__dinksterTest!.app.backends.get()[0]!.connection.api.identity.account())
   await expect(dialog).toHaveCount(0)
   await expect(missing).toContainText('Secret "caption-service" is not set.')
   expect(writes).toEqual(['save', 'remove'])
@@ -598,7 +598,7 @@ catalogTest('secret rows save and remove through the selected connection without
   principal = 'account-a'
   await page.evaluate(async () => {
     const app = window.__dinksterTest!.app
-    await app.backends.get()[0]!.connection.accountStatus()
+    await app.backends.get()[0]!.connection.api.identity.account()
     await app.dispatchTo(app.activeTab()!, { command: 'node.setValue', params: {
       graphId: 'g0', nodeId: 'caption', inputId: 'credential', value: 'caption-service',
     } })
@@ -693,7 +693,7 @@ async function openUntrustedSecretRun(page: Page, offersTrust: boolean) {
   await waitForWorkspaceReady(page)
   await page.evaluate(async () => {
     const app = window.__dinksterTest!.app
-    await app.backends.get()[0]!.connection.accountStatus()
+    await app.backends.get()[0]!.connection.api.identity.account()
     await app.openDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'untrusted-machine', root: 'g0',
       graphs: { g0: { id: 'g0', name: 'Publish', nextOrdinal: 2,
         nodes: { upload: { id: 'upload', type: 'PublishImage', values: { credential: 'image-host' } } },
@@ -1429,8 +1429,8 @@ test('Repeat choices keep their cyan frame while keyboard navigation identifies 
   const text = page.getByTestId('widget-editor').locator('textarea')
   await text.click()
   await expect(text).toBeFocused()
-  await expect(text).toHaveCSS('outline-style', 'solid')
-  await expect(text).toHaveCSS('outline-color', 'rgb(164, 181, 183)')
+  // A clicked typing field keeps its focus frame: the shared text area draws it as its border.
+  await expect(text).toHaveCSS('border-top-color', 'rgb(164, 181, 183)')
   await expect(text).toHaveValue('["red","blue"]')
   await page.screenshot({ path: testInfo.outputPath('mouse-clicked-typing-field.png'), animations: 'disabled' })
 })
@@ -2664,6 +2664,216 @@ test('single-line STRING commits, cancels, and accepts empty string', async ({ p
   expect((await activeDoc(page)).graphs.g0!.nodes.widgets!.values.title).toBe('')
 })
 
+test('Queue honors shortcut settings in field, color, list, multiline and save target editors', async ({
+  page,
+}, info) => {
+  test.setTimeout(120_000)
+  await page.route(/\/api\/mounts(?:\?.*)?$/, (route) =>
+    route.fulfill({
+      json: {
+        activeOutputMount: 'output',
+        mountChangesAllowed: false,
+        mounts: [{ id: 'output', mode: 'readwrite', state: 'ready' }],
+      },
+    }),
+  )
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    app.registerSchemas([
+      {
+        type: 'ShortcutSave',
+        displayName: 'Save',
+        category: 'test',
+        source: 'v3',
+        isOutputNode: false,
+        body: [
+          {
+            kind: 'input',
+            id: 'target',
+            type: { kind: 'concrete', name: 'SAVE_TARGET' },
+            optional: false,
+            widget: {
+              widgetType: 'SAVE_TARGET',
+              options: {},
+              default: { mount: 'output', prefix: 'before' },
+            },
+          },
+        ],
+      },
+    ])
+    const doc = app.activeTab()!.store.doc
+    await app.openDocument(
+      {
+        ...doc,
+        lineage: 'shortcut-editors',
+        graphs: {
+          ...doc.graphs,
+          g0: {
+            ...doc.graphs.g0!,
+            nodes: {
+              widgets: doc.graphs.g0!.nodes.widgets!,
+              save: { id: 'save', type: 'ShortcutSave', values: {} },
+            },
+          },
+        },
+        view: {
+          ...doc.view,
+          graphs: {
+            g0: {
+              nodes: {
+                widgets: { position: { x: 40, y: 60 } },
+                save: { position: { x: 440, y: 60 } },
+              },
+            },
+          },
+        },
+      } as never,
+      'Shortcut editors',
+    )
+    app.dock.setOpen('right', false)
+    window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
+    const queued: unknown[] = []
+    ;(window as any).shortcutQueued = queued
+    // Queue waits for accepted background edits before compiling its document.
+    ;(app.commands.get('workflow.queue') as { run: () => void }).run =
+      async () => {
+        await app.settleWorkflow(app.activeTab()!)
+        const nodes = app.activeTab()!.store.doc.graphs.g0!.nodes
+        queued.push(
+          JSON.parse(
+            JSON.stringify({
+              widgets: nodes.widgets!.values,
+              save: nodes.save!.values,
+            }),
+          ),
+        )
+      }
+  })
+  const count = () =>
+    page.evaluate(() => (window as any).shortcutQueued.length as number)
+  await page.waitForFunction(() =>
+    window
+      .__dinksterTest!.renderer!.getScene()
+      .nodes.some((node) => node.id === 'save'),
+  )
+  const settle = () =>
+    page.evaluate(async () => {
+      const app = window.__dinksterTest!.app
+      await app.settleWorkflow(app.activeTab()!)
+    })
+  const close = async () => {
+    await page
+      .getByTestId('graph-canvas')
+      .click({ position: { x: 950, y: 600 } })
+    await settle()
+  }
+  for (const mode of ['default', 'rebound', 'unbound'] as const) {
+    {
+      await page.getByTestId('settings-button').click()
+      const settings = page.getByRole('dialog', {
+        name: 'Settings',
+        exact: true,
+      })
+      await settings
+        .getByRole('combobox', { name: 'Search settings', exact: true })
+        .fill('workflow.queue')
+      const row = settings.locator('[data-command-id="workflow.queue"]')
+      const capture = row.locator('[data-shortcut-capture]')
+      // Remove both Ctrl and Meta defaults through Settings, rather than changing storage.
+      while (
+        mode !== 'default' &&
+        (await capture.count()) > 0 &&
+        (await row.locator('.dinkster-setting-none').count()) === 0
+      ) {
+        await capture.first().click({ button: 'right' })
+        await page
+          .getByRole('menuitem', { name: 'Remove shortcut', exact: true })
+          .click()
+      }
+      if (mode === 'rebound') {
+        await capture.click()
+        await page.keyboard.press('Alt+q')
+        await expect(capture).toHaveAttribute('aria-label', /alt\+q$/)
+      } else if (mode === 'unbound')
+        await expect(row.locator('.dinkster-setting-none')).toHaveText('None')
+      await page.screenshot({ path: info.outputPath(`queue-${mode}.png`) })
+      await page
+        .getByRole('button', { name: 'Close Settings', exact: true })
+        .click()
+    }
+    for (const kind of ['title', 'color', 'choice', 'notes', 'target']) {
+      const open = async () => {
+        if (kind === 'target') {
+          const box = page.locator(
+            '.node-editor-space-overlay[data-node-id="save"] .dinkster-canvas-target-box',
+          )
+          if ((await box.count()) === 0)
+            await unfoldNodeEditor(page, 'save', 'target')
+          const input = box.getByRole('textbox', { name: 'name', exact: true })
+          await expect(input).toBeVisible()
+          return input
+        }
+        await openEditor(page, kind)
+        const input =
+          kind === 'notes'
+            ? page.getByTestId('widget-editor').locator('textarea')
+            : kind === 'choice'
+              ? listFilter(page)
+              : page.locator('.widget-in-row-field input')
+        await expect(input).toBeVisible()
+        return input
+      }
+      let input = await open()
+      const before = await count()
+      if (mode !== 'default') {
+        await input.press('Control+Enter')
+        await settle()
+        expect(await count(), `${mode} ${kind}: old Ctrl chord`).toBe(before)
+        await close()
+        input = await open()
+        await input.press('Meta+Enter')
+        await settle()
+        expect(await count(), `${mode} ${kind}: old Meta chord`).toBe(before)
+        await close()
+        input = await open()
+      }
+      const draft = kind === 'color' ? '#abcdef' : `${mode}-${kind}`
+      const storedChoice = (await activeDoc(page)).graphs.g0!.nodes.widgets!
+        .values.choice
+      if (kind === 'choice') await input.press('ArrowDown')
+      else await input.fill(draft)
+      await input.press(mode === 'default' ? 'Control+Enter' : 'Alt+q')
+      if (mode === 'unbound') {
+        await settle()
+        expect(await count(), `${kind}: unbound replacement`).toBe(before)
+      } else {
+        await expect
+          .poll(count, {
+            message: `${mode} ${kind}: queues once after storing`,
+          })
+          .toBe(before + 1)
+        const queued = await page.evaluate(() =>
+          (window as any).shortcutQueued.at(-1),
+        )
+        if (kind === 'target')
+          expect(queued.save.target).toEqual({ mount: 'output', prefix: draft })
+        else if (kind === 'choice')
+          expect(queued.widgets.choice).toEqual(storedChoice)
+        else expect(queued.widgets[kind]).toBe(draft)
+      }
+      await close()
+      if (mode === 'default') {
+        input = await open()
+        await input.press('Meta+Enter')
+        await expect
+          .poll(count, { message: `${kind}: default Meta chord` })
+          .toBe(before + 2)
+        await close()
+      }
+    }
+  }
+})
+
 test('multiline STRING preserves newlines, modifier-Enter commits, and Escape cancels', async ({ page }) => {
   await openEditor(page, 'notes'); let textarea = page.getByTestId('widget-editor').locator('textarea')
   await expect(textarea).toBeVisible(); await textarea.fill('line one\nline two'); await textarea.press('Control+Enter')
@@ -2814,7 +3024,7 @@ test('huge COMBO lists render a capped window with paging rows and still commit 
   await expect.poll(async () => (await activeDoc(page)).graphs.g0!.nodes.huge!.values.choice).toBe('option-990')
 })
 
-test('a click on a wired row whose value is known only after a run explains it, and opens no field', async ({ page }) => {
+test('a click on a wired row whose value is known only after a run explains it, and opens no field', async ({ page }, testInfo) => {
   await page.evaluate(async () => {
     window.__dinksterTest!.app.registerSchemas([
       {
@@ -2850,6 +3060,7 @@ test('a click on a wired row whose value is known only after a run explains it, 
   await expect(note).toContainText("The wire's value is not known yet.")
   await expect(note).toContainText('Stored 12, used again when the wire is removed.')
   await expect(page.locator('.widget-in-row-field')).toHaveCount(0)
+  await page.screenshot({ path: testInfo.outputPath('wired-unknown-note-dark.png') })
   await page.keyboard.press('Escape')
   await expect(note).toHaveCount(0)
   expect((await activeDoc(page)).graphs.g0!.nodes.soften!.values.radius).toBe(12)

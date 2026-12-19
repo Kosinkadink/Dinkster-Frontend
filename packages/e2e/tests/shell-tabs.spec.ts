@@ -27,7 +27,14 @@ const center = async (locator: Locator): Promise<{ x: number; y: number }> => {
   return { x: box.x + box.width / 2, y: box.y + box.height / 2 }
 }
 
-test.beforeEach(async ({ page }) => {
+test.beforeEach(async ({ page }, testInfo) => {
+  if (testInfo.annotations.some((annotation) => annotation.type === 'mock-storage-catalog')) {
+    await page.route(/\/api\//, (route) => route.fulfill({ status: 503, json: {} }))
+    await page.route('**/api/nodes*', (route) => route.fulfill({ json: {
+      schemaVersion: 1, epoch: 1, dinkster: { version: 'storage-test', schemaWire: 2 }, nodes: {},
+    } }))
+    await page.routeWebSocket('**/api/events?*', () => {})
+  }
   await page.goto('/')
   await expect(page.getByTestId('tab-bar').locator('.tab')).toHaveCount(2)
   await waitForWorkspaceReady(page)
@@ -216,7 +223,7 @@ test('tab close affordances retain activation semantics', async ({ page }) => {
   await expect(tab(page, 'Basic').locator('.tab-select')).toBeFocused()
 })
 
-test('a workflow tab moves to a new window through the context menu, not a chrome button', async ({ page }) => {
+test('browser tabs stay in the editor on an unmatched drop', async ({ page, context }) => {
   // No pop-out chrome button remains in the tab strip.
   await expect(page.getByTestId('tab-bar').locator('[data-testid="tab-popout"]')).toHaveCount(0)
 
@@ -228,22 +235,74 @@ test('a workflow tab moves to a new window through the context menu, not a chrom
   await page.mouse.click(bar.x + bar.width - 12, bar.y + bar.height / 2, { button: 'right' })
   await expect(menu).toHaveCount(0)
 
-  // Right-clicking a tab opens the styled menu with Share and the move.
+  // Sharing and splits are available without a native window host.
   await tab(page, 'Basic').click({ button: 'right' })
   await expect(menu).toBeVisible()
   await expect(menu.locator('[data-item-id="workflow.share"]')).toContainText('Share')
   const move = menu.locator('[data-item-id="workflow.openWindow"]')
-  await expect(move).toContainText('Move to new window')
-
-  // Invoking the entry moves the workflow to a pop-out window, as the
-  // button did; closing the pop-out returns it.
-  const popupPromise = page.waitForEvent('popup')
-  await move.click()
-  const popup = await popupPromise
-  await popup.waitForLoadState('domcontentloaded')
-  await expect(tab(page, 'Basic')).toHaveCount(0)
-  await popup.close()
+  await expect(move).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  const start = await center(tab(page, 'Basic').locator('.tab-select'))
+  await page.mouse.move(start.x, start.y)
+  await page.mouse.down()
+  await page.mouse.move(15, 400, { steps: 6 })
+  await page.mouse.up()
   await expect(tab(page, 'Basic')).toBeVisible()
+  expect(context.pages()).toHaveLength(1)
+})
+
+test('manual browser opens recover independent tabs for the same project', async ({ page, context }) => {
+  const create = (target: Page) => target.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    const workflow = await app.createWorkflow()
+    app.flushPersistTabs(true)
+    return workflow.id
+  })
+  const first = await create(page)
+  const peer = await context.newPage()
+  await peer.goto(page.url())
+  await waitForWorkspaceReady(peer)
+  const second = await create(peer)
+  await peer.reload()
+  await waitForWorkspaceReady(peer)
+  for (const [target, own, other] of [[page, first, second], [peer, second, first]] as const) {
+    await expect(target.locator(`.tab[data-tab-id="${own}"]`)).toBeVisible()
+    await expect(target.locator(`.tab[data-tab-id="${other}"]`)).toHaveCount(0)
+  }
+})
+
+test('picture storage belongs to the clicked workflow and survives reopening', {
+  annotation: { type: 'mock-storage-catalog', description: 'Workflow document control requires no executing backend' },
+}, async ({ page }) => {
+  const storage = () => page.locator('[data-item-id="workflow.imageStorage"]')
+  const full = () => page.locator('[data-item-id="workflow.imageStorage.full"]')
+  const reduced = () => page.locator('[data-item-id="workflow.imageStorage.float16"]')
+  const open = async () => {
+    await tab(page, 'Subgraph').click({ button: 'right' })
+    await storage().hover()
+    await expect(full()).toBeVisible()
+    await expect(page.getByTestId('context-submenu')).toHaveCSS('opacity', '1')
+  }
+  await open()
+  await expect(full()).toHaveAttribute('data-checked', '')
+  await expect(reduced()).not.toHaveAttribute('data-checked')
+  await expect(reduced()).toContainText('Can change saved pictures and mask selections.')
+  await page.screenshot({ path: evidencePath('picture-storage', 'full.png'), animations: 'disabled' })
+  await reduced().click()
+  expect(await page.evaluate(() => window.__dinksterTest!.app.tabs.get().map((entry) => entry.store.doc.imageStorageFloat16 === true)))
+    .toEqual([false, true])
+  await page.evaluate(() => {
+    ;(window.__dinksterTest!.app as unknown as { flushPersistTabs(): void }).flushPersistTabs()
+  })
+  await page.reload()
+  await waitForWorkspaceReady(page)
+  await open()
+  await expect(reduced()).toHaveAttribute('data-checked', '')
+  await expect(full()).not.toHaveAttribute('data-checked')
+  await page.screenshot({ path: evidencePath('picture-storage', 'reduced.png'), animations: 'disabled' })
+  await full().click()
+  expect(await page.evaluate(() => window.__dinksterTest!.app.tabs.get().map((entry) => entry.store.doc.imageStorageFloat16 === true)))
+    .toEqual([false, false])
 })
 
 test('the workflow tab context menu is keyboard reachable and Escape restores focus', async ({ page }) => {
@@ -252,7 +311,7 @@ test('the workflow tab context menu is keyboard reachable and Escape restores fo
   await page.keyboard.press('Shift+F10')
   const menu = page.getByTestId('context-menu')
   await expect(menu).toBeVisible()
-  await expect(menu.locator('[data-item-id="workflow.openWindow"]')).toContainText('Move to new window')
+  await expect(menu.locator('[data-item-id="workflow.splitRight"]')).toBeVisible()
   await page.keyboard.press('Escape')
   await expect(menu).toHaveCount(0)
   await expect(select).toBeFocused()

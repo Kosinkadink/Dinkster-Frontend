@@ -126,6 +126,8 @@ export interface CompileArtifact {
   readonly dinksterGraph?: DinksterGraphWire
   /** Native graph execution targets, paired with dinksterGraph. */
   readonly dinksterTargets?: readonly string[]
+  /** Hierarchical execution target placement map lowered from subgraph/region executionTarget or compile options. */
+  readonly placement?: Readonly<Record<string, string>>
   /** partial_execution_targets sent to the server (runtime ids), if partial. */
   readonly partialTargets?: readonly string[]
   readonly provenance: Provenance

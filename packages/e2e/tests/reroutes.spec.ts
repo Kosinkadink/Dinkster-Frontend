@@ -61,6 +61,8 @@ async function reroutePoint(page: Page, rerouteId: string): Promise<{ x: number;
 
 /** Page coordinates of a scene link's midpoint (assumes identity viewport). */
 async function linkMidpoint(page: Page, linkId: string): Promise<{ x: number; y: number }> {
+  await expect.poll(() => page.evaluate((id) => window.__dinksterTest!.renderer!.getScene().links
+    .some((link) => link.id === id), linkId)).toBe(true)
   return page.evaluate((linkId) => {
     const r = window.__dinksterTest!.renderer!
     const vp = r.getViewport()
@@ -159,6 +161,10 @@ test.beforeEach(async ({ page }) => {
 })
 
 test('clicking a link midpoint inserts ONE reroute there; undo restores the direct link', async ({ page }) => {
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    await app.settleWorkflow(app.activeTab()!)
+  })
   // The startup doc: n0 -> l2 -> n1 with no reroutes.
   const before = await rootGraph(page)
   expect(Object.keys(before.reroutes)).toHaveLength(0)
@@ -203,6 +209,10 @@ test('clicking a link midpoint inserts ONE reroute there; undo restores the dire
 })
 
 test('double-clicking a link midpoint leaves the menu open until an explicit choice', async ({ page }) => {
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    await app.settleWorkflow(app.activeTab()!)
+  })
   const before = await rootGraph(page)
   await page.mouse.dblclick(...xy(await linkMidpoint(page, 'l2')))
 
@@ -315,6 +325,10 @@ test('a wire changed before its menu opens cannot be edited through the old scen
 })
 
 test('leaving the tab closes its open link menu', async ({ page }) => {
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    await app.settleWorkflow(app.activeTab()!)
+  })
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().links.map((link) => link.id))).toEqual(['l2'])
   await page.mouse.click(...xy(await linkMidpoint(page, 'l2')))
   const menu = page.getByTestId('link-double-click-menu')

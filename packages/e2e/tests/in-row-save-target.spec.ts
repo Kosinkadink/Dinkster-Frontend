@@ -1,6 +1,7 @@
-import { expect, nativeTest as test, waitForWorkspaceReady, type Page, type Route } from './fixtures.js'
+import { expect, nativeTest as test, settleWorkflow, unfoldNodeEditor, waitForWorkspaceReady, type Page, type Route } from './fixtures.js'
 
 const READY = {
+  mountChangesAllowed: false,
   outputMount: 'exports',
   activeOutputMount: 'exports',
   mounts: [
@@ -19,14 +20,15 @@ type Mounts = (route: Route) => Promise<void> | void
  * with the name ComfyUI as their default. A Source node can wire a target
  * into the Save image node.
  */
-async function openTargets(page: Page, mounts: Mounts = (route) => route.fulfill({ json: READY }), options: { wired?: boolean; suffix?: string | null } = {}): Promise<void> {
+async function openTargets(page: Page, mounts: Mounts = (route) => route.fulfill({ json: READY }), options: { wired?: boolean; suffix?: string | null; modelLocations?: readonly { id: string; path: string; mounts: readonly string[] }[] } = {}): Promise<void> {
   await page.routeWebSocket('**/api/events?*', () => {})
   await page.route('/api/nodes*', (route) => route.fulfill({ json: {
     schemaVersion: 2, epoch: 1, dinkster: { version: 'save-target-fixture', schemaWire: 2 }, nodes: {},
   } }))
   await page.route('/api/mounts*', mounts)
   await page.route('/api/models/settings*', (route) => route.fulfill({ json: {
-    settings: { version: 1, locations: [], downloadLocation: null }, locations: [], revision: 'save-target-fixture',
+    settings: { version: 1, locations: (options.modelLocations ?? []).map((location) => ({ ...location, mode: 'readwrite', visibility: 'default-on' })), downloadLocation: null },
+    locations: (options.modelLocations ?? []).map((location) => ({ ...location, mode: 'readwrite', visibility: 'default-on', enabled: true, active: true })), revision: 'save-target-fixture',
     project: 'default', changesAllowed: false, restartRequired: false, pendingRemovals: [],
   } }))
   await page.setViewportSize({ width: 1280, height: 800 })
@@ -101,6 +103,53 @@ async function pickMount(page: Page, id: string): Promise<void> {
   await page.getByRole('option', { name: id, exact: true }).click()
   await expect(page.getByRole('listbox', { name: 'place options', exact: true })).toHaveCount(0)
 }
+
+test('offers model folders without per-kind noise and preserves stored save places on reopen', async ({ page }, testInfo) => {
+  const mounts = [
+    { id: 'models', mode: 'readwrite', state: 'ready', source: 'config', path: '/library/Models/' },
+    { id: 'output', mode: 'readwrite', state: 'ready', source: 'config', path: '/library/output' },
+    { id: 'imports', mode: 'readwrite', state: 'ready', source: 'config', path: '/library/imports' },
+    { id: 'models-checkpoint', mode: 'readwrite', state: 'ready', source: 'shared-models', path: '/library/Models/checkpoints' },
+    { id: 'legacy-lora', mode: 'readwrite', state: 'ready', path: '/library/Models/loras' },
+    { id: 'custom-renders', name: 'My renders', mode: 'readwrite', state: 'ready', source: 'config', path: '/library/Models/checkpoints/renders' },
+    { id: 'root-alias', name: 'Model root alias', mode: 'readwrite', state: 'ready', source: 'config', path: '/library/Models' },
+    { id: 'readonly', mode: 'read', state: 'ready' },
+    { id: 'offline', mode: 'readwrite', state: 'missing' },
+  ]
+  await openTargets(page, (route) => route.fulfill({ json: { mounts, activeOutputMount: 'output', mountChangesAllowed: false } }), {
+    modelLocations: [{ id: 'models', path: '/library/Models', mounts: ['models-checkpoint', 'legacy-lora'] }],
+  })
+  // Reopen serialized workflows as well as changing the draft; neither may rewrite a stored mount.
+  for (const selected of [null, 'models', 'custom-renders', 'models-checkpoint', 'legacy-lora']) {
+    const expected = { prefix: 'portraits/keep', ...(selected === null ? {} : { mount: selected }) }
+    await page.evaluate(async (target) => {
+      const app = window.__dinksterTest!.app
+      const doc = JSON.parse(JSON.stringify(app.activeTab()!.store.doc))
+      doc.lineage = crypto.randomUUID()
+      doc.graphs.g0.nodes.save.values.target = target
+      delete doc.graphs.g0.nodes.gallery
+      await app.openDocument(doc, 'Save places')
+      window.__dinksterTest!.renderer!.setViewport({ x: 100, y: 0, scale: 1 })
+    }, expected)
+    await settleWorkflow(page)
+    await unfoldNodeEditor(page, 'save', 'target')
+    await expect(mount(page)).toHaveAttribute('data-state', 'ready')
+    await expect(mount(page)).toContainText(selected === null ? 'Outputs' : selected === 'models' ? 'Models' : selected === 'custom-renders' ? 'My renders' : selected)
+    await expect(box(page)).not.toContainText('not here')
+    await mount(page).click()
+    await expect(page.getByRole('option')).toHaveText(['Outputs', 'Models', 'Imports', 'My renders', 'Model root alias'])
+    await page.screenshot({ path: testInfo.outputPath(`save-places-${selected ?? 'default'}.png`) })
+    await page.keyboard.press('Escape')
+    await expect(page.getByRole('listbox', { name: 'place options', exact: true })).toHaveCount(0)
+    expect(await target(page)).toEqual(expected)
+    expect(await page.evaluate(() => window.__dinksterTest!.app.problems.get().filter((problem) => problem.code.startsWith('saveTarget.')))).toEqual([])
+    await prefix(page).fill('portraits/edited')
+    await page.keyboard.press('Enter')
+    await expect.poll(() => target(page)).toEqual({ ...expected, prefix: 'portraits/edited' })
+    await undo(page)
+    await expect.poll(() => target(page)).toEqual(expected)
+  }
+})
 
 test('closed save destinations retain their written prefix and one ellipsis for explicit and default mounts', async ({ page }, testInfo) => {
   await openTargets(page)
@@ -302,7 +351,7 @@ test('unreadable mounts preserve the target, while Project default keeps name ed
   let release: (() => void) | undefined
   const cases: readonly [string, Mounts, string][] = [
     ['loading', async (route) => { await new Promise<void>((resolve) => { release = resolve }); await route.fulfill({ json: READY }) }, 'Loading mounts'],
-    ['none', (route) => route.fulfill({ json: { activeOutputMount: 'offline', mounts: [{ id: 'reference', mode: 'read', state: 'ready' }, { id: 'offline', mode: 'readwrite', state: 'missing' }] } }), 'No mount ready'],
+    ['none', (route) => route.fulfill({ json: { mountChangesAllowed: false, activeOutputMount: 'offline', mounts: [{ id: 'reference', mode: 'read', state: 'ready' }, { id: 'offline', mode: 'readwrite', state: 'missing' }] } }), 'No mount ready'],
     ['failed', (route) => route.fulfill({ status: 500, json: { error: 'mount settings unavailable' } }), 'Could not load'],
   ]
   for (const [state, handler, words] of cases) {

@@ -106,7 +106,8 @@ describe('host UI renderer', () => {
       replaceProblems={(snapshotOwner, diagnostics) => snapshots.set(snapshotOwner, diagnostics)}
     />)
     expect(root.querySelector('[role=alert]')).not.toBeNull()
-    expect(snapshots.get(owner)).toEqual([expect.objectContaining({ code: 'host-ui.provider-failed', message: expect.stringContaining('injected') })])
+    expect(snapshots.get(owner)).toEqual([expect.objectContaining({ code: 'host-ui.provider-failed',
+      message: 'The host UI provider failed.', data: expect.objectContaining({ detail: 'injected' }) })])
     setMode('malformed')
     await Promise.resolve()
     expect(root.querySelector('[role=alert]')).not.toBeNull()
@@ -148,7 +149,7 @@ describe('host UI renderer', () => {
       replaceProblems={(_owner, diagnostics) => snapshots.push(diagnostics)}
     />)
     expect(root.querySelector('[role=alert]')).not.toBeNull()
-    expect(snapshots[0]?.[0]?.message).toContain('unknown provider error')
+    expect(snapshots[0]?.[0]?.data?.['detail']).toBe('unknown provider error')
   })
 
 })

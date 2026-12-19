@@ -178,7 +178,6 @@ describe('icon bar', () => {
     expect(bar.querySelector('.sidebar-toggle-stack > [data-testid="dock-toggle-group"] [data-testid="place"]')).not.toBeNull()
     expect(bar.querySelector('.sidebar-account > [data-testid="account"]')).not.toBeNull()
     const settingsButton = bar.querySelector<HTMLButtonElement>('[data-testid="settings-button"]')!
-    expect(settingsButton.classList.contains('sidebar-settings-button')).toBe(true)
     expect(settingsButton.dataset['tooltipShortcut']).toBe('Ctrl+,')
     click(settingsButton)
     expect(settings).toHaveBeenCalledTimes(1)
@@ -608,6 +607,7 @@ describe('Dinkster app menu', () => {
       groupMembers: () => undefined,
       deleteSelection: () => {},
       selectAll: () => {},
+      organize: vi.fn(),
       setSelectedMode: () => {},
       toggleSelectedCollapsed: () => {},
       zoomBy: () => {},
@@ -1062,7 +1062,8 @@ describe('workflow file commands', () => {
       expect(new TextDecoder().decode(bytes)).toBe(`${JSON.stringify(expected, null, 2)}\n`)
       expect(createUrl).not.toHaveBeenCalled()
       if (outcome === 'closed') expect(app.toastNotifications.get()).toEqual([])
-      else expect(app.toastNotifications.get().at(-1)?.message).toContain(outcome === 'saved' ? 'Saved' : 'disk full')
+      else if (outcome === 'saved') expect(app.toastNotifications.get().at(-1)?.message).toBe('Saved')
+      else expect(app.toastNotifications.get().at(-1)?.message).toMatchObject({ key: 'action.export', detail: 'disk full' })
       if (outcome === 'saved') expect(app.toastNotifications.get().at(-1)?.subject?.name).toBe('chosen.json')
       expect(app.toastNotifications.get().at(-1)?.persistent === true).toBe(outcome === 'failed')
       expect(app.problems.get().some((problem) => problem.code === 'workflow.exportFailed')).toBe(outcome === 'failed')
@@ -1079,7 +1080,7 @@ describe('workflow file commands', () => {
 
     expect(await app.exportWorkflow(app.activeTab()!.id)).toBe(false)
     expect(app.problems.get().some((problem) => problem.code === 'workflow.exportFailed')).toBe(true)
-    expect(app.toastNotifications.get().at(-1)?.message).toContain('snapshot unavailable')
+    expect(app.toastNotifications.get().at(-1)?.message).toMatchObject({ key: 'action.export', detail: 'snapshot unavailable' })
     expect(document.querySelector('a[download]')).toBeNull()
     app.dispose()
   })
@@ -1093,7 +1094,7 @@ describe('workflow file commands', () => {
 
     expect(await app.exportWorkflow(app.activeTab()!.id)).toBe(false)
     expect(app.problems.get().some((problem) => problem.code === 'workflow.exportFailed')).toBe(true)
-    expect(app.toastNotifications.get().at(-1)?.message).toContain('download blocked')
+    expect(app.toastNotifications.get().at(-1)?.message).toMatchObject({ key: 'action.export', detail: 'download blocked' })
     vi.runOnlyPendingTimers()
     expect(revokeUrl).toHaveBeenCalledWith('blob:failed-export')
     expect(document.querySelector('a[download]')).toBeNull()
@@ -1151,7 +1152,7 @@ describe('workflow file commands', () => {
     })).toBe(false)
     expect(app.tabs.get()).toHaveLength(before)
     expect(app.problems.get().some((problem) => problem.code === 'workflow.importFailed')).toBe(true)
-    expect(app.toastNotifications.get().at(-1)?.message).toContain('Could not import broken.json')
+    expect(app.toastNotifications.get().at(-1)?.message).toMatchObject({ key: 'action.import', params: { name: 'broken.json' } })
   })
 
   it('reports parseable non-workflow JSON and opens no tab', async () => {
@@ -1160,7 +1161,7 @@ describe('workflow file commands', () => {
     expect(await app.importWorkflowFile({ name: 'wrong.json', text: async () => '{"hello":"world"}' })).toBe(false)
     expect(app.tabs.get()).toHaveLength(before)
     expect(app.problems.get().length).toBeGreaterThan(0)
-    expect(app.toastNotifications.get().at(-1)?.message).toContain('invalid workflow document')
+    expect(app.toastNotifications.get().at(-1)?.message).toMatchObject({ key: 'action.import', params: { name: 'wrong.json' }, detail: 'invalid workflow document' })
   })
 
   it('routes full LiteGraph JSON through the existing legacy importer', async () => {
@@ -1206,8 +1207,8 @@ describe('workflow file commands', () => {
     expect(focusListener).toBeTypeOf('function')
     expect(document.querySelector('input[type="file"]')).toBeNull()
     expect(removeWindowListener).toHaveBeenCalledWith('focus', focusListener)
-    expect(app.problems.get().some((problem) => problem.code === 'workflow.importFailed')).toBe(true)
-    expect(app.toastNotifications.get().at(-1)?.message).toContain('picker blocked')
+    expect(app.problems.get().some((problem) => problem.code === 'workflow.pickerFailed')).toBe(true)
+    expect(app.toastNotifications.get().at(-1)?.message).toMatchObject({ key: 'action.filePicker', detail: 'picker blocked' })
   })
 
   it('consumes unavailable Ctrl+S and reports why the targeted snapshot cannot save', async () => {

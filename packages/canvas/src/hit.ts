@@ -218,6 +218,7 @@ export interface HitOptions {
   readonly pinRevealed?: (node: SceneNode, pin: PinLayout) => boolean
   /** Editor width inside a row that also contains a lens control. */
   readonly widgetContentWidth?: (node: SceneNode, row: Extract<LayoutRow, { kind: 'widget' }>) => number
+  readonly textScrollbarWidth?: (nodeId: string, valueKey: string) => number
 }
 
 const overviewHitRadius = (
@@ -273,6 +274,7 @@ export function textBoxEdgeAt(
   wx: number,
   wy: number,
   widgetContentWidth?: HitOptions['widgetContentWidth'],
+  textScrollbarWidth?: HitOptions['textScrollbarWidth'],
 ): Extract<LayoutRow, { kind: 'widget' }> | undefined {
   const edge = canvasPaintTokens.widget.textBoxEdge
   for (const row of node.layout.rows) {
@@ -280,7 +282,10 @@ export function textBoxEdgeAt(
     const width = widgetContentWidth?.(node, row) ?? row.width ?? node.layout.width - row.inset * 2
     if (wx < node.x + row.inset || wx > node.x + row.inset + width) continue
     const bottom = node.y + row.y + row.height
-    if (wy >= bottom - edge.hitAbove && wy <= bottom + edge.hitBelow) return row
+    if (wy < bottom - edge.hitAbove || wy > bottom + edge.hitBelow) continue
+    // A thumb at the end of its travel overlaps the resize band.
+    if (wy < bottom && wx > node.x + row.inset + width - (textScrollbarWidth?.(node.id, row.valueKey) ?? 0)) continue
+    return row
   }
   return undefined
 }
@@ -317,20 +322,19 @@ function memberRemoveAt(node: SceneNode, wx: number, wy: number): MemberRemoval 
 export function minimizeArrowRect(node: SceneNode): { x: number; y: number; width: number; height: number } {
   const { left, target } = canvasPaintTokens.node.minimizeArrow
   const size = Math.min(target, node.layout.headerHeight)
-  const inset = node.frame !== undefined && node.regionKind === 'repeat' ? canvasPaintTokens.region.inset : 0
+  const inset = node.frame !== undefined && node.regionKind !== undefined ? canvasPaintTokens.region.inset : 0
   return { x: node.x + (node.frame?.header?.x ?? 0) + left + inset,
     y: node.y + (node.layout.headerHeight - size) / 2, width: size, height: size }
 }
 
 /**
  * True when the point is on the caption row that folds a node's preview or
- * text result. A caption with nothing to open (no picture yet, loading,
- * failed) is ordinary node body.
+ * text result. A capable node can set its preference before a result arrives.
  */
 export function previewCaptionAt(node: SceneNode, wx: number, wy: number): boolean {
   const l = node.layout
   const region = l.preview !== undefined
-    ? l.preview.compact !== true || l.preview.folded === true ? l.preview : undefined
+    ? node.previewCapable || l.preview.compact !== true || l.preview.folded === true ? l.preview : undefined
     : l.textOutput
   if (region === undefined) return false
   const x = node.x + region.x
@@ -448,7 +452,7 @@ export function hitTest(scene: Scene, wx: number, wy: number, opts?: HitOptions)
     // must remain usable where they meet the resize band.
     if (inside && contentDetail) {
       // The node's corners stay resizable where a text box edge meets them.
-      const edge = textBoxEdgeAt(node, wx, wy, opts?.widgetContentWidth)
+      const edge = textBoxEdgeAt(node, wx, wy, opts?.widgetContentWidth, opts?.textScrollbarWidth)
       if (edge !== undefined && nodeResizeHandle(node, wx, wy, opts?.scale) === undefined) {
         return { kind: 'text-box-edge', node, row: edge }
       }
@@ -608,7 +612,7 @@ export function hitTestGroup(
     else if (Math.abs(wx - right) <= corner && Math.abs(wy - g.y) <= corner) handle = 'ne'
     else if (Math.abs(wx - right) <= corner && Math.abs(wy - bottom) <= corner) handle = 'se'
     else if (Math.abs(wx - g.x) <= corner && Math.abs(wy - bottom) <= corner) handle = 'sw'
-    if (resizeEnabled && handle) return { kind: 'group-resize', group: g, handle }
+    if (resizeEnabled && !g.folded && handle) return { kind: 'group-resize', group: g, handle }
     if (wx < g.x || wx > right || wy < g.y || wy > bottom) continue
     if (wy <= g.y + GROUP_HEADER_HEIGHT) return { kind: 'group-header', group: g }
   }
@@ -916,7 +920,7 @@ export function hitTestLink(
     if (frameContentOccludedAt(scene, link.source?.frameId, wx, wy)) continue
     // A collapsed net's noodle is not painted, so it cannot be hit; its
     // endpoint tags are the interactive surface.
-    if (link.hidden === true) continue
+    if (link.hidden === true || link.foldedEndpoint) continue
     const name = midpointHandle ? netNameRect(link) : undefined
     if (name !== undefined && wx >= name.x && wx <= name.x + name.width &&
         wy >= name.y && wy <= name.y + name.height) return link

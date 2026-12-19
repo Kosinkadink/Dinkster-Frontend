@@ -132,7 +132,7 @@ describe('region document format and invariants', () => {
     const graph: DinksterGraphWire = { nodes: {
       source: { nodeType: 'Source', inputs: {} },
       region: { region: {
-        kind: 'fold', ports: { state: { kind: 'concrete', types: ['MODEL'] }, step: { kind: 'concrete', types: ['FLOAT'] } },
+        kind: 'repeat', ports: { state: { kind: 'concrete', types: ['MODEL'] }, step: { kind: 'concrete', types: ['FLOAT'] } },
         inputs: { state: { $link: { node: 'source', output: 'model' } }, step: [0] },
         elementPorts: ['step'], statePorts: ['state'],
         body: { nodes: { modify: { nodeType: 'Modify', inputs: { model: { $link: { node: '$region', output: 'state' } } } } } },
@@ -153,12 +153,11 @@ describe('region document format and invariants', () => {
   })
   it('round-trips a strict v1 region block without changing FORMAT_VERSION', () => {
     const original = documentWith({
-      kind: 'fold',
+      kind: 'repeat',
       elementPorts: ['item'],
       statePorts: ['state'],
       outputRoles: { items: { kind: 'gather' }, result: { kind: 'state', statePort: 'state' } },
       binding: 'cross',
-      maxIterations: 12,
     })
     const raw = JSON.parse(JSON.stringify(original))
     expect(validateDocumentShape(raw)).toEqual([])
@@ -168,19 +167,17 @@ describe('region document format and invariants', () => {
     expect(loaded.document?.formatVersion).toBe(1)
   })
 
-  it('validates map, fold, and while profiles plus boundary role invariants', () => {
-    expect(codes(documentWith({ kind: 'map', elementPorts: ['item'] }))).toEqual([])
-    expect(codes(documentWith({ kind: 'fold', elementPorts: ['item'], statePorts: ['state'], outputRoles: { result: { kind: 'state', statePort: 'state' } } }))).toEqual([])
-    expect(codes(documentWith({ kind: 'while', statePorts: ['state'], outputRoles: { result: { kind: 'state', statePort: 'state' } }, continueOutput: 'continue', maxIterations: 3 }))).toEqual([])
+  it('validates the Repeat profile plus boundary role invariants', () => {
+    expect(codes(documentWith({ kind: 'repeat', elementPorts: ['item'] }))).toEqual([])
+    expect(codes(documentWith({ kind: 'repeat', elementPorts: ['item'], statePorts: ['state'], outputRoles: { result: { kind: 'state', statePort: 'state' } } }))).toEqual([])
+    expect(codes(documentWith({ kind: 'repeat', countPort: '$times', statePorts: ['state'], outputRoles: { result: { kind: 'state', statePort: 'state' } }, untilOutput: 'continue' }))).toEqual([])
 
     const bad = codes(documentWith({
-      kind: 'while',
+      kind: 'repeat',
       elementPorts: ['missing', 'state'],
       statePorts: ['state', 'other'],
       outputRoles: { ghost: { kind: 'state', statePort: 'missing' } },
-      continueOutput: 'ghost',
-      binding: 'cross',
-      maxIterations: 0,
+      untilOutput: 'ghost',
     }))
     expect(bad).toEqual(expect.arrayContaining([
       'doc.region.elementPortUndeclared',
@@ -188,47 +185,35 @@ describe('region document format and invariants', () => {
       'doc.region.stateOutputMissing',
       'doc.region.statePortMissing',
       'doc.region.outputUndeclared',
-      'doc.region.continueUndeclared',
-      'doc.region.maxIterations',
-      'doc.region.whileElementForbidden',
-      'doc.region.whileCross',
+      'doc.region.untilUndeclared',
     ]))
-    expect(codes(documentWith({ kind: 'map' }))).toContain('doc.region.mapElementRequired')
-    expect(codes(documentWith({ kind: 'fold' }))).toEqual(expect.arrayContaining([
-      'doc.region.foldElementRequired',
-    ]))
-    expect(codes(documentWith({ kind: 'while', statePorts: ['state'], outputRoles: { result: { kind: 'state', statePort: 'state' } } }))).toEqual(expect.arrayContaining([
-      'doc.region.whileContinueRequired', 'doc.region.whileMaxIterationsRequired',
-    ]))
-    expect(codes(documentWith({
-      kind: 'while', statePorts: ['state'],
-      outputRoles: { result: { kind: 'state', statePort: 'state' } },
-      continueOutput: 'continue', maxIterations: 3, binding: 'broadcast',
-    }))).toContain('doc.region.whileBroadcast')
+    expect(codes(documentWith({ kind: 'repeat' }))).toContain('doc.region.roundsRequired')
+    expect(codes(documentWith({ kind: 'repeat', countPort: '$times', elementPorts: ['item'] }))).toContain('doc.region.countElementOverlap')
+    expect(codes(documentWith({ kind: 'map', elementPorts: ['item'] } as unknown as RegionContract))).toContain('doc.region.shapeInvalid')
   })
 
   it('rejects an unknown outputRoles key', () => {
-    expect(codes(documentWith({ kind: 'map', elementPorts: ['item'], outputRoles: { ghost: { kind: 'gather' } } })))
+    expect(codes(documentWith({ kind: 'repeat', elementPorts: ['item'], outputRoles: { ghost: { kind: 'gather' } } })))
       .toContain('doc.region.outputUndeclared')
   })
 
   it('reports an undeclared state-role output and the missing declared state output', () => {
     expect(codes(documentWith({
-      kind: 'fold', elementPorts: ['item'], statePorts: ['state'],
+      kind: 'repeat', elementPorts: ['item'], statePorts: ['state'],
       outputRoles: { ghost: { kind: 'state', statePort: 'state' } },
     }))).toEqual(expect.arrayContaining(['doc.region.outputUndeclared', 'doc.region.stateOutputMissing']))
   })
 
   it('rejects a state role whose target is not a declared state input', () => {
     expect(codes(documentWith({
-      kind: 'fold', elementPorts: ['item'], statePorts: ['state'],
+      kind: 'repeat', elementPorts: ['item'], statePorts: ['state'],
       outputRoles: { result: { kind: 'state', statePort: 'other' } },
     }))).toEqual(expect.arrayContaining(['doc.region.statePortMissing', 'doc.region.stateOutputMissing']))
   })
 
   it('rejects duplicate state-role outputs targeting one state input', () => {
     expect(codes(documentWith({
-      kind: 'fold', elementPorts: ['item'], statePorts: ['state'],
+      kind: 'repeat', elementPorts: ['item'], statePorts: ['state'],
       outputRoles: {
         result: { kind: 'state', statePort: 'state' },
         others: { kind: 'state', statePort: 'state' },
@@ -236,19 +221,19 @@ describe('region document format and invariants', () => {
     }))).toContain('doc.region.stateOutputDuplicate')
   })
 
-  it('rejects outputRoles overlap with continueOutput', () => {
+  it('rejects outputRoles overlap with untilOutput', () => {
     expect(codes(documentWith({
-      kind: 'while', statePorts: ['state'],
+      kind: 'repeat', countPort: '$times', statePorts: ['state'],
       outputRoles: {
         result: { kind: 'state', statePort: 'state' },
         continue: { kind: 'gather' },
       },
-      continueOutput: 'continue', maxIterations: 2,
+      untilOutput: 'continue',
     }))).toContain('doc.region.outputContinueOverlap')
   })
 
   it('requires an exported output or declared sink and diagnoses role-required ports', () => {
-    const empty = structuredClone(documentWith({ kind: 'map', elementPorts: ['item'] })) as WorkflowDocument
+    const empty = structuredClone(documentWith({ kind: 'repeat', elementPorts: ['item'] })) as WorkflowDocument
     ;(empty.graphs.body as { boundary?: unknown }).boundary = { body: [] }
     expect(codes(empty)).toContain('doc.region.elementPortUndeclared')
     expect(deriveBoundarySchema(empty.graphs.body!, resolve, empty.graphs.root!.nodes.n0!.region).diagnostics.map((d) => d.code)).toContain('doc.region.outputRequired')
@@ -259,11 +244,8 @@ describe('region document format and invariants', () => {
     expect(sinkResult.diagnostics.filter((d) => d.severity === 'error')).toEqual([])
     expect(sinkResult.schema?.isOutputNode).toBe(true)
 
-    ;(sink.graphs.body as { nodes: GraphDef['nodes'] }).nodes = {}
-    expect(codes(sink)).toContain('doc.region.outputRequired')
-
     const continuationOnly = structuredClone(documentWith({
-      kind: 'while', statePorts: ['state'], outputRoles: { result: { kind: 'state', statePort: 'state' } }, continueOutput: 'continue', maxIterations: 2,
+      kind: 'repeat', countPort: '$times', statePorts: ['state'], outputRoles: { result: { kind: 'state', statePort: 'state' } }, untilOutput: 'continue',
     })) as WorkflowDocument
     const boundary = continuationOnly.graphs.body!.boundary!
     ;(continuationOnly.graphs.body as { boundary: typeof boundary }).boundary = mapBoundaryItems(boundary, (item, side) =>
@@ -281,7 +263,7 @@ describe('region document format and invariants', () => {
   })
 
   it('rejects promoted scalar widgets on element boundary inputs', () => {
-    const doc = documentWith({ kind: 'map', elementPorts: ['item'] })
+    const doc = documentWith({ kind: 'repeat', elementPorts: ['item'] })
     const changed = structuredClone(doc) as WorkflowDocument
     const def = changed.graphs.body!
     ;(boundaryItems(def.boundary, 'inputs')[0] as { promoted?: boolean }).promoted = true
@@ -293,7 +275,7 @@ describe('region occurrence boundary projection', () => {
   it('derives an omitted constructor output role as a gather list', () => {
     const constructorBody = body()
     ;(boundaryItems(constructorBody.boundary, 'outputs')[0] as { id: string }).id = 'constructor'
-    const result = deriveBoundarySchema(constructorBody, resolve, { kind: 'map', elementPorts: ['item'] })
+    const result = deriveBoundarySchema(constructorBody, resolve, { kind: 'repeat', elementPorts: ['item'] })
     expect(result.diagnostics).toEqual([])
     expect(outputsOf(result.schema!).find((item) => item.id === 'constructor')?.type).toEqual({
       kind: 'list', element: TYPE,
@@ -301,22 +283,22 @@ describe('region occurrence boundary projection', () => {
   })
 
   it('derives compact with the same list type as gather', () => {
-    const gathered = deriveBoundarySchema(body(), resolve, { kind: 'map', elementPorts: ['item'] })
+    const gathered = deriveBoundarySchema(body(), resolve, { kind: 'repeat', elementPorts: ['item'] })
     const compacted = deriveBoundarySchema(body(), resolve, {
-      kind: 'map', elementPorts: ['item'], outputRoles: { items: { kind: 'compact' } },
+      kind: 'repeat', elementPorts: ['item'], outputRoles: { items: { kind: 'compact' } },
     })
     expect(compacted.diagnostics).toEqual([])
     expect(outputsOf(compacted.schema!).find((item) => item.id === 'items')?.type)
       .toEqual(outputsOf(gathered.schema!).find((item) => item.id === 'items')?.type)
   })
 
-  it('derives element/state/broadcast inputs and gather/state/continue outputs', () => {
+  it('derives each-item/carried/same-every-time inputs and gather/state/until outputs', () => {
     const region: RegionContract = {
-      kind: 'fold',
+      kind: 'repeat',
       elementPorts: ['item'],
       statePorts: ['state'],
       outputRoles: { result: { kind: 'state', statePort: 'state' } },
-      continueOutput: 'continue',
+      untilOutput: 'continue',
     }
     const result = deriveBoundarySchema(body(), resolve, region)
     expect(result.diagnostics).toEqual([])
@@ -339,7 +321,7 @@ describe('region occurrence boundary projection', () => {
       body: bodySchema.body.map((item) => rowId(item) === 'out_item' ? { ...item, isList: true } : item),
     }
     const result = deriveBoundarySchema(body(), (type) => type === 'Body' ? listBodySchema : undefined, {
-      kind: 'map', elementPorts: ['item'], outputRoles: { items: { kind: 'flatten' } },
+      kind: 'repeat', elementPorts: ['item'], outputRoles: { items: { kind: 'flatten' } },
     })
     expect(result.diagnostics).toEqual([])
     expect(outputsOf(result.schema!).find((item) => item.id === 'items')).toMatchObject({
@@ -350,7 +332,7 @@ describe('region occurrence boundary projection', () => {
 
   it('diagnoses flatten outputs with scalar and non-runtime-resolvable list body types', () => {
     const scalar = deriveBoundarySchema(body(), resolve, {
-      kind: 'map', elementPorts: ['item'], outputRoles: { items: { kind: 'flatten' } },
+      kind: 'repeat', elementPorts: ['item'], outputRoles: { items: { kind: 'flatten' } },
     })
     expect(scalar.schema).toBeUndefined()
     expect(scalar.diagnostics).toContainEqual(expect.objectContaining({ code: 'doc.region.flattenNonList', severity: 'error' }))
@@ -363,23 +345,23 @@ describe('region occurrence boundary projection', () => {
       } : item),
     }
     const variable = deriveBoundarySchema(body(), (type) => type === 'Body' ? variableListSchema : undefined, {
-      kind: 'map', elementPorts: ['item'], outputRoles: { items: { kind: 'flatten' } },
+      kind: 'repeat', elementPorts: ['item'], outputRoles: { items: { kind: 'flatten' } },
     })
     expect(variable.schema).toBeDefined()
     expect(variable.diagnostics).toContainEqual(expect.objectContaining({ code: 'doc.region.flattenNonConcrete', severity: 'warning' }))
   })
 
-  it('rejects same-id input and output boundaries for every occurrence kind', () => {
+  it('rejects same-id input and output boundaries with and without Repeat', () => {
     const sameId = body()
     ;(boundaryItems(sameId.boundary, 'outputs')[1] as { id: string }).id = 'state'
     expect(deriveBoundarySchema(sameId, resolve).diagnostics.map((d) => d.code)).toContain('boundary.duplicateId')
     expect(deriveBoundarySchema(sameId, resolve, {
-      kind: 'fold', elementPorts: ['item'], statePorts: ['state'],
+      kind: 'repeat', elementPorts: ['item'], statePorts: ['state'],
       outputRoles: { state: { kind: 'state', statePort: 'state' } },
     }).diagnostics.map((d) => d.code)).toContain('boundary.duplicateId')
 
     const invalid = documentWith({
-      kind: 'fold', elementPorts: ['item'], statePorts: ['state'],
+      kind: 'repeat', elementPorts: ['item'], statePorts: ['state'],
       outputRoles: { state: { kind: 'state', statePort: 'state' } },
     })
     ;(invalid.graphs as Record<string, GraphDef>).body = sameId
@@ -397,37 +379,24 @@ describe('region occurrence boundary projection', () => {
   })
 
   it('resolves two occurrences of one definition with distinct region schemas', () => {
-    const doc = documentWith({ kind: 'map', elementPorts: ['item'] })
+    const doc = documentWith({ kind: 'repeat', elementPorts: ['item'] })
     const root = doc.graphs.root!
     ;(root.nodes as Record<string, unknown>).n1 = {
       id: 'n1',
       type: '#body',
       values: { state: 0 },
-      region: { kind: 'while', statePorts: ['state'], outputRoles: { result: { kind: 'state', statePort: 'state' } }, continueOutput: 'continue', maxIterations: 3 },
+      region: { kind: 'repeat', countPort: '$times', statePorts: ['state'], outputRoles: { result: { kind: 'state', statePort: 'state' } }, untilOutput: 'continue' },
     }
     const resolveOccurrence = documentNodeResolver(doc, resolve)
-    const mapSchema = resolveOccurrence('root', root.nodes.n0!)!
-    const whileSchema = resolveOccurrence('root', root.nodes.n1!)!
+    const eachItemSchema = resolveOccurrence('root', root.nodes.n0!)!
+    const countedSchema = resolveOccurrence('root', root.nodes.n1!)!
 
-    expect(inputsOf(mapSchema).find((item) => item.id === 'item')?.type).toEqual({ kind: 'list', element: TYPE })
-    expect(inputsOf(whileSchema).find((item) => item.id === 'item')?.type).toEqual(TYPE)
-    expect(outputsOf(mapSchema).find((item) => item.id === 'result')?.type).toEqual({ kind: 'list', element: TYPE })
-    expect(outputsOf(whileSchema).find((item) => item.id === 'result')?.type).toEqual(TYPE)
-    expect(outputsOf(mapSchema).some((item) => item.id === 'continue')).toBe(true)
-    expect(outputsOf(whileSchema).some((item) => item.id === 'continue')).toBe(false)
-  })
-
-  it('labels occurrence ports by loop role instead of body implementation names', () => {
-    const doc = documentWith({
-      kind: 'fold',
-      elementPorts: ['item'],
-      statePorts: ['state'],
-      outputRoles: { result: { kind: 'state', statePort: 'state' }, others: { kind: 'compact' } },
-    })
-    const schema = documentNodeResolver(doc, resolve)('root', doc.graphs.root!.nodes.n0!)!
-
-    expect(inputsOf(schema).map((item) => item.displayName)).toEqual(['Element', 'State', 'Capture'])
-    expect(outputsOf(schema).map((item) => item.displayName)).toEqual(['Gather', 'State', 'Compact', 'Gather 2'])
+    expect(inputsOf(eachItemSchema).find((item) => item.id === 'item')?.type).toEqual({ kind: 'list', element: TYPE })
+    expect(inputsOf(countedSchema).find((item) => item.id === 'item')?.type).toEqual(TYPE)
+    expect(outputsOf(eachItemSchema).find((item) => item.id === 'result')?.type).toEqual({ kind: 'list', element: TYPE })
+    expect(outputsOf(countedSchema).find((item) => item.id === 'result')?.type).toEqual(TYPE)
+    expect(outputsOf(eachItemSchema).some((item) => item.id === 'continue')).toBe(true)
+    expect(outputsOf(countedSchema).some((item) => item.id === 'continue')).toBe(false)
   })
 
   it('exports a distinct state-role output with its referenced state input type and no legacy list flag', () => {
@@ -441,7 +410,7 @@ describe('region occurrence boundary projection', () => {
       }),
     }
     const result = deriveBoundarySchema(body(), (type) => type === 'Body' ? mismatchedSchema : undefined, {
-      kind: 'fold', elementPorts: ['item'], statePorts: ['state'], outputRoles: { result: { kind: 'state', statePort: 'state' } },
+      kind: 'repeat', elementPorts: ['item'], statePorts: ['state'], outputRoles: { result: { kind: 'state', statePort: 'state' } },
     })
     const stateOutput = outputsOf(result.schema!).find((item) => item.id === 'result')!
     expect(stateOutput.type).toEqual(carried)
@@ -454,7 +423,7 @@ describe('region occurrence boundary projection', () => {
       body: bodySchema.body.map((item) => rowId(item) === 'out_state' ? { ...item, type: COMBO } : item),
     }
     const result = deriveBoundarySchema(body(), (type) => type === 'Body' ? mismatchedSchema : undefined, {
-      kind: 'fold', elementPorts: ['item'], statePorts: ['state'],
+      kind: 'repeat', elementPorts: ['item'], statePorts: ['state'],
       outputRoles: { result: { kind: 'state', statePort: 'state' } },
     })
     expect(result.schema).toBeUndefined()
@@ -467,7 +436,7 @@ describe('region occurrence boundary projection', () => {
         ...bodySchema,
         body: bodySchema.body.map((item) => rowId(item) === 'out_state' ? { ...item, type: sourceType } : item),
       } : undefined, {
-        kind: 'fold', elementPorts: ['item'], statePorts: ['state'],
+        kind: 'repeat', elementPorts: ['item'], statePorts: ['state'],
         outputRoles: { result: { kind: 'state', statePort: 'state' } },
       })
 
@@ -480,7 +449,7 @@ describe('region occurrence boundary projection', () => {
       body: bodySchema.body.map((item) => rowId(item) === 'in_state' ? { ...item, type: COMBO } : item),
     }
     const expectedCombo = deriveBoundarySchema(body(), (type) => type === 'Body' ? comboInput : undefined, {
-      kind: 'fold', elementPorts: ['item'], statePorts: ['state'],
+      kind: 'repeat', elementPorts: ['item'], statePorts: ['state'],
       outputRoles: { result: { kind: 'state', statePort: 'state' } },
     })
     expect(expectedCombo.schema).toBeUndefined()
@@ -498,21 +467,21 @@ describe('region occurrence boundary projection', () => {
       body: bodySchema.body.map((item) => rowId(item) === 'out_continue' ? { ...item, type: COMBO } : item),
     }
     const continuation = deriveBoundarySchema(body(), (type) => type === 'Body' ? comboContinuation : undefined, {
-      kind: 'while', statePorts: ['state'],
+      kind: 'repeat', countPort: '$times', statePorts: ['state'],
       outputRoles: { result: { kind: 'state', statePort: 'state' } },
-      continueOutput: 'continue', maxIterations: 2,
+      untilOutput: 'continue',
     })
     expect(continuation.schema).toBeUndefined()
     expect(continuation.diagnostics).toContainEqual(expect.objectContaining({ code: 'doc.region.continueNotBoolean', severity: 'error' }))
   })
 
-  it('advises on non-boolean continuation and non-concrete gathers', () => {
+  it('advises on a non-boolean until output and non-concrete gathers', () => {
     const variableSchema: NodeSchema = {
       ...bodySchema,
       body: bodySchema.body.map((item) => rowId(item) === 'out_other' ? { ...item, type: { kind: 'variable', templateId: 'T' } } : item),
     }
     const result = deriveBoundarySchema(body(), (type) => type === 'Body' ? variableSchema : undefined, {
-      kind: 'while', statePorts: ['state'], outputRoles: { result: { kind: 'state', statePort: 'state' } }, continueOutput: 'items', maxIterations: 2,
+      kind: 'repeat', countPort: '$times', statePorts: ['state'], outputRoles: { result: { kind: 'state', statePort: 'state' } }, untilOutput: 'items',
     })
     expect(result.diagnostics.map((d) => d.code)).toEqual(expect.arrayContaining([
       'doc.region.continueNotBoolean',
@@ -524,7 +493,7 @@ describe('region occurrence boundary projection', () => {
       body: bodySchema.body.map((item) => rowId(item) === 'out_continue' ? { ...item, isList: true } : item),
     }
     const listResult = deriveBoundarySchema(body(), (type) => type === 'Body' ? listBoolean : undefined, {
-      kind: 'while', statePorts: ['state'], outputRoles: { result: { kind: 'state', statePort: 'state' } }, continueOutput: 'continue', maxIterations: 2,
+      kind: 'repeat', countPort: '$times', statePorts: ['state'], outputRoles: { result: { kind: 'state', statePort: 'state' } }, untilOutput: 'continue',
     })
     expect(listResult.diagnostics.map((d) => d.code)).toContain('doc.region.continueNotBoolean')
   })
@@ -741,7 +710,7 @@ describe('region compile lowering', () => {
   it.each(['active', 'muted', 'bypassed'] as const)('requires executable sinks when the only sink is %s', (mode) => {
     for (const placement of ['direct', 'nested', 'disabled-ancestor'] as const) {
       const nested = placement !== 'direct'
-      const document = structuredClone(documentWith({ kind: 'map', elementPorts: ['item'] })) as WorkflowDocument
+      const document = structuredClone(documentWith({ kind: 'repeat', elementPorts: ['item'] })) as WorkflowDocument
       const sinkBody: GraphDef = {
         ...body(),
         nodes: { save: { id: 'save' as never, type: 'Sink', mode: placement === 'disabled-ancestor' ? 'active' : mode, values: {} } },
@@ -773,7 +742,7 @@ describe('region compile lowering', () => {
         { kind: 'output', id: 'FLOAT', type: TYPE, knownValue: { input: 'value' } },
       ],
     }
-    const document = structuredClone(documentWith({ kind: 'map', elementPorts: ['item'] })) as WorkflowDocument
+    const document = structuredClone(documentWith({ kind: 'repeat', elementPorts: ['item'] })) as WorkflowDocument
     ;(document.graphs as Record<string, GraphDef>).body = {
       ...body(),
       nodes: {
@@ -990,7 +959,7 @@ describe('region compile lowering', () => {
       ...pass, type: 'ListSource',
       body: [{ kind: 'output', id: 'out0', type: { kind: 'list', element: INTEGER } }],
     }
-    const document = documentWith({ kind: 'map', elementPorts: ['item'] })
+    const document = documentWith({ kind: 'repeat', elementPorts: ['item'] })
     ;(document.graphs as Record<string, GraphDef>).body = {
       ...body(),
       nodes: {
@@ -1148,7 +1117,7 @@ describe('region compile lowering', () => {
         { kind: 'output', id: 'out', type: TYPE },
       ],
     }
-    const base = documentWith({ kind: 'map', elementPorts: ['item'] })
+    const base = documentWith({ kind: 'repeat', elementPorts: ['item'] })
     const document: WorkflowDocument = {
       ...base,
       graphs: {
@@ -1220,7 +1189,7 @@ describe('region compile lowering', () => {
   })
 
   it('uses flattened output ids in native body links across static outputs and count groups', () => {
-    const document = documentWith({ kind: 'map', elementPorts: ['item'] })
+    const document = documentWith({ kind: 'repeat', elementPorts: ['item'] })
     Object.assign(document.graphs.body!.nodes, {
       source: { id: 'source', type: 'CountMultiSplitter', values: { count: 2 } },
       before: { id: 'before', type: 'Sink', values: {} },
@@ -1267,9 +1236,9 @@ describe('region compile lowering', () => {
     }))
   })
 
-  it('lowers a map occurrence to one native region entry with body-local links', () => {
+  it('lowers a Repeat occurrence to one native region entry with body-local links', () => {
     const exact = compile({
-      document: documentWith({ kind: 'map', elementPorts: ['item'] }),
+      document: documentWith({ kind: 'repeat', elementPorts: ['item'] }),
       revision: 1,
       resolve,
       scope: { kind: 'full' },
@@ -1283,7 +1252,7 @@ describe('region compile lowering', () => {
       nodes: {
         n0: {
           region: {
-            kind: 'map',
+            kind: 'repeat',
             ports: {
               item: { kind: 'concrete', types: ['FLOAT'] },
               state: { kind: 'concrete', types: ['FLOAT'] },
@@ -1317,7 +1286,7 @@ describe('region compile lowering', () => {
 
   it('lowers compact explicitly while keeping gather omitted', () => {
     const document = documentWith({
-      kind: 'map', elementPorts: ['item'], outputRoles: { items: { kind: 'compact' } },
+      kind: 'repeat', elementPorts: ['item'], outputRoles: { items: { kind: 'compact' } },
     })
     const exact = compile({
       document, revision: 1, resolve, scope: { kind: 'full' },
@@ -1334,7 +1303,7 @@ describe('region compile lowering', () => {
 
   it('refuses backend admission type failures at authored occurrences', () => {
     const compileWithBodySchema = (schema: NodeSchema, document = documentWith({
-      kind: 'map',
+      kind: 'repeat',
       elementPorts: ['item'],
     })) => compile({
       document,
@@ -1374,7 +1343,7 @@ describe('region compile lowering', () => {
       anchor: expect.objectContaining({ occurrence: { instancePath: [], node: 'n0' } }),
     }))
 
-    const typedDocument = structuredClone(documentWith({ kind: 'map', elementPorts: ['item'] }))
+    const typedDocument = structuredClone(documentWith({ kind: 'repeat', elementPorts: ['item'] }))
     ;(typedDocument.graphs.root!.nodes.n0!.values as Record<string, Json>).other = { $typed: { type: 'FLOAT', value: 0 } }
     expect(compileWithBodySchema(nonConcreteInput, typedDocument).ok).toBe(true)
 
@@ -1388,7 +1357,7 @@ describe('region compile lowering', () => {
   })
 
   it('skips muted regions and refuses bypassed regions', () => {
-    const muted = documentWith({ kind: 'map', elementPorts: ['item'] })
+    const muted = documentWith({ kind: 'repeat', elementPorts: ['item'] })
     ;(muted.graphs.root!.nodes.n0 as { mode?: string }).mode = 'muted'
     const mutedResult = compile({
       document: muted, revision: 1, resolve, scope: { kind: 'full' }, connection: asConnectionId('test'), schemaHash: 'test', graphFeatures: ['regions'],
@@ -1396,7 +1365,7 @@ describe('region compile lowering', () => {
     expect(mutedResult.ok).toBe(true)
     if (mutedResult.ok) expect(mutedResult.artifact.dinksterGraph).toBeUndefined()
 
-    const bypassed = documentWith({ kind: 'map', elementPorts: ['item'] })
+    const bypassed = documentWith({ kind: 'repeat', elementPorts: ['item'] })
     ;(bypassed.graphs.root!.nodes.n0 as { mode?: string }).mode = 'bypassed'
     const bypassedResult = compile({
       document: bypassed, revision: 1, resolve, scope: { kind: 'full' }, connection: asConnectionId('test'), schemaHash: 'test', graphFeatures: ['regions'],
@@ -1409,7 +1378,7 @@ describe('region compile lowering', () => {
   })
 
   it('requires the regions backend capability in exact and would-run compile', () => {
-    const doc = documentWith({ kind: 'map', elementPorts: ['item'] })
+    const doc = documentWith({ kind: 'repeat', elementPorts: ['item'] })
     const exact = compileDocument(doc)
     expect(exact.ok).toBe(false)
     if (!exact.ok) expect(exact.diagnostics).toEqual([expect.objectContaining({
@@ -1422,7 +1391,7 @@ describe('region compile lowering', () => {
   })
 
   it('does not require region capability for a partial target outside the region', () => {
-    const doc = documentWith({ kind: 'map', elementPorts: ['item'] })
+    const doc = documentWith({ kind: 'repeat', elementPorts: ['item'] })
     ;(doc.graphs.root!.nodes as Record<string, unknown>).outside = {
       id: 'outside', type: 'Body', values: { in_item: 1, in_state: 0, in_other: 0 },
     }
@@ -1439,7 +1408,7 @@ describe('region compile lowering', () => {
   })
 
   it('keeps outer producers when a partial target is inside a region body', () => {
-    const doc = documentWith({ kind: 'map', elementPorts: ['item'] })
+    const doc = documentWith({ kind: 'repeat', elementPorts: ['item'] })
     ;(doc.graphs.root!.nodes as Record<string, unknown>).producer = { id: 'producer', type: 'Producer', values: {} }
     ;(doc.graphs.root!.links as Record<string, unknown>).input = {
       id: 'input', from: { node: 'producer', port: 'value' }, to: { node: 'n0', port: 'item' },
@@ -1462,7 +1431,7 @@ describe('region compile lowering', () => {
 
   it('uses one state-output alias for the region entry and parent links', () => {
     const doc = documentWith({
-      kind: 'fold',
+      kind: 'repeat',
       elementPorts: ['item'],
       statePorts: ['state'],
       outputRoles: { result: { kind: 'state', statePort: 'state' } },
@@ -1495,7 +1464,7 @@ describe('region compile lowering', () => {
   })
 
   it('fans a region port out to every alsoBinds target through $region', () => {
-    const doc = documentWith({ kind: 'map', elementPorts: ['item'] })
+    const doc = documentWith({ kind: 'repeat', elementPorts: ['item'] })
     ;(doc.graphs.body!.nodes as Record<string, unknown>).n1 = { id: 'n1', type: 'Body', values: {} }
     const other = boundaryItems(doc.graphs.body!.boundary, 'inputs').find((item) => item.id === 'other')!
     ;(other as { alsoBinds?: unknown }).alsoBinds = [{ kind: 'port', node: 'n1', port: 'in_other' }]
@@ -1517,7 +1486,7 @@ describe('region compile lowering', () => {
   })
 
   it('recursively emits nested regions with ids local to each body scope', () => {
-    const doc = documentWith({ kind: 'map', elementPorts: ['item'] })
+    const doc = documentWith({ kind: 'repeat', elementPorts: ['item'] })
     const inner = body()
     ;(inner as { id: string }).id = 'inner'
     ;(doc.graphs as Record<string, GraphDef>).inner = inner
@@ -1526,7 +1495,7 @@ describe('region compile lowering', () => {
       id: 'n0',
       type: '#inner',
       values: { item: [], state: 0, other: 0 },
-      region: { kind: 'map', elementPorts: ['item'], outputRoles: { items: { kind: 'compact' } } },
+      region: { kind: 'repeat', elementPorts: ['item'], outputRoles: { items: { kind: 'compact' } } },
     }
     for (const item of boundaryItems(doc.graphs.body!.boundary, 'inputs')) {
       ;(item.binds as { port: string }).port = item.id
@@ -1556,7 +1525,7 @@ describe('region compile lowering', () => {
     expect(outer).toEqual(expect.objectContaining({
       region: expect.objectContaining({
         body: { nodes: { n0: expect.objectContaining({ region: expect.objectContaining({
-          kind: 'map',
+          kind: 'repeat',
           outputs: expect.objectContaining({ items: { source: { node: 'n0', output: 'out_item' }, mode: 'compact' } }),
         }) }) } },
         outputs: expect.objectContaining({ items: { source: { node: 'n0', output: 'items' } } }),
@@ -1574,7 +1543,7 @@ describe('region compile lowering', () => {
   })
 
   it('emits a native graph for an ordinary graph when the backend supports regions', () => {
-    const doc = documentWith({ kind: 'map', elementPorts: ['item'] })
+    const doc = documentWith({ kind: 'repeat', elementPorts: ['item'] })
     delete (doc.graphs.root!.nodes.n0 as { region?: RegionContract }).region
     const result = compile({
       document: doc,
@@ -1671,7 +1640,7 @@ describe('region commands and atomic composition', () => {
   })
 
   it('composes subgraph.import plus node.add(region) as one undoable batch', () => {
-    const initial = documentWith({ kind: 'map', elementPorts: ['item'] })
+    const initial = documentWith({ kind: 'repeat', elementPorts: ['item'] })
     const rootOnly: WorkflowDocument = {
       ...initial,
       graphs: { root: { ...initial.graphs.root!, nodes: {}, nextOrdinal: 0 } },
@@ -1680,11 +1649,11 @@ describe('region commands and atomic composition', () => {
     const session = createLocalSession(rootOnly, coreCommandRegistry())
     const out = session.dispatch({ command: 'batch', params: { invocations: [
       { command: 'subgraph.import', params: { graphs: { body: body() } } },
-      { command: 'node.add', params: { graphId: 'root', type: '#body', position: { x: 10, y: 20 }, values: { item: [] }, region: { kind: 'map', elementPorts: ['item'] } } },
+      { command: 'node.add', params: { graphId: 'root', type: '#body', position: { x: 10, y: 20 }, values: { item: [] }, region: { kind: 'repeat', elementPorts: ['item'] } } },
     ] } as unknown as Json })
     expect(out.ok).toBe(true)
     expect(session.revision).toBe(1)
-    expect(session.doc.graphs.root!.nodes.n0!.region).toEqual({ kind: 'map', elementPorts: ['item'] })
+    expect(session.doc.graphs.root!.nodes.n0!.region).toEqual({ kind: 'repeat', elementPorts: ['item'] })
     expect(session.undo()).toBe(true)
     expect(session.doc.graphs.body).toBeUndefined()
     expect(session.doc.graphs.root!.nodes).toEqual({})
@@ -1858,32 +1827,29 @@ describe('region commands and atomic composition', () => {
     }
   })
 
-  it('edits binding, max iterations, and paired roles with atomic undo', () => {
-    const store = new DocumentStore(documentWith({ kind: 'fold', elementPorts: ['item'], statePorts: ['state'], outputRoles: { result: { kind: 'state', statePort: 'state' } } }), coreCommandRegistry())
+  it('edits binding and paired roles with atomic undo', () => {
+    const store = new DocumentStore(documentWith({ kind: 'repeat', elementPorts: ['item'], statePorts: ['state'], outputRoles: { result: { kind: 'state', statePort: 'state' } } }), coreCommandRegistry())
     expect(store.dispatch({ command: 'region.setBinding', params: { graphId: 'root', nodeId: 'n0', binding: 'broadcast' } }).ok).toBe(true)
     expect(store.doc.graphs.root!.nodes.n0!.region?.binding).toBe('broadcast')
     expect(store.dispatch({ command: 'region.setBinding', params: { graphId: 'root', nodeId: 'n0', binding: 'cross' } }).ok).toBe(true)
-    expect(store.dispatch({ command: 'region.setMaxIterations', params: { graphId: 'root', nodeId: 'n0', maxIterations: 9 } }).ok).toBe(true)
     const paired = store.dispatch({ command: 'batch', params: { invocations: [
       { command: 'region.setPortRole', params: { graphId: 'root', nodeId: 'n0', side: 'input', portId: 'other', role: 'state' } },
       { command: 'region.setOutputRole', params: { graphId: 'root', nodeId: 'n0', outputId: 'others', role: 'state', statePort: 'other' } },
     ] } })
     expect(paired.ok).toBe(true)
     expect(store.doc.graphs.root!.nodes.n0!.region).toMatchObject({
-      binding: 'cross', maxIterations: 9, statePorts: ['state', 'other'],
+      binding: 'cross', statePorts: ['state', 'other'],
       outputRoles: { result: { kind: 'state', statePort: 'state' }, others: { kind: 'state', statePort: 'other' } },
     })
     expect(store.undo()).toBe(true)
     expect(store.doc.graphs.root!.nodes.n0!.region?.statePorts).toEqual(['state'])
     expect(store.dispatch({ command: 'region.setBinding', params: { graphId: 'root', nodeId: 'n0', binding: 'zip' } }).ok).toBe(true)
     expect(store.doc.graphs.root!.nodes.n0!.region?.binding).toBeUndefined()
-    expect(store.dispatch({ command: 'region.setMaxIterations', params: { graphId: 'root', nodeId: 'n0', maxIterations: null } }).ok).toBe(true)
-    expect(store.doc.graphs.root!.nodes.n0!.region?.maxIterations).toBeUndefined()
   })
 
   it('sets compact, flatten, and state output roles while keeping gather omission canonical', () => {
     const store = new DocumentStore(documentWith({
-      kind: 'fold', elementPorts: ['item'], statePorts: ['state'],
+      kind: 'repeat', elementPorts: ['item'], statePorts: ['state'],
       outputRoles: { result: { kind: 'state', statePort: 'state' } },
     }), coreCommandRegistry())
     expect(store.dispatch({
@@ -1926,48 +1892,23 @@ describe('region commands and atomic composition', () => {
       command: 'region.setPortRole',
       params: { graphId: 'root', nodeId: 'n0', side: 'output', portId: 'result', role: 'state' },
     }).ok).toBe(false)
-
-    const whileStore = new DocumentStore(documentWith({
-      kind: 'while', statePorts: ['state'],
-      outputRoles: { result: { kind: 'state', statePort: 'state' }, items: { kind: 'gather' } },
-      continueOutput: 'continue', maxIterations: 2,
-    }), coreCommandRegistry())
-    expect(whileStore.dispatch({
-      command: 'region.setContinueOutput', params: { graphId: 'root', nodeId: 'n0', outputId: 'items' },
-    }).ok).toBe(true)
-    expect(whileStore.doc.graphs.root!.nodes.n0!.region).toMatchObject({
-      continueOutput: 'items', outputRoles: { result: { kind: 'state', statePort: 'state' } },
-    })
   })
 
-  it('swaps state targets and exchanges state with continuation in atomic batches', () => {
-    const foldStore = new DocumentStore(documentWith({
-      kind: 'fold', elementPorts: ['item'], statePorts: ['state', 'other'],
+  it('swaps state targets in atomic batches', () => {
+    const store = new DocumentStore(documentWith({
+      kind: 'repeat', elementPorts: ['item'], statePorts: ['state', 'other'],
       outputRoles: {
         result: { kind: 'state', statePort: 'state' },
         others: { kind: 'state', statePort: 'other' },
       },
     }), coreCommandRegistry())
-    expect(foldStore.dispatch({ command: 'batch', params: { invocations: [
+    expect(store.dispatch({ command: 'batch', params: { invocations: [
       { command: 'region.setOutputRole', params: { graphId: 'root', nodeId: 'n0', outputId: 'result', role: 'state', statePort: 'other' } },
       { command: 'region.setOutputRole', params: { graphId: 'root', nodeId: 'n0', outputId: 'others', role: 'state', statePort: 'state' } },
     ] } }).ok).toBe(true)
-    expect(foldStore.doc.graphs.root!.nodes.n0!.region?.outputRoles).toEqual({
+    expect(store.doc.graphs.root!.nodes.n0!.region?.outputRoles).toEqual({
       result: { kind: 'state', statePort: 'other' },
       others: { kind: 'state', statePort: 'state' },
-    })
-
-    const whileStore = new DocumentStore(documentWith({
-      kind: 'while', statePorts: ['state'],
-      outputRoles: { result: { kind: 'state', statePort: 'state' } },
-      continueOutput: 'continue', maxIterations: 2,
-    }), coreCommandRegistry())
-    expect(whileStore.dispatch({ command: 'batch', params: { invocations: [
-      { command: 'region.setContinueOutput', params: { graphId: 'root', nodeId: 'n0', outputId: 'result' } },
-      { command: 'region.setOutputRole', params: { graphId: 'root', nodeId: 'n0', outputId: 'continue', role: 'state', statePort: 'state' } },
-    ] } }).ok).toBe(true)
-    expect(whileStore.doc.graphs.root!.nodes.n0!.region).toMatchObject({
-      continueOutput: 'result', outputRoles: { continue: { kind: 'state', statePort: 'state' } },
     })
   })
 

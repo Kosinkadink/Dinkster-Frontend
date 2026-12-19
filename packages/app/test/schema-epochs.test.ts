@@ -84,60 +84,6 @@ describe('schema_changed epoch invalidation', () => {
     }
   })
 
-  it('keeps the catalog unavailable when legacy registration fails and resumes on refresh', async () => {
-    const source = JSON.stringify({ v: 1, projects: [{ id: 'p-film', name: 'Film', createdAt: 17 }] })
-    const data = new Map([['dinkster.projects', source]])
-    vi.stubGlobal('localStorage', {
-      getItem: (key: string) => data.get(key) ?? null,
-      removeItem: (key: string) => { data.delete(key) },
-    })
-    try {
-      const register = vi.spyOn(nativeConnection(), 'registerProject').mockRejectedValue(new Error('registration unavailable'))
-      vi.spyOn(nativeConnection(), 'fetchSchemas').mockResolvedValue(reg(backend, 2))
-      await app.refreshBackendSchemas(backend)
-      expect(backend.registry.get()).toBeUndefined()
-      expect(backend.schemaState.get()).toMatchObject({ status: 'error', message: 'registration unavailable' })
-      expect(data.get('dinkster.projects')).toBe(source)
-      register.mockImplementation(async (id, name) => ({ id, name, created: '2026-11-18T12:34:56Z', revision: 1, deleted: false }))
-      await app.refreshBackendSchemas(backend)
-      expect(backend.registry.get()?.epoch).toBe(2)
-      expect(data.has('dinkster.projects')).toBe(false)
-    } finally {
-      app.dispose()
-      vi.unstubAllGlobals()
-      vi.restoreAllMocks()
-    }
-  })
-
-  it('registers browser projects on connection without removing device drafts', async () => {
-    const source = JSON.stringify({ v: 1, projects: [{ id: 'p-film', name: 'Film', createdAt: 17 }] })
-    const data = new Map([['dinkster.projects', source], ['dinkster.p.p-film.openTabs', 'device draft']])
-    const registered = new Map<string, string>()
-    vi.stubGlobal('localStorage', {
-      getItem: (key: string) => data.get(key) ?? null,
-      setItem: (key: string, value: string) => { data.set(key, value) },
-      removeItem: (key: string) => { data.delete(key) },
-    })
-    try {
-      vi.spyOn(nativeConnection(), 'registerProject').mockImplementation(async (id, name) => {
-        registered.set(id, name)
-        return { id, name, created: '2026-11-18T12:34:56Z', revision: 1, deleted: false }
-      })
-      vi.spyOn(nativeConnection(), 'fetchSchemas').mockImplementation(async () => {
-        if (registered.get('p-film') !== 'Film') throw new Error('Project must be registered before its catalog is requested')
-        return reg(backend, 2)
-      })
-      ;(backend.connection.status as unknown as { set(value: string): void }).set('connected')
-      await vi.waitFor(() => expect(backend.registry.get()?.epoch).toBe(2))
-      expect(registered.get('p-film')).toBe('Film')
-      expect(data.has('dinkster.projects')).toBe(false)
-      expect(data.get('dinkster.p.p-film.openTabs')).toBe('device draft')
-    } finally {
-      app.dispose()
-      vi.unstubAllGlobals()
-    }
-  })
-
   it.each(['schema_changed', 'reconnect'])('publishes schemas after %s while advisory metadata is held', async (event) => {
     backend.registry.set(reg(backend, 1))
     let resolve!: (records: readonly ComfyTranslation[]) => void
@@ -177,7 +123,8 @@ describe('schema_changed epoch invalidation', () => {
     if (!available) {
       expect(document.graphs.g0!.nodes.n1!.ext!['importer.rawWidgetValues']).toEqual(['retained during outage'])
       const warning = app.problems.get().find((entry) => entry.code === 'import.registry.unreachable')!
-      expect(warning.message).toContain('StringLength')
+      expect(warning.message).toBe('The node catalog could not be reached.')
+      expect(warning.data?.detail).toContain('StringLength')
       expect(warning.message).not.toContain('node 1')
       expect(warning.data?.sourceNodeId).toBe(1)
       expect(app.activeTab()!.store.dispatch({ command: 'node.setTitle', params: { graphId: 'g0', nodeId: 'n1', title: 'Still editable' } }).ok).toBe(true)
@@ -480,7 +427,7 @@ describe('reconnect capability invalidation', () => {
     expect(backend.registry.get()?.extensionSnapshotPair).toBeUndefined()
     expect(connection.currentRegistry?.extensionSnapshotPair).toBeUndefined()
     expect(backend.schemaState.get().status).toBe('error')
-    expect(backend.schemaState.get()).toMatchObject({ status: 'error', message: 'HTTP 409: project needs are unavailable' })
+    expect(backend.schemaState.get()).toMatchObject({ status: 'error', failure: { key: 'catalog.nodesUnavailable', cause: new Error('HTTP 409: project needs are unavailable') } })
     expect(backendConnectionStatus(backend)).toBe('connected')
     setStatus('disconnected')
     expect(backendConnectionStatus(backend)).toBe('disconnected')
@@ -597,6 +544,38 @@ describe('composition narration and pack failures', () => {
     expect(fetch).toHaveBeenCalledTimes(3)
   })
 
+  it('requests the node table once at composition_complete across ten schema_changed messages during startup composition', async () => {
+    const held = reg(backend, 11)
+    backend.registry.set(held)
+    backend.schemaState.set({ status: 'ready' })
+    const states: string[] = []
+    const unsub = backend.schemaState.subscribe((state) => states.push(state.status))
+    const fetchSpy = vi.spyOn(backend.connection, 'fetchSchemas').mockResolvedValue(reg(backend, 11))
+    try {
+      backend.supervisor.set({
+        protocol: 1,
+        state: 'ready',
+        progress: { done: 0, total: 10, phase: 'packs' },
+      })
+      ;(backend.connection.status as unknown as { set(value: string): void }).set('connected')
+      for (let done = 1; done <= 10; done += 1) {
+        push(backend, { type: 'schema_changed', epoch: done + 1 })
+        push(backend, { type: 'composition_progress', done, total: 10, phase: 'packs' })
+        await flush()
+      }
+      expect(fetchSpy).not.toHaveBeenCalled()
+      expect(states).not.toContain('loading')
+      push(backend, { type: 'composition_complete', epoch: 11 })
+      await vi.waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(1))
+      await flush()
+      expect(fetchSpy).toHaveBeenCalledTimes(1)
+      expect(backend.registry.get()?.epoch).toBe(11)
+      expect(states).not.toContain('loading')
+    } finally {
+      unsub()
+    }
+  })
+
   it('publishes the completed catalog when composition finishes during a partial catalog read', async () => {
     backend.registry.set(reg(backend, 1))
     let rejectPartial!: (error: Error) => void
@@ -623,7 +602,7 @@ describe('composition narration and pack failures', () => {
     expect(log).toMatchObject({ severity: 'warn', source: 'Native' })
     const problem = app.problems.get().find((p) => p.code === 'schema.packFailed')
     expect(problem?.message).toContain('vhs.video')
-    expect(problem?.message).toContain('boom')
+    expect(problem?.data?.detail).toBe('boom')
   })
 
   it('reconstructs a missed pack failure during a schema load', async () => {
@@ -642,7 +621,8 @@ describe('composition narration and pack failures', () => {
 
     expect(app.problems.get()).toContainEqual(expect.objectContaining({
       code: 'schema.packFailed',
-      message: '[Native] pack "dinkster-nodes-generation" failed to load: schema-only nodes have no provider',
+      message: '[Native] Pack "dinkster-nodes-generation" could not be loaded.',
+      data: expect.objectContaining({ detail: 'schema-only nodes have no provider' }),
     }))
   })
 
@@ -654,7 +634,7 @@ describe('composition narration and pack failures', () => {
       compatSkips: [],
       packInferenceUnavailable: [],
     })
-    app.reportProblems(GLOBAL_PROBLEMS_OWNER, [
+    app.problems.report(GLOBAL_PROBLEMS_OWNER, [
       { severity: 'error', origin: 'schema', code: 'other.problem', message: 'keep me' },
     ])
     push(backend, { type: 'pack_failed', pack: 'bad.pack', error: 'boom' })

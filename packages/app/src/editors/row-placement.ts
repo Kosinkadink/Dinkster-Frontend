@@ -1,4 +1,4 @@
-import { createSignal, onCleanup, type Accessor } from 'solid-js'
+import { createEffect, createSignal, onCleanup, type Accessor } from 'solid-js'
 import { canvasSideLayout, type CanvasBox, type CanvasSideLayout, type CanvasSideSize } from '@dinkster/ui'
 
 /** A row's field box on the canvas, in world coordinates. */
@@ -13,6 +13,22 @@ export interface RowBox {
   readonly nodeRight?: number
   /** Ends of the horizontal line that can join a side part without crossing another cell. */
   readonly sideEdges?: { readonly left: boolean; readonly right: boolean }
+}
+
+/** Keep an in-row control's pending and problem state in its DOM semantics. */
+export function bindRowProblem(control: () => HTMLInputElement | HTMLTextAreaElement | undefined, pending: () => boolean, problem: () => string | undefined, problemId: string): void {
+  createEffect(() => { const input = control(); if (input !== undefined) input.readOnly = pending() })
+  createEffect(() => {
+    const input = control()
+    if (input === undefined) return
+    if (problem() === undefined) {
+      input.removeAttribute('aria-invalid')
+      input.removeAttribute('aria-errormessage')
+    } else {
+      input.setAttribute('aria-invalid', 'true')
+      input.setAttribute('aria-errormessage', problemId)
+    }
+  })
 }
 
 export interface RowPlacement extends CanvasSideLayout {

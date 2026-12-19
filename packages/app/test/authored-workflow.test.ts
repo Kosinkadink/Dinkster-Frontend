@@ -1,6 +1,6 @@
 import { prepareWorkflowApp } from './fixtures/workflow-app.js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { asNodeId, boundaryItems, documentResolver, resolveImportedNodePacks } from '@dinkster/core'
+import { asNodeId, boundaryItems, documentResolver, resolveImportedNodePacks, builtInWidgetLooks } from '@dinkster/core'
 import { buildScene, CanvasRenderer, defaultTokens } from '@dinkster/canvas'
 import type { CommandOutcome, DinksterNodesPayload, NodeSchema, WorkflowDocument } from '@dinkster/core'
 import { buildDinksterRegistry } from '@dinkster/client'
@@ -290,7 +290,7 @@ describe('authored workflows on a native backend', () => {
     expect(positions.n4!.position).toEqual({ x: obstacles ? 350 : 1500, y: 800 })
     const imported = buildScene({ document, graphId: 'g0', resolve: app.registryForTab(app.activeTab()!)!.resolve,
       tokens: defaultTokens, measure: (text) => text.length * 6,
-      widgetMeasure: () => ({ viewId: 'core.line', rows: 1 }) })
+      widgetMeasure: Object.assign(() => ({ viewId: 'core.line', rows: 1 }), { representations: builtInWidgetLooks }) })
     const scene = CanvasRenderer.sceneWithBodyRegions(imported, undefined, defaultTokens,
       Object.fromEntries(imported.nodes.filter((node) => node.node.type === 'TallHelper' || node.previewCapable).map((node) =>
         [node.id, { image: {} as CanvasImageSource, width: 320, height: 240 }])))
@@ -320,11 +320,11 @@ describe('authored workflows on a native backend', () => {
         helper.y >= other.y + other.layout.height || helper.y + helper.layout.height <= other.y).toBe(true)
     }
     const store = app.activeTab()!.store
-    expect(app.undoAdjustments(app.activeTab()!.id)).toBe(true)
+    expect(app.adjustments.undoAdjustments(app.activeTab()!.id)).toBe(true)
     expect(store.doc.graphs.g0!.nodes.n1!.type).toBe(chained ? 'ChainedRecipe' : 'OldRecipe')
     expect(store.doc.graphs.g0!.nodes['n1:tall']).toBeUndefined()
     expect(store.doc.graphs.g0!.nodes['n1:next']).toBeUndefined()
-    expect(app.redoAdjustments(app.activeTab()!.id)).toBe(true)
+    expect(app.adjustments.redoAdjustments(app.activeTab()!.id)).toBe(true)
     expect(store.doc).toEqual(document)
   })
 
@@ -346,7 +346,7 @@ describe('authored workflows on a native backend', () => {
     const document = tab.store.doc
     const scene = buildScene({ document, graphId: 'g0', resolve: app.registryForTab(tab)!.resolve,
       tokens: defaultTokens, measure: (text) => text.length * 6,
-      widgetMeasure: () => ({ viewId: 'core.line', rows: 1 }) })
+      widgetMeasure: Object.assign(() => ({ viewId: 'core.line', rows: 1 }), { representations: builtInWidgetLooks }) })
     const replacement = scene.nodes.find((node) => node.id === 'n1')!
     expect(replacement.node.type).toBe('TallReplacement')
     expect(replacement.layout.height).toBeGreaterThan(125)
@@ -355,14 +355,14 @@ describe('authored workflows on a native backend', () => {
         replacement.y >= other.y + other.layout.height || replacement.y + replacement.layout.height <= other.y).toBe(true)
     expect(document.view.graphs.g0!.nodes.n2!.position).toEqual({ x: 70, y: 250 })
     expect(document.view.graphs.g0!.nodes.n3!.position).toEqual({ x: 1400, y: 125 })
-    expect(app.undoAdjustments(tab.id)).toBe(true)
+    expect(app.adjustments.undoAdjustments(tab.id)).toBe(true)
     expect(tab.store.doc.graphs.g0!.nodes.n1!.type).toBe('OldShortNode')
     expect(tab.store.doc.view.graphs.g0!.nodes.n1!.position).toEqual({ x: 70, y: 125 })
-    expect(app.redoAdjustments(tab.id)).toBe(true)
+    expect(app.adjustments.redoAdjustments(tab.id)).toBe(true)
     expect(tab.store.doc).toEqual(document)
     const moved = { x: 370, y: 2000 }
     expect(tab.store.dispatch({ command: 'node.move', params: { graphId: 'g0', positions: { n1: moved } } }).ok).toBe(true)
-    expect(app.undoAdjustments(tab.id)).toBe(true)
+    expect(app.adjustments.undoAdjustments(tab.id)).toBe(true)
     expect(tab.store.doc.graphs.g0!.nodes.n1!.type).toBe('OldShortNode')
     expect(tab.store.doc.view.graphs.g0!.nodes.n1!.position).toEqual(moved)
   })
@@ -371,7 +371,7 @@ describe('authored workflows on a native backend', () => {
     const backend = app.backends.get()[0]!
     const type = 'dinkster.text.string_length'
     backend.registry.set(buildDinksterRegistry(backend.id, {
-      schemaVersion: 2,
+      dinkster: { version: 'test', schemaWire: 2 },
       nodes: { [type]: {
         schemaVersion: 2, nodeType: type, displayName: 'Text Length',
         body: [
@@ -401,11 +401,11 @@ describe('authored workflows on a native backend', () => {
     ])
     expect(resolveImportedNodePacks(tab.store.doc, backend.registry.get()!.resolve).map(({ status }) => status)).toEqual(['installed', 'unknown'])
     const normalized = tab.store.doc
-    expect(app.adjustmentNotices.get().get(tab.id)!.adjustments.map((entry) => entry.anchor?.occurrence?.node)).toEqual(['n1'])
-    expect(app.undoAdjustments(tab.id)).toBe(true)
+    expect(app.adjustments.adjustmentNotices.get().get(tab.id)!.adjustments.map((entry) => entry.anchor?.occurrence?.node)).toEqual(['n1'])
+    expect(app.adjustments.undoAdjustments(tab.id)).toBe(true)
     expect(tab.store.doc.graphs.g0!.nodes.n1).toMatchObject({ type: 'StringLength', values: { string: 'Specific preserved text' } })
     expect(tab.store.doc.graphs.g0!.links).toEqual(graph.links)
-    expect(app.redoAdjustments(tab.id)).toBe(true)
+    expect(app.adjustments.redoAdjustments(tab.id)).toBe(true)
     expect(tab.store.doc).toEqual(normalized)
     expect(tab.store.dispatch({ command: 'node.setTitle', params: { graphId: 'g0', nodeId: 'n2', title: 'Still editable' } }).ok).toBe(true)
   })
@@ -441,7 +441,7 @@ describe('authored workflows on a native backend', () => {
   it('resolves promoted instance assets without replacing sibling overrides or definition defaults', async () => {
     const backend = app.backends.get()[0]!
     backend.registry.set(buildDinksterRegistry(backend.id, {
-      schemaVersion: 2,
+      dinkster: { version: 'test', schemaWire: 2 },
       nodes: { ModelFile: { outputNode: true, body: [
         { kind: 'input', id: 'file', type: { kind: 'concrete', types: ['ASSET'] }, required: true,
           widget: { type: 'ASSET', accept: [] } },
@@ -488,7 +488,7 @@ describe('authored workflows on a native backend', () => {
   it.each(['accepted', 'refused', 'closed', 'replaced'])('awaits asset autoresolution before provenance and one leftover-file toast: %s', async (completion) => {
     const backend = app.backends.get()[0]!
     backend.registry.set(buildDinksterRegistry(backend.id, {
-      schemaVersion: 2,
+      dinkster: { version: 'test', schemaWire: 2 },
       nodes: { AssetLoader: { body: [
         { kind: 'input', id: 'file', type: { kind: 'concrete', types: ['ASSET'] }, widget: { type: 'ASSET', accept: [] } },
       ] } },

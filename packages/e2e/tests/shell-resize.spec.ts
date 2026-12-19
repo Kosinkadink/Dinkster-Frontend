@@ -2,7 +2,7 @@ import { expect, nativeTest as test, mockProjectPacks, setShellRegion } from './
 
 test('opening and resizing panels preserves their neighbours and restores sizes when room returns', async ({ page }, info) => {
   await page.route('**/api/**', (route) => route.fulfill({ status: 404 }))
-  await page.route('**/api/mounts', (route) => route.fulfill({ json: { mounts: [] } }))
+  await page.route('**/api/mounts', (route) => route.fulfill({ json: { mountChangesAllowed: false, mounts: [] } }))
   await page.route('**/api/assets/catalog*', (route) => route.fulfill({ json: { assets: [] } }))
   await page.route('**/api/docs?*', (route) => route.fulfill({ json: { docs: [] } }))
   await mockProjectPacks(page)
@@ -11,6 +11,8 @@ test('opening and resizing panels preserves their neighbours and restores sizes 
   } }))
   await page.route('/supervisor/**', (route) => route.fulfill({ status: 404 }))
   await page.routeWebSocket('**/api/events?*', () => {})
+  // Opening a side panel slides its content in; widths read mid-slide are off by a float step.
+  await page.emulateMedia({ reducedMotion: 'reduce' })
   await page.goto('/')
   await expect(page.getByTestId('queue-button')).toBeEnabled()
   const left = page.getByTestId('dock-panel')
@@ -104,7 +106,7 @@ test('opening and resizing panels preserves their neighbours and restores sizes 
 
 test('panel sizes use available window space without changing the opposite panel or stored preferences', async ({ page }, info) => {
   await page.route('**/api/**', (route) => route.fulfill({ status: 404 }))
-  await page.route('**/api/mounts', (route) => route.fulfill({ json: { mounts: [] } }))
+  await page.route('**/api/mounts', (route) => route.fulfill({ json: { mountChangesAllowed: false, mounts: [] } }))
   await page.route('**/api/assets/catalog*', (route) => route.fulfill({ json: { assets: [] } }))
   await page.route('**/api/docs?*', (route) => route.fulfill({ json: { docs: [] } }))
   await mockProjectPacks(page)

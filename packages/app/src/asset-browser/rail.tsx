@@ -11,7 +11,7 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, Show, type JSX } from 'solid-js'
 import EyeOff from 'lucide-solid/icons/eye-off'
 import Undo2 from 'lucide-solid/icons/undo-2'
-import { formatByteSize, type CollectionEntry } from '@dinkster/core'
+import { formatByteSize, t, type CollectionEntry } from '@dinkster/core'
 import type { DinksterConnection } from '@dinkster/client'
 import { ProductDisclosure, ProductErrorBanner, ProductPath, ProductToast, type ProductToastNotification } from '@dinkster/ui'
 import { AssetFileLocation } from '../AssetFileLocation.js'
@@ -24,7 +24,7 @@ import { useAppMessage } from '../locale.js'
 import type { AssetBrowserItem, AssetSourceAdapter } from './types.js'
 import { committableAssetRef, isBrowserPreviewable } from './helpers.js'
 import { inspectAssetMetadata, METADATA_INSPECTION_UNSUPPORTED } from './metadata.js'
-import { assetEntryKindOf, assetItemOf, assetKindOf } from './collection-adapter.js'
+import { assetEntryKindOf, assetItemOf, assetKindOf, assetKindLabel } from './collection-adapter.js'
 import { AssetModifiedTime } from './presentation.js'
 
 const likelyModel = (item: AssetBrowserItem | undefined): boolean =>
@@ -45,7 +45,7 @@ function selectionItemOf(entry: CollectionEntry | undefined): AssetBrowserItem |
     ...(typeof ref['mediaType'] === 'string' ? { mediaType: ref['mediaType'] } : {}),
     ...(typeof ref['size'] === 'number' ? { size: ref['size'] } : {}),
     ...(digest !== undefined ? { digest } : {}),
-    source: { id: 'all-assets', label: 'All assets' },
+    source: { id: 'all-assets', label: t('assets.source.all') },
     ...(typeof ref['virtualPath'] === 'string' ? { virtualPath: ref['virtualPath'] } : {}),
     rawRef: entry.ref,
   }
@@ -54,7 +54,7 @@ function selectionItemOf(entry: CollectionEntry | undefined): AssetBrowserItem |
 const selectionDetailsOf = (entry: CollectionEntry | undefined): NonNullable<CollectionEntry['details']> =>
   (entry?.details ?? []).flatMap((fact) => {
     if (['Name', 'Kind', 'Size', 'Media type', 'Virtual path', 'Digest'].includes(fact.label)) return []
-    return [{ ...fact, label: fact.label === 'Source' ? 'Provider source' : fact.label }]
+    return [{ ...fact, label: fact.label === 'Source' ? t('assets.fact.providerSource') : fact.label }]
   })
 
 interface AssetDimensions {
@@ -82,7 +82,7 @@ function AssetFacts(props: {
             kind: message(`assets.fileType.${/^(image|video|audio|text)\//.exec(props.item.mediaType ?? '')?.[1] ?? 'file'}`),
           })}</dd>
         </>}>
-        <dt>{message('assets.fact.kind')}</dt><dd>{assetKindOf(props.item) ?? message('assets.value.unknown')}</dd>
+        <dt>{message('assets.fact.kind')}</dt><dd><Show when={assetKindOf(props.item)} fallback={message('assets.value.unknown')}>{(kind) => assetKindLabel(kind())}</Show></dd>
         <dt>{message('assets.fact.mediaType')}</dt><dd>{props.item.mediaType ?? message('assets.value.unknown')}</dd>
         <Show when={props.dimensions}>{(dimensions) => <><dt>{message('assets.fact.resolution')}</dt><dd>{message('assets.selection.dimensions', { width: dimensions().width, height: dimensions().height })}</dd></>}</Show>
         <dt>{message('assets.fact.size')}</dt><dd>{props.item.size === undefined ? message('assets.value.unknown') : formatByteSize(props.item.size)}</dd>
@@ -153,7 +153,7 @@ function AssetEntrySelectionContent(props: {
 
 function ModelVisibilityAction(props: {
   readonly item: AssetBrowserItem
-  readonly connection: Pick<DinksterConnection, 'hideModel'>
+  readonly connection: ({ readonly api: { readonly models: Pick<DinksterConnection["api"]["models"], "hideModel"> } })
   readonly isCurrent: () => boolean
   readonly onChanged?: (() => void) | undefined
   readonly onHidden: (identity: string, onShown: () => void) => void
@@ -177,7 +177,7 @@ function ModelVisibilityAction(props: {
     if (typeof asset !== 'object' || asset === null || !props.item.kind) return
     setBusy(true); setError(false)
     try {
-      const state = await props.connection.hideModel(asset as Record<string, unknown>, props.item.kind)
+      const state = await props.connection.api.models.hideModel(asset as Record<string, unknown>, props.item.kind)
       if (owner !== generation || !props.isCurrent()) return
       // Hiding appends the selected preference; its identity also covers unhashed local files.
       const identity = state.hiddenModels?.at(-1)?.identities[0] ?? props.item.digest
@@ -201,7 +201,7 @@ export function AssetEntrySelection(props: {
   readonly adapters: readonly AssetSourceAdapter[]
   readonly backendId: string
   readonly connection: Pick<DinksterConnection, 'fetchAssetLocationDetails' | 'principalGeneration' | 'onMountsChanged'>
-  readonly visibilityConnection?: Pick<DinksterConnection, 'hideModel' | 'unhideModel'>
+  readonly visibilityConnection?: ({ readonly api: { readonly models: Pick<DinksterConnection["api"]["models"], "hideModel" | "unhideModel"> } })
   readonly onVisibilityChanged?: () => void
   readonly backendUrl: string
   readonly backendLabel?: string | undefined
@@ -241,7 +241,7 @@ export function AssetEntrySelection(props: {
                   showing = true
                   setShowError(false)
                   try {
-                    await visibilityConnection.unhideModel(identity)
+                    await visibilityConnection.api.models.unhideModel(identity)
                     if (current()) { onShown(); props.onVisibilityChanged?.() }
                   } catch {
                     if (current()) setShowError(true)

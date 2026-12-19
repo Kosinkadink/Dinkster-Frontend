@@ -11,6 +11,7 @@ import { menuStep, rootPanelPosition, submenuPanelPosition } from '@dinkster/ui'
 import { buildCategoryTree, paletteEntryMatchesLinkDrop, recentFirst } from '../src/NodePalette.js'
 import { linkDropInvocations, linkSpliceInvocations, occurrenceDeleteDecision, recordFieldInsertions, rerouteDropInvocations, selectionDeleteInvocation } from '../src/CanvasHost.js'
 import { parseNumericCommit } from '../src/WidgetEditor.js'
+import { measureNumbers } from '../../canvas/test/number-row.js'
 
 describe('occurrence delete classification', () => {
   const counts = {
@@ -344,16 +345,16 @@ describe('reviewed fixes', () => {
 
   it('FR15 numeric commits reject empty, whitespace, invalid, and non-finite values', () => {
     for (const raw of ['', '   ', 'abc', '1e999', 'Infinity']) {
-      expect(parseNumericCommit(raw, 'FLOAT')).toEqual({ ok: false, error: 'Enter a number.' })
+      expect(parseNumericCommit(raw, 'decimal')).toEqual({ ok: false, error: 'Enter a number.' })
     }
   })
 
   it('FR15 numeric commits require exact integers and preserve valid floats', () => {
-    expect(parseNumericCommit('2.5', 'INT')).toEqual({
+    expect(parseNumericCommit('2.5', 'integer')).toEqual({
       ok: false,
       error: 'Enter a whole number.',
     })
-    expect(parseNumericCommit(' 2.5 ', 'FLOAT')).toEqual({ ok: true, value: 2.5 })
+    expect(parseNumericCommit(' 2.5 ', 'decimal')).toEqual({ ok: true, value: 2.5 })
   })
 
   it('FR16 empty-query recency ordering includes entries beyond the search limit', () => {
@@ -548,7 +549,7 @@ describe('reviewed fixes', () => {
     for (const outward of [false, true]) {
       const store = new DocumentStore(document, coreCommandRegistry())
       const scene = buildScene({ document, graphId: 'root', resolve: documentResolver(document, () => schema),
-        tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+        tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: measureNumbers() })
       const frame = scene.nodes.find((node) => node.frame?.graphId === 'leaf')!
       const inner = scene.nodes.find((node) => node.source?.nodeId === 'inner')!
       const graphId = outward ? 'root' : 'leaf'

@@ -18,7 +18,7 @@ const section = (value: unknown, overrides: Partial<RuntimeSettingSection> = {})
 const flush = async (): Promise<void> => { await Promise.resolve(); await Promise.resolve() }
 
 function mount(response: RuntimeSettings, update = vi.fn(), clear = vi.fn()) {
-  const connection = { fetchRuntimeSettings: vi.fn(async () => response), updateRuntimeSetting: update, clearRuntimeSetting: clear }
+  const connection = { api: { runtimeSettings: { settings: vi.fn(async () => response), update, clear } } }
   const root = document.createElement('div')
   document.body.append(root)
   const unmount = render(() => <RuntimeSettingsPanel connection={connection} />, root)
@@ -37,8 +37,10 @@ describe('RuntimeSettingsPanel', () => {
     let reject!: (cause: unknown) => void
     const connection = {
       principalGeneration: createSignal(0),
-      fetchRuntimeSettings: vi.fn(() => new Promise<RuntimeSettings>((yes, no) => { resolve = yes; reject = no })),
-      updateRuntimeSetting: vi.fn(), clearRuntimeSetting: vi.fn(),
+      api: { runtimeSettings: {
+        settings: vi.fn(() => new Promise<RuntimeSettings>((yes, no) => { resolve = yes; reject = no })),
+        update: vi.fn(), clear: vi.fn(),
+      } },
     }
     const root = document.createElement('div')
     document.body.append(root)
@@ -191,7 +193,7 @@ describe('RuntimeSettingsPanel', () => {
     jobs.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
     await flush()
     expect(jobs.value).toBe('2')
-    expect(root.querySelector('[role="alert"]')?.textContent).toBe('Only two jobs are allowed')
+    expect(root.querySelector('[role="alert"]')?.textContent).toBe('Settings could not be saved.')
     expect(root.querySelector('[role="switch"]')).toBeNull()
     const locked = root.querySelector('output')!.closest('section')!
     expect(root.textContent).not.toContain('engine-policy')
@@ -204,6 +206,34 @@ describe('RuntimeSettingsPanel', () => {
     expect(root.textContent).not.toContain('Reset')
     expect(root.textContent).not.toContain('Unsaved changes')
     expect(root.textContent).toContain('Applies to workers started from now on.')
+  })
+
+  it('asks before turning the disk cache off and saves an emptied size as the default', async () => {
+    const update = vi.fn(async (_category: string, value: unknown) => section(value, { source: 'runtime' }))
+    const categories = ['execution-cache-ram', 'execution-cache-disk']
+    const { root } = mount({ categories: { granted: categories, available: categories }, settings: {
+      'execution-cache-ram': section({ activeHeadroomBytes: null, inactiveHeadroomBytes: null, capBytes: null }),
+      'execution-cache-disk': section({ enabled: true, budgetBytes: 10 * 1024 ** 3 }, { default: { enabled: false, budgetBytes: 10 * 1024 ** 3 } }),
+    } }, update)
+    await flush()
+    const disk = root.querySelector<HTMLButtonElement>('[role="switch"]')!
+    const dialogButton = (label: string) => [...document.querySelectorAll<HTMLButtonElement>('dialog button')].find((item) => item.textContent === label)
+    for (const turnOff of [() => disk.click(), () => [...root.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent === 'Reset')!.click()]) {
+      turnOff(); await flush()
+      expect(document.querySelector('dialog')?.textContent).toContain('This deletes every result the disk cache saved.')
+      dialogButton('Cancel')!.click(); await flush()
+      expect(update).not.toHaveBeenCalled()
+      expect(disk.getAttribute('aria-checked')).toBe('true')
+    }
+    disk.click(); await flush()
+    dialogButton('Turn off and delete')!.click(); await flush()
+    expect(update).toHaveBeenCalledWith('execution-cache-disk', { enabled: false, budgetBytes: 10 * 1024 ** 3 })
+    const cap = root.querySelector<HTMLInputElement>('[aria-label="Cached results limit"]')!
+    for (const [text, bytes] of [['8M', 8 * 1024 ** 2], ['', null]] as const) {
+      cap.value = text; cap.dispatchEvent(new InputEvent('input', { bubbles: true }))
+      cap.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); await flush()
+      expect(update).toHaveBeenLastCalledWith('execution-cache-ram', { activeHeadroomBytes: null, inactiveHeadroomBytes: null, capBytes: bytes })
+    }
   })
 
   it('keeps page list edits until Done succeeds or Cancel discards them', async () => {
@@ -223,7 +253,7 @@ describe('RuntimeSettingsPanel', () => {
     expect(input.value).toBe('auto')
     input.value = 'latent2rgb'; input.dispatchEvent(new InputEvent('input', { bubbles: true }))
     button('Done').click(); await flush()
-    expect(root.querySelector('[role="alert"]')?.textContent).toBe('Argument refused')
+    expect(root.querySelector('[role="alert"]')?.textContent).toBe('Settings could not be saved.')
     expect(input.value).toBe('latent2rgb')
     button('Done').click(); await flush()
     expect(update).toHaveBeenLastCalledWith('worker-comfy-args', ['--preview-method', 'latent2rgb'])
@@ -235,7 +265,7 @@ describe('RuntimeSettingsPanel', () => {
   it('updates mounted runtime settings from the active locale catalog', async () => {
     registerCatalog('de-DE', {
       'runtimeSettings.jobs.maximumRunning': '[Maximal laufende Auftrage]',
-      'runtimeSettings.page.immediate': '[Gilt sofort]',
+      'runtimeSettings.page.immediateTitle': '{backend} - [Gilt sofort]',
     })
     const { root } = mount({
       categories: { granted: ['jobs'], available: ['jobs'] },

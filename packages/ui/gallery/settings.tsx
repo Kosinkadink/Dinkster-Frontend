@@ -6,7 +6,7 @@ import { AutomaticFixField, automaticFixGroups } from '../../app/src/SettingsDia
 import { automaticFixKinds, automaticFixLabel, registerAutomaticFixSettings } from '../../app/src/automatic-fixes.js'
 import { useAppMessage } from '../../app/src/locale.js'
 import { useSignal } from '../../app/src/solid-adapter.js'
-import { ProductNumberInput } from '../../app/src/ProductNumberInput.js'
+import { ProductNumberInput } from '../src/number-input.js'
 import {
   ProductButton, ProductByteSizeInput, ProductConfirmation, ProductDialog, ProductIcon, ProductPage, ProductSelect, ProductSettingRow,
   ProductSettingsPage, ProductSettingsSection, ProductShortcutBindings, ProductShortcutText, productShortcutKeys, ProductSwitch,

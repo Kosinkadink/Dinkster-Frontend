@@ -284,7 +284,7 @@ test('unknown stored COMBO option reports and clears when a listed option is pic
 })
 
 test('invalid stored mount reports the grammar violation and clears through the picker', async ({ page }) => {
-  await page.route('**/api/mounts*', (route) => void route.fulfill({ json: { mounts: [
+  await page.route('**/api/mounts*', (route) => void route.fulfill({ json: { mountChangesAllowed: false, mounts: [
     { id: 'comfy-output', path: '/srv/out', mode: 'readwrite', source: 'derived', state: 'ready' },
   ] } }))
   await page.reload()
@@ -379,7 +379,7 @@ test('node problem badges expose friendly details, clear live, and distinguish b
     if (!result?.ok) throw new Error('fixture compile failed')
     const missing = result.artifact.diagnostics.filter((diagnostic) => diagnostic.code === 'compile.input.missing')
     if (missing.length !== 1) throw new Error(`expected one missing-input diagnostic, got ${missing.length}`)
-    app.reportProblems(tab.id, missing)
+    app.problems.report(tab.id, missing)
   })
   await expect.poll(() => page.evaluate(() =>
     (window.__dinksterTest!.renderer!.getBadges()['widgets'] ?? []).map((badge) => badge.id),

@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, type JSX } from 'solid-js'
 import { activeLocale, formatDate } from '@dinkster/core'
-import { copyText, ProductCopyButton, ProductLogRow, ProductScrollbar } from '@dinkster/ui'
+import { VirtualSpacer, copyText, createVirtualWindow, ProductCopyButton, ProductLogRow, ProductScrollbar } from '@dinkster/ui'
 import { ArrowDownToLine, CircleX } from 'lucide-solid'
 import type { AppLogEntry } from './app-state.js'
 import { useAppMessage } from './locale.js'
@@ -46,6 +46,54 @@ export function LogCopyButton(props: { readonly list: () => HTMLDivElement | und
     copy={copy} />
 }
 
+/** Preserve a reader's scroll position until they choose to follow the tail. */
+export function createLogTail(element: () => HTMLDivElement | undefined, count: () => number) {
+  const [followsTail, setFollowsTail] = createSignal(true)
+  let lastScrollHeight = 0
+  let lastClientHeight = 0
+  const rememberGeometry = (): void => {
+    const list = element()
+    if (!list) return
+    lastScrollHeight = list.scrollHeight
+    lastClientHeight = list.clientHeight
+  }
+  const updateTailPreference = (): void => {
+    const list = element()
+    if (!list) return
+    const geometryChanged = list.scrollHeight !== lastScrollHeight || list.clientHeight !== lastClientHeight
+    if (!geometryChanged) setFollowsTail(list.scrollHeight - list.scrollTop - list.clientHeight <= 8)
+    rememberGeometry()
+  }
+  const followTail = (): void => {
+    const list = element()
+    if (list && followsTail()) list.scrollTop = list.scrollHeight
+    rememberGeometry()
+  }
+  const jumpToTail = (): void => {
+    setFollowsTail(true)
+    followTail()
+  }
+  onMount(() => {
+    rememberGeometry()
+    const observer = new ResizeObserver(() => queueMicrotask(followTail))
+    const list = element()
+    if (list) observer.observe(list)
+    onCleanup(() => observer.disconnect())
+  })
+  createEffect(() => {
+    const entryCount = count()
+    queueMicrotask(() => {
+      const list = element()
+      if (!list) return
+      if (entryCount === 0) {
+        setFollowsTail(true)
+        list.scrollTop = 0
+      } else followTail()
+    })
+  })
+  return { followsTail, updateTailPreference, jumpToTail }
+}
+
 export function ActivityLog(props: ActivityLogProps) {
   const message = useAppMessage()
   const locale = useSignal(activeLocale)
@@ -60,47 +108,15 @@ export function ActivityLog(props: ActivityLogProps) {
         : (locale(), formatDate(timestamp, { dateStyle: 'medium' }))
   }
   let list: HTMLDivElement | undefined
-  const [followsTail, setFollowsTail] = createSignal(true)
-  let lastScrollHeight = 0
-  let lastClientHeight = 0
-
-  const rememberGeometry = (): void => {
-    if (!list) return
-    lastScrollHeight = list.scrollHeight
-    lastClientHeight = list.clientHeight
-  }
-
-  const updateTailPreference = (): void => {
-    if (!list) return
-    const geometryChanged = list.scrollHeight !== lastScrollHeight || list.clientHeight !== lastClientHeight
-    if (!geometryChanged) {
-      setFollowsTail(list.scrollHeight - list.scrollTop - list.clientHeight <= 8)
-    }
-    rememberGeometry()
-  }
-
-  const followTail = (): void => {
-    if (list && followsTail()) list.scrollTop = list.scrollHeight
-    rememberGeometry()
-  }
-
-  onMount(() => {
-    rememberGeometry()
-    const observer = new ResizeObserver(() => queueMicrotask(followTail))
-    if (list) observer.observe(list)
-    onCleanup(() => observer.disconnect())
+  const [listEl, setListEl] = createSignal<HTMLDivElement>()
+  const logWindow = createVirtualWindow({
+    count: () => entries().length,
+    scrollElement: listEl,
+    rowHeight: 28,
+    overscanRows: 12,
+    threshold: 120,
   })
-
-  createEffect(() => {
-    const entryCount = entries().length
-    queueMicrotask(() => {
-      if (!list) return
-      if (entryCount === 0) {
-        setFollowsTail(true)
-        list.scrollTop = 0
-      } else followTail()
-    })
-  })
+  const { followsTail, updateTailPreference, jumpToTail } = createLogTail(() => list, () => entries().length)
 
   return (
     <section class="activity-log" data-testid="logs-panel" aria-label={message('activityLog.aria.contents')}>
@@ -123,7 +139,10 @@ export function ActivityLog(props: ActivityLogProps) {
       <div
         class="activity-log-list dinkster-log-feed"
         data-testid="activity-log-list"
-        ref={list}
+        ref={(el) => {
+          list = el
+          setListEl(el)
+        }}
         role="log"
         aria-label={message('activityLog.aria.events')}
         aria-live="polite"
@@ -136,8 +155,13 @@ export function ActivityLog(props: ActivityLogProps) {
           when={entries().length > 0}
           fallback={<ProductEmptyState class="activity-log-empty" testId="activity-log-empty" title={message('activityLog.empty.title')} />}
         >
-          <For each={entries()}>
-            {(entry, index) => (<>
+          <Show when={logWindow().active}>
+            <VirtualSpacer space={logWindow().topSpace} />
+          </Show>
+          <For each={entries().slice(logWindow().start, logWindow().end)}>
+            {(entry, offset) => {
+              const index = () => logWindow().start + offset()
+              return (<>
               <Show when={index() === 0 || dayKey(entries()[index() - 1]!.timestamp) !== dayKey(entry.timestamp)}>
                 <div class="log-day">{dayLabel(entry.timestamp)}</div>
               </Show>
@@ -146,17 +170,17 @@ export function ActivityLog(props: ActivityLogProps) {
                 source={entry.source}
                 {...(entry.severity === 'info' ? {} : { severity: { level: entry.severity === 'warn' ? 'warning' as const : 'error' as const, label: message(`executionLog.level.${entry.severity === 'warn' ? 'warning' : 'error'}`) } })}
               >{entry.message}</ProductLogRow>
-            </>
-            )}
+            </>)
+            }}
           </For>
+          <Show when={logWindow().active}>
+            <VirtualSpacer space={logWindow().bottomSpace} />
+          </Show>
         </Show>
       </div>
       <ProductScrollbar />
       <Show when={!followsTail() && entries().length > 0}>
-        <ProductButton icon={ArrowDownToLine} variant="secondary" size="compact" class="execution-log-resume" data-testid="activity-log-resume" onClick={() => {
-          setFollowsTail(true)
-          followTail()
-        }}>{message('executionLog.action.jumpLatest')}</ProductButton>
+        <ProductButton icon={ArrowDownToLine} variant="secondary" size="compact" class="execution-log-resume" data-testid="activity-log-resume" onClick={jumpToTail}>{message('executionLog.action.jumpLatest')}</ProductButton>
       </Show>
     </section>
   )

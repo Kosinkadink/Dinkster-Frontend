@@ -1,4 +1,4 @@
-import { activeLocale, registerCatalog, setLocale, t, tNames, type MessageCatalog, type MessageParts, type MessageParams, type NameParams } from '@dinkster/core'
+import { activeLocale, diag, registerCatalog, setLocale, t, tNames, type Diagnostic, type MessageCatalog, type MessageParts, type MessageParams, type NameParams } from '@dinkster/core'
 import english from './locales/en.json'
 import chinese from './locales/zh.json'
 import { SettingsRegistry } from './settings.js'
@@ -9,8 +9,17 @@ export const LOCALE_SETTING_ID = 'dinkster.locale'
 registerCatalog('en', english satisfies MessageCatalog)
 registerCatalog('zh', chinese satisfies MessageCatalog)
 
-type AppMessageKey = keyof typeof english
+export type AppMessageKey = keyof typeof english
 type MessageGroupKey<Prefix extends string> = Extract<AppMessageKey, `${Prefix}.${string}`> extends `${Prefix}.${infer Key}` ? Key : never
+
+/** Retain the locale key across workers so a kept problem follows the displayed language. */
+export function appDiagnostic(
+  severity: Diagnostic['severity'], origin: Diagnostic['origin'], code: string,
+  key: AppMessageKey, params: MessageParams = {}, rest?: Parameters<typeof diag>[4],
+): Diagnostic {
+  return { ...rest, ...diag(severity, origin, code, t(key, params)),
+    data: { ...rest?.data, appMessage: { key, params } } }
+}
 
 export function useAppMessage(): (key: string, params?: MessageParams) => string {
   const locale = useSignal(activeLocale)

@@ -22,6 +22,7 @@ import {
   type TextMeasurer,
   type WidgetMeasure,
   typeIdDisplayLabel,
+  registryWidgetMeasure,
 } from '@dinkster/canvas'
 import type { PaletteEntry } from './NodePalette.js'
 
@@ -78,14 +79,7 @@ export function paintSchemaPreview(canvas: HTMLCanvasElement, schema: NodeSchema
       : `${defaultTokens.fontSize}px ${defaultTokens.fontFamily}`
     return context.measureText(text).width
   }
-  const widgetMeasure: WidgetMeasure = (spec) => {
-    const kind = widgets.kind(spec.widgetType)
-    if (!kind) return undefined
-    const viewId = kind.defaultView(spec)
-    const view = widgets.viewsFor(spec.widgetType).find((candidate) => candidate.id === viewId)
-    return view ? { viewId, rows: view.measure(spec).rows } : undefined
-  }
-  widgetMeasure.unavailable = (spec) => widgets.kind(spec.widgetType) === undefined
+  const widgetMeasure = registryWidgetMeasure(widgets)
   const { node, layout } = palettePreviewLayout(schema, tokens, measure, widgetMeasure)
   const paint = canvasPaintTokens.preview.palette
   const availableWidth = Math.max(1, (canvas.parentElement?.clientWidth ?? layout.width + paint.availableWidthPadding) - paint.availableWidthPadding)

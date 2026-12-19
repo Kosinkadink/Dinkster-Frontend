@@ -66,10 +66,10 @@ import {
   type Occurrence,
   type PortRef,
 } from '../ids.js'
-import { companionSourcesOf } from '../companion.js'
+import { occurrenceWalker, type OccurrencePlace } from '../companion.js'
 import { subgraphDefIdOf } from '../invariants.js'
 import { buildRerouteIndex, rerouteDriverOf, rerouteInputTargets, traceEndpointAll, type RerouteIndex, type TraceVia } from '../reroute.js'
-import { effectivePrimitiveSpec, explicitPrimitiveDefault, explicitPrimitiveLimits, primitiveOf, withPrimitiveValue, type EffectivePrimitiveSpec, type FedField } from '../primitive.js'
+import { effectivePrimitiveSpec, explicitPrimitiveDefault, explicitPrimitiveLimits, primitiveOf, withPrimitiveValue, type EffectivePrimitiveSpec, type FedField, type PrimitiveShape } from '../primitive.js'
 import { buildBypassCandidates, matchBypassInput } from './bypass.js'
 import { deriveBoundarySchema, type SchemaResolver } from '../schema/derive-boundary.js'
 import {
@@ -77,6 +77,7 @@ import {
   elabInputsOf,
   elabOutputsOf,
   elaborateInterface,
+  unrememberedComparison,
   type ElaborateOptions,
   missingInputValue,
   ruleProblemRefs,
@@ -88,12 +89,13 @@ import {
   type ElaboratedOutput,
   type PortAddress,
 } from '../schema/elaborate.js'
-import { solveGraphTypes } from '../schema/solve.js'
+import { solveElaboratedNodeTypes, solveGraphTypes, type SolveResult } from '../schema/solve.js'
 import { constructsOf } from '../schema/body.js'
 import { boundaryOutputCandidates, innerConstructAddress, matchBoundaryItem, outerConstructAddress, projectConstructs, projectEditableOptions } from './crossing.js'
-import { assetTypeId, canonicalTypeIdOf, effectiveAbsentPolicy, isAssetRefDestinationTypeId, isAssetSourceTypeId, isAssetWidgetInput, listTypeId, parseListTypeId, resolveWidgetRepresentation, scopeRowsOf, typeExprFromTypeId, type InputSpec, selectedMember, type NodeSchema, type NodeSelectorSpec, type TypeExpr, type WidgetSpec } from '../schema/model.js'
+import { assetTypeId, inputsOf, outputsOf, canonicalTypeIdOf, declaredWidgetLooksOnly, effectiveAbsentPolicy, isAssetRefDestinationTypeId, isAssetSourceTypeId, listTypeId, parseListTypeId, resolveWidgetRepresentation, scopeRowsOf, typeExprFromTypeId, type InputSpec, selectedMember, type NodeSchema, type NodeSelectorSpec, type TypeExpr, type WidgetSpec } from '../schema/model.js'
 import { effectiveWidgetDefault, isAssetRefValue, sentSpecOf, sentWhenUnset } from '../schema/widget-defaults.js'
 import { isCanonicalUnsafeInteger } from '../schema/numeric-step.js'
+import { widgetValueOf } from '../schema/widget-value.js'
 import {
   decimalIntegerWire,
   DINKSTER_GRAPH_FEATURE_ABSENT_INPUT,
@@ -138,12 +140,13 @@ import { semanticHashOf } from './hash.js'
 import { effectiveOccurrenceTopology, regionUntilSource, type EffectiveLinkIdentity } from './effective-topology.js'
 import { estimatedListCountValues, occurrenceTypeSolver, type ListCountChoices, type OccurrenceListCountEstimate } from './occurrence-solve.js'
 import { boundaryItems } from '../format/document.js'
+import { buildEffectivePlacement, deepFreeze, recordFlattenedPlacement, resolveOccurrenceExecutionTarget } from './execution-target.js'
 import { fileRowLiteralType, isUpstreamSpec } from '../schema/model.js'
 import { findUpstreamSetting } from '../upstream-settings.js'
 import { fileTapOutput } from '../schema/type-relations.js'
 import { activeLocale } from '../i18n/index.js'
 import { noteWork, uncounted } from '../work-counts.js'
-import { documentOfParts, samePart, workflowPartsWith, type WorkflowPart } from './workflow-parts.js'
+import { documentOfParts, samePart, workflowPartsFromPrior, workflowPartsWith, type KeptWorkflowParts, type WorkflowPart } from './workflow-parts.js'
 
 // ---------------------------------------------------------------------------
 // Schema resolution over a document (backend types + '#<defId>' boundaries)
@@ -175,6 +178,7 @@ export function documentResolver(doc: WorkflowDocument, base: SchemaResolver): S
     },
     {
       ...(base.forEditorRole === undefined ? {} : { forEditorRole: base.forEditorRole }),
+      ...(base.forHostRole === undefined ? {} : { forHostRole: base.forHostRole }),
       ...(base.typeDisplayNames === undefined ? {} : { typeDisplayNames: base.typeDisplayNames }),
       ...(base.typeAcceptance === undefined ? {} : { typeAcceptance: base.typeAcceptance }),
     }
@@ -220,6 +224,11 @@ interface KeptFedPart {
   readonly part: WorkflowPart
   readonly asked: FedFieldsAsked
   readonly consumers: readonly FedConsumer[]
+  /**
+   * Each primitive's value widget in this part, by graph, node and occurrence, as worked out so far.
+   * It reads only the part and what `asked` holds, so it stands while the consumers do.
+   */
+  readonly specs: Map<string, EffectivePrimitiveSpec | undefined>
 }
 
 /**
@@ -228,9 +237,19 @@ interface KeptFedPart {
  * elsewhere leaves a part's answer standing, and an edit inside one walks
  * that part alone.
  */
+interface KeptPrimitiveParts {
+  readonly kept: KeptWorkflowParts
+  readonly catalogTypes: ReadonlyMap<string, NodeSchema | undefined>
+}
+const primitivePartsByGraphs = new WeakMap<WorkflowDocument['graphs'], KeptPrimitiveParts>()
+const recentPrimitiveGraphs: WeakRef<WorkflowDocument['graphs']>[] = []
 const fedFieldsByFirstNode = new WeakMap<NodeData, KeptFedPart[]>()
+const fedFieldsByFirstWire = new WeakMap<object, KeptFedPart[]>()
+const sameArrayObjects = (a: readonly unknown[], b: readonly unknown[]): boolean =>
+  a.length === b.length && a.every((value, index) => value === b[index])
 const fedConsumers = new WeakMap<ReturnType<typeof occurrenceTypeSolver>, WeakMap<SchemaResolver, readonly FedConsumer[]>>()
 const primitiveSchemas = new WeakMap<NodeSchema, boolean>()
+const plainSets = (_key: string, value: unknown): unknown => value instanceof Set ? [...value] : value instanceof Map ? [...value] : value
 const isPrimitiveSchema = (schema: NodeSchema | undefined): boolean => {
   if (schema === undefined) return false
   let known = primitiveSchemas.get(schema)
@@ -276,11 +295,56 @@ export function documentPrimitiveResolver(
     const locale = activeLocale.get().tag
     const typeAcceptance = base.typeAcceptance?.()
     const primitives = new Set<string>()
-    const parts = workflowPartsWith(doc, (def, node) => {
-      if (!isPrimitiveSchema(resolve(node.type))) return false
-      if (comparingFedFields) primitives.add(JSON.stringify([def.id, node.id]))
-      return true
-    })
+    const parts = (() => {
+      const sameCatalog = (types: ReadonlyMap<string, NodeSchema | undefined>): boolean =>
+        [...types].every(([type, schema]) => base(type) === schema)
+      const direct = primitivePartsByGraphs.get(doc.graphs)
+      if (direct !== undefined && sameCatalog(direct.catalogTypes)) return direct.kept.parts
+      let priorGraphs: WorkflowDocument['graphs'] | undefined
+      let priorKept: KeptPrimitiveParts | undefined
+      for (let i = recentPrimitiveGraphs.length - 1; i >= 0; i--) {
+        const candidate = recentPrimitiveGraphs[i]!.deref()
+        if (candidate === undefined) { recentPrimitiveGraphs.splice(i, 1); continue }
+        const entry = primitivePartsByGraphs.get(candidate)
+        if (entry !== undefined && sameCatalog(entry.catalogTypes)) {
+          priorGraphs = candidate
+          priorKept = entry
+          break
+        }
+      }
+      const catalogTypes = new Map<string, NodeSchema | undefined>(priorKept?.catalogTypes)
+      const wanted = (_def: GraphDef, node: NodeData): boolean => {
+        if (subgraphDefIdOf(node.type) === undefined) catalogTypes.set(node.type, base(node.type))
+        return isPrimitiveSchema(resolve(node.type))
+      }
+      const kept = workflowPartsFromPrior(doc, priorGraphs, priorKept?.kept, wanted)
+      if (kept.nodeOnly !== true) {
+        for (const def of Object.values(doc.graphs)) {
+          if (priorGraphs?.[def.id] === def) continue
+          for (const node of Object.values(def.nodes)) {
+            if (subgraphDefIdOf(node.type) === undefined && !catalogTypes.has(node.type)) {
+              catalogTypes.set(node.type, base(node.type))
+            }
+          }
+        }
+      }
+      primitivePartsByGraphs.set(doc.graphs, { kept, catalogTypes })
+      if (!recentPrimitiveGraphs.some((ref) => ref.deref() === doc.graphs)) {
+        if (recentPrimitiveGraphs.length >= 8) recentPrimitiveGraphs.shift()
+        recentPrimitiveGraphs.push(new WeakRef(doc.graphs))
+      }
+      return kept.parts
+    })()
+    if (comparingFedFields) {
+      const freshParts = uncounted(() => workflowPartsWith(doc, (def, node) => {
+        if (!isPrimitiveSchema(resolve(node.type))) return false
+        primitives.add(JSON.stringify([def.id, node.id]))
+        return true
+      }))
+      if (parts.length !== freshParts.length || parts.some((part, index) => !samePart(part, freshParts[index]!))) {
+        throw new Error('Kept primitive parts differ from fresh workflow parts')
+      }
+    }
     const standing = new Map<FedFieldsAsked, boolean>()
     const stands = (asked: FedFieldsAsked): boolean => {
       let known = standing.get(asked)
@@ -293,8 +357,99 @@ export function documentPrimitiveResolver(
       }
       return known
     }
-    const found: (readonly FedConsumer[] | undefined)[] = parts.map((part) =>
-      fedFieldsByFirstNode.get(part.graphs[0]!.nodes[0]!)?.find((kept) => stands(kept.asked) && samePart(kept.part, part))?.consumers)
+    const firstWireOf = (part: WorkflowPart): object | undefined =>
+      part.graphs[0]?.links[0] ?? part.graphs[0]?.nets[0]
+    const appendKeptPart = (existing: readonly KeptFedPart[] | undefined, kept: KeptFedPart): KeptFedPart[] => {
+      const list = existing ?? []
+      const sameRole = list.filter((item) => item.asked.hasRoles === kept.asked.hasRoles).slice(-3)
+      const otherRole = list.filter((item) => item.asked.hasRoles !== kept.asked.hasRoles).slice(-4)
+      return [...otherRole, ...sameRole, kept]
+    }
+    const rememberKeptPart = (kept: KeptFedPart): void => {
+      const first = kept.part.graphs[0]!.nodes[0]!
+      fedFieldsByFirstNode.set(first, appendKeptPart(fedFieldsByFirstNode.get(first), kept))
+      const wire = firstWireOf(kept.part)
+      if (wire !== undefined) {
+        fedFieldsByFirstWire.set(wire, appendKeptPart(fedFieldsByFirstWire.get(wire), kept))
+      }
+    }
+    const sameCompileInputsForFedFields = (beforePart: WorkflowPart, afterPart: WorkflowPart): boolean => {
+      if (doc.occurrenceTopologies !== undefined || beforePart.graphs.length !== afterPart.graphs.length) return false
+      for (let gi = 0; gi < afterPart.graphs.length; gi++) {
+        const wasG = beforePart.graphs[gi]!
+        const nowG = afterPart.graphs[gi]!
+        if (wasG.id !== nowG.id || wasG.nodes.length !== nowG.nodes.length ||
+            !sameArrayObjects(wasG.links, nowG.links) || !sameArrayObjects(wasG.nets, nowG.nets) ||
+            !sameArrayObjects(wasG.reroutes, nowG.reroutes) || !sameArrayObjects(wasG.rest, nowG.rest)) {
+          return false
+        }
+        if (sameArrayObjects(wasG.nodes, nowG.nodes)) continue
+        if (nowG.id !== doc.root) return false
+        const def = doc.graphs[nowG.id]
+        if (def === undefined) return false
+        let connOf: ReturnType<typeof buildGraphConnectivity> | undefined
+        for (let ni = 0; ni < nowG.nodes.length; ni++) {
+          const wasNode = wasG.nodes[ni]!
+          const nowNode = nowG.nodes[ni]!
+          if (wasNode === nowNode) continue
+          if (wasNode.id !== nowNode.id || wasNode.type !== nowNode.type || subgraphDefIdOf(nowNode.type) !== undefined) return false
+          if ((wasNode.mode ?? 'active') !== (nowNode.mode ?? 'active') ||
+              wasNode.region !== undefined || nowNode.region !== undefined ||
+              wasNode.virtual !== nowNode.virtual || wasNode.dynamic !== nowNode.dynamic ||
+              wasNode.additionalInputs !== nowNode.additionalInputs || wasNode.controllers !== nowNode.controllers) {
+            return false
+          }
+          const schema = base(nowNode.type)
+          if (schema === undefined || schema.selector !== undefined || isPrimitiveSchema(schema)) return false
+          if (outputsOf(schema).some((out) => out.knownValue !== undefined)) return false
+          if (inputsOf(schema).some((inp) => inp.fileReader !== undefined || inp.listCountOf !== undefined)) return false
+          connOf ??= buildGraphConnectivity(def)
+          const conn = connOf(nowNode.id)
+          for (const key of new Set([...Object.keys(wasNode.values), ...Object.keys(nowNode.values)])) {
+            if (Object.is(wasNode.values[key], nowNode.values[key])) continue
+            if (conn.isWidgetTapConnected?.(key) || conn.isOutputConnected(key, 'tap')) return false
+          }
+          let askedOutside = false
+          const probeOptions: ElaborateOptions = {
+            promoteGhosts: false,
+            nodeId: nowNode.id,
+            lookupAnswers: () => { askedOutside = true; return undefined },
+            fileFacts: () => { askedOutside = true; return undefined },
+            inputFacts: () => { askedOutside = true; return undefined },
+            listCountOf: () => { askedOutside = true; return undefined },
+            incomingCardinality: () => { askedOutside = true; return 'unknown' },
+            incomingType: () => { askedOutside = true; return undefined },
+            upstream: () => { askedOutside = true; return undefined },
+          }
+          const wasElab = elaborateInterface(schema, wasNode, conn, probeOptions)
+          const nowElab = elaborateInterface(schema, nowNode, conn, probeOptions)
+          if (askedOutside) return false
+          if (elabOutputsOf(wasElab).some((o) => o.spec.knownValue !== undefined) ||
+              elabOutputsOf(nowElab).some((o) => o.spec.knownValue !== undefined)) return false
+          if (elabInputsOf(wasElab).some((i) => i.automatic !== undefined || i.automaticIfEmptied !== undefined || i.spec.fileReader !== undefined || i.spec.listCountOf !== undefined) ||
+              elabInputsOf(nowElab).some((i) => i.automatic !== undefined || i.automaticIfEmptied !== undefined || i.spec.fileReader !== undefined || i.spec.listCountOf !== undefined)) {
+            return false
+          }
+          const sig = (e: ReturnType<typeof elaborateInterface>) =>
+            JSON.stringify([e.items, e.constructs, e.groups, e.countPathConditions])
+          if (sig(wasElab) !== sig(nowElab)) return false
+        }
+      }
+      return true
+    }
+    const found: (KeptFedPart | undefined)[] = parts.map((part) => {
+      const candidates = [
+        ...(fedFieldsByFirstNode.get(part.graphs[0]!.nodes[0]!) ?? []),
+        ...(firstWireOf(part) === undefined ? [] : fedFieldsByFirstWire.get(firstWireOf(part)!) ?? []),
+      ]
+      const exact = candidates.find((kept) => stands(kept.asked) && samePart(kept.part, part))
+      if (exact !== undefined) return exact
+      const compatible = candidates.find((kept) => stands(kept.asked) && sameCompileInputsForFedFields(kept.part, part))
+      if (compatible === undefined) return undefined
+      const carried: KeptFedPart = { part, asked: compatible.asked, consumers: compatible.consumers, specs: new Map() }
+      rememberKeptPart(carried)
+      return carried
+    })
     const changed = parts.filter((_part, index) => found[index] === undefined)
     let walkedWhole = false
     if (changed.length > 0) {
@@ -335,12 +490,14 @@ export function documentPrimitiveResolver(
       const split: FedConsumer[][] = changed.map(() => [])
       for (const consumer of walked) split[partOf.get(JSON.stringify([consumer.terminal.graph, consumer.terminal.occurrence.node]))!]!.push(consumer)
       changed.forEach((part, index) => {
-        const first = part.graphs[0]!.nodes[0]!
-        fedFieldsByFirstNode.set(first, [...(fedFieldsByFirstNode.get(first) ?? []).slice(-3), { part, asked, consumers: split[index]! }])
-        found[parts.indexOf(part)] = split[index]!
+        const kept: KeptFedPart = { part, asked, consumers: split[index]!, specs: new Map() }
+        rememberKeptPart(kept)
+        found[parts.indexOf(part)] = kept
       })
     }
-    const consumers = found.flatMap((list) => list!)
+    keptSpecs = new Map()
+    for (const kept of found) for (const graph of kept!.part.graphs) for (const node of graph.nodes) keptSpecs.set(node, kept!.specs)
+    const consumers = found.flatMap((kept) => kept!.consumers)
     if (comparingFedFields && !walkedWhole) {
       const whole = uncounted(() => fedByPrimitive(query(doc, base), primitives))
       const byPart = fedByPrimitive(consumers, primitives)
@@ -353,9 +510,9 @@ export function documentPrimitiveResolver(
     return consumers
   }
   let consumers: readonly FedConsumer[] | undefined
+  // The kept value widgets of the part each node is in, when the fields were found by part.
+  let keptSpecs: Map<NodeData, Map<string, EffectivePrimitiveSpec | undefined>> | undefined
   const cache = new Map<string, EffectivePrimitiveSpec | undefined>()
-  // One trace of a graph's wires serves every primitive in it.
-  const arrivingIn = new Map<GraphDef, ReturnType<typeof companionSourcesOf>>()
   const resolvePrimitive: DocumentPrimitiveResolver = (graphId, node, instancePath) => {
     const schema = resolve(node.type)
     const shape = schema && primitiveOf(schema)
@@ -363,11 +520,26 @@ export function documentPrimitiveResolver(
     const key = JSON.stringify([graphId, node.id, instancePath ?? null])
     if (cache.has(key)) return cache.get(key)
     consumers ??= fedFields()
+    const kept = keptSpecs?.get(node)
+    if (kept?.has(key)) {
+      const spec = kept.get(key)
+      if (comparingFedFields && JSON.stringify(spec, plainSets) !== JSON.stringify(uncounted(() => workOut(graphId, node, instancePath, shape)), plainSets)) {
+        throw new Error(`The kept value widget of primitive '${node.id}' in graph '${graphId}' differs from a fresh one`)
+      }
+      cache.set(key, spec)
+      return spec
+    }
+    const effective = workOut(graphId, node, instancePath, shape)
+    kept?.set(key, effective)
+    cache.set(key, effective)
+    return effective
+  }
+  const workOut = (graphId: string, node: NodeData, instancePath: readonly NodeId[] | undefined, shape: PrimitiveShape): EffectivePrimitiveSpec | undefined => {
     const samePath = (path: readonly NodeId[]): boolean =>
       instancePath === undefined || JSON.stringify(path) === JSON.stringify(instancePath)
     const fed = new Map<string, FedField>()
     const paths = new Map<string, readonly NodeId[]>()
-    for (const consumer of consumers) {
+    for (const consumer of consumers!) {
       const sources = consumer.sources.filter((source) => 'occurrence' in source && source.graph === graphId &&
         source.occurrence.node === node.id && source.valueKey === shape.value.id && samePath(source.occurrence.instancePath))
       if (sources.length === 0) continue
@@ -380,17 +552,14 @@ export function documentPrimitiveResolver(
           ...(storedValue !== undefined ? { storedValue } : {}) })
     }
     // A limit field holds its typed-in value, or the one its wire brings
-    // when that is known before the run, such as another primitive's.
-    const def = doc.graphs[graphId]
-    let sources = def === undefined ? undefined : arrivingIn.get(def)
-    if (def !== undefined && sources === undefined) arrivingIn.set(def, sources = companionSourcesOf(def, undefined, undefined, resolve))
-    const arriving = sources?.get(node.id)
-    const wired = (inputId: string): boolean => def !== undefined &&
-      buildRerouteIndex(def).inputDriverOf.has(portRefKey({ node: node.id, port: asPortId(inputId) }))
+    // when that is known before the run, such as another primitive's. A
+    // primitive asked about for every use at once reads its own graph's wires.
+    const place = { graphId, instancePath: instancePath ?? [] }
+    const arriving = (inputId: string) => occurrenceWalker(doc, resolve).arrivingAt({ ...place, nodeId: node.id, inputId })
     const limitValue = (inputId: string): Json | undefined => {
-      const source = arriving?.get(inputId)
-      if (source !== undefined) return source.kind === 'literal' ? source.value : undefined
-      return wired(inputId) ? undefined : node.values[inputId]
+      const wire = arriving(inputId)
+      if (wire === undefined) return node.values[inputId]
+      return wire.trace?.source.kind === 'literal' ? wire.trace.source.value : undefined
     }
     const explicit: Record<string, number> = {}
     let explicitDefault: Json | undefined
@@ -404,7 +573,7 @@ export function documentPrimitiveResolver(
       // field replaces them only when this occurrence actually supplies it.
       for (const limit of ['min', 'max', 'step', 'default'] as const) {
         const inputId = shape.limits[limit]
-        if (inputId !== undefined && (Object.hasOwn(node.values, inputId) || wired(inputId) || arriving?.has(inputId))) continue
+        if (inputId !== undefined && (Object.hasOwn(node.values, inputId) || arriving(inputId) !== undefined)) continue
         if (inherited === undefined || inherited.derived.has(limit)) continue
         if (limit === 'default') explicitDefault = inherited.spec?.default as Json | undefined
         else {
@@ -445,11 +614,9 @@ export function documentPrimitiveResolver(
         effectiveShape = { ...shape, value: { ...shape.value, type } }
       }
     }
-    const effective = effectivePrimitiveSpec(node.id, effectiveShape,
+    return effectivePrimitiveSpec(node.id, effectiveShape,
       [...fed.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([, field]) => field),
       explicit, explicitPrimitiveDefault(shape, limitValue) ?? explicitDefault)
-    cache.set(key, effective)
-    return effective
   }
   return resolvePrimitive
 }
@@ -564,7 +731,7 @@ export function documentNodeResolver(
       definitionResolve,
       node.region,
       (inner) => resolveNode(def.id, inner, childPath),
-      node.region?.kind === 'repeat' && regionUntilSource(doc, { instancePath: instancePath ?? [], node: node.id }) !== undefined,
+      node.region !== undefined && regionUntilSource(doc, { instancePath: instancePath ?? [], node: node.id }) !== undefined,
       node.region !== undefined && inputMayBeAbsent(graphId, node, instancePath),
     )
     const shape = resolvePrimitive && derived.schema && primitiveOf(derived.schema)
@@ -656,7 +823,8 @@ export interface CompileInput {
   readonly listCountFallback?: ListCountChoices
   /** Replay the original count decisions without reading today's held facts. */
   readonly listCountChoices?: ListCountChoices
-  readonly inputFacts?: (graphId: string, nodeId: string, path: string) => ReturnType<NonNullable<ElaborateOptions['inputFacts']>>
+  /** Facts of the value arriving at a node's field in one occurrence, such as a chosen video's frame count. */
+  readonly inputFacts?: (place: OccurrencePlace, nodeId: string, path: string) => ReturnType<NonNullable<ElaborateOptions['inputFacts']>>
   /** Submission-only worker hints, keyed by root runtime node id. */
   readonly placement?: Readonly<Record<string, string>>
 }
@@ -1351,12 +1519,12 @@ function compileImpl(
       ...(listCountValues === undefined ? {} : { listCountValues }),
       ...(options?.lookupAnswers !== undefined ? { lookupAnswers: options.lookupAnswers } : {}),
       ...(options?.fileFacts !== undefined ? { fileFacts: options.fileFacts } : {}),
-      ...(options?.inputFacts !== undefined ? { inputFacts: (path: string) => options.inputFacts!(owner.graphId, owner.nodeId, path) } : {}),
+      ...(options?.inputFacts !== undefined ? { inputFacts: (path: string) => options.inputFacts!({ graphId: owner.graphId, instancePath: owner.instancePath ?? [] }, owner.nodeId, path) } : {}),
       incomingCardinality: (port, source) => {
         typeSolver ??= occurrenceTypeSolver(doc, resolve)
         return typeSolver.incomingCardinalityOf(owner.graphId, owner.instancePath ?? [], nodeId, port, source)
       },
-      upstream: (port, setting) => findUpstreamSetting(doc, resolve, owner.graphId, owner.nodeId, port, setting),
+      upstream: (port, setting) => findUpstreamSetting(doc, resolve, { graphId: owner.graphId, instancePath: owner.instancePath ?? [] }, owner.nodeId, port, setting),
     })
     // Elaboration diagnostics surface once per cache entry: once per
     // definition node normally, once per occurrence for overlaid nodes
@@ -2436,11 +2604,13 @@ function compileImpl(
    */
   const assetSourceTypeOf = (input: ElaboratedInput, value: Json): string | undefined => {
     const type = input.spec.type
-    const mediaSource = type.kind === 'concrete' && isAssetRefValue(value) && (
-      type.name === 'IMAGE' && value.mediaType.startsWith('image/') ||
-      type.name === 'AUDIO' && value.mediaType.startsWith('audio/')
-    )
-    if (!isAssetWidgetInput(input.spec) && !mediaSource) return undefined
+    // A stored file on an IMAGE or AUDIO input decodes only as that media.
+    const media = type.kind !== 'concrete' ? undefined : type.name === 'IMAGE' ? 'image/' : type.name === 'AUDIO' ? 'audio/' : undefined
+    const mediaSource = media !== undefined && isAssetRefValue(value) ? value.mediaType.startsWith(media) : undefined
+    if (mediaSource === false) return undefined
+    if (widgetValueOf(input.spec.widget) !== 'file' && mediaSource !== true) return undefined
+    // An input declared as the editor's own kind already receives that kind.
+    if (type.kind === 'concrete' && type.name === input.spec.widget?.widgetType) return undefined
     if (input.spec.widget?.selection === true && input.spec.type.kind === 'union') {
       if (typeof value === 'string') return 'COMBO'
       if (isAssetRefValue(value)) return 'ASSET'
@@ -2506,18 +2676,18 @@ function compileImpl(
     if (emitRegions && type.kind === 'union' && type.names.length === 2 &&
       type.names.includes('FLOAT') && type.names.includes('INT') && input.spec.widget !== undefined) {
       if (emitTypedLiterals) return typedLiteralWire('FLOAT', value) as Json
-      sink.push(diag('error', 'compile', 'compile.value.numericUnionUnsupported', `${fn.node.type}.${input.spec.id}: backend cannot preserve the numeric widget type`, { anchor: { occurrence: fn.occ, port: { node: fn.occ.node, port: input.address.port } as PortRef } }))
+      sink.push(diag('error', 'compile', 'compile.value.numericUnionUnsupported', `${fn.node.type}.${input.spec.id}: engine cannot preserve the numeric widget type`, { anchor: { occurrence: fn.occ, port: { node: fn.occ.node, port: input.address.port } as PortRef } }))
       return undefined
     }
     if (canonicalTypeIdOf(input.spec.type) === 'INT' && isCanonicalUnsafeInteger(value)) {
       if (emitDecimalInts) return decimalIntegerWire(value)
-      sink.push(diag('error', 'compile', 'compile.value.decimalIntUnsupported', `${fn.node.type}.${input.spec.id}: backend cannot preserve this large integer`, { anchor: { occurrence: fn.occ, port: { node: fn.occ.node, port: input.address.port } as PortRef } }))
+      sink.push(diag('error', 'compile', 'compile.value.decimalIntUnsupported', `${fn.node.type}.${input.spec.id}: engine cannot preserve this large integer`, { anchor: { occurrence: fn.occ, port: { node: fn.occ.node, port: input.address.port } as PortRef } }))
       return undefined
     }
     const sourceType = assetSourceTypeOf(input, value) ?? boundLiteralTypeOf(fn, input, value)
     if (sourceType === undefined) return value
     if (emitTypedLiterals) return typedLiteralWire(sourceType, value) as Json
-    sink.push(diag('error', 'compile', 'compile.value.assetSourceUnsupported', `${fn.node.type}.${input.spec.id}: backend cannot preserve the asset source type`, { anchor: { occurrence: fn.occ, port: { node: fn.occ.node, port: input.address.port } as PortRef } }))
+    sink.push(diag('error', 'compile', 'compile.value.assetSourceUnsupported', `${fn.node.type}.${input.spec.id}: engine cannot preserve the asset source type`, { anchor: { occurrence: fn.occ, port: { node: fn.occ.node, port: input.address.port } as PortRef } }))
     return undefined
   }
 
@@ -2528,7 +2698,7 @@ function compileImpl(
       if (!input) {
         if (fn.elab.statePaths.has(key)) continue
         // Lists determine the rounds while Repeat keeps the typed count for switching back.
-        if (fn.node.region?.kind === 'repeat' && key === '$times') continue
+        if (fn.node.region !== undefined && key === '$times') continue
         // Dormant dynamic-scoped values (inactive combo branches, hidden
         // dependents, removed members) are preserved-by-design state, not
         // junk - never warn, never compile.
@@ -2625,7 +2795,7 @@ function compileImpl(
       const region = regionOfPath(sourcePath)
       if (input.input.spec.seed !== true || !region || queryingSources) return value
       if (!options?.graphFeatures?.includes(DINKSTER_GRAPH_FEATURE_SEED_FIELDS)) {
-        sink.push(diag('error', 'compile', 'compile.seedFields.unsupported', 'This backend cannot bind seed field taps inside a repeating frame.', { anchor: anchorOf(path, nodeId) }))
+        sink.push(diag('error', 'compile', 'compile.seedFields.unsupported', 'This engine cannot bind seed field taps inside a repeating frame.', { anchor: anchorOf(path, nodeId) }))
         return value
       }
       const key = JSON.stringify([input.runtimeId, input.inputId])
@@ -3042,7 +3212,7 @@ function compileImpl(
               recordSuccessfulDelivery(dst)
               continue
             }
-            diags.push(diag('error', 'compile', 'compile.tap.nonConcreteTarget', `${consumer.node.type}.${dst.input.spec.id}: literal type cannot be resolved on this backend`, { anchor: { occurrence: consumer.occ, port: { node: consumer.occ.node, port: dst.input.address.port } as PortRef } }))
+            diags.push(diag('error', 'compile', 'compile.tap.nonConcreteTarget', `${consumer.node.type}.${dst.input.spec.id}: literal type cannot be resolved on this engine`, { anchor: { occurrence: consumer.occ, port: { node: consumer.occ.node, port: dst.input.address.port } as PortRef } }))
             continue
           }
           consumer.inputs[dst.inputId] = baked.value
@@ -3316,7 +3486,7 @@ function compileImpl(
         'error',
         'compile',
         'compile.region.backendUnsupported',
-        'this backend does not advertise first-class region execution support',
+        'this engine does not advertise first-class region execution support',
         { anchor: { occurrence: region.occ } },
       ))
     }
@@ -3567,14 +3737,15 @@ function compileImpl(
       if (v !== undefined && fn.node.additionalInputs?.includes(input.address.port) &&
         canonicalTypeIdOf(input.spec.type) === undefined && !fn.linkedInputs.has(input.spec.id) && !isAbsentInputWire(v) &&
         (parseTypedLiteralWire(v) === undefined || !emitTypedLiterals)) {
-        diags.push(diag('error', 'compile', 'compile.value.additionalInputType', `${fn.node.type}.${input.spec.id}: additional input literals require an explicit type and backend typed-literal support`, { anchor: { occurrence: fn.occ } }))
+        diags.push(diag('error', 'compile', 'compile.value.additionalInputType', `${fn.node.type}.${input.spec.id}: additional input literals require an explicit type and engine typed-literal support`, { anchor: { occurrence: fn.occ } }))
         continue
       }
       if (v !== undefined) {
         inputs[submissionName] = v
         const widget = input.spec.widget
+        // What a job submits follows the schema's looks, never a widget kind's.
         if (widget !== undefined &&
-            resolveWidgetRepresentation(widget, selectedViews?.[valueKeyOf(input)]).spec.options['dynamicPrompts'] === true) {
+            resolveWidgetRepresentation(widget, selectedViews?.[valueKeyOf(input)], declaredWidgetLooksOnly).spec.options['dynamicPrompts'] === true) {
           dynamicInputs.push(submissionName)
         }
       }
@@ -3671,7 +3842,7 @@ function compileImpl(
     outputId: string,
     endpoint?: LinkEndpoint,
   ): { readonly node: string; readonly output: string } | undefined => {
-    if (endpoint === undefined && outputId !== region.node.region?.continueOutput && outputId !== region.node.region?.untilOutput &&
+    if (endpoint === undefined && outputId !== region.node.region?.untilOutput &&
       boundaryProblem(region.parentDefId, region.node, outputId, region.occ.instancePath)?.code === 'boundary.danglingNode') return undefined
     const source = endpoint !== undefined
       ? { structuralSource: { path: region.childPath, defId: region.childId, endpoint } }
@@ -3715,7 +3886,15 @@ function compileImpl(
   }
   const validationContext = new Map<string, DinksterGraphValidationNode>()
   const nativeTypes = new Map<string, TypeExpr>()
+  const nativeSolves = new Map<string, SolveResult>()
   const resolvingNativeTypes = new Set<string>()
+  const hasNativeTypeDependency = (type: TypeExpr): boolean => {
+    if (type.kind === 'variable' || type.kind === 'tuple_element' || type.kind === 'record_field') return true
+    if (type.kind === 'record' && type.templateId !== undefined) return true
+    if (type.kind === 'tuple') return type.elements.some(hasNativeTypeDependency)
+    if (type.kind === 'list' || type.kind === 'asset' || type.kind === 'stream') return hasNativeTypeDependency(type.element)
+    return false
+  }
   const nativeInputType = (fn: FlatNode, key: string): TypeExpr | undefined => {
     const value = fn.inputs[key]
     const stamped = value === undefined ? undefined : parseTypedLiteralWire(value)
@@ -3755,19 +3934,52 @@ function compileImpl(
       const role = region.node.region?.outputRoles?.[output.address.port]
       type = inner === undefined ? undefined : role?.kind === 'flatten' || role?.kind === 'last' || role?.kind === 'state' ? inner : { kind: 'list', element: inner }
     } else {
-      const items = [
-        ...fn.elab.inputs.map((input, i) => ({ kind: 'input' as const, id: `input_${i}`, type: input.spec.type, optional: input.spec.optional, ...(input.spec.acceptsList ? { acceptsList: input.spec.acceptsList } : {}) })),
-        ...fn.elab.outputs.map((item, i) => ({ kind: 'output' as const, id: `output_${i}`, type: item.spec.type })),
-      ]
-      const schema = { ...resolveNode(fn.graphId, fn.node)!, body: items }
-      const projectedInputs = fn.elab.inputs.flatMap((input, i) => {
-        const type = nativeInputType(fn, input.address.port)
-        return type ? [{ type, to: { node: fn.node.id, port: `input_${i}` as PortRef['port'] } }] : []
-      })
-      const graph = { ...doc.graphs[fn.graphId]!, nodes: { [fn.node.id]: fn.node }, links: {}, nets: {}, reroutes: {} }
-      const nativeResolve: SchemaResolver = Object.assign(() => schema,
-        resolve.typeAcceptance === undefined ? {} : { typeAcceptance: resolve.typeAcceptance })
-      type = solveGraphTypes(graph, nativeResolve, { projectedInputs }).portTypeOf(fn.node.id, 'output', `output_${fn.elab.outputs.indexOf(output)}`)
+      const solveSyntheticReference = (): SolveResult => {
+        const items = [
+          ...fn.elab.inputs.map((input, i) => ({ kind: 'input' as const, id: `input_${i}`, type: input.spec.type, optional: input.spec.optional, ...(input.spec.acceptsList ? { acceptsList: input.spec.acceptsList } : {}) })),
+          ...fn.elab.outputs.map((item, i) => ({ kind: 'output' as const, id: `output_${i}`, type: item.spec.type })),
+        ]
+        const schema = { ...resolveNode(fn.graphId, fn.node)!, body: items }
+        const projectedInputs = fn.elab.inputs.flatMap((input, i) => {
+          const inputType = nativeInputType(fn, input.address.port)
+          return inputType ? [{ type: inputType, to: { node: fn.node.id, port: `input_${i}` as PortRef['port'] } }] : []
+        })
+        const graph = { ...doc.graphs[fn.graphId]!, nodes: { [fn.node.id]: fn.node }, links: {}, nets: {}, reroutes: {} }
+        const nativeResolve: SchemaResolver = Object.assign(() => schema,
+          resolve.typeAcceptance === undefined ? {} : { typeAcceptance: resolve.typeAcceptance })
+        return solveGraphTypes(graph, nativeResolve, { projectedInputs })
+      }
+      const solveNativeNode = (): SolveResult => {
+        const existing = nativeSolves.get(runtimeId)
+        if (existing !== undefined) return existing
+        const projectedInputs = fn.elab.inputs.flatMap((input, i) => {
+          const inputType = nativeInputType(fn, input.address.port)
+          return inputType ? [{ type: inputType, to: { node: fn.node.id, port: `input_${i}` as PortRef['port'] } }] : []
+        })
+        const solved = solveElaboratedNodeTypes(
+          doc.graphs[fn.graphId]!,
+          fn.node,
+          resolveNode(fn.graphId, fn.node)!,
+          fn.elab.inputs,
+          fn.elab.outputs,
+          projectedInputs,
+          resolve.typeAcceptance,
+        )
+        nativeSolves.set(runtimeId, solved)
+        return solved
+      }
+      const outputKey = `output_${fn.elab.outputs.indexOf(output)}`
+      type = !hasNativeTypeDependency(output.spec.type)
+        ? output.spec.type
+        : solveNativeNode().portTypeOf(fn.node.id, 'output', outputKey)
+      if (typeof __DINKSTER_COMPARE_INTERFACES__ !== 'undefined' && __DINKSTER_COMPARE_INTERFACES__) {
+        const checked = unrememberedComparison(() =>
+          solveSyntheticReference().portTypeOf(fn.node.id, 'output', outputKey),
+        )
+        if (JSON.stringify(checked) !== JSON.stringify(type)) {
+          throw new Error(`Native output type differs for ${fn.node.type}:${output.address.port}`)
+        }
+      }
     }
     resolvingNativeTypes.delete(key)
     if (type) nativeTypes.set(key, type)
@@ -3828,7 +4040,8 @@ function compileImpl(
         ? { residentAffinity: resolveNode(fn.graphId, fn.node)!.residentAffinity } : {}),
     }
   }
-  const buildNativeGraph = (scopeRegion?: RegionLowering, prefix = '', exports: readonly { readonly node: string; readonly output: string }[] = []): DinksterGraphWire => {
+  const loweredPlacement: Record<string, string> = {}
+  const buildNativeGraph = (scopeRegion?: RegionLowering, prefix = '', exports: readonly { readonly node: string; readonly output: string }[] = [], inheritedRegionTarget?: string): DinksterGraphWire => {
     const nodes: Record<string, DinksterGraphEntryWire> = {}
     for (const fn of flat.values()) {
       if (!included.has(fn.runtimeId) || ownerRegionOf(fn)?.runtimeId !== scopeRegion?.runtimeId) continue
@@ -3840,6 +4053,7 @@ function compileImpl(
       toSource[path] = occurrenceKey(fn.occ)
       validationContext.set(path, validationNode(fn))
       if (!region) {
+        recordFlattenedPlacement(loweredPlacement, path, resolveOccurrenceExecutionTarget(doc, fn.occ, fn.node), inheritedRegionTarget)
         const fixedSeedInputs = fn.elab.inputs.filter((input) => input.spec.seed === true && input.apiName !== undefined &&
           !fn.linkedInputs.has(input.spec.id) && wiredLiterals.has(JSON.stringify([fn.runtimeId, input.spec.id])))
           .map((input) => input.apiName!)
@@ -3854,6 +4068,9 @@ function compileImpl(
       }
       const contract = region.node.region!
       const child = graphOf(region.childId)!
+      const regionEffective = resolveOccurrenceExecutionTarget(doc, region.occ, region.node, child)
+      const regionWireTarget = contract.executionTarget ?? region.node.executionTarget ?? child.executionTarget ??
+        (regionEffective.normalized !== inheritedRegionTarget ? regionEffective.normalized : undefined)
       const ports: Record<string, Json> = {}
       if (contract.countPort !== undefined) ports[contract.countPort] = { kind: 'concrete', types: ['INT'] }
       for (const input of fn.elab.inputs) {
@@ -3871,7 +4088,7 @@ function compileImpl(
       }
       const outputs: Record<string, DinksterRegionOutputWire> = {}
       for (const item of boundaryItems(child.boundary, 'outputs')) {
-        if (item.id === contract.continueOutput || item.id === contract.untilOutput) continue
+        if (item.id === contract.untilOutput) continue
         const source = sourceForRegionOutput(region, item.id)
         if (!source) continue
         const role = contract.outputRoles?.[item.id]
@@ -3883,10 +4100,7 @@ function compileImpl(
             : role?.kind === 'flatten' || role?.kind === 'compact' || role?.kind === 'last' ? { mode: role.kind } : {}),
         }
       }
-      const continueSource = contract.continueOutput === undefined
-        ? undefined
-        : sourceForRegionOutput(region, contract.continueOutput)
-      const untilEndpoint = contract.kind === 'repeat' ? regionUntilSource(doc, region.occ) : undefined
+      const untilEndpoint = regionUntilSource(doc, region.occ)
       const untilSource = untilEndpoint !== undefined
         ? sourceForRegionOutput(region, 'until', untilEndpoint)
         : contract.untilOutput === undefined ? undefined
@@ -3901,11 +4115,10 @@ function compileImpl(
           ...(contract.statePorts !== undefined ? { statePorts: contract.statePorts } : {}),
           ...(contract.binding !== undefined ? { binding: contract.binding } : {}),
           inputs: nativeInputs(compiled, scopeRegion),
-          body: buildNativeGraph(region, path, [...Object.values(outputs).map((output) => output.source), ...(continueSource ? [continueSource] : [])]),
+          body: buildNativeGraph(region, path, Object.values(outputs).map((output) => output.source), regionEffective.normalized),
           outputs,
-          ...(contract.maxIterations !== undefined ? { maxIterations: contract.maxIterations } : {}),
-          ...(continueSource !== undefined ? { continueSource } : {}),
           ...(contract.cachePolicy !== undefined ? { cachePolicy: contract.cachePolicy } : {}),
+          ...(regionWireTarget !== undefined ? { executionTarget: regionWireTarget } : {}),
         },
       }
     }
@@ -3928,7 +4141,8 @@ function compileImpl(
     return { nodes, ...(Object.keys(bindings).length > 0 ? { seedFields: bindings } : {}) }
   }
   const dinksterGraph = emitRegions && included.size > 0 ? buildNativeGraph() : undefined
-  if (dinksterGraph !== undefined) diags.push(...validateDinksterGraph(dinksterGraph, validationContext, options?.placement))
+  const effectivePlacement = buildEffectivePlacement(doc, loweredPlacement, flat.values(), included, new Set(regions.keys()), dinksterGraph !== undefined, options?.placement)
+  if (dinksterGraph !== undefined) diags.push(...validateDinksterGraph(dinksterGraph, validationContext, effectivePlacement))
   // A stored Switch pick is lowered away by the server, so only a linked
   // pick counts. Refuse incompatible inputs only on included occurrences.
   for (const fn of flat.values()) {
@@ -3996,6 +4210,7 @@ function compileImpl(
     prompt: deepFreeze(structuredClone(prompt)) as Prompt,
     ...(dinksterGraph !== undefined ? { dinksterGraph: deepFreeze(structuredClone(dinksterGraph)) } : {}),
     ...(dinksterTargets !== undefined ? { dinksterTargets: deepFreeze(structuredClone(dinksterTargets)) } : {}),
+    ...(Object.keys(effectivePlacement).length > 0 ? { placement: deepFreeze(structuredClone(effectivePlacement)) } : {}),
     ...(partialTargets ? { partialTargets: deepFreeze(structuredClone(partialTargets)) } : {}),
     provenance,
     ...(selectorChoices.length > 0 ? { choices: deepFreeze(structuredClone(selectorChoices)) } : {}),
@@ -4057,18 +4272,4 @@ export function scopeClosure(input: CompileInput): ScopeClosure | undefined {
     inactiveExclusive: inactiveExclusive ?? new Map(),
     structural: structural ?? new Map(),
   }
-}
-
-function deepFreeze<T>(value: T, seen = new Set<object>()): T {
-  // Always walk children: Object.isFrozen only proves the ROOT is frozen; a
-  // partially-frozen tree short-circuited here would be wrongly treated as
-  // deeply immutable. The per-call `seen` set (NOT isFrozen) dedupes so
-  // shared subtrees walk once and a cycle (structuredClone preserves them)
-  // terminates instead of overflowing the stack.
-  if (value !== null && typeof value === 'object' && !seen.has(value)) {
-    seen.add(value)
-    for (const v of Object.values(value as Record<string, unknown>)) deepFreeze(v, seen)
-    Object.freeze(value)
-  }
-  return value
 }

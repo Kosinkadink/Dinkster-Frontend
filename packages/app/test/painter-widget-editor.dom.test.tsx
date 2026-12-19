@@ -5,7 +5,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import type { AppState, Tab } from '../src/app-state.js'
 import { WidgetEditor } from '../src/WidgetEditor.js'
 import { createWorkflowApp } from './fixtures/workflow-app.js'
-import type { ExecutionState } from '@dinkster/client'
+import type { ExecutionState, UploadLimits } from '@dinkster/client'
 
 afterEach(() => { document.body.replaceChildren(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
@@ -44,7 +44,7 @@ it.each(['live', 'refused', 'closed', 'edited', 'paint-edited', 'disconnected', 
       status: 'completed', artifact: art, nodes: {}, outputs: { source: {} },
     } as unknown as ExecutionState
     vi.spyOn(app, 'executionForTab').mockReturnValue(execution)
-    vi.spyOn(app, 'compileTabCached').mockReturnValue({ ok: true, artifact: art })
+    vi.spyOn(app.compilePreviews, 'compileTabCached').mockReturnValue({ ok: true, artifact: art })
     let renditions = 0
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
       if (!new URL(String(url), 'http://fixture').searchParams.has('rendition')) return Response.json(scenario === 'refused' ? { available: false } : {
@@ -92,7 +92,7 @@ it.each(['live', 'refused', 'closed', 'edited', 'paint-edited', 'disconnected', 
   },
 )
 
-it.each(['apply', 'local', 'failure', 'cancel', 'retarget', 'closed'] as const)('keeps Painter edits undoable and authority-bound on %s', async (outcome) => {
+it.each(['apply', 'local', 'failure', 'cancel', 'uploads-off', 'retarget', 'closed'] as const)('keeps Painter edits undoable and authority-bound on %s', async (outcome) => {
   const schema = parseDinksterSchema('Painter', { body: [
     maskRow, painterRow,
   ] }).schema!
@@ -114,6 +114,7 @@ it.each(['apply', 'local', 'failure', 'cancel', 'retarget', 'closed'] as const)(
   let requested = false
   const connection = {
     principalGeneration: createSignal(0),
+    uploadLimits: createSignal<UploadLimits>(undefined),
     fetchMountSettings: async () => ({ mounts: [] }),
     fetchMountLocations: async () => ({ activeMounts: [] }),
     onMountsChanged: () => () => {},
@@ -144,7 +145,16 @@ it.each(['apply', 'local', 'failure', 'cancel', 'retarget', 'closed'] as const)(
   const button = (name: string) => Array.from(document.querySelectorAll('button')).find((item) => item.textContent === name)!
   await vi.waitFor(() => expect(button('Apply').disabled).toBe(false))
   expect(document.querySelector('canvas')?.width).toBe(512)
-  if (outcome === 'cancel') {
+  if (outcome === 'uploads-off') {
+    // The open editor follows the live catalog: no Apply while the engine takes no uploads.
+    connection.uploadLimits.set(false)
+    await vi.waitFor(() => expect(button('Apply').disabled).toBe(true))
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain('This engine does not take uploads')
+    connection.uploadLimits.set(null)
+    await vi.waitFor(() => expect(button('Apply').disabled).toBe(false))
+    expect(document.querySelector('[role="alert"]')).toBeNull()
+  }
+  if (outcome === 'cancel' || outcome === 'uploads-off') {
     button('Cancel').click()
     expect(closed).toBe(true)
     expect(requested).toBe(false)
@@ -161,7 +171,7 @@ it.each(['apply', 'local', 'failure', 'cancel', 'retarget', 'closed'] as const)(
       expect(store.undo()).toBe(true)
       expect(store.doc.graphs.g0!.nodes.n1!.values.mask).toEqual(initial)
     } else if (outcome !== 'closed') {
-      await vi.waitFor(() => expect(document.querySelector('[role="alert"]')?.textContent).toContain(outcome === 'failure' ? 'upload refused' : 'backend changed'))
+      await vi.waitFor(() => expect(document.querySelector('[role="alert"]')?.textContent).toContain(outcome === 'failure' ? 'The painting is unavailable.' : 'machine changed'))
     } else await pending
   }
   if (outcome !== 'closed') dispose()

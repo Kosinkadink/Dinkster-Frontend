@@ -1,13 +1,93 @@
 import { canvasPaintTokens } from '@dinkster/canvas'
+import { createEffect, createMemo, createSignal, onCleanup } from 'solid-js'
+import { imageScope, inputImage } from './input-image.js'
+import { useSignal } from './solid-adapter.js'
 import type { PreviewData } from '@dinkster/client'
-import { asNodeId, asPortId, companionSourceOf, defaultValuesOf, isAssetRefValue, occurrencesForView, outputsOf, parseTypedLiteralWire, supportsOutputRepresentation, type AssetRef, type Json, type WidgetParts } from '@dinkster/core'
+import { asNodeId, asPortId, isAssetRefValue, occurrencesForView, occurrenceWalker, parseTypedLiteralWire, supportsOutputRepresentation, type AssetRef, type OccurrencePlace, type WidgetParts } from '@dinkster/core'
+import { representedFileOf } from './media-before-run.js'
 import { viewInstancePath, type AppState, type Tab } from './app-state.js'
 import { liveExactnessFor } from './companion-display.js'
 import { editorInputSource, type EditorInputAddress } from './in-node-editor-source.js'
-import { createGlslMirrorRunner } from './mirror-glsl-runner.js'
+import { decodeRgbImage } from './rgb-image.js'
 
 export const IMAGE_COMPARE_SIDES = ['image_a', 'image_b'] as const
 export type ImageCompareSide = typeof IMAGE_COMPARE_SIDES[number]
+
+function representedInput(app: AppState, tab: Tab, at: EditorInputAddress) {
+  const resolve = app.registryForTab(tab)?.resolve
+  if (!resolve) return
+  const walker = occurrenceWalker(tab.store.doc, resolve)
+  const arriving = walker.sourceOf({ ...at, endpoint: { node: asNodeId(at.nodeId), tap: asPortId(at.inputId) } })
+  if (arriving?.kind === 'literal') return arriving
+  const file = arriving?.kind === 'producer' ? representedFileOf(walker, arriving, at) : undefined
+  if (file && supportsOutputRepresentation(file.represents)) return file
+}
+
+/** Keep each visible input until its own source changes. A pending read still
+ * belongs to its document revision, even when the edit was on the other side. */
+export function createImageCompareFrames(app: AppState, target: () => {
+  tab: Tab; at: EditorInputAddress; parts: WidgetParts | undefined; fromInputs: boolean
+} | undefined) {
+  const [frames, setFrames] = createSignal<Readonly<Record<ImageCompareSide, readonly PreviewData[]>>>({ image_a: [], image_b: [] })
+  const address = createMemo(target)
+  const connection = createMemo(() => {
+    const context = address()
+    return context && app.backendForTab(context.tab).connection
+  })
+  const principal = createMemo(() => {
+    const backend = connection()
+    return backend && useSignal(backend.principalGeneration)
+  })
+  const streamed = createMemo(() => {
+    principal()?.()
+    const context = address()
+    return context && imageCompareFrames(app, context.tab, { ...context.at, parts: context.parts })
+  })
+  for (const side of IMAGE_COMPARE_SIDES) {
+    let previous: string | undefined
+    let pendingRevision: number | undefined
+    let controller: AbortController | undefined
+    onCleanup(() => controller?.abort())
+    createEffect(() => {
+      const context = address()
+      const covered = !!streamed()?.[side].length
+      const inputId = context?.fromInputs ? context.parts?.reads[side] ?? context.parts?.writes[side] : undefined
+      const at = context && inputId !== undefined ? { ...context.at, inputId } : undefined
+      const tab = context?.tab
+      const execution = tab && !covered ? app.executionForTab(tab) : undefined
+      const source = tab && at && execution?.status === 'completed' ? editorInputSource(app, tab, at) : undefined
+      const fallback = tab && at && representedInput(app, tab, at)
+      const key = tab && at && JSON.stringify([tab.id, tab.store.doc.lineage, viewInstancePath(tab),
+        at.graphId, at.instancePath, at.nodeId, inputId, imageScope(connection()!),
+        source?.kind === 'producer' ? [execution?.key, source.query] : null,
+        fallback && (isAssetRefValue(fallback.value) ? fallback : tab.store.revision)])
+      if (previous === key && (pendingRevision === undefined || pendingRevision === tab?.store.revision)) return
+      // An exact stream already supplies this side. Never read underneath it.
+      if (covered && previous === undefined) return
+      previous = covered ? undefined : key
+      controller?.abort()
+      pendingRevision = undefined
+      const update = (value: readonly PreviewData[]) => setFrames(old => ({ ...old, [side]: value }))
+      update([])
+      if (!tab || !at || covered) return
+      controller = new AbortController()
+      const { signal } = controller
+      pendingRevision = tab.store.revision
+      void readImageCompareInput(app, tab, at, signal).then(value => {
+        if (signal.aborted) return
+        pendingRevision = undefined
+        update(value)
+      }).catch(() => undefined)
+    })
+  }
+  return () => {
+    const run = streamed()
+    return {
+      image_a: run?.image_a.length ? run.image_a : frames().image_a,
+      image_b: run?.image_b.length ? run.image_b : frames().image_b,
+    }
+  }
+}
 
 /** A known wired image can be shown before the comparison node itself runs. */
 export async function readImageCompareInput(app: AppState, tab: Tab, at: EditorInputAddress, signal: AbortSignal): Promise<readonly PreviewData[]> {
@@ -33,30 +113,11 @@ export async function readImageCompareInput(app: AppState, tab: Tab, at: EditorI
   }
   let opaque = false
   if (source === undefined) {
-    const graph = tab.store.doc.graphs[at.graphId]
-    const resolve = app.registryForTab(tab)?.resolve
-    const node = graph?.nodes[at.nodeId]
-    if (graph === undefined || node === undefined || resolve === undefined) return []
-    const defaultValue = (id: string, input: string): Json | undefined => {
-      const producer = graph.nodes[id]
-      const schema = producer === undefined ? undefined : resolve(producer.type)
-      return schema === undefined ? undefined : (defaultValuesOf(schema) as Readonly<Record<string, Json>>)[input]
+    const file = representedInput(app, tab, at)
+    if (file !== undefined) {
+      source = { kind: 'literal', value: file.value }
+      opaque = 'represents' in file && file.represents.rendition === 'decoded-image-rgb'
     }
-    const arriving = companionSourceOf(graph, { node: asNodeId(at.nodeId), tap: asPortId(at.inputId) }, undefined, defaultValue, resolve)
-    let literal = arriving
-    if (arriving?.kind === 'producer') {
-      const producer = graph.nodes[arriving.node]
-      const schema = producer === undefined ? undefined : resolve(producer.type)
-      const represents = schema === undefined ? undefined : outputsOf(schema).find((output) => output.id === arriving.output)?.represents
-      if (producer !== undefined && represents !== undefined
-        && (represents.rendition === 'decoded-image-rgb' || supportsOutputRepresentation(represents))
-        && (represents.applies === undefined || Object.entries(represents.applies).every(([id, choices]) =>
-          choices.includes(producer.dynamic?.[id]?.selected ?? '')))) {
-        literal = companionSourceOf(graph, { node: producer.id, tap: asPortId(represents.input) }, undefined, defaultValue, resolve)
-        opaque = represents.rendition === 'decoded-image-rgb'
-      }
-    }
-    if (literal?.kind === 'literal') source = literal
   }
   if (source?.kind !== 'literal') return []
   const value = parseTypedLiteralWire(source.value)?.value ?? source.value
@@ -66,30 +127,16 @@ export async function readImageCompareInput(app: AppState, tab: Tab, at: EditorI
   }
   if (!isAssetRefValue(value)) return []
   const asset = value as unknown as AssetRef
-  const backend = app.backendForTab(tab)
-  if (!asset.mediaType.startsWith('image/') || backend.protocol !== 'dinkster') return []
+  const input = inputImage(app, tab, asset.digest)
+  if (!asset.mediaType.startsWith('image/') || !input) return []
   const revision = tab.store.revision
-  const bytes = await backend.connection.fetchAssetBytes(asset.digest, signal)
-  if (signal.aborted || tab.store.revision !== revision || app.backendForTab(tab).connection !== backend.connection
-    || bytes === undefined || bytes.byteLength > 64 * 1024 * 1024) return []
-  const payload = new Blob([bytes], { type: asset.mediaType })
+  const bytes = await input.load(signal).catch(() => undefined)
+  if (signal.aborted || tab.store.revision !== revision || !input.current() || !bytes || bytes.size > 64 * 1024 * 1024) return []
+  const payload = bytes.slice(0, bytes.size, asset.mediaType)
   if (!opaque) return [{ channel: at.inputId, payload, timestamp: 0 }]
-  const bitmap = await createImageBitmap(payload, { premultiplyAlpha: 'none' }).catch(() => undefined)
-  if (bitmap === undefined) return []
-  const runner = createGlslMirrorRunner()
-  try {
-    if (signal.aborted || tab.store.revision !== revision || app.backendForTab(tab).connection !== backend.connection
-      || bitmap.width > 4096 || bitmap.height > 4096) return []
-    // Dropping alpha before compositing preserves the RGB carried separately from MASK.
-    const image = runner.renderDisplay({
-      source: '#version 300 es\nprecision highp float;\nuniform sampler2D u_image;\nout vec4 color;\nvoid main() { color = vec4(texelFetch(u_image, ivec2(gl_FragCoord.xy), 0).rgb, 1.0); }',
-      images: [{ name: 'u_image', image: bitmap }], scalars: [], width: bitmap.width, height: bitmap.height,
-    })
-    return image === undefined ? [] : [{ channel: at.inputId, payload: { image }, timestamp: 0 }]
-  } finally {
-    bitmap.close()
-    runner.dispose()
-  }
+  const image = await decodeRgbImage(payload, signal)
+  if (!image || signal.aborted || tab.store.revision !== revision || !input.current()) return []
+  return [{ channel: at.inputId, payload: { image }, timestamp: 0 }]
 }
 
 /**
@@ -97,21 +144,18 @@ export async function readImageCompareInput(app: AppState, tab: Tab, at: EditorI
  * order: the previews under the row its widget reads for that side. Nothing
  * when the last run is not exactly the run of the workflow as it is now.
  */
-export function imageCompareFrames(app: AppState, tab: Tab, at: {
-  readonly graphId: string
+export function imageCompareFrames(app: AppState, tab: Tab, at: OccurrencePlace & {
   readonly nodeId: string
   readonly parts: WidgetParts | undefined
 }): Readonly<Record<ImageCompareSide, readonly PreviewData[]>> {
   const none = { image_a: [], image_b: [] }
   const execution = app.executionForTab(tab)
-  const compiled = app.compileTabCached(tab)
+  const compiled = app.compilePreviews.compileTabCached(tab)
   const backend = app.backendForTab(tab)
-  const depth = tab.graphStack.get().lastIndexOf(at.graphId)
-  const navigation = viewInstancePath(tab)
-  if (!execution?.artifact || !compiled?.ok || !navigation || depth < 0
+  if (!execution?.artifact || !compiled?.ok || viewInstancePath(tab) === undefined
     || execution.ref.connection !== backend.id || compiled.artifact.connection !== backend.id
     || execution.artifact.snapshot.lineage !== tab.store.doc.lineage) return none
-  const ids = occurrencesForView({ instancePath: navigation.slice(0, depth),
+  const ids = occurrencesForView({ instancePath: at.instancePath,
     runtimeIds: new Set([...Object.keys(execution.nodes), ...Object.keys(execution.previews)]),
     toSource: execution.artifact.provenance.toSource }).own.get(at.nodeId) ?? []
   const runtimeId = ids.length === 1 ? ids[0] : undefined
@@ -168,9 +212,8 @@ export async function frameBitmap(frame: PreviewData): Promise<ImageBitmap | und
 }
 
 /**
- * Draws image B whole and image A over it up to the divider, at `split`
- * percent of the width, each fitted inside the canvas; one image alone fills
- * it with no divider.
+ * Fit each image to the canvas and show only its side of the divider.
+ * One image alone fills the canvas with no divider.
  */
 export function drawImageCompare(canvas: HTMLCanvasElement, images: Partial<Record<ImageCompareSide, ImageBitmap>>, split: number, divider: { readonly color: string; readonly width: number }): void {
   const context = canvas.getContext('2d')
@@ -184,7 +227,13 @@ export function drawImageCompare(canvas: HTMLCanvasElement, images: Partial<Reco
   if (images.image_b) draw(images.image_b)
   if (images.image_a) {
     context.save()
-    if (images.image_b) { context.beginPath(); context.rect(0, 0, canvas.width * split / canvasPaintTokens.editor.imageCompare.percentScale, canvas.height); context.clip() }
+    if (images.image_b) {
+      context.beginPath()
+      context.rect(0, 0, canvas.width * split / canvasPaintTokens.editor.imageCompare.percentScale, canvas.height)
+      context.clip()
+      // Transparent pixels in A must not reveal B.
+      context.clearRect(0, 0, canvas.width, canvas.height)
+    }
     draw(images.image_a)
     context.restore()
   }

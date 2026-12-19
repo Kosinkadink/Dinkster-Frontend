@@ -22,7 +22,7 @@ test.beforeEach(async ({ page }) => {
 
 test('phone side sheets keep their content and controls inside both edges', async ({ page }) => {
   const mount = 'photography-studio-numbered-render-library'
-  await page.route('**/api/mounts', (route) => route.fulfill({ json: { outputMount: 'output', mounts: [
+  await page.route('**/api/mounts', (route) => route.fulfill({ json: { mountChangesAllowed: false, outputMount: 'output', mounts: [
     { id: 'output', mode: 'readwrite', state: 'ready', entryCount: 0 },
     { id: mount, mode: 'read', state: 'ready', entryCount: 0 },
   ] } }))
@@ -256,7 +256,7 @@ test('left bar uses square icon-only actions and each toggle activates or closes
     const stripEnd = await page.locator('.body').evaluate((body) => Math.min(...Array.from(body.children)
       .filter((child) => !child.matches('.left-sidebar') && child.getClientRects().length > 0)
       .map((child) => child.getBoundingClientRect().left)))
-    const centres = [page.getByTestId('dinkster-menu-button'), ...await page.locator('.left-sidebar .sidebar-button').all()]
+    const centres = [page.getByTestId('dinkster-menu-button'), ...await page.locator('.left-sidebar > button, .left-sidebar .sidebar-toggle-group > button').all()]
     for (const item of centres) {
       const box = (await item.boundingBox())!
       expect(box.x + box.width / 2).toBeCloseTo(stripEnd / 2, 0)
@@ -265,7 +265,7 @@ test('left bar uses square icon-only actions and each toggle activates or closes
   for (const width of [1440, 900, 769, 768, 480]) {
     await page.setViewportSize({ width, height: 800 })
     await expectCentredInStrip()
-    for (const button of await page.locator('.left-sidebar .sidebar-button').all()) {
+    for (const button of await page.locator('.left-sidebar > button, .left-sidebar .sidebar-toggle-group > button').all()) {
       await expect(button).not.toHaveAccessibleName('')
       await expect(button).toHaveText('')
       const item = (await button.boundingBox())!
@@ -300,7 +300,7 @@ test('left bar uses square icon-only actions and each toggle activates or closes
   await expect(dock).toHaveAttribute('data-active-panel', 'backends')
   await expect(page.getByTestId('backends-panel')).toBeVisible()
   await expect(page.getByTestId('library-overlay')).not.toBeVisible()
-  await expect(zone.getByRole('heading', { name: 'Backends', exact: true })).toBeVisible()
+  await expect(zone.getByRole('heading', { name: 'Machines', exact: true })).toBeVisible()
   await expect(page.getByTestId('library-overlay')).toHaveCount(1)
 
   // Status opens Backends idempotently; its sidebar toggle closes the zone.
@@ -340,7 +340,7 @@ test('a dock tab floats its panel through the right-click context menu, not a ch
   const menu = page.getByTestId('context-menu')
   await expect(menu).toBeVisible()
   await expect(menu.locator('[data-item-id="panel.float"]')).toContainText('Float')
-  await expect(menu.locator('[data-item-id="panel.openWindow"]')).toContainText('Move to new window')
+  await expect(menu.locator('[data-item-id="panel.openWindow"]')).toHaveCount(0)
 
   // Invoking Float moves the panel to a floating overlay, as the button did.
   await menu.locator('[data-item-id="panel.float"]').click()
@@ -357,7 +357,7 @@ test('a dock tab floats its panel through the right-click context menu, not a ch
   const floatingMenu = page.getByTestId('context-menu')
   await expect(floatingMenu).toBeVisible()
   await expect(floatingMenu.locator('[data-item-id="panel.dock"]')).toContainText('Dock')
-  await expect(floatingMenu.locator('[data-item-id="panel.openWindow"]')).toContainText('Move to new window')
+  await expect(floatingMenu.locator('[data-item-id="panel.openWindow"]')).toHaveCount(0)
 
   // Invoking Dock from the menu returns the panel to its zone.
   await floatingMenu.locator('[data-item-id="panel.dock"]').click()
@@ -399,7 +399,7 @@ test('the floating header menu opens at the pointer and is keyboard reachable', 
   await page.keyboard.press('Shift+F10')
   await expect(menu).toBeVisible()
   await expect(menu.locator('[data-item-id="panel.dock"]')).toContainText('Dock')
-  await expect(menu.locator('[data-item-id="panel.openWindow"]')).toContainText('Move to new window')
+  await expect(menu.locator('[data-item-id="panel.openWindow"]')).toHaveCount(0)
   await page.keyboard.press('Escape')
   await expect(menu).not.toBeVisible()
   await expect(dock).toBeFocused()
@@ -438,7 +438,7 @@ test('a panel floated and docked back finishes loading and keeps reacting', asyn
     dinkster: { version: 'shell-dock-e2e', schemaWire: 2 },
     nodes: {},
   } }))
-  await page.route('**/api/mounts', (route) => void route.fulfill({ json: { mounts: [
+  await page.route('**/api/mounts', (route) => void route.fulfill({ json: { mountChangesAllowed: false, mounts: [
     { id: 'alpha', mode: 'read', state: 'ready' },
   ] } }))
   await page.route('**/api/mounts/*/entries?*', (route) => void route.fulfill({ json: { entries: [
@@ -910,7 +910,7 @@ test('Back returns the left panel to Backends after Storage opens from a backend
   await page.getByTestId('backends-sidebar-toggle').click()
   await page.getByTestId('backends-panel').getByRole('button', { name: 'Storage' }).first().click()
   await expect(page.getByTestId('storage-panel')).toBeVisible()
-  await expect(page.getByTestId('navigation-back')).toHaveAccessibleName('Back to Backends')
+  await expect(page.getByTestId('navigation-back')).toHaveAccessibleName('Back to Machines')
   await expect(page.getByTestId('navigation-forward')).toBeDisabled()
 
   await page.getByTestId('navigation-back').click()

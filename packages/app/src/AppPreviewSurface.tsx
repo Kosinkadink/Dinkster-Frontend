@@ -1,4 +1,5 @@
 import { ProductImage, ProductLoading, ProductScrollbar } from '@dinkster/ui'
+import { DIMENSION_SEPARATOR } from '@dinkster/core/display-tokens'
 import { Show, createEffect, createSignal, onCleanup } from 'solid-js'
 import type { NodePreview } from '@dinkster/canvas'
 import type { NodePreviewSurface, PreviewLoader } from './node-previews.js'
@@ -6,6 +7,7 @@ import { VideoPreview } from './VideoPreview.js'
 import type { VideoPlaybackState, VideoPreferences } from './video-preview.js'
 import { AudioTransport } from './AudioTransport.js'
 import { PreviewDownload } from './PreviewDownload.js'
+import { useAppMessage } from './locale.js'
 
 const LIVE_FRAME_ANNOUNCEMENT_INTERVAL_MS = 2_000
 
@@ -23,6 +25,7 @@ export function AppPreviewSurface(props: {
   /** What the heading's Download saves for a video or a sound. */
   readonly onMediaDownload?: (download: NonNullable<NodePreview['download']> | undefined) => void
 }) {
+  const message = useAppMessage()
   let announcedSourceKey: string | undefined
   let pendingFrameSourceKey: string | undefined
   let frameTimer: ReturnType<typeof setTimeout> | undefined
@@ -46,7 +49,7 @@ export function AppPreviewSurface(props: {
     pendingFrameSourceKey = undefined
     if (liveFrame) lastFrameAnnouncementAt = Date.now()
     revision += 1
-    setAnnouncement(`Preview updated. Revision ${revision}.`)
+    setAnnouncement(message('preview.updatedRevision', { revision }))
   }
 
   createEffect(() => {
@@ -85,9 +88,8 @@ export function AppPreviewSurface(props: {
   const loadingLabel = (): string => {
     if (props.surface.preview?.statusMessage !== undefined) return props.surface.preview.statusMessage
     const raw = props.surface.preview?.kind
-    const kind = raw === 'model3d' ? '3D model' : raw
-    if (unavailable()) return kind === undefined ? 'Preview unavailable' : `${kind[0]!.toUpperCase()}${kind.slice(1)} unavailable`
-    return kind === undefined ? 'Loading preview...' : `Loading ${kind}`
+    if (unavailable()) return message(`preview.unavailable.${raw ?? 'preview'}`)
+    return message(`preview.loading.${raw ?? 'preview'}`)
   }
   const countLabel = (): string | undefined => {
     const preview = props.surface.preview
@@ -103,12 +105,8 @@ export function AppPreviewSurface(props: {
       return whole > 0 || preview.audio?.meta['duration'] === 0 ? `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}` : undefined
     }
     if (preview.width === undefined || preview.height === undefined) return undefined
-    return `${Math.round(preview.width)} x ${Math.round(preview.height)}`
+    return `${Math.round(preview.width)} ${DIMENSION_SEPARATOR} ${Math.round(preview.height)}`
   }
-  createEffect(() => {
-    props.surface.source?.key
-    setVideoFacts(undefined)
-  })
   createEffect(() => {
     const preview = props.surface.preview
     if (preview?.kind === 'audio') props.onMediaDownload?.(preview.src === undefined ? undefined : preview.download)
@@ -127,7 +125,7 @@ export function AppPreviewSurface(props: {
     >
       <span class="app-view-assistive-text" data-testid="app-preview-announcement">{announcement()}</span>
       <Show when={props.surface.preview === undefined && props.surface.text === undefined}>
-        <p class="app-preview-status" data-testid="app-preview-status" role="status">Preview appears after execution.</p>
+        <p class="app-preview-status" data-testid="app-preview-status" role="status">{message('preview.afterExecution')}</p>
       </Show>
       <Show when={props.surface.preview}>
         {(preview) => (
@@ -142,7 +140,7 @@ export function AppPreviewSurface(props: {
             </Show>
             <Show when={preview().image !== undefined && preview().status === undefined && !videoPlayer()}>
               <ProductImage place="app" src={undefined} image={preview().image}
-                width={preview().width} height={preview().height} checker alt="Image preview" />
+                width={preview().width} height={preview().height} checker alt={message('preview.image')} />
             </Show>
             <Show when={preview().image === undefined && (preview().src === undefined || preview().kind === 'model3d')}>
               <Show when={preview().status === 'loading'} fallback={
@@ -160,7 +158,7 @@ export function AppPreviewSurface(props: {
                   {(label) => <span class="app-preview-count">{label()}</span>}
                 </Show>
                 <Show when={!videoPlayer() && preview().colorTransform}>
-                  {(label) => <span data-testid="app-preview-color-transform">Preview color: {label()}</span>}
+                  {(label) => <span data-testid="app-preview-color-transform">{message('preview.color', { color: label() })}</span>}
                 </Show>
               </div>
             </Show>
@@ -170,7 +168,7 @@ export function AppPreviewSurface(props: {
                   class="app-preview-download"
                   testId="app-preview-download"
                   download={download()}
-                  label={download().previewOnly === true || preview().colorTransform !== undefined ? 'Download preview' : 'Download output'}
+                  label={message(download().previewOnly === true || preview().colorTransform !== undefined ? 'preview.downloadPreview' : 'preview.downloadOutput')}
                 />
               )}
             </Show>

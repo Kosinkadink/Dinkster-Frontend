@@ -7,14 +7,14 @@ import {
   ProductButton, ProductErrorBanner, ProductField, ProductFieldError, ProductIconButton, ProductInlineProblem, ProductPanel,
   ProductPathInput, ProductProjectHeader, ProductProjectSection, ProductSelect,
   ProductSwitch,
-  createPageLoad, retainedPageRead,
+  createPageLoad,
 } from '@dinkster/ui'
-import { requestFailure, requestFetch } from '@dinkster/client'
+import { supervisorApi } from '@dinkster/client'
+import { dataRead } from '../data-invalidation.js'
 import { createFolderChooser } from '../ChooseFolder.js'
 import { useAppMessage } from '../locale.js'
 import type { createInstallationJobs, DevelopmentSource, InstallationRefusal } from './InstallationRestore.js'
 
-const fetchRequest = requestFetch((url, init) => fetch(url, init))
 interface SourceChoice { readonly location: string; readonly version: string; readonly live: boolean }
 const emptySource = (): SourceChoice => ({ location: '', version: '', live: false })
 const sourceKind = (location: string) => /^(?:[a-z][a-z0-9+.-]*:\/\/|[^\s/\\]+@[^\s/\\]+:)/iu.test(location.trim()) ? 'git' : 'folder'
@@ -48,17 +48,18 @@ function SourceFields(props: {
     const attempt = refsRetry()
     const controller = new AbortController()
     onCleanup(() => controller.abort())
-    untrack(() => { void refs.load(retainedPageRead(fetch, JSON.stringify(['git-refs', sourceKind, location, attempt]), async () => {
+    untrack(() => { void refs.load(dataRead(fetch, 'git-refs', [sourceKind, location, attempt], async (): Promise<{ readonly refs: readonly string[]; readonly defaultBranch: string | null } | undefined> => {
         if (sourceKind !== 'git' || !location) return undefined
         await new Promise<void>((resolve) => setTimeout(resolve, 250))
         controller.signal.throwIfAborted()
-        const response = await fetchRequest(`/supervisor/installations/git-refs?${new URLSearchParams({ address: location })}`, { cache: 'no-store', signal: controller.signal })
-        if (!response.ok) throw await requestFailure(response, true, { logDetail: true })
-        const result = await response.json() as { branches: string[]; tags: string[]; defaultBranch: string | null; refusal: unknown }
+        const result = await supervisorApi('').installations.gitRefs<{ branches: string[]; tags: string[]; defaultBranch: string | null; refusal: unknown }>(
+          location,
+          { signal: controller.signal, logDetail: true },
+        )
         controller.signal.throwIfAborted()
         if (result.refusal) throw new Error(message('installations.development.refsFailed'))
         return { refs: [...new Set([...result.branches, ...result.tags])], defaultBranch: result.defaultBranch }
-      }), { loading: false }).then(() => {
+      }, { live: false }), { loading: false }).then(() => {
         const branch = refs.value()?.defaultBranch
         if (!controller.signal.aborted && !props.value.version && branch) props.onChange({ ...props.value, version: branch })
       })

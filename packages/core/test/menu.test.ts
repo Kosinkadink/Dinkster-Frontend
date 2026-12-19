@@ -647,21 +647,57 @@ describe('core contributions', () => {
     })
   })
 
-  it('section menu toggles collapse', () => {
+  it('fold menus reverse the current document while their painted targets lag', () => {
     const reg = coreRegistry()
-    const collapsed = reg.resolve(ctx({ kind: 'section', nodeId: 'n1', sectionId: 'adv', collapsed: true }))
-    expect(collapsed[0]!.items[0]).toMatchObject({
-      label: 'Expand section',
-      action: {
-        kind: 'command',
-        invocation: {
-          command: 'view.setSectionCollapsed',
-          params: { graphId: 'g0', nodeId: 'n1', sectionId: 'adv', collapsed: false },
-        },
-      },
-    })
-    const open = reg.resolve(ctx({ kind: 'section', nodeId: 'n1', sectionId: 'adv', collapsed: false }))
-    expect(open[0]!.items[0]!.label).toBe('Collapse section')
+    for (const kind of ['section', 'line', 'widget'] as const) {
+      const store = new DocumentStore(docWith(), coreCommandRegistry())
+      const command = kind === 'section' ? 'view.setSectionCollapsed' : 'view.setLineFolded'
+      const params = kind === 'section' ? { sectionId: 'adv' } : { lineKey: 'steps' }
+      const field = kind === 'section' ? 'collapsed' : 'folded'
+      const stored = () => kind === 'section'
+        ? store.doc.view.graphs.g0!.nodes.n1!.sections?.adv?.collapsed
+        : store.doc.view.graphs.g0!.nodes.n1!.lines?.steps?.folded
+      expect(store.dispatch({ command, params: { graphId: 'g0', nodeId: 'n1', ...params, [field]: true } }).ok).toBe(true)
+      for (const painted of [false, true]) {
+        const target: MenuTarget = kind === 'section'
+          ? { kind, nodeId: 'n1', sectionId: 'adv', collapsed: painted }
+          : kind === 'line'
+            ? { kind, nodeId: 'n1', key: 'steps', folded: painted }
+            : { kind, nodeId: 'n1', inputId: 'steps', line: { key: 'steps', folded: painted } }
+        const item = reg.resolve(ctx(target, { doc: store.doc })).flatMap(group => group.items)
+          .find(item => item.id === `core.${kind === 'section' ? 'section' : 'line'}.toggle`) as MenuActionItem
+        expect(item.label).toBe(kind === 'section'
+          ? painted ? 'Collapse section' : 'Expand section'
+          : painted ? 'Fold line' : 'Unfold line')
+        expect(item.action.kind).toBe('command')
+        if (item.action.kind !== 'command') throw new Error('Expected fold command')
+        expect(store.dispatch(item.action.invocation).ok).toBe(true)
+        expect(stored()).toBe(painted)
+      }
+      expect(store.undo()).toBe(true)
+      expect(stored()).toBe(false)
+    }
+    for (const collapsedByDefault of [false, true]) {
+      const store = new DocumentStore(docWith(), coreCommandRegistry())
+      const target: MenuTarget = { kind: 'section', nodeId: 'n1', sectionId: 'adv', collapsed: !collapsedByDefault }
+      const resolve: MenuContext['resolve'] = () => ({
+        type: 'KSampler', displayName: 'KSampler', source: 'v3', category: 'test', isOutputNode: false,
+        body: [{ kind: 'section', id: 'adv', rows: [], collapsedByDefault }],
+      })
+      for (const collapsed of [collapsedByDefault, !collapsedByDefault]) {
+        const item = reg.resolve(ctx(target, { doc: store.doc, resolve })).flatMap(group => group.items)
+          .find(item => item.id === 'core.section.toggle') as MenuActionItem
+        expect(item.label).toBe(collapsed ? 'Expand section' : 'Collapse section')
+        if (item.action.kind !== 'command') throw new Error('Expected section command')
+        expect(store.dispatch(item.action.invocation).ok).toBe(true)
+        expect(store.doc.view.graphs.g0!.nodes.n1!.sections?.adv?.collapsed).toBe(!collapsed)
+      }
+      expect(store.undo()).toBe(true)
+      expect(store.undo()).toBe(true)
+      expect(store.doc.view.graphs.g0!.nodes.n1!.sections?.adv?.collapsed).toBeUndefined()
+      expect(reg.resolve(ctx(target, { doc: store.doc, resolve }))[0]!.items[0]!.label)
+        .toBe(collapsedByDefault ? 'Expand section' : 'Collapse section')
+    }
   })
 
   it('queue-selection rides the selection and drops unknown nodes', () => {

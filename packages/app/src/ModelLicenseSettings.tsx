@@ -1,11 +1,12 @@
 import { createEffect, createSignal, For, onCleanup, Show } from 'solid-js'
 import Save from 'lucide-solid/icons/save'
-import { invalidatePageReads, ProductButton, ProductErrorBanner, ProductField, ProductSelect, ProductToast } from '@dinkster/ui'
-import type { DinksterConnection, ModelLicenseAction, ModelLicenseCategory, ModelLicenseSettings as Settings } from '@dinkster/client'
+import { ProductButton, ProductErrorBanner, ProductField, ProductSelect, ProductToast } from '@dinkster/ui'
+import { dataChanged } from './data-invalidation.js'
+import { createSerialMutation, type DinksterConnection, type ModelLicenseAction, type ModelLicenseCategory, type ModelLicenseSettings as Settings } from '@dinkster/client'
 import { useAppMessage } from './locale.js'
 import { engineRead } from './engine-reads.js'
 
-export function ModelLicenseSettings(props: { readonly connection: Pick<DinksterConnection, 'fetchModelLicenseSettings' | 'updateModelLicenseSettings' | 'principalGeneration'>; readonly onPendingChange?: (pending: boolean) => void }) {
+export function ModelLicenseSettings(props: { readonly connection: (Pick<DinksterConnection, "principalGeneration"> & { readonly api: { readonly models: Pick<DinksterConnection["api"]["models"], "licenses" | "saveLicenses"> } }); readonly onPendingChange?: (pending: boolean) => void }) {
   const message = useAppMessage()
   const [saved, setSaved] = createSignal<Settings>()
   const [draft, setDraft] = createSignal<Settings['rules']>()
@@ -13,13 +14,14 @@ export function ModelLicenseSettings(props: { readonly connection: Pick<Dinkster
   const [error, setError] = createSignal(false)
   const [toast, setToast] = createSignal<{ message: string }>()
   let generation = 0
+  const mutation = createSerialMutation()
   createEffect(() => {
     const connection = props.connection
     const load = () => {
       const owner = ++generation
       setSaved(undefined); setDraft(undefined); setBusy(false); setError(false); setToast(undefined)
       props.onPendingChange?.(true)
-      void engineRead(connection, 'fetchModelLicenseSettings')().then((value) => {
+      void engineRead(connection.api.models, 'licenses', connection)().then((value) => {
         if (owner === generation) { setSaved(value); setDraft(value.rules) }
       }).catch(() => { if (owner === generation) setError(true) }).finally(() => {
         if (owner === generation) props.onPendingChange?.(false)
@@ -37,13 +39,15 @@ export function ModelLicenseSettings(props: { readonly connection: Pick<Dinkster
     const owner = generation
     const connection = props.connection
     setBusy(true); setError(false)
-    invalidatePageReads(connection)
-    try {
-      const result = await connection.updateModelLicenseSettings({ ...current, rules })
-      invalidatePageReads(connection)
-      if (owner === generation) { setSaved(result); setDraft(result.rules); setToast({ message: message('modelLicenses.saved') }) }
-    } catch { if (owner === generation) setError(true) }
-    finally { if (owner === generation) setBusy(false) }
+    dataChanged(connection, 'model-licenses')
+    await mutation.run(async () => {
+      try {
+        const result = await connection.api.models.saveLicenses({ ...current, rules })
+        dataChanged(connection, 'model-licenses')
+        if (owner === generation) { setSaved(result); setDraft(result.rules); setToast({ message: message('modelLicenses.saved') }) }
+      } catch { if (owner === generation) setError(true) }
+      finally { if (owner === generation) setBusy(false) }
+    })
   }
   const categories: readonly ModelLicenseCategory[] = ['commercial', 'non-commercial', 'unknown']
   const actions: readonly ModelLicenseAction[] = ['allow', 'refuse']

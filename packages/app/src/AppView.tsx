@@ -20,6 +20,7 @@
 
 import { For, Match, Show, Switch, batch, createEffect, createMemo, createSignal as createSolidSignal, createUniqueId, onCleanup, onMount, untrack, type JSX } from 'solid-js'
 import { Portal } from 'solid-js/web'
+import { CanvasColorSquare, productGeometry } from '@dinkster/ui'
 import { createStore, reconcile } from 'solid-js/store'
 import {
   appLayout,
@@ -32,23 +33,21 @@ import {
   type AppLayoutPreviewItem,
   type AppLayoutQueueItem,
   type AppLayoutTextItem,
-  companionSourcesOf,
-  effectiveWidgetDefault,
+  occurrenceWalker,
   exposedKey,
   exposedPreviewKey,
   formatReadOnlyValue,
   formatReadOnlyWidgetValue,
   hasPreviewSurface,
   uuidv4,
-  inputsOf,
   isCanonicalUnsafeInteger,
-  isAssetWidgetInput,
   isComboWidgetInput,
   isNumberWidget,
   type CommandOutcome,
   type ExposedParameter,
   type ExposedPreview,
   type Json,
+  widgetValueOf,
 } from '@dinkster/core'
 import type { LookupClient } from '@dinkster/client'
 import {
@@ -66,7 +65,7 @@ import {
   type ParamRow,
   type PreviewRow,
 } from './app-view-rows.js'
-import { isReadOnlyTab, type AppState, type Tab } from './app-state.js'
+import { firstOccurrencePaths, isFrozenTab, isReadOnlyTab, type AppState, type Tab } from './app-state.js'
 import type { EditorHostContext } from './editors.js'
 import { useSignal } from './solid-adapter.js'
 import { isTextTarget } from './settings.js'
@@ -75,7 +74,7 @@ import { Icon } from './Icon.js'
 import { ProductButton, ProductCheckbox, ProductTextArea, ProductTextInput } from './ProductControls.js'
 import { ProductButton as SharedProductButton, ProductFieldError, ProductIcon, ProductTextArea as SharedProductTextArea, ProductScrollbar } from '@dinkster/ui'
 import { CancelExecutionButton } from './CancelExecutionButton.js'
-import { ProductNumberInput } from './ProductNumberInput.js'
+import { ProductNumberInput } from '@dinkster/ui'
 import { ProductSelect, type ProductSelectOption } from './ProductSelect.js'
 import { ProductEmptyState } from './ProductSurfaces.js'
 import { ProductFieldMessage, ProductNotice } from './ProductForm.js'
@@ -86,6 +85,7 @@ import { createComboChoices } from './editors/ComboEditorImplementation.js'
 import { ExposedWidgetEditorField, exposedEditorField, exposedInlineEditor } from './ExposedWidgetEditorField.js'
 import { AppPreviewSurface } from './AppPreviewSurface.js'
 import { ExecutedImageViewer, executionOutputProvenance, type ExecutionOutputProvenance } from './ExecutedImageViewer.js'
+import { inputImage } from './input-image.js'
 import type { NodePreviewExecutionOutput } from './node-previews.js'
 import type { NodePreview } from '@dinkster/canvas'
 import { liveExactnessFor } from './companion-display.js'
@@ -101,7 +101,6 @@ import { parseAppViewText } from './app-view-text.js'
 import { LookupDemand, lookupAnswersOf } from './lookup-demand.js'
 import { useAppMessage } from './locale.js'
 import { failureMessage } from './request-failure.js'
-import { RequestFailure } from '@dinkster/client'
 import ArrowDown from 'lucide-solid/icons/arrow-down'
 import { Check, ChevronLeft, ChevronRight, Download, Images, LayoutGrid, Link, RotateCcw } from 'lucide-solid'
 import { PreviewDownload } from './PreviewDownload.js'
@@ -272,7 +271,7 @@ function AppViewColorPicker(props: {
       if (accepted) close()
       else setRefusal(message('widgetEditor.commitRefused'))
     } catch (error) {
-      if (live && current === generation) setRefusal(error instanceof RequestFailure ? failureMessage(error) : error instanceof Error ? error.message : String(error))
+      if (live && current === generation) setRefusal(failureMessage(error, message('workflow.editRefused')))
     } finally {
       if (live && current === generation) setPending(false)
     }
@@ -290,14 +289,14 @@ function AppViewColorPicker(props: {
         type="button"
         class="app-view-color product-color-trigger"
         data-testid="app-view-color"
-        aria-label={`${props.label}: ${displayed()}`}
+        aria-label={message('appView.colorLabel', { label: props.label, color: displayed() })}
         aria-haspopup="dialog"
         aria-controls={popupId}
         aria-expanded={open()}
         onClick={() => open() ? close() : show()}
         onKeyDown={(event) => { if (event.key === 'Escape' && open()) escape(event) }}
       >
-        <span class="product-color-swatch" style={{ background: displayed() }} aria-hidden="true" />
+        <span class="product-color-swatch" aria-hidden="true"><CanvasColorSquare color={displayed()} size={24} /></span>
         <span>{displayed()}</span>
       </ProductButton>
       <Show when={open()}>
@@ -310,13 +309,13 @@ function AppViewColorPicker(props: {
             role="dialog"
             aria-label={message('appView.color.choose')}
             aria-busy={pending()}
-            style={{ left: `${position().left}px`, top: `${position().top}px` }}
+            use:productGeometry={{ left: `${position().left}px`, top: `${position().top}px` }}
             onPointerDown={(event) => event.stopPropagation()}
             onKeyDown={escape}
           >
             <label>{message('appView.color.hex')}<ProductTextInput ref={field} aria-label={message('appView.color.hex')} value={draft()} readOnly={pending()} onInput={(event) => setDraft(event.currentTarget.value)} onKeyDown={(event) => { if (event.key === 'Enter') void commit(draft()) }} /></label>
             <div class="product-color-grid" aria-label={message('appView.color.presets')}>
-              <For each={presets}>{(color) => <ProductButton type="button" disabled={pending()} aria-label={message('appView.color.select', { color })} style={{ background: color }} onClick={() => void commit(color)} />}</For>
+              <For each={presets}>{(color) => <ProductButton type="button" disabled={pending()} aria-label={message('appView.color.select', { color })} onClick={() => void commit(color)}><CanvasColorSquare color={color} size={32} /></ProductButton>}</For>
             </div>
             <ProductButton icon={Check} type="button" variant="primary" disabled={pending() || !/^#[0-9a-f]{6}$/i.test(draft())} onClick={() => void commit(draft())}>{message('appView.color.apply')}</ProductButton>
             <Show when={refusal()}>{(text) => <ProductNotice tone="error">{text()}</ProductNotice>}</Show>
@@ -332,11 +331,11 @@ function isComboParameter(row: Extract<ParamRow, { kind: 'live' }>): boolean {
 }
 
 export function isBooleanParameter(row: Extract<ParamRow, { kind: 'live' }>): boolean {
-  return row.spec?.widgetType === 'BOOLEAN'
+  return widgetValueOf(row.spec) === 'toggle'
 }
 
 function isListParameter(row: Extract<ParamRow, { kind: 'live' }>): boolean {
-  return row.spec?.widgetType === 'LIST'
+  return widgetValueOf(row.spec) === 'list'
 }
 
 export function ExposedParameterRow(props: {
@@ -365,6 +364,8 @@ export function ExposedParameterInput(props: {
   readonly multiCombo?: JSX.Element
   readonly editor?: JSX.Element
   readonly asset?: JSX.Element
+  /** The row is edited through the host's file picker, which `asset` shows. */
+  readonly filePicker?: boolean
 }) {
   const message = useAppMessage()
   const spec = () => props.row.spec!
@@ -379,6 +380,7 @@ export function ExposedParameterInput(props: {
   }
   const stringValue = () => typeof props.row.value === 'string' ? props.row.value : ''
   const numberValue = () => typeof props.row.value === 'number' || isCanonicalUnsafeInteger(props.row.value) ? props.row.value : ''
+  const integer = () => widgetValueOf(spec()) === 'integer'
   return <Switch fallback={<AppViewStringInput value={stringValue()} multiline={spec().options['multiline'] === true}
     placeholder={typeof spec().options['placeholder'] === 'string' ? spec().options['placeholder'] as string : undefined}
     ariaLabelledBy={props.labelId} onCommit={props.onCommit} onRevert={() => props.onError(undefined)} onDraftActive={props.onDraftActive} />}>
@@ -391,13 +393,13 @@ export function ExposedParameterInput(props: {
           return false
         }} onRevert={() => props.onError(undefined)} onDraftActive={props.onDraftActive} />
     </Match>
-    <Match when={spec().widgetType === 'INT' || spec().widgetType === 'FLOAT'}>
-      <ProductNumberInput class="app-view-control" testId="app-view-number"
-        inputMode={spec().widgetType === 'INT' ? 'numeric' : 'decimal'} integer={spec().widgetType === 'INT'}
+    <Match when={isNumberWidget(spec())}>
+      <ProductNumberInput ref={(element) => element.classList.add('app-view-control')} testId="app-view-number"
+        inputMode={integer() ? 'numeric' : 'decimal'} integer={integer()}
         ariaLabelledBy={props.labelId} value={numberValue()} min={numberAttr(spec(), 'min')} max={numberAttr(spec(), 'max')}
-        step={numberAttr(spec(), 'step') ?? (spec().widgetType === 'INT' ? 1 : 'any')}
+        step={numberAttr(spec(), 'step') ?? (integer() ? 1 : 'any')}
         onCommitAsync={async (raw, current) => {
-          const parsed = parseNumericCommit(raw, spec().widgetType as 'INT' | 'FLOAT', spec().options['precision'], spec().options['multiple'])
+          const parsed = parseNumericCommit(raw, integer() ? 'integer' : 'decimal', spec().options['precision'], spec().options['multiple'])
           if (parsed.ok) return props.onCommit(parsed.value, current)
           props.onError(parsed.error)
           return false
@@ -408,13 +410,13 @@ export function ExposedParameterInput(props: {
         ariaLabel={message('appView.control.toggle', { label: props.row.label })} checked={props.row.value === true}
         disabled={booleanPending()} onChange={(checked) => void commitBoolean(checked)} />
     </Match>
-    <Match when={spec().widgetType === 'COLOR'}>
+    <Match when={widgetValueOf(spec()) === 'color'}>
       <AppViewColorPicker value={stringValue()} draftScopeId={props.draftScopeId} label={props.row.label} onCommit={props.onCommit} />
     </Match>
     <Match when={isComboParameter(props.row)}>{props.combo}</Match>
-    <Match when={spec().widgetType === 'MULTI_COMBO'}>{props.multiCombo}</Match>
+    <Match when={widgetValueOf(spec()) === 'choices'}>{props.multiCombo}</Match>
     <Match when={exposedEditorField(spec().widgetType)}>{props.editor}</Match>
-    <Match when={isAssetWidgetInput(props.row.item.spec)}>{props.asset}</Match>
+    <Match when={props.filePicker === true}>{props.asset}</Match>
   </Switch>
 }
 
@@ -429,7 +431,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
   let commitOwner = 0
   createEffect(() => { activeTabId(); commitOwner++ })
   const backendsTick = useSignal(props.app.backendsTick)
-  const comparisonCompilesChanged = useSignal(props.app.comparisonCompilesChanged)
+  const comparisonCompilesChanged = useSignal(props.app.compilePreviews.comparisonCompilesChanged)
   const tabTargets = useSignal(props.app.tabTargets)
   const extensionsTick = useSignal(props.app.extensions.changed)
   const settingsTick = useSignal(props.app.settings.changed)
@@ -461,6 +463,16 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
   const [outputPages, setOutputPages] = createSolidSignal<ReadonlyMap<string, number>>(new Map())
   createEffect(() => { activeTabId(); setOutputPages(new Map()) })
   const previewLoader = createPreviewLoader({
+    inputImage: (digest) => inputImage(props.app, activeTab(), digest),
+    inputVideoTransport: () => previewConnection()?.assetTransport,
+    inputFileFacts: async (digest) => {
+      const tab = activeTab()
+      if (!tab) return
+      const backend = props.app.backendForTab(tab)
+      if (backend.protocol !== 'dinkster') return
+      await backend.fileFacts.ensure(digest)
+      return backend.fileFacts.displayRead(digest)
+    },
     assetUrlForExecution: (ref, digest) => props.app.assetUrlForExecution(ref, digest),
     assetUrlForInput: (digest) => {
       const tab = activeTab()
@@ -493,14 +505,14 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
     if (connection !== undefined) onCleanup(watchInputPreviewAvailability(previewLoader, connection))
   })
 
-  const frozen = (): boolean => isReadOnlyTab(activeTab())
+  const readOnly = (): boolean => isReadOnlyTab(activeTab())
 
   /**
    * Arrange mode shows the authoring tools (reorder, rename, remove); use
    * mode renders the clean form an app consumer sees. Frozen tabs are
    * always in use mode: their snapshot document cannot be arranged.
    */
-  const arrange = (): boolean => !frozen() && activeTab()?.appArrange === true
+  const arrange = (): boolean => !readOnly() && activeTab()?.appArrange === true
 
   const [containerWidth, setContainerWidth] = createSolidSignal(Number.POSITIVE_INFINITY)
   const [arrangeBreakpoint, setArrangeBreakpoint] = createSolidSignal<'desktop' | 'mobile'>('desktop')
@@ -614,8 +626,9 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
     const resolve = reg ? (type: string) => reg.resolve(type) : undefined
     lookupTick()
     const backend = props.app.backendForTab(tab)
-    return buildParamRows(tab.store.doc, resolve, !isReadOnlyTab(tab) ? lookupAnswersOf(backend.lookups) : undefined,
-      !isReadOnlyTab(tab) ? backend.fileFacts.read : undefined, true)
+    return buildParamRows(tab.store.doc, resolve, props.app.widgetRegistryForTab(tab),
+      !isFrozenTab(tab) ? lookupAnswersOf(backend.lookups) : undefined,
+      !isFrozenTab(tab) ? backend.fileFacts.read : undefined, true)
   })
   const rows = createMemo(() => resolvedRows().filter((row) => row.kind !== 'live' || row.item.spec.hidden !== true))
 
@@ -623,7 +636,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
   createEffect(() => {
     backendsTick()
     const tab = activeTab()
-    const lookups = tab !== undefined && !isReadOnlyTab(tab) && registry() !== undefined
+    const lookups = tab !== undefined && !isFrozenTab(tab) && registry() !== undefined
       ? props.app.backendForTab(tab).lookups : undefined
     for (const [client, demand] of lookupDemands) {
       if (client === lookups) continue
@@ -668,11 +681,11 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
     const tab = activeTab()
     if (tab === undefined) return []
     const boundExec = props.app.executionForTab(tab)
-    const live = isReadOnlyTab(tab) || boundExec?.artifact === undefined
+    const live = isFrozenTab(tab) || boundExec?.artifact === undefined
       ? undefined
-      : props.app.previewComparisonCompile(tab)
+      : props.app.compilePreviews.previewComparisonCompile(tab)
     const liveArtifact = live?.ok ? live.artifact : undefined
-    const retained = !isReadOnlyTab(tab) && boundExec !== undefined && props.app.overlayModeForTab(tab) === 'latest'
+    const retained = !isFrozenTab(tab) && boundExec !== undefined && props.app.overlayModeForTab(tab) === 'latest'
       ? retainProvenExecution(boundExec, props.app.executionList(), liveArtifact, [], registry()?.resolve)
       : undefined
     const exec = retained?.execution ?? boundExec
@@ -681,9 +694,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
       exec.artifact.connection === exec.ref.connection
       ? liveExactnessFor(liveArtifact, exec.artifact)
       : undefined
-    const values = exec !== undefined && exec.status !== 'queued' && exec.status !== 'running'
-      ? props.app.valuesForExecution(exec.ref)
-      : undefined
+    const values = exec && props.app.valuesForExecution(exec.ref)
     const mappings = new Map<string, ReturnType<typeof previewRuntimeMapping>>()
     return previewCandidates().map((row): RenderedPreviewRow => {
       if (row.kind === 'stale') return row
@@ -693,7 +704,6 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
         mappings.set(row.entry.graphId, mapping)
       }
       const runtimeIds = mapping?.all(row.entry.nodeId) ?? []
-      const def = tab.store.doc.graphs[row.entry.graphId]!
       const resolveSchema = registry()?.resolve
       const surface = deriveNodePreviewSurface({
         nodeId: row.entry.nodeId,
@@ -704,17 +714,12 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
         runtimeIds,
         runtimeIdsOf: mapping?.own,
         running: runtimeIds.some((runtimeId) => exec?.nodes[runtimeId]?.state === 'running'),
-        frozen: isReadOnlyTab(tab),
+        frozen: isFrozenTab(tab),
         exactProducer,
         ...(retained === undefined ? {} : { retainedRuntimeIds: retained.retainedRuntimeIds }),
-        companionSources: companionSourcesOf(def, undefined, (nodeId, inputId) => {
-          const node = def.nodes[nodeId]
-          const schema = node === undefined ? undefined : resolveSchema?.(node.type)
-          const input = schema === undefined
-            ? undefined
-            : inputsOf(schema).find((candidate) => candidate.id === inputId)
-          return input?.widget === undefined ? undefined : effectiveWidgetDefault(input.widget)
-        }, resolveSchema),
+        // The app shows one preview per node, read in the node's first use like its exposed fields.
+        companionSources: resolveSchema === undefined ? new Map() : occurrenceWalker(tab.store.doc, resolveSchema).sourcesOf({
+          graphId: row.entry.graphId, instancePath: firstOccurrencePaths(tab.store.doc).get(row.entry.graphId) ?? [] }),
         values,
         selectedAsset: row.selectedAsset,
         loader: previewLoader,
@@ -933,7 +938,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
       return outcome.ok
     } catch (error) {
       if (live && stillWanted() && owner === commitOwner && activeTab() === tab && tab.store === store) {
-        setError(row.entry, error instanceof RequestFailure ? failureMessage(error) : error instanceof Error ? error.message : String(error))
+        setError(row.entry, failureMessage(error, message('workflow.editRefused')))
       }
       return false
     }
@@ -1006,12 +1011,12 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
     }
     if (item.kind === 'preview') {
       const row = renderedPreviewsByKey().get(item.previewKey)
-      return row?.kind === 'live' ? row.label : (row?.entry.label ?? row?.entry.nodeId ?? 'Preview')
+      return row?.kind === 'live' ? row.label : (row?.entry.label ?? row?.entry.nodeId ?? message('appView.placement.preview'))
     }
     if (item.kind === 'queue') return item.item.label
-    if (item.kind === 'text') return item.item.text || 'Text'
+    if (item.kind === 'text') return item.item.text || message('appView.placement.text')
     if (item.kind === 'group') return item.item.title
-    return `Unavailable placement: ${item.reason}`
+    return message('appView.placement.unavailable', { reason: item.reason })
   }
 
   const defaultGridFor = (item: FlowItem): AppLayoutGrid => {
@@ -1350,7 +1355,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
 
   const editableKinds = new Set(['INT', 'FLOAT', 'STRING', 'LIST', 'BOOLEAN', 'COLOR', 'COMBO', 'MULTI_COMBO', 'ASSET'])
   const editable = (row: Extract<ParamRow, { kind: 'live' }>): boolean =>
-    !frozen() &&
+    !readOnly() &&
     parameterValueEditable(row) &&
     row.spec !== undefined &&
     (editableKinds.has(row.spec.widgetType) || exposedEditorField(row.spec.widgetType))
@@ -1488,7 +1493,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
     })
     const commit = async (command: string, params: Json, stillWanted: () => boolean = () => true) => {
       const tab = activeTab()
-      if (!current || !stillWanted() || !tab || !arrange() || frozen() || pending()) return false
+      if (!current || !stillWanted() || !tab || !arrange() || readOnly() || pending()) return false
       const owner = generation
       const store = tab.store
       setPending(true)
@@ -1500,7 +1505,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
         return outcome?.ok === true
       } catch (error) {
         if (stillWanted() && owner === generation && activeTab()?.store === store) {
-          setRefusal(error instanceof RequestFailure ? failureMessage(error) : error instanceof Error ? error.message : String(error))
+          setRefusal(failureMessage(error, message('workflow.editRefused')))
         }
         return false
       } finally {
@@ -1568,7 +1573,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
     const run = async (): Promise<void> => {
       const tab = activeTab()
       const scope = resolved().scope
-      if (tab === undefined || scope === undefined || frozen()) return
+      if (tab === undefined || scope === undefined || isFrozenTab(tab)) return
       const key = queueKey()
       setPendingQueues((current) => new Set([...current, key]))
       try {
@@ -1643,7 +1648,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
           class="app-layout-queue-button"
           data-testid="app-layout-queue-button"
           aria-describedby={stateId}
-          disabled={frozen() || resolved().scope === undefined || pendingQueues().has(queueKey())}
+          disabled={isFrozenTab(activeTab()) || resolved().scope === undefined || pendingQueues().has(queueKey())}
           onClick={() => void run()}
         >
           <Icon icon={Play} /> {queueProps.flow.item.label}
@@ -1769,8 +1774,8 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
             ><Icon icon={X} /></ProductButton>
           </div>
           <div class="app-layout-format-toolbar" aria-label={message('appView.text.formatting')}>
-            <ProductButton size="compact" type="button" disabled={edit.pending()} aria-label={message('appView.text.bold')} onPointerDown={(event) => event.preventDefault()} onClick={() => wrap('**', '**', message('appView.text.boldPlaceholder'))}>B</ProductButton>
-            <ProductButton size="compact" type="button" disabled={edit.pending()} aria-label={message('appView.text.italic')} onPointerDown={(event) => event.preventDefault()} onClick={() => wrap('*', '*', message('appView.text.italicPlaceholder'))}><em>I</em></ProductButton>
+            <ProductButton size="compact" type="button" disabled={edit.pending()} aria-label={message('appView.text.bold')} onPointerDown={(event) => event.preventDefault()} onClick={() => wrap('**', '**', message('appView.text.boldPlaceholder'))}>{message('appView.text.boldSymbol')}</ProductButton>
+            <ProductButton size="compact" type="button" disabled={edit.pending()} aria-label={message('appView.text.italic')} onPointerDown={(event) => event.preventDefault()} onClick={() => wrap('*', '*', message('appView.text.italicPlaceholder'))}><em>{message('appView.text.italicSymbol')}</em></ProductButton>
             <ProductButton icon={Link} size="compact" type="button" disabled={edit.pending()} aria-label={message('appView.text.link')} onPointerDown={(event) => event.preventDefault()} onClick={() => wrap('[', '](https://)', message('appView.text.linkPlaceholder'))}>{message('appView.text.link')}</ProductButton>
             <span>{message('appView.text.formattingHint')}</span>
           </div>
@@ -1813,6 +1818,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
     const booleanControl = (): boolean => isBooleanParameter(liveRow())
     const listControl = (): boolean => isListParameter(liveRow())
     const productControl = (): boolean => editableKinds.has(liveRow().spec?.widgetType ?? '') && !editorControl()
+    const filePicker = (): boolean => appViewWidgetPresentation(liveRow(), widgetRegistry())?.view.filePicker === true
     const summaryOnly = (): boolean => ['core.markdown', 'core.compositor'].includes(appViewWidgetPresentation(liveRow(), widgetRegistry())?.view.id ?? '')
     const readOnlyValue = (): string => {
       const { value, spec } = liveRow()
@@ -1889,7 +1895,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
             const owner = commitOwner
             return () => live && activeTab() === tab && tab.store === store && props.app.registryForTab(tab) === registry && owner === commitOwner && editable(liveRow())
           }} onCommit={(value, current) => commit(liveRow(), value, current)} />}
-        asset={<AssetControl />}
+        asset={<AssetControl />} filePicker={filePicker()}
         editor={<EditorControl />} />
     }
     return (
@@ -2007,9 +2013,9 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
             <Show
               when={editable(liveRow())}
               fallback={
-                <><Show when={isAssetWidgetInput(liveRow().item.spec)}><AssetControl /></Show>
-                <Show when={!summaryOnly() && !exposedInlineEditor(liveRow().spec?.widgetType)}><p class="app-view-readonly" data-testid="app-view-readonly" tabindex="0" aria-label={`${productControl() && !booleanControl() && !isAssetWidgetInput(liveRow().item.spec) ? readOnlyValue() : label()}. ${readOnlyHint(liveRow())}`} data-tooltip-label={readOnlyHint(liveRow())}>
-                  <Show when={productControl() && !booleanControl() && !isAssetWidgetInput(liveRow().item.spec)}>{readOnlyValue()}</Show>
+                <><Show when={filePicker()}><AssetControl /></Show>
+                <Show when={!summaryOnly() && !exposedInlineEditor(liveRow().spec?.widgetType)}><p class="app-view-readonly" data-testid="app-view-readonly" tabindex="0" aria-label={message('appView.readOnlyLabel', { value: productControl() && !booleanControl() && !filePicker() ? readOnlyValue() : label(), hint: readOnlyHint(liveRow()) })} data-tooltip-label={readOnlyHint(liveRow())}>
+                  <Show when={productControl() && !booleanControl() && !filePicker()}>{readOnlyValue()}</Show>
                   <span class="app-view-hint">{readOnlyHint(liveRow())}</span>
                 </p></Show></>
               }
@@ -2362,7 +2368,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
         data-grid-w={gridProps.item.grid.w}
         data-grid-h={gridProps.item.grid.h}
         aria-busy={gestureEdit.pending()}
-        style={gridStyle(gridProps.item.grid)}
+        use:productGeometry={gridStyle(gridProps.item.grid)}
         tabindex={arrange() ? 0 : undefined}
         aria-label={message('appView.grid.placement', { label: flowLabel(gridProps.item) })}
         aria-description={arrange()
@@ -2573,7 +2579,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
             data-toggle=""
             data-testid="app-view-arrange-toggle"
             aria-pressed={arrange()}
-            disabled={frozen() || !activeTab()}
+            disabled={readOnly() || !activeTab()}
             onClick={() => {
               const tab = activeTab()
               if (tab) props.app.setTabAppArrange(tab.id, !arrange())
@@ -2584,7 +2590,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
           <Show when={!documentLayout()?.desktop.items.some((item) => item.kind === 'queue')}>
             <SharedProductButton intent="add"
               data-testid="app-view-queue"
-              disabled={frozen() || !activeTab()}
+              disabled={isFrozenTab(activeTab()) || !activeTab()}
               onClick={() => {
                 const tab = activeTab()
                 if (tab) void props.app.queue(tab)
@@ -2693,7 +2699,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
                         <div
                           class="app-layout-grid-ghost"
                           data-testid="app-layout-grid-ghost"
-                          style={gridStyle(gesture.pending)}
+                          use:productGeometry={gridStyle(gesture.pending)}
                           aria-hidden="true"
                         />
                       )}

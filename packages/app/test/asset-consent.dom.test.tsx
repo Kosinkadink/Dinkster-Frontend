@@ -229,14 +229,10 @@ it('offers Run only after selectable models are ready without opening another as
   const assetConsent = createSignal<AssetConsentRequest | undefined>(undefined)
   const requirement = { name: 'missing.safetensors', kind: 'model/vae' }
   let failPlan = false
-  const connection = {
-    planModelDownload: async () => {
+  const connection = { api: { models: { planDownload: async () => {
       if (failPlan) throw new RequestFailure('POST', '/api/models/downloads/plan', 503, 'Source unavailable')
       return { ...requirement, status: 'local' as const }
-    },
-    startModelDownload: vi.fn(), fetchModelDownloads: async () => ({ instance: 'one', jobs: [] }),
-    fetchModelDownload: vi.fn(), cancelModelDownload: vi.fn(),
-  }
+    }, startDownload: vi.fn(), downloads: async () => ({ instance: 'one', jobs: [] }), downloadJob: vi.fn(), cancelDownload: vi.fn() } } }
   const root = document.createElement('div')
   document.body.append(root)
   const unmount = render(() => <ModelReviewDialogs app={{ assetConsent } as AppState} />, root)
@@ -255,7 +251,7 @@ it('offers Run only after selectable models are ready without opening another as
 
     failPlan = true
     installAssetConsent({ models: [requirement], slot: assetConsent, modelDownloads: { connection, project: 'default' } })
-    await vi.waitFor(() => expect(root.textContent).toContain('Source unavailable'))
+    await vi.waitFor(() => expect(root.textContent).toContain('The engine reported an error.'))
     expect(root.textContent).toContain('needs 1 model that is not ready on this computer.')
     expect(root.querySelector('.dinkster-model-download-footer [role="status"]')?.textContent).toBe('')
     ;[...root.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Close')!.click()

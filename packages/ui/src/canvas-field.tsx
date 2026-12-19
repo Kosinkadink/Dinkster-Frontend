@@ -2,11 +2,13 @@ import {
   For,
   Index,
   Show,
+  children,
   createEffect,
   createSignal,
   createUniqueId,
   onCleanup,
   onMount,
+  splitProps,
   untrack,
   type JSX,
 } from 'solid-js'
@@ -23,7 +25,7 @@ import Minus from 'lucide-solid/icons/minus'
 import Plus from 'lucide-solid/icons/plus'
 import { CanvasRowList, canvasListBox, canvasListLayout } from './canvas-list.js'
 import { ProductButton, ProductTextArea } from './controls.js'
-import { useProductStrings } from './strings.js'
+import { formatProductString, useProductStrings } from './strings.js'
 import { ProductScrollbar } from './scroll.js'
 
 /** A box in screen pixels. */
@@ -277,6 +279,12 @@ export function canvasPanelLayout(
   }
 }
 
+export const CANVAS_ROW_FRAME_KEYS = [
+  'rowWidth', 'rowScale', 'place',
+  'sideTop', 'sideMaxHeight', 'sideLeft', 'sideMaxWidth', 'sideFullWidth',
+  'sideHidden', 'side', 'onSideSize', 'ref', 'look', 'zoomed',
+] as const satisfies readonly (keyof CanvasRowFrameProps)[]
+
 interface CanvasRowFrameProps {
   /** Width of the row in screen pixels. */
   rowWidth: number
@@ -338,6 +346,9 @@ export function CanvasRowFrame(
   // Made once: the row's content keeps its own bindings, and an input made
   // again on every change would lose its cursor.
   const content = untrack(() => props.children)
+  // Resize observers must not construct controls outside their provider.
+  const sideContent = children(() => props.side)
+  const panelContent = children(() => props.panel)
   let root!: HTMLDivElement
   let row!: HTMLDivElement
   let side: HTMLDivElement | undefined
@@ -346,7 +357,7 @@ export function CanvasRowFrame(
   let openingFrame: number | undefined
   const [rowHeight, setRowHeight] = createSignal(0)
   const [panelHeight, setPanelHeight] = createSignal(0)
-  const separatePanel = () => (props.rowScale ?? 1) > 1 && props.panel !== undefined && props.panelWidth !== undefined
+  const separatePanel = () => (props.rowScale ?? 1) > 1 && panelContent() !== undefined && props.panelWidth !== undefined
   const [sideSize, setSideSize] = createSignal<{
     width: number
     height: number
@@ -372,7 +383,7 @@ export function CanvasRowFrame(
     } else setPanelHeight(0)
     root.style.height = `${rowHeight() + (props.panelPlace === 'above' ? 0 : panelHeight())}px`
     if (panel) panel.style.top = props.panelPlace === 'above' ? '' : `${rowHeight()}px`
-    if (!side || !props.side) {
+    if (!side || !sideContent()) {
       opening = undefined
       setSideSize(undefined)
       return
@@ -389,7 +400,9 @@ export function CanvasRowFrame(
       ? '' : opening !== undefined ? `${opening.width}px`
         : props.sideFullWidth ? 'calc(var(--dinkster-space-32) * 8)' : ''
     const size = { width: side.offsetWidth, height: side.offsetHeight }
-    const above = props.place === 'above-node' || props.place === 'above-field'
+    // Detached scalar facts already include their current height in sideTop.
+    const above = (props.sideLeft === undefined || panelContent() !== undefined) &&
+      (props.place === 'above-node' || props.place === 'above-field')
     const heightAtOpen = opening === undefined ? size.height : Math.min(opening.height, props.sideMaxHeight ?? Infinity)
     const sideTop = (props.sideTop ?? 0) - (above ? size.height - heightAtOpen : 0)
     side.style.top = `${sideTop + columnTop()}px`
@@ -427,8 +440,8 @@ export function CanvasRowFrame(
       props.sideMaxWidth,
       props.sideFullWidth,
       props.sideHidden,
-      props.side,
-      props.panel,
+      sideContent(),
+      panelContent(),
       props.panelWidth,
       props.panelPlace,
       props.panelMaxHeight,
@@ -460,11 +473,11 @@ export function CanvasRowFrame(
       }}
       class="dinkster-canvas-field"
       data-place={props.place}
-      data-side={props.side !== undefined}
+      data-side={sideContent() !== undefined}
       data-detached={props.sideLeft !== undefined}
       data-side-hidden={props.sideHidden === true}
-      data-side-joined={props.panel !== undefined && props.place === 'below-field' && props.sideLeft === undefined}
-      data-panel={props.panel === undefined ? 'none' : (props.panelPlace ?? 'below')}
+      data-side-joined={panelContent() !== undefined && props.place === 'below-field' && props.sideLeft === undefined}
+      data-panel={panelContent() === undefined ? 'none' : (props.panelPlace ?? 'below')}
       data-look={props.look ?? 'original'}
       data-focus={props.focus === true}
       data-overlay={content === undefined}
@@ -480,17 +493,17 @@ export function CanvasRowFrame(
       >
         {content}
       </div>
-      <Show when={props.panel}>
+      <Show when={panelContent()}>
         <div
           ref={(element) => (panel = element)}
           class="dinkster-canvas-field-panel"
           data-place={props.panelPlace ?? 'below'}
         >
-          {props.panel}
+          {panelContent()}
         </div>
         <ProductScrollbar target={() => panel} />
       </Show>
-      <Show when={props.side}>
+      <Show when={sideContent()}>
         <div
           ref={(element) => {
             side = element
@@ -516,7 +529,7 @@ export function CanvasRowFrame(
           inert={props.sideHidden === true}
           aria-hidden={props.sideHidden === true}
         >
-          {props.side}
+          {sideContent()}
         </div>
         <ProductScrollbar target={() => side} />
       </Show>
@@ -567,7 +580,9 @@ export function CanvasRowField(
     subgraphMark?: boolean
   },
 ) {
+  const strings = useProductStrings()
   let fill: HTMLDivElement | undefined
+  const [frameProps] = splitProps(props, CANVAS_ROW_FRAME_KEYS)
   let label!: HTMLSpanElement
   let input!: HTMLInputElement | HTMLTextAreaElement
   const flat = () => props.look === 'flat-title'
@@ -655,29 +670,12 @@ export function CanvasRowField(
   })
   return (
     <CanvasRowFrame
-      rowWidth={props.rowWidth}
-      {...(props.rowScale === undefined ? {} : { rowScale: props.rowScale })}
+      {...frameProps}
       {...(props.panelWidth === undefined ? {} : { panelWidth: props.panelWidth })}
       {...(props.wrapLabel === undefined ? {} : { wrapLabel: props.wrapLabel })}
-      place={props.place}
-      {...(props.sideTop === undefined ? {} : { sideTop: props.sideTop })}
-      {...(props.sideMaxHeight === undefined
-        ? {}
-        : { sideMaxHeight: props.sideMaxHeight })}
-      {...(props.sideLeft === undefined ? {} : { sideLeft: props.sideLeft })}
-      {...(props.sideMaxWidth === undefined ? {} : { sideMaxWidth: props.sideMaxWidth })}
-      {...(props.sideFullWidth === undefined ? {} : { sideFullWidth: props.sideFullWidth })}
-      {...(props.sideHidden === undefined ? {} : { sideHidden: props.sideHidden })}
-      {...(props.side === undefined ? {} : { side: props.side })}
-      {...(props.onSideSize === undefined ? {} : { onSideSize: props.onSideSize })}
-      {...(props.ref === undefined ? {} : { ref: props.ref })}
-      {...(props.look === undefined ? {} : { look: props.look })}
-      {...(props.zoomed === undefined ? {} : { zoomed: props.zoomed })}
       {...(props.panel === undefined ? {} : { panel: props.panel })}
       {...(props.panelPlace === undefined ? {} : { panelPlace: props.panelPlace })}
-      {...(props.panelMaxHeight === undefined
-        ? {}
-        : { panelMaxHeight: props.panelMaxHeight })}
+      {...(props.panelMaxHeight === undefined ? {} : { panelMaxHeight: props.panelMaxHeight })}
       steppers={props.onStep !== undefined}
     >
       <Show when={props.fill !== undefined}>
@@ -692,7 +690,7 @@ export function CanvasRowField(
             type="button"
             class="dinkster-canvas-field-step"
             tabindex="-1"
-            aria-label="Decrease"
+            aria-label={strings.fieldDecrease}
             onPointerDown={(event) => event.preventDefault()}
             onClick={(event) => step()(-1, event.shiftKey)}
           >
@@ -729,7 +727,7 @@ export function CanvasRowField(
             type="button"
             class="dinkster-canvas-field-step"
             tabindex="-1"
-            aria-label="Increase"
+            aria-label={strings.fieldIncrease}
             onPointerDown={(event) => event.preventDefault()}
             onClick={(event) => step()(1, event.shiftKey)}
           >
@@ -763,10 +761,11 @@ export function CanvasRowFocus(
     readout?: { readonly label: string; readonly value: string; readonly choice?: boolean; readonly onOpen: () => void } | undefined
   },
 ) {
+  const strings = useProductStrings()
   return <Show when={props.readout} fallback={<CanvasRowFrame {...props} focus />}>
     {(readout) => <CanvasRowFrame {...props} focus>
       <button type="button" class="dinkster-canvas-closed-row-open" tabindex="-1"
-        aria-label={readout().label === '' ? readout().value : `${readout().label}: ${readout().value}`}
+        aria-label={readout().label === '' ? readout().value : formatProductString(strings.fieldLabelValue, { label: readout().label, value: readout().value })}
         onPointerDown={(event) => event.preventDefault()} onClick={() => readout().onOpen()}>
         <span class="dinkster-canvas-field-label">{readout().label}</span>
         <span class="dinkster-canvas-closed-row-value">{readout().value}</span>
@@ -813,12 +812,13 @@ export function CanvasClosedRow(props: {
   }
   choice?: boolean
 }) {
+  const strings = useProductStrings()
   let drag: { x: number; steps: number; moved: boolean } | undefined
   const stepper = (direction: -1 | 1) => {
     const named = () => props.steps?.[direction < 0 ? 'decrease' : 'increase']
     return (
       <button type="button" class="dinkster-canvas-field-step" tabindex={named() === undefined ? -1 : 0}
-        aria-label={named()?.label ?? (direction < 0 ? 'Decrease' : 'Increase')}
+        aria-label={named()?.label ?? (direction < 0 ? strings.fieldDecrease : strings.fieldIncrease)}
         data-tooltip-label={named()?.label} data-tooltip-shortcut={named()?.shortcut}
         onClick={(event) => props.onStep?.(direction, event.shiftKey)}>
         <StepGlyph path={direction < 0 ? MINUS_PATH : PLUS_PATH} />
@@ -838,7 +838,7 @@ export function CanvasClosedRow(props: {
     }>
       <div class="dinkster-canvas-field-row dinkster-canvas-closed-row" data-steppers="true">
         {stepper(-1)}
-        <button type="button" class="dinkster-canvas-closed-row-open" aria-label={props.label === '' ? props.value : `${props.label}: ${props.value}`}
+        <button type="button" class="dinkster-canvas-closed-row-open" aria-label={props.label === '' ? props.value : formatProductString(strings.fieldLabelValue, { label: props.label, value: props.value })}
           onPointerDown={(event) => {
             if (event.button !== 0 || props.onDrag === undefined) return
             drag = { x: event.clientX, steps: 0, moved: false }
@@ -996,7 +996,7 @@ export function CanvasRowAbsence(props: { state: 'nothing' | 'unknown'; stored: 
           ? strings.fieldNothingArrives
           : strings.fieldUnknownArrival}
       </p>
-      <p class="dinkster-canvas-side-result">{canvasSideText(strings.fieldStored.replace('{value}', () => props.stored))}</p>
+      <p class="dinkster-canvas-side-result">{canvasSideText(formatProductString(strings.fieldStored, { value: props.stored }))}</p>
     </>
   )
 }
@@ -1137,7 +1137,7 @@ export function CanvasSideRepresentation(props: CanvasSideRepresentationProps) {
               {...(highlight() === undefined ? {} : { highlight: highlight()! })}
               onHighlight={setHighlight}
               onPick={choose}
-              empty="No matching displays"
+              empty={strings.fieldNoMatchingDisplays}
               listPlace={position().listPlace}
               listMaxHeight={position().listMaxHeight}
               onListSize={setListHeight}
@@ -1207,6 +1207,7 @@ export function CanvasSideRow(props: {
   onStep?: (direction: -1 | 1, fast: boolean) => void
   testId?: string
 }) {
+  const strings = useProductStrings()
   let row!: HTMLDivElement
   const step = (direction: -1 | 1) => (
     <Show when={props.onStep}>
@@ -1215,7 +1216,7 @@ export function CanvasSideRow(props: {
           type="button"
           class="dinkster-canvas-side-row-step"
           tabindex="-1"
-          aria-label={`${direction < 0 ? 'Decrease' : 'Increase'} ${props.label}`}
+          aria-label={formatProductString(direction < 0 ? strings.fieldDecreaseNamed : strings.fieldIncreaseNamed, { label: props.label })}
           onPointerDown={(event) => event.preventDefault()}
           onClick={(event) => onStep()(direction, event.shiftKey)}
         >
@@ -1347,7 +1348,7 @@ export function CanvasSideModes(props: {
       ? strings.fieldSeedRandomize
       : mode === 'fixed'
         ? strings.fieldSeedFixed
-        : (mode === 'increment' ? strings.fieldSeedIncrement : strings.fieldSeedDecrement).replace('{step}', props.step)
+        : formatProductString(mode === 'increment' ? strings.fieldSeedIncrement : strings.fieldSeedDecrement, { step: props.step })
   return (
     <div class="dinkster-canvas-side-modes">
       <div

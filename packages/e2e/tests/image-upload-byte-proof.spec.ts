@@ -131,6 +131,11 @@ async function openDocument(page: Page, lineage: string, includeOutput: boolean,
 }
 
 async function openLoadImageAssetEditor(page: Page): Promise<void> {
+  await expect.poll(() => page.evaluate(() =>
+    window.__dinksterTest!.renderer!.getScene().nodes
+      .find((node) => node.id === 'load')?.layout.rows
+      .some((row) => row.kind === 'widget' && row.inputId === 'image') ?? false,
+  )).toBe(true)
   const point = await page.evaluate(() => {
     const node = window.__dinksterTest!.renderer!.getScene().nodes.find((candidate) => candidate.id === 'load')!
     const row = node.layout.rows.find((candidate) => candidate.kind === 'widget' && candidate.inputId === 'image')!

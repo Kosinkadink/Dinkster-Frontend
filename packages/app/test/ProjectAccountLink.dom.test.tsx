@@ -17,10 +17,12 @@ const button = (label: string) => [...document.querySelectorAll('button')].find(
 function client(project: LibraryProject): AccountClient {
   return {
     principalGeneration: createCoreSignal(0),
-    accountStatus: async () => ({ available: true, canStartSignIn: true, signInUnavailableReason: null, signedIn: true, profile: null, signIn: 'idle' }),
-    accountProjects: async () => ({ issuer: 'https://identity.test', projects: [] }),
     getProject: async () => project,
-    setProjectAccountLink: async () => { throw new Error('No selection') },
+    api: { identity: {
+      account: async () => ({ available: true, canStartSignIn: true, signInUnavailableReason: null, signedIn: true, profile: null, signIn: 'idle' }),
+      accountProjects: async () => ({ issuer: 'https://identity.test', projects: [] }),
+      linkAccountProject: async () => { throw new Error('No selection') },
+    } },
   }
 }
 
@@ -33,7 +35,7 @@ it.each(['choices', 'preflight', 'acknowledgment'] as const)('ignores retired ac
   const issuer = 'https://identity.test'
   let release!: () => void
   const pending = new Promise<void>((resolve) => { release = resolve })
-  old.accountProjects = async () => {
+  old.api.identity.accountProjects = async () => {
     if (pendingStage === 'choices') await pending
     return { issuer, projects: [{ id: accountId, displayName: 'Retired account choice' }] }
   }
@@ -42,7 +44,7 @@ it.each(['choices', 'preflight', 'acknowledgment'] as const)('ignores retired ac
     if (preflight && pendingStage === 'preflight') await pending
     return oldProject
   }
-  old.setProjectAccountLink = async () => {
+  old.api.identity.linkAccountProject = async () => {
     if (pendingStage === 'acknowledgment') await pending
     return { ...oldProject, revision: 2, accountProject: { issuer, id: accountId } }
   }

@@ -1,6 +1,6 @@
 import { Show, createSignal, onMount, onCleanup } from 'solid-js'
 import { loadDocument, registerCatalog, type NodeSchema } from '@dinkster/core'
-import { CanvasRenderer, buildScene, createRegistryPainter, defaultTokens, canvasColorsForTheme, canvasTypePaintForTheme, canvasPaintTokens, type TextMeasurer } from '@dinkster/canvas'
+import { CanvasRenderer, buildScene, createRegistryPainter, defaultTokens, canvasColorsForTheme, canvasTypePaintForTheme, canvasPaintTokens, type TextMeasurer, registryWidgetMeasure } from '@dinkster/canvas'
 import { createWidgetRegistry, registerCoreWidgets, widgetRegistrationDoors } from '@dinkster/widgets'
 import english from '../../app/src/locales/en.json'
 import { ProductButton, ProductCheckbox, ProductSecretDialog, ProductSection, ProductToast, ProductScrollbar } from '../src/index.js'
@@ -39,11 +39,7 @@ function SecretRows() {
         view: { graphs: { gallery: { nodes: { caption: { position: { x: 16, y: 16 }, size: { width: 450, height: 0 } } } } } } })
       if (!loaded.document) throw new Error('Invalid secret gallery document')
       const scene = buildScene({ document: loaded.document, graphId: 'gallery', resolve: () => schema, tokens, measure,
-        widgetMeasure: (spec) => {
-          const kind = registry.kind(spec.widgetType)
-          const view = registry.viewsFor(spec.widgetType).find((entry) => entry.id === kind?.defaultView(spec))
-          return view ? { viewId: view.id, rows: view.measure(spec).rows } : undefined
-        } })
+        widgetMeasure: registryWidgetMeasure(registry) })
       canvas.style.width = `${scene.nodes[0]!.layout.width + 32}px`
       canvas.style.height = `${scene.nodes[0]!.layout.height + 32}px`
       renderer = new CanvasRenderer(canvas, tokens, createRegistryPainter(registry))

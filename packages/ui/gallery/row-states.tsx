@@ -11,9 +11,10 @@ import {
   sceneVisualBounds,
   type DesignTokens,
   type TextMeasurer,
-  type WidgetMeasure,
+  registryWidgetMeasure,
 } from '@dinkster/canvas'
 import type { WidgetRegistry } from '@dinkster/core'
+import { staticDiagram } from './static-diagram.js'
 import {
   createWidgetRegistry,
   registerCoreWidgets,
@@ -61,14 +62,7 @@ function measurers(tokens: DesignTokens, registry: WidgetRegistry) {
     context.font = `${title ? `${canvasPaintTokens.type.semiboldWeight} ` : ''}${title ? tokens.titleFontSize : tokens.fontSize}px ${tokens.fontFamily}`
     return context.measureText(text).width
   }
-  const widgetMeasure: WidgetMeasure = (spec) => {
-    const kind = registry.kind(spec.widgetType)
-    const view = registry
-      .viewsFor(spec.widgetType)
-      .find((candidate) => candidate.id === kind?.defaultView(spec))
-    return view ? { viewId: view.id, rows: view.measure(spec).rows } : undefined
-  }
-  widgetMeasure.representations = (spec) => registry.kind(spec.widgetType)?.representations?.(spec)
+  const widgetMeasure = registryWidgetMeasure(registry)
   return { measure, widgetMeasure }
 }
 
@@ -86,7 +80,7 @@ function SceneCard(props: {
     const renderer = new CanvasRenderer(canvas, tokens, createRegistryPainter(props.registry))
     renderer.setReducedMotion(true)
     renderer.setGridVisible(false)
-    renderer.setScene(example.scene)
+    renderer.setScene(staticDiagram(example.scene))
     const presentation = executionNodePresentation(example.states ?? {}, true, tokens)
     renderer.setNodeStates(presentation.states)
     renderer.setBadges(presentation.badges)

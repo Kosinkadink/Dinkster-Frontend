@@ -1,4 +1,5 @@
 import { expect, test } from '../visual.js'
+import { settleWorkflow } from './fixtures.js'
 import seedBasic from '../../core/fixtures/workflows/seed-basic.json' with { type: 'json' }
 
 const BACKEND = process.env['DINKSTER_NATIVE_BACKEND'] ?? 'http://127.0.0.1:8765'
@@ -25,7 +26,7 @@ test('a remote link drag paints a presence noodle and clears on release', async 
     await Promise.all([owner.goto('/'), peer.goto('/')])
     await Promise.all([owner, peer].map(async (page) => {
       await page.getByTestId('backends-sidebar-toggle').click()
-      await page.getByRole('button', { name: 'Add backend', exact: true }).click()
+      await page.getByRole('button', { name: 'Add machine', exact: true }).click()
       await page.getByTestId('backend-url-input').fill(BACKEND)
       await page.getByTestId('backend-add').click()
     }))
@@ -81,6 +82,7 @@ test('a remote link drag paints a presence noodle and clears on release', async 
       return app.joinCollabSession(id)
     }, shared.sessionId!)
     expect(joinError).toBeUndefined()
+    await settleWorkflow(owner)
 
     const pin = await owner.evaluate(() => {
       const renderer = window.__dinksterTest!.renderer!

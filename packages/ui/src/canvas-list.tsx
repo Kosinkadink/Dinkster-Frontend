@@ -5,6 +5,7 @@ import {
   createUniqueId,
   onCleanup,
   onMount,
+  splitProps,
   type JSX,
 } from 'solid-js'
 import Check from 'lucide-solid/icons/check'
@@ -15,12 +16,14 @@ import { placeFloatingSurface } from '@dinkster/core/floating-surface'
 import { canvasPaintTokens, paintRepeatChoice } from '@dinkster/canvas'
 import type { LucideIcon } from 'lucide-solid'
 import { createListPointer } from './list-pointer.js'
+import { formatProductString, useProductStrings } from './strings.js'
 import { ProductButton, ProductRetryButton } from './controls.js'
 import { ProductScrollbar } from './scroll.js'
 import { ProductImage } from './image.js'
 import { ProductSearchTypeLabel } from './search.js'
 import {
   CanvasRowFrame,
+  CANVAS_ROW_FRAME_KEYS,
   CanvasRowField,
   canvasPanelLayout,
   canvasSideText,
@@ -270,7 +273,9 @@ export function CanvasRowList(
     frozen?: boolean
   },
 ) {
+  const strings = useProductStrings()
   const listboxId = createUniqueId()
+  const [frameProps] = splitProps(props, CANVAS_ROW_FRAME_KEYS)
   const optionId = (index: number) => `${listboxId}-${index}`
   let input: HTMLElement | undefined
   let root: HTMLDivElement | undefined
@@ -384,7 +389,7 @@ export function CanvasRowList(
       onPointerDown={(event) => event.preventDefault()}
       onClick={() => props.onPage?.(direction)}
     >
-      {direction < 0 ? props.earlierLabel?.(count) ?? `${count} earlier options` : props.moreLabel?.(count) ?? `${count} more options`}
+      {direction < 0 ? props.earlierLabel?.(count) ?? formatProductString(strings.listEarlierOptions, { count }) : props.moreLabel?.(count) ?? formatProductString(strings.listMoreOptions, { count })}
     </button>
   )
   const statusLine = (current: CanvasListStatus, onTop: boolean) => (
@@ -414,7 +419,7 @@ export function CanvasRowList(
       onPointerLeave={pointer.leave}
       onPointerDown={pointer.wheel}
       onScroll={() => pointer.scroll(body)}>
-      <span ref={heading} class="dinkster-canvas-list-heading-measure" aria-hidden="true"><span>{props.label}</span><Show when={props.filter !== false}><span>{props.placeholder ?? 'Filter options'}</span></Show></span>
+      <span ref={heading} class="dinkster-canvas-list-heading-measure" aria-hidden="true"><span>{props.label}</span><Show when={props.filter !== false}><span>{props.placeholder ?? strings.listFilterOptions}</span></Show></span>
       <Show when={!statusBelow() && props.status} keyed>{(current) => statusLine(current, true)}</Show>
       <div
         ref={(element) => (entries = element)}
@@ -422,7 +427,7 @@ export function CanvasRowList(
         class="dinkster-canvas-list-entries"
         onScroll={() => pointer.scroll(entries)}
         role="listbox"
-        aria-label={props.listLabel ?? `${props.inputLabel} options`}
+        aria-label={props.listLabel ?? formatProductString(strings.listNamedOptions, { label: props.inputLabel })}
         aria-multiselectable={props.multiple || undefined}
       >
         <Show when={(props.hiddenBefore ?? 0) > 0}>{page(-1, props.hiddenBefore!)}</Show>
@@ -455,7 +460,7 @@ export function CanvasRowList(
                 <ChevronRight class="dinkster-canvas-list-glyph" aria-hidden="true" />
               </Show>
               <Show when={option.saved === true}>
-                <Check class="dinkster-canvas-list-check" aria-label={props.savedLabel ?? 'saved'} role="img" />
+                <Check class="dinkster-canvas-list-check" aria-label={props.savedLabel ?? strings.listSaved} role="img" />
               </Show>
             </div>
           )}
@@ -497,20 +502,8 @@ export function CanvasRowList(
   </CanvasRowFrame>
   return (
     <CanvasRowField
-      rowWidth={props.rowWidth}
-      {...(props.rowScale === undefined ? {} : { rowScale: props.rowScale })}
-      place={props.place}
-      {...(props.sideTop === undefined ? {} : { sideTop: props.sideTop })}
-      {...(props.sideMaxHeight === undefined ? {} : { sideMaxHeight: props.sideMaxHeight })}
-      {...(props.sideLeft === undefined ? {} : { sideLeft: props.sideLeft })}
-      {...(props.sideMaxWidth === undefined ? {} : { sideMaxWidth: props.sideMaxWidth })}
-      {...(props.sideFullWidth === undefined ? {} : { sideFullWidth: props.sideFullWidth })}
-      {...(props.sideHidden === undefined ? {} : { sideHidden: props.sideHidden })}
-      {...(props.side === undefined ? {} : { side: props.side })}
-      {...(props.onSideSize === undefined ? {} : { onSideSize: props.onSideSize })}
+      {...frameProps}
       ref={(element) => { root = element; props.ref?.(element) }}
-      {...(props.look === undefined ? {} : { look: props.look })}
-      {...(props.zoomed === undefined ? {} : { zoomed: props.zoomed })}
       panel={listBody}
       wrapLabel
       panelPlace={props.listPlace ?? 'below'}
@@ -520,7 +513,7 @@ export function CanvasRowList(
       onInput={(text) => props.onQuery(text)}
       onKeyDown={(event) => { pointer.keyboard(); props.onKeyDown?.(event) }}
       inputLabel={props.inputLabel}
-      placeholder={props.placeholder ?? 'Filter options'}
+      placeholder={props.placeholder ?? strings.listFilterOptions}
       inputRef={(element) => {
         input = element
         // The filter controls the list: a combobox whose options are the entries.

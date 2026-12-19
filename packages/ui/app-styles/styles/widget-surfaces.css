@@ -9,6 +9,7 @@
   gap: 0;
   overflow: visible;
   pointer-events: auto;
+  border-radius: var(--canvas-radius);
   /* The shared bar takes the gutter the canvas keeps for its bar, at the canvas's scale. */
   --dinkster-scrollbar-size: calc(var(--box-scrollbar-width) + var(--box-scrollbar-inset));
 }
@@ -49,6 +50,9 @@
 
 .widget-editor-in-node-label {
   display: flex;
+  width: 100%;
+  position: relative;
+  font-size: var(--dinkster-canvas-text-size);
   flex: none;
   align-items: center;
   min-width: 0;
@@ -60,6 +64,12 @@
 }
 
 .widget-editor.widget-editor-in-node textarea {
+  width: 100%;
+  align-self: flex-start;
+  font-family: var(--dinkster-font-family);
+  font-size: var(--dinkster-canvas-text-size);
+  line-height: var(--canvas-line-height);
+  padding: var(--canvas-text-padding);
   min-width: 0;
   min-height: 0;
   flex: 1;
@@ -68,7 +78,7 @@
   color: var(--dinkster-text-primary);
   background: transparent;
   border: 0;
-  border-radius: 0;
+  border-radius: var(--dinkster-radius-none);
   outline: none;
   resize: none;
   white-space: pre-wrap;
@@ -230,7 +240,6 @@
   outline: none;
   background: var(--dinkster-interaction-hover);
 }
-.seed-controller-check { display: inline-flex; margin-left: auto; }
 
 .widget-editor-header {
   display: flex;
@@ -379,7 +388,7 @@
   padding: 8px 10px;
   background: var(--dinkster-surface-panel);
   border: 1px solid var(--dinkster-border-subtle);
-  border-radius: 6px;
+  border-radius: var(--dinkster-radius-control);
   outline: none;
   font: var(--dinkster-type-canvas-size)/1.4 var(--dinkster-font-family);
   color: var(--dinkster-text-primary);

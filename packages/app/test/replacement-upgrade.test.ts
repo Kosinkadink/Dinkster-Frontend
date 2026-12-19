@@ -2,7 +2,7 @@ import { prepareWorkflowApp } from './fixtures/workflow-app.js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { buildDinksterRegistry, type MountSettings } from '@dinkster/client'
 import { buildScene, defaultTokens } from '@dinkster/canvas'
-import { connectSharedSession, coreCommandRegistry, messagePlainText, resolveImportedNodePacks, storedSaveTargetFixes, serializeSelection, type CommandOutcome, type DinksterNodesPayload, type JsonObject } from '@dinkster/core'
+import { connectSharedSession, coreCommandRegistry, messagePlainText, resolveImportedNodePacks, storedSaveTargetFixes, serializeSelection, type CommandOutcome, type DinksterNodesPayload, type JsonObject, builtInWidgetLooks } from '@dinkster/core'
 import { pasteClipboardIntoTab } from '../src/clipboard-paste.js'
 import { AppState, restoreNavigation } from '../src/app-state.js'
 import { createActionHost } from '../src/button-presses.js'
@@ -197,7 +197,7 @@ describe('native open-time replacement', () => {
     expect(app.problems.get().filter((entry) => entry.owner === tab.id &&
       entry.refs?.some((ref) => ref.nodeId === 'n1' || ref.nodeId === 'n2'))).toEqual([])
     expect(backend.comfyTranslationsLoading.get()).toBe(false)
-    expect(app.undoAdjustments(tab.id)).toBe(true)
+    expect(app.adjustments.undoAdjustments(tab.id)).toBe(true)
     expect(tab.store.doc.graphs.g0!.nodes).toEqual(edited.graphs.g0!.nodes)
     expect(tab.store.doc.graphs.g0!.links).toEqual(edited.graphs.g0!.links)
     await app.settleWorkflow(tab)
@@ -241,7 +241,7 @@ describe('native open-time replacement', () => {
     await app.settleWorkflow(incomplete)
     expect(incomplete.store.doc).toEqual(expected)
     expect(app.problems.get().filter((entry) => entry.owner === incomplete.id)).toEqual([])
-    expect(app.undoAdjustments(incomplete.id)).toBe(true)
+    expect(app.adjustments.undoAdjustments(incomplete.id)).toBe(true)
     expect(incomplete.store.doc.graphs).toEqual(saved.graphs)
     fetch.mockResolvedValueOnce([join])
     await app.retryComfyTranslations(backend)
@@ -388,7 +388,7 @@ describe('native open-time replacement', () => {
       backend.schemaState.set({ status: 'ready' })
       vi.useRealTimers()
     }
-    await vi.waitFor(() => expect(app.adjustmentNoticeState(tab.id)).toBe('ready'))
+    await vi.waitFor(() => expect(app.adjustments.adjustmentNoticeState(tab.id)).toBe('ready'))
     const graph = tab.store.doc.graphs.g0!
     expect(graph.nodes.first).toMatchObject({ type: 'Preview', title: 'My preview',
       values: { input: deferred === 'pending' || deferred === 'preparation' ? 97 : 29 } })
@@ -456,10 +456,13 @@ describe('native open-time replacement', () => {
     const source = { nodes: [
       { id: 1, type: 'OldInfo', pos: [0, 0], inputs: [{ name: 'mask', link: 1 }],
         outputs: [{ name: 'mask', links: [2, 3] }, { name: 'width', links: [4] }] },
-      { id: 2, type: 'OldSource', pos: [600, 0], outputs: [{ name: 'mask', links: [1] }] },
-      { id: 3, type: 'OldSink', pos: [920, 0], inputs: [{ name: 'mask', link: 2 }] },
+      { id: 2, type: 'OldSource', pos: [600, 0], size: [100, 40], outputs: [{ name: 'mask', links: [1] }] },
+      { id: 3, type: 'OldSink', pos: [920, 0], size: [200, 100], inputs: [{ name: 'mask', link: 2 }] },
       { id: 4, type: 'OldSink', pos: [1240, 0], inputs: [{ name: 'mask', link: 3 }] },
       { id: 5, type: 'NumberSink', pos: [1560, 0], inputs: [{ name: 'value', link: 4 }] },
+    ], groups: [
+      { title: 'Source', bounding: [580, -50, 140, 110] },
+      { title: 'Empty', bounding: [900, -50, 200, 200] },
     ], links: [[1, 2, 0, 1, 0, 'MASK'], [2, 1, 0, 3, 0, 'MASK'], [3, 1, 0, 4, 0, 'MASK'], [4, 1, 1, 5, 0, 'INT']] }
     if (shared) source.nodes.splice(0, 2, source.nodes[1]!, source.nodes[0]!)
     app.settings.set('execution.reviewUpgrades', shared)
@@ -475,7 +478,6 @@ describe('native open-time replacement', () => {
         onEvent: () => () => {}, close: () => {}, sendPresence: () => {},
         postOp: async () => { throw new Error('Offline test connection') },
         fetchOps: async () => { throw new Error('Offline test connection') },
-        putSnapshot: async () => { throw new Error('Offline test connection') },
       }, coreCommandRegistry([], resolve), { actorId: 'mask-editor', schemaResolverFor: () => resolve })
       tab = { ...tab, store: session }
       app.tabs.set(app.tabs.get().map((current) => current.id === tab.id ? tab : current))
@@ -490,8 +492,14 @@ describe('native open-time replacement', () => {
     }
     const scene = buildScene({ document: tab.store.doc, graphId: 'g0', resolve: backend.registry.get()!.resolve,
       tokens: defaultTokens, measure: (text) => text.length * 8,
-      widgetMeasure: () => ({ viewId: 'core.line', rows: 1 }) })
+      widgetMeasure: Object.assign(() => ({ viewId: 'core.line', rows: 1 }), { representations: builtInWidgetLooks }) })
     const helper = scene.nodes.find((node) => node.id === 'n2:helper')!
+    const view = tab.store.doc.view.graphs.g0!
+    expect(view.groupMembership?.nodes).toEqual({ n2: 'grp0', 'n2:helper': 'grp0' })
+    expect(view.groups!.grp1!.bounds).toEqual({ x: 900, y: -50, width: 200, height: 200 })
+    const bounds = view.groups!.grp0!.bounds
+    expect(bounds.x + bounds.width).toBeGreaterThanOrEqual(helper.x + helper.layout.width)
+    expect(bounds.y + bounds.height).toBeGreaterThanOrEqual(helper.y + helper.layout.height)
     for (const node of scene.nodes.filter((node) => node !== helper)) {
       expect(helper.x >= node.x + node.layout.width || helper.x + helper.layout.width <= node.x ||
         helper.y >= node.y + node.layout.height || helper.y + helper.layout.height <= node.y, node.id).toBe(true)
@@ -576,15 +584,15 @@ describe('native open-time replacement', () => {
       .toMatchObject({ largest_size: 1536, upscale_method: 'lanczos' })
     expect(tab.store.doc.ext!['importer.comfyWorkflow']).toEqual(source)
     expect(JSON.stringify(source)).toBe(original)
-    await vi.waitFor(() => expect(resizeApp.adjustmentNotices.get().has(tab.id)).toBe(true))
-    expect(resizeApp.adjustmentNotices.get().get(tab.id)!.adjustments).toHaveLength(1)
-    expect(resizeApp.undoAdjustments(tab.id)).toBe(true)
+    await vi.waitFor(() => expect(resizeApp.adjustments.adjustmentNotices.get().has(tab.id)).toBe(true))
+    expect(resizeApp.adjustments.adjustmentNotices.get().get(tab.id)!.adjustments).toHaveLength(1)
+    expect(resizeApp.adjustments.undoAdjustments(tab.id)).toBe(true)
     const restored = tab.store.doc.graphs[nested ? 'inner' : 'g0']!
     expect(restored.nodes.n2!.type).toBe('ResizeImagesByLongerEdge')
     expect(restored.nodes.n2!.values).toEqual({ longer_edge: 1536 })
     expect(restored.links.l1!.to).toEqual({ node: 'n2', port: 'images' })
     expect(restored.links.l2!.from).toEqual({ node: 'n2', port: 'images' })
-    expect(resizeApp.adjustmentNoticeState(tab.id)).toBe('undone')
+    expect(resizeApp.adjustments.adjustmentNoticeState(tab.id)).toBe('undone')
     resizeApp.dispose()
   })
 
@@ -605,7 +613,7 @@ describe('native open-time replacement', () => {
     ], links: [] }, 'Historical defaults')).toEqual([])
     const tab = app.activeTab()!
     expect(Object.values(tab.store.doc.graphs.g0!.nodes).map((node) => node.values.amount)).toEqual([6, 29])
-    expect(app.adjustmentNotices.get().get(tab.id)!.adjustments.map((entry) => entry.details)).toEqual([
+    expect(app.adjustments.adjustmentNotices.get().get(tab.id)!.adjustments.map((entry) => entry.details)).toEqual([
       ['The timing window is not preserved.'], ['The timing window is not preserved.'],
     ])
   })
@@ -634,8 +642,8 @@ describe('native open-time replacement', () => {
     expect([graph.nodes.first!.type, graph.nodes.second!.type]).toEqual(['Current', 'Current'])
     expect([graph.nodes.first!.values, graph.nodes.second!.values]).toEqual([{ amount: 11 }, { amount: 29 }])
     expect(graph.links).toEqual({})
-    await vi.waitFor(() => expect(app.adjustmentNotices.get().has(tab.id)).toBe(true))
-    const notice = app.adjustmentNotices.get().get(tab.id)!
+    await vi.waitFor(() => expect(app.adjustments.adjustmentNotices.get().has(tab.id)).toBe(true))
+    const notice = app.adjustments.adjustmentNotices.get().get(tab.id)!
     expect(notice.adjustments).toHaveLength(2)
     expect(notice.adjustments.map((entry) => entry.anchor?.occurrence?.node)).toEqual(['first', 'second'])
     expect(notice.adjustments.flatMap((entry) => entry.details)).toEqual([
@@ -653,8 +661,8 @@ describe('native open-time replacement', () => {
     expect(tab.store.doc.graphs.g0!.nodes.second!.type).toBe('Previous')
     expect(tab.store.redo()).toBe(true)
     expect(tab.store.doc.graphs.g0!.nodes.second!.values).toEqual({ amount: 29 })
-    app.clearAdjustmentNotice(tab.id)
-    expect(app.adjustmentNotices.get().has(tab.id)).toBe(false)
+    app.adjustments.clearAdjustmentNotice(tab.id)
+    expect(app.adjustments.adjustmentNotices.get().has(tab.id)).toBe(false)
   })
 
   it('replans an open-time replacement after an edit arrives during evaluation', async () => {
@@ -679,10 +687,35 @@ describe('native open-time replacement', () => {
     release()
     await vi.waitFor(() => expect(tab.store.doc.graphs.g0!.nodes.first!.values).toEqual({ amount: 47 }))
     expect(tab.store.doc.graphs.g0!.nodes.second!.values).toEqual({ amount: 29 })
-    await vi.waitFor(() => expect(app.adjustmentNotices.get().has(tab.id)).toBe(true))
-    expect(app.undoAdjustments(tab.id)).toBe(true)
+    await vi.waitFor(() => expect(app.adjustments.adjustmentNotices.get().has(tab.id)).toBe(true))
+    expect(app.adjustments.undoAdjustments(tab.id)).toBe(true)
     expect(tab.store.doc.graphs.g0!.nodes.first!.values).toEqual({ oldAmount: 47 })
     expect(tab.store.doc.graphs.g0!.links.lost).toEqual(document().graphs.g0.links.lost)
+  })
+
+  it('reports no missing node while an open-time replacement is still upgrading when the catalog is republished', async () => {
+    await app.openDocument(document(), 'Historical document')
+    const tab = app.activeTab()!
+    let release!: () => void
+    let began!: () => void
+    const blocked = new Promise<void>((resolve) => { release = resolve })
+    const started = new Promise<void>((resolve) => { began = resolve })
+    const prepare = tab.store.prepareDispatchAsync!.bind(tab.store)
+    let hold = true
+    vi.spyOn(tab.store as { prepareDispatchAsync: typeof prepare }, 'prepareDispatchAsync').mockImplementation((invocation, evaluate) =>
+      prepare(invocation, async (...args) => {
+        if (hold && invocation.command !== 'dynamic.storeStartState') { hold = false; began(); await blocked }
+        return evaluate(...args)
+      }))
+    loadSchemas(app)
+    await started
+    // A localized or refetched catalog publishes a new registry for the same nodes.
+    loadSchemas(app)
+    const missing = () => app.problems.get().filter((problem) => problem.owner === tab.id && problem.code === 'schema.unresolvedType')
+    expect(missing()).toEqual([])
+    release()
+    await vi.waitFor(() => expect(tab.store.doc.graphs.g0!.nodes.first!.type).toBe('Current'))
+    expect(missing()).toEqual([])
   })
 
   it('corrects stored numbers on open once schemas arrive and preserves recorded Undo and Redo', async () => {
@@ -702,13 +735,13 @@ describe('native open-time replacement', () => {
     expect(values()).toEqual([14, 29])
     backend.registry.set(buildDinksterRegistry(backend.id, numbers))
     await vi.waitFor(() => expect(values()).toEqual([12, 20]))
-    expect(app.adjustmentNotices.get().get(tab.id)!.adjustments.map((item) => item.count)).toEqual([1, 1])
+    expect(app.adjustments.adjustmentNotices.get().get(tab.id)!.adjustments.map((item) => item.count)).toEqual([1, 1])
     expect(tab.store.undo()).toBe(true)
     expect(values()).toEqual([14, 29])
     expect(tab.store.canUndo).toBe(false)
     expect(tab.store.redo()).toBe(true)
     expect(values()).toEqual([12, 20])
-    expect(app.undoAdjustments(tab.id)).toBe(true)
+    expect(app.adjustments.undoAdjustments(tab.id)).toBe(true)
     expect(values()).toEqual([14, 29])
     expect(app.scanTabNumberFixes(tab)).toEqual([])
     await app.openDocument(input, 'Really opened again')
@@ -718,7 +751,7 @@ describe('native open-time replacement', () => {
     await app.openDocument(input, 'Ask before correcting')
     expect(Object.values(app.activeTab()!.store.doc.graphs.g0!.nodes).map((node) => node.values.amount)).toEqual([14, 29])
     expect(app.scanTabNumberFixes(app.activeTab()!)).toHaveLength(2)
-    expect(app.adjustmentNotices.get().has(app.activeTab()!.id)).toBe(false)
+    expect(app.adjustments.adjustmentNotices.get().has(app.activeTab()!.id)).toBe(false)
   })
 
   it.each(['apply', 'ask'] as const)('uses newly decoded file limits with the %s correction policy and preserves undo', async (policy) => {
@@ -755,11 +788,11 @@ describe('native open-time replacement', () => {
     await vi.waitFor(() => expect(backend.fileFacts.read(asset.digest)?.width).toBe(13))
     if (policy === 'apply') {
       await vi.waitFor(() => expect(amount()).toBe(12))
-      expect(app.adjustmentNotices.get().has(tab.id)).toBe(true)
+      expect(app.adjustments.adjustmentNotices.get().has(tab.id)).toBe(true)
     } else {
       await vi.waitFor(() => expect(app.scanTabNumberFixes(tab)).toHaveLength(1))
       expect(amount()).toBe(40)
-      expect(app.adjustmentNotices.get().has(tab.id)).toBe(false)
+      expect(app.adjustments.adjustmentNotices.get().has(tab.id)).toBe(false)
       await app.problemFixes.apply(tab, app.problemFixes.scan(tab))
       expect(amount()).toBe(12)
     }
@@ -1297,7 +1330,7 @@ describe('native open-time replacement', () => {
     if (!analyzed.ok) return
     expect(analyzed.commit().ok).toBe(true)
     expect(values()).toEqual({ amount: 12, cap: 13 })
-    expect(app.undoAdjustments(tab.id)).toBe(true)
+    expect(app.adjustments.undoAdjustments(tab.id)).toBe(true)
     expect(values()).toEqual({ amount: 16, cap: 13 })
     expect(app.scanTabNumberFixes(tab)).toEqual([])
     expect(tab.store.undo()).toBe(true)
@@ -1305,7 +1338,7 @@ describe('native open-time replacement', () => {
     expect(tab.store.undo()).toBe(true)
     expect(values()).toEqual({ amount: 16, cap: 20 })
     expect(tab.store.canUndo).toBe(false)
-    app.clearAdjustmentNotice(tab.id)
+    app.adjustments.clearAdjustmentNotice(tab.id)
     expect((await app.dispatchEditTo(tab, { command: 'batch', params: { invocations: [edit(13)] } })).ok).toBe(true)
     expect(values()).toEqual({ amount: 12, cap: 13 })
     expect(tab.store.undo()).toBe(true)
@@ -1313,14 +1346,14 @@ describe('native open-time replacement', () => {
     expect(tab.store.canUndo).toBe(false)
     expect(tab.store.redo()).toBe(true)
     expect(values()).toEqual({ amount: 12, cap: 13 })
-    expect(app.undoAdjustments(tab.id)).toBe(true)
+    expect(app.adjustments.undoAdjustments(tab.id)).toBe(true)
     expect(values()).toEqual({ amount: 16, cap: 13 })
     expect(app.scanTabNumberFixes(tab)).toEqual([])
-    app.clearAdjustmentNotice(tab.id)
+    app.adjustments.clearAdjustmentNotice(tab.id)
     app.settings.set('automaticFixes.numberOutsideLimits', 'ask')
     expect((await app.dispatchEditTo(tab, edit(9))).ok).toBe(true)
     expect(values()).toEqual({ amount: 16, cap: 9 })
-    expect(app.adjustmentNotices.get().has(tab.id)).toBe(false)
+    expect(app.adjustments.adjustmentNotices.get().has(tab.id)).toBe(false)
     app.settings.set('automaticFixes.numberOutsideLimits', 'apply')
     const added = tab.store.predictedNodeId('g0')!
     const addition = await app.prepareEditInBackground(tab, { command: 'node.add', params: {
@@ -1457,7 +1490,7 @@ describe('native open-time replacement', () => {
     expect(values()).toEqual({ width: 17, cap: 8, amount: 14 })
     expect(tab.store.redo()).toBe(true)
     expect(values()).toEqual({ width: 7, cap: 8, amount: 12 })
-    expect(app.adjustmentNotices.get().has(tab.id)).toBe(false)
+    expect(app.adjustments.adjustmentNotices.get().has(tab.id)).toBe(false)
   })
 
   it('corrects a late lookup limit once, independently of the personal Ask me choice and an earlier edit', async () => {
@@ -1492,8 +1525,8 @@ describe('native open-time replacement', () => {
     const call = { nodeType: 'Current', node: 'first', function: 'test.limit', args: [] }
     await backend.lookups.request(call)
     await vi.waitFor(() => expect(amount()).toBe(20))
-    expect(app.adjustmentNotices.get().get(tab.id)!.adjustments.map((change) => change.details)).toEqual([['amount: 29 to 20']])
-    expect(app.undoAdjustments(tab.id)).toBe(true)
+    expect(app.adjustments.adjustmentNotices.get().get(tab.id)!.adjustments.map((change) => change.details)).toEqual([['amount: 29 to 20']])
+    expect(app.adjustments.undoAdjustments(tab.id)).toBe(true)
     expect(amount()).toBe(29)
     expect(tab.store.doc.view.graphs.g0!.nodes.first!.position).toEqual({ x: 280, y: 190 })
     await backend.lookups.request(call)
@@ -1503,9 +1536,9 @@ describe('native open-time replacement', () => {
     limit = 16
     await backend.lookups.request(call, { refresh: true })
     await vi.waitFor(() => expect(amount()).toBe(16))
-    expect(app.adjustmentNotices.get().get(tab.id)!.adjustments.map((change) => change.details)).toEqual([['amount: 29 to 16']])
+    expect(app.adjustments.adjustmentNotices.get().get(tab.id)!.adjustments.map((change) => change.details)).toEqual([['amount: 29 to 16']])
     expect(tab.store.doc.graphs.g0!.nodes.first!.values.unrelated).toBe(29)
-    expect(app.undoAdjustments(tab.id)).toBe(true)
+    expect(app.adjustments.undoAdjustments(tab.id)).toBe(true)
     expect(amount()).toBe(29)
     expect(tab.store.doc.view.graphs.g0!.nodes.first!.position).toEqual({ x: 280, y: 190 })
 
@@ -1518,7 +1551,7 @@ describe('native open-time replacement', () => {
     await backend.lookups.request({ ...call, function: 'test.unrelated' })
     await new Promise<void>((resolve) => setTimeout(resolve, 0))
     expect(knownTab.store.doc.graphs.g0!.nodes.first!.values.amount).toBe(29)
-    expect(app.adjustmentNotices.get().has(knownTab.id)).toBe(false)
+    expect(app.adjustments.adjustmentNotices.get().has(knownTab.id)).toBe(false)
 
     const refreshedPayload = { ...payload, epoch: 2, nodes: {
       Current: { displayName: 'Numbers', category: 'test', body: [
@@ -1542,7 +1575,7 @@ describe('native open-time replacement', () => {
     } }
     backend.registry.set(buildDinksterRegistry(backend.id, tightenedPayload))
     await vi.waitFor(() => expect(knownTab.store.doc.graphs.g0!.nodes.first!.values.amount).toBe(4))
-    expect(app.undoAdjustments(knownTab.id)).toBe(true)
+    expect(app.adjustments.undoAdjustments(knownTab.id)).toBe(true)
     expect(knownTab.store.doc.graphs.g0!.nodes.first!.values.amount).toBe(29)
     backend.registry.set(buildDinksterRegistry(backend.id, { ...tightenedPayload, epoch: 4 }))
     await new Promise<void>((resolve) => queueMicrotask(resolve))
@@ -1563,14 +1596,14 @@ describe('native open-time replacement', () => {
       second: { id: 'second', type: 'Current', values: { amount: 29 } },
     } } } }, 'Numbers')
     const tab = app.activeTab()!
-    await vi.waitFor(() => expect(app.adjustmentNotices.get().get(tab.id)?.adjustments).toHaveLength(2))
-    if (undone) expect(app.undoAdjustments(tab.id)).toBe(true)
+    await vi.waitFor(() => expect(app.adjustments.adjustmentNotices.get().get(tab.id)?.adjustments).toHaveLength(2))
+    if (undone) expect(app.adjustments.undoAdjustments(tab.id)).toBe(true)
     tab.store.dispatch({ command: 'node.move', params: { graphId: 'g0', positions: { first: { x: 280, y: 190 } } } })
-    expect(app.adjustmentNotices.get().get(tab.id)!.adjustments).toHaveLength(2)
+    expect(app.adjustments.adjustmentNotices.get().get(tab.id)!.adjustments).toHaveLength(2)
     const personal = undone ? 12 : 8
     tab.store.dispatch({ command: 'node.setValue', params: { graphId: 'g0', nodeId: 'first', inputId: 'amount', value: personal } })
-    await vi.waitFor(() => expect(app.adjustmentNotices.get().get(tab.id)!.adjustments.map((entry) => entry.nodeId)).toEqual(['second']))
-    expect(undone ? app.redoAdjustments(tab.id) : app.undoAdjustments(tab.id)).toBe(true)
+    await vi.waitFor(() => expect(app.adjustments.adjustmentNotices.get().get(tab.id)!.adjustments.map((entry) => entry.nodeId)).toEqual(['second']))
+    expect(undone ? app.adjustments.redoAdjustments(tab.id) : app.adjustments.undoAdjustments(tab.id)).toBe(true)
     expect(tab.store.doc.graphs.g0!.nodes.first!.values.amount).toBe(personal)
     expect(tab.store.doc.graphs.g0!.nodes.second!.values.amount).toBe(undone ? 20 : 29)
     // Ordinary history still restores the notice action, then the personal edit.
@@ -1578,13 +1611,13 @@ describe('native open-time replacement', () => {
     expect(tab.store.undo()).toBe(true)
     expect(tab.store.doc.graphs.g0!.nodes.first!.values.amount).toBe(undone ? 14 : 12)
     tab.store.dispatch({ command: 'node.setValue', params: { graphId: 'g0', nodeId: 'second', inputId: 'amount', value: 4 } })
-    await vi.waitFor(() => expect(app.adjustmentNotices.get().has(tab.id)).toBe(false))
+    await vi.waitFor(() => expect(app.adjustments.adjustmentNotices.get().has(tab.id)).toBe(false))
   })
 
   it('groups missing save targets and refuses a changed aggregate before storing mixed fixes once', async () => {
     const backend = app.backends.get()[0]!
     backend.registry.set(buildDinksterRegistry(backend.id, { ...payload, nodes: { Current: { body: [
-      { kind: 'input', id: 'target', type: { kind: 'concrete', types: ['dinkster.save_target'] },
+      { kind: 'input', id: 'target', type: { kind: 'concrete', types: ['SAVE_TARGET'] },
         required: false, widget: { type: 'SAVE_TARGET', suffix: '.png' } },
       { kind: 'input', id: 'amount', type: { kind: 'concrete', types: ['INT'] }, default: 0,
         widget: { type: 'NUMBER', min: 0, max: 20, step: 4 } },
@@ -1647,7 +1680,7 @@ describe('native open-time replacement', () => {
     await storing
     expect(tab.store.doc.graphs.g0!.nodes.first!.values).toEqual({ target: { prefix: 'renders/portrait' }, amount: 12 })
     expect(tab.store.doc.graphs.g0!.nodes.second!.values).toEqual({ target: { prefix: 'personal/movie' }, amount: 8 })
-    expect(app.adjustmentNotices.get().has(tab.id)).toBe(false)
+    expect(app.adjustments.adjustmentNotices.get().has(tab.id)).toBe(false)
     expect(tab.store.undo()).toBe(true)
     expect(tab.store.doc).toEqual(changed)
     mounts = { ...mounts, mounts: [...mounts.mounts,
@@ -1680,7 +1713,7 @@ describe('native open-time replacement', () => {
   it('stores a save-target-only fix and undoes it without an automatic-adjustment notice', async () => {
     const backend = app.backends.get()[0]!
     backend.registry.set(buildDinksterRegistry(backend.id, { ...payload, nodes: { Current: {
-      body: [{ kind: 'input', id: 'target', type: { kind: 'concrete', types: ['dinkster.save_target'] },
+      body: [{ kind: 'input', id: 'target', type: { kind: 'concrete', types: ['SAVE_TARGET'] },
         required: false, widget: { type: 'SAVE_TARGET', suffix: '.png' } }],
     } } }))
     const source = document()
@@ -1694,7 +1727,7 @@ describe('native open-time replacement', () => {
     const fixes = storedSaveTargetFixes(original, place, createActionHost(app, undefined, place), readyMounts())
     expect(await app.applyProblemFixes(tab, [], false, { saveTargets: { fixes, readyMounts } })).toMatchObject({ kind: 'done' })
     expect(tab.store.doc.graphs.g0!.nodes.first!.values.target).toEqual({ prefix: 'renders/portrait' })
-    expect(app.adjustmentNotices.get().has(tab.id)).toBe(false)
+    expect(app.adjustments.adjustmentNotices.get().has(tab.id)).toBe(false)
     expect(tab.store.undo()).toBe(true)
     expect(tab.store.doc).toEqual(original)
   })
@@ -1720,7 +1753,7 @@ describe('native open-time replacement', () => {
     expect(tab.store.dispatch({ command: 'node.setValue', params: { graphId: 'g0', nodeId: 'first', inputId: 'amount', value: 18 } }).ok).toBe(true)
     expect(await app.applyProblemFixes(tab, offered)).toMatchObject({ kind: 'failed', message: 'Could not apply this fix. The workflow changed.' })
     expect(values()).toEqual([{ amount: 18, other: 12.5 }, { amount: 29, other: 7.53 }])
-    expect(app.adjustmentNotices.get().has(tab.id)).toBe(false)
+    expect(app.adjustments.adjustmentNotices.get().has(tab.id)).toBe(false)
     const stop = tab.store.onOp((op) => {
       if (op.origin !== 'batch') return
       stop()
@@ -1728,20 +1761,20 @@ describe('native open-time replacement', () => {
     })
     expect(await app.applyProblemFixes(tab, app.scanTabNumberFixes(tab), true)).toMatchObject({ kind: 'done' })
     expect(values()).toEqual([{ amount: 16, other: 10 }, { amount: 20, other: 7.53 }])
-    expect(app.adjustmentNotices.get().get(tab.id)!.adjustments.map((change) => change.details)).toEqual([
+    expect(app.adjustments.adjustmentNotices.get().get(tab.id)!.adjustments.map((change) => change.details)).toEqual([
       ['amount: 18 to 16'], ['other: 12.5 to 10'], ['amount: 29 to 20'],
     ])
     // Editing one corrected field keeps only that field, not the whole node.
     expect(tab.store.dispatch({ command: 'node.setValue', params: { graphId: 'g0', nodeId: 'first', inputId: 'amount', value: 8 } }).ok).toBe(true)
-    expect(app.undoAdjustments(tab.id)).toBe(true)
+    expect(app.adjustments.undoAdjustments(tab.id)).toBe(true)
     expect(values()).toEqual([{ amount: 8, other: 12.5 }, { amount: 29, other: 7.53 }])
     expect(tab.store.doc.view.graphs.g0!.nodes.first!.position).toEqual({ x: 280, y: 190 })
-    expect(app.adjustmentNotices.get().get(tab.id)!.undone!.kept).toBe(1)
+    expect(app.adjustments.adjustmentNotices.get().get(tab.id)!.undone!.kept).toBe(1)
     expect(app.scanTabNumberFixes(tab)).toEqual([])
-    expect(app.redoAdjustments(tab.id)).toBe(true)
+    expect(app.adjustments.redoAdjustments(tab.id)).toBe(true)
     expect(values()).toEqual([{ amount: 8, other: 10 }, { amount: 20, other: 7.53 }])
-    expect(app.undoAdjustments(tab.id)).toBe(true)
-    app.clearAdjustmentNotice(tab.id)
+    expect(app.adjustments.undoAdjustments(tab.id)).toBe(true)
+    app.adjustments.clearAdjustmentNotice(tab.id)
     expect(app.scanTabNumberFixes(tab)).toEqual([])
     // A newer declaration is a different cause, even if it chooses the same endpoint.
     backend.registry.set(buildDinksterRegistry(backend.id, { ...numericPayload, nodes: { Current: {
@@ -1749,14 +1782,14 @@ describe('native open-time replacement', () => {
         ? { ...row, widget: { ...row.widget, max: 16 } } : row),
     } } }))
     await vi.waitFor(() => expect(values()[1]!.amount).toBe(16))
-    expect(app.adjustmentNotices.get().get(tab.id)!.adjustments.map((change) => change.details)).toEqual([['amount: 29 to 16']])
-    app.clearAdjustmentNotice(tab.id)
+    expect(app.adjustments.adjustmentNotices.get().get(tab.id)!.adjustments.map((change) => change.details)).toEqual([['amount: 29 to 16']])
+    app.adjustments.clearAdjustmentNotice(tab.id)
     expect(tab.store.undo()).toBe(true)
     expect(values()[1]!.amount).toBe(29)
     expect(await app.applyProblemFixes(tab, app.scanTabNumberFixes(tab), true)).toMatchObject({ kind: 'done' })
     tab.store.dispatch({ command: 'node.setValue', params: { graphId: 'g0', nodeId: 'second', inputId: 'amount', value: 25 } })
     expect(await app.applyProblemFixes(tab, app.scanTabNumberFixes(tab), true)).toMatchObject({ kind: 'done' })
-    expect(app.undoAdjustments(tab.id)).toBe(true)
+    expect(app.adjustments.undoAdjustments(tab.id)).toBe(true)
     expect(values()[1]!.amount).toBe(25)
 
     const nested = { ...source, lineage: 'nested-numbers', graphs: {
@@ -1775,7 +1808,7 @@ describe('native open-time replacement', () => {
     expect(await app.applyProblemFixes(nestedTab, nestedFixes, true)).toMatchObject({ kind: 'done' })
     expect(Object.values(nestedTab.store.doc.graphs.g0!.nodes).map((node) => node.values)).toEqual([{ shown: 12 }, { shown: 16 }])
     expect(nestedTab.store.doc.graphs.g1!.nodes.inner!.values).toEqual({ amount: 8, other: 7.53 })
-    expect(app.undoAdjustments(nestedTab.id)).toBe(true)
+    expect(app.adjustments.undoAdjustments(nestedTab.id)).toBe(true)
     expect(nestedTab.store.doc.graphs).toEqual(nested.graphs)
     expect(app.scanTabNumberFixes(nestedTab)).toEqual([])
     await app.openDocument({ ...nested, lineage: 'inherited-numbers', graphs: {
@@ -1790,8 +1823,8 @@ describe('native open-time replacement', () => {
     expect(await app.applyProblemFixes(inheritedTab, app.scanTabNumberFixes(inheritedTab), true)).toMatchObject({ kind: 'done' })
     expect(Object.values(inheritedTab.store.doc.graphs.g0!.nodes).map((node) => node.values)).toEqual([{}, {}])
     expect(inheritedTab.store.doc.graphs.g1!.nodes.inner!.values.amount).toBe(12)
-    expect(app.adjustmentNotices.get().get(inheritedTab.id)!.adjustments).toHaveLength(1)
-    expect(app.undoAdjustments(inheritedTab.id)).toBe(true)
+    expect(app.adjustments.adjustmentNotices.get().get(inheritedTab.id)!.adjustments).toHaveLength(1)
+    expect(app.adjustments.undoAdjustments(inheritedTab.id)).toBe(true)
     expect(inheritedTab.store.doc.graphs.g1!.nodes.inner!.values.amount).toBe(14)
     expect(app.scanTabNumberFixes(inheritedTab)).toEqual([])
 
@@ -1875,7 +1908,7 @@ describe('native open-time replacement', () => {
         await expect.poll(() => app.problems.get().some((entry) => entry.owner === tab.id && entry.code === 'schema.unresolvedType')).toBe(true)
         expect(tab.store.doc.graphs.g0!.nodes.first!.type).toBe('Previous')
         expect(tab.store.canUndo).toBe(false)
-        expect(app.adjustmentNotices.get().has(tab.id)).toBe(false)
+        expect(app.adjustments.adjustmentNotices.get().has(tab.id)).toBe(false)
       } else {
         await expect.poll(() => tab.store.doc.graphs.g0!.nodes.first!.values).toEqual({ amount: change === 'document' ? 71 : 83 })
         expect(tab.store.doc.graphs.g0!.nodes.second!.values).toEqual({ amount: change === 'document' ? 29 : 83 })
@@ -1900,7 +1933,7 @@ describe('native open-time replacement', () => {
       .map((problem) => problem.data?.['nodeType']).sort()
     expect(missing()).toEqual(['Previous', 'StillMissing'])
     expect(tab.store.doc.graphs.g0!.nodes.first!.type).toBe('Previous')
-    expect(app.adjustmentNotices.get().has(tab.id)).toBe(false)
+    expect(app.adjustments.adjustmentNotices.get().has(tab.id)).toBe(false)
     const items = app.scanTabReplacements(tab)
     expect(items).toHaveLength(2)
     expect(await app.applyReplacements(tab, items.filter((item) => item.nodeId === 'first'))).toBe(true)
@@ -1925,36 +1958,36 @@ describe('native open-time replacement', () => {
     const original = document()
     await app.openDocument(original, 'Historical document')
     const tab = app.activeTab()!
-    await vi.waitFor(() => expect(app.adjustmentNoticeState(tab.id)).toBe('ready'))
+    await vi.waitFor(() => expect(app.adjustments.adjustmentNoticeState(tab.id)).toBe('ready'))
     expect(tab.store.dispatch({ command: 'node.move', params: {
       graphId: 'g0', positions: { first: { x: 280, y: 190 } },
     } }).ok).toBe(true)
-    expect(app.adjustmentNoticeState(tab.id)).toBe('ready')
-    expect(app.undoAdjustments(tab.id)).toBe(true)
+    expect(app.adjustments.adjustmentNoticeState(tab.id)).toBe('ready')
+    expect(app.adjustments.undoAdjustments(tab.id)).toBe(true)
     const graph = () => tab.store.doc.graphs.g0!
     expect([graph().nodes.first!.values, graph().nodes.second!.values]).toEqual([{ oldAmount: 11 }, { oldAmount: 29 }])
     expect(graph().links.lost).toEqual(original.graphs.g0.links.lost)
     expect(tab.store.doc.view.graphs.g0!.nodes.first!.position).toEqual({ x: 280, y: 190 })
-    expect(app.adjustmentNoticeState(tab.id)).toBe('undone')
+    expect(app.adjustments.adjustmentNoticeState(tab.id)).toBe('undone')
     // The notice's Undo is one ordinary undo step: undoing it puts both upgrades back at once.
     expect(tab.store.undo()).toBe(true)
     expect([graph().nodes.first!.type, graph().nodes.second!.type]).toEqual(['Current', 'Current'])
-    expect(app.adjustmentNoticeState(tab.id)).toBe('ready')
+    expect(app.adjustments.adjustmentNoticeState(tab.id)).toBe('ready')
     expect(tab.store.dispatch({ command: 'node.setValues', params: {
       graphId: 'g0', nodeId: 'second', values: { amount: 30 },
     } }).ok).toBe(true)
     // The user's own edit of an upgraded value: Undo takes back the other node and keeps this one as edited.
-    expect(app.adjustmentNoticeState(tab.id)).toBe('ready')
-    expect(app.undoAdjustments(tab.id)).toBe(true)
+    expect(app.adjustments.adjustmentNoticeState(tab.id)).toBe('ready')
+    expect(app.adjustments.undoAdjustments(tab.id)).toBe(true)
     expect([graph().nodes.first!.type, graph().nodes.second!.type]).toEqual(['Previous', 'Current'])
     expect([graph().nodes.first!.values, graph().nodes.second!.values]).toEqual([{ oldAmount: 11 }, { amount: 30 }])
     expect(graph().links.lost).toBeUndefined()
-    expect(app.adjustmentNoticeState(tab.id)).toBe('undone')
-    expect(app.adjustmentNotices.get().get(tab.id)!.undone!.kept).toBe(1)
-    expect(app.redoAdjustments(tab.id)).toBe(true)
+    expect(app.adjustments.adjustmentNoticeState(tab.id)).toBe('undone')
+    expect(app.adjustments.adjustmentNotices.get().get(tab.id)!.undone!.kept).toBe(1)
+    expect(app.adjustments.redoAdjustments(tab.id)).toBe(true)
     expect([graph().nodes.first!.type, graph().nodes.first!.values]).toEqual(['Current', { amount: 11 }])
     expect(graph().nodes.second!.values).toEqual({ amount: 30 })
-    expect(app.adjustmentNoticeState(tab.id)).toBe('ready')
+    expect(app.adjustments.adjustmentNoticeState(tab.id)).toBe('ready')
   })
 
   it('puts back a replaced removed choice on its own and keeps the one the user changed since on the same node', async () => {
@@ -1972,28 +2005,28 @@ describe('native open-time replacement', () => {
     }, 'Removed choices')
     const tab = app.activeTab()!
     const dynamic = () => tab.store.doc.graphs.g0!.nodes.p!.dynamic
-    await vi.waitFor(() => expect(app.adjustmentNoticeState(tab.id)).toBe('ready'))
+    await vi.waitFor(() => expect(app.adjustments.adjustmentNoticeState(tab.id)).toBe('ready'))
     expect(dynamic()).toEqual({ mode: { selected: 'a' }, style: { selected: 'a' } })
-    expect(app.adjustmentNotices.get().get(tab.id)!.adjustments[0]!.details).toEqual([
+    expect(app.adjustments.adjustmentNotices.get().get(tab.id)!.adjustments[0]!.details).toEqual([
       'mode: gone was removed; a is used', 'style: old was removed; a is used',
     ])
     expect(tab.store.dispatch({ command: 'dynamic.selectOption', params: {
       graphId: 'g0', nodeId: 'p', construct: 'style', option: 'b',
     } }).ok).toBe(true)
-    expect(app.undoAdjustments(tab.id)).toBe(true)
+    expect(app.adjustments.undoAdjustments(tab.id)).toBe(true)
     expect(dynamic()).toEqual({ mode: { selected: 'gone' }, style: { selected: 'b' } })
-    expect(app.adjustmentNotices.get().get(tab.id)!.undone!.kept).toBe(1)
-    expect(app.redoAdjustments(tab.id)).toBe(true)
+    expect(app.adjustments.adjustmentNotices.get().get(tab.id)!.undone!.kept).toBe(1)
+    expect(app.adjustments.redoAdjustments(tab.id)).toBe(true)
     expect(dynamic()).toEqual({ mode: { selected: 'a' }, style: { selected: 'b' } })
     // Once the user changed every adjustment since, Undo puts nothing back and reports both kept.
     expect(tab.store.dispatch({ command: 'dynamic.selectOption', params: {
       graphId: 'g0', nodeId: 'p', construct: 'mode', option: 'b',
     } }).ok).toBe(true)
     const edited = tab.store.doc
-    expect(app.undoAdjustments(tab.id)).toBe(true)
+    expect(app.adjustments.undoAdjustments(tab.id)).toBe(true)
     expect(tab.store.doc).toBe(edited)
-    expect(app.adjustmentNoticeState(tab.id)).toBe('undone')
-    expect(app.adjustmentNotices.get().get(tab.id)!.undone!.kept).toBe(2)
+    expect(app.adjustments.adjustmentNoticeState(tab.id)).toBe('undone')
+    expect(app.adjustments.adjustmentNotices.get().get(tab.id)!.undone!.kept).toBe(2)
   })
 
   it.each(['refused', 'closed', 'replaced', 'later edit', 'accepted'])('publishes the notice only for a batch stored in the open tab: %s', async (completion) => {
@@ -2025,7 +2058,7 @@ describe('native open-time replacement', () => {
     })
     loadSchemas(app)
     await started
-    expect(app.adjustmentNotices.get().has(tab.id)).toBe(false)
+    expect(app.adjustments.adjustmentNotices.get().has(tab.id)).toBe(false)
     expect(tab.store.doc.graphs.g0!.nodes.first!.type).toBe('Previous')
     if (completion === 'closed') app.closeTab(tab.id)
     if (completion === 'replaced') {
@@ -2037,9 +2070,10 @@ describe('native open-time replacement', () => {
     await Promise.resolve()
     await Promise.resolve()
     const published = completion === 'accepted' || completion === 'later edit'
-    expect(app.adjustmentNotices.get().has(tab.id)).toBe(published)
+    expect(app.adjustments.adjustmentNotices.get().has(tab.id)).toBe(published)
     // A move made after the batch touches nothing it changed, so Undo still takes the batch back.
-    if (published) expect(app.undoAdjustments(tab.id)).toBe(true)
+    if (published) expect(app.adjustments.undoAdjustments(tab.id)).toBe(true)
     if (completion === 'replaced') expect(app.activeTab()!.store.doc.graphs.g0!.nodes.first!.type).toBe('Previous')
   })
+
 })

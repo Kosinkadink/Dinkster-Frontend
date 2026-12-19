@@ -1,5 +1,5 @@
-import { boundaryPositions, buildScene, canvasPaintTokens, CanvasRenderer, defaultTokens, frameBoundaryGrowthCommands, groupItemGeometry, nodeBadgeBounds, PROBLEM_WARNING_BADGE, updateGroupGeometryPositions, type BuildSceneInput, type Scene, type WidgetMeasure } from '@dinkster/canvas'
-import { atomNamesOf, coreCommandRegistry, createTransactionBuilder, executeCommand, isPortEndpoint, jsonSameValue, subgraphDefIdOf, type BoundaryPositionResolver, type CommandInvocation, type Diagnostic, type GroupGeometryResolver, type Json, type JsonObject, type NodeHeightResolver, type WorkflowDocument } from '@dinkster/core'
+import { boundaryPositions, buildScene, sceneNodeTarget, canvasPaintTokens, CanvasRenderer, defaultTokens, frameBoundaryGrowthCommands, groupItemGeometry, measureGroupItemGeometry, nodeBadgeBounds, PROBLEM_WARNING_BADGE, updateGroupGeometryPositions, type BuildSceneInput, type Scene, type WidgetMeasure } from '@dinkster/canvas'
+import { coreCommandRegistry, createTransactionBuilder, enclosingGroupBounds, executeCommand, isPortEndpoint, jsonSameValue, subgraphDefIdOf, type BoundaryPositionResolver, type CommandInvocation, type Diagnostic, type GroupGeometryResolver, type Json, type JsonObject, type NodeHeightResolver, type WorkflowDocument } from '@dinkster/core'
 
 /** Imported replacements and their helpers clear the rendered bodies of fixed source nodes. */
 export function importedHelperGeometry(document: WorkflowDocument,
@@ -10,16 +10,28 @@ export function importedHelperGeometry(document: WorkflowDocument,
   const helpers = new Set(groups.filter((group) => group.graphId === graphId).flatMap((group) => group.nodes))
   // Preview captions expand after execution; keep that room without moving nodes during a run.
   const expanded = CanvasRenderer.sceneWithBodyRegions(scene, undefined, defaultTokens,
-    Object.fromEntries(scene.nodes.filter((node) => node.previewCapable || node.layout.pins.some((pin) =>
-      pin.direction === 'out' && atomNamesOf(pin.type)?.some((name) => /(?:^|[.<])(?:image|mask|audio|video|model3d|splat)>*$/i.test(name))))
+    Object.fromEntries(scene.nodes.filter((node) => node.previewCapable)
       .map((node) => [node.id, { reservePanel: true as const }])))
+  const problemNodes = new Set<string>()
+  for (const diagnostic of scene.diagnostics) {
+    if (diagnostic.severity === 'info') continue
+    for (const ref of diagnostic.refs ?? []) {
+      if ((ref.graphId === undefined || ref.graphId === graphId) && ref.nodeId !== undefined) problemNodes.add(ref.nodeId)
+    }
+  }
+  for (const diagnostic of diagnostics) {
+    if (diagnostic.severity === 'info') continue
+    for (const ref of diagnostic.refs ?? []) {
+      if ((ref.graphId === undefined || ref.graphId === graphId) && ref.nodeId !== undefined) problemNodes.add(ref.nodeId)
+    }
+  }
   const nodes = expanded.nodes.filter((node) => node.source === undefined).map((node) => {
     const unavailable = node.elaborated?.items.some((item) => {
       const widget = item.kind === 'editor' ? item.widget
         : item.kind === 'input' && item.spec.hidden !== true && item.spec.forceInput !== true ? item.spec.widget : undefined
       return widget !== undefined && widgetMeasure?.unavailable?.(widget) === true
     })
-    const problem = unavailable || [...scene.diagnostics, ...diagnostics, ...node.elaborated?.diagnostics ?? []]
+    const problem = unavailable || problemNodes.has(node.id) || (node.elaborated?.diagnostics ?? [])
       .some((diagnostic) => diagnostic.severity !== 'info' && diagnostic.refs?.some((ref) =>
         (ref.graphId === undefined || ref.graphId === graphId) && ref.nodeId === node.id))
     // Bottom problem tabs share one lane, even when several causes are counted.
@@ -28,14 +40,22 @@ export function importedHelperGeometry(document: WorkflowDocument,
     })
     return { ...node, layout: { ...node.layout, height: bounds.y + bounds.height - node.y } }
   })
+  const nodeById = new Map(nodes.map((node) => [node.id, node]))
   const gap = defaultTokens.padX * 3
   const owners = new Map(groups.filter((group) => group.graphId === graphId)
     .flatMap((group) => group.nodes.map((id) => [id, group.nodeId] as const)))
-  const rootOf = (id: string): string => owners.has(id) ? rootOf(owners.get(id)!) : id
+  const rootCache = new Map<string, string>()
+  const rootOf = (id: string): string => {
+    const cached = rootCache.get(id)
+    if (cached !== undefined) return cached
+    const resolved = owners.has(id) ? rootOf(owners.get(id)!) : id
+    rootCache.set(id, resolved)
+    return resolved
+  }
   const roots = new Set(groups.filter((group) => group.graphId === graphId).map((group) => rootOf(group.nodeId)))
   const obstacles = nodes.filter((node) => !helpers.has(node.id) && !(movePrimaries && roots.has(node.id)))
   if (movePrimaries) for (const root of roots) {
-    const primary = nodes.find((node) => node.id === root)
+    const primary = nodeById.get(root)
     if (primary === undefined) continue
     // Compare four straight escapes so a taller replacement need not jump below an entire column.
     const positions = [[0, -1], [0, 1], [-1, 0], [1, 0]].map(([dx = 0, dy = 0]) => {
@@ -56,12 +76,21 @@ export function importedHelperGeometry(document: WorkflowDocument,
     Object.assign(primary, position)
     obstacles.push(primary)
   }
-  const links = Object.values(document.graphs[graphId]!.links)
+  const membersByRoot = new Map<string, typeof nodes>()
+  for (const node of nodes) {
+    if (!helpers.has(node.id)) continue
+    const root = rootOf(node.id)
+    const list = membersByRoot.get(root)
+    if (list === undefined) membersByRoot.set(root, [node])
+    else list.push(node)
+  }
+  const links = membersByRoot.size === 0 ? [] : Object.values(document.graphs[graphId]!.links)
     .filter((link) => isPortEndpoint(link.from) && isPortEndpoint(link.to))
   for (const root of roots) {
-    const primary = nodes.find((node) => node.id === root)
+    const primary = nodeById.get(root)
     if (primary === undefined) continue
-    const members = nodes.filter((node) => helpers.has(node.id) && rootOf(node.id) === root)
+    const members = membersByRoot.get(root)
+    if (members === undefined || members.length === 0) continue
     const ids = new Set([root, ...members.map((node) => node.id)])
     const edges = links.filter((link) => isPortEndpoint(link.from) && isPortEndpoint(link.to) &&
       ids.has(link.from.node) && ids.has(link.to.node))
@@ -114,6 +143,30 @@ export function importedHelperGeometry(document: WorkflowDocument,
         }
         edge = side < 0 ? x : x + width
       }
+    }
+  }
+  // Placement owns node spacing. Grow only the edges crossed by members,
+  // including their enclosing frames, without reclassifying nearby nodes.
+  const membership = document.view.graphs[graphId]?.groupMembership
+  if (membership) for (const node of nodes) {
+    let parent = membership.nodes[node.id]
+    if (parent === undefined || (!movePrimaries && !helpers.has(node.id) && !roots.has(node.id))) continue
+    const position = tx.current.view.graphs[graphId]!.nodes[node.id]?.position ?? node
+    let item = { x: position.x, y: position.y, width: node.layout.width, height: node.layout.height }
+    const seen = new Set<string>()
+    while (parent !== undefined && !seen.has(parent)) {
+      seen.add(parent)
+      const bounds = tx.current.view.graphs[graphId]!.groups?.[parent]?.bounds
+      if (!bounds) break
+      const frame = enclosingGroupBounds(item)
+      const x = item.x < bounds.x ? frame.x : bounds.x
+      const y = item.y < bounds.y ? frame.y : bounds.y
+      const right = item.x + item.width > bounds.x + bounds.width ? frame.x + frame.width : bounds.x + bounds.width
+      const bottom = item.y + item.height > bounds.y + bounds.height ? frame.y + frame.height : bounds.y + bounds.height
+      if (x === bounds.x && y === bounds.y && right === bounds.x + bounds.width && bottom === bounds.y + bounds.height) break
+      item = { x, y, width: right - x, height: bottom - y }
+      tx.set(['view', 'graphs', graphId, 'groups', parent, 'bounds'], item)
+      parent = membership.groups[parent]
     }
   }
   return tx.current
@@ -325,8 +378,7 @@ export function frameEditGeometry(before: WorkflowDocument, after: WorkflowDocum
     const scene = build(input(before, graphId))
     const frames = new Set(scene.nodes.filter((node) => {
       if (node.frame === undefined) return false
-      const sourceGraph = node.source?.graphId ?? graphId
-      const sourceId = node.source?.nodeId ?? node.id
+      const { graphId: sourceGraph, nodeId: sourceId } = sceneNodeTarget(scene, node)
       return unmeasured.has(JSON.stringify([sourceGraph, sourceId]))
     }).map((node) => node.id))
     for (const command of frameBoundaryGrowthCommands(scene, after, frames)) {
@@ -348,9 +400,11 @@ export function commandGeometry(input: (document: WorkflowDocument, graphId: str
 } {
   return {
     boundaryPositionsFor: (document, graphId) => boundaryPositions(input(document, graphId)),
-    groupGeometryFor: (document, graphId) => (measured?.graphId === graphId
+    groupGeometryFor: (document, graphId, only) => (measured?.graphId === graphId
       ? updateGroupGeometryPositions(measured.items, measured.document, document, graphId) : undefined)
-      ?? groupItemGeometry(build(input(document, graphId))),
+      ?? (only === undefined
+        ? groupItemGeometry(build(input(document, graphId)))
+        : measureGroupItemGeometry(input(document, graphId), only, build)),
     boundaryFrameCommands: (document, definition) => Object.values(document.graphs).flatMap((graph) => {
       const frames = new Set(Object.values(graph.nodes).filter((node) => subgraphDefIdOf(node.type) === definition &&
         document.view.graphs[graph.id]?.nodes[node.id]?.frame?.open === true &&

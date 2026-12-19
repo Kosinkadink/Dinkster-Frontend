@@ -16,6 +16,7 @@ import {
   remapGroupMembership,
   type GroupMembership,
   type GroupItemGeometry,
+  type GroupGeometryRequest,
   boundaryBindingKey,
   buildBypassCandidates,
   buildGraphConnectivity,
@@ -23,7 +24,9 @@ import {
   canonicalTypeIdOf,
   cardinalityOf,
   combineListCountFacts,
-  companionSourcesOf,
+  occurrenceWalker,
+  type CompanionSourceMap,
+  type OccurrencePlace,
   constructRowOf,
   DINKSTER_REGION_PSEUDO_NODE,
   defaultBoundaryLabels,
@@ -59,7 +62,6 @@ import {
   outerConstructAddress,
   portAddressKey,
   portRefKey,
-  regionBoundaryLabels,
   repeatPinChoices,
   resolveBoundaryRoute,
   resolveOccurrenceLinkEndpoint,
@@ -102,6 +104,7 @@ import {
   type OuterSource,
   type SolveKeep,
   wireTouchedNodes,
+  wireGroupsOf,
   type PortRef,
   type RegionContract,
   type RerouteTrace,
@@ -134,7 +137,7 @@ import {
   type WidgetMeasure,
 } from './layout.js'
 import { IN_NODE_EDITORS, canvasPaintTokens, type DesignTokens } from './tokens.js'
-import { boundaryItems } from '@dinkster/core'
+import { boundaryItems, enclosingOccurrence } from '@dinkster/core'
 import { subgraphOccurrenceCounts, titleBadgeWidth } from './badges.js'
 
 interface PositionedSceneCacheEntry {
@@ -159,6 +162,18 @@ const frameSceneInputs = new WeakMap<NonNullable<SceneNode['frame']>, () => Buil
 const replacementTypesByInterface = new WeakMap<ElaboratedInterface, (port: string, replaceBinding: boolean) => TypeExpr | undefined>()
 
 export const scopedSceneId = (frameId: string, kind: string, id: string): string => JSON.stringify(['frame', frameId, kind, id])
+
+/** The frame, item kind and body id a scoped scene id names; undefined for an id that is not scoped. */
+export function parseScopedSceneId(sceneId: string): { readonly frameId: string; readonly kind: string; readonly id: string } | undefined {
+  if (!sceneId.startsWith('["frame",')) return undefined
+  const parts: unknown = JSON.parse(sceneId)
+  return Array.isArray(parts) && parts.length === 4 && parts[0] === 'frame' && parts.slice(1).every((part) => typeof part === 'string')
+    ? { frameId: parts[1] as string, kind: parts[2] as string, id: parts[3] as string } : undefined
+}
+
+/** The occurrence a scene draws: its owner's body, or its graph seen directly. */
+export const scenePlace = (input: Pick<BuildSceneInput, 'graphId' | 'occurrence'>): OccurrencePlace => ({ graphId: input.graphId,
+  instancePath: input.occurrence === undefined ? [] : [...input.occurrence.owner.instancePath, input.occurrence.owner.node] })
 
 /** Reattach host capabilities to frame geometry received from a worker. */
 export function retainFrameSceneInput(scene: Scene, input: () => BuildSceneInput): void {
@@ -213,7 +228,7 @@ const onlyNodePositionsChanged = (
   if (previous === undefined || next === undefined ||
       previous.reroutes !== next.reroutes ||
       previous.collapsedNets !== next.collapsedNets ||
-      previous.guideNets !== next.guideNets || previous.boundary !== next.boundary || previous.inputsPanel !== next.inputsPanel ||
+      previous.boundary !== next.boundary || previous.inputsPanel !== next.inputsPanel ||
       previous.ext !== next.ext) return false
   const previousIds = Object.keys(previous.nodes)
   const nextIds = Object.keys(next.nodes)
@@ -250,6 +265,7 @@ const repositionScene = (
   const groups: SceneGroup[] = Object.values(view.groups ?? {}).map((g) => ({
     id: g.id,
     title: g.title,
+    ...(g.folded ? { folded: true } : {}),
     x: g.bounds.x,
     y: g.bounds.y,
     width: g.bounds.width,
@@ -406,6 +422,46 @@ export function frameOccludedAt(scene: Scene, target: SceneNode, x: number, y: n
     x >= node.x && x <= node.x + node.layout.width && y >= node.y && y <= node.y + node.layout.height)
 }
 
+/** The document node a drawn node stands for, and the occurrence it is drawn in. */
+export interface SceneNodeTarget {
+  readonly graphId: string
+  readonly nodeId: string
+  /** The subgraph nodes entered from the root to reach the node's graph. */
+  readonly instancePath: readonly string[]
+}
+
+/**
+ * Resolves any drawn node to its document node: a node of the viewed graph,
+ * or a node of a subgraph opened in place, whose scene id only tells copies
+ * apart. Every mapping from a scene node to the document goes through here.
+ * `viewPath` is the viewed graph's occurrence for a scene that does not
+ * carry its own.
+ */
+export function sceneNodeTarget(
+  scene: Pick<Scene, 'graphId' | 'occurrence'>,
+  node: Pick<SceneNode, 'id' | 'source'>,
+  viewPath: readonly string[] = [],
+): SceneNodeTarget {
+  if (node.source !== undefined) return { graphId: node.source.graphId, nodeId: node.source.nodeId, instancePath: node.source.instancePath }
+  const owner = scene.occurrence?.owner
+  return { graphId: scene.graphId, nodeId: node.id, instancePath: owner === undefined ? viewPath : [...owner.instancePath, owner.node] }
+}
+
+/**
+ * Where a drawn row's value is stored: the drawn node, or the row's family
+ * owner, such as the subgraph use that holds a choice exposed through its
+ * wall, in the occurrence that encloses the drawn node.
+ */
+export function sceneValueTarget(
+  document: WorkflowDocument,
+  scene: Pick<Scene, 'graphId' | 'occurrence'>,
+  node: Pick<SceneNode, 'id' | 'source'>,
+  owner?: { readonly graphId: string; readonly nodeId: string },
+): SceneNodeTarget {
+  const drawn = sceneNodeTarget(scene, node)
+  return owner === undefined ? drawn : { ...enclosingOccurrence(document, drawn, owner.graphId), nodeId: owner.nodeId }
+}
+
 export interface SceneNode {
   readonly id: string
   readonly x: number
@@ -444,8 +500,10 @@ export interface SceneNode {
    * node does not show still reaches its tab. Absent when layout shows them all.
    */
   readonly fieldRows?: readonly LayoutRow[]
-  /** Schema declares live previews or an output intended for preview. */
+  /** Declared previews and renderable media outputs, even before execution. */
   readonly previewCapable?: true
+  /** An ordinary output's caption fits the existing node width. */
+  readonly incidentalPreview?: true
   /** Resolved output kind, including a Preview node's connected type. */
   readonly previewType?: TypeExpr
   /** The declared preview output can take more than one kind. */
@@ -471,7 +529,7 @@ export interface SceneNode {
   /** '#<defId>' instance nodes get the subgraph badge. */
   readonly isSubgraph: boolean
   /** Presentation-only projection of an occurrence-local repetition contract. */
-  readonly regionKind?: 'map' | 'fold' | 'while' | 'repeat'
+  readonly regionKind?: 'repeat'
   /** Set when the document resolver has no schema for the node type. */
   readonly unrecognized?: true
   /** Set when the node's schema could not be resolved (rendered as an error shell). */
@@ -549,6 +607,7 @@ export const sceneEndId = (end: SceneLinkEnd): string =>
 
 export interface SceneLink {
   readonly id: string
+  readonly foldedEndpoint?: boolean
   readonly source?: { readonly graphId: string; readonly id: string; readonly frameId: string; readonly offsetX: number; readonly offsetY: number }
   readonly from: SceneLinkEnd
   readonly to: SceneLinkEnd
@@ -726,6 +785,8 @@ export const netStubId = (netId: string, role: 'source' | 'sink', ref: PortRef):
 /** A visual group rectangle, separate from its persisted membership. */
 export interface SceneGroup {
   readonly id: string
+  readonly folded?: boolean
+  readonly foldedNodes?: readonly string[]
   readonly title: string
   readonly x: number
   readonly y: number
@@ -776,7 +837,60 @@ export function groupItemGeometry(scene: Scene): GroupItemGeometry[] {
   ]
 }
 
-const membershipOf = (scene: Scene): GroupMembership => scene.groupMembership ?? initialGroupMembership(groupItemGeometry(scene))
+const membershipOf = (scene: Scene): GroupMembership => scene.groupMembership ?? (scene.groups.length === 0 ? initialGroupMembership([]) : initialGroupMembership(groupItemGeometry(scene)))
+
+/** Keep the source scene intact for lifecycle commands and moves. Only the
+ * outermost folded ancestor owns a given wire endpoint or status. */
+export function projectFoldedGroups(scene: Scene): Scene {
+  if (!scene.groups.some((group) => group.folded)) return scene
+  const membership = membershipOf(scene)
+  const folded = new Map(scene.groups.filter((g) => g.folded).map((g) => [g.id,
+    { ...g, width: Math.max(g.width, canvasPaintTokens.group.foldedMinWidth), height: GROUP_HEADER_HEIGHT }]))
+  const owner = (kind: keyof GroupMembership, id: string) => {
+    let parent = membership[kind][id]
+    let bar: SceneGroup | undefined
+    for (let depth = 0; parent !== undefined && depth < scene.groups.length; depth++) {
+      bar = folded.get(parent) ?? bar
+      parent = membership.groups[parent]
+    }
+    return bar
+  }
+  const hidden = new Map<string, SceneGroup>()
+  const members = new Map<string, string[]>()
+  const nodes = scene.nodes.filter((node) => {
+    const bar = (node.source && hidden.get(node.source.frameId)) ?? owner('nodes', node.id)
+    if (!bar) return true
+    hidden.set(node.id, bar)
+    const ids = members.get(bar.id) ?? []
+    ids.push(node.id)
+    members.set(bar.id, ids)
+    return false
+  })
+  const reroutes = scene.reroutes.filter((point) => {
+    const bar = (point.source && hidden.get(point.source.frameId)) ?? owner('reroutes', point.id)
+    if (bar) hidden.set(point.id, bar)
+    return !bar
+  })
+  const boundaryNodes = scene.boundaryNodes.filter((node) => {
+    const bar = owner('boundary', node.side)
+    if (bar) hidden.set(boundarySceneId(node.side), bar)
+    return !bar
+  })
+  const groups = scene.groups.filter((group) => !owner('groups', group.id) && !(group.source && hidden.has(group.source.frameId)))
+    .map((group) => group.folded ? { ...folded.get(group.id)!, foldedNodes: members.get(group.id) ?? [] } : group)
+  const links = scene.links.flatMap((link) => {
+    const from = hidden.get(sceneEndId(link.from))
+    const to = hidden.get(sceneEndId(link.to))
+    if (!from && !to) return [link]
+    if (from === to) return []
+    return [{ ...link, foldedEndpoint: true,
+      ...(from && { x1: from.x + from.width, y1: from.y + GROUP_HEADER_HEIGHT / 2 }),
+      ...(to && { x2: to.x, y2: to.y + GROUP_HEADER_HEIGHT / 2 }),
+    }]
+  })
+  return { ...scene, nodes, reroutes, boundaryNodes, groups, links, groupMembership: membership,
+    netStubs: scene.netStubs.filter((stub) => !hidden.has(stub.nodeId)) }
+}
 
 /** Persisted descendants, not nodes a moving group happens to cover. */
 export function nodesInGroup(scene: Scene, group: SceneGroup): string[] {
@@ -839,7 +953,11 @@ export interface BuildSceneInput {
   readonly solvers?: { readonly types: ReturnType<typeof occurrenceTypeSolver>; readonly projection: ReturnType<typeof occurrenceTypeSolver> }
   readonly listCountFallback?: OccurrenceSolveOptions['fallbackCounts']
   readonly listCountChoices?: import('@dinkster/core').ListCountChoices
-  readonly inputFacts?: (graphId: string, nodeId: string, path: string) => ReturnType<NonNullable<ElaborateOptions['fileFacts']>>
+  readonly inputFacts?: (place: OccurrencePlace, nodeId: string, path: string) => ReturnType<NonNullable<ElaborateOptions['fileFacts']>>
+  /** `file_count()`: a place's file count from the host, or undefined while it is not known. */
+  readonly placeFileCount?: ElaborateOptions['placeFileCount']
+  /** Whether the facts `inputFacts` gave in the last picture still stand without asking or comparing. */
+  readonly inputFactsStand?: ((place: OccurrencePlace, nodeId: string, path: string, answer: unknown) => boolean) | undefined
   /** Ephemeral measured result boxes, by visible node and elaborated button id. */
   readonly buttonNoticeHeights?: Readonly<Record<string, Readonly<Record<string, number>>>>
   /** Graph definition to render (the root, or a subgraph being edited). */
@@ -887,12 +1005,12 @@ export interface BuildSceneInput {
 
 /** One answer a node's interface asked for from outside the node. */
 interface KeptRead {
-  readonly name: 'lookup' | 'file' | 'problem' | 'listCount' | 'cardinality' | 'type' | 'upstream'
+  readonly name: 'lookup' | 'file' | 'inputFacts' | 'placeCount' | 'problem' | 'listCount' | 'cardinality' | 'type' | 'upstream'
   readonly args: readonly unknown[]
   readonly answer: unknown
 }
 
-/** `far` marks a node that asked something only a full rebuild can answer again: facts about what feeds an input, or another occurrence's list. */
+/** `far` marks a node that asked something only a full rebuild can answer again: another occurrence's list. */
 interface KeptReads {
   readonly reads: KeptRead[]
   far: boolean
@@ -940,6 +1058,57 @@ interface KeptNode {
  * an edit cannot have changed. Made by `buildSceneKept` and owned by its
  * caller; nodes are named by id.
  */
+type KeptLinkSlot =
+  | { readonly slot: number; readonly group: number | undefined; readonly kind: 'link'; readonly link: import('@dinkster/core').LinkData }
+  | { readonly slot: number; readonly group: number | undefined; readonly kind: 'net'; readonly net: import('@dinkster/core').NamedNetData; readonly sinkIndex: number }
+
+interface KeptRerouteSlot {
+  readonly slot: number
+  readonly group: number | undefined
+  readonly reroute: import('@dinkster/core').RerouteData
+}
+
+interface KeptGraphBlock {
+  readonly nodeIds: readonly string[]
+  readonly nodeIndexById: ReadonlyMap<string, number>
+  readonly viewNodes: Readonly<Record<string, import('@dinkster/core').NodeViewState>>
+  readonly collapsedNets: ReadonlySet<string>
+  readonly authoredNetViews: ReturnType<typeof netViewPositions>
+  readonly editorControls: BuildSceneInput['editorControls']
+  readonly fieldStatus: BuildSceneInput['fieldStatus']
+  readonly buttonNoticeHeights: BuildSceneInput['buttonNoticeHeights']
+  readonly connectedByNode: ReadonlyMap<string, Set<string>>
+  readonly wirelessByNode: ReadonlyMap<string, Set<string>>
+  readonly catalogSchemas: ReadonlyMap<string, NodeSchema | undefined>
+  readonly subgraphCounts: ReadonlyMap<string, number>
+  readonly hasFallbackNodePosition: boolean
+  readonly hasFallbackReroutePosition: boolean
+  readonly unkeptNodeIds: ReadonlySet<string>
+  readonly primitiveNodeIds: readonly string[]
+  readonly primitiveNodeSet: ReadonlySet<string>
+  readonly subgraphNodeIds: ReadonlySet<string>
+  readonly repeatNodeIds: ReadonlySet<string>
+  readonly virtualNodeIds: ReadonlySet<string>
+  readonly externalReadNodeIds: ReadonlySet<string>
+  readonly wiredReadNodeIds: ReadonlySet<string>
+  readonly missingSchemaNodeIds: ReadonlySet<string>
+  readonly listCountNodeIds: ReadonlySet<string>
+  readonly problemPortNodeIds: ReadonlySet<string>
+  readonly diagnosticNodeIds: ReadonlySet<string>
+  readonly sceneNodes: readonly SceneNode[]
+  readonly linkDefinitions: readonly KeptLinkSlot[]
+  readonly groupLinkSlots: ReadonlyMap<number, readonly KeptLinkSlot[]>
+  readonly slotLinks: readonly (SceneLink | undefined)[]
+  readonly hasMissingLinkSlot: boolean
+  readonly sceneLinks: readonly SceneLink[]
+  readonly rerouteSlotById: ReadonlyMap<string, number>
+  readonly groupRerouteSlots: ReadonlyMap<number, readonly KeptRerouteSlot[]>
+  readonly sceneReroutes: readonly SceneReroute[]
+  readonly sceneNetStubs: readonly SceneNetStub[]
+  readonly solverDiagnostics: readonly Diagnostic[]
+  readonly sceneDiagnostics: readonly Diagnostic[]
+}
+
 export interface SceneKeep {
   readonly graphId: string
   readonly def: GraphDef
@@ -947,6 +1116,9 @@ export interface SceneKeep {
   readonly live: SceneLive
   readonly solve: SolveKeep | undefined
   readonly nodes: ReadonlyMap<string, KeptNode>
+  /** Each wire as drawn, by scene id, with the connection it was drawn from. */
+  readonly links: ReadonlyMap<string, KeptLink>
+  readonly viewReroutes: unknown
   readonly keepToken: string
   readonly provided: string
   readonly typeAcceptance: unknown
@@ -954,6 +1126,12 @@ export interface SceneKeep {
   readonly seedControllerEnabled: boolean | undefined
   readonly schemasPending: boolean | undefined
   readonly listCounts: readonly unknown[]
+  readonly block?: KeptGraphBlock | undefined
+}
+
+interface KeptLink {
+  readonly connection: unknown
+  readonly link: SceneLink
 }
 
 interface Keeping {
@@ -968,6 +1146,9 @@ const heldAnswer = (live: SceneLive, nodeId: string, name: KeptRead['name'], arg
   switch (name) {
     case 'lookup': return (live.input.lookupAnswers as ((...all: unknown[]) => unknown) | undefined)?.(...args)
     case 'file': return (live.input.fileFacts as ((...all: unknown[]) => unknown) | undefined)?.(...args)
+    // Worked out by the caller from the document and the files it knows, so the facts themselves are compared.
+    case 'inputFacts': return live.input.inputFacts?.(scenePlace(live.input), nodeId, args[0] as string)
+    case 'placeCount': return (live.input.placeFileCount as ((...all: unknown[]) => unknown) | undefined)?.(...args)
     case 'problem': return (live.input.storedValueProblem as ((...all: unknown[]) => unknown) | undefined)?.(...args)
     case 'listCount': return live.solved.listCountOf(asNodeId(nodeId), 'input', args[0] as string)
     case 'cardinality': return live.solved.incomingCardinalityOf(asNodeId(nodeId), args[0] as string)
@@ -975,7 +1156,7 @@ const heldAnswer = (live: SceneLive, nodeId: string, name: KeptRead['name'], arg
       const type = live.solved.portTypeOf(asNodeId(nodeId), 'input', args[0] as string)
       return type === undefined ? undefined : canonicalTypeIdOf(type)
     }
-    case 'upstream': return findUpstreamSetting(live.input.document, live.input.resolve, live.input.graphId, nodeId, args[0] as string, args[1] as UpstreamSetting)
+    case 'upstream': return findUpstreamSetting(live.input.document, live.input.resolve, scenePlace(live.input), nodeId, args[0] as string, args[1] as UpstreamSetting)
   }
 }
 
@@ -1008,7 +1189,10 @@ const nodeLookups = (live: SceneLive, nodeId: string, asked: KeptReads | undefin
     ...(live.input.fileFacts === undefined ? {} : { fileFacts: ((...args: unknown[]) => held('file', args)) as NonNullable<BuildSceneInput['fileFacts']> }),
     listCountOf: (port: string) => held('listCount', [port]) as ReturnType<SceneLive['solved']['listCountOf']>,
     ...(listCountValues === undefined ? {} : { listCountValues }),
-    ...(live.input.inputFacts === undefined ? {} : { inputFacts: (path: string) => far(live.input.inputFacts!(live.input.graphId, nodeId, path)) }),
+    ...(live.input.inputFacts === undefined ? {} : {
+      inputFacts: (path: string) => held('inputFacts', [path]) as ReturnType<NonNullable<BuildSceneInput['inputFacts']>> }),
+    ...(live.input.placeFileCount === undefined ? {} : {
+      placeFileCount: ((...args: unknown[]) => held('placeCount', args)) as NonNullable<BuildSceneInput['placeFileCount']> }),
     incomingCardinality: (path: string, source?: OuterSource) => source === undefined
       ? held('cardinality', [path]) as ReturnType<SceneLive['solved']['incomingCardinalityOf']>
       : far(live.cardinalityFrom(nodeId, path, source)),
@@ -1016,6 +1200,12 @@ const nodeLookups = (live: SceneLive, nodeId: string, asked: KeptReads | undefin
     // A row's formula may ask the kind wired into an input (linked_type).
     incomingType: (path: string) => held('type', [path]) as string | undefined } }
 }
+
+const liveReplacementTypes = (live: SceneLive, nodeId: NodeId) =>
+  (port: string, replaceBinding: boolean): TypeExpr | undefined => {
+    if (!replaceBinding && !live.connectivityOf(nodeId).isInputConnected(port)) return undefined
+    return live.solved.replacementInputTypeOf(nodeId, port, replaceBinding)
+  }
 
 /** A node's wiring as the picture now being built has it. */
 const liveConnectivity = (live: SceneLive, nodeId: NodeId): Connectivity => ({
@@ -1202,6 +1392,249 @@ export function buildSceneKept(input: BuildSceneInput, prior: SceneKeep | undefi
   return { scene, keep }
 }
 
+/**
+ * Measure rendered bounds only for the subset of items `only` requests when
+ * their geometry does not depend on full-graph frame projection. Test builds
+ * also measure via a full picture build and fail on any difference.
+ */
+export function measureGroupItemGeometry(
+  input: BuildSceneInput,
+  only: GroupGeometryRequest,
+  build: (input: BuildSceneInput) => Scene = buildScene,
+  compare = typeof __DINKSTER_COMPARE_INTERFACES__ !== 'undefined' && __DINKSTER_COMPARE_INTERFACES__,
+): readonly GroupItemGeometry[] {
+  const onlyNodes = only.nodes
+  const nodeCount = onlyNodes?.size ?? 0
+  const rerouteCount = only.reroutes?.size ?? 0
+  const boundaryCount = only.boundary?.size ?? 0
+  if (nodeCount === 0 && rerouteCount === 0 && boundaryCount === 0) return []
+  const def: GraphDef | undefined = input.document.graphs[input.graphId]
+  if (!def) return []
+  const graphView = input.document.view.graphs[input.graphId]
+  const viewNodes = graphView?.nodes ?? {}
+  if (rerouteCount > 0 || boundaryCount > 0 || def.boundary !== undefined ||
+      input.occurrence !== undefined ||
+      input.fileFacts !== undefined || input.listCountEstimateOf !== undefined ||
+      input.listCountChoices !== undefined || input.listCountFallback !== undefined) {
+    return groupItemGeometry(build(input))
+  }
+  let needsFallbackPos = false
+  let hasSubgraphNode = false
+  for (const id of onlyNodes!) {
+    if (!Object.hasOwn(def.nodes, id)) continue
+    const node = def.nodes[id]!
+    const nv = viewNodes[id]
+    if ((nv?.frame?.open === true && nv.collapsed !== true) ||
+        node.region !== undefined || node.virtual === true ||
+        (node.dynamic?.slotTypes !== undefined && Object.keys(node.dynamic.slotTypes).length > 0)) {
+      return groupItemGeometry(build(input))
+    }
+    if (nv?.position === undefined) needsFallbackPos = true
+    if (subgraphDefIdOf(node.type) !== undefined) hasSubgraphNode = true
+  }
+
+  const fallbackPositions = new Map<string, { readonly x: number; readonly y: number }>()
+  if (needsFallbackPos) {
+    let fallbackY = 0
+    for (const id of Object.keys(def.nodes)) {
+      const pos = viewNodes[id]?.position ?? {
+        x: canvasPaintTokens.scene.nodeFallbackX,
+        y: (fallbackY += canvasPaintTokens.scene.nodeFallbackStepY),
+      }
+      if (onlyNodes!.has(id)) fallbackPositions.set(id, pos)
+    }
+  }
+
+  const sourcePath = input.graphId === input.document.root ? [] : undefined
+  const enclosingRuns = sourcePath !== undefined
+  const widths = new Map<string, number>()
+  const measure: TextMeasurer = (text, role) => {
+    const key = `${role}\u0000${text}`
+    let width = widths.get(key)
+    if (width === undefined) widths.set(key, (width = input.measure(text, role)))
+    return width
+  }
+
+  const connectedByNode = new Map<string, Set<string>>()
+  const markConnected = (nodeId: string, dir: 'in' | 'out', port: string): void => {
+    if (!onlyNodes!.has(nodeId)) return
+    let set = connectedByNode.get(nodeId)
+    if (set === undefined) connectedByNode.set(nodeId, (set = new Set()))
+    set.add(connectedPortKey(dir, port))
+  }
+  for (const link of Object.values(def.links)) {
+    if (isPortEndpoint(link.from)) markConnected(link.from.node, 'out', link.from.port)
+    else if (isWidgetTapRef(link.from)) markConnected(link.from.node, 'out', link.from.tap)
+    if (isPortEndpoint(link.to)) markConnected(link.to.node, 'in', link.to.port)
+  }
+  for (const net of Object.values(def.nets)) {
+    markConnected(net.source.node, 'out', net.source.port)
+    for (const sink of net.sinks) markConnected(sink.node, 'in', sink.port)
+  }
+
+  const occurrenceNodes = input.occurrenceView === undefined ||
+    (input.occurrenceView.dynamic.size === 0 && (input.occurrenceView.values?.size ?? 0) === 0) ? def.nodes
+    : Object.fromEntries(Object.entries(def.nodes).map(([id, node]) => {
+      const dynamic = input.occurrenceView?.dynamic.get(id)
+      const values = input.occurrenceView?.values?.get(id)
+      return [id, dynamic === undefined && values === undefined ? node : {
+        ...node, ...(values !== undefined ? { values } : {}), ...(dynamic !== undefined ? { dynamic } : {}),
+      }]
+    }))
+  const effectiveGraph: GraphDef = occurrenceNodes === def.nodes ? def : { ...def, nodes: occurrenceNodes }
+  const connectivityOf = buildGraphConnectivity(effectiveGraph)
+
+  let typeSolver: ReturnType<typeof occurrenceTypeSolver> | undefined
+  const getTypeSolver = () => (typeSolver ??= input.solvers?.types ?? occurrenceTypeSolver(input.document, input.resolve))
+  let resolvePrimitiveRef: ReturnType<typeof documentPrimitiveResolver> | undefined
+  const resolvePrimitive: ReturnType<typeof documentPrimitiveResolver> = (graphId, node, path) =>
+    (resolvePrimitiveRef ??= documentPrimitiveResolver(input.document, input.resolve, getTypeSolver()))(graphId, node, path)
+  const resolveNode = documentNodeResolver(input.document, input.resolve, resolvePrimitive)
+
+  let solvedTypes: ReturnType<typeof solveGraphTypes> | undefined
+  const getSolved = (): ReturnType<typeof solveGraphTypes> => (solvedTypes ??= solveGraphTypes(effectiveGraph, input.resolve, {
+    resolveNode: (n: NodeData) => resolveNode(input.graphId, n, sourcePath),
+    connectivityOf,
+  }))
+
+  let countValues: ReadonlyMap<string, Readonly<Record<string, number>>> | undefined
+  const getCountValues = (nodeId: string, schema: NodeSchema | undefined): Readonly<Record<string, number>> | undefined => {
+    if (sourcePath === undefined || schema === undefined || !inputsOf(schema).some((f) => f.listCountOf !== undefined)) return undefined
+    countValues ??= estimatedListCountValues(input.document, input.resolve, input.graphId, sourcePath, {})
+    return countValues.get(nodeId)
+  }
+
+  const live: SceneLive = {
+    input,
+    get solved() { return getSolved() },
+    connectivityOf,
+    cardinalityFrom: (nodeId, path, source) =>
+      getTypeSolver().incomingCardinalityOf(input.graphId, sourcePath ?? [], asNodeId(nodeId), path, source),
+  }
+
+  const subgraphCounts = hasSubgraphNode ? subgraphOccurrenceCounts(input.document) : undefined
+  const items: GroupItemGeometry[] = []
+
+  for (const id of onlyNodes!) {
+    if (!Object.hasOwn(def.nodes, id)) continue
+    const node: NodeData = def.nodes[id]!
+    const view = viewNodes[id]
+    const pos = view?.position ?? fallbackPositions.get(id)!
+    const sectionOverrides = view?.sections
+      ? Object.fromEntries(Object.entries(view.sections).map(([secId, s]) => [secId, s.collapsed]))
+      : undefined
+    const lineFolds = view?.lines
+      ? Object.fromEntries(Object.entries(view.lines).map(([lineId, line]) => [lineId, line.folded]))
+      : undefined
+    const occurrenceDynamic = input.occurrenceView?.dynamic.get(node.id)
+    const occurrenceValues = input.occurrenceView?.values?.get(node.id)
+    const occurrenceControllers = input.occurrenceView?.controllers?.get(node.id)
+    const occurrenceNode: NodeData = occurrenceDynamic === undefined && occurrenceValues === undefined && occurrenceControllers === undefined
+      ? node
+      : {
+          ...node,
+          ...(occurrenceValues !== undefined ? { values: occurrenceValues } : {}),
+          ...(occurrenceDynamic !== undefined ? { dynamic: occurrenceDynamic } : {}),
+          ...(occurrenceControllers !== undefined ? { controllers: occurrenceControllers } : {}),
+        }
+    const schema = resolveNode.displayOf(input.graphId, occurrenceNode, sourcePath)
+    const definitionId = subgraphDefIdOf(node.type)
+    const definitionName = definitionId === undefined ? undefined : input.document.graphs[definitionId]?.name
+    const occurrences = definitionId === undefined ? 0 : subgraphCounts?.get(definitionId) ?? 0
+    const mark = canvasPaintTokens.badge.mark
+    const titleEndInset = definitionId === undefined ? undefined
+      : (input.tokens.headerHeight - mark.size) / 2 + canvasPaintTokens.node.titleBadgeGap
+        + titleBadgeWidth(occurrences >= 2 ? occurrences : undefined,
+          (text) => measure(text, 'title') * input.tokens.badgeTab.fontSize / input.tokens.titleFontSize)
+    const missingTitle = node.title ?? definitionName ?? input.missingNodeTitles?.get(node.type)
+
+    let elaborated: ElaboratedInterface | undefined
+    if (schema !== undefined) {
+      const problemRows = new Set<string>()
+      const { held, lookups } = nodeLookups(live, node.id, undefined, getCountValues(node.id, schema))
+      const first = elaborateInterface(schema, occurrenceNode, liveConnectivity(live, node.id), lookups)
+      const check = input.storedValueProblem
+      const runs = enclosingRuns && (node.mode ?? 'active') === 'active'
+      for (const item of elabInputsOf(first)) {
+        if (item.spec.hidden !== true) continue
+        const valueKey = valueKeyOf(item)
+        const stored = occurrenceNode.values[valueKey]
+        if (runs && item.hiddenByScope === true && missingInputValue(item, stored)) {
+          problemRows.add(item.address.port)
+          continue
+        }
+        const widget = item.spec.widget
+        if (check === undefined || widget === undefined) continue
+        const spec = resolveWidgetRepresentation(widget, view?.views?.[valueKey], input.widgetMeasure.representations).spec
+        if (held('problem', [{ nodeId: node.id, inputId: item.spec.id, valueKey, label: item.spec.displayName ?? item.spec.id, spec }, stored])) {
+          problemRows.add(item.address.port)
+        }
+      }
+      elaborated = problemRows.size > 0
+        ? elaborateInterface(schema, occurrenceNode, liveConnectivity(live, node.id), { problemRows, ...lookups })
+        : first
+    }
+
+    const baseLayout = schema !== undefined
+      ? layoutNode(schema, occurrenceNode, input.tokens, measure, input.widgetMeasure, {
+          ...(input.seedControllerEnabled !== undefined ? { seedControllerEnabled: input.seedControllerEnabled } : {}),
+          ...(titleEndInset === undefined ? {} : { titleEndInset }),
+          ...(view?.collapsed === true ? { minimized: true as const } : {}),
+          ...(view?.size ? { size: view.size } : {}),
+          ...(view?.previewHeight === undefined ? {} : { previewHeight: view.previewHeight }),
+          ...(sectionOverrides ? { sectionOverrides } : {}),
+          ...(lineFolds ? { lineFolds } : {}),
+          ...(view?.views ? { widgetRepresentations: view.views } : {}),
+          ...(view?.textLines ? { textBoxLines: view.textLines } : {}),
+          ...(view?.editors
+            ? { editorUnfolded: Object.fromEntries(Object.entries(view.editors).map(([key, e]) => [key, e.unfolded])) }
+            : {}),
+          ...(view?.pictureHeights ? { pictureHeights: view.pictureHeights } : {}),
+          ...(input.editorControls?.[node.id] === undefined ? {} : { editorControls: input.editorControls[node.id]! }),
+          ...(input.fieldStatus?.[node.id] === undefined ? {} : { fieldStatus: input.fieldStatus[node.id]! }),
+          ...(view?.histogramVisibility ? { histogramVisibility: view.histogramVisibility } : {}),
+          ...(input.buttonNoticeHeights?.[node.id] === undefined ? {} : { buttonNoticeHeights: input.buttonNoticeHeights[node.id] }),
+          ...(connectedByNode.has(node.id) ? { connectedPorts: connectedByNode.get(node.id)! } : {}),
+          ...(elaborated !== undefined ? { elaborated } : {}),
+        })
+      : missingLayout(
+          missingTitle === undefined ? node : { ...node, title: missingTitle },
+          input.tokens,
+          measure,
+          missingConnections(def, node.id),
+          view?.size,
+          view?.collapsed === true,
+          input.schemasPending === true,
+          input.document.environment?.nodes[node.type]?.inputLabels,
+        )
+
+    items.push({
+      kind: 'nodes',
+      id: node.id,
+      x: pos.x,
+      y: pos.y,
+      width: baseLayout.width,
+      height: baseLayout.height,
+    })
+  }
+
+  if (compare) {
+    const full = uncounted(() => groupItemGeometry(build(input)))
+    const fullNodes = new Map<string, GroupItemGeometry>()
+    for (const item of full) {
+      if (item.kind === 'nodes') fullNodes.set(item.id, item)
+    }
+    for (const item of items) {
+      const expected = fullNodes.get(item.id)
+      if (expected === undefined || expected.x !== item.x || expected.y !== item.y ||
+          expected.width !== item.width || expected.height !== item.height) {
+        throw new Error(`Measured group node geometry differs for '${item.id}' in graph '${input.graphId}'`)
+      }
+    }
+  }
+  return items
+}
+
 function buildSceneWithPrimitives(
   input: BuildSceneInput,
   resolvePrimitive: ReturnType<typeof documentPrimitiveResolver>,
@@ -1244,7 +1677,7 @@ function buildSceneWithPrimitives(
       }
       const widget = item.spec.widget
       if (check === undefined || widget === undefined) continue
-      const spec = resolveWidgetRepresentation(widget, representations?.[valueKey]).spec
+      const spec = resolveWidgetRepresentation(widget, representations?.[valueKey], input.widgetMeasure.representations).spec
       if (held('problem', [{ nodeId, inputId: item.spec.id, valueKey, label: item.spec.displayName ?? item.spec.id, spec }, stored])) problemRows.add(item.address.port)
     }
     const shown = problemRows.size > (solverProblems?.size ?? 0)
@@ -1326,79 +1759,110 @@ function buildSceneWithPrimitives(
   const viewNodes = graphView?.nodes ?? {}
   const collapsedNets = new Set(graphView?.collapsedNets ?? [])
   const authoredNetViews = netViewPositions(input.document, input.graphId)
+  // A keep is made and used for a root picture only; subgraph pictures are built from nothing.
+  const keepable = keeping !== undefined && input.keepToken !== undefined && input.occurrence === undefined && sourcePath?.length === 0 &&
+    (input.occurrenceView === undefined || [input.occurrenceView.dynamic, input.occurrenceView.values, input.occurrenceView.controllers,
+      input.occurrenceView.valueOwners].every((entries) => (entries?.size ?? 0) === 0))
+  const provided = JSON.stringify([input.lookupAnswers, input.fileFacts, input.inputFacts, input.storedValueProblem, input.renderVirtualNode,
+    input.listCountEstimateOf, input.placeFileCount].map((provider) => provider !== undefined))
+  const listCounts = [input.listCountChoices, input.listCountFallback]
+  const candidate = keepable ? keeping.prior : undefined
+  const prior = candidate !== undefined && candidate.graphId === input.graphId && candidate.keepToken === input.keepToken &&
+    candidate.provided === provided && candidate.typeAcceptance === typeAcceptance &&
+    sameReferencesExcept(candidate.tokens as unknown as Readonly<Record<string, unknown>>, input.tokens as unknown as Readonly<Record<string, unknown>>, '') &&
+    candidate.seedControllerEnabled === input.seedControllerEnabled && candidate.schemasPending === input.schemasPending &&
+    structuralEqual(candidate.listCounts, listCounts) && candidate.document.environment === input.document.environment &&
+    candidate.document.occurrenceTopologies === input.document.occurrenceTopologies &&
+    candidate.document.occurrenceListCounts === input.document.occurrenceListCounts &&
+    candidate.def.nets === def.nets && candidate.def.boundary === def.boundary && candidate.def.reroutes === def.reroutes
+    ? candidate : undefined
+  // Nodes at either end of a wire that changed. A changed wire that runs through a reroute point rebuilds every node.
+  const { all: rewiredAll, nodes: rewired } = prior === undefined ? { all: false, nodes: new Set<string>() } : wireTouchedNodes(prior.def, def)
 
   // Connected ports by node id (links + named nets), keyed by flattened id:
   // collapsed sections keep pins for these so their noodles never dangle.
-  const connectedByNode = new Map<string, Set<string>>()
-  const markConnected = (ref: PortRef, direction: 'in' | 'out'): void => {
-    let set = connectedByNode.get(ref.node)
-    if (!set) connectedByNode.set(ref.node, (set = new Set()))
-    set.add(connectedPortKey(direction, ref.port))
-  }
-  const structuralLinks = effective === undefined
-    ? Object.values(def.links).map((link) => ({ from: { endpoint: link.from }, to: { endpoint: link.to } }))
-    : [...effective.links, ...effective.projectedParentLinks]
-  for (const link of structuralLinks) {
-    const fromEndpoint = 'endpoint' in link.from ? link.from.endpoint : link.from
-    const toEndpoint = 'endpoint' in link.to ? link.to.endpoint : link.to
-    if (isPortEndpoint(fromEndpoint)) markConnected(fromEndpoint, 'out')
-    // A widget tap is a producer connection too: the tap's input must keep
-    // its right-edge anchor inside a collapsed section.
-    else if (isWidgetTapRef(fromEndpoint)) {
-      let set = connectedByNode.get(fromEndpoint.node)
-      if (!set) connectedByNode.set(fromEndpoint.node, (set = new Set()))
-      set.add(connectedPortKey('out', fromEndpoint.tap))
+  let connectedByNode: ReadonlyMap<string, Set<string>>
+  let wirelessByNode: ReadonlyMap<string, Set<string>>
+  if (effective === undefined && prior?.block !== undefined && !rewiredAll && rewired.size === 0) {
+    connectedByNode = prior.block.connectedByNode
+    wirelessByNode = prior.block.wirelessByNode
+  } else {
+    const nextConnected = new Map<string, Set<string>>()
+    const markConnected = (ref: PortRef, direction: 'in' | 'out'): void => {
+      let set = nextConnected.get(ref.node)
+      if (!set) nextConnected.set(ref.node, (set = new Set()))
+      set.add(connectedPortKey(direction, ref.port))
     }
-    if (isPortEndpoint(toEndpoint)) markConnected(toEndpoint, 'in')
-  }
-  for (const net of Object.values(def.nets)) {
-    // A definition net's source tag remains a connection even in an
-    // occurrence with no effective sink deliveries.
-    markConnected(net.source, 'out')
-    if (effective === undefined) for (const sink of net.sinks) markConnected(sink, 'in')
-  }
-  // Boundary bindings are connections too: a bound port inside a collapsed
-  // section must keep its pin so the boundary noodle never dangles. Family
-  // forwarding has no single pin; its noodle anchors dynamically below.
-  // Concrete occurrences use only their unsuppressed effective deliveries.
-  const wirelessByNode = new Map<string, Set<string>>()
-  for (const item of def.boundary ? boundaryItems(def.boundary, 'inputs') : []) {
-    if (item.wireHidden !== true) continue
-    for (const binding of [item.binds, ...(item.alsoBinds ?? [])]) {
-      if (binding.kind !== 'port') continue
-      let ports = wirelessByNode.get(binding.node)
-      if (!ports) wirelessByNode.set(binding.node, (ports = new Set()))
-      ports.add(binding.port)
+    const structuralLinks = effective === undefined
+      ? Object.values(def.links).map((link) => ({ from: { endpoint: link.from }, to: { endpoint: link.to } }))
+      : [...effective.links, ...effective.projectedParentLinks]
+    for (const link of structuralLinks) {
+      const fromEndpoint = 'endpoint' in link.from ? link.from.endpoint : link.from
+      const toEndpoint = 'endpoint' in link.to ? link.to.endpoint : link.to
+      if (isPortEndpoint(fromEndpoint)) markConnected(fromEndpoint, 'out')
+      // A widget tap is a producer connection too: the tap's input must keep
+      // its right-edge anchor inside a collapsed section.
+      else if (isWidgetTapRef(fromEndpoint)) {
+        let set = nextConnected.get(fromEndpoint.node)
+        if (!set) nextConnected.set(fromEndpoint.node, (set = new Set()))
+        set.add(connectedPortKey('out', fromEndpoint.tap))
+      }
+      if (isPortEndpoint(toEndpoint)) markConnected(toEndpoint, 'in')
     }
-  }
-  if (def.boundary && effective === undefined) {
-    for (const item of boundaryItems(def.boundary, 'inputs')) {
-      for (const b of [item.binds, ...(item.alsoBinds ?? [])]) {
-        if (b.kind === 'port')
-          markConnected({ node: b.node, port: b.port }, 'in')
+    for (const net of Object.values(def.nets)) {
+      // A definition net's source tag remains a connection even in an
+      // occurrence with no effective sink deliveries.
+      markConnected(net.source, 'out')
+      if (effective === undefined) for (const sink of net.sinks) markConnected(sink, 'in')
+    }
+    // Boundary bindings are connections too: a bound port inside a collapsed
+    // section must keep its pin so the boundary noodle never dangles. Family
+    // forwarding has no single pin; its noodle anchors dynamically below.
+    // Concrete occurrences use only their unsuppressed effective deliveries.
+    const nextWireless = new Map<string, Set<string>>()
+    for (const item of def.boundary ? boundaryItems(def.boundary, 'inputs') : []) {
+      if (item.wireHidden !== true) continue
+      for (const binding of [item.binds, ...(item.alsoBinds ?? [])]) {
+        if (binding.kind !== 'port') continue
+        let ports = nextWireless.get(binding.node)
+        if (!ports) nextWireless.set(binding.node, (ports = new Set()))
+        ports.add(binding.port)
       }
     }
-    for (const item of boundaryItems(def.boundary, 'outputs')) {
-      if (item.binds.kind === 'port')
-        markConnected({ node: item.binds.node, port: item.binds.port }, 'out')
-      else if (item.binds.kind === 'widgetTap') {
-        let set = connectedByNode.get(item.binds.node)
-        if (!set) connectedByNode.set(item.binds.node, (set = new Set()))
-        set.add(connectedPortKey('out', item.binds.tap))
+    if (def.boundary && effective === undefined) {
+      for (const item of boundaryItems(def.boundary, 'inputs')) {
+        for (const b of [item.binds, ...(item.alsoBinds ?? [])]) {
+          if (b.kind === 'port')
+            markConnected({ node: b.node, port: b.port }, 'in')
+        }
+      }
+      for (const item of boundaryItems(def.boundary, 'outputs')) {
+        if (item.binds.kind === 'port')
+          markConnected({ node: item.binds.node, port: item.binds.port }, 'out')
+        else if (item.binds.kind === 'widgetTap') {
+          let set = nextConnected.get(item.binds.node)
+          if (!set) nextConnected.set(item.binds.node, (set = new Set()))
+          set.add(connectedPortKey('out', item.binds.tap))
+        }
       }
     }
+    connectedByNode = nextConnected
+    wirelessByNode = nextWireless
   }
 
   // Structural connectivity for elaboration: ghost promotion and future
   // connection-sensitive dynamic kinds see links AND nets (hazard N3).
   const solverLinkId = new Map<EffectiveLinkIdentity, import('@dinkster/core').LinkId>()
-  const occurrenceNodes = input.occurrenceView === undefined ? def.nodes : Object.fromEntries(Object.entries(def.nodes).map(([id, node]) => {
-    const dynamic = input.occurrenceView?.dynamic.get(id)
-    const values = input.occurrenceView?.values?.get(id)
-    return [id, dynamic === undefined && values === undefined ? node : {
-      ...node, ...(values !== undefined ? { values } : {}), ...(dynamic !== undefined ? { dynamic } : {}),
-    }]
-  }))
+  // The graph's own nodes when the occurrence changes none, so the wiring tables built for the graph serve this picture.
+  const occurrenceNodes = input.occurrenceView === undefined ||
+    (input.occurrenceView.dynamic.size === 0 && (input.occurrenceView.values?.size ?? 0) === 0) ? def.nodes
+    : Object.fromEntries(Object.entries(def.nodes).map(([id, node]) => {
+      const dynamic = input.occurrenceView?.dynamic.get(id)
+      const values = input.occurrenceView?.values?.get(id)
+      return [id, dynamic === undefined && values === undefined ? node : {
+        ...node, ...(values !== undefined ? { values } : {}), ...(dynamic !== undefined ? { dynamic } : {}),
+      }]
+    }))
   const effectiveGraph: GraphDef = effective === undefined ? (occurrenceNodes === def.nodes ? def : { ...def, nodes: occurrenceNodes }) : (() => {
     const occupied = new Set([
       ...Object.keys(def.nodes), ...Object.keys(def.reroutes),
@@ -1461,25 +1925,6 @@ function buildSceneWithPrimitives(
   const { constraints: parentConstraints, types: parentInputTypes, boundaryTypes, outputListCountOf, outputListCountEstimateOf, outputListCountFilesOf, outputListCountEstimateReadOf } =
     projectionSolver.parentTypesOf(effective, input.graphId, input.occurrence?.owner)
   typeSolver ??= occurrenceTypeSolver(input.document, input.resolve)
-  // A keep is made and used for a root picture only; subgraph pictures are built from nothing.
-  const keepable = keeping !== undefined && input.keepToken !== undefined && input.occurrence === undefined && sourcePath?.length === 0 &&
-    (input.occurrenceView === undefined || [input.occurrenceView.dynamic, input.occurrenceView.values, input.occurrenceView.controllers,
-      input.occurrenceView.valueOwners].every((entries) => (entries?.size ?? 0) === 0))
-  const provided = JSON.stringify([input.lookupAnswers, input.fileFacts, input.inputFacts, input.storedValueProblem, input.renderVirtualNode,
-    input.listCountEstimateOf].map((provider) => provider !== undefined))
-  const listCounts = [input.listCountChoices, input.listCountFallback]
-  const candidate = keepable ? keeping.prior : undefined
-  const prior = candidate !== undefined && candidate.graphId === input.graphId && candidate.keepToken === input.keepToken &&
-    candidate.provided === provided && candidate.typeAcceptance === typeAcceptance &&
-    sameReferencesExcept(candidate.tokens as unknown as Readonly<Record<string, unknown>>, input.tokens as unknown as Readonly<Record<string, unknown>>, '') &&
-    candidate.seedControllerEnabled === input.seedControllerEnabled && candidate.schemasPending === input.schemasPending &&
-    structuralEqual(candidate.listCounts, listCounts) && candidate.document.environment === input.document.environment &&
-    candidate.document.occurrenceTopologies === input.document.occurrenceTopologies &&
-    candidate.document.occurrenceListCounts === input.document.occurrenceListCounts &&
-    candidate.def.nets === def.nets && candidate.def.boundary === def.boundary && candidate.def.reroutes === def.reroutes
-    ? candidate : undefined
-  // Nodes at either end of a wire that changed. A changed wire that runs through a reroute point rebuilds every node.
-  const { all: rewiredAll, nodes: rewired } = prior === undefined ? { all: false, nodes: new Set<string>() } : wireTouchedNodes(prior.def, def)
   let solveKeep: SolveKeep | undefined
   const solveOptions = {
     resolveNode: (node: NodeData) => resolveNode(input.graphId, node, sourcePath),
@@ -1488,7 +1933,14 @@ function buildSceneWithPrimitives(
     boundaryTypes,
     ...(input.fileFacts === undefined ? {} : { fileFacts: input.fileFacts }),
     // The solver keeps the port tables of the nodes this picture keeps.
-    ...(keepable ? { kept: { prior: prior?.solve, touched: (node: NodeId) => rewiredAll || rewired.has(node), out: (keep: SolveKeep) => { solveKeep = keep } } } : {}),
+    ...(keepable ? { kept: {
+      prior: prior?.solve,
+      touched: (node: NodeId) => rewiredAll || rewired.has(node),
+      touchedNodes: { all: rewiredAll, nodes: rewired },
+      standardResolveNode: true,
+      graphsStand: prior !== undefined && prior.document.graphs === input.document.graphs && prior.document.root === input.document.root,
+      out: (keep: SolveKeep) => { solveKeep = keep },
+    } } : {}),
     ...(outputListCountOf === undefined ? {} : { outputListCountOf }),
     ...(outputListCountEstimateOf === undefined ? {} : { outputListCountEstimateOf }),
     ...(outputListCountFilesOf === undefined ? {} : { outputListCountFilesOf }),
@@ -1497,24 +1949,31 @@ function buildSceneWithPrimitives(
   const solvedTypes = solveGraphTypes(effectiveGraph, input.resolve, solveOptions)
   // A retained output has no live path through the node. Its outside wire
   // can still supply a display colour without entering the type solve.
-  const outputConsumerTypes = new Map<string, Set<string>>()
-  const rememberConsumer = (from: LinkEndpoint, to: PortRef): void => {
+  // Worked out when a pin first asks, as a kept picture may ask for none.
+  let outputConsumers: Map<string, Set<string>> | undefined
+  const outputConsumerTypes = (key: string): ReadonlySet<string> | undefined => {
+    if (outputConsumers === undefined) {
+      outputConsumers = new Map()
+      for (const link of Object.values(rerouteGraph.links)) {
+        if (isPortEndpoint(link.to)) rememberConsumer(outputConsumers, link.from, link.to)
+      }
+      for (const net of Object.values(rerouteGraph.nets)) {
+        for (const sink of net.sinks) rememberConsumer(outputConsumers, net.source, sink)
+      }
+    }
+    return outputConsumers.get(key)
+  }
+  const rememberConsumer = (into: Map<string, Set<string>>, from: LinkEndpoint, to: PortRef): void => {
     const type = solvedTypes.portTypeOf(to.node, 'input', to.port)
     const name = type === undefined ? undefined : canonicalTypeIdOf(type)
     if (name === undefined) return
     for (const trace of traceEndpointAll(rerouteGraph, from, rerouteIndex)) {
       if (trace.kind !== 'output') continue
       const key = portRefKey(trace.ref)
-      let names = outputConsumerTypes.get(key)
-      if (names === undefined) outputConsumerTypes.set(key, (names = new Set()))
+      let names = into.get(key)
+      if (names === undefined) into.set(key, (names = new Set()))
       names.add(name)
     }
-  }
-  for (const link of Object.values(rerouteGraph.links)) {
-    if (isPortEndpoint(link.to)) rememberConsumer(link.from, link.to)
-  }
-  for (const net of Object.values(rerouteGraph.nets)) {
-    for (const sink of net.sinks) rememberConsumer(net.source, sink)
   }
   parentConstraints.forEach((constraint, index) => {
     const type = solvedTypes.projectedInputTypeOf(index)
@@ -1548,18 +2007,146 @@ function buildSceneWithPrimitives(
       rendered = rendered.replaceAll(`link '${solverId}'`, `link '${sceneId}'`)
     return rendered
   }
+  const priorBlock = keepable && def.boundary === undefined && effective === undefined &&
+    !rewiredAll && rewired.size === 0 && prior?.block !== undefined &&
+    !prior.block.hasFallbackNodePosition && !prior.block.hasFallbackReroutePosition &&
+    prior.viewReroutes === graphView?.reroutes &&
+    sameMembers(prior.block.collapsedNets, collapsedNets) &&
+    structuralEqual(prior.block.authoredNetViews, authoredNetViews) &&
+    [...prior.block.catalogSchemas].every(([type, schema]) => input.resolve(type) === schema)
+    ? prior.block : undefined
+
+  const changedDefNodeIds: string[] = []
+  let canBlockReuse = priorBlock !== undefined
+  if (canBlockReuse && prior!.def.nodes !== def.nodes) {
+    const keys = Object.keys(def.nodes)
+    if (keys.length !== priorBlock!.nodeIds.length) {
+      canBlockReuse = false
+    } else {
+      for (let i = 0; i < keys.length; i++) {
+        const id = keys[i]!
+        if (id !== priorBlock!.nodeIds[i]) { canBlockReuse = false; break }
+        if (prior!.def.nodes[id] !== def.nodes[id]) changedDefNodeIds.push(id)
+      }
+    }
+  }
+  const changedViewNodeIds: string[] = []
+  if (canBlockReuse && priorBlock!.viewNodes !== viewNodes) {
+    for (const id of priorBlock!.nodeIds) {
+      if (priorBlock!.viewNodes[id] !== viewNodes[id]) {
+        if (viewNodes[id]?.position === undefined) { canBlockReuse = false; break }
+        changedViewNodeIds.push(id)
+      }
+    }
+  }
+
+  let nextCatalogSchemas: Map<string, NodeSchema | undefined> | undefined
+  let nextPrimitiveNodeSet: Set<string> | undefined
+  let nextPrimitiveNodeIds: readonly string[] | undefined
+  let nextSubgraphNodeIds: Set<string> | undefined
+  let nextRepeatNodeIds: Set<string> | undefined
+  let nextVirtualNodeIds: Set<string> | undefined
+  let nextListCountNodeIds: Set<string> | undefined
+
+  if (canBlockReuse) {
+    nextPrimitiveNodeIds = priorBlock!.primitiveNodeIds
+    if (changedDefNodeIds.length > 0) {
+      let primitiveSetChanged = false
+      for (const id of changedDefNodeIds) {
+        const node: NodeData = def.nodes[id]!
+        const isSub = subgraphDefIdOf(node.type) !== undefined
+        const declared = isSub ? undefined : input.resolve(node.type)
+        if (!isSub && !priorBlock!.catalogSchemas.has(node.type)) {
+          nextCatalogSchemas ??= new Map(priorBlock!.catalogSchemas)
+          nextCatalogSchemas.set(node.type, declared)
+        }
+        const isPrim = declared !== undefined && primitiveOf(declared) !== undefined
+        if (isPrim !== priorBlock!.primitiveNodeSet.has(id)) {
+          nextPrimitiveNodeSet ??= new Set(priorBlock!.primitiveNodeSet)
+          if (isPrim) nextPrimitiveNodeSet.add(id)
+          else nextPrimitiveNodeSet.delete(id)
+          primitiveSetChanged = true
+        }
+        if (isSub !== priorBlock!.subgraphNodeIds.has(id)) {
+          nextSubgraphNodeIds ??= new Set(priorBlock!.subgraphNodeIds)
+          if (isSub) nextSubgraphNodeIds.add(id)
+          else nextSubgraphNodeIds.delete(id)
+        }
+        const isRepeat = node.region !== undefined
+        if (isRepeat !== priorBlock!.repeatNodeIds.has(id)) {
+          nextRepeatNodeIds ??= new Set(priorBlock!.repeatNodeIds)
+          if (isRepeat) nextRepeatNodeIds.add(id)
+          else nextRepeatNodeIds.delete(id)
+        }
+        const isVirt = node.virtual === true
+        if (isVirt !== priorBlock!.virtualNodeIds.has(id)) {
+          nextVirtualNodeIds ??= new Set(priorBlock!.virtualNodeIds)
+          if (isVirt) nextVirtualNodeIds.add(id)
+          else nextVirtualNodeIds.delete(id)
+        }
+        const resolvedForCounts = input.resolve(node.type)
+        const hasListCount = resolvedForCounts !== undefined && inputsOf(resolvedForCounts).some((f) => f.listCountOf !== undefined)
+        if (hasListCount !== priorBlock!.listCountNodeIds.has(id)) {
+          nextListCountNodeIds ??= new Set(priorBlock!.listCountNodeIds)
+          if (hasListCount) nextListCountNodeIds.add(id)
+          else nextListCountNodeIds.delete(id)
+        }
+      }
+      if (primitiveSetChanged) {
+        const activePrim = nextPrimitiveNodeSet!
+        nextPrimitiveNodeIds = priorBlock!.nodeIds.filter((id) => activePrim.has(id))
+      }
+    }
+    if (prior!.document.graphs !== input.document.graphs) {
+      const activeSubs = nextSubgraphNodeIds ?? priorBlock!.subgraphNodeIds
+      for (const id of activeSubs) {
+        const node: NodeData = def.nodes[id]!
+        const resolvedForCounts = input.resolve(node.type)
+        const hasListCount = resolvedForCounts !== undefined && inputsOf(resolvedForCounts).some((f) => f.listCountOf !== undefined)
+        if (hasListCount !== (nextListCountNodeIds ?? priorBlock!.listCountNodeIds).has(id)) {
+          nextListCountNodeIds ??= new Set(priorBlock!.listCountNodeIds)
+          if (hasListCount) nextListCountNodeIds.add(id)
+          else nextListCountNodeIds.delete(id)
+        }
+      }
+    }
+  }
+
+  const wireGroupsForReuse = canBlockReuse ? wireGroupsOf(rerouteGraph) : undefined
   // A primitive whose fed fields share no value shows the problem on its
   // value pin and on each wire it sends here; the value and wires stay.
   const primitiveDiagnostics: Diagnostic[] = []
-  for (const node of Object.values(def.nodes)) {
-    const base = input.resolve(node.type)
-    const shape = base && primitiveOf(base)
-    if (!shape) continue
-    for (const diagnostic of resolvePrimitive(input.graphId, node, sourcePath)?.diagnostics ?? []) {
-      primitiveDiagnostics.push({ ...diagnostic, anchor: { port: { node: node.id, port: asPortId(shape.value.id) } } })
-      for (const link of Object.values(def.links)) {
-        if (isPortEndpoint(link.from) && link.from.node === node.id && link.from.port === shape.output.id)
-          primitiveDiagnostics.push({ ...diagnostic, anchor: { link: link.id } })
+  if (canBlockReuse) {
+    const skipPrimDiag = prior!.document.graphs === input.document.graphs && prior!.document.root === input.document.root &&
+      priorBlock!.solverDiagnostics.length === 0
+    if (!skipPrimDiag) for (const id of nextPrimitiveNodeIds!) {
+      const node: NodeData = def.nodes[id]!
+      const base = input.resolve(node.type)
+      const shape = base && primitiveOf(base)
+      if (!shape) continue
+      const diags = resolvePrimitive(input.graphId, node, sourcePath)?.diagnostics
+      if (!diags?.length) continue
+      const group = wireGroupsForReuse!.groupOf.get(node.id)
+      const candidateLinks = group === undefined ? [] : wireGroupsForReuse!.groups[group]!.links
+      for (const diagnostic of diags) {
+        primitiveDiagnostics.push({ ...diagnostic, anchor: { port: { node: node.id, port: asPortId(shape.value.id) } } })
+        for (const link of candidateLinks) {
+          if (isPortEndpoint(link.from) && link.from.node === node.id && link.from.port === shape.output.id)
+            primitiveDiagnostics.push({ ...diagnostic, anchor: { link: link.id } })
+        }
+      }
+    }
+  } else {
+    for (const node of Object.values(def.nodes)) {
+      const base = input.resolve(node.type)
+      const shape = base && primitiveOf(base)
+      if (!shape) continue
+      for (const diagnostic of resolvePrimitive(input.graphId, node, sourcePath)?.diagnostics ?? []) {
+        primitiveDiagnostics.push({ ...diagnostic, anchor: { port: { node: node.id, port: asPortId(shape.value.id) } } })
+        for (const link of Object.values(def.links)) {
+          if (isPortEndpoint(link.from) && link.from.node === node.id && link.from.port === shape.output.id)
+            primitiveDiagnostics.push({ ...diagnostic, anchor: { link: link.id } })
+        }
       }
     }
   }
@@ -1590,16 +2177,33 @@ function buildSceneWithPrimitives(
     if (!ports) problemPorts.set(ref.node, (ports = new Set()))
     ports.add(ref.port)
   }
+  /** Solver problems by the scene link they name, in their order, so each wire finds its own without a scan. */
+  const linkDiagnostics = new Map<string, Diagnostic[]>()
+  for (const diagnostic of solverDiagnostics) {
+    const named = new Set<string>()
+    if (diagnostic.anchor?.link !== undefined) named.add(diagnostic.anchor.link)
+    const edges = diagnostic.data?.['edges']
+    if (diagnostic.code === 'solve.varConflict' && Array.isArray(edges)) {
+      for (const edge of edges) if (typeof edge === 'string' && edge.length >= 7 && edge.startsWith("link '") && edge.endsWith("'")) named.add(edge.slice(6, -1))
+    }
+    for (const id of named) {
+      let listed = linkDiagnostics.get(id)
+      if (listed === undefined) linkDiagnostics.set(id, listed = [])
+      listed.push(diagnostic)
+    }
+  }
 
-  const nodes: SceneNode[] = []
-  const byId = new Map<string, SceneNode>()
-  const countValues = sourcePath === undefined ? new Map<string, Readonly<Record<string, number>>>()
+  const activeListCountNodes = canBlockReuse ? (nextListCountNodeIds ?? priorBlock!.listCountNodeIds) : undefined
+  const countValues = sourcePath === undefined || (activeListCountNodes !== undefined && activeListCountNodes.size === 0)
+    ? new Map<string, Readonly<Record<string, number>>>()
     : estimatedListCountValues(input.document, input.resolve, input.graphId, sourcePath, {
       ...(input.fileFacts === undefined ? {} : { fileFacts: input.fileFacts }),
       ...(input.listCountEstimateOf === undefined ? {} : { estimateOf: input.listCountEstimateOf }),
       ...(input.listCountFallback === undefined ? {} : { fallbackCounts: input.listCountFallback }),
     }, input.listCountChoices)
-  const subgraphCounts = subgraphOccurrenceCounts(input.document)
+  const subgraphCounts = canBlockReuse && prior!.document.graphs === input.document.graphs && prior!.document.root === input.document.root
+    ? priorBlock!.subgraphCounts
+    : subgraphOccurrenceCounts(input.document)
   // Declared field warnings also belong in Problems, where picking one
   // moves to its field. Several projected ports can share one selection.
   const fieldDiagnostics = new Map<string, Diagnostic>()
@@ -1612,16 +2216,25 @@ function buildSceneWithPrimitives(
   live.solved = solvedTypes
   live.connectivityOf = connectivityOf
   live.cardinalityFrom = cardinalityFrom
-  const keptNodes = keepable ? new Map<string, KeptNode>() : undefined
+
+  let nodes: SceneNode[] = []
+  const byId = new Map<string, SceneNode>()
+  let nodeIndexById: ReadonlyMap<string, number> | undefined = canBlockReuse ? priorBlock!.nodeIndexById : undefined
+  const nodeById = (id: string): SceneNode | undefined => {
+    const direct = byId.get(id)
+    if (direct !== undefined) return direct
+    const idx = nodeIndexById?.get(id)
+    return idx === undefined ? undefined : nodes[idx]
+  }
+  let keptNodes: Map<string, KeptNode> | ReadonlyMap<string, KeptNode> | undefined = keepable ? new Map<string, KeptNode>() : undefined
   let ownDiagnostics: Diagnostic[] = []
-  const noteField = (diagnostic: Diagnostic): void => {
-    fieldDiagnostics.set(JSON.stringify(diagnostic), diagnostic)
+  const noteField = (diagnostic: Diagnostic, recordGlobal = true): void => {
+    if (recordGlobal) fieldDiagnostics.set(JSON.stringify(diagnostic), diagnostic)
     ownDiagnostics.push(diagnostic)
   }
   let fallbackY = 0
-  for (const node of Object.values(def.nodes)) {
+  const buildOrKeepNode = (node: NodeData, pos: { readonly x: number; readonly y: number }, recordGlobalDiagnostics: boolean): { sceneNode: SceneNode; keptEntry: KeptNode | undefined } => {
     const view = viewNodes[node.id]
-    const pos = view?.position ?? { x: canvasPaintTokens.scene.nodeFallbackX, y: (fallbackY += canvasPaintTokens.scene.nodeFallbackStepY) }
     ownDiagnostics = []
     /** A laid-out pin with the type and list count the solve gives it. */
     const solvedPin = (elaborated: ElaboratedInterface | undefined, definitionId: string | undefined) => {
@@ -1652,11 +2265,11 @@ function buildSceneWithPrimitives(
             ) ?? pin.type
             if (pin.direction === 'out' && pin.widgetTap !== true && pin.kept !== undefined &&
                 matchVariableOf(pin.type) !== undefined) {
-              const names = [...(outputConsumerTypes.get(portRefKey({ node: node.id, port: asPortId(pin.portId) })) ?? [])]
+              const names = [...(outputConsumerTypes(portRefKey({ node: node.id, port: asPortId(pin.portId) })) ?? [])]
               if (names.length === 1) type = typeExprFromTypeId(names[0]!)
               else if (names.length > 1) type = { kind: 'union', names }
             }
-            if (node.region?.kind === 'repeat' && pin.direction === 'out' && pin.widgetTap !== true && sourcePath !== undefined) {
+            if (node.region !== undefined && pin.direction === 'out' && pin.widgetTap !== true && sourcePath !== undefined) {
               const body = definitionId === undefined ? undefined : input.document.graphs[definitionId]
               const item = boundaryItems(body?.boundary, 'outputs').find((item) => item.id === pin.portId)
               const owner = { instancePath: sourcePath, node: asNodeId(node.id) }
@@ -1717,18 +2330,17 @@ function buildSceneWithPrimitives(
         sameMembers(kept.connected, connectedByNode.get(node.id)) && sameMembers(kept.wireless, wirelessByNode.get(node.id)) &&
         structuralEqual(kept.countValues, countValues.get(node.id)) &&
         structuralEqual(kept.presentation, [input.editorControls?.[node.id], input.fieldStatus?.[node.id], input.buttonNoticeHeights?.[node.id]]) &&
-        kept.asked.reads.every((read) => settled && WIRED_READS.has(read.name) || structuralEqual(read.answer, heldAnswer(live, node.id, read.name, read.args))) &&
+        kept.asked.reads.every((read) => (settled && WIRED_READS.has(read.name)) ||
+          (read.name === 'inputFacts' && input.inputFactsStand?.(scenePlace(input), node.id, read.args[0] as string, read.answer) === true) ||
+          structuralEqual(read.answer, heldAnswer(live, node.id, read.name, read.args))) &&
         (kept.schema === undefined ? kept.missingTitle === input.missingNodeTitles?.get(node.type)
           : settled || structuralEqual(kept.scene.layout.pins, kept.rawPins.map(solvedPin(kept.scene.elaborated, undefined)))) &&
         (settled || structuralEqual(kept.scene.previewType, kept.previewOutput === undefined ? undefined
           : solvedTypes.portTypeOf(asNodeId(node.id), 'output', kept.previewOutput.id) ?? kept.previewOutput.type))) {
-      for (const diagnostic of kept.diagnostics) noteField(diagnostic)
-      if (kept.replaces) replacementTypesByInterface.set(kept.scene.elaborated!, (port, replaceBinding) => replacementInputType(node.id, port, replaceBinding))
+      for (const diagnostic of kept.diagnostics) noteField(diagnostic, recordGlobalDiagnostics)
       const sceneNode = kept.scene.x === pos.x && kept.scene.y === pos.y ? kept.scene : { ...kept.scene, x: pos.x, y: pos.y }
-      nodes.push(sceneNode)
-      byId.set(node.id, sceneNode)
-      keptNodes?.set(node.id, sceneNode === kept.scene && view === kept.view ? kept : { ...kept, scene: sceneNode, view })
-      continue
+      const keptEntry = !keepable ? undefined : (sceneNode === kept.scene && view === kept.view ? kept : { ...kept, scene: sceneNode, view })
+      return { sceneNode, keptEntry }
     }
     const asked: KeptReads = { reads: [], far: false }
     const sectionOverrides = view?.sections
@@ -1754,7 +2366,7 @@ function buildSceneWithPrimitives(
     const failure = resolveNode.failureOf(input.graphId, occurrenceNode, sourcePath)
     for (const diagnostic of failure) {
       const anchored = { ...diagnostic, origin: 'compile' as const, refs: [{ graphId: input.graphId, nodeId: node.id }] }
-      noteField(anchored)
+      noteField(anchored, recordGlobalDiagnostics)
     }
     // A subgraph drawn without its interface is still titled by its name.
     const definitionId = subgraphDefIdOf(node.type)
@@ -1765,7 +2377,7 @@ function buildSceneWithPrimitives(
       : (input.tokens.headerHeight - mark.size) / 2 + canvasPaintTokens.node.titleBadgeGap
         + titleBadgeWidth(occurrences >= 2 ? occurrences : undefined,
           (text) => measure(text, 'title') * input.tokens.badgeTab.fontSize / input.tokens.titleFontSize)
-        + (node.region?.kind === 'repeat' ? mark.size + canvasPaintTokens.badge.tab.gap : 0)
+        + (node.region !== undefined ? mark.size + canvasPaintTokens.badge.tab.gap : 0)
     const missingTitle = node.title ?? definitionName ?? input.missingNodeTitles?.get(node.type)
     const elaborated = schema
       ? elaborateShown(schema, occurrenceNode, liveConnectivity(live, node.id), node.id, problemPorts.get(node.id), view?.views,
@@ -1779,7 +2391,7 @@ function buildSceneWithPrimitives(
             anchor: { occurrence: { instancePath: sourcePath, node: asNodeId(node.id) } },
           }),
         }
-        noteField(anchored)
+        noteField(anchored, recordGlobalDiagnostics)
         continue
       }
       const boundaryRef = diagnostic.refs?.find((ref) => ref.portId !== undefined && ref.direction !== undefined)
@@ -1796,7 +2408,7 @@ function buildSceneWithPrimitives(
             ...(sourcePath === undefined ? {} : { occurrence: { instancePath: sourcePath, node: asNodeId(node.id) } }) },
           refs: [{ ...boundaryRef, graphId: input.graphId, nodeId: node.id }],
         }
-        noteField(anchored)
+        noteField(anchored, recordGlobalDiagnostics)
       }
       const port = diagnostic.data?.['input']
       if ((diagnostic.code !== 'automatic.default' && diagnostic.code !== 'record-field-removed') || typeof port !== 'string') continue
@@ -1805,7 +2417,7 @@ function buildSceneWithPrimitives(
       const valueKey = selection !== undefined && selection.length > 1 ? `$record/${port}/${selection.length - 1}` : port
       const anchored = { ...diagnostic, anchor: { port: { node: asNodeId(node.id), port: asPortId(port) } },
         refs: [{ graphId: input.graphId, nodeId: node.id, portId: port, valueKey, direction: 'input' as const }] }
-      noteField(anchored)
+      noteField(anchored, recordGlobalDiagnostics)
     }
     const baseLayout = schema
       ? layoutNode(schema, occurrenceNode, input.tokens, measure, input.widgetMeasure, {
@@ -1910,7 +2522,12 @@ function buildSceneWithPrimitives(
         }).rows.filter((row) => row.kind === 'widget')
       : undefined
     const replaces = elaborated !== undefined && layout.pins.some((pin) => pin.direction === 'in' && (pin.matchVariable !== undefined || pin.dynamicSlot !== undefined))
-    if (replaces) replacementTypesByInterface.set(elaborated, (port, replaceBinding) => replacementInputType(node.id, port, replaceBinding))
+    if (replaces) {
+      replacementTypesByInterface.set(
+        elaborated,
+        keepable ? liveReplacementTypes(live, node.id) : (port, replaceBinding) => replacementInputType(node.id, port, replaceBinding),
+      )
+    }
     const previewOutputs = elaborated === undefined ? [] : elabOutputsOf(elaborated)
       .filter((item) => item.kept === undefined && item.wireable !== false && item.spec.preview === true)
       .map((item) => item.spec)
@@ -1918,6 +2535,13 @@ function buildSceneWithPrimitives(
       (previewOutputs.length === 1 ? previewOutputs[0] : undefined)
     const previewType = previewOutput === undefined ? undefined
       : solvedTypes.portTypeOf(asNodeId(node.id), 'output', previewOutput.id) ?? previewOutput.type
+    const declaredPreview = schema !== undefined && hasPreviewSurface(schema)
+    const mediaOutputs = declaredPreview || schema?.previewSection === false ? [] : layout.pins.filter((pin) =>
+      pin.direction === 'out' && pin.widgetTap !== true && pin.kept === undefined &&
+      atomNamesOf(pin.type)?.some((name) => /^(?:(?:list|asset)<)*(?:[\w.]+\.)?(?:image|mask|audio|video|model3d|splat)>*$/i.test(name)))
+    // A loader shows the file the user chose, even without an explicit preview output.
+    const incidental = mediaOutputs.length > 0 && !elaborated?.items.some((item) =>
+      item.kind === 'output' && item.spec.represents !== undefined && mediaOutputs.some((pin) => pin.portId === item.spec.id))
     const sceneNode: SceneNode = {
       id: node.id,
       x: pos.x,
@@ -1927,9 +2551,10 @@ function buildSceneWithPrimitives(
       ...(virtual !== undefined ? { virtual } : {}),
       ...(elaborated !== undefined ? { elaborated } : {}),
       ...(fieldRows !== undefined ? { fieldRows } : {}),
-      ...(schema !== undefined && hasPreviewSurface(schema)
+      ...(declaredPreview || mediaOutputs.length > 0
         ? { previewCapable: true as const }
         : {}),
+      ...(incidental ? { incidentalPreview: true as const } : {}),
       ...(previewType === undefined ? {} : { previewType }),
       ...(previewOutput !== undefined && canonicalTypeIdOf(previewOutput.type) === undefined
         ? { previewKindInTitle: true as const }
@@ -1950,7 +2575,7 @@ function buildSceneWithPrimitives(
       ...(schema?.mirror?.kind === 'expression' && isMathExpressionGrammar(schema.mirror.grammarVersion)
         ? { textResultRow: true as const }
         : {}),
-      ...((view?.previewFolded ?? layout.rows.some((row) => row.kind === 'widget' && IN_NODE_EDITORS[row.viewId]?.picture !== undefined))
+      ...((view?.previewFolded ?? (incidental || layout.rows.some((row) => row.kind === 'widget' && IN_NODE_EDITORS[row.viewId]?.picture !== undefined)))
         ? { previewFolded: true as const } : {}),
       ...(view?.collapsed === true && view.minimizedPreviewOpen === true ? { minimizedPreviewOpen: true as const } : {}),
       ...(view?.color !== undefined ? { color: view.color } : {}),
@@ -1958,29 +2583,175 @@ function buildSceneWithPrimitives(
       ...(node.region !== undefined ? { regionKind: node.region.kind } : {}),
       ...(schema || failure.length > 0 ? {} : input.schemasPending === true ? { schemaPending: true } : { unrecognized: true, missingSchema: true }),
     }
-    // A region is not kept: its pins read the graph it repeats as each use sees it.
-    // A node without a declaration is drawn from the node, its wires and the title the page gives it.
-    // A primitive is its catalog declaration with the value field the fields it feeds give it, and is kept while that field is the same.
-    // A node that uses a graph is kept while it shows the same interface of that graph, under the same name and count of uses.
-    // A node the host draws is kept while the host draws it the same.
     const declared = input.resolve(node.type)
     const primitive = declared !== undefined && primitiveOf(declared) !== undefined
-    if (keptNodes !== undefined && occurrenceNode === node && node.region === undefined &&
+    const keptEntry: KeptNode | undefined = keepable && occurrenceNode === node && node.region === undefined &&
         (schema === undefined ? failure.length === 0 && declared === undefined && definitionId === undefined
-          : elaborated !== undefined && (primitive || declared === schema || definitionId !== undefined))) {
-      keptNodes.set(node.id, {
-        node, view, schema: declared, missingTitle: input.missingNodeTitles?.get(node.type),
-        primitive: primitive ? { effective: resolvePrimitive(input.graphId, node, sourcePath) } : undefined,
-        definition: definitionId === undefined ? undefined : { shown: schema, failure, name: definitionName, uses: occurrences },
-        virtual, scene: sceneNode, rawPins: rawLayout.pins, asked, replaces, diagnostics: ownDiagnostics,
-        previewOutput: previewOutput === undefined ? undefined : { id: previewOutput.id, type: previewOutput.type },
-        problemPorts: problemPorts.get(node.id), countValues: countValues.get(node.id),
-        connected: connectedByNode.get(node.id), wireless: wirelessByNode.get(node.id),
-        presentation: [input.editorControls?.[node.id], input.fieldStatus?.[node.id], input.buttonNoticeHeights?.[node.id]],
-      })
+          : elaborated !== undefined && (primitive || declared === schema || definitionId !== undefined))
+      ? {
+          node, view, schema: declared, missingTitle: input.missingNodeTitles?.get(node.type),
+          primitive: primitive ? { effective: resolvePrimitive(input.graphId, node, sourcePath) } : undefined,
+          definition: definitionId === undefined ? undefined : { shown: schema, failure, name: definitionName, uses: occurrences },
+          virtual, scene: sceneNode, rawPins: rawLayout.pins, asked, replaces, diagnostics: ownDiagnostics,
+          previewOutput: previewOutput === undefined ? undefined : { id: previewOutput.id, type: previewOutput.type },
+          problemPorts: problemPorts.get(node.id), countValues: countValues.get(node.id),
+          connected: connectedByNode.get(node.id), wireless: wirelessByNode.get(node.id),
+          presentation: [input.editorControls?.[node.id], input.fieldStatus?.[node.id], input.buttonNoticeHeights?.[node.id]],
+        }
+      : undefined
+    return { sceneNode, keptEntry }
+  }
+
+  let dirtyNodes: Set<string> | undefined
+  let dirtyGroups: Set<number> | undefined
+  let nextUnkeptNodeIds: Set<string> | undefined
+  let nextExternalReadNodeIds: Set<string> | undefined
+  let nextWiredReadNodeIds: Set<string> | undefined
+  let nextMissingSchemaNodeIds: Set<string> | undefined
+  let nextDiagnosticNodeIds: Set<string> | undefined
+
+  if (canBlockReuse) {
+    dirtyNodes = new Set<string>()
+    for (const id of priorBlock!.unkeptNodeIds) dirtyNodes.add(id)
+    for (const id of changedDefNodeIds) dirtyNodes.add(id)
+    for (const id of changedViewNodeIds) dirtyNodes.add(id)
+    for (const id of solveKeep?.solvedAgain ?? []) if (Object.hasOwn(def.nodes, id)) dirtyNodes.add(id)
+    for (const id of priorBlock!.problemPortNodeIds) {
+      if (!sameMembers(prior!.nodes.get(id)?.problemPorts, problemPorts.get(id))) dirtyNodes.add(id)
     }
-    nodes.push(sceneNode)
-    byId.set(node.id, sceneNode)
+    for (const [id, ports] of problemPorts) {
+      if (Object.hasOwn(def.nodes, id) && !sameMembers(prior!.nodes.get(id)?.problemPorts, ports)) dirtyNodes.add(id)
+    }
+    if (prior!.document.graphs !== input.document.graphs) {
+      for (const id of nextPrimitiveNodeIds!) {
+        if (dirtyNodes.has(id)) continue
+        const kept = prior!.nodes.get(id)
+        if (kept?.primitive === undefined || !structuralEqual(kept.primitive.effective, resolvePrimitive(input.graphId, def.nodes[id]!, sourcePath))) {
+          dirtyNodes.add(id)
+        }
+      }
+    }
+    if (prior!.document.graphs !== input.document.graphs || prior!.document.root !== input.document.root) {
+      for (const id of nextSubgraphNodeIds ?? priorBlock!.subgraphNodeIds) {
+        if (dirtyNodes.has(id)) continue
+        const kept = prior!.nodes.get(id)
+        const node: NodeData = def.nodes[id]!
+        const defId = subgraphDefIdOf(node.type)!
+        if (kept?.definition === undefined ||
+            kept.definition.shown !== resolveNode.displayOf(input.graphId, node, sourcePath) ||
+            !structuralEqual(kept.definition.failure, resolveNode.failureOf(input.graphId, node, sourcePath)) ||
+            kept.definition.name !== input.document.graphs[defId]?.name ||
+            kept.definition.uses !== (subgraphCounts.get(defId) ?? 0)) {
+          dirtyNodes.add(id)
+        }
+      }
+    }
+    for (const id of nextVirtualNodeIds ?? priorBlock!.virtualNodeIds) {
+      const rendered = input.renderVirtualNode?.(def.nodes[id]!)
+      if (!dirtyNodes.has(id)) {
+        const kept = prior!.nodes.get(id)
+        if (kept === undefined || !structuralEqual(kept.virtual, rendered)) dirtyNodes.add(id)
+      }
+    }
+    for (const id of priorBlock!.externalReadNodeIds) {
+      const kept = prior!.nodes.get(id)
+      if (kept === undefined) { dirtyNodes.add(id); continue }
+      for (const read of kept.asked.reads) {
+        if (WIRED_READS.has(read.name)) continue
+        const stands = read.name === 'inputFacts' && input.inputFactsStand?.(scenePlace(input), id, read.args[0] as string, read.answer) === true
+          ? true
+          : structuralEqual(read.answer, heldAnswer(live, id, read.name, read.args))
+        if (!stands) dirtyNodes.add(id)
+      }
+    }
+    for (const id of priorBlock!.missingSchemaNodeIds) {
+      if (dirtyNodes.has(id)) continue
+      const kept = prior!.nodes.get(id)
+      if (kept === undefined || kept.missingTitle !== input.missingNodeTitles?.get(def.nodes[id]!.type)) dirtyNodes.add(id)
+    }
+    for (const [prevMap, currMap] of [
+      [priorBlock!.editorControls, input.editorControls],
+      [priorBlock!.fieldStatus, input.fieldStatus],
+      [priorBlock!.buttonNoticeHeights, input.buttonNoticeHeights],
+    ] as const) {
+      if (prevMap === currMap) continue
+      for (const id of new Set([...Object.keys(prevMap ?? {}), ...Object.keys(currMap ?? {})])) {
+        if (Object.hasOwn(def.nodes, id) && !structuralEqual(prevMap?.[id], currMap?.[id])) dirtyNodes.add(id)
+      }
+    }
+    if ((activeListCountNodes?.size ?? 0) > 0) {
+      for (const id of activeListCountNodes!) {
+        if (!dirtyNodes.has(id) && !structuralEqual(prior!.nodes.get(id)?.countValues, countValues.get(id))) dirtyNodes.add(id)
+      }
+    }
+
+    dirtyGroups = new Set<number>()
+    for (const id of dirtyNodes) {
+      const g = wireGroupsForReuse!.groupOf.get(id)
+      if (g !== undefined) dirtyGroups.add(g)
+    }
+    if (dirtyGroups.size > 0 && priorBlock!.wiredReadNodeIds.size > 0) {
+      for (const id of priorBlock!.wiredReadNodeIds) {
+        const g = wireGroupsForReuse!.groupOf.get(id)
+        if (g !== undefined && dirtyGroups.has(g)) dirtyNodes.add(id)
+      }
+    }
+
+    if (dirtyNodes.size === 0) {
+      nodes = priorBlock!.sceneNodes as SceneNode[]
+      keptNodes = prior!.nodes
+    } else {
+      nodes = priorBlock!.sceneNodes.slice()
+      const nextKept = new Map(prior!.nodes)
+      for (const id of dirtyNodes) {
+        const node: NodeData = def.nodes[id]!
+        const pos = viewNodes[id]!.position!
+        const { sceneNode, keptEntry } = buildOrKeepNode(node, pos, false)
+        nodes[priorBlock!.nodeIndexById.get(id)!] = sceneNode
+        if (keptEntry === undefined) nextKept.delete(id)
+        else nextKept.set(id, keptEntry)
+
+        const isUnkept = keptEntry === undefined || keptEntry.asked.far
+        if (isUnkept !== priorBlock!.unkeptNodeIds.has(id)) {
+          nextUnkeptNodeIds ??= new Set(priorBlock!.unkeptNodeIds)
+          if (isUnkept) nextUnkeptNodeIds.add(id); else nextUnkeptNodeIds.delete(id)
+        }
+        const hasExt = keptEntry !== undefined && keptEntry.asked.reads.some((r) => !WIRED_READS.has(r.name))
+        if (hasExt !== priorBlock!.externalReadNodeIds.has(id)) {
+          nextExternalReadNodeIds ??= new Set(priorBlock!.externalReadNodeIds)
+          if (hasExt) nextExternalReadNodeIds.add(id); else nextExternalReadNodeIds.delete(id)
+        }
+        const hasWired = keptEntry !== undefined && keptEntry.asked.reads.some((r) => WIRED_READS.has(r.name))
+        if (hasWired !== priorBlock!.wiredReadNodeIds.has(id)) {
+          nextWiredReadNodeIds ??= new Set(priorBlock!.wiredReadNodeIds)
+          if (hasWired) nextWiredReadNodeIds.add(id); else nextWiredReadNodeIds.delete(id)
+        }
+        const isMissing = keptEntry !== undefined && keptEntry.schema === undefined
+        if (isMissing !== priorBlock!.missingSchemaNodeIds.has(id)) {
+          nextMissingSchemaNodeIds ??= new Set(priorBlock!.missingSchemaNodeIds)
+          if (isMissing) nextMissingSchemaNodeIds.add(id); else nextMissingSchemaNodeIds.delete(id)
+        }
+        const hasDiag = (keptEntry?.diagnostics.length ?? ownDiagnostics.length) > 0
+        if (hasDiag !== priorBlock!.diagnosticNodeIds.has(id)) {
+          nextDiagnosticNodeIds ??= new Set(priorBlock!.diagnosticNodeIds)
+          if (hasDiag) nextDiagnosticNodeIds.add(id); else nextDiagnosticNodeIds.delete(id)
+        }
+        if (!hasDiag && keptEntry === undefined && ownDiagnostics.length > 0) {
+          // Handled below via temporary unkept diagnostics map if needed.
+        }
+      }
+      keptNodes = nextKept
+    }
+  } else {
+    const mutableKept = keptNodes as Map<string, KeptNode> | undefined
+    for (const node of Object.values(def.nodes)) {
+      const view = viewNodes[node.id]
+      const pos = view?.position ?? { x: canvasPaintTokens.scene.nodeFallbackX, y: (fallbackY += canvasPaintTokens.scene.nodeFallbackStepY) }
+      const { sceneNode, keptEntry } = buildOrKeepNode(node, pos, true)
+      if (mutableKept !== undefined && keptEntry !== undefined) mutableKept.set(node.id, keptEntry)
+      nodes.push(sceneNode)
+      byId.set(node.id, sceneNode)
+    }
   }
 
   // The subgraph node the editor came in through, and the graph it sits in.
@@ -2002,12 +2773,19 @@ function buildSceneWithPrimitives(
   const viewReroutes = { ...graphView?.reroutes,
     ...(input.occurrence === undefined ? {} : input.document.view.occurrenceReroutes?.[occurrenceKey(input.occurrence.owner)]),
   }
-  const reroutes: SceneReroute[] = []
+  let reroutes: SceneReroute[] = []
   const rerouteById = new Map<string, SceneReroute>()
+  const rerouteSlotById: ReadonlyMap<string, number> | undefined = canBlockReuse ? priorBlock!.rerouteSlotById : undefined
+  const rerouteOf = (id: string): SceneReroute | undefined => {
+    const direct = rerouteById.get(id)
+    if (direct !== undefined) return direct
+    const slot = rerouteSlotById?.get(id)
+    return slot === undefined ? undefined : reroutes[slot]
+  }
   let rerouteFallbackY = 0
   const outputType = (ref: PortRef): TypeExpr | undefined => {
     if (ref.node === DINKSTER_REGION_PSEUDO_NODE && ref.port === 'index') return { kind: 'concrete', name: 'INT' }
-    const producer = byId.get(ref.node)
+    const producer = nodeById(ref.node)
     const key = ref.port
     // Real output only: a widget tap shares its input's port id on the 'out'
     // side, so an unguarded lookup would color off the widget row.
@@ -2015,7 +2793,7 @@ function buildSceneWithPrimitives(
     return pin?.type
   }
   const widgetTapType = (nodeId: string, inputId: string): TypeExpr | undefined => {
-    const node = byId.get(nodeId)
+    const node = nodeById(nodeId)
     const pin = node?.layout.pins.find((p) => p.widgetTap === true && p.address.port === inputId)
     return pin?.type
   }
@@ -2048,7 +2826,7 @@ function buildSceneWithPrimitives(
     const type = tracedType(from)
     return type === undefined ? undefined : canonicalTypeIdOf(type)
   }
-  const countReroutes = buildRerouteIndex(effectiveGraph)
+  const countReroutes = effectiveGraph === rerouteGraph ? rerouteIndex : buildRerouteIndex(effectiveGraph)
   const tracedListCountFact = (from: LinkEndpoint): ListCountFact | undefined => {
     if (isWidgetTapRef(from)) {
       const count = solvedTypes.listCountFactOf(from.node, 'input', from.tap)
@@ -2066,7 +2844,7 @@ function buildSceneWithPrimitives(
     return combineListCountFacts(counts)
   }
   const bypassInput = (ref: PortRef, consumerType?: TypeExpr) => {
-    const node = byId.get(ref.node)
+    const node = nodeById(ref.node)
     const elab = node?.elaborated
     if (node?.node.mode !== 'bypassed' || elab === undefined) return undefined
     const outputs = elabOutputsOf(elab).filter((output) => output.wireable !== false)
@@ -2081,7 +2859,7 @@ function buildSceneWithPrimitives(
     return matchBypassInput({ index, type: consumerType ?? output.spec.type }, candidates)?.driver
   }
   const passedOn = (ref: PortRef, consumerType?: TypeExpr): LinkEndpoint | undefined => {
-    const node = byId.get(ref.node)
+    const node = nodeById(ref.node)
     const elab = node?.elaborated
     if (node === undefined || elab === undefined || node.node.mode === 'muted') return undefined
     if (node.node.mode === 'bypassed') return bypassInput(ref, consumerType)?.from
@@ -2111,7 +2889,7 @@ function buildSceneWithPrimitives(
   const tracedMaybeAbsent = (from: LinkEndpoint, consumerType?: TypeExpr): boolean => {
     for (const t of tracedProducers(from, consumerType)) {
       if (t.kind !== 'output') continue
-      const producer = byId.get(t.ref.node)
+      const producer = nodeById(t.ref.node)
       const key = t.ref.port
       if (producer?.layout.pins.some((p) => p.direction === 'out' && p.portId === key && p.maybeAbsent === true)) return true
     }
@@ -2123,42 +2901,20 @@ function buildSceneWithPrimitives(
    */
   const tracedSourceMuted = (from: LinkEndpoint, consumerType?: TypeExpr): boolean => {
     const traces = tracedProducers(from, consumerType)
-    return traces.length > 0 && traces.every((t) => t.kind === 'output' && byId.get(t.ref.node)?.node.mode === 'muted')
-  }
-  for (const reroute of Object.values(rerouteGraph.reroutes)) {
-    const pos = viewReroutes[reroute.id]?.position ?? { x: 0, y: (rerouteFallbackY += canvasPaintTokens.scene.rerouteFallbackStepY) }
-    const typeName = tracedTypeName({ reroute: reroute.id })
-    const sources = traceEndpointAll(rerouteGraph, { reroute: reroute.id }, rerouteIndex)
-    const dimmed = sources.length > 0 && sources.every((source) => {
-      if (source.kind === 'tapValue') return byId.get(source.node)?.layout.pins.some((pin) =>
-        pin.widgetTap === true && pin.address.port === source.input && pin.kept !== undefined) === true
-      if (source.kind === 'output') return byId.get(source.ref.node)?.layout.pins.some((pin) =>
-        pin.direction === 'out' && pin.widgetTap !== true && pin.portId === source.ref.port && pin.kept !== undefined) === true
-      return false
-    })
-    const sceneReroute: SceneReroute = {
-      id: reroute.id,
-      ...(localReroutes?.[reroute.id] === undefined ? {} : { occurrenceOwner: input.occurrence!.owner }),
-      x: pos.x,
-      y: pos.y,
-      ...(typeName !== undefined ? { typeName } : {}),
-      ...(dimmed ? { dimmed: true as const } : {}),
-    }
-    reroutes.push(sceneReroute)
-    rerouteById.set(reroute.id, sceneReroute)
+    return traces.length > 0 && traces.every((t) => t.kind === 'output' && nodeById(t.ref.node)?.node.mode === 'muted')
   }
 
   // A link end's anchor point: pin center for ports, dot center for reroutes.
   const endPoint = (end: LinkEndpoint, direction: 'in' | 'out'): { x: number; y: number; end: SceneLinkEnd; type?: TypeExpr; kept?: true } | undefined => {
     if (isRerouteRef(end)) {
-      const r = rerouteById.get(end.reroute)
+      const r = rerouteOf(end.reroute)
       const type = tracedType(end)
       return r ? { x: r.x, y: r.y, end: { kind: 'reroute', reroute: r.id },
         ...(type === undefined ? {} : { type }), ...(r.dimmed ? { kept: true as const } : {}),
       } : undefined
     }
     if (isWidgetTapRef(end)) {
-      const node = byId.get(end.node)
+      const node = nodeById(end.node)
       const pin = node?.layout.pins.find((p) => p.widgetTap === true && p.address.port === end.tap)
       return node && pin ? {
         x: node.x + node.layout.width,
@@ -2168,7 +2924,7 @@ function buildSceneWithPrimitives(
         ...(pin.kept !== undefined ? { kept: true as const } : {}),
       } : undefined
     }
-    const node = byId.get(end.node)
+    const node = nodeById(end.node)
     const key = end.port
     // Real port only: a widget tap shares its input's port id on the 'out'
     // side, so an unguarded lookup would anchor the noodle on the widget row
@@ -2188,8 +2944,7 @@ function buildSceneWithPrimitives(
     }
   }
 
-  const links: SceneLink[] = []
-  let connections: {
+  type ConnectionSpec = {
     id: string
     from: LinkEndpoint
     to: LinkEndpoint
@@ -2200,69 +2955,47 @@ function buildSceneWithPrimitives(
     diagnostics?: readonly Diagnostic[]
     effectiveIdentity?: EffectiveLinkIdentity
     hidden?: true
-  }[] = [
-    ...(effective?.links ?? Object.values(def.links).map((link) => ({
-      identity: { kind: 'definition' as const, graphId: def.id, linkId: link.id },
-      from: { endpoint: link.from },
-      to: { endpoint: link.to },
-    }))).map((link) => {
-      const identity = link.identity
-      const id = effectiveSceneId(identity)
-      const solverId = solverLinkId.get(identity) ?? (identity.kind === 'definition' ? identity.linkId : undefined)
+  }
+  const connectionForSlot = (slotDef: KeptLinkSlot): ConnectionSpec => {
+    if (slotDef.kind === 'link') {
+      const link = slotDef.link
+      const id = link.id
       return {
-      id,
-      from: link.from.endpoint,
-      to: link.to.endpoint,
-      mismatch: solverId !== undefined && solvedTypes.linkVerdicts.get(solverId) === 'mismatch',
-      inactive: isPortEndpoint(link.to.endpoint) && solvedTypes.inputIsInactive(link.to.endpoint.node, link.to.endpoint.port),
-      diagnostics: solverDiagnostics.filter((diagnostic) =>
-        diagnostic.anchor?.link === id ||
+        id,
+        from: link.from,
+        to: link.to,
+        mismatch: solvedTypes.linkVerdicts.get(link.id) === 'mismatch',
+        inactive: isPortEndpoint(link.to) && solvedTypes.inputIsInactive(link.to.node, link.to.port),
+        diagnostics: linkDiagnostics.get(id) ?? [],
+      }
+    }
+    const { net, sinkIndex } = slotDef
+    const sink = net.sinks[sinkIndex]!
+    return {
+      id: netDeliveryLinkId(net.id, sinkIndex),
+      from: net.source,
+      to: sink,
+      netId: net.id,
+      netName: net.name,
+      ...(collapsedNets.has(net.id) ? { hidden: true as const } : {}),
+      mismatch: solvedTypes.netSinkVerdicts.get(netSinkKey(net.id, sinkIndex)) === 'mismatch',
+      inactive: solvedTypes.inputIsInactive(sink.node, sink.port),
+      diagnostics: solvedTypes.diagnostics.filter((diagnostic) =>
+        diagnostic.anchor?.net === net.id ||
+        diagnostic.anchor?.port !== undefined && samePortRef(diagnostic.anchor.port, sink) ||
         diagnostic.code === 'solve.varConflict' &&
           Array.isArray(diagnostic.data?.['edges']) &&
-          diagnostic.data['edges'].includes(`link '${id}'`),
+          diagnostic.data['edges'].includes(`net '${net.id}' sink ${sinkIndex}`),
       ),
-      ...(occurrenceOwnedIdentity(identity) ? { effectiveIdentity: identity } : {}),
-      ...(identity.kind === 'definitionNetSink'
-        ? {
-            netId: identity.netId,
-            ...(def.nets[identity.netId]?.name !== undefined ? { netName: def.nets[identity.netId]!.name } : {}),
-            ...(collapsedNets.has(identity.netId) ? { hidden: true as const } : {}),
-          }
-        : {}),
-    }}),
-    // Named nets are always scene links; a collapsed net's links carry
-    // `hidden` (endpoint tags render instead of noodles) so connectivity
-    // consumers treat the sink exactly like a link-driven input.
-    ...(effective === undefined ? Object.values(def.nets) : [])
-      .flatMap((net) =>
-        net.sinks.map((sink, i) => ({
-          id: netDeliveryLinkId(net.id, i),
-          from: net.source,
-          to: sink,
-          netId: net.id,
-          netName: net.name,
-          ...(collapsedNets.has(net.id) ? { hidden: true as const } : {}),
-          mismatch: solvedTypes.netSinkVerdicts.get(netSinkKey(net.id, i)) === 'mismatch',
-          inactive: solvedTypes.inputIsInactive(sink.node, sink.port),
-          diagnostics: solvedTypes.diagnostics.filter((diagnostic) =>
-            diagnostic.anchor?.net === net.id ||
-            diagnostic.anchor?.port !== undefined && samePortRef(diagnostic.anchor.port, sink) ||
-            diagnostic.code === 'solve.varConflict' &&
-              Array.isArray(diagnostic.data?.['edges']) &&
-              diagnostic.data['edges'].includes(`net '${net.id}' sink ${i}`),
-          ),
-        })),
-      ),
-  ]
-  // An output span disconnect removes the source of its parent delivery,
-  // not the shared declaration. Do not leave that delivery as a hit target.
-  connections = connections.filter((connection) => {
-    if (sourcePath === undefined || !isPortEndpoint(connection.from)) return true
+    }
+  }
+  const isSuppressedConnection = (connection: ConnectionSpec): boolean => {
+    if (sourcePath === undefined || !isPortEndpoint(connection.from)) return false
     const owner = { instancePath: sourcePath, node: connection.from.node }
     const topology = input.document.occurrenceTopologies?.[occurrenceKey(owner)]
-    if (topology === undefined) return true
+    if (topology === undefined) return false
     const body = input.document.graphs[topology.bodyGraph]
-    return !topology.suppressedDeliveries?.some((entry) => {
+    return topology.suppressedDeliveries?.some((entry) => {
       if (entry.kind !== 'projectedLeg') return false
       const delivery = entry.delivery
       const leg = entry.route.at(-1)
@@ -2271,21 +3004,12 @@ function buildSceneWithPrimitives(
           : delivery.netId === connection.netId && isPortEndpoint(connection.to) && samePortRef(delivery.to, connection.to)) &&
         leg !== undefined && leg.graph === body?.id && boundaryItems(body?.boundary, 'outputs').some((item) =>
           item.id === leg.boundaryId && boundaryBindingKey(item.binds) === boundaryBindingKey(leg.binding))
-    })
-  })
+    }) === true
+  }
   const endpointKey = (end: LinkEndpoint): string => isRerouteRef(end)
     ? `reroute:${end.reroute}`
     : isPortEndpoint(end) ? `port:${portRefKey(end)}` : `tap:${end.node}:${end.tap}`
   const successors = new Map<string, LinkEndpoint[]>()
-  for (const c of connections) {
-    const key = endpointKey(c.from)
-    const next = successors.get(key) ?? []
-    next.push(c.to)
-    successors.set(key, next)
-  }
-  // A shared segment uses each final consumer's declared type, not the
-  // solved type of the junction. Bypass inputs count only for routes that
-  // actually select them. A cycle contributes no additional consumers.
   const consumerTypes = (end: LinkEndpoint, path = new Set<string>()): (TypeExpr | undefined)[] => {
     const key = endpointKey(end)
     if (path.has(key)) return []
@@ -2294,7 +3018,7 @@ function buildSceneWithPrimitives(
       return (successors.get(key) ?? []).flatMap((to) => consumerTypes(to, nextPath))
     }
     if (!isPortEndpoint(end)) return []
-    const node = byId.get(end.node)
+    const node = nodeById(end.node)
     const elab = node?.elaborated
     if (node === undefined || elab === undefined) return []
     if (node.node.mode !== 'bypassed') {
@@ -2306,25 +3030,40 @@ function buildSceneWithPrimitives(
         consumerTypes(to, nextPath).filter((type) => bypassInput(ref, type)?.input.address.port === end.port))
     })
   }
-  for (const [index, reroute] of reroutes.entries()) {
-    const end = { reroute: asRerouteId(reroute.id) }
-    const types = consumerTypes(end)
-    if (types.length === 0) types.push(undefined)
-    if (types.every((type) => tracedSourceMuted(end, type))) {
-      const muted: SceneReroute = { ...reroute, sourceMuted: true }
-      reroutes[index] = muted
-      rerouteById.set(reroute.id, muted)
+  const buildBaseReroute = (reroute: import('@dinkster/core').RerouteData, pos: { readonly x: number; readonly y: number }): SceneReroute => {
+    const typeName = tracedTypeName({ reroute: reroute.id })
+    const sources = traceEndpointAll(rerouteGraph, { reroute: reroute.id }, rerouteIndex)
+    const dimmed = sources.length > 0 && sources.every((source) => {
+      if (source.kind === 'tapValue') return nodeById(source.node)?.layout.pins.some((pin) =>
+        pin.widgetTap === true && pin.address.port === source.input && pin.kept !== undefined) === true
+      if (source.kind === 'output') return nodeById(source.ref.node)?.layout.pins.some((pin) =>
+        pin.direction === 'out' && pin.widgetTap !== true && pin.portId === source.ref.port && pin.kept !== undefined) === true
+      return false
+    })
+    return {
+      id: reroute.id,
+      ...(localReroutes?.[reroute.id] === undefined ? {} : { occurrenceOwner: input.occurrence!.owner }),
+      x: pos.x,
+      y: pos.y,
+      ...(typeName !== undefined ? { typeName } : {}),
+      ...(dimmed ? { dimmed: true as const } : {}),
     }
   }
-  for (const c of connections) {
+  const withRerouteMuted = (sceneReroute: SceneReroute): SceneReroute => {
+    const end = { reroute: asRerouteId(sceneReroute.id) }
+    const types = consumerTypes(end)
+    if (types.length === 0) types.push(undefined)
+    return types.every((type) => tracedSourceMuted(end, type)) ? { ...sceneReroute, sourceMuted: true } : sceneReroute
+  }
+  const buildSceneLink = (c: ConnectionSpec): SceneLink | undefined => {
     const from = endPoint(c.from, 'out')
     const to = endPoint(c.to, 'in')
-    if (!from || !to) continue
+    if (!from || !to) return undefined
     const typeName = tracedTypeName(c.from)
     const listCountFact = tracedListCountFact(c.from)
     const types = consumerTypes(c.to)
     if (types.length === 0) types.push(undefined)
-    links.push({
+    return {
       id: c.id,
       from: from.end,
       to: to.end,
@@ -2352,61 +3091,447 @@ function buildSceneWithPrimitives(
       } : {}),
       ...(c.hidden === true ? { hidden: true as const } : {}),
       ...(c.effectiveIdentity !== undefined ? { effectiveIdentity: c.effectiveIdentity } : {}),
-    })
+    }
+  }
+  const buildNetStubs = (currentLinks: readonly SceneLink[]): SceneNetStub[] => {
+    const built: SceneNetStub[] = []
+    if (Object.keys(def.nets).length === 0) return built
+    const mismatchedNetSinks = new Map(
+      currentLinks.filter((link) => link.netId !== undefined && link.mismatch === true).map((link) => [link.id, link.mismatchKind!]),
+    )
+    for (const net of Object.values(def.nets)) {
+      const sinkMismatches = net.sinks.map((_, i) =>
+        mismatchedNetSinks.get(netDeliveryLinkId(net.id, i)),
+      )
+      const push = (role: 'source' | 'sink', ref: PortRef, mismatchKind: 'error' | 'warning' | undefined): void => {
+        const node = nodeById(ref.node)
+        if (!node) return
+        const direction = role === 'source' ? 'out' : 'in'
+        const key = ref.port
+        // Real port only (nets never source from widget taps; see pin lookup
+        // guards elsewhere for the same-id tap/output collision).
+        const pin = node.layout.pins.find((p) => p.direction === direction && p.portId === key && p.widgetTap !== true)
+        if (!pin) return
+        const pinX = role === 'source' ? node.x + node.layout.width : node.x
+        const pinY = node.y + pin.y
+        const width = measure(net.name, 'label') + NET_STUB_PAD_X * 2
+        const authored = authoredNetViews.find((view) =>
+          view.netId === net.id && view.role === role &&
+          (role === 'source' || (view.role === 'sink' && samePortRef(view.to, ref))),
+        )
+        const fallbackX = role === 'source' ? pinX + NET_STUB_GAP : pinX - NET_STUB_GAP - width
+        const fallbackY = pinY - NET_STUB_HEIGHT / 2
+        // Offset geometry anchors to the node's top-left, so the tag keeps its
+        // user-chosen offset across node moves; absolute geometry renders as-is.
+        const geometry = authored?.geometry
+        built.push({
+          id: netStubId(net.id, role, ref),
+          netId: net.id,
+          name: net.name,
+          role,
+          ...(mismatchKind === undefined ? {} : { mismatch: true as const, mismatchKind }),
+          nodeId: ref.node,
+          portId: ref.port,
+          pinX,
+          pinY,
+          x: geometry === undefined ? fallbackX : geometry.kind === 'offset' ? node.x + geometry.x : geometry.x,
+          y: geometry === undefined ? fallbackY : geometry.kind === 'offset' ? node.y + geometry.y : geometry.y,
+          width,
+          height: NET_STUB_HEIGHT,
+          ...(authored === undefined ? {} : { authored: true as const }),
+          ...(geometry?.kind === 'absolute' ? { authoredAbsolute: true as const } : {}),
+          ...(canonicalTypeIdOf(pin.type) !== undefined ? { typeName: canonicalTypeIdOf(pin.type)! } : {}),
+        })
+      }
+      push('source', net.source, sinkMismatches.includes('error') ? 'error' : sinkMismatches.includes('warning') ? 'warning' : undefined)
+      for (const [i, sink] of net.sinks.entries()) push('sink', sink, sinkMismatches[i]!)
+    }
+    return built
   }
 
-  // Named nets expose one authorable Set view at the source and one Get view
-  // per sink. collapsedNets controls noodles only; the endpoint views remain.
-  const netStubs: SceneNetStub[] = []
-  const mismatchedNetSinks = new Map(
-    links.filter((link) => link.netId !== undefined && link.mismatch === true).map((link) => [link.id, link.mismatchKind!]),
-  )
-  for (const net of Object.values(def.nets)) {
-    const sinkMismatches = net.sinks.map((_, i) =>
-      mismatchedNetSinks.get(netDeliveryLinkId(net.id, i)),
-    )
-    const push = (role: 'source' | 'sink', ref: PortRef, mismatchKind: 'error' | 'warning' | undefined): void => {
-      const node = byId.get(ref.node)
-      if (!node) return
-      const direction = role === 'source' ? 'out' : 'in'
-      const key = ref.port
-      // Real port only (nets never source from widget taps; see pin lookup
-      // guards elsewhere for the same-id tap/output collision).
-      const pin = node.layout.pins.find((p) => p.direction === direction && p.portId === key && p.widgetTap !== true)
-      if (!pin) return
-      const pinX = role === 'source' ? node.x + node.layout.width : node.x
-      const pinY = node.y + pin.y
-      const width = measure(net.name, 'label') + NET_STUB_PAD_X * 2
-      const authored = authoredNetViews.find((view) =>
-        view.netId === net.id && view.role === role &&
-        (role === 'source' || (view.role === 'sink' && samePortRef(view.to, ref))),
-      )
-      const fallbackX = role === 'source' ? pinX + NET_STUB_GAP : pinX - NET_STUB_GAP - width
-      const fallbackY = pinY - NET_STUB_HEIGHT / 2
-      // Offset geometry anchors to the node's top-left, so the tag keeps its
-      // user-chosen offset across node moves; absolute geometry renders as-is.
-      const geometry = authored?.geometry
-      netStubs.push({
-        id: netStubId(net.id, role, ref),
-        netId: net.id,
-        name: net.name,
-        role,
-        ...(mismatchKind === undefined ? {} : { mismatch: true as const, mismatchKind }),
-        nodeId: ref.node,
-        portId: ref.port,
-        pinX,
-        pinY,
-        x: geometry === undefined ? fallbackX : geometry.kind === 'offset' ? node.x + geometry.x : geometry.x,
-        y: geometry === undefined ? fallbackY : geometry.kind === 'offset' ? node.y + geometry.y : geometry.y,
-        width,
-        height: NET_STUB_HEIGHT,
-        ...(authored === undefined ? {} : { authored: true as const }),
-        ...(geometry?.kind === 'absolute' ? { authoredAbsolute: true as const } : {}),
-        ...(canonicalTypeIdOf(pin.type) !== undefined ? { typeName: canonicalTypeIdOf(pin.type)! } : {}),
-      })
+  let links: SceneLink[] = []
+  let connections: ConnectionSpec[] = []
+  let keptLinks: Map<string, KeptLink> | ReadonlyMap<string, KeptLink> | undefined = keepable ? new Map<string, KeptLink>() : undefined
+  let netStubs: SceneNetStub[] = []
+  let nextSlotLinks: readonly (SceneLink | undefined)[] | undefined
+  let nextHasMissingLinkSlot = false
+  let nextBlockOut: KeptGraphBlock | undefined
+
+  if (canBlockReuse) {
+    if (dirtyGroups!.size === 0) {
+      reroutes = priorBlock!.sceneReroutes as SceneReroute[]
+      links = priorBlock!.sceneLinks as SceneLink[]
+      keptLinks = prior!.links
+      netStubs = priorBlock!.sceneNetStubs as SceneNetStub[]
+      nextSlotLinks = priorBlock!.slotLinks
+      nextHasMissingLinkSlot = priorBlock!.hasMissingLinkSlot
+    } else {
+      const dirtyConnections = new Map<number, ConnectionSpec>()
+      for (const g of dirtyGroups!) {
+        for (const slotDef of priorBlock!.groupLinkSlots.get(g) ?? []) {
+          const conn = connectionForSlot(slotDef)
+          if (isSuppressedConnection(conn)) continue
+          dirtyConnections.set(slotDef.slot, conn)
+          const key = endpointKey(conn.from)
+          let next = successors.get(key)
+          if (next === undefined) successors.set(key, (next = []))
+          next.push(conn.to)
+        }
+      }
+      reroutes = priorBlock!.sceneReroutes.slice()
+      for (const g of dirtyGroups!) {
+        for (const rSlot of priorBlock!.groupRerouteSlots.get(g) ?? []) {
+          const pos = viewReroutes[rSlot.reroute.id]!.position!
+          reroutes[rSlot.slot] = withRerouteMuted(buildBaseReroute(rSlot.reroute, pos))
+        }
+      }
+      const mutableSlots = priorBlock!.slotLinks.slice()
+      const mutableKeptLinks = new Map(prior!.links)
+      let missingAdded = false
+      for (const g of dirtyGroups!) {
+        for (const slotDef of priorBlock!.groupLinkSlots.get(g) ?? []) {
+          const conn = dirtyConnections.get(slotDef.slot)
+          if (conn === undefined) {
+            const oldId = slotDef.kind === 'link' ? slotDef.link.id : netDeliveryLinkId(slotDef.net.id, slotDef.sinkIndex)
+            mutableSlots[slotDef.slot] = undefined
+            mutableKeptLinks.delete(oldId)
+            missingAdded = true
+            continue
+          }
+          const builtLink = buildSceneLink(conn)
+          mutableSlots[slotDef.slot] = builtLink
+          if (builtLink === undefined) {
+            mutableKeptLinks.delete(conn.id)
+            missingAdded = true
+          } else {
+            mutableKeptLinks.set(conn.id, { connection: conn, link: builtLink })
+          }
+        }
+      }
+      nextSlotLinks = mutableSlots
+      nextHasMissingLinkSlot = (priorBlock!.hasMissingLinkSlot || missingAdded)
+        ? mutableSlots.some((item) => item === undefined)
+        : false
+      links = nextHasMissingLinkSlot
+        ? mutableSlots.filter((item): item is SceneLink => item !== undefined)
+        : mutableSlots as SceneLink[]
+      keptLinks = mutableKeptLinks
+      netStubs = Object.keys(def.nets).length === 0 ? [] : buildNetStubs(links)
     }
-    push('source', net.source, sinkMismatches.includes('error') ? 'error' : sinkMismatches.includes('warning') ? 'warning' : undefined)
-    for (const [i, sink] of net.sinks.entries()) push('sink', sink, sinkMismatches[i]!)
+
+    const finalDiagnosticsSet = nextDiagnosticNodeIds ?? priorBlock!.diagnosticNodeIds
+    const unkeptSet = nextUnkeptNodeIds ?? priorBlock!.unkeptNodeIds
+    let sceneDiagnostics: readonly Diagnostic[]
+    if (dirtyNodes!.size === 0 && solverDiagnostics.length === 0 && priorBlock!.solverDiagnostics.length === 0) {
+      sceneDiagnostics = priorBlock!.sceneDiagnostics
+    } else if (dirtyNodes!.size === 0 && structuralEqual(solverDiagnostics, priorBlock!.solverDiagnostics)) {
+      sceneDiagnostics = priorBlock!.sceneDiagnostics
+    } else {
+      if (finalDiagnosticsSet.size > 0 || unkeptSet.size > 0) {
+        const candidates = [...new Set([...finalDiagnosticsSet, ...unkeptSet])]
+          .sort((a, b) => priorBlock!.nodeIndexById.get(a)! - priorBlock!.nodeIndexById.get(b)!)
+        for (const id of candidates) {
+          const kept = keptNodes!.get(id)
+          if (kept !== undefined) {
+            for (const d of kept.diagnostics) fieldDiagnostics.set(JSON.stringify(d), d)
+          } else if (Object.hasOwn(def.nodes, id)) {
+            buildOrKeepNode(def.nodes[id]!, viewNodes[id]!.position!, true)
+          }
+        }
+      }
+      sceneDiagnostics = [...solverDiagnostics, ...fieldDiagnostics.values()]
+    }
+
+    nextBlockOut = {
+      nodeIds: priorBlock!.nodeIds,
+      nodeIndexById: priorBlock!.nodeIndexById,
+      viewNodes,
+      collapsedNets,
+      authoredNetViews,
+      editorControls: input.editorControls,
+      fieldStatus: input.fieldStatus,
+      buttonNoticeHeights: input.buttonNoticeHeights,
+      connectedByNode,
+      wirelessByNode,
+      catalogSchemas: nextCatalogSchemas ?? priorBlock!.catalogSchemas,
+      subgraphCounts,
+      hasFallbackNodePosition: false,
+      hasFallbackReroutePosition: false,
+      unkeptNodeIds: unkeptSet,
+      primitiveNodeIds: nextPrimitiveNodeIds!,
+      primitiveNodeSet: nextPrimitiveNodeSet ?? priorBlock!.primitiveNodeSet,
+      subgraphNodeIds: nextSubgraphNodeIds ?? priorBlock!.subgraphNodeIds,
+      repeatNodeIds: nextRepeatNodeIds ?? priorBlock!.repeatNodeIds,
+      virtualNodeIds: nextVirtualNodeIds ?? priorBlock!.virtualNodeIds,
+      externalReadNodeIds: nextExternalReadNodeIds ?? priorBlock!.externalReadNodeIds,
+      wiredReadNodeIds: nextWiredReadNodeIds ?? priorBlock!.wiredReadNodeIds,
+      missingSchemaNodeIds: nextMissingSchemaNodeIds ?? priorBlock!.missingSchemaNodeIds,
+      listCountNodeIds: activeListCountNodes!,
+      problemPortNodeIds: problemPorts.size === 0 && priorBlock!.problemPortNodeIds.size === 0
+        ? priorBlock!.problemPortNodeIds : new Set(problemPorts.keys()),
+      diagnosticNodeIds: finalDiagnosticsSet,
+      sceneNodes: nodes,
+      linkDefinitions: priorBlock!.linkDefinitions,
+      groupLinkSlots: priorBlock!.groupLinkSlots,
+      slotLinks: nextSlotLinks,
+      hasMissingLinkSlot: nextHasMissingLinkSlot,
+      sceneLinks: links,
+      rerouteSlotById: priorBlock!.rerouteSlotById,
+      groupRerouteSlots: priorBlock!.groupRerouteSlots,
+      sceneReroutes: reroutes,
+      sceneNetStubs: netStubs,
+      solverDiagnostics,
+      sceneDiagnostics,
+    }
+  } else {
+    for (const reroute of Object.values(rerouteGraph.reroutes)) {
+      const pos = viewReroutes[reroute.id]?.position ?? { x: 0, y: (rerouteFallbackY += canvasPaintTokens.scene.rerouteFallbackStepY) }
+      const sceneReroute = buildBaseReroute(reroute, pos)
+      reroutes.push(sceneReroute)
+      rerouteById.set(reroute.id, sceneReroute)
+    }
+    const rawConnections: ConnectionSpec[] = [
+      ...(effective?.links ?? Object.values(def.links).map((link) => ({
+        identity: { kind: 'definition' as const, graphId: def.id, linkId: link.id },
+        from: { endpoint: link.from },
+        to: { endpoint: link.to },
+      }))).map((link) => {
+        const identity = link.identity
+        const id = effectiveSceneId(identity)
+        const solverId = solverLinkId.get(identity) ?? (identity.kind === 'definition' ? identity.linkId : undefined)
+        return {
+          id,
+          from: link.from.endpoint,
+          to: link.to.endpoint,
+          mismatch: solverId !== undefined && solvedTypes.linkVerdicts.get(solverId) === 'mismatch',
+          inactive: isPortEndpoint(link.to.endpoint) && solvedTypes.inputIsInactive(link.to.endpoint.node, link.to.endpoint.port),
+          diagnostics: linkDiagnostics.get(id) ?? [],
+          ...(occurrenceOwnedIdentity(identity) ? { effectiveIdentity: identity } : {}),
+          ...(identity.kind === 'definitionNetSink'
+            ? {
+                netId: identity.netId,
+                ...(def.nets[identity.netId]?.name !== undefined ? { netName: def.nets[identity.netId]!.name } : {}),
+                ...(collapsedNets.has(identity.netId) ? { hidden: true as const } : {}),
+              }
+            : {}),
+        }
+      }),
+      // Named nets are always scene links; a collapsed net's links carry
+      // `hidden` (endpoint tags render instead of noodles) so connectivity
+      // consumers treat the sink exactly like a link-driven input.
+      ...(effective === undefined ? Object.values(def.nets) : [])
+        .flatMap((net) =>
+          net.sinks.map((sink, i) => ({
+            id: netDeliveryLinkId(net.id, i),
+            from: net.source,
+            to: sink,
+            netId: net.id,
+            netName: net.name,
+            ...(collapsedNets.has(net.id) ? { hidden: true as const } : {}),
+            mismatch: solvedTypes.netSinkVerdicts.get(netSinkKey(net.id, i)) === 'mismatch',
+            inactive: solvedTypes.inputIsInactive(sink.node, sink.port),
+            diagnostics: solvedTypes.diagnostics.filter((diagnostic) =>
+              diagnostic.anchor?.net === net.id ||
+              diagnostic.anchor?.port !== undefined && samePortRef(diagnostic.anchor.port, sink) ||
+              diagnostic.code === 'solve.varConflict' &&
+                Array.isArray(diagnostic.data?.['edges']) &&
+                diagnostic.data['edges'].includes(`net '${net.id}' sink ${i}`),
+            ),
+          })),
+        ),
+    ]
+    const suppressedIds = new Set<string>()
+    connections = rawConnections.filter((connection) => {
+      if (isSuppressedConnection(connection)) {
+        suppressedIds.add(connection.id)
+        return false
+      }
+      return true
+    })
+    for (const c of connections) {
+      const key = endpointKey(c.from)
+      let next = successors.get(key)
+      if (next === undefined) successors.set(key, (next = []))
+      next.push(c.to)
+    }
+    for (const [index, reroute] of reroutes.entries()) {
+      const muted = withRerouteMuted(reroute)
+      if (muted !== reroute) {
+        reroutes[index] = muted
+        rerouteById.set(reroute.id, muted)
+      }
+    }
+    // A wire's picture reads only its own group of wired nodes: the types the solve gave
+    // them, their pins and places, and the wires between them. While the graph's wiring
+    // and reroute points are unchanged and every node of its group is kept and was not
+    // solved again, the last picture's wire stands.
+    const mutableKeptLinks = keptLinks as Map<string, KeptLink> | undefined
+    const settledGroups = (() => {
+      if (prior === undefined || effective !== undefined || rewiredAll || rewired.size > 0 || solveKeep?.solvedAgain === undefined ||
+        prior.viewReroutes !== graphView?.reroutes) return undefined
+      const { groupOf } = wireGroupsOf(rerouteGraph)
+      const unsettled = new Set<number>()
+      for (const node of solveKeep.solvedAgain) {
+        const group = groupOf.get(node)
+        if (group !== undefined) unsettled.add(group)
+      }
+      for (const [id, node] of byId) {
+        if (prior.nodes.get(id)?.scene === node) continue
+        const group = groupOf.get(id)
+        if (group !== undefined) unsettled.add(group)
+      }
+      return { groupOf, unsettled }
+    })()
+    const builtByConnectionId = new Map<string, SceneLink>()
+    for (const c of connections) {
+      const node = isRerouteRef(c.from) ? isRerouteRef(c.to) ? undefined : c.to.node : c.from.node
+      const group = node === undefined ? undefined : settledGroups?.groupOf.get(node)
+      const before = group === undefined || settledGroups!.unsettled.has(group) ? undefined : prior!.links.get(c.id)
+      if (before !== undefined && structuralEqual(before.connection, c)) {
+        links.push(before.link)
+        mutableKeptLinks?.set(c.id, before)
+        builtByConnectionId.set(c.id, before.link)
+        continue
+      }
+      const link = buildSceneLink(c)
+      if (!link) continue
+      links.push(link)
+      mutableKeptLinks?.set(c.id, { connection: c, link })
+      builtByConnectionId.set(c.id, link)
+    }
+    netStubs = buildNetStubs(links)
+
+    if (keepable && def.boundary === undefined && effective === undefined) {
+      const wg = wireGroupsOf(rerouteGraph)
+      const groupOfLinkId = new Map<string, number>()
+      const groupOfRerouteId = new Map<string, number>()
+      for (let g = 0; g < wg.groups.length; g++) {
+        for (const l of wg.groups[g]!.links) groupOfLinkId.set(l.id, g)
+        for (const r of wg.groups[g]!.reroutes) groupOfRerouteId.set(r.id, g)
+      }
+      const nodeIds = Object.keys(def.nodes)
+      const idxById = new Map<string, number>()
+      const catalogSchemas = new Map<string, NodeSchema | undefined>()
+      const unkeptIds = new Set<string>()
+      const primIds: string[] = []
+      const primSet = new Set<string>()
+      const subIds = new Set<string>()
+      const repIds = new Set<string>()
+      const virtIds = new Set<string>()
+      const extReadIds = new Set<string>()
+      const wiredReadIds = new Set<string>()
+      const missingIds = new Set<string>()
+      const listCountIds = new Set<string>()
+      const diagIds = new Set<string>()
+      let hasFallbackNodePos = false
+      for (let i = 0; i < nodeIds.length; i++) {
+        const id = nodeIds[i]!
+        idxById.set(id, i)
+        const node: NodeData = def.nodes[id]!
+        if (viewNodes[id]?.position === undefined) hasFallbackNodePos = true
+        const isSub = subgraphDefIdOf(node.type) !== undefined
+        const declared = isSub ? undefined : input.resolve(node.type)
+        if (!isSub && !catalogSchemas.has(node.type)) catalogSchemas.set(node.type, declared)
+        if (declared !== undefined && primitiveOf(declared) !== undefined) {
+          primIds.push(id)
+          primSet.add(id)
+        }
+        if (isSub) subIds.add(id)
+        if (node.region !== undefined) repIds.add(id)
+        if (node.virtual === true) virtIds.add(id)
+        const resolvedForCounts = input.resolve(node.type)
+        if (resolvedForCounts !== undefined && inputsOf(resolvedForCounts).some((f) => f.listCountOf !== undefined)) listCountIds.add(id)
+        const kept = keptNodes!.get(id)
+        if (kept === undefined || kept.asked.far) unkeptIds.add(id)
+        if (kept !== undefined) {
+          if (kept.asked.reads.some((r) => !WIRED_READS.has(r.name))) extReadIds.add(id)
+          if (kept.asked.reads.some((r) => WIRED_READS.has(r.name))) wiredReadIds.add(id)
+          if (kept.schema === undefined) missingIds.add(id)
+          if (kept.diagnostics.length > 0) diagIds.add(id)
+        }
+      }
+      const hasFallbackReroutePos = Object.keys(def.reroutes).some((id) => viewReroutes[id]?.position === undefined)
+      const linkDefs: KeptLinkSlot[] = []
+      const grpLinkSlots = new Map<number, KeptLinkSlot[]>()
+      const sLinks: (SceneLink | undefined)[] = []
+      let hasMissing = false
+      const pushSlot = (entry: KeptLinkSlot, id: string): void => {
+        linkDefs.push(entry)
+        const built = suppressedIds.has(id) ? undefined : builtByConnectionId.get(id)
+        if (built === undefined) hasMissing = true
+        sLinks.push(built)
+        if (entry.group !== undefined) {
+          let list = grpLinkSlots.get(entry.group)
+          if (list === undefined) grpLinkSlots.set(entry.group, (list = []))
+          list.push(entry)
+        }
+      }
+      for (const link of Object.values(def.links)) {
+        const slot = linkDefs.length
+        pushSlot({ slot, group: groupOfLinkId.get(link.id), kind: 'link', link }, link.id)
+      }
+      for (const net of Object.values(def.nets)) {
+        const group = wg.groupOf.get(net.source.node)
+        for (let i = 0; i < net.sinks.length; i++) {
+          const slot = linkDefs.length
+          pushSlot({ slot, group, kind: 'net', net, sinkIndex: i }, netDeliveryLinkId(net.id, i))
+        }
+      }
+      const rSlotById = new Map<string, number>()
+      const grpRerouteSlots = new Map<number, KeptRerouteSlot[]>()
+      const rerouteValues = Object.values(rerouteGraph.reroutes)
+      for (let i = 0; i < rerouteValues.length; i++) {
+        const r = rerouteValues[i]!
+        rSlotById.set(r.id, i)
+        const group = groupOfRerouteId.get(r.id)
+        if (group !== undefined) {
+          let list = grpRerouteSlots.get(group)
+          if (list === undefined) grpRerouteSlots.set(group, (list = []))
+          list.push({ slot: i, group, reroute: r })
+        }
+      }
+      const sceneDiagnostics = [...solverDiagnostics, ...fieldDiagnostics.values()]
+      nextBlockOut = {
+        nodeIds,
+        nodeIndexById: idxById,
+        viewNodes,
+        collapsedNets,
+        authoredNetViews,
+        editorControls: input.editorControls,
+        fieldStatus: input.fieldStatus,
+        buttonNoticeHeights: input.buttonNoticeHeights,
+        connectedByNode,
+        wirelessByNode,
+        catalogSchemas,
+        subgraphCounts,
+        hasFallbackNodePosition: hasFallbackNodePos,
+        hasFallbackReroutePosition: hasFallbackReroutePos,
+        unkeptNodeIds: unkeptIds,
+        primitiveNodeIds: primIds,
+        primitiveNodeSet: primSet,
+        subgraphNodeIds: subIds,
+        repeatNodeIds: repIds,
+        virtualNodeIds: virtIds,
+        externalReadNodeIds: extReadIds,
+        wiredReadNodeIds: wiredReadIds,
+        missingSchemaNodeIds: missingIds,
+        listCountNodeIds: listCountIds,
+        problemPortNodeIds: new Set(problemPorts.keys()),
+        diagnosticNodeIds: diagIds,
+        sceneNodes: nodes,
+        linkDefinitions: linkDefs,
+        groupLinkSlots: grpLinkSlots,
+        slotLinks: sLinks,
+        hasMissingLinkSlot: hasMissing,
+        sceneLinks: links,
+        rerouteSlotById: rSlotById,
+        groupRerouteSlots: grpRerouteSlots,
+        sceneReroutes: reroutes,
+        sceneNetStubs: netStubs,
+        solverDiagnostics,
+        sceneDiagnostics,
+      }
+    }
   }
 
   // Groups: view rectangles passed through in map insertion order (stable
@@ -2415,6 +3540,7 @@ function buildSceneWithPrimitives(
   const groups: SceneGroup[] = Object.values(graphView?.groups ?? {}).map((g) => ({
     id: g.id,
     title: g.title,
+    ...(g.folded ? { folded: true } : {}),
     x: g.bounds.x,
     y: g.bounds.y,
     width: g.bounds.width,
@@ -2433,7 +3559,7 @@ function buildSceneWithPrimitives(
     const derivedInputs = derived ? inputsOf(derived) : []
     const derivedOutputs = derived ? outputsOf(derived) : []
     const enteringChoice = (port: string, type: TypeExpr | undefined): PinLayout['repeatChoice'] => {
-      if (ownerNode?.region?.kind !== 'repeat') return undefined
+      if (ownerNode?.region === undefined) return undefined
       const incoming = ownerGraph === undefined || input.occurrence === undefined ? undefined
         : projectionSolver.incomingCardinalityOf(ownerGraph.id, input.occurrence.owner.instancePath, ownerNode.id, port)
       const repeatType: TypeExpr | undefined = incoming === 'list'
@@ -2728,7 +3854,7 @@ function buildSceneWithPrimitives(
           .map((field) => ({ ...field, address: { port: panelKey(field.address.port) },
             spec: { ...field.spec, id: panelKey(field.spec.id) },
             ...(field.looked === undefined ? {} : { looked: Object.fromEntries(Object.entries(field.looked).map(([key, state]) => [key,
-              'call' in state && state.call !== undefined ? { ...state, call: nativeCall(state.call) } : state,
+              state !== undefined && 'call' in state && state.call !== undefined ? { ...state, call: nativeCall(state.call) } : state,
             ])) }),
             ...(field.automatic?.call === undefined ? {} : { automatic: { ...field.automatic, call: nativeCall(field.automatic.call) } }),
             ...(field.automaticIfEmptied?.call === undefined ? {} : { automaticIfEmptied: { ...field.automaticIfEmptied, call: nativeCall(field.automaticIfEmptied.call) } }),
@@ -2744,10 +3870,15 @@ function buildSceneWithPrimitives(
     // A value the owner receives by a wire outside the subgraph is not
     // edited here; a document literal on that wire is shown instead.
     const wiredFields: Record<string, { value?: Json }> = {}
-    const receivingSources = input.occurrence === undefined ? undefined : companionSourcesOf(def, undefined, undefined, input.resolve, {
-      document: input.document, instancePath: [...input.occurrence.owner.instancePath, input.occurrence.owner.node],
-    })
-    const drivenByGraph = new Map<string, ReturnType<typeof companionSourcesOf>>()
+    const viewed = scenePlace(input)
+    const walker = occurrenceWalker(input.document, input.resolve)
+    const receivingSources = input.occurrence === undefined ? undefined : walker.sourcesOf(viewed)
+    // An owner outside is read in the occurrence that holds this one.
+    const drivenOf = (graph: GraphDef) => {
+      const owner = enclosingOccurrence(input.document, viewed, graph.id)
+      return walker.sourcesOf(owner.graphId === graph.id ? owner : { graphId: graph.id, instancePath: [] })
+    }
+    const drivenByGraph = new Map<string, CompanionSourceMap>()
     for (const row of [...outsideRows.values()].flat()) {
       const receiving = boundaryItems(def.boundary, 'inputs').flatMap((item) => {
         const binding = item.binds
@@ -2773,7 +3904,7 @@ function buildSceneWithPrimitives(
           wiredFields[row.valueKey] = value !== undefined ? { value } : {}
         continue
       }
-      if (!drivenByGraph.has(graph.id)) drivenByGraph.set(graph.id, companionSourcesOf(graph, undefined, undefined, input.resolve))
+      if (!drivenByGraph.has(graph.id)) drivenByGraph.set(graph.id, drivenOf(graph))
       const driven = drivenByGraph.get(graph.id)!.get(owner.nodeId)?.get(owner.valueKey)
       if (driven !== undefined) wiredFields[row.valueKey] = driven.kind === 'literal' ? { value: driven.value } : {}
     }
@@ -2783,10 +3914,8 @@ function buildSceneWithPrimitives(
       item: BoundaryItem,
       derivedLabel: string | undefined,
       defaults: ReadonlyMap<string, string>,
-      roles: ReadonlyMap<string, string> | undefined,
     ): string => {
       if (item.displayName !== undefined) return item.displayName
-      if (roles !== undefined) return roles.get(item.id) ?? 'Boundary'
       if (derivedLabel !== undefined) return derivedLabel
       return defaults.get(item.id) ?? 'Boundary'
     }
@@ -2796,8 +3925,6 @@ function buildSceneWithPrimitives(
     const markLabels = new Map<string, string>()
     const slotsOf = (items: readonly BoundaryItem[], side: 'inputs' | 'outputs'): BoundarySlotInfo[] => {
       const defaults = defaultBoundaryLabels(items)
-      const roles = ownerNode?.region === undefined || ownerNode.region.kind === 'repeat'
-        ? undefined : regionBoundaryLabels(items, ownerNode.region, side)
       return items.map((item) => {
         const spec =
           side === 'inputs'
@@ -2827,7 +3954,7 @@ function buildSceneWithPrimitives(
           (row.kind === 'section' && row.sectionId === `group:${item.id}`) || (row.kind === 'widget' && row.inputId === item.id))
         const inheritedLabel = constructHead !== undefined && 'label' in constructHead ? constructHead.label : undefined
         const label = boundaryLabel(item,
-          (tree === undefined ? fields?.[0]?.label : undefined) ?? spec?.displayName ?? inheritedLabel, defaults, roles)
+          (tree === undefined ? fields?.[0]?.label : undefined) ?? spec?.displayName ?? inheritedLabel, defaults)
         const editorSpaces = fields === undefined ? undefined : outsideSpaces.get(item.id)
         const fieldStatus = fields === undefined ? undefined : input.fieldStatus?.[boundarySceneId('inputs')]
         const pinless = side === 'inputs' && item.wireHidden === true
@@ -2836,7 +3963,7 @@ function buildSceneWithPrimitives(
           id: item.id,
           label,
           ...(type === undefined ? {} : { type }),
-          ...(ownerNode?.region?.kind === 'repeat'
+          ...(ownerNode?.region !== undefined
             ? { repeatChoice: side === 'inputs' ? enteringChoice(item.id, type)
               : repeatPinChoices(ownerNode.region, 'out', item.id, type) } : {}),
           ...(spec?.kind === 'input' && spec.acceptsList ? { acceptsList: spec.acceptsList } : {}),
@@ -2855,12 +3982,12 @@ function buildSceneWithPrimitives(
       connection.from.node === DINKSTER_REGION_PSEUDO_NODE && connection.from.port === 'index')
     const regionIndexSlots: BoundarySlotInfo[] = ownerNode?.region === undefined && !hasCounter ? [] : [{
       id: REGION_INDEX_SLOT,
-      label: ownerNode?.region === undefined || ownerNode.region.kind === 'repeat' ? 'counter' : 'round',
+      label: 'counter',
       type: { kind: 'concrete', name: 'INT' },
       regionIndex: true,
     }]
     const inputsLayout = layoutBoundaryNode('inputs', [...slotsOf(boundaryItems(def.boundary, 'inputs'), 'inputs'), ...regionIndexSlots], input.tokens, measure, boundarySubtitle)
-    const untilSlots: BoundarySlotInfo[] = ownerNode?.region?.kind !== 'repeat' ? [] : [{
+    const untilSlots: BoundarySlotInfo[] = ownerNode?.region === undefined ? [] : [{
       id: REGION_UNTIL_SLOT, label: 'until', type: { kind: 'concrete', name: 'BOOLEAN' }, regionUntil: true,
     }]
     const outputsLayout = layoutBoundaryNode('outputs', [...slotsOf(boundaryItems(def.boundary, 'outputs'), 'outputs'), ...untilSlots], input.tokens, measure, boundarySubtitle)
@@ -3104,7 +4231,7 @@ function buildSceneWithPrimitives(
             y1: row === undefined ? from.y : inputsNode.y + row.y + row.height / 2,
             x2: to.x,
             y2: to.y,
-            ...(type === undefined ? {} : { fromType: type }),
+            ...(type === undefined ? {} : { fromType: type, toType: type }),
             ...(typeName !== undefined ? { typeName } : {}),
             ...(listCountFact === undefined ? {} : { listCountFact }),
             ...(listCountFact?.kind === 'known' ? { listCount: listCountFact.count } : {}),
@@ -3177,7 +4304,7 @@ function buildSceneWithPrimitives(
           y1: from.y,
           x2: to.x,
           y2: to.y,
-          ...(type === undefined ? {} : { fromType: type }),
+          ...(type === undefined ? {} : { fromType: type, toType: type }),
           ...(typeName !== undefined ? { typeName } : {}),
           ...(listCountFact === undefined ? {} : { listCountFact }),
           ...(listCountFact?.kind === 'known' ? { listCount: listCountFact.count } : {}),
@@ -3197,7 +4324,9 @@ function buildSceneWithPrimitives(
     graphId: input.graphId, nodes, links, reroutes, netStubs, groups, boundaryNodes,
     ...(typeAcceptance === undefined ? {} : { typeAcceptance }),
     ...(graphView?.groupMembership === undefined ? {} : { groupMembership: graphView.groupMembership }),
-    diagnostics: [...solverDiagnostics, ...(effective?.diagnostics ?? []), ...fieldDiagnostics.values()],
+    diagnostics: nextBlockOut !== undefined
+      ? nextBlockOut.sceneDiagnostics as Diagnostic[]
+      : [...solverDiagnostics, ...(effective?.diagnostics ?? []), ...fieldDiagnostics.values()],
     ...(input.occurrence !== undefined ? { occurrence: { owner: input.occurrence.owner, bodyGraph: def.id,
       ...(ownerGraph === undefined ? {} : { parentGraph: ownerGraph.id }),
       ...(ownerNode?.region === undefined ? {} : { region: ownerNode.region }),
@@ -3210,8 +4339,9 @@ function buildSceneWithPrimitives(
     } } : {}),
   }
   if (keptNodes !== undefined) keeping!.out({ graphId: input.graphId, def, document: input.document, live, solve: solveKeep, nodes: keptNodes,
+    links: keptLinks!, viewReroutes: graphView?.reroutes,
     keepToken: input.keepToken!, provided, typeAcceptance, tokens: input.tokens, seedControllerEnabled: input.seedControllerEnabled,
-    schemasPending: input.schemasPending, listCounts })
+    schemasPending: input.schemasPending, listCounts, block: nextBlockOut })
   if (input.layoutGeneration !== undefined && input.occurrence === undefined && input.occurrenceView === undefined && view !== undefined &&
       input.fileFacts === undefined && input.listCountEstimateOf === undefined && input.listCountChoices === undefined && input.listCountFallback === undefined) {
     positionedSceneCache.set(def, {
@@ -3235,7 +4365,16 @@ function buildSceneWithPrimitives(
     })
   }
   // Entered boundary panels belong to this graph; projected child frames never alter them.
-  return projectFrames ? projectSubgraphFrames(input, result, resolvePrimitive, projectionSolver) : result
+  if (!projectFrames) return result
+  if (nextBlockOut !== undefined && nextBlockOut.repeatNodeIds.size === 0) {
+    let anyOpen = false
+    for (const id of nextBlockOut.subgraphNodeIds) {
+      const nv = viewNodes[id]
+      if (nv?.frame?.open === true && nv.collapsed !== true) { anyOpen = true; break }
+    }
+    if (!anyOpen) return result
+  }
+  return projectSubgraphFrames(input, result, resolvePrimitive, projectionSolver)
 }
 
 /** Grow edited frames around moving children without translating their other contents. */
@@ -3290,9 +4429,9 @@ function projectSubgraphFrames(
   resolvePrimitive: ReturnType<typeof documentPrimitiveResolver>,
   projectionSolver: ReturnType<typeof occurrenceTypeSolver>,
 ): Scene {
-  scene = { ...scene, nodes: scene.nodes.map((node) => {
+  if (scene.nodes.some((node) => node.node.region !== undefined)) scene = { ...scene, nodes: scene.nodes.map((node) => {
     const region = node.node.region
-    if (region?.kind !== 'repeat') return node
+    if (region === undefined) return node
     return { ...node, layout: { ...node.layout,
       rows: node.layout.rows.map((row) => row.kind === 'widget' && row.inputId === '$lists'
         ? { ...row, repeatBinding: true as const, derivedValue: region.binding ?? 'zip' } : row),
@@ -3325,13 +4464,22 @@ function projectSubgraphFrames(
     const graphId = subgraphDefIdOf(node.node.type)!
     const instancePath = [...path, node.id]
     const owner = { instancePath: path.map(asNodeId), node: asNodeId(node.id) }
+    // The host measures drawn nodes by their scene ids; the body knows them by their own.
+    const ownIds = <T>(record: Readonly<Record<string, T>>): Readonly<Record<string, T>> =>
+      Object.fromEntries(Object.entries(record).flatMap(([key, value]) => {
+        const scoped = parseScopedSceneId(key)
+        return scoped?.frameId === node.id && scoped.kind === 'node' ? [[scoped.id, value]] : []
+      }))
     const body = buildSceneWithPrimitives({ ...input, graphId, layoutGeneration: undefined,
+      ...(input.editorControls === undefined ? {} : { editorControls: ownIds(input.editorControls) }),
+      ...(input.fieldStatus === undefined ? {} : { fieldStatus: ownIds(input.fieldStatus) }),
+      ...(input.buttonNoticeHeights === undefined ? {} : { buttonNoticeHeights: ownIds(input.buttonNoticeHeights) }),
       occurrence: { owner, plannerAvailable: input.occurrence?.plannerAvailable ?? false },
       occurrenceView: occurrenceDynamicView(input.document, input.resolve, instancePath,
         path.length === 0 ? input.graphId : input.document.root),
     }, resolvePrimitive, projectionSolver)
-    const countPort = node.node.region?.kind === 'repeat' ? node.node.region.countPort : undefined
-    const wallWidth = node.regionKind === 'repeat' ? canvasPaintTokens.region.wallWidth : 0
+    const countPort = node.node.region !== undefined ? node.node.region.countPort : undefined
+    const wallWidth = node.regionKind !== undefined ? canvasPaintTokens.region.wallWidth : 0
     const wallPadding = (direction?: 'in' | 'out'): number => wallWidth + Math.max(input.tokens.padX * 2,
       ...node.layout.pins.filter((pin) => pin.portId !== countPort &&
         (direction === undefined || (pin.widgetTap !== true && pin.direction === direction)))
@@ -3366,11 +4514,11 @@ function projectSubgraphFrames(
     const stripRow = node.layout.rows.find((row) => row.kind === 'widget' && (row.inputId === countPort || row.repeatBinding === true))
     const stripHeight = stripRow?.kind === 'widget'
       ? stripRow.height + stripRow.inset - input.tokens.rowGeometry.fieldInsetY : 0
-    const repeatInset = node.regionKind === 'repeat' ? canvasPaintTokens.region.inset : 0
+    const repeatInset = node.regionKind !== undefined ? canvasPaintTokens.region.inset : 0
     const headerExtra = repeatInset * 2
     const headerHeight = node.layout.headerHeight + headerExtra
     const view = input.document.view.graphs[input.graphId]?.nodes[node.id]?.frame
-    const header = node.regionKind === 'repeat' ? undefined : view?.header
+    const header = node.regionKind !== undefined ? undefined : view?.header
     const stripWidth = header?.stripWidth ?? (stripRow?.kind !== 'widget' ? 0 : stripRow.repeatBinding === true
       ? input.measure(stripRow.label, 'label') + canvasPaintTokens.widget.labelWidthPadding
         + Math.max(...normalizedComboOptions(stripRow.spec).map((choice) => input.measure(choice.label, 'value')))
@@ -3384,7 +4532,7 @@ function projectSubgraphFrames(
     const offsetY = node.y + origin.y
     const minWidth = Math.max(node.layout.minWidth, stripWidth + (stripRow?.kind === 'widget' ? stripRow.inset * 2 : 0),
       origin.x + right + (view?.header === undefined ? edgePad : rightPad))
-    const carriedPairs = node.regionKind === 'repeat'
+    const carriedPairs = node.regionKind !== undefined
       ? Object.values(node.node.region?.outputRoles ?? {}).filter((role) => role.kind === 'state').length : 0
     const returnRoom = carriedPairs === 0 ? 0 : canvasPaintTokens.region.returnLine.inset
       + carriedPairs * canvasPaintTokens.region.returnLine.trackGap
@@ -3447,7 +4595,7 @@ function projectSubgraphFrames(
       if (y !== undefined) pinY.set(key, y + offsetY - node.y)
     }
     for (const pin of keptPins) pinY.set(`${pin.side === 'inputs' ? 'in' : 'out'}:${pin.id}`, pin.y + offsetY - node.y)
-    const carriedInputs = new Set(node.node.region?.kind === 'repeat'
+    const carriedInputs = new Set(node.node.region !== undefined
       ? node.node.region.statePorts ?? [] : [])
     const wireless = new Set(boundaryItems(input.document.graphs[graphId]!.boundary, 'inputs')
       .filter((item) => item.wireHidden === true && !carriedInputs.has(item.id) && !scene.links.some((link) =>
@@ -3464,7 +4612,7 @@ function projectSubgraphFrames(
         ? scene.links.find((link) => link.drivesValue !== false && link.to.kind === 'port' &&
           link.to.node === node.id && link.to.port === pin.portId)?.fromType
         : body.links.find((link) => link.to.kind === 'boundary' && link.to.item === pin.portId)?.fromType
-      const round = crossing?.kind === 'list' && pin.direction === 'in' && region?.kind === 'repeat' &&
+      const round = crossing?.kind === 'list' && pin.direction === 'in' && region !== undefined &&
         region.elementPorts?.includes(pin.portId) === true ? crossing.element : crossing
       return {
         innerX: pin.direction === 'in' ? wallWidth : width - wallWidth,
@@ -3495,7 +4643,7 @@ function projectSubgraphFrames(
     frameSceneInputs.set(frame.frame!, () => input)
     // Closed-node previews and minimization do not occupy the opened body.
     const layout = { ...frame.layout }
-    if (node.node.region?.kind === 'repeat') layout.pins = [...layout.pins, {
+    if (node.node.region !== undefined) layout.pins = [...layout.pins, {
       portId: REGION_INDEX_SLOT, address: { port: REGION_INDEX_SLOT }, label: 'counter',
       direction: 'out', repeatControl: 'round', x: frame.frame!.header!.x + wallWidth,
       y: headerHeight + stripHeight + verticalPad,
@@ -3550,7 +4698,7 @@ function projectSubgraphFrames(
       x: child.x + offsetX, y: child.y + offsetY,
       layout: { ...child.layout, rows: child.layout.rows.map((row) => row.kind !== 'widget' || row.familyOwner !== undefined
         ? row : { ...row, familyOwner: {
-          graphId: child.source?.graphId ?? graphId, nodeId: child.source?.nodeId ?? child.id,
+          graphId: sceneNodeTarget(body, child).graphId, nodeId: sceneNodeTarget(body, child).nodeId,
           construct: row.selector?.construct ?? row.valueKey, valueKey: row.selector?.construct ?? row.valueKey,
         } }) },
       source: child.source === undefined
@@ -3689,9 +4837,10 @@ export function frameBoundaryGrowthCommands(
     const frame = node.frame!
     const topOffset = frame.stripHeight + (frame.headerExtra ?? 0)
     const header = frame.header!
-    const stored = input.document.view.graphs[node.source?.graphId ?? scene.graphId]?.nodes[node.source?.nodeId ?? node.id]?.frame
+    const { graphId, nodeId } = sceneNodeTarget(scene, node)
+    const stored = input.document.view.graphs[graphId]?.nodes[nodeId]?.frame
     commands.push({ command: 'view.setNodeSize', params: {
-      graphId: node.source?.graphId ?? scene.graphId, nodeId: node.source?.nodeId ?? node.id,
+      graphId, nodeId,
       position: { x: grown.x - (node.source?.offsetX ?? 0), y: grown.y - (node.source?.offsetY ?? 0) + topOffset },
       size: { width: grown.width, height: grown.height - topOffset },
       origin: { x: frame.offsetX - grown.x, y: frame.offsetY - grown.y - topOffset },
@@ -3988,6 +5137,7 @@ export function scenesEqual(a: Scene, b: Scene): boolean {
 }
 
 export function structuralEqual(a: unknown, b: unknown): boolean {
+  if (a === b || (Number.isNaN(a) && Number.isNaN(b))) return true
   // Exposed rows share entire formula scopes. Compare each shared pair once,
   // without keeping scene objects or equality answers beyond this call.
   const compared = new WeakMap<object, WeakSet<object>>()

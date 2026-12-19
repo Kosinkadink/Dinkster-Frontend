@@ -31,7 +31,6 @@ import { diag, type Diagnostic } from '../diagnostics.js'
 import {
   allRowsOf,
   inputsOf,
-  isAssetWidgetInput,
   outputsOf,
   scopeRowsOf,
   type BodyRow,
@@ -52,13 +51,17 @@ import {
   type Json,
   type JsonObject,
   type NodeViewState,
+  type RerouteViewState,
   type WorkflowDocument,
 } from './document.js'
+import { initialGroupMembership, type GroupItemGeometry } from '../group-membership.js'
 import { ownJson } from './json.js'
+import { detectFormat } from './migrate.js'
 import { validateDocumentShape } from './validate.js'
 import { checkDocument } from '../invariants.js'
 import { isPortEndpoint } from '../ids.js'
 import { isAssetRefValue } from '../schema/widget-defaults.js'
+import { widgetValueOf } from '../schema/widget-value.js'
 import { primitiveForField, primitiveOf } from '../primitive.js'
 import { importLitegraphSubgraphs } from './import-litegraph-subgraphs.js'
 import { convertLitegraphListConsumers } from './import-litegraph-loops.js'
@@ -66,8 +69,8 @@ import { createTransactionBuilder, type CommandDefinition } from '../commands/co
 import { jsonSameValue, type HistorySnapshotRecord } from '../commands/store.js'
 import { coreCommandRegistry } from '../commands/core-commands.js'
 import { REPLACE_COMMANDS } from '../commands/replace-commands.js'
-import { planReplacement } from '../replace/plan.js'
-import { isConcreteTypeId, isReplacementRule, SAVED_SOURCE_OUTPUT_TYPE_EXT_KEY } from '../replace/model.js'
+import { planReplacement, sourceStateOf } from '../replace/plan.js'
+import { expandInputFamilyMembers, isConcreteTypeId, isReplacementRule, SAVED_SOURCE_OUTPUT_TYPE_EXT_KEY } from '../replace/model.js'
 import { isImportRule, isRepeatReplacementRule, type ImportRule } from '../replace/import-model.js'
 import { joinedNodeRemovalInvocation, planReplacementJoins } from '../replace/join-plan.js'
 import type { ReplacementPredicate, ReplacementRule } from '../replace/model.js'
@@ -126,7 +129,7 @@ export const COMFY_NODE_UPGRADES: ComfyNodeUpgradeTable = new Map([
   ])],
 ])
 
-/** [id, fromNode, fromSlot, toNode, toSlot, type] */
+/** [id, fromNode, fromSlot, toNode, toSlot, type, parentId?] */
 type LgLink = readonly [number, number, number, number, number, ...unknown[]]
 
 interface LgWire {
@@ -202,6 +205,11 @@ export interface ComfyTranslation {
 
 export const INCOMPLETE_IMPORT_EXT_KEY = 'importer.incompleteTranslation'
 
+/** A PNG can carry both; its authored workflow takes precedence over the execution prompt. */
+export function importedComfySource(document: WorkflowDocument): Json | undefined {
+  return document.ext?.['importer.comfyWorkflow'] ?? document.ext?.['importer.comfyPrompt']
+}
+
 /** Complete only the source nodes recorded when the first import lost its index. */
 export function completeIncompleteImport(
   document: WorkflowDocument,
@@ -211,7 +219,7 @@ export function completeIncompleteImport(
   repeatLayout?: Parameters<typeof convertRepeatPairs>[4],
 ): ImportLitegraphResult {
   const marker = document.ext?.[INCOMPLETE_IMPORT_EXT_KEY]
-  const original = document.ext?.['importer.comfyWorkflow']
+  const original = importedComfySource(document)
   if (!Array.isArray(marker) || original === null || typeof original !== 'object' || Array.isArray(original))
     return { document, diagnostics: [] }
   const nodes = new Set(marker.flatMap((entry) => {
@@ -343,10 +351,11 @@ function normalizeLegacyWidgetValue(
   item: InputSpec,
   value: Json,
 ): Json | undefined {
-  if (value === '' && item.optional && isAssetWidgetInput(item) && item.widget?.selection !== true) return undefined
+  // An empty name names no file: the field keeps no value, as on a node just added.
+  if (value === '' && widgetValueOf(item.widget) === 'file' && item.widget?.selection !== true) return undefined
   if (typeof value !== 'string') return value
-  const floating = item.widget?.widgetType === 'FLOAT'
-  if (item.widget?.widgetType === 'INT' || floating) {
+  const floating = widgetValueOf(item.widget) === 'decimal'
+  if (floating || widgetValueOf(item.widget) === 'integer') {
     const numericText = value.trim()
     const numeric = Number(numericText)
     const decimal = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(numericText)
@@ -397,6 +406,7 @@ function decodeKeyedWidgets(
   state: PositionalWidgetDecode,
   prefix: string,
   known: Set<string>,
+  api: boolean,
 ): void {
   for (const row of rows) {
     const path = prefix + row.id
@@ -405,7 +415,7 @@ function decodeKeyedWidgets(
       known.add(path)
       state.values[path] = raw[path]!
     } else if (row.kind === 'input') {
-      if ((row.widget === undefined && row.ext?.['default'] === undefined) || !Object.prototype.hasOwnProperty.call(raw, path)) continue
+      if ((!api && row.widget === undefined && row.ext?.['default'] === undefined) || !Object.prototype.hasOwnProperty.call(raw, path)) continue
       known.add(path)
       const value = normalizeLegacyWidgetValue(row, raw[path]!)
       if (value !== undefined) state.values[path] = value
@@ -417,16 +427,16 @@ function decodeKeyedWidgets(
       if (option === undefined) continue
       known.add(path)
       state.dynamic[path] = { selected: option.key }
-      decodeKeyedWidgets(placedRows(option.rows, sharedRowsOf(row)), raw, state, `${path}.`, known)
+      decodeKeyedWidgets(placedRows(option.rows, sharedRowsOf(row)), raw, state, `${path}.`, known, api)
     } else if (row.kind === 'group') {
       const members = (state.dynamic[path] as { readonly members?: readonly string[] } | undefined)?.members ?? []
       for (const member of members) {
         if (row.value === undefined) {
-          decodeKeyedWidgets(placedRows(row.member ?? []), raw, state, `${path}.${member}.`, known)
+          decodeKeyedWidgets(placedRows(row.member ?? []), raw, state, `${path}.${member}.`, known, api)
           continue
         }
         const key = `${path}.${member}`
-        if (row.value.kind !== 'input' || row.value.widget === undefined || row.value.forceInput === true ||
+        if (row.value.kind !== 'input' || (!api && (row.value.widget === undefined || row.value.forceInput === true)) ||
           !Object.prototype.hasOwnProperty.call(raw, key)) continue
         known.add(key)
         const value = normalizeLegacyWidgetValue(row.value, raw[key]!)
@@ -701,7 +711,7 @@ const saveVideoRowsOf = (schema: NodeSchema): SaveVideoRows | undefined => {
   const format = rows.find((row) => row.id === 'format')
   const mount = rows.find((row) => row.id === 'mount')
   if (prefix?.kind !== 'input' || prefix.type.kind !== 'concrete' || prefix.type.name !== 'STRING' ||
-    prefix.widget?.widgetType !== 'STRING' || prefix.widget.controller !== undefined) return undefined
+    widgetValueOf(prefix.widget) !== 'text' || prefix.widget?.controller !== undefined) return undefined
   if (format?.kind !== 'choice' || format.leader !== undefined) return undefined
   if (mount !== undefined && (mount.kind !== 'input' || !mount.optional || mount.widget?.controller !== undefined)) return undefined
   if (rows.length !== (mount === undefined ? 2 : 3)) return undefined
@@ -779,6 +789,49 @@ const staticOutputPortForSchema = (
   return positional?.id
 }
 
+/** Preserve canonical numeric IDs. GraphBuilder also emits dotted IDs, including forward references. */
+function promptGraph(prompt: JsonObject): { graph: JsonObject } | { diagnostics: Diagnostic[] } {
+  const ids = new Map<string, number>()
+  for (const id of Object.keys(prompt)) {
+    if (Number.isSafeInteger(+id) && +id >= 0 && String(+id) === id) ids.set(id, +id)
+  }
+  let next = 1
+  for (const id of Object.keys(prompt)) if (!ids.has(id)) {
+    while (ids.has(String(next))) next++
+    ids.set(id, next++)
+  }
+  const nodes: Json[] = []
+  const links: Json[] = []
+  for (const [id, entry] of Object.entries(prompt)) {
+    const node = entry as JsonObject
+    const raw = node['inputs']
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      return { diagnostics: [imp('error', 'import.prompt.inputs', `node '${id}': inputs must be an object`)] }
+    }
+    const inputs: Json[] = []
+    const literals: Record<string, Json> = Object.create(null)
+    for (const [name, value] of Object.entries(raw)) {
+      if (Array.isArray(value) && value.length === 2 && typeof value[0] === 'string' && typeof value[1] === 'number') {
+        const source = ids.get(value[0])
+        if (source === undefined || !Number.isSafeInteger(value[1]) || value[1] < 0) {
+          return { diagnostics: [imp('error', 'import.prompt.link', `node '${id}' input '${name}': invalid source ${JSON.stringify(value)}`)] }
+        }
+        const link = links.length + 1
+        links.push([link, source, value[1], ids.get(id)!, inputs.length])
+        inputs.push({ name, link })
+      } else {
+        literals[name] = value
+        inputs.push({ name })
+      }
+    }
+    const meta = node['_meta']
+    const title = meta && typeof meta === 'object' && !Array.isArray(meta) ? (meta as JsonObject)['title'] : undefined
+    nodes.push({ id: ids.get(id)!, type: node['class_type']!, inputs, widgets_values: literals,
+      ...(typeof title === 'string' ? { title } : {}) })
+  }
+  return { graph: { nodes, links } }
+}
+
 /** FNV-1a 32-bit hash, hex-encoded. Deterministic lineage for imports. */
 const fnv1a = (s: string): string => {
   let h = 0x811c9dc5
@@ -790,13 +843,35 @@ const fnv1a = (s: string): string => {
 }
 
 /** Rule-local helper names may repeat across import hops, unlike graph IDs. */
-function freshImportHelpers(rule: ReplacementRule, graph: GraphDef, nodeId: string): ReplacementRule {
+function freshImportHelpers(rule: ReplacementRule, graph: GraphDef, nodeId: string, resolve: SchemaResolver): ReplacementRule {
   if (!rule.cases.some((branch) => Object.keys(branch.nodes ?? {}).length > 0)) return rule
+  const mappedOutputs = new Set(rule.cases.flatMap((branch) => Object.values(branch.outputs ?? {})))
+  const state = sourceStateOf(graph, graph.nodes[nodeId]!, mappedOutputs)
   const occupied = new Set([
     graph.nodes, graph.links, graph.nets, graph.reroutes,
   ].flatMap((entities) => Object.keys(entities)))
   return { ...rule, cases: rule.cases.map((branch) => {
     if (branch.nodes === undefined) return branch
+    // Only leaf adapters for secondary outputs are optional. A helper can
+    // finish the actual operation (even with no consumers), or run a preview.
+    const outputs = Object.entries(branch.outputs ?? {})
+    const unused = new Set<string>()
+    if (outputs.some(([key]) => !key.includes(':'))) {
+      for (const [id, helper] of Object.entries(branch.nodes)) {
+        const prefix = `${id}:`
+        const mapped = outputs.filter(([key]) => key.startsWith(prefix))
+        if (!mapped.length || mapped.some(([, port]) => state.connectedOutputs.has(port) || state.netsOut.has(port))) continue
+        const schema = resolve(helper.type)
+        if (!schema || schema.isOutputNode || schema.emitsPreviews || branch.links?.some(({ from }) => from.startsWith(prefix))) continue
+        // Never remove a destination for an authored input. Empty members
+        // simply give internal links a socket on a generated calculation.
+        if (Object.entries(branch.inputs ?? {}).some(([key, mapping]) => key.startsWith(prefix) && mapping.kind !== 'constant')) continue
+        if (Object.entries(branch.inputFamilies ?? {}).some(([key, family]) => key.startsWith(prefix) &&
+          (family.kind !== 'members' || family.members.some((member) => Object.keys(member.inputs).length > 0)))) continue
+        unused.add(id)
+      }
+    }
+    const keep = (key: string): boolean => !key.includes(':') || !unused.has(key.split(':')[0]!)
     const reserved = new Set(Object.keys(branch.nodes))
     const names = new Map<string, string>()
     for (const localId of Object.keys(branch.nodes)) {
@@ -815,15 +890,15 @@ function freshImportHelpers(rule: ReplacementRule, graph: GraphDef, nodeId: stri
       return renamed === undefined ? value : `${renamed}${value.slice(colon)}`
     }
     const keys = <T>(entries: Readonly<Record<string, T>>): Record<string, T> =>
-      Object.fromEntries(Object.entries(entries).map(([key, value]) => [address(key), value]))
+      Object.fromEntries(Object.entries(entries).filter(([key]) => keep(key)).map(([key, value]) => [address(key), value]))
     return {
       ...branch,
-      nodes: Object.fromEntries(Object.entries(branch.nodes).map(([key, value]) => [names.get(key)!, value])),
+      nodes: Object.fromEntries(Object.entries(branch.nodes).filter(([key]) => !unused.has(key)).map(([key, value]) => [names.get(key)!, value])),
       ...(branch.inputs !== undefined ? { inputs: keys(branch.inputs) } : {}),
       ...(branch.outputs !== undefined ? { outputs: keys(branch.outputs) } : {}),
       ...(branch.slotVariants !== undefined ? { slotVariants: keys(branch.slotVariants) } : {}),
       ...(branch.inputFamilies !== undefined ? { inputFamilies: keys(branch.inputFamilies) } : {}),
-      ...(branch.links !== undefined ? { links: branch.links.map((link) => ({ from: address(link.from), to: address(link.to) })) } : {}),
+      ...(branch.links !== undefined ? { links: branch.links.filter((link) => keep(link.to)).map((link) => ({ from: address(link.from), to: address(link.to) })) } : {}),
     }
   }) }
 }
@@ -898,7 +973,10 @@ function* importLitegraphSteps(
     }
   }
   for (const source of ambiguous) bySource.delete(source)
-  const historical = historicalSourcesOf(ingress.value as JsonObject, bySource, resolve)
+  const api = detectFormat(ingress.value) === 'comfy-api-prompt'
+  const sourceGraph = api ? promptGraph(ingress.value as JsonObject) : { graph: ingress.value as JsonObject }
+  if ('diagnostics' in sourceGraph) return sourceGraph
+  const historical = historicalSourcesOf(sourceGraph.graph, bySource, resolve)
   yield
   const importSchemas = new Map([...bySource].flatMap(([source, record]) => [
     [source, historical.interfaces.get(source) ?? { ...record.schema, type: source }] as const,
@@ -908,11 +986,11 @@ function* importLitegraphSteps(
     const installed = resolve(type)
     return installed?.type === type ? installed : importSchemas.get(type)
   }, resolve)
-  const result = resume === undefined ? importLitegraphSubgraphs(ingress.value as JsonObject, (type) => {
+  const result = resume === undefined ? importLitegraphSubgraphs(sourceGraph.graph, (type) => {
     const schema = resolveForImport(type)
     return schema?.type === type ? schema : undefined
   }, (graph, localResolve, definitions) =>
-    importLitegraphGraph(graph, localResolve, definitions, upgrades, primitives)) : { document: resume.document, diagnostics: [] }
+    importLitegraphGraph(graph, localResolve, definitions, upgrades, primitives, api)) : { document: resume.document, diagnostics: [] }
   if (!result.document) return result
   yield
   let document = result.document
@@ -1020,7 +1098,7 @@ function* importLitegraphSteps(
         }))
         continue
       }
-      const rule = freshImportHelpers({ ...record.rule, from: node.type }, document.graphs[graphId]!, node.id)
+      const rule = freshImportHelpers({ ...record.rule, from: node.type }, document.graphs[graphId]!, node.id, resolveForImport)
       const planned = planReplacement(document, graphId, node.id, rule, resolveForImport, available)
       // A failed translation is advisory: retain the editable imported node.
       diagnostics.push(...planned.diagnostics.map((entry) => ({ ...entry,
@@ -1086,7 +1164,7 @@ function* importLitegraphSteps(
   }
   document = snapshots.result().doc
   yield
-  const ext: Record<string, Json> = { ...document.ext, 'importer.comfyWorkflow': ingress.value }
+  const ext: Record<string, Json> = { ...document.ext, [api ? 'importer.comfyPrompt' : 'importer.comfyWorkflow']: ingress.value }
   if (resume !== undefined) delete ext[INCOMPLETE_IMPORT_EXT_KEY]
   const retained = ownJson({ ...document,
     lineage: resume?.document.lineage ?? `lg-${fnv1a(JSON.stringify(ingress.value))}` as WorkflowDocument['lineage'],
@@ -1137,6 +1215,12 @@ function historicalSourcesOf(
           widget: { widgetType, options: {} },
         })
       }
+      else if (predicate?.kind === 'indexedInputUnconnected' && !fields.has(predicate.countInput)) {
+        fields.set(predicate.countInput, {
+          kind: 'input', id: predicate.countInput, optional: true, type: { kind: 'concrete', name: 'INT' },
+          widget: { widgetType: 'INT', options: {} },
+        })
+      }
     }
     for (const branch of rule.cases) {
       const target = resolve(branch.to) ?? (record.schema.type === branch.to ? record.schema : undefined)
@@ -1159,11 +1243,12 @@ function historicalSourcesOf(
         else fields.set(mapping.input, { ...spec, id: mapping.input })
       }
       predicateFields(branch.when)
+      for (const notice of branch.notices ?? []) predicateFields(notice.when)
       for (const [id, mapping] of Object.entries(branch.inputFamilies ?? {})) {
         const group = scopeRowsOf(target.body).find((row): row is GroupSpec => row.kind === 'group' && row.id === id)
-        if (mapping.kind === 'members' && group !== undefined) {
+        if ((mapping.kind === 'members' || mapping.kind === 'indexed') && group !== undefined) {
           const rows = group.value === undefined ? scopeRowsOf(group.member ?? []) : [group.value]
-          for (const member of mapping.members) for (const [field, source] of Object.entries(member.inputs)) {
+          for (const member of expandInputFamilyMembers(mapping)) for (const [field, source] of Object.entries(member.inputs)) {
             if (source.kind !== 'copy') continue
             const spec = rows.find((row): row is InputSpec => row.kind === 'input' && row.id === field)
             if (spec !== undefined) fields.set(source.input, { ...spec, id: source.input })
@@ -1178,7 +1263,7 @@ function historicalSourcesOf(
       }
     }
     if (rule.migration === undefined && groups.size === 0 && !rule.cases.some((branch) =>
-      Object.values(branch.inputFamilies ?? {}).some((mapping) => mapping.kind === 'members') ||
+      Object.values(branch.inputFamilies ?? {}).some((mapping) => mapping.kind === 'members' || mapping.kind === 'indexed') ||
       Object.entries(branch.inputs ?? {}).some(([id, mapping]) =>
         (mapping.kind === 'copy' || mapping.kind === 'value') && mapping.input !== id) ||
       Object.entries(branch.outputs ?? {}).some(([id, source]) => source !== id))) continue
@@ -1268,7 +1353,7 @@ export function resolveImportedAssetLiterals(
       if (!schema) return [nodeId, node]
       let values: Record<string, Json> | undefined
       for (const item of inputsOf(schema)) {
-        if (!isAssetWidgetInput(item) || item.widget?.selection === true) continue
+        if (widgetValueOf(item.widget) !== 'file' || item.widget?.selection === true) continue
         const value = node.values[item.id]
         if (typeof value !== 'string') continue
         const asset = assetForName(value)
@@ -1286,7 +1371,7 @@ export function resolveImportedAssetLiterals(
       const schema = resolve(node.type)
       const shape = schema && primitiveOf(schema)
       const value = shape && node.values[shape.value.id]
-      if (shape === undefined || isAssetWidgetInput(shape.value) || typeof value !== 'string') continue
+      if (shape === undefined || widgetValueOf(shape.value.widget) === 'file' || typeof value !== 'string') continue
       const outgoing = Object.values(graph.links).filter((link) =>
         isPortEndpoint(link.from) && link.from.node === nodeId && link.from.port === shape.output.id)
       const targets = outgoing.flatMap((link) => {
@@ -1295,7 +1380,7 @@ export function resolveImportedAssetLiterals(
         const consumer = nodes[target.node]
         const consumerSchema = consumer === undefined ? undefined : resolve(consumer.type)
         const input = consumerSchema === undefined ? undefined : inputsOf(consumerSchema).find((item) => item.id === target.port)
-        return input !== undefined && isAssetWidgetInput(input) && input.widget?.selection !== true
+        return input !== undefined && widgetValueOf(input.widget) === 'file' && input.widget?.selection !== true
           ? [{ nodeId: target.node, inputId: target.port }]
           : []
       })
@@ -1318,6 +1403,7 @@ function importLitegraphGraph(
   definitions: WorkflowDocument['graphs'],
   upgrades: ComfyNodeUpgradeTable,
   primitives: readonly NodeSchema[],
+  api: boolean,
 ): ImportLitegraphResult {
   // Ownership boundary (CO1/CO9): the workflow is foreign input. Owning it
   // up front rejects accessors/proxies/cycles/non-finite numbers (e.g. an
@@ -1422,6 +1508,11 @@ function importLitegraphGraph(
 
   // Link endpoints, keyed by litegraph link id.
   const wires = new Map<number, LgWire>()
+  const linkParents = new Map<number, number>()
+  const extensions = json['linkExtensions'] ?? extraObject?.['linkExtensions']
+  if (Array.isArray(extensions)) for (const entry of extensions) {
+    if (isId(entry?.id) && isId(entry.parentId)) linkParents.set(entry.id, entry.parentId)
+  }
   const seenLinkIds = new Set<number>()
   const claimedTemporaryLinks = new Set<number>()
   for (const l of rawLinks) {
@@ -1453,6 +1544,7 @@ function importLitegraphGraph(
       }
       continue
     }
+    if (isId(l[6])) linkParents.set(linkId, l[6])
     wires.set(linkId, {
       fromNode,
       fromSlot: l[2],
@@ -2005,15 +2097,12 @@ function importLitegraphGraph(
   const unresolvedInputEndpoints = new Set<string>()
   let maxOrdinal = 0
 
-  const posOf = (n: LgNode): { x: number; y: number } => {
-    if (Array.isArray(n.pos) && typeof n.pos[0] === 'number' && typeof n.pos[1] === 'number') {
-      return { x: n.pos[0], y: n.pos[1] }
-    }
-    // Some serializations store pos as {"0": x, "1": y}.
-    const o = n.pos as Readonly<Record<string, number>> | undefined
-    if (o && typeof o['0'] === 'number' && typeof o['1'] === 'number') return { x: o['0'], y: o['1'] }
-    return { x: 0, y: 0 }
+  // Both arrays and numeric-key objects passed isFinitePair at ingress.
+  const posOf = ({ pos }: LgNode): { x: number; y: number } => {
+    const pair: Readonly<Record<number, number>> | undefined = pos
+    return { x: pair?.[0] ?? 0, y: pair?.[1] ?? 0 }
   }
+  const sizeOf = (size: Readonly<Record<number, number>>) => ({ width: size[0]!, height: size[1]! })
 
   // A PrimitiveNode takes the widget of the first field it feeds, through
   // reroutes and Set/Get nets, so it becomes the primitive a wire dragged off
@@ -2065,6 +2154,11 @@ function importLitegraphGraph(
   for (const n of byId.values()) {
     maxOrdinal = Math.max(maxOrdinal, n.id)
     if (REROUTE_TYPES.has(n.type) || SET_TYPES.has(n.type) || GET_TYPES.has(n.type) || droppedUeControllerIds.has(n.id)) continue
+    const view = {
+      position: posOf(n),
+      ...(typeof n.flags?.pinned === 'boolean' ? { pinned: n.flags.pinned } : {}),
+      ...(n.flags?.collapsed === true ? { collapsed: true } : {}),
+    }
     if (PRIMITIVE_TYPES.has(n.type)) {
       // widgets_values = [value, controllerMode?] once a widget was adopted.
       const raw = Array.isArray(n.widgets_values) ? n.widgets_values : []
@@ -2088,7 +2182,7 @@ function importLitegraphGraph(
         ...(nodeMode ? { mode: nodeMode } : {}),
         ...(title !== undefined ? { title } : {}),
       }
-      viewNodes[id] = { position: posOf(n), ...(n.flags?.collapsed === true ? { collapsed: true } : {}) }
+      viewNodes[id] = view
       importedOutputEndpoints.set(n.id, new Map([[0, { node: id, port: shape.output.id }]]))
       continue
     }
@@ -2102,15 +2196,9 @@ function importLitegraphGraph(
         values: { text: typeof text === 'string' ? text : '' },
         ...(n.title !== undefined ? { title: n.title } : {}),
       }
-      const size = n.size
-      const sizeObject = size as Readonly<Record<string, number>> | undefined
-      const width = Array.isArray(size) ? size[0] : sizeObject?.['0']
-      const height = Array.isArray(size) ? size[1] : sizeObject?.['1']
       viewNodes[id] = {
-        position: posOf(n),
-        ...(typeof width === 'number' && typeof height === 'number'
-          ? { size: { width, height } }
-          : {}),
+        ...view,
+        ...(n.size ? { size: sizeOf(n.size) } : {}),
         ...(typeof n.color === 'string' || typeof n.bgcolor === 'string'
           ? { color: n.color ?? n.bgcolor }
           : {}),
@@ -2216,7 +2304,7 @@ function importLitegraphGraph(
       const known = new Set<string>()
       const state: PositionalWidgetDecode = { values, controllers, dynamic, index: 0, stopped: false }
       const keyed = widgetValues as Readonly<Record<string, Json>>
-      decodeKeyedWidgets(placedRows(schema.body), keyed, state, '', known)
+      decodeKeyedWidgets(placedRows(schema.body), keyed, state, '', known, api)
       if (n.type === 'SaveVideo' && saveVideoRowsOf(schema) !== undefined) {
         // ComfyUI's hidden top-level codec has no row here; its values are stored nowhere.
         for (const key of Object.keys(keyed)) if (key === 'codec' || key.startsWith('codec.')) known.add(key)
@@ -2309,13 +2397,18 @@ function importLitegraphGraph(
     const memberElaboration = schema === undefined ? undefined : elaborateInterface(schema, { values, dynamic }, {
       ...EMPTY_CONNECTIVITY, isInputConnected: (port) => wiredInputs.has(port),
     })
-    const memberOutputs = new Set(memberElaboration === undefined ||
-      memberElaboration.diagnostics.some((diagnostic) => diagnostic.severity === 'error')
-      ? []
-      : elabOutputsOf(memberElaboration)
-          .filter((output) => output.wireable !== false && output.address.port.includes('.'))
-          .map((output) => output.address.port))
+    const ports = memberElaboration === undefined ? [] : elabOutputsOf(memberElaboration)
+      .filter((output) => output.wireable !== false).map((output) => output.address.port)
+    const memberOutputs = new Set(memberElaboration?.diagnostics.some((diagnostic) => diagnostic.severity === 'error')
+      ? [] : ports.filter((port) => port.includes('.')))
     for (const slot of linkedOutputSlots) {
+      if (api) {
+        const port = schema === undefined ? `out${slot}` : ports[slot]
+        if (port === undefined) diags.push(imp('error', 'import.link.outputSlot',
+          `node ${n.id} ('${n.type}'): output slot ${slot} does not identify a declared output`))
+        else outputEndpoints.set(slot, { node: id, port })
+        continue
+      }
       const foreignOutput = n.outputs?.[slot]
       const foreignName = foreignOutput?.name
       if (typeof foreignName !== 'string' || foreignName.length === 0) {
@@ -2386,10 +2479,7 @@ function importLitegraphGraph(
       ...(title !== undefined ? { title } : {}),
       ...(Object.keys(ext).length > 0 ? { ext } : {}),
     }
-    viewNodes[id] = {
-      position: posOf(n),
-      ...(n.flags?.collapsed === true ? { collapsed: true } : {}),
-    }
+    viewNodes[id] = view
     for (let index = diagnosticStart; index < diags.length; index++) {
       const diagnostic = diags[index]!
       diags[index] = { ...diagnostic, refs: [{ graphId: 'g0', nodeId: id }],
@@ -2401,7 +2491,7 @@ function importLitegraphGraph(
   // Kept reroutes become first-class junctions (r{lgId}); positions land in
   // view state. Net-fed chains collapse into direct net sinks below.
   const reroutes: Record<string, Json> = {}
-  const viewReroutes: Record<string, Json> = {}
+  const viewReroutes: Record<string, RerouteViewState> = {}
   let netFedReroutes = 0
   for (const n of byId.values()) {
     if (!REROUTE_TYPES.has(n.type)) continue
@@ -2456,6 +2546,64 @@ function importLitegraphGraph(
   }
 
   const links: Record<string, Json> = {}
+  // Native bends have their own ID space, independent of legacy Reroute nodes.
+  // A link's parent is its last bend. Older files only list links on bends.
+  const bends = new Map<number, { parent?: number; position: { x: number; y: number } }>()
+  const native = json['reroutes'] ?? extraObject?.['reroutes']
+  const members = new Map<number, Set<number>>()
+  if (Array.isArray(native)) for (const bend of native) {
+    if (!isId(bend?.id) || !isFinitePair(bend.pos) || (bend.parentId != null && !isId(bend.parentId))) {
+      diags.push(imp('warning', 'import.reroute.malformed', 'Skipping malformed native reroute'))
+      continue
+    }
+    bends.set(bend.id, { position: { x: bend.pos[0], y: bend.pos[1] },
+      ...(bend.parentId == null ? {} : { parent: bend.parentId }) })
+    if (Array.isArray(bend.linkIds)) for (const link of bend.linkIds) {
+      if (!isId(link) || linkParents.has(link)) continue
+      const path = members.get(link) ?? new Set<number>()
+      path.add(bend.id)
+      members.set(link, path)
+    }
+  }
+  for (const [link, path] of members) {
+    const leaves = new Set(path)
+    for (const id of path) {
+      const parent = bends.get(id)?.parent
+      if (parent !== undefined) leaves.delete(parent)
+    }
+    if (leaves.size === 1) linkParents.set(link, [...leaves][0]!)
+    else diags.push(imp('warning', 'import.reroute.ambiguous', `Ambiguous native reroutes on link ${link}; keeping direct connection`))
+  }
+  // Validate before emitting a chain. A shared prefix has exactly one driver;
+  // never splice together unrelated producers on account of bad geometry.
+  const drivers = new Map<number, string>()
+  const routed = (link: number, source: JsonObject): JsonObject => {
+    let current = linkParents.get(link)
+    if (current === undefined) return source
+    const driver = JSON.stringify(source)
+    const path = new Set<number>()
+    while (current !== undefined) {
+      const bend = bends.get(current)
+      const existing = drivers.get(current)
+      if (!bend || path.has(current) || (existing !== undefined && existing !== driver)) {
+        diags.push(imp('warning', 'import.reroute.invalidPath', `Invalid native reroute chain on link ${link}; keeping direct connection`))
+        return source
+      }
+      if (existing !== undefined) break
+      path.add(current)
+      current = bend.parent
+    }
+    let from: JsonObject = current === undefined ? source : { reroute: `rn${current}` }
+    for (const key of [...path].reverse()) {
+      const id = `rn${key}`
+      drivers.set(key, driver)
+      reroutes[id] = { id }
+      viewReroutes[id] = { position: bends.get(key)!.position }
+      links[`lr${key}`] = { id: `lr${key}`, from, to: { reroute: id } }
+      from = { reroute: id }
+    }
+    return from
+  }
   const netSinks = new Map<string, JsonObject[]>()
   for (const [lgId, wire] of wires) {
     maxOrdinal = Math.max(maxOrdinal, lgId)
@@ -2483,7 +2631,7 @@ function importLitegraphGraph(
       const from = fromEndpoint(feed)
       if (from === undefined) continue
       const id = `l${lgId}`
-      links[id] = { id, from, to: { reroute: `r${toNode.id}` } }
+      links[id] = { id, from: routed(lgId, from), to: { reroute: `r${toNode.id}` } }
       continue
     }
 
@@ -2519,7 +2667,7 @@ function importLitegraphGraph(
     const from = fromEndpoint(feed)
     if (from === undefined) continue
     const id = `l${lgId}`
-    links[id] = { id, from, to: toEndpoint, ...savedLinkTypeData(lgId) }
+    links[id] = { id, from: routed(lgId, from), to: toEndpoint, ...savedLinkTypeData(lgId) }
   }
 
   // -- Materialize nets ---------------------------------------------------------
@@ -2599,14 +2747,21 @@ function importLitegraphGraph(
       }
     }
   }
-  // Native (non-node) litegraph reroutes live in extra.reroutes as pure
-  // geometry waypoints; the links themselves are still direct node-to-node,
-  // so dropping them loses layout only, never topology.
-  if (extra !== null && typeof extra === 'object' && !Array.isArray(extra)) {
-    const nativeReroutes = (extra as JsonObject)['reroutes']
-    if (Array.isArray(nativeReroutes) && nativeReroutes.length > 0) {
-      diags.push(imp('warning', 'import.reroute.nativeDropped', `${nativeReroutes.length} native reroute waypoint(s) (extra.reroutes) not translated yet; connections stay intact, only the waypoint geometry is lost`))
+
+  // Imported bodies can change size or move during replacement. Only the
+  // original rectangles tell us which nodes belonged to a frame.
+  const geometry: GroupItemGeometry[] = []
+  if (Object.keys(groups).length) {
+    for (const group of Object.values(groups)) geometry.push({ kind: 'groups', id: group.id, ...group.bounds })
+    for (const n of byId.values()) {
+      const id = `n${n.id}`
+      if (!viewNodes[id] || !n.pos || !n.size) continue
+      const { width, height } = sizeOf(n.size)
+      if (width <= 0 || height <= 0) continue
+      geometry.push({ kind: 'nodes', id, ...posOf(n), width, height })
     }
+    for (const [id, bend] of Object.entries(viewReroutes))
+      geometry.push({ kind: 'reroutes', id, ...bend.position, width: 0, height: 0 })
   }
 
   // Deterministic lineage: same legacy JSON -> same lineage, so re-importing
@@ -2637,7 +2792,7 @@ function importLitegraphGraph(
           ...(Object.keys(viewReroutes).length > 0
             ? { reroutes: viewReroutes }
             : {}),
-          ...(Object.keys(groups).length > 0 ? { groups } : {}),
+          ...(geometry.length ? { groups, groupMembership: initialGroupMembership(geometry) } : {}),
         },
       },
     },

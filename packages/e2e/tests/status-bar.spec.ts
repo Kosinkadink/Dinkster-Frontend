@@ -11,7 +11,7 @@ test('status readings follow workflow state and open their explanatory panels', 
     if (route.request().method() === 'GET' && path === '/api/library') return route.fallback()
     if (path.includes('/library/retention')) return route.fallback()
     if (path === '/api/nodes') return route.fulfill({ json: { schemaVersion: 1, epoch: 1, dinkster: { version: 'status-fixture', schemaWire: 2 }, nodes: {}, packs: {} } })
-    if (path === '/api/mounts') return route.fulfill({ json: { mounts: [] } })
+    if (path === '/api/mounts') return route.fulfill({ json: { mountChangesAllowed: false, mounts: [] } })
     if (path === '/api/models/downloads') return route.fulfill({ json: { instance: 'status-fixture', jobs: [] } })
     if (path === '/api/history/runs') return route.fulfill({ json: { records: [] } })
     if (path === '/api/docs') return route.fulfill({ json: { docs: [] } })
@@ -32,11 +32,13 @@ test('status readings follow workflow state and open their explanatory panels', 
     const app = window.__dinksterTest!.app
     app.backends.get()[0]!.connection.status.get()
     const tab = await app.createWorkflow()
+    await app.settleWorkflow(tab)
     await app.renameTab(tab.id, 'Portrait')
   })
   const capture = async (name: string) => {
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
-    await page.mouse.move(700, 50)
+    // Rest the pointer on empty canvas; the tab row shows tab tooltips.
+    await page.mouse.move(700, 500)
     await expect(page.getByTestId('app-tooltip')).toBeHidden()
     if (proof) { mkdirSync(proof, { recursive: true }); await page.screenshot({ path: join(proof, `${name}.png`), animations: 'disabled' }) }
   }
@@ -62,6 +64,7 @@ test('status readings follow workflow state and open their explanatory panels', 
     app.store.apply({ kind: 'nodeStates', execution: ref, timestamp: 102, snapshot: true,
       nodes: { first: { state: 'done' }, second: { state: 'running', value: 0.5 } } } as never)
     const foreignTab = await app.createWorkflow()
+    await app.settleWorkflow(foreignTab)
     await app.renameTab(foreignTab.id, 'Landscape')
     const foreign = { ...artifact, snapshot: foreignTab.store.doc }
     app.store.register({ connection: ref.connection, prompt: 'foreign-queued' }, foreign as never, 104)
@@ -96,7 +99,7 @@ test('status readings follow workflow state and open their explanatory panels', 
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.evaluate(() => {
     const app = window.__dinksterTest!.app
-    app.reportProblems(app.activeTab()!.id, [{ severity: 'error', origin: 'runtime', code: 'status.fixture', message: 'Status fixture failure' }])
+    app.problems.report(app.activeTab()!.id, [{ severity: 'error', origin: 'runtime', code: 'status.fixture', message: 'Status fixture failure' }])
   })
   await expect(page.getByTestId('status-problems')).toHaveAttribute('data-severity', 'error')
   await page.getByTestId('status-problems').click()

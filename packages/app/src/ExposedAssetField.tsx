@@ -9,6 +9,7 @@ import { missingAssetText } from './asset-browser/helpers.js'
 import { AssetPicker } from './editors/AssetWidgetEditor.js'
 import { rowPlacement } from './editors/row-placement.js'
 import type { VideoPlaybackMemory } from './video-preview.js'
+import { failureMessage } from './request-failure.js'
 
 /** Exposed controls use the canvas picker without acquiring a canvas tab. */
 export function ExposedAssetField(props: {
@@ -105,7 +106,6 @@ export function ExposedAssetField(props: {
         <AssetPicker state={{ spec: row.spec!, declaredType: row.item.spec.type, initial: row.value ?? null, label: row.label,
           ...(backend.registry.get()?.mergeableTypes === undefined ? {} : { mergeableTypes: backend.registry.get()!.mergeableTypes! }) }}
           backend={() => backend} current={current} unchanged={unchanged} videoPlayback={props.videoPlayback}
-          {...(backend.registry.get()?.uploadLimits === undefined ? {} : { uploadLimits: backend.registry.get()!.uploadLimits! })}
           sourceAuthority={() => backend.scopedClient.remoteChoiceAuthority()}
           close={close} commitPending={pending} commitError={error}
           commitValue={async (value) => {
@@ -116,7 +116,7 @@ export function ExposedAssetField(props: {
               if (accepted && live) close()
               return accepted
             } catch (reason) {
-              if (current()) setError(reason instanceof Error ? reason.message : String(reason))
+              if (current()) setError(failureMessage(reason))
               return false
             } finally { if (live) setPending(false) }
           }}

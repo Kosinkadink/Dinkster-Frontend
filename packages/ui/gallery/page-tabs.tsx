@@ -31,13 +31,12 @@ export function PageTabsGallery() {
   ])
   const [activeId, setActiveId] = createSignal('workflow')
   const [enabled, setEnabled] = createSignal(true)
-  const [note, setNote] = createSignal('Frame 12')
-  const [saved, setSaved] = createSignal('Frame 12')
   const host = createPageTabHost<WorkflowTabItem>({
     tabs,
     setTabs,
     activeId,
     setActiveId,
+    reportUnrecorded: () => {},
   })
   let ordinal = 0
   onCleanup(
@@ -89,14 +88,22 @@ export function PageTabsGallery() {
   onCleanup(
     host.register({
       id: 'board',
-      title: 'Board',
       icon: Images,
-      dirty: () => note() !== saved(),
-      save: () => {
-        setSaved(note())
+      document: () => {
+        const [note, setNote] = createSignal('Frame 12')
+        const [saved, setSaved] = createSignal('Frame 12')
+        return {
+          title: () => 'Board',
+          snapshot: () => ({ note: note() }),
+          dirty: () => note() !== saved(),
+          save: () => {
+            setSaved(note())
+          },
+          note,
+          setNote,
+        }
       },
-      snapshot: () => ({ note: note() }),
-      component: () => (
+      component: ({ document }) => (
         <ProductSection
           title="Board page example"
           description="Page-owned data survives switching tabs; workflow sessions are not involved."
@@ -105,15 +112,15 @@ export function PageTabsGallery() {
             {(attributes) => (
               <ProductTextInput
                 {...attributes}
-                value={note()}
-                onInput={(event) => setNote(event.currentTarget.value)}
+                value={document.note()}
+                onInput={(event) => document.setNote(event.currentTarget.value)}
               />
             )}
           </ProductField>
           <ProductButton
             fill="solid"
-            disabled={note() === saved()}
-            onClick={() => host.descriptor('board')?.save?.()}
+            disabled={document.dirty() === false}
+            onClick={() => document.save()}
           >
             Save note
           </ProductButton>
@@ -157,8 +164,7 @@ export function PageTabsGallery() {
               tabs={tabs()}
               activeId={activeId()}
               isDirty={(tab) =>
-                isPageTab(tab) &&
-                host.descriptor(tab.pageId)?.dirty?.() === true
+                isPageTab(tab) && tab.document?.dirty?.() === true
               }
               isFrozen={() => false}
               isShared={() => false}

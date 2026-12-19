@@ -15,6 +15,7 @@ import { ExecutionOpenButton, executionProgress, executionStatusLabel, type Exec
 import { Icon } from './Icon.js'
 import { useAppMessage } from './locale.js'
 import { ProductButton } from './ProductControls.js'
+import type { PanelDescriptor } from './panels.js'
 
 /** Names a node of a run by its runtime id, as the canvas does. */
 export type RunNodeTitle = (entry: ExecutionState, runtimeId: string) => string
@@ -95,7 +96,7 @@ export function RunRow(props: {
 }) {
   const message = useAppMessage()
   const now = useNow()
-  const status = () => props.entry.status === 'queued' && props.unconfirmed ? 'Unconfirmed' : executionStatusLabel(props.entry.status)
+  const status = () => props.entry.status === 'queued' && props.unconfirmed ? message('runs.status.unconfirmed') : executionStatusLabel(props.entry.status)
   const progress = () => props.entry.status === 'running' ? executionProgress(props.entry) : undefined
   const detail = (): string | undefined => {
     if (props.entry.status === 'queued' && props.unconfirmed) return status()
@@ -328,4 +329,18 @@ export function ChosenRun(props: {
       </Show>
     </div>
   )
+}
+
+export function runsPanel(context: {
+  message: (key: string) => string
+  component: PanelDescriptor['component']
+}): PanelDescriptor {
+  return {
+    id: 'runs',
+    get title() { return context.message('shell.panel.runs.title') },
+    placement: 'rail',
+    allowedPlacements: ['dock', 'rail', 'bottom', 'floating', 'window'],
+    order: 10,
+    component: context.component,
+  }
 }

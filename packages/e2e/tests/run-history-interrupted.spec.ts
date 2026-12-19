@@ -128,7 +128,7 @@ async function installFixture(page: Page, records: readonly unknown[] = [stamped
   await page.route('/system_stats', (route) => route.fulfill({ json: { system: { os: 'e2e' }, devices: [] } }))
   await page.route('/api/nodes*', (route) => route.fulfill({ json: nativeTable }))
   await page.route('/api/diagnostics*', (route) => route.fulfill({ json: { diagnostics: [] } }))
-  await page.route('/api/mounts*', (route) => route.fulfill({ json: { mounts: [] } }))
+  await page.route('/api/mounts*', (route) => route.fulfill({ json: { mountChangesAllowed: false, mounts: [] } }))
   await page.route('/api/library*', (route) => route.fulfill({ json: { records: [] } }))
   await page.route('/api/templates*', (route) => route.fulfill({ json: { templates: [] } }))
   // Durable history list: path is exactly /api/history (query carries scope).
@@ -193,8 +193,14 @@ test('visible stored rows load details once and keep image/video thumbnails when
   await page.route('/api/models/downloads*', (route) => route.fulfill({ json: { instance: 'thumbnail-fixture', jobs: [] } }))
   await page.route((url) => url.pathname === `/api/assets/${encodeURIComponent(image.digest)}`, (route) =>
     route.fulfill({ path: join(import.meta.dirname, '../fixtures/media-overlay/with_metadata.png'), contentType: 'image/png' }))
-  await page.route((url) => url.pathname === `/api/assets/${encodeURIComponent(video.digest)}`, (route) =>
-    route.fulfill({ path: join(import.meta.dirname, '../fixtures/media-overlay/visible-2s.webm'), contentType: 'video/webm' }))
+  const movie = `/api/assets/${encodeURIComponent(video.digest)}`
+  const movies: string[] = []
+  await page.route((url) => url.pathname === movie, (route) => {
+    movies.push(route.request().url())
+    return route.fulfill({ path: join(import.meta.dirname, '../fixtures/media-overlay/visible-2s.webm'), contentType: 'video/webm' })
+  })
+  await page.route((url) => url.pathname === `${movie}/thumbnail`, (route) =>
+    route.fulfill({ path: join(import.meta.dirname, '../fixtures/media-overlay/with_metadata.png'), contentType: 'image/png' }))
   let missingRequests = 0
   await page.route((url) => url.pathname === `/api/assets/${encodeURIComponent(missing.digest)}`, (route) => {
     missingRequests++
@@ -209,9 +215,10 @@ test('visible stored rows load details once and keep image/video thumbnails when
   const panel = page.getByTestId('runs-panel')
   const row = (jobId: string) => panel.getByTestId('collection-entry').filter({ has: page.locator(`[data-job="${jobId}"]`) })
   await expect(row('Image output').locator('img.run-thumbnail')).toHaveAttribute('data-ready', 'true')
-  await expect(row('Video output').locator('video.run-thumbnail')).toHaveAttribute('data-ready', 'true')
+  const poster = 'img.run-thumbnail[src$="/thumbnail"]'
+  await expect(row('Video output').locator(poster)).toHaveAttribute('data-ready', 'true')
   expect(await row('Image output').locator('img').evaluate((element) => (element as HTMLImageElement).naturalWidth)).toBeGreaterThan(0)
-  expect(await row('Video output').locator('video').evaluate((element) => (element as HTMLVideoElement).paused)).toBe(true)
+  expect(movies).toEqual([])
   await expect.poll(() => missingRequests).toBe(1)
   await expect(row('Unavailable image').getByTestId('run-thumbnail')).toHaveCount(0)
   await expect(row('No media output').getByTestId('run-thumbnail')).toHaveCount(0)
@@ -253,11 +260,12 @@ test('visible stored rows load details once and keep image/video thumbnails when
   await chooseRunScope(page, 'workflow')
   const live = page.getByTestId('execution-row')
   await expect(live).toHaveCount(3)
-  await expect(live.locator('.run-row-line img.run-thumbnail')).toHaveAttribute('data-ready', 'true')
-  await expect(live.locator('.run-row-line video.run-thumbnail')).toHaveAttribute('data-ready', 'true')
+  await expect(live.locator(`.run-row-line img.run-thumbnail[src$="${encodeURIComponent(image.digest)}"]`)).toHaveAttribute('data-ready', 'true')
+  await expect(live.locator(`.run-row-line ${poster}`)).toHaveAttribute('data-ready', 'true')
+  expect(movies).toEqual([])
   await expect(live.locator('.run-row-line .execution-open')).toHaveCount(3)
   if (proof) await page.screenshot({ path: join(proof, 'workflow-thumbnails-1440.png'), animations: 'disabled' })
-  await live.filter({ has: page.locator('video.run-thumbnail') }).locator('.execution-open').click()
+  await live.filter({ has: page.locator(poster) }).locator('.execution-open').click()
   await expect(page.getByTestId('frozen-banner')).toBeVisible()
 
   await page.route('**/thumbnail-owner/api/**', (route) => {
@@ -267,8 +275,8 @@ test('visible stored rows load details once and keep image/video thumbnails when
     if (path.endsWith(`/api/assets/${encodeURIComponent(image.digest)}`)) return route.fulfill({
       path: join(import.meta.dirname, '../fixtures/media-overlay/with_metadata.png'), contentType: 'image/png',
     })
-    if (path.endsWith(`/api/assets/${encodeURIComponent(video.digest)}`)) return route.fulfill({
-      path: join(import.meta.dirname, '../fixtures/media-overlay/visible-2s.webm'), contentType: 'video/webm',
+    if (path.endsWith(`${movie}/thumbnail`)) return route.fulfill({
+      path: join(import.meta.dirname, '../fixtures/media-overlay/with_metadata.png'), contentType: 'image/png',
     })
     return route.fulfill({ status: 404 })
   })
@@ -281,8 +289,8 @@ test('visible stored rows load details once and keep image/video thumbnails when
   await chooseRunScope(page, 'all')
   await expect(row('Image output').locator('img.run-thumbnail')).toHaveAttribute('src', /\/thumbnail-owner\/api\/assets\//)
   await expect(row('Image output').locator('img.run-thumbnail')).toHaveAttribute('data-ready', 'true')
-  await expect(row('Video output').locator('video.run-thumbnail')).toHaveAttribute('src', /\/thumbnail-owner\/api\/assets\//)
-  await expect(row('Video output').locator('video.run-thumbnail')).toHaveAttribute('data-ready', 'true')
+  await expect(row('Video output').locator(poster)).toHaveAttribute('src', /\/thumbnail-owner\/api\/assets\//)
+  await expect(row('Video output').locator(poster)).toHaveAttribute('data-ready', 'true')
   if (proof) await page.screenshot({ path: join(proof, 'owning-backend-thumbnails-1440.png'), animations: 'disabled' })
 })
 

@@ -1,16 +1,19 @@
 import { render } from 'solid-js/web'
 import { createSignal } from 'solid-js'
 import { syntheticWorkflow } from '@dinkster/core'
-import { uuidv4 } from '@dinkster/client'
+import { fetchMediaBlob, uuidv4 } from '@dinkster/client'
+import { setCanvasMediaBlobLoader } from '@dinkster/ui'
 import { App } from './App.js'
 import { projectsPage, Shell, type ShellNavigation } from './Shell.js'
 import { readHomeStatus, readInstallationFrontends, readProjectInstallation, type HomeStatus } from './shell-route.js'
-import { AppState, isReadOnlyTab } from './app-state.js'
-import { createAppState, currentProjectPerson, recoverBrowserProjectId, restoreProjectEditor } from './project-editor.js'
+import { AppState, isFrozenTab } from './app-state.js'
+import { createAppState, currentProjectPerson, restoreProjectEditor } from './project-editor.js'
 import { createBootIndicatorElement, startBootIndicator } from './boot-indicator.js'
 import { desktopBridge } from './desktop-bridge.js'
-import { bindLocale, bindPersistedLocale } from './locale.js'
-import { initializeProjectScope, projectIdFromSearch, PROJECT_URL_PARAM, validProjectId } from './projects.js'
+import { bindLocale } from './locale.js'
+import { AppProductStringsProvider } from './product-strings.js'
+import { sharedShellSession } from './shell-session.js'
+import { initializeProjectScope, initializeWorkspace, projectIdFromSearch, PROJECT_URL_PARAM, validProjectId } from './projects.js'
 import type { CanvasTestHandles } from './test-bridge.js'
 import '@dinkster/ui/styles.css'
 
@@ -18,6 +21,10 @@ import '@dinkster/ui/styles.css'
 // worker/channel/lock name. It must be fixed before AppState (or anything
 // that touches storage) constructs. Under the always-on process the shell
 // sets it again before each editor it mounts.
+setCanvasMediaBlobLoader((url, signal) =>
+  fetchMediaBlob(url, { signal, errorMessage: 'Video rendition unavailable' }).then((r) => r.blob),
+)
+
 initializeProjectScope(projectIdFromSearch(globalThis.location?.search ?? ''))
 
 // Show a minimal centered indicator while fonts and window context load.
@@ -74,20 +81,8 @@ declare global {
 }
 
 async function bootstrap(): Promise<void> {
-  let project = new URLSearchParams(location.search).get(PROJECT_URL_PARAM)
-  try {
-    const recovered = await recoverBrowserProjectId(projectIdFromSearch(location.search))
-    if (validProjectId(project) && recovered !== project) {
-      const url = new URL(location.href)
-      url.searchParams.set(PROJECT_URL_PARAM, recovered)
-      history.replaceState(null, '', url)
-      project = recovered
-      initializeProjectScope(recovered)
-    }
-  } catch (error) {
-    // An unavailable library must not hide Home's startup or recovery controls.
-    console.warn('Browser project recovery could not finish', error)
-  }
+  const shellSession = sharedShellSession()
+  const project = new URLSearchParams(location.search).get(PROJECT_URL_PARAM)
   const homeRead = projectsPage === undefined ? undefined : readHomeStatus()
   // These reads choose the route, not the project scope or the person on its engine.
   const installationRead = projectsPage !== undefined && validProjectId(project)
@@ -110,20 +105,23 @@ async function bootstrap(): Promise<void> {
     const [initialProject, frontends] = home.libraryPause !== undefined
       ? [undefined, undefined]
       : await Promise.all([installationRead, frontendsRead])
-    // The projects page shares the editor's language.
-    bindPersistedLocale(globalThis.localStorage, document.documentElement, navigator.language, desktopLocale)
-    render(() => <Shell home={home} page={projectsPage!}
+    // The projects page shares the editor's language via the unified ShellSession.
+    bindLocale(shellSession.settings, document.documentElement, navigator.language, desktopLocale)
+    render(() => <AppProductStringsProvider><Shell home={home} session={shellSession} page={projectsPage!}
       {...(initialProject !== undefined ? { initialProject } : {})}
       {...(frontends !== undefined ? { initialFrontends: frontends } : {})}
       onContentReady={hideBoot} mountEditor={async (projectId, host, shell, projectName, onFrame, currentHome) => {
       const dispose = await startProjectEditor(host, projectId, desktopLocale, desktopWindow, currentHome?.state === 'ready' ? currentHome : await readHomeStatus(), shell, projectName, onFrame)
       return dispose
-    }} />, root)
+    }} /></AppProductStringsProvider>, root)
     revealRoot()
     return
   }
   if (validProjectId(project)) await startProjectEditor(root, project, desktopLocale, desktopWindow, home)
-  else await startEditor(root, desktopLocale, desktopWindow, undefined)
+  else {
+    await initializeWorkspace(projectIdFromSearch(location.search), desktopWindow?.context.id)
+    await startEditor(root, desktopLocale, desktopWindow, undefined)
+  }
   hideBoot()
   revealRoot()
 }
@@ -139,18 +137,7 @@ async function startProjectEditor(
   projectName?: string,
   onFrame?: (dispose: () => void) => void,
 ): Promise<() => void> {
-  const recovered = await recoverBrowserProjectId(projectId)
-  if (recovered !== projectId) {
-    if (shell !== undefined) {
-      shell.openProject(recovered)
-      return () => {}
-    }
-    const url = new URL(location.href)
-    url.searchParams.set(PROJECT_URL_PARAM, recovered)
-    history.replaceState(null, '', url)
-    projectId = recovered
-    projectName = undefined
-  }
+  await initializeWorkspace(projectId, desktopWindow?.context.id)
   if (home === undefined || home.state === 'ready') {
     const person = await currentProjectPerson()
     initializeProjectScope(projectId, person)
@@ -172,7 +159,7 @@ async function startProjectEditor(
       const person = await currentProjectPerson()
       if (disposed) return
       const untouched = pending.tabs.get().length === 1 && pending.activeTab() === original && original.store.revision === 0
-      const drafts = untouched ? [] : pending.tabs.get().filter((tab) => !isReadOnlyTab(tab))
+      const drafts = untouched ? [] : pending.tabs.get().filter((tab) => !isFrozenTab(tab))
         .map((tab) => ({ id: tab.id, title: tab.title, document: tab.store.doc }))
       const active = pending.activeTabId.get()
       disposeEditor()
@@ -234,6 +221,7 @@ async function startEditor(
   // readiness through it, not for the kept node tables below.
   if (import.meta.env.MODE === 'test') {
     window.__dinksterTest = { app, semanticDerivations: 0, syntheticWorkflow }
+    app.pages.register((await import('../test/fixtures/note-document.js')).testNotes)
   }
   if (options.stillWanted?.() === false) {
     disposeLocale()

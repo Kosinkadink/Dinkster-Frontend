@@ -862,13 +862,13 @@ describe('Dinkster clipboard', () => {
     ;(source.view.graphs as Record<string, unknown>).body = { nodes: { inner: { position: { x: 0, y: 0 } } } }
     ;(source.graphs.g0!.nodes.a as unknown as Record<string, unknown>).type = '#body'
     ;(source.graphs.g0!.nodes.a as unknown as Record<string, unknown>).values = { in: [] }
-    ;(source.graphs.g0!.nodes.a as unknown as Record<string, unknown>).region = { kind: 'map', elementPorts: ['in'] }
+    ;(source.graphs.g0!.nodes.a as unknown as Record<string, unknown>).region = { kind: 'repeat', elementPorts: ['in'] }
     ;(source.view.graphs.g0 as unknown as Record<string, unknown>).groups = {
       grp0: { id: 'grp0', title: 'Area', bounds: { x: 180, y: -20, width: 240, height: 160 } },
     }
     const envelope = serializeSelection(source, 'g0', { nodes: ['a'], reroutes: [], groups: ['grp0'] })!
     const { store, plan } = connectedPaste(source, 'g0', envelope)
-    expect((store.doc.graphs.g0!.nodes[plan.nodeIds[0]!] as unknown as Record<string, unknown>).region).toEqual({ kind: 'map', elementPorts: ['in'] })
+    expect((store.doc.graphs.g0!.nodes[plan.nodeIds[0]!] as unknown as Record<string, unknown>).region).toEqual({ kind: 'repeat', elementPorts: ['in'] })
     expect(store.doc.view.graphs.g0!.nodes[plan.nodeIds[0]!]!.position).toEqual({ x: 20, y: 30 })
     expect(Object.keys(store.doc.view.graphs.g0!.groups!).sort()).toEqual(['grp0', 'grp1'])
   })

@@ -1,5 +1,5 @@
 import { t, type WidgetRegistry } from '@dinkster/core'
-import { canvasPaintTokens, defaultTokens, type TextMeasurer, type WidgetMeasure } from '@dinkster/canvas'
+import { canvasPaintTokens, defaultTokens, registryWidgetMeasure, type TextMeasurer, type WidgetMeasure } from '@dinkster/canvas'
 
 /**
  * The height of the recorder's one sentence on a backend that cannot take
@@ -44,16 +44,11 @@ export function canvasMeasures(registry: () => WidgetRegistry, uploadsRefused?: 
       : `${defaultTokens.fontSize}px ${defaultTokens.fontFamily}`
     return context.measureText(text).width
   }
-  const widgetMeasure: WidgetMeasure = (spec) => {
-    const kind = registry().kind(spec.widgetType)
-    if (!kind) return undefined
-    const viewId = kind.defaultView(spec)
-    const view = registry().viewsFor(spec.widgetType).find((v) => v.id === viewId)
-    if (!view) return undefined
-    const rows = view.measure(spec).rows
-    return viewId === 'core.audioRecord' && uploadsRefused?.() === true ? { viewId, rows, editorControls: noUploadsHeight() } : { viewId, rows }
-  }
-  widgetMeasure.representations = (spec) => registry().kind(spec.widgetType)?.representations?.(spec)
-  widgetMeasure.unavailable = (spec) => registry().kind(spec.widgetType) === undefined
+  // The registry can change between calls, so each question asks the current one.
+  const widgetMeasure = registryWidgetMeasure(
+    { kind: (type) => registry().kind(type), viewsFor: (type) => registry().viewsFor(type) },
+    (measured) => measured.viewId === 'core.audioRecord' && uploadsRefused?.() === true
+      ? { ...measured, editorControls: noUploadsHeight() } : measured,
+  )
   return { measure, widgetMeasure }
 }

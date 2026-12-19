@@ -165,12 +165,12 @@ test('Math Expression keeps named inputs ordered through growth and compaction',
   ]))
   expect(reloaded.valueWidgets).toEqual([])
   expect(reloaded.portRows).toEqual([
-    { input: 'values.a', output: undefined },
-    { input: 'values.b', output: undefined },
-    { input: 'values.c', output: undefined },
     { input: undefined, output: 'FLOAT' },
     { input: undefined, output: 'INT' },
     { input: undefined, output: 'BOOL' },
+    { input: 'values.a', output: undefined },
+    { input: 'values.b', output: undefined },
+    { input: 'values.c', output: undefined },
   ])
 
   const preserved = await page.evaluate(async (mathId) => {

@@ -143,6 +143,8 @@ const schema = (type: string, body: NodeSchema['body']): NodeSchema => ({
   category: 'gallery',
   source: 'v3',
   isOutputNode: false,
+  // Static diagrams have no execution results. Preview examples opt in below.
+  previewSection: false,
   body,
 })
 const sample = schema('Sampling', [
@@ -690,7 +692,7 @@ export function createCanvasGalleryFixture(
                       ),
                     }
                   : {}),
-                ...(id === 'Folded' || id === 'Text folded' ? { previewFolded: true } : {}),
+                ...(page === 'previews' && ['Image', 'Cached', 'Before running', 'Text result'].includes(id) ? { previewFolded: false } : {}),
                 ...(id === 'Minimized opened' ? { minimizedPreviewOpen: true } : {}),
                 ...(extra.closed
                   ? {
@@ -1437,9 +1439,7 @@ export function createCanvasGalleryFixture(
     fixture.overlay = { selection: new Set([`${badges[0]!.id}: ${badges[0]!.glyph}`]) }
     // The rows CanvasHost builds for one ordinary node in the root graph.
     fixture.toolbox = [
-      partialExecutionButtons({
-        between: 'requires a contiguous multi-node selection',
-      }).map(toolboxButton),
+      partialExecutionButtons({}, false).map(toolboxButton),
       [
         toolboxButton({ id: 'core.delete', icon: 'trash-2', label: 'Delete' }),
         toolboxSeparator(),
@@ -2052,6 +2052,7 @@ export function createCanvasGalleryFixture(
               { kind: 'output', id: 'images', type: concrete('IMAGE') },
             ]),
             isOutputNode: true,
+            previewSection: true,
           },
         )
     fixture.previews = {
@@ -2071,7 +2072,6 @@ export function createCanvasGalleryFixture(
     fixture.scene.nodes = fixture.scene.nodes.map((node) => ({
       ...node,
       y: rowY[rows.findIndex(([, ids]) => ids.includes(node.id))]!,
-      previewCapable: true,
     }))
     fixture.height = rowY[rowY.length - 1]! + rows[rows.length - 1]![0]
   } else {

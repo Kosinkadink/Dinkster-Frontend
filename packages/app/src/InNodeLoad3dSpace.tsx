@@ -14,7 +14,7 @@ import {
 import { createEffect, createMemo, createSignal, on, onCleanup, Show, untrack } from 'solid-js'
 import { Load3dSourceError, type Load3dSource, type Load3dSourceProblem } from './load3d-source.js'
 import { useAppMessage } from './locale.js'
-import { failureMessage } from './request-failure.js'
+import { appFailure, type AppFailure } from './request-failure.js'
 import type { Model3dCameraState, Model3dTransform, Model3dViewerHandle } from './model3d-viewer.js'
 
 /** What the 3D view in a node needs from its host. */
@@ -67,7 +67,7 @@ export function Load3dSpace(props: {
 }) {
   const message = useAppMessage()
   const [state, setState] = createSignal<ViewState>('loading')
-  const [sourceError, setSourceError] = createSignal<string>()
+  const [sourceError, setSourceError] = createSignal<AppFailure>()
   const [camera, setCamera] = createSignal<Model3dCameraState>()
   const [transform, setTransform] = createSignal<Model3dTransform>()
   const [clips, setClips] = createSignal<readonly { name: string; duration: number }[]>([])
@@ -77,7 +77,7 @@ export function Load3dSpace(props: {
   const [playing, setPlaying] = createSignal(false)
   const [poster, setPoster] = createSignal<ImageBitmap>()
   const [record, setRecord] = createSignal<RecordState>('idle')
-  const [recordError, setRecordError] = createSignal<string>()
+  const [recordError, setRecordError] = createSignal<AppFailure>()
   let container: HTMLDivElement | undefined
   let viewer: Model3dViewerHandle | undefined
   let source: Load3dSource | undefined
@@ -170,7 +170,7 @@ export function Load3dSpace(props: {
       setState('ready')
     })().catch((reason: unknown) => {
       if (abort.signal.aborted) return
-      setSourceError(reason instanceof Load3dSourceError ? undefined : failureMessage(reason, '3D preview unavailable.'))
+      setSourceError(reason instanceof Load3dSourceError ? undefined : appFailure(reason, 'inNodeLoad3d.unavailableTitle'))
       setState(reason instanceof Load3dSourceError ? reason.problem : 'unavailable')
     })
   }))
@@ -230,7 +230,7 @@ export function Load3dSpace(props: {
       setRecord('idle')
     } catch (reason) {
       if (abort.signal.aborted) return
-      setRecordError(failureMessage(reason, 'Recording could not be saved.'))
+      setRecordError(appFailure(reason, 'load3dWidget.recordingSaveFailed'))
       setRecord('failed')
     }
   }
@@ -258,14 +258,15 @@ export function Load3dSpace(props: {
         capture.stop()
         if (recorder !== current) return
         recorder = undefined
-        setRecordError(message('load3dWidget.recordingFailed'))
+        setRecordError({ key: 'load3dWidget.recordingFailed', retryable: true })
         setRecord('failed')
       }
       current.start()
       setRecord('recording')
       setRecordError(undefined)
     } catch (reason) {
-      setRecordError(reason instanceof Error ? reason.message : String(reason))
+      setRecordError({ ...appFailure(reason, 'load3dWidget.recordingFailed'),
+        detail: reason instanceof Error ? reason.message : String(reason) })
       setRecord('failed')
     }
   }
@@ -294,17 +295,21 @@ export function Load3dSpace(props: {
     return message(`inNodeLoad3d.${shown}`)
   }
   const ready = () => state() === 'ready'
+  const explanation = (failure: AppFailure | undefined): string | undefined =>
+    failure === undefined ? undefined : message(failure.key, failure.params)
   const problemNote = () => <Show when={record() === 'failed' && recordError() !== undefined} fallback={
     <Show when={state() === 'unavailable' || state() === 'native'}>
       <CanvasEditorNote tone={state() === 'native' ? 'warning' : 'problem'} details={{ label: message('runs.details'),
         title: message(state() === 'native' ? 'load3dWidget.native' : 'inNodeLoad3d.unavailableTitle'),
-        ...(sourceError() === undefined ? {} : { body: sourceError()! }) }}>
+        ...(sourceError() === undefined ? {} : { body: explanation(sourceError())! }) }}>
         {message(state() === 'native' ? 'inNodeEditor.nativeShort' : 'inNodeLoad3d.unavailableShort')}
       </CanvasEditorNote>
     </Show>
   }>
     <CanvasEditorNote tone="problem" details={{ label: message('runs.details'), title: message('load3dWidget.recordingFailed'),
-      body: [recordError(), ...(state() === 'native' ? [message('load3dWidget.native')] : state() === 'unavailable' ? [message('inNodeLoad3d.unavailableTitle'), sourceError()] : [])].filter(Boolean).join('\n') }}>
+      body: [explanation(recordError()), recordError()?.detail,
+        ...(state() === 'native' ? [message('load3dWidget.native')] : state() === 'unavailable'
+          ? [message('inNodeLoad3d.unavailableTitle'), explanation(sourceError())] : [])].filter(Boolean).join('\n') }}>
       {message('inNodeLoad3d.recordingFailedShort')}
     </CanvasEditorNote>
   </Show>

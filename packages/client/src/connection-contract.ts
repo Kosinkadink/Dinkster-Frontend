@@ -48,8 +48,8 @@ export interface SchemaRegistry {
    * only under/over-offers multi-select until refetch.
    */
   readonly mergeableTypes?: readonly string[]
-  /** Live engine admission policy; null is uncapped, absent retains older-client defaults. */
-  readonly uploadLimits?: Readonly<Record<string, number>> | null
+  /** Live engine admission policy; null is uncapped, false means the engine takes no uploads. */
+  readonly uploadLimits?: Readonly<Record<string, number>> | null | false
   /** Native extension generation atomically paired with this schema table. */
   readonly extensionSnapshotPair?: {
     readonly digest: string
@@ -66,6 +66,11 @@ export interface SchemaRegistry {
    * time: this registry is real but not final (expect more epochs).
    */
   readonly composing?: true
+  /** Separate replacement-rule table metadata from /api/nodes "dinkster.replacements". */
+  readonly replacements?: {
+    readonly hash: string
+    readonly sources: ReadonlySet<string>
+  }
 }
 
 export type FetchLike = (url: string, init?: RequestInit & { readonly expectedStatuses?: readonly number[] }) => Promise<Response>

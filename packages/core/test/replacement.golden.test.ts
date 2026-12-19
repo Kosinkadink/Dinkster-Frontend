@@ -20,7 +20,14 @@ import { asGraphDefId, asLineageId, asLinkId, asNodeId, asPortId } from '../src/
 import type { ReplacementRule } from '../src/replace/model.js'
 import { createReplacementRegistry } from '../src/replace/registry.js'
 import { registerSchemaRules, replacementInvocation, scanReplacements } from '../src/replace/scan.js'
-import { parseDinksterNodes, type DinksterWireSchema, type NodeSchema } from '../src/index.js'
+import {
+  decodeReplacementRulesPayload,
+  parseDinksterNodes,
+  replacementsHeaderFromDinksterWire,
+  resolveSchemasWithReplacementRules,
+  type DinksterWireSchema,
+  type NodeSchema,
+} from '../src/index.js'
 
 // ---------------------------------------------------------------------------
 // Fixture loading: the goldens are {"schemas": [schema_wire, ...]} (each wire
@@ -36,7 +43,7 @@ const loadGolden = (name: string): { raw: readonly (DinksterWireSchema & { repla
     }
   ).schemas
   const { schemas, diagnostics } = parseDinksterNodes({
-    schemaVersion: 2,
+    dinkster: { version: 'test', schemaWire: 2 },
     nodes: Object.fromEntries(raw.map((s) => [s.nodeType, s])),
   })
   expect(diagnostics, `${name}.json must decode clean`).toEqual([])
@@ -267,5 +274,71 @@ describe('spread golden: one stored list becomes a group of members', () => {
     // Undo restores the node; a group's numbering cursor never rewinds, so `dynamic` may keep its seq.
     expect(store.undo()).toBe(true)
     expect(store.doc.graphs.g0!.nodes.n!).toMatchObject({ type, values })
+  })
+})
+
+describe('separate replacement table: fetched only when a document needs it', () => {
+  it('plans replacements after fetching rules for a matching source type and skips fetching otherwise', async () => {
+    const rulesObject: Record<string, readonly ReplacementRule[]> = {}
+    const strippedNodes: Record<string, DinksterWireSchema> = {}
+    const sources = new Set<string>()
+    for (const entry of vocabulary.raw as readonly (DinksterWireSchema & { nodeType: string; replacements?: readonly ReplacementRule[] })[]) {
+      const { replacements, ...withoutRules } = entry
+      strippedNodes[entry.nodeType] = withoutRules
+      if (replacements && replacements.length > 0) {
+        rulesObject[entry.nodeType] = replacements
+        for (const rule of replacements) sources.add(rule.from)
+      }
+    }
+    const hash = 'a'.repeat(64)
+    const payload = {
+      schemaVersion: 1,
+      dinkster: {
+        version: '0.0.21',
+        schemaWire: 2,
+        replacements: { hash, sources: [...sources].sort() },
+      },
+      nodes: strippedNodes,
+    }
+    const { schemas, diagnostics } = parseDinksterNodes(payload)
+    expect(diagnostics).toEqual([])
+    const header = replacementsHeaderFromDinksterWire(payload)!
+    expect(header).toEqual({ hash, sources: ['fixture.indexed-legacy', 'fixture.legacy'] })
+    const replacementMeta = { hash: header.hash, sources: new Set(header.sources) }
+
+    const requestedHashes: string[] = []
+    const fetchRules = async (requested: string) => {
+      requestedHashes.push(requested)
+      return decodeReplacementRulesPayload(rulesObject)
+    }
+
+    const cleanDoc = doc({
+      g0: graph({
+        id: 'g0',
+        nodes: { current: node('current', 'fixture.modern') },
+      }),
+    })
+    const cleanResolved = await resolveSchemasWithReplacementRules(cleanDoc, schemas, replacementMeta, fetchRules)
+    expect(requestedHashes).toEqual([])
+    const cleanRegistry = createReplacementRegistry()
+    expect(registerSchemaRules(cleanRegistry, cleanResolved.schemas.values())).toEqual([])
+    expect(scanReplacements(cleanDoc, cleanRegistry, (type) => cleanResolved.schemas.get(type))).toEqual([])
+
+    const legacyDoc = doc({
+      g0: graph({
+        id: 'g0',
+        nodes: { old: node('old', 'fixture.legacy', { strength: 3, enabled: false }) },
+      }),
+    })
+    const legacyResolved = await resolveSchemasWithReplacementRules(legacyDoc, schemas, replacementMeta, fetchRules)
+    expect(requestedHashes).toEqual([hash])
+    expect(legacyResolved.diagnostics).toEqual([])
+    const legacyRegistry = createReplacementRegistry()
+    expect(registerSchemaRules(legacyRegistry, legacyResolved.schemas.values())).toEqual([])
+    const items = scanReplacements(legacyDoc, legacyRegistry, (type) => legacyResolved.schemas.get(type))
+    expect(items).toHaveLength(1)
+    expect(items[0]!.status).toBe('terminal')
+    expect(items[0]!.terminalType).toBe('fixture.alternate')
+    expect(items[0]!.hops[0]!.plan.values['amount']).toBe(6)
   })
 })

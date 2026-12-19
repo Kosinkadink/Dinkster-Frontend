@@ -7,9 +7,7 @@
  * the pipeline, version gates and diagnostics are in place and tested.
  *
  * Foreign formats are DETECTED and rejected with targeted diagnostics:
- * - legacy litegraph workflows: translated by a dedicated importer,
- *   never loaded directly
- * - Comfy API prompts: compiler OUTPUT, not authorable documents
+ * - legacy litegraph workflows and Comfy API prompts require schema-aware import
  */
 
 import { diag, type Diagnostic } from '../diagnostics.js'
@@ -148,43 +146,6 @@ export function canonicalizeJson(raw: JsonObject): CanonicalizeResult {
   const diags: Diagnostic[] = []
   // Clone lazily: untouched documents pass through unchanged.
   let doc = raw
-
-  // Results before a run follow one app setting, including older workflows.
-  const graphs = raw['graphs']
-  if (isJsonObj(graphs)) {
-    for (const [graphId, graph] of Object.entries(graphs)) {
-      const nodes = isJsonObj(graph) ? graph['nodes'] : undefined
-      if (!isJsonObj(nodes)) continue
-      for (const [nodeId, node] of Object.entries(nodes)) {
-        if (!isJsonObj(node) || !Object.hasOwn(node, 'mirrorPreviews')) continue
-        if (doc === raw) doc = structuredClone(raw)
-        const clonedGraph = (doc['graphs'] as JsonObject)[graphId] as JsonObject
-        const clonedNode = (clonedGraph['nodes'] as JsonObject)[nodeId] as Record<string, Json>
-        delete clonedNode['mirrorPreviews']
-      }
-    }
-  }
-
-  // Boundary outputs carry no line-of-their-own flag; a stored `ownRow` is dropped.
-  const hasOwnRow = (entries: unknown): boolean => Array.isArray(entries) && entries.some((entry) =>
-    isJsonObj(entry) && (Object.hasOwn(entry, 'ownRow') || hasOwnRow(entry['rows'])))
-  const dropOwnRow = (entries: unknown): void => {
-    if (!Array.isArray(entries)) return
-    for (const entry of entries) {
-      if (!isJsonObj(entry)) continue
-      delete (entry as Record<string, Json>)['ownRow']
-      dropOwnRow(entry['rows'])
-    }
-  }
-  const currentGraphs = doc['graphs']
-  if (isJsonObj(currentGraphs)) {
-    for (const graphId of Object.keys(currentGraphs)) {
-      const boundary = isJsonObj(currentGraphs[graphId]) ? (currentGraphs[graphId] as JsonObject)['boundary'] : undefined
-      if (!isJsonObj(boundary) || !hasOwnRow(boundary['body'])) continue
-      if (doc === raw) doc = structuredClone(raw)
-      dropOwnRow((((doc['graphs'] as JsonObject)[graphId] as JsonObject)['boundary'] as JsonObject)['body'])
-    }
-  }
 
   // Occurrence topology is a prerelease v1-in-place addition. Its negative
   // overlay is set-like: suppressions sort/deduplicate by structural identity
@@ -367,7 +328,7 @@ export function loadDocument(json: unknown, opts?: LoadOptions): LoadResult {
     case 'comfy-api-prompt':
       return {
         diagnostics: [
-          diag('error', 'import', 'doc.foreign.apiPrompt', 'this is a Comfy API prompt (compiler output), not an authorable workflow document'),
+          diag('error', 'import', 'doc.foreign.apiPrompt', 'this is a Comfy API prompt; translate it with importLitegraph (requires the current schema registry)'),
         ],
       }
     case 'unknown':
@@ -415,8 +376,8 @@ export function loadDocument(json: unknown, opts?: LoadOptions): LoadResult {
   const graphs = Object.fromEntries(Object.entries(document.view.graphs).flatMap(([id, view]) => {
     const graph = document.graphs[id]
     if (graph === undefined) return []
-    const collapsedNets = view.collapsedNets === undefined && view.guideNets === undefined ? undefined
-      : [...new Set([...(view.collapsedNets ?? []), ...(view.guideNets ?? [])])].filter((net) => graph.nets[net] !== undefined)
+    const collapsedNets = view.collapsedNets === undefined ? undefined
+      : [...new Set(view.collapsedNets)].filter((net) => graph.nets[net] !== undefined)
     const membership = view.groupMembership
     const live = { nodes: graph.nodes, reroutes: graph.reroutes, groups: view.groups ?? {}, boundary: view.boundary ?? {} }
     return [[id, {
@@ -424,7 +385,6 @@ export function loadDocument(json: unknown, opts?: LoadOptions): LoadResult {
       nodes: Object.fromEntries(Object.entries(view.nodes).filter(([node]) => graph.nodes[node] !== undefined)),
       ...(view.reroutes === undefined ? {} : { reroutes: Object.fromEntries(Object.entries(view.reroutes).filter(([reroute]) => graph.reroutes[reroute] !== undefined)) }),
       ...(collapsedNets === undefined ? {} : { collapsedNets }),
-      ...(view.guideNets === undefined ? {} : { guideNets: [] }),
       ...(membership === undefined ? {} : { groupMembership: Object.fromEntries(
         (['nodes', 'reroutes', 'groups', 'boundary'] as const).map((kind) => [kind,
           Object.fromEntries(Object.entries(membership[kind]).filter(([item, parent]) =>

@@ -1,3 +1,5 @@
+import ScrollText from 'lucide-solid/icons/scroll-text'
+import type { PanelDescriptor } from './panels.js'
 import { createEffect, createMemo, createSignal, Show } from 'solid-js'
 import type { AppLogEntry } from './app-state.js'
 import { ActivityLog } from './ActivityLog.js'
@@ -42,4 +44,22 @@ export function LogPanel(props: ExecutionLogPanelProps & {
       </div>
     </section>
   )
+}
+
+export function logsPanel(context: {
+  message: (key: string) => string
+  component: PanelDescriptor['component']
+}): PanelDescriptor {
+  return {
+    id: 'logs',
+    get title() { return context.message('shell.panel.log.title') },
+    icon: ScrollText,
+    get description() { return context.message('shell.panel.log.description') },
+    get ariaLabel() { return context.message('shell.panel.log.title') },
+    placement: 'bottom',
+    allowedPlacements: ['dock', 'rail', 'bottom', 'floating', 'window'],
+    order: 20,
+    toggleTestId: 'logs-toggle',
+    component: context.component,
+  }
 }

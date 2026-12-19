@@ -9,6 +9,7 @@ import { listCountOffers, listCountStates, useListCountEstimate } from '../src/l
 import { FileFacts } from '../src/file-facts.js'
 import { createWorkflowApp } from './fixtures/workflow-app.js'
 import { buildScene, defaultTokens } from '@dinkster/canvas'
+import { measureNumbers } from '../../canvas/test/number-row.js'
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
@@ -139,7 +140,7 @@ it('keeps a pruned last-run count dimmed without reusing it after execution-rele
   try {
     await app.openDocument(document, 'Pruned count')
     const tab = app.activeTab()!
-    const input = app.compileInputForTab(tab, { kind: 'full' })!
+    const input = app.compilePreviews.compileInputForTab(tab, { kind: 'full' })!
     const ran = compile({ ...input, listCountEstimateOf: () => ({ kind: 'estimate', count: 1, sources: ['last-run'] }) })
     if (!ran.ok) throw new Error(JSON.stringify(ran.diagnostics))
     expect(ran.artifact.provenance.fromSource.source).toBeUndefined()
@@ -147,11 +148,11 @@ it('keeps a pruned last-run count dimmed without reusing it after execution-rele
     const ref = { connection: input.connection, prompt: asPromptId('pruned-count') }
     app.registerRun(tab, ref, ran.artifact, 1)
     app.store.apply({ kind: 'completed', execution: ref, timestamp: 2 })
-    const current = app.compileInputForTab(tab, { kind: 'full' })!
+    const current = app.compilePreviews.compileInputForTab(tab, { kind: 'full' })!
     // Several readers ask after one edit; the compile behind the last run's counts runs once per document.
-    expect(countWork(() => app.compileInputForTab(tab, { kind: 'full' })).counts.interfaceRequests).toBe(0)
+    expect(countWork(() => app.compilePreviews.compileInputForTab(tab, { kind: 'full' })).counts.interfaceRequests).toBe(0)
     const scene = buildScene({ document: tab.store.doc, graphId: 'body', resolve, tokens: defaultTokens,
-      measure: text => text.length * 7, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }),
+      measure: text => text.length * 7, widgetMeasure: measureNumbers(),
       listCountFallback: current.listCountFallback })
     expect(scene.links.find(link => link.id === 'tail')).toMatchObject({ dimmed: true, maybeAbsent: true })
     expect(tab.store.doc.graphs.body!.nodes.unpack!.values.count).toBe(3)
@@ -167,13 +168,13 @@ it('keeps a pruned last-run count dimmed without reusing it after execution-rele
       { command: 'link.disconnect', params: { graphId: 'body', linkId: 'feed' } },
     ]) {
       expect(tab.store.dispatch(invocation).ok).toBe(true)
-      expect(app.compileInputForTab(tab, { kind: 'full' })!.listCountFallback).toBeUndefined()
+      expect(app.compilePreviews.compileInputForTab(tab, { kind: 'full' })!.listCountFallback).toBeUndefined()
       expect(tab.store.undo()).toBe(true)
       expect(tab.store.doc).toEqual(original)
     }
     const backend = app.backendForTab(tab)
     backend.registry.set({ ...backend.registry.get()!, hash: 'different-schema' })
-    expect(app.compileInputForTab(tab, { kind: 'full' })!.listCountFallback).toBeUndefined()
+    expect(app.compilePreviews.compileInputForTab(tab, { kind: 'full' })!.listCountFallback).toBeUndefined()
   } finally { app.dispose() }
 })
 

@@ -11,8 +11,9 @@
  */
 
 import { valueFromWire } from './pack-functions.js'
+import { fetchRequest, requestFailure } from './request-failure.js'
+import { PackExtensionsRoutes } from './routes/pack-extensions.js'
 
-export const LOOKUPS_PATH = '/api/lookups'
 export const LOOKUP_ANSWER_MAX_BYTES = 1024 * 1024
 /** Guards against a connection that never answers; the host bounds the call itself. */
 const LOOKUP_NETWORK_LIMIT_MS = 120_000
@@ -181,7 +182,8 @@ export const isLookupOptions = (answer: unknown): answer is readonly unknown[] =
 const aborted = (): DOMException => new DOMException('lookup request aborted', 'AbortError')
 
 export function createLookupClient(config: LookupClientConfig): LookupClient {
-  const fetchFn = config.fetchFn ?? ((url: string, init?: RequestInit) => fetch(url, init))
+  const fetchFn = config.fetchFn ?? fetchRequest
+  const routes = new PackExtensionsRoutes({ baseUrl: config.baseUrl, fetchFn })
   let partition: LookupPartition = { backend: config.baseUrl, epoch: undefined, principal: 0 }
   let kept = new Map<string, Kept>()
   const nodeQueues = new Map<string, Promise<unknown>>()
@@ -202,27 +204,23 @@ export function createLookupClient(config: LookupClientConfig): LookupClient {
     const both = AbortSignal.any([signal, limit])
     let response: Response
     try {
-      response = await fetchFn(`${config.baseUrl}${LOOKUPS_PATH}`, {
-        method: 'POST',
-        redirect: 'error',
-        signal: both,
-        headers: {
-          'content-type': 'application/json',
-          ...(partition.epoch === undefined ? {} : { 'if-match': String(partition.epoch) }),
-        },
-        body: lookupArgsJson({
+      response = await routes.lookup(lookupArgsJson({
           nodeType: call.nodeType,
           function: call.function,
           args: call.args,
           ...(askedBy === 'press' ? { askedBy } : {}),
         }, call.typedArgs),
-      })
+        partition.epoch === undefined ? {} : { 'if-match': String(partition.epoch) }, both)
     } catch (error) {
       if (signal.aborted) throw aborted()
       throw new LookupFault(limit.aborted ? 'timeout' : 'offline')
     }
     if (response.status === 429) throw new Paused()
     if (response.status === 412) throw new Superseded()
+    if (!response.ok) {
+      const refusal = await requestFailure(response)
+      throw new LookupFault(refusal.code === undefined ? 'failed' : (FAILURE_CODES[refusal.code] ?? 'failed'))
+    }
     const text = await response.text()
     if (new TextEncoder().encode(text).length > 2 * LOOKUP_ANSWER_MAX_BYTES + 64) throw new LookupFault('wrong-shape')
     let body: unknown
@@ -230,10 +228,6 @@ export function createLookupClient(config: LookupClientConfig): LookupClient {
       body = JSON.parse(text)
     } catch {
       throw new LookupFault(response.ok ? 'wrong-shape' : 'failed')
-    }
-    if (!response.ok) {
-      const code = (body as { error?: unknown } | null)?.error
-      throw new LookupFault(typeof code === 'string' ? (FAILURE_CODES[code] ?? 'failed') : 'failed')
     }
     if (typeof body !== 'object' || body === null || !('answer' in body)) throw new LookupFault('wrong-shape')
     for (const value of [body.answer, ...('typedAnswer' in body ? [body.typedAnswer] : [])]) {

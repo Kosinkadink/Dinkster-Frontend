@@ -1,6 +1,6 @@
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { expect, mockProjectPacks, nativeTest as test, waitForWorkspaceReady, type Page, chooseRunScope } from './fixtures.js'
+import { expect, expectRunFailure, mockProjectPacks, nativeTest as test, waitForWorkspaceReady, type Page, chooseRunScope } from './fixtures.js'
 
 const proofDir = process.env['DINKSTER_ACTIVITY_PROOF_DIR']
 if (proofDir) mkdirSync(proofDir, { recursive: true })
@@ -10,6 +10,7 @@ const digest = (character: string): string => `blake3:${character.repeat(64)}`
 
 const records = Array.from({ length: 27 }, (_, index) => ({
   runId: long(`run-${index}`),
+  jobRef: long(`run-${index}`),
   scope: 'local',
   clientId: long(`client-${index % 3}`),
   jobId: long(`job-${index}`),
@@ -34,7 +35,7 @@ async function installFixture(page: Page): Promise<void> {
   await page.routeWebSocket('**/api/events?*', () => {})
   await page.route('/supervisor/status', (route) => route.fulfill({ status: 502, body: 'fixture has no supervisor' }))
   await page.route('/api/diagnostics*', (route) => route.fulfill({ json: { diagnostics: [] } }))
-  await page.route('/api/mounts', (route) => route.fulfill({ json: { mounts: [] } }))
+  await page.route('/api/mounts', (route) => route.fulfill({ json: { mountChangesAllowed: false, mounts: [] } }))
   await page.route('/api/nodes*', (route) => route.fulfill({ json: {
     schemaVersion: 1,
     epoch: 1,
@@ -128,6 +129,145 @@ async function capture(page: Page, name: string): Promise<void> {
   await page.screenshot({ path: join(proofDir, `${name}.png`), animations: 'disabled', fullPage: true })
 }
 
+test('Runs resolves live and stored agent attribution and discards names when access changes', async ({ page }) => {
+  await installFixture(page)
+  let denied = false
+  let reads = 0
+  await page.route('/api/principals', (route) => {
+    reads++
+    return denied ? route.fulfill({ status: 403, json: { detail: 'restricted' } }) : route.fulfill({ json: [
+      { principalId: 'person-owner', kind: 'human', local: false, categories: {}, scopes: ['local'], self: true },
+      { principalId: 'agent:named', kind: 'agent', displayName: 'Render helper', ownerId: 'person-owner', categories: {} },
+      { principalId: 'agent:local', kind: 'agent', local: true, categories: {} },
+    ] })
+  })
+  await page.route('/api/history*', (route) => route.fulfill({ json: {
+    records: [{ ...records[16], principalId: 'agent:named', principalKind: 'agent' }],
+  } }))
+  await page.route(/\/api\/(?:history|jobs\/by-ref)\/[^/?]+/, (route) => route.fulfill({ json: {
+    ...records[16], outputs: {}, nodes: {},
+  } }))
+  await page.goto('/')
+  await waitForWorkspaceReady(page)
+  expect(reads).toBe(0)
+  await seedExecutions(page)
+  const panel = page.getByTestId('runs-panel')
+  const completed = panel.locator('[data-testid="runs-finished"] [data-testid="execution-row"]').filter({ hasText: 'Completed' }).first()
+  await completed.click()
+  expect(reads).toBe(0)
+  await completed.getByRole('button', { name: /^More for / }).click()
+  await page.getByRole('menuitem', { name: 'Details', exact: true }).click()
+  const details = completed.getByTestId('chosen-run-details')
+  await expect(details).toBeVisible()
+  expect(reads).toBe(0)
+  await page.evaluate(() => {
+    const app = window.__dinksterTest!.app
+    const run = [...app.store.executions.get().values()].find((entry) => entry.ref.prompt === 'completed-fixture-prompt')!
+    const store = app.store as unknown as import('@dinkster/client').ExecutionStore
+    store.hydrateSubmittedBy(run.ref as never, { principalId: 'local', kind: 'human' })
+  })
+  await expect(details.locator('dt').filter({ hasText: 'Submitted by' })).toHaveCount(0)
+  expect(reads).toBe(0)
+  await page.evaluate(() => window.__dinksterTest!.app.dock.setOpen('right', false))
+  await expect(panel).toBeHidden()
+  await page.evaluate(() => {
+    const app = window.__dinksterTest!.app
+    const run = [...app.store.executions.get().values()].find((entry) => entry.ref.prompt === 'completed-fixture-prompt')!
+    const store = app.store as unknown as import('@dinkster/client').ExecutionStore
+    store.hydrateSubmittedBy(run.ref as never, { principalId: 'agent:named', kind: 'agent' })
+  })
+  await expect(details).toBeHidden()
+  expect(reads).toBe(0)
+  await page.evaluate(() => window.__dinksterTest!.app.dock.setOpen('right', true))
+  await completed.click()
+  expect(reads).toBe(0)
+  await completed.getByRole('button', { name: /^More for / }).click()
+  await page.getByRole('menuitem', { name: 'Details', exact: true }).click()
+  await expect(details.locator('dt').filter({ hasText: 'Submitted by' })).toHaveCount(1)
+  await expect(details.locator('dd').last()).toHaveText('Render helper (owner: you)')
+  expect(reads).toBe(1)
+  await expect(details).not.toContainText('person-owner')
+  await capture(page, 'attribution-named-owner')
+  let otherReads = 0
+  await page.route('/attribution-other/api/principals', (route) => {
+    otherReads++
+    return route.fulfill({ json: [
+      { principalId: 'agent:named', kind: 'agent', displayName: 'Other machine helper', categories: {} },
+    ] })
+  })
+  const otherBackend = await page.evaluate(() => {
+    const app = window.__dinksterTest!.app
+    const backend = app.addBackend('/attribution-other', 'Other attribution machine', false, 'dinkster') as { id: string }
+    const store = app.store as unknown as import('@dinkster/client').ExecutionStore
+    const source = [...store.executions.get().values()].find((entry) => entry.ref.prompt === 'completed-fixture-prompt')!
+    const ref = { connection: backend.id, prompt: 'other-attribution-run' }
+    store.register(ref as never, source.artifact!, Date.now(), {
+      workflowName: 'Other machine run', submittedBy: { principalId: 'agent:named', kind: 'agent' },
+    })
+    store.apply({ kind: 'started', execution: ref, timestamp: Date.now() } as never)
+    store.apply({ kind: 'completed', execution: ref, timestamp: Date.now() } as never)
+    return backend.id
+  })
+  const other = panel.getByTestId('execution-row').filter({ hasText: 'Other machine run' })
+  await other.click()
+  expect(otherReads).toBe(0)
+  await other.getByRole('button', { name: /^More for / }).click()
+  await page.getByRole('menuitem', { name: 'Details', exact: true }).click()
+  await expect(other.getByTestId('chosen-run-details').locator('dd').last()).toHaveText('Other machine helper')
+  expect(otherReads).toBe(1)
+  await expect(other.getByTestId('chosen-run-details')).not.toContainText('owner: you')
+  await page.evaluate((id) => window.__dinksterTest!.app.removeBackend(id), otherBackend)
+  await completed.click()
+  for (const [id, expected, picture] of [
+    ['agent:local', 'Built-in agent', 'attribution-built-in'],
+    ['agent:missing', 'Unknown agent', 'attribution-unresolved'],
+  ] as const) {
+    await page.evaluate((principalId) => {
+      const app = window.__dinksterTest!.app
+      const run = [...app.store.executions.get().values()].find((entry) => entry.ref.prompt === 'completed-fixture-prompt')!
+      const store = app.store as unknown as import('@dinkster/client').ExecutionStore
+      store.hydrateSubmittedBy(run.ref as never, { principalId, kind: 'agent' })
+    }, id)
+    await expect(details.locator('dd').last()).toHaveText(expected)
+    await expect(details).not.toContainText('agent:')
+    await capture(page, picture)
+  }
+  await chooseRunScope(page, 'all')
+  const stored = panel.getByTestId('collection-entry').filter({ has: page.locator('[data-job^="job-16-"]') })
+  await stored.click()
+  await stored.getByRole('button', { name: /^More for / }).click()
+  await page.getByRole('menuitem', { name: 'Details', exact: true }).click()
+  const storedDetails = stored.getByTestId('chosen-run-details')
+  await expect(storedDetails.locator('dt').filter({ hasText: 'Submitted by' })).toHaveCount(1)
+  await expect(storedDetails.locator('dd').last()).toHaveText('Render helper (owner: you)')
+  await expect(storedDetails).not.toContainText('person-owner')
+  await capture(page, 'attribution-stored')
+  await page.evaluate(() => window.__dinksterTest!.app.settings.set('dinkster.locale', 'zh'))
+  await expect(storedDetails.locator('dt').filter({ hasText: '提交者' })).toHaveCount(1)
+  await expect(storedDetails.locator('dd').last()).toHaveText('Render helper（所有者：您）')
+  await capture(page, 'attribution-chinese')
+  await page.evaluate(() => window.__dinksterTest!.app.settings.set('dinkster.locale', 'en'))
+  denied = true
+  const before = reads
+  await page.evaluate(() => {
+    const connection = window.__dinksterTest!.app.backends.get()[0]!.connection
+    const generation = connection.principalGeneration as unknown as { get(): number; set(value: number): void }
+    generation.set(generation.get() + 1)
+  })
+  // Principal changes also clear the history selection.
+  await expect(storedDetails).toHaveCount(0)
+  await stored.click()
+  await stored.getByRole('button', { name: /^More for / }).click()
+  await page.getByRole('menuitem', { name: 'Details', exact: true }).click()
+  await expect.poll(() => reads).toBeGreaterThan(before)
+  await expect(storedDetails.locator('dd').last()).toHaveText('Unknown agent')
+  await expect(storedDetails).not.toContainText('Render helper')
+  await expect(storedDetails).not.toContainText('owner: you')
+  await expect(storedDetails).not.toContainText('person-owner')
+  await expect(panel).not.toContainText('restricted')
+  await capture(page, 'attribution-restricted')
+})
+
 test('Runs names singular and plural executed counts while preserving cache counts', async ({ page }) => {
   await installFixture(page)
   await page.route('/api/history*', (route) => route.fulfill({ json: {
@@ -174,7 +314,7 @@ test('activity model remains truthful and usable across wide, narrow, and zoom-e
   await expect(page.getByTestId('execution-row')).toHaveCount(6)
   await expect(page.getByTestId('runs-panel').getByTestId('runs-running').getByRole('heading')).toHaveText('Running (1)')
   await expect(page.getByTestId('runs-panel').getByTestId('runs-queued').getByRole('heading')).toHaveText('Queued (1)')
-  await expect(page.getByTestId('backend-group').filter({ hasText: 'backend removed or disconnected' })).toContainText('/removed-activity-proof')
+  await expect(page.getByTestId('backend-group').filter({ hasText: 'machine removed or disconnected' })).toContainText('/removed-activity-proof')
   const runningEntry = page.locator('[data-testid="workflow-queue-entry"][data-status="running"]')
   await expect(runningEntry).toContainText(/Running|running/)
   if (process.env['DINKSTER_ACTIVITY_EXPECT_REDESIGN'] === '1') {
@@ -187,7 +327,7 @@ test('activity model remains truthful and usable across wide, narrow, and zoom-e
   await page.locator('.workflow-queue-list').evaluate((element) => { element.scrollTop = 0 })
   const railScroll = page.locator('.dock-zone .product-tabpanel:not([hidden])')
   await railScroll.evaluate((element) => { element.scrollTop = element.scrollHeight })
-  await expect(page.getByTestId('backend-group').filter({ hasText: 'backend removed or disconnected' })).toBeInViewport()
+  await expect(page.getByTestId('backend-group').filter({ hasText: 'machine removed or disconnected' })).toBeInViewport()
   await capture(page, 'after-activity-wide-queue-and-executions')
   await railScroll.evaluate((element) => { element.scrollTop = 0 })
 
@@ -219,7 +359,7 @@ test('activity model remains truthful and usable across wide, narrow, and zoom-e
   await expect(runEntries).toHaveCount(28)
   const failed = runEntries.filter({ has: page.locator('[data-job^="job-2-"]') }).first()
   await failed.click()
-  await expect(failed.getByTestId('chosen-run').getByRole('status')).toHaveText('The sampler failed after preserving two exact node receipts.')
+  await expectRunFailure(failed, 'The sampler failed after preserving two exact node receipts.')
   await failed.scrollIntoViewIfNeeded()
   await capture(page, 'after-activity-runs-grouped-paged')
 

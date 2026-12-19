@@ -1,9 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import { buildScene, defaultTokens, type Hit } from '@dinkster/canvas'
-import { asNodeId, boundaryItems, coreCommandRegistry, coreMenuContributions, createLocalSession, createMenuRegistry, DocumentStore, effectiveOccurrenceTopology, isPortEndpoint, loadDocument, planOccurrenceLinkMutation, resolveWidgetRepresentation, type MenuContext, type MenuItem, type NodeSchema, type ResolvedMenuGroup, type WidgetSpec, type WorkflowDocument } from '@dinkster/core'
-import { intKind } from '@dinkster/widgets'
+import { asNodeId, boundaryItems, coreCommandRegistry, coreMenuContributions, createLocalSession, createMenuRegistry, DocumentStore, effectiveOccurrenceTopology, isPortEndpoint, loadDocument, planOccurrenceLinkMutation, resolveWidgetRepresentation, widgetLooksOf, type MenuContext, type MenuItem, type NodeSchema, type ResolvedMenuGroup, type WidgetSpec, type WorkflowDocument, builtInWidgetLooks } from '@dinkster/core'
+import { createWidgetRegistry, registerCoreWidgets, widgetRegistrationDoors } from '@dinkster/widgets'
 import { toolboxMenuRequest } from '../src/CanvasHost.js'
 import { ancestorPromotionMenuGroup, canvasMenuContext, carriedPairMenuGroup, curveHistogramMenuGroup, memberRemovalInvocation, menuFlat, menuTargetOf, regionControlMenuGroup, resolveNodeMenuGroups, selectionLifecycleMenuGroups, widgetRepresentationAddress, widgetRepresentationMenuGroup } from '../src/menu-target.js'
+import { measureNumbers } from '../../canvas/test/number-row.js'
+
+const coreWidgets = createWidgetRegistry()
+registerCoreWidgets(widgetRegistrationDoors(coreWidgets))
+const looks = widgetLooksOf(coreWidgets)
 
 const item = (id: string): MenuItem => ({
   id,
@@ -58,7 +63,7 @@ describe('field-line menus', () => {
     expect(loaded.diagnostics).toEqual([])
     let store = new DocumentStore(loaded.document!, coreCommandRegistry())
     const scene = () => buildScene({ document: store.doc, graphId: 'g0', resolve: () => schema,
-      tokens: defaultTokens, measure: (s) => s.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+      tokens: defaultTokens, measure: (s) => s.length * 6, widgetMeasure: measureNumbers() })
     const menu = createMenuRegistry()
     for (const contribution of coreMenuContributions()) menu.register(contribution)
     const toggle = (inputId: string, label: string) => {
@@ -250,7 +255,7 @@ describe('curve histogram menu', () => {
   }).document!
   const menu = (document: WorkflowDocument, member = 1, disabled = false, occurrence?: Parameters<typeof buildScene>[0]['occurrence']) => {
     const scene = buildScene({ document, graphId: 'g0', resolve, tokens: defaultTokens, measure: (text) => text.length * 7,
-      widgetMeasure: () => ({ viewId: 'core.curve', rows: 2 }), ...(occurrence === undefined ? {} : { occurrence }) })
+      widgetMeasure: Object.assign(() => ({ viewId: 'core.curve', rows: 2 }), { representations: builtInWidgetLooks }), ...(occurrence === undefined ? {} : { occurrence }) })
     const node = scene.nodes.find((node) => node.id === 'curves')!
     const row = node.layout.rows.find((row) => row.kind === 'widget' && row.valueKey === `curves.${member}.curve`)!
     if (row.kind !== 'widget') throw new Error('curve widget missing')
@@ -320,7 +325,7 @@ describe('curve histogram menu', () => {
       const occurrence = { owner: { instancePath: [], node: asNodeId('first') }, plannerAvailable: true }
       const store = new DocumentStore(document, coreCommandRegistry())
       const scene = () => buildScene({ document: store.doc, graphId: 'g0', resolve, tokens: defaultTokens, measure: (text) => text.length * 7,
-        widgetMeasure: () => ({ viewId: 'core.curve', rows: 2 }), occurrence })
+        widgetMeasure: Object.assign(() => ({ viewId: 'core.curve', rows: 2 }), { representations: builtInWidgetLooks }), occurrence })
       const before = scene().nodes.find((node) => node.id === 'curves')!
       const siblingBefore = effectiveOccurrenceTopology(document, resolve, { instancePath: [], node: asNodeId('second') })
       const action = menu(store.doc, 1, false, occurrence)
@@ -377,7 +382,7 @@ it('pairs compatible Repeat pins from either menu and ends the pair in one undo 
   const store = new DocumentStore(document, coreCommandRegistry())
   const menu = (side: 'in' | 'out', port: string, disabled = false) => {
     const scene = buildScene({ document: store.doc, graphId: 'root', resolve, tokens: defaultTokens,
-      measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+      measure: (text) => text.length * 6, widgetMeasure: measureNumbers() })
     return carriedPairMenuGroup({ document: store.doc, scene, graphId: 'root', nodeId: 'first', instancePath: [], side, port, resolve, disabled })?.items[0]
   }
   expect(menu('in', 'items')).toBeUndefined()
@@ -451,7 +456,7 @@ it('offers hidden Repeat fields only for the clicked occurrence delivery and kee
     instancePath: [occurrence],
     scene: buildScene({ document: doc, graphId: 'container', resolve, tokens: defaultTokens, measure: (text) => text.length * 6,
       occurrence: { owner: { instancePath: [], node: asNodeId(occurrence) }, plannerAvailable: true },
-      widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) }), graphId: 'container', nodeId: 'loop', side: 'out', port: 'next', resolve, disabled: false })?.items[0]
+      widgetMeasure: measureNumbers() }), graphId: 'container', nodeId: 'loop', side: 'out', port: 'next', resolve, disabled: false })?.items[0]
   expect(menu(document, 'first')?.label).toBe('Carry to next round')
   expect(menu(document, 'second')).toBeUndefined()
   const linked = loadDocument({ ...document, occurrenceTopologies: { first: {
@@ -538,7 +543,7 @@ it('disconnects Until through its short menu without changing its body or siblin
   for (const contribution of coreMenuContributions()) registry.register(contribution)
   const menu = (control: 'counter' | 'until', disabled = false) => {
     const scene = buildScene({ document: store.doc, graphId: 'body', resolve, tokens: defaultTokens,
-      measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }),
+      measure: (text) => text.length * 6, widgetMeasure: measureNumbers(),
       occurrence: { owner: { instancePath: [], node: asNodeId('first') }, plannerAvailable: true } })
     const bnode = scene.boundaryNodes.find((node) => node.side === (control === 'until' ? 'outputs' : 'inputs'))!
     const pin = bnode.layout.pins.find((pin) => control === 'until' ? pin.regionUntil : pin.regionIndex)!
@@ -613,6 +618,7 @@ describe('widgetRepresentationMenuGroup', () => {
 
   it('offers schema-declared alternatives and marks the effective selection', () => {
     const group = widgetRepresentationMenuGroup({
+      looks,
       graphId: 'g0', nodeId: 'n1', inputId: 'text', spec, selected: 'multiline',
     })!
     expect(group.group).toBe('45-widget-representation')
@@ -633,16 +639,19 @@ describe('widgetRepresentationMenuGroup', () => {
 
   it('synthesizes ordinary string alternatives and honors explicit locks', () => {
     const ordinary = widgetRepresentationMenuGroup({
+      looks,
       graphId: 'g0', nodeId: 'n1', inputId: 'text', selected: 'multiline',
       spec: { widgetType: 'STRING', options: { multiline: true } },
     })
     expect(ordinary?.items[0]?.children?.map((entry) => entry.label)).toEqual(['Single line', 'Multiline'])
 
     expect(widgetRepresentationMenuGroup({
+      looks,
       graphId: 'g0', nodeId: 'n1', inputId: 'text', selected: 'multiline',
       spec: { ...spec, representations: { ...spec.representations!, userSwitchable: false } },
     })).toBeUndefined()
     expect(widgetRepresentationMenuGroup({
+      looks,
       graphId: 'g0', nodeId: 'n1', inputId: 'text', selected: 'multiline',
       spec: {
         ...spec,
@@ -658,11 +667,13 @@ describe('widgetRepresentationMenuGroup', () => {
   it('offers Color and Number for a whole number shown as a color', () => {
     const tint: WidgetSpec = { widgetType: 'INT', options: { min: 0, max: 0xffffff, display: 'color' } }
     const color = widgetRepresentationMenuGroup({
+      looks,
       graphId: 'g0', nodeId: 'n1', inputId: 'tint', selected: 'color',
-      spec: resolveWidgetRepresentation(tint, undefined, intKind.representations?.(tint)).spec,
+      spec: resolveWidgetRepresentation(tint, undefined, looks).spec,
     })!
     expect(color.items[0]?.children?.map((entry) => [entry.label, entry.checked])).toEqual([['Color', true], ['Number', false]])
     expect(widgetRepresentationMenuGroup({
+      looks,
       graphId: 'g0', nodeId: 'n1', inputId: 'count',
       spec: { widgetType: 'INT', options: { min: 0, max: 10 } },
     })).toBeUndefined()
@@ -670,6 +681,7 @@ describe('widgetRepresentationMenuGroup', () => {
 
   it('disables every action for non-editable widget rows', () => {
     const group = widgetRepresentationMenuGroup({
+      looks,
       graphId: 'g0', nodeId: 'n1', inputId: 'text', spec, selected: 'multiline', disabled: true,
     })!
     expect(group.items[0]?.disabled).toBe(true)

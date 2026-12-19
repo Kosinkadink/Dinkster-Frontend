@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { render } from 'solid-js/web'
 import { createSignal } from 'solid-js'
-import { defaultTokens, type WidgetMeasure } from '@dinkster/canvas'
+import { defaultTokens, registryWidgetMeasure } from '@dinkster/canvas'
 import { createInNodeEditorScene } from '../../canvas/gallery/in-node-editors.js'
 import { createWidgetRegistry, registerCoreWidgets, widgetRegistrationDoors } from '@dinkster/widgets'
 import { AudioRecordController, AudioRecordSpace, CameraAngleSpace, CurveSpace, WebcamSpace, editorSpaceItems } from '../src/InNodeEditorSpaces.js'
@@ -10,11 +10,7 @@ import { Load3dSourceError } from '../src/load3d-source.js'
 
 const registry = createWidgetRegistry()
 registerCoreWidgets(widgetRegistrationDoors(registry))
-const measure: WidgetMeasure = (spec) => {
-  const kind = registry.kind(spec.widgetType)
-  const view = registry.viewsFor(spec.widgetType).find((entry) => entry.id === kind?.defaultView(spec))
-  return view === undefined ? undefined : { viewId: view.id, rows: view.measure(spec).rows }
-}
+const measure = registryWidgetMeasure(registry)
 let dispose: (() => void) | undefined
 beforeEach(() => {
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
@@ -144,7 +140,7 @@ it.each(['recorder', 'webcam', 'load3d'] as const)('opens the full %s failure fr
     details.click()
     const dialog = document.querySelector('[role="dialog"]')!
     expect(dialog).not.toBeNull()
-    expect(dialog.textContent).toContain(editor === 'load3d' ? 'The model could not be shown.' : 'Permission was refused by the browser.')
+    expect(dialog.textContent).not.toContain('Permission was refused by the browser.')
     expect(dialog.querySelector('strong')?.textContent).toBe(
       editor === 'recorder' ? 'The browser was not allowed to use the microphone.' : editor === 'webcam' ? 'The camera could not be started.' : 'The model could not be shown.',
     )

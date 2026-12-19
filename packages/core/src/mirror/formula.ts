@@ -103,6 +103,12 @@ export interface FormulaValues {
   readonly facts?: ReadonlyMap<string, FormulaValue>
   /** The state before the user's change, for `previous()`; without it `previous()` is unknown. */
   readonly previous?: FormulaValues
+  /**
+   * `file_count(input, recursive, at_most)`: how many files the place held by
+   * `input` has of the media types its widget accepts, counted no further than
+   * `at_most`, or undefined when not known. Without it the count is unknown.
+   */
+  readonly fileCount?: (name: string, recursive: boolean, atMost: bigint) => bigint | undefined
 }
 
 // ---------------------------------------------------------------------------
@@ -630,6 +636,7 @@ const ARITY: Readonly<Record<string, readonly [number, number | null]>> = {
   linked_list: [1, 1],
   selected_variant: [1, 1],
   list_count: [1, 1],
+  file_count: [3, 3],
   index: [0, 0],
   key: [0, 0],
   known: [1, 1],
@@ -1252,6 +1259,16 @@ class Checker {
       }
       return
     }
+    if (name === 'file_count') {
+      const target = dotted(node.args[0]!)
+      if (target === undefined || !new Set([...(this.scope.assets ?? []), ...(this.scope.inputs ?? [])]).has(target)) {
+        refuse('file_count() takes the name of an input')
+      }
+      this.count()
+      this.visit(node.args[1]!)
+      this.visit(node.args[2]!)
+      return
+    }
     if (NAME_FACTS.has(name)) {
       const target = dotted(node.args[0]!)
       if (name === 'selected_variant') {
@@ -1293,7 +1310,7 @@ class Checker {
         !(
           argument.type === 'call' &&
           argument.func.type === 'name' &&
-          (argument.func.name === 'linked_list' || argument.func.name === 'selected_variant' || argument.func.name === 'list_count' || (FORMULA_ASSET_FACTS as readonly string[]).includes(argument.func.name))
+          (argument.func.name === 'linked_list' || argument.func.name === 'selected_variant' || argument.func.name === 'list_count' || argument.func.name === 'file_count' || (FORMULA_ASSET_FACTS as readonly string[]).includes(argument.func.name))
         )
       ) {
         refuse('known() takes a name or a fact')
@@ -1306,7 +1323,11 @@ class Checker {
 // ---------------------------------------------------------------------------
 // A checked formula
 
+const validatedScopes = new WeakSet<FormulaScope>()
+
 export class Formula {
+  private cachedUses: { readonly names: ReadonlySet<string>; readonly calls: ReadonlySet<string> } | undefined
+
   private constructor(
     readonly text: string,
     private readonly scope: FormulaScope,
@@ -1328,10 +1349,13 @@ export class Formula {
     const source = trimWhitespace(text)
     if (source === '') refuse('a formula cannot be empty')
     if (textLength(text) > MAX_FORMULA_LENGTH) refuse(`formula exceeds ${MAX_FORMULA_LENGTH} characters`)
-    for (const name of [...scope.names.keys(), ...(scope.mirrorNames?.keys() ?? [])]) {
-      if (!name.split('.').every((part) => NAME_PART.test(part) && !PYTHON_KEYWORDS.has(part))) {
-        refuse(`row id ${name} cannot be named in a formula`)
+    if (!validatedScopes.has(scope)) {
+      for (const name of [...scope.names.keys(), ...(scope.mirrorNames?.keys() ?? [])]) {
+        if (!name.split('.').every((part) => NAME_PART.test(part) && !PYTHON_KEYWORDS.has(part))) {
+          refuse(`row id ${name} cannot be named in a formula`)
+        }
       }
+      validatedScopes.add(scope)
     }
     refuseCharacter(
       text,
@@ -1404,6 +1428,7 @@ export class Formula {
    * included. Comprehension names and table names are not rows.
    */
   uses(): { readonly names: ReadonlySet<string>; readonly calls: ReadonlySet<string> } {
+    if (this.cachedUses !== undefined) return this.cachedUses
     const names = new Set<string>()
     const calls = new Set<string>()
     const walk = (node: Node, locals: ReadonlySet<string>): void => {
@@ -1462,7 +1487,7 @@ export class Formula {
       for (const name of inner.names) names.add(name)
       for (const call of inner.calls) calls.add(call)
     }
-    return { names, calls }
+    return this.cachedUses = { names, calls }
   }
 
   /** @internal */
@@ -1650,6 +1675,17 @@ class Evaluator {
 
   private call(node: Extract<Node, { type: 'call' }>, formula: Formula): Value {
     const name = (node.func as Extract<Node, { type: 'name' }>).name
+    if (name === 'file_count') {
+      const target = dotted(node.args[0]!)!
+      const recursive = this.eval(node.args[1]!, formula)
+      const atMost = this.eval(node.args[2]!, formula)
+      if (typeof recursive !== 'boolean') failed('file_count() takes yes or no for including subfolders')
+      if (typeof atMost !== 'bigint' || atMost < 0n) failed('file_count() counts up to a whole number that is not negative')
+      this.values.onRead?.(target, name, this.checkingAvailability)
+      const count = this.values.fileCount?.(target, recursive, atMost)
+      if (count === undefined) throw STOP_UNKNOWN
+      return count < atMost ? count : atMost
+    }
     if (NAME_FACTS.has(name)) {
       const target = dotted(node.args[0]!)!
       this.values.onRead?.(target, name, this.checkingAvailability)

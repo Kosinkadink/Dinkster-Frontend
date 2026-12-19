@@ -68,7 +68,7 @@ test.beforeEach(async ({ page }) => {
   // Every node type here is registered by the page, so no backend is needed.
   await page.route(/\/api\/(?!library\/retention(?:s\/|-clients(?:\?|$))).*/, (route) => route.fulfill({ status: 503, json: {} }))
   await page.route('**/api/nodes*', (route) => route.fulfill({ json: {
-    schemaVersion: 1, epoch: 1, dinkster: { version: 'whole-constructs-fixture', schemaWire: 2 }, nodes: {},
+    schemaVersion: 1, epoch: 1, dinkster: { uploadLimits: null, version: 'whole-constructs-fixture', schemaWire: 2 }, nodes: {},
   } }))
   await page.routeWebSocket('**/api/events?*', () => {})
   await page.goto('/')
@@ -348,12 +348,12 @@ test('group and choice child taps refuse Outputs drops at the pin without changi
 })
 
 test('entered whole-group file imports reserve space only for their own alias', async ({ page }) => {
-  await page.route('**/api/mounts', (route) => route.fulfill({ json: { mounts: [], importMount: 'uploads' } }))
+  await page.route('**/api/mounts', (route) => route.fulfill({ json: { mountChangesAllowed: false, mounts: [], importMount: 'uploads' } }))
   let refuse!: () => void
   const response = new Promise<void>((resolve) => { refuse = resolve })
   await page.route('**/api/assets/media?*', async (route) => {
     await response
-    await route.fulfill({ status: 400, json: { error: 'unsupported-media', message: 'Unsupported image' } })
+    await route.fulfill({ status: 415, json: { error: 'unsupported-media', message: 'uploaded bytes are malformed or unsupported' } })
   })
   await page.evaluate(async () => {
     const app = window.__dinksterTest!.app
@@ -423,7 +423,7 @@ test('entered whole-group file imports reserve space only for their own alias', 
   await status.getByRole('button', { name: 'Details', exact: true }).click()
   const details = page.getByRole('dialog', { name: 'File not added', exact: true })
   await expect(details).toBeVisible()
-  await expect(details).toContainText('Unsupported image')
+  await expect(details).toContainText('The file boundary.png is malformed or unsupported.')
   if (proofDir) await page.screenshot({ path: join(proofDir, 'file-import-details.png') })
   await page.keyboard.press('Escape')
   await expect(details).toHaveCount(0)

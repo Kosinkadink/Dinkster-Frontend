@@ -25,7 +25,7 @@
 import { batch, createEffect, createMemo, createSignal as createSolidSignal, createUniqueId, For, onCleanup, onMount, Show, untrack, type JSX } from 'solid-js'
 import type { CollectionEntry, CollectionPage, CollectionPageRequest, CollectionSource } from '@dinkster/core'
 import { requestWithDeadline } from '@dinkster/client'
-import { createPageLoad, PageLoadError, ProductCopyButton, ProductDisclosure, ProductPanelMessage, ProductRetryButton, ProductSearchInput, ProductButton as SharedButton, ProductScrollbar } from '@dinkster/ui'
+import { createPageLoad, ProductCopyButton, ProductDisclosure, ProductLink, ProductTabs, ProductPanelMessage, ProductRetryButton, ProductSearchInput, ProductButton as SharedButton, ProductScrollbar } from '@dinkster/ui'
 import Grid2X2 from 'lucide-solid/icons/grid-2x2'
 import List from 'lucide-solid/icons/list'
 import X from 'lucide-solid/icons/x'
@@ -36,7 +36,7 @@ import { ProductSelect } from './ProductSelect.js'
 import { ProductButton } from './ProductControls.js'
 import { ProductEmptyState } from './ProductSurfaces.js'
 import { CollectionImage } from './CollectionImage.js'
-import { pageLoadFailure } from './request-failure.js'
+import { appFailure, type AppFailure } from './request-failure.js'
 import { useSignal } from './solid-adapter.js'
 import { DinksterPackGroup, isDinksterPack } from './pack-display.js'
 import RotateCcw from 'lucide-solid/icons/rotate-ccw'
@@ -100,7 +100,7 @@ export function CollectionPanel(props: {
   /** Optional handler for per-entry actions (entry.actions clicks). */
   readonly onAction?: (sourceId: string, entry: CollectionEntry, actionId: string) => unknown
   /** Source-scoped toolbar operations (bulk clear, ...), host-provided. */
-  readonly sourceActions?: readonly { sourceId: string; id: string; label: string }[]
+  readonly sourceActions?: readonly { sourceId: string; id: string; label: string; visible?: (owner: string | undefined) => boolean }[]
   /** Host actions placed after the view toggle, scoped to the selected source. */
   readonly toolbarActions?: (sourceId: string, state: { readonly items: readonly CollectionEntry[]; readonly query: string }) => JSX.Element
   /**
@@ -183,6 +183,7 @@ export function CollectionPanel(props: {
    * surface never inspects it.
    */
   readonly initialSelection?: (entry: CollectionEntry) => boolean
+  readonly reveal?: { query: string; matches: (entry: CollectionEntry) => boolean } | undefined
   /**
    * Host-owned rail rendered beside the items (details, inspections, ...).
    * Receives the selected entry; re-renders on every selection change.
@@ -221,7 +222,14 @@ export function CollectionPanel(props: {
   const [total, setTotal] = createSolidSignal<number | undefined>(undefined)
   const [disabledActions, setDisabledActions] = createSolidSignal<readonly string[]>([])
   const [loading, setLoading] = createSolidSignal(false)
-  const [error, setError] = createSolidSignal<PageLoadError | undefined>(undefined)
+  const [error, setError] = createSolidSignal<AppFailure>()
+  const errorMessage = () => {
+    const failure = error()
+    if (!failure) return undefined
+    return failure.key === 'collection.state.failed'
+      ? props.errorMessage ?? message(failure.key, { source: source()?.label.toLocaleLowerCase() ?? '' })
+      : message(failure.key, failure.params)
+  }
   const pageLoad = createPageLoad<CollectionPage>()
   // Owner of the COMMITTED page (see onSourceAction). Invalidated the
   // moment a first-page refresh starts: the old items stay visible until
@@ -390,7 +398,7 @@ export function CollectionPanel(props: {
   const panelState = (): CollectionPanelState | undefined => {
     if (visibleItems().length > 0) return undefined
     const common = { query: query().trim(), sourceLabel: source()?.label ?? '' }
-    if (firstLoadFailed()) return { ...common, kind: 'error', message: error()?.message }
+    if (firstLoadFailed()) return { ...common, kind: 'error', message: errorMessage() }
     if (loading() && pageLoad.value() === undefined) return (props.immediateLoading || pageLoad.loading()) ? { ...common, kind: 'loading' } : undefined
     if (props.pick && items().length > 0) return { ...common, kind: 'no-compatible' }
     if (hostFolderEntries().length > 0) return undefined
@@ -435,6 +443,15 @@ export function CollectionPanel(props: {
   // the initial row. A non-recursive root page cannot contain a nested
   // current asset, so folder navigation must not disarm it prematurely.
   let pendingInitialSelection = props.initialSelection
+  createEffect(() => {
+    const request = props.reveal
+    if (!request) return
+    setSourceId(props.sources[0]?.id ?? '')
+    setFolder('')
+    setSelectedId(undefined)
+    setQuery(request.query)
+    pendingInitialSelection = request.matches
+  })
 
   const runPage = (append: boolean, delay = 0): void => {
     const src = source()
@@ -525,7 +542,7 @@ export function CollectionPanel(props: {
         setTotal(page.total)
         setDisabledActions(page.disabledActions ?? [])
         setPageOwner(page.owner)
-        setError(page.error === undefined ? undefined : new PageLoadError(props.errorMessage ?? message('collection.state.failed', { source: source()?.label.toLocaleLowerCase() ?? '' })))
+        setError(page.error === undefined ? undefined : { key: 'collection.state.failed', retryable: true })
         setLoading(false)
         // A page that does not fill the list never scrolls, so ask for the next one here.
         if (page.error === undefined) requestAnimationFrame(() => { if (gen === generation && itemsEl && itemsEl.clientHeight > 0) loadNearEnd(itemsEl) })
@@ -552,7 +569,7 @@ export function CollectionPanel(props: {
         if (!append) setPageOwner(undefined)
         setCursor(undefined)
         setLoading(false)
-        setError(pageLoadFailure(reason, props.errorMessage ?? message('collection.state.failed', { source: source()?.label.toLocaleLowerCase() ?? '' })))
+        setError(appFailure(reason, 'collection.state.failed'))
       })
   }
 
@@ -563,6 +580,7 @@ export function CollectionPanel(props: {
   createEffect(() => {
     const q = query()
     const s = sourceId()
+    props.reveal
     readRevision()()
     const f = JSON.stringify([filters(), props.hostFilters])
     folder()
@@ -872,22 +890,12 @@ export function CollectionPanel(props: {
       when={props.variant === 'select'}
       fallback={
         <Show when={props.sourceRail} fallback={
-          <div class="collection-sources" role="tablist">
-            <For each={props.sources}>
-              {(entrySource) => (
-                <button
-                  classList={{ 'collection-source': true, active: entrySource.id === sourceId() }}
-                  data-testid="collection-source"
-                  data-source={entrySource.id}
-                  role="tab"
-                  aria-selected={entrySource.id === sourceId()}
-                  onClick={() => switchSource(entrySource.id)}
-                >
-                  {entrySource.label}
-                </button>
-              )}
-            </For>
-          </div>
+          <ProductTabs
+            ariaLabel={message('collection.source.ariaLabel')}
+            selectedId={sourceId()}
+            onSelect={switchSource}
+            tabs={props.sources.map((entrySource) => ({ id: entrySource.id, label: entrySource.label, panel: undefined, dataAttributes: { 'data-source': entrySource.id, 'data-testid': 'collection-source' } }))}
+          />
         }>
           {(rail) => rail()({ selectedId: sourceId, select: switchSource })}
         </Show>
@@ -927,7 +935,7 @@ export function CollectionPanel(props: {
       data-collection-state={stateProps.state.kind}
     >
       <Show when={stateProps.state.kind !== 'error'} fallback={
-        <ProductPanelMessage tone="error" message={stateProps.state.message ?? props.errorMessage ?? message('collection.state.failed', { source: stateProps.state.sourceLabel.toLocaleLowerCase() })} action={error()?.retryable
+        <ProductPanelMessage tone="error" message={stateProps.state.message ?? props.errorMessage ?? message('collection.state.failed', { source: stateProps.state.sourceLabel.toLocaleLowerCase() })} detail={error()?.detail} action={error()?.retryable
           ? <ProductRetryButton data-testid="collection-retry" pending={loading()} onClick={() => runPage(false)} /> : undefined} />
       }>
       {props.renderState?.(stateProps.state) ?? (
@@ -991,7 +999,7 @@ export function CollectionPanel(props: {
         aria-activedescendant={selectedElementId()}
         aria-busy={loading()}
         aria-label={props.searchLabel ?? message('collection.search.label')}
-        clearLabel={`Clear ${(props.searchLabel ?? message('collection.search.label')).toLocaleLowerCase()}`}
+        clearLabel={message('collection.search.clear', { label: (props.searchLabel ?? message('collection.search.label')).toLocaleLowerCase() })}
         data-testid="collection-search"
         density="panel"
         autocomplete="off"
@@ -1046,7 +1054,7 @@ export function CollectionPanel(props: {
       <div class="collection-toolbar">
         <Show when={!firstLoadFailed() || props.keepControlsOnError} fallback={<Show when={props.navigation === undefined}><SourceControl /></Show>}>
         <Controls />
-        <For each={(props.sourceActions ?? []).filter((a) => a.sourceId === sourceId())}>
+        <For each={(props.sourceActions ?? []).filter((a) => a.sourceId === sourceId() && a.visible?.(pageOwner()) !== false)}>
           {(a) => (
             <ProductButton
               class="collection-source-action"
@@ -1080,18 +1088,18 @@ export function CollectionPanel(props: {
       {props.navigation?.({ selectedId: sourceId, select: switchSource, folder, folders: hostFolderEntries, navigate: navigateFolder, query, mode, setMode, firstLoadFailed })}
       <Show when={source()?.folders === true && props.navigation === undefined && !firstLoadFailed()}>
         <nav class="collection-folders" data-testid="collection-folders" aria-label={message('collection.folder.ariaLabel')}>
-          <button type="button" aria-current={folder() === '' ? 'page' : undefined} onClick={() => navigateFolder('')}>{message('collection.folder.root')}</button>
+          <ProductLink href="#" aria-current={folder() === '' ? 'page' : undefined} onClick={(event) => { event.preventDefault(); navigateFolder('') }}>{message('collection.folder.root')}</ProductLink>
           <For each={folder().split('/').filter(Boolean)}>
             {(part, index) => (
               <>
                 <span class="collection-folder-separator" aria-hidden="true">/</span>
-                <button
-                  type="button"
+                <ProductLink
+                  href="#"
                   aria-current={index() === folder().split('/').filter(Boolean).length - 1 ? 'page' : undefined}
-                  onClick={() => navigateFolder(folder().split('/').filter(Boolean).slice(0, index() + 1).join('/'))}
+                  onClick={(event) => { event.preventDefault(); navigateFolder(folder().split('/').filter(Boolean).slice(0, index() + 1).join('/')) }}
                 >
                   {part}
-                </button>
+                </ProductLink>
               </>
             )}
           </For>
@@ -1100,7 +1108,7 @@ export function CollectionPanel(props: {
 
       <Show when={error() !== undefined && !firstLoadFailed() && (!inlineReadStatus() || visibleItems().length === 0)}>
         <div class="collection-continuation-error">
-          <StatePresentation state={{ kind: 'error', query: query().trim(), sourceLabel: source()?.label ?? '', message: error()?.message }} />
+          <StatePresentation state={{ kind: 'error', query: query().trim(), sourceLabel: source()?.label ?? '', message: errorMessage() }} />
         </div>
       </Show>
 
@@ -1187,7 +1195,7 @@ export function CollectionPanel(props: {
               <div class="collection-continuation-error"><ProductEmptyState tone="loading" title={source()!.loadingLabel!} /></div>
             </Show>}>
               <div class="collection-continuation-error">
-                <StatePresentation state={{ kind: 'error', query: query().trim(), sourceLabel: source()?.label ?? '', message: error()?.message }} />
+                <StatePresentation state={{ kind: 'error', query: query().trim(), sourceLabel: source()?.label ?? '', message: errorMessage() }} />
               </div>
             </Show></Show>
             <Show when={props.afterItems}>{(after) => <div class="collection-after-items" role="presentation">{after()()}</div>}</Show>

@@ -230,6 +230,8 @@ test('notes render, persist, copy atomically, and never reach the backend', asyn
     })
 
   await page.waitForFunction(() => 'status' in window.__dinksterTest!.app.activeTab()!.store)
+  // The scene is built off the main thread, so the opened notes are not measurable yet.
+  await page.waitForFunction(() => window.__dinksterTest!.renderer!.getScene().nodes.some((node) => node.id === 'note'))
   const noteTextPoint = await page.evaluate(() => {
     const node = window
       .__dinksterTest!.renderer!.getScene()

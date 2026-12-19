@@ -8,11 +8,12 @@
  * layout-independent; the adapter owns pixels.
  */
 
-import { formatReadOnlyWidgetValue, formatWidgetDisplayValue, formatWidgetValue, isNumberWidget, t as translate, type Json, type WidgetRegistry, type WidgetSpec, type WidgetView } from '@dinkster/core'
+import { formatReadOnlyWidgetValue, formatWidgetDisplayValue, formatWidgetValue, t as translate, type Json, type WidgetRegistry, type WidgetSpec, type WidgetView } from '@dinkster/core'
 import { automaticNumberLayout, controllerChipRect, controllerChipTextRight, EDGE_ACTION_GLYPH_HALF, edgeActionCenterX, widgetFieldBounds } from './controller-chip.js'
 import { widgetChromeRect } from './layout.js'
 import { companionWords, defaultWidgetPainter, drawsPassedValueAsEditor, fitWidgetLabel, fitSummary, fitSummaryParts, rowSummary, summaryPartsWidth, paintSummaryParts, paintCompanionValue, INACTIVE_ROW_LABEL, PARKED_EDITOR_VIEWS, paintStaleValueStrikethrough, paintValueSwatch, type CompanionSummary, type SummaryFit, type WidgetPaintArgs, type WidgetPainter } from './renderer.js'
 import type { DesignTokens } from './tokens.js'
+import { TextBoxScroll } from './text-box-scroll.js'
 import { fitText, measureWidth, paintCenteredText, rowLabelFloor, rowValueWidth, wrapText } from './text-fit.js'
 import { canvasPaintTokens } from './tokens.js'
 import { paintSeedModeIcon, paintToolboxIcon } from './icons.js'
@@ -98,7 +99,7 @@ function compactSummary(view: WidgetView, value: Json, spec: WidgetSpec): RowSum
 export function widgetValueText(registry: WidgetRegistry, viewId: string, value: Json, spec: WidgetSpec): string | null | undefined {
   const view = registry.viewsFor(spec.widgetType).find((candidate) => candidate.id === viewId)
   if (view === undefined) return undefined
-  if (isNumberWidget(spec) && viewId !== 'core.integerColor') {
+  if (view.numberField === true) {
     return formatReadOnlyWidgetValue(value, spec)
   }
   try {
@@ -279,7 +280,7 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
       ctx.fillStyle = tokens.colors.label
       ctx.textAlign = 'left'
       const words = companionWords(args.companion)
-      const numeric = isNumberWidget(row.spec) && row.viewId !== 'core.integerColor'
+      const numeric = row.numberField === true
       const compact = words === undefined && tokens.widgetRowLook === 'raised-editors'
         ? compactSummary(view, args.companion.value, row.spec)
         : undefined
@@ -305,7 +306,7 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
     // has in use, after the word "auto". A kept row shows its own word before
     // its value instead, and then no "auto".
     const automatic = value === undefined ? row.automatic : undefined
-    const numeric = (row.spec.widgetType === 'INT' || row.spec.widgetType === 'FLOAT') && row.viewId !== 'core.integerColor'
+    const numeric = row.numberField === true
     const unsetNumber = numeric && row.optional === true && row.spec.default === undefined
     const pairedAuto = numeric && row.spec.chain?.behavior === 'follow_picture' && (value ?? row.spec.default) === 0
     const knownAuto = pairedAuto && typeof row.spec.options['autoValue'] === 'number' ? row.spec.options['autoValue'] : undefined
@@ -387,9 +388,8 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
     const stepperZone = automaticLayout?.stepperZone ?? geometry.stepperZone
     // The name sits as far from the opener icon as a row's mode icon from its label.
     const leftControl = openerIcon === undefined ? (numeric && !row.readOnly ? stepperZone : 0) : paint.opener.iconReserve
-    const combo = (row.viewId === 'core.select' && row.spec.widgetType === 'COMBO')
-      || (rowsRaisedForEditors && row.viewId === 'core.mount')
-    const rightControl = openerIcon !== undefined ? paint.opener.trailingReserve : numeric && stepperZone > 0 ? stepperZone : combo ? geometry.stepperZone : geometry.textEndInset
+    const chevron = view.chevron === true || (rowsRaisedForEditors && row.viewId === 'core.mount')
+    const rightControl = openerIcon !== undefined ? paint.opener.trailingReserve : numeric && stepperZone > 0 ? stepperZone : chevron ? geometry.stepperZone : geometry.textEndInset
     const lead = labelMarkReserve(row)
     const naturalLabelWidth = args.labelHidden ? 0 : lead + (row.recordSelection !== undefined && row.recordSelection.depth > 0
       ? paint.opener.iconSize : measureWidth(ctx, row.label)) + paint.labelWidthPadding
@@ -407,7 +407,7 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
     const modeIconReserve = modeIcon === undefined ? 0 : paint.modeIconLead + modeIconSize + paint.modeIconGap
     // Numbers, file rows, empty editors and valueless openers keep their label whole
     // while it fits; the value takes what is left and is cut first.
-    const labelFirst = numeric || combo || row.viewId === 'core.asset' || (args.editorSummary?.placeholder ?? (RAISED_ROW_ICONS[row.viewId] === undefined
+    const labelFirst = numeric || chevron || row.viewId === 'core.asset' || (args.editorSummary?.placeholder ?? (RAISED_ROW_ICONS[row.viewId] === undefined
       ? undefined
       : compactSummary(view, resolved, row.spec)?.labelFirst)) === true
     const nameInset = numeric && !row.readOnly && openerIcon === undefined && stepperZone > 0 ? geometry.stepperLabelInset : paint.labelInset
@@ -470,6 +470,8 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
     const multilineBottom = chrome.y + chrome.height
     const multilinePadding = tokens.multilineText.padding
     const multilineTextInset = tokens.multilineText.textInset
+    const scroll = multiline ? args.textScroll ?? new TextBoxScroll(() => {}) : undefined
+    const scrollTop = scroll?.prepare(resolved, x, multilineTop, width, multilineBottom - multilineTop, multilineGutter) ?? 0
 
     let sketchStyle: Readonly<Record<string, unknown>> | undefined
     let sketchLeft = x + valueRight
@@ -763,7 +765,7 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
           multilineVisualRows = Math.max(multilineVisualRows, firstVisualRow + texts.length)
           for (const [index, text] of texts.entries()) {
             const visualRow = firstVisualRow + index
-            const lineTop = multilineTop + multilinePadding + visualRow * multilineHeight
+            const lineTop = multilineTop + multilinePadding + visualRow * multilineHeight - scrollTop
             const lineBottom = lineTop + multilineHeight
             const clipTop = Math.max(multilineTop + multilinePadding, lineTop)
             const clipBottom = Math.min(multilineBottom - multilinePadding, lineBottom)
@@ -804,22 +806,15 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
     for (const square of valueSquares) square()
     if (args.editorSummary?.problem !== undefined) paintWidgetProblem(args, args.editorSummary.problem)
     if (!multiline) paintLabel()
-    const visibleHeight = Math.max(0, multilineBottom - multilineTop - multilinePadding * 2)
-    const contentHeight = multilineVisualRows * multilineHeight
+    scroll?.measure(multilineVisualRows * multilineHeight + multilinePadding * 2)
     // Text that does not fit shows Dinkster's scrollbar at rest, as the open box
     // draws it: no track, a thumb 1 unit clear of each side of the gutter, at
     // least as long as the shared bar's; the box never grows to fit.
-    if (multiline && contentHeight > visibleHeight) {
-      const gutter = tokens.multilineText.scrollbarWidth + tokens.multilineText.scrollbarInset
-      const trackHeight = Math.max(0, multilineBottom - multilineTop)
-      const thumbHeight = Math.min(
-        trackHeight,
-        Math.max(paint.scrollbarMinThumb, trackHeight * trackHeight / (contentHeight + multilinePadding * 2)),
-      )
-      const thumbWidth = gutter - 2
+    if (scroll && scroll.max > 0) {
+      const thumbWidth = multilineGutter - 2
       ctx.fillStyle = tokens.colors.scrollbarThumb
       ctx.beginPath()
-      ctx.roundRect(x + width - gutter + 1, multilineTop + 1, thumbWidth, thumbHeight - 2, thumbWidth / 2)
+      ctx.roundRect(x + width - multilineGutter + 1, multilineTop + scroll.thumbTop + 1, thumbWidth, scroll.thumbHeight - 2, thumbWidth / 2)
       ctx.fill()
     }
     ctx.globalAlpha = rowAlpha

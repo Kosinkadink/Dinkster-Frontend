@@ -220,7 +220,7 @@ for (const timing of ['before-copy', 'during-copy'] as const) {
       if (when === 'before-copy') change()
     }, timing)
     await prompt.getByRole('button', { name: 'Copy', exact: true }).click()
-    await expect(prompt).toContainText('The selected backend changed')
+    await expect(prompt).toContainText('The selected machine changed')
     await expect(prompt).not.toContainText('Clipboard unavailable')
     await expect(prompt.getByTestId('node-install-commands')).toHaveCount(0)
     await expect(prompt.locator('[data-copy-result="copied"]')).toHaveCount(0)
@@ -384,7 +384,7 @@ for (const outcome of ['ready', 'stalled', 'expired', 'failed', 'host-cancelled'
         await expect(prompt).not.toContainText('Malformed pack preparation')
       }
       else if (outcome === 'access-denied') await expect(prompt.getByRole('status')).toHaveText('You do not have access.')
-      else if (outcome === 'unavailable') await expect(prompt).toContainText('Pack installation is not available from this backend. No node has been placed.')
+      else if (outcome === 'unavailable') await expect(prompt).toContainText('Pack installation is not available from this engine. No node has been placed.')
       else {
         await page.clock.runFor(30_000)
         await expect(prompt.getByRole('status')).toHaveText('The engine did not answer.')

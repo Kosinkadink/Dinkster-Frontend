@@ -10,7 +10,7 @@ const emptyWorkflow = (lineage: string) => ({
 const STARTUP_CATALOG = {
   schemaVersion: 1,
   epoch: 1,
-  dinkster: { version: 'latent-file-drop-proof', schemaWire: 2 },
+  dinkster: { uploadLimits: null, version: 'latent-file-drop-proof', schemaWire: 2 },
   packs: {},
   nodes: {
     'proof.text': {
@@ -148,6 +148,95 @@ test.beforeEach(async ({ page }) => {
     return (loadImage?.body.some((item) => item.kind === 'input' && item.widget?.widgetType === 'ASSET') ?? false) &&
       (loadLatent?.body.some((item) => item.kind === 'input' && item.widget?.kind === 'data/latent') ?? false)
   })).toBe(true)
+})
+
+test('an API drop follows wiring; Organize changes an authored layout only on request and undoes in one step', async ({ page }) => {
+  const prompt = {
+    '1': { class_type: 'proof.text', inputs: { text: ['source.1', 1] } },
+    'source.1': { class_type: 'dinkster.latent.load_latent', inputs: {}, _meta: { title: 'First latent' } },
+  }
+  await dropBytes(page, [...new TextEncoder().encode(JSON.stringify(prompt))], 'API.json', 'application/json')
+  const positions = () => page.evaluate(() => {
+    const doc = window.__dinksterTest!.app.activeTab()!.store.doc
+    return Object.fromEntries(Object.entries(doc.view.graphs.g0!.nodes).map(([id, node]) => [id, node.position]))
+  })
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()?.store.doc.graphs.g0?.nodes.n2?.title)).toBe('First latent')
+  const organized = await positions()
+  expect(organized.n1!.x).toBeGreaterThan(organized.n2!.x)
+  const authored = { n1: { x: -152, y: 97 }, n2: { x: 410, y: 32 } }
+  await page.evaluate(async (positions) => {
+    const app = window.__dinksterTest!.app
+    await app.openDocument({ nodes: [
+      { id: 1, type: 'proof.text', pos: [positions.n1.x, positions.n1.y], inputs: [{ name: 'text', link: 1 }] },
+      { id: 2, type: 'dinkster.latent.load_latent', pos: [positions.n2.x, positions.n2.y], outputs: [{ name: 'samples' }, { name: 'vae_hint' }] },
+    ], links: [[1, 2, 1, 1, 0, 'STRING']] }, 'Authored')
+    await app.settleWorkflow(app.activeTab()!)
+  }, authored)
+  expect(await positions()).toEqual(authored)
+  const organize = async (mode: 'clear' | 'compact') => {
+    await page.getByTestId('dinkster-menu-button').click()
+    await page.locator('[data-item-id="appMenu.edit"]').hover()
+    await page.locator('[data-item-id="command.edit.organize"]').hover()
+    await page.locator(`[data-item-id="edit.organize.${mode}"]`).click()
+  }
+  await organize('clear')
+  await expect.poll(positions).toEqual(organized)
+  await organize('compact')
+  await expect.poll(async () => (await positions()).n1!.x).toBeLessThan(organized.n1!.x)
+  await page.keyboard.press('Control+z')
+  await expect.poll(positions).toEqual(organized)
+  await page.keyboard.press('Control+z')
+  await expect.poll(positions).toEqual(authored)
+})
+
+test('arrange keeps imported pins fixed and previews spacing without editing until Apply', async ({ page }) => {
+  await page.evaluate(async () => {
+    const { app, renderer, controller } = window.__dinksterTest!
+    await app.openDocument({ nodes: [
+      { id: 1, type: 'proof.text', pos: [120, 190], title: 'Start' },
+      { id: 2, type: 'proof.text', pos: [540, 320], title: 'Finish' },
+      { id: 3, type: 'proof.text', pos: [870, 150], title: 'Outside', flags: { pinned: true } },
+    ], links: [] }, 'Arrange')
+    await app.settleWorkflow(app.activeTab()!)
+    renderer!.setViewport({ x: 0, y: 0, scale: 1 })
+    controller!.setSelection(['n1', 'n2', 'n3'])
+  })
+  const positions = () => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.view.graphs.g0!.nodes)
+  const before = await positions()
+  const item = (id: string) => page.locator(`[data-item-id="core.arrange${id}"]`)
+  const canvas = page.getByTestId('graph-canvas')
+  await canvas.click({ position: { x: 180, y: 204 }, button: 'right' })
+  await item('').hover()
+  await expect(item('.distribute')).toHaveAttribute('aria-disabled', 'true')
+  await item('.align').hover()
+  await item('.top').click()
+  await expect.poll(async () => (await positions()).n2!.position!.y).toBe(190)
+  expect((await positions()).n3).toEqual(before.n3)
+  await page.keyboard.press('Control+z')
+  await expect.poll(positions).toEqual(before)
+  const preview = async () => {
+    const point = await page.evaluate(() => {
+      const renderer = window.__dinksterTest!.renderer!
+      const b = renderer.getToolboxLayout()!.buttons.find(({ button }) => button.id === 'core.arrange')!
+      const vp = renderer.getViewport()
+      return { x: (b.x + b.size / 2) * vp.scale + vp.x, y: (b.y + b.size / 2) * vp.scale + vp.y }
+    })
+    await canvas.click({ position: point })
+    await expect(item('.distribute')).toHaveAttribute('data-tooltip-label', 'Select at least 3 movable items.')
+    await item('.tidy').click()
+    await page.getByRole('slider', { name: 'Spacing' }).press('Home')
+    expect(await positions()).toEqual(before)
+  }
+  await preview()
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('dialog')).toBeHidden()
+  expect(await positions()).toEqual(before)
+  await preview()
+  await page.getByRole('button', { name: 'Apply', exact: true }).click()
+  await expect.poll(async () => (await positions()).n2!.position!.x).toBeLessThan(540)
+  expect((await positions()).n3).toEqual(before.n3)
+  await page.keyboard.press('Control+z')
+  await expect.poll(positions).toEqual(before)
 })
 
 test('closing the last workflow releases its editor and a workflow drop restores its Runs scope', async ({ page }) => {
@@ -291,6 +380,41 @@ test('a file that cannot be added, dropped onto a node, leaves its field and his
   await expect(page.getByRole('alert').filter({ hasText: 'refused.png could not be added' })).toBeVisible()
   expect(await page.evaluate(() => (window as unknown as { __refusedUploads: number }).__refusedUploads)).toBe(1)
   expect(await snapshot()).toEqual(before)
+})
+
+test('a file still uploading when its tab is replaced keeps its placeholder and selects its new node', async ({ page }) => {
+  await installImageDropBackend(page, `blake3:${'a'.repeat(64)}`)
+  await page.evaluate(() => {
+    const app = window.__dinksterTest!.app
+    const connection = (app as unknown as {
+      backendForTab: (tab: unknown) => { connection: { uploadMediaAsset: (...args: unknown[]) => Promise<unknown> } }
+    }).backendForTab(app.activeTab()!).connection
+    const upload = connection.uploadMediaAsset
+    const state = window as unknown as { __releaseUpload?: () => void }
+    connection.uploadMediaAsset = (...args) => new Promise((resolve) => {
+      state.__releaseUpload = () => resolve(upload(...args))
+    })
+  })
+  await dropBytes(page, pngBytes(), 'held.png', 'image/png')
+  const placeholder = page.getByTestId('canvas-pending-drop')
+  await expect(placeholder).toBeVisible()
+  await expect.poll(() => page.evaluate(() => typeof (window as unknown as { __releaseUpload?: () => void }).__releaseUpload)).toBe('function')
+  // Renaming replaces the Tab object while its document and store stay the same.
+  const replaced = await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    const before = app.activeTab()!
+    await app.renameTab(before.id, 'Renamed during upload')
+    const after = app.activeTab()!
+    return after !== before && after.store === before.store && after.title === 'Renamed during upload'
+  })
+  expect(replaced).toBe(true)
+  await expect(placeholder).toBeVisible()
+  await page.evaluate(() => (window as unknown as { __releaseUpload: () => void }).__releaseUpload())
+  await expect(placeholder).toBeHidden()
+  await expect.poll(() => page.evaluate(() => {
+    const nodes = window.__dinksterTest!.renderer!.getScene().nodes
+    return nodes.length === 1 && JSON.stringify([...window.__dinksterTest!.controller!.getSelection()]) === JSON.stringify([nodes[0]!.id])
+  })).toBe(true)
 })
 
 test('latent workflow metadata uses normal workflow recovery without upload or execution', async ({ page }) => {

@@ -10,10 +10,12 @@ import {
   defaultTokens,
   type DesignTokens,
   type TextMeasurer,
-  type WidgetMeasure,
+  registryWidgetMeasure,
 } from '@dinkster/canvas'
 import { assetRowThumbnails, createPreviewLoader } from '../../app/src/node-previews.js'
+import { fetchMediaResponse } from '../../client/src/media-resolver.js'
 import pictureUrl from '../../e2e/fixtures/media-overlay/with_metadata.png?url'
+import posterUrl from '../../e2e/fixtures/media-overlay/visible-2s.png?url'
 import videoUrl from '../../e2e/fixtures/media-overlay/visible-2s.webm?url'
 import { CanvasEditorSpace, CanvasFileCopy, ProductSection, ProductScrollbar } from '../src/index.js'
 
@@ -117,11 +119,7 @@ function FilePreviewCard(props: { example: FileExample; theme: 'dark' | 'light';
       context.font = `${title ? `${canvasPaintTokens.type.semiboldWeight} ` : ''}${title ? tokens.titleFontSize : tokens.fontSize}px ${tokens.fontFamily}`
       return context.measureText(text).width
     }
-    const widgetMeasure: WidgetMeasure = (spec) => {
-      const kind = registry.kind(spec.widgetType)
-      const view = registry.viewsFor(spec.widgetType).find((view) => view.id === kind?.defaultView(spec))
-      return view ? { viewId: view.id, rows: view.measure(spec).rows } : undefined
-    }
+    const widgetMeasure = registryWidgetMeasure(registry)
     const scene = buildScene({ document: loaded.document, graphId: 'gallery', tokens, measure, widgetMeasure,
       ...(copying ? { fieldStatus: { files: { files:
         tokens.rowHeight * 2 + canvasPaintTokens.node.editorSpace.pad * 2 } } } : {}),
@@ -148,6 +146,7 @@ function FilePreviewCard(props: { example: FileExample; theme: 'dark' | 'light';
     const loader = createPreviewLoader({
       assetUrlForExecution: (_ref, digest) => digest,
       assetUrlForInput: (digest) => digest === `blake3:${'b'.repeat(64)}` ? videoUrl : pictureUrl,
+      inputVideoTransport: () => (_url, init) => fetchMediaResponse(posterUrl, { signal: init?.signal ?? undefined }),
       inputVideoAvailable: async (digest) => digest === `blake3:${'b'.repeat(64)}`,
       onDecoded: () => draw(),
     })

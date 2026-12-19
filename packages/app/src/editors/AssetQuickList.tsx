@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, onCleanup, Show, type Component } from 'solid-js'
-import { activeLocale, assetMultiSelect, isAssetWidgetInput, type CollectionEntry, type WidgetSpec, type TypeExpr } from '@dinkster/core'
+import { activeLocale, assetMultiSelect, type CollectionEntry, type WidgetSpec, type TypeExpr } from '@dinkster/core'
 import { CanvasRowField, CanvasRowPopup, ProductButton, ProductInlineProblem, type CanvasBox, ProductScrollbar } from '@dinkster/ui'
 import Check from 'lucide-solid/icons/check'
 import Folder from 'lucide-solid/icons/folder'
@@ -32,7 +32,7 @@ export function assetSelectionHoldsFile(kind: string | undefined, type: TypeExpr
 }
 
 export function assetQuickListAllowed(spec: WidgetSpec | undefined, type: TypeExpr | undefined, mergeableTypes?: readonly string[]): boolean {
-  return spec !== undefined && isAssetWidgetInput({ widget: spec }) && spec.place !== true &&
+  return spec !== undefined && spec.place !== true &&
     (spec.selection !== true || assetSelectionHoldsFile(spec.kind, type)) &&
     !(type !== undefined && assetMultiSelect(type, mergeableTypes))
 }
