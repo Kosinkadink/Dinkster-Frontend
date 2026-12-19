@@ -144,6 +144,29 @@ for (const appView of [false, true]) test(`VIDEO scrub, frames, outputs and pers
   const downloaded = await download.evaluate(async (element) =>
     Array.from(new Uint8Array(await (await fetch((element as HTMLAnchorElement).href)).arrayBuffer())))
   expect(Buffer.from(downloaded)).toEqual(png)
+  if (!appView) {
+    // The inspected PNG covers a different video frame. Copy must use those visible pixels.
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+    const frame = controls.locator('.video-preview-frame img')
+    await expect.poll(() => frame.evaluate((img) => (img as HTMLImageElement).naturalWidth)).toBeGreaterThan(0)
+    await controls.press('Shift+F10')
+    await page.getByText('Copy this frame', { exact: true }).click()
+    await expect.poll(() => frame.evaluate(async (img) => {
+      const [item] = await navigator.clipboard.read()
+      if (!item?.types.includes('image/png')) return false
+      const copied = await createImageBitmap(await item.getType('image/png'))
+      const pixels = (image: ImageBitmap | HTMLImageElement) => {
+        const canvas = document.createElement('canvas')
+        canvas.width = image instanceof ImageBitmap ? image.width : image.naturalWidth
+        canvas.height = image instanceof ImageBitmap ? image.height : image.naturalHeight
+        canvas.getContext('2d')!.drawImage(image, 0, 0)
+        return canvas.toDataURL()
+      }
+      const same = pixels(copied) === pixels(img as HTMLImageElement)
+      copied.close()
+      return same
+    })).toBe(true)
+  }
   await controls.hover()
   await expect(controls.getByAltText('8 video timeline thumbnails')).toBeVisible()
   await expect(controls.getByTestId('video-color-transform')).toHaveText('Preview color: PQ-to-sRGB; reinhard; reference-display')

@@ -115,11 +115,15 @@ import { NodeMediaWorld, NodeOverlayRoot, NodeMediaOverlay, NodeValueOverlay, LI
 export { inactiveSceneNodesFor, selectedInputPreviewA11yTargets, CanvasPreviewA11y, lazyInactiveSceneNodes, clipboardSceneEndpointTypes, armedPlacementStatus, seededPointerWorld, titleCenteredPlacement, armedPlacementGhost, palettePickCommitsImmediately, storedValueProblems, unavailableFieldProblems, unresolvedAssetImportDiagnostic, installCanvasGestureGuards, linkSpliceInvocations, rerouteDropInvocations, linkDropInvocations, recordFieldInsertions, linkDropPaletteGhost, toolboxMenuRequest, nodeTitleInvocation, extractSubgraphInvocationThroughBridge, flattenSubgraphThroughBridge, occurrenceDeleteDecision, lifecycleOtherSelectionCount, selectionDeleteInvocation, type PlacementGeometry } from "./canvas-host-helpers.js"
 export { NodeMediaOverlay, NodeValueOverlay, NodeModel3dOverlay, NodeOutputPager, visibleOutputPagerRect, coreOccurrencePlanner, occurrenceCompactionTarget, dispatchOccurrenceIntention } from "./CanvasNodeOverlays.js"
 
+import { containRect } from '@dinkster/canvas'
+import { createPreviewMenu, type PictureMenu, type ShowAsset } from './PreviewMenu.js'
+
 let clipboardFallback: string | undefined;
 let clipboardScopeSeq = 0;
 
 export function CanvasHost(props: {
   app: AppState;
+  showAsset?: ShowAsset;
   host?: EditorHostContext;
   tooltips?: TooltipController;
   occurrencePlanner?: OccurrenceMutationPlanner;
@@ -963,6 +967,8 @@ export function CanvasHost(props: {
   const mediaPreviewById = createMemo(
     () => new Map(mediaPreviews().map((item) => [item.id, livePreview(item)])),
   );
+  const pictureMenus = new Map<string, PictureMenu>();
+  const singlePicture = createPreviewMenu(props.showAsset);
   const [outputPages, setOutputPages] = createSolidSignal<
     ReadonlyMap<string, number>
   >(new Map());
@@ -973,6 +979,7 @@ export function CanvasHost(props: {
       readonly node: EditorWorldRect;
       readonly preview: EditorWorldRect;
       readonly output: ExecutedImagePreview;
+      readonly picture: NodePreview | undefined;
       readonly play?: Parameters<typeof NodeOutputPager>[0]["play"];
       readonly download?: NodePreview["download"];
       readonly heading?: {
@@ -5549,9 +5556,25 @@ export function CanvasHost(props: {
             linkDropPaletteGhost(context, worldX, worldY),
           );
         },
-        onContextMenu: (hit, worldX, worldY) => {
+        onContextMenu: (hit, worldX, worldY, screenX, screenY) => {
           const tab = activeTab();
           if (!tab) return;
+          if (hit.kind === 'body' && hit.node.layout.preview) {
+            const preview = renderer.getNodePreviews()[hit.node.id];
+            const open = pictureMenus.get(hit.node.id);
+            if (preview?.kind !== 'video' && preview?.image && preview.width && preview.height && preview.download && preview.src) {
+              const media = splitPreviewRect(hit.node.layout.preview, defaultTokens.previewCaptionHeight, preview.savedCaptionHeight).media;
+              const box = containRect(media, preview);
+              const x = worldX - hit.node.x - box.x;
+              const y = worldY - hit.node.y - box.y;
+              if (x >= 0 && y >= 0 && x < box.width && y < box.height) {
+                if (open) open(screenX, screenY, preview);
+                else singlePicture.open({ x: screenX, y: screenY, focus: canvasEl, pixels: preview.image,
+                  width: preview.width, height: preview.height, src: preview.src, download: preview.download });
+                return;
+              }
+            }
+          }
           const additionalGroups: ResolvedMenuGroup[] = [];
           const wall =
             hit.kind === "boundary-pin" && !hit.regionIndex && !hit.regionUntil
@@ -9595,7 +9618,7 @@ export function CanvasHost(props: {
     let previewOwner: string | undefined;
     const executedPreviews = new Map<
       string,
-      { type: string; source: PreviewSource; preview: NodePreview }
+      { type: string; source: PreviewSource; preview: NodePreview; outputKey: string | undefined }
     >();
     const emptyCompanionSchemas = new Map<string, NodeSchema>();
     let companionDisplays: CompanionMap = {};
@@ -10820,7 +10843,7 @@ export function CanvasHost(props: {
               ...preview,
               ...(output?.images.some(
                 (image) => image.virtualPath !== undefined,
-              ) || (output?.strip?.length ?? 0) > 1
+              ) || output?.strip !== undefined
                 ? {
                     savedCaptionHeight:
                       (output!.images.some(
@@ -10828,7 +10851,7 @@ export function CanvasHost(props: {
                       )
                         ? defaultTokens.previewCaptionHeight
                         : 0) +
-                      ((output!.strip?.length ?? 0) > 1
+                      (output!.strip !== undefined
                         ? PREVIEW_STRIP_HEIGHT
                         : 0),
                   }
@@ -10878,6 +10901,7 @@ export function CanvasHost(props: {
             type: node.node.type,
             source,
             preview: next!,
+            outputKey: model.executedImages[node.id]?.key,
           });
           continue;
         }
@@ -10891,8 +10915,12 @@ export function CanvasHost(props: {
         )
           continue;
         if (exec?.status !== "queued" && exec?.status !== "running") {
-          if (next?.status === "loading")
-            previews[node.id] = { ...next, reservePanel: true };
+          if (next?.status === "loading") {
+            // Hold the last painted frame only while paging this same run and occurrence.
+            const output = model.executedImages[node.id];
+            previews[node.id] = output?.strip && output.key === last.outputKey && last.preview.image
+              ? last.preview : { ...next, reservePanel: true };
+          }
           continue;
         }
         // A file edit can replace the painted picture with loading before
@@ -11293,6 +11321,7 @@ export function CanvasHost(props: {
                   ? { heading: { state, size, color: content?.colorTransform } }
                   : {}),
                 output,
+                picture: content,
                 ...(output.playable === true
                   ? {
                       play: {
@@ -14079,6 +14108,7 @@ export function CanvasHost(props: {
 
   return (
     <>
+      {singlePicture.menu()}
       <canvas
         ref={canvasEl}
         class="graph-canvas"
@@ -14463,6 +14493,7 @@ export function CanvasHost(props: {
                   when={currentItem().media.kind === "model3d"}
                   fallback={
                     <NodeMediaOverlay
+                      showAsset={props.showAsset}
                       ownerId={id}
                       media={
                         currentItem().media as NodePreview & {
@@ -16493,6 +16524,13 @@ export function CanvasHost(props: {
                 <Show when={projected()}>
                   {(rect) => (
                     <NodeOutputPager
+                      showAsset={props.showAsset}
+                      picture={current().picture}
+                      registerMenu={(open) => {
+                        const id = current().id;
+                        pictureMenus.set(id, open);
+                        return () => { if (pictureMenus.get(id) === open) pictureMenus.delete(id); };
+                      }}
                       title={current().title}
                       index={current().output.index}
                       count={current().output.count}

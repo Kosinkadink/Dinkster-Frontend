@@ -5,12 +5,14 @@ import { VideoPreview } from "./VideoPreview.js"
 import { videoInspectionOf, type VideoPlaybackState, type VideoPreferences } from "./video-preview.js"
 import { AudioTransport } from "./AudioTransport.js"
 import { PreviewDownload } from "./PreviewDownload.js"
-import { copyText, CanvasItemStrip, CanvasRegionsPicture, ProductCopyButton, ProductDisclosure, ProductPanelMessage, ProductPath } from "@dinkster/ui"
+import { copyText, CanvasRegionsPicture, ProductCopyButton, ProductDisclosure, ProductPanelMessage, ProductPath } from "@dinkster/ui"
 import { documentResolver, effectiveOccurrenceTopology, subgraphDefIdOf, canonicalJson, isPortEndpoint, planOccurrenceLinkMutation, t, type CommandInvocation, type CommandOutcome, type Diagnostic, type EffectiveLink, type GraphDef, type Json, type WorkflowDocument } from "@dinkster/core"
 import { ChevronLeft, ChevronRight, Download, ExternalLink, Images, Maximize2, Pause, Play, Rotate3d } from "lucide-solid"
 import X from "lucide-solid/icons/x"
 import type { Tab } from "./app-state.js"
-import type { NodePreviewStripItem } from "./node-previews.js"
+import type { NodePreviewStrip } from "./node-previews.js"
+import { ResultStrip } from './ExecutedImageViewer.js'
+import { createPreviewMenu, menuKey, type PictureMenu, type ShowAsset } from './PreviewMenu.js'
 import { copyTextOf, regionMaskPicture } from "./value-preview.js"
 import { ProductSlider } from "@dinkster/ui"
 import { appDiagnostic, useAppMessage } from "./locale.js"
@@ -69,6 +71,7 @@ export function NodeOverlayRoot(props: {
 }
 
 export function NodeMediaOverlay(props: {
+  readonly showAsset?: ShowAsset | undefined;
   readonly ownerId?: string;
   readonly media: NodePreview & { readonly kind: "video" | "audio" };
   readonly rect: EditorWorldRect;
@@ -204,6 +207,7 @@ export function NodeMediaOverlay(props: {
   return (
     <div
       class="node-media-overlay"
+      onContextMenu={(event) => forwardNodeMenu(event, props.canvas)}
       data-node-id={props.ownerId}
       data-media-kind={props.media.kind}
       use:productGeometry={style()}
@@ -302,6 +306,8 @@ export function NodeMediaOverlay(props: {
             }
           >
             <VideoPreview
+              showAsset={props.showAsset}
+              nodeMenu
               media={props.media}
               playback={props.videoPlayback}
               preferences={props.videoPreferences}
@@ -954,7 +960,16 @@ export function EditorSpaceOverlay(props: {
 /** Height of the strip of a list's items under its picture. */
 export const PREVIEW_STRIP_HEIGHT = defaultTokens.previewCaptionHeight * 2;
 
+function forwardNodeMenu(event: MouseEvent, canvas: HTMLCanvasElement) {
+  if (event.defaultPrevented) return
+  event.preventDefault()
+  canvas.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: event.clientX, clientY: event.clientY, button: 2 }))
+}
+
 export function NodeOutputPager(props: {
+  readonly showAsset?: ShowAsset | undefined;
+  readonly picture?: NodePreview | undefined;
+  readonly registerMenu?: (open: PictureMenu) => () => void;
   readonly title: string;
   readonly index: number;
   readonly count: number;
@@ -964,7 +979,7 @@ export function NodeOutputPager(props: {
   readonly download?: NonNullable<NodePreview["download"]> | undefined;
   readonly savedPaths?: readonly string[] | undefined;
   /** A list's items under the picture, to jump to one. */
-  readonly strip?: readonly NodePreviewStripItem[] | undefined;
+  readonly strip?: NodePreviewStrip | undefined;
   readonly onPick?: ((index: number) => void) | undefined;
   /** A batch of pictures plays in order at this many frames per second, looping. */
   readonly play?:
@@ -1023,8 +1038,9 @@ export function NodeOutputPager(props: {
       heading().color,
       props.rect.width / props.scale,
       actionFocused() === "download",
-      props.count > 1 && props.play !== undefined,
+      props.count > 1 && (props.play !== undefined || props.strip !== undefined),
       heading().state,
+      props.play !== undefined,
     );
   const savedPaths = () => props.savedPaths ?? [];
   const filename = (path: string) => path.split(/[\\/]/).at(-1) ?? path;
@@ -1037,11 +1053,25 @@ export function NodeOutputPager(props: {
   });
   let root!: HTMLDivElement;
   const [playing, setPlaying] = createSolidSignal(false);
-  const frameRate = createMemo(() => props.play?.frameRate);
+  const [speed, setSpeed] = createSolidSignal(12);
+  const frameRate = createMemo(() => props.count > 1 ? props.play?.frameRate ?? (props.strip ? speed() : undefined) : undefined);
+  const context = createPreviewMenu(props.showAsset);
+  const open: PictureMenu = (x, y, picture) => {
+    if (!picture.image || !picture.width || !picture.height || !picture.download || !picture.src) return;
+    setPlaying(false);
+    context.open({ x, y, focus: root.contains(document.activeElement) ? document.activeElement as HTMLElement : root,
+      src: picture.src, download: picture.download, pixels: picture.image, width: picture.width, height: picture.height,
+      rate: frameRate(), change: props.play ? props.play.onFrameRate : setSpeed });
+  };
+  if (props.registerMenu) onCleanup(props.registerMenu(open));
   createEffect(() => {
     const rate = frameRate();
-    if (!playing() || rate === undefined) return;
-    const timer = setInterval(() => props.onNext(), 1000 / rate);
+    if (rate === undefined) { setPlaying(false); return; }
+    if (!playing()) return;
+    const timer = setInterval(() => {
+      // Authored frame rates follow the workflow clock. Saved stills wait for each decode.
+      if (props.play || props.picture?.status !== 'loading') props.onNext();
+    }, 1000 / rate);
     onCleanup(() => clearInterval(timer));
   });
   // Stepping by hand stops playback.
@@ -1099,6 +1129,9 @@ export function NodeOutputPager(props: {
     <div
       ref={root}
       class="node-output-pager"
+      tabindex={inHeading() ? 0 : undefined}
+      aria-label={props.title}
+      onContextMenu={(event) => forwardNodeMenu(event, props.canvas)}
       data-testid="node-output-pager"
       data-output-key={props.outputKey}
       data-media-kind={mediaKind()}
@@ -1107,6 +1140,12 @@ export function NodeOutputPager(props: {
       use:productGeometry={style()}
       onWheel={(event) => forwardOverlayWheel(event, props.canvas)}
       onKeyDown={(event) => {
+        if (menuKey(event) && props.picture && inHeading()) {
+          event.preventDefault(); event.stopPropagation();
+          const bounds = root.getBoundingClientRect();
+          open(bounds.left + bounds.width / 2, bounds.top + bounds.height / 2, props.picture);
+          return;
+        }
         if (
           mediaKind() !== "image" ||
           (event.key !== "ArrowLeft" && event.key !== "ArrowRight")
@@ -1123,6 +1162,7 @@ export function NodeOutputPager(props: {
           props.onActiveChange?.(false);
       }}
     >
+      {context.menu()}
       <NodeMediaWorld rect={props.rect} scale={props.scale}>
         {/* A refused output is only its caption row, which paints the reason. */}
         <Show when={props.refusal}>
@@ -1201,8 +1241,8 @@ export function NodeOutputPager(props: {
                 onClick={() => props.onOpen?.()}
               />
             </Show>
-            <Show when={props.count > 1 && props.play}>
-              {(play) => (
+            <Show when={frameRate()}>
+              {(rate) => (
                 <ProductButton
                   icon={playing() ? Pause : Play}
                   size="compact"
@@ -1214,7 +1254,7 @@ export function NodeOutputPager(props: {
                     playing() ? "preview.value.pause" : "preview.value.play",
                   )}
                   onClick={() => {
-                    if (play().frameRate > 0) setPlaying(!playing());
+                    if (rate() > 0) setPlaying(!playing());
                   }}
                 />
               )}
@@ -1323,27 +1363,12 @@ export function NodeOutputPager(props: {
             </Show>
           </div>
         </Show>
-        <Show
-          when={
-            props.refusal === undefined &&
-            props.strip !== undefined &&
-            props.strip.length > 1 &&
-            props.strip
-          }
-        >
+        <Show when={props.refusal === undefined && props.strip}>
           {(strip) => (
             <div class="node-output-strip">
-              <CanvasItemStrip
-                label={message("preview.value.strip")}
-                items={strip()}
-                index={props.index}
-                itemLabel={(index) =>
-                  message("preview.value.stripItem", {
-                    index: index + 1,
-                    count: props.count,
-                  })
-                }
-                onPick={(index) => step(() => props.onPick?.(index))}
+              <ResultStrip compact={strip().starts} count={props.count} shown={props.index}
+                imageAt={strip().imageAt}
+                onChoose={(index) => step(() => { if (index !== props.index) props.onPick?.(index) })}
               />
             </div>
           )}
@@ -1414,6 +1439,7 @@ function pictureHeadingFit(
   downloadFocused = false,
   playable = false,
   state?: string,
+  rateField = false,
 ): {
   readonly left: number;
   readonly detail: string | undefined;
@@ -1453,7 +1479,7 @@ function pictureHeadingFit(
       ...(hidden.hideCount || countWidth === undefined
         ? []
         : [countWidth + spacing.countPadding * 2]),
-      ...(!playable || hidden.hideRate ? [] : [FRAME_RATE_FIELD_WIDTH]),
+      ...(!rateField || hidden.hideRate ? [] : [FRAME_RATE_FIELD_WIDTH]),
       ...(actions && download ? [button] : []),
       ...(actions && open ? [button] : []),
     ];

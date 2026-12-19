@@ -109,7 +109,7 @@ import {
   previewAssetOf,
   selectedPreviewAssetForRows,
   type PreviewLoader,
-  type NodePreviewStripItem,
+  type NodePreviewStrip,
   type PreviewSource,
   type SelectedPreviewAsset,
 } from './node-previews.js'
@@ -629,7 +629,7 @@ export interface ExecutedImagePreview {
   readonly index: number
   readonly count: number
   readonly mediaKind?: 'image' | 'video' | 'audio' | 'model3d'
-  readonly strip?: readonly NodePreviewStripItem[]
+  readonly strip?: NodePreviewStrip
   readonly playable?: true
 }
 

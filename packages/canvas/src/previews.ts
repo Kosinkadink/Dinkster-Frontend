@@ -119,6 +119,7 @@ export interface NodePreview {
   readonly download?: {
     readonly src: string
     readonly name: string
+    readonly digest?: string
     readonly mediaType?: string
     readonly previewOnly?: true
     readonly load?: (signal: AbortSignal) => Promise<Blob>

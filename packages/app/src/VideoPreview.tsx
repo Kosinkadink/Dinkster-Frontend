@@ -6,10 +6,13 @@ import ChevronLeft from 'lucide-solid/icons/chevron-left'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
 import { ProductSlider } from '@dinkster/ui'
 import { VideoControls } from './VideoControls.js'
+import { createPreviewMenu, menuKey, type ShowAsset } from './PreviewMenu.js'
 import { useAppMessage } from './locale.js'
 import { DEFAULT_VIDEO_PREFERENCES, videoInspectionOf, type VideoInspection, type VideoNodePreview, type VideoPlaybackState, type VideoPreferences } from './video-preview.js'
 
 export function VideoPreview(props: {
+  readonly showAsset?: ShowAsset | undefined
+  readonly nodeMenu?: boolean
   readonly media: NodePreview
   readonly playback?: VideoPlaybackState | undefined
   readonly initialIndex?: number | undefined
@@ -513,8 +516,30 @@ export function VideoPreview(props: {
     if (selectedUrl) URL.revokeObjectURL(selectedUrl)
     queueMicrotask(() => props.onActiveChange?.(false))
   })
+  const context = createPreviewMenu(props.showAsset)
+  const showMenu = (root: HTMLElement, event: MouseEvent | KeyboardEvent) => {
+    const player = video
+    const url = src()
+    if (!props.nodeMenu || !player || !url || !player.videoWidth) return
+    const frameImage = root.querySelector<HTMLImageElement>('.video-preview-frame img')
+    const bounds = player.getBoundingClientRect()
+    const x = event instanceof MouseEvent ? event.clientX : bounds.left + bounds.width / 2
+    const y = event instanceof MouseEvent ? event.clientY : bounds.top + bounds.height / 2
+    const width = frameImage?.naturalWidth ?? player.videoWidth
+    const height = frameImage?.naturalHeight ?? player.videoHeight
+    const box = containRect(bounds, { width, height })
+    if (!width || !height || x < box.x || y < box.y || x >= box.x + box.width || y >= box.y + box.height) return
+    event.preventDefault()
+    event.stopPropagation()
+    const known = inspection()
+    const original = known?.download?.(known.index) ?? ((known?.count ?? 1) === 1 ? props.media.download : undefined)
+    context.open({ x, y, focus: root, video: true, src: url, pixels: frameImage ?? player, width, height,
+      download: original ?? { src: url, name: mime() === 'video/webm' ? 'preview.webm' : 'preview.mp4' },
+      rate: player.playbackRate, change: (rate) => { player.playbackRate = rate } })
+  }
   return (
     <div class="video-preview" data-unavailable={unavailable()} data-poster={mime()?.startsWith('image/') === true} data-refused={inspection()?.notice !== undefined} role="group" aria-label={message('videoPreview.controls')} aria-live="off" tabindex="0"
+      onContextMenu={(event) => showMenu(event.currentTarget, event)}
       onPointerEnter={() => void showThumbs()} onPointerLeave={() => setHovering(false)}
       onFocusIn={() => { focused = true; void showThumbs(); props.onActiveChange?.(true) }}
       onFocusOut={(event) => {
@@ -524,6 +549,7 @@ export function VideoPreview(props: {
         props.onActiveChange?.(playing())
       }}
       onKeyDown={(event) => {
+        if (menuKey(event)) { showMenu(event.currentTarget, event); return }
         if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return
         if (event.key === ',' || event.key === '.') { event.preventDefault(); event.stopPropagation(); step(event.key === ',' ? -1 : 1) }
         // With one video the arrows are left to the page, such as the viewer stepping through results.
@@ -531,6 +557,7 @@ export function VideoPreview(props: {
           event.preventDefault(); event.stopPropagation(); void select((inspection()?.index ?? 0) + (event.key === 'ArrowLeft' ? -1 : 1))
         }
       }}>
+      {context.menu()}
       <Show when={!unavailable()} fallback={<Show when={(props.media as VideoNodePreview).videoSource !== undefined} fallback={<>
         <Show when={mime()?.startsWith('image/') === true && src()} fallback={
           <Show when={inspection()?.notice !== undefined} fallback={

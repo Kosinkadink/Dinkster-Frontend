@@ -7,6 +7,51 @@ import { createActionFailure, ProductIcon } from '@dinkster/ui'
 import type { LucideIcon } from 'lucide-solid'
 import { useAppMessage } from './locale.js'
 
+// Open during the click. Give the tab its own typed URL so paging the preview cannot revoke it.
+export async function openSavedFile(url: string, mediaType?: string, load?: (signal: AbortSignal) => Promise<Blob>) {
+  const tab = window.open('', '_blank')
+  if (!tab) return
+  tab.opener = null
+  try {
+    const blob = load ? await load(new AbortController().signal) : (await fetchMediaBlob(url, mediaType ? { mediaType } : {})).blob
+    if (tab.closed) return
+    const objectUrl = URL.createObjectURL(blob)
+    tab.location.href = objectUrl
+    const watch = setInterval(() => {
+      if (!tab.closed) return
+      clearInterval(watch)
+      URL.revokeObjectURL(objectUrl)
+    }, 5000)
+  } catch {
+    if (!tab.closed) tab.location.href = url
+  }
+}
+
+export async function savePreview(download: NonNullable<NodePreview['download']>, signal: AbortSignal) {
+  const native = desktopSaveBridge()
+  const blob = download.load
+    ? await download.load(signal)
+    : (await fetchMediaBlob(download.src, { signal, useRequestFailure: true })).blob
+  if (signal.aborted) return
+  if (native) {
+    const bytes = new Uint8Array(await blob.arrayBuffer())
+    if (!signal.aborted) await native.saveFile(bytes, download.name)
+    return
+  }
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url; link.download = download.name
+  document.body.append(link)
+  link.click(); link.remove()
+  const release = () => {
+    signal.removeEventListener('abort', release)
+    clearTimeout(timer)
+    URL.revokeObjectURL(url)
+  }
+  const timer = setTimeout(release, 0)
+  signal.addEventListener('abort', release, { once: true })
+}
+
 export function PreviewDownload(props: {
   readonly download: NonNullable<NodePreview['download']>
   readonly class?: string
@@ -17,13 +62,10 @@ export function PreviewDownload(props: {
 }) {
   const message = useAppMessage()
   let request: AbortController | undefined
-  let url: string | undefined
   const [busy, setBusy] = createSignal(false)
   const failure = createActionFailure()
   const release = () => {
     request?.abort()
-    if (url) URL.revokeObjectURL(url)
-    url = undefined
   }
   createEffect(on(() => props.download, () => { release(); setBusy(false); failure.clear() }))
   onCleanup(release)
@@ -40,20 +82,7 @@ export function PreviewDownload(props: {
     request = controller
     setBusy(true)
     try {
-      const blob = download.load
-        ? await download.load(controller.signal)
-        : (await fetchMediaBlob(download.src, { signal: controller.signal, useRequestFailure: true })).blob
-      if (controller.signal.aborted) return
-      if (native) {
-        const bytes = new Uint8Array(await blob.arrayBuffer())
-        if (!controller.signal.aborted) await native.saveFile(bytes, download.name)
-        return
-      }
-      url = URL.createObjectURL(blob)
-      const link = document.createElement('a')
-      link.href = url; link.download = download.name
-      document.body.append(link)
-      link.click(); link.remove()
+      await savePreview(download, controller.signal)
     } catch (cause) {
       if (!controller.signal.aborted) {
         const reason = failureMessage(cause, message('request.downloadFailed'))

@@ -568,19 +568,38 @@ function PicturePane(props: {
 }
 
 /** The small pictures along the bottom. Only the tiles in view are mounted, so a long batch loads a screenful. */
-function ResultStrip(props: {
+export function ResultStrip(props: {
+  readonly compact?: ReadonlySet<number>
   readonly count: number
   readonly imageAt: (index: number) => ExecutedImage | undefined
   readonly shown: number
   readonly compared?: { readonly a: number; readonly b: number } | undefined
-  readonly title: (image: ExecutedImage) => string
-  readonly failure: (image: ExecutedImage) => string | undefined
-  readonly onLoad: (image: ExecutedImage, element: HTMLImageElement) => void
-  readonly onError: (image: ExecutedImage, message?: string) => void
+  readonly title?: (image: ExecutedImage) => string
+  readonly failure?: (image: ExecutedImage) => string | undefined
+  readonly onLoad?: (image: ExecutedImage, element: HTMLImageElement) => void
+  readonly onError?: (image: ExecutedImage, message?: string) => void
   readonly onChoose: (index: number) => void
 }) {
   const message = useAppMessage()
   let scroller!: HTMLDivElement
+  const pitch = props.compact ? 40 : TILE
+  const gap = props.compact ? 4 : 8
+  const overscan = props.compact ? 1 : 4
+  let drag: number | undefined
+  let pending = 0
+  const stop = () => { drag = undefined; cancelAnimationFrame(pending); pending = 0 }
+  onCleanup(stop)
+  const scrub = (event: PointerEvent) => {
+    if (event.pointerId !== drag) return
+    const bounds = scroller.getBoundingClientRect()
+    const x = (event.clientX - bounds.left) * scroller.clientWidth / bounds.width + scroller.scrollLeft
+    const index = Math.min(props.count - 1, Math.max(0, Math.floor(x / pitch)))
+    cancelAnimationFrame(pending)
+    if (event.type === 'pointerup') {
+      stop()
+      props.onChoose(index)
+    } else pending = requestAnimationFrame(() => props.onChoose(index))
+  }
   const [view, setView] = createSolidSignal({ left: 0, width: 0 })
   const measure = () => setView({ left: scroller.scrollLeft, width: scroller.clientWidth })
   onMount(() => {
@@ -591,37 +610,65 @@ function ResultStrip(props: {
     onCleanup(() => observer.disconnect())
   })
   createEffect(() => {
-    const left = (props.compared?.b ?? props.shown) * TILE
+    const left = (props.compared?.b ?? props.shown) * pitch
     const width = scroller.clientWidth
-    if (width <= 0 || (left >= scroller.scrollLeft && left + TILE <= scroller.scrollLeft + width)) return
-    scroller.scrollLeft = left - (width - TILE) / 2
+    if (drag !== undefined || width <= 0 || (left >= scroller.scrollLeft && left + pitch - gap <= scroller.scrollLeft + width)) return
+    // Advance by one tile during playback so the next picture is already mounted.
+    scroller.scrollLeft = props.compact
+      ? left < scroller.scrollLeft ? left : left + pitch - gap - width
+      : left - (width - pitch) / 2
     measure()
   })
   const indexes = createMemo(() => {
     // Without layout (a hidden viewer) the tiles around the shown result stand in for the view.
+    if (props.compact && !view().width) return []
     const width = view().width > 0 ? view().width : 960
-    const left = view().width > 0 ? view().left : Math.max(0, props.shown * TILE - width / 2)
-    const first = Math.max(0, Math.floor(left / TILE) - 4)
-    const last = Math.min(props.count, Math.ceil((left + width) / TILE) + 4)
+    const left = view().width > 0 ? view().left : Math.max(0, props.shown * pitch - width / 2)
+    const first = Math.max(0, Math.floor(left / pitch) - overscan)
+    const last = Math.min(props.count, Math.ceil((left + width) / pitch) + overscan)
     return Array.from({ length: Math.max(0, last - first) }, (_, offset) => first + offset)
   })
   return (<>
-    <div class="viewer-strip" ref={scroller} onScroll={measure}>
-      <div class="viewer-strip-track" role="list" aria-label={message('viewer.results')}
-        use:productGeometry={{ width: `${props.count * TILE - (TILE - 64)}px`, 'padding-left': `${(indexes()[0] ?? 0) * TILE}px` }}>
+    <div class="viewer-strip" ref={scroller} onScroll={measure}
+      onWheel={(event) => {
+        if (!props.compact || event.ctrlKey || event.metaKey) return
+        event.stopPropagation()
+        event.preventDefault()
+        scroller.scrollLeft += event.deltaX || event.deltaY
+      }}
+      onPointerDown={(event) => {
+        if (!props.compact || event.button !== 0 || event.pointerType === 'touch') return
+        drag = event.pointerId
+        scroller.setPointerCapture(drag)
+        scrub(event)
+      }} onPointerMove={scrub} onPointerUp={scrub} onLostPointerCapture={stop}>
+      <div class="viewer-strip-track" role="list" aria-label={message(props.compact ? 'preview.value.strip' : 'viewer.results')}
+        use:productGeometry={{ width: `${props.count * pitch - gap}px`, 'padding-left': `${(indexes()[0] ?? 0) * pitch}px` }}>
         <For each={indexes()}>{(index) => {
-          const image = () => props.imageAt(index)
+          const image = createMemo(() => props.imageAt(index), undefined, {
+            equals: (a, b) => a?.key === b?.key && a?.url === b?.url,
+          })
+          const [fallback, setFallback] = createSolidSignal<string>()
+          const tile = createMemo(() => {
+            const item = image()!
+            return props.compact && item?.digest && fallback() !== item.key
+              ? { ...item, url: assetRenditionUrl(item.url, 'thumbnail') } : item
+          })
           const mark = () => props.compared === undefined ? undefined : index === props.compared.a ? COMPARISON_A : index === props.compared.b ? COMPARISON_B : undefined
           return <Show when={image()}>{(item) => (
             <div role="listitem">
               <ProductButton class="viewer-strip-tile" type="button" size="compact"
-                aria-label={message('viewer.namedPosition', { title: props.title(item()), index: index + 1, count: props.count })}
+                aria-label={props.compact ? message('preview.value.stripItem', { index: index + 1, count: props.count }) : message('viewer.namedPosition', { title: props.title!(item()), index: index + 1, count: props.count })}
+                data-group-start={props.compact?.has(index) ? '' : undefined}
                 aria-current={props.compared === undefined && index === props.shown ? 'true' : undefined}
                 data-mark={mark()}
                 onClick={() => props.onChoose(index)}>
                 <Show when={kindOf(item().mediaType) === 'picture'} fallback={<ProductIcon icon={kindIcon(kindOf(item().mediaType))} />}>
-                  <Show when={!props.failure(item())} fallback={<ProductImageUnavailable />}>
-                    <ViewerImage image={item()} alt="" checker onLoad={(element) => props.onLoad(item(), element)} onError={(reason) => props.onError(item(), reason)} />
+                  <Show when={!props.failure?.(item())} fallback={<ProductImageUnavailable />}>
+                    <ViewerImage image={tile()} alt="" checker onLoad={(element) => props.onLoad?.(item(), element)} onError={(reason) => {
+                      if (tile() !== item()) setFallback(item().key)
+                      else props.onError?.(item(), reason)
+                    }} />
                   </Show>
                 </Show>
                 <Show when={mark()}>{(letter) => <span class="viewer-mark" data-side={letter()}>{letter()}</span>}</Show>

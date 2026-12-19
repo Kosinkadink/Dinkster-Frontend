@@ -183,6 +183,9 @@ test('saved output captions name files and reveal full paths without repeating t
 })
 
 test('a chosen finished run shows four thumbnails in one row and pages the remaining images in the viewer', async ({ page }) => {
+  // Isolate the rail's requests: a visible 520px canvas strip also needs all nine pictures.
+  await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: -1000, y: 0, scale: 1 }))
+  await expect(page.getByTestId('node-output-pager')).toHaveCount(0)
   const requested: number[] = []
   const png = await page.evaluate(() => {
     const canvas = document.createElement('canvas')
@@ -249,6 +252,18 @@ test('rail viewer and canvas paging remain ordered, accessible, ephemeral, and r
     typeof window.__dinksterTest!.app.activeTab()!.store.doc.view.graphs['g0']?.nodes['save']?.previewHeight,
   )).toBe('number')
   const revision = await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.revision)
+  const pictures = page.getByTestId('node-output-pager')
+  await pictures.getByRole('button', { name: 'Item 2 of 3' }).click()
+  await expect(pictures.locator('.node-output-count')).toHaveText('2/3')
+  await pictures.press('ArrowLeft')
+  await expect(pictures.locator('.node-output-count')).toHaveText('1/3')
+  await expect(pictures.getByRole('button', { name: 'Play', exact: true })).toBeVisible()
+  await expect(pictures.getByRole('spinbutton')).toHaveCount(0)
+  await expect(pictures.locator('.node-output-heading-download')).toHaveCount(1)
+  await pictures.press('Shift+F10')
+  await expect(page.getByText('12 a second', { exact: true })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(pictures).toBeFocused()
   const thumbnails = page.locator('.output-thumbnail')
   await expect(thumbnails.nth(0)).toHaveAttribute('aria-label', /Image 1 of 3, node save, output images, descriptor 1, first.png/)
   await expect(thumbnails.nth(1)).toHaveAttribute('aria-label', /Image 2 of 3, node save, output images, descriptor 2, middle-/)
