@@ -580,15 +580,8 @@ function Menu(props: {
                         disabled={item().disabled || !!item().disabledReason}
                         onClick={() => select(item())}
                       >
-                        <Show
-                          when={item().selected !== undefined || item().checked !== undefined}
-                          fallback={
-                            <Show when={item().icon}>
-                              {(icon) => <ProductIcon icon={icon()} />}
-                            </Show>
-                          }
-                        >
-                          <ProductIcon icon={Check} />
+                        <Show when={item().icon}>
+                          {(icon) => <ProductIcon icon={icon()} />}
                         </Show>
                         <Show when={description()} fallback={<span class="dinkster-menu-item-label" data-tooltip-visible-label data-custom-label={item().labelContent !== undefined ? '' : undefined}>{item().labelContent ?? item().label}</span>}>
                           {(description) => (
@@ -603,6 +596,11 @@ function Menu(props: {
                         </Show>
                         <Show when={item().keys}>
                           {(keys) => <span class="dinkster-menu-item-keys" aria-hidden="true"><ProductShortcut keys={keys()} /></span>}
+                        </Show>
+                        <Show when={item().selected !== undefined || item().checked !== undefined}>
+                          <span class="menu-check" aria-hidden="true">
+                            <Show when={item().selected ?? item().checked}><Check class="dinkster-canvas-list-check" /></Show>
+                          </span>
                         </Show>
                       </button>
                     )

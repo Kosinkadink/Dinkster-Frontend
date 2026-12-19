@@ -7,7 +7,6 @@
 import { createEffect, createSignal, For, onCleanup, onMount, Show } from 'solid-js'
 import type { LucideIcon } from 'lucide-solid'
 import { ProductMenu, ProductResizeHandle, ProductScrollbar, ProductSegmented, type ProductMenuItem } from '@dinkster/ui'
-import Check from 'lucide-solid/icons/check'
 import ChevronDown from 'lucide-solid/icons/chevron-down'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
 import Cloud from 'lucide-solid/icons/cloud'
@@ -184,7 +183,7 @@ export function AssetPlaceMenu(props: {
       ...props.places.map((place) => ({
         label: place.label,
         icon: icon(place),
-        labelContent: <span class="asset-place-item">{place.label}<Show when={place.id === props.selectedId}><Icon icon={Check} /></Show></span>,
+        selected: place.id === props.selectedId,
         ...(place.id === props.selectedId ? { accessibleDescription: message('assets.place.open') } : {}),
         onSelect: () => props.onSelect(place.id),
       })),
