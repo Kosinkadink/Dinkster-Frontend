@@ -21,7 +21,6 @@ import {
   type JsonObject,
 } from "@dinkster/core";
 import { isCurveValue } from "@dinkster/widgets";
-import type { PreviewData } from "@dinkster/client";
 import {
   CanvasEditorSpace,
   ProductDialog,
@@ -61,12 +60,7 @@ import { captureUpload } from "./capture-upload.js";
 import { useAppMessage } from "./locale.js";
 import { HostUiProviderHost } from "./host-ui.js";
 import { ImageCompareSpace } from "./InNodeImageCompareSpace.js";
-import {
-  imageCompareFrames,
-  IMAGE_COMPARE_SIDES,
-  readImageCompareInput,
-  type ImageCompareSide,
-} from "./image-compare-frames.js";
+import { createImageCompareFrames } from "./image-compare-frames.js";
 import { savePlacesRead } from "./storage-places.js";
 import { secretNamesRead } from "./secret-names.js";
 
@@ -435,51 +429,15 @@ function ExposedImageCompare(props: {
   });
   const executions = useSignal(props.app.store.executions);
   const tick = useSignal(props.app.backendsTick);
-  const backend = props.app.backendForTab(props.tab);
-  const principal = useSignal(backend.connection.principalGeneration);
-  const [arriving, setArriving] = createSignal<
-    Readonly<Record<ImageCompareSide, readonly PreviewData[]>>
-  >({ image_a: [], image_b: [] });
-  createEffect(() => {
+  const compiled = useSignal(props.app.compilePreviews.comparisonCompilesChanged);
+  const frames = createImageCompareFrames(props.app, () => {
     document();
     executions();
     tick();
-    principal();
-    setArriving({ image_a: [], image_b: [] });
-    if (props.row.spec?.options["fromInputs"] !== true) return;
-    const abort = new AbortController();
-    onCleanup(() => abort.abort());
-    for (const side of IMAGE_COMPARE_SIDES) {
-      const inputId =
-        props.row.item.parts?.reads[side] ?? props.row.item.parts?.writes[side];
-      if (inputId === undefined) continue;
-      void readImageCompareInput(
-        props.app,
-        props.tab,
-        { ...place(), inputId },
-        abort.signal,
-      )
-        .then((frames) => {
-          if (!abort.signal.aborted)
-            setArriving((previous) => ({ ...previous, [side]: frames }));
-        })
-        .catch(() => undefined);
-    }
+    compiled();
+    return { tab: props.tab, at: place(), parts: props.row.item.parts,
+      fromInputs: props.row.spec?.options["fromInputs"] === true };
   });
-  const frames = () => {
-    document();
-    executions();
-    tick();
-    principal();
-    const streamed = imageCompareFrames(props.app, props.tab, {
-      ...place(),
-      parts: props.row.item.parts,
-    });
-    return {
-      image_a: streamed.image_a.length ? streamed.image_a : arriving().image_a,
-      image_b: streamed.image_b.length ? streamed.image_b : arriving().image_b,
-    };
-  };
   return (
     <div
       onPointerDown={(event) => event.stopPropagation()}
