@@ -30,6 +30,42 @@ export function validProjectId(value: unknown): value is string {
 
 let activeProject = DEFAULT_PROJECT_ID
 let activePerson: string | undefined
+let workspaceId = 'primary'
+
+/** Duplicating a browser tab copies sessionStorage, so lease its layout before use. */
+export async function initializeWorkspace(id?: string): Promise<void> {
+  if (id) {
+    workspaceId = id
+    return
+  }
+  const key = 'dinkster.browserSlot'
+  let preferred = 0
+  try { preferred = Number(sessionStorage.getItem(key)) } catch { /* storage disabled */ }
+  if (!navigator.locks) {
+    workspaceId = `browser-${crypto.getRandomValues(new Uint32Array(1))[0]}`
+    return
+  }
+  for (let index = -1; ; index++) {
+    const slot = index === -1 ? preferred : index
+    if (!Number.isSafeInteger(slot) || slot < 0 || index === preferred) continue
+    const acquired = await new Promise<boolean>((resolve, reject) => {
+      void navigator.locks.request(`${key}.${slot}`, { ifAvailable: true }, lock => {
+        resolve(lock !== null)
+        // Releasing the document also releases the lock.
+        if (lock) return new Promise<void>(() => {})
+        return undefined
+      }).catch(reject)
+    })
+    if (!acquired) continue
+    workspaceId = slot ? `browser-${slot}` : 'primary'
+    try { sessionStorage.setItem(key, String(slot)) } catch { /* storage disabled */ }
+    return
+  }
+}
+
+export function workspaceStorageKey(base: string): string {
+  return scopedStorageKey(workspaceId === 'primary' ? base : `dinkster.window.${encodeURIComponent(workspaceId)}.${base}`)
+}
 
 /**
  * Set during bootstrap, before any AppState or SettingsRegistry

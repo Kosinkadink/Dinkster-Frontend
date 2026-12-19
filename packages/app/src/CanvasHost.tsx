@@ -1511,7 +1511,7 @@ export function CanvasHost(props: {
   };
   const minimapVisible = (): boolean => (
     settingsTick(),
-    props.app.settings.get<boolean>("canvas.minimap.visible")
+    props.host?.minimapVisible?.() ?? props.app.settings.get<boolean>("canvas.minimap.visible")
   );
   const namedWiresScope = createMemo(() => {
     const tab = activeTab();
@@ -1558,8 +1558,9 @@ export function CanvasHost(props: {
     );
   });
   const toggleMinimap = (): void => {
-    const next = !props.app.settings.get<boolean>("canvas.minimap.visible");
-    props.app.settings.set("canvas.minimap.visible", next);
+    const next = !minimapVisible();
+    if (props.host?.setMinimapVisible) props.host.setMinimapVisible(next);
+    else props.app.settings.set("canvas.minimap.visible", next);
     if (next) repaintMinimap?.();
     else if (cornerMenu() === "minimap") setCornerMenu(undefined);
   };

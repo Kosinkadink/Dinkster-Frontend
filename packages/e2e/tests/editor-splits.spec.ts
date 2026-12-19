@@ -163,12 +163,15 @@ test('dragging a tab moves it into a pane center or splits at a pane edge', asyn
   page,
 }) => {
   await contextMenuAction(groups(page), 'Subgraph', 'workflow.splitRight')
+  const second = groupById(page, 'group-2')
+  await capture(page, 'both-minimaps')
+  await second.getByTestId('minimap-toggle').click()
   await page.getByTestId('new-tab').click()
   await page
     .getByRole('menuitem', { name: 'Blank workflow', exact: true })
     .click()
-  const second = groupById(page, 'group-2')
   await expect.poll(() => stripTitles(second)).toEqual(['Subgraph', 'Untitled'])
+  await expect(second.getByTestId('minimap-toggle')).toHaveAttribute('aria-pressed', 'false')
 
   // Center drop moves the tab into the other group and focuses it.
   const first = groupById(page, 'group-1')
@@ -179,6 +182,11 @@ test('dragging a tab moves it into a pane center or splits at a pane edge', asyn
   )
   await expect.poll(() => stripTitles(first)).toEqual(['Basic', 'Untitled'])
   expect(await stripTitles(second)).toEqual(['Subgraph'])
+  await expect(first.getByTestId('minimap-toggle')).toHaveAttribute('aria-pressed', 'true')
+  await expect(second.getByTestId('minimap-toggle')).toHaveAttribute('aria-pressed', 'false')
+  await expect(first.getByTestId('minimap')).toBeVisible()
+  await expect(second.getByTestId('minimap')).toBeHidden()
+  await capture(page, 'moved-to-visible-minimap')
   await expect(first).toHaveAttribute('data-focused', 'true')
   expect(await activeTitle(page)).toBe('Untitled')
 
@@ -200,8 +208,15 @@ test('dragging a tab moves it into a pane center or splits at a pane edge', asyn
 
 test('the split survives reload and repairs itself when a tab closes', async ({
   page,
+  context,
 }) => {
   await contextMenuAction(groups(page), 'Subgraph', 'workflow.splitRight')
+  await groupById(page, 'group-2').getByTestId('minimap-toggle').click()
+  const peer = await context.newPage()
+  await peer.goto(page.url())
+  await expect(groups(peer)).toHaveCount(1)
+  await expect(peer.getByTestId('minimap')).toBeVisible()
+  await peer.close()
   const divider = page.getByTestId('editor-split-divider')
   const start = await center(page, '[data-testid="editor-split-divider"]')
   await page.mouse.move(start.x, start.y)
@@ -212,6 +227,8 @@ test('the split survives reload and repairs itself when a tab closes', async ({
 
   await page.reload()
   await expect(groups(page)).toHaveCount(2)
+  await expect(groupById(page, 'group-2').getByTestId('minimap')).toBeHidden()
+  await expect(groupById(page, 'group-1').getByTestId('minimap')).toBeVisible()
   expect(await stripTitles(groupById(page, 'group-1'))).toEqual(['Basic'])
   expect(await stripTitles(groupById(page, 'group-2'))).toEqual(['Subgraph'])
   await expect(groupById(page, 'group-2')).toHaveAttribute(
