@@ -684,14 +684,19 @@ export class ExecutionStore {
         // that raced past the fetch, so they merge conservatively: fill
         // unknown nodes, upgrade to terminal, never regress a newer terminal
         // state back to a stale 'running'.
-        const liveNodes = Object.fromEntries(Object.entries(event.nodes).map(([nodeId, progress]) => {
+        // A reconnect can still fill in results after failure, but an older
+        // snapshot or delayed progress cannot restart a failed execution.
+        const updates = state.status === 'error'
+          ? Object.fromEntries(Object.entries(event.nodes).filter(([, progress]) => progress.state !== 'running'))
+          : event.nodes
+        const liveNodes = Object.fromEntries(Object.entries(updates).map(([nodeId, progress]) => {
           return [nodeId, preserveExecutionDetails(progress, state.nodes[nodeId])]
         }))
         const nodes = event.snapshot
-          ? mergeSnapshotNodes(state.nodes, event.nodes)
+          ? mergeSnapshotNodes(state.nodes, updates)
           : { ...state.nodes, ...liveNodes }
         const progressReports = { ...state.progressReports }
-        for (const [nodeId, progress] of Object.entries(event.nodes)) {
+        for (const [nodeId, progress] of Object.entries(updates)) {
           const previous = progressReports[nodeId]
           if (!event.snapshot && progress.report !== undefined) {
             const first = previous === undefined || previous.endedAt !== undefined
@@ -926,6 +931,11 @@ export class ExecutionStore {
           if (error.severity === 'error' && typeof runtimeId === 'string') nodes[runtimeId] = preserveExecutionDetails(
             { state: 'error' }, state.nodes[runtimeId],
           )
+        }
+        // An interrupted sibling neither failed nor skipped its inputs.
+        // Remove its active badge; the log keeps its reports up to endedAt.
+        for (const [id, node] of Object.entries(nodes)) {
+          if (node.state === 'running') delete nodes[id]
         }
         const base = this.provisionallyLost.delete(state.key)
           ? withoutLostDiagnostics(state.errors)
