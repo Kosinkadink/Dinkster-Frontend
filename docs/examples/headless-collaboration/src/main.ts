@@ -177,9 +177,9 @@ const settleEdits = async (
 }
 
 async function main(): Promise<void> {
-  const [major, minor] = process.versions.node.split('.').map(Number)
-  if (major !== 26 || minor === undefined || minor < 12)
-    throw new Error(`Node 26.12 or newer within 26.x is required; found ${process.versions.node}`)
+  const [major, minor = 0, patch = 0] = process.versions.node.split('.').map(Number)
+  if (major !== 26 || minor < 15 || (minor === 15 && patch < 1))
+    throw new Error(`Node 26.15.1 or newer within 26.x is required; found ${process.versions.node}`)
   const options = parseArgs(process.argv.slice(2))
   const selected = await resolveSession(options)
   try {
