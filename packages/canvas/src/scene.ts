@@ -500,8 +500,10 @@ export interface SceneNode {
    * node does not show still reaches its tab. Absent when layout shows them all.
    */
   readonly fieldRows?: readonly LayoutRow[]
-  /** Schema declares live previews or an output intended for preview. */
+  /** Declared previews and renderable media outputs, even before execution. */
   readonly previewCapable?: true
+  /** An ordinary output's caption fits the existing node width. */
+  readonly incidentalPreview?: true
   /** Resolved output kind, including a Preview node's connected type. */
   readonly previewType?: TypeExpr
   /** The declared preview output can take more than one kind. */
@@ -2533,6 +2535,10 @@ function buildSceneWithPrimitives(
       (previewOutputs.length === 1 ? previewOutputs[0] : undefined)
     const previewType = previewOutput === undefined ? undefined
       : solvedTypes.portTypeOf(asNodeId(node.id), 'output', previewOutput.id) ?? previewOutput.type
+    const declaredPreview = schema !== undefined && hasPreviewSurface(schema)
+    const incidental = !declaredPreview && schema?.previewSection !== false && layout.pins.some((pin) =>
+      pin.direction === 'out' && pin.widgetTap !== true && pin.kept === undefined &&
+      atomNamesOf(pin.type)?.some((name) => /^(?:(?:list|asset)<)*(?:[\w.]+\.)?(?:image|mask|audio|video|model3d|splat)>*$/i.test(name)))
     const sceneNode: SceneNode = {
       id: node.id,
       x: pos.x,
@@ -2542,9 +2548,10 @@ function buildSceneWithPrimitives(
       ...(virtual !== undefined ? { virtual } : {}),
       ...(elaborated !== undefined ? { elaborated } : {}),
       ...(fieldRows !== undefined ? { fieldRows } : {}),
-      ...(schema !== undefined && hasPreviewSurface(schema)
+      ...(declaredPreview || incidental
         ? { previewCapable: true as const }
         : {}),
+      ...(incidental ? { incidentalPreview: true as const } : {}),
       ...(previewType === undefined ? {} : { previewType }),
       ...(previewOutput !== undefined && canonicalTypeIdOf(previewOutput.type) === undefined
         ? { previewKindInTitle: true as const }
@@ -2565,7 +2572,7 @@ function buildSceneWithPrimitives(
       ...(schema?.mirror?.kind === 'expression' && isMathExpressionGrammar(schema.mirror.grammarVersion)
         ? { textResultRow: true as const }
         : {}),
-      ...((view?.previewFolded ?? layout.rows.some((row) => row.kind === 'widget' && IN_NODE_EDITORS[row.viewId]?.picture !== undefined))
+      ...((view?.previewFolded ?? (incidental || layout.rows.some((row) => row.kind === 'widget' && IN_NODE_EDITORS[row.viewId]?.picture !== undefined)))
         ? { previewFolded: true as const } : {}),
       ...(view?.collapsed === true && view.minimizedPreviewOpen === true ? { minimizedPreviewOpen: true as const } : {}),
       ...(view?.color !== undefined ? { color: view.color } : {}),
