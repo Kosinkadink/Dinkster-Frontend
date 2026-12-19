@@ -158,10 +158,14 @@ test('new file nodes choose the first compatible file in the placement undo step
   await page.evaluate(() => window.__dinksterTest!.app.registerSchemas([{
     type: 'PaletteFile', displayName: 'Palette file', category: 'test', source: 'v3', isOutputNode: false,
     body: [{ kind: 'input', id: 'image', type: { kind: 'concrete', name: 'ASSET' }, optional: false,
-      widget: { widgetType: 'ASSET', default: null, options: { accept: ['image/png'] }, kind: 'media/image' } }],
+      widget: { widgetType: 'ASSET', default: null, options: { accept: ['image/png'] }, kind: 'media/image' } },
+    { kind: 'choice', id: 'to', required: true, default: 'size', shared: [], options: [
+      { key: 'size', rows: [{ kind: 'input', id: 'width', type: { kind: 'concrete', name: 'INT' }, optional: false,
+        widget: { widgetType: 'INT', default: 512, options: {} } }] },
+    ] }],
   }]))
   const values = () => page.evaluate(() => Object.values(window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes)
-    .map((node) => node.values.image))
+    .map((node) => node.values))
   const place = async () => {
     await openPalette(page)
     await page.getByTestId('palette-search').fill('Palette file')
@@ -170,12 +174,12 @@ test('new file nodes choose the first compatible file in the placement undo step
     await page.getByTestId('graph-canvas').click({ position: { x: 450, y: 300 } })
   }
   await place()
-  await expect.poll(values).toEqual([chosen])
+  await expect.poll(values).toEqual([{ image: chosen }])
   await page.keyboard.press('Control+z')
   await expect.poll(values).toEqual([])
   empty = true
   await place()
-  await expect.poll(values).toEqual([null])
+  await expect.poll(values).toEqual([{ image: null }])
 })
 
 test('paste, palette placement and double click use the innermost frame body', async ({ page, context }, testInfo) => {

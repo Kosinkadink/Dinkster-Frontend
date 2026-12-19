@@ -7448,6 +7448,8 @@ export function CanvasHost(props: {
               elaborateInterface(schema, { values, dynamic }),
             ).filter(
               (field) =>
+                field.spec.widget !== undefined &&
+                widgetMeasure(field.spec.widget)?.filePicker === true &&
                 assetQuickListAllowed(field.spec.widget, field.spec.type) &&
                 !Object.hasOwn(startValues ?? {}, valueKeyOf(field)) &&
                 (values[valueKeyOf(field)] === undefined ||
