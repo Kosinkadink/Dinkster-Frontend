@@ -1,5 +1,6 @@
 import type { SchemaRegistry } from '@dinkster/client'
 import {
+  isRowId,
   schemaForEditorRole,
   schemaForHostRole,
   type InputSpec,
@@ -64,11 +65,12 @@ const decodeTable = <T>(
   value: unknown,
   where: string,
   decode: (entry: unknown, where: string) => T,
+  validKey: (key: string) => boolean = (key) => key.length <= 64 && PACK_LOCALE_NAME.test(key),
 ): Readonly<Record<string, T>> | undefined => {
   if (value === undefined) return undefined
   const entries = Object.entries(asRecord(value, where))
   return Object.fromEntries(entries.map(([key, entry]) => {
-    if (key.length > 64 || !PACK_LOCALE_NAME.test(key)) {
+    if (!validKey(key)) {
       throw new Error(`${where} key ${key} is not a valid name`)
     }
     return [key, decode(entry, `${where}.${key}`)]
@@ -98,8 +100,8 @@ export function decodePackLocaleCatalog(value: unknown): PackLocaleCatalog {
     if (Object.keys(node).length === 0) throw new Error(`${where} must be non-empty`)
     const displayName = optionalText(node['displayName'], `${where}.displayName`)
     const description = optionalText(node['description'], `${where}.description`)
-    const inputs = decodeTable(node['inputs'], `${where}.inputs`, decodePort)
-    const outputs = decodeTable(node['outputs'], `${where}.outputs`, decodePort)
+    const inputs = decodeTable(node['inputs'], `${where}.inputs`, decodePort, isRowId)
+    const outputs = decodeTable(node['outputs'], `${where}.outputs`, decodePort, isRowId)
     const messages = node['messages'] === undefined ? undefined : Object.fromEntries(
       Object.entries(asRecord(node['messages'], `${where}.messages`)).map(([source, translation]) => {
         text(source, `${where}.messages key`)
@@ -113,7 +115,7 @@ export function decodePackLocaleCatalog(value: unknown): PackLocaleCatalog {
         if (option === '') throw new Error(`${comboWhere} keys must be non-empty strings`)
         return [option, text(label, `${comboWhere}.${option}`)]
       }))
-    })
+    }, isRowId)
     return {
       ...(displayName !== undefined ? { displayName } : {}),
       ...(description !== undefined ? { description } : {}),
