@@ -966,7 +966,7 @@ export function deriveSceneOverlays(args: {
   readonly loader: PreviewLoader
   readonly outputPreviewKeyPrefix?: string
   readonly outputPreviewIndex?: (key: string) => number
-  /** Native peek client for terminal runs; undefined = no peeking. */
+  /** Native peek client for published node outputs; undefined = no peeking. */
   readonly values: DinksterValuesClient | undefined
   readonly typeDisplayNames?: TypeDisplayNames | undefined
   readonly iterationSelections?: Readonly<Record<string, number>>
