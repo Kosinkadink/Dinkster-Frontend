@@ -67,7 +67,7 @@ import { createTransactionBuilder, type CommandDefinition } from '../commands/co
 import { jsonSameValue, type HistorySnapshotRecord } from '../commands/store.js'
 import { coreCommandRegistry } from '../commands/core-commands.js'
 import { REPLACE_COMMANDS } from '../commands/replace-commands.js'
-import { planReplacement } from '../replace/plan.js'
+import { planReplacement, sourceStateOf } from '../replace/plan.js'
 import { expandInputFamilyMembers, isConcreteTypeId, isReplacementRule, SAVED_SOURCE_OUTPUT_TYPE_EXT_KEY } from '../replace/model.js'
 import { isImportRule, isRepeatReplacementRule, type ImportRule } from '../replace/import-model.js'
 import { joinedNodeRemovalInvocation, planReplacementJoins } from '../replace/join-plan.js'
@@ -841,13 +841,35 @@ const fnv1a = (s: string): string => {
 }
 
 /** Rule-local helper names may repeat across import hops, unlike graph IDs. */
-function freshImportHelpers(rule: ReplacementRule, graph: GraphDef, nodeId: string): ReplacementRule {
+function freshImportHelpers(rule: ReplacementRule, graph: GraphDef, nodeId: string, resolve: SchemaResolver): ReplacementRule {
   if (!rule.cases.some((branch) => Object.keys(branch.nodes ?? {}).length > 0)) return rule
+  const mappedOutputs = new Set(rule.cases.flatMap((branch) => Object.values(branch.outputs ?? {})))
+  const state = sourceStateOf(graph, graph.nodes[nodeId]!, mappedOutputs)
   const occupied = new Set([
     graph.nodes, graph.links, graph.nets, graph.reroutes,
   ].flatMap((entities) => Object.keys(entities)))
   return { ...rule, cases: rule.cases.map((branch) => {
     if (branch.nodes === undefined) return branch
+    // Only leaf adapters for secondary outputs are optional. A helper can
+    // finish the actual operation (even with no consumers), or run a preview.
+    const outputs = Object.entries(branch.outputs ?? {})
+    const unused = new Set<string>()
+    if (outputs.some(([key]) => !key.includes(':'))) {
+      for (const [id, helper] of Object.entries(branch.nodes)) {
+        const prefix = `${id}:`
+        const mapped = outputs.filter(([key]) => key.startsWith(prefix))
+        if (!mapped.length || mapped.some(([, port]) => state.connectedOutputs.has(port) || state.netsOut.has(port))) continue
+        const schema = resolve(helper.type)
+        if (!schema || schema.isOutputNode || schema.emitsPreviews || branch.links?.some(({ from }) => from.startsWith(prefix))) continue
+        // Never remove a destination for an authored input. Empty members
+        // simply give internal links a socket on a generated calculation.
+        if (Object.entries(branch.inputs ?? {}).some(([key, mapping]) => key.startsWith(prefix) && mapping.kind !== 'constant')) continue
+        if (Object.entries(branch.inputFamilies ?? {}).some(([key, family]) => key.startsWith(prefix) &&
+          (family.kind !== 'members' || family.members.some((member) => Object.keys(member.inputs).length > 0)))) continue
+        unused.add(id)
+      }
+    }
+    const keep = (key: string): boolean => !key.includes(':') || !unused.has(key.split(':')[0]!)
     const reserved = new Set(Object.keys(branch.nodes))
     const names = new Map<string, string>()
     for (const localId of Object.keys(branch.nodes)) {
@@ -866,15 +888,15 @@ function freshImportHelpers(rule: ReplacementRule, graph: GraphDef, nodeId: stri
       return renamed === undefined ? value : `${renamed}${value.slice(colon)}`
     }
     const keys = <T>(entries: Readonly<Record<string, T>>): Record<string, T> =>
-      Object.fromEntries(Object.entries(entries).map(([key, value]) => [address(key), value]))
+      Object.fromEntries(Object.entries(entries).filter(([key]) => keep(key)).map(([key, value]) => [address(key), value]))
     return {
       ...branch,
-      nodes: Object.fromEntries(Object.entries(branch.nodes).map(([key, value]) => [names.get(key)!, value])),
+      nodes: Object.fromEntries(Object.entries(branch.nodes).filter(([key]) => !unused.has(key)).map(([key, value]) => [names.get(key)!, value])),
       ...(branch.inputs !== undefined ? { inputs: keys(branch.inputs) } : {}),
       ...(branch.outputs !== undefined ? { outputs: keys(branch.outputs) } : {}),
       ...(branch.slotVariants !== undefined ? { slotVariants: keys(branch.slotVariants) } : {}),
       ...(branch.inputFamilies !== undefined ? { inputFamilies: keys(branch.inputFamilies) } : {}),
-      ...(branch.links !== undefined ? { links: branch.links.map((link) => ({ from: address(link.from), to: address(link.to) })) } : {}),
+      ...(branch.links !== undefined ? { links: branch.links.filter((link) => keep(link.to)).map((link) => ({ from: address(link.from), to: address(link.to) })) } : {}),
     }
   }) }
 }
@@ -1074,7 +1096,7 @@ function* importLitegraphSteps(
         }))
         continue
       }
-      const rule = freshImportHelpers({ ...record.rule, from: node.type }, document.graphs[graphId]!, node.id)
+      const rule = freshImportHelpers({ ...record.rule, from: node.type }, document.graphs[graphId]!, node.id, resolveForImport)
       const planned = planReplacement(document, graphId, node.id, rule, resolveForImport, available)
       // A failed translation is advisory: retain the editable imported node.
       diagnostics.push(...planned.diagnostics.map((entry) => ({ ...entry,

@@ -78,14 +78,14 @@ function serve(document: WorkflowDocument, memory: ElaborationMemory, kept: { pr
 }
 
 /** One-node edits. Moves are left out: the page paints them without asking the background for a picture. */
-function edits(document: WorkflowDocument, few: boolean): readonly (readonly [string, CommandInvocation])[] {
+function edits(document: WorkflowDocument, few: boolean, sample?: { node: string; link: string }): readonly (readonly [string, CommandInvocation])[] {
   const graphId = document.root
   const graph = document.graphs[graphId]!
   const ids = Object.keys(graph.nodes)
-  const nodeId = ids[Math.floor(ids.length / 2)]!
+  const nodeId = sample?.node ?? ids[Math.floor(ids.length / 2)]!
   const valued = Object.values(graph.nodes).find((node) => Object.values(node.values).some((value) => typeof value === 'number'))!
   const [inputId, value] = Object.entries(valued.values).find(([, held]) => typeof held === 'number')!
-  const link = Object.values(graph.links)[Math.floor(Object.keys(graph.links).length / 2)]!
+  const link = sample ? graph.links[sample.link]! : Object.values(graph.links)[Math.floor(Object.keys(graph.links).length / 2)]!
   const all: (readonly [string, CommandInvocation])[] = [
     ['set a value', { command: 'node.setValue', params: { graphId, nodeId: valued.id, inputId, value: (value as number) + 1 } }],
     ['disconnect a wire', { command: 'link.disconnect', params: { graphId, linkId: link.id } }],
@@ -116,10 +116,11 @@ it('samples only registered core commands', () => {
 // draws itself, two LineArtPreprocessor from a pack no engine build serves, and four
 // VHS_VideoCombine, whose replacement is newer than the recorded catalog.
 describe.each([
-  ['generated, 100 nodes', () => generated(100), false, 0, OVER_LIMIT],
-  ['generated, 2,000 nodes', () => generated(2000), true, 0, OVER_LIMIT],
-  ['imported MiniMax H3 animation workflow', imported, false, 10, OVER_LIMIT_WITH_SUBGRAPHS],
-] as const)('work after an edit to one node: %s', (name, make, few, undeclared, over) => {
+  ['generated, 100 nodes', () => generated(100), false, 0, OVER_LIMIT, undefined],
+  ['generated, 2,000 nodes', () => generated(2000), true, 0, OVER_LIMIT, undefined],
+  // Keep measuring the same Load Video and image wire as generated helper counts change.
+  ['imported MiniMax H3 animation workflow', imported, false, 10, OVER_LIMIT_WITH_SUBGRAPHS, { node: 'n314', link: 'l637' }],
+] as const)('work after an edit to one node: %s', (name, make, few, undeclared, over, sample) => {
   let rows: { readonly drawn: number; readonly unknown: number; readonly nodes: number; readonly worst: WorkCounts; readonly viewWalks: number } | undefined
   const measured = async (): Promise<NonNullable<typeof rows>> => {
     if (rows !== undefined) return rows
@@ -131,7 +132,7 @@ describe.each([
     const open = serve(store.doc, memory, kept)
     const worst: WorkCounts = { interfaceRequests: 0, interfacesFromNothing: 0, declarationReads: 0, typeSolves: 0, wiringIndexes: 0, fedFieldWalks: 0, scenes: 0, nodeLayouts: 0 }
     let viewWalks = 0
-    for (const [label, invocation] of edits(document, few)) {
+    for (const [label, invocation] of edits(document, few, sample)) {
       // Let the test worker deliver pending reports between complete measurements.
       await setImmediate()
       const outcome = store.dispatch(invocation)
