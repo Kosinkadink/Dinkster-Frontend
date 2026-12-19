@@ -237,7 +237,15 @@ export function createVideoTransport(options: {
         void inspect(`${element.currentTime}s`, delta)
       } else void inspect(clamp(frame() + delta))
     }
-    seekTime = (time) => { pause(); void inspect(`${time}s`) }
+    // The ruler stops one nominal frame before the cut. The last decoded timestamp
+    // can be later (even 30 fps rounded to milliseconds), or earlier on sparse media.
+    const rulerTime = (value: number) => {
+      const range = options.range?.()
+      if (!timedRange || range?.unit !== 'seconds' || options.previewRange?.()) return value
+      if (value <= range.start) return timedRange.start
+      return value >= range.end - 1 / source.fps ? timedRange.last : value
+    }
+    seekTime = (time) => { void inspect(`${rulerTime(time)}s`) }
     const nativeBounds = () => {
       const preview = options.previewRange?.()
       return preview ? { start: preview.start, last: Math.max(preview.start, preview.end - 1e-6) }
@@ -250,7 +258,7 @@ export function createVideoTransport(options: {
       inspected = undefined
       setPending(false)
       const { start: lower, last: upper } = nativeBounds()
-      const at = Math.max(lower, Math.min(upper, value))
+      const at = Math.max(lower, Math.min(upper, rulerTime(value)))
       if (element.readyState >= 1) element.currentTime = at
       setFrame(options.previewRange?.() ? Math.floor(at * source.fps) : clamp(at * source.fps))
       setPosition(at)

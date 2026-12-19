@@ -551,6 +551,34 @@ it('scrubs locally and resolves only the latest exact picture after a burst', as
   expect(root.querySelector('video')!.currentTime).toBe(0.28)
 })
 
+it('holds the edited picture through a seek and applies rapid steps to the requested frame', async () => {
+  vi.spyOn(URL, 'createObjectURL').mockReturnValueOnce('blob:first').mockReturnValue('blob:next')
+  vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+  const seek = deferred<RenditionResult>()
+  const picture = (frameIndex: number): RenditionResult => ({
+    available: true, bytes: new ArrayBuffer(1), mime: 'image/png', fingerprint: 'picture', kind: 'frame', frameIndex, frameTime: frameIndex / 30,
+  })
+  const request = vi.fn<VideoInspection['request']>().mockResolvedValueOnce(picture(0)).mockReturnValueOnce(seek.promise)
+    .mockImplementation(async (_, { frame }) => picture(Number(frame)))
+  const inspection = { index: 0, count: 1, duration: 2, canSelectFrame: true, request,
+    select: async () => { throw new Error('No second video') } }
+  const { root, setMedia } = mount(inspection)
+  const load = async () => { throw new Error('Paused inspection needs no playback') }
+  setMedia({ kind: 'video', src: 'edited', videoInspection: inspection, videoSource: { edited: true, load, fallback: load } })
+  const shown = () => root.querySelector('.video-preview-frame img')?.getAttribute('src')
+  await vi.waitFor(() => expect(shown()).toBe('blob:first'))
+  root.querySelector('[aria-label="Video position"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageUp', bubbles: true }))
+  await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(2))
+  const next = root.querySelector<HTMLButtonElement>('[aria-label="Next frame"]')!
+  next.click(); next.click()
+  expect(shown()).toBe('blob:first')
+  expect(root.querySelector('[role="status"]')?.textContent).toBe('Loading video...')
+  seek.resolve(picture(3))
+  await vi.waitFor(() => expect(shown()).toBe('blob:next'))
+  expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toBe('frame 6')
+  expect(root.querySelector('[role="status"]')).toBeNull()
+})
+
 it.each([false, true])('keeps the last unbuffered target until playback catches up (pause: %s)', async (pause) => {
   vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:still')
   vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
