@@ -39,14 +39,20 @@ test('multiple real videos stay still across refresh and reopen until Play or ex
   }, asset)
   await expect(page.getByTestId('execution-row').first().locator('.execution-status')).toHaveText('Completed', { timeout: 30_000 })
   const controls = page.getByRole('group', { name: 'Video preview controls', exact: true })
+  const expectStill = async (control: typeof controls) => {
+    await expect(control.getByRole('button', { name: 'Play video', exact: true })).toBeEnabled()
+    const poster = control.locator('.video-preview-picture canvas')
+    if (await poster.isVisible()) {
+      await expect(control.locator('video')).toHaveCount(0)
+      return
+    }
+    await expect(control.locator('video')).toHaveJSProperty('videoWidth', 320)
+    await expect(control.locator('video')).toHaveJSProperty('paused', true)
+    await expect(control.locator('video')).not.toHaveAttribute('data-play-calls', /.+/)
+  }
   const still = async () => {
     await expect(controls).toHaveCount(2)
-    for (const control of await controls.all()) {
-      await expect(control.locator('video')).toHaveJSProperty('videoWidth', 320)
-      await expect(control.locator('video')).toHaveJSProperty('paused', true)
-      await expect(control.locator('video')).not.toHaveAttribute('data-play-calls', /.+/)
-      await expect(control.getByRole('button', { name: 'Play video', exact: true })).toBeEnabled()
-    }
+    for (const control of await controls.all()) await expectStill(control)
   }
   await still()
   await page.reload()
@@ -75,8 +81,7 @@ test('multiple real videos stay still across refresh and reopen until Play or ex
     if (view === 'App') await page.screenshot({ path: info.outputPath('paused-multiple-app.png') })
     await controls.first().getByRole('button', { name: 'Play video', exact: true }).click()
     await expect.poll(() => controls.first().locator('video').evaluate((v) => (v as HTMLVideoElement).currentTime)).toBeGreaterThan(0.1)
-    await expect(controls.nth(1).locator('video')).toHaveJSProperty('paused', true)
-    await expect(controls.nth(1).locator('video')).not.toHaveAttribute('data-play-calls', /.+/)
+    await expectStill(controls.nth(1))
     await controls.first().getByRole('button', { name: 'Pause video', exact: true }).click()
     await expect(controls.first().locator('video')).toHaveJSProperty('paused', true)
     await expect(controls.first().getByRole('button', { name: 'Play video', exact: true })).toBeEnabled()
@@ -94,10 +99,12 @@ test('multiple real videos stay still across refresh and reopen until Play or ex
   await expect(autoplay).toHaveAttribute('aria-checked', 'false')
   await autoplay.click()
   await page.keyboard.press('Control+Comma')
+  await expect(controls.locator('video')).toHaveCount(2)
   for (const video of await controls.locator('video').all()) await expect(video).toHaveJSProperty('paused', false)
   await page.reload()
   await waitForWorkspaceReady(page)
   await expect(controls).toHaveCount(2)
+  await expect(controls.locator('video')).toHaveCount(2)
   for (const video of await controls.locator('video').all()) await expect(video).toHaveJSProperty('paused', false)
   expect(await page.evaluate(() => window.__dinksterTest!.app.settings.get('execution.videoAutoplay'))).toBe(true)
   await page.screenshot({ path: info.outputPath('opted-in-multiple-app.png') })
@@ -148,8 +155,8 @@ test('real video frame stepping follows playback, seeking and editor switches an
   const readout = controls.getByTestId('video-timing')
   const next = controls.getByRole('button', { name: 'Next frame', exact: true })
   const previous = controls.getByRole('button', { name: 'Previous frame', exact: true })
-  await expect(video).toHaveJSProperty('videoWidth', 320)
   await controls.getByRole('button', { name: 'Play video', exact: true }).click()
+  await expect(video).toHaveJSProperty('videoWidth', 320)
   await expect.poll(() => video.evaluate((v) => (v as HTMLVideoElement).currentTime)).toBeGreaterThan(0.3)
   await controls.getByRole('button', { name: 'Pause video', exact: true }).click()
   await next.click()

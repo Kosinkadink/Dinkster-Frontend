@@ -2625,6 +2625,16 @@ export class DinksterConnection {
     return assetUrl(this.baseUrl, digest);
   }
 
+  /** Native players cannot send custom headers. Keep credentials on this engine's assets. */
+  get assetTransport(): FetchLike | undefined {
+    if (this.usesSharedTransport) return undefined;
+    const prefix = this.assetUrl("");
+    return async (url, init) => {
+      if (!url.startsWith(prefix)) throw new Error("Unexpected asset origin");
+      return this.fetchFn(url, init);
+    };
+  }
+
   private modelsContext(): ModelsContext {
     return {
       baseUrl: this.baseUrl,

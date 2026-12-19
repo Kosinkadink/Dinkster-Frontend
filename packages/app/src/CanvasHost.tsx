@@ -1911,6 +1911,7 @@ export function CanvasHost(props: {
   const [previewTick, setPreviewTick] = createSolidSignal(0);
   const previewLoader = createPreviewLoader({
     inputImage: (digest) => inputImage(props.app, activeTab(), digest),
+    inputVideoTransport: () => previewConnection()?.assetTransport,
     assetUrlForExecution: (ref, digest) =>
       props.app.assetUrlForExecution(ref, digest),
     readFile3dAsset: (ref, asset, signal) =>

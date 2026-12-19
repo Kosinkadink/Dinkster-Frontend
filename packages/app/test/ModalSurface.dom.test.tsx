@@ -1558,10 +1558,14 @@ describe('ASSET widget modal integration', () => {
     const digest = `blake3:${'e'.repeat(64)}`
     const createObjectUrl = vi.spyOn(URL, 'createObjectURL').mockReturnValueOnce('blob:video-preview').mockReturnValue('blob:video-rendition')
     const fetch = globalThis.fetch
+    const original = vi.fn(() => new Response(new Uint8Array([0, 1, 2, 3])))
     vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
       const url = new URL(String(input), 'http://localhost')
+      if (url.pathname === assetLocationMethods.assetUrl(digest)) return Promise.resolve(original())
+      if (url.pathname.endsWith('/thumbnail')) return Promise.resolve(new Response(null, { status: 404 }))
       if (!url.pathname.endsWith('/video')) return fetch(input, init)
       const selector = url.searchParams.get('frame')
+      if (selector === '0') return Promise.resolve(new Response(null, { status: 404 }))
       if (selector !== null) {
         const index = selector.endsWith('s') ? Math.floor(Number(selector.slice(0, -1)) * 24) : Number(selector)
         return Promise.resolve(new Response(new Uint8Array([4, 5, 6]), { headers: {
@@ -1596,6 +1600,11 @@ describe('ASSET widget modal integration', () => {
     const unmount = render(() => <WidgetEditor app={prepareAssetEditorApp(app, ed)} ed={ed} viewport={() => ({ x: 0, y: 0, scale: 1 })} onClose={() => {}} />, root)
     await vi.waitFor(() => expect(root.querySelector('[data-testid="asset-video-preview"]')).not.toBeNull())
 
+    expect(backend.connection.fetchAssetBlob).not.toHaveBeenCalled()
+    expect(original).not.toHaveBeenCalled()
+    root.querySelector<HTMLButtonElement>('[aria-label="Play video"]')!.click()
+    await vi.waitFor(() => expect(root.querySelector('[data-testid="asset-video-preview"] video')).not.toBeNull())
+    expect(original).toHaveBeenCalledOnce()
     const video = root.querySelector<HTMLVideoElement>('[data-testid="asset-video-preview"] video')!
     expect(video).not.toBeNull()
     expect(video.controls).toBe(false)
@@ -1606,6 +1615,7 @@ describe('ASSET widget modal integration', () => {
     expect(play).not.toHaveBeenCalled()
     Object.defineProperties(video, { videoWidth: { configurable: true, value: 317 }, videoHeight: { configurable: true, value: 181 } })
     video.dispatchEvent(new Event('loadedmetadata'))
+    expect(play).toHaveBeenCalledOnce()
     expect(root.querySelector('[data-testid="asset-picked-fact"]')?.textContent).toContain('317')
     expect(root.querySelector('[data-testid="asset-picked-fact"]')?.textContent).toContain('181')
     Object.defineProperty(video, 'duration', { configurable: true, value: Infinity })
@@ -1642,7 +1652,7 @@ describe('ASSET widget modal integration', () => {
     expect(video.currentTime).toBeCloseTo(0.7)
     root.querySelector<HTMLButtonElement>('[aria-label="Pause video"]')!.click()
     video.dispatchEvent(new Event('error'))
-    expect(root.querySelector('[data-testid="asset-video-preview"] [role="alert"]')?.textContent).toBe('This video could not be played.')
+    expect(root.querySelector('[data-testid="asset-video-preview"]')?.textContent).toContain('The preview cannot play this video.')
     expect(root.querySelector('.video-preview-controls, video')).toBeNull()
     unmount()
     expect(revokeObjectUrl).toHaveBeenCalledWith('blob:video-preview')

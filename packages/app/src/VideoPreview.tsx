@@ -93,6 +93,7 @@ export function VideoPreview(props: {
   const [duration, setDuration] = createSignal(0)
   const [playing, setPlaying] = createSignal(false)
   const edited = () => (props.media as VideoNodePreview).videoSource?.edited === true
+  const onDemand = () => edited() || (props.media as VideoNodePreview).videoSource?.deferred === true
   const [buffering, setBuffering] = createSignal(false)
   const [inspecting, setInspecting] = createSignal(false)
   const [frame, setFrame] = createSignal<string>()
@@ -140,7 +141,7 @@ export function VideoPreview(props: {
     const fps = inspection()?.fps
     return total() > 0 && position() + (fps ? 1 / fps : 0) >= total() - 1e-6
   }
-  const canPlay = () => mime()?.startsWith('video/') !== false && (src() !== undefined || edited())
+  const canPlay = () => mime()?.startsWith('video/') !== false && (src() !== undefined || onDemand())
   const unavailable = () => decodeFailed() || (!canPlay() && !busy())
   const useFallback = (): boolean => {
     const fallback = props.fallbackSrc
@@ -290,11 +291,11 @@ export function VideoPreview(props: {
   }
   const play = async (): Promise<void> => {
     if (unavailable()) return
-    if (!edited()) return startPlayback()
+    if (!onDemand() || (!edited() && video && !buffering())) return startPlayback()
     setPlaying(true)
     setBuffering(true)
     if (!sourceRequest) loadVideo()
-    else settle()
+    else if (edited()) settle()
   }
   const changePreference = (key: 'loop' | 'muted', value: boolean): void => {
     if (preferences()[key] === value) return
@@ -366,7 +367,7 @@ export function VideoPreview(props: {
     setBuffering(false)
     setPlaying(false)
     const saved = (props.media as VideoNodePreview).videoSource
-    if (saved?.edited) { video?.pause(); video = undefined }
+    if (onDemand()) { video?.pause(); video = undefined }
     setInspection(videoInspectionOf(props.media))
     setSrc(saved === undefined ? props.media.src : undefined)
     setMime(props.media.mime ?? (props.media.image === undefined ? 'video/mp4' : 'image/png'))
@@ -380,12 +381,12 @@ export function VideoPreview(props: {
     setBoundedPreview(false)
     setColor(props.media.colorTransform)
     setPlaybackColor(props.media.colorTransform)
-    setBusy(saved !== undefined && !saved.edited)
-    if (saved?.edited) {
+    setBusy(saved !== undefined && !onDemand())
+    if (onDemand()) {
       const resume = restoring?.playing ?? autoplay()
       restoring = undefined
       if (resume) void play()
-      else if (inspection()) {
+      else if (inspection() && (edited() || position() > 0)) {
         setFramePending(true)
         void requestFrame(inspection()!, `${position()}s`, 0)
       }
@@ -408,7 +409,7 @@ export function VideoPreview(props: {
     video.volume = level()
   })
   createEffect(on(autoplay, (autoplay, previous) => {
-    if (edited() && previous === undefined) return
+    if (onDemand() && previous === undefined) return
     if (restoring !== undefined) return
     if (autoplay && canPlay()) void play()
     else pause()
@@ -418,6 +419,7 @@ export function VideoPreview(props: {
   }
   const seek = (selector: number | `${number}s`, delta = 0): void => {
     if (busy() || unavailable()) return
+    if (buffering() && !edited()) pause()
     if (edited()) {
       if (typeof selector !== 'string' || delta) setPlaying(false)
       setBuffering(sourceRequest !== undefined && typeof selector === 'string' && !delta)
@@ -619,15 +621,16 @@ export function VideoPreview(props: {
   const context = createPreviewMenu(props.showAsset)
   const showMenu = (root: HTMLElement, event: MouseEvent | KeyboardEvent) => {
     const player = video
-    const url = edited() ? props.media.src : src()
+    const url = onDemand() ? props.media.src : src()
     const frameImage = root.querySelector<HTMLImageElement>('.video-preview-frame img')
-    const pixels = frameImage ?? player
+    const poster = root.querySelector<HTMLCanvasElement>('.video-preview-picture canvas')
+    const pixels = frameImage ?? poster ?? player
     if (!props.nodeMenu || !url || !pixels) return
     const bounds = pixels.getBoundingClientRect()
     const x = event instanceof MouseEvent ? event.clientX : bounds.left + bounds.width / 2
     const y = event instanceof MouseEvent ? event.clientY : bounds.top + bounds.height / 2
-    const width = frameImage?.naturalWidth ?? player?.videoWidth ?? 0
-    const height = frameImage?.naturalHeight ?? player?.videoHeight ?? 0
+    const width = frameImage?.naturalWidth ?? poster?.width ?? player?.videoWidth ?? 0
+    const height = frameImage?.naturalHeight ?? poster?.height ?? player?.videoHeight ?? 0
     const box = containRect(bounds, { width, height })
     if (!width || !height || x < box.x || y < box.y || x >= box.x + box.width || y >= box.y + box.height) return
     event.preventDefault()
@@ -699,12 +702,15 @@ export function VideoPreview(props: {
         </Show>
       </Show>}>
       <div class="video-preview-picture" data-seeking={edited() && inspecting() && framePending()}>
+          <Show when={onDemand() && !edited() && !src() && !frame()}>
+            <ProductImage place="viewer" src={undefined} image={props.media.image} alt={props.ariaLabel ?? message('videoPreview.preview')} />
+          </Show>
           <ProductImage place="viewer" src={src()} alt={props.ariaLabel ?? message('videoPreview.preview')} fallback={null}
             testId={props.appView ? 'app-preview-video' : undefined}
             video={{ ref: (element) => {
               video = element; element.volume = level()
+              if (onDemand()) element.playbackRate = playbackRate
               if (edited()) {
-                element.playbackRate = playbackRate
                 element.onprogress = element.oncanplay = element.onseeked = settle
               }
             }, poster: props.poster,
@@ -716,6 +722,7 @@ export function VideoPreview(props: {
               const resume = restoring
               restoring = undefined
               if (resume !== undefined) event.currentTarget.currentTime = Math.min(resume.position, event.currentTarget.duration)
+              if (buffering() && !edited()) event.currentTarget.currentTime = position()
               if (fallbackTime !== undefined) {
                 event.currentTarget.currentTime = fallbackTime
                 fallbackTime = undefined
@@ -726,6 +733,11 @@ export function VideoPreview(props: {
               setRendered({ width: event.currentTarget.videoWidth, height: event.currentTarget.videoHeight })
               props.onDimensions?.({ width: event.currentTarget.videoWidth, height: event.currentTarget.videoHeight })
               if (edited()) { settle(); return }
+              if (buffering()) {
+                setBuffering(false)
+                if (playing()) void startPlayback()
+                return
+              }
               if (resume?.playing ?? autoplay()) void play()
               else event.currentTarget.pause()
             }, onTimeUpdate: sync, onPlay: sync, onPause: sync }}
