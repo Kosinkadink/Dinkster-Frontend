@@ -1,5 +1,5 @@
 import { boundaryPositions, buildScene, sceneNodeTarget, canvasPaintTokens, CanvasRenderer, defaultTokens, frameBoundaryGrowthCommands, groupItemGeometry, measureGroupItemGeometry, nodeBadgeBounds, PROBLEM_WARNING_BADGE, updateGroupGeometryPositions, type BuildSceneInput, type Scene, type WidgetMeasure } from '@dinkster/canvas'
-import { coreCommandRegistry, createTransactionBuilder, executeCommand, isPortEndpoint, jsonSameValue, subgraphDefIdOf, type BoundaryPositionResolver, type CommandInvocation, type Diagnostic, type GroupGeometryResolver, type Json, type JsonObject, type NodeHeightResolver, type WorkflowDocument } from '@dinkster/core'
+import { coreCommandRegistry, createTransactionBuilder, enclosingGroupBounds, executeCommand, isPortEndpoint, jsonSameValue, subgraphDefIdOf, type BoundaryPositionResolver, type CommandInvocation, type Diagnostic, type GroupGeometryResolver, type Json, type JsonObject, type NodeHeightResolver, type WorkflowDocument } from '@dinkster/core'
 
 /** Imported replacements and their helpers clear the rendered bodies of fixed source nodes. */
 export function importedHelperGeometry(document: WorkflowDocument,
@@ -143,6 +143,30 @@ export function importedHelperGeometry(document: WorkflowDocument,
         }
         edge = side < 0 ? x : x + width
       }
+    }
+  }
+  // Placement owns node spacing. Grow only the edges crossed by members,
+  // including their enclosing frames, without reclassifying nearby nodes.
+  const membership = document.view.graphs[graphId]?.groupMembership
+  if (membership) for (const node of nodes) {
+    let parent = membership.nodes[node.id]
+    if (parent === undefined || (!movePrimaries && !helpers.has(node.id) && !roots.has(node.id))) continue
+    const position = tx.current.view.graphs[graphId]!.nodes[node.id]?.position ?? node
+    let item = { x: position.x, y: position.y, width: node.layout.width, height: node.layout.height }
+    const seen = new Set<string>()
+    while (parent !== undefined && !seen.has(parent)) {
+      seen.add(parent)
+      const bounds = tx.current.view.graphs[graphId]!.groups?.[parent]?.bounds
+      if (!bounds) break
+      const frame = enclosingGroupBounds(item)
+      const x = item.x < bounds.x ? frame.x : bounds.x
+      const y = item.y < bounds.y ? frame.y : bounds.y
+      const right = item.x + item.width > bounds.x + bounds.width ? frame.x + frame.width : bounds.x + bounds.width
+      const bottom = item.y + item.height > bounds.y + bounds.height ? frame.y + frame.height : bounds.y + bounds.height
+      if (x === bounds.x && y === bounds.y && right === bounds.x + bounds.width && bottom === bounds.y + bounds.height) break
+      item = { x, y, width: right - x, height: bottom - y }
+      tx.set(['view', 'graphs', graphId, 'groups', parent, 'bounds'], item)
+      parent = membership.groups[parent]
     }
   }
   return tx.current

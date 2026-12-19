@@ -556,7 +556,9 @@ const nodeReplace: CommandDefinition = {
     const primaryPosition = doc.view.graphs[graphId]?.nodes[p.nodeId]?.position ?? { x: 0, y: 0 }
     if (createdNodes.length > 0 && doc.view.graphs[graphId] === undefined)
       tx.set(['view', 'graphs', graphId], { nodes: {} })
+    const parent = doc.view.graphs[graphId]?.groupMembership?.nodes[p.nodeId]
     createdNodes.forEach((created, index) => {
+      if (parent !== undefined) tx.set(['view', 'graphs', graphId, 'groupMembership', 'nodes', created.nodeId], parent)
       tx.set(['graphs', graphId, 'nodes', created.nodeId], {
         id: created.nodeId,
         type: created.type,
