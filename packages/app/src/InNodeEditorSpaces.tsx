@@ -231,11 +231,13 @@ export function NodeEditorSpaceOverlay(props: {
   }
   const release = (event: PointerEvent): void => {
     if (drag?.pointerId !== event.pointerId) return
+    const start = drag.height
     drag = undefined
     const height = dragged()
     setDragged(undefined)
-    if (height === undefined || height === stored()) props.pictureHeight.preview(undefined)
-    else props.pictureHeight.commit(height)
+    // The painted row already includes the drag. Dispatch while the renderer can still retain it.
+    if (event.type !== 'pointercancel' && height !== undefined && height !== start) props.pictureHeight.commit(height)
+    props.pictureHeight.preview(undefined)
   }
   const step = (event: KeyboardEvent): void => {
     if (resizeBar(event) === undefined || (event.key !== 'ArrowUp' && event.key !== 'ArrowDown')) return

@@ -7559,8 +7559,6 @@ export class InteractionController {
    * amount in the same undo step.
    */
   commitPictureHeight(nodeId: string, valueKey: string, height: number): void {
-    this.pictureHeightPreview = undefined
-    this.pushOverlay()
     const scene = this.renderer.getScene()
     const node = scene.nodes.find((candidate) => candidate.id === nodeId)
     if (node === undefined) return

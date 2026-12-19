@@ -1,4 +1,4 @@
-import { expect, mockProjectPacks, nativeTest as test, subgraphMarkPoint, waitForWorkspaceReady, type Page } from './fixtures.js'
+import { expect, mockProjectPacks, nativeTest as test, settleWorkflow, subgraphMarkPoint, waitForWorkspaceReady, type Page } from './fixtures.js'
 
 
 async function rowPoint(page: Page, nodeId: string, inputId: string, at = 0.5): Promise<{ x: number; y: number }> {
@@ -194,9 +194,25 @@ test('resize grips return to neutral rest after dragging away, without losing ar
     await page.mouse.down()
     await page.mouse.move(start.outside, start.y + 40)
     await page.screenshot({ path: testInfo.outputPath(preview ? 'preview-drag.png' : 'text-drag.png') })
+    // Hold the edit across a paint so a snap back cannot hide behind a fast worker.
+    const resume = await page.evaluateHandle(() => {
+      const app = window.__dinksterTest!.app
+      const dispatch = app.dispatchEditInBackground.bind(app)
+      let release!: () => void
+      const gate = new Promise<void>((resolve) => { release = resolve })
+      app.dispatchEditInBackground = async (...args) => {
+        app.dispatchEditInBackground = dispatch
+        await gate
+        return dispatch(...args)
+      }
+      return release
+    })
     await page.mouse.up()
-    await expect.poll(async () => (await grip(preview)).height).toBeGreaterThan(start.height)
     await page.screenshot({ path: testInfo.outputPath(preview ? 'preview-release.png' : 'text-release.png') })
+    expect((await grip(preview)).height).toBe(start.height + 40)
+    await resume.evaluate((release) => release())
+    await settleWorkflow(page)
+    expect((await grip(preview)).height).toBe(start.height + 40)
     await expect.poll(async () => (await grip(preview)).pixel).not.toEqual([164, 181, 183])
     await page.mouse.move(start.outside + 1, start.y + 40)
     await expect.poll(async () => (await grip(preview)).pixel).not.toEqual([164, 181, 183])
