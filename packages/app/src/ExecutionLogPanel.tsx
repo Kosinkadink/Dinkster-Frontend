@@ -13,6 +13,7 @@ import { activeLocale, formatDate, formatNumber, type RuntimeErrorDetail } from 
 import type { ExecutionLogEntry, ExecutionState } from '@dinkster/client'
 import { VirtualSpacer, createVirtualWindow, ProductButton as SharedProductButton, ProductLogRow, ProductProgress, ProductScrollbar } from '@dinkster/ui'
 import { createLogTail, LogCopyButton, LogTimestamp } from './ActivityLog.js'
+import { executionMessages } from './execution-log.js'
 import { useAppMessage } from './locale.js'
 import { useSignal } from './solid-adapter.js'
 import { ProductButton } from './ProductControls.js'
@@ -22,11 +23,16 @@ import { RuntimeErrorHints } from './RuntimeErrorHints.js'
 
 export type ExecutionLogRowLevel = 'info' | 'warning' | 'error'
 
+const formatSeconds = (seconds: number) => formatNumber(seconds, {
+  style: 'unit', unit: 'second', unitDisplay: 'narrow', maximumFractionDigits: 0,
+})
+
 /** One display row: a log record or a diagnostic projected into the feed. */
 export interface ExecutionLogRow {
   readonly level: ExecutionLogRowLevel
   readonly message: string
   readonly timestamp: number
+  readonly startedAt?: number
   readonly order?: number
   readonly runtimeNodeId?: string
   readonly origin?: ExecutionLogEntry['origin']
@@ -50,14 +56,17 @@ export interface ExecutionLogRow {
  * recorded when the run ends, so endedAt orders them truthfully.
  */
 export function executionLogRows(execution: ExecutionState): readonly ExecutionLogRow[] {
-  const logs: ExecutionLogRow[] = execution.logs.map((entry) => ({
+  const messages = executionMessages(execution)
+  const logs: ExecutionLogRow[] = messages.logs.filter((entry) =>
+    !entry.runtimeNodeId || messages.live.get(entry.runtimeNodeId)?.seq !== entry.seq).map((entry) => ({
     level: entry.level,
     message: entry.message,
-    timestamp: entry.timestamp,
+    timestamp: entry.updatedAt ?? entry.timestamp,
+    startedAt: entry.timestamp,
     order: entry.seq,
     ...(entry.runtimeNodeId !== undefined ? { runtimeNodeId: entry.runtimeNodeId } : {}),
     ...(entry.origin !== undefined ? { origin: entry.origin } : {}),
-    ...(entry.rewriteId !== undefined ? { rewriteId: entry.rewriteId } : {}),
+    ...(entry.rewriteId !== undefined && !entry.operation ? { rewriteId: entry.rewriteId } : {}),
     source: 'log' as const,
   }))
   const diagnostics: ExecutionLogRow[] = execution.errors.map((diagnostic) => {
@@ -71,20 +80,26 @@ export function executionLogRows(execution: ExecutionState): readonly ExecutionL
       ...(diagnostic.runtime === undefined ? {} : { runtime: diagnostic.runtime }),
     }
   })
-  const progress: ExecutionLogRow[] = Object.entries(execution.progressReports ?? {}).map(([id, report]) => {
+  const progress: ExecutionLogRow[] = [...messages.progress].map(([id, report]) => {
+    const operation = messages.live.get(id)
     const nodeState = execution.nodes[id]?.state
     const state = nodeState === 'done' || nodeState === 'cached' || execution.status === 'completed' ? 'completed'
       : report.endedAt !== undefined || execution.endedAt !== undefined ? 'stopped' : 'running'
-    const seconds = Math.max(0, ((report.endedAt ?? execution.endedAt ?? report.updatedAt) - report.startedAt) / 1000)
-    const elapsed = (report.updatedAt - report.startedAt) / 1000
-    const steps = (report.step ?? 0) - (report.initialStep ?? 0)
+    const start = operation?.receivedAt ?? report.startedAt
+    const seconds = Math.max(0, ((report.endedAt ?? execution.endedAt ?? report.updatedAt) - start) / 1000)
+    const elapsed = (report.updatedAt - start) / 1000
+    const steps = (report.step ?? 0) - (operation ? 0 : report.initialStep ?? 0)
     return {
-      source: 'progress', level: 'info', message: '', timestamp: report.startedAt, runtimeNodeId: id,
-      order: (report.afterLogSeq ?? -1) + 0.5,
+      source: 'progress', level: 'info', message: '', runtimeNodeId: id,
+      timestamp: report.endedAt ?? execution.endedAt ?? operation?.timestamp ?? report.startedAt,
+      startedAt: operation?.timestamp ?? report.startedAt,
+      order: operation?.seq ?? (report.afterLogSeq ?? -1) + 0.5,
       progress: { ...report, seconds, ...(elapsed > 0 && steps > 0 ? { rate: steps / elapsed } : {}), state },
     }
   })
-  return [...logs, ...progress, ...diagnostics].sort((a, b) => a.timestamp - b.timestamp || (a.order ?? Infinity) - (b.order ?? Infinity))
+  // Update the displayed clock without moving an operation past intervening messages.
+  return [...logs, ...progress, ...diagnostics].sort((a, b) =>
+    (a.startedAt ?? a.timestamp) - (b.startedAt ?? b.timestamp) || (a.order ?? Infinity) - (b.order ?? Infinity))
 }
 
 export interface ExecutionLogPanelProps {
@@ -341,13 +356,20 @@ export function ExecutionLogPanel(props: ExecutionLogPanelProps) {
                     const text = () => progress().state === 'running'
                       ? progress().text && !(progress().total! > 0) ? progress().text : count(Boolean(progress().text))
                       : progress().state === 'stopped' ? message('executionLog.progress.stopped', { count: count(true) })
-                        : message('executionLog.progress.completed', { count: progress().step ?? 0, seconds: formatNumber(progress().seconds, { style: 'unit', unit: 'second', unitDisplay: 'narrow', maximumFractionDigits: 0 }) })
+                        : message('executionLog.progress.completed', { count: progress().step ?? 0, seconds: formatSeconds(progress().seconds) })
+                    const remaining = () => {
+                      const { step, total, rate } = progress()
+                      if (step === undefined || total === undefined || !rate || total <= step) return
+                      const seconds = (total - step) / rate
+                      if (Number.isFinite(seconds) && seconds > 0) return Math.max(1, Math.round(seconds))
+                    }
                     return <>
                       <Show when={progress().text && progress().state === 'running' && (progress().total ?? 0) > 0}>{progress().text}, </Show>{text()}
                       <Show when={progress().state === 'running'}>
                         <span class="execution-log-pace">
                           <Show when={progress().rate}>{(rate) => <>{message(rate() >= 1 ? 'executionLog.progress.fast' : 'executionLog.progress.slow', { rate: formatNumber(rate() >= 1 ? rate() : 1 / rate(), { minimumFractionDigits: 1, maximumFractionDigits: 1 }) })}, </>}</Show>
-                          {message('executionLog.progress.elapsed', { seconds: formatNumber(progress().seconds, { style: 'unit', unit: 'second', unitDisplay: 'narrow', maximumFractionDigits: 0 }) })}
+                          {message('executionLog.progress.elapsed', { seconds: formatSeconds(progress().seconds) })}
+                          <Show when={remaining()}>{(seconds) => <>, {message('executionLog.progress.remaining', { seconds: formatSeconds(seconds()) })}</>}</Show>
                         </span>
                         <Show when={progress().total !== undefined && progress().total! > 0}>
                           <ProductProgress label={count()} value={Math.max(0, Math.min(1, (progress().step ?? 0) / progress().total!))} />

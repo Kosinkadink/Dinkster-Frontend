@@ -37,7 +37,7 @@ two-press confirmation. Opening a node's log badge selects This run and applies
 that node's filter.
 
 Each row keeps a UTC timestamp, a level, the originating node when the record
-carries one, and the message. Rows come from two sources and only two. Log
+carries one, and the message. Log
 rows are the backend's `node_event`/`log` wire records: explicit
 `report_log(level, message)` calls plus captured node stdout, stderr, and
 Python logging, at level `info` or `warning` only. Captured rows keep their
@@ -48,15 +48,22 @@ execution error appears exactly once in the system and the log never carries a
 separate error channel. Diagnostics carry no own timestamp; they are ordered
 at the run's end time.
 
+Loading and sampling operations keep one row per operation ID within a run
+and runtime node. Live sampling updates use the node's step counter. The
+result replaces the starting message in place and shows the completion time,
+even when another message arrived in between. The node's Info tab, the
+filtered Log and the full run Log share these messages. Warnings and failures
+remain separate. Progress without an associated operation has its own row.
+
 Log rows missed while the page was not listening are backfilled from the
 server's run journal when the server keeps one (a library root is
 configured). After a reconnect, reconciliation replays each open run's
 journal alongside its job record; after a page reload, the first live event
 of a still-running run arriving with a wire sequence past 1 triggers the
 same replay. Backfilled rows merge with live rows by each record's per-job
-sequence number, so a row is never shown twice. The journal drops info-level
-rows once a run finishes, so a backfilled finished run shows its warnings
-only; servers without a journal simply show rows from the live stream.
+sequence number, so a row is never shown twice. The journal retains operation
+boundaries, log-only diagnostics and warnings after a run finishes. Other
+info records expire at completion. Servers without a journal show live rows only.
 
 The store retains the latest 2000 log records per run in memory. When a run
 exceeds that, the oldest records are discarded and the panel shows a

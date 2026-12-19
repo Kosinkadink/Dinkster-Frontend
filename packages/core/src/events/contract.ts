@@ -104,6 +104,7 @@ export interface NodeProgress {
   readonly max?: number
   /** The actual report, including indeterminate progress and phase text. */
   readonly report?: {
+    readonly seq?: number
     readonly step?: number
     readonly total?: number
     readonly text?: string
@@ -336,8 +337,12 @@ export type NormalizedEvent =
       readonly code?: string
       /** Keep this informational record in the run log without a node notice. */
       readonly logOnly?: true
-      /** Opaque identity of one captured console line, scoped to node and stream. */
+      /** Opaque identity of one console line or operation, scoped to node and origin. */
       readonly rewriteId?: string
+      readonly operation?: {
+        readonly kind: 'sampling' | 'loading'
+        readonly state: 'running' | 'completed' | 'stopped'
+      }
       /** Backend emit time, epoch milliseconds (wire ts is float seconds). */
       readonly emittedAt?: number
       /** How the record was captured; absent for explicit report_log calls. */

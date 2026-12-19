@@ -87,12 +87,17 @@ export interface ExecutionLogEntry {
   /** Per-job envelope sequence number; strictly increasing within a run. */
   readonly seq: number
   readonly rewriteId?: string
+  readonly operation?: Extract<ExecutionEvent, { kind: 'log' }>['operation']
+  /** Client clock, like progress reports; emittedAt may come from another host. */
+  readonly receivedAt?: number
   /** Newest applied rewrite; seq and timestamp keep the first observation. */
   readonly updatedSeq?: number
+  readonly updatedAt?: number
 }
 
 /** One retained progress line per runtime node, separate from printed logs. */
 export interface ExecutionProgressReport {
+  readonly seq?: number
   readonly step?: number
   readonly total?: number
   readonly text?: string
@@ -686,9 +691,11 @@ export class ExecutionStore {
         // state back to a stale 'running'.
         // A reconnect can still fill in results after failure, but an older
         // snapshot or delayed progress cannot restart a failed execution.
-        const updates = state.status === 'error'
-          ? Object.fromEntries(Object.entries(event.nodes).filter(([, progress]) => progress.state !== 'running'))
-          : event.nodes
+        const updates = Object.fromEntries(Object.entries(event.nodes).filter(([id, progress]) => {
+          if (state.status === 'error' && progress.state === 'running') return false
+          const seq = progress.report?.seq
+          return seq === undefined || seq > (state.progressReports?.[id]?.seq ?? -1)
+        }))
         const liveNodes = Object.fromEntries(Object.entries(updates).map(([nodeId, progress]) => {
           return [nodeId, preserveExecutionDetails(progress, state.nodes[nodeId])]
         }))
@@ -846,6 +853,7 @@ export class ExecutionStore {
             ...previous,
             ...(newer ? { message: event.message, updatedSeq: event.seq } : {}),
             ...(earlier ? { seq: event.seq, timestamp: event.emittedAt ?? event.timestamp } : {}),
+            ...(newer && event.operation ? { operation: event.operation, updatedAt: event.emittedAt ?? event.timestamp } : {}),
           }
           const logs = state.logs.filter((entry) => entry !== previous)
           const index = logInsertionIndex(logs, replacement.seq)
@@ -876,6 +884,9 @@ export class ExecutionStore {
           ...(event.logger !== undefined ? { logger: event.logger } : {}),
           ...(event.pythonLevel !== undefined ? { pythonLevel: event.pythonLevel } : {}),
           ...(event.rewriteId === undefined ? {} : { rewriteId: event.rewriteId, updatedSeq: event.seq }),
+          ...(event.operation === undefined ? {} : {
+            operation: event.operation, receivedAt: event.timestamp, updatedAt: event.emittedAt ?? event.timestamp,
+          }),
         }
         const logRewriteIds = rewriteKey === undefined ? state.logRewriteIds
           : Object.fromEntries([...Object.entries(state.logRewriteIds ?? {}), [rewriteKey, true as const]].slice(-EXECUTION_LOG_CAP * 2))
