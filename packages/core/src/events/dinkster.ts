@@ -391,8 +391,10 @@ export class DinksterNormalizer implements EventNormalizer {
           state: msg.type === 'region_iteration_started' ? 'running' : status as 'completed' | 'failed' | 'cancelled',
         }]
       }
-      case 'node_started':
-        return nodeState({ state: 'running', ...executionLocation })
+      case 'node_started': {
+        const startedSeq = num(msg['seq'])
+        return nodeState({ state: 'running', ...executionLocation, ...(startedSeq === undefined ? {} : { startedSeq }) })
+      }
       case 'node_cached':
         return nodeState({ state: 'cached', ...executionLocation, ...outputSummariesOf(detail?.['outputs'], detail?.['unmadeOutputs']) })
       case 'cache_miss':

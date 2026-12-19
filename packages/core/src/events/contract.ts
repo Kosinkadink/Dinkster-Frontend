@@ -87,6 +87,8 @@ export interface RegionOutputMetadata {
 
 export interface NodeProgress {
   readonly state: NodeRunState
+  /** Live start boundary for distinguishing this attempt from earlier operation logs. */
+  readonly startedSeq?: number
   /** Runtime parent that created this child during expansion. */
   readonly parentRuntimeNodeId?: string
   /** Runtime occurrence that presents this child's progress to the user. */

@@ -11,6 +11,7 @@
  */
 
 import { nodeStatesForGraph, sceneNodeTarget, type Scene } from '@dinkster/canvas'
+import type { ExecutionLogEntry } from '@dinkster/client'
 import {
   occurrencesForView,
   parseDinksterRuntimePath,
@@ -21,6 +22,7 @@ import { selectedRegionIteration } from './region-iteration.js'
 
 export function projectExecutionNodeStates(args: {
   readonly states: Readonly<Record<string, NodeProgress>>
+  readonly logs?: readonly ExecutionLogEntry[]
   readonly scene: Scene
   /** Undefined means navigation provenance is untrustworthy: never guess. */
   readonly instancePath: readonly string[] | undefined
@@ -28,6 +30,16 @@ export function projectExecutionNodeStates(args: {
 }): Readonly<Record<string, NodeProgress>> {
   if (args.instancePath === undefined) return {}
 
+  // Output publication can outlive the load. Stop its highlight without
+  // declaring the node successful or hiding concurrent work in a subgraph.
+  const loading = new Map<string, boolean>()
+  for (const { runtimeNodeId: id, operation, seq } of args.logs ?? []) {
+    if (id === undefined || operation?.kind !== 'loading') continue
+    const node = args.states[id]
+    if (node?.state !== 'running' || node.startedSeq === undefined || seq <= node.startedSeq) continue
+    loading.set(id, loading.get(id) === true || operation.state === 'running')
+  }
+  const runtimeIds = Object.keys(args.states).filter((id) => loading.get(id) !== false)
   const toSource = { ...args.toSource }
   for (const [runtimeId, progress] of Object.entries(args.states)) {
     if (progress.displayRuntimeNodeId === undefined) continue
@@ -35,7 +47,7 @@ export function projectExecutionNodeStates(args: {
   }
   const occurrences = occurrencesForView({
     instancePath: args.instancePath,
-    runtimeIds: Object.keys(args.states),
+    runtimeIds,
     toSource,
   })
   const sceneNodes = new Map(args.scene.nodes.map((node) => [node.id, node]))
@@ -44,7 +56,7 @@ export function projectExecutionNodeStates(args: {
     const target = node === undefined ? undefined : sceneNodeTarget(args.scene, node)
     // A node opened in place ran in its own occurrence.
     const viewed = node?.source === undefined ? occurrences : occurrencesForView({
-      instancePath: target!.instancePath, runtimeIds: Object.keys(args.states), toSource,
+      instancePath: target!.instancePath, runtimeIds, toSource,
     })
     const ownId = target?.nodeId ?? id
     return node?.regionKind !== undefined || !isSubgraph
