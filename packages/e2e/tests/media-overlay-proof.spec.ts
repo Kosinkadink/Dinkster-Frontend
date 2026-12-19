@@ -54,8 +54,8 @@ async function mockBackend(page: Page): Promise<void> {
   } }))
   await page.route('/api/assets/**', (route) => route.fulfill({
     status: 200,
-    contentType: 'video/mp4',
-    body: mp4,
+    contentType: new URL(route.request().url()).pathname.endsWith('/thumbnail') ? 'image/png' : 'video/mp4',
+    body: new URL(route.request().url()).pathname.endsWith('/thumbnail') ? png : mp4,
   }))
   await page.route(/\/view(?:\?|$)/, (route) => route.fulfill({
     status: 200,
@@ -249,6 +249,8 @@ test('chosen video has no duplicate picture outside its fitted player at fractio
       await route.fulfill({ json: { assets: [{ digest, status: 'available' }] } })
     } else if (route.request().url().includes('/metadata?')) {
       await route.fulfill({ json: { digest, metadata: { facts: { width: 1444, height: 1580, fps: 4 } } } })
+    } else if (new URL(route.request().url()).pathname.endsWith('/thumbnail')) {
+      await route.fulfill({ contentType: 'image/png', body: png })
     } else await route.fulfill({ contentType: 'video/webm', body: portrait })
   })
   await page.evaluate(async ({ digest, size }) => {
@@ -272,6 +274,7 @@ test('chosen video has no duplicate picture outside its fitted player at fractio
     } as never, 'Portrait edge proof')
   }, { digest, size: portrait.length })
   const preview = page.locator('.node-media-overlay[data-node-id="webm"]')
+  await preview.getByRole('button', { name: 'Play video', exact: true }).click()
   await expect.poll(() => preview.locator('video').evaluate((video: HTMLVideoElement) => video.videoWidth)).toBe(1444)
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getNodePreviews()['webm']?.image !== undefined)).toBe(true)
   for (const width of [400, 320, 477]) for (const scale of [1.19, 0.5, 0.75, 1, 1.32, 1.5, 1.69, 2]) {
@@ -335,6 +338,13 @@ test('chosen video has no duplicate picture outside its fitted player at fractio
   if (await rail.getAttribute('aria-pressed') === 'true') await rail.click()
   await expect(page.locator('.node-media-overlay')).toHaveCount(24)
   await expect(page.locator('.node-media-overlay[data-node-id="chosen-29"]')).toHaveCount(0)
+  for (const overlay of await page.locator('.node-media-overlay').all()) {
+    await overlay.getByRole('button', { name: 'Play video', exact: true }).click()
+    await expect.poll(() => overlay.locator('video').evaluate((video: HTMLVideoElement) =>
+      video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA,
+    )).toBe(true)
+    await overlay.getByRole('button', { name: 'Pause video', exact: true }).click()
+  }
   await expect.poll(() => page.locator('.node-media-overlay video').evaluateAll((videos) =>
     videos.filter((element) => {
       const video = element as HTMLVideoElement

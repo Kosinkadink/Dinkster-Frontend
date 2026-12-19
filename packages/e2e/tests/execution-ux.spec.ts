@@ -424,6 +424,13 @@ test('execute-between toolbox hover previews and submits the selected sinks', as
 })
 
 test('Results lens toggles via the lens menu and D hotkey; panels are presentation only', async ({ page }) => {
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    const tab = app.activeTab()!
+    for (const nodeId of ['n0', 'n1']) await app.dispatchTo(tab, {
+      command: 'view.setPreviewFolded', params: { graphId: tab.store.doc.root, nodeId, folded: false },
+    })
+  })
   await queueAndComplete(page)
 
   const panels = () => page.evaluate(() => {
