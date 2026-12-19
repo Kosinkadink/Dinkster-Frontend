@@ -12,7 +12,7 @@ Full architecture: [docs/architecture.md](docs/architecture.md).
 
 ## Run from source
 
-Use Node.js 26.12 or newer within the 26.x release line and pnpm 11.28.8
+Use Node.js 26.15.1 or newer within the 26.x release line and pnpm 11.28.8
 (the version pinned by `packageManager`). With nvm, run `nvm install` and
 `nvm use` in this checkout, then `npm install --global pnpm@11.28.8`.
 

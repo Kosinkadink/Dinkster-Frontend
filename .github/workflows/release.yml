@@ -37,7 +37,7 @@ jobs:
           dest: ${{ runner.tool_cache }}/setup-pnpm
       - uses: actions/setup-node@v4
         with:
-          node-version: 26
+          node-version-file: .nvmrc
           cache: pnpm
       - uses: actions/setup-python@v5
         with:

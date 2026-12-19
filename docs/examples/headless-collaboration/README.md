@@ -1,6 +1,6 @@
 # Headless collaboration demo
 
-This example directory holds a Node 26.12+ participant for shared Dinkster
+This example directory holds a Node 26.15.1+ participant for shared Dinkster
 workflow sessions. It is a pnpm workspace package (`@dinkster/headless-demo`)
 that uses `@dinkster/core` and `@dinkster/client` from this checkout, so the
 workspace typecheck fails when those packages change under it. It can join a
@@ -12,7 +12,7 @@ usable node-to-node link. Otherwise, it copies one node. The client marks the
 first copy and moves it in four steps so a browser participant can watch the
 update.
 
-Use Node 26.12 or newer within 26.x and pnpm 11.28.8, matching the repository
+Use Node 26.15.1 or newer within 26.x and pnpm 11.28.8, matching the repository
 toolchain. The client uses Node's built-in `fetch` and `WebSocket` implementations.
 
 ## Run against a local stack
