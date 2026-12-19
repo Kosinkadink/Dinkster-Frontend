@@ -4,15 +4,16 @@ import { nodeAdjacency, type GraphDef } from '@dinkster/core'
 /** Each connected section has its own columns, sized to the measured bodies. */
 export function organizedPositions(graph: GraphDef, scene: Scene, mode: 'clear' | 'compact' = 'clear'): Record<string, { x: number; y: number }> {
   const nodes = new Map(scene.nodes.filter((node) => node.source === undefined).map((node) => [node.id, node]))
-  return organizeUnits(graph, scene, mode, nodes, (id) => id)
+  return organizeUnits(nodeAdjacency(graph), scene, mode, nodes, (id) => id)
 }
 
 /** Contract rigid regions before ranking so their external wires still determine columns. */
-export function organizeUnits(graph: GraphDef, scene: Scene, mode: 'clear' | 'compact',
+export function organizeUnits(adjacency: ReturnType<typeof nodeAdjacency>, scene: Scene, mode: 'clear' | 'compact',
   nodes: ReadonlyMap<string, { y: number; layout: { width: number; height: number } }>,
   owner: (id: string) => string | undefined,
+  socketShift?: ReadonlyMap<string, number>,
+  rowWidth = 0,
 ) {
-  const adjacency = nodeAdjacency(graph)
   const forward = new Map<string, Set<string>>(), reverse = new Map<string, Set<string>>()
   for (const id of adjacency.forward.keys()) {
     const unit = owner(id)
@@ -40,19 +41,20 @@ export function organizeUnits(graph: GraphDef, scene: Scene, mode: 'clear' | 'co
     if (start === undefined || end === undefined || start === end) continue
     const a = nodes.get(start), b = nodes.get(end)
     if (!a || !b) continue
+    const input = y2 + (socketShift?.get(to.node) ?? 0)
     if (mode === 'clear') {
       const links = outgoing.get(start) ?? []
-      links.push({ target: end, start: y1 - a.y, end: y2 - b.y })
+      links.push({ target: end, start: y1 + (socketShift?.get(from.node) ?? 0) - a.y, end: input - b.y })
       outgoing.set(start, links)
     }
     const order = inputOrder.get(end) ?? new Map<string, number>()
-    order.set(start, Math.min(order.get(start) ?? Infinity, y2))
+    order.set(start, Math.min(order.get(start) ?? Infinity, input))
     inputOrder.set(end, order)
   }
   const rank = new Map<string, number>()
   const positions: Record<string, { x: number; y: number }> = Object.create(null)
   const gap = defaultTokens.padX * 6
-  let top = 0
+  let top = 0, leftEdge = 0, bottom = 0
   const seen = new Set<string>()
   for (const start of forward.keys()) {
     if (seen.has(start)) continue
@@ -134,11 +136,19 @@ export function organizeUnits(graph: GraphDef, scene: Scene, mode: 'clear' | 'co
     }
     const visible = columns.flat()
     for (const id of visible) positions[id]!.y += offset(id)
+    // Independent sections inside a region share rows instead of forming a tall strip.
+    if (leftEdge && leftEdge + x > rowWidth) {
+      leftEdge = 0
+      top = bottom
+    }
     const shift = top - visible.reduce((min, id) => Math.min(min, positions[id]!.y), 0)
     for (const id of visible) {
+      positions[id]!.x += leftEdge
       positions[id]!.y += shift
-      top = Math.max(top, positions[id]!.y + nodes.get(id)!.layout.height + gap * 2)
+      // Leave a full gutter between rows for media controls measured on reopen.
+      bottom = Math.max(bottom, positions[id]!.y + nodes.get(id)!.layout.height + (rowWidth ? gap : gap * 2))
     }
+    leftEdge += x
   }
   return positions
 }

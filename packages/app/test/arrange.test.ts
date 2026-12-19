@@ -94,6 +94,23 @@ it.each(['clear', 'compact'] as const)('keeps unwired member dots inside the ref
   expect(layout.plan('tidy').reroutes.has('member')).toBe(false)
 })
 
+it.each(['clear', 'compact'] as const)('keeps an intervening nonmember clear of nested frames and titles in %s', (mode) => {
+  const { doc, scene } = fixture()
+  const groupMembership = { ...scene.groupMembership!, nodes: { a: 'child', c: 'child' } }
+  const plan = arrangement(doc, { ...scene, groupMembership }, new Set(), new Set()).plan(mode)
+  const child = plan.groups.get('child')!, outer = plan.groups.get('outer')!
+  for (const id of ['a', 'c']) {
+    const p = plan.nodes.get(id)!
+    expect(p.x).toBeGreaterThan(child.x)
+    expect(p.y).toBeGreaterThan(child.y + 30)
+    expect(p.x + 100).toBeLessThan(child.x + child.width)
+    expect(p.y + 60).toBeLessThan(child.y + child.height)
+  }
+  const b = plan.nodes.get('b')!
+  expect(b.x + 150 <= outer.x || b.x >= outer.x + outer.width ||
+    b.y + 60 <= outer.y || b.y >= outer.y + outer.height).toBe(true)
+})
+
 it('uses measured widths for distribution and recomputes spacing from the original selection', () => {
   const { doc, scene } = fixture()
   const layout = arrangement(doc, scene, new Set(['a', 'b', 'note']), new Set())
