@@ -8,6 +8,7 @@ import {
   type Json, type JsonObject, type NodeSchema, type PressOutcome, type SchemaResolver, type StoredNumberFix, type StoredRuleFix, type WorkflowDocument,
 } from '@dinkster/core'
 import { frameEditGeometry, commandGeometry, importedHelperGeometry } from './command-geometry.js'
+import { organizedPositions } from './organize.js'
 import { scanWorkflowProblems, type ProblemScanKeeps } from './workflow-problem-scan.js'
 import type { ViewRead } from './workflow-view-worker.js'
 import { shapePairEdit } from './shape-pair-edit.js'
@@ -26,7 +27,7 @@ export interface WorkflowCommandInput {
   readonly locale: string
   readonly seedControllerEnabled: boolean
   readonly moveNodesAsideForSubgraphs?: boolean
-  readonly moveReplacementNodes?: boolean
+  readonly replacementLayout?: 'helpers' | 'organize' | undefined
   readonly graphId: string
   readonly path: readonly string[]
   readonly dropScene?: Scene
@@ -171,7 +172,7 @@ export async function workflowCommand(input: WorkflowCommandInput, read?: (query
         if (edit.command !== 'node.replace' || typeof plan?.graphId !== 'string' || typeof plan.nodeId !== 'string') return
         const nodes = (Array.isArray(plan.createdNodes) ? plan.createdNodes as JsonObject[] : [])
           .flatMap((created) => typeof created.nodeId === 'string' ? [created.nodeId] : [])
-        if (nodes.length > 0 || input.moveReplacementNodes) found.set(plan.graphId,
+        if (nodes.length > 0 || input.replacementLayout) found.set(plan.graphId,
           [...found.get(plan.graphId) ?? [], { graphId: plan.graphId, nodeId: plan.nodeId, nodes }])
       }
       visit(rootEdit)
@@ -225,8 +226,16 @@ export async function workflowCommand(input: WorkflowCommandInput, read?: (query
       const growth: CommandInvocation[] = []
       let placed = result.doc
       for (const [graphId, groups] of helpers) {
-        const nodes = new Set(groups.flatMap((group) => [...group.nodes, ...input.moveReplacementNodes ? [group.nodeId] : []]))
-        const next = importedHelperGeometry(placed, groups, picture(sceneInput(placed, graphId)), widgetMeasure, input.diagnostics, input.moveReplacementNodes)
+        const scene = picture(sceneInput(placed, graphId))
+        // Deferred replacements can change both body size and socket order during the first API import.
+        if (input.replacementLayout === 'organize' && graphId === placed.root) {
+          const positions = organizedPositions(placed.graphs[graphId]!, CanvasRenderer.sceneWithBodyRegions(scene, undefined, defaultTokens))
+          growth.push({ command: 'node.move', params: { graphId, positions } })
+          continue
+        }
+        const movePrimary = input.replacementLayout === 'helpers'
+        const nodes = new Set(groups.flatMap((group) => [...group.nodes, ...movePrimary ? [group.nodeId] : []]))
+        const next = importedHelperGeometry(placed, groups, scene, widgetMeasure, input.diagnostics, movePrimary)
         const positions = Object.fromEntries([...nodes].flatMap((id) => {
           const position = next.view.graphs[graphId]?.nodes[id]?.position
           return position !== undefined && position !== placed.view.graphs[graphId]?.nodes[id]?.position ? [[id, { ...position }]] : []

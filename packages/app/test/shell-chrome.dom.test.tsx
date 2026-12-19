@@ -607,6 +607,7 @@ describe('Dinkster app menu', () => {
       groupMembers: () => undefined,
       deleteSelection: () => {},
       selectAll: () => {},
+      organize: vi.fn(),
       setSelectedMode: () => {},
       toggleSelectedCollapsed: () => {},
       zoomBy: () => {},

@@ -7,9 +7,7 @@
  * the pipeline, version gates and diagnostics are in place and tested.
  *
  * Foreign formats are DETECTED and rejected with targeted diagnostics:
- * - legacy litegraph workflows: translated by a dedicated importer,
- *   never loaded directly
- * - Comfy API prompts: compiler OUTPUT, not authorable documents
+ * - legacy litegraph workflows and Comfy API prompts require schema-aware import
  */
 
 import { diag, type Diagnostic } from '../diagnostics.js'
@@ -330,7 +328,7 @@ export function loadDocument(json: unknown, opts?: LoadOptions): LoadResult {
     case 'comfy-api-prompt':
       return {
         diagnostics: [
-          diag('error', 'import', 'doc.foreign.apiPrompt', 'this is a Comfy API prompt (compiler output), not an authorable workflow document'),
+          diag('error', 'import', 'doc.foreign.apiPrompt', 'this is a Comfy API prompt; translate it with importLitegraph (requires the current schema registry)'),
         ],
       }
     case 'unknown':

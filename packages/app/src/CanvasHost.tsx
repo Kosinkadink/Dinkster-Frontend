@@ -110,6 +110,7 @@ import { boundaryItems, isDisconnectedBoundaryItem } from "@dinkster/core"
 import { fetchSavePlaces, savePlacesRead, placeLabel } from "./storage-places.js"
 import Undo2 from "lucide-solid/icons/undo-2"
 import { companionGraphToken, automaticValuesOf, outputPreviewDocumentToken, widgetEditorSizing, usedWiredColor, companionsAsUsed, selectedInputPreviewA11yTargets, CanvasPreviewA11y, lazyInactiveSceneNodes, clipboardScopes, clipboardEndpointKey, clipboardSceneEndpointTypes, armedPlacementStatus, seededPointerWorld, titleCenteredPlacement, armedPlacementGhost, palettePickCommitsImmediately, storedValueProblems, unavailableFieldProblems, installCanvasGestureGuards, linkSpliceInvocations, rerouteDropInvocations, placedSceneItemId, frameOwnerGuard, linkDropInvocations, recordFieldInsertions, linkDropPaletteGhost, toolboxMenuRequest, nodeTitleInvocation, extractSubgraphInvocationThroughBridge, flattenSubgraphThroughBridge, geometryOfLifecycleScene, occurrenceDeleteDecision, lifecycleOtherSelectionCount, selectionDeleteInvocation, type WidgetLayoutRow, type CanvasPreviewA11yTarget, type PlacementGeometry } from "./canvas-host-helpers.js"
+import { organizedPositions } from "./organize.js"
 import { NodeMediaWorld, NodeOverlayRoot, NodeMediaOverlay, NodeValueOverlay, LIVE_MODEL_VIEWS, FROZEN_LINE_CLEARANCE, NodeModel3dOverlay, EditorSpaceOverlay, PREVIEW_STRIP_HEIGHT, NodeOutputPager, visibleOutputPagerRect, dispatchOccurrenceIntention, occurrenceValuesDef, type PendingDropNode } from "./CanvasNodeOverlays.js"
 export { inactiveSceneNodesFor, selectedInputPreviewA11yTargets, CanvasPreviewA11y, lazyInactiveSceneNodes, clipboardSceneEndpointTypes, armedPlacementStatus, seededPointerWorld, titleCenteredPlacement, armedPlacementGhost, palettePickCommitsImmediately, storedValueProblems, unavailableFieldProblems, unresolvedAssetImportDiagnostic, installCanvasGestureGuards, linkSpliceInvocations, rerouteDropInvocations, linkDropInvocations, recordFieldInsertions, linkDropPaletteGhost, toolboxMenuRequest, nodeTitleInvocation, extractSubgraphInvocationThroughBridge, flattenSubgraphThroughBridge, occurrenceDeleteDecision, lifecycleOtherSelectionCount, selectionDeleteInvocation, type PlacementGeometry } from "./canvas-host-helpers.js"
 export { NodeMediaOverlay, NodeValueOverlay, NodeModel3dOverlay, NodeOutputPager, visibleOutputPagerRect, coreOccurrencePlanner, occurrenceCompactionTarget, dispatchOccurrenceIntention } from "./CanvasNodeOverlays.js"
@@ -13654,6 +13655,15 @@ export function CanvasHost(props: {
       // CanvasRenderer currently exposes whole-scene fit only. Selection fit
       // uses that safe fallback until a public rectangle-fit primitive lands.
       fitSelection: fitView,
+      organize: async (mode) => {
+        const tab = activeTab();
+        if (!tab || isReadOnlyTab(tab)) return;
+        const graphId = currentGraphId(tab);
+        if (!acceptedScene(tab.store.doc, graphId)) return;
+        const positions = organizedPositions(tab.store.doc.graphs[graphId]!, renderer.getScene(), mode);
+        const outcome = await dispatchGesture(tab, { command: "node.move", params: { graphId, positions } });
+        if (outcome.ok && activeTab() === tab && currentGraphId(tab) === graphId) fitView();
+      },
       armNodePlacement: (type, expected) => {
         const tab = activeTab();
         const entry = paletteEntries().find(
