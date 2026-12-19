@@ -1253,7 +1253,7 @@ export function createPreviewLoader(deps: {
           return { image: await createImageBitmap(pixels), width: pixels.width, height: pixels.height }
         },
       }
-      if (edits?.length) return {
+      const edited: PreviewSource | undefined = edits?.length ? {
         key: `asset:${digest}:url:${url}:edits:${JSON.stringify(edits)}${rgb ? ':rgb' : ''}`,
         inputAsset: { digest, url },
         mediaKind: mediaKind === 'video' ? 'video' : 'image',
@@ -1265,6 +1265,8 @@ export function createPreviewLoader(deps: {
             ...(facts.frames === undefined ? {} : { frameCount: facts.frames }) }, edits, mediaKind === 'video')
           // An estimate that needs execution has no result yet; its file did not fail to load.
           if (typeof media === 'string') return { kind: mediaKind === 'video' ? 'video' : 'image' }
+          // Enabling Frames with the original window needs no transcode.
+          if (media.videoEdits?.length === 0) return original.load(signal)
           const renditionUrl = editedMediaUrl(url, media)
           const bytes = await readInputBytes(renditionUrl, signal)
           if (mediaKind === 'video') {
@@ -1291,9 +1293,9 @@ export function createPreviewLoader(deps: {
             return { image: picture, width: picture.width, height: picture.height }
           } finally { image.close() }
         },
-      }
+      } : undefined
       const key = mediaKind !== 'image' ? directMediaKey(digest, mediaType, url) : `asset:${digest}`
-      return {
+      const original: PreviewSource = {
         key,
         failureKey: `asset-url:${url}`,
         inputAsset: { digest, url },
@@ -1336,6 +1338,7 @@ export function createPreviewLoader(deps: {
           return decode()
         },
       }
+      return edited ?? original
     },
 
     peekSource(values, exec, candidates, sceneNodeId, batchIndex = 0) {

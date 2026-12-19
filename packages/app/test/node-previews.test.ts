@@ -224,6 +224,30 @@ describe('input preview recovery', () => {
   })
 })
 
+it('loads the original video when Frames keeps the whole clip, but renders a changed window', async () => {
+  const requests: URL[] = []
+  const l = createPreviewLoader({
+    assetUrlForExecution: () => '', assetUrlForInput: () => 'http://backend/api/assets/clip',
+    inputVideoAvailable: async () => true,
+    inputFileFacts: async () => ({ width: 320, height: 180, frames: 48, fps: 24, duration: 2 }),
+    fetchRecordedOutput: async (url) => {
+      requests.push(new URL(String(url)))
+      return new Response('', { status: 404 })
+    },
+    onDecoded: () => {},
+  })
+  try {
+    for (const start of [0, 1]) {
+      const source = l.inputAssetSource!('clip', 'video/mp4', 'video', [
+        { kind: 'frames', start, count: 48, fps: 24, pick: { kind: 'every-nth', nth: 1 }, width: 0, height: 0 },
+      ])!
+      await expect(source.load()).rejects.toThrow('404')
+    }
+    expect(requests.map((url) => url.pathname)).toEqual(['/api/assets/clip', '/api/assets/clip/video'])
+    expect(JSON.parse(requests[1]!.searchParams.get('edits')!)).toMatchObject([{ frames: { start_frame: 1 } }])
+  } finally { l.dispose() }
+})
+
 it('leaves an uncomputable before-run trim empty instead of marking its source unavailable', async () => {
   const l = createPreviewLoader({
     assetUrlForExecution: () => '/asset',
