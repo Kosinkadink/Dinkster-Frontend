@@ -38,8 +38,15 @@ and the workflow authority. Desktop windows sharing a project converge on one
 SharedWorker tab authority. Browser editors lease separate recovery slots, even
 when duplicating a tab. A reload uses the same slot when available. Each
 project has its own slots, so reopening different projects in a different
-order does not hide their drafts. Without Web Locks, slots return to the pool
-on normal page exit. A crash can leave a slot unavailable in that environment.
+order does not hide their drafts. When Web Locks are unavailable, a live
+IndexedDB connection reserves each slot. The browser releases it when the
+editor closes or crashes.
+
+After a crash, reopen the project in the same browser profile at the same
+address. If you had several editors, open the project once for each one,
+keeping the others open. Each gets a different available journal. Check the
+restored edits and save them before closing. Do not clear site data: that
+would erase the journals. Only edits already written to storage can return.
 
 The engine library owns the shared project registry. Non-layout settings,
 keybindings and desktop engine management remain independent of the window scope.

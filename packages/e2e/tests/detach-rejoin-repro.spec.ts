@@ -115,7 +115,7 @@ test('opening the default project again preserves clean blank panes', async ({ p
   expect(await ids()).toEqual(original)
 })
 
-test('without Web Locks, reopening a closed browser tab restores only its edits', async ({ page, context }) => {
+test('without Web Locks, drafts survive both normal close and a missing pagehide', async ({ page, context }) => {
   await context.addInitScript(() => Object.defineProperty(navigator, 'locks', { value: undefined }))
   await page.goto('/')
   await ready(page)
@@ -130,9 +130,20 @@ test('without Web Locks, reopening a closed browser tab restores only its edits'
   await addNode(peer)
   await peer.close()
   const reopened = await context.newPage()
+  // A renderer crash cannot deliver pagehide to the editor.
+  await reopened.addInitScript(() => {
+    window.addEventListener('pagehide', event => event.stopImmediatePropagation(), true)
+  })
   await reopened.goto('/')
   await ready(reopened)
   expect(Object.keys(await nodes(reopened, second))).toHaveLength(2)
+  expect(Object.keys(await nodes(page, first))).toHaveLength(1)
+
+  await reopened.close()
+  const recovered = await context.newPage()
+  await recovered.goto('/')
+  await ready(recovered)
+  expect(Object.keys(await nodes(recovered, second))).toHaveLength(2)
   expect(Object.keys(await nodes(page, first))).toHaveLength(1)
 })
 

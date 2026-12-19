@@ -15,7 +15,6 @@
  */
 
 import { clearRecoveryStorage } from './workflow-recovery-storage.js'
-import { recoveryTransaction } from './workflow-recovery-database.js'
 
 export const DEFAULT_PROJECT_ID = 'default'
 export const PROJECT_URL_PARAM = 'dinksterProject'
@@ -35,8 +34,6 @@ let browserSlot = 0
 let workspaceId = 'primary'
 let releaseSlot: (() => void) | undefined
 
-/** HTTP origins may lack Web Locks. Serialize claims in the recovery database;
- * pagehide cannot wait for a transaction, so return the token synchronously. */
 async function claimBrowserSlot(key: string, slot: number): Promise<boolean> {
   const name = `${key}.${slot}`
   if (navigator.locks) {
@@ -48,28 +45,43 @@ async function claimBrowserSlot(key: string, slot: number): Promise<boolean> {
       }).catch(reject)
     })
   }
-  const token = crypto.getRandomValues(new Uint32Array(4)).join('-')
-  const returned = localStorage.getItem(name)
-  const acquired = await recoveryTransaction('readwrite', store => {
-    const claim = [key, String(slot)]
-    const read = store.get(claim)
-    let available = false
-    read.onsuccess = () => {
-      available = read.result === undefined || read.result === returned
-      if (available) store.put(token, claim)
+  // On HTTP, hold a connection to an empty database separate from the journal.
+  // Only an exclusive version upgrade grants ownership. A crash closes the
+  // connection automatically, without relying on pagehide or a heartbeat.
+  return new Promise<boolean>((resolve, reject) => {
+    let skipped = false
+    const skip = () => { skipped = true; resolve(false) }
+    // A third opener can queue behind an already blocked upgrade without
+    // receiving its own blocked event. A timeout can only refuse a slot.
+    const timer = setTimeout(skip, 500)
+    const claim = (version?: number) => {
+      const request = indexedDB.open(name, version)
+      let upgraded = false
+      request.onblocked = skip
+      request.onupgradeneeded = () => {
+        if (skipped) request.transaction!.abort()
+        else upgraded = true
+      }
+      request.onerror = () => {
+        clearTimeout(timer)
+        if (request.error?.name === 'VersionError') skip()
+        else reject(request.error)
+      }
+      request.onsuccess = () => {
+        const db = request.result
+        if (skipped || !upgraded) {
+          db.close()
+          if (!skipped && version === undefined) claim(db.version + 1)
+          else skip()
+          return
+        }
+        clearTimeout(timer)
+        releaseSlot = () => db.close()
+        resolve(true)
+      }
     }
-    return () => available
+    claim()
   })
-  if (acquired) {
-    const release = () => {
-      window.removeEventListener('pagehide', hide)
-      localStorage.setItem(name, token)
-    }
-    const hide = (event: PageTransitionEvent) => { if (!event.persisted) release() }
-    window.addEventListener('pagehide', hide)
-    releaseSlot = release
-  }
-  return acquired
 }
 
 /** A duplicate tab can inherit sessionStorage. Lease the slot before using its journal. */
