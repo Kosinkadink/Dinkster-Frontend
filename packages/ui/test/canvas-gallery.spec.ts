@@ -763,29 +763,26 @@ test('Save target shared fold-out distinguishes rest, typing and a reopened wire
   }
 })
 
-test('Shared-line fields keep their facts outside the whole node', async ({
+test('Shared-line fields keep their facts joined to the edited field', async ({
   page,
 }) => {
   await openPage(page, 'row-states')
-  for (const [id, place, value] of [
-    ['middle-field', 'right', '12'],
-    ['last-field', 'right', '24'],
-    ['first-field', 'left', '8'],
+  for (const [id, value] of [
+    ['middle-field', '12'],
+    ['last-field', '24'],
+    ['first-field', '8'],
   ]) {
     const card = page.getByTestId(`row-states-${id}`).locator('..')
     const side = card.locator('.dinkster-canvas-field-side')
-    await expect(side).toHaveAttribute('data-place', place!)
+    await expect(side).toHaveAttribute('data-place', 'right')
     await expect(card.locator('input')).toHaveValue(value!)
-    const fieldBox = await card.locator('.dinkster-canvas-field').boundingBox()
+    const fieldBox = await card.locator('.dinkster-canvas-field-row').boundingBox()
     const sideBox = await side.boundingBox()
     expect(fieldBox).not.toBeNull()
     expect(sideBox).not.toBeNull()
-    if (place === 'right')
-      expect(sideBox!.x).toBeGreaterThanOrEqual(
-        fieldBox!.x + fieldBox!.width - 1,
-      )
-    else
-      expect(sideBox!.x + sideBox!.width).toBeLessThanOrEqual(fieldBox!.x + 1)
+    expect(sideBox!.x).toBeCloseTo(fieldBox!.x + fieldBox!.width, 0)
+    expect(sideBox!.y).toBeCloseTo(fieldBox!.y, 0)
+    await expect(card.locator('.dinkster-canvas-field-outline-path')).toHaveCount(1)
   }
 })
 
