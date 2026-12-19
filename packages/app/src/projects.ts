@@ -33,6 +33,7 @@ let activePerson: string | undefined
 let browserSlot = 0
 let workspaceId = 'primary'
 let releaseSlot: (() => void) | undefined
+let leasedProject: string | undefined
 
 async function claimBrowserSlot(key: string, slot: number): Promise<boolean> {
   const name = `${key}.${slot}`
@@ -90,6 +91,7 @@ export async function initializeWorkspace(projectId: string, id?: string): Promi
     workspaceId = id
     return
   }
+  if (releaseSlot && leasedProject === projectId) return
   releaseSlot?.()
   releaseSlot = undefined
   const key = scopedStorageKey('dinkster.browserSlot', { projectId, personId: undefined })
@@ -105,6 +107,7 @@ export async function initializeWorkspace(projectId: string, id?: string): Promi
       slot = crypto.getRandomValues(new Uint32Array(1))[0]! + 1
     }
     browserSlot = slot
+    leasedProject = projectId
     workspaceId = slot ? `browser-${slot}` : 'primary'
     if (slot) {
       // The project deletion warning must include drafts from closed editors too.
