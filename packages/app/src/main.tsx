@@ -100,7 +100,6 @@ async function bootstrap(): Promise<void> {
   const desktopWindow = desktop
     ? { context: await desktop.windowContext(), layout: await desktop.windowLayout() }
     : undefined
-  await initializeWorkspace(desktopWindow?.context.id)
   const home = await homeRead
   if (home !== undefined && projectsPage !== undefined) {
     const [initialProject, frontends] = home.libraryPause !== undefined
@@ -119,7 +118,10 @@ async function bootstrap(): Promise<void> {
     return
   }
   if (validProjectId(project)) await startProjectEditor(root, project, desktopLocale, desktopWindow, home)
-  else await startEditor(root, desktopLocale, desktopWindow, undefined)
+  else {
+    await initializeWorkspace(projectIdFromSearch(location.search), desktopWindow?.context.id)
+    await startEditor(root, desktopLocale, desktopWindow, undefined)
+  }
   hideBoot()
   revealRoot()
 }
@@ -135,6 +137,7 @@ async function startProjectEditor(
   projectName?: string,
   onFrame?: (dispose: () => void) => void,
 ): Promise<() => void> {
+  await initializeWorkspace(projectId, desktopWindow?.context.id)
   if (home === undefined || home.state === 'ready') {
     const person = await currentProjectPerson()
     initializeProjectScope(projectId, person)

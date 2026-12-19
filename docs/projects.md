@@ -36,9 +36,10 @@ workspace operation journal, backend connections, collaboration session
 memberships, shell layout (panel placement, rail visibility, region sizes),
 and the workflow authority. Desktop windows sharing a project converge on one
 SharedWorker tab authority. Browser editors lease separate recovery slots, even
-when duplicating a tab. A reload uses the same slot when available. Without
-Web Locks, a fresh browser open starts a separate journal and cannot rediscover
-the journal of a closed tab. Save before closing in that environment.
+when duplicating a tab. A reload uses the same slot when available. Each
+project has its own slots, so reopening different projects in a different
+order does not hide their drafts. Without Web Locks, slots return to the pool
+on normal page exit. A crash can leave a slot unavailable in that environment.
 
 The engine library owns the shared project registry. Non-layout settings,
 keybindings and desktop engine management remain independent of the window scope.

@@ -15,6 +15,7 @@
  */
 
 import { clearRecoveryStorage } from './workflow-recovery-storage.js'
+import { recoveryTransaction } from './workflow-recovery-database.js'
 
 export const DEFAULT_PROJECT_ID = 'default'
 export const PROJECT_URL_PARAM = 'dinksterProject'
@@ -32,41 +33,87 @@ let activeProject = DEFAULT_PROJECT_ID
 let activePerson: string | undefined
 let browserSlot = 0
 let workspaceId = 'primary'
+let releaseSlot: (() => void) | undefined
+
+/** HTTP origins may lack Web Locks. Serialize claims in the recovery database;
+ * pagehide cannot wait for a transaction, so return the token synchronously. */
+async function claimBrowserSlot(key: string, slot: number): Promise<boolean> {
+  const name = `${key}.${slot}`
+  if (navigator.locks) {
+    return new Promise<boolean>((resolve, reject) => {
+      void navigator.locks.request(name, { ifAvailable: true }, lock => {
+        resolve(lock !== null)
+        if (lock) return new Promise<void>(release => { releaseSlot = release })
+        return undefined
+      }).catch(reject)
+    })
+  }
+  const token = crypto.getRandomValues(new Uint32Array(4)).join('-')
+  const returned = localStorage.getItem(name)
+  const acquired = await recoveryTransaction('readwrite', store => {
+    const claim = [key, String(slot)]
+    const read = store.get(claim)
+    let available = false
+    read.onsuccess = () => {
+      available = read.result === undefined || read.result === returned
+      if (available) store.put(token, claim)
+    }
+    return () => available
+  })
+  if (acquired) {
+    const release = () => {
+      window.removeEventListener('pagehide', hide)
+      localStorage.setItem(name, token)
+    }
+    const hide = (event: PageTransitionEvent) => { if (!event.persisted) release() }
+    window.addEventListener('pagehide', hide)
+    releaseSlot = release
+  }
+  return acquired
+}
 
 /** A duplicate tab can inherit sessionStorage. Lease the slot before using its journal. */
-export async function initializeWorkspace(id?: string): Promise<void> {
+export async function initializeWorkspace(projectId: string, id?: string): Promise<void> {
   if (id) {
     workspaceId = id
     return
   }
-  const key = 'dinkster.browserSlot'
+  releaseSlot?.()
+  releaseSlot = undefined
+  const key = scopedStorageKey('dinkster.browserSlot', { projectId, personId: undefined })
   let preferred = 0
   try { preferred = Number(sessionStorage.getItem(key)) } catch { /* storage disabled */ }
-  if (!navigator.locks) {
-    const navigation = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined
-    browserSlot = navigation?.type === 'reload' && Number.isSafeInteger(preferred) && preferred > 0
-      ? preferred : crypto.getRandomValues(new Uint32Array(1))[0]! + 1
-    workspaceId = `browser-${browserSlot}`
-    try { sessionStorage.setItem(key, String(browserSlot)) } catch { /* storage disabled */ }
-    return
-  }
   for (let index = -1; ; index++) {
-    const slot = index === -1 ? preferred : index
+    let slot = index === -1 ? preferred : index
     if (!Number.isSafeInteger(slot) || slot < 0 || (index >= 0 && index === preferred)) continue
-    const acquired = await new Promise<boolean>((resolve, reject) => {
-      void navigator.locks.request(`${key}.${slot}`, { ifAvailable: true }, (lock) => {
-        resolve(lock !== null)
-        // The browser releases this exclusive lease when the document goes away.
-        if (lock) return new Promise<void>(() => {})
-        return undefined
-      }).catch(reject)
-    })
-    if (!acquired) continue
+    try {
+      if (!await claimBrowserSlot(key, slot)) continue
+    } catch {
+      // With no usable lease store, never write another editor's recovery data.
+      slot = crypto.getRandomValues(new Uint32Array(1))[0]! + 1
+    }
     browserSlot = slot
-    if (slot) workspaceId = `browser-${slot}`
+    workspaceId = slot ? `browser-${slot}` : 'primary'
+    if (slot) {
+      // The project deletion warning must include drafts from closed editors too.
+      try { localStorage.setItem(`${key}.journal.${slot}`, '1') } catch { /* storage disabled */ }
+    }
     try { sessionStorage.setItem(key, String(slot)) } catch { /* storage disabled */ }
     return
   }
+}
+
+export function projectJournalSlots(projectId: string): number[] {
+  const prefix = `${scopedStorageKey('dinkster.browserSlot', { projectId, personId: undefined })}.journal.`
+  const slots = [0]
+  const storage = globalThis.localStorage
+  for (let index = 0; storage && index < storage.length; index++) {
+    const key = storage.key(index)
+    if (!key?.startsWith(prefix)) continue
+    const slot = Number(key.slice(prefix.length))
+    if (Number.isSafeInteger(slot) && slot > 0) slots.push(slot)
+  }
+  return slots
 }
 
 export function workspaceStorageKey(base: string): string {
@@ -101,10 +148,11 @@ export function projectIdFromSearch(search: string): string {
 export function scopedStorageKey(
   baseKey: string,
   scope = { projectId: activeProject, personId: activePerson },
+  slot = browserSlot,
 ): string {
   const { projectId, personId } = scope
-  if (browserSlot && /^dinkster\.(openTabs|workspaceOperation\.|tabView\.|pendingEdits|collabSessions)/.test(baseKey)) {
-    baseKey = `dinkster.browser.${browserSlot}.${baseKey.slice('dinkster.'.length)}`
+  if (slot && /^dinkster\.(openTabs|workspaceOperation\.|tabView\.|pendingEdits|collabSessions)/.test(baseKey)) {
+    baseKey = `dinkster.browser.${slot}.${baseKey.slice('dinkster.'.length)}`
   }
   if (personId !== undefined && personId !== 'local') {
     return `dinkster.person.${encodeURIComponent(personId)}.p.${projectId}.${baseKey.startsWith('dinkster.') ? baseKey.slice('dinkster.'.length) : baseKey}`

@@ -115,6 +115,27 @@ test('opening the default project again preserves clean blank panes', async ({ p
   expect(await ids()).toEqual(original)
 })
 
+test('without Web Locks, reopening a closed browser tab restores only its edits', async ({ page, context }) => {
+  await context.addInitScript(() => Object.defineProperty(navigator, 'locks', { value: undefined }))
+  await page.goto('/')
+  await ready(page)
+  await addNode(page)
+  const first = await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.id)
+  const peer = await context.newPage()
+  await peer.goto('/')
+  await ready(peer)
+  const second = await peer.evaluate(() => window.__dinksterTest!.app.activeTab()!.id)
+  expect(second).not.toBe(first)
+  await addNode(peer)
+  await addNode(peer)
+  await peer.close()
+  const reopened = await context.newPage()
+  await reopened.goto('/')
+  await ready(reopened)
+  expect(Object.keys(await nodes(reopened, second))).toHaveLength(2)
+  expect(Object.keys(await nodes(page, first))).toHaveLength(1)
+})
+
 test('repeated detach and rejoin preserves foreign edits and remains editable', async ({
   page,
   context,
