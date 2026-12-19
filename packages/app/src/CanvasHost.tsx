@@ -110,7 +110,8 @@ import { boundaryItems, isDisconnectedBoundaryItem } from "@dinkster/core"
 import { fetchSavePlaces, savePlacesRead, placeLabel } from "./storage-places.js"
 import Undo2 from "lucide-solid/icons/undo-2"
 import { companionGraphToken, automaticValuesOf, outputPreviewDocumentToken, widgetEditorSizing, usedWiredColor, companionsAsUsed, selectedInputPreviewA11yTargets, CanvasPreviewA11y, lazyInactiveSceneNodes, clipboardScopes, clipboardEndpointKey, clipboardSceneEndpointTypes, armedPlacementStatus, seededPointerWorld, titleCenteredPlacement, armedPlacementGhost, palettePickCommitsImmediately, storedValueProblems, unavailableFieldProblems, installCanvasGestureGuards, linkSpliceInvocations, rerouteDropInvocations, placedSceneItemId, frameOwnerGuard, linkDropInvocations, recordFieldInsertions, linkDropPaletteGhost, toolboxMenuRequest, nodeTitleInvocation, extractSubgraphInvocationThroughBridge, flattenSubgraphThroughBridge, geometryOfLifecycleScene, occurrenceDeleteDecision, lifecycleOtherSelectionCount, selectionDeleteInvocation, type WidgetLayoutRow, type CanvasPreviewA11yTarget, type PlacementGeometry } from "./canvas-host-helpers.js"
-import { organizedPositions } from "./organize.js"
+import { arrangement, type ArrangeAction } from "./arrange.js"
+import { arrangeMenu, arrangementCommand, TidySpacing, type TidyPreview } from "./ArrangeSelection.js"
 import { NodeMediaWorld, NodeOverlayRoot, NodeMediaOverlay, NodeValueOverlay, LIVE_MODEL_VIEWS, FROZEN_LINE_CLEARANCE, NodeModel3dOverlay, EditorSpaceOverlay, PREVIEW_STRIP_HEIGHT, NodeOutputPager, visibleOutputPagerRect, dispatchOccurrenceIntention, occurrenceValuesDef, type PendingDropNode } from "./CanvasNodeOverlays.js"
 export { inactiveSceneNodesFor, selectedInputPreviewA11yTargets, CanvasPreviewA11y, lazyInactiveSceneNodes, clipboardSceneEndpointTypes, armedPlacementStatus, seededPointerWorld, titleCenteredPlacement, armedPlacementGhost, palettePickCommitsImmediately, storedValueProblems, unavailableFieldProblems, unresolvedAssetImportDiagnostic, installCanvasGestureGuards, linkSpliceInvocations, rerouteDropInvocations, linkDropInvocations, recordFieldInsertions, linkDropPaletteGhost, toolboxMenuRequest, nodeTitleInvocation, extractSubgraphInvocationThroughBridge, flattenSubgraphThroughBridge, occurrenceDeleteDecision, lifecycleOtherSelectionCount, selectionDeleteInvocation, type PlacementGeometry } from "./canvas-host-helpers.js"
 export { NodeMediaOverlay, NodeValueOverlay, NodeModel3dOverlay, NodeOutputPager, visibleOutputPagerRect, coreOccurrencePlanner, occurrenceCompactionTarget, dispatchOccurrenceIntention } from "./CanvasNodeOverlays.js"
@@ -2268,6 +2269,7 @@ export function CanvasHost(props: {
     undefined,
   );
   const menuPresence = createProductMenuPresence(menu);
+  const [tidy, setTidy] = createSolidSignal<TidyPreview>();
   let refreshMenuScopes: (() => void) | undefined;
   createEffect(
     on(selectionScopesChanged, () => refreshMenuScopes?.(), { defer: true }),
@@ -3093,6 +3095,7 @@ export function CanvasHost(props: {
         reroutes: controller.getRerouteSelection(),
         groups: controller.getGroupSelection(),
       });
+    const layoutFor = (tab: Tab) => arrangement(tab.store.doc, renderer.getScene(true), controller.getSelection(), controller.getGroupSelection());
     const lifecycleSelection = () => {
       const surface = selectedSurface();
       const tab = activeTab();
@@ -4098,6 +4101,7 @@ export function CanvasHost(props: {
         ...selectionLifecycleMenuGroups(target, {
           group: "15-subgraph-lifecycle",
           items: [
+            ...(!isReadOnlyTab(tab) && editGraphId === currentGraphId(tab) ? [arrangeMenu(layoutFor(tab).count)] : []),
             ...(target.kind === "group" ? [{
               id: "core.group.fold",
               label: message(menuScene.groups.find((item) => item.id === target.groupId)?.folded ? "canvas.group.unfold" : "canvas.group.fold"),
@@ -5087,10 +5091,10 @@ export function CanvasHost(props: {
             .filter((target) => target.graphId === graphId)
             .map((target) => target.nodeId)
             .filter((id) => def?.nodes[id]);
-          if (nodeIds.length === 0) return;
           const menuRequest = toolboxMenuRequest(
             hit,
             selected.map((node) => node.id),
+            controller.getGroupSelection().values().next().value,
           );
           if (menuRequest) {
             openCanvasMenu(
@@ -5102,6 +5106,7 @@ export function CanvasHost(props: {
             );
             return;
           }
+          if (nodeIds.length === 0) return;
           if (b.id === "core.openSubgraph") {
             enterSubgraph(tab, selected[0]!);
             return;
@@ -6770,6 +6775,22 @@ export function CanvasHost(props: {
           x: Math.round(m.worldX),
           y: Math.round(m.worldY),
         });
+      },
+      arrange: (params, m) => {
+        const { tab, graphId } = m;
+        const doc = tab.store.doc;
+        const current = () => {
+          docTick();
+          return activeTab() === tab && !isReadOnlyTab(tab) && tab.store.doc === doc && currentGraphId(tab) === graphId &&
+            (viewInstancePath(tab) ?? []).join("/") === m.pathKey && !!acceptedScene(doc, graphId);
+        };
+        if (!current()) return;
+        const layout = layoutFor(tab);
+        const action = params as ArrangeAction;
+        if (layout.count < (action === "horizontal" || action === "vertical" ? 3 : 2)) return;
+        const commit: TidyPreview["commit"] = plan => void dispatchGesture(tab, arrangementCommand(graphId, plan));
+        if (action === "tidy") setTidy({ layout, renderer, scene: renderer.getScene(), current, commit });
+        else commit(layout.plan(action));
       },
       extractSubgraph: () => {
         beginExtractSubgraph();
@@ -11485,8 +11506,14 @@ export function CanvasHost(props: {
             .map((target) => target.nodeId)
             .filter((id) => def.nodes[id])
         : [];
-      if (!tab || isReadOnlyTab(tab) || !def || sel.length === 0) {
+      if (!tab || isReadOnlyTab(tab) || !def) {
         renderer.setToolbox([]);
+        return;
+      }
+      const arrange = toolboxButton({ id: "core.arrange", icon: "columns-2", label: message("arrange.selection") });
+      if (sel.length === 0) {
+        const hasGroup = scene.groups.some(group => !group.source && controller.getGroupSelection().has(group.id));
+        renderer.setToolbox(hasGroup ? [[arrange]] : []);
         return;
       }
       const selectedColors = sel.map(
@@ -11503,6 +11530,7 @@ export function CanvasHost(props: {
           icon: "sliders-horizontal",
           label: message("canvas.hover.toolbox.mode"),
         }),
+        ...(graphId === currentGraphId(tab) ? [arrange] : []),
       ];
       const rows: ToolboxRow[] = [];
       if (graphId === tab.store.doc.root) {
@@ -13694,8 +13722,7 @@ export function CanvasHost(props: {
         if (!tab || isReadOnlyTab(tab)) return;
         const graphId = currentGraphId(tab);
         if (!acceptedScene(tab.store.doc, graphId)) return;
-        const positions = organizedPositions(tab.store.doc.graphs[graphId]!, renderer.getScene(), mode);
-        const outcome = await dispatchGesture(tab, { command: "node.move", params: { graphId, positions } });
+        const outcome = await dispatchGesture(tab, arrangementCommand(graphId, layoutFor(tab).plan(mode)));
         if (outcome.ok && activeTab() === tab && currentGraphId(tab) === graphId) fitView();
       },
       armNodePlacement: (type, expected) => {
@@ -17073,6 +17100,9 @@ export function CanvasHost(props: {
         )}
       </Show>
 
+      <Show when={tidy()} keyed>
+        {(preview) => <TidySpacing preview={preview} close={() => setTidy(undefined)} />}
+      </Show>
       <Show when={menuPresence.value()} keyed>
         {(m) => (
           <ProductCascadingMenu

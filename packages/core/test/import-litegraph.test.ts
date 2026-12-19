@@ -3163,17 +3163,26 @@ describe('reroute import (first-class)', () => {
     expect(errorsOf(checkDocument(document!))).toEqual([])
   })
 
-  it('warns about untranslated native reroute waypoints (extra.reroutes)', () => {
+  it('retains native fanout, shared chain geometry and pins across save and reopen', () => {
     const json = workflow(
-      [producer(1, [10]), consumer(2, 10)],
-      [lgLink(10, 1, 1, 2, 0)],
-      { extra: { reroutes: [{ id: 1, pos: [50, 60], linkIds: [10] }] } },
+      [{ ...producer(1, [10, 11]), flags: { pinned: true } }, consumer(2, 10), consumer(3, 11)],
+      [lgLink(10, 1, 1, 2, 0), lgLink(11, 1, 1, 3, 0)],
+      { extra: { reroutes: [{ id: 2, pos: [70, 80], parentId: 1 }, { id: 1, pos: [50, 60], linkIds: [10, 11] }],
+        linkExtensions: [{ id: 10, parentId: 2 }] } },
     )
     const { document, diagnostics } = importLitegraph(json, resolve)
     expect(errorsOf(diagnostics)).toEqual([])
-    expect(codesOf(diagnostics)).toContain('import.reroute.nativeDropped')
-    // Topology survives untouched: native waypoints are geometry only.
-    expect(Object.keys(document!.graphs[document!.root]!.links)).toEqual(['l10'])
+    const reopened = loadDocument(JSON.parse(JSON.stringify(document))).document!
+    expect(reopened.view.graphs.g0!.nodes.n1!.pinned).toBe(true)
+    expect(reopened.view.graphs.g0!.reroutes).toEqual({
+      rn1: { position: { x: 50, y: 60 } }, rn2: { position: { x: 70, y: 80 } },
+    })
+    expect(Object.values(reopened.graphs.g0!.links).map(({ from, to }) => ({ from, to }))).toEqual([
+      { from: { node: 'n1', port: 'out1' }, to: { reroute: 'rn1' } },
+      { from: { reroute: 'rn1' }, to: { reroute: 'rn2' } },
+      { from: { reroute: 'rn2' }, to: { node: 'n2', port: 'clip' } },
+      { from: { reroute: 'rn1' }, to: { node: 'n3', port: 'clip' } },
+    ])
   })
 })
 

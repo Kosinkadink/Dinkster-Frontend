@@ -139,7 +139,7 @@ export interface ToolboxLayout {
  * Chrome dimensions are specified in screen pixels and divided by camera
  * scale here because drawing and hit-testing both consume world coordinates.
  * Undefined when nothing renderable: no buttons, or the selection matches
- * no scene nodes (links/reroutes alone never grow a toolbox).
+ * no scene nodes or groups (links/reroutes alone never grow a toolbox).
  */
 export function toolboxLayout(
   scene: Scene,
@@ -148,9 +148,10 @@ export function toolboxLayout(
   scale: number,
   paintedOutlineTop?: number,
   clearanceScreenPx = TOOLBOX_GAP_FROM_SELECTION,
+  groupSelection?: ReadonlySet<string>,
 ): ToolboxLayout | undefined {
   const renderableRows = rows.filter((row) => row.some((entry) => entry.kind === 'button'))
-  if (renderableRows.length === 0 || selection.size === 0) return undefined
+  if (renderableRows.length === 0 || (!selection.size && !groupSelection?.size)) return undefined
   let minX = Infinity
   let maxX = -Infinity
   let outlineTop = Infinity
@@ -174,6 +175,12 @@ export function toolboxLayout(
       node.y - BOUNDARY_SELECTION_OUTLINE_OUTSET - SELECTION_OUTLINE_STROKE_WIDTH / 2,
     )
     selectedNodeCount++
+  }
+  if (groupSelection?.size) for (const group of scene.groups) {
+    if (!groupSelection.has(group.id)) continue
+    minX = Math.min(minX, group.x)
+    maxX = Math.max(maxX, group.x + group.width)
+    outlineTop = Math.min(outlineTop, group.y - canvasPaintTokens.group.selectionOutset)
   }
   if (minX === Infinity) return undefined
   if (selectedNodeCount >= 2) {

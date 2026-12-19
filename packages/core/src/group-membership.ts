@@ -172,7 +172,8 @@ function collectGroupEditCommands(invocation: CommandInvocation, graphId: string
     if (command.command === 'reroute.move') add('reroutes', p.positions)
     if (command.command === 'view.moveBoundaryNode' && typeof p.side === 'string') moved.boundary.add(p.side)
     if (command.command === 'view.moveGroup' && typeof p.groupId === 'string') moved.groups.add(p.groupId)
-    if (command.command === 'selection.move') for (const kind of kinds) add(kind, p[kind])
+    // Arrangement refits the existing containers. Overlap is not a drop into a new parent.
+    if (command.command === 'selection.move' && p.preserveMembership !== true) for (const kind of kinds) add(kind, p[kind])
   }
   collect(invocation)
   return { moved, drawsGroup }
