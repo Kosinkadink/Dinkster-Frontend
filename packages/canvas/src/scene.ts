@@ -2536,9 +2536,12 @@ function buildSceneWithPrimitives(
     const previewType = previewOutput === undefined ? undefined
       : solvedTypes.portTypeOf(asNodeId(node.id), 'output', previewOutput.id) ?? previewOutput.type
     const declaredPreview = schema !== undefined && hasPreviewSurface(schema)
-    const incidental = !declaredPreview && schema?.previewSection !== false && layout.pins.some((pin) =>
+    const mediaOutputs = declaredPreview || schema?.previewSection === false ? [] : layout.pins.filter((pin) =>
       pin.direction === 'out' && pin.widgetTap !== true && pin.kept === undefined &&
       atomNamesOf(pin.type)?.some((name) => /^(?:(?:list|asset)<)*(?:[\w.]+\.)?(?:image|mask|audio|video|model3d|splat)>*$/i.test(name)))
+    // A loader shows the file the user chose, even without an explicit preview output.
+    const incidental = mediaOutputs.length > 0 && !elaborated?.items.some((item) =>
+      item.kind === 'output' && item.spec.represents !== undefined && mediaOutputs.some((pin) => pin.portId === item.spec.id))
     const sceneNode: SceneNode = {
       id: node.id,
       x: pos.x,
@@ -2548,7 +2551,7 @@ function buildSceneWithPrimitives(
       ...(virtual !== undefined ? { virtual } : {}),
       ...(elaborated !== undefined ? { elaborated } : {}),
       ...(fieldRows !== undefined ? { fieldRows } : {}),
-      ...(declaredPreview || incidental
+      ...(declaredPreview || mediaOutputs.length > 0
         ? { previewCapable: true as const }
         : {}),
       ...(incidental ? { incidentalPreview: true as const } : {}),
