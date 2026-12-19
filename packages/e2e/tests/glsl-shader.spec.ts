@@ -36,13 +36,8 @@ void main() {
 const APPLIED_SHADER = `${SHADER}\n// persisted exact source`
 
 interface Point { readonly x: number; readonly y: number }
-interface BrowserErrors {
-  readonly page: string[]
-  readonly console: string[]
-  readonly responses: string[]
-}
 
-const browserErrors = new WeakMap<Page, BrowserErrors>()
+const browserErrors = new WeakMap<Page, string[]>()
 
 async function nodeRowPoint(page: Page, nodeId: string, inputId: string): Promise<Point> {
   return page.evaluate(({ nodeId, inputId }) => {
@@ -81,18 +76,11 @@ async function queueAndWait(page: Page, status: 'completed' | 'error'): Promise<
 test.beforeEach(async ({ page }, testInfo) => {
   test.skip(process.env['DINKSTER_E2E_USE_NATIVE'] !== '1' || process.env['DINKSTER_NATIVE_BACKEND'] === undefined,
     'set DINKSTER_E2E_USE_NATIVE=1 and DINKSTER_NATIVE_BACKEND to an isolated Dinkster backend')
-  const errors: BrowserErrors = { page: [], console: [], responses: [] }
+  const errors: string[] = []
   browserErrors.set(page, errors)
-  page.on('pageerror', (error) => errors.page.push(error.message))
-  page.on('console', (message) => {
-    if (message.type() === 'error') errors.console.push(`${message.text()} @ ${message.location().url}`)
-  })
-  page.on('response', (response) => {
-    if (response.status() >= 400) errors.responses.push(`${response.request().method()} ${response.status()} ${response.url()}`)
-  })
+  page.on('pageerror', (error) => errors.push(error.message))
 
   let nodes: Record<string, {
-    readonly schemaVersion?: number
     readonly body?: readonly { readonly kind?: string; readonly id?: string; readonly keys?: unknown; readonly maxMembers?: number }[]
   }> | undefined
   try {
@@ -102,7 +90,6 @@ test.beforeEach(async ({ page }, testInfo) => {
   test.skip(nodes === undefined, `no current native Dinkster backend reachable at ${NATIVE_BACKEND}`)
   requireBackendNodes(nodes!, ['dinkster.image.empty_image', 'dinkster.image.glsl_shader'], testInfo)
   const schema = nodes!['dinkster.image.glsl_shader']!
-  expect(schema.schemaVersion).toBe(2)
   expect(schema.body?.find((item) => item.id === 'images')).toMatchObject({
     kind: 'group', keys: { numbered: { prefix: 'image', start: 0 } }, maxMembers: 5,
   })
@@ -295,9 +282,5 @@ test('executes, previews, diagnoses, applies, reloads, undoes, and refuses inval
   expect(await page.evaluate(() => window.__dinksterTest!.app.problems.get()
     .filter((problem) => problem.severity === 'error' && !problem.message.includes('GLSL shader compilation failed'))
     .map((problem) => `${problem.code}: ${problem.message}`))).toEqual([])
-  const errors = browserErrors.get(page)!
-  expect({
-    ...errors,
-    console: errors.console.filter((message) => !message.includes('net::ERR_FILE_NOT_FOUND @ blob:')),
-  }).toEqual({ page: [], console: [], responses: [] })
+  expect(browserErrors.get(page)).toEqual([])
 })

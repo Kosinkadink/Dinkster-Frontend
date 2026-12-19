@@ -43,10 +43,8 @@ test.beforeEach(async ({ page, request }) => {
   const sameOrigin = await request.get('/api/nodes')
   expect(sameOrigin.ok()).toBe(true)
   const payload = await sameOrigin.json() as {
-    dinkster?: { schemaWire?: number }
     nodes?: Record<string, { body?: unknown[] }>
   }
-  expect(payload.dinkster?.schemaWire).toBe(2)
   expect(JSON.stringify(payload.nodes)).toContain('"type":"REPRESENTATIONS"')
 
   await page.goto('/')

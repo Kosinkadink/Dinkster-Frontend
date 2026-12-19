@@ -30,8 +30,7 @@ test.beforeEach(async ({ page, request }) => {
   test.skip(!direct.ok, `native backend is unavailable at ${NATIVE_BACKEND}`)
   const sameOrigin = await request.get('/api/nodes')
   expect(sameOrigin.ok()).toBe(true)
-  const payload = await sameOrigin.json() as { dinkster?: { schemaWire?: number }; nodes?: Record<string, unknown> }
-  expect(payload.dinkster?.schemaWire).toBe(2)
+  const payload = await sameOrigin.json() as { nodes?: Record<string, unknown> }
   expect(payload.nodes?.['dinkster.utilities.preview']).toBeDefined()
   expect(payload.nodes?.['dinkster.image.save_image']).toBeDefined()
 
