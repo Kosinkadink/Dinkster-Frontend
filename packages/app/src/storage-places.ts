@@ -29,11 +29,12 @@ export function placeLabel(
 export const normalizedPath = (value: string) =>
   value.replaceAll("\\", "/").replace(/\/+$/, "");
 
-/**
- * The mount settings with only the places a run may save to: the Storage places that are not model
- * folders. Each model folder is also listed as one mount per model kind, and may share its folder
- * with a plain mount; neither is a save place.
- */
+export interface SavePlaceSettings extends MountSettings {
+  /** Per-kind entries stay usable by stored targets without cluttering the list. */
+  readonly hiddenMounts?: readonly string[];
+}
+
+/** All mount facts, with only generated per-kind entries hidden from new choices. */
 export async function fetchSavePlaces(
   connection: Pick<
     DinksterConnection,
@@ -51,26 +52,21 @@ export async function fetchSavePlaces(
         | "usesSharedTransport"
       >
     >,
-): Promise<MountSettings> {
+): Promise<SavePlaceSettings> {
   const [settings, models] = await Promise.all([
     engineMountSettingsRead(connection)(),
     engineModelSettingsRead(connection)(),
   ]);
-  const modelMounts = new Set(
-    models.locations.flatMap((location) => location.mounts),
-  );
-  const modelFolders = new Set(
-    models.locations.map((location) => normalizedPath(location.path)),
-  );
   return {
     ...settings,
-    mounts: settings.mounts.filter(
-      (mount) =>
-        mount.source !== "shared-models" &&
-        !modelMounts.has(mount.id) &&
-        (mount.path === undefined ||
-          !modelFolders.has(normalizedPath(mount.path))),
-    ),
+    hiddenMounts: [
+      ...new Set([
+        ...models.locations.flatMap((location) => location.mounts),
+        ...settings.mounts
+          .filter((mount) => mount.source === "shared-models")
+          .map((mount) => mount.id),
+      ]),
+    ],
   };
 }
 

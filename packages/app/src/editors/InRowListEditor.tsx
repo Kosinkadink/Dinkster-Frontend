@@ -3,7 +3,6 @@ import { matchesCommandKey } from '../settings.js'
 import { createStore, reconcile } from 'solid-js/store'
 import { effectiveWidgetDefault, formatWidgetValue, jsonSameValue, type Json } from '@dinkster/core'
 import { defaultTokens, presentedType } from '@dinkster/canvas'
-import type { MountSettings } from '@dinkster/client'
 import {
   createPageLoad,
   CanvasListSideLink,
@@ -25,7 +24,7 @@ import { createRemoteCombo } from './ComboEditorImplementation.js'
 import { ComboOptionsEditor } from './ComboOptionsEditor.js'
 import { placeRow, rowPlacement, visibleCanvas } from './row-placement.js'
 import { useAppMessage } from '../locale.js'
-import { savePlacesRead, placeLabel } from '../storage-places.js'
+import { savePlacesRead, placeLabel, type SavePlaceSettings } from '../storage-places.js'
 import { engineMountSettingsRead } from '../engine-reads.js'
 import X from 'lucide-solid/icons/x'
 import RotateCw from 'lucide-solid/icons/rotate-cw'
@@ -110,7 +109,7 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps 
   const bounds = visibleCanvas(host.boundary)
   const message = useAppMessage()
   const mount = ed.viewId === 'core.mount'
-  const mounts = createPageLoad<MountSettings>()
+  const mounts = createPageLoad<SavePlaceSettings>()
   const mountSettings = mounts.value
   let live = true
   onCleanup(() => { live = false })
@@ -178,7 +177,7 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps 
       const settings = mountSettings()
       if (settings === undefined) return []
       const ready = settings.mounts.filter((entry) => entry.mode === 'readwrite' && entry.state === 'ready' && !entry.saveError)
-      const available = ready.map((entry) => ({ value: entry.id, label: placeLabel(message, entry) }))
+      const available = ready.filter((entry) => !settings.hiddenMounts?.includes(entry.id)).map((entry) => ({ value: entry.id, label: placeLabel(message, entry) }))
       return [
         ...(typeof stored === 'string' && stored !== '' && !ready.some((entry) => entry.id === stored)
           ? [{ value: stored, label: stored, info: message('mountWidget.notAvailable') }] : []),
