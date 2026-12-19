@@ -37,6 +37,7 @@ export function WorkflowQueueControl(props: {
   readonly blockedReason?: string | undefined
   /** Absent on a frozen tab, which has no Run button: only its run list and progress. */
   readonly onQueue?: (() => void) | undefined
+  readonly machineControl?: (canQueue: boolean) => JSX.Element
   /** Replaces Run while unavailable; the factory gives each conditional branch its own DOM. */
   readonly runControl?: (runButton: () => JSX.Element) => JSX.Element
   /** Hides the list and cancel controls, but keeps progress for an existing job. */
@@ -135,6 +136,7 @@ export function WorkflowQueueControl(props: {
       data-owner={props.owner.id}
     >
       <div class="workflow-queue-buttons">
+        <Show when={props.onQueue}>{props.machineControl?.(props.canQueue)}</Show>
         {runControl()}
         <Show when={!props.hideRunList}>
         <ProductButton

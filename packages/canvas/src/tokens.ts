@@ -68,7 +68,7 @@ export const canvasPaintTokens = {
     baselineOffset: 0.5,
     /** The subgraph mark at the right end of the title bar. */
     /** `iconSize` is the drawn size of the mark's icon. */
-    mark: { size: 20, hitSize: 20, iconSize: 14, padding: 3, gap: 3 },
+    mark: { size: 20, hitSize: 20, iconSize: 14, padding: 3, gap: 3, machineNameShare: 2 / 3 },
     tab: {
       height: 20,
       fontSize: 11,
