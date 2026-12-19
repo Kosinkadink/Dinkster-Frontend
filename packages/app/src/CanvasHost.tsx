@@ -11023,6 +11023,7 @@ export function CanvasHost(props: {
         if (
           node.frame !== undefined ||
           node.layout.minimized === true ||
+          node.previewFolded === true ||
           node.layout.previewHeight !== undefined ||
           preview?.status !== undefined ||
           (preview?.width ?? 0) <= 0 ||
@@ -11033,9 +11034,8 @@ export function CanvasHost(props: {
           )
         )
           continue;
-        const { previewFolded: _folded, ...open } = node;
         const measured = renderer.sceneWithBodyRegions(
-          { ...scene, nodes: [open] },
+          { ...scene, nodes: [node] },
           previews,
           nodeOutputTexts,
         ).nodes[0]!;

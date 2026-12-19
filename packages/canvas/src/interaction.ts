@@ -5508,7 +5508,7 @@ export class InteractionController {
           const view = this.host.nodeView?.(g.node)
           if (this.host.nodeView && !view) return
           const folded = !view ? previewFoldedOf(g.node)
-            : view.collapsed === true ? view.minimizedPreviewOpen !== true : view.previewFolded === true
+            : view.collapsed === true ? view.minimizedPreviewOpen !== true : view.previewFolded ?? previewFoldedOf(g.node)
           this.host.dispatch({
             command: 'view.setPreviewFolded',
             params: { graphId: scene.graphId, nodeId: g.node.id, folded: !folded },

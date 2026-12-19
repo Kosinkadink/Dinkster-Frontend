@@ -1,5 +1,5 @@
 import { boundaryPositions, buildScene, sceneNodeTarget, canvasPaintTokens, CanvasRenderer, defaultTokens, frameBoundaryGrowthCommands, groupItemGeometry, measureGroupItemGeometry, nodeBadgeBounds, PROBLEM_WARNING_BADGE, updateGroupGeometryPositions, type BuildSceneInput, type Scene, type WidgetMeasure } from '@dinkster/canvas'
-import { atomNamesOf, coreCommandRegistry, createTransactionBuilder, executeCommand, isPortEndpoint, jsonSameValue, subgraphDefIdOf, type BoundaryPositionResolver, type CommandInvocation, type Diagnostic, type GroupGeometryResolver, type Json, type JsonObject, type NodeHeightResolver, type WorkflowDocument } from '@dinkster/core'
+import { coreCommandRegistry, createTransactionBuilder, executeCommand, isPortEndpoint, jsonSameValue, subgraphDefIdOf, type BoundaryPositionResolver, type CommandInvocation, type Diagnostic, type GroupGeometryResolver, type Json, type JsonObject, type NodeHeightResolver, type WorkflowDocument } from '@dinkster/core'
 
 /** Imported replacements and their helpers clear the rendered bodies of fixed source nodes. */
 export function importedHelperGeometry(document: WorkflowDocument,
@@ -10,8 +10,7 @@ export function importedHelperGeometry(document: WorkflowDocument,
   const helpers = new Set(groups.filter((group) => group.graphId === graphId).flatMap((group) => group.nodes))
   // Preview captions expand after execution; keep that room without moving nodes during a run.
   const expanded = CanvasRenderer.sceneWithBodyRegions(scene, undefined, defaultTokens,
-    Object.fromEntries(scene.nodes.filter((node) => node.previewCapable || node.layout.pins.some((pin) =>
-      pin.direction === 'out' && atomNamesOf(pin.type)?.some((name) => /(?:^|[.<])(?:image|mask|audio|video|model3d|splat)>*$/i.test(name))))
+    Object.fromEntries(scene.nodes.filter((node) => node.previewCapable)
       .map((node) => [node.id, { reservePanel: true as const }])))
   const problemNodes = new Set<string>()
   for (const diagnostic of scene.diagnostics) {

@@ -31,6 +31,7 @@ export const saveTargetSchema: NodeSchema = {
   category: 'gallery',
   source: 'v3',
   isOutputNode: true,
+  previewSection: false,
   body: [
     { kind: 'input', id: 'images', type: { kind: 'concrete', name: 'IMAGE' }, optional: false },
     { kind: 'output', id: 'images', type: { kind: 'concrete', name: 'IMAGE' } },
