@@ -1,5 +1,5 @@
 import { defaultTokens, groupItemGeometry, type Scene, type SceneLinkEnd } from '@dinkster/canvas'
-import { enclosingGroupBounds, initialGroupMembership, type GroupItemGeometry, type WorkflowDocument } from '@dinkster/core'
+import { enclosingGroupBounds, initialGroupMembership, nodeAdjacency, type GroupItemGeometry, type WorkflowDocument } from '@dinkster/core'
 import { organizeUnits } from './organize.js'
 
 export type ArrangeAction = 'left' | 'right' | 'top' | 'bottom' | 'centerX' | 'centerY' | 'horizontal' | 'vertical' | 'tidy' | 'clear' | 'compact'
@@ -128,7 +128,7 @@ export function arrangement(doc: WorkflowDocument, scene: Scene, nodes: Readonly
   const rigid = new Set(scene.groups.filter((g) => g.folded || groups.has(g.id)).map((g) => g.id))
   const children = new Map<string, GroupItemGeometry[]>(), open = new Map<string, number>()
   const carriedWalls = new Set<string>()
-  const units = new Map<GroupItemGeometry, Unit>(), owners = new Map<string, string>()
+  const units = new Map<GroupItemGeometry, Unit>()
   const notes = new Set(scene.nodes.filter((n) => n.virtual || n.node.virtual).map((n) => n.id))
   for (const item of geometry) {
     let parent = membership[item.kind][item.id]
@@ -150,23 +150,54 @@ export function arrangement(doc: WorkflowDocument, scene: Scene, nodes: Readonly
     const unit = units.get(box) ?? { key: `${box.kind}:${box.id}`, box, items: [], selected: false, fixed: false }
     unit.items.push(item)
     if (item.kind === 'nodes') {
-      owners.set(item.id, unit.key)
       unit.fixed ||= !!view?.nodes[item.id]?.pinned
       unit.selected ||= nodes.has(item.id)
     } else if (item.kind === 'groups') unit.selected ||= groups.has(item.id)
     units.set(box, unit)
   }
   const selected = [...units.values()].filter((u) => u.selected && !u.fixed)
+  const insideOut = [...open.keys()].sort((a, b) => open.get(b)! - open.get(a)!)
   function plan(action: ArrangeAction, gap = defaultTokens.padX * 4) {
     const result = { nodes: new Map<string, Vec2>(), groups: new Map<string, Box>(), reroutes: new Map<string, Vec2>(), boundary: new Map<string, Vec2>() }
     const whole = action === 'clear' || action === 'compact'
+    const packed = new Map<Unit, Map<Unit, Vec2>>()
+    const stationary = (u: Unit) => u.fixed || (whole && !u.selected && u.box.kind === 'nodes' && notes.has(u.box.id))
     let positions: Map<Unit, Vec2>
     if (whole) {
-      const movable = [...units.values()].filter((u) => !u.fixed && (u.selected || u.box.kind !== 'nodes' || !notes.has(u.box.id)))
-      if (!movable.length) return result
-      const measured = new Map(movable.map((u) => [u.key, { y: u.box.y, layout: u.box }]))
-      const layout = organizeUnits(graph, scene, action, measured, (id) => owners.get(id))
-      positions = new Map(movable.map((unit) => [unit, layout[unit.key]!]))
+      const movable = new Map([...units].filter(([, u]) => !stationary(u)))
+      if (!movable.size) return result
+      const adjacency = nodeAdjacency(graph)
+      const socketShift = new Map<string, number>()
+      const place = (parts: Unit[], inFrame: boolean) => {
+        const measured = new Map(parts.map((u) => [u.key, { y: u.box.y, layout: u.box }]))
+        const owners = new Map<string, string>()
+        const ranked = inFrame ? parts : [...parts, ...[...units.values()].filter(stationary)]
+        for (const unit of ranked) for (const item of unit.items) if (item.kind === 'nodes') owners.set(item.id, unit.key)
+        const rowWidth = inFrame ? Math.sqrt(parts.reduce((area, { box }) => area + (box.width + gap) * (box.height + gap), 0)) : 0
+        const layout = organizeUnits(adjacency, scene, action, measured, (id) => owners.get(id), socketShift, rowWidth)
+        return new Map(parts.map((unit) => [unit, layout[unit.key]!]))
+      }
+      // Reserve the entire padded frame before ranking its external connections.
+      // A pin, detached note or boundary keeps its original coordinate system.
+      for (const id of insideOut) {
+        const items = children.get(id)?.filter((item) => item.kind !== 'reroutes')
+        if (!items?.length || !items.every((item) => movable.has(item))) continue
+        const parts = items.map((item) => movable.get(item)!)
+        for (const item of items) movable.delete(item)
+        const local = place(parts, true)
+        const bounds = enclosingGroupBounds(extent(parts.map((u) => ({ ...u.box, ...local.get(u)! }))))
+        const frame = frames.get(id)!
+        const unit = { key: `groups:${id}`, box: { ...frame, ...bounds }, items: parts.flatMap((u) => u.items), selected: false, fixed: false }
+        for (const [part, point] of local) {
+          for (const item of part.items) if (item.kind === 'nodes') {
+            socketShift.set(item.id, (socketShift.get(item.id) ?? 0) + point.y - part.box.y)
+          }
+          local.set(part, { x: point.x - bounds.x, y: point.y - bounds.y })
+        }
+        packed.set(unit, local)
+        movable.set(frame, unit)
+      }
+      positions = place([...movable.values()], false)
     } else {
       if (selected.length < (action === 'horizontal' || action === 'vertical' ? 3 : 2)) return result
       positions = localPositions([...selected], action, gap)
@@ -175,7 +206,7 @@ export function arrangement(doc: WorkflowDocument, scene: Scene, nodes: Readonly
     const obstacles: Box[] = scene.boundaryNodes.filter((p) => !whole && !carriedWalls.has(p.side))
       .map((p) => ({ x: p.x, y: p.y, width: p.layout.width, height: p.layout.height }))
     for (const unit of units.values()) {
-      if (unit.fixed || (whole && !positions.has(unit))) obstacles.push(unit.box)
+      if (stationary(unit)) obstacles.push(unit.box)
       else if (!positions.has(unit)) for (const item of unit.items) if (item.kind === 'boundary') obstacles.push(item)
     }
     // Sort forbidden translations, not obstacles: moving one row clear of a pin can
@@ -195,6 +226,12 @@ export function arrangement(doc: WorkflowDocument, scene: Scene, nodes: Readonly
     }
     const deltas = new Map<string, Vec2>(), walls = new Map<string, Vec2>()
     for (const [unit, position] of positions) {
+      const parts = packed.get(unit)
+      if (parts) {
+        result.groups.set(unit.box.id, { x: position.x, y: position.y + shift, width: unit.box.width, height: unit.box.height })
+        for (const [part, point] of parts) positions.set(part, translated(point, position))
+        continue
+      }
       const delta = { x: position.x - unit.box.x, y: position.y + shift - unit.box.y }
       for (const item of unit.items) {
         if (item.kind === 'nodes') deltas.set(item.id, delta)
@@ -218,18 +255,24 @@ export function arrangement(doc: WorkflowDocument, scene: Scene, nodes: Readonly
     }
     const wired = scene.reroutes.length ? projectBends(scene, deltas, walls, result.reroutes) : undefined
     // Fit from the inside out. Unchanged branches and rigid descendants retain authored bounds.
-    for (const id of [...open.keys()].sort((a, b) => open.get(b)! - open.get(a)!)) {
+    for (const id of insideOut) {
       const items = children.get(id)
-      if (!items?.some((b) => result[b.kind].has(b.id))) continue
-      // Dots without wires have no endpoints to follow. Keep them in the new frame's left gutter.
+      const reserved = result.groups.get(id)
+      if (!items || (!reserved && !items.some((b) => result[b.kind].has(b.id)))) continue
+      // A crossing bend can project outside its frame. Use the same gutter as
+      // unwired dots rather than stretching a reserved frame across neighbors.
       const loose: GroupItemGeometry[] = [], content: Box[] = []
       for (const item of items) {
-        if (whole && item.kind === 'reroutes' && !wired?.has(item.id)) loose.push(item)
+        if (whole && item.kind === 'reroutes' && (reserved || !wired?.has(item.id))) loose.push(item)
         else content.push(moved(item))
       }
-      const bounds = extent(content), frame = enclosingGroupBounds(bounds)
-      loose.sort((a, b) => a.y - b.y || a.x - b.x).forEach((dot, i) => {
-        result.reroutes.set(dot.id, { x: (bounds.x + frame.x) / 2, y: bounds.y + bounds.height * (i + 1) / (loose.length + 1) })
+      const bounds = extent(content), frame = reserved ?? enclosingGroupBounds(bounds)
+      const gutter = loose.filter((dot) => {
+        const p = moved(dot)
+        return !wired?.has(dot.id) || p.x <= frame.x || p.x >= frame.x + frame.width || p.y < bounds.y || p.y >= frame.y + frame.height
+      })
+      gutter.sort((a, b) => a.y - b.y || a.x - b.x).forEach((dot, i) => {
+        result.reroutes.set(dot.id, { x: (bounds.x + frame.x) / 2, y: bounds.y + bounds.height * (i + 1) / (gutter.length + 1) })
       })
       result.groups.set(id, frame)
     }
