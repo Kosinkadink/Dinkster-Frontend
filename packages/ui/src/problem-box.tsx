@@ -28,6 +28,7 @@ export interface ProblemBoxViewAction {
   readonly icon?: LucideIcon | undefined
   readonly labels?: readonly string[]
   readonly disabled?: boolean
+  readonly pending?: boolean
   readonly intent?: ProductRole | undefined
   readonly description?: string | undefined
   readonly pressed?: boolean | undefined
@@ -153,6 +154,7 @@ export function ProblemLines(props: {
   readonly lines: readonly ProblemBoxViewLine[]
   readonly availableWidth?: () => number
   readonly compact?: boolean
+  readonly actionsBeside?: boolean
   readonly leading?: () => JSX.Element
   readonly highlighted?: string | undefined
   readonly onPointLine?: ((line: ProblemBoxViewLine | undefined) => void) | undefined
@@ -163,7 +165,7 @@ export function ProblemLines(props: {
         {(key) => {
           const line = () => props.lines.find((candidate) => candidate.key === key)!
           let element!: HTMLDivElement
-          if (!props.compact) createMessageLayout(() => element, props.availableWidth)
+          if (!props.compact && !props.actionsBeside) createMessageLayout(() => element, props.availableWidth)
           return <div
             ref={element}
             class="problem-box-line"
@@ -207,7 +209,7 @@ export function ProblemLines(props: {
                       intent={action().intent ?? 'neutral'}
                       icon={action().icon} labels={action().labels}
                       aria-pressed={action().pressed}
-                      data-testid={`problem-box-${id}`} disabled={action().disabled}
+                      data-testid={`problem-box-${id}`} disabled={action().disabled} pending={action().pending === true}
                       onClick={() => props.onAction?.(line(), id)}>{action().label}</ProductButton>
                       <Show when={action().description}>{(description) => <ProductActionInfo description={description()} />}</Show>
                     </>

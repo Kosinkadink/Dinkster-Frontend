@@ -99,6 +99,7 @@ test('keeps installed conversions and editable missing-pack placeholders during 
     const diagnostics = await app.openDocument({ nodes: [
       { id: 1, type: 'InstalledLegacy', pos: [30, 60], widgets_values: ['Installed value retained'] },
       { id: 2, type: 'MissingLegacy', pos: [360, 60], widgets_values: ['Missing value retained'] },
+      { id: 3, type: 'MissingLegacy', pos: [690, 60], widgets_values: ['Second missing value retained'] },
     ], links: [] }, 'Registry availability')
     if (diagnostics.length > 0) throw new Error(JSON.stringify(diagnostics))
     const tab = await app.settleWorkflow(app.activeTab()!)
@@ -109,19 +110,18 @@ test('keeps installed conversions and editable missing-pack placeholders during 
   const offline = await open()
   expect(offline[0]).toMatchObject({ type: 'dinkster.text.installed', values: { text: 'Installed value retained' } })
   expect(offline[1]).toMatchObject({ type: 'MissingLegacy', ext: { 'importer.rawWidgetValues': ['Missing value retained'] } })
+  expect(offline[2]).toMatchObject({ type: 'MissingLegacy', ext: { 'importer.rawWidgetValues': ['Second missing value retained'] } })
   await openRailPanel(page, 'Problems')
+  await expect(page.getByTestId('problems-panel').getByTestId('problem-box-line')).toHaveCount(1)
   await expect(page.getByTestId('problems-panel')).toContainText('Not converted: conversion rules could not be loaded.')
-  await expect(page.getByTestId('problems-panel')).toContainText('MissingLegacy')
+  await expect(page.getByTestId('problems-panel')).toContainText('2 nodes')
   const evidence = process.env['DINKSTER_IMPORT_PACK_EVIDENCE']
   if (evidence) {
     mkdirSync(evidence, { recursive: true })
     await page.screenshot({ path: resolve(evidence, 'registry-unreachable.png') })
   }
   reachable = true
-  await page.evaluate(async () => {
-    const app = window.__dinksterTest!.app
-    await app.refreshBackendSchemas(app.backends.get()[0]!)
-  })
+  await page.getByTestId('problems-panel').getByRole('button', { name: 'Retry', exact: true }).click()
   await page.waitForFunction(() => {
     const backend = window.__dinksterTest?.app.backends.get()[0]
     return backend?.comfyTranslations.get().length === 1 && !backend.comfyTranslationsLoading.get()
@@ -129,6 +129,7 @@ test('keeps installed conversions and editable missing-pack placeholders during 
   const online = await open()
   expect(online[0]).toMatchObject({ type: 'dinkster.text.installed', values: { text: 'Installed value retained' } })
   expect(online[1]).toMatchObject({ type: 'dinkster.missing.text', values: { text: 'Missing value retained' } })
+  expect(online[2]).toMatchObject({ type: 'dinkster.missing.text', values: { text: 'Second missing value retained' } })
   await expect(page.getByTestId('problems-panel').locator('[data-group="packs"]')).toContainText('missing')
   if (evidence) await page.screenshot({ path: resolve(evidence, 'registry-reachable.png') })
 })

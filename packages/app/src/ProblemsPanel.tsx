@@ -4,6 +4,7 @@ import { createEffect, createMemo, createSignal, For, onCleanup, Show } from 'so
 import Eye from 'lucide-solid/icons/eye'
 import Check from 'lucide-solid/icons/check'
 import RotateCw from 'lucide-solid/icons/rotate-cw'
+import RotateCcw from 'lucide-solid/icons/rotate-ccw'
 import ArrowLeftRight from 'lucide-solid/icons/arrow-left-right'
 import X from 'lucide-solid/icons/x'
 import type { LucideIcon } from 'lucide-solid'
@@ -25,7 +26,7 @@ import { ProductActionFooter, ProductNotice } from './ProductForm.js'
 import { useSignal } from './solid-adapter.js'
 import { isNativeProjectBackend, isProjectBackend } from './desktop-bridge.js'
 import { activeProjectId } from './projects.js'
-import { copyText, ProductActionInfo, ProductButton as SharedButton, ProductCodeBlock, ProductCommandBlock, ProductDisclosure, ProductLoading, ProductProblems, ProductRetryButton, type ProductProblemBlock, type ProductRole } from '@dinkster/ui'
+import { copyText, ProductActionInfo, ProductButton as SharedButton, ProductCodeBlock, ProductCommandBlock, ProductDisclosure, ProductLoading, ProductProblems, type ProductProblemBlock, type ProductRole } from '@dinkster/ui'
 import { packDisplayName } from './pack-display.js'
 
 export function activateProblem(app: AppState, diagnostic: Diagnostic,
@@ -427,6 +428,15 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
       }).sort((a, b) => Number(b.kind === 'error') - Number(a.kind === 'error'))
       const view = problemBoxViewLines(lines, message, names).map((line, index) => {
         const diagnostic = lines[index]!.problem.diagnostic
+        const decline = diagnostic.data?.['conversionDecline'] as { kind?: string } | undefined
+        if (decline?.kind === 'review') return { ...line, actions: [
+          { id: 'review-conversion', label: message('conversion.review'), icon: ArrowLeftRight },
+        ] }
+        if (diagnostic.code === 'schema.unresolvedType' && decline?.kind === 'registryUnavailable') {
+          const pending = useSignal(props.app.backendForTab(tab).comfyTranslationsLoading)
+          return { ...line, actions: [{ id: 'retry-conversion', label: message('product.tryAgain'),
+            icon: pending() ? undefined : RotateCcw, pending: pending(), disabled: isReadOnlyTab(tab) }] }
+        }
         const fix = props.fixes?.forProblem(diagnostic)
         if (fix === undefined && (group.category === 'files' || group.category === 'models')) {
           const data = diagnostic.data
@@ -475,25 +485,10 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
   createEffect(() => { activeTabId(); setConversionNodesOpen(false) })
   const conversionDetails = (block: ProductProblemBlock) => {
     const group = () => groups().find((candidate) => candidate.key === block.key)
-    const review = () => {
-      const current = group()
-      const diagnostic = current?.lines.find((line) =>
-        (line.diagnostic.data?.['conversionDecline'] as { kind?: string } | undefined)?.kind === 'review')?.diagnostic
-      return current === undefined || diagnostic === undefined ? undefined : diagnosticFor(current, diagnostic)
-    }
     const unavailable = () => group()?.lines.some((line) => line.diagnostic.code === 'schema.unresolvedType' &&
       (line.diagnostic.data?.['conversionDecline'] as { kind?: string } | undefined)?.kind === 'registryUnavailable')
-    return <><Show when={review()}>{(diagnostic) => <div class="dinkster-problem-details">
-      <div class="dinkster-actions">
-        <SharedButton density="panel" icon={ArrowLeftRight}
-          onClick={() => activateProblem(props.app, diagnostic(), { openConversionReview: true })}>{message('conversion.review')}</SharedButton>
-      </div>
-    </div>}</Show><Show when={unavailable()}><Show keyed when={tabs().find((tab) => tab.id === activeTabId())}>{(tab) => {
-      const backend = props.app.backendForTab(tab)
-      const pending = useSignal(backend.comfyTranslationsLoading)
+    return <Show when={unavailable() && group()?.members}><Show keyed when={tabs().find((tab) => tab.id === activeTabId())}>{(tab) => {
       return <div class="dinkster-problem-details">
-        <ProductRetryButton pending={pending()} disabled={isReadOnlyTab(tab)}
-          onClick={() => props.app.retryComfyTranslations(backend)} />
         <Show when={group()?.members}>{(members) => <ProductDisclosure open={conversionNodesOpen()} onToggle={setConversionNodesOpen}
           title={message('problems.showNodes', { count: members().length })}>
           <For each={members()}>{(member) => {
@@ -506,7 +501,7 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
           }}</For>
         </ProductDisclosure>}</Show>
       </div>
-    }}</Show></Show></>
+    }}</Show></Show>
   }
   const fixAll = () => {
     if (blocks().length === 0 || missingPacks().length > 0) return undefined
@@ -618,7 +613,16 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
             props.app.openMachineTrust(problem.diagnostic.data!['machine'] as string)
             return
           }
+          if (action === 'retry-conversion') {
+            const tab = props.app.activeTab()
+            if (tab !== undefined && !isReadOnlyTab(tab)) void props.app.retryComfyTranslations(props.app.backendForTab(tab))
+            return
+          }
           const diagnostic = diagnosticFor(group, problem.diagnostic)!
+          if (action === 'review-conversion') {
+            activateProblem(props.app, diagnostic, { openConversionReview: true })
+            return
+          }
           const tab = diagnosticFocusTarget(props.app.tabs.get(), props.app.activeTabId.get(), diagnostic)?.tab
           if (tab === undefined) return
           if (action === 'clear-unused-slots') {

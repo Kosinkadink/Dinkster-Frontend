@@ -1490,6 +1490,10 @@ test('Problems blocks keep repairs separate from canvas navigation and expose de
   const sample = page.getByTestId('problems-fixable-compact')
   await sample.scrollIntoViewIfNeeded()
   const sampler = sample.getByRole('group', { name: 'Sampler', exact: true })
+  await expect(sampler.getByText('Sampler', { exact: true })).toHaveCount(1)
+  await expect(sampler.getByText('in Upscale stage', { exact: true })).toHaveCount(1)
+  await expect(sampler.getByText('Stored value 12000 is outside 1 to 10000.')).toBeVisible()
+  await expect(sampler.getByText('Stored value 40 is outside 0 to 30.')).toBeVisible()
   await sampler.click({ position: { x: 30, y: 15 } })
   await expect(sample.getByRole('status')).toHaveText('Showing Sampler')
   await sample.getByRole('group', { name: 'Get item', exact: true }).click({ position: { x: 30, y: 15 } })
@@ -1604,7 +1608,7 @@ for (const theme of ['dark'] as const) {
       await expect(box.locator('.problem-box-text')).toHaveText(sentence)
       await expect(box).toHaveAttribute('data-kind', kind)
       const panel = card.getByRole('group', { name: title, exact: true })
-      await expect(panel.locator('.problem-box-text > strong')).toHaveText(title)
+      await expect(panel.getByText(title, { exact: true })).toHaveCount(1)
       await expect(panel.locator('.problem-box-message')).toHaveText(sentence)
       await expect(panel.locator('.problem-box-line')).toHaveAttribute('data-kind', kind)
     }
@@ -1816,18 +1820,15 @@ for (const theme of ['dark'] as const) {
             .boundingBox()
           expect(actions!.y).toBe(text!.y)
         }
-        // The settings examples focus a row below the fold; sticky chrome
-        // must not cover the canvas in the full-section capture.
-        const chrome =
-          id === 'problem-box'
-            ? await page.addStyleTag({
-                content: '.dinkster-topbar { visibility: hidden; }',
-              })
-            : undefined
+        // Full-section captures exclude sticky navigation, which can cover
+        // content depending on the scroll position when the capture starts.
+        const chrome = await page.addStyleTag({
+          content: '.dinkster-topbar { visibility: hidden; }',
+        })
         await expect(section).toHaveScreenshot(
           `${id}${input && input.id !== 'float' ? `-${input.id}` : ''}-${theme}.png`,
         )
-        await chrome?.evaluate((element) =>
+        await chrome.evaluate((element) =>
           element.parentNode?.removeChild(element),
         )
         if (id === 'run-editable' || id === 'run-frozen') {

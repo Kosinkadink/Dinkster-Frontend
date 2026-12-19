@@ -116,7 +116,7 @@ export function ProductProblems(props: {
             props.onReveal?.()
           })
         })
-        return <div ref={card} class="dinkster-problem-card"
+        return <div ref={card} class="dinkster-problem-card" data-node-box={!block().notice && block().group !== 'packs' ? '' : undefined}
           tabIndex={shown() ? undefined : 0} aria-label={shown() ? undefined : messagePlainText(block().title)}
           onFocusIn={(event) => {
             setFocused(true)
@@ -136,11 +136,18 @@ export function ProductProblems(props: {
             { label: props.copyDetailsLabel, copy: true, onSelect: () => props.onCopyDetails(block()) },
           ]}>
           <div class="dinkster-problem-block" data-key={key}>
-            <ProblemLines lines={block().lines} compact={block().group === 'packs'} leading={() => <>
-              <strong><Show when={block().group === 'packs'}><Box class="dinkster-problem-pack-icon" aria-hidden="true" /></Show><ProductMessageText parts={block().title} /></strong>{' '}
+            <Show when={block().group !== 'packs'}>
+              <div class="dinkster-problem-node-heading">
+                <strong><ProductMessageText parts={block().title} /></strong>{' '}
+                <Show when={block().context}>{(context) => <><span class="dinkster-metadata"><ProductMessageText parts={context()} /></span>{' '}</>}</Show>
+                <Show when={block().detail}>{(detail) => <>{detail()}</>}</Show>
+              </div>
+            </Show>
+            <ProblemLines lines={block().lines} compact={block().group === 'packs'} actionsBeside={block().group !== 'packs'} leading={() => <Show when={block().group === 'packs'}>
+              <strong><Box class="dinkster-problem-pack-icon" aria-hidden="true" /><ProductMessageText parts={block().title} /></strong>{' '}
               <Show when={block().context}>{(context) => <><span class="dinkster-metadata"><ProductMessageText parts={context()} /></span>{' '}</>}</Show>
               <Show when={block().detail}>{(detail) => <>{detail()}{' '}</>}</Show>
-            </>} onAction={(line, action) => props.onAction(block(), line, action)} />
+            </Show>} onAction={(line, action) => props.onAction(block(), line, action)} />
           </div>
           </ProductContextMenu></Show>
           {props.details?.(block())}</Show>
