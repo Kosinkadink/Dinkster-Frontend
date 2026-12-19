@@ -1,4 +1,4 @@
-import type { ActionViewHost } from '@dinkster/core'
+import type { ActionViewHost, WorkflowDocument } from '@dinkster/core'
 import { scanWorkflowProblems, type WorkflowProblemInput, type WorkflowProblems } from './workflow-problem-scan.js'
 import type { ViewRead } from './workflow-view-worker.js'
 import { WorkflowThreadSender, type WorkflowWorkerInput } from './workflow-worker-snapshot.js'
@@ -54,6 +54,7 @@ export class WorkflowThread {
   private nextAsk = 0
   private nextProblemSeq = 0
   private problemDependencies: readonly ViewRead[] | undefined
+  private readonly displayedFiles = new WeakMap<WorkflowDocument, readonly ViewRead[]>()
   private disposed = false
   private readonly pending = new Map<number, PendingTask>()
   private readonly slotDecoded = new Map<string, unknown>()
@@ -296,6 +297,18 @@ export class WorkflowThread {
 
   private dispatchTask(id: number, task: PendingTask): void {
     if (this.worker === undefined) return
+    // Share only the questions from this revision. A display read may still see
+    // metadata that the compile or problem scan is no longer allowed to use.
+    const files = task.input.document && this.displayedFiles.get(task.input.document)
+    if (task.kind !== 'scenes' && task.callbacks.read && files?.length) {
+      const answers = new Map(task.initialAnswers)
+      for (const query of files) {
+        const answer = task.callbacks.read(query)
+        if (answer === undefined) answers.delete(query.key)
+        else answers.set(query.key, answer)
+      }
+      task.initialAnswers = answers
+    }
     task.sent = true
     this.sender.send(
       this.worker,
@@ -360,6 +373,9 @@ export class WorkflowThread {
           this.slotDecoded.set(task.slot, decoded)
         }
         if (!task.cancelled) {
+          if (task.kind === 'scenes' && task.priority === WORKFLOW_PRIORITY_DISPLAYED_SCENE && task.input.document) {
+            this.displayedFiles.set(task.input.document, data.dependencies?.filter((query) => query.method === 'file') ?? [])
+          }
           task.callbacks.onResult(data.id, decoded, data.dependencies)
         }
       }
