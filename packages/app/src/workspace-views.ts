@@ -2,7 +2,7 @@ import { uuidv4 } from '@dinkster/core'
 import { createSignal, onCleanup } from 'solid-js'
 import type { AppState, Tab } from './app-state.js'
 import type { DesktopWindowLayout, DinksterDesktopBridge } from './desktop-bridge.js'
-import { assignWorkflow, scopedSharedName, workflowOwner, workspaceFocus } from './projects.js'
+import { assignWorkflow, retainedWorkflowTime, retainWorkflow, scopedSharedName, workflowOwner, workspaceFocus } from './projects.js'
 
 type Request = { kind: 'offer' | 'ready' | 'focus'; from: string; to: string; id: string; token: string; backend: string }
 
@@ -81,7 +81,14 @@ export function workspaceViews(app: AppState, host: DinksterDesktopBridge, self:
     })
   }
   window.addEventListener('storage', refresh)
-  onCleanup(host.onWorkspaceClose(save => app.prepareWorkspaceClose(save)))
+  onCleanup(host.onWorkspaceClose(async save => {
+    if (!await app.prepareWorkspaceClose(save)) return false
+    const closedAt = Date.now()
+    for (const tab of app.tabs.get()) {
+      if (owns(tab.id) && app.isTabDirty(tab.id)) retainWorkflow(tab.id, closedAt)
+    }
+    return true
+  }))
   channel.postMessage({ kind: 'join', from: self })
   onCleanup(() => {
     changed(); active(); pending.clear(); channel.close()
@@ -89,6 +96,16 @@ export function workspaceViews(app: AppState, host: DinksterDesktopBridge, self:
   })
   return {
     owns,
+    retained(tabs: readonly Tab[], current: DesktopWindowLayout) {
+      revision()
+      const open = new Set(current.windows.map(window => window.id))
+      return tabs.flatMap(tab => {
+        const owner = workflowOwner(tab.id)
+        if (!owner || owner === self || open.has(owner)) return []
+        const openedAt = retainedWorkflowTime(tab.id)
+        return openedAt ? [{ title: tab.title, openedAt, open: () => app.focusWorkspaceTab?.(tab.id) }] : []
+      }).sort((a, b) => b.openedAt - a.openedAt)
+    },
     async move(tab: Tab, x?: number, y?: number) {
       if (!owns(tab.id) || !live(tab.id)) return
       app.flushPersistTabs(true)

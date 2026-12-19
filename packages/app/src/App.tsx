@@ -3575,6 +3575,15 @@ export function App(props: {
     return panel !== undefined && (panel.when?.() ?? true) ? panel : undefined;
   };
 
+  const savedDocuments = useSignal(app.recentDocuments.entries);
+  const recentDocuments = createMemo(() => [
+    ...(views?.retained(tabs(), managedLayout()) ?? []),
+    ...savedDocuments().map(entry => ({
+      title: entry.title,
+      openedAt: entry.openedAt,
+      open: () => void app.openRecentDocument(entry),
+    })),
+  ]);
   /**
    * One editor group: its own tab strip and editor stage, absolutely
    * positioned inside the split region. Every pane is real laid-out DOM at
@@ -3583,7 +3592,6 @@ export function App(props: {
    */
   const EditorGroupPane = (p: { readonly groupId: string }) => {
     let sectionElement!: HTMLElement;
-    const recentDocuments = useSignal(app.recentDocuments.entries);
     const now = useNow();
     const group = (): EditorGroup =>
       findGroup(displayLayout(), p.groupId) ?? {
@@ -3881,6 +3889,11 @@ export function App(props: {
             }
             onPointerDown={(event, tab) => beginTabDrag(tab, event, p.groupId)}
             onNew={() => app.createWorkflow()}
+            recentItems={views ? recentDocuments().map(entry => ({
+              label: entry.title,
+              icon: Workflow,
+              onSelect: entry.open,
+            })) : undefined}
             newItems={[
               {
                 label: message("templatesEntry.blank"),
@@ -4121,9 +4134,7 @@ export function App(props: {
                                 title={entry.title}
                                 leading={<ProductIcon icon={Workflow} />}
                                 trailing={runAge(entry.openedAt, now())}
-                                onActivate={() =>
-                                  void app.openRecentDocument(entry)
-                                }
+                                onActivate={entry.open}
                               />
                             )}
                           </For>

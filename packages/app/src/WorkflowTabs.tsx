@@ -110,6 +110,7 @@ export interface WorkflowTabsProps<T extends WorkflowTabItem> {
   readonly onSetTarget?: ((tab: T, id: string) => void) | undefined;
   readonly onPointerDown: (event: PointerEvent, tab: T) => void;
   readonly onNew: () => void;
+  readonly recentItems?: readonly ProductMenuItem[] | undefined;
   readonly newItems?:
     | readonly (ProductMenuItem & { readonly visible: boolean })[]
     | undefined;
@@ -804,7 +805,9 @@ export function WorkflowTabs<T extends WorkflowTabItem>(
               <span class="tab-new-menu" data-testid="new-tab">
                 <ProductMenu
                   label={message("templatesEntry.newTab")}
-                  items={newItems()}
+                  items={props.recentItems?.length
+                    ? [...newItems(), "separator", { note: message("noDocument.recent") }, ...props.recentItems]
+                    : newItems()}
                   icon={Plus}
                   iconOnly
                   fill="quiet"

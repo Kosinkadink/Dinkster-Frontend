@@ -144,6 +144,11 @@ test('closing a workspace preserves its draft without moving it to the surviving
   await move(page, peer)
   await addNode(peer)
   const draft = await nodes(peer, id)
+  await peer.getByTestId('new-tab').click()
+  await peer.getByRole('menuitem', { name: 'Blank workflow' }).click()
+  await expect(peer.locator('.tab[data-tab-id]')).toHaveCount(2)
+  await ready(peer)
+  await addNode(peer)
   expect(await peer.evaluate(() => (window as unknown as {
     prepareClose(save: boolean): Promise<boolean>
   }).prepareClose(false))).toBe(true)
@@ -152,11 +157,16 @@ test('closing a workspace preserves its draft without moving it to the surviving
   await page.goto('/?alone')
   await ready(page)
   await expect(page.locator('.tab[data-tab-id]')).toHaveCount(0)
-  await page.evaluate(id => {
-    const app = window.__dinksterTest!.app
-    if ('focusWorkspaceTab' in app && typeof app.focusWorkspaceTab === 'function') app.focusWorkspaceTab(id)
-  }, id)
+  await expect(page.getByText('Untitled 2', { exact: true })).toBeVisible()
+  await page.getByTestId('new-tab').click()
+  await page.getByRole('menuitem', { name: 'Blank workflow' }).click()
+  await expect(page.locator('.tab[data-tab-id]')).toHaveCount(1)
+  await page.getByTestId('new-tab').click()
+  await page.getByRole('menuitem', { name: 'Untitled', exact: true }).click()
   await expect(page.locator(`.tab[data-tab-id="${id}"]`)).toBeVisible()
+  await expect(page.locator('.tab[data-tab-id]')).toHaveCount(2)
+  await expect(page.locator('.tab[data-tab-id]').filter({ hasText: 'Untitled 2' })).toHaveCount(0)
+  expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.id)).toBe(id)
   expect(await nodes(page, id)).toEqual(draft)
 })
 

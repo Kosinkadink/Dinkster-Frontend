@@ -147,6 +147,15 @@ export function workflowOwner(id: string): string | null {
 
 export function assignWorkflow(id: string, owner: string): void {
   localStorage.setItem(scopedStorageKey(`dinkster.view.${id}`), owner)
+  localStorage.removeItem(scopedStorageKey(`dinkster.retained.${id}`))
+}
+
+export function retainWorkflow(id: string, closedAt: number): void {
+  localStorage.setItem(scopedStorageKey(`dinkster.retained.${id}`), String(closedAt))
+}
+
+export function retainedWorkflowTime(id: string): number {
+  return Number(localStorage.getItem(scopedStorageKey(`dinkster.retained.${id}`)))
 }
 
 export function workspaceFocus(id?: string): string | null {
