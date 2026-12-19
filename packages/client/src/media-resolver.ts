@@ -174,7 +174,8 @@ const boxType = (bytes: Uint8Array, offset: number): string =>
 const initializationSegment = (bytes: Uint8Array): Uint8Array | undefined => {
   for (let offset = 0; offset + 8 <= bytes.length;) {
     const size = new DataView(bytes.buffer, bytes.byteOffset + offset).getUint32(0)
-    if (size < 8 || offset + size > bytes.length) return undefined
+    if (size < 8) throw new Error('Invalid fragmented MP4 box')
+    if (offset + size > bytes.length) return undefined
     offset += size
     if (boxType(bytes, offset - size) === 'moov') return bytes.slice(0, offset)
   }
@@ -236,7 +237,7 @@ export async function resolveFragmentedVideoSource(
   let closed = false, reader: ReadableStreamDefaultReader<Uint8Array> | undefined
   const dispose = () => {
     if (closed) return
-    closed = true; controller.abort(); void reader?.cancel()
+    closed = true; controller.abort(); void reader?.cancel().catch(() => {})
     options?.signal?.removeEventListener('abort', abort); URL.revokeObjectURL(src)
   }
   const opened = new Promise<void>((resolve, reject) => {
@@ -249,7 +250,8 @@ export async function resolveFragmentedVideoSource(
       if (closed) return
       reader = response.body!.getReader()
       let bytes = 0, tail = new Uint8Array()
-      const initializationBytes: Uint8Array[] = []
+      // The encoder emits only ftyp and a small moov before the first fragment.
+      const prefix = new Uint8Array(64 * 1024)
       let initializationLength = 0
       let buffer: SourceBuffer | undefined
       const append = async (value: Uint8Array) => {
@@ -273,16 +275,20 @@ export async function resolveFragmentedVideoSource(
         tail = next.value.byteLength >= FRAGMENTED_MP4_END.length ? next.value.slice(-FRAGMENTED_MP4_END.length)
           : new Uint8Array([...tail, ...next.value].slice(-FRAGMENTED_MP4_END.length))
         if (buffer !== undefined) { await append(next.value); continue }
-        initializationBytes.push(next.value); initializationLength += next.value.byteLength
-        const joined = new Uint8Array(initializationLength)
-        let offset = 0
-        for (const chunk of initializationBytes) { joined.set(chunk, offset); offset += chunk.byteLength }
-        const initialization = initializationSegment(joined)
-        if (initialization === undefined) continue
+        const previous = initializationLength
+        const part = next.value.subarray(0, prefix.length - previous)
+        prefix.set(part, previous)
+        initializationLength += part.length
+        const initialization = initializationSegment(prefix.subarray(0, initializationLength))
+        if (initialization === undefined) {
+          if (initializationLength === prefix.length) throw new Error('Oversized fragmented MP4 initialization')
+          continue
+        }
         const codec = fragmentedMp4Codec(initialization)
         if (!MediaSource.isTypeSupported(codec)) throw new Error('Fragmented MP4 playback is unsupported')
         buffer = mediaSource.addSourceBuffer(codec)
-        for (const chunk of initializationBytes) await append(chunk)
+        if (previous) await append(prefix.subarray(0, previous))
+        await append(next.value)
       }
       if (buffer === undefined) throw new Error('Fragmented MP4 stream ended before its initialization segment')
       if (!endsFragmentedMp4(tail)) throw new Error('Fragmented MP4 stream ended before its final box')

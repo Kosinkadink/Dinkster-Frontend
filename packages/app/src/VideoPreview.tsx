@@ -226,6 +226,7 @@ export function VideoPreview(props: {
   }
   const releaseFrame = (): void => {
     clearTimeout(scrubTimer)
+    scrubTimer = undefined
     queuedScrub = undefined
     frameRequest?.abort()
     frameRequest = undefined
@@ -274,11 +275,12 @@ export function VideoPreview(props: {
       while (index < ranges.length && ranges.end(index) < target) index++
       if (index === ranges.length || ranges.start(index) > target) return
     }
+    if (video.seeking) return
     if (Math.abs(video.currentTime - target) > 0.001) {
       video.currentTime = target
       return
     }
-    if (video.seeking || video.readyState < 2) return
+    if (video.readyState < 2) return
     setBuffering(false)
     if (playing()) void startPlayback()
   }

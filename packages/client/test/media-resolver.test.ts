@@ -76,7 +76,7 @@ describe('MediaResolver', () => {
       expect(sourceBufferCodec).toBe('video/mp4; codecs="avc1.640028, mp4a.40.2"')
       expect(progress).toHaveBeenCalledTimes(4)
       source.dispose()
-    } finally { vi.unstubAllGlobals() }
+    } finally { vi.unstubAllGlobals(); vi.restoreAllMocks() }
   })
 
   it('omits AAC for a silent fragmented MP4 initialization segment', async () => {
@@ -102,7 +102,7 @@ describe('MediaResolver', () => {
       await new Promise((resolve) => setTimeout(resolve, 0))
       expect(sourceBufferCodec).toBe('video/mp4; codecs="avc1.640028"')
       source.dispose()
-    } finally { vi.unstubAllGlobals() }
+    } finally { vi.unstubAllGlobals(); vi.restoreAllMocks() }
   })
 
   it('reuses an older server plain MP4 response without another request', async () => {
@@ -121,7 +121,7 @@ describe('MediaResolver', () => {
       source.dispose()
       controller.abort()
       expect(fetchFn).toHaveBeenCalledOnce()
-    } finally { vi.unstubAllGlobals() }
+    } finally { vi.unstubAllGlobals(); vi.restoreAllMocks() }
   })
 
   it('sends bounded Range header and truncates multi-megabyte text previews cleanly', async () => {
