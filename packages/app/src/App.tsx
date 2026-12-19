@@ -309,8 +309,8 @@ import {
   moveTabToGroup,
   repairEditorLayout,
   setActiveTab,
-  setGroupTabOrder,
   setGroupMinimap,
+  setGroupTabOrder,
   setSplitRatioAt,
   singleGroupLayout,
   splitGroup,
@@ -3628,11 +3628,15 @@ export function App(props: {
       const tab = paneActiveTab();
       return tab && !isFrozenTab(tab) ? app.backendForTab(tab) : undefined;
     };
+    const [singlePaneMinimap, setSinglePaneMinimap] = createSolidSignal<boolean>();
     const host: EditorHostContext = {
       tabId: () => group().activeTabId,
       focused: () => paneFocused(),
-      minimapVisible: () => group().minimapVisible,
-      setMinimapVisible: (visible) => updateSplitLayout(layout => setGroupMinimap(layout, p.groupId, visible)),
+      minimapVisible: () => group().minimapVisible ?? singlePaneMinimap(),
+      setMinimapVisible: (visible) => {
+        if (managedContext().kind !== "primary") setSinglePaneMinimap(visible);
+        else updateSplitLayout(layout => setGroupMinimap(layout, p.groupId, visible));
+      },
     };
     // Same-kind tab switches retain the editor; no document releases its scene and controls.
     const paneEditorKind = () =>
