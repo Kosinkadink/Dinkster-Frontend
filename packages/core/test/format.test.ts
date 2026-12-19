@@ -41,6 +41,22 @@ describe('golden workflow fixtures', () => {
     expect(JSON.parse(JSON.stringify(result.document))).toEqual(raw)
   })
 
+  it('preserves authored titles, including an old default name, through load and save', () => {
+    for (const title of ['my sampler: draft B', 'ModelMergeSimple', '']) {
+      const raw = structuredClone(loadFixture('minimal')) as {
+        graphs: Record<string, { nodes: Record<string, Record<string, unknown>> }>
+      }
+      raw.graphs['g0']!.nodes['n0']!['title'] = title
+      const first = loadDocument(raw)
+      expect(errorsOf(first.diagnostics)).toEqual([])
+      const saved = JSON.parse(JSON.stringify(first.document))
+      expect(saved).toEqual(raw)
+      const reopened = loadDocument(saved)
+      expect(reopened.document!.graphs['g0']!.nodes['n0']!.title).toBe(title)
+      expect(reopened.document!.graphs['g0']!.nodes['n1']!.title).toBeUndefined()
+    }
+  })
+
   it('round-trips widget output boundary bindings without legacy port canonicalization', () => {
     const raw = structuredClone(loadFixture('subgraph')) as Record<string, unknown>
     const graph = (raw['graphs'] as Record<string, Record<string, unknown>>)['g1']!
