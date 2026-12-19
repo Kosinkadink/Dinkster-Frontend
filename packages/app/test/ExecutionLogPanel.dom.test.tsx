@@ -7,6 +7,7 @@ import { render } from 'solid-js/web'
 import { createSignal } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ExecutionLogPanel, executionLogRows } from '../src/ExecutionLogPanel.js'
+import { executionMessages } from '../src/execution-log.js'
 import { LogPanel } from '../src/LogPanel.js'
 
 describe('Log scope', () => {
@@ -158,6 +159,42 @@ afterEach(() => {
 })
 
 describe('executionLogRows', () => {
+  it('replaces each operation with its own result at completion time, including after replay', () => {
+    const store = new ExecutionStore()
+    const connection = asConnectionId('local')
+    const ref = { connection, prompt: asPromptId('job') }
+    const normalizer = new DinksterNormalizer(connection)
+    const send = (seq: number, data: Record<string, unknown>, event = 'log') => {
+      for (const item of normalizer.normalize({ type: 'node_event', jobId: 'job', nodeId: 'node', event, seq, data })) store.apply(item)
+    }
+    const sample = { level: 'info', operationId: 's', operationKind: 'sampling', operationState: 'running', message: 'Start', ts: 10 }
+    const load = { ...sample, operationId: 'l', operationKind: 'loading' }
+    send(1, sample)
+    send(2, load)
+    send(3, { step: 3, total: 8, text: 'Sampling' }, 'progress')
+    const current = () => store.get(ref)!
+    expect(executionMessages(current()).logs.map((line) => line.message)).toEqual(['Sampling, step 3 of 8', 'Start'])
+    expect(executionLogRows(current())).toHaveLength(2)
+    expect(executionLogRows({ ...current(), status: 'cancelled', endedAt: 42_000 }).map((row) => row.message))
+      .toEqual(['Stopped at step 3 of 8', 'Start (no completion reported)'])
+    send(4, { ...sample, level: 'warning', message: 'Check', ts: 12 })
+    send(5, { ...load, message: 'Loaded', operationState: 'completed', ts: 16 })
+    send(7, { ...sample, message: '8 steps, 37s', operationState: 'completed', ts: 47 })
+    send(1, sample)
+    send(6, { step: 8, total: 8 }, 'progress')
+    send(8, { ...sample, operationId: 'retry', ts: 50 })
+    expect(executionLogRows(current()).map((row) => [row.message, row.timestamp])).toEqual([
+      ['8 steps, 37s', 47_000], ['Loaded', 16_000], ['Check', 12_000], ['Start', 50_000],
+    ])
+    send(9, { step: 1, total: 5, text: 'Retry' }, 'progress')
+    send(6, { step: 8, total: 8 }, 'progress')
+    expect(executionLogRows(current()).at(-1)?.progress).toMatchObject({ step: 1, total: 5 })
+    send(10, { ...sample, operationId: 'newer', ts: 51 })
+    send(11, { step: 2, total: 6, text: 'Sampling' }, 'progress')
+    send(12, { ...sample, operationId: 'retry', operationState: 'completed', message: 'Done', ts: 52 })
+    expect(executionMessages(current()).logs.slice(-2).map((line) => line.message)).toEqual(['Done', 'Sampling, step 2 of 6'])
+    expect(executionLogRows(current()).at(-1)?.progress).toMatchObject({ step: 2, total: 6 })
+  })
 
   it('keeps thirty wire console rewrites in one literal ordinary row without consuming more records', async () => {
     const store = new ExecutionStore()
@@ -246,6 +283,7 @@ describe('ExecutionLogPanel', () => {
     expect(rowsOf(root)).toHaveLength(2)
     expect(rowsOf(root)[0]!.textContent).toContain('Sampling, step 4 of 13')
     expect(rowsOf(root)[0]!.textContent).toContain('3.0 steps per s')
+    expect(rowsOf(root)[0]!.textContent).toContain('about 3s left')
     expect(rowsOf(root)[1]!.textContent).toContain('A later message')
     const progressRow = rowsOf(root)[0]
     setActive({ ...active(), progressReports: {
@@ -253,7 +291,13 @@ describe('ExecutionLogPanel', () => {
     } })
     await flush()
     expect(rowsOf(root)[0]!.querySelector('.dinkster-log-message')!.textContent!.match(/Loading/g)).toHaveLength(1)
+    expect(rowsOf(root)[0]!.textContent).not.toContain('left')
     expect(root.querySelector('[role="progressbar"]')).toBeNull()
+    setActive({ ...active(), progressReports: {
+      sampler: { step: 1, total: 8, startedAt: 1000, updatedAt: 1000, initialStep: 1 },
+    } })
+    await flush()
+    expect(rowsOf(root)[0]!.textContent).not.toContain('left')
     setActive({ ...active(), progressReports: {
       sampler: { step: 7, total: 13, startedAt: 1000, updatedAt: 8000, initialStep: 1 },
     } })
@@ -262,6 +306,7 @@ describe('ExecutionLogPanel', () => {
     expect(rowsOf(root)[0]).toBe(progressRow)
     expect(rowsOf(root)[0]!.textContent).toContain('Step 7 of 13')
     expect(rowsOf(root)[0]!.textContent).toContain('1.2 s per step')
+    expect(rowsOf(root)[0]!.textContent).toContain('about 7s left')
     expect(rowsOf(root)[0]!.querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow')).toBe(String(7 / 13))
     root.querySelector<HTMLButtonElement>('[data-testid="execution-log-level-warning"]')!.click()
     await flush()
@@ -272,6 +317,7 @@ describe('ExecutionLogPanel', () => {
     } })
     await flush()
     expect(rowsOf(root)[0]!.textContent).toContain('13 steps, 11s')
+    expect(rowsOf(root)[0]!.textContent).not.toContain('left')
     expect(rowsOf(root)[0]!.textContent).not.toContain('Final')
     expect(root.querySelector('[role="progressbar"]')).toBeNull()
     setActive({ ...active(), status: 'cancelled', endedAt: 7000, nodes: { sampler: { state: 'skipped' } }, progressReports: {
@@ -280,6 +326,7 @@ describe('ExecutionLogPanel', () => {
     } })
     await flush()
     expect(rowsOf(root)[0]!.textContent).toContain('Stopped at step 5 of 13')
+    expect(rowsOf(root)[0]!.textContent).not.toContain('left')
     expect(rowsOf(root)[0]!.textContent).not.toContain('Waiting')
     expect(rowsOf(root)[2]!.textContent).toContain('Stopped at step 0')
     expect(root.querySelector('[role="progressbar"]')).toBeNull()

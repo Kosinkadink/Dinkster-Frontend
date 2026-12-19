@@ -115,6 +115,7 @@ import {
 } from './node-previews.js'
 import type { NodeProblemLine, NodeProblemMap } from './problem-display.js'
 import { appDiagnostic } from './locale.js'
+import { executionMessages } from './execution-log.js'
 import { anyKindPreviewInput, anyKindPreviewOutput, estimatedValuePreview, heldRegionsPreview, waitingValuePreview } from './value-preview.js'
 import { problemBoxRows, runtimeProblemBoxLines } from './problem-box.js'
 import type { ExecutedImage, ExecutedImageBatch } from './executed-image-inventory.js'
@@ -1059,7 +1060,7 @@ export function deriveSceneOverlays(args: {
   }
   const runLogsByNode = new Map<string, ExecutionLogEntry[]>()
   if (exec !== undefined) {
-    for (const entry of exec.logs) {
+    for (const entry of executionMessages(exec).logs) {
       if (entry.runtimeNodeId === undefined || (entry.level === 'info' && entry.logOnly === true)) continue
       const sceneNodeId = sceneNodeOfRuntime.get(entry.runtimeNodeId)
       if (sceneNodeId === undefined) continue
