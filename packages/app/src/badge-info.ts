@@ -12,6 +12,7 @@ import {
   resolveDeprecationPointer,
   subgraphDefIdOf,
   type NodeSchema,
+  type MessageParams,
   type ResolvedDeprecationPointer,
   type ReplacementScanItem,
   type WorkflowDocument,
@@ -45,6 +46,7 @@ export interface DeprecationBadgeInfo {
   readonly name: string
   readonly targetName?: string
   readonly pointerName?: string
+  readonly unresolved: boolean
   readonly item?: ReplacementScanItem
   readonly deprecation: NodeSchema['deprecation']
   /** Name-only successor pointer, resolved transitively (display guidance). */
@@ -71,11 +73,23 @@ export function deprecationBadgeInfo(args: {
     type,
     name: node.title || schema?.displayName || type,
     ...(args.item === undefined ? {} : { targetName: resolve?.(args.item.terminalType)?.displayName ?? args.item.terminalType }),
-    ...(pointer === undefined ? {} : { pointerName: resolve?.(pointer.terminal)?.displayName ?? pointer.terminal }),
+    unresolved: args.item?.status === 'cycle' || pointer?.status === 'cycle',
+    ...(pointer === undefined || pointer.status === 'cycle' ? {} : { pointerName: resolve?.(pointer.terminal)?.displayName ?? pointer.terminal }),
     ...(args.item === undefined ? {} : { item: args.item }),
     deprecation: schema?.deprecation,
     // Name-only successor pointer, resolved transitively (A -> B -> C
     // shows C). Display guidance only, never an executable mapping.
     pointer,
   }
+}
+
+export function replacementGuidance(
+  info: DeprecationBadgeInfo,
+  message: (key: string, params?: MessageParams) => string,
+): string {
+  if (info.unresolved) return message('conversion.unresolved')
+  if (!info.pointerName) return message('conversion.noReplacement')
+  return message(info.pointer?.status === 'dangling' ? 'conversion.notInstalled' : 'conversion.manual', {
+    name: info.pointerName,
+  })
 }

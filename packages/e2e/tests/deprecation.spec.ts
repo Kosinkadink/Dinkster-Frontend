@@ -20,13 +20,16 @@ test('review-mode native deprecation badges show guidance without an executable 
   await page.route('/api/nodes*', (route) => route.fulfill({ json: {
     schemaVersion: 1, epoch: 1, dinkster: { version: 'deprecation-fixture', schemaWire: 2 },
     nodes: {
-      AuthoredNode: { displayName: 'Old blur', deprecation: { message: 'Use Current blur for new workflows', since: '2.0', replacement: 'CurrentNode' }, body: [] },
+      AuthoredNode: { displayName: 'Old blur', deprecation: { message: 'Use Current blur for new workflows', since: '2.0', replacement: 'Blur0' }, body: [] },
+      ...Object.fromEntries(Array.from({ length: 8 }, (_, i) => [`Blur${i}`, {
+        deprecation: { message: 'Old blur', replacement: i === 7 ? 'CurrentNode' : `Blur${i + 1}` }, body: [],
+      }])),
       CurrentNode: { displayName: 'Current blur', body: [] },
       NoSuccessor: { displayName: 'Old light', deprecation: { message: 'This node is deprecated' }, body: [] },
     },
   } }))
   await page.goto('/')
-  await waitForWorkspaceReady(page, 3)
+  await waitForWorkspaceReady(page, 11)
   await page.evaluate(() => window.__dinksterTest!.app.settings.set('execution.reviewUpgrades', true))
   expect(await page.evaluate(async () => (await window.__dinksterTest!.app.openDocument({
     nodes: [{ id: 1, type: 'AuthoredNode', pos: [120, 120] }, { id: 2, type: 'NoSuccessor', pos: [450, 120] }], links: [],
@@ -46,6 +49,10 @@ test('review-mode native deprecation badges show guidance without an executable 
   ]) {
     await page.keyboard.press('Escape')
     const point = await badgePoint(page, id!)
+    if (id === 'n1') {
+      await page.mouse.move(point.x, point.y)
+      await expect(page.getByTestId('app-tooltip')).toContainText(text!)
+    }
     await page.mouse.click(point.x, point.y)
     const popover = page.getByTestId('badge-popover')
     await expect(popover).toBeVisible()

@@ -2615,18 +2615,27 @@ describe('replacement chains', () => {
     expect(store.doc.graphs.g0!.nodes.a!.type).toBe('ChainB')
   })
 
-  it('a cycle stops before re-migrating to a visited type', () => {
-    const ruleBA: ReplacementRule = {
-      from: 'ChainB',
-      cases: [{ to: 'ChainA', inputs: { x: { kind: 'value', input: 'y' } } }],
-    }
-    const d = doc({ g0: graph({ id: 'g0', nodes: { a: node('a', 'ChainA', { x: 1 }) } }) })
-    const items = scanReplacements(d, registryWith(ruleAB, ruleBA), chainResolve)
-    const item = items[0]!
-    expect(item.status).toBe('cycle')
-    expect(item.hops).toHaveLength(1)
-    expect(item.terminalType).toBe('ChainB')
-    expect(item.safe).toBe(false)
+  it.each([8, 9, 128])('applies all %i steps atomically but refuses a late cycle', (length) => {
+    const schemas = Array.from({ length: length + 1 }, (_, i) => schemaOf(`Step${i}`, [widgetInput(`v${i}`, 0)]))
+    const resolve = (type: string) => schemas.find((schema) => schema.type === type)
+    const step = (i: number, to: number): ReplacementRule => ({
+      from: `Step${i}`, cases: [{ to: `Step${to}`, inputs: { [`v${to}`]: { kind: 'value', input: `v${i}` } } }],
+    })
+    const registry = registryWith(...Array.from({ length }, (_, i) => step(i, i + 1)))
+    const d = doc({ g0: graph({ id: 'g0', nodes: { a: node('a', 'Step0', { v0: 37 }) } }) })
+    const items = scanReplacements(d, registry, resolve)
+    expect(items[0]).toMatchObject({ status: 'terminal', safe: true, terminalType: `Step${length}` })
+    const store = new DocumentStore(d, coreCommandRegistry())
+    expect(store.dispatch(replacementInvocation(items, d, resolve)!).ok).toBe(true)
+    expect(store.doc.graphs.g0!.nodes.a!.values).toEqual({ [`v${length}`]: 37 })
+    store.undo()
+    expect(store.doc.graphs.g0!.nodes.a).toEqual(d.graphs.g0!.nodes.a)
+
+    expect(registry.register('core', step(length, 2))).toEqual([])
+    const cycle = scanReplacements(d, registry, resolve)
+    expect(cycle[0]).toMatchObject({ status: 'cycle', safe: false, terminalType: `Step${length}` })
+    expect(cycle[0]!.hops).toHaveLength(length)
+    expect(replacementInvocation(cycle, d, resolve)).toBeUndefined()
   })
 
 })

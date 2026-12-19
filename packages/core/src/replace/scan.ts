@@ -12,7 +12,7 @@
  * therefore a chain of one or more hops ending 'terminal' (no rule migrates
  * the final type), or stopped early: 'blocked' (a later hop failed to plan
  * - the planned prefix survives for review), 'cycle' (a hop would revisit a
- * type), or 'depth' (runaway chain).
+ * type). Each step must visit a new type or consume a one-shot migration.
  *
  * A scan item is `safe` when the chain is terminal and EVERY hop planned
  * with no warning or error. Informational migration archives remain safe.
@@ -282,9 +282,6 @@ export async function resolveSchemasWithReplacementRules(
 // Document scan
 // ---------------------------------------------------------------------------
 
-/** A rule may chain this many hops before the scan calls it runaway. */
-export const REPLACEMENT_CHAIN_LIMIT = 8
-
 /** One planned migration step: rule matched, plan computed, zero errors. */
 export interface ReplacementChainHop {
   readonly rule: ReplacementRule
@@ -300,8 +297,6 @@ export type ReplacementChainStatus =
   | 'blocked'
   /** The next hop would revisit an already-visited type. */
   | 'cycle'
-  /** REPLACEMENT_CHAIN_LIMIT hops planned and rules still apply. */
-  | 'depth'
 
 export interface ReplacementScanItem {
   readonly graphId: string
@@ -355,10 +350,6 @@ function planChain(
     const rules = (hops.length === 0 ? initialRules : registry.rulesFor(currentType))
       .filter((rule) => !appliedSameTypeMigrations.has(rule))
     if (rules.length === 0) break
-    if (hops.length >= REPLACEMENT_CHAIN_LIMIT) {
-      status = 'depth'
-      break
-    }
     const failures: Diagnostic[] = []
     let hop: ReplacementChainHop | undefined
     for (const rule of rules) {
@@ -428,7 +419,7 @@ function planChain(
     }
     const nextScratch = tx.result().doc
     if (sameTypeMigration) {
-      const repeated = planReplacement(nextScratch, graphId, nodeId, hop.rule, resolve)
+      const repeated = planReplacement(nextScratch, graphId, nodeId, hop.rule, resolve, schemas)
       if (repeated.plan !== undefined) {
         status = 'blocked'
         diagnostics.push({

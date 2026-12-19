@@ -54,7 +54,7 @@ export function workflowReplacements(input: WorkflowReplacementsInput): Workflow
   while (pending.size > 0) {
     const candidates = scanReplacements(document, registry, resolve, input.schemas.values())
       .filter(item => pending.has(JSON.stringify([item.graphId, item.nodeId])))
-    const scanned = candidates.filter(item => item.hops.length > 0 && (!input.safeOnly || item.safe))
+    const scanned = candidates.filter(item => item.status !== 'cycle' && item.hops.length > 0 && (!input.safeOnly || item.safe))
     if (input.safeOnly && !scanned.length) {
       for (const item of candidates) diagnostics.push(...item.diagnostics, diag('error', 'schema', 'replace.review',
         t('diagnostic.savedReplacement', { type: item.sourceType, path: `${item.graphId}/${item.nodeId}` }),

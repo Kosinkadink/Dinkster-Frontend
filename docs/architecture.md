@@ -252,8 +252,9 @@ The Settings > Execution > **Review upgrades** switch opts out of automatic migr
 for subsequently opened documents. Only this mode shows deprecation badges
 with each migration hop's author note, plan diagnostics and an Apply
 Replacement control. Successor pointers
-resolve transitively through `resolveDeprecationPointer`; cycles, dangling
-targets and runaway depth produce explicit statuses rather than loops. Pointers
+resolve transitively through `resolveDeprecationPointer`; cycles and dangling
+targets have distinct statuses. Conversion follows each type once, except for
+one-shot migrations within a type. Cyclic plans cannot be applied. Pointers
 never authorize a graph edit.
 
 Search visibility is separate from validity. `searchVisibility` accepts

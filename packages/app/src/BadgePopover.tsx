@@ -14,7 +14,7 @@ import { ProductScrollbar, productGeometry } from '@dinkster/ui'
 import { For, Show } from 'solid-js'
 import type { NodeBadge } from '@dinkster/canvas'
 import Check from 'lucide-solid/icons/check'
-import type { DeprecationBadgeInfo, SubgraphBadgeInfo } from './badge-info.js'
+import { replacementGuidance, type DeprecationBadgeInfo, type SubgraphBadgeInfo } from './badge-info.js'
 import type { NodeProblemKind } from './problem-display.js'
 import { ProductEmptyState } from './ProductSurfaces.js'
 import { ProductButton } from './ProductControls.js'
@@ -89,10 +89,10 @@ export function BadgePopover(props: {
           {(info) => (
             <>
               <div class="badge-popover-title">{info().name}</div>
-              <Show when={props.anchor.badge.id === 'core.deprecated'}>
+              <Show when={props.anchor.badge.id === 'core.deprecated' && !info().unresolved}>
                 <p class="badge-popover-line">{message('conversion.retiring')}</p>
               </Show>
-              <Show when={props.anchor.badge.id === 'core.deprecated' && info().deprecation}>
+              <Show when={props.anchor.badge.id === 'core.deprecated' && !info().unresolved && info().deprecation}>
                 {(dep) => (
                   <p class="badge-popover-line" data-testid="badge-deprecation-message">
                     {dep().message}
@@ -100,7 +100,7 @@ export function BadgePopover(props: {
                   </p>
                 )}
               </Show>
-              <Show when={info().item}>{(item) => (
+              <Show when={info().item?.status !== 'cycle' && info().item}>{(item) => (
                 <>
                   <Show when={item().hops.length > 0}>
                     <p class="badge-popover-line" data-testid="badge-replace-target">
@@ -121,16 +121,7 @@ export function BadgePopover(props: {
               )}</Show>
               <Show when={props.anchor.badge.id === 'core.deprecated'}>
                 <p class="badge-popover-line" data-testid="badge-replace-pointer">
-                  <Show when={info().pointer} fallback={message('conversion.noReplacement')}>{(pointer) =>
-                    <Show when={pointer().status === 'ok' || pointer().status === 'dangling'} fallback={<>
-                      {message(pointer().path.length > 1 ? 'badge.successorVia' : 'badge.successor', {
-                        name: pointer().terminal,
-                        path: pointer().path.slice(0, -1).join(' -> '),
-                      })}
-                    </>}>
-                      {message(pointer().status === 'dangling' ? 'conversion.notInstalled' : 'conversion.manual', { name: info().pointerName! })}
-                    </Show>
-                  }</Show>
+                  {replacementGuidance(info(), message)}
                 </p>
               </Show>
             </>
