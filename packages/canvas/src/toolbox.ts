@@ -49,9 +49,10 @@ export interface PartialExecutionAvailability {
   readonly fromOnwards?: string
 }
 
-/** Partial actions in semantic before -> between -> after order. */
+/** Partial actions in semantic before -> eligible range -> after order. */
 export function partialExecutionButtons(
   availability: PartialExecutionAvailability,
+  betweenEligible: boolean,
 ): readonly ToolboxButton[] {
   const button = (id: string, icon: NonNullable<ToolboxButton['icon']>, label: string, reason: string | undefined): ToolboxButton => ({
     id,
@@ -61,7 +62,7 @@ export function partialExecutionButtons(
   })
   return [
     button('core.queueUpToHere', 'play-to', t('canvas.hover.toolbox.upTo'), availability.upTo),
-    button('core.queueBetween', 'play-between', t('canvas.hover.toolbox.between'), availability.between),
+    ...(betweenEligible ? [button('core.queueBetween', 'play-between', t('canvas.hover.toolbox.between'), availability.between)] : []),
     button('core.queueFromHere', 'play-from', t('canvas.hover.toolbox.from'), availability.fromOnwards),
   ]
 }

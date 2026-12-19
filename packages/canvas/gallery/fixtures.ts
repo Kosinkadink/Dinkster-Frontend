@@ -1437,9 +1437,7 @@ export function createCanvasGalleryFixture(
     fixture.overlay = { selection: new Set([`${badges[0]!.id}: ${badges[0]!.glyph}`]) }
     // The rows CanvasHost builds for one ordinary node in the root graph.
     fixture.toolbox = [
-      partialExecutionButtons({
-        between: 'requires a contiguous multi-node selection',
-      }).map(toolboxButton),
+      partialExecutionButtons({}, false).map(toolboxButton),
       [
         toolboxButton({ id: 'core.delete', icon: 'trash-2', label: 'Delete' }),
         toolboxSeparator(),
