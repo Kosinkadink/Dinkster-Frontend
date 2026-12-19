@@ -524,6 +524,31 @@ it.each([
   expect(timing.textContent).toBe('0:00 / 1:05')
 })
 
+it('scrubs locally and resolves only the latest exact picture after a burst', async () => {
+  vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {})
+  vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:final')
+  vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+  const first = deferred<RenditionResult>()
+  const request = vi.fn<VideoInspection['request']>().mockReturnValueOnce(first.promise).mockResolvedValue({
+    available: true, bytes: new ArrayBuffer(1), mime: 'image/png', fingerprint: 'last', kind: 'frame', frameIndex: 7, frameTime: 0.28,
+  })
+  const { root } = mount({ index: 0, count: 1, duration: 2, canSelectFrame: true, request,
+    select: async () => { throw new Error('No second video') } })
+  const slider = root.querySelector<HTMLElement>('[aria-label="Video position"]')!
+  const advance = () => slider.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageUp', bubbles: true }))
+  advance()
+  await vi.waitFor(() => expect(request).toHaveBeenCalledOnce())
+  advance()
+  advance()
+  expect(root.querySelector('video')!.currentTime).toBeCloseTo(0.3)
+  expect(request).toHaveBeenCalledOnce()
+  first.resolve({ available: true, bytes: new ArrayBuffer(1), mime: 'image/png', fingerprint: 'old', kind: 'frame', frameIndex: 2, frameTime: 0.08 })
+  await vi.waitFor(() => expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toBe('frame 8'))
+  expect(request.mock.calls.map(([, options]) => options.frame)).toEqual(['0.1s', '0.3s'])
+  expect(URL.createObjectURL).toHaveBeenCalledOnce()
+  expect(root.querySelector('video')!.currentTime).toBe(0.28)
+})
+
 it('steps a picked file by its frame rate when the engine offers no frame pictures', async () => {
   vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {})
   const request = vi.fn(async (): Promise<RenditionResult> => ({ available: false, status: 406, reason: 'unadvertised-rendition', error: 'none' }))

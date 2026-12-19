@@ -45,6 +45,8 @@ export function VideoPreview(props: {
   let presentationRequest: number | undefined
   let focused = false
   let frameRequest: AbortController | undefined
+  let scrubTimer: ReturnType<typeof setTimeout> | undefined
+  let queuedScrub: (() => void) | undefined
   let thumbsRequest: AbortController | undefined
   let selectionRequest: AbortController | undefined
   let selection = 0
@@ -203,12 +205,18 @@ export function VideoPreview(props: {
   const retainedPlayback = createMemo(() => props.playback)
   const autoplay = createMemo(() => props.autoplay ?? preferences().autoplay)
   const muted = () => props.overview === true || preferences().muted
-  const releaseFrame = (): void => {
-    frameRequest?.abort()
-    setFramePending(false)
+  const clearFrame = (): void => {
     if (frame()) URL.revokeObjectURL(frame()!)
     setFrame(undefined)
     setIndexedFrame(undefined)
+  }
+  const releaseFrame = (): void => {
+    clearTimeout(scrubTimer)
+    queuedScrub = undefined
+    frameRequest?.abort()
+    frameRequest = undefined
+    setFramePending(false)
+    clearFrame()
   }
   const releaseThumbs = (): void => {
     thumbsRequest?.abort()
@@ -339,11 +347,14 @@ export function VideoPreview(props: {
     if (autoplay && canPlay()) void play()
     else video?.pause()
   }))
-  const seek = async (selector: number | `${number}s`, delta = 0): Promise<void> => {
+  const flushScrub = (): void => {
+    if (!frameRequest && scrubTimer === undefined) queuedScrub?.()
+  }
+  const seek = (selector: number | `${number}s`, delta = 0): void => {
     if (busy() || unavailable()) return
     setInspecting(true)
     video?.pause()
-    releaseFrame()
+    clearFrame()
     setColor(playbackColor())
     if (typeof selector === 'string') {
       const time = Number(selector.slice(0, -1))
@@ -356,18 +367,30 @@ export function VideoPreview(props: {
     if (!source?.canSelectFrame) {
       return
     }
-    frameRequest?.abort()
+    setFramePending(true)
+    if (typeof selector === 'string' && !delta) {
+      // Native seeking tracks the drag. Aborting HTTP does not stop a decoder already running.
+      clearTimeout(scrubTimer)
+      queuedScrub = () => { void requestFrame(source, selector, delta) }
+      scrubTimer = setTimeout(() => {
+        scrubTimer = undefined
+        flushScrub()
+      }, 120)
+    } else void requestFrame(source, selector, delta)
+  }
+  const requestFrame = async (source: VideoInspection, selector: number | `${number}s`, delta: number): Promise<void> => {
+    queuedScrub = undefined
     const controller = new AbortController()
     frameRequest = controller
-    setFramePending(true)
+    const obsolete = () => controller.signal.aborted || queuedScrub !== undefined
     try {
       let result = await source.request('frame', { frame: selector, signal: controller.signal })
-      if (controller.signal.aborted) return
+      if (obsolete()) return
       if (delta !== 0 && result.available && result.frameIndex !== undefined) {
         const next = Math.max(0, Math.min(result.frameIndex + delta, lastFrame()))
         if (next !== result.frameIndex) result = await source.request('frame', { frame: next, signal: controller.signal })
       }
-      if (controller.signal.aborted) return
+      if (obsolete()) return
       if (!result.available || result.mime !== 'image/png' || result.frameIndex === undefined || result.frameTime === undefined) {
         setError('frame')
         return
@@ -383,9 +406,13 @@ export function VideoPreview(props: {
       setColor(result.colorTransform)
       setError(undefined)
     } catch {
-      if (!controller.signal.aborted) setError('frame')
+      if (!obsolete()) setError('frame')
     } finally {
-      if (frameRequest === controller) setFramePending(false)
+      if (frameRequest === controller) {
+        frameRequest = undefined
+        if (!queuedScrub) setFramePending(false)
+        else flushScrub()
+      }
     }
   }
   const step = (delta: number): void => {
@@ -408,10 +435,10 @@ export function VideoPreview(props: {
     if (current === undefined) {
       const time = presentedTime ?? video?.currentTime ?? position()
       if (delta < 0 ? time <= 0 : total() > 0 && time >= total()) return
-      void seek(`${time}s`, delta)
+      seek(`${time}s`, delta)
     } else {
       const index = Math.max(0, Math.min(current + delta, lastFrame()))
-      if (index !== current) void seek(index)
+      if (index !== current) seek(index)
     }
   }
   createEffect(() => { if (total() > 0) props.onDuration?.(total()) })
@@ -627,7 +654,7 @@ export function VideoPreview(props: {
       </div>
       <div class="video-preview-controls">
         <ProductSlider ariaLabel={message('videoPreview.position')} min={0} max={total()} step={0.01} repeatBoundaryInput
-          value={position()} disabled={busy() || total() <= 0} onInput={(value) => { void seek(`${value}s`) }} />
+          value={position()} disabled={busy() || total() <= 0} onInput={(value) => seek(`${value}s`)} />
         <VideoControls playing={playing()} disabled={!canPlay() || busy()}
           time={inspecting() && shownFrame() !== undefined ? frameReadout(shownFrame()!) : `${formatMediaClock(position(), total())} / ${formatMediaClock(total(), total())}`}
           onPlayPause={() => { if (playing()) video?.pause(); else void play() }}
