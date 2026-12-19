@@ -613,7 +613,10 @@ export function ResultStrip(props: {
     const left = (props.compared?.b ?? props.shown) * pitch
     const width = scroller.clientWidth
     if (drag !== undefined || width <= 0 || (left >= scroller.scrollLeft && left + pitch - gap <= scroller.scrollLeft + width)) return
-    scroller.scrollLeft = left - (width - pitch) / 2
+    // Advance by one tile during playback so the next picture is already mounted.
+    scroller.scrollLeft = props.compact
+      ? left < scroller.scrollLeft ? left : left + pitch - gap - width
+      : left - (width - pitch) / 2
     measure()
   })
   const indexes = createMemo(() => {

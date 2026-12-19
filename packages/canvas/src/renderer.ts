@@ -2617,6 +2617,22 @@ export class CanvasRenderer {
     const after = regionSignature(previews)
     const beforeStripped = Object.fromEntries(Object.entries(this.previews).map(([id, p]) => [id, stripPreviewCallbacks(p)]))
     const afterStripped = Object.fromEntries(Object.entries(previews).map(([id, p]) => [id, stripPreviewCallbacks(p)]))
+    // The host owns the pager and caption. Paging an equal-sized image changes only its fitted pixels.
+    if (before === after) for (const node of this.scene.nodes) {
+      const id = node.id
+      const old = this.previews[id], next = previews[id]
+      const rect = node.layout.preview
+      if (!old?.image || !next?.image || old.index === next.index || !old.captionControls || !next.captionControls ||
+          this.previewHeadingControls[id] === undefined || old.width !== next.width || old.height !== next.height ||
+          old.savedCaptionHeight !== next.savedCaptionHeight || old.statusCaption !== next.statusCaption ||
+          !rect || rect.compact || node.layout.minimized || node.frame || this.folds.size) continue
+      const box = containRect(splitPreviewRect(rect, this.tokens.previewCaptionHeight, next.savedCaptionHeight).media, next)
+      const minX = node.x + box.x, minY = node.y + box.y
+      this.invalidateGraphBounds({ minX, minY, maxX: minX + box.width, maxY: minY + box.height })
+      delete beforeStripped[id]
+      delete afterStripped[id]
+      this.requestRender()
+    }
     this.updateNodePaint(beforeStripped, afterStripped, () => {
       this.previews = previews
       if (before !== after) {
