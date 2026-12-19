@@ -683,9 +683,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
       exec.artifact.connection === exec.ref.connection
       ? liveExactnessFor(liveArtifact, exec.artifact)
       : undefined
-    const values = exec !== undefined && exec.status !== 'queued' && exec.status !== 'running'
-      ? props.app.valuesForExecution(exec.ref)
-      : undefined
+    const values = exec && props.app.valuesForExecution(exec.ref)
     const mappings = new Map<string, ReturnType<typeof previewRuntimeMapping>>()
     return previewCandidates().map((row): RenderedPreviewRow => {
       if (row.kind === 'stale') return row
