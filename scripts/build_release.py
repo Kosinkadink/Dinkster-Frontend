@@ -62,6 +62,7 @@ def build(
     ).strip()
     manifest = {
         "format": "dinkster.frontend/1",
+        "workflowVersion": version,
         "version": version,
         "repository": "Kosinkadink/Dinkster-Frontend",
         "commit": commit,

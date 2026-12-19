@@ -17,13 +17,16 @@ def build(output: Path, dev: bool) -> Path:
     ]))
     if not (runtime + ".").startswith((root / ".nvmrc").read_text().strip() + "."):
         raise ValueError("Use the Node version in .nvmrc")
-    platform = {"linux-x64": "linux_x86_64", "win32-x64": "win_amd64",
+    platform = {"linux-x64": "manylinux_2_28_x86_64", "win32-x64": "win_amd64",
                 "darwin-arm64": "macosx_13_0_arm64"}[target]
     tag = f"py3-none-{platform}"
     wheel = output / f"dinkster_workflow-{version}-{tag}.whl"
     metadata = f"dinkster_workflow-{version}.dist-info"
     name = "workflow.exe" if target == "win32-x64" else "workflow"
     license_dir = Path(node).parent if target == "win32-x64" else Path(node).parent.parent
+    license_file = license_dir / "LICENSE"
+    if not license_file.exists() and target == "win32-x64":
+        license_file = license_dir / "LICENSE.txt"
     with tempfile.TemporaryDirectory() as scratch:
         main = Path(scratch) / "workflow.cjs"
         binary = Path(scratch) / name
@@ -39,7 +42,7 @@ def build(output: Path, dev: bool) -> Path:
         executable = f"dinkster_workflow/{name}"
         write_wheel(wheel, metadata, {
             executable: binary.read_bytes(),
-            f"{metadata}/licenses/Node.txt": (license_dir / "LICENSE").read_bytes(),
+            f"{metadata}/licenses/Node.txt": license_file.read_bytes(),
             f"{metadata}/licenses/Dinkster.txt": (root / "LICENSE").read_bytes(),
             f"{metadata}/METADATA": (f"Metadata-Version: 2.1\nName: dinkster-workflow\nVersion: {version}\n").encode(),
             f"{metadata}/WHEEL": (f"Wheel-Version: 1.0\nGenerator: dinkster-frontend\nRoot-Is-Purelib: false\nTag: {tag}\n").encode(),

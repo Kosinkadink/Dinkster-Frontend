@@ -1,24 +1,51 @@
 import {
   CORE_VIRTUAL_NODE_KINDS, coreCommandRegistry, createTransactionBuilder, diag, diagnosticBlocksExecution,
-  loadDocument, resolvePreviewPolicy, resolveSchemasWithReplacementRules, t,
+  attachReplacementRules, detectFormat, documentNeedsReplacementRules, importLitegraph, loadDocument,
+  resolvePreviewPolicy, t, type JsonObject,
   type CompileResult, type Diagnostic, type ExecutionScope, type Json, type LookupAnswerState,
 } from '@dinkster/core'
 import { ExecutionRequestError, RequestFailure, type DinksterConnection, type LookupCall } from '@dinkster/client'
 import { load3dKind, webcamKind } from '@dinkster/widgets'
 import { fileFactAnswer } from './file-fact-answer.js'
+import { importTranslations } from './import-translations.js'
 import { workflowReplacements } from './workflow-replacements.js'
 import { prepareWorkflow, queueCaptureTargets, virtualResolver, workflowCompileInput } from './workflow-preparation.js'
 
 export async function prepareSavedWorkflow(connection: DinksterConnection, raw: unknown, scope: ExecutionScope): Promise<CompileResult> {
-  const loaded = loadDocument(raw)
-  let document = loaded.document
-  const diagnostics: Diagnostic[] = [...loaded.diagnostics]
-  if (!document) return { ok: false, diagnostics }
+  const format = detectFormat(raw)
+  const legacy = format === 'litegraph-workflow' || format === 'comfy-api-prompt'
+  if (format === 'unknown' || (format === 'dinkster-workflow' && Array.isArray((raw as JsonObject).nodes) && 'links' in (raw as JsonObject))) {
+    return { ok: false, diagnostics: [diag('error', 'import', 'workflow.format', t('diagnostic.savedFormat'))] }
+  }
+  const native = legacy ? undefined : loadDocument(raw)
+  if (native && !native.document) return { ok: false, diagnostics: native.diagnostics }
   const registry = await connection.fetchSchemas()
-  const rules = await resolveSchemasWithReplacementRules(document, registry.schemas, registry.replacements,
-    hash => connection.fetchReplacementRules(hash))
-  diagnostics.push(...rules.diagnostics)
-  const plan = workflowReplacements({ document, schemas: rules.schemas, safeOnly: true, extraRules: [],
+  const { replacements } = registry
+  const decoded = replacements && (!native?.document || documentNeedsReplacementRules(native.document, replacements.sources, registry.schemas))
+    ? await connection.fetchReplacementRules(replacements.hash) : undefined
+  const schemas = decoded ? attachReplacementRules(registry.schemas, decoded) : registry.schemas
+  // Registry suggestions describe uninstalled packs. Only the selected engine can supply executable rules.
+  const loaded = native ?? importLitegraph(raw as JsonObject, Object.assign((type: string) => schemas.get(type), registry.resolve),
+    undefined, importTranslations(registry, schemas), schemas.values())
+  let document = loaded.document
+  const diagnostics: Diagnostic[] = [...(decoded?.diagnostics ?? []), ...loaded.diagnostics]
+  if (!document) return { ok: false, diagnostics }
+  if (legacy) {
+    for (const graph of Object.values(document.graphs)) {
+      for (const node of Object.values(graph.nodes)) {
+        if (node.ext?.['importer.unknownWidgetValues'] || node.ext?.['importer.excessWidgetValues']) {
+          diagnostics.push(diag('error', 'import', 'workflow.unmappedInputs',
+            t('diagnostic.savedUnmapped', { node: node.id, type: node.type }),
+            { refs: [{ graphId: graph.id, nodeId: node.id }] }))
+        }
+      }
+    }
+    if (diagnostics.some(entry => entry.severity === 'warning' || entry.code === 'import.subgraphs.duplicateDelivery')) {
+      diagnostics.push(diag('error', 'import', 'workflow.review', t('diagnostic.savedReview')))
+    }
+    if (diagnostics.some(diagnosticBlocksExecution)) return { ok: false, diagnostics }
+  }
+  const plan = workflowReplacements({ document, schemas, safeOnly: true, extraRules: [],
     ...(registry.replacements ? { sources: registry.replacements.sources } : {}),
     typeDisplayNames: registry.resolve.typeDisplayNames, typeAcceptance: registry.resolve.typeAcceptance?.() })
   diagnostics.push(...plan.diagnostics)
