@@ -75,7 +75,7 @@ async function openGradientDoc(page: Page): Promise<void> {
           },
         },
         view: {
-          graphs: { g0: { nodes: { grad: { position: { x: 120, y: 120 } } } } },
+          graphs: { g0: { nodes: { grad: { position: { x: 120, y: 120 }, previewFolded: false } } } },
         },
       } as never,
       "Run History",
