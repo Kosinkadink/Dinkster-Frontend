@@ -35,6 +35,7 @@ function fakeBridge(overrides: Partial<DinksterDesktopBridge> = {}): DinksterDes
     windowLayout: vi.fn(async () => ({ windows: [] })),
     workflowDestination: vi.fn(async () => undefined),
     focusWorkspace: vi.fn(async () => false),
+    onWorkspaceClose: vi.fn(() => () => undefined),
     openPanelWindow: vi.fn(async () => undefined),
     redockWindow: vi.fn(async () => undefined),
     switchProject: vi.fn(async () => undefined),

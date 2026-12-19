@@ -24,7 +24,8 @@ export function workspaceViews(app: AppState, host: DinksterDesktopBridge, self:
   const restored = workspaceFocus()
   for (const tab of app.tabs.get()) {
     const owner = workflowOwner(tab.id)
-    if (first && !initial.some(w => w.id === owner)) assignWorkflow(tab.id, self)
+    // A missing owner can be a deliberately closed workspace. Reopen only on request.
+    if (first && owner === null) assignWorkflow(tab.id, self)
     if (owns(tab.id)) void app.workflowChecks.refreshWorkflowAssets(tab)
   }
   if (restored && owns(restored) && app.tabs.get().some(tab => tab.id === restored)) app.activeTabId.set(restored)
@@ -72,13 +73,15 @@ export function workspaceViews(app: AppState, host: DinksterDesktopBridge, self:
   app.focusWorkspaceTab = id => {
     const target = workflowOwner(id)
     if (!target || target === self) app.activeTabId.set(id)
-    else void host.focusWorkspace(target).then(found => {
+    else void host.focusWorkspace(target).then(async found => {
+      if (!found && (await host.windowLayout()).windows.some(window => window.id === target)) return
       if (app.disposed || workflowOwner(id) !== target) return
       if (found) channel.postMessage({ kind: 'focus', from: self, to: target, id })
       else { assignWorkflow(id, self); refresh(); focus(id) }
     })
   }
   window.addEventListener('storage', refresh)
+  onCleanup(host.onWorkspaceClose(save => app.prepareWorkspaceClose(save)))
   channel.postMessage({ kind: 'join', from: self })
   onCleanup(() => {
     changed(); active(); pending.clear(); channel.close()

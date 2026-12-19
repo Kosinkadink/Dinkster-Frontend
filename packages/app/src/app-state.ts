@@ -26,7 +26,7 @@ import { canvasMeasures } from "./canvas-measures.js"
 import { batch, createComponent } from "solid-js"
 import { layoutGroups, moveTabToGroup, repairEditorLayout } from "./editor-layout.js"
 import { WorkflowPersistenceCodec } from "./workflow-persistence-codec.js"
-import { beginRecoveryCheckpoint, completeRecoveryCheckpoint, incompleteRecoveryDocuments, recoveryStorage, refreshRecoveryStorage, stageRefreshRecovery, subscribeRecoveryChanges, writeRecoveryStorage, type RecoveryStorage } from "./workflow-recovery-storage.js"
+import { beginRecoveryCheckpoint, completeRecoveryCheckpoint, durableRecoveryStorage, incompleteRecoveryDocuments, recoveryStorage, refreshRecoveryStorage, stageRefreshRecovery, subscribeRecoveryChanges, writeRecoveryStorage, type RecoveryStorage } from "./workflow-recovery-storage.js"
 import { frameEditGeometry, commandGeometry, importedHelperGeometry } from "./command-geometry.js"
 import { WorkflowCommandWorker } from "./workflow-command-worker.js"
 import type { WorkflowCommandResult, WorkflowEditAnalysis } from "./workflow-command.js"
@@ -3113,6 +3113,31 @@ export class AppState {
     return (
       (backend === undefined || backend.id === "local") && buildAssetMissing()
     );
+  }
+
+  async prepareWorkspaceClose(save: boolean): Promise<boolean> {
+    const owned = () => this.tabs.get().filter(tab => !isFrozenTab(tab) && this.ownsWorkspaceTab?.(tab.id));
+    const pending = () => this.disposed || this.pendingEditRecovery.length > 0 ||
+      owned().some(tab => this.journaledInputsFor(tab).length || this.pendingImports.get().has(tab.store));
+    await Promise.all(owned().map(tab => this.workspaceSessions.get(tab.id)?.session.settle()));
+    if (pending()) return false;
+    const dirty = () => owned().filter(tab => this.isTabDirty(tab.id));
+    if (save) {
+      for (const tab of dirty()) {
+        if (!this.ownsWorkspaceTab?.(tab.id) || !await this.saveWorkflow(tab.id)) return false;
+      }
+      return !pending() && dirty().length === 0;
+    }
+    if (!dirty().length) return true;
+    await this.prepareForReload();
+    const scope = tabsKey();
+    const storage = await durableRecoveryStorage(scope);
+    if (pending() || tabsKey() !== scope) return false;
+    const sources = loadPersistedTabStates(scopedStorageKey, storage);
+    const restored = mergePersistedTabs(sources.states, sources.documentCandidates);
+    return dirty().every(tab => restored?.tabs.some(saved =>
+      persistedTabId(saved) === tab.id && saved.unsaved && saved.title === tab.title &&
+      persistedWorkflowDigest(saved.doc) === persistedWorkflowDigest(tab.store.doc)));
   }
 
   async prepareForReload(): Promise<void> {

@@ -95,6 +95,7 @@ export interface DinksterDesktopBridge {
   windowLayout(): Promise<DesktopWindowLayout>
   workflowDestination(x?: number, y?: number): Promise<string | undefined>
   focusWorkspace(id: string): Promise<boolean>
+  onWorkspaceClose(listener: (save: boolean) => Promise<boolean>): () => void
   openPanelWindow(panelId: string, returnPlacement: DesktopPanelPlacement): Promise<void>
   redockWindow(): Promise<void>
   /** Rebind this workspace window to a project: reloads it into the new scope. */

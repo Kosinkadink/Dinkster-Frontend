@@ -111,6 +111,12 @@ class BrowserRecoveryStorage implements RecoveryStorage {
     this.records.set(key, value)
   }
 
+  async durableSnapshot(): Promise<RecoveryStorage> {
+    // Read behind admitted writes without overlaying this window's retained drafts.
+    const records = await this.submit({ kind: 'read' })
+    return new ReadonlyRecoverySnapshot(records as Map<string, string>)
+  }
+
   refresh(): Promise<void> {
     if (this.discarded) return Promise.resolve()
     const admitted = this.submit({ kind: 'read' })
@@ -345,6 +351,12 @@ export async function peekRecoveryStorage(scope: string): Promise<RecoveryStorag
     // Ignore unreadable window-local refresh snapshot during read-only inspection.
   }
   return new ReadonlyRecoverySnapshot(records)
+}
+
+export function durableRecoveryStorage(scope: string): Promise<RecoveryStorage> {
+  const storage = recoveryStorage(scope)
+  if (!(storage instanceof BrowserRecoveryStorage)) throw new Error('Workflow recovery is unavailable')
+  return storage.durableSnapshot()
 }
 
 export function refreshRecoveryStorage(storage: RecoveryStorage): Promise<void> | undefined {

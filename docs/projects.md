@@ -35,7 +35,13 @@ Per-project state: open workflow tabs and their drafts, the write-ahead
 workspace operation journal, backend connections, collaboration session
 memberships, shell layout (panel placement, rail visibility, region sizes),
 and the workflow authority. Desktop windows sharing a project converge on one
-SharedWorker tab authority. Browser editors lease separate recovery slots, even
+SharedWorker tab authority, but each window owns its visible tabs and layout.
+Closing one workspace leaves the others alone. Desktop reads back the latest
+drafts from recovery storage before closing and does not update saved workflows.
+If it cannot verify recovery, retry, explicitly save the changes, or cancel.
+Restarting Desktop does not reopen a workspace deliberately closed before Quit.
+
+Browser editors lease separate recovery slots, even
 when duplicating a tab. A reload uses the same slot when available. Each
 project has its own slots, so reopening different projects in a different
 order does not hide their drafts. When Web Locks are unavailable, a live

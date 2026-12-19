@@ -12,12 +12,16 @@ export async function desktopWindows(context: BrowserContext): Promise<void> {
     Object.assign(window, { dinksterDesktop: {
       locale: async () => 'en-US', info: async () => ({}),
       windowContext: async () => current,
-      windowLayout: async () => ({ windows: [{ id: 'primary', kind: 'primary' }, { id: 'peer', kind: 'primary' }] }),
+      windowLayout: async () => ({ windows: params.has('alone') ? [current] : [{ id: 'primary', kind: 'primary' }, { id: 'peer', kind: 'primary' }] }),
       onWindowLayout: () => () => undefined,
+      onWorkspaceClose: (listener: (save: boolean) => Promise<boolean>) => {
+        Object.assign(window, { prepareClose: listener })
+        return () => Reflect.deleteProperty(window, 'prepareClose')
+      },
       takeDeepLinks: async () => [], onDeepLinkPending: () => () => undefined,
       connectionCredentials: async () => ({ custody: false, profiles: [] }),
       workflowDestination: async () => id === 'primary' ? 'peer' : 'primary',
-      focusWorkspace: async () => true,
+      focusWorkspace: async () => !params.has('alone'),
     } })
   })
 }

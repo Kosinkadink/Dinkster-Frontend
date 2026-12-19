@@ -217,6 +217,7 @@ test('the native bridge opens Home without owning engine startup and retains its
       windowContext: async () => context,
       windowLayout: async () => ({ windows: [context] }),
       onWindowLayout: () => () => undefined,
+      onWorkspaceClose: () => () => undefined,
       takeDeepLinks: async () => [],
       onDeepLinkPending: () => () => undefined,
       connectionCredentials: async () => ({ custody: false, profiles: [] }),

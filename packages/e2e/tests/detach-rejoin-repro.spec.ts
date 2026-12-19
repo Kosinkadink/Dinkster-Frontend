@@ -133,6 +133,33 @@ test('without Web Locks, drafts survive both normal close and a missing pagehide
   expect(Object.keys(await nodes(page, first))).toHaveLength(1)
 })
 
+test('closing a workspace preserves its draft without moving it to the surviving window', async ({ page, context }) => {
+  await desktopWindows(context)
+  await page.goto('/')
+  await ready(page)
+  const id = await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.id)
+  const peer = await context.newPage()
+  await peer.goto('/?dinksterWindow=peer')
+  await ready(peer)
+  await move(page, peer)
+  await addNode(peer)
+  const draft = await nodes(peer, id)
+  expect(await peer.evaluate(() => (window as unknown as {
+    prepareClose(save: boolean): Promise<boolean>
+  }).prepareClose(false))).toBe(true)
+  await peer.close()
+  await expect(page.locator('.tab[data-tab-id]')).toHaveCount(0)
+  await page.goto('/?alone')
+  await ready(page)
+  await expect(page.locator('.tab[data-tab-id]')).toHaveCount(0)
+  await page.evaluate(id => {
+    const app = window.__dinksterTest!.app
+    if ('focusWorkspaceTab' in app && typeof app.focusWorkspaceTab === 'function') app.focusWorkspaceTab(id)
+  }, id)
+  await expect(page.locator(`.tab[data-tab-id="${id}"]`)).toBeVisible()
+  expect(await nodes(page, id)).toEqual(draft)
+})
+
 test('repeated detach and rejoin preserves foreign edits and remains editable', async ({
   page,
   context,
