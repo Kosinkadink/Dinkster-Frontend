@@ -76,12 +76,11 @@ jobs:
           path: dist/
           if-no-files-found: error
 
-  publish:
+  prepare-release:
     needs: build
     if: github.repository == 'Kosinkadink/Dinkster-Frontend' && github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
     runs-on: ubuntu-latest
     permissions:
-      id-token: write
       contents: write
     steps:
       - uses: actions/download-artifact@v4
@@ -89,10 +88,16 @@ jobs:
           name: frontend-release
           path: dist
       - run: (cd dist && sha256sum -c SHA256SUMS)
-      - name: Select the wheel for PyPI
+      - name: Select the frontend wheel for PyPI
         run: |
-          mkdir wheels
-          cp dist/*.whl wheels/
+          version=$(jq -r .version dist/frontend-manifest.json)
+          mkdir frontend
+          cp "dist/dinkster_frontend-$version-py3-none-any.whl" frontend/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pypi-dinkster-frontend
+          path: frontend/
+          if-no-files-found: error
       - name: Record development version and exact source in an annotated tag
         if: github.ref == 'refs/heads/main'
         uses: actions/github-script@v7
@@ -138,12 +143,32 @@ jobs:
             if (object.type !== 'commit' || object.sha !== context.sha) {
               throw new Error('Release tag targets a different source commit');
             }
-      - name: Publish the wheel to PyPI using trusted publishing
-        uses: pypa/gh-action-pypi-publish@release/v1
+
+  publish-frontend:
+    needs: prepare-release
+    runs-on: ubuntu-latest
+    environment: pypi-dinkster-frontend
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
         with:
-          packages-dir: wheels/
+          name: pypi-dinkster-frontend
+          path: dist
+      - uses: pypa/gh-action-pypi-publish@release/v1
+
+  github-release:
+    needs: publish-frontend
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: frontend-release
+          path: dist
       - name: Publish the same files as a permanent GitHub release
-        if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
