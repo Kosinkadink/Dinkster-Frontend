@@ -51,8 +51,10 @@ import {
   type Json,
   type JsonObject,
   type NodeViewState,
+  type RerouteViewState,
   type WorkflowDocument,
 } from './document.js'
+import { initialGroupMembership, type GroupItemGeometry } from '../group-membership.js'
 import { ownJson } from './json.js'
 import { detectFormat } from './migrate.js'
 import { validateDocumentShape } from './validate.js'
@@ -2498,7 +2500,7 @@ function importLitegraphGraph(
   // Kept reroutes become first-class junctions (r{lgId}); positions land in
   // view state. Net-fed chains collapse into direct net sinks below.
   const reroutes: Record<string, Json> = {}
-  const viewReroutes: Record<string, Json> = {}
+  const viewReroutes: Record<string, RerouteViewState> = {}
   let netFedReroutes = 0
   for (const n of byId.values()) {
     if (!REROUTE_TYPES.has(n.type)) continue
@@ -2755,6 +2757,23 @@ function importLitegraphGraph(
     }
   }
 
+  // Imported bodies can change size or move during replacement. Only the
+  // original rectangles tell us which nodes belonged to a frame.
+  const geometry: GroupItemGeometry[] = []
+  if (Object.keys(groups).length) {
+    for (const group of Object.values(groups)) geometry.push({ kind: 'groups', id: group.id, ...group.bounds })
+    for (const n of byId.values()) {
+      const id = `n${n.id}`
+      const width = n.size?.[0]
+      const height = n.size?.[1]
+      if (!viewNodes[id] || typeof n.pos?.[0] !== 'number' || typeof n.pos[1] !== 'number' ||
+          typeof width !== 'number' || width <= 0 || typeof height !== 'number' || height <= 0) continue
+      geometry.push({ kind: 'nodes', id, ...posOf(n), width, height })
+    }
+    for (const [id, bend] of Object.entries(viewReroutes))
+      geometry.push({ kind: 'reroutes', id, ...bend.position, width: 0, height: 0 })
+  }
+
   // Deterministic lineage: same legacy JSON -> same lineage, so re-importing
   // the same file lands on the same tab/execution lineage.
   const lineageHash = fnv1a(JSON.stringify(json))
@@ -2783,7 +2802,7 @@ function importLitegraphGraph(
           ...(Object.keys(viewReroutes).length > 0
             ? { reroutes: viewReroutes }
             : {}),
-          ...(Object.keys(groups).length > 0 ? { groups } : {}),
+          ...(geometry.length ? { groups, groupMembership: initialGroupMembership(geometry) } : {}),
         },
       },
     },

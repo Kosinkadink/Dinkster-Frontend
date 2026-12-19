@@ -12492,7 +12492,8 @@ export class AppState {
             (group) => group.graphId === graphId,
           );
           const organize = api && graphId === importedDocument.root;
-          if (!needsBoundary && !hasHelpers && !organize) continue;
+          const fitGroups = importedDocument.view.graphs[graphId]?.groupMembership !== undefined;
+          if (!needsBoundary && !hasHelpers && !organize && !fitGroups) continue;
           const input: WorkflowScenesInput = {
             document: importedDocument,
             schemas,
@@ -12503,7 +12504,7 @@ export class AppState {
             schemasPending: false,
             live: false,
             onlyCurrent: true,
-            ...(hasHelpers || organize ? { importMirrorPreviews: mirrorPreviews } : {}),
+            ...(hasHelpers || organize || fitGroups ? { importMirrorPreviews: mirrorPreviews } : {}),
             current: { graphId, path: [], presentation: {} },
           };
           const read = (query: ViewRead): unknown => {
@@ -12546,7 +12547,7 @@ export class AppState {
           const scene = snapshot.pending
             ? undefined
             : snapshot.result?.[0]?.scene;
-          if ((organize || hasHelpers) && scene !== undefined) {
+          if ((organize || hasHelpers || fitGroups) && scene !== undefined) {
             const measured = CanvasRenderer.sceneWithBodyRegions(
               scene, (canvas ??= globalThis.document?.createElement("canvas")),
               defaultTokens, {}, snapshot.result?.[0]?.outputTexts,
@@ -12558,7 +12559,7 @@ export class AppState {
                 tx.set(["view", "graphs", graphId, "nodes", id, "position"], position);
               importedDocument = tx.result().doc;
             } else {
-              importedDocument = importedHelperGeometry(importedDocument, result.helperGroups!,
+              importedDocument = importedHelperGeometry(importedDocument, result.helperGroups ?? [],
                 measured, measures.widgetMeasure, result.diagnostics, true);
             }
           }

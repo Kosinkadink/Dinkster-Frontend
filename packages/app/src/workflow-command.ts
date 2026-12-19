@@ -240,7 +240,14 @@ export async function workflowCommand(input: WorkflowCommandInput, read?: (query
           const position = next.view.graphs[graphId]?.nodes[id]?.position
           return position !== undefined && position !== placed.view.graphs[graphId]?.nodes[id]?.position ? [[id, { ...position }]] : []
         }))
-        if (Object.keys(positions).length > 0) growth.push({ command: 'node.move', params: { graphId, positions } })
+        const view = next.view.graphs[graphId]
+        if (Object.keys(positions).length > 0) growth.push(view?.groupMembership
+          ? { command: 'selection.move', params: { graphId, nodes: positions, preserveMembership: true } }
+          : { command: 'node.move', params: { graphId, positions } })
+        for (const [groupId, group] of Object.entries(view?.groups ?? {})) {
+          if (group.bounds !== placed.view.graphs[graphId]?.groups?.[groupId]?.bounds)
+            growth.push({ command: 'view.setGroupBounds', params: { graphId, groupId, bounds: { ...group.bounds } } })
+        }
         placed = next
       }
       growth.push(...frameEditGeometry(input.document, placed, command, sceneInput, input.moveNodesAsideForSubgraphs, picture))
