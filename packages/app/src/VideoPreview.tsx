@@ -137,7 +137,9 @@ export function VideoPreview(props: {
     const fps = inspection()?.fps
     return total() > 0 && position() + (fps ? 1 / fps : 0) >= total() - 1e-6
   }
-  const canPlay = () => mime()?.startsWith('video/') !== false && src() !== undefined
+  const deferred = () => src() === undefined && (props.media as VideoNodePreview).videoSource?.deferred === true
+  let playWhenReady = false
+  const canPlay = () => mime()?.startsWith('video/') !== false && (src() !== undefined || deferred())
   const unavailable = () => decodeFailed() || (!canPlay() && !busy())
   const useFallback = (): boolean => {
     const fallback = props.fallbackSrc
@@ -239,8 +241,30 @@ export function VideoPreview(props: {
       trackPresentation()
     })
   }
+  const loadSource = (saved: NonNullable<VideoNodePreview['videoSource']>) => {
+    const controller = new AbortController()
+    sourceRequest = controller
+    setBusy(true)
+    void saved.load(controller.signal).then((resolved) => {
+      if (controller.signal.aborted) { resolved.dispose(); return }
+      sourceDispose = resolved.dispose
+      setMime(resolved.mime)
+      setSrc(resolved.src)
+    }).catch(() => {
+      if (!controller.signal.aborted && !useFallback()) setDecodeFailed(true)
+    }).finally(() => { if (!controller.signal.aborted && fallbackRequest === undefined) setBusy(false) })
+  }
   const play = async (): Promise<void> => {
-    if (!video || unavailable()) return
+    if (unavailable()) return
+    if (deferred()) {
+      if (busy()) return
+      playWhenReady = true
+      fallbackTime = position()
+      releaseFrame()
+      loadSource((props.media as VideoNodePreview).videoSource!)
+      return
+    }
+    if (!video) return
     setInspecting(false)
     setShownFrame(undefined)
     releaseFrame()
@@ -298,7 +322,10 @@ export function VideoPreview(props: {
     sourceRequest?.abort()
     sourceDispose?.()
     sourceDispose = undefined
+    playWhenReady = false
+    setPlaying(false)
     const saved = (props.media as VideoNodePreview).videoSource
+    if (saved) video = undefined
     setInspection(videoInspectionOf(props.media))
     setSrc(saved === undefined ? props.media.src : undefined)
     setMime(props.media.mime ?? (props.media.image === undefined ? 'video/mp4' : 'image/png'))
@@ -312,19 +339,13 @@ export function VideoPreview(props: {
     setBoundedPreview(false)
     setColor(props.media.colorTransform)
     setPlaybackColor(props.media.colorTransform)
-    setBusy(saved !== undefined)
-    if (saved !== undefined) {
-      const controller = new AbortController()
-      sourceRequest = controller
-      void saved.load(controller.signal).then((resolved) => {
-        if (controller.signal.aborted) { resolved.dispose(); return }
-        sourceDispose = resolved.dispose
-        setMime(resolved.mime)
-        setSrc(resolved.src)
-      }).catch(() => {
-        if (!controller.signal.aborted && !useFallback()) setDecodeFailed(true)
-      }).finally(() => { if (!controller.signal.aborted && fallbackRequest === undefined) setBusy(false) })
-    }
+    setBusy(false)
+    if (saved?.deferred) {
+      const resume = restoring
+      restoring = undefined
+      if (resume?.playing ?? autoplay()) void play()
+      else if (position() > 0) seek(`${position()}s`)
+    } else if (saved) loadSource(saved)
     const index = props.initialIndex ?? restoring?.index
     if (index !== undefined && index !== (inspection()?.index ?? 0)) void select(index)
   }))
@@ -345,8 +366,8 @@ export function VideoPreview(props: {
   createEffect(on(autoplay, (autoplay) => {
     if (restoring !== undefined) return
     if (autoplay && canPlay()) void play()
-    else video?.pause()
-  }))
+    else { playWhenReady = false; video?.pause() }
+  }, { defer: true }))
   const flushScrub = (): void => {
     if (!frameRequest && scrubTimer === undefined) queuedScrub?.()
   }
@@ -445,7 +466,7 @@ export function VideoPreview(props: {
   // The original size when the engine reports it, else the size the browser decoded.
   createEffect(() => {
     const known = inspection()
-    const size = src() === undefined ? undefined : known?.width !== undefined && known.height !== undefined ? known : rendered()
+    const size = known?.width !== undefined && known.height !== undefined ? known : rendered()
     props.onFacts?.([
       size === undefined || !(size.width! > 0) || !(size.height! > 0) ? undefined : `${size.width} x ${size.height}`,
       known?.fps === undefined ? undefined : message('videoPreview.fps', { rate: Number(known.fps.toFixed(3)) }),
@@ -625,6 +646,9 @@ export function VideoPreview(props: {
         </Show>
       </Show>}>
       <div class="video-preview-picture">
+          <Show when={deferred() && !frame()}>
+            <ProductImage place="viewer" src={undefined} image={props.media.image} alt={props.ariaLabel ?? message('videoPreview.preview')} />
+          </Show>
           <ProductImage place="viewer" src={src()} alt={props.ariaLabel ?? message('videoPreview.preview')} fallback={null}
             testId={props.appView ? 'app-preview-video' : undefined}
             video={{ ref: (element) => { video = element; element.volume = level() }, poster: props.poster,
@@ -645,7 +669,9 @@ export function VideoPreview(props: {
               trackPresentation()
               setRendered({ width: event.currentTarget.videoWidth, height: event.currentTarget.videoHeight })
               props.onDimensions?.({ width: event.currentTarget.videoWidth, height: event.currentTarget.videoHeight })
-              if (resume?.playing ?? autoplay()) void play()
+              const start = playWhenReady || (resume?.playing ?? autoplay())
+              playWhenReady = false
+              if (start) void play()
               else event.currentTarget.pause()
             }, onTimeUpdate: sync, onPlay: sync, onPause: sync }}
             onError={failPlayback} />

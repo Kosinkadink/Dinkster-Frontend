@@ -29,7 +29,7 @@ import { AssetOptionsMenu, AssetViewSwitch, assetPlaceLabel, type AssetSort } fr
 import { createModelInventory } from '../asset-browser/model-inventory.js'
 import { PreviewDownload } from '../PreviewDownload.js'
 import { VideoPreview } from '../VideoPreview.js'
-import { VideoPlaybackMemory, fileVideoInspection, type VideoNodePreview, type VideoPlaybackState } from '../video-preview.js'
+import { VideoPlaybackMemory, fileVideoInspection, originalVideoPreview, type VideoNodePreview, type VideoPlaybackState } from '../video-preview.js'
 import { AudioRecorder } from '../AudioRecorder.js'
 import { AudioTransport } from '../AudioTransport.js'
 import { ProductActionFooter, ProductNotice } from '../ProductForm.js'
@@ -66,8 +66,7 @@ interface AssetPreview {
   readonly name: string
   readonly mime?: string
   readonly fallbackSrc?: string
-  /** The engine's exact facts for a picked video, which let the player step frames. */
-  readonly facts?: Partial<Record<'width' | 'height' | 'frames' | 'fps' | 'duration', number>>
+  readonly remoteVideo?: Awaited<ReturnType<typeof originalVideoPreview>>
 }
 
 function AssetVideoPreview(props: {
@@ -77,7 +76,8 @@ function AssetVideoPreview(props: {
 }) {
   const [preferences, setPreferences] = createSolidSignal({ autoplay: false, muted: false, loop: false })
   const media = (): VideoNodePreview => {
-    const videoInspection = fileVideoInspection(props.preview.facts,
+    if (props.preview.remoteVideo) return props.preview.remoteVideo
+    const videoInspection = fileVideoInspection(undefined,
       props.preview.fallbackSrc === undefined ? undefined : { url: props.preview.fallbackSrc })
     return {
       kind: 'video', src: props.preview.src, ...(props.preview.mime ? { mime: props.preview.mime } : {}),
@@ -311,6 +311,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
   let assetPreviewRequest = 0
   let assetPreviewAbort: AbortController | undefined
   const replaceAssetPreview = (preview: AssetPreview, ownedUrl?: string): void => {
+    assetPreview()?.remoteVideo?.image?.close()
     if (ownedAssetUrl !== undefined && ownedAssetUrl !== ownedUrl) URL.revokeObjectURL(ownedAssetUrl)
     ownedAssetUrl = ownedUrl
     batch(() => {
@@ -323,6 +324,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
   /** Drop the staged preview: cancels any in-flight preview fetch and
    * releases the owned object URL. */
   const clearAssetPreview = (): void => {
+    assetPreview()?.remoteVideo?.image?.close()
     assetPreviewRequest += 1
     assetPreviewAbort?.abort()
     if (ownedAssetUrl !== undefined) URL.revokeObjectURL(ownedAssetUrl)
@@ -362,23 +364,32 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
     }
     const request = ++assetPreviewRequest
     assetPreviewAbort?.abort()
-    if (assetPreview()?.kind === 'audio') setAssetPreview(undefined)
+    if (assetPreview()?.kind === 'audio' || assetPreview()?.kind === 'video') {
+      assetPreview()?.remoteVideo?.image?.close()
+      setAssetPreview(undefined)
+    }
     const abort = new AbortController()
     assetPreviewAbort = abort
     try {
-      const [blob] = await Promise.all([
-        backend.connection.fetchAssetBlob(ref.digest, abort.signal),
-        kind === 'video' ? backend.fileFacts.ensure(ref.digest) : undefined,
-      ])
+      if (kind === 'video') {
+        const url = backend.connection.assetUrl(ref.digest)
+        await backend.fileFacts.ensure(ref.digest)
+        abort.signal.throwIfAborted()
+        const remoteVideo = await originalVideoPreview(url, ref.mediaType, backend.fileFacts.read(ref.digest),
+          backend.connection.assetTransport, abort.signal)
+        if (!live || request !== assetPreviewRequest || abort.signal.aborted ||
+          props.backend() !== backend || activeProjectId() !== project) { remoteVideo.image?.close(); return }
+        replaceAssetPreview({ kind, src: url, name: ref.name, remoteVideo })
+        const { width, height } = remoteVideo.videoInspection!
+        if (width && height) setAssetPreviewDims({ width, height })
+        return
+      }
+      const blob = await backend.connection.fetchAssetBlob(ref.digest, abort.signal)
       if (!live || request !== assetPreviewRequest || abort.signal.aborted ||
         props.backend() !== backend || activeProjectId() !== project) return
       if (blob === undefined) throw new AppFailureError({ key: 'audioPreview.unavailable', retryable: false })
       const url = URL.createObjectURL(new Blob([blob], { type: ref.mediaType }))
-      const facts = kind === 'video' ? backend.fileFacts.read(ref.digest) : undefined
-      replaceAssetPreview({ kind, src: url, name: ref.name,
-        ...(kind === 'video' ? { fallbackSrc: assetRenditionUrl(backend.connection.assetUrl(ref.digest), 'video') } : {}),
-        ...(facts === undefined ? {} : { facts }),
-      }, url)
+      replaceAssetPreview({ kind, src: url, name: ref.name }, url)
     } catch (error) {
       if (live && request === assetPreviewRequest) {
         clearAssetPreview()
@@ -389,6 +400,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
   }
   onCleanup(() => {
     assetPreviewAbort?.abort()
+    assetPreview()?.remoteVideo?.image?.close()
     if (ownedAssetUrl) URL.revokeObjectURL(ownedAssetUrl)
   })
 

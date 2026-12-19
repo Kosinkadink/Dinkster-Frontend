@@ -464,6 +464,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
   createEffect(() => { activeTabId(); setOutputPages(new Map()) })
   const previewLoader = createPreviewLoader({
     inputImage: (digest) => inputImage(props.app, activeTab(), digest),
+    inputVideoTransport: () => previewConnection()?.assetTransport,
     assetUrlForExecution: (ref, digest) => props.app.assetUrlForExecution(ref, digest),
     assetUrlForInput: (digest) => {
       const tab = activeTab()

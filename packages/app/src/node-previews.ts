@@ -32,7 +32,7 @@ import { recordedTextOutputForNode, recordedTextOutputTargetsForNode, type Recor
 import { isModel3dMime } from './model3d-mime.js'
 import { declaredPreviewCandidates, fetchPeekRendition, ImageBatchUnsupportedError, listStartsOf, mediaKindOfType, MEDIA_VALIDATION_BUDGET_MS, peekCandidatesFor, type PeekCandidate, type PeekImageBatch } from './peek-preview.js'
 import { executedImageInventory, type ExecutedImage, type ExecutedImageBatch } from './executed-image-inventory.js'
-import { fileVideoInspection, fileVideoSource, videoInspectionFor, type VideoNodePreview } from './video-preview.js'
+import { fileVideoInspection, fileVideoSource, originalVideoPreview, videoInspectionFor, type VideoNodePreview } from './video-preview.js'
 import { audioPreview } from './audio-preview.js'
 import { anyKindPreviewOutput, drawnAsMedia, loadValuePreview, nestedListFacts, valueViewOf } from './value-preview.js'
 import { file3dViewOptions, loadFile3dPreview } from './file3d-preview.js'
@@ -743,6 +743,7 @@ export function createPreviewLoader(deps: {
   assetUrlForExecution: (ref: ExecutionState['ref'], digest: string) => string
   /** Current editable tab's native asset URL; undefined on non-native tabs. */
   assetUrlForInput: (digest: string) => string | undefined
+  inputVideoTransport?: () => DinksterConnection['assetTransport']
   inputImage?: (digest: string) => { scope: string; load(signal?: AbortSignal): Promise<Blob> } | undefined
   /** Check local video presence before loading bytes; without a check, video inputs stay unavailable. */
   inputVideoAvailable?: (digest: string, signal?: AbortSignal) => Promise<boolean>
@@ -1307,6 +1308,7 @@ export function createPreviewLoader(deps: {
         },
       } : undefined
       const key = mediaKind !== 'image' ? directMediaKey(digest, mediaType, url) : `asset:${digest}${scope}`
+      const videoFetch = mediaKind === 'video' ? deps.inputVideoTransport?.() ?? deps.fetchRecordedOutput : undefined
       const original: PreviewSource = {
         key,
         failureKey: `asset-url:${url}${scope}`,
@@ -1318,10 +1320,7 @@ export function createPreviewLoader(deps: {
             if (mediaKind === 'video' && !await deps.inputVideoAvailable?.(digest, signal)) {
               return { kind: 'video', status: 'unavailable' }
             }
-            const videoInspection = mediaKind === 'video'
-              ? fileVideoInspection(await deps.inputFileFacts?.(digest),
-                { url: assetRenditionUrl(url, 'video'), ...(deps.fetchRecordedOutput === undefined ? {} : { fetch: deps.fetchRecordedOutput }) })
-              : undefined
+            if (mediaKind === 'video') return originalVideoPreview(url, mediaType, await deps.inputFileFacts?.(digest), videoFetch, signal)
             signal?.throwIfAborted()
             const bytes = await originalBytes(signal)
             signal?.throwIfAborted()
@@ -1330,20 +1329,12 @@ export function createPreviewLoader(deps: {
             try {
               preview = mediaKind === 'audio'
                 ? { kind: mediaKind, mime: mediaType, src } as const
-                : mediaKind === 'video' ? await decodeVideo(src, mediaType, signal)
                 : mediaKind === 'model3d' ? await model3dPreview(src, mediaType) : { ...await decodeUrl(src), src }
               signal?.throwIfAborted()
-              return videoInspection === undefined ? preview : { ...preview, videoInspection }
+              return preview
             } catch (error) {
               if (preview === undefined) URL.revokeObjectURL(src)
               else release(preview)
-              if (mediaKind === 'video' && !signal?.aborted) {
-                const response = await fetchMediaResponse(assetRenditionUrl(url, 'video'), { signal, fetchFn: deps.fetchRecordedOutput })
-                if (!response.ok) throw error
-                const rendered = URL.createObjectURL(await response.blob())
-                try { return { ...await decodeVideo(rendered, 'video/mp4', signal), ...(videoInspection === undefined ? {} : { videoInspection }) } }
-                catch (error) { URL.revokeObjectURL(rendered); throw error }
-              }
               throw error
             }
           }

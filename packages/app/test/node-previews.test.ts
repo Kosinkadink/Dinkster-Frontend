@@ -219,12 +219,12 @@ describe('input preview recovery', () => {
       l.resolve(source)
       await flush()
       expect(presence).toHaveBeenCalledTimes(2)
-      expect(bytes).toHaveBeenCalledTimes(1)
+      expect(bytes).toHaveBeenCalledTimes(2)
     } finally { l.dispose() }
   })
 })
 
-it('loads the original video when Frames keeps the whole clip, but renders a changed window', async () => {
+it('defers the original when Frames keeps the whole clip, but renders a changed window', async () => {
   const requests: URL[] = []
   const l = createPreviewLoader({
     assetUrlForExecution: () => '', assetUrlForInput: () => 'http://backend/api/assets/clip',
@@ -241,10 +241,12 @@ it('loads the original video when Frames keeps the whole clip, but renders a cha
       const source = l.inputAssetSource!('clip', 'video/mp4', 'video', [
         { kind: 'frames', start, count: 48, fps: 24, pick: { kind: 'every-nth', nth: 1 }, width: 0, height: 0 },
       ])!
-      await expect(source.load()).rejects.toThrow('404')
+      if (start === 0) await expect(source.load()).resolves.toMatchObject({ kind: 'video', src: 'http://backend/api/assets/clip' })
+      else await expect(source.load()).rejects.toThrow('404')
     }
-    expect(requests.map((url) => url.pathname)).toEqual(['/api/assets/clip', '/api/assets/clip/video'])
-    expect(JSON.parse(requests[1]!.searchParams.get('edits')!)).toMatchObject([{ frames: { start_frame: 1 } }])
+    expect(requests.map((url) => url.pathname)).toEqual(['/api/assets/clip/thumbnail', '/api/assets/clip/video', '/api/assets/clip/video'])
+    expect(requests[1]!.searchParams.get('frame')).toBe('0')
+    expect(JSON.parse(requests[2]!.searchParams.get('edits')!)).toMatchObject([{ frames: { start_frame: 1 } }])
   } finally { l.dispose() }
 })
 

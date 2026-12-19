@@ -269,7 +269,8 @@ export function PickedFile(props: {
   const message = useAppMessage()
   const typeLabel = useModelKindLabel('singular')
   const [element, setElement] = createSignal<Element>()
-  const preview = createAssetPreview(() => props.entry, props.assetUrl, element)
+  // The selected video player already owns the authorized poster and file facts.
+  const preview = createAssetPreview(() => props.entry, props.assetUrl, () => assetFamilyOf(props.entry) === 'video' ? undefined : element())
   const facts = () => pickedFacts(props.entry, preview(), props.measured, typeLabel, (count) => message('assets.fact.lines', { count }))
   const name = () => <h3 class="asset-chooser-name"><FileName value={props.entry.title} /></h3>
   return <div ref={setElement} class="asset-chooser-picked-file" data-testid="asset-picked-file" data-family={assetFamilyOf(props.entry)}>
