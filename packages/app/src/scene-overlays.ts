@@ -43,7 +43,6 @@ import {
 } from '@dinkster/canvas'
 import {
   allRowsOf,
-  analyzeSelectionExecution,
   asNodeId,
   asPortId,
   boundaryItems,
@@ -95,7 +94,7 @@ import { fetchMediaBlob, imageAssetRefsOf, type DinksterValuesClient, type Execu
 import { pictureDescriptorFacts } from './video-frames.js'
 import { mediaBeforeRun, mediaPassThroughOf, representedFileOf, type MediaBeforeRun } from './media-before-run.js'
 import { deriveCompanions, liveExactnessFor, recordedProducerDisplay, type LiveRecipe } from './companion-display.js'
-import { displayCompanionSources, type DisplayCompanionSnapshot } from './display-companion-sources.js'
+import { displayCompanionSources, draftImpact, type DisplayCompanionSnapshot } from './display-companion-sources.js'
 import { projectExecutionNodeStates, projectRegionIterationLabels, regionRuntimeIdForNode } from './execution-projection.js'
 import { cancelledIterationMessage, iterationForView, selectedRegionIteration } from './region-iteration.js'
 import {
@@ -1214,13 +1213,13 @@ export function deriveSceneOverlays(args: {
   // schema declares a supported expression mirror (display only, fail-soft).
   const mirrorsOn = args.mirrorPreviews === true
   const draftAffected = args.def !== undefined && args.draftNodes !== undefined && args.draftNodes.size > 0
-    ? analyzeSelectionExecution(args.def, args.draftNodes).downstream
-    : new Set<string>()
+    ? draftImpact(args.doc.graphs[args.def.id] ?? args.def, args.draftNodes)
+    : () => false
   const recordedProducerArgs = {
     execNodes: exec?.nodes,
     frozen: args.frozen,
     runtimeIdsOf: (nodeId: string, path?: readonly string[]) => {
-      if (path === undefined || JSON.stringify(path) === JSON.stringify(instancePath)) return draftAffected.has(nodeId) ? [] : ownRuntimeIds?.(nodeId) ?? []
+      if (path === undefined || JSON.stringify(path) === JSON.stringify(instancePath)) return draftAffected(nodeId) ? [] : ownRuntimeIds?.(nodeId) ?? []
       if (exec === undefined) return []
       return occurrencesForView({ instancePath: path, runtimeIds: new Set(Object.keys(exec.nodes)), toSource: executionToSource }).own.get(nodeId) ?? []
     },
@@ -1464,7 +1463,7 @@ export function deriveSceneOverlays(args: {
     const previewRuntimeIdsOf = (nodeId: string, path?: readonly string[]): readonly string[] =>
       previewRuntimeIds(n, true, nodeId === n.id && path === undefined ? undefined : nodeId, path)
     const previewProducerValue = (outputId: string): Json | undefined => {
-      if (draftAffected.has(n.id)) return undefined
+      if (draftAffected(n.id)) return undefined
       const display = recordedProducerDisplay({
         ...recordedProducerArgs,
         runtimeIdsOf: previewRuntimeIdsOf,
@@ -1480,6 +1479,7 @@ export function deriveSceneOverlays(args: {
       : editor.parts.reads[mediaPassThroughOf(editor.widget.widgetType)!.source]
     const wired = previewInput !== undefined && wiredInputs.has(`${n.id}\u0000${previewInput}`)
     const snapshot = frameSnapshots.get(n.id) ?? viewedSnapshot
+    const pending = typeof snapshot.pending === 'boolean' ? snapshot.pending : snapshot.pending(target.nodeId)
     const media = snapshot.media?.get(target.nodeId) ?? noMedia
     const sources = derived.sources.get(n.id)
     // The file row and its picture use the same resolved source. An unknown
@@ -1511,9 +1511,7 @@ export function deriveSceneOverlays(args: {
       ...(args.retainedRuntimeIds === undefined ? {} : { retainedRuntimeIds: args.retainedRuntimeIds }),
       companionSources: derived.sources,
       values: args.values,
-      // An edit anywhere makes the answer pending. Until the new one arrives every node keeps
-      // what it showed under the last answer; nodes show nothing only before the first answer.
-      selectedAsset: mirrorsOn && snapshot.pending && snapshot.media === undefined ? undefined
+      selectedAsset: mirrorsOn && pending && snapshot.media === undefined ? undefined
         : representedAsset ?? (schema && outputsOf(schema).some(output => output.represents && typeof output.represents.rendition !== 'string')
           ? undefined : selectedPreviewAssetForNode(n, args.previewRendererFor, previewValues)),
       loader: args.loader,
@@ -1521,7 +1519,7 @@ export function deriveSceneOverlays(args: {
       outputKey: `${args.outputPreviewKeyPrefix ?? ''}\u0000${exec?.key ?? 'none'}\u0000${gid}\u0000${JSON.stringify(instancePath ?? [])}\u0000${n.id}`,
       ...(args.outputPreviewIndex === undefined ? {} : { outputIndex: args.outputPreviewIndex }),
     })
-    if (mirrorsOn && snapshot.pending && !args.frozen && n.previewCapable && surface.preview === undefined &&
+    if (mirrorsOn && pending && !args.frozen && n.previewCapable && surface.preview === undefined &&
         (previewInput === undefined || wired)) {
       previews[n.id] = { status: 'loading' }
       pendingCompanionPreviews.add(n.id)
@@ -1583,7 +1581,7 @@ export function deriveSceneOverlays(args: {
           const text = typeof value === 'string' ? value : companionText(value)
           return [outputs.length === 1 ? text : `${output.spec.displayName ?? output.spec.id}: ${text}`]
         }
-        if (!draftAffected.has(n.id)) {
+        if (!draftAffected(n.id)) {
           const summary = recordedNonInlineSummary(exec, ownIds, output.address.port, args.frozen, exactPreviewProducer)
           if (summary !== undefined) {
             hasSummary = true
@@ -1604,7 +1602,7 @@ export function deriveSceneOverlays(args: {
     const hasCurrentOutput = schema?.mirror?.kind === 'expression' && outputsOf(schema).some((output) =>
       previewProducerValue(output.id) !== undefined)
     const replacesText = !args.frozen && mirrorsOn && schema?.mirror?.kind === 'expression' &&
-      draftAffected.has(n.id)
+      draftAffected(n.id)
     if (replacesText) delete outputTexts[n.id]
     if (
       surface.preview === undefined && (surface.text === undefined || replacesText) &&

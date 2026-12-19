@@ -6,7 +6,7 @@
  *
  * Provenance rules (architecture: resolved-value display):
  * - literal sources from a current evaluation are exact; values retained
- *   while a newer source evaluation is pending are stale;
+ *   while their own source evaluation is pending are stale;
  * - producer values on a FROZEN tab are exact - the frozen document IS the
  *   execution's snapshot, so the run's values are the document's values;
  * - producer values on a LIVE tab are exact only when upstream-recipe
@@ -205,7 +205,8 @@ export function deriveCompanions(args: RecordedProducerDisplayArgs & {
           display = { value: estimate, state: 'estimate' }
         }
       }
-      if (display) (companions[nodeId] ??= {})[portId] = args.sourceSnapshot.pending
+      const pending = args.sourceSnapshot.pending
+      if (display) (companions[nodeId] ??= {})[portId] = (typeof pending === 'boolean' ? pending : pending(nodeId, portId))
         ? { value: display.value, stale: true }
         : display
     }

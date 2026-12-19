@@ -1,7 +1,7 @@
 import {
-  buildGraphConnectivity, deriveMirrorEstimates, documentPrimitiveResolver,
+  buildGraphConnectivity, buildRerouteIndex, deriveMirrorEstimates, documentPrimitiveResolver,
   effectiveWidgetDefault, elabInputsOf, elabOutputsOf, elaborateInterface, hasPreviewSurface, occurrenceWalker, primitiveOf,
-  valueKeyOf, withPrimitiveValue,
+  isPortEndpoint, oncePerGraph, reachable, traceEndpoint, valueKeyOf, withPrimitiveValue,
   type CompanionSourceMap, type ElaborateOptions, type GraphDef, type Json, type MirrorEstimateMap, type NodeId,
   type NodeSchema, type OccurrencePlace, type WorkflowDocument,
 } from '@dinkster/core'
@@ -31,14 +31,61 @@ export interface DisplayCompanionResult {
 }
 
 export interface DisplayCompanionSnapshot extends DisplayCompanionResult {
-  readonly pending: boolean
+  readonly pending: boolean | ((nodeId: string, inputId?: string) => boolean)
 }
 
-/** Engine refreshes may retain a picture, but authored inputs and drafts may not. */
-export function canRetainCompanionDisplay(previous: DisplayCompanionInput | undefined, current: DisplayCompanionInput): boolean {
-  return previous !== undefined && sameExecutionDocument(previous.document, current.document) &&
-    previous.mirrorPreviews === current.mirrorPreviews && previous.hasExecution === current.hasExecution &&
-    JSON.stringify([previous.def, previous.instancePath]) === JSON.stringify([current.def, current.instancePath])
+const draftWiring = oncePerGraph((def) => {
+  const index = buildRerouteIndex(def)
+  const drivers = new Map<string, Map<string, string>>()
+  const forward = new Map<string, Set<string>>()
+  const connect = (from: string, to: string, input: string) => {
+    let targets = forward.get(from)
+    if (!targets) forward.set(from, targets = new Set())
+    targets.add(to)
+    let inputs = drivers.get(to)
+    if (!inputs) drivers.set(to, inputs = new Map())
+    inputs.set(input, from)
+  }
+  for (const { from, to } of Object.values(def.links)) {
+    if (!isPortEndpoint(to)) continue
+    const trace = traceEndpoint(def, from, index)
+    if (trace.kind === 'output') connect(trace.ref.node, to.node, to.port)
+    if (trace.kind === 'tapValue') connect(trace.node, to.node, to.port)
+  }
+  for (const net of Object.values(def.nets)) {
+    for (const sink of net.sinks) connect(net.source.node, sink.node, sink.port)
+  }
+  return { drivers, forward }
+}, (wiring) => wiring)
+
+/** A result depends on the whole node, but each arriving value depends only on its driver. */
+export function draftImpact(def: GraphDef, changed: ReadonlySet<string>) {
+  const { drivers, forward } = draftWiring(def)
+  const affected = reachable(changed, forward)
+  return (nodeId: string, inputId?: string) => {
+    if (inputId === undefined) return affected.has(nodeId)
+    const source = drivers.get(nodeId)?.get(inputId)
+    return source === undefined ? affected.has(nodeId) : affected.has(source)
+  }
+}
+
+/** Compare with the last completed evaluation, including a draft since retracted or superseded. */
+export function pendingCompanions(previous: DisplayCompanionInput | undefined, current: DisplayCompanionInput): DisplayCompanionSnapshot['pending'] {
+  if (!previous || !sameExecutionDocument(previous.document, current.document) ||
+      previous.mirrorPreviews !== current.mirrorPreviews || previous.hasExecution !== current.hasExecution ||
+      JSON.stringify(previous.instancePath) !== JSON.stringify(current.instancePath)) return true
+  const before = previous.def
+  const def = current.def
+  if (before === def) return false
+  if (!before || !def || before.id !== def.id || before.links !== def.links || before.nets !== def.nets ||
+      before.reroutes !== def.reroutes || Object.keys(before.nodes).length !== Object.keys(def.nodes).length) return true
+  const changed = new Set<string>()
+  for (const [id, node] of Object.entries(def.nodes)) {
+    const old = before.nodes[id]
+    if (!old) return true
+    if (old.values !== node.values && JSON.stringify(old.values) !== JSON.stringify(node.values)) changed.add(id)
+  }
+  return changed.size === 0 ? false : draftImpact(current.document.graphs[def.id] ?? def, changed)
 }
 
 export function displayCompanionSources(input: DisplayCompanionInput, read?: (query: ViewRead) => unknown): DisplayCompanionResult {

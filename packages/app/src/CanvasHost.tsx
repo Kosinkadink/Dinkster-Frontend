@@ -45,7 +45,7 @@ import { sameExecutionDocument, WorkflowViewWorker } from "./workflow-view-worke
 import { usedSchemasForDocument, usedSchemasForMap } from "./workflow-worker-snapshot.js"
 import { workflowScenes as buildWorkflowScenes, type WorkflowScenesInput } from "./workflow-scenes.js"
 import { receiveWorkflowScenes } from "./workflow-scene-transfer.js"
-import { canRetainCompanionDisplay, displayCompanionSources } from "./display-companion-sources.js"
+import { pendingCompanions, displayCompanionSources } from "./display-companion-sources.js"
 import { compilerProblemMessage, composeCanvasProblemDiagnostics, deriveProblemProjectionKept, type KeptProblemProjection, executionProblemDiagnostics, problemDisplay, type NodeProblemKind, type NodeProblemMap } from "./problem-display.js"
 import { problemBoxLines, problemBoxRows, runtimeProblemBoxLines, type ProblemBoxLine } from "./problem-box.js"
 import { NodeProblemBox } from "./NodeProblemBox.js"
@@ -10453,7 +10453,7 @@ export function CanvasHost(props: {
               : { media: snapshot.result.media ?? new Map() }),
             pending:
               snapshot.pending &&
-              !canRetainCompanionDisplay(snapshot.resultInput, input),
+              pendingCompanions(snapshot.resultInput, input),
           };
         },
         exec,
