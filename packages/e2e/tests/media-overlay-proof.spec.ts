@@ -1233,6 +1233,7 @@ test('output pager cap retains focused, selected, and open-viewer roots without 
     const positions = Object.fromEntries(Object.keys(nodes).map((id, index) => [id, {
       position: { x: 10 + index % 6 * 12, y: 30 + Math.floor(index / 6) * 12 },
       size: { width: 520, height: 420 },
+      previewFolded: false,
     }]))
     await window.__dinksterTest!.app.openDocument({
       format: 'dinkster-workflow', formatVersion: 1, lineage: 'dense-pager-proof', root: 'g0',
