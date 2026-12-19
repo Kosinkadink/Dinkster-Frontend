@@ -8088,11 +8088,9 @@ export class AppState {
   private clearEditFailure(tabId: string): void {
     if (this.editFailure.get()?.tabId === tabId)
       this.editFailure.set(undefined);
-    this.problems.update((problems) =>
-      problems.filter(
-        (problem) =>
-          problem.owner !== tabId || problem.code !== "command.candidate.stale",
-      ),
+    this.problems.keep(
+      (problem) =>
+        problem.owner !== tabId || problem.code !== "command.candidate.stale",
     );
   }
 
