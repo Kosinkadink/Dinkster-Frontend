@@ -27,8 +27,9 @@ describe('keptRegistry', () => {
     expect(registry?.epoch).toBeUndefined()
   })
 
-  it('refuses a copy kept under another schema wire version', () => {
-    expect(keptRegistry('backend-1' as ConnectionId, kept(DINKSTER_SCHEMA_WIRE_VERSION - 1))).toBeUndefined()
+  it('keeps wire 2 nodes available offline but refuses unsupported copies', () => {
+    expect(keptRegistry('backend-1' as ConnectionId, kept(2))?.resolve('std.math.add_ints')?.displayName).toBe('Add Ints')
+    expect(keptRegistry('backend-1' as ConnectionId, kept(1))).toBeUndefined()
   })
 })
 

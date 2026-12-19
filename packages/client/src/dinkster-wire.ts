@@ -1048,7 +1048,7 @@ export class SchemaVersionMismatchError extends Error {
     readonly hasVersionHeader = true,
   ) {
     super(
-      `schema wire version mismatch: this build decodes ${DINKSTER_SCHEMA_WIRE_VERSION}; the server encodes ${String(serverWire)}; engine version ${serverVersion ?? "unknown"}`,
+      `schema wire version mismatch: this build decodes 2 through ${DINKSTER_SCHEMA_WIRE_VERSION}; the server encodes ${String(serverWire)}; engine version ${serverVersion ?? "unknown"}`,
     );
     this.name = "SchemaVersionMismatchError";
   }

@@ -14,8 +14,8 @@ const root = { graphId: 'g0', instancePath: [] }
 describe('media before a run', () => {
   it('selects the rendition from the effective input and never guesses a computed wire', () => {
     const text = { kind: 'concrete', types: ['STRING'] }
-    const { schemas, diagnostics } = parseDinksterNodes({ dinkster: { version: 'test', schemaWire: 2 }, nodes: {
-      File: { nodeType: 'File', body: [
+    const { schemas, diagnostics } = parseDinksterNodes({ dinkster: { version: 'test', schemaWire: 3 }, nodes: {
+      File: { nodeType: 'File', schemaVersion: 3, body: [
         { kind: 'input', id: 'file', type: { kind: 'concrete', types: ['ASSET'] } },
         { kind: 'input', id: 'mode', type: text, default: 'keep' },
         { kind: 'output', id: 'picture', type: { kind: 'concrete', types: ['IMAGE'] }, represents: {

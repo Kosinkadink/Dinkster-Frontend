@@ -5239,13 +5239,13 @@ describe("fetchSchemas wire contract", () => {
       url.includes("/api/nodes")
         ? jsonResponse(200, {
             schemaVersion: 1,
-            dinkster: { version: "incompatible", schemaWire: 3 },
+            dinkster: { version: "incompatible", schemaWire: 4 },
             nodes: {},
           })
         : undefined,
     );
     await expect(conn.fetchSchemas()).rejects.toThrow(
-      "schema wire version mismatch: this build decodes 2; the server encodes 3",
+      "schema wire version mismatch: this build decodes 2 through 3; the server encodes 4",
     );
     expect(conn.currentRegistry).toBeUndefined();
   });
