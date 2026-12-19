@@ -65,7 +65,7 @@ import { paintRepeatChoice, paintSeedControllerIcon, paintToolboxIcon } from './
 import { isButtonIcon, paintButtonIcon } from './button-icons.js'
 import { canvasDetailLevel, canvasPaintTokens, defaultTokens, IN_NODE_EDITORS, presentedType, previewKindLabel, typeColor, type CanvasDetailLevel, type DesignTokens } from './tokens.js'
 import { fitFileName, fitText, measureWidth, paintCenteredText, rowLabelFloor, rowValueWidth, wrapText } from './text-fit.js'
-import { foldChanged, foldForPaint, type FoldPaint } from './motion.js'
+import { foldChanged, foldForPaint, HeaderProgress, type FoldPaint } from './motion.js'
 
 const productMotion = canvasPaintTokens.motion
 const productMotionProgress = productMotion.sample
@@ -1093,6 +1093,7 @@ export class CanvasRenderer {
   private readonly frameListeners = new Set<(frame: CanvasFrame) => void>()
   private disposed = false
   private hasRunningNodes = false
+  private readonly headerProgress = new HeaderProgress()
   private reducedMotion = false
   private animationTimeMs = 0
   private paintTime = performance.now()
@@ -1605,6 +1606,7 @@ export class CanvasRenderer {
   setNodeStates(states: Readonly<Record<string, NodeProgress>>): void {
     const fedBefore = this.nothingFedNodes()
     this.updateNodePaint(this.nodeStates, states, () => {
+      if (!this.reducedMotion) this.headerProgress.update(this.nodeStates, states)
       this.nodeStates = states
       this.hasRunningNodes = Object.values(states).some((state) => state.state === 'running')
       this.refreshNothing()
@@ -1649,6 +1651,7 @@ export class CanvasRenderer {
     if (this.reducedMotion === reduced) return
     this.reducedMotion = reduced
     if (reduced) {
+      this.headerProgress.clear()
       this.placements.clear()
       this.wirePlacements.clear()
       this.folds.clear()
@@ -5634,9 +5637,7 @@ export class CanvasRenderer {
       this.drawBadgeTabs(ctx, node, badgeLayout)
     }
 
-    // Progress bar just under the header while running. Injected values are
-    // external data: a non-finite or negative value must not mint a NaN or
-    // reverse-width fill.
+    // Use the existing running accent frames; the bar never schedules its own.
     if (progress?.state === 'running' && progress.value !== undefined && Number.isFinite(progress.value)) {
       const paint = canvasPaintTokens.node.progress
       const progressHeight = detailLevel === 'overview'
@@ -5646,7 +5647,7 @@ export class CanvasRenderer {
       ctx.fillRect(
         node.x,
         node.y + l.headerHeight - progressHeight,
-        l.width * Math.min(1, Math.max(0, progress.value)),
+        l.width * this.headerProgress.sample(sceneNode.id, progress.value, this.paintTime),
         progressHeight,
       )
     }

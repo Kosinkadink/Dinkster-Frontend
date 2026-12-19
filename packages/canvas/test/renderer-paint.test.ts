@@ -4229,6 +4229,51 @@ describe('node chrome paint on the live renderer', () => {
     expect(bar!.args[3]).toBe(3)
   })
 
+  it('eases only toward reported progress and drops the old fill on reset, reduced motion or finish', () => {
+    let now = 0
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => now)
+    const scene = fixtureScene('clean')
+    const n = nodeOf(scene, 'c1')
+    const { ctx, calls } = recordingCtx()
+    const renderer = new CanvasRenderer(fakeCanvas(ctx), defaultTokens)
+    const report = (value: number) => renderer.setNodeStates({ c1: { state: 'running', value } })
+    const fill = () => {
+      calls.length = 0
+      renderer.renderNow()
+      const bar = calls.find((c) => c.method === 'fillRect' && c.fillStyle === defaultTokens.progressBar &&
+        c.args[0] === n.x && c.args[1] === n.y + n.layout.headerHeight - 3)
+      return bar && Number(bar.args[2]) / n.layout.width
+    }
+    try {
+      renderer.setScene(scene)
+      renderer.setNodeStates({ c1: { state: 'running' } })
+      report(0.5)
+      now = 30
+      const partial = fill()
+      expect(partial).toBeGreaterThan(0)
+      expect(partial).toBeLessThan(0.5)
+      report(0.75)
+      expect(fill()).toBe(partial)
+      now = 150
+      expect(fill()).toBeCloseTo(0.75)
+      report(1)
+      report(0)
+      expect(fill()).toBe(0)
+      report(0.25)
+      renderer.setReducedMotion(true)
+      expect(fill()).toBeCloseTo(0.25)
+      renderer.setReducedMotion(false)
+      report(1)
+      renderer.setNodeStates({ c1: { state: 'done' } })
+      expect(fill()).toBeUndefined()
+      report(0.125)
+      expect(fill()).toBeCloseTo(0.125)
+    } finally {
+      renderer.dispose()
+      clock.mockRestore()
+    }
+  })
+
   it('nodes that ran draw 2 px: done in its colour at half strength, cached dashed in the neutral outline', () => {
     const scene = fixtureScene('clean')
     const calls = paintWith(scene, (r) => r.setNodeStates({ c1: { state: 'done' }, c2: { state: 'cached' } }))
