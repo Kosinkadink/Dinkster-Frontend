@@ -117,6 +117,7 @@ import {
   frameOccludedAt,
   scenePaintOrder,
   nodesInGroup,
+  GROUP_HEADER_HEIGHT,
   groupsInGroup,
   groupItemGeometry,
   frameBoundsForMoves,
@@ -2846,6 +2847,7 @@ export class InteractionController {
     startWX: number,
     startWY: number,
   ): Extract<Gesture, { kind: 'node' }> {
+    if (this.groupSelection.size) scene = this.renderer.getScene(true)
     const groups = scene.groups.filter((group) => this.groupSelection.has(group.id))
     const descendants = <T>(own: Iterable<T>, members: (group: (typeof groups)[number]) => readonly T[]): T[] =>
       [...new Set([...own, ...groups.flatMap(members)])]
@@ -3287,6 +3289,10 @@ export class InteractionController {
       }
       case 'group-header': {
         const id = hit.group.id
+        if (w.x - hit.group.x <= GROUP_HEADER_HEIGHT) {
+          this.host.dispatch({ command: 'view.toggleGroupFold', params: { graphId: scene.graphId, groupId: id } })
+          return
+        }
         if (e.shiftKey || e.ctrlKey || e.metaKey) {
           if (this.groupSelection.has(id)) this.groupSelection.delete(id)
           else this.groupSelection.add(id)
@@ -5330,7 +5336,7 @@ export class InteractionController {
     this.lastGesturePoint = undefined
     this.releasePointer(pointerId)
     if (g.kind === 'idle') return
-    const scene = this.renderer.getScene()
+    const scene = this.renderer.getScene(g.kind === 'group' || (g.kind === 'node' && g.groupIds.length > 0))
     // Belt-and-braces behind the scene-replacement hook: captured ids must
     // never commit into a graph other than the one they were captured on.
     if (g.kind !== 'pan' && gestureGraphId !== undefined && scene.graphId !== gestureGraphId) {
@@ -7244,7 +7250,7 @@ export class InteractionController {
   }
 
   private groupDragOverlay(groupId: string, dx: number, dy: number) {
-    const scene = this.renderer.getScene()
+    const scene = this.renderer.getScene(true)
     const group = scene.groups.find((group) => group.id === groupId)
     if (group === undefined) return {}
     const ids = [

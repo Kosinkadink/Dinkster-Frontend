@@ -136,8 +136,8 @@ export async function discoverBackend(
       kind: 'unrecognized',
       status,
       detail: `${htmlFallthrough
-        ? 'server answered with HTML, not a backend protocol (is this URL routed to the app instead of a backend?)'
-        : 'server answered but did not identify a Dinkster engine or supervisor'} (${replies})`,
+        ? 'The machine returned HTML instead of an engine response. Check the machine\'s address.'
+        : 'The machine answered but did not identify a Dinkster engine or its supervisor.'} (${replies})`,
     }
   }
   return { kind: 'unreachable', detail: lastError || 'no response' }

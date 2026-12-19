@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { AppState, WORKFLOW_MEDIA_TYPE } from "../src/app-state.js";
+import { AppState, projectUnsavedWorkflowCount, WORKFLOW_MEDIA_TYPE } from "../src/app-state.js";
 import { openProjectEditor } from "../src/project-editor.js";
 import seedBasic from "../../core/fixtures/workflows/seed-basic.json";
 import seedSubgraph from "../../core/fixtures/workflows/seed-subgraph.json";
@@ -34,6 +34,26 @@ function storage(): Storage {
 afterEach(() => initializeProjectScope(undefined));
 
 describe("project scope", () => {
+  it("includes closed browser editors in the deletion warning for the current person", async () => {
+    vi.stubGlobal("localStorage", storage());
+    try {
+      localStorage.setItem("dinkster.p.film.browserSlot.journal.2", "1");
+      const draft = JSON.stringify({
+        v: 1,
+        active: seedBasic.lineage,
+        tabs: [{ title: "Draft", doc: seedBasic, unsaved: true, documentRevision: 1 }],
+      });
+      localStorage.setItem("dinkster.p.film.openTabs", draft);
+      localStorage.setItem("dinkster.p.film.browser.2.openTabs", draft);
+      localStorage.setItem("dinkster.person.peer.p.film.browser.2.openTabs", draft);
+      expect(await projectUnsavedWorkflowCount("film", "local")).toBe(2);
+      expect(await projectUnsavedWorkflowCount("film", "peer")).toBe(1);
+      expect(await projectUnsavedWorkflowCount("other", "local")).toBe(0);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("remembers at most five recent saved documents across reloads without mixing projects or backends", () => {
     vi.stubGlobal("localStorage", storage());
     try {

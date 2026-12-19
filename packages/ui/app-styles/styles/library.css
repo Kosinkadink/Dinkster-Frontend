@@ -772,8 +772,6 @@
 .asset-place-word.product-button:hover:where(:not(:disabled, [aria-disabled='true'])) { color: var(--dinkster-text-primary); }
 .asset-place-word:focus-visible { outline: var(--dinkster-focus-ring-width) solid var(--dinkster-border-keyboard-focus); outline-offset: 2px; }
 .asset-place .dinkster-menu-trigger { flex: none; }
-.asset-place-item { display: flex; min-width: 0; flex: 1; align-items: center; justify-content: space-between; gap: var(--dinkster-space-12); }
-.asset-place-item > .dinkster-icon { color: var(--dinkster-accent-foreground); }
 .asset-control-row .asset-view-switch { margin-left: auto; }
 
 .asset-kinds { display: flex; min-width: 0; align-items: center; gap: var(--dinkster-space-4); margin-bottom: var(--dinkster-space-8); }

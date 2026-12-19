@@ -2755,7 +2755,7 @@ test("Collaboration discovery distinguishes unavailable loading empty and failed
   };
   await openModal(page, "collab");
   await expect(page.getByTestId("collab-no-backend")).toContainText(
-    "No collaboration backend",
+    "No machine connected",
   );
   await expect(page.getByTestId("collab-refresh")).toBeDisabled();
   await capture("unavailable");

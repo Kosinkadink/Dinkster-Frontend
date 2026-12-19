@@ -61,7 +61,7 @@ const examples: readonly MenuExample[] = [
   },
   {
     id: 'checkable',
-    caption: 'Items that can be checked: a check column comes first, marked on the chosen item.',
+    caption: 'Items that can be checked: the cyan check at the right marks the chosen item.',
     groups: [
       {
         group: 'a',

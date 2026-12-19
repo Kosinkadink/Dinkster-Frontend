@@ -575,7 +575,7 @@ describe('subgraph.extract L3 command', () => {
     const planned = extractInvocation(initial, 'root', ['inside', 'inside2'])
     expect(session.dispatch({ ...planned, params: { ...planned.params,
       repeat: true, repeatListInputs: list ? [{ node: 'inside', port: 'image' }] : [],
-      repeatFrameOrigin: { x: 217, y: 119 },
+      frameOrigin: { x: 217, y: 119 },
     } }).ok).toBe(true)
     const repeated = session.doc
     expect(repeated.graphs.root!.nodes.n20!.region).toEqual(list

@@ -2,7 +2,7 @@ import { expect, it, vi } from 'vitest'
 import type { DinksterConnection, MountDescriptor } from '@dinkster/client'
 import { fetchSavePlaces } from '../src/storage-places.js'
 
-it('offers the Storage places that are not model folders as save places', async () => {
+it('hides only per-kind choices and retains all mount facts for stored save targets', async () => {
   const mounts: MountDescriptor[] = [
     { id: 'models', mode: 'readwrite', state: 'ready', source: 'config', path: '/home/name/Models/' },
     { id: 'output', mode: 'readwrite', state: 'ready', source: 'config', path: '/home/name/library/output' },
@@ -18,7 +18,9 @@ it('offers the Storage places that are not model folders as save places', async 
     ] }),
   } as unknown as DinksterConnection
   const places = await fetchSavePlaces(connection)
-  expect(places.mounts.map((mount) => mount.id)).toEqual(['output', 'renders'])
+  expect(places.mounts).toEqual(mounts)
+  expect(places.mounts.filter((mount) => !places.hiddenMounts?.includes(mount.id)).map((mount) => mount.id)).toEqual(['models', 'output', 'renders'])
+  expect(places.hiddenMounts).toEqual(['models-checkpoint', 'downloads-lora'])
   expect(places.activeOutputMount).toBe('output')
   vi.spyOn(connection, 'fetchModelSettings').mockRejectedValueOnce(new Error('Model folders unavailable'))
   await expect(fetchSavePlaces(connection)).rejects.toThrow('Model folders unavailable')

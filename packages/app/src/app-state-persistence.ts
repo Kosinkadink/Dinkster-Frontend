@@ -4,10 +4,10 @@ import type { FileFacts } from "./file-facts.js"
 import type { DinksterConnection, LookupClient, ConnectionStatus, LibraryProject, ProjectNeeds, PackInstallPlan, CompatSkip, PackInferenceUnavailable, RefreshableScopedClient, ReplacementProblem, SchemaRegistry, SupervisorProgress, SupervisorStatus, WorkerInfo } from "@dinkster/client"
 import { MAX_SCALE, MIN_SCALE } from "@dinkster/canvas"
 import pkg from "../package.json"
-import { recoveryStorage, refreshRecoveryStorage, type RecoveryStorage } from "./workflow-recovery-storage.js"
+import { peekRecoveryStorage, recoveryStorage, refreshRecoveryStorage, type RecoveryStorage } from "./workflow-recovery-storage.js"
 export type { SelectionExecutionScopes } from "./selection-execution-scopes.js";
 import { parsePersistenceJson, persistenceJson, persistedWorkflowDigest, persistedWorkflowDocument } from "./workflow-persistence-value.js"
-import { documentAuthorityName, scopedStorageKey } from "./projects.js"
+import { documentAuthorityName, projectJournalSlots, scopedStorageKey } from "./projects.js"
 import type { keptRegistry } from "./kept-schemas.js"
 import { decodeSavedWorkflow, type WorkspaceSavedWorkflow, type WorkspaceTabMutation } from "./workspace-worker-authority.js"
 import { randomWorkspaceId } from "./app-state-workspace-events.js"
@@ -685,15 +685,19 @@ export function loadPersistedTabStates(
 }
 
 /** Count recoverable dirty tabs without opening an editor or changing its scope. */
-export function projectUnsavedWorkflowCount(
+export async function projectUnsavedWorkflowCount(
   projectId: string,
   personId: string,
-  explicitStorage?: RecoveryStorage,
-): number {
-  const recovery = loadPersistedTabStates(
-    (key) => scopedStorageKey(key, { projectId, personId }),
-    explicitStorage,
-  );
+): Promise<number> {
+  const counts = await Promise.all(projectJournalSlots(projectId).map(async (slot) => {
+    const key = (base: string) => scopedStorageKey(base, { projectId, personId }, slot);
+    const storage = await peekRecoveryStorage(key(TABS_KEY));
+    return unsavedWorkflowCount(loadPersistedTabStates(key, storage));
+  }));
+  return counts.reduce((total, count) => total + count, 0);
+}
+
+function unsavedWorkflowCount(recovery: ReturnType<typeof loadPersistedTabStates>): number {
   const persisted = mergePersistedTabs(
     recovery.states,
     recovery.documentCandidates,

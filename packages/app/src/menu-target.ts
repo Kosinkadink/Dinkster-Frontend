@@ -7,7 +7,7 @@
  */
 
 import { sceneNodeTarget, type Hit, type OccurrenceMutationPlanner, type Scene } from '@dinkster/canvas'
-import { t } from '@dinkster/core'
+import { enclosingGroupBounds, t } from '@dinkster/core'
 import { boundaryItems, catalogTypesCompatible, constructsOf, coreCommandRegistry, createTransactionBuilder, deriveBoundarySchema, effectiveOccurrenceTopology, elabInputsOf, elabOutputsOf, elaborateInterface, executeCommand, isPortEndpoint, occurrenceDynamicView, subgraphDefIdOf, typesCompatible, widgetRepresentationsOf, type BoundaryBinding, type CommandInvocation, type Json, type LinkEndpoint, type MenuContext, type MenuItem, type MenuRegistry, type MenuTarget, type NodeSchema, type ResolvedMenuGroup, type SchemaResolver, type WidgetLooks, type WidgetSpec, type WorkflowDocument } from '@dinkster/core'
 
 /** Where and on what the menu opened; anchored in canvas-pane CSS px. */
@@ -126,17 +126,12 @@ export function selectionGroupInvocation(
   const minY = Math.min(...selected.map((node) => node.y)) - (source?.offsetY ?? 0)
   const maxX = Math.max(...selected.map((node) => node.x + node.layout.width)) - (source?.offsetX ?? 0)
   const maxY = Math.max(...selected.map((node) => node.y + node.layout.height)) - (source?.offsetY ?? 0)
-  const pad = 20
-  const headroom = 30
   return {
     command: 'view.createGroup',
     params: {
       graphId: sceneNodeTarget(scene, selected[0]!).graphId,
       title: 'Group',
-      bounds: {
-        x: Math.round(minX - pad), y: Math.round(minY - pad - headroom),
-        width: Math.round(maxX - minX + pad * 2), height: Math.round(maxY - minY + pad * 2 + headroom),
-      },
+      bounds: enclosingGroupBounds({ x: minX, y: minY, width: maxX - minX, height: maxY - minY }),
     },
   }
 }

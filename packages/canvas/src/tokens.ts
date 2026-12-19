@@ -459,6 +459,9 @@ export const canvasPaintTokens = {
   },
   group: {
     minSize: 60,
+    foldedMinWidth: 220,
+    statusGap: 15,
+    runningRadius: 3,
     headerHeight: 26,
     fillOpacity: 0.14,
     headerOpacity: 0.45,

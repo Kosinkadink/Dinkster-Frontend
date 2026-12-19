@@ -139,6 +139,25 @@ test('canvas menu Add Group creates a view-only rectangle; undo removes it', asy
   expect(await page.evaluate(() => window.__dinksterTest!.renderer!.getScene().groups)).toHaveLength(0)
 })
 
+test('folding hides members, dragging carries them and the group menu unfolds them', async ({ page }) => {
+  const id = await groupAroundN0(page)
+  const before = await activeDoc(page)
+  const corner = await groupPoint(page, id, 'nw')
+  await page.mouse.click(corner.x + 13, corner.y + 13)
+  const visible = () => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.some((node) => node.id === 'n0'))
+  await expect.poll(visible).toBe(false)
+  const start = await groupPoint(page, id, 'header')
+  await drag(page, start, { x: start.x + 35, y: start.y + 57 })
+  const pos = before.view.graphs.g0!.nodes.n0!.position!
+  await expect.poll(async () => (await activeDoc(page)).view.graphs.g0!.nodes.n0!.position).toEqual({ x: pos.x + 35, y: pos.y + 57 })
+  await page.mouse.click(...xy(await groupPoint(page, id, 'header')), { button: 'right' })
+  await menuItem(page, 'core.group.fold').click()
+  await expect.poll(visible).toBe(true)
+  await page.keyboard.press('Control+z')
+  await expect.poll(visible).toBe(false)
+  expect((await activeDoc(page)).graphs).toEqual(before.graphs)
+})
+
 test('Group Node wraps the selection; header drag carries members in ONE undo step', async ({ page }) => {
   await page.evaluate(async () => {
     const app = window.__dinksterTest!.app
@@ -427,7 +446,9 @@ test('Group belongs to one drawn surface and covers selected frame descendants',
   const groupDefinition = groupExtracted.graphs[groupDefinitionId]!
   expect(Object.keys(groupDefinition.nodes)).toHaveLength(2)
   expect(Object.keys(groupDefinition.reroutes)).toHaveLength(1)
-  expect(Object.keys(groupExtracted.view.graphs[groupDefinitionId]!.groups!)).toHaveLength(1)
+  expect(groupExtracted.view.graphs[groupDefinitionId]!.groups).toEqual({})
+  expect(groupDefinition).toMatchObject({ name: Object.values(grouped.view.graphs.leaf!.groups!)[0]!.title })
+  expect(groupExtracted.view.graphs.leaf!.nodes[groupReplacement.id]!.frame?.open).toBe(true)
   await page.keyboard.press('Control+z')
   expect((await activeDoc(page)).view.graphs.leaf!.groups).toEqual(grouped.view.graphs.leaf!.groups)
   await page.keyboard.press('Control+z')

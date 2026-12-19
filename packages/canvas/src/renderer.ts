@@ -16,6 +16,7 @@ import {
   nodeBadgeBounds,
   type BadgePlacement,
   PROBLEM_ERROR_BADGE,
+  ERROR_BADGE,
   PROBLEM_WARNING_BADGE,
   outputRowKey,
   type BadgeMap,
@@ -32,6 +33,7 @@ import {
   boundaryFieldNode,
   boundarySceneId,
   GROUP_HEADER_HEIGHT,
+  projectFoldedGroups,
   moveFrameOrigin,
   netNameRect,
   previewFoldedOf,
@@ -1521,7 +1523,8 @@ export class CanvasRenderer {
     this.scheduleFrame()
   }
 
-  getScene(): Scene {
+  getScene(includeFolded = false): Scene {
+    if (includeFolded && this.scene.groups.some((group) => group.folded)) return this.baseScene
     return this.scene
   }
 
@@ -2392,9 +2395,8 @@ export class CanvasRenderer {
 
   private readonly keptBodyRegions = new Map<string, KeptBodyRegion>()
 
-  /** The scene to install, with body regions; only installed scenes keep measured bodies for the next one. */
   private measuredScene(scene: Scene): Scene {
-    return CanvasRenderer.sceneWithBodyRegions(scene, this.canvas, this.tokens, this.previews, this.outputTexts, this.scene, this.keptBodyRegions)
+    return projectFoldedGroups(CanvasRenderer.sceneWithBodyRegions(scene, this.canvas, this.tokens, this.previews, this.outputTexts, this.scene, this.keptBodyRegions))
   }
 
   /** Measure body regions before a renderer exists, including in command workers. */
@@ -3060,7 +3062,7 @@ export class CanvasRenderer {
       this.invalidateGraphBounds(this.staticNodePaintBounds(node))
     }
     for (const group of this.scene.groups) {
-      if (!ids.has(group.id)) continue
+      if (!ids.has(group.id) && !group.foldedNodes?.some((id) => ids.has(id))) continue
       matched.add(group.id)
       this.invalidateGraphBounds(this.staticGroupPaintBounds(group))
     }
@@ -4057,7 +4059,7 @@ export class CanvasRenderer {
       // boundary.unbind); only reroute insertion is gated at dblclick.
       // Net delivery noodles carry NO dot: splicing between a Set and a
       // Get has no defined semantics, and their midpoint is the name label.
-      if (contentDetail && link.netId === undefined && wireProgress === 1) {
+      if (contentDetail && !link.foldedEndpoint && link.netId === undefined && wireProgress === 1) {
         // Bezier t=0.5 with symmetric horizontal control offsets: the
         // offsets cancel, so the handle sits at the plain segment midpoint.
         const mx = (x1 + x2) / 2
@@ -4864,7 +4866,7 @@ export class CanvasRenderer {
     ctx.fill()
     // Title band (the drag handle).
     ctx.beginPath()
-    ctx.roundRect(x, y, group.width, GROUP_HEADER_HEIGHT, [t.cornerRadius, t.cornerRadius, 0, 0])
+    ctx.roundRect(x, y, group.width, GROUP_HEADER_HEIGHT, group.folded ? t.cornerRadius : [t.cornerRadius, t.cornerRadius, 0, 0])
     ctx.globalAlpha = canvasPaintTokens.group.headerOpacity
     ctx.fill()
     // Border.
@@ -4881,7 +4883,54 @@ export class CanvasRenderer {
       ctx.font = `${canvasPaintTokens.type.semiboldWeight} ${t.titleFontSize}px ${t.fontFamily}`
       ctx.textBaseline = 'middle'
       ctx.textAlign = 'left'
-      paintCenteredText(ctx, group.title, x + t.padX, y + GROUP_HEADER_HEIGHT / 2, t.titleFontSize, group.width - t.padX * 2)
+      const cy = y + GROUP_HEADER_HEIGHT / 2
+      paintDisclosureArrow(ctx, x + GROUP_HEADER_HEIGHT / 2, cy, !group.folded)
+      const left = x + GROUP_HEADER_HEIGHT
+      let right = x + group.width - t.padX
+      if (group.foldedNodes) {
+        const ids = group.foldedNodes
+        const running = ids.some((id) => this.nodeStates[id]?.state === 'running')
+        let problems = 0
+        for (const id of ids) for (const badge of this.badges[id] ?? []) {
+          if (badge.id === PROBLEM_ERROR_BADGE.id || badge.id === PROBLEM_WARNING_BADGE.id || badge.id === ERROR_BADGE.id)
+            problems += badge.count ?? 1
+        }
+        const size = t.fontSize
+        ctx.font = `${canvasPaintTokens.type.semiboldWeight} ${size}px ${t.fontFamily}`
+        const count = ids.length === 1 ? translate('canvas.group.oneNode') : translate('problems.nodes', { count: ids.length })
+        const problem = problems === 1 ? translate('canvas.group.oneProblem') : translate('shell.panel.problems.count', { count: problems })
+        const run = translate('execution.status.running')
+        const gap = canvasPaintTokens.group.statusGap
+        const compact = right - left < canvasPaintTokens.group.minSize + measureWidth(ctx, count) + gap +
+          (running ? size + measureWidth(ctx, run) + gap : 0) + (problems ? size + t.padX / 2 + measureWidth(ctx, problem) + gap : 0)
+        const label = (text: string, color: string) => {
+          right -= measureWidth(ctx, text)
+          ctx.fillStyle = color
+          paintCenteredText(ctx, text, right, cy, size)
+        }
+        label(count, t.colors.label)
+        right -= gap
+        if (problems) {
+          label(compact ? String(problems) : problem, t.colors.error)
+          right -= size + t.padX / 2
+          paintToolboxIcon(ctx, 'triangle-alert', right, cy - size / 2, size, t.colors.error)
+          right -= gap
+        }
+        if (running) {
+          if (!compact) {
+            label(run, t.stateColors.running)
+            right -= t.padX / 2
+          }
+          ctx.fillStyle = t.stateColors.running
+          ctx.beginPath()
+          ctx.arc(right - size / 2, cy, canvasPaintTokens.group.runningRadius, 0, Math.PI * 2)
+          ctx.fill()
+          right -= size + gap
+        }
+        ctx.fillStyle = t.colors.title
+        ctx.font = `${canvasPaintTokens.type.semiboldWeight} ${t.titleFontSize}px ${t.fontFamily}`
+      }
+      if (right > left) paintCenteredText(ctx, fitText(ctx, group.title, right - left), left, cy, t.titleFontSize)
     }
     ctx.restore()
   }

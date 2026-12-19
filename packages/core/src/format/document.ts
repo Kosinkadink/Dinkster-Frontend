@@ -862,6 +862,7 @@ export const listCountAnswerKey = (instancePath: readonly string[], input: strin
 export interface GroupViewState {
   readonly id: string
   readonly title: string
+  readonly folded?: boolean
   readonly bounds: { readonly x: number; readonly y: number; readonly width: number; readonly height: number }
   readonly color?: string
   readonly ext?: ExtData

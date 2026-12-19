@@ -77,7 +77,7 @@ import { WidgetEditor, withMaterializeFrames, type WidgetEditorState } from "./W
 import { widgetInputValueCommand } from "./widget-editor-command.js"
 import { assetQuickListAllowed } from "./editors/AssetQuickList.js"
 import { GLSL_EDITOR_KIND, type EditorHostContext } from "./editors.js"
-import { commitExtract, hasExtractSelection, isFlattenSelection, repeatExtractInvocation } from "./subgraph-lifecycle.js"
+import { commitExtract, hasExtractSelection, isFlattenSelection, openFrameExtraction, repeatExtractInvocation } from "./subgraph-lifecycle.js"
 import { createCanvasFileDrop, type DropWorkflowChoice } from "./canvas-file-drop.js"
 import { createCanvasNodeButtons } from "./canvas-node-buttons.js"
 import { createCanvasPopups } from "./canvas-popups.js"
@@ -3454,9 +3454,10 @@ export function CanvasHost(props: {
         report: (diagnostic) => reportGestureRefusal([diagnostic]),
       });
       if (invocation === undefined) return false;
-      if (repeat) {
-        const scene = renderer.getScene();
-        const repeatListInputs = scene.links.flatMap((link) => {
+      const groupId = !repeat && selection.groupIds.length === 1 && !selection.nodeIds.length && !selection.rerouteIds.length
+        ? selection.groupIds[0] : undefined;
+      if (repeat || groupId !== undefined) {
+        const repeatListInputs = !repeat ? [] : scene.links.flatMap((link) => {
           if (link.fromType?.kind !== "list" || link.to.kind !== "port")
             return [];
           const to = link.to;
@@ -3468,16 +3469,7 @@ export function CanvasHost(props: {
           if (target.graphId !== graphId) return [];
           return [{ node: target.nodeId, port: to.port }];
         });
-        const planned = repeatExtractInvocation(
-          tab.store.doc,
-          graphId,
-          invocation,
-          repeatListInputs.map((input) => ({
-            node: asNodeId(input.node),
-            port: asPortId(input.port),
-          })),
-          reg.resolve,
-          (document) =>
+        const sceneOf = (document: WorkflowDocument) =>
             buildScene({
               document,
               graphId,
@@ -3488,7 +3480,15 @@ export function CanvasHost(props: {
               seedControllerEnabled: props.app.settings.get<boolean>(
                 "features.seedController.enabled",
               ),
-            }),
+            });
+        const planned = groupId !== undefined ? openFrameExtraction(
+          tab.store.doc, graphId,
+          { ...invocation, params: { ...(invocation.params as JsonObject), groupId } },
+          reg.resolve, sceneOf, tab.store.allocationActor,
+        ) : repeatExtractInvocation(
+          tab.store.doc, graphId, invocation,
+          repeatListInputs.map((input) => ({ node: asNodeId(input.node), port: asPortId(input.port) })),
+          reg.resolve, sceneOf,
           tab.store.allocationActor,
           props.app.settings.get<boolean>("canvas.moveNodesAsideForSubgraphs"),
         );
@@ -3538,7 +3538,7 @@ export function CanvasHost(props: {
         target.dispose();
       }
     };
-    const flattenSelectedSubgraph = async (): Promise<boolean> => {
+    const flattenSelectedSubgraph = async (intoGroup = false): Promise<boolean> => {
       const tab = activeTab();
       const reg = tab ? props.app.registryForTab(tab) : undefined;
       const selection = lifecycleSelection();
@@ -3568,6 +3568,7 @@ export function CanvasHost(props: {
       const target = captureLifecycleTarget(tab, currentGraphId(tab));
       try {
         return await flattenSubgraphThroughBridge({
+          intoGroup,
           document: tab.store.doc,
           graphId,
           instancePath: selection.instancePath,
@@ -4089,6 +4090,14 @@ export function CanvasHost(props: {
         ...selectionLifecycleMenuGroups(target, {
           group: "15-subgraph-lifecycle",
           items: [
+            ...(target.kind === "group" ? [{
+              id: "core.group.fold",
+              label: message(menuScene.groups.find((item) => item.id === target.groupId)?.folded ? "canvas.group.unfold" : "canvas.group.fold"),
+              action: { kind: "command" as const, invocation: { command: "view.toggleGroupFold", params: {
+                graphId: groupSource?.graphId ?? menuScene.graphId, groupId: groupSource?.id ?? target.groupId,
+              } } },
+              disabled: isReadOnlyTab(tab),
+            }] : []),
             ...(selectedSurface() !== undefined
               ? [
                   {
@@ -4174,6 +4183,13 @@ export function CanvasHost(props: {
                     },
                     disabled:
                       isReadOnlyTab(tab) || flattenRefusal !== undefined,
+                  },
+                  {
+                    id: "core.subgraph.flattenIntoGroup",
+                    label: message("canvas.hover.toolbox.flattenIntoGroup"),
+                    icon: "group",
+                    action: { kind: "host" as const, action: "flattenIntoGroup" },
+                    disabled: isReadOnlyTab(tab) || flattenRefusal !== undefined,
                   },
                 ]
               : []),
@@ -5050,6 +5066,8 @@ export function CanvasHost(props: {
             return void beginExtractSubgraph(true);
           if (b.id === "core.flattenSubgraph")
             return void flattenSelectedSubgraph();
+          if (b.id === "core.flattenIntoGroup")
+            return void flattenSelectedSubgraph(true);
           const scene = renderer.getScene();
           const selected = scene.nodes.filter((node) =>
             controller.getSelection().has(node.id),
@@ -6818,6 +6836,9 @@ export function CanvasHost(props: {
       },
       flattenSubgraph: () => {
         flattenSelectedSubgraph();
+      },
+      flattenIntoGroup: () => {
+        void flattenSelectedSubgraph(true);
       },
       saveBlueprint: (_params, m) => {
         const { graphId, nodeIds } = lifecycleSelection();
@@ -11533,11 +11554,11 @@ export function CanvasHost(props: {
       }
       if (canFlattenSubgraph()) {
         const flattenRefusal = flattenRefusalOfSelection(tab);
-        modifications.push(
+        for (const intoGroup of [false, true]) modifications.push(
           toolboxButton({
-            id: "core.flattenSubgraph",
-            icon: "ungroup",
-            label: message("canvas.hover.toolbox.flatten"),
+            id: intoGroup ? "core.flattenIntoGroup" : "core.flattenSubgraph",
+            icon: intoGroup ? "group" : "ungroup",
+            label: message(intoGroup ? "canvas.hover.toolbox.flattenIntoGroup" : "canvas.hover.toolbox.flatten"),
             ...(flattenRefusal !== undefined
               ? {
                   disabled:
