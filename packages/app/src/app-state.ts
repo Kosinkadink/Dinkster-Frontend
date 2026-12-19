@@ -69,6 +69,7 @@ import { ShellLayout } from "./shell-layout.js"
 import { setSupervisorSocketOpen, subscribeSupervisorStatus } from "./shell-route.js"
 import { applySupervisorProbe } from "./supervisor-poll.js"
 import { loadWorkerCatalogOnDemand, syncWorkerCatalogReadiness } from "./worker-catalog-controller.js"
+import { portableWorkflow, RunMachines, workerFor, type MachinePlan } from "./run-machines.js"
 import { CommandRegistry, KeybindingRegistry, SettingsRegistry, SETTINGS_STORAGE_KEY, type AppCommand } from "./settings.js"
 import { createActionHost, type ButtonPlace } from "./button-presses.js"
 import { ProblemFixes, problemFixKey } from "./problem-fixes.js"
@@ -239,6 +240,7 @@ export class AppState {
       this.executionLogFocus.set(undefined);
   }
   readonly placementStatus = createSignal<string | undefined>(undefined);
+  readonly machines = new RunMachines();
   readonly toastNotifications = createSignal<readonly AppToastItem[]>([]);
   private toastSequence = 0;
   readonly settingsOpenRequest = createSignal<
@@ -10905,7 +10907,7 @@ export class AppState {
    */
   exportDocument(tabId: string): WorkflowDocument | undefined {
     const tab = this.tabs.get().find((t) => t.id === tabId);
-    return tab ? this.workflowChecks.stampedDocumentOf(tab) : undefined;
+    return tab ? portableWorkflow(this.workflowChecks.stampedDocumentOf(tab)) : undefined;
   }
 
   /** Download a live tab through the same freshly-stamped export path as save. */
@@ -10924,7 +10926,7 @@ export class AppState {
         this.backendForTab(tab) !== backend
       )
         return false;
-      const text = `${JSON.stringify(snapshot, null, 2)}\n`;
+      const text = `${JSON.stringify(portableWorkflow(snapshot), null, 2)}\n`;
       const native = desktopSaveBridge();
       if (native) {
         const result = await native.saveFile(
@@ -13279,6 +13281,7 @@ export class AppState {
   private readonly tabPieces: readonly TabLifecycle[] = [
     this.compilePreviews,
     this.workflowChecks,
+    this.machines,
   ];
   /** Compile against the tab's TARGET backend: its registry, its identity. */
   compileTab(
@@ -13286,6 +13289,7 @@ export class AppState {
     scope: ExecutionScope = { kind: "full" },
     choices?: readonly SelectorChoice[],
     placement?: Readonly<Record<string, string>>,
+    machines?: MachinePlan,
   ): CompileResult | undefined {
     // Same registry read compileInputForTab makes (signals are synchronous):
     // captured here so the retained-registry association below is exact.
@@ -13294,6 +13298,8 @@ export class AppState {
     if (!registry || !input) return undefined;
     const result = compile({
       ...input,
+      document: portableWorkflow(input.document),
+      ...(machines && { workerForOccurrence: (occurrence) => workerFor(machines, occurrence) }),
       ...(placement === undefined ? {} : { placement }),
       ...(choices === undefined
         ? {}
@@ -14463,6 +14469,7 @@ export class AppState {
     tab: Tab,
     scope: ExecutionScope = { kind: "full" },
     requiredRootNodes: readonly string[] = [],
+    allHere = false,
   ): Promise<void> {
     if (this.disposed || isFrozenTab(tab)) return; // read-only views never queue
     this.queueRefusal.set(undefined);
@@ -14496,7 +14503,18 @@ export class AppState {
     if (!this.tabs.get().includes(tab)) return;
     let compiledDocument = tab.store.doc;
     const registry = this.registryForTab(tab);
-    let result = this.compileTab(tab, scope);
+    if (portableWorkflow(compiledDocument) !== compiledDocument)
+      this.showTransientStatus(t("machines.imported"), { tone: "info" });
+    const coordinator = this.backendForTab(tab);
+    const selected = this.machines.plan(tab, coordinator);
+    const catalog = coordinator.workerCatalog.get();
+    // A slow or failed catalog read must not leave the scheduler free to pick a remote.
+    const pending = registry?.graphFeatures?.includes(DINKSTER_GRAPH_FEATURE_PLACEMENT) &&
+      (catalog.status !== "ready" || !catalog.workers.length);
+    const machines = (allHere && selected) || (!selected && pending)
+      ? { worker: selected?.worker ?? "local", overrides: new Map() }
+      : selected;
+    let result = this.compileTab(tab, scope, undefined, undefined, machines);
     if (!result || !registry) return;
     if (!result.ok) {
       // Queueing refreshes THIS tab's Problems entries (compile results
@@ -14604,7 +14622,7 @@ export class AppState {
       }
       if (capturedDocument !== compiledDocument) {
         compiledDocument = capturedDocument;
-        result = this.compileTab(tab, scope, choices);
+        result = this.compileTab(tab, scope, choices, undefined, machines);
         if (result === undefined || lease.signal.aborted) return;
         if (!result.ok) {
           this.refuseQueue(

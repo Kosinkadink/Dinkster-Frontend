@@ -73,6 +73,8 @@ import { ancestorPromotionMenuGroup, canvasMenuContext, carriedPairMenuGroup, cu
 import { BadgePopover, type BadgeAnchor } from "./BadgePopover.js"
 import { nodeHeaderTooltipImmediate, type TooltipController } from "./tooltips.js"
 import { deprecationBadgeInfo, subgraphBadgeInfo } from "./badge-info.js"
+import { configuredWorkers, SubgraphMachineMenu, type MachineAnchor } from "./RunMachineMenu.js"
+import { machineOccurrence } from "./run-machines.js"
 import { WidgetEditor, withMaterializeFrames, type WidgetEditorState } from "./WidgetEditor.js"
 import { widgetInputValueCommand } from "./widget-editor-command.js"
 import { assetQuickListAllowed } from "./editors/AssetQuickList.js"
@@ -149,6 +151,8 @@ export function CanvasHost(props: {
     };
   }>();
   const [readerMenu, setReaderMenu] = createSolidSignal<MenuAnchor>();
+  const [machineMenu, setMachineMenu] = createSolidSignal<MachineAnchor>();
+  const machineChanges = useSignal(props.app.machines.changed);
   let refusalElement: HTMLDivElement | undefined;
   let readerAction: HTMLButtonElement | undefined;
   let refusalFocus: HTMLElement | undefined;
@@ -4948,6 +4952,16 @@ export function CanvasHost(props: {
         onBadgeClick: (node, badge, rect, worldX) => {
           const tab = activeTab();
           if (!tab || badge.id === "core.result") return;
+          if (badge.id === "core.machine") {
+            const vp = renderer.getViewport();
+            setMachineMenu({
+              tab, backend: props.app.backendForTab(tab),
+              occurrence: machineOccurrence(sceneNodeTarget(renderer.getScene(), node, viewInstancePath(tab))),
+              x: rect.x * vp.scale + vp.x,
+              y: (rect.y + rect.height) * vp.scale + vp.y,
+            });
+            return;
+          }
           if (badge.id === "core.region.iteration") {
             const iteration = badge.iteration;
             const execution = props.app.executionForTab(tab);
@@ -5356,6 +5370,8 @@ export function CanvasHost(props: {
                   `${d.runtime ? `${d.runtime.exceptionType}: ` : `${d.code}: `}${d.message}`,
               ),
             };
+          } else if (badgeId === "core.machine") {
+            tooltip = { title: message("machines.subgraph"), summary: target.hit.badge.glyph, detail: [] };
           } else if (badgeId === "core.subgraph") {
             const info = subgraphInfoFor(nodeId);
             if (info)
@@ -10795,6 +10811,27 @@ export function CanvasHost(props: {
             ]),
         ),
       };
+      const coordinator = props.app.backendForTab(tab);
+      const workers = configuredWorkers(coordinator);
+      const plan = props.app.machines.plan(tab, coordinator);
+      if (plan && !isFrozenTab(tab)) {
+        for (const node of scene.nodes) {
+          if (!node.isSubgraph) continue;
+          const occurrence = machineOccurrence(sceneNodeTarget(scene, node, viewInstancePath(tab)));
+          const choice = plan.overrides.get(occurrenceKey(occurrence));
+          if (!choice && !node.frame) continue;
+          const local = choice?.worker === "local";
+          const name = local ? coordinator.id === "local" ? message("machines.local") : coordinator.label : choice?.worker;
+          badges[node.id] = [...(badges[node.id] ?? []), {
+            id: "core.machine", placement: "title", color: defaultTokens.colors.label,
+            glyph: name ?? message("machines.clear"), icon: local || !choice ? "monitor" : "server",
+            ...(choice && { machine: {
+              ready: workers.some((worker) => worker.name === choice.worker && worker.status === "connected"),
+              ...(node.frame && name && { name }),
+            } }),
+          }];
+        }
+      }
       if (lens.nodeResult !== undefined) {
         for (const node of scene.nodes) {
           const result = lens.nodeResult(node, context);
@@ -11334,6 +11371,8 @@ export function CanvasHost(props: {
     // directly, untracked, right after renderer.setScene.
     createEffect(() => {
       executions(); // track execution state changes
+      machineChanges();
+      backendsTick();
       iterationSelections();
       overlayPins(); // pin switches which execution overlays this tab
       lenses(); // switching the canvas lens re-derives node body overlays
@@ -14381,6 +14420,9 @@ export function CanvasHost(props: {
             </Show>
           </ProductRefusal>
         )}
+      </Show>
+      <Show when={machineMenu()} keyed>
+        {(anchor) => <SubgraphMachineMenu app={props.app} anchor={anchor} close={() => setMachineMenu(undefined)} />}
       </Show>
       <Show when={readerMenu()} keyed>
         {(menu) => (

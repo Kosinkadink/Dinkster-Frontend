@@ -280,6 +280,7 @@ import { isPageTab, PageTabPanel } from "./page-tabs.js";
 import type { AppTab } from "./app-page-tabs.js";
 import { WorkflowQueueControl } from "./WorkflowQueueControl.js";
 import { EngineRunControl } from "./EngineRunControl.js";
+import { RunMachineMenu } from "./RunMachineMenu.js";
 import {
   RunActivityControl,
   runAge,
@@ -1420,6 +1421,18 @@ export function App(props: {
       : windowTabs().find(
           (t): t is Tab => !isPageTab(t) && t.id === activeTabId(),
         );
+  const emptyWorkerCatalog = createMemo(() => {
+    backendsTick();
+    const tab = activeTab();
+    if (!tab || isFrozenTab(tab)) return;
+    const backend = app.backendForTab(tab);
+    const catalog = backend.workerCatalog.get();
+    return catalog.status === "ready" && !catalog.workers.length ? backend : undefined;
+  });
+  createEffect(() => {
+    const backend = emptyWorkerCatalog();
+    if (backend) void app.refreshBackendWorkers(backend);
+  });
   const boundaryRemoval = useSignal(app.boundaryRemoval);
   const [boundaryStateTick, setBoundaryStateTick] = createSolidSignal(0);
   createEffect(() => {
@@ -4353,6 +4366,7 @@ export function App(props: {
                                     localUpdating(),
                                 ))
                               }
+                              machineControl={(canQueue) => <RunMachineMenu app={app} tab={tab()} canQueue={canQueue} />}
                               runControl={(runButton) => (
                                 <Show
                                   when={

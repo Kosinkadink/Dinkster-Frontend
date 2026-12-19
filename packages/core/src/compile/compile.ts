@@ -140,7 +140,7 @@ import { semanticHashOf } from './hash.js'
 import { effectiveOccurrenceTopology, regionUntilSource, type EffectiveLinkIdentity } from './effective-topology.js'
 import { estimatedListCountValues, occurrenceTypeSolver, type ListCountChoices, type OccurrenceListCountEstimate } from './occurrence-solve.js'
 import { boundaryItems } from '../format/document.js'
-import { buildEffectivePlacement, deepFreeze, recordFlattenedPlacement, resolveOccurrenceExecutionTarget } from './execution-target.js'
+import { deepFreeze, recordFlattenedPlacement, resolveOccurrenceExecutionTarget } from './execution-target.js'
 import { fileRowLiteralType, isUpstreamSpec } from '../schema/model.js'
 import { findUpstreamSetting } from '../upstream-settings.js'
 import { fileTapOutput } from '../schema/type-relations.js'
@@ -825,7 +825,9 @@ export interface CompileInput {
   readonly listCountChoices?: ListCountChoices
   /** Facts of the value arriving at a node's field in one occurrence, such as a chosen video's frame count. */
   readonly inputFacts?: (place: OccurrencePlace, nodeId: string, path: string) => ReturnType<NonNullable<ElaborateOptions['inputFacts']>>
-  /** Submission-only worker hints, keyed by root runtime node id. */
+  /** Resolve the authorized machine for each included occurrence before validation. */
+  readonly workerForOccurrence?: (occurrence: Occurrence) => string
+  /** Submission-only worker hints, keyed by document path. */
   readonly placement?: Readonly<Record<string, string>>
 }
 
@@ -4041,6 +4043,12 @@ function compileImpl(
     }
   }
   const loweredPlacement: Record<string, string> = {}
+  const storedSelector = (fn: FlatNode) => fn.selector !== undefined && !Array.isArray(fn.inputs[fn.selectorInputKey!])
+  const placeLeaf = (fn: FlatNode, path: string, inheritedRegionTarget?: string) => {
+    if (options?.workerForOccurrence) {
+      if (!storedSelector(fn)) loweredPlacement[path] = options.workerForOccurrence(fn.occ)
+    } else recordFlattenedPlacement(loweredPlacement, path, resolveOccurrenceExecutionTarget(doc, fn.occ, fn.node), inheritedRegionTarget)
+  }
   const buildNativeGraph = (scopeRegion?: RegionLowering, prefix = '', exports: readonly { readonly node: string; readonly output: string }[] = [], inheritedRegionTarget?: string): DinksterGraphWire => {
     const nodes: Record<string, DinksterGraphEntryWire> = {}
     for (const fn of flat.values()) {
@@ -4053,7 +4061,7 @@ function compileImpl(
       toSource[path] = occurrenceKey(fn.occ)
       validationContext.set(path, validationNode(fn))
       if (!region) {
-        recordFlattenedPlacement(loweredPlacement, path, resolveOccurrenceExecutionTarget(doc, fn.occ, fn.node), inheritedRegionTarget)
+        placeLeaf(fn, path, inheritedRegionTarget)
         const fixedSeedInputs = fn.elab.inputs.filter((input) => input.spec.seed === true && input.apiName !== undefined &&
           !fn.linkedInputs.has(input.spec.id) && wiredLiterals.has(JSON.stringify([fn.runtimeId, input.spec.id])))
           .map((input) => input.apiName!)
@@ -4141,13 +4149,18 @@ function compileImpl(
     return { nodes, ...(Object.keys(bindings).length > 0 ? { seedFields: bindings } : {}) }
   }
   const dinksterGraph = emitRegions && included.size > 0 ? buildNativeGraph() : undefined
-  const effectivePlacement = buildEffectivePlacement(doc, loweredPlacement, flat.values(), included, new Set(regions.keys()), dinksterGraph !== undefined, options?.placement)
+  if (!dinksterGraph) {
+    for (const fn of flat.values()) {
+      if (included.has(fn.runtimeId) && !regions.has(fn.runtimeId)) placeLeaf(fn, fn.runtimeId)
+    }
+  }
+  const effectivePlacement = { ...loweredPlacement, ...options?.placement }
   if (dinksterGraph !== undefined) diags.push(...validateDinksterGraph(dinksterGraph, validationContext, effectivePlacement))
   // A stored Switch pick is lowered away by the server, so only a linked
   // pick counts. Refuse incompatible inputs only on included occurrences.
   for (const fn of flat.values()) {
     if (!included.has(fn.runtimeId) || regions.has(fn.runtimeId)) continue
-    if (fn.selector !== undefined && !Array.isArray(fn.inputs[fn.selectorInputKey!])) continue
+    if (storedSelector(fn)) continue
     for (const conflict of solvedTypesOf(fn.graphId, fn.occ.instancePath)?.diagnostics ?? []) {
       if ((conflict.code === 'solve.linkMismatch' || conflict.code === 'solve.listIntoScalar' || conflict.code === 'solve.scalarIntoList') && conflict.severity === 'error' && conflict.anchor?.port?.node === fn.node.id) {
         diags.push(diag('error', 'compile', conflict.code === 'solve.linkMismatch' ? 'compile.inputTypeMismatch' : conflict.code, conflict.message, {

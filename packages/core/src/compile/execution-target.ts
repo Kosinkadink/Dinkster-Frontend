@@ -57,33 +57,6 @@ export function recordFlattenedPlacement(
     out[path] = "auto";
 }
 
-export function buildEffectivePlacement(
-  doc: WorkflowDocument,
-  lowered: Record<string, string>,
-  flatNodes: Iterable<{
-    readonly runtimeId: string;
-    readonly occ: Occurrence;
-    readonly node: NodeData;
-  }>,
-  included: ReadonlySet<string>,
-  regionIds: ReadonlySet<string>,
-  hasNativeGraph: boolean,
-  explicit?: Readonly<Record<string, string>>,
-): Record<string, string> {
-  if (!hasNativeGraph) {
-    for (const fn of flatNodes) {
-      if (!included.has(fn.runtimeId) || regionIds.has(fn.runtimeId)) continue;
-      const target = resolveOccurrenceExecutionTarget(
-        doc,
-        fn.occ,
-        fn.node,
-      ).normalized;
-      if (target !== undefined) lowered[fn.runtimeId] = target;
-    }
-  }
-  return { ...lowered, ...(explicit ?? {}) };
-}
-
 export function deepFreeze<T>(value: T, seen = new Set<object>()): T {
   // Always walk children: Object.isFrozen only proves the ROOT is frozen; a
   // partially-frozen tree short-circuited here would be wrongly treated as
