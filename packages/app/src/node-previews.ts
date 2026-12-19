@@ -32,7 +32,7 @@ import { recordedTextOutputForNode, recordedTextOutputTargetsForNode, type Recor
 import { isModel3dMime } from './model3d-mime.js'
 import { declaredPreviewCandidates, fetchPeekRendition, ImageBatchUnsupportedError, listStartsOf, mediaKindOfType, MEDIA_VALIDATION_BUDGET_MS, peekCandidatesFor, type PeekCandidate, type PeekImageBatch } from './peek-preview.js'
 import { executedImageInventory, type ExecutedImage, type ExecutedImageBatch } from './executed-image-inventory.js'
-import { fileVideoInspection, fileVideoSource, videoInspectionFor, type VideoNodePreview } from './video-preview.js'
+import { editedVideoSource, fileVideoInspection, fileVideoSource, videoInspectionFor, type VideoNodePreview } from './video-preview.js'
 import { audioPreview } from './audio-preview.js'
 import { anyKindPreviewOutput, drawnAsMedia, loadValuePreview, nestedListFacts, valueViewOf } from './value-preview.js'
 import { file3dViewOptions, loadFile3dPreview } from './file3d-preview.js'
@@ -1280,18 +1280,19 @@ export function createPreviewLoader(deps: {
           // Enabling Frames with the original window needs no transcode.
           if (media.videoEdits?.length === 0) return original.load(signal)
           const renditionUrl = editedMediaUrl(url, media)
-          const bytes = renditionUrl === url ? await originalBytes(signal) : await readInputBytes(renditionUrl, signal)
           if (mediaKind === 'video') {
-            const src = URL.createObjectURL(bytes)
-            try {
-              const preview = await decodeVideo(src, 'video/mp4', signal)
-              return { ...preview, videoInspection: fileVideoInspection({ width: media.width, height: media.height,
-                ...(media.fps === undefined ? {} : { fps: media.fps }),
-                ...(media.frames === undefined ? (facts.frames === undefined ? {} : { frames: facts.frames }) : { frames: media.frames.length }) },
-              { url: renditionUrl, ...(deps.fetchRecordedOutput === undefined ? {} : { fetch: deps.fetchRecordedOutput }) }) }
-            }
-            catch (error) { URL.revokeObjectURL(src); throw error }
+            const count = media.frames?.length ?? facts.frames
+            const duration = media.frames && media.fps ? media.frames.length / media.fps : facts.duration
+            const videoInspection = fileVideoInspection({ width: media.width, height: media.height,
+              ...(media.fps === undefined ? {} : { fps: media.fps }),
+              ...(duration === undefined ? {} : { duration: Math.min(duration, 120) }),
+              ...(count === undefined ? {} : { frames: count }) },
+            { url: renditionUrl, ...(deps.fetchRecordedOutput === undefined ? {} : { fetch: deps.fetchRecordedOutput }) })
+            return { kind: 'video', mime: 'video/mp4', src: renditionUrl,
+              videoSource: editedVideoSource(renditionUrl, deps.fetchRecordedOutput),
+              ...(videoInspection === undefined ? {} : { videoInspection }) }
           }
+          const bytes = renditionUrl === url ? await originalBytes(signal) : await readInputBytes(renditionUrl, signal)
           const pixels = rgb ? await decodeRgbImage(bytes, signal) : bytes
           if (!pixels) return { kind: 'image' }
           const image = await createImageBitmap(pixels)
