@@ -2206,6 +2206,7 @@ export function App(props: {
   };
   const {
     openStorage,
+    showAsset,
     setResourcesBackend,
     setBackendsFocus,
     panels: backendPanels,
@@ -2751,6 +2752,7 @@ export function App(props: {
           <Show when={empty() || nodeTablesReady()}>
             <CanvasHost
               app={app}
+              showAsset={showAsset}
               tooltips={tooltips}
               occurrencePlanner={coreOccurrencePlanner}
               {...(sessionFailed()

@@ -140,6 +140,7 @@ export interface PreviewSource {
   readonly typeId?: string | undefined
   readonly mediaKind?: 'image' | 'video' | 'audio' | 'model3d' | undefined
   readonly output?: { readonly index: number; readonly count: number }
+  readonly thumbnailAt?: (index: number) => ExecutedImage | undefined
   readonly download?: NodePreview['download']
   /** Exact schema output the imagery is attributed to, where known. */
   readonly outputId?: string | undefined
@@ -283,24 +284,15 @@ export interface NodePreviewExecutionOutput {
   readonly index: number
   readonly count: number
   readonly mediaKind?: 'image' | 'video' | 'audio' | 'model3d'
-  /**
-   * The items of a list a Preview node draws, to jump to: each item's
-   * picture once decoded, and whether it starts a new inner list.
-   */
-  readonly strip?: readonly NodePreviewStripItem[]
+  readonly strip?: NodePreviewStrip
   /** A batch of pictures a Preview node can play at a frame rate. */
   readonly playable?: true
 }
 
-export interface NodePreviewStripItem {
-  readonly src?: string | undefined
-  readonly width?: number | undefined
-  readonly height?: number | undefined
-  readonly groupStart?: true
+export interface NodePreviewStrip {
+  readonly imageAt: (index: number) => ExecutedImage | undefined
+  readonly starts: ReadonlySet<number>
 }
-
-/** The most list items a Preview node's strip loads and shows. */
-export const PREVIEW_STRIP_MAX = 32
 
 export interface NodePreviewSurface {
   readonly preview?: NodePreview
@@ -638,7 +630,7 @@ export function deriveNodePreviewSurface(args: {
     const text = resolveRecordedText()
     return text === null ? {} : { text }
   }
-  const decoded = args.loader.resolve(source)
+  const decoded = args.loader.resolve(source.thumbnailAt ? { ...source, cancellationKey: args.outputKey } : source)
   const batch = source.imageBatch
   const refusal = source.refusal
   const batchDescriptor = batch?.imageAt(Math.max(0, Math.min(args.outputIndex?.(args.outputKey) ?? 0, batch.count - 1))).descriptor
@@ -658,20 +650,26 @@ export function deriveNodePreviewSurface(args: {
     }
   }
   const listPage = batch === undefined && source.listCount !== undefined ? { count: source.listCount, index: executedOutput!.index } : undefined
-  // A Preview node draws a list with a strip of its items to jump to.
+  // Only mounted tiles ask for a rendition. A batch can be much larger than the viewport.
   const listStarts = batch !== undefined ? batch.listStarts : source.listCount !== undefined ? source.listStarts ?? [] : undefined
-  if (executedOutput !== undefined && listStarts !== undefined && itemSource !== undefined && executedOutput.count > 1 &&
-      anyKindPreviewOutput(args.schema) !== undefined) {
-    const starts = new Set(listStarts)
-    const strip = Array.from({ length: Math.min(executedOutput.count, PREVIEW_STRIP_MAX) }, (_, index): NodePreviewStripItem => {
-      const item = itemSource!(index)
-      // Each item loads on its own; stepping the picture cancels only the picture's load.
-      const decoded = item === undefined ? undefined : args.loader.resolve({ ...item, cancellationKey: item.key })
-      return {
-        ...(decoded?.status === undefined && decoded?.src !== undefined ? { src: decoded.src, width: decoded.width, height: decoded.height } : {}),
-        ...(starts.has(index) ? { groupStart: true as const } : {}),
-      }
-    })
+  if (executedOutput !== undefined && executedOutput.count > 1 && (executedOutput.mediaKind ?? 'image') === 'image') {
+    const images = executedOutput.images
+    const thumbnailAt = source.thumbnailAt
+    const strip: NodePreviewStrip = {
+      starts: new Set(listStarts),
+      imageAt(index) {
+        if (batch) return batch.imageAt(index)
+        if (thumbnailAt) return thumbnailAt(index)
+        if (images.length) return images[index]
+        const item = itemSource?.(index)
+        if (!item) return undefined
+        const tile = args.loader.resolve({ ...item, cancellationKey: item.key })
+        return tile?.src === undefined ? undefined : {
+          key: item.key, url: tile.src, kind: 'rendition', runtimeId: item.runtimeId ?? args.nodeId,
+          outputId: item.outputId ?? '', descriptorIndex: index, mediaType: 'image/png',
+        }
+      },
+    }
     executedOutput = { ...executedOutput, strip }
   }
   if (executedOutput !== undefined && batch !== undefined && batch.listStarts === undefined && executedOutput.count > 1 &&
@@ -679,7 +677,7 @@ export function deriveNodePreviewSurface(args: {
     executedOutput = { ...executedOutput, playable: true }
   }
   // Its caption names the list; a list of lists names its shape when decoded.
-  const listFacts = executedOutput?.strip !== undefined && recorded !== undefined
+  const listFacts = listStarts !== undefined && executedOutput?.strip !== undefined && recorded !== undefined
     ? (batch?.nesting === undefined ? undefined : nestedListFacts(batch.nesting)) ??
       valueViewOf({ typeId: recorded.summary.typeId, length: executedOutput.count }, args.typeDisplayNames).caption
     : undefined
@@ -709,6 +707,10 @@ export function deriveNodePreviewSurface(args: {
       ? ringAnimationFor(exec, source.runtimeId, args.loader)
       : undefined
   const animatedPreview = animation === undefined ? base : { ...base, animation }
+  if (selectedAsset && !selectedAsset.edits?.length && decoded?.src &&
+      (selectedAsset.mediaKind === 'image' || selectedAsset.mediaKind === 'video')) {
+    savingDownload = { src: decoded.src, name: selectedAsset.name, digest: selectedAsset.digest }
+  }
   const downloadedPreview = savingDownload === undefined ? animatedPreview : { ...animatedPreview, download: savingDownload }
   const preview = representedOutput || (selectedAsset?.edits?.length ?? 0) > 0
     ? { ...downloadedPreview, state: 'estimate' as const }
@@ -1021,7 +1023,7 @@ export function createPreviewLoader(deps: {
     const src = URL.createObjectURL(new Blob([await recordedAssetBytes(ref, digest, signal)], { type: mime }))
     const download = { src, name }
     try {
-      if (kind === 'image') return { ...await decodeUrl(src), src, download }
+      if (kind === 'image') return { ...await decodeUrl(src), src, download: { ...download, digest } }
       if (kind === 'model3d') return { ...await model3dPreview(src, mime), download }
       return { kind, mime, src, download }
     } catch (error) {
@@ -1159,6 +1161,7 @@ export function createPreviewLoader(deps: {
           : deps.assetUrlForExecution(exec.ref, associatedPreview.digest)
         const download = {
           src: artifactUrl, name: downloadName,
+          ...(artifactKind === 'image' || artifactKind === 'video' ? { digest: artifact.digest } : {}),
           load: async (signal: AbortSignal) => {
             return new Blob([await recordedAssetBytes(exec.ref, artifact.digest, signal)], { type: artifact.mediaType })
           },
@@ -1171,6 +1174,16 @@ export function createPreviewLoader(deps: {
           mediaKind: artifactKind,
           download,
           output: { index: artifactIndex, count: artifacts.length },
+          ...(artifactKind !== 'image' ? {} : {
+            thumbnailAt(index: number): ExecutedImage | undefined {
+              const file = artifacts[index]
+              if (!file) return undefined
+              const tile = file.preview?.mediaType.startsWith('image/') ? file.preview : file
+              return { key: tile.digest, runtimeId: file.nodeId, outputId: 'saved file', descriptorIndex: index,
+                url: deps.assetUrlForExecution(exec.ref, tile.digest), kind: 'artifact', mediaType: tile.mediaType,
+                ...(tile === file ? { digest: file.digest } : {}) }
+            },
+          }),
           load: async (signal) => {
             if (artifactKind === 'video') {
               const renditionUrl = assetRenditionUrl(artifactUrl, 'video')
@@ -1320,7 +1333,7 @@ export function createPreviewLoader(deps: {
         if (files.length !== 1 || candidates.filter((candidate) => candidate.node === nodeId).length !== 1) return undefined
         const file = files[0]!
         return {
-          src: deps.assetUrlForExecution(exec.ref, file.digest),
+          src: deps.assetUrlForExecution(exec.ref, file.digest), digest: file.digest,
           name: safeDownloadName(file.name, downloadNameForRendition(nodeId, file.mediaType)),
           mediaType: file.mediaType,
           load: async (signal) => new Blob([await recordedAssetBytes(exec.ref, file.digest, signal)], { type: file.mediaType }),

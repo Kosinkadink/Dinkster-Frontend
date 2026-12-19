@@ -30,8 +30,8 @@ import {
   type CollectionSource,
   type MessageParams,
 } from "@dinkster/core";
+import { openSavedFile } from "./PreviewDownload.js";
 import {
-  fetchMediaBlob,
   type DinksterValuesClient,
   type ExecutionState,
   type ExecutionStatus,
@@ -1284,31 +1284,6 @@ function outputIterationGroup(
       )
       .join(" / "),
   };
-}
-
-/**
- * Opens a saved file the viewer does not show, such as text, in a new browser
- * tab. The engine serves assets as plain bytes, so the file is read and
- * handed to the tab typed by its recorded media type.
- */
-async function openSavedFile(url: string, mediaType: string): Promise<void> {
-  // Opened before the read, while the click still allows a new tab.
-  const tab = window.open("", "_blank");
-  if (tab === null) return;
-  tab.opener = null;
-  try {
-    const { blob } = await fetchMediaBlob(url, { mediaType });
-    const objectUrl = URL.createObjectURL(blob);
-    tab.location.href = objectUrl;
-    // The tab plays from the object URL, so it is released only once the tab closes.
-    const watch = setInterval(() => {
-      if (!tab.closed) return;
-      clearInterval(watch);
-      URL.revokeObjectURL(objectUrl);
-    }, 5000);
-  } catch {
-    tab.location.href = url;
-  }
 }
 
 /** A saved file's short kind, as its tile's label: "WAV", "MP4". */

@@ -485,7 +485,9 @@ describe('selected image asset overlay', () => {
       scene: videoScene as unknown as Scene,
       loader: { ...noLoader, inputAssetSource, resolve: () => decoded },
     })
-    expect(ready.previews.video).toEqual({ ...decoded, count: 1 })
+    expect(ready.previews.video).toEqual({ ...decoded, count: 1,
+      download: { src: decoded.src, name: 'clip.webm', digest: videoDigest },
+    })
     expect(ready.selectedInputPreviews).toEqual({})
   })
 })

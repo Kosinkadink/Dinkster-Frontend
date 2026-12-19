@@ -183,6 +183,7 @@ export function CollectionPanel(props: {
    * surface never inspects it.
    */
   readonly initialSelection?: (entry: CollectionEntry) => boolean
+  readonly reveal?: { query: string; matches: (entry: CollectionEntry) => boolean } | undefined
   /**
    * Host-owned rail rendered beside the items (details, inspections, ...).
    * Receives the selected entry; re-renders on every selection change.
@@ -442,6 +443,15 @@ export function CollectionPanel(props: {
   // the initial row. A non-recursive root page cannot contain a nested
   // current asset, so folder navigation must not disarm it prematurely.
   let pendingInitialSelection = props.initialSelection
+  createEffect(() => {
+    const request = props.reveal
+    if (!request) return
+    setSourceId(props.sources[0]?.id ?? '')
+    setFolder('')
+    setSelectedId(undefined)
+    setQuery(request.query)
+    pendingInitialSelection = request.matches
+  })
 
   const runPage = (append: boolean, delay = 0): void => {
     const src = source()
@@ -570,6 +580,7 @@ export function CollectionPanel(props: {
   createEffect(() => {
     const q = query()
     const s = sourceId()
+    props.reveal
     readRevision()()
     const f = JSON.stringify([filters(), props.hostFilters])
     folder()

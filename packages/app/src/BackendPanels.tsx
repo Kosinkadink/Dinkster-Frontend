@@ -67,6 +67,7 @@ export function createBackendPanels(host: BackendPanelsHost) {
   });
   onCleanup(unregisterStorageCommand);
   const [assetsBackendId, setAssetsBackendId] = createSolidSignal<string>();
+  const [assetFocus, setAssetFocus] = createSolidSignal<{ digest: string; name: string }>();
   const [assetsMountFocus, setAssetsMountFocus] = createSolidSignal<{
     readonly mountId: string;
   }>();
@@ -76,13 +77,14 @@ export function createBackendPanels(host: BackendPanelsHost) {
   const activeAssetsBackendId = createMemo(() => activeBackend().id);
   createEffect(() => {
     activeAssetsBackendId();
+    setAssetFocus(undefined);
     setAssetsBackendId(undefined);
     setAssetsMountFocus(undefined);
     setAssetsModelsFocus(undefined);
   });
   let assetsKindId: string | undefined;
   const AssetsPanelBody = () => {
-    onCleanup(() => setAssetsModelsFocus(undefined));
+    onCleanup(() => { setAssetsModelsFocus(undefined); setAssetFocus(undefined); });
     return (
       <Show
         when={
@@ -104,6 +106,7 @@ export function createBackendPanels(host: BackendPanelsHost) {
                 assetsKindId = id;
               }}
               mountFocus={assetsMountFocus()}
+              assetFocus={assetFocus()}
               modelsFocus={assetsModelsFocus()}
               onOpenStorage={() => openStorage(backend)}
               onAddModelFolder={() => {
@@ -156,6 +159,13 @@ export function createBackendPanels(host: BackendPanelsHost) {
   }>();
   return {
     openStorage,
+    showAsset(digest: string, name: string) {
+      setAssetsBackendId(activeBackend().id);
+      setAssetsMountFocus(undefined);
+      setAssetsModelsFocus(undefined);
+      setAssetFocus({ digest, name });
+      setPanelOpen(app.panels, app.dock, "assets", "left", true);
+    },
     setResourcesBackend,
     setBackendsFocus,
     panels: {
@@ -178,6 +188,7 @@ export function createBackendPanels(host: BackendPanelsHost) {
             );
           },
           onOpenModels: (backend, modelLocationId) => {
+            setAssetFocus(undefined);
             setAssetsBackendId(backend.id);
             setAssetsMountFocus(undefined);
             setAssetsModelsFocus({ modelLocationId });
@@ -185,6 +196,7 @@ export function createBackendPanels(host: BackendPanelsHost) {
             setPanelOpen(app.panels, app.dock, "assets", "left", true);
           },
           onOpenAssets: (backend, mountId) => {
+            setAssetFocus(undefined);
             setAssetsBackendId(backend.id);
             setAssetsMountFocus(
               mountId === undefined ? undefined : { mountId },

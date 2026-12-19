@@ -249,6 +249,13 @@ test('rail viewer and canvas paging remain ordered, accessible, ephemeral, and r
     typeof window.__dinksterTest!.app.activeTab()!.store.doc.view.graphs['g0']?.nodes['save']?.previewHeight,
   )).toBe('number')
   const revision = await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.revision)
+  const pictures = page.getByTestId('node-output-pager')
+  await pictures.getByRole('button', { name: 'Item 2 of 3' }).click()
+  await expect(pictures.locator('.node-output-count')).toHaveText('2/3')
+  await pictures.press('ArrowLeft')
+  await expect(pictures.locator('.node-output-count')).toHaveText('1/3')
+  await expect(pictures.getByRole('button', { name: 'Play', exact: true })).toBeVisible()
+  await expect(pictures.getByRole('spinbutton')).toHaveCount(0)
   const thumbnails = page.locator('.output-thumbnail')
   await expect(thumbnails.nth(0)).toHaveAttribute('aria-label', /Image 1 of 3, node save, output images, descriptor 1, first.png/)
   await expect(thumbnails.nth(1)).toHaveAttribute('aria-label', /Image 2 of 3, node save, output images, descriptor 2, middle-/)
