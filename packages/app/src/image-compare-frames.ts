@@ -138,9 +138,8 @@ export async function frameBitmap(frame: PreviewData): Promise<ImageBitmap | und
 }
 
 /**
- * Draws image B whole and image A over it up to the divider, at `split`
- * percent of the width, each fitted inside the canvas; one image alone fills
- * it with no divider.
+ * Fit each image to the canvas and show only its side of the divider.
+ * One image alone fills the canvas with no divider.
  */
 export function drawImageCompare(canvas: HTMLCanvasElement, images: Partial<Record<ImageCompareSide, ImageBitmap>>, split: number, divider: { readonly color: string; readonly width: number }): void {
   const context = canvas.getContext('2d')
@@ -154,7 +153,13 @@ export function drawImageCompare(canvas: HTMLCanvasElement, images: Partial<Reco
   if (images.image_b) draw(images.image_b)
   if (images.image_a) {
     context.save()
-    if (images.image_b) { context.beginPath(); context.rect(0, 0, canvas.width * split / canvasPaintTokens.editor.imageCompare.percentScale, canvas.height); context.clip() }
+    if (images.image_b) {
+      context.beginPath()
+      context.rect(0, 0, canvas.width * split / canvasPaintTokens.editor.imageCompare.percentScale, canvas.height)
+      context.clip()
+      // Transparent pixels in A must not reveal B.
+      context.clearRect(0, 0, canvas.width, canvas.height)
+    }
     draw(images.image_a)
     context.restore()
   }
