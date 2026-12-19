@@ -1894,6 +1894,7 @@ type Gesture =
       readonly kind: 'text-box-lines'
       readonly nodeId: string
       readonly valueKey: string
+      readonly startWX: number
       readonly startWY: number
       readonly startLines: number
       lines: number
@@ -2378,8 +2379,13 @@ export class InteractionController {
       const choiceRow = g.kind === 'link' ? choicePanel?.layout.rows.find((row) =>
         row.kind === 'widget' && row.inputId === g.boundarySource?.item && row.selector !== undefined,
       ) : undefined
+      // A pending edit can refresh the scene during the next grip drag.
+      const edge = g.kind === 'text-box-lines' ? hitTest(scene, g.startWX, g.startWY, this.hitOptions()) : undefined
       const idResolved =
         choiceRow !== undefined ||
+        (g.kind === 'text-box-lines' && edge?.kind === 'text-box-edge' &&
+          edge.node.id === g.nodeId && edge.row.valueKey === g.valueKey &&
+          visibleTextBoxLines(edge.row, this.renderer.getDesignTokens()) === g.startLines) ||
         g.kind === 'marquee' ||
         g.kind === 'link-press' ||
         g.kind === 'node' ||
@@ -3095,7 +3101,7 @@ export class InteractionController {
         const lines = visibleTextBoxLines(hit.row, this.renderer.getDesignTokens())
         this.gesture = {
           kind: 'text-box-lines', nodeId: hit.node.id, valueKey: hit.row.valueKey,
-          startWY: w.y, startLines: lines, lines, moved: false,
+          startWX: w.x, startWY: w.y, startLines: lines, lines, moved: false,
         }
         this.focusedTextEdge = { nodeId: hit.node.id, valueKey: hit.row.valueKey }
         this.pushOverlay()
