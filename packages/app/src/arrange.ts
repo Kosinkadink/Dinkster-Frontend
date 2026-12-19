@@ -115,6 +115,7 @@ function projectBends(scene: Scene, deltas: Map<string, Vec2>, boundary: Map<str
       else reroutes.delete(id)
     }
   }
+  return adjacent
 }
 
 /** Use the unprojected scene (getScene(true)) so folded members keep their offsets on reopen. */
@@ -215,12 +216,22 @@ export function arrangement(doc: WorkflowDocument, scene: Scene, nodes: Readonly
         if (x !== panel.x) result.boundary.set(panel.side, { x, y: panel.y })
       }
     }
-    if (scene.reroutes.length) projectBends(scene, deltas, walls, result.reroutes)
+    const wired = scene.reroutes.length ? projectBends(scene, deltas, walls, result.reroutes) : undefined
     // Fit from the inside out. Unchanged branches and rigid descendants retain authored bounds.
     for (const id of [...open.keys()].sort((a, b) => open.get(b)! - open.get(a)!)) {
       const items = children.get(id)
       if (!items?.some((b) => result[b.kind].has(b.id))) continue
-      result.groups.set(id, enclosingGroupBounds(extent(items.map(moved))))
+      // Dots without wires have no endpoints to follow. Keep them in the new frame's left gutter.
+      const loose: GroupItemGeometry[] = [], content: Box[] = []
+      for (const item of items) {
+        if (whole && item.kind === 'reroutes' && !wired?.has(item.id)) loose.push(item)
+        else content.push(moved(item))
+      }
+      const bounds = extent(content), frame = enclosingGroupBounds(bounds)
+      loose.sort((a, b) => a.y - b.y || a.x - b.x).forEach((dot, i) => {
+        result.reroutes.set(dot.id, { x: (bounds.x + frame.x) / 2, y: bounds.y + bounds.height * (i + 1) / (loose.length + 1) })
+      })
+      result.groups.set(id, frame)
     }
     return result
   }
