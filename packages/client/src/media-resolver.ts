@@ -155,6 +155,160 @@ export async function resolveVideoSource(
   return { src, mime, dispose: () => URL.revokeObjectURL(src) }
 }
 
+const FRAGMENTED_MP4_MEDIA_TYPE = 'video/mp4;profile=fragmented'
+const FRAGMENTED_MP4_MAX_BYTES = 32 * 1024 * 1024
+const FRAGMENTED_MP4_END = new Uint8Array([0, 0, 0, 8, 0x66, 0x72, 0x65, 0x65])
+
+const fragmentedMp4Response = (contentType: string | null): boolean =>
+  /^video\/mp4\s*;\s*profile=fragmented(?:\s*;|$)/iu.test(contentType ?? '')
+
+const mp4Response = (contentType: string | null): boolean =>
+  /^video\/mp4(?:\s*;|$)/iu.test(contentType ?? '')
+
+const endsFragmentedMp4 = (tail: Uint8Array): boolean =>
+  tail.length === FRAGMENTED_MP4_END.length && tail.every((byte, index) => byte === FRAGMENTED_MP4_END[index])
+
+const boxType = (bytes: Uint8Array, offset: number): string =>
+  String.fromCharCode(...bytes.slice(offset + 4, offset + 8))
+
+const initializationSegment = (bytes: Uint8Array): Uint8Array | undefined => {
+  for (let offset = 0; offset + 8 <= bytes.length;) {
+    const size = new DataView(bytes.buffer, bytes.byteOffset + offset).getUint32(0)
+    if (size < 8) throw new Error('Invalid fragmented MP4 box')
+    if (offset + size > bytes.length) return undefined
+    offset += size
+    if (boxType(bytes, offset - size) === 'moov') return bytes.slice(0, offset)
+  }
+  return undefined
+}
+
+const fragmentedMp4Codec = (initialization: Uint8Array): string => {
+  const avcConfiguration = initialization.findIndex((_, index) =>
+    index + 7 < initialization.length && String.fromCharCode(...initialization.slice(index, index + 4)) === 'avcC',
+  )
+  if (avcConfiguration < 0) throw new Error('Fragmented MP4 initialization lacks H.264 configuration')
+  const avc = initialization.slice(avcConfiguration + 5, avcConfiguration + 8)
+  const video = `avc1.${[...avc].map((byte) => byte.toString(16).padStart(2, '0')).join('').toUpperCase()}`
+  const hasAac = initialization.some((_, index) =>
+    index + 3 < initialization.length && String.fromCharCode(...initialization.slice(index, index + 4)) === 'mp4a',
+  )
+  return `video/mp4; codecs="${video}${hasAac ? ', mp4a.40.2' : ''}"`
+}
+
+export async function resolveFragmentedVideoSource(
+  url: string,
+  options?: {
+    readonly signal?: AbortSignal | undefined
+    readonly fetchFn?: FetchLike | undefined
+    readonly onFailure?: (() => void) | undefined
+    readonly onProgress?: (() => void) | undefined
+  },
+): Promise<{ readonly src: string; readonly mime: 'video/mp4'; dispose(): void }> {
+  if (typeof MediaSource === 'undefined') {
+    throw new Error('Fragmented MP4 playback is unsupported')
+  }
+  const controller = new AbortController()
+  const abort = () => controller.abort(options?.signal?.reason)
+  if (options?.signal?.aborted) abort()
+  else options?.signal?.addEventListener('abort', abort, { once: true })
+  let response: Response
+  try {
+    response = await resolveTransport(options?.fetchFn)(url, { headers: { Accept: FRAGMENTED_MP4_MEDIA_TYPE }, signal: controller.signal })
+  } catch (error) {
+    options?.signal?.removeEventListener('abort', abort)
+    throw error
+  }
+  if (response.ok && response.body !== null && mp4Response(response.headers.get('content-type')) && !fragmentedMp4Response(response.headers.get('content-type'))) {
+    try {
+      const blob = await response.blob()
+      options?.signal?.throwIfAborted()
+      const src = URL.createObjectURL(new Blob([blob], { type: 'video/mp4' }))
+      return { src, mime: 'video/mp4', dispose: () => URL.revokeObjectURL(src) }
+    } finally {
+      options?.signal?.removeEventListener('abort', abort)
+    }
+  }
+  if (!response.ok || !fragmentedMp4Response(response.headers.get('content-type')) || response.body === null) {
+    await response.body?.cancel()
+    options?.signal?.removeEventListener('abort', abort)
+    throw new Error('Fragmented MP4 rendition is unavailable')
+  }
+  const mediaSource = new MediaSource(), src = URL.createObjectURL(mediaSource)
+  let closed = false, reader: ReadableStreamDefaultReader<Uint8Array> | undefined
+  const dispose = () => {
+    if (closed) return
+    closed = true; controller.abort(); void reader?.cancel().catch(() => {})
+    options?.signal?.removeEventListener('abort', abort); URL.revokeObjectURL(src)
+  }
+  const opened = new Promise<void>((resolve, reject) => {
+    mediaSource.addEventListener('sourceopen', () => resolve(), { once: true })
+    mediaSource.addEventListener('sourceended', () => reject(new Error('Fragmented MP4 source closed')), { once: true })
+  })
+  void (async () => {
+    try {
+      await opened
+      if (closed) return
+      reader = response.body!.getReader()
+      let bytes = 0, tail = new Uint8Array()
+      // The encoder emits only ftyp and a small moov before the first fragment.
+      const prefix = new Uint8Array(64 * 1024)
+      let initializationLength = 0
+      let buffer: SourceBuffer | undefined
+      const append = async (value: Uint8Array) => {
+        if (buffer === undefined) throw new Error('Fragmented MP4 initialization is incomplete')
+        const target = buffer
+        await new Promise<void>((resolve, reject) => {
+          const appended = () => { cleanup(); resolve() }, failed = () => { cleanup(); reject(new Error('Fragmented MP4 append failed')) }
+          const cleanup = () => { target.removeEventListener('updateend', appended); target.removeEventListener('error', failed) }
+          target.addEventListener('updateend', appended, { once: true }); target.addEventListener('error', failed, { once: true })
+          const chunk = new Uint8Array(value.byteLength); chunk.set(value)
+          try { target.appendBuffer(chunk.buffer) } catch (error) { cleanup(); reject(error) }
+        })
+        options?.onProgress?.()
+      }
+      for (;;) {
+        const next = await reader.read()
+        if (next.done) break
+        if (closed) return
+        bytes += next.value.byteLength
+        if (bytes > FRAGMENTED_MP4_MAX_BYTES) throw new Error('Fragmented MP4 stream exceeds the size budget')
+        tail = next.value.byteLength >= FRAGMENTED_MP4_END.length ? next.value.slice(-FRAGMENTED_MP4_END.length)
+          : new Uint8Array([...tail, ...next.value].slice(-FRAGMENTED_MP4_END.length))
+        if (buffer !== undefined) { await append(next.value); continue }
+        const previous = initializationLength
+        const part = next.value.subarray(0, prefix.length - previous)
+        prefix.set(part, previous)
+        initializationLength += part.length
+        const initialization = initializationSegment(prefix.subarray(0, initializationLength))
+        if (initialization === undefined) {
+          if (initializationLength === prefix.length) throw new Error('Oversized fragmented MP4 initialization')
+          continue
+        }
+        const codec = fragmentedMp4Codec(initialization)
+        if (!MediaSource.isTypeSupported(codec)) throw new Error('Fragmented MP4 playback is unsupported')
+        buffer = mediaSource.addSourceBuffer(codec)
+        if (previous) await append(prefix.subarray(0, previous))
+        await append(next.value)
+      }
+      if (buffer === undefined) throw new Error('Fragmented MP4 stream ended before its initialization segment')
+      if (!endsFragmentedMp4(tail)) throw new Error('Fragmented MP4 stream ended before its final box')
+      if (!closed && mediaSource.readyState === 'open') {
+        mediaSource.endOfStream()
+        options?.onProgress?.()
+      }
+    } catch {
+      if (!closed && !controller.signal.aborted && mediaSource.readyState === 'open') {
+        if (options?.onFailure !== undefined) options.onFailure()
+        else mediaSource.endOfStream('decode')
+      }
+    } finally {
+      await reader?.cancel().catch(() => {})
+      options?.signal?.removeEventListener('abort', abort)
+    }
+  })()
+  return { src, mime: 'video/mp4', dispose }
+}
+
 export async function probeMediaStatus(
   url: string,
   options?: {

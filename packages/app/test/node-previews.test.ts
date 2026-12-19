@@ -224,7 +224,7 @@ describe('input preview recovery', () => {
   })
 })
 
-it('defers the original when Frames keeps the whole clip, but renders a changed window', async () => {
+it('defers the original when Frames keeps the whole clip and keeps a changed window sequential', async () => {
   const requests: URL[] = []
   const l = createPreviewLoader({
     assetUrlForExecution: () => '', assetUrlForInput: () => 'http://backend/api/assets/clip',
@@ -242,11 +242,14 @@ it('defers the original when Frames keeps the whole clip, but renders a changed 
         { kind: 'frames', start, count: 48, fps: 24, pick: { kind: 'every-nth', nth: 1 }, width: 0, height: 0 },
       ])!
       if (start === 0) await expect(source.load()).resolves.toMatchObject({ kind: 'video', src: 'http://backend/api/assets/clip' })
-      else await expect(source.load()).rejects.toThrow('404')
+      else expect(await source.load()).toMatchObject({ kind: 'video', mime: 'video/mp4', videoSource: expect.anything() })
     }
-    expect(requests.map((url) => url.pathname)).toEqual(['/api/assets/clip/thumbnail', '/api/assets/clip/video', '/api/assets/clip/video'])
+    expect(requests.map((url) => url.pathname)).toEqual(['/api/assets/clip/thumbnail', '/api/assets/clip/video'])
     expect(requests[1]!.searchParams.get('frame')).toBe('0')
-    expect(JSON.parse(requests[2]!.searchParams.get('edits')!)).toMatchObject([{ frames: { start_frame: 1 } }])
+    const changed = await l.inputAssetSource!('clip', 'video/mp4', 'video', [
+      { kind: 'frames', start: 1, count: 48, fps: 24, pick: { kind: 'every-nth', nth: 1 }, width: 0, height: 0 },
+    ])!.load()
+    expect(JSON.parse(new URL(changed.src!, 'http://backend').searchParams.get('edits')!)).toMatchObject([{ frames: { start_frame: 1 } }])
   } finally { l.dispose() }
 })
 

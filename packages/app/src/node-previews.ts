@@ -32,7 +32,7 @@ import { recordedTextOutputForNode, recordedTextOutputTargetsForNode, type Recor
 import { isModel3dMime } from './model3d-mime.js'
 import { declaredPreviewCandidates, fetchPeekRendition, ImageBatchUnsupportedError, listStartsOf, mediaKindOfType, MEDIA_VALIDATION_BUDGET_MS, peekCandidatesFor, type PeekCandidate, type PeekImageBatch } from './peek-preview.js'
 import { executedImageInventory, type ExecutedImage, type ExecutedImageBatch } from './executed-image-inventory.js'
-import { fileVideoInspection, fileVideoSource, originalVideoPreview, videoInspectionFor, type VideoNodePreview } from './video-preview.js'
+import { editedVideoSource, fileVideoInspection, fileVideoSource, originalVideoPreview, videoInspectionFor, type VideoNodePreview } from './video-preview.js'
 import { audioPreview } from './audio-preview.js'
 import { anyKindPreviewOutput, drawnAsMedia, loadValuePreview, nestedListFacts, valueViewOf } from './value-preview.js'
 import { file3dViewOptions, loadFile3dPreview } from './file3d-preview.js'
@@ -853,44 +853,6 @@ export function createPreviewLoader(deps: {
     return img.decode().then(() => ({ image: img, width: img.naturalWidth, height: img.naturalHeight }))
   }
 
-  const decodeVideo = async (src: string, mime: string, signal?: AbortSignal): Promise<NodePreview> => {
-    const video = document.createElement('video')
-    video.preload = 'auto'
-    video.muted = true
-    let timer: ReturnType<typeof setTimeout> | undefined
-    let abort: (() => void) | undefined
-    let frameCallback: number | undefined
-    try {
-      await new Promise<void>((resolve, reject) => {
-        abort = () => reject(signal?.reason ?? new DOMException('Aborted', 'AbortError'))
-        timer = setTimeout(() => reject(new Error('Video frame unavailable')), MEDIA_VALIDATION_BUDGET_MS)
-        signal?.addEventListener('abort', abort, { once: true })
-        video.onerror = () => reject(new Error('Video frame unavailable'))
-        // Metadata-only preloading can report loadeddata without a drawable frame.
-        frameCallback = video.requestVideoFrameCallback(() => resolve())
-        video.src = src
-        video.load()
-        if (signal?.aborted) abort()
-      })
-      const frame = document.createElement('canvas')
-      frame.width = video.videoWidth
-      frame.height = video.videoHeight
-      const context = frame.getContext('2d')
-      if (context === null || frame.width === 0 || frame.height === 0) throw new Error('Video frame unavailable')
-      context.drawImage(video, 0, 0)
-      const image = await createImageBitmap(frame)
-      if (signal?.aborted) { image.close(); signal.throwIfAborted() }
-      return { kind: 'video', mime, src, image, width: image.width, height: image.height }
-    } finally {
-      clearTimeout(timer)
-      if (abort !== undefined) signal?.removeEventListener('abort', abort)
-      if (frameCallback !== undefined) video.cancelVideoFrameCallback(frameCallback)
-      video.onerror = null
-      video.removeAttribute('src')
-      video.load()
-    }
-  }
-
   const decodeFrame = (payload: Blob | ArrayBuffer): Promise<NodePreview> =>
     createImageBitmap(payload instanceof Blob ? payload : new Blob([payload])).then((bitmap) => ({
       image: bitmap,
@@ -1281,18 +1243,19 @@ export function createPreviewLoader(deps: {
           // Enabling Frames with the original window needs no transcode.
           if (media.videoEdits?.length === 0) return original.load(signal)
           const renditionUrl = editedMediaUrl(url, media)
-          const bytes = renditionUrl === url ? await originalBytes(signal) : await readInputBytes(renditionUrl, signal)
           if (mediaKind === 'video') {
-            const src = URL.createObjectURL(bytes)
-            try {
-              const preview = await decodeVideo(src, 'video/mp4', signal)
-              return { ...preview, videoInspection: fileVideoInspection({ width: media.width, height: media.height,
-                ...(media.fps === undefined ? {} : { fps: media.fps }),
-                ...(media.frames === undefined ? (facts.frames === undefined ? {} : { frames: facts.frames }) : { frames: media.frames.length }) },
-              { url: renditionUrl, ...(deps.fetchRecordedOutput === undefined ? {} : { fetch: deps.fetchRecordedOutput }) }) }
-            }
-            catch (error) { URL.revokeObjectURL(src); throw error }
+            const count = media.frames?.length ?? facts.frames
+            const duration = media.frames && media.fps ? media.frames.length / media.fps : facts.duration
+            const videoInspection = fileVideoInspection({ width: media.width, height: media.height,
+              ...(media.fps === undefined ? {} : { fps: media.fps }),
+              ...(duration === undefined ? {} : { duration: Math.min(duration, 120) }),
+              ...(count === undefined ? {} : { frames: count }) },
+            { url: renditionUrl, ...(deps.fetchRecordedOutput === undefined ? {} : { fetch: deps.fetchRecordedOutput }) })
+            return { kind: 'video', mime: 'video/mp4', src: renditionUrl,
+              videoSource: editedVideoSource(renditionUrl, deps.fetchRecordedOutput),
+              ...(videoInspection === undefined ? {} : { videoInspection }) }
           }
+          const bytes = renditionUrl === url ? await originalBytes(signal) : await readInputBytes(renditionUrl, signal)
           const pixels = rgb ? await decodeRgbImage(bytes, signal) : bytes
           if (!pixels) return { kind: 'image' }
           const image = await createImageBitmap(pixels)

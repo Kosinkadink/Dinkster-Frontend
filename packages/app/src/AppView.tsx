@@ -465,6 +465,14 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
   const previewLoader = createPreviewLoader({
     inputImage: (digest) => inputImage(props.app, activeTab(), digest),
     inputVideoTransport: () => previewConnection()?.assetTransport,
+    inputFileFacts: async (digest) => {
+      const tab = activeTab()
+      if (!tab) return
+      const backend = props.app.backendForTab(tab)
+      if (backend.protocol !== 'dinkster') return
+      await backend.fileFacts.ensure(digest)
+      return backend.fileFacts.displayRead(digest)
+    },
     assetUrlForExecution: (ref, digest) => props.app.assetUrlForExecution(ref, digest),
     assetUrlForInput: (digest) => {
       const tab = activeTab()
