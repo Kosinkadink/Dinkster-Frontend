@@ -209,7 +209,7 @@ test('the native bridge opens Home without owning engine startup and retains its
     packs: { extra: [] }, environment: null, accountProject: null,
   }
   await page.addInitScript(() => {
-    const context = { id: 'native-workflow', kind: 'workflow' as const, workflowId: 'detached-workflow' }
+    const context = { id: 'native-workspace', kind: 'primary' as const }
     const desktopWindow = window as Window & { dinksterDesktop?: unknown }
     desktopWindow.dinksterDesktop = {
       locale: async () => 'zh-CN',
@@ -266,7 +266,7 @@ test('the native bridge opens Home without owning engine startup and retains its
   await page.getByRole('option').filter({ hasText: project.name }).click()
   await page.getByTestId('projects-open').click()
   await expect(page.getByTestId('app-shell')).toHaveAttribute('data-view', 'editor')
-  await expect(page.getByTestId('redock-workflow')).toBeVisible()
+  await expect(page.getByTestId('redock-workflow')).toHaveCount(0)
   await expect(page.getByTestId('app-shell-page')).toHaveCount(0)
   await expect(page.locator('html')).toHaveAttribute('lang', 'zh-CN')
   await page.locator('.dinkster-window-toolbar-host').evaluate((bar) => { (bar as HTMLElement).dataset['platform'] = 'darwin' })

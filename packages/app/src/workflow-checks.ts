@@ -20,6 +20,7 @@ import { AppStatePiece, type BackendLifecycle, type TabLifecycle } from "./app-s
 type WorkflowChecksHost = Pick<
   AppState,
   | "disposed"
+  | "ownsWorkspaceTab"
   | "tabs"
   | "workflowThreads"
   | "backendForTab"
@@ -640,7 +641,7 @@ export class WorkflowChecks
   }
 
   refreshWorkflowAssets(tab: Tab): Promise<void> {
-    if (this.app.disposed || isFrozenTab(tab)) return Promise.resolve();
+    if (this.app.disposed || isFrozenTab(tab) || this.app.ownsWorkspaceTab?.(tab.id) === false) return Promise.resolve();
     const backend = this.app.backendForTab(tab);
     if (this.app.workflowCatalogPending(tab)) {
       const assets = this.workflowAssetChecks.get(tab.store);

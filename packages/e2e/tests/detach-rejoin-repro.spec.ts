@@ -1,4 +1,5 @@
-import type { Locator, Page } from '@playwright/test'
+import type { Page } from '@playwright/test'
+import { desktopWindows } from './desktop-windows.js'
 import {
   nativeTest as test,
   expect,
@@ -69,27 +70,13 @@ async function nodes(page: Page, id: string) {
   }, id)
 }
 
-async function detach(page: Page): Promise<Page> {
+async function move(page: Page, destination: Page): Promise<void> {
   await page.locator('[id^="workflow-tab-"]').click({ button: 'right' })
-  const popup = page.waitForEvent('popup')
   await page
     .getByRole('menuitem', { name: 'Move to new window', exact: true })
     .click()
-  const detached = await popup
-  await ready(detached)
-  await expect(page.getByTestId('detached-workspace-state')).toBeVisible()
-  return detached
-}
-
-async function closeDetachedWindow(detached: Page, button: Locator): Promise<void> {
-  await Promise.all([
-    detached.waitForEvent('close'),
-    button.click().catch((error: unknown) => {
-      // The window can close before Chromium acknowledges the click that closed it.
-      if (!detached.isClosed() || !(error instanceof Error) ||
-        !error.message.startsWith('locator.click: Target page, context or browser has been closed')) throw error
-    }),
-  ])
+  await expect(destination.locator('[id^="workflow-tab-"]')).toBeVisible()
+  await expect(page.locator('[id^="workflow-tab-"]')).toHaveCount(0)
 }
 
 test('repeated detach and rejoin preserves foreign edits and remains editable', async ({
@@ -109,14 +96,18 @@ test('repeated detach and rejoin preserves foreign edits and remains editable', 
   }
   observe(page)
   context.on('page', observe)
+  await desktopWindows(context)
   await page.goto('/')
   await ready(page)
   const id = await page.evaluate(
     () => window.__dinksterTest!.app.activeTab()!.id,
   )
   await addNode(page)
+  const detached = await context.newPage()
+  await detached.goto('/?dinksterWindow=peer')
+  await ready(detached)
   for (let cycle = 0; cycle < 3; cycle++) {
-    const detached = await detach(page)
+    await move(page, detached)
     await addNode(detached)
     expect(
       await detached.evaluate(async (cycle) => {
@@ -140,8 +131,7 @@ test('repeated detach and rejoin preserves foreign edits and remains editable', 
     ).toBe(true)
     const detachedNodes = await nodes(detached, id)
     await expect.poll(() => nodes(page, id)).toEqual(detachedNodes)
-    await closeDetachedWindow(detached, detached.getByTestId('redock-workflow'))
-    await expect(page.getByTestId('detached-workspace-state')).toHaveCount(0)
+    await move(detached, page)
     await addNode(page)
     expect(Object.keys(await nodes(page, id))).toHaveLength(3 + cycle * 2)
     expect(Object.values(await nodes(page, id))[0]!.title).toBe(

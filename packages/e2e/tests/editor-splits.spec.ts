@@ -163,12 +163,14 @@ test('dragging a tab moves it into a pane center or splits at a pane edge', asyn
   page,
 }) => {
   await contextMenuAction(groups(page), 'Subgraph', 'workflow.splitRight')
+  const second = groupById(page, 'group-2')
+  await second.getByTestId('minimap-toggle').click()
   await page.getByTestId('new-tab').click()
   await page
     .getByRole('menuitem', { name: 'Blank workflow', exact: true })
     .click()
-  const second = groupById(page, 'group-2')
   await expect.poll(() => stripTitles(second)).toEqual(['Subgraph', 'Untitled'])
+  await expect(second.getByTestId('minimap-toggle')).toHaveAttribute('aria-pressed', 'false')
 
   // Center drop moves the tab into the other group and focuses it.
   const first = groupById(page, 'group-1')
@@ -179,6 +181,8 @@ test('dragging a tab moves it into a pane center or splits at a pane edge', asyn
   )
   await expect.poll(() => stripTitles(first)).toEqual(['Basic', 'Untitled'])
   expect(await stripTitles(second)).toEqual(['Subgraph'])
+  await expect(first.getByTestId('minimap-toggle')).toHaveAttribute('aria-pressed', 'true')
+  await expect(second.getByTestId('minimap-toggle')).toHaveAttribute('aria-pressed', 'false')
   await expect(first).toHaveAttribute('data-focused', 'true')
   expect(await activeTitle(page)).toBe('Untitled')
 

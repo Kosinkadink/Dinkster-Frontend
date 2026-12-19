@@ -93,7 +93,8 @@ export interface DinksterDesktopBridge {
   cancelFileImport?(id: string): Promise<void>
   windowContext(): Promise<DesktopWindowContext>
   windowLayout(): Promise<DesktopWindowLayout>
-  openWorkflowWindow(workflowId: string, x?: number, y?: number): Promise<void>
+  workflowDestination(x?: number, y?: number): Promise<string | undefined>
+  focusWorkspace(id: string): Promise<boolean>
   openPanelWindow(panelId: string, returnPlacement: DesktopPanelPlacement): Promise<void>
   redockWindow(): Promise<void>
   /** Rebind this workspace window to a project: reloads it into the new scope. */

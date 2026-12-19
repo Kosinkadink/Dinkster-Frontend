@@ -77,7 +77,7 @@ import { ExecutionResults } from "./execution-results.js"
 import { ModelDownloads } from "./app-model-downloads.js"
 import { RemoteTemplateCatalog, type RemoteTemplateDescriptor } from "./template-catalog.js"
 import type { CatalogNode } from "./node-catalog.js"
-import { activeProjectId, scopedSharedName, scopedStorageKey } from "./projects.js"
+import { activeProjectId, isDesktopWorkspace, scopedSharedName, scopedStorageKey, workspaceStorageKey } from "./projects.js"
 import { classifyDroppedFile } from "./file-drop.js"
 import { RecentDocuments, type RecentDocument } from "./recent-documents.js"
 import { keepSchemas, keptRegistry, newerKeptTable, readKeptSchemas } from "./kept-schemas.js"
@@ -147,7 +147,7 @@ export class AppState {
   /** Shared registration points used by core UI and extension packs alike. */
   readonly settings = new SettingsRegistry(
     globalThis.localStorage,
-    scopedStorageKey(SETTINGS_STORAGE_KEY),
+    workspaceStorageKey(SETTINGS_STORAGE_KEY),
   );
   readonly commands = new CommandRegistry();
   readonly keybindings = new KeybindingRegistry(this.settings, this.commands);
@@ -756,6 +756,14 @@ export class AppState {
   /** Default backend's schema registry (single-backend code path). */
   readonly registry: Signal<SchemaRegistry | undefined>;
   readonly tabs: Signal<readonly Tab[]> = createSignal<readonly Tab[]>([]);
+  focusWorkspaceTab?: (id: string) => void;
+  claimWorkspaceTab?: (id: string) => void;
+  ownsWorkspaceTab?: (id: string) => boolean;
+
+  sharedViewReady(tab: Tab): boolean {
+    const session = this.workspaceSessions.get(tab.id)?.session;
+    return session === tab.store && session.status.get() === "live";
+  }
   readonly activeTabId: Signal<string> = createSignal("");
   readonly pages: ReturnType<typeof createAppPageTabs>;
   readonly recentDocuments = new RecentDocuments();
@@ -2304,8 +2312,10 @@ export class AppState {
     this.workspaceTabBaseline = next;
     this.workspaceActiveBaseline = synchronizedActive;
     if (!mutation) return;
-    for (const tab of mutation.additions)
+    for (const tab of mutation.additions) {
+      this.claimWorkspaceTab?.(tab.id);
       this.workspaceUnacknowledgedTabAdditions.add(tab.id);
+    }
     for (const id of mutation.removals)
       this.workspaceUnacknowledgedTabAdditions.delete(id);
     if (this.workspaceTabConnection) this.submitWorkspaceTabMutation(mutation);
@@ -2517,7 +2527,7 @@ export class AppState {
         (tab) => tab.id === this.activeTabId.get(),
       );
       if (
-        opening &&
+        opening && !this.ownsWorkspaceTab &&
         this.activeTabId.get() === active &&
         !localFrozenActive &&
         !this.pages
@@ -11266,6 +11276,8 @@ export class AppState {
       .get()
       .find((tab) => tab.id === this.initialWorkflowId);
     this.initialWorkflowId = undefined;
+    // Joining a Desktop workspace must never prune or replace another view's document.
+    if (isDesktopWorkspace() && this.tabs.get().some(tab => tab !== initial)) return;
     // Only the constructor's new blank needs allocation; recovered documents keep their names.
     if (
       initial &&
@@ -11924,6 +11936,16 @@ export class AppState {
     const stillWanted = () => intent() && contextCurrent();
     const backend = this.ownedLibraryBackend(owner);
     if (!backend) return false;
+    if (this.focusWorkspaceTab && stillWanted()) {
+      const existing = this.tabs.get().find(tab => {
+        const link = this.libraryLinks.get(tab.id);
+        return link?.recordId === recordId && link.connectionId === backend.id;
+      });
+      if (existing) {
+        this.focusWorkspaceTab(existing.id);
+        return true;
+      }
+    }
     try {
       const record = await backend.connection.getLibraryRecord(
         recordId,

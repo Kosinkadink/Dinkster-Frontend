@@ -30,6 +30,61 @@ export function validProjectId(value: unknown): value is string {
 
 let activeProject = DEFAULT_PROJECT_ID
 let activePerson: string | undefined
+let browserSlot = 0
+let workspaceId = 'primary'
+let desktopWorkspace = false
+
+export function isDesktopWorkspace(): boolean {
+  return desktopWorkspace
+}
+
+/** A duplicate tab can inherit sessionStorage. Lease the slot before using its journal. */
+export async function initializeWorkspace(id?: string): Promise<void> {
+  if (id) {
+    desktopWorkspace = true
+    workspaceId = id
+    return
+  }
+  if (!navigator.locks) return
+  const key = 'dinkster.browserSlot'
+  let preferred = 0
+  try { preferred = Number(sessionStorage.getItem(key)) } catch { /* storage disabled */ }
+  for (let index = -1; ; index++) {
+    const slot = index === -1 ? preferred : index
+    if (!Number.isSafeInteger(slot) || slot < 0 || (index >= 0 && index === preferred)) continue
+    const acquired = await new Promise<boolean>((resolve, reject) => {
+      void navigator.locks.request(`${key}.${slot}`, { ifAvailable: true }, (lock) => {
+        resolve(lock !== null)
+        // The browser releases this exclusive lease when the document goes away.
+        if (lock) return new Promise<void>(() => {})
+        return undefined
+      }).catch(reject)
+    })
+    if (!acquired) continue
+    browserSlot = slot
+    if (slot) workspaceId = `browser-${slot}`
+    try { sessionStorage.setItem(key, String(slot)) } catch { /* storage disabled */ }
+    return
+  }
+}
+
+export function workspaceStorageKey(base: string): string {
+  return scopedStorageKey(workspaceId === 'primary' ? base : `dinkster.window.${encodeURIComponent(workspaceId)}.${base}`)
+}
+
+export function workflowOwner(id: string): string | null {
+  return localStorage.getItem(scopedStorageKey(`dinkster.view.${id}`))
+}
+
+export function assignWorkflow(id: string, owner: string): void {
+  localStorage.setItem(scopedStorageKey(`dinkster.view.${id}`), owner)
+}
+
+export function workspaceFocus(id?: string): string | null {
+  const key = workspaceStorageKey('dinkster.focus')
+  if (id !== undefined) localStorage.setItem(key, id)
+  return localStorage.getItem(key)
+}
 
 /**
  * Set during bootstrap, before any AppState or SettingsRegistry
@@ -61,6 +116,9 @@ export function scopedStorageKey(
   scope = { projectId: activeProject, personId: activePerson },
 ): string {
   const { projectId, personId } = scope
+  if (browserSlot && /^dinkster\.(openTabs|workspaceOperation\.|tabView\.|pendingEdits|collabSessions)/.test(baseKey)) {
+    baseKey = `dinkster.browser.${browserSlot}.${baseKey.slice('dinkster.'.length)}`
+  }
   if (personId !== undefined && personId !== 'local') {
     return `dinkster.person.${encodeURIComponent(personId)}.p.${projectId}.${baseKey.startsWith('dinkster.') ? baseKey.slice('dinkster.'.length) : baseKey}`
   }
@@ -75,6 +133,7 @@ export function scopedStorageKey(
  * Web Lock). Same default-project identity rule as scopedStorageKey.
  */
 export function scopedSharedName(baseName: string): string {
+  if (browserSlot) baseName = `${baseName}--browser-${browserSlot}`
   if (activePerson !== undefined) return `${baseName}--person-${encodeURIComponent(activePerson)}--p-${activeProject}`
   return activeProject === DEFAULT_PROJECT_ID ? baseName : `${baseName}--p-${activeProject}`
 }

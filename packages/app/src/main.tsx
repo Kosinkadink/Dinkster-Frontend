@@ -13,7 +13,7 @@ import { desktopBridge } from './desktop-bridge.js'
 import { bindLocale } from './locale.js'
 import { AppProductStringsProvider } from './product-strings.js'
 import { sharedShellSession } from './shell-session.js'
-import { initializeProjectScope, projectIdFromSearch, PROJECT_URL_PARAM, validProjectId } from './projects.js'
+import { initializeProjectScope, initializeWorkspace, projectIdFromSearch, PROJECT_URL_PARAM, validProjectId } from './projects.js'
 import type { CanvasTestHandles } from './test-bridge.js'
 import '@dinkster/ui/styles.css'
 
@@ -100,6 +100,7 @@ async function bootstrap(): Promise<void> {
   const desktopWindow = desktop
     ? { context: await desktop.windowContext(), layout: await desktop.windowLayout() }
     : undefined
+  await initializeWorkspace(desktopWindow?.context.id)
   const home = await homeRead
   if (home !== undefined && projectsPage !== undefined) {
     const [initialProject, frontends] = home.libraryPause !== undefined
@@ -111,7 +112,8 @@ async function bootstrap(): Promise<void> {
       {...(initialProject !== undefined ? { initialProject } : {})}
       {...(frontends !== undefined ? { initialFrontends: frontends } : {})}
       onContentReady={hideBoot} mountEditor={async (projectId, host, shell, projectName, onFrame, currentHome) => {
-      const dispose = await startProjectEditor(host, projectId, desktopLocale, desktopWindow, currentHome?.state === 'ready' ? currentHome : await readHomeStatus(), shell, projectName, onFrame)
+      const currentWindow = desktop && desktopWindow ? { context: desktopWindow.context, layout: await desktop.windowLayout() } : undefined
+      const dispose = await startProjectEditor(host, projectId, desktopLocale, currentWindow, currentHome?.state === 'ready' ? currentHome : await readHomeStatus(), shell, projectName, onFrame)
       return dispose
     }} /></AppProductStringsProvider>, root)
     revealRoot()

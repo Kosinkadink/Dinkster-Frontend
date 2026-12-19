@@ -308,7 +308,7 @@ export function WorkflowTabs<T extends WorkflowTabItem>(
                     } satisfies MenuActionItem,
                   ]
                 : []),
-              ...(props.onPopOut !== undefined
+              ...(props.onPopOut !== undefined && !props.isFrozen(tab)
                 ? [
                     {
                       id: "workflow.openWindow",
