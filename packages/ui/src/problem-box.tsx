@@ -28,6 +28,7 @@ export interface ProblemBoxViewAction {
   readonly icon?: LucideIcon | undefined
   readonly labels?: readonly string[]
   readonly disabled?: boolean
+  readonly pending?: boolean
   readonly intent?: ProductRole | undefined
   readonly description?: string | undefined
   readonly pressed?: boolean | undefined
@@ -208,7 +209,7 @@ export function ProblemLines(props: {
                       intent={action().intent ?? 'neutral'}
                       icon={action().icon} labels={action().labels}
                       aria-pressed={action().pressed}
-                      data-testid={`problem-box-${id}`} disabled={action().disabled}
+                      data-testid={`problem-box-${id}`} disabled={action().disabled} pending={action().pending === true}
                       onClick={() => props.onAction?.(line(), id)}>{action().label}</ProductButton>
                       <Show when={action().description}>{(description) => <ProductActionInfo description={description()} />}</Show>
                     </>

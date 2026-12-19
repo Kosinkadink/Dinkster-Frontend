@@ -438,7 +438,19 @@ test('Problems reviews an imported conversion without editing it, then Convert a
   await openRailPanel(page, 'Problems')
   const problems = page.getByTestId('problems-panel')
   await expect(problems).toContainText('Not converted: waiting for your review.')
-  await problems.getByRole('button', { name: 'Review', exact: true }).click()
+  const review = problems.getByRole('button', { name: 'Review', exact: true })
+  let buttonWidth: number | undefined
+  for (const width of [520, 300]) {
+    await page.evaluate((width) => window.__dinksterTest!.app.shell.rightWidth.set(width), width)
+    await expect(page.locator('aside.rail')).toHaveCSS('width', `${width}px`)
+    const sentence = await problems.locator('.problem-box-message').boundingBox()
+    const button = await review.boundingBox()
+    expect(Math.abs(button!.y + button!.height / 2 - sentence!.y - sentence!.height / 2)).toBeLessThan(1)
+    buttonWidth ??= button!.width
+    expect(button!.width).toBe(buttonWidth)
+    await page.screenshot({ path: testInfo.outputPath(`problems-review-${width}.png`) })
+  }
+  await review.click()
   const popover = page.getByTestId('badge-popover')
   await expect(popover).toBeVisible()
   await expect(popover.locator('.badge-popover-title')).toHaveText('Batch Uncrop Advanced')
