@@ -145,7 +145,8 @@ export function organizeUnits(adjacency: ReturnType<typeof nodeAdjacency>, scene
     for (const id of visible) {
       positions[id]!.x += leftEdge
       positions[id]!.y += shift
-      bottom = Math.max(bottom, positions[id]!.y + nodes.get(id)!.layout.height + (rowWidth ? gap / 2 : gap * 2))
+      // Leave a full gutter between rows for media controls measured on reopen.
+      bottom = Math.max(bottom, positions[id]!.y + nodes.get(id)!.layout.height + (rowWidth ? gap : gap * 2))
     }
     leftEdge += x
   }
