@@ -2141,6 +2141,7 @@
   "executionLog.progress.phaseCount": "第 {step} 步，共 {total} 步",
   "executionLog.progress.phaseStep": "第 {step} 步",
   "executionLog.progress.stopped": "停止于 {count}",
+  "executionLog.progress.interrupted": "{operation}（未报告完成）",
   "executionLog.progress.completed": "{count} 步，{seconds}",
   "executionLog.progress.fast": "每秒 {rate} 步",
   "executionLog.progress.slow": "每步 {rate} 秒",

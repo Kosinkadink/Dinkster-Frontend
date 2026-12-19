@@ -505,6 +505,7 @@ export class DinksterNormalizer implements EventNormalizer {
       const step = num(data['step'])
       const total = num(data['total'])
       const text = str(data['text'])
+      const seq = num(msg['seq'])
       const executionArm = msg['executionArm'] === 'native' || msg['executionArm'] === 'comfyui'
         ? msg['executionArm']
         : undefined
@@ -514,6 +515,7 @@ export class DinksterNormalizer implements EventNormalizer {
       const progress: NodeProgress = {
         state: 'running',
         report: {
+          ...(seq !== undefined ? { seq } : {}),
           ...(step !== undefined ? { step } : {}),
           ...(total !== undefined ? { total } : {}),
           ...(text !== undefined ? { text } : {}),
@@ -675,6 +677,12 @@ export class DinksterNormalizer implements EventNormalizer {
     const rawRewriteId = str(data['rewriteId'])
     const rewriteId = nodeId !== undefined && (origin === 'stdout' || origin === 'stderr') &&
       rawRewriteId !== undefined && rawRewriteId.length <= ACTIVITY_STRING_CAP ? rawRewriteId : undefined
+    const id = str(data['operationId'])
+    const kind = data['operationKind']
+    const state = data['operationState']
+    const operation = nodeId !== undefined && origin === undefined && level === 'info' && id !== undefined && id.length <= ACTIVITY_STRING_CAP &&
+      (kind === 'sampling' || kind === 'loading') && (state === 'running' || state === 'completed' || state === 'stopped')
+      ? { rewriteId: id, operation: { kind, state } } as const : undefined
     return [{
       kind: 'log',
       execution,
@@ -684,6 +692,7 @@ export class DinksterNormalizer implements EventNormalizer {
       ...(code === undefined ? {} : { code }),
       ...(level === 'info' && data['logOnly'] === true ? { logOnly: true as const } : {}),
       ...(rewriteId === undefined ? {} : { rewriteId }),
+      ...operation,
       seq,
       ...(nodeId !== undefined ? { runtimeNodeId: nodeId } : {}),
       ...(ts !== undefined ? { emittedAt: ts * 1000 } : {}),

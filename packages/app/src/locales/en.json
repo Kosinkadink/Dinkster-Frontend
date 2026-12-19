@@ -2136,6 +2136,7 @@
   "executionLog.progress.phaseCount": "step {step} of {total}",
   "executionLog.progress.phaseStep": "step {step}",
   "executionLog.progress.stopped": "Stopped at {count}",
+  "executionLog.progress.interrupted": "{operation} (no completion reported)",
   "executionLog.progress.completed": "{count} steps, {seconds}",
   "executionLog.progress.fast": "{rate} steps per s",
   "executionLog.progress.slow": "{rate} s per step",
