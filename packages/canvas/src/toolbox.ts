@@ -14,7 +14,7 @@ import { t } from '@dinkster/core'
 export type CanvasIconName =
   | 'volume-x' | 'ban' | 'play' | 'play-to' | 'play-from' | 'play-between'
   | 'trash-2' | 'circle' | 'ring' | 'minus' | 'x' | 'ellipsis-vertical' | 'folder-open' | 'group' | 'ungroup' | 'subgraph'
-  | 'sliders-horizontal' | 'panel-top-close' | 'panel-top-open'
+  | 'sliders-horizontal' | 'panel-top-close' | 'panel-top-open' | 'monitor' | 'server'
   | 'link' | 'unlink' | 'arrow-left-right'
   | 'check' | 'clock' | 'database' | 'triangle-alert' | 'info'
   | 'image' | 'audio-lines' | 'file' | 'palette' | 'chevron-right' | 'chevron-down' | 'list' | 'list-checks' | 'spline'

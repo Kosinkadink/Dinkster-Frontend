@@ -42,6 +42,10 @@ import SlidersHorizontal from "lucide/dist/esm/icons/sliders-horizontal.mjs";
 import PanelTopClose from "lucide/dist/esm/icons/panel-top-close.mjs";
 // @ts-expect-error Lucide ships per-icon ESM data without per-file declarations.
 import PanelTopOpen from "lucide/dist/esm/icons/panel-top-open.mjs";
+// @ts-expect-error Lucide ships per-icon ESM data without per-file declarations.
+import Monitor from "lucide/dist/esm/icons/monitor.mjs";
+// @ts-expect-error Lucide ships per-icon ESM data without per-file declarations.
+import Server from "lucide/dist/esm/icons/server.mjs";
 
 // @ts-expect-error Lucide ships per-icon ESM data without per-file declarations.
 import Check from "lucide/dist/esm/icons/check.mjs";
@@ -280,6 +284,8 @@ const ICONS: Record<NonNullable<ToolboxButton["icon"]>, IconNode> = {
   "sliders-horizontal": SlidersHorizontal,
   "panel-top-close": PanelTopClose,
   "panel-top-open": PanelTopOpen,
+  monitor: Monitor,
+  server: Server,
   "circle-x": CircleX,
   "list-tree": ListTree,
   "scroll-text": ScrollText,

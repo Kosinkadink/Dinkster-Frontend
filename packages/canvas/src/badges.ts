@@ -27,6 +27,7 @@ export interface NodeBadge {
   readonly interactive?: false
   /** A pressed title control marks its icon without changing its chrome. */
   readonly pressed?: boolean
+  readonly machine?: { readonly ready: boolean; readonly name?: string }
   /** The tab's color: its line, icon and words, and a tint of it as its fill. */
   readonly color: string
   /** A filled tab without a line: its fill is the theme's neutral gray, its icon and words keep `color`. */
@@ -306,7 +307,12 @@ export function layoutNodeBadges(
     - (node.layout.headerHeight - mark.size) / 2
   for (const badge of badges) {
     if (badge.placement !== 'title') continue
-    const width = titleBadgeWidth(badge.count, (text) => labelWidth(badge.bare === true ? `x${text}` : text))
+    const iconWidth = titleBadgeWidth(badge.count, (text) => labelWidth(badge.bare === true ? `x${text}` : text))
+    const nameWidth = badge.machine?.name ? mark.gap + Math.min(paint.maxLabelWidth, labelWidth(badge.machine.name)) : 0
+    // Share a narrow frame header with its title instead of dropping the destination.
+    const titleStart = node.x + (node.frame?.header?.x ?? 0) + node.layout.headerHeight
+    const availableName = Math.max(0, markRight - titleStart - iconWidth)
+    const width = iconWidth + Math.min(nameWidth, availableName * mark.machineNameShare)
     markRight -= width
     result.push({
       x: markRight, y: node.y + node.layout.headerHeight / 2 - mark.size / 2,

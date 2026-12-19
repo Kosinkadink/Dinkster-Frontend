@@ -14,6 +14,8 @@ import { createProductMenuPresence } from './motion.js'
 import { ProductScrollbar } from './scroll.js'
 import { placeFloatingSurface, type FloatingSurfacePlacement } from '@dinkster/core/floating-surface'
 import { ProductShortcut } from './shortcut.js'
+import Monitor from 'lucide-solid/icons/monitor'
+import Server from 'lucide-solid/icons/server'
 
 type MenuEntries = readonly { readonly item: MenuItem; readonly sep: boolean }[]
 
@@ -42,6 +44,8 @@ const SUBMENU_GAP = semanticDesignTokens.space[4]
 const Subgraph: LucideIcon = (props) => <LucideBaseIcon {...props} iconNode={SUBGRAPH_ICON as IconNode} />
 
 const MENU_ICONS: Readonly<Record<string, LucideIcon>> = {
+  monitor: Monitor,
+  server: Server,
   'arrow-left-right': ArrowLeftRight,
   ban: Ban,
   blueprint: BlueprintIcon,
@@ -457,6 +461,7 @@ export function ProductCascadingMenu(props: {
                         <Show when={iconColumn}>
                           <span class="menu-icon" data-testid={menuIcon(entry().item) ? 'menu-icon' : undefined}>
                             <Show when={menuIcon(entry().item)}>{(icon) => <Dynamic component={icon()} aria-hidden="true" size="1em" stroke-width={2} />}</Show>
+                            <Show when={entry().item.icon === 'monitor' || entry().item.icon === 'server'}><span class="dinkster-connection-dot" aria-hidden="true" /></Show>
                           </span>
                         </Show>
                         <span class="menu-label">

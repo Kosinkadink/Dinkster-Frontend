@@ -1284,7 +1284,7 @@ export class DinksterConnection {
         readonly mode: PreviewMode;
         readonly nodes?: Readonly<Record<string, PreviewMode>>;
       };
-      /** Transient top-level node placement by configured worker name. */
+      /** Transient document path placement by configured worker name. */
       readonly placement?: Readonly<Record<string, string>>;
     },
   ): { ok: false; diagnostics: readonly Diagnostic[] } | {
@@ -1387,7 +1387,7 @@ export class DinksterConnection {
             "error",
             "compile",
             "submit.placementInvalid",
-            `Worker placement: nodes ${missingPlacementNodes.join(", ")} are not active at the root`,
+            `Worker placement: paths ${missingPlacementNodes.join(", ")} are not active`,
           ),
         ],
       };

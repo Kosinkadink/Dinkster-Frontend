@@ -17,6 +17,7 @@ import { installAssetConsent } from '../src/dialog-requests.js'
 import { historicalSchemas } from './historical-schemas.js'
 import { createWorkflowApp } from './fixtures/workflow-app.js'
 import { problemDisplay } from '../src/problem-display.js'
+import { machineOccurrence } from '../src/run-machines.js'
 import { DinksterConnection } from '@dinkster/client'
 import { savedWorkflow } from '../src/saved-workflow.js'
 
@@ -887,6 +888,35 @@ describe('addBackend / removeBackend', () => {
   })
 
 
+
+  it('queues only authorized machine choices and keeps one-shot runs and exports independent', async () => {
+    const backend = app.backends.get()[0]!
+    registryFor(backend)
+    const doc = JSON.parse(readFileSync(join(root, 'fixtures/workflows/exec-subgraph.json'), 'utf8'))
+    doc.graphs.g1.executionTarget = '@untrusted'
+    doc.graphs.g0.nodes.n1.executionTarget = '@untrusted'
+    expect(await app.openDocument(doc, 'Imported', backend)).toEqual([])
+    const tab = app.activeTab()!
+    const submit = vi.spyOn(backend.connection, 'submit').mockResolvedValue({ ok: false, diagnostics: [] })
+    const run = async (allHere = false) => {
+      submit.mockClear()
+      await app.queue(tab, { kind: 'full' }, [], allHere)
+      expect(submit).toHaveBeenCalledTimes(1)
+      return submit.mock.calls[0]![0].placement
+    }
+    expect(await run()).toBeUndefined()
+    app.machines.choose(tab, backend, 'box1')
+    const instance = machineOccurrence({ instancePath: [], nodeId: 'n0' })
+    app.machines.choose(tab, backend, 'local', instance)
+    const mixed = { 'n0.n0': 'local', n1: 'box1' }
+    const together = { 'n0.n0': 'box1', n1: 'box1' }
+    expect(await run()).toEqual(mixed)
+    expect(await run(true)).toEqual(together)
+    expect(await run()).toEqual(mixed)
+    expect(JSON.stringify(app.exportDocument(tab.id))).not.toMatch(/executionTarget|box1|untrusted/)
+    app.machines.choose(tab, backend, undefined, instance)
+    expect(await run()).toEqual(together)
+  })
 
   it('does not poll workers on schema refresh and loads workers on demand while rejecting stale responses', async () => {
     const backend = app.addBackend('http://native:8000', 'Native', false, 'dinkster')

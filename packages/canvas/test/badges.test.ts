@@ -139,6 +139,15 @@ describe('badge layout', () => {
     expect(tall).toMatchObject({ x: 340 - 5 - 20, y: 100 + 5 })
   })
 
+  it('keeps room for both the machine name and frame title in a narrow open subgraph', () => {
+    const node = { ...original, layout: { ...original.layout, width: 203 } }
+    const machine = { ...SUBGRAPH_BADGE, id: 'core.machine', machine: { ready: true, name: 'This computer' } }
+    const marks = [SUBGRAPH_BADGE, SUBGRAPH_BADGE, SUBGRAPH_BADGE, machine]
+    const destination = layoutNodeBadges(node, marks, { tokens, measureLabel }).at(-1)!
+    expect(destination.width).toBeGreaterThan(destination.height + measureLabel('This comp'))
+    expect(destination.x - node.x).toBeGreaterThan(node.layout.headerHeight + measureLabel('Se...'))
+  })
+
   it('keeps lanes bounded, retains every overflow entry and expands hovered strips on top', () => {
     // Room for three icon-only tabs of 26 px and the 34 px "+6" tab, with 2 px gaps.
     const node = { ...original, x: 41, y: 83, layout: { ...original.layout, width: 118 } }
