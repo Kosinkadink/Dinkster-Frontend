@@ -1,3 +1,4 @@
+import { importTranslations } from "./import-translations.js"
 import { BlueprintIcon } from "@dinkster/ui"
 import { assetUrl, classifyLibraryChange, PresenceChannel, RequestFailure, routeLabel } from "@dinkster/client"
 import { desktopSaveBridge } from "./desktop-bridge.js"
@@ -15,7 +16,7 @@ import { appFailure, AppFailureError, failureDiagnostic, failureMessage, schemaL
 import { createAppPageTabs } from "./app-page-tabs.js"
 import Workflow from "lucide-solid/icons/workflow"
 import { isPageTab, type PageTab } from "./page-tabs.js"
-import { CORE_VIRTUAL_NODE_KINDS, activeLocale, applyOps, asConnectionId, asLineageId, blueprintFromSubgraph, asNodeId, asPortId, uuidv4, canonicalJson, formatDate, supportsFormulaMirror, compile, documentResolver, coreCommandRegistry, ownJson, predictAllocatedId, initializeBoundaryViews, coreMenuContributions, createMenuRegistry, createTransactionBuilder, createReplacementRegistry, createSearchRegistry, createSignal, effectiveOccurrenceTopology, planClearUnusedSlots, type OccurrenceSolveOptions, effectiveTopologyDrivesPort, effectiveWidgetDefault, elaborateInterface, type ElaborateOptions, elabInputsOf, elabOutputsOf, buildGraphConnectivity, documentNodeResolver, detectFormat, diag, createLocalSession, connectSharedSession, type PreparedDocumentDispatch, replayHistoryOps, type DocumentSession, type SharedDocumentSession, type CollabSessionDescriptor, type SessionConflict, type NumericCorrection, environmentDrift, executionKey, ExtensionHost, type ExtensionHostOptions, type ExtensionEditorKind, type EditorBinding, type ExtensionPanelContributionV1, type CanvasLayerContribution, type NodeDecorationContribution, type FrontendPrivilege, t, importLitegraphAsync, INCOMPLETE_IMPORT_EXT_KEY, type ImportLitegraphResult, type ComfyTranslation, loadDocument, inputsOf, isPortEndpoint, occurrenceDynamicView, occurrenceKey, EMPTY_SUBGRAPH_DEFINITION, EMPTY_SUBGRAPH_VIEW, planFreshSubgraphCreate, parseOccurrenceKey, projectWorkspaceCompileArtifact, registerSchemaRules, attachReplacementRules, documentNeedsReplacementRules, litegraphNeedsReplacementRules, isImportRule, isSameTypeMigration, planReplacement, replacementInvocation, scanReplacements, defaultNumberProblems, storedNumberFixes, storedSaveTargetFixes, type StoredSaveTargetFix, storedRuleFixes, applyStoredProblemFixes, onEditParts, runSteps, type StoredNumberFix, type StoredProblemFix, type PressOutcome, type StepPlace, subgraphDefIdOf, resetMenuContributions, schemaForEditorRole, schemaForHostRole, resolvePreviewPolicy, semanticHashOf, type CommandInvocation, type CommandOutcome, type CompileInput, type CompileResult, type ConnectionId, type ControllerInputProvenance, inGoneMember, wiresFromNode, type Diagnostic, type ExecutionRef, type ExecutionScope, type JsonObject, type Json, type LineageId, type NodeData, type NodeId, type NodeSchema, type SchemaResolver, type NormalizedEvent, type ReadonlySignal, type ReplacementRegistry, type ReplacementRule, type RemovedNode, type ReplacementScanItem, type SelectorChoice, type GraphDef, type Signal, type WorkflowDocument, type VirtualNodeKind, type Vec2, type CompileArtifact } from "@dinkster/core"
+import { CORE_VIRTUAL_NODE_KINDS, activeLocale, applyOps, asConnectionId, asLineageId, blueprintFromSubgraph, asNodeId, asPortId, uuidv4, canonicalJson, formatDate, supportsFormulaMirror, compile, documentResolver, coreCommandRegistry, ownJson, predictAllocatedId, initializeBoundaryViews, coreMenuContributions, createMenuRegistry, createTransactionBuilder, createReplacementRegistry, createSearchRegistry, createSignal, effectiveOccurrenceTopology, planClearUnusedSlots, type OccurrenceSolveOptions, effectiveTopologyDrivesPort, effectiveWidgetDefault, elaborateInterface, type ElaborateOptions, elabInputsOf, elabOutputsOf, buildGraphConnectivity, documentNodeResolver, detectFormat, diag, createLocalSession, connectSharedSession, type PreparedDocumentDispatch, replayHistoryOps, type DocumentSession, type SharedDocumentSession, type CollabSessionDescriptor, type SessionConflict, type NumericCorrection, environmentDrift, executionKey, ExtensionHost, type ExtensionHostOptions, type ExtensionEditorKind, type EditorBinding, type ExtensionPanelContributionV1, type CanvasLayerContribution, type NodeDecorationContribution, type FrontendPrivilege, t, importLitegraphAsync, INCOMPLETE_IMPORT_EXT_KEY, type ImportLitegraphResult, type ComfyTranslation, loadDocument, inputsOf, isPortEndpoint, occurrenceDynamicView, occurrenceKey, EMPTY_SUBGRAPH_DEFINITION, EMPTY_SUBGRAPH_VIEW, planFreshSubgraphCreate, parseOccurrenceKey, projectWorkspaceCompileArtifact, registerSchemaRules, attachReplacementRules, documentNeedsReplacementRules, litegraphNeedsReplacementRules, isImportRule, planReplacement, replacementInvocation, scanReplacements, defaultNumberProblems, storedNumberFixes, storedSaveTargetFixes, type StoredSaveTargetFix, storedRuleFixes, applyStoredProblemFixes, onEditParts, runSteps, type StoredNumberFix, type StoredProblemFix, type PressOutcome, type StepPlace, subgraphDefIdOf, resetMenuContributions, schemaForEditorRole, schemaForHostRole, resolvePreviewPolicy, semanticHashOf, type CommandInvocation, type CommandOutcome, type CompileInput, type CompileResult, type ConnectionId, type ControllerInputProvenance, inGoneMember, wiresFromNode, type Diagnostic, type ExecutionRef, type ExecutionScope, type JsonObject, type Json, type LineageId, type NodeData, type NodeId, type NodeSchema, type SchemaResolver, type NormalizedEvent, type ReadonlySignal, type ReplacementRegistry, type ReplacementRule, type RemovedNode, type ReplacementScanItem, type SelectorChoice, type GraphDef, type Signal, type WorkflowDocument, type VirtualNodeKind, type Vec2, type CompileArtifact } from "@dinkster/core"
 import { lookupAnswersOf, recordRunAnswers } from "./lookup-demand.js"
 import { FileFacts } from "./file-facts.js"
 import { prepareWorkflow, queueCaptureTargets, virtualResolver } from "./workflow-preparation.js"
@@ -6313,8 +6314,9 @@ export class AppState {
     const activeResolve = this.resolverWithReplacements(registry);
     const importSources = new Set([
       ...(registry.replacements?.sources ?? []),
-      ...this.importTranslations(
+      ...importTranslations(
         registry,
+        activeSchemas,
         this.backendForTab(tab).comfyTranslations.get(),
       ).flatMap((record) => [
         record.source ?? record.rule.from,
@@ -12349,43 +12351,6 @@ export class AppState {
   );
   private nextImportGeometry = 0;
 
-  private importTranslations(
-    registry: SchemaRegistry,
-    translations: readonly ComfyTranslation[],
-  ): readonly ComfyTranslation[] {
-    const schemas = this.schemasWithReplacements(registry);
-    const installed = [...schemas.values()].flatMap(
-      (schema): ComfyTranslation[] => {
-        const version =
-          schema.pack === undefined
-            ? undefined
-            : registry.packs?.get(schema.pack)?.version;
-        return [
-          ...(schema.replacements ?? []).filter(
-            (rule) => !isSameTypeMigration(rule),
-          ),
-          ...(schema.importRules ?? []),
-        ].map((rule) => ({
-          schema,
-          rule,
-          deferReplacement: !isImportRule(rule),
-          ...(schema.pack !== undefined ? { pack: schema.pack } : {}),
-          ...(version !== undefined ? { version } : {}),
-        }));
-      },
-    );
-    const installedSources = new Set([
-      ...(registry.replacements?.sources ?? []),
-      ...installed.map((record) => record.rule.from),
-    ]);
-    return [
-      ...translations.filter(
-        (record) => !installedSources.has(record.source ?? record.rule.from),
-      ),
-      ...installed,
-    ];
-  }
-
   private async importLegacy(
     json: unknown,
     registry: SchemaRegistry | undefined,
@@ -12467,7 +12432,7 @@ export class AppState {
       json as JsonObject,
       activeResolve,
       undefined,
-      this.importTranslations(registry, translations),
+      importTranslations(registry, activeSchemas, translations),
       activeSchemas.values(),
       repeatGeometry.layout,
     );
@@ -13049,7 +13014,7 @@ export class AppState {
           command: "import.complete",
           params: JSON.parse(
             JSON.stringify({
-              translations: this.importTranslations(registry, translations),
+              translations: importTranslations(registry, this.schemasWithReplacements(registry), translations),
               schemas: [...this.schemasWithReplacements(registry).values()],
               typeAcceptance: registry.resolve.typeAcceptance?.(),
             }),

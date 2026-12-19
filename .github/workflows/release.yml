@@ -8,6 +8,9 @@ on:
     paths:
       - .github/workflows/release.yml
       - scripts/build_release.py
+      - scripts/build_workflow.py
+      - packages/app/src/workflow-cli.ts
+      - packages/app/src/saved-workflow.ts
       - scripts/test_build_release.py
       - scripts/test-release-provenance.mjs
       - frontend-release.json
@@ -19,6 +22,50 @@ permissions:
   contents: read
 
 jobs:
+  companion:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.28.8
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pnpm install --frozen-lockfile
+      - name: Build and exercise the installed workflow runtime without Node on PATH
+        shell: bash
+        run: |
+          python scripts/build_workflow.py ${{ github.event_name == 'push' && !startsWith(github.ref, 'refs/tags/v') && '--dev' || '' }}
+          python -m pip install --no-index dist/*.whl
+          python - <<'PY'
+          import json, os, subprocess
+          from importlib.metadata import distribution
+          from pathlib import Path
+          name = 'workflow.exe' if os.name == 'nt' else 'workflow'
+          exe = distribution('dinkster-workflow').locate_file('dinkster_workflow/' + name)
+          Path('invalid.json').write_text('{}')
+          result = subprocess.run([exe, 'check', 'invalid.json', 'http://127.0.0.1', 'default'],
+                                  env={**os.environ, 'PATH': ''}, capture_output=True)
+          assert result.returncode == 1 and json.loads(result.stdout)['diagnostics'][0]['code'] == 'workflow.format', result
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: workflow-${{ matrix.os }}
+          path: dist/*.whl
+          if-no-files-found: error
+
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -80,7 +127,7 @@ jobs:
           if-no-files-found: error
 
   publish:
-    needs: build
+    needs: [build, companion]
     if: github.repository == 'Kosinkadink/Dinkster-Frontend' && github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') || startsWith(github.ref, 'refs/tags/node-declaration-preview-'))
     runs-on: ubuntu-latest
     permissions:
@@ -92,6 +139,18 @@ jobs:
           name: frontend-release
           path: dist
       - run: (cd dist && sha256sum -c SHA256SUMS)
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: workflow-*
+          merge-multiple: true
+          path: dist
+      - name: Verify the companion version on all three platforms
+        run: |
+          version=$(jq -r .version dist/frontend-manifest.json)
+          for platform in manylinux_2_28_x86_64 win_amd64 macosx_13_0_arm64; do
+            test -f "dist/dinkster_workflow-$version-py3-none-$platform.whl"
+          done
+          (cd dist && sha256sum dinkster_workflow-*.whl >> SHA256SUMS)
       - name: Select the wheel for PyPI
         run: |
           mkdir wheels

@@ -6,6 +6,7 @@ import type { CommandOutcome, DinksterNodesPayload, NodeSchema, WorkflowDocument
 import { buildDinksterRegistry } from '@dinkster/client'
 import { historicalRegistry } from './historical-schemas.js'
 import { AppState } from '../src/app-state.js'
+import { prepareSavedWorkflow, savedWorkflow } from '../src/saved-workflow.js'
 import { canvasMeasures } from '../src/canvas-measures.js'
 import { createWorkflowApp } from './fixtures/workflow-app.js'
 import { problemFixIsImmediate, problemFixLabel, problemFixMessage } from '../src/problem-fixes.js'
@@ -58,6 +59,39 @@ const loadNativeSchemas = (): void => {
   const backend = app.backends.get()[0]!
   backend.registry.set(buildDinksterRegistry(backend.id, nativePayload))
 }
+
+it.each(['workflow', 'api'])('prepares the same linked ComfyUI %s in the editor and the CLI', async format => {
+  loadNativeSchemas()
+  vi.spyOn(app.connection, 'fetchSchemas').mockResolvedValue(app.registry.get()!)
+  const raw = format === 'api' ? {
+    3: { class_type: 'EmptyImage', inputs: { width: 83, height: 47, batch_size: 1, color: 0 } },
+    5: { class_type: 'PreviewImage', inputs: { images: ['3', 0] } },
+  } : { nodes: [
+    { id: 3, type: 'EmptyImage', widgets_values: [83, 47, 1, 0], outputs: [{ name: 'image', links: [2] }] },
+    { id: 5, type: 'PreviewImage', inputs: [{ name: 'images', link: 2 }] },
+  ], links: [[2, 3, 0, 5, 0, 'IMAGE']] }
+  const original = structuredClone(raw)
+  const cli = await prepareSavedWorkflow(app.connection, raw, { kind: 'full' })
+  expect(raw).toEqual(original)
+  await app.openDocument(raw, 'Linked')
+  const gui = app.compileTab(app.activeTab()!)
+  if (!cli.ok || !gui?.ok) throw new Error(JSON.stringify([cli, gui]))
+  expect(cli.artifact.prompt).toEqual(gui.artifact.prompt)
+  expect(cli.artifact.prompt.n3?.inputs).toMatchObject({ width: 83, height: 47 })
+})
+
+it('never submits a mixed document or an import that drops a link', async () => {
+  loadNativeSchemas()
+  vi.spyOn(app.connection, 'fetchSchemas').mockResolvedValue(app.registry.get()!)
+  const submit = vi.spyOn(app.connection, 'submit')
+  for (const raw of [{ ...seedBasic, nodes: [], links: [] },
+    { nodes: [{ id: 1, type: 'EmptyImage', widgets_values: [83, 47, 1, 0] }], links: [[1, 1, 0, 9, 0, 'IMAGE']] }]) {
+    const result = await savedWorkflow(app.connection, raw, { kind: 'full' }, 'mixed', 'run', 'once')
+    expect(result.ok).toBe(false)
+    expect(result.diagnostics).toContainEqual(expect.objectContaining({ code: 'format' in raw ? 'workflow.format' : 'import.link.dangling' }))
+  }
+  expect(submit).not.toHaveBeenCalled()
+})
 
 it.each([false, true])('keeps the empty Repeat walls fixed after its last node moves out, keep pins=%s', async (keep) => {
   loadNativeSchemas()

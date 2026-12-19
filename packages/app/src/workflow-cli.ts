@@ -7,7 +7,7 @@ import { savedWorkflow } from './saved-workflow.js'
 
 async function main([action, file, engine, project, ...targets]: string[]) {
   if ((action !== 'check' && action !== 'run') || !file || !engine || !project?.trim())
-    throw new Error('Expected check or run, a native workflow file, engine origin and project ID.')
+    throw new Error('Expected check or run, a workflow file, engine origin and project ID.')
   const url = new URL(engine)
   const local = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
   if (url.username || url.password || url.pathname !== '/' || url.search || url.hash ||
