@@ -1,4 +1,4 @@
-// Native discovery loads the live CheckpointLoaderSimple schema without
+// Native discovery loads the live checkpoint loader schema without
 // seeded editing documents; ownership acknowledgments use the shared fixture.
 import { expect, nativeTest as test, skipWithoutNativeCatalog, waitForWorkspaceReady, type Page } from './fixtures.js'
 
@@ -76,7 +76,7 @@ test.beforeEach(async ({ page, request }, testInfo) => {
       format: 'dinkster-workflow', formatVersion: 1, lineage: 'widget-value-presentation', root: 'g0',
       graphs: { g0: {
         id: 'g0', name: 'root',
-        nodes: { loader: { id: 'loader', type: 'CheckpointLoaderSimple', values: {} } },
+        nodes: { loader: { id: 'loader', type: 'dinkster.models.checkpoint_loader_simple', values: {} } },
         links: {}, nets: {}, reroutes: {}, nextOrdinal: 1,
       } },
       view: { graphs: { g0: { nodes: { loader: { position: { x: 100, y: 100 } } } } } },
@@ -92,15 +92,15 @@ test.beforeEach(async ({ page, request }, testInfo) => {
 
 test('ASSET rows preserve readable labels and fit long filenames', async ({ page }) => {
   const natural = await paintNode(page)
-  expect(natural.calls).toContain('ckpt name')
+  expect(natural.calls).toContain('ckpt')
   await test.info().attach('asset-label-default-width', {
     body: await page.screenshot({ clip: natural.clip, animations: 'disabled' }),
     contentType: 'image/png',
   })
 
-  const narrow = await paintNode(page, 160)
+  const narrow = await paintNode(page, 1)
   expect(narrow.nodeWidth).toBe(narrow.minimumWidth)
-  expect(narrow.calls).toContain('ckpt name')
+  expect(narrow.calls).toContain('ckpt')
   await test.info().attach('asset-label-narrow-width', {
     body: await page.screenshot({ clip: narrow.clip, animations: 'disabled' }),
     contentType: 'image/png',
@@ -138,7 +138,7 @@ test('ASSET rows preserve readable labels and fit long filenames', async ({ page
   })
   expect(populated.calls).not.toContain(longName)
   const narrowLabel = populated.calls.find((call) => call.startsWith('ckp'))
-  expect(narrowLabel).toBe('ckpt name')
+  expect(narrowLabel).toBe('ckpt')
   // The extension cannot fit; retain a readable beginning instead.
   const narrowName = populated.calls.find((call) => call.startsWith('this'))
   expect(narrowName).toMatch(/^this.*\.\.\.$/)
@@ -181,7 +181,7 @@ test('ASSET rows preserve readable labels and fit long filenames', async ({ page
   const fitting = await paintNode(page, 140)
   expect(fitting.nodeWidth).toBe(fitting.minimumWidth)
   expect(fitting.calls).toContain('a')
-  expect(fitting.calls).toContain('ckpt name')
+  expect(fitting.calls).toContain('ckpt')
   await test.info().attach('asset-fitting-value-minimum-width', {
     body: await page.screenshot({ clip: fitting.clip, animations: 'disabled' }),
     contentType: 'image/png',

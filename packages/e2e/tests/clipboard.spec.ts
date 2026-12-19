@@ -457,7 +457,7 @@ test('copy and paste combine drawn surfaces without duplicate shared nodes or wa
   }
 })
 
-test('copying and extracting an expanded frame keep its containing group on root and nested surfaces', async ({ page }) => {
+test('copying expanded frames keeps their groups and converting groups preserves their contents', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' })
   expect(await page.evaluate(() => window.__dinksterTest!.app.openDocument({
     format: 'dinkster-workflow', formatVersion: 1, lineage: 'frame-group-clipboard', root: 'g0',
@@ -499,7 +499,9 @@ test('copying and extracting an expanded frame keep its containing group on root
       bridge.controller!.setSelection([node.id], [], [], [group.id])
       bridge.renderer!.setViewport({ x: 0, y: 0, scale: 0.5 })
     }, { nodeId, title })
+    await page.evaluate(() => navigator.clipboard.writeText('not copied'))
     await page.keyboard.press('Control+c')
+    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).not.toBe('not copied')
     const copied = await page.evaluate(async () => JSON.parse(await navigator.clipboard.readText()))
     expect(copied.scope.graph).toBe(graphId)
     expect(copied.groupMembership.nodes[nodeId!]).toBe(groupId)
@@ -548,7 +550,7 @@ test('copying and extracting an expanded frame keep its containing group on root
     await page.keyboard.press('Control+Shift+E')
     await expect.poll(() => page.evaluate(() => Object.keys(window.__dinksterTest!.app.activeTab()!.store.doc.graphs).length)).toBe(4)
     const extracted = await page.evaluate(({ graphId, nodeId }) => {
-      const doc = window.__dinksterTest!.app.activeTab()!.store.doc
+      const doc = window.__dinksterTest!.app.activeTab()!.store.doc as unknown as import('@dinkster/core').WorkflowDocument
       const parent = doc.graphs[graphId!]!
       const replacement = Object.values(parent.nodes)[0]!
       const bodyId = replacement.type.slice(1)
@@ -556,9 +558,11 @@ test('copying and extracting an expanded frame keep its containing group on root
       const view = doc.view.graphs[bodyId]!
       const child = Object.values(body.nodes)[0]!
       return { originalRemains: nodeId! in parent.nodes, type: child.type,
-        member: view.groupMembership?.nodes[child.id], group: Object.keys(view.groups ?? {})[0] }
+        name: body.name, open: doc.view.graphs[graphId!]!.nodes[replacement.id]!.frame?.open,
+        members: Object.values(view.groupMembership?.nodes ?? {}), groups: Object.keys(view.groups ?? {}) }
     }, { graphId, nodeId })
-    expect(extracted).toEqual({ originalRemains: false, type: nodeId === 'outer' ? '#body' : '#atom', member: 'grp0', group: 'grp0' })
+    expect(extracted).toEqual({ originalRemains: false, type: nodeId === 'outer' ? '#body' : '#atom',
+      name: title, open: true, members: [], groups: [] })
     await page.keyboard.press('Control+z')
     await expect.poll(() => page.evaluate(() => Object.keys(window.__dinksterTest!.app.activeTab()!.store.doc.graphs).length)).toBe(3)
   }

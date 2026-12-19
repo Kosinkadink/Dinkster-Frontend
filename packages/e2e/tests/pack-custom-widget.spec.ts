@@ -64,9 +64,9 @@ test('a pack-declared custom widget is left out until its extension kind registe
   // Until its pack registers the kind, the node leaves the field out, keeps
   // its pin and stored value, and names the field in one line that offers nothing to edit.
   await openRailPanel(page, 'Problems')
-  await expect(page.getByTestId('problems-panel')).toContainText('Blob Out')
+  await expect(page.getByTestId('problems-panel').getByRole('group', { name: 'Blob Out', exact: true })).toBeVisible()
   const line = page.getByTestId('problems-panel').getByTestId('problem-box-line')
-  await expect(line).toHaveText([/^Blob Out size Not available in this version of Dinkster\.$/])
+  await expect(line).toHaveText([/^size Not available in this version of Dinkster\.$/])
   await expect(page.getByTestId('problems-panel').getByRole('button', { name: 'Edit field' })).toHaveCount(0)
   await page.evaluate(() => {
     window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })

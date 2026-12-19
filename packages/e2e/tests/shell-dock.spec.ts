@@ -44,7 +44,7 @@ test('phone side sheets keep their content and controls inside both edges', asyn
       await expect(panel).toBeVisible()
       if (body === 'assets-overlay') {
         await panel.getByRole('button', { name: 'Place', exact: true }).click()
-        await page.getByRole('menuitem', { name: mount, exact: true }).click()
+        await page.getByRole('menuitemradio', { name: mount, exact: true }).click()
         await expect(panel.locator('.asset-place [data-open]')).toHaveText(mount)
       }
       const dock = page.getByTestId('dock-panel')

@@ -454,6 +454,7 @@ test('selecting a node clears link selection and vice versa', async ({ page }) =
 })
 
 test('dragging NW commits position and size atomically; undo restores both', async ({ page }) => {
+  await openauditInteractionFixture(page)
   const corner = await resizePoint(page, 'n0', 'nw')
   const before = await revision(page)
   await page.mouse.move(corner.x, corner.y)
@@ -478,6 +479,7 @@ test('dragging NW commits position and size atomically; undo restores both', asy
 })
 
 test('resize clamps to the natural minimum size', async ({ page }) => {
+  await openauditInteractionFixture(page)
   const corner = await resizePoint(page, 'n0')
   await drag(page, corner, { x: corner.x - 500, y: corner.y - 500 })
   await expect.poll(async () => (await activeDoc(page)).view.graphs['g0']!.nodes['n0']!.size).toEqual({
