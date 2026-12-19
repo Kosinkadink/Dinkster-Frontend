@@ -1,6 +1,6 @@
 import type { NodePreview } from '@dinkster/canvas'
 import type { DinksterValuesClient, RenditionOptions, RenditionResult } from '@dinkster/client'
-import { assetRenditionUrl, fetchMediaBlob, fetchVideoFrameRendition, RequestFailure, resolveVideoSource, type FetchLike } from '@dinkster/client'
+import { assetRenditionUrl, fetchMediaBlob, fetchVideoFrameRendition, RequestFailure, resolveFragmentedVideoSource, resolveVideoSource, type FetchLike } from '@dinkster/client'
 import type { NodeViewState } from '@dinkster/core'
 import { createEffect, createMemo, createSignal, on, onCleanup, type Accessor } from 'solid-js'
 import { fetchPeekRendition, type PeekCandidate } from './peek-preview.js'
@@ -536,10 +536,10 @@ export type VideoNodePreview = NodePreview & {
 export const videoInspectionOf = (preview: NodePreview): VideoInspection | undefined =>
   (preview as VideoNodePreview).videoInspection
 
-export function fileVideoSource(url: string, mime: string, fetchFn?: FetchLike): NonNullable<VideoNodePreview['videoSource']> {
+export function fileVideoSource(url: string, mime: string, fetchFn?: FetchLike, fragmented = false): NonNullable<VideoNodePreview['videoSource']> {
   return {
-    load: (signal) => resolveVideoSource(url, mime, { fetchFn, signal }),
-    fallback: (signal) => resolveVideoSource(assetRenditionUrl(url, 'video'), 'video/mp4', { fetchFn, signal }),
+    load: (signal) => fragmented ? resolveFragmentedVideoSource(url, { fetchFn, signal }) : resolveVideoSource(url, mime, { fetchFn, signal }),
+    fallback: (signal) => fragmented ? resolveVideoSource(url, 'video/mp4', { fetchFn, signal }) : resolveVideoSource(assetRenditionUrl(url, 'video'), 'video/mp4', { fetchFn, signal }),
     poster: async (signal) => (await fetchMediaBlob(assetRenditionUrl(url, 'thumbnail'), { fetchFn, signal })).blob,
   }
 }

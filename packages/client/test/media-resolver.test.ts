@@ -4,6 +4,7 @@ import {
   fetchAssetTextPreview,
   fetchVideoFrameRendition,
   probeMediaStatus,
+  resolveFragmentedVideoSource,
   resolveVideoSource,
 } from '../src/media-resolver.js'
 import { subscribeRequestFailures } from '../src/request-failure.js'
@@ -41,6 +42,35 @@ describe('MediaResolver', () => {
       }
       expect(revoke).toHaveBeenCalledTimes(2)
     } finally { vi.restoreAllMocks() }
+  })
+
+  it('plays a completed fragmented MP4 incrementally', async () => {
+    let ended!: (reason?: EndOfStreamError) => void
+    const completed = new Promise<EndOfStreamError | undefined>((resolve) => { ended = resolve })
+    class SourceBuffer extends EventTarget {
+      appendBuffer(_chunk: BufferSource): void { queueMicrotask(() => this.dispatchEvent(new Event('updateend'))) }
+    }
+    class FragmentedMediaSource extends EventTarget {
+      static isTypeSupported(type: string): boolean { return type === 'video/mp4; codecs="avc1.640028, mp4a.40.2"' }
+      readyState: 'open' | 'ended' = 'open'
+      constructor() { super(); queueMicrotask(() => this.dispatchEvent(new Event('sourceopen'))) }
+      addSourceBuffer(): SourceBuffer { return new SourceBuffer() }
+      endOfStream(reason?: EndOfStreamError): void { this.readyState = 'ended'; ended(reason) }
+    }
+    vi.stubGlobal('MediaSource', FragmentedMediaSource)
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:fragmented')
+    const fetchFn = vi.fn(async (_url: string, init?: RequestInit) => {
+      expect(new Headers(init?.headers).get('Accept')).toBe('video/mp4;profile=fragmented')
+      return new Response(new ReadableStream<Uint8Array>({ start(controller) {
+        controller.enqueue(new Uint8Array([1, 2, 3])); controller.enqueue(new Uint8Array([0, 0, 0, 8, 0x66, 0x72, 0x65, 0x65])); controller.close()
+      } }), { headers: { 'Content-Type': 'video/mp4;profile=fragmented' } })
+    })
+    try {
+      const source = await resolveFragmentedVideoSource('/api/assets/edited/video?edits=x', { fetchFn })
+      expect(source).toMatchObject({ src: 'blob:fragmented', mime: 'video/mp4' })
+      expect(await completed).toBeUndefined()
+      source.dispose()
+    } finally { vi.unstubAllGlobals() }
   })
 
   it('sends bounded Range header and truncates multi-megabyte text previews cleanly', async () => {

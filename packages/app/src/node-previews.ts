@@ -1268,18 +1268,16 @@ export function createPreviewLoader(deps: {
           // Enabling Frames with the original window needs no transcode.
           if (media.videoEdits?.length === 0) return original.load(signal)
           const renditionUrl = editedMediaUrl(url, media)
-          const bytes = await readInputBytes(renditionUrl, signal)
           if (mediaKind === 'video') {
-            const src = URL.createObjectURL(bytes)
-            try {
-              const preview = await decodeVideo(src, 'video/mp4', signal)
-              return { ...preview, videoInspection: fileVideoInspection({ width: media.width, height: media.height,
-                ...(media.fps === undefined ? {} : { fps: media.fps }),
-                ...(media.frames === undefined ? (facts.frames === undefined ? {} : { frames: facts.frames }) : { frames: media.frames.length }) },
-              { url: renditionUrl, ...(deps.fetchRecordedOutput === undefined ? {} : { fetch: deps.fetchRecordedOutput }) }) }
-            }
-            catch (error) { URL.revokeObjectURL(src); throw error }
+            const videoInspection = fileVideoInspection({ width: media.width, height: media.height,
+              ...(media.fps === undefined ? {} : { fps: media.fps }),
+              ...(media.frames === undefined ? (facts.frames === undefined ? {} : { frames: facts.frames }) : { frames: media.frames.length }) },
+            { url: renditionUrl, ...(deps.fetchRecordedOutput === undefined ? {} : { fetch: deps.fetchRecordedOutput }) })
+            return { kind: 'video', mime: 'video/mp4', src: renditionUrl,
+              videoSource: fileVideoSource(renditionUrl, 'video/mp4', deps.fetchRecordedOutput, true),
+              ...(videoInspection === undefined ? {} : { videoInspection }) }
           }
+          const bytes = await readInputBytes(renditionUrl, signal)
           const pixels = rgb ? await decodeRgbImage(bytes, signal) : bytes
           if (!pixels) return { kind: 'image' }
           const image = await createImageBitmap(pixels)
