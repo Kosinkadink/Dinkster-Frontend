@@ -12,12 +12,18 @@ export function executionMessages(execution: ExecutionState) {
     if (!id || entry.operation?.kind !== 'sampling') continue
     const report = progress.get(id)
     if (!report) continue
-    if (entry.operation.state === 'running') {
-      if (report.seq === undefined || report.seq > entry.seq) live.set(id, entry)
-    } else if (report.seq === undefined || report.seq < (entry.updatedSeq ?? entry.seq)) {
-      progress.delete(id)
-      live.delete(id)
+    if (report.seq !== undefined) {
+      const finished = entry.operation.state !== 'running'
+      if (finished && report.seq >= (entry.updatedSeq ?? entry.seq)) continue
+      if (report.seq <= entry.seq && (!finished || entry.updatedSeq !== entry.seq || live.has(id))) continue
     }
+    live.set(id, entry)
+  }
+  // Resolve ownership before suppressing the last step of a finished sampler.
+  for (const [id, owner] of live) {
+    if (owner.operation?.state === 'running') continue
+    progress.delete(id)
+    live.delete(id)
   }
   const logs = execution.logs.map((entry) => {
     const { operation, runtimeNodeId: id } = entry

@@ -189,6 +189,11 @@ describe('executionLogRows', () => {
     send(9, { step: 1, total: 5, text: 'Retry' }, 'progress')
     send(6, { step: 8, total: 8 }, 'progress')
     expect(executionLogRows(current()).at(-1)?.progress).toMatchObject({ step: 1, total: 5 })
+    send(10, { ...sample, operationId: 'newer', ts: 51 })
+    send(11, { step: 2, total: 6, text: 'Sampling' }, 'progress')
+    send(12, { ...sample, operationId: 'retry', operationState: 'completed', message: 'Done', ts: 52 })
+    expect(executionMessages(current()).logs.slice(-2).map((line) => line.message)).toEqual(['Done', 'Sampling, step 2 of 6'])
+    expect(executionLogRows(current()).at(-1)?.progress).toMatchObject({ step: 2, total: 6 })
   })
 
   it('keeps thirty wire console rewrites in one literal ordinary row without consuming more records', async () => {
