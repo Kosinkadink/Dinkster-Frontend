@@ -1,4 +1,4 @@
-import { scopedSharedName } from "./projects.js";
+import { documentAuthorityName } from "./projects.js";
 import type { WorkerPortLike } from "./shared-worker-authority.js";
 import type {
   WorkspaceTabMutation,
@@ -16,13 +16,11 @@ type RequestWithoutId = WorkspaceWorkerRequest extends infer Request
   : never;
 
 const browserPortFactory: WorkspaceWorkerPortFactory = () => {
-  // Project-scoped name: windows sharing a project converge on one tab
-  // authority; windows on different projects get isolated workers.
   const worker = new SharedWorker(
     new URL("./workspace-worker-entry.ts", import.meta.url),
     {
       type: "module",
-      name: scopedSharedName("dinkster-workspace-tabs"),
+      name: documentAuthorityName("dinkster-workspace-tabs"),
     },
   );
   return worker.port;

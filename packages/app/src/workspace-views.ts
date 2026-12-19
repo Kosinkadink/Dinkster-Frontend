@@ -25,6 +25,7 @@ export function workspaceViews(app: AppState, host: DinksterDesktopBridge, self:
   for (const tab of app.tabs.get()) {
     const owner = workflowOwner(tab.id)
     if (first && !initial.some(w => w.id === owner)) assignWorkflow(tab.id, self)
+    if (owns(tab.id)) void app.workflowChecks.refreshWorkflowAssets(tab)
   }
   if (restored && owns(restored) && app.tabs.get().some(tab => tab.id === restored)) app.activeTabId.set(restored)
   const live = (id: string) => app.tabs.get().find(tab => tab.id === id && app.sharedViewReady(tab))
@@ -48,10 +49,12 @@ export function workspaceViews(app: AppState, host: DinksterDesktopBridge, self:
     if (!move || move.token !== request.token || move.to !== request.from) return
     const tab = live(move.id)
     if (!tab || !owns(tab.id) || !await host.focusWorkspace(move.to)) return
-    if (pending.get(move.id) !== move || tab !== live(move.id) || !owns(tab.id)) return
+    if (pending.get(move.id) !== move || tab !== live(move.id) || !owns(tab.id) ||
+      app.backendForTab(tab).baseUrl !== move.backend) return
     pending.delete(move.id)
     app.flushPersistTabs(true)
     assignWorkflow(move.id, move.to)
+    app.workflowChecks.sessionReleased(tab.id, tab)
     refresh()
     channel.postMessage({ ...move, kind: 'focus' })
   }
@@ -70,8 +73,9 @@ export function workspaceViews(app: AppState, host: DinksterDesktopBridge, self:
     const target = workflowOwner(id)
     if (!target || target === self) app.activeTabId.set(id)
     else void host.focusWorkspace(target).then(found => {
+      if (app.disposed || workflowOwner(id) !== target) return
       if (found) channel.postMessage({ kind: 'focus', from: self, to: target, id })
-      else if (!app.disposed && workflowOwner(id) === target) { assignWorkflow(id, self); refresh(); focus(id) }
+      else { assignWorkflow(id, self); refresh(); focus(id) }
     })
   }
   window.addEventListener('storage', refresh)

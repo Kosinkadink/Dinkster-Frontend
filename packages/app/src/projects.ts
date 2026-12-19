@@ -1,7 +1,7 @@
 /**
  * Projects: a named scope binding backend connections, open documents,
- * layout, and settings overrides. One project per window; windows for the
- * same person and project share their SharedWorker tab authority. The engine
+ * layout, and settings overrides. Desktop windows for the same person and
+ * project share a tab authority. Browser opens have independent journals. The engine
  * library owns the project registry.
  *
  * This module holds the active-project SCOPE for this window: every piece of
@@ -45,10 +45,17 @@ export async function initializeWorkspace(id?: string): Promise<void> {
     workspaceId = id
     return
   }
-  if (!navigator.locks) return
   const key = 'dinkster.browserSlot'
   let preferred = 0
   try { preferred = Number(sessionStorage.getItem(key)) } catch { /* storage disabled */ }
+  if (!navigator.locks) {
+    const navigation = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined
+    browserSlot = navigation?.type === 'reload' && Number.isSafeInteger(preferred) && preferred > 0
+      ? preferred : crypto.getRandomValues(new Uint32Array(1))[0]! + 1
+    workspaceId = `browser-${browserSlot}`
+    try { sessionStorage.setItem(key, String(browserSlot)) } catch { /* storage disabled */ }
+    return
+  }
   for (let index = -1; ; index++) {
     const slot = index === -1 ? preferred : index
     if (!Number.isSafeInteger(slot) || slot < 0 || (index >= 0 && index === preferred)) continue
@@ -133,9 +140,13 @@ export function scopedStorageKey(
  * Web Lock). Same default-project identity rule as scopedStorageKey.
  */
 export function scopedSharedName(baseName: string): string {
-  if (browserSlot) baseName = `${baseName}--browser-${browserSlot}`
   if (activePerson !== undefined) return `${baseName}--person-${encodeURIComponent(activePerson)}--p-${activeProject}`
   return activeProject === DEFAULT_PROJECT_ID ? baseName : `${baseName}--p-${activeProject}`
+}
+
+/** Connection mutations and execution events still belong to the whole project. */
+export function documentAuthorityName(baseName: string): string {
+  return scopedSharedName(browserSlot ? `${baseName}--browser-${browserSlot}` : baseName)
 }
 
 /** Call after closing the editor so its final persistence cannot recreate discarded work. */

@@ -758,7 +758,8 @@ export class AppState {
   readonly tabs: Signal<readonly Tab[]> = createSignal<readonly Tab[]>([]);
   focusWorkspaceTab?: (id: string) => void;
   claimWorkspaceTab?: (id: string) => void;
-  ownsWorkspaceTab?: (id: string) => boolean;
+  // The catalog may arrive before the window has restored its visible documents.
+  ownsWorkspaceTab?: (id: string) => boolean = isDesktopWorkspace() ? () => false : undefined;
 
   sharedViewReady(tab: Tab): boolean {
     const session = this.workspaceSessions.get(tab.id)?.session;
