@@ -320,7 +320,7 @@ test('a long list reaches its last entry past the render window and stores its e
   await expect.poll(() => value(page, 'many')).toBe(9980)
 })
 
-test('zoomed in, an open list hangs from its magnified field with separately outlined facts', async ({ page }) => {
+test('zoomed in, an open list hangs from its magnified field with joined facts', async ({ page }, testInfo) => {
   await openLists(page)
   await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 100, y: 0, scale: 1.5 }))
   const many = await rowPoint(page, 'many')
@@ -334,7 +334,11 @@ test('zoomed in, an open list hangs from its magnified field with separately out
   expect(list.x).toBeCloseTo(row.x, 0)
   expect(list.width).toBeCloseTo(row.width, 0)
   expect(list.y).toBeCloseTo(row.y + row.height, 0)
-  await expect(surface.locator('.dinkster-canvas-field-outline-path')).toHaveCount(2)
+  const side = (await surface.locator('.dinkster-canvas-field-side').boundingBox())!
+  expect(side.x).toBeCloseTo(row.x + row.width, 0)
+  expect(side.y).toBeCloseTo(row.y, 0)
+  await expect(surface.locator('.dinkster-canvas-field-outline-path')).toHaveCount(1)
+  await page.screenshot({ path: testInfo.outputPath('zoomed-list-joined-facts.png') })
 })
 
 test('an open list\'s side part is only as tall as what it shows, and shows a cut name in full while it is highlighted', async ({ page }) => {
