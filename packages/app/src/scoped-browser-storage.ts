@@ -1,4 +1,4 @@
-import { DEFAULT_PROJECT_ID, scopedStorageKey } from './projects.js'
+import { DEFAULT_PROJECT_ID, workspaceStorageKey } from './projects.js'
 
 /**
  * Approved helper module for browser-persisted UI flags and scoped JSON blobs
@@ -44,7 +44,7 @@ export function readScopedJsonArray<T>(
   guard: (entry: unknown) => entry is T,
 ): T[] {
   try {
-    const raw = globalThis.localStorage?.getItem(scopedStorageKey(baseKey)) ?? '[]'
+    const raw = globalThis.localStorage?.getItem(workspaceStorageKey(baseKey)) ?? '[]'
     const parsed: unknown = JSON.parse(raw)
     return Array.isArray(parsed) ? parsed.filter(guard) : []
   } catch {
@@ -61,7 +61,7 @@ export function writeScopedJsonArray<T>(
   try {
     const storage = globalThis.localStorage
     if (storage === undefined) return false
-    storage.setItem(scopedStorageKey(baseKey), JSON.stringify(update(readScopedJsonArray(baseKey, guard))))
+    storage.setItem(workspaceStorageKey(baseKey), JSON.stringify(update(readScopedJsonArray(baseKey, guard))))
     return true
   } catch {
     return false

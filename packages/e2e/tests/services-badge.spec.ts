@@ -1,5 +1,6 @@
 import { DINKSTER_SCHEMA_WIRE_VERSION } from '@dinkster/core'
 import { expect, nativeTest as test } from './fixtures.js'
+import { desktopWindows } from './desktop-windows.js'
 
 for (const panel of [false, true]) {
   test(`services badge follows the engine in ${panel ? 'panel' : 'main'} windows`, async ({ page }) => {
@@ -11,6 +12,7 @@ for (const panel of [false, true]) {
     await page.route('/api/diagnostics', (route) => route.fulfill({ json: {} }))
     await page.routeWebSocket('/api/events*', () => {})
     const url = panel ? '/?dinksterPanel=problems' : '/'
+    if (panel) await desktopWindows(page.context())
     for (const [services, label] of [['qa', 'QA services'], ['custom', 'Custom services'], ['production', undefined]] as const) {
       name = services
       await page.goto(url)

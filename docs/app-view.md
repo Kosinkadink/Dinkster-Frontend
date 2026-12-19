@@ -394,5 +394,5 @@ render as stale rows in Arrange mode.
   states, live regions, keyboard reachability, focus retention, and Escape
   cancellation across desktop and mobile presentations.
 - `e2e/tests/app-view-journey.spec.ts`: complete exposure, authoring, grid and
-  mobile layout, Use mode, pop-out, full-document reload persistence, and
+  mobile layout, Use mode, narrow browser sizing, full-document reload persistence, and
   screenshot evidence.

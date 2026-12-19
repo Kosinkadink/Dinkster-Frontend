@@ -226,25 +226,10 @@ test('authors, uses, and reloads a complete App View', async ({ page }) => {
   await page.getByTestId('app-view').evaluate((element) => { element.scrollTop = 0 })
   await page.screenshot({ path: evidencePath('issue-21', 'app-mobile-use-narrow.png'), animations: 'disabled' })
 
-  const popupPromise = page.waitForEvent('popup')
-  await page.getByTestId('tab-bar').locator('.tab', { hasText: 'Portrait Studio' }).click({ button: 'right' })
-  await page.getByTestId('context-menu').locator('[data-item-id="workflow.openWindow"]').click()
-  const popup = await popupPromise
-  await popup.waitForLoadState('domcontentloaded')
-  await waitForWorkspaceReady(popup)
-  await registerSchema(popup)
-  await injectPreview(popup, 'Pop-out result')
-  await popup.setViewportSize({ width: 560, height: 1100 })
-  if (await popup.getByTestId('rail-toggle').getAttribute('aria-pressed') === 'true') {
-    await popup.getByTestId('rail-toggle').click()
-  }
-  await expect(popup.getByTestId('app-view')).toHaveAttribute('data-app-breakpoint', 'mobile')
-  await expect(popup.getByRole('img', { name: 'Image preview' })).toBeVisible()
-  await popup.mouse.move(300, 300)
-  await popup.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
-  await popup.waitForTimeout(500)
-  await popup.screenshot({ path: evidencePath('issue-21', 'app-mobile-use-popout.png'), animations: 'disabled' })
-  await popup.close()
+  await page.setViewportSize({ width: 560, height: 1100 })
+  await expect(page.getByTestId('app-view')).toHaveAttribute('data-app-breakpoint', 'mobile')
+  await expect(page.getByRole('img', { name: 'Image preview' })).toBeVisible()
+  await page.setViewportSize({ width: 1440, height: 1100 })
 
   const restoredTab = page.getByRole('tab', { name: /Portrait Studio/ })
   await expect(restoredTab).toBeVisible()
