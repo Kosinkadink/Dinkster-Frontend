@@ -40,9 +40,18 @@ export function inputImage(app: AppState, tab: Tab | undefined, digest: string) 
       read = { controller, result, readers: 0 }
       reads.set(key, read)
     }
-    read.readers++
     try {
-      const blob = await requestWithDeadline(() => read.result, undefined, signal)
+      const blob = await requestWithDeadline(reader => {
+        read.readers++
+        // A replacement in the same turn must not join an abandoned request.
+        reader.addEventListener('abort', () => {
+          if (--read.readers === 0 && reads.get(key) === read) {
+            reads.delete(key)
+            read.controller.abort(reader.reason)
+          }
+        }, { once: true })
+        return read.result
+      }, undefined, signal)
       if (!current()) throw new DOMException('Obsolete image', 'AbortError')
       if (!blob) throw new RequestFailure('GET', connection.assetUrl(digest), 404)
       return blob
@@ -52,11 +61,6 @@ export function inputImage(app: AppState, tab: Tab | undefined, digest: string) 
       throw Object.assign(new Error('Input image unavailable', { cause }), {
         retryable: status === undefined || status >= 500 || status === 408 || status === 429,
       })
-    } finally {
-      if (--read.readers === 0 && reads.get(key) === read) {
-        reads.delete(key)
-        read.controller.abort()
-      }
     }
   }
   return { scope, current, load }
