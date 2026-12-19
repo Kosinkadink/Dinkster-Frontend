@@ -463,6 +463,8 @@
   "canvas.hover.pin.maybeAbsent": "May give nothing.",
   "canvas.hover.pin.input": "{name}",
   "canvas.hover.pin.output": "{name}",
+  "canvas.hover.pin.selectionInput": "{name} input: file or named choice",
+  "canvas.hover.pin.selectionOutput": "{name} picker: selected file or named choice",
   "canvas.hover.from": "From {owner}",
   "canvas.hover.widget.min": "min: {value}",
   "canvas.hover.widget.max": "max: {value}",
