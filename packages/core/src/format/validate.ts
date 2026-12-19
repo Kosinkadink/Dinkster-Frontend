@@ -670,6 +670,7 @@ function checkNodeView(c: ShapeChecker, v: unknown, path: string): void {
     }
   }
   c.optBool(v['collapsed'], `${path}.collapsed`)
+  c.optBool(v['pinned'], `${path}.pinned`)
   if (v['views'] !== undefined && c.obj(v['views'], `${path}.views`)) {
     for (const [k, view] of Object.entries(v['views'])) c.str(view, `${path}.views.${k}`)
   }

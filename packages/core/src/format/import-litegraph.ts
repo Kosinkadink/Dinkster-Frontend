@@ -127,7 +127,7 @@ export const COMFY_NODE_UPGRADES: ComfyNodeUpgradeTable = new Map([
   ])],
 ])
 
-/** [id, fromNode, fromSlot, toNode, toSlot, type] */
+/** [id, fromNode, fromSlot, toNode, toSlot, type, parentId?] */
 type LgLink = readonly [number, number, number, number, number, ...unknown[]]
 
 interface LgWire {
@@ -1484,6 +1484,11 @@ function importLitegraphGraph(
 
   // Link endpoints, keyed by litegraph link id.
   const wires = new Map<number, LgWire>()
+  const linkParents = new Map<number, number>()
+  const extensions = json['linkExtensions'] ?? extraObject?.['linkExtensions']
+  if (Array.isArray(extensions)) for (const entry of extensions) {
+    if (isId(entry?.id) && isId(entry.parentId)) linkParents.set(entry.id, entry.parentId)
+  }
   const seenLinkIds = new Set<number>()
   const claimedTemporaryLinks = new Set<number>()
   for (const l of rawLinks) {
@@ -1515,6 +1520,7 @@ function importLitegraphGraph(
       }
       continue
     }
+    if (isId(l[6])) linkParents.set(linkId, l[6])
     wires.set(linkId, {
       fromNode,
       fromSlot: l[2],
@@ -2127,6 +2133,11 @@ function importLitegraphGraph(
   for (const n of byId.values()) {
     maxOrdinal = Math.max(maxOrdinal, n.id)
     if (REROUTE_TYPES.has(n.type) || SET_TYPES.has(n.type) || GET_TYPES.has(n.type) || droppedUeControllerIds.has(n.id)) continue
+    const view = {
+      position: posOf(n),
+      ...(typeof n.flags?.pinned === 'boolean' ? { pinned: n.flags.pinned } : {}),
+      ...(n.flags?.collapsed === true ? { collapsed: true } : {}),
+    }
     if (PRIMITIVE_TYPES.has(n.type)) {
       // widgets_values = [value, controllerMode?] once a widget was adopted.
       const raw = Array.isArray(n.widgets_values) ? n.widgets_values : []
@@ -2150,7 +2161,7 @@ function importLitegraphGraph(
         ...(nodeMode ? { mode: nodeMode } : {}),
         ...(title !== undefined ? { title } : {}),
       }
-      viewNodes[id] = { position: posOf(n), ...(n.flags?.collapsed === true ? { collapsed: true } : {}) }
+      viewNodes[id] = view
       importedOutputEndpoints.set(n.id, new Map([[0, { node: id, port: shape.output.id }]]))
       continue
     }
@@ -2169,7 +2180,7 @@ function importLitegraphGraph(
       const width = Array.isArray(size) ? size[0] : sizeObject?.['0']
       const height = Array.isArray(size) ? size[1] : sizeObject?.['1']
       viewNodes[id] = {
-        position: posOf(n),
+        ...view,
         ...(typeof width === 'number' && typeof height === 'number'
           ? { size: { width, height } }
           : {}),
@@ -2453,10 +2464,7 @@ function importLitegraphGraph(
       ...(title !== undefined ? { title } : {}),
       ...(Object.keys(ext).length > 0 ? { ext } : {}),
     }
-    viewNodes[id] = {
-      position: posOf(n),
-      ...(n.flags?.collapsed === true ? { collapsed: true } : {}),
-    }
+    viewNodes[id] = view
     for (let index = diagnosticStart; index < diags.length; index++) {
       const diagnostic = diags[index]!
       diags[index] = { ...diagnostic, refs: [{ graphId: 'g0', nodeId: id }],
@@ -2523,6 +2531,64 @@ function importLitegraphGraph(
   }
 
   const links: Record<string, Json> = {}
+  // Native bends have their own ID space, independent of legacy Reroute nodes.
+  // A link's parent is its last bend. Older files only list links on bends.
+  const bends = new Map<number, { parent?: number; position: { x: number; y: number } }>()
+  const native = json['reroutes'] ?? extraObject?.['reroutes']
+  const members = new Map<number, Set<number>>()
+  if (Array.isArray(native)) for (const bend of native) {
+    if (!isId(bend?.id) || !isFinitePair(bend.pos) || (bend.parentId != null && !isId(bend.parentId))) {
+      diags.push(imp('warning', 'import.reroute.malformed', 'Skipping malformed native reroute'))
+      continue
+    }
+    bends.set(bend.id, { position: { x: bend.pos[0], y: bend.pos[1] },
+      ...(bend.parentId == null ? {} : { parent: bend.parentId }) })
+    if (Array.isArray(bend.linkIds)) for (const link of bend.linkIds) {
+      if (!isId(link) || linkParents.has(link)) continue
+      const path = members.get(link) ?? new Set<number>()
+      path.add(bend.id)
+      members.set(link, path)
+    }
+  }
+  for (const [link, path] of members) {
+    const leaves = new Set(path)
+    for (const id of path) {
+      const parent = bends.get(id)?.parent
+      if (parent !== undefined) leaves.delete(parent)
+    }
+    if (leaves.size === 1) linkParents.set(link, [...leaves][0]!)
+    else diags.push(imp('warning', 'import.reroute.ambiguous', `Ambiguous native reroutes on link ${link}; keeping direct connection`))
+  }
+  // Validate before emitting a chain. A shared prefix has exactly one driver;
+  // never splice together unrelated producers on account of bad geometry.
+  const drivers = new Map<number, string>()
+  const routed = (link: number, source: JsonObject): JsonObject => {
+    let current = linkParents.get(link)
+    if (current === undefined) return source
+    const driver = JSON.stringify(source)
+    const path = new Set<number>()
+    while (current !== undefined) {
+      const bend = bends.get(current)
+      const existing = drivers.get(current)
+      if (!bend || path.has(current) || (existing !== undefined && existing !== driver)) {
+        diags.push(imp('warning', 'import.reroute.invalidPath', `Invalid native reroute chain on link ${link}; keeping direct connection`))
+        return source
+      }
+      if (existing !== undefined) break
+      path.add(current)
+      current = bend.parent
+    }
+    let from: JsonObject = current === undefined ? source : { reroute: `rn${current}` }
+    for (const key of [...path].reverse()) {
+      const id = `rn${key}`
+      drivers.set(key, driver)
+      reroutes[id] = { id }
+      viewReroutes[id] = { position: bends.get(key)!.position }
+      links[`lr${key}`] = { id: `lr${key}`, from, to: { reroute: id } }
+      from = { reroute: id }
+    }
+    return from
+  }
   const netSinks = new Map<string, JsonObject[]>()
   for (const [lgId, wire] of wires) {
     maxOrdinal = Math.max(maxOrdinal, lgId)
@@ -2550,7 +2616,7 @@ function importLitegraphGraph(
       const from = fromEndpoint(feed)
       if (from === undefined) continue
       const id = `l${lgId}`
-      links[id] = { id, from, to: { reroute: `r${toNode.id}` } }
+      links[id] = { id, from: routed(lgId, from), to: { reroute: `r${toNode.id}` } }
       continue
     }
 
@@ -2586,7 +2652,7 @@ function importLitegraphGraph(
     const from = fromEndpoint(feed)
     if (from === undefined) continue
     const id = `l${lgId}`
-    links[id] = { id, from, to: toEndpoint, ...savedLinkTypeData(lgId) }
+    links[id] = { id, from: routed(lgId, from), to: toEndpoint, ...savedLinkTypeData(lgId) }
   }
 
   // -- Materialize nets ---------------------------------------------------------
@@ -2664,15 +2730,6 @@ function importLitegraphGraph(
         bounds: { x: b[0] as number, y: b[1] as number, width: b[2] as number, height: b[3] as number },
         ...(typeof g['color'] === 'string' ? { color: g['color'] } : {}),
       }
-    }
-  }
-  // Native (non-node) litegraph reroutes live in extra.reroutes as pure
-  // geometry waypoints; the links themselves are still direct node-to-node,
-  // so dropping them loses layout only, never topology.
-  if (extra !== null && typeof extra === 'object' && !Array.isArray(extra)) {
-    const nativeReroutes = (extra as JsonObject)['reroutes']
-    if (Array.isArray(nativeReroutes) && nativeReroutes.length > 0) {
-      diags.push(imp('warning', 'import.reroute.nativeDropped', `${nativeReroutes.length} native reroute waypoint(s) (extra.reroutes) not translated yet; connections stay intact, only the waypoint geometry is lost`))
     }
   }
 

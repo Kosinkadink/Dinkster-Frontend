@@ -691,6 +691,7 @@ export const WORKFLOW_SCHEMA = {
           properties: { width: { type: 'number' }, height: { type: 'number' } },
         },
         collapsed: { type: 'boolean' },
+        pinned: { type: 'boolean' },
         views: { type: 'object', additionalProperties: { type: 'string' } },
         textLines: { type: 'object', additionalProperties: { type: 'number' } },
         previewFolded: { type: 'boolean' },
