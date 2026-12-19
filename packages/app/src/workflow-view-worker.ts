@@ -342,7 +342,7 @@ export class WorkflowViewWorker<Input extends ViewInput, Result> {
         slot.running.input,
         answers,
         {
-          read: (query) => slot.running?.read?.(query),
+          read: slot.running.read,
           ...(this.options?.receiveResult === undefined
             ? {}
             : { decodeResult: this.options.receiveResult }),

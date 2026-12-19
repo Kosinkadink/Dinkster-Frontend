@@ -85,7 +85,7 @@ export function displayCompanionSources(input: DisplayCompanionInput, read?: (qu
   }
   const sources = walker.sourcesOf(place, automaticValues === undefined ? undefined : tapValueOf)
   const fileFacts: ElaborateOptions['fileFacts'] = read === undefined ? undefined : (digest) =>
-    read({ key: JSON.stringify(['file', digest]), method: 'file', args: [digest] }) as ReturnType<NonNullable<ElaborateOptions['fileFacts']>>
+    read({ key: JSON.stringify(['file', [digest]]), method: 'file', args: [digest] }) as ReturnType<NonNullable<ElaborateOptions['fileFacts']>>
   const estimates = input.mirrorPreviews === true
     ? deriveMirrorEstimates(document, resolveSchema, place, {
         ...(fileFacts === undefined ? {} : {
