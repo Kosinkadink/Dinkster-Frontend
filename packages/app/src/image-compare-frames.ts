@@ -5,7 +5,7 @@ import { representedFileOf } from './media-before-run.js'
 import { viewInstancePath, type AppState, type Tab } from './app-state.js'
 import { liveExactnessFor } from './companion-display.js'
 import { editorInputSource, type EditorInputAddress } from './in-node-editor-source.js'
-import { createGlslMirrorRunner } from './mirror-glsl-runner.js'
+import { decodeRgbImage } from './rgb-image.js'
 
 export const IMAGE_COMPARE_SIDES = ['image_a', 'image_b'] as const
 export type ImageCompareSide = typeof IMAGE_COMPARE_SIDES[number]
@@ -39,7 +39,7 @@ export async function readImageCompareInput(app: AppState, tab: Tab, at: EditorI
     const walker = occurrenceWalker(tab.store.doc, resolve)
     const arriving = walker.sourceOf({ ...at, endpoint: { node: asNodeId(at.nodeId), tap: asPortId(at.inputId) } })
     const file = arriving?.kind === 'producer' ? representedFileOf(walker, arriving, at) : undefined
-    if (file !== undefined && (file.represents.rendition === 'decoded-image-rgb' || supportsOutputRepresentation(file.represents))) {
+    if (file !== undefined && supportsOutputRepresentation(file.represents)) {
       source = { kind: 'literal', value: file.value }
       opaque = file.represents.rendition === 'decoded-image-rgb'
     } else if (arriving?.kind === 'literal') source = arriving
@@ -60,22 +60,9 @@ export async function readImageCompareInput(app: AppState, tab: Tab, at: EditorI
     || bytes === undefined || bytes.byteLength > 64 * 1024 * 1024) return []
   const payload = new Blob([bytes], { type: asset.mediaType })
   if (!opaque) return [{ channel: at.inputId, payload, timestamp: 0 }]
-  const bitmap = await createImageBitmap(payload, { premultiplyAlpha: 'none' }).catch(() => undefined)
-  if (bitmap === undefined) return []
-  const runner = createGlslMirrorRunner()
-  try {
-    if (signal.aborted || tab.store.revision !== revision || app.backendForTab(tab).connection !== backend.connection
-      || bitmap.width > 4096 || bitmap.height > 4096) return []
-    // Dropping alpha before compositing preserves the RGB carried separately from MASK.
-    const image = runner.renderDisplay({
-      source: '#version 300 es\nprecision highp float;\nuniform sampler2D u_image;\nout vec4 color;\nvoid main() { color = vec4(texelFetch(u_image, ivec2(gl_FragCoord.xy), 0).rgb, 1.0); }',
-      images: [{ name: 'u_image', image: bitmap }], scalars: [], width: bitmap.width, height: bitmap.height,
-    })
-    return image === undefined ? [] : [{ channel: at.inputId, payload: { image }, timestamp: 0 }]
-  } finally {
-    bitmap.close()
-    runner.dispose()
-  }
+  const image = await decodeRgbImage(payload, signal)
+  if (!image || signal.aborted || tab.store.revision !== revision || app.backendForTab(tab).connection !== backend.connection) return []
+  return [{ channel: at.inputId, payload: { image }, timestamp: 0 }]
 }
 
 /**

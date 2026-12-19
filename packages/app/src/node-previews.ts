@@ -38,6 +38,7 @@ import { anyKindPreviewOutput, drawnAsMedia, loadValuePreview, nestedListFacts, 
 import { file3dViewOptions, loadFile3dPreview } from './file3d-preview.js'
 import type { Model3dLoadOptions } from './model3d-viewer.js'
 import { applyMediaEdits, editedMediaUrl, type MediaEdit } from './media-before-run.js'
+import { decodeRgbImage } from './rgb-image.js'
 import type { AppFailure } from './request-failure.js'
 
 // Sized for animated live previews: one video node's frame ring can hold
@@ -170,7 +171,7 @@ export interface PreviewLoader {
   ): PreviewSource | undefined
   inventoryFor?(exec: ExecutionState, runtimeIds: readonly string[]): readonly ExecutedImage[]
   /** Selected renderable ASSET input, independent of execution state. */
-  inputAssetSource?(digest: string, mediaType: string, mediaKind: 'image' | 'video' | 'audio' | 'model3d', edits?: readonly MediaEdit[]): PreviewSource | undefined
+  inputAssetSource?(digest: string, mediaType: string, mediaKind: 'image' | 'video' | 'audio' | 'model3d', edits?: readonly MediaEdit[], rendition?: string): PreviewSource | undefined
   /**
    * Native peek source (GET /api/values) for recorded outputs the event
    * stream never carried. Returns undefined when the key is negative-cached
@@ -216,6 +217,7 @@ export interface SelectedPreviewAsset {
   readonly mediaType: string
   readonly mediaKind: 'image' | 'video' | 'audio' | 'model3d'
   readonly edits?: readonly MediaEdit[]
+  readonly rendition?: string
   /** Exact represented output when this asset is a schema-declared estimate. */
   readonly outputId?: string
 }
@@ -609,7 +611,7 @@ export function deriveNodePreviewSurface(args: {
   }
   const representedOutputId = selected?.outputId
   if (selected !== undefined && representedOutputId !== undefined && (source === undefined || retainedSource)) {
-    const inputSource = args.loader.inputAssetSource?.(selected.digest, selected.mediaType, selected.mediaKind, selected.edits)
+    const inputSource = args.loader.inputAssetSource?.(selected.digest, selected.mediaType, selected.mediaKind, selected.edits, selected.rendition)
     if (inputSource !== undefined) {
       source = { ...inputSource, outputId: representedOutputId }
       selectedAsset = selected
@@ -619,7 +621,7 @@ export function deriveNodePreviewSurface(args: {
     }
   }
   if (source === undefined && selected !== undefined && selected.outputId === undefined) {
-    const inputSource = args.loader.inputAssetSource?.(selected.digest, selected.mediaType, selected.mediaKind, selected.edits)
+    const inputSource = args.loader.inputAssetSource?.(selected.digest, selected.mediaType, selected.mediaKind, selected.edits, selected.rendition)
     if (inputSource !== undefined) {
       source = inputSource
       selectedAsset = selected
@@ -1236,11 +1238,20 @@ export function createPreviewLoader(deps: {
       return undefined
     },
 
-    inputAssetSource(digest, mediaType, mediaKind, edits) {
+    inputAssetSource(digest, mediaType, mediaKind, edits, rendition) {
       const url = deps.assetUrlForInput(digest)
       if (url === undefined) return undefined
+      const rgb = rendition === 'decoded-image-rgb'
+      if (rgb && !edits?.length) return {
+        key: `asset:${digest}:rgb`,
+        load: async (signal) => {
+          const pixels = await decodeRgbImage(await readInputBytes(url, signal), signal)
+          if (!pixels) return { kind: 'image' }
+          return { image: await createImageBitmap(pixels), width: pixels.width, height: pixels.height }
+        },
+      }
       if (edits?.length) return {
-        key: `asset:${digest}:url:${url}:edits:${JSON.stringify(edits)}`,
+        key: `asset:${digest}:url:${url}:edits:${JSON.stringify(edits)}${rgb ? ':rgb' : ''}`,
         inputAsset: { digest, url },
         mediaKind: mediaKind === 'video' ? 'video' : 'image',
         load: async (signal) => {
@@ -1264,7 +1275,9 @@ export function createPreviewLoader(deps: {
             }
             catch (error) { URL.revokeObjectURL(src); throw error }
           }
-          const image = await createImageBitmap(bytes)
+          const pixels = rgb ? await decodeRgbImage(bytes, signal) : bytes
+          if (!pixels) return { kind: 'image' }
+          const image = await createImageBitmap(pixels)
           try {
             signal?.throwIfAborted()
             const scaleX = image.width / facts.width, scaleY = image.height / facts.height

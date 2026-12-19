@@ -1,5 +1,5 @@
 import { assetRenditionUrl } from '@dinkster/client'
-import { allRowsOf, asNodeId, asPortId, elaborateInterface, elabInputsOf, elabOutputsOf, isAssetRefValue, parseTypedLiteralWire, type AssetRef, type CompanionSource, type ElaboratedEditor, type Json, type OccurrencePlace, type OccurrenceWalker, type OutputRepresents, outputsOf, valueKeyOf } from '@dinkster/core'
+import { allRowsOf, asNodeId, asPortId, buildGraphConnectivity, elaborateInterface, elabInputsOf, elabOutputsOf, isAssetRefValue, parseTypedLiteralWire, type AssetRef, type CompanionSource, type ElaboratedEditor, type Json, type OccurrenceNode, type OccurrencePlace, type OccurrenceWalker, type OutputRepresents, valueKeyOf } from '@dinkster/core'
 
 /**
  * The picture of a file chosen upstream, before any run: a node whose output
@@ -94,6 +94,20 @@ registerMediaPassThrough('CROP', {
 /** Where a picture is read: a node's input or output in one occurrence of its graph. */
 export type MediaPlace = OccurrencePlace & { readonly nodeId: string } & ({ readonly inputId: string } | { readonly outputId: string })
 
+function mediaInterface(walker: OccurrenceWalker, place: OccurrencePlace, { graph, schema, node }: OccurrenceNode) {
+  const incoming = (inputId: string) => walker.arrivingAt({ ...place, nodeId: node.id, inputId })
+  const connectivity = buildGraphConnectivity(graph)(node.id)
+  return elaborateInterface(schema, node, {
+    ...connectivity,
+    isInputConnected: id => connectivity.isInputConnected(id) || incoming(id) !== undefined,
+  }, {
+    incomingValue: id => {
+      const source = incoming(id)?.trace?.source
+      return source?.kind === 'literal' ? parseTypedLiteralWire(source.value)?.value ?? source.value : undefined
+    },
+  })
+}
+
 /**
  * The chosen file whose picture reaches a node's input or output, with the
  * edits on the way; undefined when only a run knows what arrives there. The
@@ -131,7 +145,7 @@ export function mediaBeforeRun(walker: OccurrenceWalker, at: MediaPlace): MediaB
     const passesMedia = rows.some(row => row.kind === 'editor' && passThroughs.has(row.widget.widgetType))
     // A generated picture has no chosen file to trace, regardless of its active rows.
     if (!passesMedia && !rows.some(row => row.kind === 'output' && row.represents !== undefined)) return undefined
-    const elaborated = elaborateInterface(schema, producer)
+    const elaborated = mediaInterface(walker, at, found)
     const output = elabOutputsOf(elaborated).find((output) => output.address.port === source.output && output.kept === undefined && output.wireable !== false)?.spec
     if (output === undefined || output.type.kind === 'concrete' && !['IMAGE', 'MASK', 'VIDEO'].includes(output.type.name)) return undefined
     const choice = (id: string): string | undefined => producer.dynamic?.[id]?.selected
@@ -151,7 +165,7 @@ export function mediaBeforeRun(walker: OccurrenceWalker, at: MediaPlace): MediaB
     if (through !== undefined && edit === undefined) return undefined
     if (edit) edits.push(edit)
     const represents = output.represents
-    if (represents !== undefined) {
+    if (represents !== undefined && typeof represents.rendition === 'string') {
       if (represents.applies !== undefined && !Object.entries(represents.applies).every(([id, choices]) =>
         choices.includes(choice(id) ?? ''))) return undefined
       // The node that holds the file adds its own edit; its file input is not followed as a wire.
@@ -178,8 +192,7 @@ export function representedFileOf(walker: OccurrenceWalker, source: Extract<Comp
   const place = { graphId: source.graphId ?? at.graphId, instancePath: source.instancePath ?? at.instancePath }
   const found = walker.nodeOf({ ...place, nodeId: source.node })
   if (found === undefined) return undefined
-  const declared = outputsOf(found.schema).find((output) => output.id === source.output)?.represents
-  const represents = declared?.when === undefined ? declared : elabOutputsOf(elaborateInterface(found.schema, found.node))
+  const represents = elabOutputsOf(mediaInterface(walker, place, found))
     .find((output) => output.address.port === source.output)?.spec.represents
   if (represents === undefined) return undefined
   if (represents.applies !== undefined && !Object.entries(represents.applies).every(([id, choices]) =>
