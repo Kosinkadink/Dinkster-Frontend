@@ -17,6 +17,10 @@ export interface ExecutionValueQuery extends Readonly<Record<string, string>> {
 export class ExecutionRoutes implements RouteMethods<'execution'> {
   constructor(private readonly transport: RouteTransport) {}
 
+  checkWorkflow(body: Parameters<ExecutionRoutes['submit']>[0]): Promise<Response> {
+    return callRoute(this.transport, 'execution', 'checkWorkflow', { body })
+  }
+
   submit(body: {
     readonly clientId: string
     readonly jobId: string

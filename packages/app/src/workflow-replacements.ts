@@ -1,10 +1,12 @@
 import {
+  diag, t,
   coreCommandRegistry, createReplacementRegistry, createTransactionBuilder, documentNeedsReplacementRules, registerSchemaRules, replacementInvocation, scanReplacements,
   type CommandInvocation, type Diagnostic, type Json, type NodeReplacePlan, type NodeSchema, type ReplacementRule,
   type SchemaResolver, type WorkflowDocument,
 } from '@dinkster/core'
 
 export interface WorkflowReplacementsInput {
+  readonly safeOnly?: boolean
   readonly document: WorkflowDocument
   readonly schemas: ReadonlyMap<string, NodeSchema>
   readonly sources?: ReadonlySet<string>
@@ -50,8 +52,14 @@ export function workflowReplacements(input: WorkflowReplacementsInput): Workflow
   // A join may need its producer or consumer to migrate first. Retry only
   // untouched original nodes; each node keeps the scanner's cycle guards.
   while (pending.size > 0) {
-    const scanned = scanReplacements(document, registry, resolve, input.schemas.values())
-      .filter((item) => item.hops.length > 0 && pending.has(JSON.stringify([item.graphId, item.nodeId])))
+    const candidates = scanReplacements(document, registry, resolve, input.schemas.values())
+      .filter(item => pending.has(JSON.stringify([item.graphId, item.nodeId])))
+    const scanned = candidates.filter(item => item.hops.length > 0 && (!input.safeOnly || item.safe))
+    if (input.safeOnly && !scanned.length) {
+      for (const item of candidates) diagnostics.push(...item.diagnostics, diag('error', 'schema', 'replace.review',
+        t('diagnostic.savedReplacement', { type: item.sourceType, path: `${item.graphId}/${item.nodeId}` }),
+        { refs: [{ graphId: item.graphId, nodeId: item.nodeId }] }))
+    }
     if (scanned.length === 0) break
     const invocation = replacementInvocation(scanned, document, resolve, input.schemas.values(), input.actor)
     if (invocation === undefined) return { items: [], diagnostics, invocation: undefined }

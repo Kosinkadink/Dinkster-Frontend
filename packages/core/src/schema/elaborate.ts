@@ -850,7 +850,7 @@ export interface ElaborateOptions {
    * its arguments. A call it holds nothing for is loading. Absent where
    * lookups are not called, such as node search and registry previews.
    */
-  readonly lookupAnswers?: (lookup: string, args: readonly Json[]) => LookupAnswerState | undefined
+  readonly lookupAnswers?: (lookup: string, args: readonly Json[], nodeType?: string) => LookupAnswerState | undefined
   /**
    * Already-authorized decoded answers held for the node's target engine,
    * keyed by digest. Reading here must not start requests; an absent answer
@@ -2663,7 +2663,7 @@ function elaboratePass(
       }
       call = { lookup: automatic.lookup, args, ...lookupOrigin(scope) }
       readingLookups?.add({ call, accepts: 'any' })
-      const held = options.lookupAnswers?.(call.lookup, call.args)
+      const held = options.lookupAnswers?.(call.lookup, call.args, call.nodeType ?? schema.type)
       // The last answer stands while a newer one loads, after a refresh
       // failed or while the budget is spent. With none, the field waits on
       // the call; offline, paused or before a file is checked nothing is
@@ -3487,7 +3487,7 @@ function elaboratePass(
       args.push(jsonOf(outcome.value))
     }
     const call: LookupCallSpec = { lookup: lookup.lookup, args, ...lookupOrigin(scope) }
-    const held = options.lookupAnswers(call.lookup, call.args)
+    const held = options.lookupAnswers(call.lookup, call.args, call.nodeType ?? schema.type)
     if (held === undefined) return { state: { state: 'loading', call } }
     switch (held.state) {
       case 'loading':

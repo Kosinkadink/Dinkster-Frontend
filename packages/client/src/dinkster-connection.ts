@@ -1255,7 +1255,7 @@ export class DinksterConnection {
 
   // -- Job submission -----------------------------------------------------------
 
-  async submit(
+  private prepareSubmission(
     artifact: CompileArtifact,
     options?: {
       /**
@@ -1287,7 +1287,9 @@ export class DinksterConnection {
       /** Transient top-level node placement by configured worker name. */
       readonly placement?: Readonly<Record<string, string>>;
     },
-  ): Promise<DinksterSubmitResult> {
+  ): { ok: false; diagnostics: readonly Diagnostic[] } | {
+    ok: true; body: Parameters<DinksterConnection["api"]["execution"]["submit"]>[0]
+  } {
     if (artifact.connection !== this.id) {
       return {
         ok: false,
@@ -1426,6 +1428,33 @@ export class DinksterConnection {
         : {}),
       ...(placementNodeIds.length > 0 ? { placement } : {}),
     };
+    return { ok: true, body };
+  }
+
+  async checkWorkflow(
+    artifact: CompileArtifact,
+    options?: Parameters<DinksterConnection["prepareSubmission"]>[1],
+  ): Promise<{ ok: true } | { ok: false; diagnostics: readonly Diagnostic[]; assetsMissing?: AssetsMissingRejection }> {
+    const prepared = this.prepareSubmission(artifact, options);
+    if (!prepared.ok) return prepared;
+    try {
+      const response = await this.api.execution.checkWorkflow(prepared.body);
+      if ((await response.json())?.checked !== true)
+        throw new Error("Engine did not confirm workflow admission checks");
+      return { ok: true };
+    } catch (error) {
+      if (!(error instanceof RequestFailure) || error.status === undefined) throw error;
+      return { ok: false, ...await rejectionDetails(error, artifact) };
+    }
+  }
+
+  async submit(
+    artifact: CompileArtifact,
+    options?: Parameters<DinksterConnection["prepareSubmission"]>[1],
+  ): Promise<DinksterSubmitResult> {
+    const prepared = this.prepareSubmission(artifact, options);
+    if (!prepared.ok) return prepared;
+    const { body } = prepared;
     const principal = this.principalRequests.signal;
     const post = async (
       acquireAssets?: readonly string[],
@@ -1520,6 +1549,17 @@ export class DinksterConnection {
     );
     if (res.status === 404 || res.status === 410) return undefined;
     return this.decodeJobRecord(await res.json(), jobId);
+  }
+
+  /** Recover one lost acknowledgement without repeating the submission. */
+  async recordedJob(jobId: string, jobRef?: string): Promise<HistoryRunRecord | undefined> {
+    const scope = "local";
+    const run = jobRef === undefined
+      ? (await this.listHistory({ scope, clientId: this.clientId })).records.find(item => item.jobId === jobId)
+      : await this.getHistoryRun(jobRef, scope);
+    if (run?.clientId === this.clientId && run.jobId === jobId && run.scope === scope &&
+        (jobRef === undefined || run.jobRef === jobRef)) return run;
+    return undefined;
   }
 
   /** Inspect a stored run without changing this connection's submission identity. */

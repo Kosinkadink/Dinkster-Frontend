@@ -62,6 +62,13 @@ See [extension contracts](docs/frontend-extensions.md).
 
 ## Development
 
+`python3 scripts/build_workflow.py --dev` builds the separate `dinkster-workflow`
+wheel after `pnpm install --frozen-lockfile`. Build on the target platform with
+the official Node distribution from `.nvmrc`, including its license. Install
+the wheel alongside Dinkster to use `dinkster workflow check FILE --engine URL
+--project ID` or `dinkster workflow run` with the same arguments. The wheel
+includes the runtime. Neither Node nor a browser is required on the user's machine.
+
 ```bash
 pnpm install
 pnpm -r typecheck

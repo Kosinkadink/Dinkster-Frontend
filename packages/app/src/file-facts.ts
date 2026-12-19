@@ -2,8 +2,8 @@ import {
   createSignal,
   t,
   type ElaborateOptions,
-  type FileFactName,
 } from "@dinkster/core";
+import { fileFactAnswer } from "./file-fact-answer.js";
 import { requestWithDeadline } from "@dinkster/client";
 import {
   retainedPageValue,
@@ -148,66 +148,7 @@ export class FileFacts {
                 controller.signal,
               );
               controller.signal.throwIfAborted();
-              if (payload === undefined)
-                throw new Error("The engine could not read this file.");
-              if (
-                typeof payload !== "object" ||
-                payload === null ||
-                Array.isArray(payload)
-              )
-                throw new Error("The engine returned invalid file facts.");
-              const envelope = payload as Record<string, unknown>;
-              const metadata = envelope["metadata"];
-              if (
-                envelope["digest"] !== digest ||
-                typeof metadata !== "object" ||
-                metadata === null ||
-                Array.isArray(metadata)
-              ) {
-                throw new Error("The engine returned invalid file facts.");
-              }
-              const source = metadata as Record<string, unknown>;
-              const raw = source["facts"];
-              const facts: Partial<Record<FileFactName, number>> = {};
-              if (raw !== undefined) {
-                if (
-                  typeof raw !== "object" ||
-                  raw === null ||
-                  Array.isArray(raw)
-                )
-                  throw new Error("The engine returned invalid file facts.");
-                for (const key of [
-                  "width",
-                  "height",
-                  "frames",
-                  "fps",
-                  "duration",
-                  "tickRate",
-                  "startTime",
-                  "unevenFrames",
-                ] as const) {
-                  const value = (raw as Record<string, unknown>)[key];
-                  if (value === undefined) continue;
-                  if (
-                    typeof value !== "number" ||
-                    !Number.isFinite(value) ||
-                    (value < 0 && key !== "startTime") ||
-                    ((key === "width" ||
-                      key === "height" ||
-                      key === "frames" ||
-                      key === "unevenFrames") &&
-                      !Number.isSafeInteger(value))
-                  ) {
-                    throw new Error("The engine returned invalid file facts.");
-                  }
-                  facts[key] = value;
-                }
-              }
-              if (
-                source["factsError"] !== undefined &&
-                typeof source["factsError"] !== "string"
-              )
-                throw new Error("The engine returned invalid file facts.");
+              const { source, facts } = fileFactAnswer(digest, payload);
               retainFailureDetail(source["factsError"]);
               const params = source["factsErrorParams"];
               const degrees =
