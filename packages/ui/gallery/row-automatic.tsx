@@ -60,6 +60,7 @@ const retimeSchema: NodeSchema = {
   category: "gallery",
   source: "v3",
   isOutputNode: false,
+  previewSection: false,
   body: [
     {
       kind: "input",

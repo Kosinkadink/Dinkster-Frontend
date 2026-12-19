@@ -87,7 +87,7 @@ test('compares selected files without a run and clears only the side whose input
     const canvas = element as HTMLCanvasElement
     return [...canvas.getContext('2d')!.getImageData(Math.round(canvas.width * at), Math.round(canvas.height / 2), 1, 1).data]
   }, at)
-  await expect.poll(() => pixel(0.3)).toEqual([255, 0, 0, 255])
+  await expect.poll(() => pixel(0.3)).toEqual([255, 0, 0, 128])
   await expect.poll(() => pixel(0.7)).toEqual([0, 0, 255, 255])
   await page.screenshot({ path: testInfo.outputPath('compare-files-without-run.png') })
   expect(await page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.id === 'compare')!.layout.pins
@@ -111,11 +111,19 @@ test('compares selected files without a run and clears only the side whose input
     await app.dispatchTo(tab, { command: 'node.setValue', params: { graphId: 'g0', nodeId: 'b', inputId: 'image', value: null } })
   })
   await expect(picture).toHaveAttribute('data-images', '1')
-  await expect.poll(() => pixel(0.7)).toEqual([255, 0, 0, 255])
+  await expect.poll(() => pixel(0.7)).toEqual([255, 0, 0, 128])
   await expect(editor.locator('.dinkster-canvas-editor-line')).toHaveCount(0)
   await expect.poll(nodeHeight).toBeLessThan(twoSideHeight)
   const oneSideHeight = await nodeHeight()
   await page.screenshot({ path: testInfo.outputPath('compare-one-known-input.png') })
+  const channels = (value: string) => page.evaluate(async value => {
+    const app = window.__dinksterTest!.app
+    await app.dispatchTo(app.activeTab()!, { command: 'node.setValue', params: { graphId: 'g0', nodeId: 'a', inputId: 'channels', value } })
+  }, value)
+  await channels('RGB only')
+  await expect.poll(() => pixel(0.7)).toEqual([255, 0, 0, 255])
+  await channels('Keep source alpha')
+  await expect.poll(() => pixel(0.7)).toEqual([255, 0, 0, 128])
   await page.evaluate(async () => {
     const app = window.__dinksterTest!.app
     await app.dispatchTo(app.activeTab()!, { command: 'node.setValue', params: { graphId: 'g0', nodeId: 'a', inputId: 'image', value: null } })

@@ -3802,14 +3802,15 @@ function elaboratePass(
     const boxedLabel = label === undefined && scope.inMemberBox && scope.labelPrefix !== undefined
     // A conditional estimate holds only where its condition is known true.
     const { represents, ...unrepresented } = row
-    const { when, ...held } = represents ?? { input: '', rendition: '' }
-    const sound = represents !== undefined && (when === undefined || answer(when, scope, 'boolean') === true)
+    const { when, rendition, ...held } = represents ?? { input: '' }
+    const conversion = when === undefined || answer(when, scope, 'boolean') === true
+      ? answer(rendition, scope, 'string') : undefined
     push({
       kind: 'output',
       address: { port: path },
       spec: {
         ...unrepresented,
-        ...(sound ? { represents: held } : {}),
+        ...(conversion ? { represents: { ...held, rendition: conversion } } : {}),
         id: path,
         displayName: label ?? (scope.labelPrefix !== undefined ? `${scope.labelPrefix} ${own}` : own),
         ...(scope.section !== undefined ? { section: scope.section } : {}),

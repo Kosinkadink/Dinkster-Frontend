@@ -2379,18 +2379,17 @@ export class CanvasRenderer {
     ctx.textAlign = 'left'
     ctx.textBaseline = 'middle'
     ctx.fillStyle = ink
-    const label = fitText(ctx, caption.label, Math.max(0, right - x))
-    ctx.fillText(label, x, cy)
-    const room = Math.max(0, right - (x + measureWidth(ctx, label) + paint.gap))
     const size = caption.thumbnailSize
     const thumbWidth = caption.thumbnail === undefined
       ? 0
       : size !== undefined && (size.width ?? 0) > 0 && (size.height ?? 0) > 0
         ? Math.min(paint.thumbMaxWidth, paint.thumbHeight * size.width! / size.height!)
         : paint.thumbMaxWidth
+    const thumb = thumbWidth > 0 && right - x >= thumbWidth
+    const label = fitText(ctx, caption.label, Math.max(0, right - x - (thumb ? thumbWidth + paint.gap : 0)))
+    ctx.fillText(label, x, cy)
+    const room = Math.max(0, right - (x + measureWidth(ctx, label) + paint.gap))
     ctx.font = caption.detailFont
-    const fixedDetail = caption.detailParts?.[0] ?? ''
-    const thumb = thumbWidth > 0 && room >= thumbWidth + paint.gap + measureWidth(ctx, fixedDetail)
     ctx.fillStyle = caption.detailColor
     ctx.textAlign = 'right'
     const detailRoom = Math.max(0, room - (thumb ? thumbWidth + paint.gap : 0))
@@ -2398,7 +2397,7 @@ export class CanvasRenderer {
     if (caption.detailParts !== undefined) {
       const parts = [...caption.detailParts]
       while (parts.length > 0 && measureWidth(ctx, parts.join(' ')) > detailRoom) parts.pop()
-      detail = parts.join(' ')
+      detail = parts.join(' ') || fitText(ctx, caption.detail, detailRoom)
     } else detail = fitText(ctx, detail, detailRoom)
     ctx.fillText(detail, right, cy)
     if (thumb) {
@@ -2434,7 +2433,7 @@ export class CanvasRenderer {
       if (node.previewInBody === true && node.layout.minimized !== true) return node
       const folded = previewFoldedOf(node)
       const preview = previews[node.id]
-      if (context != null) {
+      if (context != null && !node.incidentalPreview) {
         const suffix = CanvasRenderer.previewTitleSuffix(node, preview, baseTokens)
         const titleWidth = measureWidth(context, node.layout.title,
           `${node.layout.titleRenamed ? 'italic ' : ''}${canvasPaintTokens.type.semiboldWeight} ${baseTokens.titleFontSize}px ${baseTokens.fontFamily}`) +
@@ -2469,7 +2468,7 @@ export class CanvasRenderer {
           ? { ...node, layout: folded ? withFoldedPreviewRegion(node.layout, tokens) : withPreviewRegion(node.layout, tokens) }
           : content === 'text'
             ? { ...node, layout: withTextOutputRegion(node.layout, baseTokens, CanvasRenderer.outputTextLineCount(node.layout, outputText!.text, canvas, baseTokens), folded) }
-            : node
+            : node.previewCapable ? { ...node, layout: withCompactPreviewRegion(node.layout, tokens) } : node
       }
       // Only the caption row: before a picture, while it loads or failed, and folded.
       const valueRow = CanvasRenderer.valueRowText(preview, node.layout, canvas, baseTokens) !== undefined
@@ -6165,6 +6164,8 @@ export class CanvasRenderer {
       ? undefined : presentedType(t, previewType)
     const outputText = this.outputTexts[node.id]
     const captionHovered = this.overlay.hoveredPreviewCaption === sceneNode.id
+    const arrow = node.previewCapable || l.preview?.folded || (l.preview && !l.preview.compact)
+      ? previewFoldedOf(node) ? 'folded' : 'open' : undefined
     const smallFont = `${Math.max(canvasPaintTokens.type.smallMinSize, t.fontSize - canvasPaintTokens.type.smallReduction)}px ${t.fontFamily}`
     const regionRadius = Math.max(canvasPaintTokens.preview.minRadius, t.cornerRadius - canvasPaintTokens.preview.radiusInset)
     const emptyMediaLabel = this.scenePending ? 'loading...' : 'no picture yet'
@@ -6246,7 +6247,7 @@ export class CanvasRenderer {
         // Folding shrinks the surrounding area, not the heading's own row.
         const caption = panel?.caption ?? (folded ? { ...rect, height: Math.min(rect.height, t.previewCaptionHeight) } : rect)
         this.paintPreviewCaption(ctx, captionBox ? { ...caption, width: caption.width - lens.previewSize - lens.previewInset } : caption, {
-          arrow: panel !== undefined ? 'open' : folded ? 'folded' : undefined,
+          arrow,
           label: panel !== undefined && this.previewHeadingControls[node.id] === false ? '' : 'Preview',
           detail: preview.statusCaption !== undefined ? preview.statusCaption
             : panel !== undefined && this.previewHeadingControls[node.id] !== undefined
@@ -6261,17 +6262,18 @@ export class CanvasRenderer {
             : preview.state === 'estimate' && (panel !== undefined || folded) ? t.colors.companionEstimate : previewKind?.color ?? t.colors.valueMark,
           detailParts: detailParts?.length ? detailParts : undefined,
           detailFont: smallFont,
-          ...(folded && preview.image !== undefined ? { thumbnail: preview.image, thumbnailSize: preview } : {}),
-          hovered: captionHovered && (panel !== undefined || folded),
+          ...(panel === undefined && preview.image !== undefined ? { thumbnail: preview.image, thumbnailSize: preview } : {}),
+          hovered: captionHovered,
           pixelOwner: node.frame === undefined && fold === undefined ? sceneNode : undefined,
         })
       }
     } else if (outputText !== undefined && l.preview?.compact === true && contentDetail) {
       this.paintPreviewCaption(ctx, {
         x: node.x + l.preview.x, y: node.y + l.preview.y, width: l.preview.width, height: l.preview.height,
-      }, { label: 'Preview', detail: outputText.unknown === true || outputText.text === '' ? 'nothing yet' : outputText.text,
+      }, { label: 'Preview', arrow,
+        detail: outputText.unknown === true || outputText.text === '' ? 'nothing yet' : outputText.text,
         detailColor: outputText.stale === true ? t.colors.companionUnproven : t.colors.companionValue,
-        detailFont: `${t.fontSize}px ${t.fontFamily}`, hovered: false })
+        detailFont: `${t.fontSize}px ${t.fontFamily}`, hovered: captionHovered })
     } else if (outputText !== undefined && l.textOutput !== undefined) {
       const rect = {
         x: node.x + l.textOutput.x,
@@ -6384,7 +6386,7 @@ export class CanvasRenderer {
         y: node.y + l.preview.y,
         width: l.preview.width,
         height: l.preview.height,
-      }, { label: 'Preview', detail: node.textPreview === true ? 'no text yet' : node.audioPreview === true ? 'no sound yet' : emptyMediaLabel, detailColor: t.colors.label, detailFont: smallFont, hovered: false })
+      }, { label: 'Preview', arrow, detail: node.textPreview === true ? 'no text yet' : node.audioPreview === true ? 'no sound yet' : emptyMediaLabel, detailColor: t.colors.label, detailFont: smallFont, hovered: captionHovered })
     }
     if (previewEdgeShown(node) && contentDetail) {
       // The text box's bar, inside the node just above its bottom edge: it

@@ -565,13 +565,14 @@ it.each(['plain', 'repeat', 'carried', 'fan-out'])('keeps walls fixed during nod
 
 it.each([true, false])('lets opened frames shrink around folded previews and grows them when previews open (declared: %s)', (declared) => {
   const schema: NodeSchema = { type: 'Picture', displayName: 'Picture', category: 'test', source: 'v3', isOutputNode: false,
-    body: [{ kind: 'output', id: 'image', type: { kind: 'concrete', name: 'IMAGE' }, ...(declared ? { preview: true } : {}) }] }
+    body: [{ kind: 'output', id: 'image', type: { kind: 'variable', templateId: 'media',
+      allowedTypes: ['IMAGE', 'MASK'].map((name) => ({ kind: 'concrete', name })) }, ...(declared ? { preview: true } : {}) }] }
   const document = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'folded-frame', root: 'root', graphs: {
     root: { id: 'root', name: 'Root', nextOrdinal: 1, nodes: { frame: { id: 'frame', type: '#body', values: {} } }, links: {}, nets: {}, reroutes: {} },
     body: { id: 'body', name: 'Body', nextOrdinal: 1, nodes: { picture: { id: 'picture', type: 'Picture', values: {} } }, links: {}, nets: {}, reroutes: {} },
   }, view: { graphs: {
     root: { nodes: { frame: { position: { x: 400, y: 200 }, frame: { open: true, width: 1, height: 1 } } } },
-    body: { nodes: { picture: { position: { x: 80, y: 70 }, size: { width: 360, height: 900 }, previewFolded: true } } },
+    body: { nodes: { picture: { position: { x: 80, y: 70 }, size: { width: 360, height: 900 }, ...(declared ? { previewFolded: true } : {}) } } },
   } } }).document!
   const project = (hasPicture = true) => {
     const scene = buildScene({ document, graphId: 'root', resolve: documentResolver(document, () => schema), tokens: defaultTokens, measure, widgetMeasure })
@@ -586,6 +587,9 @@ it.each([true, false])('lets opened frames shrink around folded previews and gro
   expect(emptyFrame.layout.height).toBe(emptyPicture.y + emptyPicture.layout.height + emptyFrame.frame!.padding!.y - emptyFrame.y)
   const folded = project()
   const picture = folded.nodes.find((node) => node.source?.nodeId === 'picture')!
+  expect(emptyPicture.layout.preview).toMatchObject({ compact: true })
+  expect(picture.layout.preview).toMatchObject({ folded: true })
+  expect(picture.layout.height).toBe(emptyPicture.layout.height)
   const frame = folded.nodes.find((node) => node.id === 'frame')!
   const bottom = picture.y + picture.layout.height + frame.frame!.padding!.y - frame.y
   expect(frame.layout.minHeight).toBe(bottom)
@@ -735,7 +739,9 @@ const synthetic = new Map<string, NodeSchema>([
   }],
 ])
 
-function fixtureScene(kind: 'withMismatch' | 'clean' = 'withMismatch'): Scene {
+function fixtureScene(kind: 'withMismatch' | 'clean' | 'image' = 'withMismatch'): Scene {
+  // Chrome tests supply their own result surfaces. Use a non-media mismatch for the bare node.
+  const producer: NodeSchema = { ...synthetic.get('PIMG')!, body: [{ kind: 'output', id: 'out', type: typed('TENSOR') }] }
   const doc: WorkflowDocument = {
     format: 'dinkster-workflow',
     formatVersion: 1,
@@ -778,7 +784,7 @@ function fixtureScene(kind: 'withMismatch' | 'clean' = 'withMismatch'): Scene {
   return buildScene({
     document: doc,
     graphId: 'g0',
-    resolve: (t) => synthetic.get(t),
+    resolve: (t) => t === 'PIMG' && kind !== 'image' ? producer : synthetic.get(t),
     tokens: defaultTokens,
     measure,
     widgetMeasure,
@@ -2998,7 +3004,7 @@ describe('node chrome paint on the live renderer', () => {
     }
   })
 
-  it('projects minimized nodes with one connected proxy per side and a strip only for a picture or text result', () => {
+  it('keeps minimized preview rows and connected proxies stable while a picture loads', () => {
     const base = fixtureScene('clean')
     const source = nodeOf(base, 'img')
     const output = source.layout.pins.find((pin) => pin.direction === 'out')!
@@ -3044,9 +3050,7 @@ describe('node chrome paint on the live renderer', () => {
       ...scene,
       nodes: scene.nodes.map((node) => node.id === minimizedSource.id ? { ...node, previewCapable: true as const } : node),
     })
-    const minimizedHeight = source.layout.headerHeight + defaultTokens.padBottom
-    // Nothing to show and a pending preview leave the minimized node as a
-    // bare title bar with no status label.
+    const minimizedHeight = source.layout.headerHeight + defaultTokens.padBottom + defaultTokens.previewGap + defaultTokens.previewCaptionHeight
     for (const update of [
       () => undefined,
       () => renderer.setNodePreviews({ [minimizedSource.id]: { status: 'loading' } }),
@@ -3054,13 +3058,12 @@ describe('node chrome paint on the live renderer', () => {
       update()
       const bare = nodeOf(renderer.getScene(), minimizedSource.id)
       expect(bare.layout).toMatchObject({ width: 160, height: minimizedHeight })
-      expect(bare.layout.preview).toBeUndefined()
+      expect(bare.layout.preview).toMatchObject({ compact: true })
       expect(bare.layout.textOutput).toBeUndefined()
     }
     calls.length = 0
     renderer.renderNow()
-    expect(calls.some((call) => call.method === 'fillText' &&
-      ['Preview', 'No preview', 'Loading', 'loading preview...'].includes(String(call.args[0])))).toBe(false)
+    expect(calls.some((call) => call.method === 'fillText' && call.args[0] === 'Preview')).toBe(true)
     // A recorded text result is content: its folded caption row shows the
     // start of its first line, upright and in the caption's quieter color.
     renderer.setNodeOutputTexts({ [minimizedSource.id]: { text: 'first line\nsecond line' } })
@@ -3074,9 +3077,11 @@ describe('node chrome paint on the live renderer', () => {
       call.font === `${defaultTokens.fontSize}px ${defaultTokens.fontFamily}` && call.fillStyle === defaultTokens.colors.valueMark)).toBe(true)
     expect(calls.some((call) => call.method === 'fillText' && fitted(call.args[0], 'second line'))).toBe(false)
     // The same preview entry turning into a decoded picture shows the folded caption.
-    renderer.setNodePreviews({ [minimizedSource.id]: { image: {} as CanvasImageSource, width: 320, height: 240 } })
+    const image = { width: 1920, height: 480 } as CanvasImageSource
+    renderer.setNodePreviews({ [minimizedSource.id]: { image, width: 1920, height: 480, count: 120, state: 'cached' } })
     const projected = nodeOf(renderer.getScene(), minimizedSource.id)
     expect(projected.layout.width).toBe(160)
+    expect(projected.layout.height).toBe(minimizedHeight)
     expect(projected.layout.preview).toMatchObject({ compact: true, folded: true, height: defaultTokens.previewCaptionHeight })
     expect(projected.layout.textOutput).toBeUndefined()
     expect(renderer.getScene().links.every((link) =>
@@ -3084,6 +3089,7 @@ describe('node chrome paint on the live renderer', () => {
       link.y1 === projected.y + projected.layout.headerHeight / 2)).toBe(true)
     calls.length = 0
     renderer.renderNow()
+    expect(calls.some((call) => call.method === 'drawImage' && call.args[0] === image)).toBe(true)
     const proxyArcs = calls.filter((call) =>
       call.method === 'arc' &&
       call.args[0] === projected.x + projected.layout.width - PIN_INSET &&
@@ -3120,7 +3126,7 @@ describe('node chrome paint on the live renderer', () => {
   it('paints mounted type pins and links while color-only updates preserve their palette', () => {
     const { ctx, calls } = recordingCtx()
     const renderer = new CanvasRenderer(fakeCanvas(ctx), defaultTokens)
-    renderer.setScene(fixtureScene('clean'))
+    renderer.setScene(fixtureScene('image'))
     for (const [theme, imageColor, latentColor] of [
       ['dark', '#64B5F6', '#FF9CF9'],
     ] as const) {

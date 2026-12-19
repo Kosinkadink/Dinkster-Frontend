@@ -68,7 +68,7 @@ const widgetMeasure: WidgetMeasure = Object.assign((spec: WidgetSpec) =>
   spec.options['multiline'] === true ? { viewId: 'core.text', rows: 2 } : { viewId: 'core.line', rows: 1 }, { representations: builtInWidgetLooks })
 
 it('folds previews only for separate picture editors and preserves explicit choices after reload', () => {
-  const kinds = ['trim', 'crop', 'webcam', 'audioRecord', 'videoFrames', 'loadVideo']
+  const kinds = ['trim', 'crop', 'webcam', 'audioRecord', 'videoFrames', 'loadVideo', 'loadImage']
   const document = loadDocument({
     format: 'dinkster-workflow', formatVersion: 1, lineage: 'picture-editor-fold', root: 'g0',
     graphs: { g0: { id: 'g0', name: 'Root', nextOrdinal: 4, links: {}, nets: {}, reroutes: {},
@@ -77,7 +77,11 @@ it('folds previews only for separate picture editors and preserves explicit choi
   } as never).document as WorkflowDocument
   const resolve = (type: string): NodeSchema | undefined => kinds.includes(type) ? {
     type, displayName: type, category: 'test', outputNode: false,
-    body: type === 'videoFrames' || type === 'loadVideo' ? [
+    body: type === 'loadImage' ? [
+      { kind: 'input', id: 'image', type: { kind: 'union', names: ['ASSET', 'IMAGE'] } },
+      { kind: 'output', id: 'images', type: { kind: 'concrete', name: 'IMAGE' }, represents: { input: 'image', rendition: 'decoded-image' } },
+      { kind: 'output', id: 'mask', type: { kind: 'concrete', name: 'MASK' } },
+    ] : type === 'videoFrames' || type === 'loadVideo' ? [
       { kind: 'input', id: 'source', type: { kind: 'concrete', name: 'VIDEO' } },
       { kind: 'editor', id: 'picture', widget: { widgetType: 'videoFrames', options: {}, reads: { video: 'source' } } },
       { kind: 'output', id: 'video', type: { kind: 'concrete', name: 'VIDEO' }, preview: true,
@@ -89,7 +93,7 @@ it('folds previews only for separate picture editors and preserves explicit choi
   const initial = scene(document)
   expect(initial.nodes.map((node) => [node.id, node.previewFolded])).toEqual([
     ['trim', true], ['crop', true], ['webcam', true], ['audioRecord', undefined],
-    ['videoFrames', true], ['loadVideo', undefined],
+    ['videoFrames', true], ['loadVideo', undefined], ['loadImage', undefined],
   ])
   expect(initial.nodes.filter(node => node.layout.rows.some(row => row.kind === 'widget' && row.viewId === 'core.videoFrames'))
     .map(node => node.id)).toEqual(['videoFrames'])

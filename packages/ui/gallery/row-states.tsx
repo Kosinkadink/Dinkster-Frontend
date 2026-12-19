@@ -14,6 +14,7 @@ import {
   registryWidgetMeasure,
 } from '@dinkster/canvas'
 import type { WidgetRegistry } from '@dinkster/core'
+import { staticDiagram } from './static-diagram.js'
 import {
   createWidgetRegistry,
   registerCoreWidgets,
@@ -79,7 +80,7 @@ function SceneCard(props: {
     const renderer = new CanvasRenderer(canvas, tokens, createRegistryPainter(props.registry))
     renderer.setReducedMotion(true)
     renderer.setGridVisible(false)
-    renderer.setScene(example.scene)
+    renderer.setScene(staticDiagram(example.scene))
     const presentation = executionNodePresentation(example.states ?? {}, true, tokens)
     renderer.setNodeStates(presentation.states)
     renderer.setBadges(presentation.badges)

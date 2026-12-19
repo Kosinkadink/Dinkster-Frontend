@@ -114,6 +114,7 @@ const schema = (type: string, displayName: string, body: NodeSchema['body']): No
   category: 'gallery',
   source: 'v3',
   isOutputNode: false,
+  previewSection: false,
   body,
 })
 

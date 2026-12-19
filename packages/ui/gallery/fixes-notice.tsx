@@ -316,6 +316,7 @@ const reviewNodes: readonly NodeSchema[] = [
     category: 'gallery',
     source: 'v3',
     isOutputNode: false,
+    previewSection: false,
     body: [1, 2, 3, 4].map((index) => ({
       kind: 'output',
       id: String(index),

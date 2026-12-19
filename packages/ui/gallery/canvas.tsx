@@ -35,6 +35,7 @@ import {
   type CanvasGalleryFixture,
   type CanvasGalleryPage,
 } from '../../canvas/gallery/fixtures.js'
+import { staticDiagram } from './static-diagram.js'
 import { earlierWidgetRows } from '../../canvas/gallery/earlier-widget-rows.js'
 import {
   earlierRowSummaries,
@@ -202,7 +203,7 @@ const pageNotes: Record<CanvasGalleryPage, string> = {
   'fixes-notice':
     'The one quiet line that reports the small fixes the editor made by itself, with Review, one Undo and a cross, and the status bar count after it is dismissed. Every card works: Review, Undo, Redo adjustments, the cross and the count can be used.',
   previews:
-    'Every node that can show a preview has a "Preview" caption row: before a picture, with one (open, and folded with the caption under the pointer), loading, failed, cached and worked out before running, and a text result open and folded. A minimized node keeps the caption folded while it has a picture or a text result; its caption opens the picture at its open height.',
+    'Preview stays available before a result arrives and after it clears. Ordinary media outputs start folded, including on minimized nodes. Choose the caption to open a picture at its saved height or to fold it back to a thumbnail.',
   badges: 'Every badge on a node, and the toolbar above a selected node.',
   tabs: 'Tabs above a node say what it is and tabs below say what happened, 3 px off the node and flush with its edges, drawn at 75 percent zoom; only the subgraph mark stays in the title bar. Icons: Queued clock, Running play, Finished check, Cached database, Skipped ban, Failed and Error circle-x, Unavailable unplug, Warning triangle-alert, Blocked lock, children list-tree, Log scroll-text, iteration repeat, Muted volume-x, Bypassed forward, Deprecated archive, subgraph framed workflow.',
   'tabs-content': 'The same tabs at 50 percent zoom.',
@@ -431,7 +432,7 @@ function ExampleCard(props: {
     )
     renderer.setReducedMotion(true)
     renderer.setGridVisible(false)
-    renderer.setScene(scene)
+    renderer.setScene(page === 'previews' ? scene : staticDiagram(scene))
     renderer.setNodeStates(example.states ?? fixture.states)
     renderer.setBadges(example.badges ?? fixture.badges)
     renderer.setOverlay(example.overlay ?? fixture.overlay)

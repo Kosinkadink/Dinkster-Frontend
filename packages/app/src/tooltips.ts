@@ -1,4 +1,4 @@
-import { defaultTokens, presentedType, type PinLayout } from '@dinkster/canvas'
+import { defaultTokens, presentedType, type LayoutRow, type PinLayout } from '@dinkster/canvas'
 import { canonicalTypeIdOf, effectiveAbsentPolicy, effectiveWidgetDefault, elaborateInterface, formatReadOnlyWidgetValue, formatWidgetDisplayValue, isIntegerWidgetValue, isNumberWidget, recordTypeLabel, typeExprFromTypeId, typeIdOwner, typeListOwners, t as translate } from '@dinkster/core'
 import { storedNumberNote } from './widget-commit.js'
 import { wireDescription } from './wire-description.js'
@@ -103,6 +103,17 @@ export function nodeHeaderTooltipImmediate(
     t.hit.node.missingSchema === true ||
     renamedNodeHeaderOriginalTitle(target, context) !== undefined
   )
+}
+
+function widgetRow(rows: readonly LayoutRow[], id: string) {
+  return rows.find((row): row is Extract<LayoutRow, { kind: 'widget' }> => row.kind === 'widget' && row.inputId === id)
+}
+
+function widgetPinTitle(name: string, input: boolean, widget: WidgetSpec | undefined, type: TypeExpr): string {
+  if (widget?.selection && type.kind === 'union') {
+    return translate(input ? 'canvas.hover.pin.selectionInput' : 'canvas.hover.pin.selectionOutput', { name })
+  }
+  return translate(input ? 'canvas.hover.pin.input' : 'canvas.hover.pin.output', { name })
 }
 
 /** Resolve painted-canvas targets. Kept pure so provider content is unit-testable. */
@@ -222,8 +233,10 @@ export function resolveCanvasTooltip(target: unknown, opts: TooltipResolveOption
       ...(!input && pin.maybeAbsent === true ? [translate('canvas.hover.pin.maybeAbsent')] : []),
     ]
     const diagnostics = (t.diagnostics ?? []) as readonly Diagnostic[]
+    const widget = port?.kind === 'input' ? port.widget
+      : input && !boundary && pin.widgetBacked ? widgetRow(t.hit.node.layout.rows, t.hit.portId)?.spec : undefined
     return {
-      title: translate(input ? 'canvas.hover.pin.input' : 'canvas.hover.pin.output', { name: pin.label ?? t.hit.portId }),
+      title: widgetPinTitle(pin.label ?? t.hit.portId, input, widget, t.hit.type),
       lines: [...lines, ...diagnostics.map((diagnostic) => diagnostic.message)],
       ...(owner === undefined ? {} : { lineDetails: { 0: translate('canvas.hover.from', { owner }) } }),
       ...(opts.detailed && port?.tooltip ? { detail: [port.tooltip] } : {}),
@@ -231,10 +244,9 @@ export function resolveCanvasTooltip(target: unknown, opts: TooltipResolveOption
   }
   if (t.kind === 'widgetTap') {
     const type = presentedType({ ...defaultTokens, typeDisplayNames: context.typeDisplayNames }, t.hit.type)
-    const row = t.hit.node.layout.rows.find((candidate: any) =>
-      candidate.kind === 'widget' && candidate.inputId === t.hit.input)
+    const row = widgetRow(t.hit.node.layout.rows, t.hit.input)
     return {
-      title: translate('canvas.hover.pin.output', { name: row?.name ?? row?.label ?? t.hit.pin.label ?? t.hit.input }),
+      title: widgetPinTitle(row?.name ?? row?.label ?? t.hit.pin.label ?? t.hit.input, false, row?.spec, t.hit.type),
       lines: type.tooltip.split('\n'),
       ...(type.canonicalName === undefined || typeIdOwner(type.canonicalName, context.typeDisplayNames) === undefined
         ? {} : { lineDetails: { 0: translate('canvas.hover.from', { owner: typeIdOwner(type.canonicalName, context.typeDisplayNames)! }) } }),
