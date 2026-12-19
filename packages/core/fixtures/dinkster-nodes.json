@@ -1,6 +1,6 @@
 {
   "dinkster": {
-    "schemaWire": 2,
+    "schemaWire": 3,
     "version": "test"
   },
   "nodes": {
@@ -46,7 +46,7 @@
       "idempotent": true,
       "interface": [],
       "nodeType": "std.math.add_ints",
-      "schemaVersion": 2,
+      "schemaVersion": 3,
       "version": 1
     },
     "test.absence": {
@@ -115,7 +115,7 @@
       "idempotent": true,
       "interface": [],
       "nodeType": "test.absence",
-      "schemaVersion": 2,
+      "schemaVersion": 3,
       "version": 1
     },
     "test.families": {
@@ -222,7 +222,7 @@
       "idempotent": true,
       "interface": [],
       "nodeType": "test.families",
-      "schemaVersion": 2,
+      "schemaVersion": 3,
       "version": 1
     },
     "test.hints": {
@@ -258,7 +258,7 @@
       "occupies": [
         "gpu"
       ],
-      "schemaVersion": 2,
+      "schemaVersion": 3,
       "version": 1
     },
     "test.numeric_union": {
@@ -291,7 +291,7 @@
       "interface": [],
       "nodeType": "test.numeric_union",
       "outputNode": true,
-      "schemaVersion": 2,
+      "schemaVersion": 3,
       "version": 1
     },
     "test.primitives": {
@@ -373,7 +373,7 @@
       "idempotent": true,
       "interface": [],
       "nodeType": "test.primitives",
-      "schemaVersion": 2,
+      "schemaVersion": 3,
       "version": 1
     },
     "test.selection_directory_dataset": {
@@ -404,7 +404,7 @@
       "interface": [],
       "nodeType": "test.selection_directory_dataset",
       "outputNode": true,
-      "schemaVersion": 2,
+      "schemaVersion": 3,
       "version": 1
     },
     "test.selection_directory_input": {
@@ -435,7 +435,7 @@
       "interface": [],
       "nodeType": "test.selection_directory_input",
       "outputNode": true,
-      "schemaVersion": 2,
+      "schemaVersion": 3,
       "version": 1
     },
     "test.selection_model_diffusers": {
@@ -466,7 +466,7 @@
       "interface": [],
       "nodeType": "test.selection_model_diffusers",
       "outputNode": true,
-      "schemaVersion": 2,
+      "schemaVersion": 3,
       "version": 1
     },
     "test.selection_model_vae": {
@@ -498,7 +498,7 @@
       "interface": [],
       "nodeType": "test.selection_model_vae",
       "outputNode": true,
-      "schemaVersion": 2,
+      "schemaVersion": 3,
       "version": 1
     },
     "test.types": {
@@ -603,7 +603,7 @@
       "idempotent": false,
       "interface": [],
       "nodeType": "test.types",
-      "schemaVersion": 2,
+      "schemaVersion": 3,
       "version": 1
     }
   },
