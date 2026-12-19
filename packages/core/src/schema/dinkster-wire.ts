@@ -67,8 +67,10 @@ import type {
 } from './model.js'
 import { primitiveWidgetFor } from './widget-defaults.js'
 
-/** The single schema wire contract decoded by this frontend. */
-export const DINKSTER_SCHEMA_WIRE_VERSION = 2
+/** Wire 3 adds formula renditions. Published wire 2 catalogs use the same body tree. */
+export const DINKSTER_SCHEMA_WIRE_VERSION = 3
+export const supportsSchemaWire = (version: unknown): boolean =>
+  version === 2 || version === DINKSTER_SCHEMA_WIRE_VERSION
 
 const ABSENT_POLICIES: ReadonlySet<string> = new Set(['skip', 'accept', 'fail', 'omit'])
 
@@ -1677,7 +1679,7 @@ function wireType(value: unknown, where: string): TypeExpr {
 }
 
 // ---------------------------------------------------------------------------
-// The node body on schema wire version 2
+// The node body on schema wires 2 and 3
 // ---------------------------------------------------------------------------
 
 const AFTER_RUN_MODES: ReadonlySet<string> = new Set(['fixed', 'increment', 'decrement', 'randomize'])
@@ -2414,11 +2416,11 @@ function decodeBodySchema(nodeType: string, wire: DinksterWireSchema, diags: Dia
 export function parseDinksterSchema(nodeType: string, wire: DinksterWireSchema, options: { historicalInputIds?: boolean } = {}): DinksterParseResult {
   const diags: Diagnostic[] = []
   try {
-    if (wire.schemaVersion !== undefined && wire.schemaVersion !== DINKSTER_SCHEMA_WIRE_VERSION) {
-      throw new Error(`expected schema wire version ${DINKSTER_SCHEMA_WIRE_VERSION}, received ${String(wire.schemaVersion)}`)
+    if (wire.schemaVersion !== undefined && !supportsSchemaWire(wire.schemaVersion)) {
+      throw new Error(`unsupported schema wire version ${String(wire.schemaVersion)}`)
     }
     if (wire.interface !== undefined && (!Array.isArray(wire.interface) || wire.interface.length > 0)) {
-      throw new Error('schema wire version 2 carries the node body, not an interface list')
+      throw new Error('schema wire carries the node body, not an interface list')
     }
     const bodySchema = decodeBodySchema(nodeType, wire, diags, options.historicalInputIds)
     const idempotent = wire.idempotent !== false
@@ -3025,13 +3027,13 @@ export function parseDinksterNodes(payload: DinksterNodesPayload): {
   // carry it; TOP-LEVEL schemaVersion is the API surface version (1, a
   // different axis).
   const wireVersion = serverInfoFromDinksterWire(payload)?.schemaWire
-  if (wireVersion !== DINKSTER_SCHEMA_WIRE_VERSION) {
+  if (!supportsSchemaWire(wireVersion)) {
     diagnostics.push(
       diag(
         'error',
         'schema',
         'schema.dinkster.wireVersion',
-        `unsupported Dinkster schema wire version ${String(wireVersion)}; this build speaks ${DINKSTER_SCHEMA_WIRE_VERSION}`,
+        `unsupported Dinkster schema wire version ${String(wireVersion)}; this build speaks 2 through ${DINKSTER_SCHEMA_WIRE_VERSION}`,
       ),
     )
     return { schemas, diagnostics }
@@ -3039,7 +3041,7 @@ export function parseDinksterNodes(payload: DinksterNodesPayload): {
   const nodes = typeof payload.nodes === 'object' && payload.nodes !== null ? (payload.nodes as Record<string, DinksterWireSchema>) : {}
   for (const [type, wire] of Object.entries(nodes)) {
     try {
-      if (wire.schemaVersion !== undefined && wire.schemaVersion !== DINKSTER_SCHEMA_WIRE_VERSION) {
+      if (wire.schemaVersion !== undefined && !supportsSchemaWire(wire.schemaVersion)) {
         diagnostics.push(
           diag(
             'error',

@@ -10,7 +10,7 @@
  * never a declared range. Once the selected frontend is loaded at its own
  * address, Shell reuses it for that installation's compatible projects.
  */
-import { DINKSTER_SCHEMA_WIRE_VERSION } from "@dinkster/core";
+import { supportsSchemaWire } from "@dinkster/core";
 import {
   classifySupervisorBody,
   classifySupervisorError,
@@ -542,11 +542,10 @@ export function urlForView(current: URL, view: ShellView): URL {
 /** How a project on an installation with these facts opens from this build. */
 export function openPath(
   facts: InstallationFrontend | undefined,
-  wire: number = DINKSTER_SCHEMA_WIRE_VERSION,
 ): OpenPath {
   // An installation the process cannot describe opens here; its engine says the rest.
   if (facts === undefined) return { kind: "here" };
-  if (facts.selected === null && facts.wire === wire) return { kind: "here" };
+  if (facts.selected === null && supportsSchemaWire(facts.wire)) return { kind: "here" };
   if (!facts.available) return { kind: "unavailable" };
   return {
     kind: "own",

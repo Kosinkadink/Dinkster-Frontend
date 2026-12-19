@@ -50,7 +50,7 @@ import {
   decodeEffectiveExtensionSnapshot,
   decodeReplacementRulesPayload,
   diag,
-  DINKSTER_SCHEMA_WIRE_VERSION,
+  supportsSchemaWire,
   DINKSTER_GRAPH_FEATURE_REGIONS,
   DinksterNormalizer,
   decodeDinksterBinaryFrame,
@@ -942,7 +942,7 @@ export class DinksterConnection {
     // schemaVersion is the API surface version. Same resolution as
     // parseDinksterNodes.
     const wireVersion = serverInfoFromDinksterWire(payload)?.schemaWire;
-    if (wireVersion !== DINKSTER_SCHEMA_WIRE_VERSION) {
+    if (!supportsSchemaWire(wireVersion)) {
       throw new SchemaVersionMismatchError(
         header?.schemaWire ?? wireVersion,
         typeof header?.version === "string" ? header.version : undefined,
@@ -2477,7 +2477,7 @@ export class DinksterConnection {
             return envelope["schemas"].map((entry: Record<string, unknown>) => {
               if (
                 typeof entry["nodeType"] !== "string" ||
-                entry["schemaWireVersion"] !== DINKSTER_SCHEMA_WIRE_VERSION ||
+                !supportsSchemaWire(entry["schemaWireVersion"]) ||
                 typeof entry["schema"] !== "object" ||
                 entry["schema"] === null
               )

@@ -1,4 +1,4 @@
-import { DINKSTER_SCHEMA_WIRE_VERSION, parseDinksterSchema, sha256Hex, type NodeSchema } from '@dinkster/core'
+import { parseDinksterSchema, sha256Hex, supportsSchemaWire, type NodeSchema } from '@dinkster/core'
 import type { FetchLike } from './connection-contract.js'
 import { registryFetch } from './registry-fetch.js'
 import { requestFailure, requestFetch } from './request-failure.js'
@@ -69,7 +69,7 @@ function decodeSchemas(body: string, pack: CatalogPack): readonly CatalogNode[] 
   return envelope['schemas'].map((value: unknown) => {
     const row = object(value)
     if (typeof row['nodeType'] !== 'string' || types.has(row['nodeType'])
-      || row['schemaWireVersion'] !== DINKSTER_SCHEMA_WIRE_VERSION
+      || !supportsSchemaWire(row['schemaWireVersion'])
       || typeof row['schemaVersion'] !== 'number' || typeof row['schemaSignature'] !== 'string') {
       throw new Error('Unsupported registry schema entry')
     }

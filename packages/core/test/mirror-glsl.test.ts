@@ -5,7 +5,7 @@ import { occurrenceWalker } from '../src/companion.js'
 import type { GraphDef, WorkflowDocument } from '../src/format/document.js'
 import { asGraphDefId, asLinkId, asNodeId, asPortId } from '../src/ids.js'
 import { deriveGlslMirrorBindings } from '../src/mirror/glsl.js'
-import { DINKSTER_SCHEMA_WIRE_VERSION, parseDinksterNodes } from '../src/schema/dinkster-wire.js'
+import { parseDinksterNodes } from '../src/schema/dinkster-wire.js'
 import type { InputSpec, MirrorSpec, NodeSchema, OutputSpec } from '../src/schema/model.js'
 
 /**
@@ -26,7 +26,7 @@ const vendoredSchema = (type: string, wire: unknown): (() => NodeSchema) => {
   let schema: NodeSchema | undefined
   return () => {
     if (schema !== undefined) return schema
-    const parsed = parseDinksterNodes({ dinkster: { version: 'test', schemaWire: DINKSTER_SCHEMA_WIRE_VERSION }, nodes: { [type]: wire } })
+    const parsed = parseDinksterNodes({ dinkster: { version: 'test', schemaWire: 2 }, nodes: { [type]: wire } })
     expect(parsed.diagnostics.filter((d) => d.severity === 'error')).toEqual([])
     schema = parsed.schemas.get(type)
     expect(schema).toBeDefined()

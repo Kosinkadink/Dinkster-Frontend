@@ -25,7 +25,7 @@ import {
   type Accessor,
   type JSX,
 } from "solid-js";
-import { DINKSTER_SCHEMA_WIRE_VERSION } from "@dinkster/core";
+import { supportsSchemaWire } from "@dinkster/core";
 import {
   probeNoCorsOrigin,
   recordProjectOpened,
@@ -701,7 +701,7 @@ export function Shell(props: {
         ? { kind: "unavailable" as const }
         : sameInstallation(loadedInstallation, installation) &&
             frontend?.available &&
-            frontend.wire === DINKSTER_SCHEMA_WIRE_VERSION
+            supportsSchemaWire(frontend.wire)
           ? { kind: "here" as const }
           : openPath(frontend);
     if (run !== attempt) return;

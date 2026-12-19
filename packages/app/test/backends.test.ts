@@ -195,12 +195,12 @@ describe('default backend', () => {
     })
     const backend = app.backends.get()[0]!
     await app.refreshBackendSchemas(backend)
-    const detail = 'schema wire version mismatch: this build decodes 2; the server encodes 1; engine version 0.0.18'
+    const detail = 'schema wire version mismatch: this build decodes 2 through 3; the server encodes 1; engine version 0.0.18'
     expect(backend.registry.get()).toBeUndefined()
     expect(backend.schemaState.get()).toMatchObject({ status: 'error', reason: 'older', failure: { key: 'catalog.nodesUnavailable', retryable: false, detail } })
     expect(app.problems.get().filter((problem) => problem.origin === 'schema')).toEqual([])
     const cases = [
-      { reason: 'newer', answer: () => Response.json({ schemaVersion: 1, dinkster: { version: '0.0.19', schemaWire: 3 }, nodes: {} }) },
+      { reason: 'newer', answer: () => Response.json({ schemaVersion: 1, dinkster: { version: '0.0.19', schemaWire: 4 }, nodes: {} }) },
       { reason: 'incompatible', answer: () => Response.json({ schemaVersion: 1, nodes: {} }) },
       { reason: 'incompatible', answer: () => Response.json({ schemaVersion: 1, dinkster: { version: '0.0.20', schemaWire: '3' }, nodes: {} }) },
       { reason: 'access', answer: () => new Response(null, { status: 401 }), key: 'request.reason.access' },
