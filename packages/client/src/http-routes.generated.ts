@@ -57,6 +57,7 @@ export const ENGINE_ROUTES = {
   },
   execution: {
     cancel: { method: 'DELETE', path: '/api/jobs/{clientId}/{jobId}' },
+    checkWorkflow: { method: 'POST', path: '/api/workflows/check' },
     clearHistory: { method: 'DELETE', path: '/api/history' },
     deleteHistoryRecord: { method: 'DELETE', path: '/api/history/{runId}' },
     history: { method: 'GET', path: '/api/history' },

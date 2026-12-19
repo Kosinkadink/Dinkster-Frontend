@@ -1,5 +1,6 @@
 import { isDinksterRegionEntry, type DinksterGraphWire, activeLocale, canonicalJson, compile, createSignal, type ElaborateOptions, occurrenceKey, scopeClosure, type CompileInput, type DocumentSession, type CompileResult, type ConnectionId, type Diagnostic, type ExecutionScope, type ScopeClosure, type WorkflowDocument, type CompileArtifact } from "@dinkster/core"
 import { lookupAnswersOf } from "./lookup-demand.js"
+import { workflowCompileInput } from "./workflow-preparation.js"
 import { pictureDescriptorFacts, videoInputFacts } from "./video-frames.js"
 import { videoTiming } from "./video-preview.js"
 import { editorInputSource } from "./in-node-editor-source.js"
@@ -204,18 +205,12 @@ export class CompilePreviews
     const backend = this.app.backendForTab(tab);
     const registry = backend.registry.get();
     if (!registry) return undefined;
-    const input: CompileInput = {
+    const input = workflowCompileInput(registry, {
       document: tab.store.doc,
       revision: tab.store.revision,
       resolve: this.app.resolverWithVirtualNodes(registry.resolve),
       scope,
       connection: backend.id,
-      schemaHash: registry.hash,
-      // Capability-negotiated graph wire forms (e.g. $typed) are gated on
-      // the TARGET backend's advertised features, exactly like the registry.
-      ...(registry.graphFeatures
-        ? { graphFeatures: registry.graphFeatures }
-        : {}),
       // An automatic lookup field copied into another node passes on the
       // answer its row shows; a frozen view of a run calls no lookups.
       ...(tab.execution === undefined
@@ -226,7 +221,7 @@ export class CompilePreviews
               this.inputFactsForTab(tab, at, nodeId, path),
           }
         : {}),
-    };
+    });
     if (tab.execution !== undefined)
       return {
         ...input,
