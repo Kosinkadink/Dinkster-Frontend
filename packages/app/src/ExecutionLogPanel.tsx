@@ -23,6 +23,10 @@ import { RuntimeErrorHints } from './RuntimeErrorHints.js'
 
 export type ExecutionLogRowLevel = 'info' | 'warning' | 'error'
 
+const formatSeconds = (seconds: number) => formatNumber(seconds, {
+  style: 'unit', unit: 'second', unitDisplay: 'narrow', maximumFractionDigits: 0,
+})
+
 /** One display row: a log record or a diagnostic projected into the feed. */
 export interface ExecutionLogRow {
   readonly level: ExecutionLogRowLevel
@@ -352,13 +356,20 @@ export function ExecutionLogPanel(props: ExecutionLogPanelProps) {
                     const text = () => progress().state === 'running'
                       ? progress().text && !(progress().total! > 0) ? progress().text : count(Boolean(progress().text))
                       : progress().state === 'stopped' ? message('executionLog.progress.stopped', { count: count(true) })
-                        : message('executionLog.progress.completed', { count: progress().step ?? 0, seconds: formatNumber(progress().seconds, { style: 'unit', unit: 'second', unitDisplay: 'narrow', maximumFractionDigits: 0 }) })
+                        : message('executionLog.progress.completed', { count: progress().step ?? 0, seconds: formatSeconds(progress().seconds) })
+                    const remaining = () => {
+                      const { step, total, rate } = progress()
+                      if (step === undefined || total === undefined || !rate || total <= step) return
+                      const seconds = (total - step) / rate
+                      if (Number.isFinite(seconds) && seconds > 0) return Math.max(1, Math.round(seconds))
+                    }
                     return <>
                       <Show when={progress().text && progress().state === 'running' && (progress().total ?? 0) > 0}>{progress().text}, </Show>{text()}
                       <Show when={progress().state === 'running'}>
                         <span class="execution-log-pace">
                           <Show when={progress().rate}>{(rate) => <>{message(rate() >= 1 ? 'executionLog.progress.fast' : 'executionLog.progress.slow', { rate: formatNumber(rate() >= 1 ? rate() : 1 / rate(), { minimumFractionDigits: 1, maximumFractionDigits: 1 }) })}, </>}</Show>
-                          {message('executionLog.progress.elapsed', { seconds: formatNumber(progress().seconds, { style: 'unit', unit: 'second', unitDisplay: 'narrow', maximumFractionDigits: 0 }) })}
+                          {message('executionLog.progress.elapsed', { seconds: formatSeconds(progress().seconds) })}
+                          <Show when={remaining()}>{(seconds) => <>, {message('executionLog.progress.remaining', { seconds: formatSeconds(seconds()) })}</>}</Show>
                         </span>
                         <Show when={progress().total !== undefined && progress().total! > 0}>
                           <ProductProgress label={count()} value={Math.max(0, Math.min(1, (progress().step ?? 0) / progress().total!))} />

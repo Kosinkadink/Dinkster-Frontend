@@ -2141,6 +2141,7 @@
   "executionLog.progress.fast": "{rate} steps per s",
   "executionLog.progress.slow": "{rate} s per step",
   "executionLog.progress.elapsed": "{seconds} so far",
+  "executionLog.progress.remaining": "about {seconds} left",
   "executionLog.notice.discarded": "{count, plural, one {# earlier line was dropped to save memory.} other {# earlier lines were dropped to save memory.}}",
   "executionLog.option.allNodes": "All nodes",
   "executionLog.option.current": "Current",

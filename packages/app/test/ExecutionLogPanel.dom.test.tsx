@@ -278,6 +278,7 @@ describe('ExecutionLogPanel', () => {
     expect(rowsOf(root)).toHaveLength(2)
     expect(rowsOf(root)[0]!.textContent).toContain('Sampling, step 4 of 13')
     expect(rowsOf(root)[0]!.textContent).toContain('3.0 steps per s')
+    expect(rowsOf(root)[0]!.textContent).toContain('about 3s left')
     expect(rowsOf(root)[1]!.textContent).toContain('A later message')
     const progressRow = rowsOf(root)[0]
     setActive({ ...active(), progressReports: {
@@ -285,7 +286,13 @@ describe('ExecutionLogPanel', () => {
     } })
     await flush()
     expect(rowsOf(root)[0]!.querySelector('.dinkster-log-message')!.textContent!.match(/Loading/g)).toHaveLength(1)
+    expect(rowsOf(root)[0]!.textContent).not.toContain('left')
     expect(root.querySelector('[role="progressbar"]')).toBeNull()
+    setActive({ ...active(), progressReports: {
+      sampler: { step: 1, total: 8, startedAt: 1000, updatedAt: 1000, initialStep: 1 },
+    } })
+    await flush()
+    expect(rowsOf(root)[0]!.textContent).not.toContain('left')
     setActive({ ...active(), progressReports: {
       sampler: { step: 7, total: 13, startedAt: 1000, updatedAt: 8000, initialStep: 1 },
     } })
@@ -294,6 +301,7 @@ describe('ExecutionLogPanel', () => {
     expect(rowsOf(root)[0]).toBe(progressRow)
     expect(rowsOf(root)[0]!.textContent).toContain('Step 7 of 13')
     expect(rowsOf(root)[0]!.textContent).toContain('1.2 s per step')
+    expect(rowsOf(root)[0]!.textContent).toContain('about 7s left')
     expect(rowsOf(root)[0]!.querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow')).toBe(String(7 / 13))
     root.querySelector<HTMLButtonElement>('[data-testid="execution-log-level-warning"]')!.click()
     await flush()
@@ -304,6 +312,7 @@ describe('ExecutionLogPanel', () => {
     } })
     await flush()
     expect(rowsOf(root)[0]!.textContent).toContain('13 steps, 11s')
+    expect(rowsOf(root)[0]!.textContent).not.toContain('left')
     expect(rowsOf(root)[0]!.textContent).not.toContain('Final')
     expect(root.querySelector('[role="progressbar"]')).toBeNull()
     setActive({ ...active(), status: 'cancelled', endedAt: 7000, nodes: { sampler: { state: 'skipped' } }, progressReports: {
@@ -312,6 +321,7 @@ describe('ExecutionLogPanel', () => {
     } })
     await flush()
     expect(rowsOf(root)[0]!.textContent).toContain('Stopped at step 5 of 13')
+    expect(rowsOf(root)[0]!.textContent).not.toContain('left')
     expect(rowsOf(root)[0]!.textContent).not.toContain('Waiting')
     expect(rowsOf(root)[2]!.textContent).toContain('Stopped at step 0')
     expect(root.querySelector('[role="progressbar"]')).toBeNull()

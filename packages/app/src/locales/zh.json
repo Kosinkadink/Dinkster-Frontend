@@ -2146,6 +2146,7 @@
   "executionLog.progress.fast": "每秒 {rate} 步",
   "executionLog.progress.slow": "每步 {rate} 秒",
   "executionLog.progress.elapsed": "已用 {seconds}",
+  "executionLog.progress.remaining": "约剩 {seconds}",
   "executionLog.status.cancelled": "已停止",
   "executionLog.notice.discarded": "{count, plural, one {已丢弃 # 条较早的记录（缓冲区限制）。} other {已丢弃 # 条较早的记录（缓冲区限制）。}}",
   "executionLog.option.allNodes": "所有节点",
