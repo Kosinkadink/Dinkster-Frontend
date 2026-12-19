@@ -99,7 +99,7 @@ catalogTest('file rows and previews follow two wires and source changes, and unw
         { kind: 'input', id: 'file', type: { kind: 'concrete', name: 'ASSET' }, optional: false,
           widget: { widgetType: 'ASSET', options: { kind: 'media/image' } } },
         { kind: 'output', id: 'pixels', type: { kind: 'concrete', name: 'ASSET' } },
-        { kind: 'output', id: 'picture', type: { kind: 'concrete', name: 'IMAGE' },
+        { kind: 'output', id: 'picture', type: { kind: 'concrete', name: 'IMAGE' }, preview: true,
           represents: { input: 'file', rendition: 'decoded-image-rgb' } },
       ],
     }])
@@ -117,7 +117,7 @@ catalogTest('file rows and previews follow two wires and source changes, and unw
         pixels: { id: 'pixels', from: { node: 'source', port: 'pixels' }, to: { node: 'ordinary', port: 'file' } },
       }, nets: {}, reroutes: {}, nextOrdinal: 4 } },
       view: { graphs: { g0: { nodes: Object.fromEntries(['source', 'middle', 'target', 'ordinary']
-        .map((id, index) => [id, { position: { x: 40 + index * 320, y: 100 } }])) } } },
+        .map((id, index) => [id, { position: { x: 40 + index * 320, y: 100 }, previewFolded: id === 'source' }])) } } },
     }, 'Wired files')
   })
   const fields = () => page.evaluate(() => {
@@ -154,6 +154,36 @@ catalogTest('file rows and previews follow two wires and source changes, and unw
     return source !== null && source === middle && source === target && ordinary === null
   }).toBe(true)
   const initial = (await pictures())[0]
+  // Paint even short worker waits: opening and folding the source must not turn
+  // the last node's empty preview into a loading indicator for one frame.
+  const flashes = await page.evaluate(async () => {
+    const { app, renderer } = window.__dinksterTest!
+    const tab = app.activeTab()!
+    await app.settleWorkflow(tab)
+    const canvas = renderer as unknown as { setScenePending(pending: boolean): void; renderNow(): void }
+    const loading: string[] = []
+    const pending = canvas.setScenePending
+    canvas.setScenePending = value => {
+      pending.call(canvas, value)
+      canvas.renderNow()
+    }
+    const restore = [CanvasRenderingContext2D, OffscreenCanvasRenderingContext2D].map(context => {
+      const paint = context.prototype.fillText
+      context.prototype.fillText = function (text, ...rest) {
+        if (text === 'loading...') loading.push(text)
+        paint.call(this, text, ...rest)
+      }
+      return () => { context.prototype.fillText = paint }
+    })
+    for (const folded of [false, true]) {
+      await tab.store.dispatch({ command: 'view.setPreviewFolded', params: { graphId: 'g0', nodeId: 'source', folded } })
+      await app.settleWorkflow(tab)
+    }
+    canvas.setScenePending = pending
+    for (const reset of restore) reset()
+    return loading
+  })
+  expect(flashes).toEqual([])
   await page.evaluate((value) => window.__dinksterTest!.app.activeTab()!.store.dispatch({ command: 'node.setValue',
     params: { graphId: 'g0', nodeId: 'source', inputId: 'file', value },
   }), file('changed.png', 'e'))

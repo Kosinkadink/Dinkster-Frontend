@@ -8980,7 +8980,12 @@ export function CanvasHost(props: {
           hideCanvasTooltips();
           setSceneVersion((version) => version + 1);
         }
-        renderer.setScenePending(displayedScenePending);
+        // A layout-only rebuild blocks scene reads, but the painted preview answers still apply.
+        renderer.setScenePending(
+          displayedScenePending &&
+            previousBuild !== undefined &&
+            !sameExecutionDocument(previousBuild.sourceDocument, doc),
+        );
         return;
       }
       displayedScenePending = false;
