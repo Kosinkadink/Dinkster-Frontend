@@ -197,8 +197,14 @@ export function repeatExtractInvocation(document: WorkflowDocument, graphId: str
       .map((output) => ({ node: node.id, port: output.port, innerPath: [output.node, ...(output.innerPath ?? [])] })))
   }
   const repeatOutputs = selected.flatMap((id) => terminalOutputs(graphId, id))
-  let planned: CommandInvocation = { ...invocation, params: { ...params, repeat: true,
+  const planned: CommandInvocation = { ...invocation, params: { ...params, repeat: true,
     repeatListInputs: inputs as unknown as Json, repeatOutputs: repeatOutputs as unknown as Json } }
+  return openFrameExtraction(document, graphId, planned, resolve, sceneOf, actor, moveNeighbours)
+}
+
+export function openFrameExtraction(document: WorkflowDocument, graphId: string, planned: CommandInvocation,
+  resolve: SchemaResolver, sceneOf: (document: WorkflowDocument) => Scene, actor?: string,
+  moveNeighbours = false): { readonly invocation?: CommandInvocation; readonly diagnostics: readonly import('@dinkster/core').Diagnostic[] } {
   const tx = createTransactionBuilder(document, actor)
   const diagnostics = executeCommand(coreCommandRegistry().get('subgraph.extract')!, document, planned.params!, tx,
     { kind: 'initial', schemaResolverFor: () => resolve })
@@ -208,7 +214,7 @@ export function repeatExtractInvocation(document: WorkflowDocument, graphId: str
   const frame = projected.nodes.find((node) => node.id === nodeId)!
   const position = tx.current.view.graphs[graphId]!.nodes[nodeId]!.position!
   const origin = { x: frame.frame!.offsetX - position.x, y: frame.frame!.offsetY - position.y }
-  planned = { ...planned, params: { ...planned.params as JsonObject, repeatFrameOrigin: origin } }
+  planned = { ...planned, params: { ...planned.params as JsonObject, frameOrigin: origin } }
   const room = moveNeighbours ? repeatRoomInvocation(tx.current, projected, { ...frame, x: frame.x - origin.x, y: frame.y - origin.y },
     (planned.params as JsonObject).resolvedGeometry as unknown as readonly ResolvedGeometryItem[], defaultTokens.padX * 2) : undefined
   return { diagnostics, invocation: room === undefined ? planned : { command: 'batch', params: { invocations: [planned, room] as unknown as Json[] } } }
@@ -353,6 +359,7 @@ export function flattenInvocation(
   bodyGeometry: readonly ResolvedGeometryItem[],
   resolveSchema: (type: string) => NodeSchema | undefined,
   bodyOrigin?: { readonly x: number; readonly y: number },
+  intoGroup = false,
 ): CommandInvocation | undefined {
   const parent = doc.graphs[graphId]
   const node = parent?.nodes[nodeId]
@@ -379,6 +386,7 @@ export function flattenInvocation(
   return {
     command: 'subgraph.flatten',
     params: {
+      ...(intoGroup ? { intoGroup } : {}),
       graphId,
       instancePath: [...instancePath],
       nodeId,

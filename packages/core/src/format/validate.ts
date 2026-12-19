@@ -707,6 +707,7 @@ function checkGroupView(c: ShapeChecker, key: string, v: unknown, path: string):
     c.fail(`${path}.id`, `group key '${key}' != id '${v['id']}'`)
   }
   c.str(v['title'], `${path}.title`)
+  c.optBool(v['folded'], `${path}.folded`)
   if (c.obj(v['bounds'], `${path}.bounds`)) {
     for (const f of ['x', 'y', 'width', 'height'] as const) {
       c.num(v['bounds'][f], `${path}.bounds.${f}`)
