@@ -10,23 +10,25 @@ const canvas = (width: number, height: number) => ({ x: 0, y: 0, width, height }
 const at = (scale: number) => ({ x: 0, y: 0, scale })
 
 describe('rowPlacement', () => {
-  it('puts facts outside the whole node, including fields on shared lines', () => {
+  it('joins facts to fields, including fields on shared lines', () => {
     for (const edges of [{ left: true, right: false }, { left: false, right: false }, { left: false, right: true }]) {
-      expect(rowPlacement({ ...row, sideEdges: edges }, at(1), canvas(800, 700), { width: 200, height: 120 }))
-        .toMatchObject({ place: 'right', sideLeft: 206, sideTop: 0 })
+      const placement = rowPlacement({ ...row, sideEdges: edges }, at(1), canvas(800, 700), { width: 200, height: 120 })
+      expect(placement).toMatchObject({ place: 'right', sideTop: 0 })
+      expect(placement.sideLeft).toBeUndefined()
     }
-    expect(rowPlacement(row, { x: 200, y: 0, scale: 1 }, canvas(700, 700), { width: 200, height: 120 }))
-      .toMatchObject({ place: 'left', sideLeft: -256, sideTop: 0 })
+    const left = rowPlacement(row, { x: 200, y: 0, scale: 1 }, canvas(600, 700), { width: 200, height: 120 })
+    expect(left).toMatchObject({ place: 'left', sideTop: 0 })
+    expect(left.sideLeft).toBeUndefined()
   })
 
   it('uses full-sized facts above the field when neither side fits, sliding sideways only as needed', () => {
-    expect(rowPlacement(row, at(1), canvas(500, 700), { width: 200, height: 120 }))
+    expect(rowPlacement(row, at(1), canvas(400, 700), { width: 200, height: 120 }))
       .toMatchObject({ place: 'above-field', sideLeft: 0, sideTop: -126 })
     expect(rowPlacement(row, at(1), canvas(300, 700), { width: 200, height: 120 }))
       .toMatchObject({ place: 'above-field', sideLeft: -50, sideTop: -126 })
-    expect(rowPlacement(row, { x: 106, y: 0, scale: 1 }, canvas(500, 700), { width: 200, height: 120 }))
-      .toMatchObject({ place: 'left', sideLeft: -256, sideTop: 0 })
-    expect(rowPlacement(row, { x: 105, y: 0, scale: 1 }, canvas(500, 700), { width: 200, height: 120 }))
+    expect(rowPlacement(row, { x: 50, y: 0, scale: 1 }, canvas(499, 700), { width: 200, height: 120 }))
+      .toMatchObject({ place: 'left', sideTop: 0 })
+    expect(rowPlacement(row, { x: 49, y: 0, scale: 1 }, canvas(498, 700), { width: 200, height: 120 }))
       .toMatchObject({ place: 'above-field', sideLeft: 0, sideTop: -126 })
   })
 
@@ -53,9 +55,9 @@ describe('rowPlacement', () => {
       .toMatchObject({ place: 'right', sideTop: -20, sideMaxHeight: 90 })
   })
 
-  it('keeps facts screen-sized at both zooms and locates them from the node edge', () => {
+  it('keeps facts screen-sized at both zooms', () => {
     expect(rowPlacement(row, at(2), canvas(1500, 2000), { width: 200, height: 120 }))
-      .toMatchObject({ place: 'right', sideLeft: 406, sideTop: 0, rowScale: 2, screen: { width: 200, height: 40 } })
+      .toMatchObject({ place: 'right', sideTop: 0, rowScale: 2, screen: { width: 200, height: 40 } })
     expect(rowPlacement(row, at(0.5), canvas(800, 300), { width: 100, height: 120 }))
       .toMatchObject({ place: 'right', sideLeft: 106, sideTop: -20, rowScale: 1, screen: { width: 100, height: 20 } })
   })
