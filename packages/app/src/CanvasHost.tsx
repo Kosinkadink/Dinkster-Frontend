@@ -11654,9 +11654,7 @@ export function CanvasHost(props: {
         }),
       ]);
       renderer.setToolbox(rows);
-      refreshToolboxScopeHighlight();
-      if (hoveredToolboxButtonId !== undefined)
-        untrack(() => controller.refreshHover());
+      untrack(() => controller.refreshHover());
     });
 
     // -- widget editor overlay ----------------------------------------------

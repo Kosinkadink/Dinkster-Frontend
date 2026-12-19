@@ -4868,7 +4868,7 @@ export class InteractionController {
    */
   refreshHover(): void {
     if (this.gesture.kind !== 'idle' || this.idlePointer === undefined) return
-    this.updateIdleHover(this.idlePointer.clientX, this.idlePointer.clientY)
+    this.updateIdleHover(this.idlePointer.clientX, this.idlePointer.clientY, true)
   }
 
   /**
@@ -4876,7 +4876,7 @@ export class InteractionController {
    * widget-backed pins on the hovered node). No scene rebuild: both are
    * pure overlay state.
    */
-  private updateIdleHover(clientX: number, clientY: number): void {
+  private updateIdleHover(clientX: number, clientY: number, announce = false): void {
     const rect = this.canvas.getBoundingClientRect()
     const w = this.renderer.toWorld(clientX - rect.left, clientY - rect.top)
     const scene = this.renderer.getScene()
@@ -4906,6 +4906,7 @@ export class InteractionController {
       toolboxInside || overview ? undefined : hitTestRerouteRevealZone(scene, w.x, w.y)?.id,
       hoveredNode?.id,
       toolboxButton,
+      announce,
     )
     const badge = toolboxInside || overview
       ? undefined
@@ -7451,14 +7452,16 @@ export class InteractionController {
     return keys
   }
 
-  /** Update the hover reveals (ghost sockets, widget-backed pins); overlay repaints only on change. */
+  /** Update hover reveals on change or when the host asks to re-announce the current hit. */
   private setHover(
     rerouteId: string | undefined,
     nodeId: string | undefined,
     toolboxButton: ToolboxButtonRect | undefined,
+    announce = false,
   ): void {
     const toolboxButtonId = toolboxButton?.button.id
     if (
+      !announce &&
       rerouteId === this.hoveredReroute &&
       nodeId === this.hoveredNode &&
       toolboxButtonId === this.hoveredToolboxButton

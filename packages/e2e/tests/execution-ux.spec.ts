@@ -403,6 +403,14 @@ test('execute-between toolbox hover previews and submits the selected sinks', as
     await page.mouse.move(button.x, button.y)
     return highlight()
   }).toEqual(['n0', 'n1'])
+  // A document update under a stationary pointer must refresh the same action.
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    await app.dispatchTo(app.activeTab()!, {
+      command: 'node.setValue', params: { graphId: 'g0', nodeId: 'n0', inputId: 'width', value: 65 },
+    })
+  })
+  await expect.poll(highlight).toEqual(['n0', 'n1'])
   const betweenButton = await toolboxButtonPoint(page, 'core.queueBetween')
   await page.mouse.click(betweenButton.x, betweenButton.y)
 
