@@ -13655,12 +13655,12 @@ export function CanvasHost(props: {
       // CanvasRenderer currently exposes whole-scene fit only. Selection fit
       // uses that safe fallback until a public rectangle-fit primitive lands.
       fitSelection: fitView,
-      organize: async () => {
+      organize: async (mode) => {
         const tab = activeTab();
         if (!tab || isReadOnlyTab(tab)) return;
         const graphId = currentGraphId(tab);
         if (!acceptedScene(tab.store.doc, graphId)) return;
-        const positions = organizedPositions(tab.store.doc.graphs[graphId]!, renderer.getScene());
+        const positions = organizedPositions(tab.store.doc.graphs[graphId]!, renderer.getScene(), mode);
         const outcome = await dispatchGesture(tab, { command: "node.move", params: { graphId, positions } });
         if (outcome.ok && activeTab() === tab && currentGraphId(tab) === graphId) fitView();
       },

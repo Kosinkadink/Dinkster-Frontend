@@ -1897,6 +1897,8 @@
   "command.edit.redo": "Redo",
   "command.edit.selectAll": "Select all",
   "command.edit.organize": "Organize",
+  "command.edit.organize.clear": "Clearer wiring",
+  "command.edit.organize.compact": "Compact",
   "command.edit.undo": "Undo",
   "command.layout.customize": "Customize layout",
   "command.node.bypass": "Bypass selected nodes",

@@ -2,7 +2,7 @@ import { defaultTokens, type Scene } from '@dinkster/canvas'
 import { nodeAdjacency, type GraphDef } from '@dinkster/core'
 
 /** Each connected section has its own columns, sized to the measured bodies. */
-export function organizedPositions(graph: GraphDef, scene: Scene): Record<string, { x: number; y: number }> {
+export function organizedPositions(graph: GraphDef, scene: Scene, mode: 'clear' | 'compact' = 'clear'): Record<string, { x: number; y: number }> {
   const nodes = new Map(scene.nodes.filter((node) => node.source === undefined).map((node) => [node.id, node]))
   const { forward, reverse } = nodeAdjacency(graph)
   // Work back from sinks so a short branch sits next to its consumer, in socket order.
@@ -13,9 +13,11 @@ export function organizedPositions(graph: GraphDef, scene: Scene): Record<string
     if (source || from.kind !== 'port' || to.kind !== 'port') continue
     const a = nodes.get(from.node), b = nodes.get(to.node)
     if (!a || !b) continue
-    const links = outgoing.get(from.node) ?? []
-    links.push({ target: to.node, start: y1 - a.y, end: y2 - b.y })
-    outgoing.set(from.node, links)
+    if (mode === 'clear') {
+      const links = outgoing.get(from.node) ?? []
+      links.push({ target: to.node, start: y1 - a.y, end: y2 - b.y })
+      outgoing.set(from.node, links)
+    }
     const order = inputOrder.get(to.node) ?? new Map<string, number>()
     order.set(from.node, Math.min(order.get(from.node) ?? Infinity, y2))
     inputOrder.set(to.node, order)
@@ -37,7 +39,7 @@ export function organizedPositions(graph: GraphDef, scene: Scene): Record<string
       }
     }
     const ready = section.filter((id) => remaining.get(id) === 0)
-    const upper = new Set(ready.slice(0, Math.floor(ready.length / 2)))
+    const upper = new Set(mode === 'clear' ? ready.slice(0, Math.floor(ready.length / 2)) : [])
     const columns: string[][] = []
     // If a cycle stalls the queue, break it deterministically and keep its downstream wiring.
     let fallback = 0
@@ -84,7 +86,8 @@ export function organizedPositions(graph: GraphDef, scene: Scene): Record<string
         else below = y + size.height + gap / 2
       }
       for (const id of ids) if (upper.has(id)) positions[id]!.y -= above - gap / 4
-      x += width + gap * 2
+      if (mode === 'compact') offsets[column]!.below = -Math.round(below / 2)
+      x += width + (mode === 'compact' ? gap : gap * 2)
     }
     // Keep the strip between end sockets clear, pushing branches away from
     // the shared trunk. Outer spans set the limits for the inner spans.

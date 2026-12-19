@@ -1238,14 +1238,16 @@ export class AppState {
         return tab !== undefined && !isFrozenTab(tab);
       },
     });
-    this.frontendDoors.command("edit.organize", {
-      get label() { return t("command.edit.organize"); },
-      run: () => this.canvasBridge.get()?.organize(),
-      enabled: () => {
-        const tab = activeTabNow();
-        return !!tab && !isReadOnlyTab(tab) && this.canvasBridge.get() !== undefined;
-      },
-    });
+    for (const mode of ["clear", "compact"] as const) {
+      this.frontendDoors.command(`edit.organize.${mode}`, {
+        get label() { return t(`command.edit.organize.${mode}`); },
+        run: () => this.canvasBridge.get()?.organize(mode),
+        enabled: () => {
+          const tab = activeTabNow();
+          return !!tab && !isReadOnlyTab(tab) && this.canvasBridge.get() !== undefined;
+        },
+      });
+    }
     register(
       "edit.selectAll",
       "command.edit.selectAll",

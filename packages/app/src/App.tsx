@@ -398,7 +398,10 @@ const APP_MENU_COMMAND_GROUPS = [
           "edit.undo",
           "edit.redo",
           "edit.selectAll",
-          "edit.organize",
+          {
+            submenu: "command.edit.organize",
+            ids: ["edit.organize.clear", "edit.organize.compact"],
+          },
           "subgraph.manageDefinitions",
         ],
       },
@@ -474,7 +477,14 @@ export function DinksterAppMenu(props: {
     setOpen(false);
     if (restoreFocus) queueMicrotask(() => button.focus());
   };
-  const commandItem = (id: string): MenuItem[] => {
+  type Entry = string | { readonly submenu: Parameters<typeof message>[0]; readonly ids: readonly Entry[] };
+  const commandItem = (id: Entry): MenuItem[] => {
+    if (typeof id !== "string") {
+      const children = id.ids.flatMap(commandItem);
+      return children.length > 0
+        ? [{ id: id.submenu, label: message(id.submenu), children }]
+        : [];
+    }
     const command = props.commands.get(id);
     const shortcut = props.keybindings.combo(id);
     return command
@@ -496,13 +506,7 @@ export function DinksterAppMenu(props: {
     ...accountGroup(),
     ...APP_MENU_COMMAND_GROUPS.flatMap(
       ({ group, items: entries }): ResolvedMenuGroup[] => {
-        const items = entries.flatMap((entry): MenuItem[] => {
-          if (typeof entry === "string") return commandItem(entry);
-          const children = entry.ids.flatMap(commandItem);
-          return children.length > 0
-            ? [{ id: entry.submenu, label: message(entry.submenu), children }]
-            : [];
-        });
+        const items = entries.flatMap(commandItem);
         return items.length > 0 ? [{ group, items }] : [];
       },
     ),
