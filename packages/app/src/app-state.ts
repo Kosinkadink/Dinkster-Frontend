@@ -9558,7 +9558,7 @@ export class AppState {
       return "this tab is already in a shared session";
     const backend = this.collabBackend();
     if (backend === undefined)
-      return "no Dinkster backend connected (collaboration is native-only)";
+      return t("collab.noBackend.sharedSessions");
     const key = `share:${tab.id}`;
     if (this.collabPending.has(key)) return "this tab is already being shared";
     this.collabPending.add(key);
@@ -9619,7 +9619,7 @@ export class AppState {
     }
     const backend = this.collabBackend();
     if (backend === undefined)
-      return "no Dinkster backend connected (collaboration is native-only)";
+      return t("collab.noBackend.sharedSessions");
     const key = `join:${sessionId}`;
     if (this.collabPending.has(key))
       return "joining this session is already in progress";

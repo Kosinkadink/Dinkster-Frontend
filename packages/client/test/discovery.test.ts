@@ -83,13 +83,15 @@ describe('discoverBackend', () => {
     expect(seen).toEqual(['http://host:8188/supervisor/status', 'http://host:8188/api/nodes'])
   })
 
-  it('calls out SPA-HTML routing fallthrough as unrecognized, not a protocol', async () => {
-    // A dev server answering 200 text/html for every path must match
-    // nothing - this is the :5199/api/* fallthrough bug's signature.
-    const fetchFn = fakeFetch({}, html)
+  it.each([200, 502])('reports HTML with status %s without identifying the app', async (status) => {
+    const fetchFn = fakeFetch({}, () => new Response(html().body, {
+      status, headers: { 'Content-Type': 'text/html' },
+    }))
     const result = await discoverBackend('', { fetchFn })
     expect(result.kind).toBe('unrecognized')
-    if (result.kind === 'unrecognized') expect(result.detail).toContain('HTML')
+    if (result.kind === 'unrecognized') expect(result.detail).toBe(
+      `The machine returned HTML instead of an engine response. Check the machine's address. (/supervisor/status: ${status}; /api/nodes: ${status})`,
+    )
   })
 
   it('reports arbitrary JSON servers as unrecognized', async () => {
