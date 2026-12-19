@@ -6,7 +6,7 @@ import { createEffect, createMemo, createSignal, on, onCleanup, type Accessor } 
 import { fetchPeekRendition, type PeekCandidate } from './peek-preview.js'
 
 export type VideoPreferences = NonNullable<NodeViewState['video']>
-export const DEFAULT_VIDEO_PREFERENCES: VideoPreferences = { loop: true, muted: true, autoplay: true }
+export const DEFAULT_VIDEO_PREFERENCES: VideoPreferences = { loop: true, muted: true, autoplay: false }
 
 /** Container rounding may shorten a timestamp slightly; AAC padding may extend it. */
 export function coversVideoTimeline(actual: number, expected: number, fps: number): boolean {

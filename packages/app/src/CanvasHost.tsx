@@ -10288,11 +10288,7 @@ export function CanvasHost(props: {
         runChanged = (id, runtimeIds) =>
           runStanding.changedSince(runKey, viewKey + id, standing(runtimeIds));
       }
-      // Terminal NATIVE runs can peek recorded values via GET /api/values.
-      const values =
-        exec && exec.status !== "queued" && exec.status !== "running"
-          ? props.app.valuesForExecution(exec.ref)
-          : undefined;
+      const values = exec && props.app.valuesForExecution(exec.ref);
       const currentDiagnostics = composeCanvasProblemDiagnostics({
         owned: problems().filter(
           (diagnostic) =>

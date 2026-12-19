@@ -194,6 +194,8 @@ it('keeps each clip time, playback and sound settings when its player is recreat
   }
   const click = (label: string) => root.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!.click()
   let video = loaded()
+  expect(video.paused).toBe(true)
+  click('Play video')
   setProjection(1)
   video.currentTime = 18.5
   video.dispatchEvent(new Event('timeupdate'))

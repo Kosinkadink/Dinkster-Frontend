@@ -74,6 +74,26 @@ it.each(['clear', 'compact'] as const)('reserves boundary space and carries fold
   expect(plan.boundary.get('outputs')!.x).toBeGreaterThan(plan.nodes.get('c')!.x + 100)
 })
 
+it.each(['clear', 'compact'] as const)('keeps unwired member dots inside the refitted frame without stretching it in %s', (mode) => {
+  const { doc, scene } = fixture()
+  const baseline = arrangement(doc, scene, new Set(), new Set()).plan(mode)
+  const withDots = {
+    ...scene,
+    reroutes: [...scene.reroutes, { id: 'member', x: 690, y: 530 }, { id: 'outside', x: 2000, y: 500 }],
+    groupMembership: { ...scene.groupMembership!, reroutes: { ...scene.groupMembership!.reroutes, member: 'child' } },
+  } as Scene
+  const layout = arrangement(doc, withDots, new Set(['a', 'b']), new Set())
+  const plan = layout.plan(mode)
+  expect(plan.groups).toEqual(baseline.groups)
+  const frame = plan.groups.get('child')!, dot = plan.reroutes.get('member')!
+  expect(dot.x).toBeGreaterThan(frame.x)
+  expect(dot.x).toBeLessThan(Math.min(plan.nodes.get('a')!.x, plan.nodes.get('b')!.x))
+  expect(dot.y).toBeGreaterThan(frame.y)
+  expect(dot.y).toBeLessThan(frame.y + frame.height)
+  expect(plan.reroutes.has('outside')).toBe(false)
+  expect(layout.plan('tidy').reroutes.has('member')).toBe(false)
+})
+
 it('uses measured widths for distribution and recomputes spacing from the original selection', () => {
   const { doc, scene } = fixture()
   const layout = arrangement(doc, scene, new Set(['a', 'b', 'note']), new Set())

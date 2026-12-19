@@ -196,6 +196,25 @@ describe('problems ownership', () => {
     expect(codes).toContain('b.keeps')
   })
 
+  it('automatic preview sizing does not send unchanged run errors back to the canvas', async () => {
+    await app.openDocument(CHAIN_DOC, 'Preview')
+    const tab = app.activeTab()!
+    app.problems.report(tab.id, [diag('error', 'runtime', 'runtime.decode', 'Decode failed')])
+    const size = () => app.dispatchTo(tab, {
+      command: 'view.initializePreviewSize',
+      params: { graphId: 'g0', nodeId: 'n0', position: { x: 0, y: 0 }, size: { width: 240, height: 320 }, previewHeight: 200 },
+    }, undefined, 'automatic')
+    expect((await size()).ok).toBe(true)
+    // The displayed scene can still lack the height until its worker replies.
+    const refresh = vi.fn()
+    const stop = app.problems.subscribe(refresh)
+    const repeated = size()
+    stop()
+    expect((await repeated).ok).toBe(true)
+    expect(refresh).not.toHaveBeenCalled()
+    expect(shownCodes(tab.id)).toContain('runtime.decode')
+  })
+
   it('rejected commands land under the dispatching tab', async () => {
     const a = (await open('lin-a'))
     await open('lin-b')

@@ -441,6 +441,8 @@ export function deriveNodePreviewSurface(args: {
   readonly typeDisplayNames?: TypeDisplayNames | undefined
 }): NodePreviewSurface {
   const { exec } = args
+  // While a job runs, the overlay may still carry outputs from its predecessor.
+  const prior = exec?.status === 'queued' || exec?.status === 'running' ? args.retainedRuntimeIds : undefined
   const anyKind = anyKindPreviewOutput(args.schema)
   const recorded = anyKind === undefined || exec === undefined ? undefined
     : (args.runtimeIdsOf?.(args.nodeId) ?? []).flatMap((runtimeId) => {
@@ -475,7 +477,7 @@ export function deriveNodePreviewSurface(args: {
           : loadValuePreview(values, { jobId: exec.ref.prompt, nodeId: runtimeId, outputId }, names, signal, background),
       }
       const inline = valueViewOf(summary, names)
-      const decoded = args.loader.resolve(source) ??
+      const decoded = (prior?.has(runtimeId) ? undefined : args.loader.resolve(source)) ??
         { kind: 'value' as const, value: inline.content, ...(inline.caption === undefined ? {} : { caption: inline.caption }) }
       const retained = args.retainedRuntimeIds?.has(runtimeId) === true ||
         (!args.frozen && !args.running && args.exactProducer?.(runtimeId) !== true)
@@ -493,10 +495,10 @@ export function deriveNodePreviewSurface(args: {
     if (inline !== null) return inline
     if (args.running || args.values === undefined || exec === undefined || args.loader.resolveText === undefined) return null
     const pending = recordedTextOutputTargetsForNode({ id: args.nodeId, isSubgraph: args.isSubgraph }, context, selectedOutputIds)
-    if (pending === null) return null
+    if (pending === null || pending.targets.some(({ runtimeId }) => prior?.has(runtimeId))) return null
     const values = args.values
     const jobId = exec.ref.prompt
-    const key = `text:${JSON.stringify([exec.key, pending.targets])}`
+    const key = `text:${JSON.stringify([exec.key, pending.targets, exec.status === 'running'])}`
     const loaded = args.loader.resolveText(key, (signal) => fetchRecordedText(values, jobId, pending.targets, signal))
     if (loaded === undefined) return null
     return pending.stale ? { text: loaded, stale: true } : { text: loaded }
@@ -594,6 +596,7 @@ export function deriveNodePreviewSurface(args: {
         exec.outputs[candidate.node]?.[candidate.output] !== undefined)
       const candidates = [...declared, ...images.filter((image) =>
         !declared.some((candidate) => candidate.node === image.node && candidate.output === image.output))]
+        .filter((candidate) => !prior?.has(candidate.node))
       if (candidates.length > 0) {
         const values = args.values
         itemSource = (index) => args.loader.peekSource(values, exec, candidates, args.nodeId, index)
@@ -1340,7 +1343,10 @@ export function createPreviewLoader(deps: {
         }
       }
       const declaredIntent = candidates.some((candidate) => candidate.declaredIntent === true)
-      if (peekMisses.has(key) && !declaredIntent && !imageBatches.has(baseKey) && !imageRefusals.has(baseKey)) return undefined
+      // A target missing from the live cache may arrive in the final result.
+      // Successful decodes keep the same identity across that transition.
+      const failureKey = exec.status === 'running' ? `${key}:live` : key
+      if (peekMisses.has(failureKey) && !declaredIntent && !imageBatches.has(baseKey) && !imageRefusals.has(baseKey)) return undefined
       const batch = imageBatches.get(baseKey)
       const initialType = batch?.imageAt(Math.max(0, Math.min(batchIndex, batch.count - 1))).descriptor?.typeId ?? candidates.map((candidate) => {
         const descriptor = exec.nodes?.[candidate.node]?.outputs?.[candidate.output] ?? exec.outputs?.[candidate.node]?.[candidate.output]
@@ -1349,6 +1355,7 @@ export function createPreviewLoader(deps: {
       }).find((typeId) => typeId !== undefined)
       return {
         key,
+        failureKey,
         cancellationKey: baseKey,
         get runtimeId() {
           const preview = cache.get(key)
@@ -1629,7 +1636,7 @@ export function createPreviewLoader(deps: {
       }
       const decoded = cache.get(source.key)
       if (decoded) return decoded
-      if (peekMisses.has(source.key)) return undefined
+      if (peekMisses.has(source.failureKey ?? source.key)) return undefined
       if (imageMisses.has(source.failureKey ?? source.key)) return undefined
       const failed = retryableFailures.get(source.key)
       if (pending.has(source.key)) return failed
@@ -1674,7 +1681,7 @@ export function createPreviewLoader(deps: {
           if (pending.get(source.key) === claim) pending.delete(source.key)
           if (source.key.startsWith('peek:') && negativeCache) {
             if (peekMisses.size >= PEEK_MISS_MAX) peekMisses.clear()
-            peekMisses.add(source.key)
+            peekMisses.add(source.failureKey ?? source.key)
             deps.onDecoded()
           }
           if ((source.key.startsWith('peek:') || timedOut) && !negativeCache && !retryableFailures.has(source.key)) {
@@ -1709,7 +1716,8 @@ export function createPreviewLoader(deps: {
       return failed
     },
     unavailable(source) {
-      return source.refusal !== undefined || ((source.declaredIntent === true || source.imageBatch !== undefined) && peekMisses.has(source.key)) || imageMisses.has(source.failureKey ?? source.key)
+      const key = source.failureKey ?? source.key
+      return source.refusal !== undefined || ((source.declaredIntent === true || source.imageBatch !== undefined) && peekMisses.has(key)) || imageMisses.has(key)
     },
     dispose() {
       disposed = true
