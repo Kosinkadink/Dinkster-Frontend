@@ -2097,15 +2097,12 @@ function importLitegraphGraph(
   const unresolvedInputEndpoints = new Set<string>()
   let maxOrdinal = 0
 
-  const posOf = (n: LgNode): { x: number; y: number } => {
-    if (Array.isArray(n.pos) && typeof n.pos[0] === 'number' && typeof n.pos[1] === 'number') {
-      return { x: n.pos[0], y: n.pos[1] }
-    }
-    // Some serializations store pos as {"0": x, "1": y}.
-    const o = n.pos as Readonly<Record<string, number>> | undefined
-    if (o && typeof o['0'] === 'number' && typeof o['1'] === 'number') return { x: o['0'], y: o['1'] }
-    return { x: 0, y: 0 }
+  // Both arrays and numeric-key objects passed isFinitePair at ingress.
+  const posOf = ({ pos }: LgNode): { x: number; y: number } => {
+    const pair: Readonly<Record<number, number>> | undefined = pos
+    return { x: pair?.[0] ?? 0, y: pair?.[1] ?? 0 }
   }
+  const sizeOf = (size: Readonly<Record<number, number>>) => ({ width: size[0]!, height: size[1]! })
 
   // A PrimitiveNode takes the widget of the first field it feeds, through
   // reroutes and Set/Get nets, so it becomes the primitive a wire dragged off
@@ -2199,15 +2196,9 @@ function importLitegraphGraph(
         values: { text: typeof text === 'string' ? text : '' },
         ...(n.title !== undefined ? { title: n.title } : {}),
       }
-      const size = n.size
-      const sizeObject = size as Readonly<Record<string, number>> | undefined
-      const width = Array.isArray(size) ? size[0] : sizeObject?.['0']
-      const height = Array.isArray(size) ? size[1] : sizeObject?.['1']
       viewNodes[id] = {
         ...view,
-        ...(typeof width === 'number' && typeof height === 'number'
-          ? { size: { width, height } }
-          : {}),
+        ...(n.size ? { size: sizeOf(n.size) } : {}),
         ...(typeof n.color === 'string' || typeof n.bgcolor === 'string'
           ? { color: n.color ?? n.bgcolor }
           : {}),
@@ -2764,10 +2755,9 @@ function importLitegraphGraph(
     for (const group of Object.values(groups)) geometry.push({ kind: 'groups', id: group.id, ...group.bounds })
     for (const n of byId.values()) {
       const id = `n${n.id}`
-      const width = n.size?.[0]
-      const height = n.size?.[1]
-      if (!viewNodes[id] || typeof n.pos?.[0] !== 'number' || typeof n.pos[1] !== 'number' ||
-          typeof width !== 'number' || width <= 0 || typeof height !== 'number' || height <= 0) continue
+      if (!viewNodes[id] || !n.pos || !n.size) continue
+      const { width, height } = sizeOf(n.size)
+      if (width <= 0 || height <= 0) continue
       geometry.push({ kind: 'nodes', id, ...posOf(n), width, height })
     }
     for (const [id, bend] of Object.entries(viewReroutes))
