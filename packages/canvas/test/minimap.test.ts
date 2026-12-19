@@ -323,6 +323,27 @@ describe('drawMinimap', () => {
     expect(calls.some((c) => c.kind === 'curve')).toBe(false)
   })
 
+  it('outlines tiny minimized footprints without changing fills or ordinary tiny nodes', () => {
+    const nodes: MinimapInput['nodes'] = [
+      { ...box(0, 0, 160, 24), minimized: true },
+      box(200, 0, 160, 24),
+      { ...box(400, 0, 160, 24), minimized: true, state: 'error' as const },
+      box(10000, 10000, 160, 200),
+    ]
+    const { ctx, calls } = fakeCtx()
+    const tf = drawMinimap(ctx, { ...base, nodes })!
+    const fills = nodeFills(calls)
+    const outlines = calls.filter((c) => c.kind === 'stroke')
+    expect(outlines).toHaveLength(2)
+    expect(outlines.map((c) => c.style)).toEqual([colors.nodeOutline, defaultTokens.stateColors.error])
+    expect(outlines[0]).toMatchObject({ x: tf.offsetX, y: tf.offsetY, w: fills[0]!.w, h: fills[0]!.h, rounded: false })
+    expect(fills[0]!.style).toBe(fills[1]!.style)
+    expect(fills[0]!.h).toBe(2)
+    const control = fakeCtx()
+    drawMinimap(control.ctx, { ...base, nodes: nodes.map(({ minimized: _minimized, ...node }) => node) })
+    expect(nodeFills(control.calls)).toEqual(fills)
+  })
+
   it('frames the visible world rect and dims what lies outside it', () => {
     const { ctx, calls } = fakeCtx()
     const tf = drawMinimap(ctx, {

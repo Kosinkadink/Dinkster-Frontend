@@ -41,6 +41,7 @@ export interface MinimapBox {
 export interface MinimapNode extends MinimapBox {
   readonly state?: NodeRunState
   readonly bypassed?: boolean
+  readonly minimized?: boolean
   readonly color?: string
   readonly titleLine?: boolean
   readonly icon?: IconNode
@@ -340,7 +341,7 @@ export function drawMinimapGraph(ctx: CanvasRenderingContext2D | OffscreenCanvas
     if ((state === 'error' && input.renderErrorState !== false) || state === 'running' || state === 'done') {
       return t.stateColors[state]
     }
-    return box.rounded || box.n.outlineOnly ? t.colors.nodeOutline : undefined
+    return box.rounded || box.n.minimized || box.n.outlineOnly ? t.colors.nodeOutline : undefined
   }
   const outlines = new Map<string, typeof nodes>()
   for (const box of nodes) {
