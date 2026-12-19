@@ -584,8 +584,8 @@ export interface OverlayState {
   readonly rerouteSelection?: ReadonlySet<string>
   readonly groupSelection?: ReadonlySet<string>
   readonly netViewSelection?: ReadonlySet<string>
-  /** Live drag offsets by node OR reroute id (world units); committed on release. */
-  readonly dragOffsets?: ReadonlyMap<string, { readonly dx: number; readonly dy: number }>
+  /** Live world offsets. A refitted region can also change size during layout preview. */
+  readonly dragOffsets?: ReadonlyMap<string, { readonly dx: number; readonly dy: number; readonly groupSize?: { width: number; height: number } }>
   readonly ghostLink?: GhostLink
   /** Multi-noodle drag (an output's fan-out moving as one): drawn like ghostLink. */
   readonly ghostLinks?: readonly GhostLink[]
@@ -2093,7 +2093,7 @@ export class CanvasRenderer {
     if (this.getDetailLevel() === 'overview') return undefined
     const o = this.overlay
     if (o.marquee || o.ghostLink || o.ghostLinks || o.resizePreview || o.dragOffsets?.size) return undefined
-    if (!o.selection || o.selection.size === 0) return undefined
+    if (!o.selection || (!o.selection.size && !o.groupSelection?.size)) return undefined
     const union = this.selectionUnionOutlineRect()
     const unionOuterTop = union
       ? union.y - MULTI_SELECTION_OUTLINE_STROKE_WIDTH / this.viewport.scale / 2
@@ -2135,6 +2135,7 @@ export class CanvasRenderer {
       this.viewport.scale,
       occupiedTop,
       badgeDefinesOccupiedTop ? TOOLBOX_GAP_FROM_ATTACHED_BADGE : undefined,
+      o.groupSelection,
     )
   }
 
@@ -3048,6 +3049,11 @@ export class CanvasRenderer {
     return this.linkEndForPaint(end, direction, fallbackX, fallbackY, frameId)
   }
 
+  private previewGroup(group: Scene['groups'][number]): Scene['groups'][number] {
+    const size = this.overlay.dragOffsets?.get(group.id)?.groupSize
+    return size && !group.folded ? { ...group, width: size.width, height: size.height } : group
+  }
+
   private staticGroupPaintBounds(group: Scene['groups'][number]): ReturnType<typeof linkBounds> {
     const scale = this.viewport.scale
     const paint = canvasPaintTokens.group
@@ -3752,7 +3758,7 @@ export class CanvasRenderer {
         const sOff = off(group.id)
         const dx = sOff.dx + (gOff?.groupId === group.id ? gOff.dx : 0)
         const dy = sOff.dy + (gOff?.groupId === group.id ? gOff.dy : 0)
-        const base = this.staticGroupPaintBounds(group)
+        const base = this.staticGroupPaintBounds(this.previewGroup(group))
         assignToGrid(dynBins, { minX: base.minX + dx, maxX: base.maxX + dx, minY: base.minY + dy, maxY: base.maxY + dy },
           (bin, area) => { bin.bounds.push(area) })
       }
@@ -3950,7 +3956,8 @@ export class CanvasRenderer {
     }
 
     // Groups draw first: rectangles UNDER links and nodes.
-    for (const group of scene.groups) {
+    for (const original of scene.groups) {
+      const group = this.previewGroup(original)
       const gOff = layer === 'static' ? undefined : this.overlay.groupDragOffset
       const groupMoving = isDynamic(group.id) || this.overlay.groupDragOffset?.groupId === group.id
       const receiving = this.overlay.receivingGroups?.has(group.id) === true
