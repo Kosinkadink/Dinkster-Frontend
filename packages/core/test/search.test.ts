@@ -165,5 +165,13 @@ describe('node search terms', () => {
       'test.direct',
       'dinkster.load_checkpoint',
     ])
+    const search = createNodeSearch(nodes, nodeSearchFields, (node) => node.displayName)
+    expect(search('CheckpointLoaderSimple')).toEqual(nodes)
+    expect(search('Load Checkpoint')).toContain(nodes[1])
+    expect(search('CheckpointLoaderSimple', { filter: (node) => node.type !== 'test.direct' }))
+      .toEqual([nodes[1]])
+    const withoutAlias = [{ ...nodes[1]!, searchTerms: [] }]
+    expect(createNodeSearch(withoutAlias, nodeSearchFields, (node) => node.displayName)('CheckpointLoaderSimple'))
+      .toEqual([])
   })
 })
