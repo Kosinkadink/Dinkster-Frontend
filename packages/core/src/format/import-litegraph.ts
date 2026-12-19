@@ -54,6 +54,7 @@ import {
   type WorkflowDocument,
 } from './document.js'
 import { ownJson } from './json.js'
+import { detectFormat } from './migrate.js'
 import { validateDocumentShape } from './validate.js'
 import { checkDocument } from '../invariants.js'
 import { isPortEndpoint } from '../ids.js'
@@ -202,6 +203,11 @@ export interface ComfyTranslation {
 
 export const INCOMPLETE_IMPORT_EXT_KEY = 'importer.incompleteTranslation'
 
+/** A PNG can carry both; its authored workflow takes precedence over the execution prompt. */
+export function importedComfySource(document: WorkflowDocument): Json | undefined {
+  return document.ext?.['importer.comfyWorkflow'] ?? document.ext?.['importer.comfyPrompt']
+}
+
 /** Complete only the source nodes recorded when the first import lost its index. */
 export function completeIncompleteImport(
   document: WorkflowDocument,
@@ -211,7 +217,7 @@ export function completeIncompleteImport(
   repeatLayout?: Parameters<typeof convertRepeatPairs>[4],
 ): ImportLitegraphResult {
   const marker = document.ext?.[INCOMPLETE_IMPORT_EXT_KEY]
-  const original = document.ext?.['importer.comfyWorkflow']
+  const original = importedComfySource(document)
   if (!Array.isArray(marker) || original === null || typeof original !== 'object' || Array.isArray(original))
     return { document, diagnostics: [] }
   const nodes = new Set(marker.flatMap((entry) => {
@@ -398,6 +404,7 @@ function decodeKeyedWidgets(
   state: PositionalWidgetDecode,
   prefix: string,
   known: Set<string>,
+  api: boolean,
 ): void {
   for (const row of rows) {
     const path = prefix + row.id
@@ -406,7 +413,7 @@ function decodeKeyedWidgets(
       known.add(path)
       state.values[path] = raw[path]!
     } else if (row.kind === 'input') {
-      if ((row.widget === undefined && row.ext?.['default'] === undefined) || !Object.prototype.hasOwnProperty.call(raw, path)) continue
+      if ((!api && row.widget === undefined && row.ext?.['default'] === undefined) || !Object.prototype.hasOwnProperty.call(raw, path)) continue
       known.add(path)
       const value = normalizeLegacyWidgetValue(row, raw[path]!)
       if (value !== undefined) state.values[path] = value
@@ -418,16 +425,16 @@ function decodeKeyedWidgets(
       if (option === undefined) continue
       known.add(path)
       state.dynamic[path] = { selected: option.key }
-      decodeKeyedWidgets(placedRows(option.rows, sharedRowsOf(row)), raw, state, `${path}.`, known)
+      decodeKeyedWidgets(placedRows(option.rows, sharedRowsOf(row)), raw, state, `${path}.`, known, api)
     } else if (row.kind === 'group') {
       const members = (state.dynamic[path] as { readonly members?: readonly string[] } | undefined)?.members ?? []
       for (const member of members) {
         if (row.value === undefined) {
-          decodeKeyedWidgets(placedRows(row.member ?? []), raw, state, `${path}.${member}.`, known)
+          decodeKeyedWidgets(placedRows(row.member ?? []), raw, state, `${path}.${member}.`, known, api)
           continue
         }
         const key = `${path}.${member}`
-        if (row.value.kind !== 'input' || row.value.widget === undefined || row.value.forceInput === true ||
+        if (row.value.kind !== 'input' || (!api && (row.value.widget === undefined || row.value.forceInput === true)) ||
           !Object.prototype.hasOwnProperty.call(raw, key)) continue
         known.add(key)
         const value = normalizeLegacyWidgetValue(row.value, raw[key]!)
@@ -780,6 +787,49 @@ const staticOutputPortForSchema = (
   return positional?.id
 }
 
+/** Preserve canonical numeric IDs. GraphBuilder also emits dotted IDs, including forward references. */
+function promptGraph(prompt: JsonObject): { graph: JsonObject } | { diagnostics: Diagnostic[] } {
+  const ids = new Map<string, number>()
+  for (const id of Object.keys(prompt)) {
+    if (Number.isSafeInteger(+id) && +id >= 0 && String(+id) === id) ids.set(id, +id)
+  }
+  let next = 1
+  for (const id of Object.keys(prompt)) if (!ids.has(id)) {
+    while (ids.has(String(next))) next++
+    ids.set(id, next++)
+  }
+  const nodes: Json[] = []
+  const links: Json[] = []
+  for (const [id, entry] of Object.entries(prompt)) {
+    const node = entry as JsonObject
+    const raw = node['inputs']
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      return { diagnostics: [imp('error', 'import.prompt.inputs', `node '${id}': inputs must be an object`)] }
+    }
+    const inputs: Json[] = []
+    const literals: Record<string, Json> = Object.create(null)
+    for (const [name, value] of Object.entries(raw)) {
+      if (Array.isArray(value) && value.length === 2 && typeof value[0] === 'string' && typeof value[1] === 'number') {
+        const source = ids.get(value[0])
+        if (source === undefined || !Number.isSafeInteger(value[1]) || value[1] < 0) {
+          return { diagnostics: [imp('error', 'import.prompt.link', `node '${id}' input '${name}': invalid source ${JSON.stringify(value)}`)] }
+        }
+        const link = links.length + 1
+        links.push([link, source, value[1], ids.get(id)!, inputs.length])
+        inputs.push({ name, link })
+      } else {
+        literals[name] = value
+        inputs.push({ name })
+      }
+    }
+    const meta = node['_meta']
+    const title = meta && typeof meta === 'object' && !Array.isArray(meta) ? (meta as JsonObject)['title'] : undefined
+    nodes.push({ id: ids.get(id)!, type: node['class_type']!, inputs, widgets_values: literals,
+      ...(typeof title === 'string' ? { title } : {}) })
+  }
+  return { graph: { nodes, links } }
+}
+
 /** FNV-1a 32-bit hash, hex-encoded. Deterministic lineage for imports. */
 const fnv1a = (s: string): string => {
   let h = 0x811c9dc5
@@ -899,7 +949,10 @@ function* importLitegraphSteps(
     }
   }
   for (const source of ambiguous) bySource.delete(source)
-  const historical = historicalSourcesOf(ingress.value as JsonObject, bySource, resolve)
+  const api = detectFormat(ingress.value) === 'comfy-api-prompt'
+  const sourceGraph = api ? promptGraph(ingress.value as JsonObject) : { graph: ingress.value as JsonObject }
+  if ('diagnostics' in sourceGraph) return sourceGraph
+  const historical = historicalSourcesOf(sourceGraph.graph, bySource, resolve)
   yield
   const importSchemas = new Map([...bySource].flatMap(([source, record]) => [
     [source, historical.interfaces.get(source) ?? { ...record.schema, type: source }] as const,
@@ -909,11 +962,11 @@ function* importLitegraphSteps(
     const installed = resolve(type)
     return installed?.type === type ? installed : importSchemas.get(type)
   }, resolve)
-  const result = resume === undefined ? importLitegraphSubgraphs(ingress.value as JsonObject, (type) => {
+  const result = resume === undefined ? importLitegraphSubgraphs(sourceGraph.graph, (type) => {
     const schema = resolveForImport(type)
     return schema?.type === type ? schema : undefined
   }, (graph, localResolve, definitions) =>
-    importLitegraphGraph(graph, localResolve, definitions, upgrades, primitives)) : { document: resume.document, diagnostics: [] }
+    importLitegraphGraph(graph, localResolve, definitions, upgrades, primitives, api)) : { document: resume.document, diagnostics: [] }
   if (!result.document) return result
   yield
   let document = result.document
@@ -1087,7 +1140,7 @@ function* importLitegraphSteps(
   }
   document = snapshots.result().doc
   yield
-  const ext: Record<string, Json> = { ...document.ext, 'importer.comfyWorkflow': ingress.value }
+  const ext: Record<string, Json> = { ...document.ext, [api ? 'importer.comfyPrompt' : 'importer.comfyWorkflow']: ingress.value }
   if (resume !== undefined) delete ext[INCOMPLETE_IMPORT_EXT_KEY]
   const retained = ownJson({ ...document,
     lineage: resume?.document.lineage ?? `lg-${fnv1a(JSON.stringify(ingress.value))}` as WorkflowDocument['lineage'],
@@ -1326,6 +1379,7 @@ function importLitegraphGraph(
   definitions: WorkflowDocument['graphs'],
   upgrades: ComfyNodeUpgradeTable,
   primitives: readonly NodeSchema[],
+  api: boolean,
 ): ImportLitegraphResult {
   // Ownership boundary (CO1/CO9): the workflow is foreign input. Owning it
   // up front rejects accessors/proxies/cycles/non-finite numbers (e.g. an
@@ -2224,7 +2278,7 @@ function importLitegraphGraph(
       const known = new Set<string>()
       const state: PositionalWidgetDecode = { values, controllers, dynamic, index: 0, stopped: false }
       const keyed = widgetValues as Readonly<Record<string, Json>>
-      decodeKeyedWidgets(placedRows(schema.body), keyed, state, '', known)
+      decodeKeyedWidgets(placedRows(schema.body), keyed, state, '', known, api)
       if (n.type === 'SaveVideo' && saveVideoRowsOf(schema) !== undefined) {
         // ComfyUI's hidden top-level codec has no row here; its values are stored nowhere.
         for (const key of Object.keys(keyed)) if (key === 'codec' || key.startsWith('codec.')) known.add(key)
@@ -2317,13 +2371,18 @@ function importLitegraphGraph(
     const memberElaboration = schema === undefined ? undefined : elaborateInterface(schema, { values, dynamic }, {
       ...EMPTY_CONNECTIVITY, isInputConnected: (port) => wiredInputs.has(port),
     })
-    const memberOutputs = new Set(memberElaboration === undefined ||
-      memberElaboration.diagnostics.some((diagnostic) => diagnostic.severity === 'error')
-      ? []
-      : elabOutputsOf(memberElaboration)
-          .filter((output) => output.wireable !== false && output.address.port.includes('.'))
-          .map((output) => output.address.port))
+    const ports = memberElaboration === undefined ? [] : elabOutputsOf(memberElaboration)
+      .filter((output) => output.wireable !== false).map((output) => output.address.port)
+    const memberOutputs = new Set(memberElaboration?.diagnostics.some((diagnostic) => diagnostic.severity === 'error')
+      ? [] : ports.filter((port) => port.includes('.')))
     for (const slot of linkedOutputSlots) {
+      if (api) {
+        const port = schema === undefined ? `out${slot}` : ports[slot]
+        if (port === undefined) diags.push(imp('error', 'import.link.outputSlot',
+          `node ${n.id} ('${n.type}'): output slot ${slot} does not identify a declared output`))
+        else outputEndpoints.set(slot, { node: id, port })
+        continue
+      }
       const foreignOutput = n.outputs?.[slot]
       const foreignName = foreignOutput?.name
       if (typeof foreignName !== 'string' || foreignName.length === 0) {

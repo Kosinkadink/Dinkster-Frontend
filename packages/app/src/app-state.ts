@@ -28,6 +28,7 @@ import { layoutGroups, moveTabToGroup, repairEditorLayout } from "./editor-layou
 import { WorkflowPersistenceCodec } from "./workflow-persistence-codec.js"
 import { beginRecoveryCheckpoint, completeRecoveryCheckpoint, incompleteRecoveryDocuments, recoveryStorage, refreshRecoveryStorage, stageRefreshRecovery, subscribeRecoveryChanges, writeRecoveryStorage, type RecoveryStorage } from "./workflow-recovery-storage.js"
 import { frameEditGeometry, commandGeometry, importedHelperGeometry } from "./command-geometry.js"
+import { organizedPositions } from "./organize.js"
 import { WorkflowCommandWorker } from "./workflow-command-worker.js"
 import type { WorkflowCommandResult, WorkflowEditAnalysis } from "./workflow-command.js"
 import { WORKFLOW_PRIORITY_DISPLAYED_SCENE, WORKFLOW_PRIORITY_READERS, WorkflowThreadPool } from "./workflow-thread.js"
@@ -1235,6 +1236,14 @@ export class AppState {
       enabled: () => {
         const tab = activeTabNow();
         return tab !== undefined && !isFrozenTab(tab);
+      },
+    });
+    this.frontendDoors.command("edit.organize", {
+      get label() { return t("command.edit.organize"); },
+      run: () => this.canvasBridge.get()?.organize(),
+      enabled: () => {
+        const tab = activeTabNow();
+        return !!tab && !isReadOnlyTab(tab) && this.canvasBridge.get() !== undefined;
       },
     });
     register(
@@ -8658,9 +8667,11 @@ export class AppState {
               locale,
               seedControllerEnabled,
               moveNodesAsideForSubgraphs,
-              moveReplacementNodes:
-                origin === "automatic" &&
-                document.ext?.["importer.comfyWorkflow"] !== undefined,
+              replacementLayout: origin !== "automatic" ? undefined
+                : document.ext?.["importer.comfyWorkflow"] !== undefined ? "helpers"
+                : document.ext?.["importer.comfyPrompt"] !== undefined &&
+                    [...this.pendingImports.get()].some((pending) => pending.doc.lineage === document.lineage)
+                  ? "organize" : undefined,
               graphId: stack.at(-1) ?? document.root,
               path,
               // Drop routing reads pins and geometry, not retained interface or preview metadata.
@@ -10438,7 +10449,8 @@ export class AppState {
         ) => Promise<Tab>;
       }
   > {
-    const legacy = detectFormat(json) === "litegraph-workflow";
+    const format = detectFormat(json);
+    const legacy = format === "litegraph-workflow" || format === "comfy-api-prompt";
     const digestHints = legacy ? legacyAssetDigestHints(json) : [];
     // A legacy document is translated through the schemas of the backend it
     // is INTENDED for: callers that fetched it from a specific backend pass
@@ -12403,11 +12415,12 @@ export class AppState {
         ],
       };
     }
+    const api = detectFormat(json) === "comfy-api-prompt";
     if (
       backend !== undefined &&
       registry.replacements !== undefined &&
       !this.loadedReplacementRules.has(registry) &&
-      litegraphNeedsReplacementRules(json, registry.replacements.sources)
+      (api || litegraphNeedsReplacementRules(json, registry.replacements.sources))
     ) {
       await this.ensureRegistryReplacements(backend, registry);
     }
@@ -12490,7 +12503,8 @@ export class AppState {
           const hasHelpers = result.helperGroups?.some(
             (group) => group.graphId === graphId,
           );
-          if (!needsBoundary && !hasHelpers) continue;
+          const organize = api && graphId === importedDocument.root;
+          if (!needsBoundary && !hasHelpers && !organize) continue;
           const input: WorkflowScenesInput = {
             document: importedDocument,
             schemas,
@@ -12501,7 +12515,7 @@ export class AppState {
             schemasPending: false,
             live: false,
             onlyCurrent: true,
-            ...(hasHelpers ? { importMirrorPreviews: mirrorPreviews } : {}),
+            ...(hasHelpers || organize ? { importMirrorPreviews: mirrorPreviews } : {}),
             current: { graphId, path: [], presentation: {} },
           };
           const read = (query: ViewRead): unknown => {
@@ -12544,21 +12558,22 @@ export class AppState {
           const scene = snapshot.pending
             ? undefined
             : snapshot.result?.[0]?.scene;
-          if (hasHelpers && scene !== undefined)
-            importedDocument = importedHelperGeometry(
-              importedDocument,
-              result.helperGroups!,
-              CanvasRenderer.sceneWithBodyRegions(
-                scene,
-                (canvas ??= globalThis.document?.createElement("canvas")),
-                defaultTokens,
-                {},
-                snapshot.result?.[0]?.outputTexts,
-              ),
-              measures.widgetMeasure,
-              result.diagnostics,
-              true,
+          if ((organize || hasHelpers) && scene !== undefined) {
+            const measured = CanvasRenderer.sceneWithBodyRegions(
+              scene, (canvas ??= globalThis.document?.createElement("canvas")),
+              defaultTokens, {}, snapshot.result?.[0]?.outputTexts,
             );
+            if (organize) {
+              const positions = organizedPositions(importedDocument.graphs[graphId]!, measured);
+              const tx = createTransactionBuilder(importedDocument);
+              for (const [id, position] of Object.entries(positions))
+                tx.set(["view", "graphs", graphId, "nodes", id, "position"], position);
+              importedDocument = tx.result().doc;
+            } else {
+              importedDocument = importedHelperGeometry(importedDocument, result.helperGroups!,
+                measured, measures.widgetMeasure, result.diagnostics, true);
+            }
+          }
           if (needsBoundary)
             importedDocument = initializeBoundaryViews(
               importedDocument,

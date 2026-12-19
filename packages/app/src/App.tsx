@@ -41,6 +41,7 @@ import {
   documentResolver,
   exposedParameters,
   exposedPreviews,
+  importedComfySource,
   resolveImportedNodePacks,
   t,
   type CollectionEntry,
@@ -397,6 +398,7 @@ const APP_MENU_COMMAND_GROUPS = [
           "edit.undo",
           "edit.redo",
           "edit.selectAll",
+          "edit.organize",
           "subgraph.manageDefinitions",
         ],
       },
@@ -1459,16 +1461,9 @@ export function App(props: {
       prev: typeof lastDoc,
       next: typeof lastDoc,
     ): boolean => {
-      if (
-        prev.ext?.["importer.comfyWorkflow"] !==
-        next.ext?.["importer.comfyWorkflow"]
-      )
-        return true;
-      if (
-        next.ext?.["importer.comfyWorkflow"] === undefined ||
-        prev.graphs === next.graphs
-      )
-        return false;
+      const source = importedComfySource(next);
+      if (importedComfySource(prev) !== source) return true;
+      if (source === undefined || prev.graphs === next.graphs) return false;
       for (const [graphId, nextGraph] of Object.entries(next.graphs)) {
         const prevGraph = prev.graphs[graphId];
         if (
@@ -2391,7 +2386,7 @@ export function App(props: {
     if (
       tab === undefined ||
       isFrozenTab(tab) ||
-      tab.store.doc.ext?.["importer.comfyWorkflow"] === undefined
+      importedComfySource(tab.store.doc) === undefined
     )
       return [];
     const registry = app.registryForTab(tab);
