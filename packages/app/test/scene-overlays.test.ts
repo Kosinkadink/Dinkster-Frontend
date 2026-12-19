@@ -2172,7 +2172,9 @@ describe('glsl image estimate overlay', () => {
       mirrorPreviews: false,
       resolveSchema: (type) => type === 'test.adjust' ? {
         ...adjustSchema,
-        body: [...adjustSchema.body.slice(0, -1), { kind: 'output', id: 'image', type: { kind: 'concrete', name }, preview }],
+        body: [...adjustSchema.body.slice(0, -1), {
+          kind: 'output', id: 'image', type: { kind: 'concrete', name }, ...(preview ? { preview: true as const } : {}),
+        }],
       } : resolveMirrorSchemas(type),
       exec: exec({ status, nodes: { src: { state: 'done', outputs: { out: { typeId: 'IMAGE' } } } } }),
       exactProducer: (id) => id === 'src',
