@@ -2158,8 +2158,9 @@ export function onEditParts(before: WorkflowDocument, after: WorkflowDocument, i
       const construct = constructs.get(field)
       const specs = input?.spec.onEdit ?? (construct?.kind === 'choice' ? construct.onEdit : undefined)
       if (!specs?.length) return []
-      const prefix = [...view.contexts].find(([, context]) => [...context.paths.values()].includes(field))?.[0]
-      if (prefix === undefined) return []
+      // Ancestors can see the qualified path, but steps use names local to the declaring scope.
+      const prefix = field.slice(0, field.lastIndexOf('.') + 1)
+      if (!view.contexts.has(prefix)) return []
       const label = input?.ownLabel ?? input?.spec.displayName ?? input?.spec.id ?? field
       return [{ ...place, field, label, prefix, steps: decodeSteps(specs) }]
     })

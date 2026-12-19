@@ -8,7 +8,7 @@
  */
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { storedSaveTargetFixes, applyStoredProblemFixes, buttonAvailability, CONFLICT_MESSAGE, INSIDE_ONLY_MESSAGE, NO_WAIT_MESSAGE, runPress, runSteps, storedNumberFixes, storedRuleFixes, type ActionHost, type CallAnswer, type LookupResult, type PressTarget, type StepPart } from '../src/actions/runner.js'
+import { storedSaveTargetFixes, applyStoredProblemFixes, buttonAvailability, CONFLICT_MESSAGE, INSIDE_ONLY_MESSAGE, NO_WAIT_MESSAGE, onEditParts, runPress, runSteps, storedNumberFixes, storedRuleFixes, type ActionHost, type CallAnswer, type LookupResult, type PressTarget, type StepPart } from '../src/actions/runner.js'
 import { decodeSteps } from '../src/actions/steps.js'
 import type { CommandDefinition } from '../src/commands/contract.js'
 import { coreCommandRegistry } from '../src/commands/core-commands.js'
@@ -121,6 +121,29 @@ function later<T>(): { promise: Promise<T>; settle: (value: T) => void } {
 }
 
 describe('one press is one undo step, or nothing', () => {
+  it('reads the previous nested choice and writes its local field in the same edit', async () => {
+    const type = 'test.nested-choice'
+    addSchema(type, [{ kind: 'choice', id: 'window', default: 'on', options: [
+      { key: 'off', rows: [] }, { key: 'on', rows: [
+        { kind: 'choice', id: 'mode', default: 'wide', options: [
+          { key: 'wide', rows: [] }, { key: 'custom', rows: [
+            { kind: 'input', id: 'width', type: { kind: 'concrete', types: ['INT'] }, default: 1 },
+          ] },
+        ], onEdit: [{ step: 'set', field: 'mode.width', value: { formula: "16 if previous(mode) == 'wide' else 8" } }] },
+      ] },
+    ] }])
+    const before = documentOf({ n1: { type, dynamic: { window: { selected: 'on' }, 'window.mode': { selected: 'wide' } } } })
+    const session = sessionOf(before), host = hostOf()
+    const edit = { command: 'dynamic.selectOption', params: { graphId: 'g0', nodeId: 'n1', construct: 'window.mode', option: 'custom' } }
+    const leading = sessionOf(before)
+    expect(leading.dispatch(edit).ok).toBe(true)
+    const parts = onEditParts(before, leading.doc, edit, host)
+    await runSteps(session, parts, host, { onEdit: true, lead: [edit] })
+    expect(valuesOf(session)['window.mode.width']).toBe(16)
+    session.undo()
+    expect(session.doc).toEqual(before)
+  })
+
   it('checks dependent numeric limits against the completed on-edit values without changing formula reads', async () => {
     const type = 'test.crop-conversion-limits'
     addSchema(type, [
