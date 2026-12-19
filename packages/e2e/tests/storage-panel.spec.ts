@@ -366,7 +366,7 @@ test('Storage shows engine file and byte reading progress on model folders and m
   await expect(assets.getByTestId('collection-entry')).toContainText('input-note.txt')
   await assets.screenshot({ path: testInfo.outputPath('storage-opens-input-assets-dark.png') })
   await assets.getByRole('button', { name: 'Place', exact: true }).click()
-  await page.getByRole('menuitem', { name: 'renders', exact: true }).click()
+  await page.getByRole('menuitemradio', { name: 'renders', exact: true }).click()
   await expect(source).toHaveText('renders')
   await expect(assets.getByTestId('collection-entry')).toHaveCount(0)
   await page.getByTestId('storage-sidebar-toggle').click()
