@@ -799,6 +799,11 @@ export class DinksterNormalizer implements EventNormalizer {
             })]
           }) : []
         const events: NormalizedEvent[] = []
+        if (msg['nodeStates'] !== undefined) {
+          // Fill gaps without replacing live output summaries with bare states.
+          const nodes = nodeStatesFromDinksterJob({ nodeStates: msg['nodeStates'] })
+          events.push({ kind: 'nodeStates', execution, timestamp, nodes, snapshot: true })
+        }
         if (failedNode !== undefined) {
           // Fail-policy absences and validation errors carry the node on the
           // JOB error, with no node_failed event - mark the node here.
