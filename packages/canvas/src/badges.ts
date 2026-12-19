@@ -309,12 +309,14 @@ export function layoutNodeBadges(
     if (badge.placement !== 'title') continue
     const iconWidth = titleBadgeWidth(badge.count, (text) => labelWidth(badge.bare === true ? `x${text}` : text))
     const nameWidth = badge.machine?.name ? mark.gap + Math.min(paint.maxLabelWidth, labelWidth(badge.machine.name)) : 0
-    const compact = nameWidth > 0 && markRight - iconWidth - nameWidth < node.x + node.layout.headerHeight * 3
-    const width = iconWidth + (compact ? 0 : nameWidth)
+    // Share a narrow frame header with its title instead of dropping the destination.
+    const titleStart = node.x + (node.frame?.header?.x ?? 0) + node.layout.headerHeight
+    const availableName = Math.max(0, markRight - titleStart - iconWidth)
+    const width = iconWidth + Math.min(nameWidth, availableName * mark.machineNameShare)
     markRight -= width
     result.push({
       x: markRight, y: node.y + node.layout.headerHeight / 2 - mark.size / 2,
-      width, height: mark.size, badge, compact,
+      width, height: mark.size, badge, compact: false,
     })
     markRight -= paint.gap
   }

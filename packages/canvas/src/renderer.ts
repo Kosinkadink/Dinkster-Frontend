@@ -5234,7 +5234,7 @@ export class CanvasRenderer {
       if (title) {
         if (badge.icon !== undefined) paintToolboxIcon(ctx, badge.icon, x + mark.padding, y + (height - mark.iconSize) / 2, mark.iconSize, words)
         if (badge.machine) {
-          if (!entry.compact && badge.machine.name) ctx.fillText(badge.machine.name, x + mark.padding + mark.iconSize + mark.gap, textY, paint.maxLabelWidth)
+          if (badge.machine.name) ctx.fillText(badge.machine.name, x + mark.padding + mark.iconSize + mark.gap, textY, width - mark.size - mark.gap)
           ctx.beginPath()
           ctx.arc(x + mark.padding + mark.iconSize, y + (height + mark.iconSize) / 2, mark.padding, 0, Math.PI * 2)
           ctx.fillStyle = badge.machine.ready ? t.stateColors.done : t.colors.label
