@@ -809,6 +809,8 @@ export interface NodeViewState {
     }>>>
   }
   readonly collapsed?: boolean
+  /** Keep this node in place during layout. */
+  readonly pinned?: boolean
   /** Playback presentation only; absent preferences default to true. */
   readonly video?: { readonly loop: boolean; readonly muted: boolean; readonly autoplay: boolean }
   /** Chosen schema widget representation id per input/value key. */

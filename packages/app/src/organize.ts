@@ -4,23 +4,50 @@ import { nodeAdjacency, type GraphDef } from '@dinkster/core'
 /** Each connected section has its own columns, sized to the measured bodies. */
 export function organizedPositions(graph: GraphDef, scene: Scene, mode: 'clear' | 'compact' = 'clear'): Record<string, { x: number; y: number }> {
   const nodes = new Map(scene.nodes.filter((node) => node.source === undefined).map((node) => [node.id, node]))
-  const { forward, reverse } = nodeAdjacency(graph)
+  return organizeUnits(graph, scene, mode, nodes, (id) => id)
+}
+
+/** Contract rigid regions before ranking so their external wires still determine columns. */
+export function organizeUnits(graph: GraphDef, scene: Scene, mode: 'clear' | 'compact',
+  nodes: ReadonlyMap<string, { y: number; layout: { width: number; height: number } }>,
+  owner: (id: string) => string | undefined,
+) {
+  const adjacency = nodeAdjacency(graph)
+  const forward = new Map<string, Set<string>>(), reverse = new Map<string, Set<string>>()
+  for (const id of adjacency.forward.keys()) {
+    const unit = owner(id)
+    if (unit !== undefined && !forward.has(unit)) forward.set(unit, new Set())
+  }
+  for (const id of nodes.keys()) if (!forward.has(id)) forward.set(id, new Set())
+  for (const id of forward.keys()) reverse.set(id, new Set())
+  for (const [id, targets] of adjacency.forward) {
+    const a = owner(id)
+    if (a === undefined) continue
+    for (const target of targets) {
+      const b = owner(target)
+      if (b === undefined || a === b) continue
+      forward.get(a)!.add(b)
+      reverse.get(b)!.add(a)
+    }
+  }
   // Work back from sinks so a short branch sits next to its consumer, in socket order.
   const remaining = new Map([...forward].map(([id, consumers]) => [id, consumers.size]))
   const inputOrder = new Map<string, Map<string, number>>()
   const outgoing = new Map<string, { target: string; start: number; end: number }[]>()
   for (const { from, to, y1, y2, source } of scene.links) {
     if (source || from.kind !== 'port' || to.kind !== 'port') continue
-    const a = nodes.get(from.node), b = nodes.get(to.node)
+    const start = owner(from.node), end = owner(to.node)
+    if (start === undefined || end === undefined || start === end) continue
+    const a = nodes.get(start), b = nodes.get(end)
     if (!a || !b) continue
     if (mode === 'clear') {
-      const links = outgoing.get(from.node) ?? []
-      links.push({ target: to.node, start: y1 - a.y, end: y2 - b.y })
-      outgoing.set(from.node, links)
+      const links = outgoing.get(start) ?? []
+      links.push({ target: end, start: y1 - a.y, end: y2 - b.y })
+      outgoing.set(start, links)
     }
-    const order = inputOrder.get(to.node) ?? new Map<string, number>()
-    order.set(from.node, Math.min(order.get(from.node) ?? Infinity, y2))
-    inputOrder.set(to.node, order)
+    const order = inputOrder.get(end) ?? new Map<string, number>()
+    order.set(start, Math.min(order.get(start) ?? Infinity, y2))
+    inputOrder.set(end, order)
   }
   const rank = new Map<string, number>()
   const positions: Record<string, { x: number; y: number }> = Object.create(null)

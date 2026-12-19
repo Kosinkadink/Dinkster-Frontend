@@ -189,6 +189,56 @@ test('an API drop follows wiring; Organize changes an authored layout only on re
   await expect.poll(positions).toEqual(authored)
 })
 
+test('arrange keeps imported pins fixed and previews spacing without editing until Apply', async ({ page }) => {
+  await page.evaluate(async () => {
+    const { app, renderer, controller } = window.__dinksterTest!
+    await app.openDocument({ nodes: [
+      { id: 1, type: 'proof.text', pos: [120, 190], title: 'Start' },
+      { id: 2, type: 'proof.text', pos: [540, 320], title: 'Finish' },
+      { id: 3, type: 'proof.text', pos: [870, 150], title: 'Outside', flags: { pinned: true } },
+    ], links: [] }, 'Arrange')
+    await app.settleWorkflow(app.activeTab()!)
+    renderer!.setViewport({ x: 0, y: 0, scale: 1 })
+    controller!.setSelection(['n1', 'n2', 'n3'])
+  })
+  const positions = () => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.view.graphs.g0!.nodes)
+  const before = await positions()
+  const item = (id: string) => page.locator(`[data-item-id="core.arrange${id}"]`)
+  const canvas = page.getByTestId('graph-canvas')
+  await canvas.click({ position: { x: 180, y: 204 }, button: 'right' })
+  await item('').hover()
+  await expect(item('.distribute')).toHaveAttribute('aria-disabled', 'true')
+  await item('.align').hover()
+  await item('.top').click()
+  await expect.poll(async () => (await positions()).n2!.position!.y).toBe(190)
+  expect((await positions()).n3).toEqual(before.n3)
+  await page.keyboard.press('Control+z')
+  await expect.poll(positions).toEqual(before)
+  const preview = async () => {
+    const point = await page.evaluate(() => {
+      const renderer = window.__dinksterTest!.renderer!
+      const b = renderer.getToolboxLayout()!.buttons.find(({ button }) => button.id === 'core.arrange')!
+      const vp = renderer.getViewport()
+      return { x: (b.x + b.size / 2) * vp.scale + vp.x, y: (b.y + b.size / 2) * vp.scale + vp.y }
+    })
+    await canvas.click({ position: point })
+    await expect(item('.distribute')).toHaveAttribute('data-tooltip-label', 'Select at least 3 movable items.')
+    await item('.tidy').click()
+    await page.getByRole('slider', { name: 'Spacing' }).press('Home')
+    expect(await positions()).toEqual(before)
+  }
+  await preview()
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('dialog')).toBeHidden()
+  expect(await positions()).toEqual(before)
+  await preview()
+  await page.getByRole('button', { name: 'Apply', exact: true }).click()
+  await expect.poll(async () => (await positions()).n2!.position!.x).toBeLessThan(540)
+  expect((await positions()).n3).toEqual(before.n3)
+  await page.keyboard.press('Control+z')
+  await expect.poll(positions).toEqual(before)
+})
+
 test('closing the last workflow releases its editor and a workflow drop restores its Runs scope', async ({ page }) => {
   await openRailPanel(page, 'Runs')
   await chooseRunScope(page, 'workflow')

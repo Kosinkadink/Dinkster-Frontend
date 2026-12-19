@@ -979,6 +979,7 @@ export function linkDropPaletteGhost(
 export function toolboxMenuRequest(
   hit: ToolboxButtonRect,
   selectedNodeIds: readonly string[],
+  groupId?: string,
 ):
   | {
       readonly target: MenuTarget;
@@ -988,20 +989,16 @@ export function toolboxMenuRequest(
     }
   | undefined {
   const nodeId = selectedNodeIds[0];
-  const menuButton =
-    hit.button.id === "core.more" ||
-    hit.button.id === "core.color" ||
-    hit.button.id === "core.mode";
-  if (!menuButton || nodeId === undefined) return undefined;
+  const id = hit.button.id;
+  if (id !== "core.more" && id !== "core.arrange" && id !== "core.color" && id !== "core.mode") return undefined;
+  const target: MenuTarget | undefined = nodeId !== undefined ? { kind: "node", nodeId }
+    : id === "core.arrange" && groupId !== undefined ? { kind: "group", groupId } : undefined;
+  if (!target) return undefined;
   return {
-    target: { kind: "node", nodeId },
+    target,
     worldX: hit.x + hit.size / 2,
     worldY: hit.y + hit.size / 2,
-    ...(hit.button.id === "core.color"
-      ? { submenuId: "core.node.color" }
-      : hit.button.id === "core.mode"
-        ? { submenuId: "core.node.mode" }
-        : {}),
+    ...(id === "core.more" ? {} : { submenuId: id === "core.arrange" ? id : id.replace("core.", "core.node.") }),
   };
 }
 
