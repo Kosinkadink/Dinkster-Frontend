@@ -306,7 +306,7 @@ activate the dragged tab. Tabs use `touch-action: pan-y`: vertical native
 touch scrolling remains available while horizontal movement belongs to tab
 reordering instead of being canceled by a native horizontal pan.
 
-**Move to new window** in a workflow tab's right-click context menu moves the
+On Desktop, **Move to new window** in a workflow tab's context menu moves the
 live workflow into a separate window. The menu targets the right-clicked tab,
 opens from the keyboard via the context-menu key or Shift+F10 on the focused
 tab, and only a real tab opens it - right-clicks on the new-workflow button or
@@ -320,8 +320,10 @@ The primary window stops rendering an assigned workflow, while the child keeps
 its identity and offers **Move back to main window**. Both views dispatch to
 the same SharedWorker-owned document revision and observe shared edit, undo,
 redo, and execution state. The Electron host persists and restores native
-assignments; browser-only launchers coordinate ordinary pop-out windows over a
-same-origin channel.
+assignments. Browsers keep tab reordering and pane splits inside one editor.
+Dropping outside a valid target leaves the tab in place. Workflow and panel
+menus omit window moves, and opening the project again creates no link between
+the two tab strips.
 
 The strip has no vertical scroll axis. If enough tabs exceed the available
 width, horizontal overflow remains `auto`: wheel/trackpad/touch scrolling can
@@ -775,7 +777,7 @@ Placement vocabulary (`PanelPlacement`): `dock`, `rail`, `bottom`, `modal`,
 `floating`, `window`. The shell actuates `dock` (a tab in the left zone),
 `rail` (a tab in the right zone), `bottom` (a tab in the bottom zone), and
 `modal` (the root modal host, below), `floating` (a movable, resizable overlay),
-and `window` (a browser or Electron child window). A floating panel's header
+and `window` (an Electron child window). A floating panel's header
 keeps Dock as its one visible chrome button; right-clicking the header (or
 pressing the context-menu key or Shift+F10 on the focused Dock button) opens
 the shared styled context menu with Dock and, when the descriptor allows
@@ -960,9 +962,8 @@ dock AND the bottom panel, region independence, drag-resize bounds for all
 three regions, narrow sheet containment, reload persistence,
 status-bar/bottom-panel separation, the Ctrl+O shortcut, and the tab
 context menu: no Float or pop-out chrome buttons, right-click and Shift+F10
-menu opening, Float/Move-to-new-window entries, floating the panel, the
-floating header's context menu (Dock and Move-to-new-window entries, no
-pop-out button), and Escape focus restoration.
+menu opening, Float and Dock actions without browser window moves, and Escape
+focus restoration.
 `packages/app/test/shell-chrome.dom.test.tsx`
 pins the menu's per-tab targeting, placement legality, the tab-only
 trigger (panel bodies, trailing header actions, and all-tabs overflow

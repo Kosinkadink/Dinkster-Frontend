@@ -105,8 +105,8 @@ Electron persists every workspace window, native workflow windows, native
 panel windows, maximized state, and display-relative bounds under the desktop
 data directory. Restart restores that arrangement. Bounds from disconnected
 displays are moved into a visible work area. The browser-only `.bat` and `.sh`
-launchers use the same shared-document authority and support workflow and panel
-pop-outs through ordinary browser windows.
+launchers keep tabs, splits, and floating panels inside the editor. Separate
+browser opens have independent document sessions.
 
 Each window is bound to one project (see [projects.md](projects.md)).
 Additional workspace windows can open on any project and close independently;
