@@ -528,7 +528,8 @@ export type VideoNodePreview = NodePreview & {
   readonly videoInspection?: VideoInspection
   /** Resolve only while a player is mounted; distant canvas nodes need just their poster. */
   readonly videoSource?: {
-    load(signal: AbortSignal): ReturnType<typeof resolveVideoSource>
+    readonly edited?: boolean
+    load(signal: AbortSignal, onProgress: () => void, onFailure: () => void): ReturnType<typeof resolveVideoSource>
     fallback(signal: AbortSignal): ReturnType<typeof resolveVideoSource>
     poster?(signal: AbortSignal): Promise<Blob>
   }
@@ -536,10 +537,18 @@ export type VideoNodePreview = NodePreview & {
 export const videoInspectionOf = (preview: NodePreview): VideoInspection | undefined =>
   (preview as VideoNodePreview).videoInspection
 
-export function fileVideoSource(url: string, mime: string, fetchFn?: FetchLike, fragmented = false): NonNullable<VideoNodePreview['videoSource']> {
+export function editedVideoSource(url: string, fetchFn?: FetchLike): NonNullable<VideoNodePreview['videoSource']> {
   return {
-    load: (signal) => fragmented ? resolveFragmentedVideoSource(url, { fetchFn, signal }) : resolveVideoSource(url, mime, { fetchFn, signal }),
-    fallback: (signal) => fragmented ? resolveVideoSource(url, 'video/mp4', { fetchFn, signal }) : resolveVideoSource(assetRenditionUrl(url, 'video'), 'video/mp4', { fetchFn, signal }),
+    edited: true,
+    load: (signal, onProgress, onFailure) => resolveFragmentedVideoSource(url, { fetchFn, signal, onProgress, onFailure }),
+    fallback: (signal) => resolveVideoSource(url, 'video/mp4', { fetchFn, signal }),
+  }
+}
+
+export function fileVideoSource(url: string, mime: string, fetchFn?: FetchLike): NonNullable<VideoNodePreview['videoSource']> {
+  return {
+    load: (signal) => resolveVideoSource(url, mime, { fetchFn, signal }),
+    fallback: (signal) => resolveVideoSource(assetRenditionUrl(url, 'video'), 'video/mp4', { fetchFn, signal }),
     poster: async (signal) => (await fetchMediaBlob(assetRenditionUrl(url, 'thumbnail'), { fetchFn, signal })).blob,
   }
 }

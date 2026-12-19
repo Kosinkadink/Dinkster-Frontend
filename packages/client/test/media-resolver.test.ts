@@ -46,6 +46,7 @@ describe('MediaResolver', () => {
 
   it('plays a completed fragmented MP4 incrementally', async () => {
     let ended!: (reason?: EndOfStreamError) => void
+    let sourceBufferCodec: string | undefined
     const completed = new Promise<EndOfStreamError | undefined>((resolve) => { ended = resolve })
     class SourceBuffer extends EventTarget {
       appendBuffer(_chunk: BufferSource): void { queueMicrotask(() => this.dispatchEvent(new Event('updateend'))) }
@@ -54,7 +55,7 @@ describe('MediaResolver', () => {
       static isTypeSupported(type: string): boolean { return type === 'video/mp4; codecs="avc1.640028, mp4a.40.2"' }
       readyState: 'open' | 'ended' = 'open'
       constructor() { super(); queueMicrotask(() => this.dispatchEvent(new Event('sourceopen'))) }
-      addSourceBuffer(): SourceBuffer { return new SourceBuffer() }
+      addSourceBuffer(type: string): SourceBuffer { sourceBufferCodec = type; return new SourceBuffer() }
       endOfStream(reason?: EndOfStreamError): void { this.readyState = 'ended'; ended(reason) }
     }
     vi.stubGlobal('MediaSource', FragmentedMediaSource)
@@ -62,14 +63,64 @@ describe('MediaResolver', () => {
     const fetchFn = vi.fn(async (_url: string, init?: RequestInit) => {
       expect(new Headers(init?.headers).get('Accept')).toBe('video/mp4;profile=fragmented')
       return new Response(new ReadableStream<Uint8Array>({ start(controller) {
-        controller.enqueue(new Uint8Array([1, 2, 3])); controller.enqueue(new Uint8Array([0, 0, 0, 8, 0x66, 0x72, 0x65, 0x65])); controller.close()
+        controller.enqueue(new Uint8Array([0, 0, 0, 8, 0x66, 0x74, 0x79, 0x70]))
+        controller.enqueue(new Uint8Array([0, 0, 0, 0x14, 0x6d, 0x6f, 0x6f, 0x76, 0x61, 0x76, 0x63, 0x43, 1, 0x64, 0, 0x28, 0x6d, 0x70, 0x34, 0x61, 0x00]))
+        controller.enqueue(new Uint8Array([0, 0, 0, 8, 0x66, 0x72, 0x65, 0x65])); controller.close()
       } }), { headers: { 'Content-Type': 'video/mp4;profile=fragmented' } })
     })
     try {
-      const source = await resolveFragmentedVideoSource('/api/assets/edited/video?edits=x', { fetchFn })
+      const progress = vi.fn()
+      const source = await resolveFragmentedVideoSource('/api/assets/edited/video?edits=x', { fetchFn, onProgress: progress })
       expect(source).toMatchObject({ src: 'blob:fragmented', mime: 'video/mp4' })
       expect(await completed).toBeUndefined()
+      expect(sourceBufferCodec).toBe('video/mp4; codecs="avc1.640028, mp4a.40.2"')
+      expect(progress).toHaveBeenCalledTimes(4)
       source.dispose()
+    } finally { vi.unstubAllGlobals() }
+  })
+
+  it('omits AAC for a silent fragmented MP4 initialization segment', async () => {
+    let sourceBufferCodec: string | undefined
+    class SourceBuffer extends EventTarget {
+      appendBuffer(_chunk: BufferSource): void { queueMicrotask(() => this.dispatchEvent(new Event('updateend'))) }
+    }
+    class FragmentedMediaSource extends EventTarget {
+      static isTypeSupported(type: string): boolean { return type === 'video/mp4; codecs="avc1.640028"' }
+      readyState: 'open' | 'ended' = 'open'
+      constructor() { super(); queueMicrotask(() => this.dispatchEvent(new Event('sourceopen'))) }
+      addSourceBuffer(type: string): SourceBuffer { sourceBufferCodec = type; return new SourceBuffer() }
+      endOfStream(): void { this.readyState = 'ended' }
+    }
+    vi.stubGlobal('MediaSource', FragmentedMediaSource)
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:silent')
+    const fetchFn = vi.fn(async () => new Response(new ReadableStream<Uint8Array>({ start(controller) {
+      controller.enqueue(new Uint8Array([0, 0, 0, 0x14, 0x6d, 0x6f, 0x6f, 0x76, 0x61, 0x76, 0x63, 0x43, 1, 0x64, 0, 0x28, 0, 0, 0, 0]))
+      controller.enqueue(new Uint8Array([0, 0, 0, 8, 0x66, 0x72, 0x65, 0x65])); controller.close()
+    } }), { headers: { 'Content-Type': 'video/mp4;profile=fragmented' } }))
+    try {
+      const source = await resolveFragmentedVideoSource('/api/assets/edited/video?edits=x', { fetchFn })
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(sourceBufferCodec).toBe('video/mp4; codecs="avc1.640028"')
+      source.dispose()
+    } finally { vi.unstubAllGlobals() }
+  })
+
+  it('reuses an older server plain MP4 response without another request', async () => {
+    class FragmentedMediaSource {
+      static isTypeSupported(): boolean { return true }
+    }
+    vi.stubGlobal('MediaSource', FragmentedMediaSource)
+    const create = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:plain')
+    const fetchFn = vi.fn(async () => new Response(new Uint8Array([1, 2, 3]), { headers: { 'Content-Type': 'video/mp4' } }))
+    const controller = new AbortController()
+    try {
+      const source = await resolveFragmentedVideoSource('/api/assets/edited/video?edits=x', { fetchFn, signal: controller.signal })
+      expect(source).toMatchObject({ src: 'blob:plain', mime: 'video/mp4' })
+      expect(fetchFn).toHaveBeenCalledOnce()
+      expect(await (create.mock.calls[0]![0] as Blob).arrayBuffer()).toEqual(new Uint8Array([1, 2, 3]).buffer)
+      source.dispose()
+      controller.abort()
+      expect(fetchFn).toHaveBeenCalledOnce()
     } finally { vi.unstubAllGlobals() }
   })
 
