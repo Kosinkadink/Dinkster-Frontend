@@ -18,6 +18,7 @@ import type { LucideIcon } from "lucide-solid";
 import { RotateCcw, ZoomIn, ZoomOut } from "lucide-solid";
 import AppWindow from "lucide-solid/icons/app-window";
 import Bookmark from "lucide-solid/icons/bookmark";
+import Check from "lucide-solid/icons/check";
 import ChevronDown from "lucide-solid/icons/chevron-down";
 import Focus from "lucide-solid/icons/focus";
 import Frame from "lucide-solid/icons/frame";
@@ -323,7 +324,11 @@ export function CanvasViewControls(props: {
             <Icon icon={appActive() ? AppWindow : Workflow} />
           </ProductButton>
           <Show when={props.viewMenuOpen}>
-            <div class="lens-menu" role="menu" data-testid="view-menu">
+            <div
+              class="lens-menu lens-choice-menu"
+              role="menu"
+              data-testid="view-menu"
+            >
               <div class="lens-menu-heading">
                 {message("canvas.viewControls.heading.views")}
               </div>
@@ -334,6 +339,11 @@ export function CanvasViewControls(props: {
                 onClick={() => props.onSelectView(GRAPH_EDITOR_KIND)}
               >
                 <strong>{message("canvas.viewControls.active.graph")}</strong>
+                <span class="menu-check" aria-hidden="true">
+                  <Show when={props.activeView === GRAPH_EDITOR_KIND}>
+                    <Check class="dinkster-canvas-list-check" />
+                  </Show>
+                </span>
               </ProductButton>
               <Show when={props.appViewEnabled}>
                 <ProductButton
@@ -343,6 +353,11 @@ export function CanvasViewControls(props: {
                   onClick={() => props.onSelectView(APP_EDITOR_KIND)}
                 >
                   <strong>{message("canvas.viewControls.view.app")}</strong>
+                  <span class="menu-check" aria-hidden="true">
+                    <Show when={appActive()}>
+                      <Check class="dinkster-canvas-list-check" />
+                    </Show>
+                  </span>
                 </ProductButton>
               </Show>
             </div>
@@ -398,6 +413,11 @@ export function CanvasViewControls(props: {
                       </span>
                     )}
                   </Show>
+                  <span class="menu-check" aria-hidden="true">
+                    <Show when={props.activeLens.id === lens.id}>
+                      <Check class="dinkster-canvas-list-check" />
+                    </Show>
+                  </span>
                 </ProductButton>
               )}
             </For>

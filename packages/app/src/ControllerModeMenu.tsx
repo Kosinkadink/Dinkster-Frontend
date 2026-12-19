@@ -3,7 +3,6 @@ import Check from 'lucide-solid/icons/check'
 import { CanvasSeedModeIcon, ProductScrollbar } from '@dinkster/ui'
 import type { ControllerMode, Diagnostic } from '@dinkster/core'
 import { ProductButton } from './ProductControls.js'
-import { Icon } from './Icon.js'
 import { ProductNotice } from './ProductForm.js'
 import { useAppMessage } from './locale.js'
 
@@ -31,7 +30,7 @@ export function ControllerModeMenu(props: {
       data-testid={`seed-controller-${option.mode}`} disabled={props.pending} onClick={() => props.onMode(option.mode)}>
       <CanvasSeedModeIcon mode={option.mode} choice={props.choice} />
       <span class="dinkster-menu-item-label">{option.label}</span>
-      <Show when={props.mode === option.mode}><span class="seed-controller-check"><Icon icon={Check} /></span></Show>
+      <span class="menu-check" aria-hidden="true"><Show when={props.mode === option.mode}><Check class="dinkster-canvas-list-check" /></Show></span>
     </ProductButton>}</For>
     <Show when={props.refusal} keyed>{(refusal) => <ProductNotice tone="error" testId="controller-refusal">
       <strong>{refusal.code}</strong>: {refusal.message}

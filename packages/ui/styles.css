@@ -1206,12 +1206,9 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-menu-row:hover { background: var(--dinkster-interaction-hover); }
 .dinkster-menu-row > .dinkster-menu-item:not(:focus-visible):hover { background: transparent; }
 .dinkster-menu-row > .dinkster-menu-item:first-child { flex: 1; min-width: 0; }
-/* An empty check column keeps ordinary labels level with checkable labels. */
-.dinkster-menu:has([aria-checked]) .dinkster-menu-item:not([aria-checked]):not(:has(> .dinkster-icon))::before { flex: none; width: var(--dinkster-icon-size); content: ''; }
 .dinkster-menu[data-project] .dinkster-menu-note { padding-inline-start: calc(var(--dinkster-space-8) * 2 + var(--dinkster-icon-size)); }
 .dinkster-menu-row-action { flex: none; justify-content: center; width: var(--dinkster-menu-row-height); padding: 0; color: var(--dinkster-text-secondary); opacity: 0; }
 .dinkster-menu-row:is(:hover, :focus-within) > .dinkster-menu-row-action { opacity: 1; }
-.dinkster-menu-item[aria-checked='false'] > .dinkster-icon { visibility: hidden; }
 .dinkster-attention { display: inline-flex; flex: none; align-items: center; justify-content: center; box-sizing: border-box; min-width: var(--dinkster-space-16); height: var(--dinkster-space-16); padding-inline: var(--dinkster-space-4); border: var(--dinkster-border-width) solid var(--dinkster-border-subtle); border-radius: var(--dinkster-radius-capsule); background: var(--dinkster-surface-raised); color: var(--dinkster-text-primary); font-size: var(--dinkster-type-metadata-size); font-weight: var(--dinkster-weight-bold); line-height: 1; }
 .dinkster-attention[data-tone='info'] { border-color: var(--dinkster-info-border); background: var(--dinkster-info-background); color: var(--dinkster-info-foreground); }
 .dinkster-attention[data-tone='warning'] { border-color: var(--dinkster-warning-border); background: var(--dinkster-warning-background); color: var(--dinkster-warning-foreground); }
@@ -2330,7 +2327,7 @@ button.dinkster-row-main { cursor: pointer; }
 .menu-item { display: flex; align-items: center; gap: var(--dinkster-space-8); padding: var(--dinkster-space-4) var(--dinkster-space-12); color: var(--dinkster-text-primary); cursor: pointer; user-select: none; }
 .menu-item:is(.active, [data-active]) { color: var(--dinkster-text-on-selected); background: var(--dinkster-surface-selected); }
 .menu-item:is(.disabled, [data-disabled]) { color: var(--dinkster-text-disabled); cursor: default; }
-.menu-label { white-space: nowrap; }
+.menu-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .menu-description { display: block; color: var(--dinkster-text-secondary); font-size: var(--dinkster-type-metadata-size); line-height: var(--dinkster-type-metadata-line); white-space: normal; }
 .menu-item.active .menu-description { color: inherit; }
 .menu-icon { display: inline-flex; width: 14px; height: 14px; flex: none; color: var(--dinkster-text-secondary); }
@@ -2340,9 +2337,7 @@ button.dinkster-row-main { cursor: pointer; }
 .menu-item:is(.disabled, [data-disabled]) .menu-hint { color: var(--dinkster-text-disabled); }
 .menu-submenu-caret { width: 0; height: 0; margin-left: auto; border-top: 4px solid transparent; border-bottom: 4px solid transparent; border-left: 5px solid currentColor; }
 .menu-hint + .menu-submenu-caret, .menu-shortcut + .menu-submenu-caret { margin-left: var(--dinkster-space-4); }
-.menu-check { display: inline-flex; align-items: center; justify-content: center; width: 6px; height: 6px; flex: none; }
-.menu-item:is(.checked, [data-checked]) .menu-check { color: var(--dinkster-accent-border); }
-.menu-check > svg { flex: none; width: var(--dinkster-space-12); height: var(--dinkster-space-12); }
+.menu-check { display: inline-flex; align-items: center; justify-content: center; width: var(--dinkster-space-12); height: var(--dinkster-space-12); margin-left: auto; flex: none; }
 .menu-separator { height: 1px; margin: var(--dinkster-space-4) var(--dinkster-space-12); background: var(--dinkster-border-subtle); }
 /* A gallery frame holding one open context menu. */
 .dinkster-context-menu-stage { width: 280px; height: 320px; }
@@ -2419,7 +2414,6 @@ button.dinkster-row-main { cursor: pointer; }
 .lens-menu button { flex-direction: column; align-items: flex-start; }
 .lens-menu small { color: var(--dinkster-text-muted); }
 .lens-choice-menu button { flex-direction: row; justify-content: flex-start; align-items: center; gap: var(--dinkster-space-8); }
-.lens-choice-menu button[aria-checked='true'] { background: var(--dinkster-interaction-pressed); }
 .lens-choice-menu button > svg { width: 15px; height: 15px; flex: none; color: var(--dinkster-text-muted); }
 .lens-menu-heading { margin-top: 5px; padding: 7px; color: var(--dinkster-text-disabled); border-top: 1px solid var(--dinkster-border-subtle); font-size: var(--dinkster-type-metadata-size); text-transform: uppercase; }
 .lens-menu > .lens-menu-heading:first-child { margin-top: 0; border-top: 0; }

@@ -240,7 +240,6 @@
   outline: none;
   background: var(--dinkster-interaction-hover);
 }
-.seed-controller-check { display: inline-flex; margin-left: auto; }
 
 .widget-editor-header {
   display: flex;
