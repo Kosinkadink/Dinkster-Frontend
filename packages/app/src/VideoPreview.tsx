@@ -46,6 +46,7 @@ export function VideoPreview(props: {
   let presentationRequest: number | undefined
   let focused = false
   let frameRequest: AbortController | undefined
+  let queuedSteps = 0
   let scrubTimer: ReturnType<typeof setTimeout> | undefined
   let queuedScrub: (() => void) | undefined
   let thumbsRequest: AbortController | undefined
@@ -229,6 +230,7 @@ export function VideoPreview(props: {
     clearTimeout(scrubTimer)
     scrubTimer = undefined
     queuedScrub = undefined
+    queuedSteps = 0
     frameRequest?.abort()
     frameRequest = undefined
     setFramePending(false)
@@ -423,14 +425,18 @@ export function VideoPreview(props: {
     if (edited()) {
       if (typeof selector !== 'string' || delta) setPlaying(false)
       setBuffering(sourceRequest !== undefined && typeof selector === 'string' && !delta)
-      setShownFrame(undefined)
     }
     setInspecting(true)
     video?.pause()
-    clearFrame()
-    setColor(playbackColor())
+    queuedSteps = 0
+    // Only a native seek can replace the still during a drag. Otherwise keep it until the next PNG arrives.
+    if (video && !edited() && typeof selector === 'string' && !delta && video.readyState >= 2) {
+      clearFrame()
+      setColor(playbackColor())
+    }
     if (typeof selector === 'string') {
       const time = Number(selector.slice(0, -1))
+      if (!delta) setShownFrame(undefined)
       setPosition(time)
       if (video && !edited()) video.currentTime = Number.isFinite(video.duration) ? Math.min(time, video.duration) : time
       const fps = localFps()
@@ -449,7 +455,7 @@ export function VideoPreview(props: {
         scrubTimer = undefined
         settle()
         flushScrub()
-      }, 120)
+      }, 40)
     } else void requestFrame(source, selector, delta)
   }
   const requestFrame = async (source: VideoInspection, selector: number | `${number}s`, delta: number): Promise<void> => {
@@ -460,11 +466,15 @@ export function VideoPreview(props: {
     try {
       let result = await source.request('frame', { frame: selector, signal: controller.signal })
       if (obsolete()) return
-      if (delta !== 0 && result.available && result.frameIndex !== undefined) {
-        const next = Math.max(0, Math.min(result.frameIndex + delta, lastFrame()))
-        if (next !== result.frameIndex) result = await source.request('frame', { frame: next, signal: controller.signal })
+      // Coalesce extra presses against the decoded index, including during the opening read.
+      while ((delta || queuedSteps) && result.available && result.frameIndex !== undefined) {
+        const next = Math.max(0, Math.min(result.frameIndex + delta + queuedSteps, lastFrame()))
+        delta = queuedSteps = 0
+        if (next === result.frameIndex) break
+        selector = next
+        result = await source.request('frame', { frame: next, signal: controller.signal })
+        if (obsolete()) return
       }
-      if (obsolete()) return
       if (!result.available || result.mime !== 'image/png' || result.frameIndex === undefined || result.frameTime === undefined) {
         setError('frame')
         return
@@ -475,7 +485,7 @@ export function VideoPreview(props: {
       setShownFrame(result.frameIndex)
       const time = Math.max(0, result.frameTime)
       presentedTime = time
-      if (!edited() || typeof selector === 'number' || delta) setPosition(time)
+      if (!edited() || typeof selector === 'number') setPosition(time)
       if (video && !edited()) video.currentTime = time
       if (edited()) settle()
       setColor(result.colorTransform)
@@ -491,7 +501,14 @@ export function VideoPreview(props: {
     }
   }
   const step = (delta: number): void => {
-    if (unavailable() || !canStep()) return
+    if (unavailable() || !stepAvailable()) return
+    if (framePending()) {
+      queuedSteps += delta
+      setInspecting(true)
+      pause()
+      setBuffering(false)
+      return
+    }
     const fps = localFps()
     if (fps !== undefined) {
       const current = inspecting() ? shownFrame() ?? frameAt(position(), fps) : frameAt(video?.currentTime ?? position(), fps)
@@ -510,7 +527,8 @@ export function VideoPreview(props: {
     if (current === undefined) {
       const time = presentedTime ?? video?.currentTime ?? position()
       if (delta < 0 ? time <= 0 : total() > 0 && time >= total()) return
-      seek(`${time}s`, delta)
+      if (time === 0 && onDemand()) seek(Math.min(1, lastFrame()))
+      else seek(`${time}s`, delta)
     } else {
       const index = Math.max(0, Math.min(current + delta, lastFrame()))
       if (index !== current) seek(index)
@@ -701,7 +719,7 @@ export function VideoPreview(props: {
           <ProductNotice tone="info">{message('videoPreview.stillFrame')}</ProductNotice>
         </Show>
       </Show>}>
-      <div class="video-preview-picture" data-seeking={edited() && inspecting() && framePending()}>
+      <div class="video-preview-picture">
           <Show when={onDemand() && !edited() && !src() && !frame()}>
             <ProductImage place="viewer" src={undefined} image={props.media.image} alt={props.ariaLabel ?? message('videoPreview.preview')} />
           </Show>
@@ -743,7 +761,7 @@ export function VideoPreview(props: {
             }, onTimeUpdate: sync, onPlay: sync, onPause: sync }}
             onError={failPlayback} />
         <Show when={frame()}>{(url) => <span class="video-preview-frame"><ProductImage place="viewer" loading="eager" draggable src={url()} alt={message('videoPreview.frameImage', { frame: indexedFrame() ?? 0 })} onError={() => { releaseFrame(); setError('frame') }} /></span>}</Show>
-        <Show when={buffering() || (edited() && framePending() && !frame())}><span class="video-preview-buffering" role="status">{message('videoPreview.loading')}</span></Show>
+        <Show when={buffering() || framePending()}><span class="video-preview-buffering" role="status">{message('videoPreview.loading')}</span></Show>
         <Show when={hovering() && thumbs()}>{(url) => <div class="video-preview-thumbs"><ProductImage place="viewer" loading="eager" draggable src={url()} alt={message('videoPreview.thumbnails', { count: inspection()?.thumbnailCount ?? 0 })} onError={releaseThumbs} /><Show when={thumbColor()}>{(label) => <span>{message('videoPreview.thumbnailColor', { transform: label() })}</span>}</Show></div>}</Show>
       </div>
       <div class="video-preview-controls">

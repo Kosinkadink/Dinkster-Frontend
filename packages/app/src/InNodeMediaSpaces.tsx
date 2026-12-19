@@ -65,7 +65,8 @@ function EditorVideoControls(props: { transport: VideoTransport; timingKnown: bo
     <Show when={props.scrub}><ProductSlider ariaLabel={message('videoPreview.position')} min={0} max={props.duration}
       step={0.01} value={video.position()} disabled={!available()} onInput={video.scrubTime} onCommit={video.seekTime} /></Show>
     <VideoControls playing={video.playing()} disabled={!available()}
-      time={`${formatMediaClock(video.position(), props.duration)} / ${formatMediaClock(props.duration, props.duration)}`}
+      time={video.pending() ? <span role="status">{message('videoPreview.loading')}</span>
+        : `${formatMediaClock(video.position(), props.duration)} / ${formatMediaClock(props.duration, props.duration)}`}
       onPlayPause={() => { if (video.playing()) video.pause(); else void video.play().catch(() => {}) }}
       step={{ ready: available(), timingKnown: props.timingKnown, previousDisabled: !available() || video.atFirst(),
         nextDisabled: !available() || video.atLast(), onStep: video.step }}
@@ -227,7 +228,8 @@ export function TrimSpace(props: MediaSpaceProps) {
   }
   const format = (value: number) => frames() ? message('inNodeTrim.frames', { value: Math.round(value) }) : message('inNodeTrim.seconds', { value: value.toFixed(2) })
   const unit = createMemo(() => props.choice('unit'))
-  createEffect(() => { props.source; unit(); setDraft(undefined); setReleased(undefined); setFailed(false); setThumbnails([]) })
+  createEffect(() => { props.source; unit(); setDraft(undefined); setReleased(undefined); setFailed(false) })
+  createEffect(() => { props.source; setThumbnails([]) })
   const keptCount = () => video.source()?.inspection?.canSelectFrame ? video.transport.rangeFrameCount()
     : frames() && props.source?.inspection?.frameCountKind === 'exact' ? Math.round(to() - from()) : undefined
   const note = () => {
@@ -278,7 +280,7 @@ export function TrimSpace(props: MediaSpaceProps) {
         }} />
       <Show when={props.source?.video}><EditorVideoControls transport={video.transport}
         timingKnown={props.source?.inspection?.canSelectFrame ?? Boolean(props.source?.sourceFps && props.source?.media.fps)}
-        duration={props.source?.duration ?? 0} scrub /></Show>
+        duration={props.source?.duration ?? 0} /></Show>
       <CanvasMediaSummary incoming={total() === undefined || frames() && props.source?.inspection?.frameCountKind !== 'exact'
         ? '' : message('inNodeTrim.incoming', { value: format(total()!) })} kept={note()} />
     </Show></CanvasEditorControls>

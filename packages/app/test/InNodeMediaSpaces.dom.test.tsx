@@ -175,7 +175,8 @@ it('previews both outward trim edges natively and restores committed bounds on c
   dispose = render(() => <TrimSpace source={{ ...source, video: true, src: '/source.mp4', duration: 2, count: 48, inspection }}
     field={(part) => part === 'start_time' ? 0.25 : 1.25} choice={() => 'time'} fixed={() => false}
     commit={() => { commits++ }} />, element)
-  const position = () => Number(element.querySelector('[aria-label="Video position"]')!.getAttribute('aria-valuenow'))
+  expect(element.querySelector('[aria-label="Video position"]')).toBeNull()
+  const position = () => Number(element.querySelector('.dinkster-trim-ruler')!.getAttribute('aria-valuenow'))
   await vi.waitFor(() => expect(position()).toBe(0.25))
   for (const [handle, origin, target, expected] of [['end', 750, 900, 1.75], ['start', 125, 50, 0.0833333333]] as const) {
     const before = reads
