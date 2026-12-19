@@ -52,7 +52,7 @@ async function installExecution(page: Page): Promise<void> {
     await window.__dinksterTest!.app.openDocument({
       format: 'dinkster-workflow', formatVersion: 1, lineage: 'output-preview-proof', root: 'g0',
       graphs: { g0: { id: 'g0', name: 'root', nodes: { save: { id: 'save', type: 'OutputPreviewProof', values: {} } }, links: {}, nets: {}, reroutes: {}, nextOrdinal: 2 } },
-      view: { graphs: { g0: { nodes: { save: { position: { x: 150, y: 100 }, size: { width: 520, height: 420 } } } } } },
+      view: { graphs: { g0: { nodes: { save: { position: { x: 150, y: 100 }, size: { width: 520, height: 420 }, previewFolded: false } } } } },
     } as never, 'Output Preview Proof')
     const app = window.__dinksterTest!.app
     const compiled = app.compileTab(app.activeTab()!)
