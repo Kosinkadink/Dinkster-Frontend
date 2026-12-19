@@ -42,7 +42,7 @@ const editor = (id: string, widgetType: string, options: Record<string, unknown>
 const picture = (widgetType: string, options: Record<string, unknown> = {}): EditorSpec => ({ kind: 'editor', id: 'picture', widget: { widgetType, options: { unfolded: true, ...options } } })
 const output = (id: string, type = id): OutputSpec => ({ kind: 'output', id, type: concrete(type) })
 const schema = (type: string, body: readonly BodyRow[]): NodeSchema =>
-  ({ type, displayName: type, category: 'gallery', source: 'v3', isOutputNode: false, body })
+  ({ type, displayName: type, category: 'gallery', source: 'v3', isOutputNode: false, previewSection: false, body })
 
 /** The nodes of the page, declared as their packs declare them. */
 /** The width the app gives these nodes, so each card shows what the app shows. */

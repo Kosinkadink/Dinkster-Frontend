@@ -15,6 +15,7 @@ import {
   registryWidgetMeasure,
 } from '@dinkster/canvas'
 import { sceneOf, type Graph } from '../../canvas/gallery/switch-primitive.js'
+import { staticDiagram } from './static-diagram.js'
 import { ProductButton, ProductScrollbar } from '../src/index.js'
 
 const image = { kind: 'concrete' as const, name: 'IMAGE' }
@@ -140,7 +141,7 @@ function FrameExample(props: { id: Example; registry: WidgetRegistry; theme: 'da
     const renderer = new CanvasRenderer(canvas, tokens, createRegistryPainter(props.registry))
     renderer.setReducedMotion(true)
     renderer.setViewport({ x: 0, y: 0, scale: 0.9 })
-    renderer.setScene(scene)
+    renderer.setScene(staticDiagram(scene))
     const marks = [subgraphBadge(1), { id: 'gallery.close', glyph: 'Close', icon: 'panel-top-close' as const,
       placement: 'title' as const, color: tokens.colors.label }]
     renderer.setBadges(open ? { frame: marks, 'closed-comparison': [subgraphBadge(1)],

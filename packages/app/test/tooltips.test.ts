@@ -235,6 +235,21 @@ describe('canvas tooltip provider', () => {
     ])
   })
 
+  it('distinguishes a picker accepting named choices from its selected value and the loaded output', () => {
+    const type = { kind: 'union', names: ['COMBO', 'ASSET'] }
+    const row = { kind: 'widget', inputId: 'source', label: 'Decoder', spec: { selection: true } }
+    const hit = { node: { ...node, layout: { rows: [row] } }, type, pin: { label: row.label, widgetBacked: true } }
+    const hover = (target: unknown) => resolveCanvasTooltip(target, { detailed: false })
+    expect(hover({ kind: 'pin', hit: { ...hit, direction: 'in', portId: 'source' } })).toEqual({
+      title: 'Decoder input: file or named choice', lines: ['COMBO or ASSET'],
+    })
+    expect(hover({ kind: 'widgetTap', hit: { ...hit, input: 'source' } })).toEqual({
+      title: 'Decoder picker: selected file or named choice', lines: ['COMBO or ASSET'],
+    })
+    expect(hover({ kind: 'pin', hit: { ...hit, direction: 'out', portId: 'VAE', pin: { label: 'vae' }, type: { kind: 'concrete', name: 'VAE' } } }))
+      .toEqual({ title: 'vae', lines: ['VAE'] })
+  })
+
   it('renders a widget tap hover target as an output tooltip with its widget label and input-id fallback', () => {
     const target = {
       kind: 'widgetTap',

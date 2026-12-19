@@ -329,13 +329,12 @@ export function minimizeArrowRect(node: SceneNode): { x: number; y: number; widt
 
 /**
  * True when the point is on the caption row that folds a node's preview or
- * text result. A caption with nothing to open (no picture yet, loading,
- * failed) is ordinary node body.
+ * text result. A capable node can set its preference before a result arrives.
  */
 export function previewCaptionAt(node: SceneNode, wx: number, wy: number): boolean {
   const l = node.layout
   const region = l.preview !== undefined
-    ? l.preview.compact !== true || l.preview.folded === true ? l.preview : undefined
+    ? node.previewCapable || l.preview.compact !== true || l.preview.folded === true ? l.preview : undefined
     : l.textOutput
   if (region === undefined) return false
   const x = node.x + region.x

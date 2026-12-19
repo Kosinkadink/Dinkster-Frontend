@@ -11023,6 +11023,7 @@ export function CanvasHost(props: {
         if (
           node.frame !== undefined ||
           node.layout.minimized === true ||
+          node.previewFolded === true ||
           node.layout.previewHeight !== undefined ||
           preview?.status !== undefined ||
           (preview?.width ?? 0) <= 0 ||
@@ -11033,9 +11034,8 @@ export function CanvasHost(props: {
           )
         )
           continue;
-        const { previewFolded: _folded, ...open } = node;
         const measured = renderer.sceneWithBodyRegions(
-          { ...scene, nodes: [open] },
+          { ...scene, nodes: [node] },
           previews,
           nodeOutputTexts,
         ).nodes[0]!;
@@ -11533,9 +11533,7 @@ export function CanvasHost(props: {
         backendsTick();
         const blockedReason = props.app.engineOffReason(tab, message);
         const scopes =
-          blockedReason === undefined
-            ? props.app.compilePreviews.previewSelectionExecutionScopes(tab, sel)
-            : undefined;
+          props.app.compilePreviews.previewSelectionExecutionScopes(tab, sel);
         rows.push(
           partialExecutionButtons(
             blockedReason !== undefined
@@ -11559,6 +11557,7 @@ export function CanvasHost(props: {
                       ? { fromOnwards: scopes.fromOnwardsReason }
                       : {}),
                   },
+            scopes?.between !== undefined,
           ).map(toolboxButton),
         );
       }
@@ -11651,9 +11650,7 @@ export function CanvasHost(props: {
         }),
       ]);
       renderer.setToolbox(rows);
-      refreshToolboxScopeHighlight();
-      if (hoveredToolboxButtonId !== undefined)
-        untrack(() => controller.refreshHover());
+      untrack(() => controller.refreshHover());
     });
 
     // -- widget editor overlay ----------------------------------------------

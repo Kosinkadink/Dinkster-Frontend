@@ -2715,8 +2715,8 @@ function decodeOutputRepresents(raw: unknown): OutputRepresents | undefined {
   if (typeof input !== 'string' || input === '') {
     throw new Error('output.represents.input must be a non-empty string')
   }
-  const rendition = represents['rendition']
-  if (typeof rendition !== 'string' || rendition === '') {
+  const rendition = wireFormulated<string>(represents['rendition'], 'output.represents.rendition', 'string')
+  if (rendition === '') {
     throw new Error('output.represents.rendition must be a non-empty string')
   }
   const applies = represents['applies'] === undefined ? undefined : decodeApplies(represents['applies'], 'output.represents.applies')
