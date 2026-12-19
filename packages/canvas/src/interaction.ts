@@ -40,7 +40,7 @@
  * - double-click on empty canvas: host.onOpenPalette
  * - right-click: select the item under the cursor (preserving an existing
  *   multi-selection that contains it), then host.onContextMenu
- * - wheel: configured cursor-anchored zoom or two-axis pan
+ * - wheel: scroll overflowing text, otherwise cursor-anchored zoom or two-axis pan
  */
 
 import {
@@ -1888,6 +1888,7 @@ type Gesture =
   | { readonly kind: 'growth'; readonly hit: Extract<Hit, { kind: 'growth' }>; moved: boolean }
   /** A member dragged by its grip; `index` is where a release puts it in the stored order. */
   | { readonly kind: 'grip'; readonly hit: Extract<Hit, { kind: 'grip' }>; moved: boolean; index?: number | undefined }
+  | { readonly kind: 'text-scroll'; readonly move: (worldY: number) => void }
   | {
       /** Dragging a text box's bottom edge: its height follows the pointer by the pixel. */
       readonly kind: 'text-box-lines'
@@ -2465,6 +2466,7 @@ export class InteractionController {
       ...options,
       scale: this.renderer.getViewport().scale,
       detailLevel: this.renderer.getDetailLevel(),
+      textScrollbarWidth: (id, key) => this.renderer.textBoxScroll(id, key)?.gutter ?? 0,
       ...(this.renderer.getLensCapabilities?.().widgetRowAffordance === undefined ? {} : {
         widgetContentWidth: (node, row) => this.renderer.widgetContentWidth(node, row),
       }),
@@ -3084,9 +3086,11 @@ export class InteractionController {
             ? { kind: 'marquee', startWX: w.x, startWY: w.y, additive: e.shiftKey, moved: false }
             : { kind: 'pan', lastX: e.clientX, lastY: e.clientY, moved: false, keepSelection: e.shiftKey }
         return
-      case 'widget':
-        this.gesture = { kind: 'widget', hit, moved: false }
+      case 'widget': {
+        const move = hit.row.viewId === 'core.text' && this.renderer.textBoxScroll(hit.node.id, hit.row.valueKey)?.drag(w.x, w.y)
+        this.gesture = move ? { kind: 'text-scroll', move } : { kind: 'widget', hit, moved: false }
         return
+      }
       case 'text-box-edge': {
         const lines = visibleTextBoxLines(hit.row, this.renderer.getDesignTokens())
         this.gesture = {
@@ -5227,6 +5231,9 @@ export class InteractionController {
         })
         return
       }
+      case 'text-scroll':
+        g.move(this.renderer.toWorld(sx, sy).y)
+        return
       case 'text-box-lines': {
         if (!passed && !g.moved) return
         g.moved = true
@@ -5749,6 +5756,9 @@ export class InteractionController {
         })
         return
       }
+      case 'text-scroll':
+        g.move(w.y)
+        return
       case 'text-box-lines':
         if (g.moved) {
           this.textBoxFit = undefined
@@ -7182,6 +7192,13 @@ export class InteractionController {
     if (this.gesture.kind !== 'idle' && this.activePointerType === 'mouse' && e.buttons === 0)
       this.recoverMissedRelease('wheel-buttons0')
     const { sx, sy } = this.toScreen(e)
+    const w = this.renderer.toWorld(sx, sy)
+    if (!e.ctrlKey && e.deltaY !== 0 && this.gesture.kind === 'idle' && this.renderer.hasTextScrollAt(w.x, w.y)) {
+      const scene = this.renderer.getScene()
+      const hit = hitTest(scene, w.x, w.y, this.hitOptions({ pinRevealed: this.pinRevealed(scene) }))
+      const scroll = hit.kind === 'widget' && hit.row.viewId === 'core.text' && this.renderer.textBoxScroll(hit.node.id, hit.row.valueKey)
+      if (scroll && scroll.contains(w.x, w.y)) return scroll.wheel(e, this.renderer.getDesignTokens(), this.renderer.getViewport().scale)
+    }
     const mode = this.host.wheelNavigationMode?.() ?? 'zoom'
     const input = {
       screenX: sx,

@@ -207,17 +207,19 @@ const ScalarImplementation: Component<WidgetEditorImplementationProps> = (props)
       })
     }
     createEffect(on(() => host.viewport(), align, { defer: true }))
-    // The canvas paints a box from its first line, so the box opens there, with
-    // the cursor where a click landed; focusing would scroll to the cursor.
+    // Hit-test the caret against the same lines that were visible on canvas.
     const placeCaret = (element: HTMLTextAreaElement): void => {
+      const top = (ed.textScroll?.top ?? 0) * scale()
+      element.scrollTop = top
       if (ed.caret !== undefined) {
         const at = document.caretPositionFromPoint?.(ed.caret.x, ed.caret.y)
         const offset = at?.offsetNode === element ? at.offset : 0
         element.setSelectionRange(offset, offset)
       }
       element.focus({ preventScroll: true })
-      element.scrollTop = 0
+      element.scrollTop = top
     }
+    onCleanup(() => ed.textScroll?.set(field.scrollTop / scale()))
     const CommitError = (message: { text: string }) => {
       let surface!: HTMLElement
       const place = (): void => {

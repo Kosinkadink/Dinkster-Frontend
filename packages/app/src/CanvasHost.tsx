@@ -12025,7 +12025,10 @@ export function CanvasHost(props: {
           ? {}
           : { caret }),
         ...(hit.row.viewId === "core.text" && !inRow
-          ? { rowInsetY: fieldInsetY }
+          ? {
+              rowInsetY: fieldInsetY,
+              textScroll: renderer.textBoxScroll(nodeId, rowValueKey),
+            }
           : {}),
         ...(inRow
           ? {

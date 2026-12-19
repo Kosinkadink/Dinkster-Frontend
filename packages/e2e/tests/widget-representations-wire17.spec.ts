@@ -364,7 +364,7 @@ test('multiline preview expands with node height while representation, editor, a
   expect(JSON.stringify(graph)).not.toContain('multiline')
 })
 
-test('in-node multiline editor tracks camera and keeps commit, cancel, and blur semantics exact', async ({ page }) => {
+async function openLongText(page: Page): Promise<void> {
   const value = Array.from({ length: 14 }, (_, index) => `editor line ${index + 1}`).join('\n')
   await page.evaluate((text) => {
     const test = window.__dinksterTest!
@@ -382,6 +382,39 @@ test('in-node multiline editor tracks camera and keeps commit, cancel, and blur 
     const node = window.__dinksterTest!.renderer!.getScene().nodes.find((candidate) => candidate.id === 'clip')
     return node?.node.values.value === value && node.layout.rows.some((row) => row.kind === 'widget' && row.inputId === 'value' && row.viewId === 'core.text')
   }, value)
+}
+
+test('the first thumb drag and wheel scroll the closed text box before editing', async ({ page }) => {
+  await openLongText(page)
+  const scale = 1.25
+  const viewport = { x: 20, y: 15, scale }
+  await page.evaluate((view) => window.__dinksterTest!.renderer!.setViewport(view), viewport)
+  const point = await textRow(page)
+  const right = await page.evaluate(() => {
+    const node = window.__dinksterTest!.renderer!.getScene().nodes.find((n) => n.id === 'clip')!
+    const row = node.layout.rows.find((r) => r.inputId === 'value')!
+    return node.layout.width / 2 - row.inset!
+  })
+  const x = point.x + (right - 4) * scale
+  const y = point.y - 5 * scale
+  await page.mouse.move(x, y)
+  await page.mouse.down()
+  await page.mouse.move(x, y + point.height * scale, { steps: 4 })
+  await page.mouse.up()
+  const editor = page.getByTestId('widget-editor')
+  await expect(editor).toHaveCount(0)
+  await page.mouse.move(point.x, point.y)
+  await page.mouse.wheel(0, -50)
+  await page.mouse.click(point.x, point.y)
+  const field = editor.locator('textarea')
+  await expect(field).toBeFocused()
+  // Dragging beyond the track reaches the last two lines. Wheel back two lines.
+  expect(await field.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop)).toBe(50)
+  expect(await page.evaluate(() => window.__dinksterTest!.renderer!.getViewport())).toEqual(viewport)
+})
+
+test('in-node multiline editor tracks camera and keeps commit, cancel, and blur semantics exact', async ({ page }) => {
+  await openLongText(page)
   await page.evaluate(() => {
     const test = window.__dinksterTest!
     const tab = test.app.activeTab()!

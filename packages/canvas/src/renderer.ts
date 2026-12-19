@@ -26,6 +26,7 @@ import {
 } from './badges.js'
 import { automaticNumberLayout, controllerChipRect, controllerChipTextRight, CONTROLLER_CHIP_TEXT_GAP, EDGE_ACTION_GLYPH_HALF, edgeActionCenterX, widgetFieldBounds } from './controller-chip.js'
 import { linkBounds, linkControlOffset, minimizeArrowRect, previewEdgeShown } from './hit.js'
+import { TextBoxScroll } from './text-box-scroll.js'
 import { NodePaintCache } from './node-paint-cache.js'
 import { animationFrameAt, containRect, minimizedStripContent, paintContainedImage, previewCaptionParts, previewHasPanel, splitPreviewRect, type NodePreview, type OutputTextMap, type PreviewMap } from './previews.js'
 import { memberSpans, positionDeclaredPreview, projectNodeLayoutHeight, projectNodeLayoutWidth, projectPictureHeight, projectTextBoxLines, sectionSubgraphMarkRect, shapeChainRect, TITLE_START, widgetChromeRect, withCompactPreviewRegion, withFoldedPreviewRegion, withPreviewRegion, withTextOutputRegion, type LayoutLine, type LayoutRow, type MemberGrip, type MemberRemoval, type NodeLayout, type NoteLookupLine, type PinLayout, noteLookupRows, noteLookupRetryRect } from './layout.js'
@@ -501,6 +502,7 @@ const textResultLineCount = (text: string): string => {
 
 export interface WidgetPaintArgs {
   readonly ctx: CanvasRenderingContext2D
+  readonly textScroll?: TextBoxScroll
   readonly row: Extract<LayoutRow, { kind: 'widget' }>
   readonly value: Json | undefined
   /** Present when a link/net drives this input: paint THIS, read-only. */
@@ -1249,6 +1251,11 @@ export class CanvasRenderer {
     }
     const previous = this.scene
     const countsOnly = onlyListCountsChanged(this.baseScene, scene)
+    if (previous.graphId !== scene.graphId) this.textScrolls.clear()
+    else if (this.textScrolls.size && previous.nodes !== scene.nodes) {
+      const ids = new Set(scene.nodes.map((node) => node.id))
+      for (const id of this.textScrolls.keys()) if (!ids.has(id)) this.textScrolls.delete(id)
+    }
     this.baseScene = scene
     this.replacePaintScene(this.measuredScene(scene))
     // Captured pin geometry remains valid when only value-count metadata changes.
@@ -1546,6 +1553,20 @@ export class CanvasRenderer {
     const width = ctx.measureText(text).width
     ctx.restore()
     return width
+  }
+
+  private readonly textScrolls = new Map<string, Map<string, TextBoxScroll>>()
+
+  /** Avoid a graph-wide hit test for wheel navigation away from the painted text. */
+  hasTextScrollAt(x: number, y: number): boolean {
+    for (const fields of this.textScrolls.values()) {
+      for (const scroll of fields.values()) if (scroll.contains(x, y)) return true
+    }
+    return false
+  }
+
+  textBoxScroll(nodeId: string, valueKey: string): TextBoxScroll | undefined {
+    return this.textScrolls.get(nodeId)?.get(valueKey)
   }
 
   /** How many lines a text box's value takes once wrapped as the box paints it. */
@@ -6674,9 +6695,15 @@ export class CanvasRenderer {
     // An empty field with a worked-out value shows it dimmed until edited.
     const automatic = drag === undefined && row.spec.automatic === true && node.node.values[row.valueKey] === undefined
     if (automatic && !row.disabled) ctx.globalAlpha *= canvasPaintTokens.widget.connectedOpacity
+    const nodeId = sceneNode.id
+    const textScroll = row.viewId !== 'core.text' ? undefined : this.textBoxScroll(nodeId, row.valueKey) ?? new TextBoxScroll(() => {
+      this.invalidateNodeTiles(new Set([nodeId]))
+      this.requestRender()
+    })
     this.paintWidget({
       ctx,
       row,
+      ...(textScroll === undefined ? {} : { textScroll }),
       facts: this.widgetFacts,
       paintThumbnail: (image, rect, radius) => this.paintPreviewPicture(ctx, image, rect, sceneNode, radius),
       // Selector rows (DynamicCombo) carry their value on the row itself;
@@ -6696,6 +6723,16 @@ export class CanvasRenderer {
       hovered,
       tokens: t,
     })
+    if (textScroll !== undefined) {
+      if (textScroll.max > 0) {
+        let fields = this.textScrolls.get(nodeId)
+        if (!fields) this.textScrolls.set(nodeId, fields = new Map())
+        fields.set(row.valueKey, textScroll)
+      } else {
+        const fields = this.textScrolls.get(nodeId)
+        if (fields?.delete(row.valueKey) && !fields.size) this.textScrolls.delete(nodeId)
+      }
+    }
     const linePointed = this.overlay.hoveredLine?.nodeId === sceneNode.id &&
       l.lines?.some((line) => line.folded && line.key === this.overlay.hoveredLine!.key &&
         line.fields.some((field) => field.portId === row.inputId))
