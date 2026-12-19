@@ -88,6 +88,21 @@ describe('pack locale catalogs', () => {
     expect(catalog.nodes?.['demo.paint']?.inputs?.['color']?.doc).toBe('RAW port help')
     expect(catalog.searchTerms?.['demo.paint']).toEqual(['malen', 'farbe'])
 
+    for (const table of ['inputs', 'outputs', 'combos']) {
+      for (const id of ['', '1model', 'model.port', 'model-port', 'model port', 'class', 'True']) {
+        const entry = table === 'combos' ? { red: 'Rot' } : { doc: 'Help' }
+        expect(() => decodePackLocaleCatalog({ nodes: { node: { [table]: { [id]: entry } } } }))
+          .toThrow('not a valid name')
+      }
+    }
+    for (const table of ['nodes', 'blueprints', 'guides', 'searchTerms']) {
+      for (const id of ['MODEL', '_model', 'a'.repeat(65)]) {
+        expect(() => decodePackLocaleCatalog({ [table]: { [id]: {} } })).toThrow('not a valid name')
+      }
+    }
+    for (const port of [{}, { doc: '' }, { doc: 7 }, { doc: 'Help', extra: true }, []]) {
+      expect(() => decodePackLocaleCatalog({ nodes: { node: { outputs: { MODEL: port } } } })).toThrow()
+    }
     expect(() => decodePackLocaleCatalog({ unknown: {} })).toThrow('unknown fields')
     expect(() => decodePackLocaleCatalog({ nodes: { node: {} } })).toThrow('must be non-empty')
     expect(() => decodePackLocaleCatalog({ guides: { guide: { title: 'Title', extra: true } } }))
@@ -99,6 +114,36 @@ describe('pack locale catalogs', () => {
     const source = 'A declared message can contain punctuation, spaces, and more than sixty-four characters.'
     expect(decodePackLocaleCatalog({ nodes: { node: { messages: { [source]: 'Translated' } } } })
       .nodes?.['node']?.messages?.[source]).toBe('Translated')
+  })
+
+  it('translates declared port identifiers exactly without changing stored IDs', () => {
+    const input = schema.body[0]!
+    const output = schema.body[2]!
+    if (input.kind !== 'input' || output.kind !== 'output') throw new Error('Expected fixture ports')
+    const longId = `_${'Mixed_'.repeat(12)}`
+    const declared: NodeSchema = { ...schema, body: [
+      { ...input, id: longId },
+      { ...output, id: 'MODEL' },
+      { ...output, id: 'model' },
+    ] }
+    const catalog = decodePackLocaleCatalog({ nodes: { 'demo.paint': {
+      inputs: { [longId]: { displayName: 'Translated input' } },
+      combos: { [longId]: { red: 'Rot' } },
+      outputs: { MODEL: { doc: 'Translated model help' }, model: { doc: 'Distinct lowercase help' } },
+    } } })
+    const localized = overlayPackLocales({
+      ...registry, schemas: new Map([[declared.type, declared]]),
+    }, new Map([['demo-pack', [catalog]]]))
+    expect(localized.resolve('demo.paint')?.body).toMatchObject([
+      { id: longId, displayName: 'Translated input', widget: { options: { options: [
+        { value: 'red', label: 'Rot' }, { value: 'blue', label: 'Base blue' },
+      ] } } },
+      { id: 'MODEL', tooltip: 'Translated model help' },
+      { id: 'model', tooltip: 'Distinct lowercase help' },
+    ])
+    expect(declared.body).toEqual([
+      { ...input, id: longId }, { ...output, id: 'MODEL' }, { ...output, id: 'model' },
+    ])
   })
 
   it('orders exact, base, related, and English catalogs without duplicate fetches', () => {
