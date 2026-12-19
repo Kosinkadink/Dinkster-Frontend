@@ -29,6 +29,7 @@ export interface EditorGroup {
   readonly tabIds: readonly string[]
   /** '' only while the group is empty (mirrors app-state's activeTabId). */
   readonly activeTabId: string
+  readonly minimapVisible?: boolean
 }
 
 export interface EditorSplit {
@@ -305,6 +306,13 @@ export function dissolveGroup(layout: EditorLayout, groupId: string): EditorLayo
   return restoreFocus(pruned, target.id)
 }
 
+export function setGroupMinimap(layout: EditorLayout, groupId: string, visible: boolean): EditorLayout {
+  return {
+    ...layout,
+    root: mapGroups(layout.root, group => group.id === groupId ? { ...group, minimapVisible: visible } : group),
+  }
+}
+
 /** Make `tabId` the group's visible tab; unknown pairs are refused. */
 export function setActiveTab(layout: EditorLayout, groupId: string, tabId: string): EditorLayout {
   const group = findGroup(layout, groupId)
@@ -366,6 +374,7 @@ const decodeNode = (
       id: row['id'],
       tabIds: row['tabIds'],
       activeTabId: row['activeTabId'],
+      ...(typeof row['minimapVisible'] === 'boolean' ? { minimapVisible: row['minimapVisible'] } : {}),
     })
   }
   if (row['kind'] === 'split') {
