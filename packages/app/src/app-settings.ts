@@ -260,7 +260,7 @@ export function registerAppSettings(settings: SettingsRegistry): void {
       return t("settings.execution.videoAutoplay.name");
     },
     type: "boolean",
-    defaultValue: true,
+    defaultValue: false,
     get description() {
       return t("settings.execution.videoAutoplay.description");
     },
