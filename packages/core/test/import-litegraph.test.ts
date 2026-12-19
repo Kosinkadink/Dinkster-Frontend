@@ -574,6 +574,27 @@ it.each([false, true])('converts active choices and sparse input families before
   expect(loadDocument(JSON.parse(JSON.stringify(document))).document).toEqual(document)
 })
 
+it('omits only unused output helpers, keeping named sources, previews and authored nodes', () => {
+  const type = { kind: 'concrete', types: ['INT'] }
+  const number = parseDinksterSchema('Number', { body: [{ kind: 'output', id: 'out', type }] }).schema!
+  const preview = { ...number, type: 'Preview', isOutputNode: true }
+  const catalog = new Map([number, preview].map((schema) => [schema.type, schema]))
+  const imported = importLitegraph({ nodes: [
+    { id: 1, type: 'Preset', outputs: ['batch', 'width', 'height', 'preview'].map((name) => ({ name, type: 'INT' })) },
+    { id: 2, type: 'SetNode', widgets_values: ['width'], inputs: [{ name: 'value', link: 1 }], outputs: [{ name: '*' }] },
+    { id: 3, type: 'Number' },
+  ], links: [[1, 1, 1, 2, 0, 'INT']] }, (id) => catalog.get(id), undefined, [{ schema: number, rule: {
+    from: 'Preset', cases: [{ to: 'Number',
+      nodes: { width: { type: 'Number' }, height: { type: 'Number' }, preview: { type: 'Preview' } },
+      outputs: { out: 'batch', 'width:out': 'width', 'height:out': 'height', 'preview:out': 'preview' },
+    }],
+  } }])
+  expect(errorsOf(imported.diagnostics)).toEqual([])
+  const graph = imported.document!.graphs.g0!
+  expect(Object.keys(graph.nodes).sort()).toEqual(['n1', 'n1:preview', 'n1:width', 'n3'])
+  expect(Object.values(graph.nets)).toMatchObject([{ name: 'width', source: { node: 'n1:width', port: 'out' }, sinks: [] }])
+})
+
 it.each([false, true])('fully translates primary and helper chains inside a subgraph: %s', (nested) => {
   const schema = (type: string): NodeSchema => ({
     type, displayName: type, category: 'test', source: 'v3', isOutputNode: false,
