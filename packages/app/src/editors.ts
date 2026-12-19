@@ -62,6 +62,8 @@ export const GLSL_EDITOR_KIND = 'glsl'
  * tab and considers itself focused.
  */
 export interface EditorHostContext {
+  readonly minimapVisible?: () => boolean | undefined
+  readonly setMinimapVisible?: (visible: boolean) => void
   /** The tab this instance renders: its group's active tab. Reactive. */
   readonly tabId: () => string
   /**

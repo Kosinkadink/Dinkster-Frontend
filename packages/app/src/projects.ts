@@ -1,7 +1,7 @@
 /**
  * Projects: a named scope binding backend connections, open documents,
- * layout, and settings overrides. One project per window; windows for the
- * same person and project share their SharedWorker tab authority. The engine
+ * layout, and settings overrides. Desktop windows for the same person and
+ * project share a tab authority. Browser opens have independent journals. The engine
  * library owns the project registry.
  *
  * This module holds the active-project SCOPE for this window: every piece of
@@ -30,6 +30,110 @@ export function validProjectId(value: unknown): value is string {
 
 let activeProject = DEFAULT_PROJECT_ID
 let activePerson: string | undefined
+let browserSlot = 0
+let workspaceId = 'primary'
+let releaseSlot: (() => void) | undefined
+let leasedProject: string | undefined
+
+async function claimBrowserSlot(key: string, slot: number): Promise<boolean> {
+  const name = `${key}.${slot}`
+  if (navigator.locks) {
+    return new Promise<boolean>((resolve, reject) => {
+      void navigator.locks.request(name, { ifAvailable: true }, lock => {
+        resolve(lock !== null)
+        if (lock) return new Promise<void>(release => { releaseSlot = release })
+        return undefined
+      }).catch(reject)
+    })
+  }
+  // On HTTP, hold a connection to an empty database separate from the journal.
+  // Only an exclusive version upgrade grants ownership. A crash closes the
+  // connection automatically, without relying on pagehide or a heartbeat.
+  return new Promise<boolean>((resolve, reject) => {
+    let skipped = false
+    const skip = () => { skipped = true; resolve(false) }
+    // A third opener can queue behind an already blocked upgrade without
+    // receiving its own blocked event. A timeout can only refuse a slot.
+    const timer = setTimeout(skip, 500)
+    const claim = (version?: number) => {
+      const request = indexedDB.open(name, version)
+      let upgraded = false
+      request.onblocked = skip
+      request.onupgradeneeded = () => {
+        if (skipped) request.transaction!.abort()
+        else upgraded = true
+      }
+      request.onerror = () => {
+        clearTimeout(timer)
+        if (request.error?.name === 'VersionError') skip()
+        else reject(request.error)
+      }
+      request.onsuccess = () => {
+        const db = request.result
+        if (skipped || !upgraded) {
+          db.close()
+          if (!skipped && version === undefined) claim(db.version + 1)
+          else skip()
+          return
+        }
+        clearTimeout(timer)
+        releaseSlot = () => db.close()
+        resolve(true)
+      }
+    }
+    claim()
+  })
+}
+
+/** A duplicate tab can inherit sessionStorage. Lease the slot before using its journal. */
+export async function initializeWorkspace(projectId: string, id?: string): Promise<void> {
+  if (id) {
+    workspaceId = id
+    return
+  }
+  if (releaseSlot && leasedProject === projectId) return
+  releaseSlot?.()
+  releaseSlot = undefined
+  const key = scopedStorageKey('dinkster.browserSlot', { projectId, personId: undefined })
+  let preferred = 0
+  try { preferred = Number(sessionStorage.getItem(key)) } catch { /* storage disabled */ }
+  for (let index = -1; ; index++) {
+    let slot = index === -1 ? preferred : index
+    if (!Number.isSafeInteger(slot) || slot < 0 || (index >= 0 && index === preferred)) continue
+    try {
+      if (!await claimBrowserSlot(key, slot)) continue
+    } catch {
+      // With no usable lease store, never write another editor's recovery data.
+      slot = crypto.getRandomValues(new Uint32Array(1))[0]! + 1
+    }
+    browserSlot = slot
+    leasedProject = projectId
+    workspaceId = slot ? `browser-${slot}` : 'primary'
+    if (slot) {
+      // The project deletion warning must include drafts from closed editors too.
+      try { localStorage.setItem(`${key}.journal.${slot}`, '1') } catch { /* storage disabled */ }
+    }
+    try { sessionStorage.setItem(key, String(slot)) } catch { /* storage disabled */ }
+    return
+  }
+}
+
+export function projectJournalSlots(projectId: string): number[] {
+  const prefix = `${scopedStorageKey('dinkster.browserSlot', { projectId, personId: undefined })}.journal.`
+  const slots = [0]
+  const storage = globalThis.localStorage
+  for (let index = 0; storage && index < storage.length; index++) {
+    const key = storage.key(index)
+    if (!key?.startsWith(prefix)) continue
+    const slot = Number(key.slice(prefix.length))
+    if (Number.isSafeInteger(slot) && slot > 0) slots.push(slot)
+  }
+  return slots
+}
+
+export function workspaceStorageKey(base: string): string {
+  return scopedStorageKey(workspaceId === 'primary' ? base : `dinkster.window.${encodeURIComponent(workspaceId)}.${base}`)
+}
 
 /**
  * Set during bootstrap, before any AppState or SettingsRegistry
@@ -59,8 +163,12 @@ export function projectIdFromSearch(search: string): string {
 export function scopedStorageKey(
   baseKey: string,
   scope = { projectId: activeProject, personId: activePerson },
+  slot = browserSlot,
 ): string {
   const { projectId, personId } = scope
+  if (slot && /^dinkster\.(openTabs|workspaceOperation\.|tabView\.|pendingEdits|collabSessions)/.test(baseKey)) {
+    baseKey = `dinkster.browser.${slot}.${baseKey.slice('dinkster.'.length)}`
+  }
   if (personId !== undefined && personId !== 'local') {
     return `dinkster.person.${encodeURIComponent(personId)}.p.${projectId}.${baseKey.startsWith('dinkster.') ? baseKey.slice('dinkster.'.length) : baseKey}`
   }
@@ -77,6 +185,11 @@ export function scopedStorageKey(
 export function scopedSharedName(baseName: string): string {
   if (activePerson !== undefined) return `${baseName}--person-${encodeURIComponent(activePerson)}--p-${activeProject}`
   return activeProject === DEFAULT_PROJECT_ID ? baseName : `${baseName}--p-${activeProject}`
+}
+
+/** Connection mutations and execution events still belong to the whole project. */
+export function documentAuthorityName(baseName: string): string {
+  return scopedSharedName(browserSlot ? `${baseName}--browser-${browserSlot}` : baseName)
 }
 
 /** Call after closing the editor so its final persistence cannot recreate discarded work. */

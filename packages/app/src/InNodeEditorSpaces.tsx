@@ -20,8 +20,8 @@ import {
   type CanvasCurveStrip,
 } from '@dinkster/ui'
 import { createEffect, createMemo, createSignal, on, onCleanup, Show, untrack, type Accessor, type JSX } from 'solid-js'
-import type { ExecutionState, MountSettings } from '@dinkster/client'
-import { placeLabel } from './storage-places.js'
+import type { ExecutionState } from '@dinkster/client'
+import { placeLabel, type SavePlaceSettings } from './storage-places.js'
 import { matchesCommandKey, type CommandRegistry, type KeybindingRegistry } from './settings.js'
 import { useAppMessage } from './locale.js'
 import { failureMessage } from './request-failure.js'
@@ -330,13 +330,13 @@ export function SaveTargetSpace(props: {
   readonly help?: string
   readonly measured?: (height: number) => void
   readonly preview?: (value: Json | undefined) => void
-  readonly fetchMounts: (() => Promise<MountSettings>) | undefined
+  readonly fetchMounts: (() => Promise<SavePlaceSettings>) | undefined
   readonly commit: (value: Json) => Promise<boolean>
   readonly queue: () => void
   readonly openStorage?: () => void
 }) {
   const message = useAppMessage()
-  const places = createPageLoad<MountSettings>()
+  const places = createPageLoad<SavePlaceSettings>()
   const settings = places.value
   const failed = () => props.fetchMounts === undefined || places.error() !== undefined
   const [mount, setMount] = createSignal<string | null>(null)
@@ -379,7 +379,7 @@ export function SaveTargetSpace(props: {
     ? message(settings() === undefined ? 'mountWidget.loading' : 'saveTargetWidget.noOutputMount') : mountName(settings()!.activeOutputMount!)
   const options = () => [
     { id: '', label: projectMount() },
-    ...ready().filter((id) => id !== settings()?.activeOutputMount).map((id) => ({ id, label: mountName(id) })),
+    ...ready().filter((id) => id !== settings()?.activeOutputMount && !settings()?.hiddenMounts?.includes(id)).map((id) => ({ id, label: mountName(id) })),
     ...(mount() !== null && !ready().includes(mount()!) ? [{ id: mount()!, label: message('saveTargetWidget.notHere', { id: mountName(mount()!) }), closedLabel: mountName(mount()!), unavailable: true }] : []),
   ]
   const draft = () => saveTargetDraft({ stored: props.value ?? null, mount: mount(), prefix: prefix(),
@@ -502,7 +502,7 @@ export function SaveTargetSpace(props: {
       mountWired={props.parts?.mount.wired === true} prefixWired={props.parts?.name.wired === true}
       mountReadOnly={props.parts?.mount.readOnly === true} prefixReadOnly={props.parts?.name.readOnly === true}
       mountDisabled={props.parts?.mount.disabled === true} prefixDisabled={props.parts?.name.disabled === true}
-      mountText={mountUnknown() ? message('inNodeEditor.notKnown') : undefined}
+      mountText={mountUnknown() ? message('inNodeEditor.notKnown') : mount() !== null && settings()?.hiddenMounts?.includes(mount()!) ? mountName(mount()!) : undefined}
       words={{ mount: message('saveTargetWidget.place'), prefix: message('saveTargetWidget.name'),
         loading: message('saveTargetWidget.loading'), none: message('saveTargetWidget.none'), failed: message('saveTargetWidget.couldNotLoad') }}
       mounts={failed() ? 'failed' : settings() === undefined ? 'loading' : ready().length === 0 ? 'none' : 'ready'}

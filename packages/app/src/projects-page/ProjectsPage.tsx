@@ -168,8 +168,6 @@ import {
   type SettingsRegistry,
 } from "../settings.js";
 import { sharedShellSession, type ShellSession } from "../shell-session.js";
-import { peekRecoveryStorage } from "../workflow-recovery-storage.js";
-import { scopedStorageKey } from "../projects.js";
 import {
   readProjectPageFlag,
   writeProjectPageFlag,
@@ -330,22 +328,13 @@ export function processSource(
       );
       if (!person) return new Map();
       const { projectUnsavedWorkflowCount } = await import("../app-state.js");
-      const snapshots = await Promise.all(
-        projects.map(async (projectId) => [
-          projectId,
-          await peekRecoveryStorage(
-            scopedStorageKey("dinkster.openTabs", {
-              projectId,
-              personId: person.principalId,
-            }),
-          ),
-        ] as const),
-      );
       return new Map(
-        snapshots.map(([id, storage]) => [
-          id,
-          projectUnsavedWorkflowCount(id, person.principalId, storage),
-        ]),
+        await Promise.all(
+          projects.map(async (id) => [
+            id,
+            await projectUnsavedWorkflowCount(id, person.principalId),
+          ] as const),
+        ),
       );
     },
     async templates() {

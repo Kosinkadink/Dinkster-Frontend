@@ -13,7 +13,7 @@ import { desktopBridge } from './desktop-bridge.js'
 import { bindLocale } from './locale.js'
 import { AppProductStringsProvider } from './product-strings.js'
 import { sharedShellSession } from './shell-session.js'
-import { initializeProjectScope, projectIdFromSearch, PROJECT_URL_PARAM, validProjectId } from './projects.js'
+import { initializeProjectScope, initializeWorkspace, projectIdFromSearch, PROJECT_URL_PARAM, validProjectId } from './projects.js'
 import type { CanvasTestHandles } from './test-bridge.js'
 import '@dinkster/ui/styles.css'
 
@@ -118,7 +118,10 @@ async function bootstrap(): Promise<void> {
     return
   }
   if (validProjectId(project)) await startProjectEditor(root, project, desktopLocale, desktopWindow, home)
-  else await startEditor(root, desktopLocale, desktopWindow, undefined)
+  else {
+    await initializeWorkspace(projectIdFromSearch(location.search), desktopWindow?.context.id)
+    await startEditor(root, desktopLocale, desktopWindow, undefined)
+  }
   hideBoot()
   revealRoot()
 }
@@ -134,6 +137,7 @@ async function startProjectEditor(
   projectName?: string,
   onFrame?: (dispose: () => void) => void,
 ): Promise<() => void> {
+  await initializeWorkspace(projectId, desktopWindow?.context.id)
   if (home === undefined || home.state === 'ready') {
     const person = await currentProjectPerson()
     initializeProjectScope(projectId, person)

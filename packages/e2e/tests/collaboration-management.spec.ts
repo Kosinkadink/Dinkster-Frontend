@@ -408,7 +408,7 @@ test("management list distinguishes loading, empty, unavailable, and failure", a
   await openCollaboration(page);
   await expect(page.getByTestId("collab-no-backend")).toBeVisible();
   await expect(page.getByTestId("collab-backend-unavailable")).toContainText(
-    "Connect a Dinkster backend",
+    "Connect a Dinkster machine",
   );
   await page.screenshot({
     path: `${evidenceDir}/after-wide-no-backend.png`,

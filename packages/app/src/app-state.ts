@@ -78,7 +78,7 @@ import { ExecutionResults } from "./execution-results.js"
 import { ModelDownloads } from "./app-model-downloads.js"
 import { RemoteTemplateCatalog, type RemoteTemplateDescriptor } from "./template-catalog.js"
 import type { CatalogNode } from "./node-catalog.js"
-import { activeProjectId, scopedSharedName, scopedStorageKey } from "./projects.js"
+import { activeProjectId, scopedSharedName, scopedStorageKey, workspaceStorageKey } from "./projects.js"
 import { classifyDroppedFile } from "./file-drop.js"
 import { RecentDocuments, type RecentDocument } from "./recent-documents.js"
 import { keepSchemas, keptRegistry, newerKeptTable, readKeptSchemas } from "./kept-schemas.js"
@@ -148,7 +148,7 @@ export class AppState {
   /** Shared registration points used by core UI and extension packs alike. */
   readonly settings = new SettingsRegistry(
     globalThis.localStorage,
-    scopedStorageKey(SETTINGS_STORAGE_KEY),
+    workspaceStorageKey(SETTINGS_STORAGE_KEY),
   );
   readonly commands = new CommandRegistry();
   readonly keybindings = new KeybindingRegistry(this.settings, this.commands);
@@ -9569,7 +9569,7 @@ export class AppState {
       return "this tab is already in a shared session";
     const backend = this.collabBackend();
     if (backend === undefined)
-      return "no Dinkster backend connected (collaboration is native-only)";
+      return t("collab.noBackend.sharedSessions");
     const key = `share:${tab.id}`;
     if (this.collabPending.has(key)) return "this tab is already being shared";
     this.collabPending.add(key);
@@ -9630,7 +9630,7 @@ export class AppState {
     }
     const backend = this.collabBackend();
     if (backend === undefined)
-      return "no Dinkster backend connected (collaboration is native-only)";
+      return t("collab.noBackend.sharedSessions");
     const key = `join:${sessionId}`;
     if (this.collabPending.has(key))
       return "joining this session is already in progress";

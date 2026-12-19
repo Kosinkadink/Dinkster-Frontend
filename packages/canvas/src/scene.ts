@@ -265,6 +265,7 @@ const repositionScene = (
   const groups: SceneGroup[] = Object.values(view.groups ?? {}).map((g) => ({
     id: g.id,
     title: g.title,
+    ...(g.folded ? { folded: true } : {}),
     x: g.bounds.x,
     y: g.bounds.y,
     width: g.bounds.width,
@@ -604,6 +605,7 @@ export const sceneEndId = (end: SceneLinkEnd): string =>
 
 export interface SceneLink {
   readonly id: string
+  readonly foldedEndpoint?: boolean
   readonly source?: { readonly graphId: string; readonly id: string; readonly frameId: string; readonly offsetX: number; readonly offsetY: number }
   readonly from: SceneLinkEnd
   readonly to: SceneLinkEnd
@@ -781,6 +783,8 @@ export const netStubId = (netId: string, role: 'source' | 'sink', ref: PortRef):
 /** A visual group rectangle, separate from its persisted membership. */
 export interface SceneGroup {
   readonly id: string
+  readonly folded?: boolean
+  readonly foldedNodes?: readonly string[]
   readonly title: string
   readonly x: number
   readonly y: number
@@ -832,6 +836,59 @@ export function groupItemGeometry(scene: Scene): GroupItemGeometry[] {
 }
 
 const membershipOf = (scene: Scene): GroupMembership => scene.groupMembership ?? (scene.groups.length === 0 ? initialGroupMembership([]) : initialGroupMembership(groupItemGeometry(scene)))
+
+/** Keep the source scene intact for lifecycle commands and moves. Only the
+ * outermost folded ancestor owns a given wire endpoint or status. */
+export function projectFoldedGroups(scene: Scene): Scene {
+  if (!scene.groups.some((group) => group.folded)) return scene
+  const membership = membershipOf(scene)
+  const folded = new Map(scene.groups.filter((g) => g.folded).map((g) => [g.id,
+    { ...g, width: Math.max(g.width, canvasPaintTokens.group.foldedMinWidth), height: GROUP_HEADER_HEIGHT }]))
+  const owner = (kind: keyof GroupMembership, id: string) => {
+    let parent = membership[kind][id]
+    let bar: SceneGroup | undefined
+    for (let depth = 0; parent !== undefined && depth < scene.groups.length; depth++) {
+      bar = folded.get(parent) ?? bar
+      parent = membership.groups[parent]
+    }
+    return bar
+  }
+  const hidden = new Map<string, SceneGroup>()
+  const members = new Map<string, string[]>()
+  const nodes = scene.nodes.filter((node) => {
+    const bar = (node.source && hidden.get(node.source.frameId)) ?? owner('nodes', node.id)
+    if (!bar) return true
+    hidden.set(node.id, bar)
+    const ids = members.get(bar.id) ?? []
+    ids.push(node.id)
+    members.set(bar.id, ids)
+    return false
+  })
+  const reroutes = scene.reroutes.filter((point) => {
+    const bar = (point.source && hidden.get(point.source.frameId)) ?? owner('reroutes', point.id)
+    if (bar) hidden.set(point.id, bar)
+    return !bar
+  })
+  const boundaryNodes = scene.boundaryNodes.filter((node) => {
+    const bar = owner('boundary', node.side)
+    if (bar) hidden.set(boundarySceneId(node.side), bar)
+    return !bar
+  })
+  const groups = scene.groups.filter((group) => !owner('groups', group.id) && !(group.source && hidden.has(group.source.frameId)))
+    .map((group) => group.folded ? { ...folded.get(group.id)!, foldedNodes: members.get(group.id) ?? [] } : group)
+  const links = scene.links.flatMap((link) => {
+    const from = hidden.get(sceneEndId(link.from))
+    const to = hidden.get(sceneEndId(link.to))
+    if (!from && !to) return [link]
+    if (from === to) return []
+    return [{ ...link, foldedEndpoint: true,
+      ...(from && { x1: from.x + from.width, y1: from.y + GROUP_HEADER_HEIGHT / 2 }),
+      ...(to && { x2: to.x, y2: to.y + GROUP_HEADER_HEIGHT / 2 }),
+    }]
+  })
+  return { ...scene, nodes, reroutes, boundaryNodes, groups, links, groupMembership: membership,
+    netStubs: scene.netStubs.filter((stub) => !hidden.has(stub.nodeId)) }
+}
 
 /** Persisted descendants, not nodes a moving group happens to cover. */
 export function nodesInGroup(scene: Scene, group: SceneGroup): string[] {
@@ -3473,6 +3530,7 @@ function buildSceneWithPrimitives(
   const groups: SceneGroup[] = Object.values(graphView?.groups ?? {}).map((g) => ({
     id: g.id,
     title: g.title,
+    ...(g.folded ? { folded: true } : {}),
     x: g.bounds.x,
     y: g.bounds.y,
     width: g.bounds.width,

@@ -1,5 +1,8 @@
 import type { Locator, Page } from '@playwright/test'
 import { expect, nativeTest as test } from './fixtures.js'
+import { desktopWindows } from './desktop-windows.js'
+
+test.beforeEach(async ({ context }) => desktopWindows(context))
 
 async function mockEmptyNativeCatalog(page: Page): Promise<void> {
   await page.route('/api/nodes*', (route) => route.fulfill({ json: {

@@ -378,9 +378,8 @@ export function ProductCascadingMenu(props: {
             panels()[depth] ? panelPosition(depth) : previous, panelPosition(depth))
           return <Show when={presence.value()} keyed>{(panel) => {
           const parentIndex = panel.ownerIndex ?? 0
-          // Each panel lays out its own columns: a check slot only when one
-          // of its items can be checked, and an icon slot on every item when
-          // one has an icon, so all of its labels start at the same place.
+          // Each panel reserves trailing checks and leading icons independently,
+          // so choosing an item never shifts its label or hides its icon.
           const checkColumn = panel.entries.some((entry) => entry.item.checked !== undefined)
           const iconColumn = panel.entries.some((entry) => menuIcon(entry.item) !== undefined)
           let panelElement: HTMLDivElement | undefined
@@ -455,11 +454,6 @@ export function ProductCascadingMenu(props: {
                           openChildren(depth, entry().item, index)
                         }}
                       >
-                        <Show when={checkColumn}>
-                          <span class="menu-check" aria-hidden="true">
-                            <Show when={entry().item.checked === true}><Check aria-hidden="true" size="1em" stroke-width={2} /></Show>
-                          </span>
-                        </Show>
                         <Show when={iconColumn}>
                           <span class="menu-icon" data-testid={menuIcon(entry().item) ? 'menu-icon' : undefined}>
                             <Show when={menuIcon(entry().item)}>{(icon) => <Dynamic component={icon()} aria-hidden="true" size="1em" stroke-width={2} />}</Show>
@@ -483,6 +477,11 @@ export function ProductCascadingMenu(props: {
                         </Show>
                         <Show when={entry().item.children !== undefined}>
                           <span class="menu-submenu-caret" aria-hidden="true" />
+                        </Show>
+                        <Show when={checkColumn}>
+                          <span class="menu-check" aria-hidden="true">
+                            <Show when={entry().item.checked === true}><Check class="dinkster-canvas-list-check" /></Show>
+                          </span>
                         </Show>
                       </div>
                     </>

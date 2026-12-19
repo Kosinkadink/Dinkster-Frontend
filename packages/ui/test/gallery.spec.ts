@@ -1951,6 +1951,18 @@ test("described menu choices keep separate accessible descriptions, checks and o
       await expect(alternative).toHaveAccessibleDescription(
         "Use this build when your driver requires an earlier runtime.",
       );
+      const check = selected.locator(".dinkster-canvas-list-check");
+      await expect(check).toHaveCSS("color", "rgb(50, 230, 197)");
+      await expect(
+        alternative.locator(".dinkster-canvas-list-check"),
+      ).toHaveCount(0);
+      const checkBox = await check.boundingBox();
+      const selectedLabel = await selected
+        .locator(".dinkster-menu-item-copy")
+        .boundingBox();
+      expect(checkBox!.x).toBeGreaterThanOrEqual(
+        selectedLabel!.x + selectedLabel!.width,
+      );
       await expect(plain).not.toHaveAttribute("aria-describedby");
       await expect(plain).toHaveAccessibleName("View build information");
       const labelLefts = await Promise.all(
@@ -3554,7 +3566,7 @@ test("mobile navigation selects immediately and closes; desktop selection does n
   ).toBe(weight);
 });
 
-test("context menus keep 12 px sides, one label column and a check column only where an item can be checked", async ({
+test("context menus keep aligned labels and trailing cyan checks only where an item can be checked", async ({
   page,
 }) => {
   await page.goto("/#context-menus");
@@ -3601,7 +3613,9 @@ test("context menus keep 12 px sides, one label column and a check column only w
           ...new Set(
             rows
               .filter((row) =>
-                row.querySelector(".menu-shortcut, .menu-submenu-caret"),
+                row.querySelector(
+                  ".menu-shortcut, .menu-submenu-caret, .menu-check",
+                ),
               )
               .map(
                 (row) =>
@@ -3652,12 +3666,18 @@ test("context menus keep 12 px sides, one label column and a check column only w
     {
       id: "checkable",
       starts: [12],
-      labels: [26],
-      ends: [],
+      labels: [12],
+      ends: [12],
       checks: 5,
       separators: [],
     },
   ]);
+  const chosen = page.locator('[data-item-id="inherit"]');
+  const check = chosen.locator(".dinkster-canvas-list-check");
+  await expect(check).toHaveCSS("color", "rgb(50, 230, 197)");
+  const checkBox = await check.boundingBox();
+  const labelBox = await chosen.locator(".menu-label").boundingBox();
+  expect(checkBox!.x).toBeGreaterThan(labelBox!.x + labelBox!.width);
   await expect(
     page
       .getByRole("heading", { name: "Context menus" })

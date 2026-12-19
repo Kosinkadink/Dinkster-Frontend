@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { asConnectionId, checkDocument, compile, diag, DocumentStore, elaborateInterface, elabInputsOf, loadDocument, messagePlainText, occurrenceDynamicView, parseDinksterSchema, planClipboardPaste, serializeSelection, documentResolver, documentNodeResolver, runPress, coreCommandRegistry, createLocalSession, type ActionHost, type CommandOutcome, type Diagnostic, type Json, type NodeSchema, type WorkflowDocument, boundaryOf, boundaryItems, builtInWidgetLooks } from '@dinkster/core'
-import { buildScene, CanvasRenderer, defaultTokens, outputRowKey, type WidgetMeasure } from '@dinkster/canvas'
+import { buildScene, CanvasRenderer, defaultTokens, outputRowKey, projectFoldedGroups, type WidgetMeasure } from '@dinkster/canvas'
 import { extractSubgraphInvocationThroughBridge, flattenSubgraphThroughBridge } from '../src/CanvasHost.js'
 import { buildParamRows } from '../src/app-view-rows.js'
 import { activateProblem } from '../src/ProblemsPanel.js'
@@ -882,11 +882,11 @@ describe('whole constructs shown on a subgraph node through two levels', () => {
     })).sort()
   }
 
-  const flatten = async (doc: WorkflowDocument, graphId: string, instancePath: readonly string[], nodeId: string, resolve = resolveSchema) => {
+  const flatten = async (doc: WorkflowDocument, graphId: string, instancePath: readonly string[], nodeId: string, resolve = resolveSchema, intoGroup = false) => {
     const session = createLocalSession(doc, coreCommandRegistry(), { schemaResolverFor: () => documentResolver(doc, resolve) })
     const reports: Diagnostic[] = []
     const ok = await flattenSubgraphThroughBridge({
-      document: doc, graphId, instancePath, nodeId,
+      document: doc, graphId, instancePath, nodeId, intoGroup,
       occurrence: { id: nodeId, kind: 'node', x: 200, y: 0, width: 140, height: 120 },
       resolveSchema: resolve, seedControllerEnabled: true,
       measure: (text) => text.length * 7, widgetMeasure: Object.assign(() => ({ viewId: 'core.line', rows: 1 }), { representations: builtInWidgetLooks }),
@@ -896,6 +896,73 @@ describe('whole constructs shown on a subgraph node through two levels', () => {
     })
     return { ok, reports, session }
   }
+
+  it('folds nested groups without changing execution and converts the outer group without losing its inner fold or crossing wires', async () => {
+    const resolve = (type: string) => type === 'Pass' ? node('Pass', [
+      { kind: 'input', id: 'image', type: IMAGE, optional: false }, floatField('amount', 0.3), { kind: 'output', id: 'result', type: IMAGE },
+    ]) : resolveSchema(type)
+    const graph = fixture().graphs.root!
+    const doc = loadDocument({ ...document(), graphs: { root: { ...graph, nodes: {
+      a: graph.nodes.a, k: graph.nodes.k, pass: { id: 'pass', type: 'Pass', values: { amount: 0.74 } },
+    }, links: {
+      i: { id: 'i', from: { node: 'a', port: 'out' }, to: { node: 'pass', port: 'image' } },
+      o: { id: 'o', from: { node: 'pass', port: 'result' }, to: { node: 'k', port: 'in' } },
+    } } }, view: { graphs: { root: {
+      nodes: { a: { position: { x: -300, y: 20 } }, pass: { position: { x: 80, y: 90 } }, k: { position: { x: 600, y: 40 } } },
+      groups: { outer: { id: 'outer', title: 'Upscale', color: '#346b83', bounds: { x: 0, y: 0, width: 480, height: 330 } },
+        inner: { id: 'inner', title: 'Detail', folded: true, bounds: { x: 30, y: 45, width: 380, height: 250 } } },
+      groupMembership: { nodes: { pass: 'inner' }, groups: { inner: 'outer' }, reroutes: {}, boundary: {} },
+    } } } }).document!
+    const session = createLocalSession(doc, coreCommandRegistry([], resolve))
+    const scene = () => projectFoldedGroups(buildScene({ document: session.doc, graphId: 'root', resolve, tokens: defaultTokens,
+      measure: (text) => text.length * 7, widgetMeasure: Object.assign(() => ({ viewId: 'core.line', rows: 1 }), { representations: builtInWidgetLooks }) }))
+    const before = runOf(doc, resolve)
+    expect(session.dispatch({ command: 'view.toggleGroupFold', params: { graphId: 'root', groupId: 'outer' } }).ok).toBe(true)
+    expect(scene().groups.map((g) => g.foldedNodes)).toEqual([['pass']])
+    expect(scene().links).toMatchObject([{ x2: 0, y2: 13 }, { x1: 480, y1: 13 }])
+    const saved = loadDocument(JSON.parse(JSON.stringify(session.doc))).document!
+    expect(saved.view.graphs.root!.groups!.outer!.folded).toBe(true)
+    expect(runOf(saved, resolve)).toEqual(before)
+    expect(session.undo()).toBe(true)
+    expect(scene().groups.map((g) => g.foldedNodes)).toEqual([undefined, ['pass']])
+    expect(session.redo()).toBe(true)
+    const view = saved.view.graphs.root!
+    const plan = extractInvocation(saved, 'root', [], { groupIds: ['outer'], geometry: [
+      ...Object.values(view.groups!).map((g) => ({ id: g.id, kind: 'group' as const, ...g.bounds })),
+      { id: 'pass', kind: 'node', x: 80, y: 90, width: 160, height: 100 },
+    ] }, undefined, resolve)!
+    const extracted = session.dispatch({ ...plan, params: { ...plan.params as Record<string, Json>, groupId: 'outer' } })
+    expect(extracted.ok, JSON.stringify(extracted.diagnostics)).toBe(true)
+    const occurrence = Object.values(session.doc.graphs.root!.nodes).find((n) => n.type.startsWith('#'))!
+    expect(session.doc.graphs[occurrence.type.slice(1)]!.name).toBe('Upscale')
+    expect(session.doc.view.graphs.root!.nodes[occurrence.id]).toMatchObject({ color: '#346b83', frame: { open: true } })
+    const result = await flatten(session.doc, 'root', [], occurrence.id, resolve, true)
+    expect(result.ok, JSON.stringify(result.reports)).toBe(true)
+    const restored = result.session.doc.view.graphs.root!
+    const groups = Object.values(restored.groups!)
+    expect(groups).toHaveLength(2)
+    const inner = groups.find((g) => g.folded)!
+    expect(restored.groups![restored.groupMembership!.groups[inner.id]!]).toMatchObject({ title: 'Upscale', color: '#346b83' })
+    expect(runOf(result.session.doc, resolve)).toEqual(before)
+    expect(result.session.undo()).toBe(true)
+    expect(result.session.doc.graphs.root!.nodes).toEqual(session.doc.graphs.root!.nodes)
+    expect(session.undo()).toBe(true)
+    expect(session.doc.view.graphs.root!.groups).toEqual(view.groups)
+  })
+
+  it('wraps only the flattened copy and rejects bypassed copies just like plain flatten', async () => {
+    const doc = fixture()
+    const result = await flatten(doc, 'root', [], 'first', resolveSchema, true)
+    expect(result.ok, JSON.stringify(result.reports)).toBe(true)
+    expect(result.session.doc.graphs.root!.nodes.second).toEqual(doc.graphs.root!.nodes.second)
+    expect(result.session.doc.graphs.portrait).toEqual(doc.graphs.portrait)
+    const blocked = fixture('bypassed')
+    const plain = await flatten(blocked, 'root', [], 'first')
+    const wrapped = await flatten(blocked, 'root', [], 'first', resolveSchema, true)
+    expect(wrapped.ok).toBe(false)
+    expect(wrapped.reports).toEqual(plain.reports)
+    expect(wrapped.session.doc).toEqual(blocked)
+  })
 
   const { schema: picker } = parseDinksterSchema('Picker', { body: [
     { kind: 'input', id: 'category', type: { kind: 'concrete', types: ['COMBO'] }, pin: false, sent: false,

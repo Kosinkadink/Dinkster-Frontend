@@ -2876,8 +2876,20 @@ const viewSetGroupBounds: CommandDefinition = {
 }
 
 // ---------------------------------------------------------------------------
-// view.setGroupTitle {graphId, groupId, title}
+// Group header actions
 // ---------------------------------------------------------------------------
+
+const viewToggleGroupFold: CommandDefinition = {
+  id: 'view.toggleGroupFold',
+  run(doc, params, tx) {
+    if (!isObj(params) || typeof params.graphId !== 'string' || typeof params.groupId !== 'string')
+      return [err('params.invalid', 'view.toggleGroupFold: expected graphId and groupId')]
+    const group = groupOf(doc, params.graphId, params.groupId)
+    if (!group) return [err('group.missing', `Unknown group '${params.groupId}'`)]
+    tx.set(['view', 'graphs', params.graphId, 'groups', params.groupId, 'folded'], !group.folded)
+    return []
+  },
+}
 
 const viewSetGroupTitle: CommandDefinition = {
   id: 'view.setGroupTitle',
@@ -3321,6 +3333,7 @@ export const CORE_COMMANDS: readonly CommandDefinition[] = [
   viewCreateGroup,
   viewMoveGroup,
   viewSetGroupBounds,
+  viewToggleGroupFold,
   viewSetGroupTitle,
   viewSetGroupColor,
   viewRemoveGroup,

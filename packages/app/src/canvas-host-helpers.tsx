@@ -1084,6 +1084,7 @@ export function extractSubgraphInvocationThroughBridge(args: {
 }
 
 export async function flattenSubgraphThroughBridge(args: {
+  readonly intoGroup?: boolean;
   readonly document: WorkflowDocument;
   readonly graphId: string;
   readonly instancePath: readonly string[];
@@ -1164,6 +1165,7 @@ export async function flattenSubgraphThroughBridge(args: {
       geometryOfLifecycleScene(bodyScene),
       args.resolveSchema,
       args.bodyOrigin,
+      args.intoGroup,
     );
   } catch (error) {
     return report(

@@ -421,7 +421,7 @@ describe("CollabPanel", () => {
     expect(
       unavailable.root.querySelector('[data-testid="collab-no-backend"]')
         ?.textContent,
-    ).toContain("No collaboration backend");
+    ).toContain("No machine connected");
     expect(
       unavailable.root.querySelector('[data-testid="collab-unshared"]')
         ?.textContent,

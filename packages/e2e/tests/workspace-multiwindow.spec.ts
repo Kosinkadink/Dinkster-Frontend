@@ -1,5 +1,8 @@
 import type { Page } from '@playwright/test'
 import { expect, test, waitForWorkspaceReady as waitForCatalog } from './fixtures.js'
+import { desktopWindows } from './desktop-windows.js'
+
+test.beforeEach(async ({ context }) => desktopWindows(context))
 
 async function disableSupervisorDiscovery(page: Page): Promise<void> {
   await page.route('/supervisor/status', (route) => route.fulfill({ status: 502, body: 'no supervisor' }))

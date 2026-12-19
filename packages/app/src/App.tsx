@@ -226,7 +226,6 @@ import {
   type DesktopWindowContext,
   type DesktopWindowLayout,
 } from "./desktop-bridge.js";
-import { coordinateBrowserWindows } from "./browser-window-layout.js";
 import { useAppMessage } from "./locale.js";
 import { AppProductStringsProvider } from "./product-strings.js";
 import {
@@ -311,6 +310,7 @@ import {
   moveTabToGroup,
   repairEditorLayout,
   setActiveTab,
+  setGroupMinimap,
   setGroupTabOrder,
   setSplitRatioAt,
   singleGroupLayout,
@@ -679,27 +679,8 @@ export function App(props: {
       : standaloneLibraryErrors?.dismiss();
   app.homeRecovery = homeRecovery;
   onCleanup(() => app.dispose());
-  const browserParams = new URLSearchParams(window.location.search);
-  const browserWindowContext: DesktopWindowContext = browserParams.get(
-    "dinksterWorkflow",
-  )
-    ? {
-        id: browserParams.get("dinksterWindow") ?? "browser-popout",
-        kind: "workflow",
-        workflowId: browserParams.get("dinksterWorkflow")!,
-      }
-    : browserParams.get("dinksterPanel")
-      ? {
-          id: browserParams.get("dinksterWindow") ?? "browser-popout",
-          kind: "panel",
-          panelId: browserParams.get("dinksterPanel")!,
-          returnPlacement:
-            browserParams.get("dinksterPanelReturn") === "rail" ||
-            browserParams.get("dinksterPanelReturn") === "bottom"
-              ? (browserParams.get("dinksterPanelReturn") as "rail" | "bottom")
-              : "dock",
-        }
-      : { id: "primary", kind: "primary" };
+  const browserWindowContext: DesktopWindowContext = { id: "primary", kind: "primary" };
+  const windowHost = desktopBridge();
   const [managedContext] = createSolidSignal(
     props.desktopWindow?.context ?? browserWindowContext,
   );
@@ -709,16 +690,7 @@ export function App(props: {
     );
   onMount(() => {
     reportProductEvent({ type: "page-viewed", route: "app" });
-    const desktop = desktopBridge();
-    if (desktop) {
-      onCleanup(desktop.onWindowLayout(setManagedLayout));
-      return;
-    }
-    const coordinator = coordinateBrowserWindows(
-      browserWindowContext,
-      setManagedLayout,
-    );
-    onCleanup(() => coordinator.close());
+    if (windowHost) onCleanup(windowHost.onWindowLayout(setManagedLayout));
   });
   // dinkster:// links queue in the desktop shell per window; drain on startup
   // (a link may have launched this window) and whenever a new one arrives.
@@ -1573,33 +1545,13 @@ export function App(props: {
   };
   const splitPanelDomId = (groupId: string): string =>
     `editor-panel-${groupId}`;
-  const openBrowserPopout = (params: Record<string, string>): void => {
-    const url = new URL(window.location.href);
-    // Pop-outs stay in this window's project so they join the same tab authority.
-    url.search = new URLSearchParams(
-      activeProjectId() === DEFAULT_PROJECT_ID
-        ? params
-        : { ...params, [PROJECT_URL_PARAM]: activeProjectId() },
-    ).toString();
-    window.open(url, params["dinksterWindow"], "popup,width=1200,height=800");
-  };
-  /** Moves a workflow, or a viewer tab, to a window of its own. */
   const popOutWorkflow = (
     tab: AppTab,
     screenX?: number,
     screenY?: number,
   ): void => {
     app.flushPersistTabs();
-    const desktop = desktopBridge();
-    if (desktop) {
-      void desktop.openWorkflowWindow(tab.id, screenX, screenY);
-      return;
-    }
-    openBrowserPopout({
-      dinksterWindow: `browser-${tab.id}`,
-      dinksterWindowKind: "workflow",
-      dinksterWorkflow: tab.id,
-    });
+    void windowHost?.openWorkflowWindow(tab.id, screenX, screenY);
   };
   const [tabDrag, setTabDrag] = createSolidSignal<
     | {
@@ -1872,6 +1824,7 @@ export function App(props: {
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", finish);
       window.removeEventListener("pointercancel", cancel);
+      window.removeEventListener("keydown", escape, true);
       strip.removeEventListener("lostpointercapture", lostCapture);
       if (captured && strip.hasPointerCapture(pointerId))
         strip.releasePointerCapture(pointerId);
@@ -1955,6 +1908,7 @@ export function App(props: {
             // Outside the region entirely: release pops the tab out, which
             // only primary windows support, for workflows and viewer tabs.
             refused =
+              !windowHost ||
               managedContext().kind !== "primary" ||
               (isPageTab(tab) && !isViewerTab(tab));
           }
@@ -2004,6 +1958,7 @@ export function App(props: {
           );
         } else if (
           started &&
+          windowHost &&
           outsideRegion &&
           !overSource &&
           managedContext().kind === "primary" &&
@@ -2034,6 +1989,12 @@ export function App(props: {
       restoreTabFocusAfter(() => setTabDrag(undefined));
       if (drag.started) suppressClick(tab.id);
     };
+    const escape = (event: KeyboardEvent): void => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      cancel(down);
+    };
     const lostCapture = (event: PointerEvent): void => {
       if (event.pointerId !== pointerId) return;
       captured = false;
@@ -2045,6 +2006,7 @@ export function App(props: {
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", finish);
     window.addEventListener("pointercancel", cancel);
+    window.addEventListener("keydown", escape, true);
     disposeTabDrag = dispose;
   };
   onCleanup(() => {
@@ -3562,29 +3524,14 @@ export function App(props: {
     panelId: string,
     returnPlacement: DesktopPanelPlacement,
   ): void => {
-    const desktop = desktopBridge();
-    if (desktop) {
-      void desktop.openPanelWindow(panelId, returnPlacement);
-      return;
-    }
-    openBrowserPopout({
-      dinksterWindow: `browser-panel-${panelId}`,
-      dinksterWindowKind: "panel",
-      dinksterPanel: panelId,
-      dinksterPanelReturn: returnPlacement,
-    });
+    void windowHost?.openPanelWindow(panelId, returnPlacement);
   };
   const redockCurrentWindow = (): void => {
-    const desktop = desktopBridge();
-    if (desktop) void desktop.redockWindow();
-    else window.close();
+    void windowHost?.redockWindow();
   };
   const projectUrl = (projectId: string): URL => {
     const url = new URL(window.location.href);
-    url.search =
-      projectId === DEFAULT_PROJECT_ID
-        ? ""
-        : new URLSearchParams({ [PROJECT_URL_PARAM]: projectId }).toString();
+    url.search = new URLSearchParams({ [PROJECT_URL_PARAM]: projectId }).toString();
     return url;
   };
   const switchProject = (projectId: string): void => {
@@ -3680,9 +3627,15 @@ export function App(props: {
       const tab = paneActiveTab();
       return tab && !isFrozenTab(tab) ? app.backendForTab(tab) : undefined;
     };
+    const [singlePaneMinimap, setSinglePaneMinimap] = createSolidSignal<boolean>();
     const host: EditorHostContext = {
       tabId: () => group().activeTabId,
       focused: () => paneFocused(),
+      minimapVisible: () => group().minimapVisible ?? singlePaneMinimap(),
+      setMinimapVisible: (visible) => {
+        if (managedContext().kind !== "primary") setSinglePaneMinimap(visible);
+        else updateSplitLayout(layout => setGroupMinimap(layout, p.groupId, visible));
+      },
     };
     // Same-kind tab switches retain the editor; no document releases its scene and controls.
     const paneEditorKind = () =>
@@ -3983,7 +3936,7 @@ export function App(props: {
               });
             }}
             onPopOut={
-              managedContext().kind === "primary"
+              windowHost && managedContext().kind === "primary"
                 ? (tab) => {
                     if (!isPageTab(tab)) popOutWorkflow(tab);
                   }
@@ -4955,7 +4908,7 @@ export function App(props: {
                     }}
                     onSplitChange={(split) => app.dock.setSplit("left", split)}
                     onRequestClose={() => closeZone("left")}
-                    onOpenWindow={(id) => popOutPanel(id, "dock")}
+                    onOpenWindow={windowHost ? (id) => popOutPanel(id, "dock") : undefined}
                     onFloat={floatPanel}
                   />
                   <ShellResizeHandle
@@ -5077,7 +5030,7 @@ export function App(props: {
                         app.dock.setSplit("bottom", split)
                       }
                       onRequestClose={() => closeZone("bottom")}
-                      onOpenWindow={(id) => popOutPanel(id, "bottom")}
+                      onOpenWindow={windowHost ? (id) => popOutPanel(id, "bottom") : undefined}
                       onFloat={floatPanel}
                     />
                   </section>
@@ -5119,7 +5072,7 @@ export function App(props: {
                     onActivate={(id) => app.dock.activate("right", id)}
                     onSplitChange={(split) => app.dock.setSplit("right", split)}
                     onRequestClose={closeRail}
-                    onOpenWindow={(id) => popOutPanel(id, "rail")}
+                    onOpenWindow={windowHost ? (id) => popOutPanel(id, "rail") : undefined}
                     onFloat={floatPanel}
                   />
                 </aside>
@@ -5254,7 +5207,7 @@ export function App(props: {
                 index={index()}
                 onDock={() => returnPanel(panel.id, panel.placement)}
                 onOpenWindow={
-                  panel.allowedPlacements.includes("window")
+                  windowHost && panel.allowedPlacements.includes("window")
                     ? () =>
                         popOutPanel(
                           panel.id,

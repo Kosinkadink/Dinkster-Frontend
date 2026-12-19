@@ -608,7 +608,7 @@ export function hitTestGroup(
     else if (Math.abs(wx - right) <= corner && Math.abs(wy - g.y) <= corner) handle = 'ne'
     else if (Math.abs(wx - right) <= corner && Math.abs(wy - bottom) <= corner) handle = 'se'
     else if (Math.abs(wx - g.x) <= corner && Math.abs(wy - bottom) <= corner) handle = 'sw'
-    if (resizeEnabled && handle) return { kind: 'group-resize', group: g, handle }
+    if (resizeEnabled && !g.folded && handle) return { kind: 'group-resize', group: g, handle }
     if (wx < g.x || wx > right || wy < g.y || wy > bottom) continue
     if (wy <= g.y + GROUP_HEADER_HEIGHT) return { kind: 'group-header', group: g }
   }
@@ -916,7 +916,7 @@ export function hitTestLink(
     if (frameContentOccludedAt(scene, link.source?.frameId, wx, wy)) continue
     // A collapsed net's noodle is not painted, so it cannot be hit; its
     // endpoint tags are the interactive surface.
-    if (link.hidden === true) continue
+    if (link.hidden === true || link.foldedEndpoint) continue
     const name = midpointHandle ? netNameRect(link) : undefined
     if (name !== undefined && wx >= name.x && wx <= name.x + name.width &&
         wy >= name.y && wy <= name.y + name.height) return link
