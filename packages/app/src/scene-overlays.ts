@@ -680,6 +680,8 @@ export function representedPreviewAssetForNode(
   for (const output of schema === undefined ? [] : outputsOf(schema)) {
     const represents = output.represents
     if (!supportsOutputRepresentation(represents)) continue
+    if (represents.when !== undefined && (node.elaborated === undefined || !elabOutputsOf(node.elaborated)
+      .some((item) => item.address.port === output.id && item.spec.represents !== undefined))) continue
     if (represents.applies !== undefined && !Object.entries(represents.applies).every(([comboId, values]) => {
       const selected = node.node.dynamic?.[comboId]?.selected
       return selected !== undefined && values.includes(selected)

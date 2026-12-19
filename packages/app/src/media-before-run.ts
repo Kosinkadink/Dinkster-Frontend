@@ -177,8 +177,11 @@ export function representedFileOf(walker: OccurrenceWalker, source: Extract<Comp
   { readonly value: Json; readonly represents: OutputRepresents } | undefined {
   const place = { graphId: source.graphId ?? at.graphId, instancePath: source.instancePath ?? at.instancePath }
   const found = walker.nodeOf({ ...place, nodeId: source.node })
-  const represents = found === undefined ? undefined : outputsOf(found.schema).find((output) => output.id === source.output)?.represents
-  if (found === undefined || represents === undefined) return undefined
+  if (found === undefined) return undefined
+  const declared = outputsOf(found.schema).find((output) => output.id === source.output)?.represents
+  const represents = declared?.when === undefined ? declared : elabOutputsOf(elaborateInterface(found.schema, found.node))
+    .find((output) => output.address.port === source.output)?.spec.represents
+  if (represents === undefined) return undefined
   if (represents.applies !== undefined && !Object.entries(represents.applies).every(([id, choices]) =>
     choices.includes(found.node.dynamic?.[id]?.selected ?? ''))) return undefined
   const chosen = walker.sourceOf({ ...place, endpoint: { node: asNodeId(found.node.id), tap: asPortId(represents.input) } })
