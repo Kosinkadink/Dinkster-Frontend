@@ -400,9 +400,12 @@ export function VideoPreview(props: {
       setIndexedFrame(result.frameIndex)
       setShownFrame(result.frameIndex)
       const time = Math.max(0, result.frameTime)
-      presentedTime = time
-      setPosition(time)
-      if (video) video.currentTime = time
+      const sequentialSeek = (props.media as VideoNodePreview).videoSource?.sequential === true && typeof selector === 'string'
+      presentedTime = sequentialSeek ? Number(selector.slice(0, -1)) : time
+      if (!sequentialSeek) {
+        setPosition(time)
+        if (video) video.currentTime = time
+      }
       setColor(result.colorTransform)
       setError(undefined)
     } catch {

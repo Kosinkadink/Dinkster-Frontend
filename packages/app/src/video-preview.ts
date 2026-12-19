@@ -528,6 +528,8 @@ export type VideoNodePreview = NodePreview & {
   readonly videoInspection?: VideoInspection
   /** Resolve only while a player is mounted; distant canvas nodes need just their poster. */
   readonly videoSource?: {
+    /** Sequential bytes cannot decode the requested timestamp until it is buffered. */
+    readonly sequential?: true
     load(signal: AbortSignal): ReturnType<typeof resolveVideoSource>
     fallback(signal: AbortSignal): ReturnType<typeof resolveVideoSource>
     poster?(signal: AbortSignal): Promise<Blob>
@@ -538,6 +540,7 @@ export const videoInspectionOf = (preview: NodePreview): VideoInspection | undef
 
 export function fileVideoSource(url: string, mime: string, fetchFn?: FetchLike, fragmented = false): NonNullable<VideoNodePreview['videoSource']> {
   return {
+    ...(fragmented ? { sequential: true as const } : {}),
     load: (signal) => fragmented ? resolveFragmentedVideoSource(url, { fetchFn, signal }) : resolveVideoSource(url, mime, { fetchFn, signal }),
     fallback: (signal) => fragmented ? resolveVideoSource(url, 'video/mp4', { fetchFn, signal }) : resolveVideoSource(assetRenditionUrl(url, 'video'), 'video/mp4', { fetchFn, signal }),
     poster: async (signal) => (await fetchMediaBlob(assetRenditionUrl(url, 'thumbnail'), { fetchFn, signal })).blob,
