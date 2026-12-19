@@ -1894,6 +1894,7 @@ type Gesture =
       readonly kind: 'text-box-lines'
       readonly nodeId: string
       readonly valueKey: string
+      readonly startWX: number
       readonly startWY: number
       readonly startLines: number
       lines: number
@@ -2338,11 +2339,7 @@ export class InteractionController {
     // committing stale captures, as does everything on a graph change.
     const detachScene = renderer.onSceneReplaced((scene) => {
       this.lineDrop = undefined
-      // Hover ids are overlay state keyed to the OLD scene: a hovered node or
-      // reroute that left must not keep pins or ghost sockets revealed, and a
-      // GRAPH change stales both ids outright - an id in another graph may
-      // name an unrelated entity. Prune first, in field state only; who
-      // republishes the overlay depends on the gesture outcome below.
+      // Hover IDs are graph-local. Prune stale targets before publishing the overlay.
       const crossGraph = scene.graphId !== this.lastSceneGraphId
       this.lastSceneGraphId = scene.graphId
       if (crossGraph) {
@@ -2357,8 +2354,7 @@ export class InteractionController {
       const staleLinkMidpoint =
         this.hoveredLinkMidpoint !== undefined &&
         (crossGraph || !scene.links.some((link) => link.id === this.hoveredLinkMidpoint))
-      // Rows and pin layouts belong to the exact scene instance. Clear their
-      // hover on every replacement, even when an identity happens to recur.
+      // Row and pin layouts expire even when IDs survive.
       const staleAffordance = this.hoveredPinNode !== undefined || this.hoveredWidgetNode !== undefined ||
         this.hoveredMinimize !== undefined || this.hoveredBadge !== undefined ||
         this.hoveredBoxNode !== undefined || this.hoveredLine !== undefined || this.hoveredGrip !== undefined ||
@@ -2371,15 +2367,19 @@ export class InteractionController {
       if (staleLinkMidpoint) this.hoveredLinkMidpoint = undefined
       if (staleAffordance) this.clearAffordanceHoverFields()
       const g = this.gesture
-      // Choice fan-out carries an item id, not cached pin targets. Re-resolve
-      // its source row just as release resolves the destination Choice.
+      // Resolve the Choice source by item ID just like the destination on release.
       const choicePanel = g.kind === 'link' && g.boundarySource?.choice === true
         ? scene.boundaryNodes.find((node) => node.side === 'inputs') : undefined
       const choiceRow = g.kind === 'link' ? choicePanel?.layout.rows.find((row) =>
         row.kind === 'widget' && row.inputId === g.boundarySource?.item && row.selector !== undefined,
       ) : undefined
+      // A pending edit can refresh the scene during the next grip drag.
+      const edge = g.kind === 'text-box-lines' ? hitTest(scene, g.startWX, g.startWY, this.hitOptions()) : undefined
       const idResolved =
         choiceRow !== undefined ||
+        (g.kind === 'text-box-lines' && edge?.kind === 'text-box-edge' &&
+          edge.node.id === g.nodeId && edge.row.valueKey === g.valueKey &&
+          visibleTextBoxLines(edge.row, this.renderer.getDesignTokens()) === g.startLines) ||
         g.kind === 'marquee' ||
         g.kind === 'link-press' ||
         g.kind === 'node' ||
@@ -2399,8 +2399,7 @@ export class InteractionController {
             node.layout.minWidth === g.minW && node.layout.minHeight === g.minH,
           )))
       if (!survives) {
-        // cancelGesture publishes the overlay itself (now without the
-        // pruned hover) - a second push here would be redundant.
+        // Cancellation publishes the pruned overlay.
         this.cancelGesture('scene-replaced')
         return
       }
@@ -3095,7 +3094,7 @@ export class InteractionController {
         const lines = visibleTextBoxLines(hit.row, this.renderer.getDesignTokens())
         this.gesture = {
           kind: 'text-box-lines', nodeId: hit.node.id, valueKey: hit.row.valueKey,
-          startWY: w.y, startLines: lines, lines, moved: false,
+          startWX: w.x, startWY: w.y, startLines: lines, lines, moved: false,
         }
         this.focusedTextEdge = { nodeId: hit.node.id, valueKey: hit.row.valueKey }
         this.pushOverlay()
