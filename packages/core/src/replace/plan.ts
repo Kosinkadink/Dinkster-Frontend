@@ -3656,6 +3656,7 @@ export function replacementInvocation(
   // Each scanned chain must still apply independently to the supplied source.
   // Recomposition must not turn stale reviewed evidence into fresh authority.
   for (const item of items) {
+    if (item.status === "cycle") return undefined;
     let reviewed = document;
     for (const [index, hop] of item.hops.entries()) {
       const selected = planReplacement(

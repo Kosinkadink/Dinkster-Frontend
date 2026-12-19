@@ -72,7 +72,7 @@ import { ProductCascadingMenu } from "@dinkster/ui"
 import { ancestorPromotionMenuGroup, canvasMenuContext, carriedPairMenuGroup, curveHistogramMenuGroup, memberRemovalInvocation, menuFlat, menuTargetOf, previewCapabilityOf, regionControlMenuGroup, resolveNodeMenuGroups, selectionGroupInvocation, selectionLifecycleMenuGroups, selectionOnSurface, selectionSurfaces, widgetMenuTarget, widgetRepresentationAddress, widgetRepresentationMenuGroup, type MenuAnchor } from "./menu-target.js"
 import { BadgePopover, type BadgeAnchor } from "./BadgePopover.js"
 import { nodeHeaderTooltipImmediate, type TooltipController } from "./tooltips.js"
-import { deprecationBadgeInfo, subgraphBadgeInfo } from "./badge-info.js"
+import { deprecationBadgeInfo, replacementGuidance, subgraphBadgeInfo } from "./badge-info.js"
 import { configuredWorkers, SubgraphMachineMenu, type MachineAnchor } from "./RunMachineMenu.js"
 import { machineOccurrence } from "./run-machines.js"
 import { WidgetEditor, withMaterializeFrames, type WidgetEditorState } from "./WidgetEditor.js"
@@ -5429,7 +5429,9 @@ export function CanvasHost(props: {
               };
           } else if (badgeId === "core.deprecated") {
             const info = deprecationInfoFor(nodeId);
-            if (info)
+            if (info?.unresolved || info?.pointer)
+              tooltip = { summary: replacementGuidance(info, message), detail: [] };
+            else if (info)
               tooltip = {
                 summary:
                   info.deprecation?.message ??
@@ -5439,13 +5441,6 @@ export function CanvasHost(props: {
                     ? [
                         message("canvas.hover.badge.since", {
                           version: info.deprecation.since,
-                        }),
-                      ]
-                    : []),
-                  ...(info.pointer
-                    ? [
-                        message("canvas.hover.badge.successor", {
-                          type: info.pointer.terminal,
                         }),
                       ]
                     : []),
@@ -10493,7 +10488,7 @@ export function CanvasHost(props: {
           ? new Set(
               props.app
                 .scanTabReplacements(tab)
-                .filter((item) => item.graphId === gid && item.hops.length > 0)
+                .filter((item) => item.graphId === gid && item.status !== "cycle" && item.hops.length > 0)
                 .map((item) => item.nodeId),
             )
           : undefined,

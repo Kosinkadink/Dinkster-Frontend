@@ -13,26 +13,23 @@
 
 import type { NodeSchema } from './model.js'
 
-/** Pointer hops are author data; a runaway chain is a bug, not a feature. */
-export const DEPRECATION_CHAIN_LIMIT = 8
-
 export interface ResolvedDeprecationPointer {
   /**
    * Last type the chain reached. On 'ok' this is a non-deprecated (or
-   * pointer-less) type; on 'cycle'/'depth' it is where resolution stopped;
+   * pointer-less) type; on 'cycle' it is the repeated type;
    * on 'dangling' it is the type whose schema could not be resolved.
    */
   readonly terminal: string
   /** Every hop in order, starting with the FIRST pointer target. */
   readonly path: readonly string[]
-  readonly status: 'ok' | 'cycle' | 'dangling' | 'depth'
+  readonly status: 'ok' | 'cycle' | 'dangling'
 }
 
 /**
  * Follow a schema's deprecation pointer transitively. Returns undefined
  * when the schema declares no pointer at all. A 'dangling' terminal is
  * still useful display data (the author named a type this backend does not
- * ship); 'cycle'/'depth' terminals should render with a caveat.
+ * ship); a repeated type is never a successor recommendation.
  */
 export function resolveDeprecationPointer(
   schema: NodeSchema,
@@ -43,9 +40,8 @@ export function resolveDeprecationPointer(
   const seen = new Set<string>([schema.type])
   const path: string[] = []
   let current = first
-  for (let hop = 0; ; hop++) {
+  for (;;) {
     if (seen.has(current)) return { terminal: current, path, status: 'cycle' }
-    if (hop >= DEPRECATION_CHAIN_LIMIT) return { terminal: current, path, status: 'depth' }
     seen.add(current)
     path.push(current)
     const next = resolve(current)
