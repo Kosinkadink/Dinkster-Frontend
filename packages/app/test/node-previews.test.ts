@@ -242,7 +242,7 @@ it('defers the original when Frames keeps the whole clip and keeps a changed win
         { kind: 'frames', start, count: 48, fps: 24, pick: { kind: 'every-nth', nth: 1 }, width: 0, height: 0 },
       ])!
       if (start === 0) await expect(source.load()).resolves.toMatchObject({ kind: 'video', src: 'http://backend/api/assets/clip' })
-      else expect(await source.load()).toMatchObject({ kind: 'video', mime: 'video/mp4', videoSource: expect.anything() })
+      else expect(await source.load()).toMatchObject({ kind: 'video', mime: 'video/mp4', width: 320, height: 180, videoSource: expect.anything() })
     }
     expect(requests.map((url) => url.pathname)).toEqual(['/api/assets/clip/thumbnail', '/api/assets/clip/video'])
     expect(requests[1]!.searchParams.get('frame')).toBe('0')
@@ -250,6 +250,10 @@ it('defers the original when Frames keeps the whole clip and keeps a changed win
       { kind: 'frames', start: 1, count: 48, fps: 24, pick: { kind: 'every-nth', nth: 1 }, width: 0, height: 0 },
     ])!.load()
     expect(JSON.parse(new URL(changed.src!, 'http://backend').searchParams.get('edits')!)).toMatchObject([{ frames: { start_frame: 1 } }])
+    const resized = await l.inputAssetSource!('clip', 'video/mp4', 'video', [
+      { kind: 'frames', start: 1, count: 48, fps: 24, pick: { kind: 'every-nth', nth: 1 }, width: 128, height: 96 },
+    ])!.load()
+    expect(resized).toMatchObject({ width: 128, height: 96 })
   } finally { l.dispose() }
 })
 

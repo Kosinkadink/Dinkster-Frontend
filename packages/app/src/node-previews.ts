@@ -1252,6 +1252,7 @@ export function createPreviewLoader(deps: {
               ...(count === undefined ? {} : { frames: count }) },
             { url: renditionUrl, ...(deps.fetchRecordedOutput === undefined ? {} : { fetch: deps.fetchRecordedOutput }) })
             return { kind: 'video', mime: 'video/mp4', src: renditionUrl,
+              width: media.width, height: media.height,
               videoSource: editedVideoSource(renditionUrl, deps.fetchRecordedOutput),
               ...(videoInspection === undefined ? {} : { videoInspection }) }
           }

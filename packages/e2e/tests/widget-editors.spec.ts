@@ -1644,7 +1644,7 @@ catalogTest('numeric union uses FLOAT editing in canvas and exposed AppView with
   const fixture = JSON.parse(readFileSync(new URL('../../core/fixtures/dinkster-nodes.json', import.meta.url), 'utf8'))
   await page.route('/api/nodes*', (route) => route.fulfill({ json: {
     schemaVersion: 1, epoch: 1,
-    dinkster: { version: 'numeric-union-e2e', schemaWire: 2, graphFeatures: ['decimalInt'] },
+    dinkster: { ...fixture.dinkster, version: 'numeric-union-e2e', graphFeatures: ['decimalInt'] },
     nodes: { 'test.numeric_union': fixture.nodes['test.numeric_union'] },
   } }))
   await page.goto('/')
