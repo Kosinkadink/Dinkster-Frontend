@@ -97,8 +97,8 @@ async function bootstrap(): Promise<void> {
   ])
   const desktop = desktopBridge()
   const desktopLocale = await desktop?.locale()
-  const desktopWindow = desktop
-    ? { context: await desktop.windowContext(), layout: await desktop.windowLayout() }
+  const editorWindow = async (projectId?: string) => desktop
+    ? { context: await desktop.windowContext(projectId), layout: await desktop.windowLayout() }
     : undefined
   const home = await homeRead
   if (home !== undefined && projectsPage !== undefined) {
@@ -111,13 +111,14 @@ async function bootstrap(): Promise<void> {
       {...(initialProject !== undefined ? { initialProject } : {})}
       {...(frontends !== undefined ? { initialFrontends: frontends } : {})}
       onContentReady={hideBoot} mountEditor={async (projectId, host, shell, projectName, onFrame, currentHome) => {
-      const currentWindow = desktop && desktopWindow ? { context: desktopWindow.context, layout: await desktop.windowLayout() } : undefined
+      const currentWindow = await editorWindow(projectId)
       const dispose = await startProjectEditor(host, projectId, desktopLocale, currentWindow, currentHome?.state === 'ready' ? currentHome : await readHomeStatus(), shell, projectName, onFrame)
       return dispose
     }} /></AppProductStringsProvider>, root)
     revealRoot()
     return
   }
+  const desktopWindow = await editorWindow(validProjectId(project) ? project : undefined)
   if (validProjectId(project)) await startProjectEditor(root, project, desktopLocale, desktopWindow, home)
   else {
     await initializeWorkspace(projectIdFromSearch(location.search), desktopWindow?.context.id)

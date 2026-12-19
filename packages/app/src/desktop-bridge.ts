@@ -91,7 +91,7 @@ export interface DinksterDesktopBridge {
     | { readonly status: 'refused'; readonly reason: 'not-native-file' | 'unsupported-backend' }
   >
   cancelFileImport?(id: string): Promise<void>
-  windowContext(): Promise<DesktopWindowContext>
+  windowContext(projectId?: string): Promise<DesktopWindowContext>
   windowLayout(): Promise<DesktopWindowLayout>
   workflowDestination(x?: number, y?: number): Promise<string | undefined>
   focusWorkspace(id: string): Promise<boolean>
