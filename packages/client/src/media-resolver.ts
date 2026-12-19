@@ -158,11 +158,13 @@ export async function resolveVideoSource(
 const FRAGMENTED_MP4_MEDIA_TYPE = 'video/mp4;profile=fragmented'
 const FRAGMENTED_MP4_CODEC = 'video/mp4; codecs="avc1.640028, mp4a.40.2"'
 const FRAGMENTED_MP4_MAX_BYTES = 32 * 1024 * 1024
-const FRAGMENTED_MP4_TIMEOUT_MS = 120_000
 const FRAGMENTED_MP4_END = new Uint8Array([0, 0, 0, 8, 0x66, 0x72, 0x65, 0x65])
 
 const fragmentedMp4Response = (contentType: string | null): boolean =>
   /^video\/mp4\s*;\s*profile=fragmented(?:\s*;|$)/iu.test(contentType ?? '')
+
+const mp4Response = (contentType: string | null): boolean =>
+  /^video\/mp4(?:\s*;|$)/iu.test(contentType ?? '')
 
 const endsFragmentedMp4 = (tail: Uint8Array): boolean =>
   tail.length === FRAGMENTED_MP4_END.length && tail.every((byte, index) => byte === FRAGMENTED_MP4_END[index])
@@ -185,16 +187,25 @@ export async function resolveFragmentedVideoSource(
     options?.signal?.removeEventListener('abort', abort)
     throw error
   }
+  if (response.ok && response.body !== null && mp4Response(response.headers.get('content-type')) && !fragmentedMp4Response(response.headers.get('content-type'))) {
+    const blob = await response.blob()
+    options?.signal?.throwIfAborted()
+    const src = URL.createObjectURL(new Blob([blob], { type: 'video/mp4' }))
+    return { src, mime: 'video/mp4', dispose: () => {
+      options?.signal?.removeEventListener('abort', abort)
+      URL.revokeObjectURL(src)
+    } }
+  }
   if (!response.ok || !fragmentedMp4Response(response.headers.get('content-type')) || response.body === null) {
     await response.body?.cancel()
     options?.signal?.removeEventListener('abort', abort)
     throw new Error('Fragmented MP4 rendition is unavailable')
   }
   const mediaSource = new MediaSource(), src = URL.createObjectURL(mediaSource)
-  let closed = false, reader: ReadableStreamDefaultReader<Uint8Array> | undefined, timeout: ReturnType<typeof setTimeout> | undefined
+  let closed = false, reader: ReadableStreamDefaultReader<Uint8Array> | undefined
   const dispose = () => {
     if (closed) return
-    closed = true; clearTimeout(timeout); controller.abort(); void reader?.cancel()
+    closed = true; controller.abort(); void reader?.cancel()
     options?.signal?.removeEventListener('abort', abort); URL.revokeObjectURL(src)
   }
   const opened = new Promise<void>((resolve, reject) => {
@@ -207,7 +218,6 @@ export async function resolveFragmentedVideoSource(
       if (closed) return
       const buffer = mediaSource.addSourceBuffer(FRAGMENTED_MP4_CODEC)
       reader = response.body!.getReader()
-      timeout = setTimeout(() => controller.abort(new Error('Fragmented MP4 stream timed out')), FRAGMENTED_MP4_TIMEOUT_MS)
       let bytes = 0, tail = new Uint8Array()
       for (;;) {
         const next = await reader.read()
@@ -230,7 +240,7 @@ export async function resolveFragmentedVideoSource(
     } catch {
       if (!closed && mediaSource.readyState === 'open') mediaSource.endOfStream('decode')
     } finally {
-      clearTimeout(timeout); await reader?.cancel().catch(() => {})
+      await reader?.cancel().catch(() => {})
     }
   })()
   return { src, mime: 'video/mp4', dispose }
