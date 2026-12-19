@@ -57,6 +57,7 @@ export function minimapSceneInput(
         width: n.layout.width,
         height: n.layout.height,
         bypassed: n.node.mode === "bypassed",
+        minimized: n.layout.minimized === true,
         ...(n.color !== undefined ? { color: n.color } : {}),
         ...(state !== undefined ? { state } : {}),
       };

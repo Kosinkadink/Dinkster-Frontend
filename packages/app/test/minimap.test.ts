@@ -152,7 +152,7 @@ describe('minimap pointer gestures', () => {
     const scene = {
       nodes: Array.from({ length: count }, (_, i) => ({
         id: `n${i}`, x: i * 110, y: i % 3 * 80,
-        layout: { width: 100, height: 60 }, node: { mode: 'active' },
+        layout: { width: 100, height: 60, ...(i === 0 ? { minimized: true } : {}) }, node: { mode: 'active' },
       })),
       groups: [],
       links: Array.from({ length: count - 1 }, (_, i) => ({ x1: i * 110, y1: 10, x2: (i + 1) * 110, y2: 30 })),
@@ -161,6 +161,8 @@ describe('minimap pointer gestures', () => {
     const h = harness({ scene, offscreen, settings: { 'canvas.minimap.noodles': true } })
     expect(drawInputs).toHaveLength(1)
     expect(drawInputs[0]!.nodes).toHaveLength(count)
+    expect(drawInputs[0]!.nodes[0]!.minimized).toBe(true)
+    expect(drawInputs[0]!.nodes[1]!.minimized).toBe(false)
     expect(drawInputs[0]!.links).toHaveLength(count - 1)
     for (let i = 0; i < 10; i++) h.moveCamera()
     expect(drawInputs).toHaveLength(1)
