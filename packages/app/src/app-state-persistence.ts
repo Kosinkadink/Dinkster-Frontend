@@ -7,7 +7,7 @@ import pkg from "../package.json"
 import { recoveryStorage, refreshRecoveryStorage, type RecoveryStorage } from "./workflow-recovery-storage.js"
 export type { SelectionExecutionScopes } from "./selection-execution-scopes.js";
 import { parsePersistenceJson, persistenceJson, persistedWorkflowDigest, persistedWorkflowDocument } from "./workflow-persistence-value.js"
-import { scopedSharedName, scopedStorageKey } from "./projects.js"
+import { documentAuthorityName, scopedStorageKey } from "./projects.js"
 import type { keptRegistry } from "./kept-schemas.js"
 import { decodeSavedWorkflow, type WorkspaceSavedWorkflow, type WorkspaceTabMutation } from "./workspace-worker-authority.js"
 import { randomWorkspaceId } from "./app-state-workspace-events.js"
@@ -70,7 +70,7 @@ export const documentCandidatePrefix = (): string =>
 export const workspaceOperationPrefix = (): string =>
   scopedStorageKey(WORKSPACE_OPERATION_PREFIX);
 export const workspacePersistenceLock = (): string =>
-  scopedSharedName(WORKSPACE_PERSISTENCE_LOCK);
+  documentAuthorityName(WORKSPACE_PERSISTENCE_LOCK);
 
 function parseTabViewUpdate(value: unknown): TabViewUpdate | undefined {
   if (value === null || typeof value !== "object" || Array.isArray(value))

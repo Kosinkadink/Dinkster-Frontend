@@ -1,4 +1,5 @@
 import type { Locator, Page } from '@playwright/test'
+import { desktopWindows } from './desktop-windows.js'
 import {
   nativeTest as test,
   expect,
@@ -92,6 +93,28 @@ async function closeDetachedWindow(detached: Page, button: Locator): Promise<voi
   ])
 }
 
+test('opening the default project again preserves clean blank panes', async ({ page, context }) => {
+  await page.goto('/?dinksterProject=default')
+  await waitForWorkspaceReady(page)
+  await page.getByTestId('new-tab').click()
+  await page.getByRole('menuitem', { name: 'Blank workflow' }).click()
+  const tabs = page.locator('.tab[data-tab-id]')
+  await expect(tabs).toHaveCount(2)
+  await tabs.first().locator('.tab-select').click({ button: 'right' })
+  await page.locator('[data-item-id="workflow.splitRight"]').click()
+  await expect(page.getByTestId('editor-group')).toHaveCount(2)
+  const ids = () => tabs.evaluateAll(elements => elements.map(element => element.getAttribute('data-tab-id')))
+  const original = await ids()
+  const peer = await context.newPage()
+  await peer.goto(page.url())
+  await waitForWorkspaceReady(peer)
+  await expect(peer.getByTestId('editor-group')).toHaveCount(1)
+  await peer.reload()
+  await waitForWorkspaceReady(peer)
+  await expect(page.getByTestId('editor-group')).toHaveCount(2)
+  expect(await ids()).toEqual(original)
+})
+
 test('repeated detach and rejoin preserves foreign edits and remains editable', async ({
   page,
   context,
@@ -109,6 +132,7 @@ test('repeated detach and rejoin preserves foreign edits and remains editable', 
   }
   observe(page)
   context.on('page', observe)
+  await desktopWindows(context)
   await page.goto('/')
   await ready(page)
   const id = await page.evaluate(

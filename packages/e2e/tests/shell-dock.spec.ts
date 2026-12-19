@@ -340,7 +340,7 @@ test('a dock tab floats its panel through the right-click context menu, not a ch
   const menu = page.getByTestId('context-menu')
   await expect(menu).toBeVisible()
   await expect(menu.locator('[data-item-id="panel.float"]')).toContainText('Float')
-  await expect(menu.locator('[data-item-id="panel.openWindow"]')).toContainText('Move to new window')
+  await expect(menu.locator('[data-item-id="panel.openWindow"]')).toHaveCount(0)
 
   // Invoking Float moves the panel to a floating overlay, as the button did.
   await menu.locator('[data-item-id="panel.float"]').click()
@@ -357,7 +357,7 @@ test('a dock tab floats its panel through the right-click context menu, not a ch
   const floatingMenu = page.getByTestId('context-menu')
   await expect(floatingMenu).toBeVisible()
   await expect(floatingMenu.locator('[data-item-id="panel.dock"]')).toContainText('Dock')
-  await expect(floatingMenu.locator('[data-item-id="panel.openWindow"]')).toContainText('Move to new window')
+  await expect(floatingMenu.locator('[data-item-id="panel.openWindow"]')).toHaveCount(0)
 
   // Invoking Dock from the menu returns the panel to its zone.
   await floatingMenu.locator('[data-item-id="panel.dock"]').click()
@@ -399,7 +399,7 @@ test('the floating header menu opens at the pointer and is keyboard reachable', 
   await page.keyboard.press('Shift+F10')
   await expect(menu).toBeVisible()
   await expect(menu.locator('[data-item-id="panel.dock"]')).toContainText('Dock')
-  await expect(menu.locator('[data-item-id="panel.openWindow"]')).toContainText('Move to new window')
+  await expect(menu.locator('[data-item-id="panel.openWindow"]')).toHaveCount(0)
   await page.keyboard.press('Escape')
   await expect(menu).not.toBeVisible()
   await expect(dock).toBeFocused()

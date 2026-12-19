@@ -1,7 +1,7 @@
 /**
  * Projects: a named scope binding backend connections, open documents,
- * layout, and settings overrides. One project per window; windows for the
- * same person and project share their SharedWorker tab authority. The engine
+ * layout, and settings overrides. Desktop windows for the same person and
+ * project share a tab authority. Browser opens have independent journals. The engine
  * library owns the project registry.
  *
  * This module holds the active-project SCOPE for this window: every piece of
@@ -30,9 +30,10 @@ export function validProjectId(value: unknown): value is string {
 
 let activeProject = DEFAULT_PROJECT_ID
 let activePerson: string | undefined
+let browserSlot = 0
 let workspaceId = 'primary'
 
-/** Duplicating a browser tab copies sessionStorage, so lease its layout before use. */
+/** A duplicate tab can inherit sessionStorage. Lease the slot before using its journal. */
 export async function initializeWorkspace(id?: string): Promise<void> {
   if (id) {
     workspaceId = id
@@ -42,22 +43,27 @@ export async function initializeWorkspace(id?: string): Promise<void> {
   let preferred = 0
   try { preferred = Number(sessionStorage.getItem(key)) } catch { /* storage disabled */ }
   if (!navigator.locks) {
-    workspaceId = `browser-${crypto.getRandomValues(new Uint32Array(1))[0]}`
+    const navigation = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined
+    browserSlot = navigation?.type === 'reload' && Number.isSafeInteger(preferred) && preferred > 0
+      ? preferred : crypto.getRandomValues(new Uint32Array(1))[0]! + 1
+    workspaceId = `browser-${browserSlot}`
+    try { sessionStorage.setItem(key, String(browserSlot)) } catch { /* storage disabled */ }
     return
   }
   for (let index = -1; ; index++) {
     const slot = index === -1 ? preferred : index
-    if (!Number.isSafeInteger(slot) || slot < 0 || index === preferred) continue
+    if (!Number.isSafeInteger(slot) || slot < 0 || (index >= 0 && index === preferred)) continue
     const acquired = await new Promise<boolean>((resolve, reject) => {
-      void navigator.locks.request(`${key}.${slot}`, { ifAvailable: true }, lock => {
+      void navigator.locks.request(`${key}.${slot}`, { ifAvailable: true }, (lock) => {
         resolve(lock !== null)
-        // Releasing the document also releases the lock.
+        // The browser releases this exclusive lease when the document goes away.
         if (lock) return new Promise<void>(() => {})
         return undefined
       }).catch(reject)
     })
     if (!acquired) continue
-    workspaceId = slot ? `browser-${slot}` : 'primary'
+    browserSlot = slot
+    if (slot) workspaceId = `browser-${slot}`
     try { sessionStorage.setItem(key, String(slot)) } catch { /* storage disabled */ }
     return
   }
@@ -97,6 +103,9 @@ export function scopedStorageKey(
   scope = { projectId: activeProject, personId: activePerson },
 ): string {
   const { projectId, personId } = scope
+  if (browserSlot && /^dinkster\.(openTabs|workspaceOperation\.|tabView\.|pendingEdits|collabSessions)/.test(baseKey)) {
+    baseKey = `dinkster.browser.${browserSlot}.${baseKey.slice('dinkster.'.length)}`
+  }
   if (personId !== undefined && personId !== 'local') {
     return `dinkster.person.${encodeURIComponent(personId)}.p.${projectId}.${baseKey.startsWith('dinkster.') ? baseKey.slice('dinkster.'.length) : baseKey}`
   }
@@ -113,6 +122,11 @@ export function scopedStorageKey(
 export function scopedSharedName(baseName: string): string {
   if (activePerson !== undefined) return `${baseName}--person-${encodeURIComponent(activePerson)}--p-${activeProject}`
   return activeProject === DEFAULT_PROJECT_ID ? baseName : `${baseName}--p-${activeProject}`
+}
+
+/** Connection mutations and execution events still belong to the whole project. */
+export function documentAuthorityName(baseName: string): string {
+  return scopedSharedName(browserSlot ? `${baseName}--browser-${browserSlot}` : baseName)
 }
 
 /** Call after closing the editor so its final persistence cannot recreate discarded work. */
