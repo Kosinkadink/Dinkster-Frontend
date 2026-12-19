@@ -131,7 +131,7 @@ function framePayloadId(payload: Blob | ArrayBuffer): number {
 
 /** One preview source with explicit positive and failure cache identities. */
 export interface PreviewSource {
-  /** Content-addressed decoded asset images use digest identity; direct audio/video includes MIME and its owning URL. */
+  /** Decoded input images use scoped digest identity; direct audio/video includes MIME and its owning URL. */
   readonly key: string
   /** Backend/URL-specific failure identity for sources that depend on an owning backend. */
   readonly failureKey?: string
@@ -152,7 +152,7 @@ export interface PreviewSource {
   readonly listStarts?: readonly number[] | undefined
   readonly refusal?: string | undefined
   readonly cancellationKey?: string
-  readonly inputAsset?: { readonly digest: string; readonly url: string }
+  readonly inputAsset?: { readonly digest: string; readonly url: string; readonly scope?: string | undefined }
   load(signal?: AbortSignal): Promise<NodePreview>
 }
 
@@ -743,6 +743,7 @@ export function createPreviewLoader(deps: {
   assetUrlForExecution: (ref: ExecutionState['ref'], digest: string) => string
   /** Current editable tab's native asset URL; undefined on non-native tabs. */
   assetUrlForInput: (digest: string) => string | undefined
+  inputImage?: (digest: string) => { scope: string; load(signal?: AbortSignal): Promise<Blob> } | undefined
   /** Check local video presence before loading bytes; without a check, video inputs stay unavailable. */
   inputVideoAvailable?: (digest: string, signal?: AbortSignal) => Promise<boolean>
   inputFileFacts?: (digest: string) => Promise<ReturnType<NonNullable<ElaborateOptions['fileFacts']>>>
@@ -774,7 +775,12 @@ export function createPreviewLoader(deps: {
   const peekAttribution = new WeakMap<NodePreview, { readonly runtimeId: string; readonly outputId: string }>()
   const requests = new Map<string, { readonly key: string; readonly controller: AbortController }>()
   const file3dResources = new WeakMap<NodePreview, () => void>()
-  const failedInputs = new Map<string, { readonly source: PreviewSource; available?: boolean }>()
+  const failedInputs = new Map<string, {
+    readonly asset: NonNullable<PreviewSource['inputAsset']>
+    readonly key: string
+    readonly failureKey: string
+    available?: boolean
+  }>()
   let availabilityRead: AbortController | undefined
   let availabilityRequested = false
   let availabilityEpoch = 0
@@ -793,7 +799,8 @@ export function createPreviewLoader(deps: {
       return
     }
     if (failedInputs.size >= IMAGE_MISS_MAX) failedInputs.delete(failedInputs.keys().next().value!)
-    failedInputs.set(key, { source })
+    // Do not retain the load closure and its tab for a later availability scan.
+    failedInputs.set(key, { asset: source.inputAsset, key: source.key, failureKey: source.failureKey ?? source.key })
   }
 
   const readInputBytes = async (url: string, signal?: AbortSignal): Promise<Blob> => {
@@ -1245,17 +1252,22 @@ export function createPreviewLoader(deps: {
       const url = deps.assetUrlForInput(digest)
       if (url === undefined) return undefined
       const rgb = rendition === 'decoded-image-rgb'
+      const imageInput = mediaKind === 'image' ? deps.inputImage?.(digest) : undefined
+      const inputAsset = { digest, url, scope: imageInput?.scope }
+      const scope = imageInput ? `:${imageInput.scope}` : ''
+      const originalBytes = (signal?: AbortSignal) => imageInput ? imageInput.load(signal) : readInputBytes(url, signal)
       if (rgb && !edits?.length) return {
-        key: `asset:${digest}:rgb`,
+        key: `asset:${digest}:rgb${scope}`,
+        inputAsset,
         load: async (signal) => {
-          const pixels = await decodeRgbImage(await readInputBytes(url, signal), signal)
+          const pixels = await decodeRgbImage(await originalBytes(signal), signal)
           if (!pixels) return { kind: 'image' }
           return { image: await createImageBitmap(pixels), width: pixels.width, height: pixels.height }
         },
       }
       const edited: PreviewSource | undefined = edits?.length ? {
-        key: `asset:${digest}:url:${url}:edits:${JSON.stringify(edits)}${rgb ? ':rgb' : ''}`,
-        inputAsset: { digest, url },
+        key: `asset:${digest}:url:${url}:edits:${JSON.stringify(edits)}${rgb ? ':rgb' : ''}${scope}`,
+        inputAsset,
         mediaKind: mediaKind === 'video' ? 'video' : 'image',
         load: async (signal) => {
           const facts = await deps.inputFileFacts?.(digest)
@@ -1280,7 +1292,7 @@ export function createPreviewLoader(deps: {
               videoSource: editedVideoSource(renditionUrl, deps.fetchRecordedOutput),
               ...(videoInspection === undefined ? {} : { videoInspection }) }
           }
-          const bytes = await readInputBytes(renditionUrl, signal)
+          const bytes = renditionUrl === url ? await originalBytes(signal) : await readInputBytes(renditionUrl, signal)
           const pixels = rgb ? await decodeRgbImage(bytes, signal) : bytes
           if (!pixels) return { kind: 'image' }
           const image = await createImageBitmap(pixels)
@@ -1295,11 +1307,11 @@ export function createPreviewLoader(deps: {
           } finally { image.close() }
         },
       } : undefined
-      const key = mediaKind !== 'image' ? directMediaKey(digest, mediaType, url) : `asset:${digest}`
+      const key = mediaKind !== 'image' ? directMediaKey(digest, mediaType, url) : `asset:${digest}${scope}`
       const original: PreviewSource = {
         key,
-        failureKey: `asset-url:${url}`,
-        inputAsset: { digest, url },
+        failureKey: `asset-url:${url}${scope}`,
+        inputAsset,
         ...(mediaKind !== 'image' ? { mediaKind } : {}),
         load: (signal) => {
           const decode = async (): Promise<VideoNodePreview> => {
@@ -1312,7 +1324,7 @@ export function createPreviewLoader(deps: {
                 { url: assetRenditionUrl(url, 'video'), ...(deps.fetchRecordedOutput === undefined ? {} : { fetch: deps.fetchRecordedOutput }) })
               : undefined
             signal?.throwIfAborted()
-            const bytes = await readInputBytes(url, signal)
+            const bytes = await originalBytes(signal)
             signal?.throwIfAborted()
             const src = URL.createObjectURL(new Blob([bytes], { type: mediaType }))
             let preview: NodePreview | undefined
@@ -1605,9 +1617,10 @@ export function createPreviewLoader(deps: {
         return
       }
       availabilityRequested = false
-      const candidates = [...failedInputs.values()].filter(({ source }) =>
-        source.inputAsset !== undefined && deps.assetUrlForInput(source.inputAsset.digest) === source.inputAsset.url &&
-        (imageMisses.has(source.failureKey ?? source.key) || cache.get(source.key)?.status === 'unavailable'))
+      const current = (asset: NonNullable<PreviewSource['inputAsset']>) => deps.assetUrlForInput(asset.digest) === asset.url &&
+        (asset.scope === undefined || deps.inputImage?.(asset.digest)?.scope === asset.scope)
+      const candidates = [...failedInputs.values()].filter(({ asset, failureKey, key }) =>
+        current(asset) && (imageMisses.has(failureKey) || cache.get(key)?.status === 'unavailable'))
       if (candidates.length === 0) return
       const controller = new AbortController()
       availabilityRead = controller
@@ -1615,18 +1628,17 @@ export function createPreviewLoader(deps: {
       signal.addEventListener('abort', abort, { once: true })
       try {
         const available = new Set(await requestWithDeadline((requestSignal) =>
-          check([...new Set(candidates.map(({ source }) => source.inputAsset!.digest))], requestSignal), undefined, controller.signal))
+          check([...new Set(candidates.map(({ asset }) => asset.digest))], requestSignal), undefined, controller.signal))
         if (disposed || controller.signal.aborted) return
         let changed = false
         for (const entry of candidates) {
-          const { source } = entry
-          const asset = source.inputAsset!
-          if (deps.assetUrlForInput(asset.digest) !== asset.url) continue
+          const { asset, key, failureKey } = entry
+          if (!current(asset)) continue
           const present = available.has(asset.digest)
           // A present but undecodable file must not retry on every scan event.
           if (present && entry.available !== true) {
-            imageMisses.delete(source.failureKey ?? source.key)
-            if (cache.get(source.key)?.status === 'unavailable') evict(source.key)
+            imageMisses.delete(failureKey)
+            if (cache.get(key)?.status === 'unavailable') evict(key)
             changed = true
           }
           entry.available = present

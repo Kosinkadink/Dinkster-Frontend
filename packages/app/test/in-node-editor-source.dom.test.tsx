@@ -40,9 +40,9 @@ function fixture(value: Json, tap = false, peeked?: ValuePeekResult) {
         fingerprint: peeked?.available ? peeked.descriptor.fingerprint : 'curve', bytes: new TextEncoder().encode(JSON.stringify(value)).buffer }
     },
   }
-  const connection = { values: () => values, fetchAssetBytes: async () => {
+  const connection = { values: () => values, principalGeneration: { get: () => 0 }, fetchAssetBlob: async () => {
     await pause
-    return new Uint8Array([2, 4, 6]).buffer
+    return new Blob([new Uint8Array([2, 4, 6])])
   } }
   const app = { registryForTab: () => ({ resolve: () => schema }),
     backendForTab: () => ({ id: 'owner', protocol: 'dinkster', connection }),

@@ -2,7 +2,7 @@ import { batch, createEffect, createMemo, createSignal as createSolidSignal, map
 import { productGeometry } from '@dinkster/ui'
 import { currentViewMenuItem, type MenuContext, type NodeViewState } from "@dinkster/core"
 import { editorUnfoldedByDefault } from "@dinkster/canvas"
-import { assetRenditionUrl, classifyLibraryChange, fetchMediaBlob, type ExecutionLogEntry, type ExecutionState, type LookupClient, type PresenceChannel, type PresenceLinkDrag, type PreviewData } from "@dinkster/client"
+import { assetRenditionUrl, classifyLibraryChange, fetchMediaBlob, type ExecutionLogEntry, type ExecutionState, type LookupClient, type PresenceChannel, type PresenceLinkDrag } from "@dinkster/client"
 import { sceneNodeTarget, sceneValueTarget, slotSpecialization, buildScene, groupItemGeometry, GROUP_HEADER_HEIGHT, boundarySceneId, CanvasRenderer, canvasColorsForTheme, canvasTypePaintForTheme, canvasPaintTokens, createRegistryPainter, widgetValueText, defaultTokens, presentedType, sceneEndId, netNameRect, hitTest, hoveredNodeAt, InteractionController, commandForScene, linkDropDestination, placementDestination, frameInsertionGrowthCommands, frameShellInsertionCommand, boundaryFieldNode, nodesInGroup, partialExecutionButtons, splitPreviewRect, previewCaptionParts, toolboxButton, toolboxSeparator, updateSceneNodePositions, retainFrameSceneInput, memberAt, memberRemovalAt, rowSideEdges, IN_NODE_EDITORS, type Hit, type GhostLink, type PlacementGhost, type LinkDoubleClickContext, type LinkDropContext, type WireDropPin, type CompanionMap, type EditorSummaryMap, type PresenceActor, type StoredValueRow, type LayoutRow, type ReplacementSocket, type Scene, type SceneLinkEnd, type SceneNode, type ScopeHighlight, type ToolboxRow, type WheelNavigationMode, type WidgetMeasure, type NodePreview, type NodeValueContent, type OccurrenceMutationPlanner, type ButtonPaint, type ButtonPaintMap, type NodeBadge, BUTTON_CANCEL_ZONE, outputRowKey, problemBoxPlacement } from "@dinkster/canvas"
 import { resultBadge } from "./data-lens.js"
 import { executionAtIterations } from "./region-iteration.js"
@@ -96,7 +96,8 @@ import { Load3dSpace } from "./InNodeLoad3dSpace.js"
 import { ImageCompareSpace } from "./InNodeImageCompareSpace.js"
 import { videoFramesEdit } from "./video-frames.js"
 import { openVideoFramesPicture, VideoFramesSpace } from "./InNodeVideoFrames.js"
-import { imageCompareFrames, IMAGE_COMPARE_SIDES, readImageCompareInput, type ImageCompareSide } from "./image-compare-frames.js"
+import { createImageCompareFrames } from "./image-compare-frames.js"
+import { inputImage } from "./input-image.js"
 import { CropSpace, TrimSpace, type MediaPictureSource } from "./InNodeMediaSpaces.js"
 import { ShapeSpace } from "./InNodeShapeSpace.js"
 import { RegionsSpace } from "./InNodeRegionsSpace.js"
@@ -1909,6 +1910,7 @@ export function CanvasHost(props: {
   // from peekCandidatesFor (host state: companion sources + occurrences).
   const [previewTick, setPreviewTick] = createSolidSignal(0);
   const previewLoader = createPreviewLoader({
+    inputImage: (digest) => inputImage(props.app, activeTab(), digest),
     assetUrlForExecution: (ref, digest) =>
       props.app.assetUrlForExecution(ref, digest),
     readFile3dAsset: (ref, asset, signal) =>
@@ -14875,10 +14877,22 @@ export function CanvasHost(props: {
             return { tab, drawn, current, target, commit };
           };
           const [arrivingCurve, setArrivingCurve] = createSolidSignal<Json>();
-          const [arrivingImages, setArrivingImages] = createSolidSignal<
-            Readonly<Record<ImageCompareSide, readonly PreviewData[]>>
-          >({ image_a: [], image_b: [] });
+          const comparisonFrames = createImageCompareFrames(props.app, () => {
+            if (item()?.row.viewId !== "core.imageCompare") return;
+            docTick();
+            executions();
+            comparisonCompilesChanged();
+            backendsTick();
+            tabTargets();
+            const at = valueTarget();
+            if (!at) return;
+            // The outgoing editor can outlive its tab until the next scene lands.
+            if (!key.startsWith(`${at.tab.id}:${currentGraphId(at.tab)}:${(viewInstancePath(at.tab) ?? []).join("/")}:`)) return;
+            return { tab: at.tab, at: at.target, parts: at.current.field.parts,
+              fromInputs: at.current.field.spec.options["fromInputs"] === true };
+          });
           const arrivalKey = createMemo(() => {
+            if (item()?.row.viewId !== "core.curve") return "";
             docTick();
             executions();
             const at = valueTarget();
@@ -14903,7 +14917,6 @@ export function CanvasHost(props: {
             on(arrivalKey, () => {
               const at = valueTarget();
               setArrivingCurve(undefined);
-              setArrivingImages({ image_a: [], image_b: [] });
               if (at === undefined) return;
               const abort = new AbortController();
               onCleanup(() => abort.abort());
@@ -14913,29 +14926,6 @@ export function CanvasHost(props: {
                     if (!abort.signal.aborted) setArrivingCurve(value);
                   })
                   .catch(() => undefined);
-              } else if (
-                at.current.row.viewId === "core.imageCompare" &&
-                at.current.field.spec.options["fromInputs"] === true
-              ) {
-                const parts = at.current.field.parts;
-                for (const side of IMAGE_COMPARE_SIDES) {
-                  const inputId = parts?.reads[side] ?? parts?.writes[side];
-                  if (inputId === undefined) continue;
-                  void readImageCompareInput(
-                    props.app,
-                    at.tab,
-                    { ...at.target, inputId },
-                    abort.signal,
-                  )
-                    .then((frames) => {
-                      if (!abort.signal.aborted)
-                        setArrivingImages((previous) => ({
-                          ...previous,
-                          [side]: frames,
-                        }));
-                    })
-                    .catch(() => undefined);
-                }
               }
             }),
           );
@@ -15322,13 +15312,6 @@ export function CanvasHost(props: {
               at.current.row.viewId !== "core.imageCompare"
             )
               return undefined;
-            executions();
-            const streamed = imageCompareFrames(props.app, at.tab, {
-              graphId: at.target.graphId,
-              instancePath: at.target.instancePath,
-              nodeId: at.target.nodeId,
-              parts: at.current.field.parts,
-            });
             return {
               owner: JSON.stringify([
                 at.tab.id,
@@ -15336,14 +15319,7 @@ export function CanvasHost(props: {
                 viewInstancePath(at.tab),
                 at.target,
               ]),
-              image_a:
-                streamed.image_a.length > 0
-                  ? streamed.image_a
-                  : arrivingImages().image_a,
-              image_b:
-                streamed.image_b.length > 0
-                  ? streamed.image_b
-                  : arrivingImages().image_b,
+              ...comparisonFrames(),
             };
           };
           const [pictureSource, setPictureSource] = createSolidSignal<
