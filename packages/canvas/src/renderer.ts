@@ -1178,8 +1178,9 @@ export class CanvasRenderer {
   /** Keep the released geometry available to both paint and the next pointer. */
   retainGesturePresentation(): () => void {
     const overlay = this.overlay
-    if (overlay.dragOffsets === undefined && overlay.resizePreview === undefined &&
-        overlay.groupDragOffset === undefined && overlay.groupResizeGhost === undefined) return () => {}
+    const { dragOffsets, resizePreview, textBoxLines, pictureHeight, groupDragOffset, groupResizeGhost, ...rest } = overlay
+    if (dragOffsets === undefined && resizePreview === undefined && textBoxLines === undefined &&
+        pictureHeight === undefined && groupDragOffset === undefined && groupResizeGhost === undefined) return () => {}
     const token = Symbol()
     this.releasedGestures.add(token)
     this.sceneAfterGestures ??= { scene: this.baseScene, animate: false }
@@ -1224,8 +1225,6 @@ export class CanvasRenderer {
           : drag?.groupId === item.id ? { ...moved, x: moved.x + drag.dx, y: moved.y + drag.dy } : moved
       }),
     }
-    const { dragOffsets: _drag, resizePreview: _resize, groupDragOffset: _groupDrag,
-      groupResizeGhost: _groupResize, ...rest } = overlay
     // Retained drag tiles still contain the source geometry beneath the moving surface.
     this.invalidateNodeTiles(this.dynamicOverlayIds(overlay))
     this.overlay = rest
