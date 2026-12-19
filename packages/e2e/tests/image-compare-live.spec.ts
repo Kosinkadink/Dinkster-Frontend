@@ -105,6 +105,11 @@ test('compares selected files without a run and clears only the side whose input
   await expect(editor).not.toBeVisible()
   await unfoldNodeEditor(page, 'compare', 'comparison')
   await expect(picture).toHaveAttribute('data-images', '2')
+  const originals: string[] = []
+  page.on('request', request => {
+    const path = decodeURIComponent(new URL(request.url()).pathname)
+    if (/^\/api\/assets\/blake3:[0-9a-f]+$/.test(path)) originals.push(path)
+  })
   await page.evaluate(async () => {
     const app = window.__dinksterTest!.app
     const tab = app.activeTab()!
@@ -112,6 +117,7 @@ test('compares selected files without a run and clears only the side whose input
   })
   await expect(picture).toHaveAttribute('data-images', '1')
   await expect.poll(() => pixel(0.7)).toEqual([255, 0, 0, 128])
+  expect(originals).toEqual([])
   await expect(editor.locator('.dinkster-canvas-editor-line')).toHaveCount(0)
   await expect.poll(nodeHeight).toBeLessThan(twoSideHeight)
   const oneSideHeight = await nodeHeight()

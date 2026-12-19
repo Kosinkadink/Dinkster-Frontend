@@ -1,4 +1,7 @@
 import { canvasPaintTokens } from '@dinkster/canvas'
+import { createEffect, createMemo, createSignal, onCleanup } from 'solid-js'
+import { imageScope, inputImage } from './input-image.js'
+import { useSignal } from './solid-adapter.js'
 import type { PreviewData } from '@dinkster/client'
 import { asNodeId, asPortId, isAssetRefValue, occurrencesForView, occurrenceWalker, parseTypedLiteralWire, supportsOutputRepresentation, type AssetRef, type OccurrencePlace, type WidgetParts } from '@dinkster/core'
 import { representedFileOf } from './media-before-run.js'
@@ -9,6 +12,82 @@ import { decodeRgbImage } from './rgb-image.js'
 
 export const IMAGE_COMPARE_SIDES = ['image_a', 'image_b'] as const
 export type ImageCompareSide = typeof IMAGE_COMPARE_SIDES[number]
+
+function representedInput(app: AppState, tab: Tab, at: EditorInputAddress) {
+  const resolve = app.registryForTab(tab)?.resolve
+  if (!resolve) return
+  const walker = occurrenceWalker(tab.store.doc, resolve)
+  const arriving = walker.sourceOf({ ...at, endpoint: { node: asNodeId(at.nodeId), tap: asPortId(at.inputId) } })
+  if (arriving?.kind === 'literal') return arriving
+  const file = arriving?.kind === 'producer' ? representedFileOf(walker, arriving, at) : undefined
+  if (file && supportsOutputRepresentation(file.represents)) return file
+}
+
+/** Keep each visible input until its own source changes. A pending read still
+ * belongs to its document revision, even when the edit was on the other side. */
+export function createImageCompareFrames(app: AppState, target: () => {
+  tab: Tab; at: EditorInputAddress; parts: WidgetParts | undefined; fromInputs: boolean
+} | undefined) {
+  const [frames, setFrames] = createSignal<Readonly<Record<ImageCompareSide, readonly PreviewData[]>>>({ image_a: [], image_b: [] })
+  const address = createMemo(target)
+  const connection = createMemo(() => {
+    const context = address()
+    return context && app.backendForTab(context.tab).connection
+  })
+  const principal = createMemo(() => {
+    const backend = connection()
+    return backend && useSignal(backend.principalGeneration)
+  })
+  const streamed = createMemo(() => {
+    principal()?.()
+    const context = address()
+    return context && imageCompareFrames(app, context.tab, { ...context.at, parts: context.parts })
+  })
+  for (const side of IMAGE_COMPARE_SIDES) {
+    let previous: string | undefined
+    let pendingRevision: number | undefined
+    let controller: AbortController | undefined
+    onCleanup(() => controller?.abort())
+    createEffect(() => {
+      const context = address()
+      const covered = !!streamed()?.[side].length
+      const inputId = context?.fromInputs ? context.parts?.reads[side] ?? context.parts?.writes[side] : undefined
+      const at = context && inputId !== undefined ? { ...context.at, inputId } : undefined
+      const tab = context?.tab
+      const execution = tab && !covered ? app.executionForTab(tab) : undefined
+      const source = tab && at && execution?.status === 'completed' ? editorInputSource(app, tab, at) : undefined
+      const fallback = tab && at && representedInput(app, tab, at)
+      const key = tab && at && JSON.stringify([tab.id, tab.store.doc.lineage, viewInstancePath(tab),
+        at.graphId, at.instancePath, at.nodeId, inputId, imageScope(connection()!),
+        source?.kind === 'producer' ? [execution?.key, source.query] : null,
+        fallback && (isAssetRefValue(fallback.value) ? fallback : tab.store.revision)])
+      if (previous === key && (pendingRevision === undefined || pendingRevision === tab?.store.revision)) return
+      // An exact stream already supplies this side. Never read underneath it.
+      if (covered && previous === undefined) return
+      previous = covered ? undefined : key
+      controller?.abort()
+      pendingRevision = undefined
+      const update = (value: readonly PreviewData[]) => setFrames(old => ({ ...old, [side]: value }))
+      update([])
+      if (!tab || !at || covered) return
+      controller = new AbortController()
+      const { signal } = controller
+      pendingRevision = tab.store.revision
+      void readImageCompareInput(app, tab, at, signal).then(value => {
+        if (signal.aborted) return
+        pendingRevision = undefined
+        update(value)
+      }).catch(() => undefined)
+    })
+  }
+  return () => {
+    const run = streamed()
+    return {
+      image_a: run?.image_a.length ? run.image_a : frames().image_a,
+      image_b: run?.image_b.length ? run.image_b : frames().image_b,
+    }
+  }
+}
 
 /** A known wired image can be shown before the comparison node itself runs. */
 export async function readImageCompareInput(app: AppState, tab: Tab, at: EditorInputAddress, signal: AbortSignal): Promise<readonly PreviewData[]> {
@@ -34,15 +113,11 @@ export async function readImageCompareInput(app: AppState, tab: Tab, at: EditorI
   }
   let opaque = false
   if (source === undefined) {
-    const resolve = app.registryForTab(tab)?.resolve
-    if (resolve === undefined) return []
-    const walker = occurrenceWalker(tab.store.doc, resolve)
-    const arriving = walker.sourceOf({ ...at, endpoint: { node: asNodeId(at.nodeId), tap: asPortId(at.inputId) } })
-    const file = arriving?.kind === 'producer' ? representedFileOf(walker, arriving, at) : undefined
-    if (file !== undefined && supportsOutputRepresentation(file.represents)) {
+    const file = representedInput(app, tab, at)
+    if (file !== undefined) {
       source = { kind: 'literal', value: file.value }
-      opaque = file.represents.rendition === 'decoded-image-rgb'
-    } else if (arriving?.kind === 'literal') source = arriving
+      opaque = 'represents' in file && file.represents.rendition === 'decoded-image-rgb'
+    }
   }
   if (source?.kind !== 'literal') return []
   const value = parseTypedLiteralWire(source.value)?.value ?? source.value
@@ -52,16 +127,15 @@ export async function readImageCompareInput(app: AppState, tab: Tab, at: EditorI
   }
   if (!isAssetRefValue(value)) return []
   const asset = value as unknown as AssetRef
-  const backend = app.backendForTab(tab)
-  if (!asset.mediaType.startsWith('image/') || backend.protocol !== 'dinkster') return []
+  const input = inputImage(app, tab, asset.digest)
+  if (!asset.mediaType.startsWith('image/') || !input) return []
   const revision = tab.store.revision
-  const bytes = await backend.connection.fetchAssetBytes(asset.digest, signal)
-  if (signal.aborted || tab.store.revision !== revision || app.backendForTab(tab).connection !== backend.connection
-    || bytes === undefined || bytes.byteLength > 64 * 1024 * 1024) return []
-  const payload = new Blob([bytes], { type: asset.mediaType })
+  const bytes = await input.load(signal).catch(() => undefined)
+  if (signal.aborted || tab.store.revision !== revision || !input.current() || !bytes || bytes.size > 64 * 1024 * 1024) return []
+  const payload = bytes.slice(0, bytes.size, asset.mediaType)
   if (!opaque) return [{ channel: at.inputId, payload, timestamp: 0 }]
   const image = await decodeRgbImage(payload, signal)
-  if (!image || signal.aborted || tab.store.revision !== revision || app.backendForTab(tab).connection !== backend.connection) return []
+  if (!image || signal.aborted || tab.store.revision !== revision || !input.current()) return []
   return [{ channel: at.inputId, payload: { image }, timestamp: 0 }]
 }
 
