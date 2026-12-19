@@ -26,6 +26,7 @@ import {
 } from './badges.js'
 import { automaticNumberLayout, controllerChipRect, controllerChipTextRight, CONTROLLER_CHIP_TEXT_GAP, EDGE_ACTION_GLYPH_HALF, edgeActionCenterX, widgetFieldBounds } from './controller-chip.js'
 import { linkBounds, linkControlOffset, minimizeArrowRect, previewEdgeShown } from './hit.js'
+import { TextBoxScroll } from './text-box-scroll.js'
 import { NodePaintCache } from './node-paint-cache.js'
 import { animationFrameAt, containRect, minimizedStripContent, paintContainedImage, previewCaptionParts, previewHasPanel, splitPreviewRect, type NodePreview, type OutputTextMap, type PreviewMap } from './previews.js'
 import { memberSpans, positionDeclaredPreview, projectNodeLayoutHeight, projectNodeLayoutWidth, projectPictureHeight, projectTextBoxLines, sectionSubgraphMarkRect, shapeChainRect, TITLE_START, widgetChromeRect, withCompactPreviewRegion, withFoldedPreviewRegion, withPreviewRegion, withTextOutputRegion, type LayoutLine, type LayoutRow, type MemberGrip, type MemberRemoval, type NodeLayout, type NoteLookupLine, type PinLayout, noteLookupRows, noteLookupRetryRect } from './layout.js'
@@ -501,6 +502,7 @@ const textResultLineCount = (text: string): string => {
 
 export interface WidgetPaintArgs {
   readonly ctx: CanvasRenderingContext2D
+  readonly textScroll?: TextBoxScroll
   readonly row: Extract<LayoutRow, { kind: 'widget' }>
   readonly value: Json | undefined
   /** Present when a link/net drives this input: paint THIS, read-only. */
@@ -582,8 +584,8 @@ export interface OverlayState {
   readonly rerouteSelection?: ReadonlySet<string>
   readonly groupSelection?: ReadonlySet<string>
   readonly netViewSelection?: ReadonlySet<string>
-  /** Live drag offsets by node OR reroute id (world units); committed on release. */
-  readonly dragOffsets?: ReadonlyMap<string, { readonly dx: number; readonly dy: number }>
+  /** Live world offsets. A refitted region can also change size during layout preview. */
+  readonly dragOffsets?: ReadonlyMap<string, { readonly dx: number; readonly dy: number; readonly groupSize?: { width: number; height: number } }>
   readonly ghostLink?: GhostLink
   /** Multi-noodle drag (an output's fan-out moving as one): drawn like ghostLink. */
   readonly ghostLinks?: readonly GhostLink[]
@@ -1249,6 +1251,11 @@ export class CanvasRenderer {
     }
     const previous = this.scene
     const countsOnly = onlyListCountsChanged(this.baseScene, scene)
+    if (previous.graphId !== scene.graphId) this.textScrolls.clear()
+    else if (this.textScrolls.size && previous.nodes !== scene.nodes) {
+      const ids = new Set(scene.nodes.map((node) => node.id))
+      for (const id of this.textScrolls.keys()) if (!ids.has(id)) this.textScrolls.delete(id)
+    }
     this.baseScene = scene
     this.replacePaintScene(this.measuredScene(scene))
     // Captured pin geometry remains valid when only value-count metadata changes.
@@ -1546,6 +1553,20 @@ export class CanvasRenderer {
     const width = ctx.measureText(text).width
     ctx.restore()
     return width
+  }
+
+  private readonly textScrolls = new Map<string, Map<string, TextBoxScroll>>()
+
+  /** Avoid a graph-wide hit test for wheel navigation away from the painted text. */
+  hasTextScrollAt(x: number, y: number): boolean {
+    for (const fields of this.textScrolls.values()) {
+      for (const scroll of fields.values()) if (scroll.contains(x, y)) return true
+    }
+    return false
+  }
+
+  textBoxScroll(nodeId: string, valueKey: string): TextBoxScroll | undefined {
+    return this.textScrolls.get(nodeId)?.get(valueKey)
   }
 
   /** How many lines a text box's value takes once wrapped as the box paints it. */
@@ -2072,7 +2093,7 @@ export class CanvasRenderer {
     if (this.getDetailLevel() === 'overview') return undefined
     const o = this.overlay
     if (o.marquee || o.ghostLink || o.ghostLinks || o.resizePreview || o.dragOffsets?.size) return undefined
-    if (!o.selection || o.selection.size === 0) return undefined
+    if (!o.selection || (!o.selection.size && !o.groupSelection?.size)) return undefined
     const union = this.selectionUnionOutlineRect()
     const unionOuterTop = union
       ? union.y - MULTI_SELECTION_OUTLINE_STROKE_WIDTH / this.viewport.scale / 2
@@ -2114,6 +2135,7 @@ export class CanvasRenderer {
       this.viewport.scale,
       occupiedTop,
       badgeDefinesOccupiedTop ? TOOLBOX_GAP_FROM_ATTACHED_BADGE : undefined,
+      o.groupSelection,
     )
   }
 
@@ -2357,18 +2379,17 @@ export class CanvasRenderer {
     ctx.textAlign = 'left'
     ctx.textBaseline = 'middle'
     ctx.fillStyle = ink
-    const label = fitText(ctx, caption.label, Math.max(0, right - x))
-    ctx.fillText(label, x, cy)
-    const room = Math.max(0, right - (x + measureWidth(ctx, label) + paint.gap))
     const size = caption.thumbnailSize
     const thumbWidth = caption.thumbnail === undefined
       ? 0
       : size !== undefined && (size.width ?? 0) > 0 && (size.height ?? 0) > 0
         ? Math.min(paint.thumbMaxWidth, paint.thumbHeight * size.width! / size.height!)
         : paint.thumbMaxWidth
+    const thumb = thumbWidth > 0 && right - x >= thumbWidth
+    const label = fitText(ctx, caption.label, Math.max(0, right - x - (thumb ? thumbWidth + paint.gap : 0)))
+    ctx.fillText(label, x, cy)
+    const room = Math.max(0, right - (x + measureWidth(ctx, label) + paint.gap))
     ctx.font = caption.detailFont
-    const fixedDetail = caption.detailParts?.[0] ?? ''
-    const thumb = thumbWidth > 0 && room >= thumbWidth + paint.gap + measureWidth(ctx, fixedDetail)
     ctx.fillStyle = caption.detailColor
     ctx.textAlign = 'right'
     const detailRoom = Math.max(0, room - (thumb ? thumbWidth + paint.gap : 0))
@@ -2376,7 +2397,7 @@ export class CanvasRenderer {
     if (caption.detailParts !== undefined) {
       const parts = [...caption.detailParts]
       while (parts.length > 0 && measureWidth(ctx, parts.join(' ')) > detailRoom) parts.pop()
-      detail = parts.join(' ')
+      detail = parts.join(' ') || fitText(ctx, caption.detail, detailRoom)
     } else detail = fitText(ctx, detail, detailRoom)
     ctx.fillText(detail, right, cy)
     if (thumb) {
@@ -2412,7 +2433,7 @@ export class CanvasRenderer {
       if (node.previewInBody === true && node.layout.minimized !== true) return node
       const folded = previewFoldedOf(node)
       const preview = previews[node.id]
-      if (context != null) {
+      if (context != null && !node.incidentalPreview) {
         const suffix = CanvasRenderer.previewTitleSuffix(node, preview, baseTokens)
         const titleWidth = measureWidth(context, node.layout.title,
           `${node.layout.titleRenamed ? 'italic ' : ''}${canvasPaintTokens.type.semiboldWeight} ${baseTokens.titleFontSize}px ${baseTokens.fontFamily}`) +
@@ -2447,7 +2468,7 @@ export class CanvasRenderer {
           ? { ...node, layout: folded ? withFoldedPreviewRegion(node.layout, tokens) : withPreviewRegion(node.layout, tokens) }
           : content === 'text'
             ? { ...node, layout: withTextOutputRegion(node.layout, baseTokens, CanvasRenderer.outputTextLineCount(node.layout, outputText!.text, canvas, baseTokens), folded) }
-            : node
+            : node.previewCapable ? { ...node, layout: withCompactPreviewRegion(node.layout, tokens) } : node
       }
       // Only the caption row: before a picture, while it loads or failed, and folded.
       const valueRow = CanvasRenderer.valueRowText(preview, node.layout, canvas, baseTokens) !== undefined
@@ -2619,6 +2640,22 @@ export class CanvasRenderer {
     const after = regionSignature(previews)
     const beforeStripped = Object.fromEntries(Object.entries(this.previews).map(([id, p]) => [id, stripPreviewCallbacks(p)]))
     const afterStripped = Object.fromEntries(Object.entries(previews).map(([id, p]) => [id, stripPreviewCallbacks(p)]))
+    // The host owns the pager and caption. Paging an equal-sized image changes only its fitted pixels.
+    if (before === after) for (const node of this.scene.nodes) {
+      const id = node.id
+      const old = this.previews[id], next = previews[id]
+      const rect = node.layout.preview
+      if (!old?.image || !next?.image || old.index === next.index || !old.captionControls || !next.captionControls ||
+          this.previewHeadingControls[id] === undefined || old.width !== next.width || old.height !== next.height ||
+          old.savedCaptionHeight !== next.savedCaptionHeight || old.statusCaption !== next.statusCaption ||
+          !rect || rect.compact || node.layout.minimized || node.frame || this.folds.size) continue
+      const box = containRect(splitPreviewRect(rect, this.tokens.previewCaptionHeight, next.savedCaptionHeight).media, next)
+      const minX = node.x + box.x, minY = node.y + box.y
+      this.invalidateGraphBounds({ minX, minY, maxX: minX + box.width, maxY: minY + box.height })
+      delete beforeStripped[id]
+      delete afterStripped[id]
+      this.requestRender()
+    }
     this.updateNodePaint(beforeStripped, afterStripped, () => {
       this.previews = previews
       if (before !== after) {
@@ -3009,6 +3046,11 @@ export class CanvasRenderer {
       return { x: fallbackX, y: fallbackY }
     }
     return this.linkEndForPaint(end, direction, fallbackX, fallbackY, frameId)
+  }
+
+  private previewGroup(group: Scene['groups'][number]): Scene['groups'][number] {
+    const size = this.overlay.dragOffsets?.get(group.id)?.groupSize
+    return size && !group.folded ? { ...group, width: size.width, height: size.height } : group
   }
 
   private staticGroupPaintBounds(group: Scene['groups'][number]): ReturnType<typeof linkBounds> {
@@ -3715,7 +3757,7 @@ export class CanvasRenderer {
         const sOff = off(group.id)
         const dx = sOff.dx + (gOff?.groupId === group.id ? gOff.dx : 0)
         const dy = sOff.dy + (gOff?.groupId === group.id ? gOff.dy : 0)
-        const base = this.staticGroupPaintBounds(group)
+        const base = this.staticGroupPaintBounds(this.previewGroup(group))
         assignToGrid(dynBins, { minX: base.minX + dx, maxX: base.maxX + dx, minY: base.minY + dy, maxY: base.maxY + dy },
           (bin, area) => { bin.bounds.push(area) })
       }
@@ -3913,7 +3955,8 @@ export class CanvasRenderer {
     }
 
     // Groups draw first: rectangles UNDER links and nodes.
-    for (const group of scene.groups) {
+    for (const original of scene.groups) {
+      const group = this.previewGroup(original)
       const gOff = layer === 'static' ? undefined : this.overlay.groupDragOffset
       const groupMoving = isDynamic(group.id) || this.overlay.groupDragOffset?.groupId === group.id
       const receiving = this.overlay.receivingGroups?.has(group.id) === true
@@ -6128,6 +6171,8 @@ export class CanvasRenderer {
       ? undefined : presentedType(t, previewType)
     const outputText = this.outputTexts[node.id]
     const captionHovered = this.overlay.hoveredPreviewCaption === sceneNode.id
+    const arrow = node.previewCapable || l.preview?.folded || (l.preview && !l.preview.compact)
+      ? previewFoldedOf(node) ? 'folded' : 'open' : undefined
     const smallFont = `${Math.max(canvasPaintTokens.type.smallMinSize, t.fontSize - canvasPaintTokens.type.smallReduction)}px ${t.fontFamily}`
     const regionRadius = Math.max(canvasPaintTokens.preview.minRadius, t.cornerRadius - canvasPaintTokens.preview.radiusInset)
     const emptyMediaLabel = this.scenePending ? 'loading...' : 'no picture yet'
@@ -6209,7 +6254,7 @@ export class CanvasRenderer {
         // Folding shrinks the surrounding area, not the heading's own row.
         const caption = panel?.caption ?? (folded ? { ...rect, height: Math.min(rect.height, t.previewCaptionHeight) } : rect)
         this.paintPreviewCaption(ctx, captionBox ? { ...caption, width: caption.width - lens.previewSize - lens.previewInset } : caption, {
-          arrow: panel !== undefined ? 'open' : folded ? 'folded' : undefined,
+          arrow,
           label: panel !== undefined && this.previewHeadingControls[node.id] === false ? '' : 'Preview',
           detail: preview.statusCaption !== undefined ? preview.statusCaption
             : panel !== undefined && this.previewHeadingControls[node.id] !== undefined
@@ -6224,17 +6269,18 @@ export class CanvasRenderer {
             : preview.state === 'estimate' && (panel !== undefined || folded) ? t.colors.companionEstimate : previewKind?.color ?? t.colors.valueMark,
           detailParts: detailParts?.length ? detailParts : undefined,
           detailFont: smallFont,
-          ...(folded && preview.image !== undefined ? { thumbnail: preview.image, thumbnailSize: preview } : {}),
-          hovered: captionHovered && (panel !== undefined || folded),
+          ...(panel === undefined && preview.image !== undefined ? { thumbnail: preview.image, thumbnailSize: preview } : {}),
+          hovered: captionHovered,
           pixelOwner: node.frame === undefined && fold === undefined ? sceneNode : undefined,
         })
       }
     } else if (outputText !== undefined && l.preview?.compact === true && contentDetail) {
       this.paintPreviewCaption(ctx, {
         x: node.x + l.preview.x, y: node.y + l.preview.y, width: l.preview.width, height: l.preview.height,
-      }, { label: 'Preview', detail: outputText.unknown === true || outputText.text === '' ? 'nothing yet' : outputText.text,
+      }, { label: 'Preview', arrow,
+        detail: outputText.unknown === true || outputText.text === '' ? 'nothing yet' : outputText.text,
         detailColor: outputText.stale === true ? t.colors.companionUnproven : t.colors.companionValue,
-        detailFont: `${t.fontSize}px ${t.fontFamily}`, hovered: false })
+        detailFont: `${t.fontSize}px ${t.fontFamily}`, hovered: captionHovered })
     } else if (outputText !== undefined && l.textOutput !== undefined) {
       const rect = {
         x: node.x + l.textOutput.x,
@@ -6347,7 +6393,7 @@ export class CanvasRenderer {
         y: node.y + l.preview.y,
         width: l.preview.width,
         height: l.preview.height,
-      }, { label: 'Preview', detail: node.textPreview === true ? 'no text yet' : node.audioPreview === true ? 'no sound yet' : emptyMediaLabel, detailColor: t.colors.label, detailFont: smallFont, hovered: false })
+      }, { label: 'Preview', arrow, detail: node.textPreview === true ? 'no text yet' : node.audioPreview === true ? 'no sound yet' : emptyMediaLabel, detailColor: t.colors.label, detailFont: smallFont, hovered: captionHovered })
     }
     if (previewEdgeShown(node) && contentDetail) {
       // The text box's bar, inside the node just above its bottom edge: it
@@ -6665,9 +6711,15 @@ export class CanvasRenderer {
     // An empty field with a worked-out value shows it dimmed until edited.
     const automatic = drag === undefined && row.spec.automatic === true && node.node.values[row.valueKey] === undefined
     if (automatic && !row.disabled) ctx.globalAlpha *= canvasPaintTokens.widget.connectedOpacity
+    const nodeId = sceneNode.id
+    const textScroll = row.viewId !== 'core.text' ? undefined : this.textBoxScroll(nodeId, row.valueKey) ?? new TextBoxScroll(() => {
+      this.invalidateNodeTiles(new Set([nodeId]))
+      this.requestRender()
+    })
     this.paintWidget({
       ctx,
       row,
+      ...(textScroll === undefined ? {} : { textScroll }),
       facts: this.widgetFacts,
       paintThumbnail: (image, rect, radius) => this.paintPreviewPicture(ctx, image, rect, sceneNode, radius),
       // Selector rows (DynamicCombo) carry their value on the row itself;
@@ -6687,6 +6739,16 @@ export class CanvasRenderer {
       hovered,
       tokens: t,
     })
+    if (textScroll !== undefined) {
+      if (textScroll.max > 0) {
+        let fields = this.textScrolls.get(nodeId)
+        if (!fields) this.textScrolls.set(nodeId, fields = new Map())
+        fields.set(row.valueKey, textScroll)
+      } else {
+        const fields = this.textScrolls.get(nodeId)
+        if (fields?.delete(row.valueKey) && !fields.size) this.textScrolls.delete(nodeId)
+      }
+    }
     const linePointed = this.overlay.hoveredLine?.nodeId === sceneNode.id &&
       l.lines?.some((line) => line.folded && line.key === this.overlay.hoveredLine!.key &&
         line.fields.some((field) => field.portId === row.inputId))

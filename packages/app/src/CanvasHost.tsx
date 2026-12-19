@@ -2,7 +2,7 @@ import { batch, createEffect, createMemo, createSignal as createSolidSignal, map
 import { productGeometry } from '@dinkster/ui'
 import { currentViewMenuItem, type MenuContext, type NodeViewState } from "@dinkster/core"
 import { editorUnfoldedByDefault } from "@dinkster/canvas"
-import { assetRenditionUrl, classifyLibraryChange, fetchMediaBlob, type ExecutionLogEntry, type ExecutionState, type LookupClient, type PresenceChannel, type PresenceLinkDrag, type PreviewData } from "@dinkster/client"
+import { assetRenditionUrl, classifyLibraryChange, fetchMediaBlob, type ExecutionLogEntry, type ExecutionState, type LookupClient, type PresenceChannel, type PresenceLinkDrag } from "@dinkster/client"
 import { sceneNodeTarget, sceneValueTarget, slotSpecialization, buildScene, groupItemGeometry, GROUP_HEADER_HEIGHT, boundarySceneId, CanvasRenderer, canvasColorsForTheme, canvasTypePaintForTheme, canvasPaintTokens, createRegistryPainter, widgetValueText, defaultTokens, presentedType, sceneEndId, netNameRect, hitTest, hoveredNodeAt, InteractionController, commandForScene, linkDropDestination, placementDestination, frameInsertionGrowthCommands, frameShellInsertionCommand, boundaryFieldNode, nodesInGroup, partialExecutionButtons, splitPreviewRect, previewCaptionParts, toolboxButton, toolboxSeparator, updateSceneNodePositions, retainFrameSceneInput, memberAt, memberRemovalAt, rowSideEdges, IN_NODE_EDITORS, type Hit, type GhostLink, type PlacementGhost, type LinkDoubleClickContext, type LinkDropContext, type WireDropPin, type CompanionMap, type EditorSummaryMap, type PresenceActor, type StoredValueRow, type LayoutRow, type ReplacementSocket, type Scene, type SceneLinkEnd, type SceneNode, type ScopeHighlight, type ToolboxRow, type WheelNavigationMode, type WidgetMeasure, type NodePreview, type NodeValueContent, type OccurrenceMutationPlanner, type ButtonPaint, type ButtonPaintMap, type NodeBadge, BUTTON_CANCEL_ZONE, outputRowKey, problemBoxPlacement } from "@dinkster/canvas"
 import { resultBadge } from "./data-lens.js"
 import { executionAtIterations } from "./region-iteration.js"
@@ -98,7 +98,8 @@ import { Load3dSpace } from "./InNodeLoad3dSpace.js"
 import { ImageCompareSpace } from "./InNodeImageCompareSpace.js"
 import { videoFramesEdit } from "./video-frames.js"
 import { openVideoFramesPicture, VideoFramesSpace } from "./InNodeVideoFrames.js"
-import { imageCompareFrames, IMAGE_COMPARE_SIDES, readImageCompareInput, type ImageCompareSide } from "./image-compare-frames.js"
+import { createImageCompareFrames } from "./image-compare-frames.js"
+import { inputImage } from "./input-image.js"
 import { CropSpace, TrimSpace, type MediaPictureSource } from "./InNodeMediaSpaces.js"
 import { ShapeSpace } from "./InNodeShapeSpace.js"
 import { RegionsSpace } from "./InNodeRegionsSpace.js"
@@ -112,15 +113,21 @@ import { boundaryItems, isDisconnectedBoundaryItem } from "@dinkster/core"
 import { fetchSavePlaces, savePlacesRead, placeLabel } from "./storage-places.js"
 import Undo2 from "lucide-solid/icons/undo-2"
 import { companionGraphToken, automaticValuesOf, outputPreviewDocumentToken, widgetEditorSizing, usedWiredColor, companionsAsUsed, selectedInputPreviewA11yTargets, CanvasPreviewA11y, lazyInactiveSceneNodes, clipboardScopes, clipboardEndpointKey, clipboardSceneEndpointTypes, armedPlacementStatus, seededPointerWorld, titleCenteredPlacement, armedPlacementGhost, palettePickCommitsImmediately, storedValueProblems, unavailableFieldProblems, installCanvasGestureGuards, linkSpliceInvocations, rerouteDropInvocations, placedSceneItemId, frameOwnerGuard, linkDropInvocations, recordFieldInsertions, linkDropPaletteGhost, toolboxMenuRequest, nodeTitleInvocation, extractSubgraphInvocationThroughBridge, flattenSubgraphThroughBridge, geometryOfLifecycleScene, occurrenceDeleteDecision, lifecycleOtherSelectionCount, selectionDeleteInvocation, type WidgetLayoutRow, type CanvasPreviewA11yTarget, type PlacementGeometry } from "./canvas-host-helpers.js"
+import { arrangement, type ArrangeAction } from "./arrange.js"
+import { arrangeMenu, arrangementCommand, TidySpacing, type TidyPreview } from "./ArrangeSelection.js"
 import { NodeMediaWorld, NodeOverlayRoot, NodeMediaOverlay, NodeValueOverlay, LIVE_MODEL_VIEWS, FROZEN_LINE_CLEARANCE, NodeModel3dOverlay, EditorSpaceOverlay, PREVIEW_STRIP_HEIGHT, NodeOutputPager, visibleOutputPagerRect, dispatchOccurrenceIntention, occurrenceValuesDef, type PendingDropNode } from "./CanvasNodeOverlays.js"
 export { inactiveSceneNodesFor, selectedInputPreviewA11yTargets, CanvasPreviewA11y, lazyInactiveSceneNodes, clipboardSceneEndpointTypes, armedPlacementStatus, seededPointerWorld, titleCenteredPlacement, armedPlacementGhost, palettePickCommitsImmediately, storedValueProblems, unavailableFieldProblems, unresolvedAssetImportDiagnostic, installCanvasGestureGuards, linkSpliceInvocations, rerouteDropInvocations, linkDropInvocations, recordFieldInsertions, linkDropPaletteGhost, toolboxMenuRequest, nodeTitleInvocation, extractSubgraphInvocationThroughBridge, flattenSubgraphThroughBridge, occurrenceDeleteDecision, lifecycleOtherSelectionCount, selectionDeleteInvocation, type PlacementGeometry } from "./canvas-host-helpers.js"
 export { NodeMediaOverlay, NodeValueOverlay, NodeModel3dOverlay, NodeOutputPager, visibleOutputPagerRect, coreOccurrencePlanner, occurrenceCompactionTarget, dispatchOccurrenceIntention } from "./CanvasNodeOverlays.js"
+
+import { containRect } from '@dinkster/canvas'
+import { createPreviewMenu, type PictureMenu, type ShowAsset } from './PreviewMenu.js'
 
 let clipboardFallback: string | undefined;
 let clipboardScopeSeq = 0;
 
 export function CanvasHost(props: {
   app: AppState;
+  showAsset?: ShowAsset;
   host?: EditorHostContext;
   tooltips?: TooltipController;
   occurrencePlanner?: OccurrenceMutationPlanner;
@@ -966,6 +973,8 @@ export function CanvasHost(props: {
   const mediaPreviewById = createMemo(
     () => new Map(mediaPreviews().map((item) => [item.id, livePreview(item)])),
   );
+  const pictureMenus = new Map<string, PictureMenu>();
+  const singlePicture = createPreviewMenu(props.showAsset);
   const [outputPages, setOutputPages] = createSolidSignal<
     ReadonlyMap<string, number>
   >(new Map());
@@ -976,6 +985,7 @@ export function CanvasHost(props: {
       readonly node: EditorWorldRect;
       readonly preview: EditorWorldRect;
       readonly output: ExecutedImagePreview;
+      readonly picture: NodePreview | undefined;
       readonly play?: Parameters<typeof NodeOutputPager>[0]["play"];
       readonly download?: NodePreview["download"];
       readonly heading?: {
@@ -1904,6 +1914,8 @@ export function CanvasHost(props: {
   // from peekCandidatesFor (host state: companion sources + occurrences).
   const [previewTick, setPreviewTick] = createSolidSignal(0);
   const previewLoader = createPreviewLoader({
+    inputImage: (digest) => inputImage(props.app, activeTab(), digest),
+    inputVideoTransport: () => previewConnection()?.assetTransport,
     assetUrlForExecution: (ref, digest) =>
       props.app.assetUrlForExecution(ref, digest),
     readFile3dAsset: (ref, asset, signal) =>
@@ -2264,6 +2276,7 @@ export function CanvasHost(props: {
     undefined,
   );
   const menuPresence = createProductMenuPresence(menu);
+  const [tidy, setTidy] = createSolidSignal<TidyPreview>();
   let refreshMenuScopes: (() => void) | undefined;
   createEffect(
     on(selectionScopesChanged, () => refreshMenuScopes?.(), { defer: true }),
@@ -3089,6 +3102,7 @@ export function CanvasHost(props: {
         reroutes: controller.getRerouteSelection(),
         groups: controller.getGroupSelection(),
       });
+    const layoutFor = (tab: Tab) => arrangement(tab.store.doc, renderer.getScene(true), controller.getSelection(), controller.getGroupSelection());
     const lifecycleSelection = () => {
       const surface = selectedSurface();
       const tab = activeTab();
@@ -4094,6 +4108,7 @@ export function CanvasHost(props: {
         ...selectionLifecycleMenuGroups(target, {
           group: "15-subgraph-lifecycle",
           items: [
+            ...(!isReadOnlyTab(tab) && editGraphId === currentGraphId(tab) ? [arrangeMenu(layoutFor(tab).count)] : []),
             ...(target.kind === "group" ? [{
               id: "core.group.fold",
               label: message(menuScene.groups.find((item) => item.id === target.groupId)?.folded ? "canvas.group.unfold" : "canvas.group.fold"),
@@ -5093,10 +5108,10 @@ export function CanvasHost(props: {
             .filter((target) => target.graphId === graphId)
             .map((target) => target.nodeId)
             .filter((id) => def?.nodes[id]);
-          if (nodeIds.length === 0) return;
           const menuRequest = toolboxMenuRequest(
             hit,
             selected.map((node) => node.id),
+            controller.getGroupSelection().values().next().value,
           );
           if (menuRequest) {
             openCanvasMenu(
@@ -5108,6 +5123,7 @@ export function CanvasHost(props: {
             );
             return;
           }
+          if (nodeIds.length === 0) return;
           if (b.id === "core.openSubgraph") {
             enterSubgraph(tab, selected[0]!);
             return;
@@ -5564,9 +5580,25 @@ export function CanvasHost(props: {
             linkDropPaletteGhost(context, worldX, worldY),
           );
         },
-        onContextMenu: (hit, worldX, worldY) => {
+        onContextMenu: (hit, worldX, worldY, screenX, screenY) => {
           const tab = activeTab();
           if (!tab) return;
+          if (hit.kind === 'body' && hit.node.layout.preview) {
+            const preview = renderer.getNodePreviews()[hit.node.id];
+            const open = pictureMenus.get(hit.node.id);
+            if (preview?.kind !== 'video' && preview?.image && preview.width && preview.height && preview.download && preview.src) {
+              const media = splitPreviewRect(hit.node.layout.preview, defaultTokens.previewCaptionHeight, preview.savedCaptionHeight).media;
+              const box = containRect(media, preview);
+              const x = worldX - hit.node.x - box.x;
+              const y = worldY - hit.node.y - box.y;
+              if (x >= 0 && y >= 0 && x < box.width && y < box.height) {
+                if (open) open(screenX, screenY, preview);
+                else singlePicture.open({ x: screenX, y: screenY, focus: canvasEl, pixels: preview.image,
+                  width: preview.width, height: preview.height, src: preview.src, download: preview.download });
+                return;
+              }
+            }
+          }
           const additionalGroups: ResolvedMenuGroup[] = [];
           const wall =
             hit.kind === "boundary-pin" && !hit.regionIndex && !hit.regionUntil
@@ -6763,6 +6795,22 @@ export function CanvasHost(props: {
           y: Math.round(m.worldY),
         });
       },
+      arrange: (params, m) => {
+        const { tab, graphId } = m;
+        const doc = tab.store.doc;
+        const current = () => {
+          docTick();
+          return activeTab() === tab && !isReadOnlyTab(tab) && tab.store.doc === doc && currentGraphId(tab) === graphId &&
+            (viewInstancePath(tab) ?? []).join("/") === m.pathKey && !!acceptedScene(doc, graphId);
+        };
+        if (!current()) return;
+        const layout = layoutFor(tab);
+        const action = params as ArrangeAction;
+        if (layout.count < (action === "horizontal" || action === "vertical" ? 3 : 2)) return;
+        const commit: TidyPreview["commit"] = plan => void dispatchGesture(tab, arrangementCommand(graphId, plan));
+        if (action === "tidy") setTidy({ layout, renderer, scene: renderer.getScene(), current, commit });
+        else commit(layout.plan(action));
+      },
       extractSubgraph: () => {
         beginExtractSubgraph();
       },
@@ -7440,6 +7488,8 @@ export function CanvasHost(props: {
               elaborateInterface(schema, { values, dynamic }),
             ).filter(
               (field) =>
+                field.spec.widget !== undefined &&
+                widgetMeasure(field.spec.widget)?.filePicker === true &&
                 assetQuickListAllowed(field.spec.widget, field.spec.type) &&
                 !Object.hasOwn(startValues ?? {}, valueKeyOf(field)) &&
                 (values[valueKeyOf(field)] === undefined ||
@@ -9610,7 +9660,7 @@ export function CanvasHost(props: {
     let previewOwner: string | undefined;
     const executedPreviews = new Map<
       string,
-      { type: string; source: PreviewSource; preview: NodePreview }
+      { type: string; source: PreviewSource; preview: NodePreview; outputKey: string | undefined }
     >();
     const emptyCompanionSchemas = new Map<string, NodeSchema>();
     let companionDisplays: CompanionMap = {};
@@ -10257,11 +10307,7 @@ export function CanvasHost(props: {
         runChanged = (id, runtimeIds) =>
           runStanding.changedSince(runKey, viewKey + id, standing(runtimeIds));
       }
-      // Terminal NATIVE runs can peek recorded values via GET /api/values.
-      const values =
-        exec && exec.status !== "queued" && exec.status !== "running"
-          ? props.app.valuesForExecution(exec.ref)
-          : undefined;
+      const values = exec && props.app.valuesForExecution(exec.ref);
       const currentDiagnostics = composeCanvasProblemDiagnostics({
         owned: problems().filter(
           (diagnostic) =>
@@ -10856,7 +10902,7 @@ export function CanvasHost(props: {
               ...preview,
               ...(output?.images.some(
                 (image) => image.virtualPath !== undefined,
-              ) || (output?.strip?.length ?? 0) > 1
+              ) || output?.strip !== undefined
                 ? {
                     savedCaptionHeight:
                       (output!.images.some(
@@ -10864,7 +10910,7 @@ export function CanvasHost(props: {
                       )
                         ? defaultTokens.previewCaptionHeight
                         : 0) +
-                      ((output!.strip?.length ?? 0) > 1
+                      (output!.strip !== undefined
                         ? PREVIEW_STRIP_HEIGHT
                         : 0),
                   }
@@ -10914,6 +10960,7 @@ export function CanvasHost(props: {
             type: node.node.type,
             source,
             preview: next!,
+            outputKey: model.executedImages[node.id]?.key,
           });
           continue;
         }
@@ -10927,8 +10974,12 @@ export function CanvasHost(props: {
         )
           continue;
         if (exec?.status !== "queued" && exec?.status !== "running") {
-          if (next?.status === "loading")
-            previews[node.id] = { ...next, reservePanel: true };
+          if (next?.status === "loading") {
+            // Hold the last painted frame only while paging this same run and occurrence.
+            const output = model.executedImages[node.id];
+            previews[node.id] = output?.strip && output.key === last.outputKey && last.preview.image
+              ? last.preview : { ...next, reservePanel: true };
+          }
           continue;
         }
         // A file edit can replace the painted picture with loading before
@@ -11012,6 +11063,7 @@ export function CanvasHost(props: {
         if (
           node.frame !== undefined ||
           node.layout.minimized === true ||
+          node.previewFolded === true ||
           node.layout.previewHeight !== undefined ||
           preview?.status !== undefined ||
           (preview?.width ?? 0) <= 0 ||
@@ -11022,9 +11074,8 @@ export function CanvasHost(props: {
           )
         )
           continue;
-        const { previewFolded: _folded, ...open } = node;
         const measured = renderer.sceneWithBodyRegions(
-          { ...scene, nodes: [open] },
+          { ...scene, nodes: [node] },
           previews,
           nodeOutputTexts,
         ).nodes[0]!;
@@ -11329,6 +11380,7 @@ export function CanvasHost(props: {
                   ? { heading: { state, size, color: content?.colorTransform } }
                   : {}),
                 output,
+                picture: content,
                 ...(output.playable === true
                   ? {
                       play: {
@@ -11492,8 +11544,14 @@ export function CanvasHost(props: {
             .map((target) => target.nodeId)
             .filter((id) => def.nodes[id])
         : [];
-      if (!tab || isReadOnlyTab(tab) || !def || sel.length === 0) {
+      if (!tab || isReadOnlyTab(tab) || !def) {
         renderer.setToolbox([]);
+        return;
+      }
+      const arrange = toolboxButton({ id: "core.arrange", icon: "columns-2", label: message("arrange.selection") });
+      if (sel.length === 0) {
+        const hasGroup = scene.groups.some(group => !group.source && controller.getGroupSelection().has(group.id));
+        renderer.setToolbox(hasGroup ? [[arrange]] : []);
         return;
       }
       const selectedColors = sel.map(
@@ -11510,15 +11568,14 @@ export function CanvasHost(props: {
           icon: "sliders-horizontal",
           label: message("canvas.hover.toolbox.mode"),
         }),
+        ...(graphId === currentGraphId(tab) ? [arrange] : []),
       ];
       const rows: ToolboxRow[] = [];
       if (graphId === tab.store.doc.root) {
         backendsTick();
         const blockedReason = props.app.engineOffReason(tab, message);
         const scopes =
-          blockedReason === undefined
-            ? props.app.compilePreviews.previewSelectionExecutionScopes(tab, sel)
-            : undefined;
+          props.app.compilePreviews.previewSelectionExecutionScopes(tab, sel);
         rows.push(
           partialExecutionButtons(
             blockedReason !== undefined
@@ -11542,6 +11599,7 @@ export function CanvasHost(props: {
                       ? { fromOnwards: scopes.fromOnwardsReason }
                       : {}),
                   },
+            scopes?.between !== undefined,
           ).map(toolboxButton),
         );
       }
@@ -11634,9 +11692,7 @@ export function CanvasHost(props: {
         }),
       ]);
       renderer.setToolbox(rows);
-      refreshToolboxScopeHighlight();
-      if (hoveredToolboxButtonId !== undefined)
-        untrack(() => controller.refreshHover());
+      untrack(() => controller.refreshHover());
     });
 
     // -- widget editor overlay ----------------------------------------------
@@ -12032,7 +12088,10 @@ export function CanvasHost(props: {
           ? {}
           : { caret }),
         ...(hit.row.viewId === "core.text" && !inRow
-          ? { rowInsetY: fieldInsetY }
+          ? {
+              rowInsetY: fieldInsetY,
+              textScroll: renderer.textBoxScroll(nodeId, rowValueKey),
+            }
           : {}),
         ...(inRow
           ? {
@@ -13693,6 +13752,14 @@ export function CanvasHost(props: {
       // CanvasRenderer currently exposes whole-scene fit only. Selection fit
       // uses that safe fallback until a public rectangle-fit primitive lands.
       fitSelection: fitView,
+      organize: async (mode) => {
+        const tab = activeTab();
+        if (!tab || isReadOnlyTab(tab)) return;
+        const graphId = currentGraphId(tab);
+        if (!acceptedScene(tab.store.doc, graphId)) return;
+        const outcome = await dispatchGesture(tab, arrangementCommand(graphId, layoutFor(tab).plan(mode)));
+        if (outcome.ok && activeTab() === tab && currentGraphId(tab) === graphId) fitView();
+      },
       armNodePlacement: (type, expected) => {
         const tab = activeTab();
         const entry = paletteEntries().find(
@@ -14108,6 +14175,7 @@ export function CanvasHost(props: {
 
   return (
     <>
+      {singlePicture.menu()}
       <canvas
         ref={canvasEl}
         class="graph-canvas"
@@ -14495,6 +14563,7 @@ export function CanvasHost(props: {
                   when={currentItem().media.kind === "model3d"}
                   fallback={
                     <NodeMediaOverlay
+                      showAsset={props.showAsset}
                       ownerId={id}
                       media={
                         currentItem().media as NodePreview & {
@@ -14851,10 +14920,22 @@ export function CanvasHost(props: {
             return { tab, drawn, current, target, commit };
           };
           const [arrivingCurve, setArrivingCurve] = createSolidSignal<Json>();
-          const [arrivingImages, setArrivingImages] = createSolidSignal<
-            Readonly<Record<ImageCompareSide, readonly PreviewData[]>>
-          >({ image_a: [], image_b: [] });
+          const comparisonFrames = createImageCompareFrames(props.app, () => {
+            if (item()?.row.viewId !== "core.imageCompare") return;
+            docTick();
+            executions();
+            comparisonCompilesChanged();
+            backendsTick();
+            tabTargets();
+            const at = valueTarget();
+            if (!at) return;
+            // The outgoing editor can outlive its tab until the next scene lands.
+            if (!key.startsWith(`${at.tab.id}:${currentGraphId(at.tab)}:${(viewInstancePath(at.tab) ?? []).join("/")}:`)) return;
+            return { tab: at.tab, at: at.target, parts: at.current.field.parts,
+              fromInputs: at.current.field.spec.options["fromInputs"] === true };
+          });
           const arrivalKey = createMemo(() => {
+            if (item()?.row.viewId !== "core.curve") return "";
             docTick();
             executions();
             const at = valueTarget();
@@ -14879,7 +14960,6 @@ export function CanvasHost(props: {
             on(arrivalKey, () => {
               const at = valueTarget();
               setArrivingCurve(undefined);
-              setArrivingImages({ image_a: [], image_b: [] });
               if (at === undefined) return;
               const abort = new AbortController();
               onCleanup(() => abort.abort());
@@ -14889,29 +14969,6 @@ export function CanvasHost(props: {
                     if (!abort.signal.aborted) setArrivingCurve(value);
                   })
                   .catch(() => undefined);
-              } else if (
-                at.current.row.viewId === "core.imageCompare" &&
-                at.current.field.spec.options["fromInputs"] === true
-              ) {
-                const parts = at.current.field.parts;
-                for (const side of IMAGE_COMPARE_SIDES) {
-                  const inputId = parts?.reads[side] ?? parts?.writes[side];
-                  if (inputId === undefined) continue;
-                  void readImageCompareInput(
-                    props.app,
-                    at.tab,
-                    { ...at.target, inputId },
-                    abort.signal,
-                  )
-                    .then((frames) => {
-                      if (!abort.signal.aborted)
-                        setArrivingImages((previous) => ({
-                          ...previous,
-                          [side]: frames,
-                        }));
-                    })
-                    .catch(() => undefined);
-                }
               }
             }),
           );
@@ -15298,13 +15355,6 @@ export function CanvasHost(props: {
               at.current.row.viewId !== "core.imageCompare"
             )
               return undefined;
-            executions();
-            const streamed = imageCompareFrames(props.app, at.tab, {
-              graphId: at.target.graphId,
-              instancePath: at.target.instancePath,
-              nodeId: at.target.nodeId,
-              parts: at.current.field.parts,
-            });
             return {
               owner: JSON.stringify([
                 at.tab.id,
@@ -15312,14 +15362,7 @@ export function CanvasHost(props: {
                 viewInstancePath(at.tab),
                 at.target,
               ]),
-              image_a:
-                streamed.image_a.length > 0
-                  ? streamed.image_a
-                  : arrivingImages().image_a,
-              image_b:
-                streamed.image_b.length > 0
-                  ? streamed.image_b
-                  : arrivingImages().image_b,
+              ...comparisonFrames(),
             };
           };
           const [pictureSource, setPictureSource] = createSolidSignal<
@@ -16525,6 +16568,13 @@ export function CanvasHost(props: {
                 <Show when={projected()}>
                   {(rect) => (
                     <NodeOutputPager
+                      showAsset={props.showAsset}
+                      picture={current().picture}
+                      registerMenu={(open) => {
+                        const id = current().id;
+                        pictureMenus.set(id, open);
+                        return () => { if (pictureMenus.get(id) === open) pictureMenus.delete(id); };
+                      }}
                       title={current().title}
                       index={current().output.index}
                       count={current().output.count}
@@ -17062,6 +17112,9 @@ export function CanvasHost(props: {
         )}
       </Show>
 
+      <Show when={tidy()} keyed>
+        {(preview) => <TidySpacing preview={preview} close={() => setTidy(undefined)} />}
+      </Show>
       <Show when={menuPresence.value()} keyed>
         {(m) => (
           <ProductCascadingMenu

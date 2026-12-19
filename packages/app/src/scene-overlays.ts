@@ -109,7 +109,7 @@ import {
   previewAssetOf,
   selectedPreviewAssetForRows,
   type PreviewLoader,
-  type NodePreviewStripItem,
+  type NodePreviewStrip,
   type PreviewSource,
   type SelectedPreviewAsset,
 } from './node-previews.js'
@@ -629,7 +629,7 @@ export interface ExecutedImagePreview {
   readonly index: number
   readonly count: number
   readonly mediaKind?: 'image' | 'video' | 'audio' | 'model3d'
-  readonly strip?: readonly NodePreviewStripItem[]
+  readonly strip?: NodePreviewStrip
   readonly playable?: true
 }
 
@@ -672,13 +672,16 @@ export function representedPreviewAssetForNode(
     for (const output of elabOutputsOf(node.elaborated)) {
       if (output.spec.preview !== true) continue
       const media = mediaOutputs.get(output.address.port)
-      if (media === undefined || media.edits.length === 0) continue
+      if (media === undefined || (media.edits.length === 0 && !supportsOutputRepresentation(output.spec.represents))) continue
       const selected = previewAssetOf(media.asset as unknown as Json, previewRendererFor)
-      if (selected !== undefined) return { ...selected, edits: media.edits, outputId: output.address.port }
+      if (selected !== undefined) return { ...selected, edits: media.edits, rendition: media.rendition, outputId: output.address.port }
     }
   }
   for (const output of schema === undefined ? [] : outputsOf(schema)) {
-    const represents = output.represents
+    const declared = output.represents
+    if (declared === undefined) continue
+    const represents = typeof declared.rendition === 'string' && declared.when === undefined ? declared
+      : node.elaborated && elabOutputsOf(node.elaborated).find(item => item.address.port === output.id)?.spec.represents
     if (!supportsOutputRepresentation(represents)) continue
     if (represents.applies !== undefined && !Object.entries(represents.applies).every(([comboId, values]) => {
       const selected = node.node.dynamic?.[comboId]?.selected
@@ -692,7 +695,7 @@ export function representedPreviewAssetForNode(
           : []),
       previewRendererFor,
     )
-    if (selected?.mediaKind === 'image') return { ...selected, outputId: output.id }
+    if (selected?.mediaKind === 'image') return { ...selected, outputId: output.id, rendition: represents.rendition }
   }
   return undefined
 }
@@ -711,7 +714,7 @@ export function chosenUpstreamAsset(
   const media = knownMedia === undefined ? mediaBeforeRun(walker, at) : knownMedia.input
   if (media !== undefined) {
     const selected = previewAssetOf(media.asset as unknown as Json, previewRendererFor)
-    if (selected !== undefined) return { ...selected, ...(media.edits.length === 0 ? {} : { edits: media.edits }) }
+    if (selected !== undefined) return { ...selected, rendition: media.rendition, ...(media.edits.length === 0 ? {} : { edits: media.edits }) }
   }
   const arriving = walker.sourceOf({ ...at, endpoint: { node: asNodeId(at.nodeId), tap: asPortId(at.inputId) } })
   const chosen = arriving?.kind === 'producer' ? representedFileOf(walker, arriving, at) : undefined
@@ -895,10 +898,9 @@ function tracedMirrorInput(
   const producer = walker.nodeOf({ ...driver, nodeId: driver.node })
   const shown = producer === undefined ? undefined
     : elabOutputsOf(elaborateInterface(producer.schema, producer.node)).find((output) => output.address.port === driver.output)?.spec
-  // 'decoded-image' is the rendition supportsOutputRepresentation accepts for a drawn producer.
-  if (media === undefined || !(media.rendition === 'decoded-image' || media.edits.length > 0 && shown?.preview === true)) return undefined
+  if (media === undefined || !(supportsOutputRepresentation(shown?.represents) || media.edits.length > 0 && shown?.preview === true)) return undefined
   const chosen = selectedPreviewAssetForRows({ asset: media.asset as unknown as Json }, [{ widgetType: 'ASSET', valueKey: 'asset' }], previewRendererFor)
-  const source = chosen?.mediaKind === 'image' ? loader.inputAssetSource?.(chosen.digest, chosen.mediaType, 'image', media.edits) : undefined
+  const source = chosen?.mediaKind === 'image' ? loader.inputAssetSource?.(chosen.digest, chosen.mediaType, 'image', media.edits, media.rendition) : undefined
   return source === undefined ? undefined : { preview: loader.resolve(source), source: { ...source, outputId: driver.output } }
 }
 
@@ -964,7 +966,7 @@ export function deriveSceneOverlays(args: {
   readonly loader: PreviewLoader
   readonly outputPreviewKeyPrefix?: string
   readonly outputPreviewIndex?: (key: string) => number
-  /** Native peek client for terminal runs; undefined = no peeking. */
+  /** Native peek client for published node outputs; undefined = no peeking. */
   readonly values: DinksterValuesClient | undefined
   readonly typeDisplayNames?: TypeDisplayNames | undefined
   readonly iterationSelections?: Readonly<Record<string, number>>
@@ -1512,7 +1514,8 @@ export function deriveSceneOverlays(args: {
       // An edit anywhere makes the answer pending. Until the new one arrives every node keeps
       // what it showed under the last answer; nodes show nothing only before the first answer.
       selectedAsset: mirrorsOn && snapshot.pending && snapshot.media === undefined ? undefined
-        : representedAsset ?? selectedPreviewAssetForNode(n, args.previewRendererFor, previewValues),
+        : representedAsset ?? (schema && outputsOf(schema).some(output => output.represents && typeof output.represents.rendition !== 'string')
+          ? undefined : selectedPreviewAssetForNode(n, args.previewRendererFor, previewValues)),
       loader: args.loader,
       ...(args.typeDisplayNames === undefined ? {} : { typeDisplayNames: args.typeDisplayNames }),
       outputKey: `${args.outputPreviewKeyPrefix ?? ''}\u0000${exec?.key ?? 'none'}\u0000${gid}\u0000${JSON.stringify(instancePath ?? [])}\u0000${n.id}`,

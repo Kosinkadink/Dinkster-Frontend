@@ -456,10 +456,13 @@ describe('native open-time replacement', () => {
     const source = { nodes: [
       { id: 1, type: 'OldInfo', pos: [0, 0], inputs: [{ name: 'mask', link: 1 }],
         outputs: [{ name: 'mask', links: [2, 3] }, { name: 'width', links: [4] }] },
-      { id: 2, type: 'OldSource', pos: [600, 0], outputs: [{ name: 'mask', links: [1] }] },
-      { id: 3, type: 'OldSink', pos: [920, 0], inputs: [{ name: 'mask', link: 2 }] },
+      { id: 2, type: 'OldSource', pos: [600, 0], size: [100, 40], outputs: [{ name: 'mask', links: [1] }] },
+      { id: 3, type: 'OldSink', pos: [920, 0], size: [200, 100], inputs: [{ name: 'mask', link: 2 }] },
       { id: 4, type: 'OldSink', pos: [1240, 0], inputs: [{ name: 'mask', link: 3 }] },
       { id: 5, type: 'NumberSink', pos: [1560, 0], inputs: [{ name: 'value', link: 4 }] },
+    ], groups: [
+      { title: 'Source', bounding: [580, -50, 140, 110] },
+      { title: 'Empty', bounding: [900, -50, 200, 200] },
     ], links: [[1, 2, 0, 1, 0, 'MASK'], [2, 1, 0, 3, 0, 'MASK'], [3, 1, 0, 4, 0, 'MASK'], [4, 1, 1, 5, 0, 'INT']] }
     if (shared) source.nodes.splice(0, 2, source.nodes[1]!, source.nodes[0]!)
     app.settings.set('execution.reviewUpgrades', shared)
@@ -491,6 +494,12 @@ describe('native open-time replacement', () => {
       tokens: defaultTokens, measure: (text) => text.length * 8,
       widgetMeasure: Object.assign(() => ({ viewId: 'core.line', rows: 1 }), { representations: builtInWidgetLooks }) })
     const helper = scene.nodes.find((node) => node.id === 'n2:helper')!
+    const view = tab.store.doc.view.graphs.g0!
+    expect(view.groupMembership?.nodes).toEqual({ n2: 'grp0', 'n2:helper': 'grp0' })
+    expect(view.groups!.grp1!.bounds).toEqual({ x: 900, y: -50, width: 200, height: 200 })
+    const bounds = view.groups!.grp0!.bounds
+    expect(bounds.x + bounds.width).toBeGreaterThanOrEqual(helper.x + helper.layout.width)
+    expect(bounds.y + bounds.height).toBeGreaterThanOrEqual(helper.y + helper.layout.height)
     for (const node of scene.nodes.filter((node) => node !== helper)) {
       expect(helper.x >= node.x + node.layout.width || helper.x + helper.layout.width <= node.x ||
         helper.y >= node.y + node.layout.height || helper.y + helper.layout.height <= node.y, node.id).toBe(true)

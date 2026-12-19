@@ -77,6 +77,8 @@ function interactionHarness(
     getNodeBadgeLayout: (node: SceneNode) => layoutNodeBadges(node, badges[node.id] ?? [], { tokens: defaultTokens }),
     getLensCapabilities: () => lensCapabilities,
     getDesignTokens: () => defaultTokens,
+    hasTextScrollAt: () => false,
+    textBoxScroll: () => undefined,
     widgetRowStepperZone: () => defaultTokens.rowGeometry.stepperZone,
     widgetContentWidth: (node: SceneNode, row: Extract<LayoutRow, { kind: 'widget' }>) =>
       CanvasRenderer.prototype.widgetContentWidth.call({ tokens: defaultTokens, lensCapabilities } as unknown as CanvasRenderer, node, row),
@@ -8930,6 +8932,8 @@ describe('text box height', () => {
     const harness = interactionHarness(scene)
 
     harness.fire('pointerdown', 60, edgeY)
+    // An edit can finish rebuilding the scene while the next drag is underway.
+    harness.replaceScene(sceneWith({ width: natural.width, height: natural.height + 50 }))
     harness.fire('pointermove', 60, edgeY + 3 * lines + 4)
     expect(harness.overlays.at(-1)).toMatchObject({
       textBoxLines: { nodeId: 'n1', valueKey: 'first', lines: (5 * lines + 4) / lines },

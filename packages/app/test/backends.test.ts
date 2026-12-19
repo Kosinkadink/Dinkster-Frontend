@@ -18,6 +18,8 @@ import { historicalSchemas } from './historical-schemas.js'
 import { createWorkflowApp } from './fixtures/workflow-app.js'
 import { problemDisplay } from '../src/problem-display.js'
 import { machineOccurrence } from '../src/run-machines.js'
+import { DinksterConnection } from '@dinkster/client'
+import { savedWorkflow } from '../src/saved-workflow.js'
 
 ;(globalThis as { location?: unknown }).location = { protocol: 'http:', host: 'test' }
 
@@ -143,6 +145,49 @@ afterEach(() => {
 
 describe('default backend', () => {
 
+  it('sends the GUI subgraph request for a saved file and recovers a lost acceptance without reposting', async () => {
+    const raw = JSON.parse(readFileSync(join(root, 'fixtures/workflows/exec-subgraph.json'), 'utf8'))
+    raw.graphs.g1.nodes.n0.type = 'comfy.EmptyImage'
+    raw.graphs.g1.boundary.body[1].binds.port = 'image'
+    raw.graphs.g0.nodes.n1.type = 'comfy.PreviewImage'
+    const original = structuredClone(raw)
+    const requests: Record<string, unknown>[] = []
+    let stale = false
+    const connection = new DinksterConnection({ id: app.connection.id, clientId: 'cli', jobIdFactory: () => 'once',
+      baseUrl: 'https://engine', project: 'film', fetchFn: async (url, init) => {
+        const path = new URL(url).pathname
+        if (path === '/api/nodes') return Response.json(stale ? { ...nodesPayload, epoch: 3 } : nodesPayload)
+        if (path === '/api/jobs' || path === '/api/workflows/check') {
+          requests.push(JSON.parse(String(init?.body)))
+          if (path.endsWith('/check')) return Response.json({ checked: true })
+          throw new TypeError('lost acknowledgement')
+        }
+        if (path === '/api/jobs/cli/once') return Response.json({ clientId: 'cli', jobId: 'once', jobRef: 'run', state: 'completed' })
+        throw new Error(url)
+      } })
+    app.registry.set(await connection.fetchSchemas())
+    await app.openDocument(raw, 'Example')
+    const tab = app.activeTab()!
+    const scope = { kind: 'full' } as const
+    const gui = app.compileTab(tab, scope)
+    if (!gui?.ok) throw new Error(JSON.stringify(gui))
+    await connection.checkWorkflow(gui.artifact, { workflowName: 'Example', previews: { mode: 'off' } })
+    expect(await savedWorkflow(connection, raw, scope, 'Example', 'check', 'once')).toMatchObject({ ok: true })
+    expect(await savedWorkflow(connection, raw, scope, 'Example', 'run', 'once')).toMatchObject({ ok: true, jobRef: 'run', state: 'completed' })
+    expect(requests[0]).toMatchObject({ project: 'film', targets: ['n1'] })
+    expect(requests).toEqual([requests[0], requests[0], requests[0]])
+    expect(raw).toEqual(original)
+    const fetchSchemas = connection.fetchSchemas.bind(connection)
+    vi.spyOn(connection, 'fetchSchemas').mockImplementation(options => {
+      stale = !!options
+      return fetchSchemas(options)
+    })
+    expect(await savedWorkflow(connection, raw, scope, 'Example', 'run', 'once')).toMatchObject({
+      ok: false, diagnostics: [{ code: 'submit.staleSchemas' }],
+    })
+    expect(requests).toHaveLength(3)
+  })
+
   it('keeps catalog failure causes and version details for the editor, in plain words and out of Problems', async () => {
     let answer = () => Response.json({ schemaVersion: 1, dinkster: { version: '0.0.18', schemaWire: 1 }, nodes: {} })
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
@@ -151,12 +196,12 @@ describe('default backend', () => {
     })
     const backend = app.backends.get()[0]!
     await app.refreshBackendSchemas(backend)
-    const detail = 'schema wire version mismatch: this build decodes 2; the server encodes 1; engine version 0.0.18'
+    const detail = 'schema wire version mismatch: this build decodes 2 through 3; the server encodes 1; engine version 0.0.18'
     expect(backend.registry.get()).toBeUndefined()
     expect(backend.schemaState.get()).toMatchObject({ status: 'error', reason: 'older', failure: { key: 'catalog.nodesUnavailable', retryable: false, detail } })
     expect(app.problems.get().filter((problem) => problem.origin === 'schema')).toEqual([])
     const cases = [
-      { reason: 'newer', answer: () => Response.json({ schemaVersion: 1, dinkster: { version: '0.0.19', schemaWire: 3 }, nodes: {} }) },
+      { reason: 'newer', answer: () => Response.json({ schemaVersion: 1, dinkster: { version: '0.0.19', schemaWire: 4 }, nodes: {} }) },
       { reason: 'incompatible', answer: () => Response.json({ schemaVersion: 1, nodes: {} }) },
       { reason: 'incompatible', answer: () => Response.json({ schemaVersion: 1, dinkster: { version: '0.0.20', schemaWire: '3' }, nodes: {} }) },
       { reason: 'access', answer: () => new Response(null, { status: 401 }), key: 'request.reason.access' },

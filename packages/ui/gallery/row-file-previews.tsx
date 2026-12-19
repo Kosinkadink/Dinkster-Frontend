@@ -13,7 +13,9 @@ import {
   registryWidgetMeasure,
 } from '@dinkster/canvas'
 import { assetRowThumbnails, createPreviewLoader } from '../../app/src/node-previews.js'
+import { fetchMediaResponse } from '../../client/src/media-resolver.js'
 import pictureUrl from '../../e2e/fixtures/media-overlay/with_metadata.png?url'
+import posterUrl from '../../e2e/fixtures/media-overlay/visible-2s.png?url'
 import videoUrl from '../../e2e/fixtures/media-overlay/visible-2s.webm?url'
 import { CanvasEditorSpace, CanvasFileCopy, ProductSection, ProductScrollbar } from '../src/index.js'
 
@@ -144,6 +146,7 @@ function FilePreviewCard(props: { example: FileExample; theme: 'dark' | 'light';
     const loader = createPreviewLoader({
       assetUrlForExecution: (_ref, digest) => digest,
       assetUrlForInput: (digest) => digest === `blake3:${'b'.repeat(64)}` ? videoUrl : pictureUrl,
+      inputVideoTransport: () => (_url, init) => fetchMediaResponse(posterUrl, { signal: init?.signal ?? undefined }),
       inputVideoAvailable: async (digest) => digest === `blake3:${'b'.repeat(64)}`,
       onDecoded: () => draw(),
     })

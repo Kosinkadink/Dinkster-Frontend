@@ -40,7 +40,7 @@
  * - double-click on empty canvas: host.onOpenPalette
  * - right-click: select the item under the cursor (preserving an existing
  *   multi-selection that contains it), then host.onContextMenu
- * - wheel: configured cursor-anchored zoom or two-axis pan
+ * - wheel: scroll overflowing text, otherwise cursor-anchored zoom or two-axis pan
  */
 
 import {
@@ -1888,11 +1888,13 @@ type Gesture =
   | { readonly kind: 'growth'; readonly hit: Extract<Hit, { kind: 'growth' }>; moved: boolean }
   /** A member dragged by its grip; `index` is where a release puts it in the stored order. */
   | { readonly kind: 'grip'; readonly hit: Extract<Hit, { kind: 'grip' }>; moved: boolean; index?: number | undefined }
+  | { readonly kind: 'text-scroll'; readonly move: (worldY: number) => void }
   | {
       /** Dragging a text box's bottom edge: its height follows the pointer by the pixel. */
       readonly kind: 'text-box-lines'
       readonly nodeId: string
       readonly valueKey: string
+      readonly startWX: number
       readonly startWY: number
       readonly startLines: number
       lines: number
@@ -2337,11 +2339,7 @@ export class InteractionController {
     // committing stale captures, as does everything on a graph change.
     const detachScene = renderer.onSceneReplaced((scene) => {
       this.lineDrop = undefined
-      // Hover ids are overlay state keyed to the OLD scene: a hovered node or
-      // reroute that left must not keep pins or ghost sockets revealed, and a
-      // GRAPH change stales both ids outright - an id in another graph may
-      // name an unrelated entity. Prune first, in field state only; who
-      // republishes the overlay depends on the gesture outcome below.
+      // Hover IDs are graph-local. Prune stale targets before publishing the overlay.
       const crossGraph = scene.graphId !== this.lastSceneGraphId
       this.lastSceneGraphId = scene.graphId
       if (crossGraph) {
@@ -2356,8 +2354,7 @@ export class InteractionController {
       const staleLinkMidpoint =
         this.hoveredLinkMidpoint !== undefined &&
         (crossGraph || !scene.links.some((link) => link.id === this.hoveredLinkMidpoint))
-      // Rows and pin layouts belong to the exact scene instance. Clear their
-      // hover on every replacement, even when an identity happens to recur.
+      // Row and pin layouts expire even when IDs survive.
       const staleAffordance = this.hoveredPinNode !== undefined || this.hoveredWidgetNode !== undefined ||
         this.hoveredMinimize !== undefined || this.hoveredBadge !== undefined ||
         this.hoveredBoxNode !== undefined || this.hoveredLine !== undefined || this.hoveredGrip !== undefined ||
@@ -2370,15 +2367,19 @@ export class InteractionController {
       if (staleLinkMidpoint) this.hoveredLinkMidpoint = undefined
       if (staleAffordance) this.clearAffordanceHoverFields()
       const g = this.gesture
-      // Choice fan-out carries an item id, not cached pin targets. Re-resolve
-      // its source row just as release resolves the destination Choice.
+      // Resolve the Choice source by item ID just like the destination on release.
       const choicePanel = g.kind === 'link' && g.boundarySource?.choice === true
         ? scene.boundaryNodes.find((node) => node.side === 'inputs') : undefined
       const choiceRow = g.kind === 'link' ? choicePanel?.layout.rows.find((row) =>
         row.kind === 'widget' && row.inputId === g.boundarySource?.item && row.selector !== undefined,
       ) : undefined
+      // A pending edit can refresh the scene during the next grip drag.
+      const edge = g.kind === 'text-box-lines' ? hitTest(scene, g.startWX, g.startWY, this.hitOptions()) : undefined
       const idResolved =
         choiceRow !== undefined ||
+        (g.kind === 'text-box-lines' && edge?.kind === 'text-box-edge' &&
+          edge.node.id === g.nodeId && edge.row.valueKey === g.valueKey &&
+          visibleTextBoxLines(edge.row, this.renderer.getDesignTokens()) === g.startLines) ||
         g.kind === 'marquee' ||
         g.kind === 'link-press' ||
         g.kind === 'node' ||
@@ -2398,8 +2399,7 @@ export class InteractionController {
             node.layout.minWidth === g.minW && node.layout.minHeight === g.minH,
           )))
       if (!survives) {
-        // cancelGesture publishes the overlay itself (now without the
-        // pruned hover) - a second push here would be redundant.
+        // Cancellation publishes the pruned overlay.
         this.cancelGesture('scene-replaced')
         return
       }
@@ -2465,6 +2465,7 @@ export class InteractionController {
       ...options,
       scale: this.renderer.getViewport().scale,
       detailLevel: this.renderer.getDetailLevel(),
+      textScrollbarWidth: (id, key) => this.renderer.textBoxScroll(id, key)?.gutter ?? 0,
       ...(this.renderer.getLensCapabilities?.().widgetRowAffordance === undefined ? {} : {
         widgetContentWidth: (node, row) => this.renderer.widgetContentWidth(node, row),
       }),
@@ -3084,14 +3085,16 @@ export class InteractionController {
             ? { kind: 'marquee', startWX: w.x, startWY: w.y, additive: e.shiftKey, moved: false }
             : { kind: 'pan', lastX: e.clientX, lastY: e.clientY, moved: false, keepSelection: e.shiftKey }
         return
-      case 'widget':
-        this.gesture = { kind: 'widget', hit, moved: false }
+      case 'widget': {
+        const move = hit.row.viewId === 'core.text' && this.renderer.textBoxScroll(hit.node.id, hit.row.valueKey)?.drag(w.x, w.y)
+        this.gesture = move ? { kind: 'text-scroll', move } : { kind: 'widget', hit, moved: false }
         return
+      }
       case 'text-box-edge': {
         const lines = visibleTextBoxLines(hit.row, this.renderer.getDesignTokens())
         this.gesture = {
           kind: 'text-box-lines', nodeId: hit.node.id, valueKey: hit.row.valueKey,
-          startWY: w.y, startLines: lines, lines, moved: false,
+          startWX: w.x, startWY: w.y, startLines: lines, lines, moved: false,
         }
         this.focusedTextEdge = { nodeId: hit.node.id, valueKey: hit.row.valueKey }
         this.pushOverlay()
@@ -4865,7 +4868,7 @@ export class InteractionController {
    */
   refreshHover(): void {
     if (this.gesture.kind !== 'idle' || this.idlePointer === undefined) return
-    this.updateIdleHover(this.idlePointer.clientX, this.idlePointer.clientY)
+    this.updateIdleHover(this.idlePointer.clientX, this.idlePointer.clientY, true)
   }
 
   /**
@@ -4873,7 +4876,7 @@ export class InteractionController {
    * widget-backed pins on the hovered node). No scene rebuild: both are
    * pure overlay state.
    */
-  private updateIdleHover(clientX: number, clientY: number): void {
+  private updateIdleHover(clientX: number, clientY: number, announce = false): void {
     const rect = this.canvas.getBoundingClientRect()
     const w = this.renderer.toWorld(clientX - rect.left, clientY - rect.top)
     const scene = this.renderer.getScene()
@@ -4903,6 +4906,7 @@ export class InteractionController {
       toolboxInside || overview ? undefined : hitTestRerouteRevealZone(scene, w.x, w.y)?.id,
       hoveredNode?.id,
       toolboxButton,
+      announce,
     )
     const badge = toolboxInside || overview
       ? undefined
@@ -5227,6 +5231,9 @@ export class InteractionController {
         })
         return
       }
+      case 'text-scroll':
+        g.move(this.renderer.toWorld(sx, sy).y)
+        return
       case 'text-box-lines': {
         if (!passed && !g.moved) return
         g.moved = true
@@ -5502,7 +5509,7 @@ export class InteractionController {
           const view = this.host.nodeView?.(g.node)
           if (this.host.nodeView && !view) return
           const folded = !view ? previewFoldedOf(g.node)
-            : view.collapsed === true ? view.minimizedPreviewOpen !== true : view.previewFolded === true
+            : view.collapsed === true ? view.minimizedPreviewOpen !== true : view.previewFolded ?? previewFoldedOf(g.node)
           this.host.dispatch({
             command: 'view.setPreviewFolded',
             params: { graphId: scene.graphId, nodeId: g.node.id, folded: !folded },
@@ -5749,6 +5756,9 @@ export class InteractionController {
         })
         return
       }
+      case 'text-scroll':
+        g.move(w.y)
+        return
       case 'text-box-lines':
         if (g.moved) {
           this.textBoxFit = undefined
@@ -7182,6 +7192,13 @@ export class InteractionController {
     if (this.gesture.kind !== 'idle' && this.activePointerType === 'mouse' && e.buttons === 0)
       this.recoverMissedRelease('wheel-buttons0')
     const { sx, sy } = this.toScreen(e)
+    const w = this.renderer.toWorld(sx, sy)
+    if (!e.ctrlKey && e.deltaY !== 0 && this.gesture.kind === 'idle' && this.renderer.hasTextScrollAt(w.x, w.y)) {
+      const scene = this.renderer.getScene()
+      const hit = hitTest(scene, w.x, w.y, this.hitOptions({ pinRevealed: this.pinRevealed(scene) }))
+      const scroll = hit.kind === 'widget' && hit.row.viewId === 'core.text' && this.renderer.textBoxScroll(hit.node.id, hit.row.valueKey)
+      if (scroll && scroll.contains(w.x, w.y)) return scroll.wheel(e, this.renderer.getDesignTokens(), this.renderer.getViewport().scale)
+    }
     const mode = this.host.wheelNavigationMode?.() ?? 'zoom'
     const input = {
       screenX: sx,
@@ -7435,14 +7452,16 @@ export class InteractionController {
     return keys
   }
 
-  /** Update the hover reveals (ghost sockets, widget-backed pins); overlay repaints only on change. */
+  /** Update hover reveals on change or when the host asks to re-announce the current hit. */
   private setHover(
     rerouteId: string | undefined,
     nodeId: string | undefined,
     toolboxButton: ToolboxButtonRect | undefined,
+    announce = false,
   ): void {
     const toolboxButtonId = toolboxButton?.button.id
     if (
+      !announce &&
       rerouteId === this.hoveredReroute &&
       nodeId === this.hoveredNode &&
       toolboxButtonId === this.hoveredToolboxButton

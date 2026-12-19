@@ -1,7 +1,7 @@
 import { diag, type Diagnostic } from '../diagnostics.js'
 import { occurrenceKey, type NodeId } from '../ids.js'
 import { checkDocument } from '../invariants.js'
-import { rerouteInputTargets } from '../reroute.js'
+import { rerouteInputTargets, rerouteOutputSource } from '../reroute.js'
 import { deriveBoundarySchema, resolveBoundaryRoute } from '../schema/derive-boundary.js'
 import { inputsOf, outputsOf, type NodeSchema, type TypeExpr } from '../schema/model.js'
 import { primitiveOf } from '../primitive.js'
@@ -46,7 +46,8 @@ const importedSlotType = (value: unknown): TypeExpr => {
 function normalizeLinks(graph: Mutable): void {
   if (!Array.isArray(graph['links'])) return
   graph['links'] = graph['links'].map((link: unknown) => object(link)
-    ? [link['id'], link['origin_id'], link['origin_slot'], link['target_id'], link['target_slot'], link['type'] ?? '*']
+    ? [link['id'], link['origin_id'], link['origin_slot'], link['target_id'], link['target_slot'], link['type'] ?? '*',
+      ...(link['parentId'] == null ? [] : [link['parentId']])]
     : link)
 }
 
@@ -459,18 +460,6 @@ export function importLitegraphSubgraphs(
     def.view = JSON.parse(JSON.stringify(doc.view.graphs['g0']))
     const nativeBody = body as GraphDef
     const links = Object.values(nativeBody.links)
-    const terminalOutput = (end: Mutable): Mutable => {
-      const seen = new Set<string>()
-      while (typeof end['reroute'] === 'string') {
-        const id = end['reroute']
-        if (seen.has(id)) return {}
-        seen.add(id)
-        const drivers = links.filter((link) => (link.to as Mutable)['reroute'] === id)
-        if (drivers.length !== 1) return {}
-        end = drivers[0]!.from
-      }
-      return end
-    }
     const bind = (end: any): Exclude<BoundaryBinding, { kind: 'unbound' }> | undefined =>
       typeof end.node === 'string' && typeof end.port === 'string' && end.node !== `n${def.inputNode}` && end.node !== `n${def.outputNode}`
         ? { kind: 'port', ...end } : undefined
@@ -511,7 +500,11 @@ export function importLitegraphSubgraphs(
           const targets = rerouteInputTargets(nativeBody, end.reroute)
           return targets?.length ? { kind: 'port' as const, ...targets[0]!, viaReroute: end.reroute } : undefined
         }
-        return bind(side === 'outputs' ? terminalOutput(end) : end)
+        if ('reroute' in end) {
+          const source = bind(rerouteOutputSource(nativeBody, end.reroute) ?? {})
+          return source?.kind === 'port' ? { ...source, viaReroute: end.reroute } : undefined
+        }
+        return bind(end)
       })
       if (!bindings.length || bindings.some((item) => !item) || (side === 'outputs' && bindings.length !== 1)) {
         const authored = authoredBindings(side, index)

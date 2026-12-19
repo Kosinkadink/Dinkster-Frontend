@@ -1,5 +1,12 @@
 import type { FetchLike } from './connection-contract.js'
 
+/** A file command never follows a redirect, even on an unauthenticated engine. */
+export const workflowTransport: FetchLike = (url, init) => {
+  const timeout = AbortSignal.timeout(120_000)
+  const signal = init?.signal ? AbortSignal.any([init.signal, timeout]) : timeout
+  return fetch(url, { ...init, redirect: 'error', signal })
+}
+
 export interface CollabCredentials {
   readonly token?: string | undefined
   readonly actorKind?: 'human' | 'agent' | undefined

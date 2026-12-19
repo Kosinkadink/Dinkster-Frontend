@@ -18,6 +18,7 @@ import { isPageTab, type PageTab } from "./page-tabs.js"
 import { CORE_VIRTUAL_NODE_KINDS, activeLocale, applyOps, asConnectionId, asLineageId, blueprintFromSubgraph, asNodeId, asPortId, uuidv4, canonicalJson, formatDate, supportsFormulaMirror, compile, documentResolver, coreCommandRegistry, ownJson, predictAllocatedId, initializeBoundaryViews, coreMenuContributions, createMenuRegistry, createTransactionBuilder, createReplacementRegistry, createSearchRegistry, createSignal, effectiveOccurrenceTopology, planClearUnusedSlots, type OccurrenceSolveOptions, effectiveTopologyDrivesPort, effectiveWidgetDefault, elaborateInterface, type ElaborateOptions, elabInputsOf, elabOutputsOf, buildGraphConnectivity, documentNodeResolver, detectFormat, diag, createLocalSession, connectSharedSession, type PreparedDocumentDispatch, replayHistoryOps, type DocumentSession, type SharedDocumentSession, type CollabSessionDescriptor, type SessionConflict, type NumericCorrection, environmentDrift, executionKey, ExtensionHost, type ExtensionHostOptions, type ExtensionEditorKind, type EditorBinding, type ExtensionPanelContributionV1, type CanvasLayerContribution, type NodeDecorationContribution, type FrontendPrivilege, t, importLitegraphAsync, INCOMPLETE_IMPORT_EXT_KEY, type ImportLitegraphResult, type ComfyTranslation, loadDocument, inputsOf, isPortEndpoint, occurrenceDynamicView, occurrenceKey, EMPTY_SUBGRAPH_DEFINITION, EMPTY_SUBGRAPH_VIEW, planFreshSubgraphCreate, parseOccurrenceKey, projectWorkspaceCompileArtifact, registerSchemaRules, attachReplacementRules, documentNeedsReplacementRules, litegraphNeedsReplacementRules, isImportRule, isSameTypeMigration, planReplacement, replacementInvocation, scanReplacements, defaultNumberProblems, storedNumberFixes, storedSaveTargetFixes, type StoredSaveTargetFix, storedRuleFixes, applyStoredProblemFixes, onEditParts, runSteps, type StoredNumberFix, type StoredProblemFix, type PressOutcome, type StepPlace, subgraphDefIdOf, resetMenuContributions, schemaForEditorRole, schemaForHostRole, resolvePreviewPolicy, semanticHashOf, type CommandInvocation, type CommandOutcome, type CompileInput, type CompileResult, type ConnectionId, type ControllerInputProvenance, inGoneMember, wiresFromNode, type Diagnostic, type ExecutionRef, type ExecutionScope, type JsonObject, type Json, type LineageId, type NodeData, type NodeId, type NodeSchema, type SchemaResolver, type NormalizedEvent, type ReadonlySignal, type ReplacementRegistry, type ReplacementRule, type RemovedNode, type ReplacementScanItem, type SelectorChoice, type GraphDef, type Signal, type WorkflowDocument, type VirtualNodeKind, type Vec2, type CompileArtifact } from "@dinkster/core"
 import { lookupAnswersOf, recordRunAnswers } from "./lookup-demand.js"
 import { FileFacts } from "./file-facts.js"
+import { prepareWorkflow, queueCaptureTargets, virtualResolver } from "./workflow-preparation.js"
 import { VideoPlaybackMemory } from "./video-preview.js"
 import { DINKSTER_GRAPH_FEATURE_PLACEMENT, DinksterConnection, EngineNotReadyError, SchemaVersionMismatchError, ExecutionStore, createScopedClient, createLookupClient, discoverBackend, hydrateDinksterTerminalExecution, noEngineOpen, reconcileDinksterExecutions, restartSupervisorEngine, subscribeRequestFailures, type ConnectionStatus, type ModelDownloadRequirement, type ExecutionState, type ExecutionSubmitter, type ExecutionStatus, type LibraryRecord, type BackendDiscovery, type DinksterSubmitResult, type DinksterValuesClient, type PreviewMode, type PrepareExecutionHydration, type CompatSkip, type PackInferenceUnavailable, type RefreshableScopedClient, type ReplacementProblem, type SchemaRegistry, type SupervisorProgress, type SupervisorStatus } from "@dinkster/client"
 import { createTextWidgetEditorExtensionRegistry, createWidgetRegistry, registerCoreWidgets, SchemaTextCompletionProvider, webcamKind, type TextWidgetEditorExtension } from "@dinkster/widgets"
@@ -28,6 +29,7 @@ import { layoutGroups, moveTabToGroup, repairEditorLayout } from "./editor-layou
 import { WorkflowPersistenceCodec } from "./workflow-persistence-codec.js"
 import { beginRecoveryCheckpoint, completeRecoveryCheckpoint, incompleteRecoveryDocuments, recoveryStorage, refreshRecoveryStorage, stageRefreshRecovery, subscribeRecoveryChanges, writeRecoveryStorage, type RecoveryStorage } from "./workflow-recovery-storage.js"
 import { frameEditGeometry, commandGeometry, importedHelperGeometry } from "./command-geometry.js"
+import { organizedPositions } from "./organize.js"
 import { WorkflowCommandWorker } from "./workflow-command-worker.js"
 import type { WorkflowCommandResult, WorkflowEditAnalysis } from "./workflow-command.js"
 import { WORKFLOW_PRIORITY_DISPLAYED_SCENE, WORKFLOW_PRIORITY_READERS, WorkflowThreadPool } from "./workflow-thread.js"
@@ -56,7 +58,7 @@ import { DockLayout } from "./dock-layout.js"
 import { EditorSplitStore } from "./editor-split-store.js"
 import { setPanelOpen } from "./panel-location.js"
 import { PanelRegistry, type PanelDescriptor } from "./panels.js"
-import { isObsoleteLayoutDiagnostic, isRepeatOutputTypeProblem, resolveNodeOccurrence } from "./problem-display.js"
+import { isObsoleteLayoutDiagnostic, isRepeatOutputTypeProblem } from "./problem-display.js"
 import { problemWireRemoval } from "./problem-box.js"
 import { createProblemsStore } from "./problems.js"
 import { ProjectNeedsController } from "./project-needs.js"
@@ -408,20 +410,7 @@ export class AppState {
   ): CompileInput["resolve"] {
     let resolver = this.virtualSchemaResolvers.get(fallback);
     if (resolver === undefined) {
-      resolver = Object.assign(
-        (type: string) => this.virtualNodeSchema(type) ?? fallback(type),
-        {
-          typeAcceptance: () => fallback.typeAcceptance?.(),
-          forEditorRole: (role: string) =>
-            schemaForEditorRole(
-              [...this.virtualNodeKinds.values()].map((kind) => kind.schema),
-              role,
-            ) ?? fallback.forEditorRole?.(role),
-        },
-      );
-      Object.defineProperty(resolver, "typeDisplayNames", {
-        get: () => fallback.typeDisplayNames,
-      });
+      resolver = virtualResolver(fallback, this.virtualNodeKinds);
       this.virtualSchemaResolvers.set(fallback, resolver);
     }
     return resolver;
@@ -1239,6 +1228,16 @@ export class AppState {
         return tab !== undefined && !isFrozenTab(tab);
       },
     });
+    for (const mode of ["clear", "compact"] as const) {
+      this.frontendDoors.command(`edit.organize.${mode}`, {
+        get label() { return t(`command.edit.organize.${mode}`); },
+        run: () => this.canvasBridge.get()?.organize(mode),
+        enabled: () => {
+          const tab = activeTabNow();
+          return !!tab && !isReadOnlyTab(tab) && this.canvasBridge.get() !== undefined;
+        },
+      });
+    }
     register(
       "edit.selectAll",
       "command.edit.selectAll",
@@ -8091,11 +8090,9 @@ export class AppState {
   private clearEditFailure(tabId: string): void {
     if (this.editFailure.get()?.tabId === tabId)
       this.editFailure.set(undefined);
-    this.problems.update((problems) =>
-      problems.filter(
-        (problem) =>
-          problem.owner !== tabId || problem.code !== "command.candidate.stale",
-      ),
+    this.problems.keep(
+      (problem) =>
+        problem.owner !== tabId || problem.code !== "command.candidate.stale",
     );
   }
 
@@ -8660,9 +8657,11 @@ export class AppState {
               locale,
               seedControllerEnabled,
               moveNodesAsideForSubgraphs,
-              moveReplacementNodes:
-                origin === "automatic" &&
-                document.ext?.["importer.comfyWorkflow"] !== undefined,
+              replacementLayout: origin !== "automatic" ? undefined
+                : document.ext?.["importer.comfyWorkflow"] !== undefined ? "helpers"
+                : document.ext?.["importer.comfyPrompt"] !== undefined &&
+                    [...this.pendingImports.get()].some((pending) => pending.doc.lineage === document.lineage)
+                  ? "organize" : undefined,
               graphId: stack.at(-1) ?? document.root,
               path,
               // Drop routing reads pins and geometry, not retained interface or preview metadata.
@@ -10440,7 +10439,8 @@ export class AppState {
         ) => Promise<Tab>;
       }
   > {
-    const legacy = detectFormat(json) === "litegraph-workflow";
+    const format = detectFormat(json);
+    const legacy = format === "litegraph-workflow" || format === "comfy-api-prompt";
     const digestHints = legacy ? legacyAssetDigestHints(json) : [];
     // A legacy document is translated through the schemas of the backend it
     // is INTENDED for: callers that fetched it from a specific backend pass
@@ -12405,11 +12405,12 @@ export class AppState {
         ],
       };
     }
+    const api = detectFormat(json) === "comfy-api-prompt";
     if (
       backend !== undefined &&
       registry.replacements !== undefined &&
       !this.loadedReplacementRules.has(registry) &&
-      litegraphNeedsReplacementRules(json, registry.replacements.sources)
+      (api || litegraphNeedsReplacementRules(json, registry.replacements.sources))
     ) {
       await this.ensureRegistryReplacements(backend, registry);
     }
@@ -12492,7 +12493,9 @@ export class AppState {
           const hasHelpers = result.helperGroups?.some(
             (group) => group.graphId === graphId,
           );
-          if (!needsBoundary && !hasHelpers) continue;
+          const organize = api && graphId === importedDocument.root;
+          const fitGroups = importedDocument.view.graphs[graphId]?.groupMembership !== undefined;
+          if (!needsBoundary && !hasHelpers && !organize && !fitGroups) continue;
           const input: WorkflowScenesInput = {
             document: importedDocument,
             schemas,
@@ -12503,7 +12506,7 @@ export class AppState {
             schemasPending: false,
             live: false,
             onlyCurrent: true,
-            ...(hasHelpers ? { importMirrorPreviews: mirrorPreviews } : {}),
+            ...(hasHelpers || organize || fitGroups ? { importMirrorPreviews: mirrorPreviews } : {}),
             current: { graphId, path: [], presentation: {} },
           };
           const read = (query: ViewRead): unknown => {
@@ -12546,21 +12549,22 @@ export class AppState {
           const scene = snapshot.pending
             ? undefined
             : snapshot.result?.[0]?.scene;
-          if (hasHelpers && scene !== undefined)
-            importedDocument = importedHelperGeometry(
-              importedDocument,
-              result.helperGroups!,
-              CanvasRenderer.sceneWithBodyRegions(
-                scene,
-                (canvas ??= globalThis.document?.createElement("canvas")),
-                defaultTokens,
-                {},
-                snapshot.result?.[0]?.outputTexts,
-              ),
-              measures.widgetMeasure,
-              result.diagnostics,
-              true,
+          if ((organize || hasHelpers || fitGroups) && scene !== undefined) {
+            const measured = CanvasRenderer.sceneWithBodyRegions(
+              scene, (canvas ??= globalThis.document?.createElement("canvas")),
+              defaultTokens, {}, snapshot.result?.[0]?.outputTexts,
             );
+            if (organize) {
+              const positions = organizedPositions(importedDocument.graphs[graphId]!, measured);
+              const tx = createTransactionBuilder(importedDocument);
+              for (const [id, position] of Object.entries(positions))
+                tx.set(["view", "graphs", graphId, "nodes", id, "position"], position);
+              importedDocument = tx.result().doc;
+            } else {
+              importedDocument = importedHelperGeometry(importedDocument, result.helperGroups ?? [],
+                measured, measures.widgetMeasure, result.diagnostics, true);
+            }
+          }
           if (needsBoundary)
             importedDocument = initializeBoundaryViews(
               importedDocument,
@@ -13296,33 +13300,12 @@ export class AppState {
     const registry = this.backendForTab(tab).registry.get();
     const input = this.compilePreviews.compileInputForTab(tab, scope);
     if (!registry || !input) return undefined;
-    const result = compile({
+    const result = prepareWorkflow({
       ...input,
       document: portableWorkflow(input.document),
       ...(machines && { workerForOccurrence: (occurrence) => workerFor(machines, occurrence) }),
       ...(placement === undefined ? {} : { placement }),
-      ...(choices === undefined
-        ? {}
-        : {
-            candidateOverride: ({
-              graph,
-              selector,
-            }: {
-              graph: string;
-              selector: string;
-            }) =>
-              choices.find(
-                (choice) =>
-                  choice.graph === graph && choice.selector === selector,
-              )?.candidate,
-          }),
-      // Random selector policies roll HERE, at the app boundary - compile is
-      // pure and records the exact outcome in the artifact's `choices`, so a
-      // frozen view always shows the branch THIS execution took. A fresh
-      // queue is a fresh compile and rolls again (that is what 'random'
-      // means); only the recorded artifact is stable.
-      pickCandidate: ({ count }) => Math.floor(Math.random() * count),
-    });
+    }, choices);
     // Retain the exact compile-time registry against the artifact OBJECT so
     // a frozen view of the run this compile may become resolves with it even
     // after the backend's schemas move (or a same-hash layered replacement
@@ -13913,83 +13896,6 @@ export class AppState {
   }
 
   /**
-   * The nodes of a compiled run whose `widgetType` input holds its own value:
-   * not driven by a wire or by the subgraph around it. Each comes with the
-   * place its value is kept, which for a promoted input is outside the node.
-   */
-  private queueCaptureTargets(
-    document: WorkflowDocument,
-    resolve: SchemaResolver,
-    artifact: CompileArtifact,
-    widgetType: string,
-  ): {
-    readonly node: CompileArtifact["prompt"][string];
-    readonly input: ReturnType<typeof inputsOf>[number];
-    readonly location: { readonly graphId: string; readonly instancePath: readonly string[] };
-    readonly nodeId: string;
-    readonly owner: {
-      readonly graphId: string;
-      readonly nodeId: string;
-      readonly valueKey: string;
-    };
-  }[] {
-    return Object.entries(artifact.prompt).flatMap(([runtimeId, node]) => {
-      const schema = resolve(node.class_type);
-      const input =
-        schema &&
-        inputsOf(schema).find((item) => item.widget?.widgetType === widgetType);
-      if (input === undefined || Array.isArray(node.inputs[input.id]))
-        return [];
-      const occurrence = parseOccurrenceKey(
-        artifact.provenance.toSource[runtimeId]!,
-      );
-      const location = resolveNodeOccurrence(document, occurrence)!;
-      const graph = document.graphs[location.graphId]!;
-      const target = { node: occurrence.node, port: asPortId(input.id) };
-      const definitionDriven =
-        Object.values(graph.links).some(
-          (link) =>
-            isPortEndpoint(link.to) &&
-            link.to.node === target.node &&
-            link.to.port === target.port,
-        ) ||
-        Object.values(graph.nets).some((net) =>
-          net.sinks.some(
-            (sink) => sink.node === target.node && sink.port === target.port,
-          ),
-        );
-      if (occurrence.instancePath.length === 0 && definitionDriven) return [];
-      if (occurrence.instancePath.length > 0) {
-        const topology = effectiveOccurrenceTopology(document, resolve, {
-          instancePath: occurrence.instancePath.slice(0, -1),
-          node: occurrence.instancePath.at(-1)!,
-        });
-        if (
-          effectiveTopologyDrivesPort(
-            topology,
-            graph.id,
-            occurrence.instancePath,
-            target,
-          )
-        )
-          return [];
-      }
-      const view = occurrenceDynamicView(
-        document,
-        resolve,
-        occurrence.instancePath,
-      );
-      const owner = view.valueOwners.get(occurrence.node)?.get(input.id) ?? {
-        graphId: location.graphId,
-        nodeId: occurrence.node,
-        valueKey: input.id,
-      };
-      return [{ node, input, location: { graphId: location.graphId, instancePath: occurrence.instancePath },
-        nodeId: occurrence.node, owner }];
-    });
-  }
-
-  /**
    * Takes what a run needs from the user's devices and views as it is queued:
    * a webcam frame where capture on queue is on, and the image, mask and
    * normal of each 3D view that changed since its pictures were taken. They
@@ -14016,7 +13922,7 @@ export class AppState {
       height: number;
     }[] = [];
     const capturedOwners = new Map<string, { width: number; height: number }>();
-    for (const { node, input, owner } of this.queueCaptureTargets(
+    for (const { node, input, owner } of queueCaptureTargets(
       document,
       resolve,
       artifact,
@@ -14054,7 +13960,7 @@ export class AppState {
     const models =
       backend.protocol !== "dinkster"
         ? []
-        : this.queueCaptureTargets(document, resolve, artifact, "LOAD_3D")
+        : queueCaptureTargets(document, resolve, artifact, "LOAD_3D")
             .filter(
               ({ input }) =>
                 input.widget?.writes === undefined ||

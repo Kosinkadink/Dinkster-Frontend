@@ -150,6 +150,95 @@ test.beforeEach(async ({ page }) => {
   })).toBe(true)
 })
 
+test('an API drop follows wiring; Organize changes an authored layout only on request and undoes in one step', async ({ page }) => {
+  const prompt = {
+    '1': { class_type: 'proof.text', inputs: { text: ['source.1', 1] } },
+    'source.1': { class_type: 'dinkster.latent.load_latent', inputs: {}, _meta: { title: 'First latent' } },
+  }
+  await dropBytes(page, [...new TextEncoder().encode(JSON.stringify(prompt))], 'API.json', 'application/json')
+  const positions = () => page.evaluate(() => {
+    const doc = window.__dinksterTest!.app.activeTab()!.store.doc
+    return Object.fromEntries(Object.entries(doc.view.graphs.g0!.nodes).map(([id, node]) => [id, node.position]))
+  })
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()?.store.doc.graphs.g0?.nodes.n2?.title)).toBe('First latent')
+  const organized = await positions()
+  expect(organized.n1!.x).toBeGreaterThan(organized.n2!.x)
+  const authored = { n1: { x: -152, y: 97 }, n2: { x: 410, y: 32 } }
+  await page.evaluate(async (positions) => {
+    const app = window.__dinksterTest!.app
+    await app.openDocument({ nodes: [
+      { id: 1, type: 'proof.text', pos: [positions.n1.x, positions.n1.y], inputs: [{ name: 'text', link: 1 }] },
+      { id: 2, type: 'dinkster.latent.load_latent', pos: [positions.n2.x, positions.n2.y], outputs: [{ name: 'samples' }, { name: 'vae_hint' }] },
+    ], links: [[1, 2, 1, 1, 0, 'STRING']] }, 'Authored')
+    await app.settleWorkflow(app.activeTab()!)
+  }, authored)
+  expect(await positions()).toEqual(authored)
+  const organize = async (mode: 'clear' | 'compact') => {
+    await page.getByTestId('dinkster-menu-button').click()
+    await page.locator('[data-item-id="appMenu.edit"]').hover()
+    await page.locator('[data-item-id="command.edit.organize"]').hover()
+    await page.locator(`[data-item-id="edit.organize.${mode}"]`).click()
+  }
+  await organize('clear')
+  await expect.poll(positions).toEqual(organized)
+  await organize('compact')
+  await expect.poll(async () => (await positions()).n1!.x).toBeLessThan(organized.n1!.x)
+  await page.keyboard.press('Control+z')
+  await expect.poll(positions).toEqual(organized)
+  await page.keyboard.press('Control+z')
+  await expect.poll(positions).toEqual(authored)
+})
+
+test('arrange keeps imported pins fixed and previews spacing without editing until Apply', async ({ page }) => {
+  await page.evaluate(async () => {
+    const { app, renderer, controller } = window.__dinksterTest!
+    await app.openDocument({ nodes: [
+      { id: 1, type: 'proof.text', pos: [120, 190], title: 'Start' },
+      { id: 2, type: 'proof.text', pos: [540, 320], title: 'Finish' },
+      { id: 3, type: 'proof.text', pos: [870, 150], title: 'Outside', flags: { pinned: true } },
+    ], links: [] }, 'Arrange')
+    await app.settleWorkflow(app.activeTab()!)
+    renderer!.setViewport({ x: 0, y: 0, scale: 1 })
+    controller!.setSelection(['n1', 'n2', 'n3'])
+  })
+  const positions = () => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.view.graphs.g0!.nodes)
+  const before = await positions()
+  const item = (id: string) => page.locator(`[data-item-id="core.arrange${id}"]`)
+  const canvas = page.getByTestId('graph-canvas')
+  await canvas.click({ position: { x: 180, y: 204 }, button: 'right' })
+  await item('').hover()
+  await expect(item('.distribute')).toHaveAttribute('aria-disabled', 'true')
+  await item('.align').hover()
+  await item('.top').click()
+  await expect.poll(async () => (await positions()).n2!.position!.y).toBe(190)
+  expect((await positions()).n3).toEqual(before.n3)
+  await page.keyboard.press('Control+z')
+  await expect.poll(positions).toEqual(before)
+  const preview = async () => {
+    const point = await page.evaluate(() => {
+      const renderer = window.__dinksterTest!.renderer!
+      const b = renderer.getToolboxLayout()!.buttons.find(({ button }) => button.id === 'core.arrange')!
+      const vp = renderer.getViewport()
+      return { x: (b.x + b.size / 2) * vp.scale + vp.x, y: (b.y + b.size / 2) * vp.scale + vp.y }
+    })
+    await canvas.click({ position: point })
+    await expect(item('.distribute')).toHaveAttribute('data-tooltip-label', 'Select at least 3 movable items.')
+    await item('.tidy').click()
+    await page.getByRole('slider', { name: 'Spacing' }).press('Home')
+    expect(await positions()).toEqual(before)
+  }
+  await preview()
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('dialog')).toBeHidden()
+  expect(await positions()).toEqual(before)
+  await preview()
+  await page.getByRole('button', { name: 'Apply', exact: true }).click()
+  await expect.poll(async () => (await positions()).n2!.position!.x).toBeLessThan(540)
+  expect((await positions()).n3).toEqual(before.n3)
+  await page.keyboard.press('Control+z')
+  await expect.poll(positions).toEqual(before)
+})
+
 test('closing the last workflow releases its editor and a workflow drop restores its Runs scope', async ({ page }) => {
   await openRailPanel(page, 'Runs')
   await chooseRunScope(page, 'workflow')

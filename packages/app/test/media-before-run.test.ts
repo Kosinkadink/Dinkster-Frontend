@@ -12,6 +12,36 @@ const walkerOf = (graph: GraphDef, resolve: (type: string) => NodeSchema | undef
 const root = { graphId: 'g0', instancePath: [] }
 
 describe('media before a run', () => {
+  it('selects the rendition from the effective input and never guesses a computed wire', () => {
+    const text = { kind: 'concrete', types: ['STRING'] }
+    const { schemas, diagnostics } = parseDinksterNodes({ dinkster: { version: 'test', schemaWire: 3 }, nodes: {
+      File: { nodeType: 'File', schemaVersion: 3, body: [
+        { kind: 'input', id: 'file', type: { kind: 'concrete', types: ['ASSET'] } },
+        { kind: 'input', id: 'mode', type: text, default: 'keep' },
+        { kind: 'output', id: 'picture', type: { kind: 'concrete', types: ['IMAGE'] }, represents: {
+          input: 'file', rendition: { formula: "'decoded-image' if mode == 'keep' else 'decoded-image-rgb'" },
+        } },
+      ] },
+      Source: { nodeType: 'Source', body: [
+        { kind: 'input', id: 'setting', type: text },
+        { kind: 'output', id: 'computed', type: text },
+      ] },
+    } })
+    expect(diagnostics).toEqual([])
+    const file = { digest: `blake3:${'a'.repeat(64)}`, name: 'image.png', size: 12, mediaType: 'image/png', virtualPath: '' }
+    const rendition = (from?: { tap: string } | { port: string }) => {
+      const graph = { id: 'g0', name: 'root', nextOrdinal: 3, nets: {}, reroutes: {}, nodes: {
+        source: { id: 'source', type: 'Source', values: { setting: 'drop' } },
+        load: { id: 'load', type: 'File', values: { file } },
+      }, links: from ? { wire: { id: 'wire', from: { node: 'source', ...from }, to: { node: 'load', port: 'mode' } } } : {} }
+      return mediaBeforeRun(walkerOf(graph as unknown as GraphDef, type => schemas.get(type)),
+        { ...root, nodeId: 'load', outputId: 'picture' })?.rendition
+    }
+    expect(rendition()).toBe('decoded-image')
+    expect(rendition({ tap: 'setting' })).toBe('decoded-image-rgb')
+    expect(rendition({ port: 'computed' })).toBeUndefined()
+  })
+
   it('shows chain auto numbers from the same chosen-file and recorded facts as previews', () => {
     const parsed = parseDinksterNodes({ dinkster: { version: 'test', schemaWire: 2 }, nodes: {
       Source: { nodeType: 'Source', body: [

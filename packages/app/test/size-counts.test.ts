@@ -78,14 +78,14 @@ function serve(document: WorkflowDocument, memory: ElaborationMemory, kept: { pr
 }
 
 /** One-node edits. Moves are left out: the page paints them without asking the background for a picture. */
-function edits(document: WorkflowDocument, few: boolean): readonly (readonly [string, CommandInvocation])[] {
+function edits(document: WorkflowDocument, few: boolean, sample?: { node: string; link: string }): readonly (readonly [string, CommandInvocation])[] {
   const graphId = document.root
   const graph = document.graphs[graphId]!
   const ids = Object.keys(graph.nodes)
-  const nodeId = ids[Math.floor(ids.length / 2)]!
+  const nodeId = sample?.node ?? ids[Math.floor(ids.length / 2)]!
   const valued = Object.values(graph.nodes).find((node) => Object.values(node.values).some((value) => typeof value === 'number'))!
   const [inputId, value] = Object.entries(valued.values).find(([, held]) => typeof held === 'number')!
-  const link = Object.values(graph.links)[Math.floor(Object.keys(graph.links).length / 2)]!
+  const link = sample ? graph.links[sample.link]! : Object.values(graph.links)[Math.floor(Object.keys(graph.links).length / 2)]!
   const all: (readonly [string, CommandInvocation])[] = [
     ['set a value', { command: 'node.setValue', params: { graphId, nodeId: valued.id, inputId, value: (value as number) + 1 } }],
     ['disconnect a wire', { command: 'link.disconnect', params: { graphId, linkId: link.id } }],
@@ -116,10 +116,11 @@ it('samples only registered core commands', () => {
 // draws itself, two LineArtPreprocessor from a pack no engine build serves, and four
 // VHS_VideoCombine, whose replacement is newer than the recorded catalog.
 describe.each([
-  ['generated, 100 nodes', () => generated(100), false, 0, OVER_LIMIT],
-  ['generated, 2,000 nodes', () => generated(2000), true, 0, OVER_LIMIT],
-  ['imported MiniMax H3 animation workflow', imported, false, 10, OVER_LIMIT_WITH_SUBGRAPHS],
-] as const)('work after an edit to one node: %s', (name, make, few, undeclared, over) => {
+  ['generated, 100 nodes', () => generated(100), false, 0, OVER_LIMIT, undefined],
+  ['generated, 2,000 nodes', () => generated(2000), true, 0, OVER_LIMIT, undefined],
+  // Keep measuring the same Load Video and image wire as generated helper counts change.
+  ['imported MiniMax H3 animation workflow', imported, false, 10, OVER_LIMIT_WITH_SUBGRAPHS, { node: 'n314', link: 'l637' }],
+] as const)('work after an edit to one node: %s', (name, make, few, undeclared, over, sample) => {
   let rows: { readonly drawn: number; readonly unknown: number; readonly nodes: number; readonly worst: WorkCounts; readonly viewWalks: number } | undefined
   const measured = async (): Promise<NonNullable<typeof rows>> => {
     if (rows !== undefined) return rows
@@ -131,7 +132,7 @@ describe.each([
     const open = serve(store.doc, memory, kept)
     const worst: WorkCounts = { interfaceRequests: 0, interfacesFromNothing: 0, declarationReads: 0, typeSolves: 0, wiringIndexes: 0, fedFieldWalks: 0, scenes: 0, nodeLayouts: 0 }
     let viewWalks = 0
-    for (const [label, invocation] of edits(document, few)) {
+    for (const [label, invocation] of edits(document, few, sample)) {
       // Let the test worker deliver pending reports between complete measurements.
       await setImmediate()
       const outcome = store.dispatch(invocation)
@@ -385,6 +386,7 @@ describe('the live compile after an edit', () => {
 
 function createInProcessWorkflowPool() {
   const servers: WorkflowThreadServer[] = []
+  const fileRequests: unknown[] = []
   const sentDeclarationsByLineage = new Map<string, Set<string>>()
   const previousWorker = globalThis.Worker
   class LocalThreadWorker {
@@ -398,6 +400,9 @@ function createInProcessWorkflowPool() {
 
     constructor() {
       this.server = new WorkflowThreadServer((reply) => {
+        if (reply && typeof reply === 'object' && 'reads' in reply && Array.isArray(reply.reads)) {
+          for (const query of reply.reads) if (query.method === 'file') fileRequests.push(query.args[0])
+        }
         this.channel.port2.postMessage(reply)
       })
       servers.push(this.server)
@@ -701,8 +706,64 @@ function createInProcessWorkflowPool() {
     pool.dispose()
     ;(globalThis as { Worker?: unknown }).Worker = previousWorker
   }
-  return { pool, sentDeclarationsByLineage, serveAllOpenQuestions, dispose }
+  return { pool, sentDeclarationsByLineage, serveAllOpenQuestions, dispose, displayedScenes, companions, liveCompiles, fileRequests }
 }
+
+it('answers an edited video in one companion pass without lending display permissions to a compile', async () => {
+  const harness = createInProcessWorkflowPool()
+  const facts = { width: 640, height: 480, frames: 60, fps: 30, duration: 2 }
+  const digest = `blake3:${'a'.repeat(64)}`
+  const file = { name: 'clip.mp4', size: 42, mediaType: 'video/mp4', virtualPath: '' }
+  const revision = (digest: string) => loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'edited-video', root: 'g0',
+    graphs: { g0: { id: 'g0', name: 'root', nextOrdinal: 3, nets: {}, reroutes: {}, links: {
+      wire: { id: 'wire', from: { node: 'clip', port: 'video' }, to: { node: 'save', port: 'video' } },
+    }, nodes: {
+      clip: { id: 'clip', type: 'dinkster.video.load_video', values: { file: { ...file, digest }, 'frames.start_frame': 3 },
+        dynamic: { frames: { selected: 'on' }, 'frames.pick': { selected: 'every-nth' }, 'frames.fit_to': { selected: 'nothing' } } },
+      save: { id: 'save', type: 'dinkster.video.save_video', values: {}, dynamic: { format: { selected: 'auto' } } },
+    } } }, view: { graphs: {} },
+  }).document!
+  const document = revision(digest)
+  const base = { document, schemas: usedSchemasForMap(document, schemas), typeDisplayNames: undefined, typeAcceptance, locale: 'en-US' }
+  try {
+    const scene = harness.displayedScenes.snapshot('displayed', { ...base, seedControllerEnabled: true, schemasPending: false,
+      live: true, onlyCurrent: true, current: { path: [], graphId: document.root, presentation: {} } }, 'edit',
+      query => query.method === 'file' ? facts : undefined)
+    const input = { ...base, def: document.graphs.g0, instancePath: [], automaticValues: undefined, mirrorPreviews: true }
+    const companion = () => harness.companions.snapshot('video', input, 'edit', () => facts)
+    await Promise.all([scene.completion, companion().completion])
+    expect(companion().result).toEqual(displayCompanionSources(input, () => facts))
+    expect(harness.fileRequests).toEqual([digest])
+
+    const compile = { ...base, virtualSchemas: new Map(), revision: 1, connection: asConnectionId('test'),
+      schemaHash: 'test', graphFeatures: ['typedLiteral', 'decimalInt', 'absentInput', 'regions'], heldFacts: false, signature: 'revoked' }
+    const allowed = { ...compile, signature: 'allowed' }
+    const live = () => harness.liveCompiles.snapshot('live', allowed, 'allowed', () => facts)
+    await live().completion
+    const result = live().result!
+    if (!result.ok) throw new Error(JSON.stringify(result.diagnostics))
+    expect(result).toEqual(liveRecipe(allowed, undefined, () => facts).result)
+    expect(harness.fileRequests).toEqual([digest])
+    const denied = () => harness.liveCompiles.snapshot('live', compile, 'revoked', () => undefined)
+    await denied().completion
+    expect(denied().result).toEqual(liveRecipe(compile, undefined, () => undefined).result)
+    expect(harness.fileRequests).toEqual([digest, digest])
+
+    // A second edit supersedes the first while its reader is queued. The new
+    // file was never displayed, so it must still be requested from the host.
+    const replaced = `blake3:${'b'.repeat(64)}`
+    const next = revision(replaced)
+    const changed = { ...input, document: next, def: next.graphs.g0 }
+    const current = () => harness.companions.snapshot('video', changed, 'replace', query =>
+      query.args[0] === replaced ? { ...facts, width: 1280 } : undefined)
+    harness.companions.snapshot('video', input, 'obsolete', () => facts)
+    await current().completion
+    expect(current().result).toEqual(displayCompanionSources(changed, () => ({ ...facts, width: 1280 })))
+    expect(harness.fileRequests).toEqual([digest, digest, replaced])
+  } finally {
+    harness.dispose()
+  }
+})
 
 describe.each([
   ['generated, 100 nodes', () => generated(100), 100],

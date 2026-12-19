@@ -219,9 +219,38 @@ describe('input preview recovery', () => {
       l.resolve(source)
       await flush()
       expect(presence).toHaveBeenCalledTimes(2)
-      expect(bytes).toHaveBeenCalledTimes(1)
+      expect(bytes).toHaveBeenCalledTimes(2)
     } finally { l.dispose() }
   })
+})
+
+it('defers the original when Frames keeps the whole clip and keeps a changed window sequential', async () => {
+  const requests: URL[] = []
+  const l = createPreviewLoader({
+    assetUrlForExecution: () => '', assetUrlForInput: () => 'http://backend/api/assets/clip',
+    inputVideoAvailable: async () => true,
+    inputFileFacts: async () => ({ width: 320, height: 180, frames: 48, fps: 24, duration: 2 }),
+    fetchRecordedOutput: async (url) => {
+      requests.push(new URL(String(url)))
+      return new Response('', { status: 404 })
+    },
+    onDecoded: () => {},
+  })
+  try {
+    for (const start of [0, 1]) {
+      const source = l.inputAssetSource!('clip', 'video/mp4', 'video', [
+        { kind: 'frames', start, count: 48, fps: 24, pick: { kind: 'every-nth', nth: 1 }, width: 0, height: 0 },
+      ])!
+      if (start === 0) await expect(source.load()).resolves.toMatchObject({ kind: 'video', src: 'http://backend/api/assets/clip' })
+      else expect(await source.load()).toMatchObject({ kind: 'video', mime: 'video/mp4', videoSource: expect.anything() })
+    }
+    expect(requests.map((url) => url.pathname)).toEqual(['/api/assets/clip/thumbnail', '/api/assets/clip/video'])
+    expect(requests[1]!.searchParams.get('frame')).toBe('0')
+    const changed = await l.inputAssetSource!('clip', 'video/mp4', 'video', [
+      { kind: 'frames', start: 1, count: 48, fps: 24, pick: { kind: 'every-nth', nth: 1 }, width: 0, height: 0 },
+    ])!.load()
+    expect(JSON.parse(new URL(changed.src!, 'http://backend').searchParams.get('edits')!)).toMatchObject([{ frames: { start_frame: 1 } }])
+  } finally { l.dispose() }
 })
 
 it('leaves an uncomputable before-run trim empty instead of marking its source unavailable', async () => {

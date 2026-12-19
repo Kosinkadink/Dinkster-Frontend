@@ -218,6 +218,7 @@ export interface HitOptions {
   readonly pinRevealed?: (node: SceneNode, pin: PinLayout) => boolean
   /** Editor width inside a row that also contains a lens control. */
   readonly widgetContentWidth?: (node: SceneNode, row: Extract<LayoutRow, { kind: 'widget' }>) => number
+  readonly textScrollbarWidth?: (nodeId: string, valueKey: string) => number
 }
 
 const overviewHitRadius = (
@@ -273,6 +274,7 @@ export function textBoxEdgeAt(
   wx: number,
   wy: number,
   widgetContentWidth?: HitOptions['widgetContentWidth'],
+  textScrollbarWidth?: HitOptions['textScrollbarWidth'],
 ): Extract<LayoutRow, { kind: 'widget' }> | undefined {
   const edge = canvasPaintTokens.widget.textBoxEdge
   for (const row of node.layout.rows) {
@@ -280,7 +282,10 @@ export function textBoxEdgeAt(
     const width = widgetContentWidth?.(node, row) ?? row.width ?? node.layout.width - row.inset * 2
     if (wx < node.x + row.inset || wx > node.x + row.inset + width) continue
     const bottom = node.y + row.y + row.height
-    if (wy >= bottom - edge.hitAbove && wy <= bottom + edge.hitBelow) return row
+    if (wy < bottom - edge.hitAbove || wy > bottom + edge.hitBelow) continue
+    // A thumb at the end of its travel overlaps the resize band.
+    if (wy < bottom && wx > node.x + row.inset + width - (textScrollbarWidth?.(node.id, row.valueKey) ?? 0)) continue
+    return row
   }
   return undefined
 }
@@ -324,13 +329,12 @@ export function minimizeArrowRect(node: SceneNode): { x: number; y: number; widt
 
 /**
  * True when the point is on the caption row that folds a node's preview or
- * text result. A caption with nothing to open (no picture yet, loading,
- * failed) is ordinary node body.
+ * text result. A capable node can set its preference before a result arrives.
  */
 export function previewCaptionAt(node: SceneNode, wx: number, wy: number): boolean {
   const l = node.layout
   const region = l.preview !== undefined
-    ? l.preview.compact !== true || l.preview.folded === true ? l.preview : undefined
+    ? node.previewCapable || l.preview.compact !== true || l.preview.folded === true ? l.preview : undefined
     : l.textOutput
   if (region === undefined) return false
   const x = node.x + region.x
@@ -448,7 +452,7 @@ export function hitTest(scene: Scene, wx: number, wy: number, opts?: HitOptions)
     // must remain usable where they meet the resize band.
     if (inside && contentDetail) {
       // The node's corners stay resizable where a text box edge meets them.
-      const edge = textBoxEdgeAt(node, wx, wy, opts?.widgetContentWidth)
+      const edge = textBoxEdgeAt(node, wx, wy, opts?.widgetContentWidth, opts?.textScrollbarWidth)
       if (edge !== undefined && nodeResizeHandle(node, wx, wy, opts?.scale) === undefined) {
         return { kind: 'text-box-edge', node, row: edge }
       }

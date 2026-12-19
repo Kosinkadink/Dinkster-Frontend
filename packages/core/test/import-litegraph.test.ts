@@ -455,7 +455,7 @@ it('imports GGUF loaders with bound files, source settings and downstream links'
   }
 })
 
-it('converts supplied first-party interfaces before resolving installed packs', () => {
+it.each([false, true])('converts supplied first-party interfaces before resolving installed packs: API=%s', (api) => {
   const translations: ComfyTranslation[] = [
     ['KSampler', 'dinkster-sampling', 'dinkster.sampling.k_sampler'],
     ['CheckpointLoaderSimple', 'dinkster-models', 'dinkster.models.checkpoint_loader_simple'],
@@ -474,7 +474,14 @@ it('converts supplied first-party interfaces before resolving installed packs', 
       }] },
     }
   })
-  const foreign: JsonObject = { nodes: [
+  const foreign: JsonObject = api ? {
+    '1': { class_type: 'CheckpointLoaderSimple', inputs: { ckpt_name: 'specific.safetensors' } },
+    '2': { class_type: 'KSampler', inputs: { model: ['1', 0], seed: 31415, steps: 17, cfg: 6.5,
+      sampler_name: 'heun', scheduler: 'karras', denoise: 0.73 } },
+    '3': { class_type: 'VAEDecode', inputs: { samples: ['2', 0], vae: ['1', 2] } },
+    '4': { class_type: 'SaveImage', inputs: { images: ['3', 0], filename_prefix: 'nested/specific-prefix' } },
+    '5': { class_type: 'UnknownExample', inputs: { unrecognized: [81, 'keep me'] } },
+  } : { nodes: [
     { id: 1, type: 'CheckpointLoaderSimple', widgets_values: ['specific.safetensors'], outputs: [{ name: 'MODEL' }, { name: 'CLIP' }, { name: 'VAE' }] },
     { id: 2, type: 'KSampler', widgets_values: [31415, 'increment', 17, 6.5, 'heun', 'karras', 0.73],
       inputs: [{ name: 'model', link: 1 }], outputs: [{ name: 'LATENT' }] },
@@ -492,7 +499,7 @@ it('converts supplied first-party interfaces before resolving installed packs', 
     'dinkster.latent.vae_decode', 'dinkster.image.save_image', 'UnknownExample',
   ])
   expect(graph.nodes.n2!.values).toEqual({ seed: 31415, steps: 17, cfg: 6.5, sampler_name: 'heun', scheduler: 'karras', denoise: 0.73 })
-  expect(graph.nodes.n2!.controllers).toEqual({ seed: 'increment' })
+  expect(graph.nodes.n2!.controllers).toEqual(api ? undefined : { seed: 'increment' })
   expect(graph.nodes.n4!.values.filename_prefix).toBe('nested/specific-prefix')
   expect(Object.values(graph.links).map((link) => [link.from, link.to])).toEqual([
     [{ node: 'n1', port: 'out0' }, { node: 'n2', port: 'model' }],
@@ -500,7 +507,7 @@ it('converts supplied first-party interfaces before resolving installed packs', 
     [{ node: 'n1', port: 'out2' }, { node: 'n3', port: 'vae' }],
     [{ node: 'n3', port: 'out0' }, { node: 'n4', port: 'images' }],
   ])
-  expect(graph.nodes.n5!.ext!['importer.rawWidgetValues']).toEqual([81, 'keep me'])
+  expect(graph.nodes.n5!.ext!['importer.rawWidgetValues']).toEqual(api ? { unrecognized: [81, 'keep me'] } : [81, 'keep me'])
   expect(imported.diagnostics.filter((entry) => entry.code === 'import.schema.missing')).toEqual([
     expect.objectContaining({ message: expect.stringContaining('UnknownExample') }),
   ])
@@ -565,6 +572,27 @@ it.each([false, true])('converts active choices and sparse input families before
   })
   expect(checkDocument(document)).toEqual([])
   expect(loadDocument(JSON.parse(JSON.stringify(document))).document).toEqual(document)
+})
+
+it('omits only unused output helpers, keeping named sources, previews and authored nodes', () => {
+  const type = { kind: 'concrete', types: ['INT'] }
+  const number = parseDinksterSchema('Number', { body: [{ kind: 'output', id: 'out', type }] }).schema!
+  const preview = { ...number, type: 'Preview', isOutputNode: true }
+  const catalog = new Map([number, preview].map((schema) => [schema.type, schema]))
+  const imported = importLitegraph({ nodes: [
+    { id: 1, type: 'Preset', outputs: ['batch', 'width', 'height', 'preview'].map((name) => ({ name, type: 'INT' })) },
+    { id: 2, type: 'SetNode', widgets_values: ['width'], inputs: [{ name: 'value', link: 1 }], outputs: [{ name: '*' }] },
+    { id: 3, type: 'Number' },
+  ], links: [[1, 1, 1, 2, 0, 'INT']] }, (id) => catalog.get(id), undefined, [{ schema: number, rule: {
+    from: 'Preset', cases: [{ to: 'Number',
+      nodes: { width: { type: 'Number' }, height: { type: 'Number' }, preview: { type: 'Preview' } },
+      outputs: { out: 'batch', 'width:out': 'width', 'height:out': 'height', 'preview:out': 'preview' },
+    }],
+  } }])
+  expect(errorsOf(imported.diagnostics)).toEqual([])
+  const graph = imported.document!.graphs.g0!
+  expect(Object.keys(graph.nodes).sort()).toEqual(['n1', 'n1:preview', 'n1:width', 'n3'])
+  expect(Object.values(graph.nets)).toMatchObject([{ name: 'width', source: { node: 'n1:width', port: 'out' }, sinks: [] }])
 })
 
 it.each([false, true])('fully translates primary and helper chains inside a subgraph: %s', (nested) => {
@@ -1622,6 +1650,18 @@ describe('serialized output slot identity', () => {
     ], [lgLink(1, 1, 2, 2, 0)]), (type) => type === mixed.type ? mixed : countedResolve(type))
     expect(imported.document).toBeUndefined()
     expect(codesOf(errorsOf(imported.diagnostics))).toContain('import.link.outputSlot')
+  })
+
+  it('resolves API output slots after expansion and refuses an out-of-range member', () => {
+    const prompt = (slot: number) => ({
+      '1': { class_type: counted.type, inputs: { count: 2 } },
+      '2': { class_type: sink.type, inputs: { image: ['1', slot] } },
+    })
+    const imported = importLitegraph(prompt(1), countedResolve)
+    expect(Object.values(imported.document!.graphs.g0!.links)[0]!.from).toEqual({ node: 'n1', port: 'results.1' })
+    const invalid = importLitegraph(prompt(2), countedResolve)
+    expect(invalid.document).toBeUndefined()
+    expect(codesOf(errorsOf(invalid.diagnostics))).toContain('import.link.outputSlot')
   })
 
   it('rejects families whose combined members exceed the shared budget', () => {
@@ -3123,17 +3163,26 @@ describe('reroute import (first-class)', () => {
     expect(errorsOf(checkDocument(document!))).toEqual([])
   })
 
-  it('warns about untranslated native reroute waypoints (extra.reroutes)', () => {
+  it('retains native fanout, shared chain geometry and pins across save and reopen', () => {
     const json = workflow(
-      [producer(1, [10]), consumer(2, 10)],
-      [lgLink(10, 1, 1, 2, 0)],
-      { extra: { reroutes: [{ id: 1, pos: [50, 60], linkIds: [10] }] } },
+      [{ ...producer(1, [10, 11]), flags: { pinned: true } }, consumer(2, 10), consumer(3, 11)],
+      [lgLink(10, 1, 1, 2, 0), lgLink(11, 1, 1, 3, 0)],
+      { extra: { reroutes: [{ id: 2, pos: [70, 80], parentId: 1 }, { id: 1, pos: [50, 60], linkIds: [10, 11] }],
+        linkExtensions: [{ id: 10, parentId: 2 }] } },
     )
     const { document, diagnostics } = importLitegraph(json, resolve)
     expect(errorsOf(diagnostics)).toEqual([])
-    expect(codesOf(diagnostics)).toContain('import.reroute.nativeDropped')
-    // Topology survives untouched: native waypoints are geometry only.
-    expect(Object.keys(document!.graphs[document!.root]!.links)).toEqual(['l10'])
+    const reopened = loadDocument(JSON.parse(JSON.stringify(document))).document!
+    expect(reopened.view.graphs.g0!.nodes.n1!.pinned).toBe(true)
+    expect(reopened.view.graphs.g0!.reroutes).toEqual({
+      rn1: { position: { x: 50, y: 60 } }, rn2: { position: { x: 70, y: 80 } },
+    })
+    expect(Object.values(reopened.graphs.g0!.links).map(({ from, to }) => ({ from, to }))).toEqual([
+      { from: { node: 'n1', port: 'out1' }, to: { reroute: 'rn1' } },
+      { from: { reroute: 'rn1' }, to: { reroute: 'rn2' } },
+      { from: { reroute: 'rn2' }, to: { node: 'n2', port: 'clip' } },
+      { from: { reroute: 'rn1' }, to: { node: 'n3', port: 'clip' } },
+    ])
   })
 })
 

@@ -291,9 +291,8 @@ test('title-bar arrow, title, shortcut, context menu, save, and clipboard preser
       expectedOutput: { x: node.x + node.layout.width, y: node.y + node.layout.headerHeight / 2 },
     }
   })
-  // The node keeps its open width and has no strip until a picture arrives.
-  expect(minimized.bare).toMatchObject({ minimized: true, rows: [], width: 360 })
-  expect(minimized.bare.preview).toBeUndefined()
+  expect(minimized.bare).toMatchObject({ minimized: true, rows: [], width: 360, preview: { compact: true } })
+  expect(minimized.bare.height).toBe(minimized.layout.height)
   expect(minimized.layout).toMatchObject({ minimized: true, rows: [], width: 360, preview: { compact: true } })
   expect(minimized.incoming).toEqual(minimized.expectedInput)
   expect(minimized.outgoing).toEqual(minimized.expectedOutput)

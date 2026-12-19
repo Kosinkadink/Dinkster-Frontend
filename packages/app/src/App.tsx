@@ -41,6 +41,7 @@ import {
   documentResolver,
   exposedParameters,
   exposedPreviews,
+  importedComfySource,
   resolveImportedNodePacks,
   t,
   type CollectionEntry,
@@ -398,6 +399,10 @@ const APP_MENU_COMMAND_GROUPS = [
           "edit.undo",
           "edit.redo",
           "edit.selectAll",
+          {
+            submenu: "command.edit.organize",
+            ids: ["edit.organize.clear", "edit.organize.compact"],
+          },
           "subgraph.manageDefinitions",
         ],
       },
@@ -473,7 +478,14 @@ export function DinksterAppMenu(props: {
     setOpen(false);
     if (restoreFocus) queueMicrotask(() => button.focus());
   };
-  const commandItem = (id: string): MenuItem[] => {
+  type Entry = string | { readonly submenu: Parameters<typeof message>[0]; readonly ids: readonly Entry[] };
+  const commandItem = (id: Entry): MenuItem[] => {
+    if (typeof id !== "string") {
+      const children = id.ids.flatMap(commandItem);
+      return children.length > 0
+        ? [{ id: id.submenu, label: message(id.submenu), children }]
+        : [];
+    }
     const command = props.commands.get(id);
     const shortcut = props.keybindings.combo(id);
     return command
@@ -495,13 +507,7 @@ export function DinksterAppMenu(props: {
     ...accountGroup(),
     ...APP_MENU_COMMAND_GROUPS.flatMap(
       ({ group, items: entries }): ResolvedMenuGroup[] => {
-        const items = entries.flatMap((entry): MenuItem[] => {
-          if (typeof entry === "string") return commandItem(entry);
-          const children = entry.ids.flatMap(commandItem);
-          return children.length > 0
-            ? [{ id: entry.submenu, label: message(entry.submenu), children }]
-            : [];
-        });
+        const items = entries.flatMap(commandItem);
         return items.length > 0 ? [{ group, items }] : [];
       },
     ),
@@ -1444,16 +1450,9 @@ export function App(props: {
       prev: typeof lastDoc,
       next: typeof lastDoc,
     ): boolean => {
-      if (
-        prev.ext?.["importer.comfyWorkflow"] !==
-        next.ext?.["importer.comfyWorkflow"]
-      )
-        return true;
-      if (
-        next.ext?.["importer.comfyWorkflow"] === undefined ||
-        prev.graphs === next.graphs
-      )
-        return false;
+      const source = importedComfySource(next);
+      if (importedComfySource(prev) !== source) return true;
+      if (source === undefined || prev.graphs === next.graphs) return false;
       for (const [graphId, nextGraph] of Object.entries(next.graphs)) {
         const prevGraph = prev.graphs[graphId];
         if (
@@ -2181,6 +2180,7 @@ export function App(props: {
   };
   const {
     openStorage,
+    showAsset,
     setResourcesBackend,
     setBackendsFocus,
     panels: backendPanels,
@@ -2366,7 +2366,7 @@ export function App(props: {
     if (
       tab === undefined ||
       isFrozenTab(tab) ||
-      tab.store.doc.ext?.["importer.comfyWorkflow"] === undefined
+      importedComfySource(tab.store.doc) === undefined
     )
       return [];
     const registry = app.registryForTab(tab);
@@ -2726,6 +2726,7 @@ export function App(props: {
           <Show when={empty() || nodeTablesReady()}>
             <CanvasHost
               app={app}
+              showAsset={showAsset}
               tooltips={tooltips}
               occurrencePlanner={coreOccurrencePlanner}
               {...(sessionFailed()

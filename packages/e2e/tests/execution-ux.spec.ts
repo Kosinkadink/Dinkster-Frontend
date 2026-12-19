@@ -342,7 +342,7 @@ test('a run error loses its color once the failed node changes, and undo brings 
   expect(await badgeIds()).not.toContain('core.error.lastRun')
 })
 
-test('queue-up-to-here toolbox hover previews and click submits the partial closure', async ({ page }) => {
+test('queue-up-to-here toolbox hover previews and click submits the partial closure', async ({ page }, info) => {
   const highlight = () =>
     page.evaluate(() => {
       const s = window.__dinksterTest!.renderer!.getScopeHighlight()
@@ -354,6 +354,12 @@ test('queue-up-to-here toolbox hover previews and click submits the partial clos
     window.__dinksterTest!.renderer!.getScene().nodes.some((node) => node.id === 'n1'))).toBe(true)
   await page.evaluate(() => window.__dinksterTest!.controller!.setSelection(['n1']))
   await expect.poll(highlight).toBeNull()
+  await settlePaint(page)
+  await page.screenshot({ path: info.outputPath('single-node-toolbox.png') })
+  await expect.poll(() => page.evaluate(() =>
+    window.__dinksterTest!.renderer!.getToolboxLayout()?.buttons
+      .filter(({ button }) => button.id.startsWith('core.queue'))
+      .map(({ button }) => button.id))).toEqual(['core.queueUpToHere', 'core.queueFromHere'])
 
   await expect.poll(async () => {
     const button = await toolboxButtonPoint(page, 'core.queueUpToHere')
@@ -377,7 +383,7 @@ test('queue-up-to-here toolbox hover previews and click submits the partial clos
   expect((await rootValues(page))['n0']!['width']).toBe(64)
 })
 
-test('execute-between toolbox hover previews and submits the selected sinks', async ({ page }) => {
+test('execute-between toolbox hover previews and submits the selected sinks', async ({ page }, info) => {
   const highlight = () =>
     page.evaluate(() => {
       const scope = window.__dinksterTest!.renderer!.getScopeHighlight()
@@ -388,11 +394,23 @@ test('execute-between toolbox hover previews and submits the selected sinks', as
   await expect.poll(() => page.evaluate(() =>
     ['n0', 'n1'].every((id) => window.__dinksterTest!.renderer!.getScene().nodes.some((node) => node.id === id)))).toBe(true)
   await page.evaluate(() => window.__dinksterTest!.controller!.setSelection(['n0', 'n1']))
+  await expect.poll(() => page.evaluate(() =>
+    window.__dinksterTest!.renderer!.getToolboxLayout()?.buttons
+      .some(({ button }) => button.id === 'core.queueBetween'))).toBe(true)
+  await page.screenshot({ path: info.outputPath('connected-range-toolbox.png') })
   await expect.poll(async () => {
     const button = await toolboxButtonPoint(page, 'core.queueBetween')
     await page.mouse.move(button.x, button.y)
     return highlight()
   }).toEqual(['n0', 'n1'])
+  // A document update under a stationary pointer must refresh the same action.
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    await app.dispatchTo(app.activeTab()!, {
+      command: 'node.setValue', params: { graphId: 'g0', nodeId: 'n0', inputId: 'width', value: 65 },
+    })
+  })
+  await expect.poll(highlight).toEqual(['n0', 'n1'])
   const betweenButton = await toolboxButtonPoint(page, 'core.queueBetween')
   await page.mouse.click(betweenButton.x, betweenButton.y)
 

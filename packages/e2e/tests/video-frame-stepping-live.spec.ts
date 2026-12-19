@@ -3,6 +3,117 @@ import { expect, nativeAppViewTest as test, waitForWorkspaceReady } from './fixt
 
 test.use({ video: { mode: 'on', size: { width: 1440, height: 900 } } })
 
+test('multiple real videos stay still across refresh and reopen until Play or explicit autoplay opt-in', async ({ page }, info) => {
+  await page.addInitScript(() => {
+    const play = HTMLMediaElement.prototype.play
+    HTMLMediaElement.prototype.play = function () {
+      this.dataset['playCalls'] = String(Number(this.dataset['playCalls'] ?? 0) + 1)
+      return play.call(this)
+    }
+  })
+  await page.goto('/')
+  await expect(page.getByTestId('status-connection')).toHaveAttribute('data-state', 'connected')
+  await waitForWorkspaceReady(page)
+  const uploaded = await page.request.post('/api/assets/media?scope=local&kind=media%2Fvideo&mount=output&name=paused-videos.webm', {
+    headers: { 'Content-Type': 'video/webm' },
+    data: readFileSync(new URL('../fixtures/media-overlay/frame-stepping.webm', import.meta.url)),
+  })
+  expect(uploaded.ok(), await uploaded.text()).toBe(true)
+  const { asset } = await uploaded.json()
+  await page.evaluate(async (asset) => {
+    const app = window.__dinksterTest!.app
+    await app.openDocument({
+      format: 'dinkster-workflow', formatVersion: 1, lineage: 'paused-videos', root: 'g0',
+      graphs: { g0: { id: 'g0', name: 'Paused videos', nodes: {
+        first: { id: 'first', type: 'dinkster.video.load_video', values: { file: asset } },
+        second: { id: 'second', type: 'dinkster.video.load_video', values: { file: asset } },
+      }, links: {}, nets: {}, reroutes: {}, nextOrdinal: 3 } },
+      view: { graphs: { g0: { nodes: {
+        first: { position: { x: 20, y: 40 }, size: { width: 420, height: 440 } },
+        second: { position: { x: 460, y: 40 }, size: { width: 420, height: 440 } },
+      } } } },
+      ext: { 'dinkster.exposedPreviews': [{ graphId: 'g0', nodeId: 'first' }, { graphId: 'g0', nodeId: 'second' }] },
+    }, 'Paused videos')
+    window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 0.8 })
+    await app.queueSelection(app.activeTab()!, ['first', 'second'])
+  }, asset)
+  await expect(page.getByTestId('execution-row').first().locator('.execution-status')).toHaveText('Completed', { timeout: 30_000 })
+  const controls = page.getByRole('group', { name: 'Video preview controls', exact: true })
+  const expectStill = async (control: typeof controls) => {
+    await expect(control.getByRole('button', { name: 'Play video', exact: true })).toBeEnabled()
+    const poster = control.locator('.video-preview-picture canvas')
+    if (await poster.isVisible()) {
+      await expect(control.locator('video')).toHaveCount(0)
+      return
+    }
+    await expect(control.locator('video')).toHaveJSProperty('videoWidth', 320)
+    await expect(control.locator('video')).toHaveJSProperty('paused', true)
+    await expect(control.locator('video')).not.toHaveAttribute('data-play-calls', /.+/)
+  }
+  const still = async () => {
+    await expect(controls).toHaveCount(2)
+    for (const control of await controls.all()) await expectStill(control)
+  }
+  await still()
+  await page.reload()
+  await waitForWorkspaceReady(page)
+  await still()
+  await page.screenshot({ path: info.outputPath('paused-multiple-canvas.png') })
+  // Moving both nodes out of and back into the viewport remounts their players.
+  await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: -10000, y: -10000, scale: 0.8 }))
+  await expect(controls).toHaveCount(0)
+  await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 0.8 }))
+  await still()
+  const saved = await page.evaluate(() => {
+    const app = window.__dinksterTest!.app, tab = app.activeTab()!
+    const doc = JSON.stringify(tab.store.doc)
+    app.closeTab(tab.id)
+    return doc
+  })
+  await expect(controls).toHaveCount(0)
+  await page.evaluate(async (saved) => { await window.__dinksterTest!.app.openDocument(JSON.parse(saved), 'Reopened videos') }, saved)
+  await still()
+  for (const view of ['Graph', 'App']) {
+    await page.getByTestId('views-switcher').click()
+    await page.getByRole('menuitemradio', { name: view, exact: true }).click()
+    if (view === 'App') await page.setViewportSize({ width: 1440, height: 1400 })
+    await still()
+    if (view === 'App') await page.screenshot({ path: info.outputPath('paused-multiple-app.png') })
+    await controls.first().getByRole('button', { name: 'Play video', exact: true }).click()
+    await expect.poll(() => controls.first().locator('video').evaluate((v) => (v as HTMLVideoElement).currentTime)).toBeGreaterThan(0.1)
+    await expectStill(controls.nth(1))
+    await controls.first().getByRole('button', { name: 'Pause video', exact: true }).click()
+    await expect(controls.first().locator('video')).toHaveJSProperty('paused', true)
+    await expect(controls.first().getByRole('button', { name: 'Play video', exact: true })).toBeEnabled()
+    // A new document has no remembered manual playback in the other editor.
+    if (view === 'Graph') await page.evaluate(async (saved) => {
+      const doc = JSON.parse(saved)
+      doc.lineage = 'paused-videos-app'
+      await window.__dinksterTest!.app.openDocument(doc, 'App videos')
+    }, saved)
+  }
+  await page.getByTestId('settings-button').click()
+  const settings = page.getByRole('dialog', { name: 'Settings', exact: true })
+  await settings.getByRole('combobox', { name: 'Search settings', exact: true }).fill('Play videos by themselves')
+  const autoplay = settings.getByRole('switch', { name: 'Play videos by themselves', exact: true })
+  await expect(autoplay).toHaveAttribute('aria-checked', 'false')
+  await autoplay.click()
+  await page.keyboard.press('Control+Comma')
+  await expect(controls.locator('video')).toHaveCount(2)
+  for (const video of await controls.locator('video').all()) await expect(video).toHaveJSProperty('paused', false)
+  await page.reload()
+  await waitForWorkspaceReady(page)
+  await expect(controls).toHaveCount(2)
+  await expect(controls.locator('video')).toHaveCount(2)
+  for (const video of await controls.locator('video').all()) await expect(video).toHaveJSProperty('paused', false)
+  expect(await page.evaluate(() => window.__dinksterTest!.app.settings.get('execution.videoAutoplay'))).toBe(true)
+  await page.screenshot({ path: info.outputPath('opted-in-multiple-app.png') })
+  await page.evaluate(() => window.__dinksterTest!.app.settings.set('execution.videoAutoplay', false))
+  await page.reload()
+  await waitForWorkspaceReady(page)
+  await still()
+})
+
 test('real video frame stepping follows playback, seeking and editor switches and synchronizes the slider', async ({ page }, info) => {
   const clip = readFileSync(new URL('../fixtures/media-overlay/frame-stepping.webm', import.meta.url))
   await page.addInitScript(() => {
@@ -44,8 +155,8 @@ test('real video frame stepping follows playback, seeking and editor switches an
   const readout = controls.getByTestId('video-timing')
   const next = controls.getByRole('button', { name: 'Next frame', exact: true })
   const previous = controls.getByRole('button', { name: 'Previous frame', exact: true })
-  await expect(video).toHaveJSProperty('videoWidth', 320)
   await controls.getByRole('button', { name: 'Play video', exact: true }).click()
+  await expect(video).toHaveJSProperty('videoWidth', 320)
   await expect.poll(() => video.evaluate((v) => (v as HTMLVideoElement).currentTime)).toBeGreaterThan(0.3)
   await controls.getByRole('button', { name: 'Pause video', exact: true }).click()
   await next.click()

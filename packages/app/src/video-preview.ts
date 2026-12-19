@@ -1,12 +1,12 @@
 import type { NodePreview } from '@dinkster/canvas'
 import type { DinksterValuesClient, RenditionOptions, RenditionResult } from '@dinkster/client'
-import { assetRenditionUrl, fetchMediaBlob, fetchVideoFrameRendition, RequestFailure, resolveVideoSource, type FetchLike } from '@dinkster/client'
+import { assetRenditionUrl, fetchMediaBlob, fetchVideoFrameRendition, RequestFailure, resolveFragmentedVideoSource, resolveVideoSource, type FetchLike } from '@dinkster/client'
 import type { NodeViewState } from '@dinkster/core'
 import { createEffect, createMemo, createSignal, on, onCleanup, type Accessor } from 'solid-js'
 import { fetchPeekRendition, type PeekCandidate } from './peek-preview.js'
 
 export type VideoPreferences = NonNullable<NodeViewState['video']>
-export const DEFAULT_VIDEO_PREFERENCES: VideoPreferences = { loop: true, muted: true, autoplay: true }
+export const DEFAULT_VIDEO_PREFERENCES: VideoPreferences = { loop: true, muted: true, autoplay: false }
 
 /** Container rounding may shorten a timestamp slightly; AAC padding may extend it. */
 export function coversVideoTimeline(actual: number, expected: number, fps: number): boolean {
@@ -528,13 +528,23 @@ export type VideoNodePreview = NodePreview & {
   readonly videoInspection?: VideoInspection
   /** Resolve only while a player is mounted; distant canvas nodes need just their poster. */
   readonly videoSource?: {
-    load(signal: AbortSignal): ReturnType<typeof resolveVideoSource>
+    readonly deferred?: boolean
+    readonly edited?: boolean
+    load(signal: AbortSignal, onProgress: () => void, onFailure: () => void): ReturnType<typeof resolveVideoSource>
     fallback(signal: AbortSignal): ReturnType<typeof resolveVideoSource>
     poster?(signal: AbortSignal): Promise<Blob>
   }
 }
 export const videoInspectionOf = (preview: NodePreview): VideoInspection | undefined =>
   (preview as VideoNodePreview).videoInspection
+
+export function editedVideoSource(url: string, fetchFn?: FetchLike): NonNullable<VideoNodePreview['videoSource']> {
+  return {
+    edited: true,
+    load: (signal, onProgress, onFailure) => resolveFragmentedVideoSource(url, { fetchFn, signal, onProgress, onFailure }),
+    fallback: (signal) => resolveVideoSource(url, 'video/mp4', { fetchFn, signal }),
+  }
+}
 
 export function fileVideoSource(url: string, mime: string, fetchFn?: FetchLike): NonNullable<VideoNodePreview['videoSource']> {
   return {
@@ -546,6 +556,26 @@ export function fileVideoSource(url: string, mime: string, fetchFn?: FetchLike):
 
 const positive = (value: unknown): number | undefined =>
   typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : undefined
+
+/** Keep a still for canvas and picker; resolving the original can consume the entire file. */
+export async function originalVideoPreview(url: string, mime: string, facts: Parameters<typeof fileVideoInspection>[0],
+  fetchFn?: FetchLike, signal = new AbortController().signal): Promise<VideoNodePreview & { image?: ImageBitmap }> {
+  signal.throwIfAborted()
+  const videoSource = { ...fileVideoSource(url, mime, fetchFn), deferred: true }
+  const videoInspection = fileVideoInspection(facts, { url: assetRenditionUrl(url, 'video'), ...(fetchFn && { fetch: fetchFn }) })!
+  let image: ImageBitmap | undefined
+  try {
+    const poster = await videoSource.poster!(signal)
+    image = await createImageBitmap(poster)
+  } catch {
+    signal.throwIfAborted()
+    const frame = await videoInspection.request('frame', { frame: 0, signal }).catch(() => undefined)
+    if (frame?.available) image = await createImageBitmap(new Blob([frame.bytes], { type: frame.mime })).catch(() => undefined)
+  }
+  if (signal.aborted) { image?.close(); signal.throwIfAborted() }
+  return { kind: 'video', src: url, mime, videoSource, videoInspection,
+    ...(image && { image, width: facts?.width ?? image.width, height: facts?.height ?? image.height }) }
+}
 
 /** Saved-file inspection uses the engine's decoded frame positions when available. */
 export function fileVideoInspection(

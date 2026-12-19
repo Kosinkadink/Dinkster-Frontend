@@ -221,6 +221,7 @@ export interface WidgetEditorState {
   readonly caret?: { readonly x: number; readonly y: number }
   /** How far a text box's row extends above and below `rect`, in world units; its bar sits near the row's bottom. */
   readonly rowInsetY?: number
+  readonly textScroll?: { readonly top: number; set(top: number): void } | undefined
   /** Editor anchor rect in canvas world coordinates. */
   readonly rect: { x: number; y: number; width: number; height: number }
   readonly initial: Json | undefined

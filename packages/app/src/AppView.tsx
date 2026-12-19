@@ -85,6 +85,7 @@ import { createComboChoices } from './editors/ComboEditorImplementation.js'
 import { ExposedWidgetEditorField, exposedEditorField, exposedInlineEditor } from './ExposedWidgetEditorField.js'
 import { AppPreviewSurface } from './AppPreviewSurface.js'
 import { ExecutedImageViewer, executionOutputProvenance, type ExecutionOutputProvenance } from './ExecutedImageViewer.js'
+import { inputImage } from './input-image.js'
 import type { NodePreviewExecutionOutput } from './node-previews.js'
 import type { NodePreview } from '@dinkster/canvas'
 import { liveExactnessFor } from './companion-display.js'
@@ -462,6 +463,16 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
   const [outputPages, setOutputPages] = createSolidSignal<ReadonlyMap<string, number>>(new Map())
   createEffect(() => { activeTabId(); setOutputPages(new Map()) })
   const previewLoader = createPreviewLoader({
+    inputImage: (digest) => inputImage(props.app, activeTab(), digest),
+    inputVideoTransport: () => previewConnection()?.assetTransport,
+    inputFileFacts: async (digest) => {
+      const tab = activeTab()
+      if (!tab) return
+      const backend = props.app.backendForTab(tab)
+      if (backend.protocol !== 'dinkster') return
+      await backend.fileFacts.ensure(digest)
+      return backend.fileFacts.displayRead(digest)
+    },
     assetUrlForExecution: (ref, digest) => props.app.assetUrlForExecution(ref, digest),
     assetUrlForInput: (digest) => {
       const tab = activeTab()
@@ -683,9 +694,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
       exec.artifact.connection === exec.ref.connection
       ? liveExactnessFor(liveArtifact, exec.artifact)
       : undefined
-    const values = exec !== undefined && exec.status !== 'queued' && exec.status !== 'running'
-      ? props.app.valuesForExecution(exec.ref)
-      : undefined
+    const values = exec && props.app.valuesForExecution(exec.ref)
     const mappings = new Map<string, ReturnType<typeof previewRuntimeMapping>>()
     return previewCandidates().map((row): RenderedPreviewRow => {
       if (row.kind === 'stale') return row

@@ -724,7 +724,7 @@ export interface OutputRepresents {
   /** Top-level asset-widget input carrying the selected asset, or a state row holding a value drawn in the node. */
   readonly input: string
   /** Client-side conversion from the held value to the output. */
-  readonly rendition: string
+  readonly rendition: Formulated<string>
   /** Required choice selections for which the representation is sound. */
   readonly applies?: Readonly<Record<string, readonly string[]>>
   /** The node states where the representation is sound; elaboration keeps it only where this is true. */
@@ -734,7 +734,8 @@ export interface OutputRepresents {
 /** True when this frontend can render the declared output rendition. */
 export const supportsOutputRepresentation = (
   represents: OutputRepresents | undefined,
-): represents is OutputRepresents => represents?.rendition === 'decoded-image'
+): represents is OutputRepresents & { readonly rendition: 'decoded-image' | 'decoded-image-rgb' } =>
+  represents?.rendition === 'decoded-image' || represents?.rendition === 'decoded-image-rgb'
 
 /** A limit of a known value that one of the node's own inputs may hold. */
 export type KnownValueLimit = 'min' | 'max' | 'step' | 'default'
