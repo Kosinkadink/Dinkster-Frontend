@@ -228,7 +228,8 @@ test('NW group resize moves only the frame, commits once, and undo restores', as
   const nodeBefore = (await activeDoc(page)).view.graphs['g0']!.nodes['n0']!.position
 
   const before = await revision(page)
-  const from = await groupPoint(page, id, 'nw')
+  const corner = await groupPoint(page, id, 'nw')
+  const from = { x: corner.x - 1, y: corner.y - 1 }
   await drag(page, from, { x: from.x - 80, y: from.y - 50 })
   await page.evaluate(async () => {
     const app = window.__dinksterTest!.app

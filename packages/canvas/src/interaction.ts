@@ -117,7 +117,6 @@ import {
   frameOccludedAt,
   scenePaintOrder,
   nodesInGroup,
-  GROUP_HEADER_HEIGHT,
   groupsInGroup,
   groupItemGeometry,
   frameBoundsForMoves,
@@ -3295,7 +3294,7 @@ export class InteractionController {
       }
       case 'group-header': {
         const id = hit.group.id
-        if (w.x - hit.group.x <= GROUP_HEADER_HEIGHT) {
+        if (hit.fold) {
           this.host.dispatch({ command: 'view.toggleGroupFold', params: { graphId: scene.graphId, groupId: id } })
           return
         }
@@ -4940,7 +4939,7 @@ export class InteractionController {
         ? 'nwse-resize'
         : 'nesw-resize'
       : hit?.kind === 'text-box-edge' ? 'ns-resize'
-      : hit?.kind === 'line' || (hit?.kind === 'header' && hit.minimize) ? 'pointer'
+      : hit?.kind === 'line' || (hit?.kind === 'header' && hit.minimize) || (hit?.kind === 'group-header' && hit.fold) ? 'pointer'
       : hit?.kind === 'grip' && hit.grip.alone !== true ? 'grab' : ''
     const controllerChip = hit?.kind === 'widget' && hit.row.controllerMode !== undefined
       && this.controllerChipContains(hit)
