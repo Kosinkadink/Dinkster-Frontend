@@ -92,12 +92,11 @@ look for the gallery's side-by-side page.
 
 ## Badges
 
-The title bar starts with the minimize arrow: the section rows' disclosure
-triangle, centered in an 18px square target 5px in from the node's left edge,
-in the label color, and under the pointer in the title color over a rounded
-raised-surface square (`canvasPaintTokens.node.minimizeArrow`). The name
-starts where that target ends, and a node's automatic width reserves the
-space. See [node minimization](node-minimization.md) for what it does.
+The minimize arrow and its 18px square target share a center 12px from the
+title bar's left edge. On hover the arrow changes from label to title color
+over a rounded 16px raised-surface square. The title starts at 23px, leaving
+3px after the fill. Overview omits the arrow but keeps the title in place.
+See [node minimization](node-minimization.md) for what it does.
 
 The title bar holds the node's name and suffix and, for a subgraph node, one
 mark at its right end: a 20px square with a 14px subgraph icon, followed by
