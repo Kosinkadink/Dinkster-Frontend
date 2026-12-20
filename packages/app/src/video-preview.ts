@@ -10,8 +10,7 @@ export const DEFAULT_VIDEO_PREFERENCES: VideoPreferences = { loop: true, muted: 
 
 /** Sample only the moving bar. Decoded pictures, seeks and playback memory keep their own cadence. */
 export function watchVideoDisplay(active: Accessor<HTMLVideoElement | undefined>, update: (time: number | undefined) => void) {
-  createEffect(() => {
-    const element = active()
+  createEffect(on(active, (element) => {
     if (!element) return
     let request: number | undefined
     const tick = () => {
@@ -22,17 +21,19 @@ export function watchVideoDisplay(active: Accessor<HTMLVideoElement | undefined>
       if (request !== undefined) cancelAnimationFrame(request)
       request = undefined
     }
-    const resume = () => { if (request === undefined) request = requestAnimationFrame(tick) }
+    const resume = () => { if (request === undefined) tick() }
     element.addEventListener('waiting', stop)
     element.addEventListener('playing', resume)
+    // A decoded picture can already be ahead of the clock before the first animation frame.
     if (element.readyState >= 2) resume()
+    else update(element.currentTime)
     onCleanup(() => {
       stop()
       element.removeEventListener('waiting', stop)
       element.removeEventListener('playing', resume)
       update(undefined)
     })
-  })
+  }))
 }
 
 /** Container rounding may shorten a timestamp slightly; AAC padding may extend it. */
