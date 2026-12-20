@@ -2040,14 +2040,30 @@ describe('graph image reuse', () => {
 
           zoomRenderer.setDetailMinScale(1.2)
           zoomRenderer.setViewport({ x: 100, y: 100, scale: 1.1 }, { interactiveZoom: true })
+          const beforeDetailCrossing = images.length
+          output.calls.length = 0
           painted.calls.length = 0
           zoomRenderer.renderNow()
-          const overviewText = painted.calls.filter((call) => call.method === 'fillText').map((call) => call.args[0])
+          const overviewText = output.calls.filter((call) => call.method === 'fillText').map((call) => call.args[0])
+          expect(overviewText.length).toBeGreaterThan(0)
+          expect(images.length).toBe(beforeDetailCrossing)
           zoomRenderer.setViewport({ x: 100, y: 100, scale: 1.3 }, { interactiveZoom: true })
+          output.calls.length = 0
+          zoomRenderer.renderNow()
+          expect(images.length).toBe(beforeDetailCrossing)
+          expect(output.calls.some((call) => call.method === 'drawImage')).toBe(true)
+
+          zoomRenderer.setViewport({ x: 100, y: 100, scale: 1.1 })
+          zoomRenderer.renderNow()
+          const beforeControlsCrossing = images.length
+          zoomRenderer.setViewport({ x: 100, y: 100, scale: 1.3 }, { interactiveZoom: true })
+          output.calls.length = 0
           painted.calls.length = 0
           zoomRenderer.renderNow()
-          const contentText = painted.calls.filter((call) => call.method === 'fillText').map((call) => call.args[0])
+          const contentText = output.calls.filter((call) => call.method === 'fillText').map((call) => call.args[0])
           expect(contentText.some((text) => !overviewText.includes(text))).toBe(true)
+          expect(images.length).toBe(beforeControlsCrossing)
+          expect(painted.calls.some((call) => call.method === 'fillText')).toBe(false)
         } finally {
           zoomRenderer.dispose()
         }

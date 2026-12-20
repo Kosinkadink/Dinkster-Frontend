@@ -3444,15 +3444,21 @@ export class CanvasRenderer {
     const dynamicIds = this.dynamicOverlayIds()
     const dynamicFrameActive = this.overlay.resizePreview !== undefined &&
       this.scene.nodes.some((n) => n.id === this.overlay.resizePreview?.nodeId && n.frame !== undefined)
+    const [cachedScale, cachedDensityX, cachedDensityY, cachedDetail] = this.graphTileTransform.split('/')
+    const ratio = scale / Number(cachedScale)
+    // Cold tile fills repeat paint across tile edges; keep them out of animated detail crossings.
+    // Long zoom-outs also use direct paint instead of expanding the retained grid without bound.
+    const retainZoom = ratio >= 0.5 && ratio <= 2 && cachedDetail === this.getDetailLevel() &&
+      Number(cachedDensityX) === dpr && Number(cachedDensityY) === dpr
     if (
-      !dynamicFrameActive && (!scaleChanging || dynamicIds.size === 0) &&
+      !dynamicFrameActive && (!scaleChanging || dynamicIds.size === 0 && retainZoom) &&
       typeof OffscreenCanvas !== 'undefined' &&
       typeof OffscreenCanvas.prototype.transferToImageBitmap === 'function' &&
       !animateCarry && !this.hasRunningNodes && !this.hasBusyButtons && !this.placements.size && !this.wirePlacements.size
     ) {
       ctx.save()
       ctx.setTransform(1, 0, 0, 1, 0, 0)
-      this.drawRetainedGraph(ctx, pixelWidth, pixelHeight, dpr, dynamicIds)
+      this.drawRetainedGraph(ctx, pixelWidth, pixelHeight, dpr, dynamicIds, scaleChanging ? Number(cachedScale) : scale)
       ctx.restore()
       this.drawTopGraphOverlays(ctx, scale)
     } else if (!scaleChanging && typeof OffscreenCanvas !== 'undefined' && !animateCarry && !this.hasRunningNodes && !this.hasBusyButtons && !this.placements.size && !this.wirePlacements.size && !this.folds.size) {
@@ -3474,28 +3480,21 @@ export class CanvasRenderer {
     for (const listener of this.presentationListeners) listener()
   }
 
-  /** Resample a stable tile grid during zoom; new detail and settled scales rasterize afresh. */
+  /** Resample a stable tile grid during zoom; settled scales rasterize afresh. */
   private drawRetainedGraph(
     ctx: CanvasRenderingContext2D,
     pixelWidth: number,
     pixelHeight: number,
     density: number,
     dynamicIds: ReadonlySet<string>,
+    rasterScale: number,
   ): void {
     const viewport = this.viewport
-    const [cachedScale, cachedDensityX, cachedDensityY, cachedDetail] = this.graphTileTransform.split('/')
-    const previousScale = Number(cachedScale)
-    const ratio = viewport.scale / previousScale
-    // Rebase long zoom-outs before the retained grid exceeds four viewport areas.
-    const reuse = this.isScaleChanging() &&
-      previousScale > 0 && ratio >= 0.5 && ratio <= 2 &&
-      Number(cachedDensityX) === density && Number(cachedDensityY) === density &&
-      cachedDetail === this.getDetailLevel()
-    const zoom = reuse ? ratio : 1
+    const zoom = viewport.scale / rasterScale
     ctx.scale(zoom, zoom)
     // Paint newly exposed tiles with the same world-space metrics as their neighbors.
     // The logical camera is restored before overlays, presentation or viewport listeners run.
-    this.viewport = reuse ? { x: viewport.x / zoom, y: viewport.y / zoom, scale: previousScale } : viewport
+    this.viewport = { x: viewport.x / zoom, y: viewport.y / zoom, scale: rasterScale }
     try {
       this.drawGraphTiles(ctx, pixelWidth / zoom, pixelHeight / zoom, density, density, dynamicIds, zoom)
     } finally {
