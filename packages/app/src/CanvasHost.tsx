@@ -3,7 +3,7 @@ import { productGeometry } from '@dinkster/ui'
 import { currentViewMenuItem, type MenuContext, type NodeViewState } from "@dinkster/core"
 import { planPresetInsertion } from "@dinkster/core"
 import { ModelProfileDialog } from "./ModelProfileDialog.js"
-import { editorUnfoldedByDefault } from "@dinkster/canvas"
+import { editorUnfoldedByDefault, type WireStyle } from "@dinkster/canvas"
 import { assetRenditionUrl, classifyLibraryChange, fetchMediaBlob, type ExecutionLogEntry, type ExecutionState, type LookupClient, type PresenceChannel, type PresenceLinkDrag } from "@dinkster/client"
 import { sceneNodeTarget, sceneValueTarget, slotSpecialization, buildScene, groupItemGeometry, GROUP_HEADER_HEIGHT, boundarySceneId, CanvasRenderer, canvasColorsForTheme, canvasTypePaintForTheme, canvasPaintTokens, createRegistryPainter, widgetValueText, defaultTokens, presentedType, sceneEndId, netNameRect, hitTest, hoveredNodeAt, InteractionController, commandForScene, linkDropDestination, placementDestination, frameInsertionGrowthCommands, frameShellInsertionCommand, boundaryFieldNode, nodesInGroup, partialExecutionButtons, splitPreviewRect, previewCaptionParts, toolboxButton, toolboxSeparator, updateSceneNodePositions, retainFrameSceneInput, memberAt, memberRemovalAt, rowSideEdges, IN_NODE_EDITORS, type Hit, type GhostLink, type PlacementGhost, type LinkDoubleClickContext, type LinkDropContext, type WireDropPin, type CompanionMap, type EditorSummaryMap, type PresenceActor, type StoredValueRow, type LayoutRow, type ReplacementSocket, type Scene, type SceneLinkEnd, type SceneNode, type ScopeHighlight, type ToolboxRow, type WheelNavigationMode, type WidgetMeasure, type NodePreview, type NodeValueContent, type OccurrenceMutationPlanner, type ButtonPaint, type ButtonPaintMap, type NodeBadge, BUTTON_CANCEL_ZONE, outputRowKey, problemBoxPlacement } from "@dinkster/canvas"
 import { resultBadge } from "./data-lens.js"
@@ -3050,6 +3050,7 @@ export function CanvasHost(props: {
     createEffect(() => {
       settingsTick();
       renderer.setGridVisible(props.app.settings.get("canvas.grid.visible"));
+      renderer.setWireStyle(props.app.settings.get<WireStyle>("canvas.wireStyle"));
       renderer.setDetailMinScale(
         props.app.settings.get<number>("canvas.detailMinPercent") / 100,
       );
@@ -12931,6 +12932,7 @@ export function CanvasHost(props: {
       const hit = hitTest(renderer.getScene(), world.x, world.y, {
         scale: renderer.getViewport().scale,
         detailLevel: renderer.getDetailLevel(),
+        wireStyle: renderer.getWireStyle(),
         widgetContentWidth: (node, row) =>
           renderer.widgetContentWidth(node, row),
       });

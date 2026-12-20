@@ -2465,6 +2465,7 @@ export class InteractionController {
       ...options,
       scale: this.renderer.getViewport().scale,
       detailLevel: this.renderer.getDetailLevel(),
+      wireStyle: this.renderer.getWireStyle(),
       textScrollbarWidth: (id, key) => this.renderer.textBoxScroll(id, key)?.gutter ?? 0,
       ...(this.renderer.getLensCapabilities?.().widgetRowAffordance === undefined ? {} : {
         widgetContentWidth: (node, row) => this.renderer.widgetContentWidth(node, row),

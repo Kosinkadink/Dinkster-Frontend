@@ -98,7 +98,7 @@ import type { WorkspaceSavedWorkflow, WorkspaceTabMutation, WorkspaceTabRecord, 
 import { boundaryItems, widgetValueOf } from "@dinkster/core"
 import Library from "lucide-solid/icons/library"
 import { workspaceRecord, workspaceString, decodeWorkspaceRegistration, decodeWorkspaceExecutionEvent, isMachineRefusal, randomWorkspaceId, sharedBackendClientId, LIBRARY_SCOPE, WORKFLOW_MEDIA_TYPE, WORKFLOW_LABEL, BLUEPRINT_LABEL, workflowExportFilename, type WorkspaceEventChannel, type WorkspaceExecutionMessage, type WorkspaceRegistration } from "./app-state-workspace-events.js"
-import { legacyAssetDigestHints, advancementInputKey, controllerSourceLocation, controllerStoredValue, controllerInputKey, controllerSemanticsKey, comboRefreshAdvancementPlan, comboRefreshAdvancement, effectiveControllerState, advancementInvocation, controllerAdvancementPlan, EMPTY_CANVAS_SELECTION, isSessionOnlyEditorKind, SAVE_AS_UNAVAILABLE, nextNewWorkflowOrdinal, emptyWorkflowJson, GLOBAL_PROBLEMS_OWNER, firstOccurrencePaths, currentGraphId, pushGraph, reconcileGraphNavigation, occurrenceReferencesDefinition, restoreNavigation, viewInstancePath, type AdvancementPlan, type AdvancementInputLocation, type ControllerMutationState, type ComboRefreshPlan, type CanvasBridge, type NodeHelpRequest, type CanvasSelectionSnapshot, type WidgetFocus, type DiagnosticFocusRequest, type TabViewUpdate, type SubmittedEditView, type PendingEditRecovery, type TabViewState, type Tab, type GlslEditorTarget, type CollabTabState, type FrozenSyncStatus, type ProblemOwner, type OwnedDiagnostic, type Adjustment, type AdjustmentNotice, type AdjustmentNoticeState } from "./app-state-navigation.js"
+import { legacyAssetDigestHints, advancementInputKey, controllerSourceLocation, controllerStoredValue, controllerInputKey, controllerSemanticsKey, comboRefreshAdvancementPlan, comboRefreshAdvancement, effectiveControllerState, advancementInvocation, controllerAdvancementPlan, EMPTY_CANVAS_SELECTION, isSessionOnlyEditorKind, SAVE_AS_UNAVAILABLE, nextNewWorkflowOrdinal, emptyWorkflowJson, GLOBAL_PROBLEMS_OWNER, firstOccurrencePaths, currentGraphId, reconcileGraphNavigation, occurrenceReferencesDefinition, restoreNavigation, viewInstancePath, type AdvancementPlan, type AdvancementInputLocation, type ControllerMutationState, type ComboRefreshPlan, type CanvasBridge, type NodeHelpRequest, type CanvasSelectionSnapshot, type WidgetFocus, type DiagnosticFocusRequest, type TabViewUpdate, type SubmittedEditView, type PendingEditRecovery, type TabViewState, type Tab, type GlslEditorTarget, type CollabTabState, type FrozenSyncStatus, type ProblemOwner, type OwnedDiagnostic, type Adjustment, type AdjustmentNotice, type AdjustmentNoticeState } from "./app-state-navigation.js"
 import { loadGates, saveGates, tabsKey, tabsCandidatePrefix, documentCandidatePrefix, workspaceOperationPrefix, workspacePersistenceLock, tabViewPrefix, readTabViewState, tabViewStateForDocument, persistedTabId, mergePersistedTabs, loadPersistedTabStates, loadWorkspaceOperations, removeWorkspaceOperation, commitPersistedTabs, backendsKey, canonicalBackendUrl, decodePersistedBackends, readPersistedBackends, loadPersistedBackends, rebaseBackendLists, savePersistedBackends, loadPersistedCollabMemberships, savePersistedCollabMemberships, collabMembershipKey, PendingCollabRejoins, CollabRejoinTabGoneError, CollabSessionEndedDuringJoinError, descriptorWithId, readableRegionTemplateLayout, offscreenContainer, type PersistedTabs, type PersistedBackend, type PersistedCollabMembership, type BackendProtocol, type WorkerCatalogState, type Backend, type ProjectPackInstallationReview, type ProjectNeedsReview, type AppLogEntry } from "./app-state-persistence.js"
 export type { SelectionExecutionScopes } from "./selection-execution-scopes.js";
 export type {
@@ -9341,15 +9341,13 @@ export class AppState {
     });
   }
 
-  /** Plan, commit, then drill into one fresh empty definition. */
+  /** Place one fresh empty subgraph in the current graph. */
   async createEmptySubgraph(
     tab: Tab,
     graphId: string,
     position: Vec2,
   ): Promise<CommandOutcome> {
     if (isReadOnlyTab(tab)) return { ok: false, diagnostics: [] };
-    const occurrenceNodeId = tab.store.predictedNodeId(graphId);
-    if (occurrenceNodeId === undefined) return { ok: false, diagnostics: [] };
     const plan = planFreshSubgraphCreate(tab.store.doc, {
       parentGraphId: graphId,
       definition: EMPTY_SUBGRAPH_DEFINITION,
@@ -9360,34 +9358,7 @@ export class AppState {
       this.problems.report(tab.id, plan.diagnostics);
       return { ok: false, diagnostics: plan.diagnostics };
     }
-    const store = tab.store;
-    const stack = tab.graphStack.get();
-    const path = tab.instancePath.get();
-    let changedTab = false;
-    const unsubscribe = this.activeTabId.subscribe(() => {
-      changedTab = true;
-    });
-    try {
-      const outcome = await this.dispatchTo(tab, plan.invocation);
-      if (
-        outcome.ok &&
-        !changedTab &&
-        this.tabs.get().includes(tab) &&
-        tab.store === store &&
-        tab.graphStack.get() === stack &&
-        tab.instancePath.get() === path &&
-        currentGraphId(tab) === graphId &&
-        occurrenceReferencesDefinition(
-          tab.store.doc.graphs[graphId]?.nodes[occurrenceNodeId],
-          plan.graphId,
-        )
-      ) {
-        pushGraph(tab, plan.graphId, occurrenceNodeId);
-      }
-      return outcome;
-    } finally {
-      unsubscribe();
-    }
+    return this.dispatchTo(tab, plan.invocation);
   }
 
   /**

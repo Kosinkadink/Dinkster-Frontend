@@ -48,8 +48,7 @@ function storedPreviewHeight(): number {
 const [previewHeight, setPreviewHeight] = createSignal(storedPreviewHeight())
 
 /** The bottom selection owns its space before any asset request resolves. */
-export function AssetSelectionArea(props: { readonly placement: 'inline' | 'rail'; readonly children: JSX.Element }) {
-  if (props.placement === 'inline') return props.children
+export function AssetSelectionArea(props: { readonly children: JSX.Element }) {
   const message = useAppMessage()
   let element!: HTMLDivElement
   let stopDrag: (() => void) | undefined

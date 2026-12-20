@@ -1,16 +1,16 @@
 import Images from 'lucide-solid/icons/images'
 import type { PanelDescriptor } from './panels.js'
 import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from 'solid-js'
-import { classifyLibraryChange, type DinksterConnection, type ModelDownloadJob, type MountSettings } from '@dinkster/client'
+import type { DinksterConnection, ModelDownloadJob, MountSettings } from '@dinkster/client'
 import { formatNumber, type CollectionEntry, type CollectionSource, type MessageParams, type ReadonlySignal } from '@dinkster/core'
 import { createPageLoad, type PageLoadError, ProductButton as ProductFilledButton, ProductLoading, ProductNotice, ProductPanelMessage, ProductProgress } from '@dinkster/ui'
 import Folder from 'lucide-solid/icons/folder'
 import FolderOpen from 'lucide-solid/icons/folder-open'
 import Info from 'lucide-solid/icons/info'
 import LayoutGrid from 'lucide-solid/icons/layout-grid'
+import Funnel from 'lucide-solid/icons/funnel'
 import type { LucideIcon } from 'lucide-solid'
 import { CollectionPanel, type CollectionPanelState } from './CollectionPanel.js'
-import type { CollectionViewMode } from './collections.js'
 import { assetCollectionSource, assetItemOf } from './asset-browser/collection-adapter.js'
 import { mountAssetSource } from './asset-browser/mountAssetSource.js'
 import { ASSET_FAMILY_ICONS, AssetCard, AssetRow } from './asset-browser/asset-tiles.js'
@@ -38,23 +38,22 @@ interface AssetKindChoice {
   readonly icon: LucideIcon
   /** The kind sent with every page; absent for All, and for Models, which lists the model folders instead. */
   readonly kind?: string
-  /** The view until the person changes it for this kind. */
-  readonly view: CollectionViewMode
 }
 
 /** The row of kinds. Masks are images. Latent joins only once the engine holds one. */
 const KINDS: readonly AssetKindChoice[] = [
-  { id: 'all', icon: LayoutGrid, view: 'grid' },
-  { id: 'images', icon: ASSET_FAMILY_ICONS.image, kind: 'media/image', view: 'grid' },
-  { id: 'video', icon: ASSET_FAMILY_ICONS.video, kind: 'media/video', view: 'grid' },
-  { id: 'audio', icon: ASSET_FAMILY_ICONS.audio, kind: 'media/audio', view: 'list' },
-  { id: '3d', icon: ASSET_FAMILY_ICONS.model3d, kind: 'media/model3d', view: 'grid' },
-  { id: 'text', icon: ASSET_FAMILY_ICONS.text, kind: 'document/text', view: 'list' },
-  { id: 'models', icon: ASSET_FAMILY_ICONS.model, view: 'list' },
-  { id: 'latent', icon: ASSET_FAMILY_ICONS.latent, kind: 'data/latent', view: 'list' },
+  { id: 'all', icon: LayoutGrid },
+  { id: 'non-models', icon: Funnel },
+  { id: 'images', icon: ASSET_FAMILY_ICONS.image, kind: 'media/image' },
+  { id: 'video', icon: ASSET_FAMILY_ICONS.video, kind: 'media/video' },
+  { id: 'audio', icon: ASSET_FAMILY_ICONS.audio, kind: 'media/audio' },
+  { id: '3d', icon: ASSET_FAMILY_ICONS.model3d, kind: 'media/model3d' },
+  { id: 'text', icon: ASSET_FAMILY_ICONS.text, kind: 'document/text' },
+  { id: 'models', icon: ASSET_FAMILY_ICONS.model },
+  { id: 'latent', icon: ASSET_FAMILY_ICONS.latent, kind: 'data/latent' },
 ]
 
-const VIEW_KEY = 'dinkster.assetsPanel.view.v1'
+const VIEW_KEY = 'dinkster.assetsPanel.view.v1:all'
 
 function assetState(state: CollectionPanelState, message: AssetMessage, widen?: () => void, widerLabel?: string) {
   if (state.kind === 'loading') return <ProductLoading label={message('assets.state.loading.title')} />
@@ -145,14 +144,11 @@ export function AssetsBody(props: {
     })
     const watchedMounts = engineMountSettingsRead(connection)
     const unsubscribeMounts = watchData(watchedMounts, () => { void discover() })
-    const unsubscribeLibrary = connection.onLibraryChanged((kinds) => {
-      if (classifyLibraryChange(kinds) !== 'authority') setRefreshTick((tick) => tick + 1)
-    })
     void discover()
     onCleanup(() => {
       active = false
       finishDiscovery()
-      unsubscribe(); unsubscribeMounts(); unsubscribeLibrary()
+      unsubscribe(); unsubscribeMounts()
       if (timer !== undefined) clearTimeout(timer)
     })
   })
@@ -175,8 +171,8 @@ export function AssetsBody(props: {
   const adapters = createMemo(() => {
     const names = Object.fromEntries(places().map((place) => [place.id, place.label]))
     return [
-      ...(places().length === 1 ? [] : [mountAssetSource(props.connection, places().map((place) => place.id), { folders: true, names })]),
-      ...places().map((place) => mountAssetSource(props.connection, place.id, { folders: true, names })),
+      ...(places().length === 1 ? [] : [mountAssetSource(props.connection, places().map((place) => place.id), { folders: true, names, excludeModels: kindId() === 'non-models' })]),
+      ...places().map((place) => mountAssetSource(props.connection, place.id, { folders: true, names, excludeModels: kindId() === 'non-models' })),
     ]
   })
   const KindRow = () => <div class="asset-kinds" role="radiogroup" aria-label={message('assets.kind.label')}>
@@ -235,7 +231,7 @@ export function AssetsBody(props: {
             startAssetDrag(event.dataTransfer, data)
           },
         }}
-        refreshTick={refreshTick} modeKey={`${VIEW_KEY}:${kind().id}`} defaultMode={kind().view} searchPriority="primary"
+        refreshTick={refreshTick} modeKey={VIEW_KEY} defaultMode="grid" searchPriority="primary"
         searchLabel={searchLabel()} searchPlaceholder={searchLabel()}
         errorMessage={message('panel.assetsLoadFailed')}
         toolbarActions={(sourceId) => <AssetOptionsMenu sort={assetSort()} onSort={setAssetSort}
@@ -260,13 +256,14 @@ export function AssetsBody(props: {
             select(`mount:${slash < 0 ? path : path.slice(0, slash)}`, slash < 0 ? '' : path.slice(slash + 1))
           }
           // A chosen kind hides the folders that hold none of it.
-          const shownFolders = () => kind().kind === undefined ? folders()
+          const shownFolders = () => kind().kind === undefined && kindId() !== 'non-models' ? folders()
             : folders().filter((entry) => entry.folder?.count !== 0)
           return <>
             <KindRow />
             <div class="asset-control-row">
               <AssetPlaceMenu places={sources().map((source) => ({ id: source.id, label: source.id === 'all-mounts' && kindId() !== 'all'
-                ? message('assets.place.allKind', { kind: message(`assets.kind.${kindId()}`).toLocaleLowerCase() }) : source.label }))} allId="all-mounts"
+                ? kindId() === 'non-models' ? message('assets.kind.non-models')
+                  : message('assets.place.allKind', { kind: message(`assets.kind.${kindId()}`).toLocaleLowerCase() }) : source.label }))} allId="all-mounts"
                 selectedId={selectedId()} folder={folder()} onFolder={navigate} onStorage={props.onOpenStorage}
                 onSelect={(id) => { if (id === selectedId()) navigate(''); else { setRecursive(true); select(id) } }} />
               <AssetViewSwitch mode={mode()} onMode={setMode} />
@@ -292,7 +289,7 @@ export function AssetsBody(props: {
           fallback={<AssetRow entry={entry()} assetUrl={assetUrl} principal={props.connection.principalGeneration} />}>
           <AssetCard entry={entry()} assetUrl={assetUrl} principal={props.connection.principalGeneration} picked={selected() ? true : undefined} />
         </Show>}
-        detailPlacement="inline" detailRail={(entry, placement) => <Show when={entry() !== undefined}><AssetSelectionArea placement={placement}>
+        detailRail={(entry) => <Show when={entry() !== undefined}><AssetSelectionArea>
           <AssetEntrySelection entry={entry()} adapters={adapters()}
             backendId={props.backendId} connection={props.connection} fileFacts={props.fileFacts} backendUrl={props.baseUrl ?? ''} backendLabel={props.backendLabel} />
         </AssetSelectionArea></Show>}
