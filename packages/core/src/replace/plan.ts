@@ -31,6 +31,7 @@ import { planReplacementJoins } from "./join-plan.js";
 import { parseDinksterSchema } from "../schema/dinkster-wire.js";
 import type { Diagnostic } from "../diagnostics.js";
 import { canonicalJson, fnv1a64 } from "../compile/hash.js";
+import { assetSourceTypeOf } from "../schema/widget-defaults.js";
 import {
   parseTypedLiteralWire,
   typedLiteralWire,
@@ -2177,9 +2178,10 @@ function planReplacementForCase(
       spec.widget === undefined &&
       address.schema.selector?.input !== address.port;
     // A TypeChoice pick describes the socket; it is not its literal value.
-    const raw = socketLiteral
-      ? state.node.values[sourceInput]
-      : storedSourceValue(state, sourceInput);
+    const raw =
+      mapping.kind === "copy"
+        ? state.node.values[sourceInput]
+        : storedSourceValue(state, sourceInput);
     const ctrl = copyController
       ? state.node.controllers?.[sourceInput]
       : undefined;
@@ -2213,7 +2215,8 @@ function planReplacementForCase(
       const sourceType =
         sourceSpec === undefined
           ? undefined
-          : canonicalTypeIdOf(sourceSpec.type);
+          : (assetSourceTypeOf(sourceSpec, raw) ??
+            canonicalTypeIdOf(sourceSpec.type));
       if (sourceType === undefined) {
         errors.push(
           diag(

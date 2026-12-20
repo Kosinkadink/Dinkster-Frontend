@@ -745,24 +745,30 @@ describe('planReplacement values', () => {
     const resolver = (type: string) => type === generic.type ? generic :
       type === 'OldNode' ? schemaOf('OldNode', [input('in_image')]) : resolve(type)
     const genericRule: ReplacementRule = { ...copyRule, cases: [{ ...copyRule.cases[0]!, to: generic.type }] }
-    const pixels = [[[[0.25, 0.5, 0.75]]]]
-    const before = doc({ g0: graph({ id: 'g0', nodes: { old: node('old', 'OldNode', { in_image: pixels }) } }) })
-    const planned = planReplacement(before, 'g0', 'old', genericRule, resolver)
-    expect(planned.diagnostics).toEqual([])
-    expect(planned.plan).toBeDefined()
-    const store = new DocumentStore(before, coreCommandRegistry(), 200, undefined,
-      () => ({ kind: 'initial', schemaResolverFor: () => resolver }))
-    expect(store.dispatch({ command: 'node.replace', params: { plan: planned.plan! } as unknown as Json }).ok).toBe(true)
-    const result = compile({ document: JSON.parse(JSON.stringify(store.doc)), revision: 1, resolve: resolver,
-      scope: { kind: 'full' }, connection: 'literal' as never, schemaHash: 'literal', graphFeatures: ['regions', 'typedLiteral'] })
-    expect(result.ok, JSON.stringify(!result.ok && result.diagnostics)).toBe(true)
-    if (result.ok) expect(result.artifact.dinksterGraph?.nodes.old).toMatchObject({ inputs: { image: { $typed: { type: 'IMAGE', value: pixels } } } })
-    expect(store.undo()).toBe(true)
-    expect(store.doc).toEqual(before)
-    const unsafe = planReplacement(before, 'g0', 'old', genericRule, (type) => type === generic.type ? generic : undefined)
-    expect(unsafe.plan).toBeUndefined()
-    expect(before.graphs.g0!.nodes.old!.type).toBe('OldNode')
-    expect(before.graphs.g0!.nodes.old!.values.in_image).toEqual(pixels)
+    const literals: readonly (readonly [Json, string])[] = [
+      [[[[[0.25, 0.5, 0.75]]]], 'IMAGE'],
+      [{ digest: `blake3:${'a'.repeat(64)}`, name: 'image.png', size: 100,
+        mediaType: 'image/png', virtualPath: 'input/image.png' }, 'asset<IMAGE>'],
+    ]
+    for (const [literal, runtimeType] of literals) {
+      const before = doc({ g0: graph({ id: 'g0', nodes: { old: node('old', 'OldNode', { in_image: literal }) } }) })
+      const planned = planReplacement(before, 'g0', 'old', genericRule, resolver)
+      expect(planned.diagnostics).toEqual([])
+      expect(planned.plan).toBeDefined()
+      const store = new DocumentStore(before, coreCommandRegistry(), 200, undefined,
+        () => ({ kind: 'initial', schemaResolverFor: () => resolver }))
+      expect(store.dispatch({ command: 'node.replace', params: { plan: planned.plan! } as unknown as Json }).ok).toBe(true)
+      const result = compile({ document: JSON.parse(JSON.stringify(store.doc)), revision: 1, resolve: resolver,
+        scope: { kind: 'full' }, connection: 'literal' as never, schemaHash: 'literal', graphFeatures: ['regions', 'typedLiteral'] })
+      expect(result.ok, JSON.stringify(!result.ok && result.diagnostics)).toBe(true)
+      if (result.ok) expect(result.artifact.dinksterGraph?.nodes.old).toMatchObject({ inputs: { image: { $typed: { type: runtimeType, value: literal } } } })
+      expect(store.undo()).toBe(true)
+      expect(store.doc).toEqual(before)
+      const unsafe = planReplacement(before, 'g0', 'old', genericRule, (type) => type === generic.type ? generic : undefined)
+      expect(unsafe.plan).toBeUndefined()
+      expect(before.graphs.g0!.nodes.old!.type).toBe('OldNode')
+      expect(before.graphs.g0!.nodes.old!.values.in_image).toEqual(literal)
+    }
   })
 
   it('rejects unknown target inputs/outputs and dynamic member paths', () => {
