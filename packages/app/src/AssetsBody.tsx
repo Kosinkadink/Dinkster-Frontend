@@ -134,7 +134,7 @@ export function AssetsBody(props: {
         }))
         if (!active || request !== generation) return
         if (scanning) {
-          timer = setTimeout(() => { invalidateMountsStore(connection, { progressOnly: true }) }, 1000)
+          timer = setTimeout(() => { invalidateMountsStore(connection); void discover() }, 1000)
         }
       } finally {
         if (active && request === generation && !discovery.pending() && discovery.value() !== undefined) finishDiscovery()
