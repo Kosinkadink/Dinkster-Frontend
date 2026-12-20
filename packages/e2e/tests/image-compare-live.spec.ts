@@ -47,6 +47,9 @@ test('compares selected files without a run and clears only the side whose input
       canvas.width = 64; canvas.height = 36
       const context = canvas.getContext('2d')!
       context.fillStyle = color; context.fillRect(0, 0, 64, 36)
+      if (assets.length === 1) {
+        context.fillStyle = '#00ff00'; context.fillRect(32, 0, 32, 36)
+      }
       const blob = await new Promise<Blob>((resolve) => canvas.toBlob((blob) => resolve(blob!), 'image/png'))
       const query = new URLSearchParams({ scope: 'local', kind: 'media/image', name: `${assets.length}.png`, project: 'default' })
       const response = await fetch(`/api/assets/media?${query}`, { method: 'POST', headers: { 'Content-Type': 'image/png' }, body: blob })
@@ -58,13 +61,18 @@ test('compares selected files without a run and clears only the side whose input
       graphs: { g0: { id: 'g0', name: 'Compare selected files', nodes: {
         a: { id: 'a', type: 'dinkster.image.load_image', values: { image: assets[0] } },
         b: { id: 'b', type: 'dinkster.image.load_image', values: { image: assets[1] } },
+        crop: { id: 'crop', type: 'dinkster.image.crop', values: {
+          'set_by.unit': 'pixels', 'set_by.left': 0, 'set_by.top': 0, 'set_by.right': 32, 'set_by.bottom': 18, multiple_of: 1,
+        }, dynamic: { input: { selected: 'image' }, set_by: { selected: 'edges' } } },
         compare: { id: 'compare', type: 'dinkster.image.image_compare', values: {} },
       }, links: {
         wire_a: { id: 'wire_a', from: { node: 'a', port: 'images' }, to: { node: 'compare', port: 'image_a' } },
-        wire_b: { id: 'wire_b', from: { node: 'b', port: 'images' }, to: { node: 'compare', port: 'image_b' } },
-      }, nets: {}, reroutes: {}, nextOrdinal: 4 } },
+        feed: { id: 'feed', from: { node: 'b', port: 'images' }, to: { node: 'crop', port: 'input' } },
+        wire_b: { id: 'wire_b', from: { node: 'crop', port: 'result_kind.result' }, to: { node: 'compare', port: 'image_b' } },
+      }, nets: {}, reroutes: {}, nextOrdinal: 5 } },
       view: { graphs: { g0: { nodes: {
         a: { position: { x: -1000, y: 100 } }, b: { position: { x: -1000, y: 400 } },
+        crop: { position: { x: -1500, y: 400 } },
         compare: { position: { x: 100, y: 100 } },
       } } } },
     } as never, 'Compare selected files')
@@ -89,6 +97,13 @@ test('compares selected files without a run and clears only the side whose input
   }, at)
   await expect.poll(() => pixel(0.3)).toEqual([255, 0, 0, 128])
   await expect.poll(() => pixel(0.7)).toEqual([0, 0, 255, 255])
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    await app.dispatchTo(app.activeTab()!, { command: 'node.setValue', params: {
+      graphId: 'g0', nodeId: 'crop', inputId: 'set_by.right', value: 0,
+    } })
+  })
+  await expect.poll(() => pixel(0.7)).toEqual([0, 255, 0, 255])
   await page.screenshot({ path: testInfo.outputPath('compare-files-without-run.png') })
   expect(await page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.id === 'compare')!.layout.pins
     .filter((pin) => pin.portId === 'image_a' || pin.portId === 'image_b').map((pin) => pin.label).sort())).toEqual(['image a', 'image a', 'image b', 'image b'])
@@ -425,7 +440,7 @@ for (const kind of ['images', 'masks', 'overlay', 'videos', 'reference', 'audio'
       if (kind === 'videos' || kind === 'reference') {
         await editor.getByRole('button', { name: /^Time/ }).click()
         await page.keyboard.press('ControlOrMeta+A')
-        await page.keyboard.type('0.5')
+        await page.keyboard.type('0.53')
         await page.keyboard.press('Enter')
         const colors = () =>
           editor.locator('canvas.node-image-compare').evaluate((el) => {
@@ -436,6 +451,13 @@ for (const kind of ['images', 'masks', 'overlay', 'videos', 'reference', 'audio'
           })
         await expect.poll(colors).toEqual([[255, 0, 0], kind === 'videos' ? [0, 255, 0] : [237, 170, 66]])
         await capture('time')
+        // Moving the node changes the document revision, not the incoming videos.
+        await page.evaluate(async () => {
+          const app = window.__dinksterTest!.app
+          await app.dispatchTo(app.activeTab()!, { command: 'node.move', params: {
+            graphId: 'g0', positions: { compare: { x: 160, y: 80 } },
+          } })
+        })
         await choose('Align by', 'Frame index')
         await expect.poll(colors).toEqual([
           [39, 122, 207],

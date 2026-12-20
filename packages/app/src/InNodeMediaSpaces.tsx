@@ -39,7 +39,7 @@ const number = (value: Json | undefined) => typeof value === 'number' && Number.
 const RECTANGLE = ['x', 'y', 'width', 'height'] as const
 const EDGES = ['left', 'top', 'right', 'bottom'] as const
 
-export function createEditorVideo(props: Pick<MediaSpaceProps, 'source' | 'playback'>, range?: () => { start: number; end: number; unit?: 'seconds' | 'frames' },
+export function createEditorVideo(props: Pick<MediaSpaceProps, 'source' | 'playback'> & { inspectAt?: () => number | `${number}s` }, range?: () => { start: number; end: number; unit?: 'seconds' | 'frames' },
   previewRange?: () => { start: number; end: number } | undefined) {
   const source = createMemo<VideoTransportSource | undefined>(() => {
     const incoming = props.source
@@ -50,6 +50,7 @@ export function createEditorVideo(props: Pick<MediaSpaceProps, 'source' | 'playb
       ...(incoming.media.frames === undefined ? {} : { frames: incoming.media.frames }) }
   })
   const transport = createVideoTransport({ source, playback: () => props.playback, ...(range ? { range } : {}),
+    ...(props.inspectAt && { inspectAt: props.inspectAt }),
     ...(previewRange ? { previewRange } : {}),
     resolvePlayback: (_source, signal) => {
       const resolve = props.source?.resolvePlayback

@@ -3,11 +3,12 @@ import { createEffect, createMemo, createSignal, onCleanup } from 'solid-js'
 import { imageScope, inputImage } from './input-image.js'
 import { useSignal } from './solid-adapter.js'
 import type { PreviewData } from '@dinkster/client'
-import { asNodeId, asPortId, isAssetRefValue, occurrencesForView, occurrenceWalker, parseTypedLiteralWire, supportsOutputRepresentation, type AssetRef, type OccurrencePlace, type WidgetParts } from '@dinkster/core'
-import { representedFileOf } from './media-before-run.js'
+import { occurrencesForView, occurrenceWalker, parseTypedLiteralWire, type OccurrencePlace, type WidgetParts } from '@dinkster/core'
+import { applyMediaEdits, editedMediaUrl, mediaBeforeRun, type MediaBeforeRun, type MediaEdit } from './media-before-run.js'
+import { fileVideoInspection } from './video-preview.js'
 import { viewInstancePath, type AppState, type Tab } from './app-state.js'
 import { liveExactnessFor } from './companion-display.js'
-import { editorInputSource, openEditorPicture, type EditorInputAddress } from './in-node-editor-source.js'
+import { editorInputSource, editorVideoInspection, openEditorPicture, type EditorInputAddress } from './in-node-editor-source.js'
 import { audioPreview } from './audio-preview.js'
 import type { MediaPictureSource } from './InNodeMediaSpaces.js'
 import { decodeRgbImage } from './rgb-image.js'
@@ -15,6 +16,7 @@ import { decodeRgbImage } from './rgb-image.js'
 export const IMAGE_COMPARE_SIDES = ['image_a', 'image_b'] as const
 export type ImageCompareSide = typeof IMAGE_COMPARE_SIDES[number]
 export interface CompareFrame extends PreviewData {
+  readonly edits?: readonly MediaEdit[]
   readonly video?: MediaPictureSource
   readonly audio?: ReturnType<typeof audioPreview>
   readonly mask?: boolean
@@ -23,11 +25,28 @@ export interface CompareFrame extends PreviewData {
 function representedInput(app: AppState, tab: Tab, at: EditorInputAddress) {
   const resolve = app.registryForTab(tab)?.resolve
   if (!resolve) return
-  const walker = occurrenceWalker(tab.store.doc, resolve)
-  const arriving = walker.sourceOf({ ...at, endpoint: { node: asNodeId(at.nodeId), tap: asPortId(at.inputId) } })
-  if (arriving?.kind === 'literal') return arriving
-  const file = arriving?.kind === 'producer' ? representedFileOf(walker, arriving, at) : undefined
-  if (file && supportsOutputRepresentation(file.represents)) return file
+  return mediaBeforeRun(occurrenceWalker(tab.store.doc, resolve), at)
+}
+
+async function fileVideo(app: AppState, tab: Tab, file: MediaBeforeRun, signal: AbortSignal): Promise<MediaPictureSource | undefined> {
+  const backend = app.backendForTab(tab)
+  if (backend.protocol !== 'dinkster') return
+  const { digest } = file.asset
+  await backend.fileFacts.ensure(digest)
+  if (signal.aborted) return
+  const facts = backend.fileFacts.displayRead(digest)
+  if (!facts?.width || !facts.height || !facts.fps) return
+  const media = applyMediaEdits({ ...facts, width: facts.width, height: facts.height,
+    ...(facts.frames === undefined ? {} : { frameCount: facts.frames }) }, file.edits, true)
+  if (typeof media === 'string' || !media.fps) return
+  const count = media.frames?.length ?? facts.frames
+  const duration = media.frames ? media.frames.length / media.fps : facts.duration
+  if (!duration) return
+  const src = editedMediaUrl(backend.connection.assetUrl(digest), media)
+  const fetch = backend.connection.assetTransport
+  const inspection = fileVideoInspection({ width: media.width, height: media.height, fps: media.fps, duration,
+    ...(count === undefined ? {} : { frames: count }) }, { url: src, ...(fetch && { fetch }) })
+  return { src, video: true, media, duration, count, sourceFps: media.fps, inspection }
 }
 
 /** Keep each visible input until its own source changes. A pending read still
@@ -52,6 +71,7 @@ export function createImageCompareFrames(app: AppState, target: () => {
   })
   for (const side of IMAGE_COMPARE_SIDES) {
     let previous: string | undefined
+    let fileVideoKey: string | undefined
     let pendingRevision: number | undefined
     let controller: AbortController | undefined
     onCleanup(() => controller?.abort())
@@ -62,16 +82,18 @@ export function createImageCompareFrames(app: AppState, target: () => {
       const at = context && inputId !== undefined ? { ...context.at, inputId } : undefined
       const tab = context?.tab
       const execution = tab && !covered ? app.executionForTab(tab) : undefined
+      const fallback = tab && at && !covered ? representedInput(app, tab, at) : undefined
       const source = tab && at && execution?.status === 'completed' ? editorInputSource(app, tab, at) : undefined
-      const fallback = tab && at && representedInput(app, tab, at)
-      const key = tab && at && JSON.stringify([tab.id, tab.store.doc.lineage, viewInstancePath(tab),
-        at.graphId, at.instancePath, at.nodeId, inputId, imageScope(connection()!),
-        source?.kind === 'producer' ? [execution?.key, source.query] : null,
-        fallback && (isAssetRefValue(fallback.value) ? fallback : tab.store.revision)])
+      const inputKey = tab && at && JSON.stringify([tab.id, tab.store.doc.lineage, viewInstancePath(tab),
+        at.graphId, at.instancePath, at.nodeId, inputId, imageScope(connection()!), fallback ?? tab.store.revision])
+      if (fileVideoKey !== undefined && inputKey === fileVideoKey) return
+      const key = source?.kind === 'producer' && tab
+        ? JSON.stringify([inputKey, execution?.key, source.query, tab.store.revision]) : inputKey
       if (previous === key && (pendingRevision === undefined || pendingRevision === tab?.store.revision)) return
       // An exact stream already supplies this side. Never read underneath it.
       if (covered && previous === undefined) return
       previous = covered ? undefined : key
+      fileVideoKey = undefined
       controller?.abort()
       pendingRevision = undefined
       const update = (value: readonly CompareFrame[]) => setFrames(old => ({ ...old, [side]: value }))
@@ -80,9 +102,10 @@ export function createImageCompareFrames(app: AppState, target: () => {
       controller = new AbortController()
       const { signal } = controller
       pendingRevision = tab.store.revision
-      void readImageCompareInput(app, tab, at, signal).then(value => {
+      void readImageCompareInput(app, tab, at, signal, fallback).then(value => {
         if (signal.aborted) return
         pendingRevision = undefined
+        if (value[0]?.video && value[0].edits) fileVideoKey = inputKey
         update(value)
       }).catch(() => undefined)
     })
@@ -97,8 +120,14 @@ export function createImageCompareFrames(app: AppState, target: () => {
 }
 
 /** A known wired image can be shown before the comparison node itself runs. */
-export async function readImageCompareInput(app: AppState, tab: Tab, at: EditorInputAddress, signal: AbortSignal): Promise<readonly CompareFrame[]> {
-  let source = editorInputSource(app, tab, at, signal)
+export async function readImageCompareInput(app: AppState, tab: Tab, at: EditorInputAddress, signal: AbortSignal,
+  file = representedInput(app, tab, at)): Promise<readonly CompareFrame[]> {
+  // The edited asset timeline stays valid across runs and unrelated document edits.
+  if (file?.rendition === 'video') {
+    const video = await fileVideo(app, tab, file, signal)
+    if (video) return [{ channel: at.inputId, timestamp: 0, payload: {}, video, edits: file.edits }]
+  }
+  const source = editorInputSource(app, tab, at, signal)
   if (source?.kind === 'producer') {
     const { values, query, current } = source
     const peek = await values.peek(query, { signal })
@@ -108,6 +137,12 @@ export async function readImageCompareInput(app: AppState, tab: Tab, at: EditorI
       return [{ ...frame, audio: audioPreview(values, query, peek.descriptor, peek.renditions) }]
     }
     if (peek.available && peek.descriptor.typeId === 'VIDEO') {
+      const inspection = editorVideoInspection(source, peek)
+      const { width, height, fps, duration, frameCount } = inspection
+      if (inspection.canSelectFrame && width && height && fps && duration) {
+        const media = { width, height, box: { x: 0, y: 0, width, height }, frames: undefined, fps }
+        return [{ ...frame, video: { src: '', video: true, media, inspection, sourceFps: fps, count: frameCount, duration } }]
+      }
       const video = await openEditorPicture(app, tab, at, signal)
       return current() && video && !video.still ? [{ ...frame, video }] : []
     }
@@ -124,34 +159,24 @@ export async function readImageCompareInput(app: AppState, tab: Tab, at: EditorI
         }
       }
     }
-    source = undefined
   }
-  let opaque = false
-  if (source === undefined) {
-    const file = representedInput(app, tab, at)
-    if (file !== undefined) {
-      source = { kind: 'literal', value: file.value }
-      opaque = 'represents' in file && file.represents.rendition === 'decoded-image-rgb'
-    }
-  }
-  if (source?.kind !== 'literal') return []
-  const value = parseTypedLiteralWire(source.value)?.value ?? source.value
+  const value = source?.kind === 'literal' ? parseTypedLiteralWire(source.value)?.value ?? source.value : undefined
   if (Array.isArray(value)) {
     const image = numericImageData(value)
     return image === undefined || signal.aborted ? [] : [{ channel: at.inputId, payload: { image }, timestamp: 0 }]
   }
-  if (!isAssetRefValue(value)) return []
-  const asset = value as unknown as AssetRef
+  if (!file || !['image', 'decoded-image', 'decoded-image-rgb'].includes(file.rendition)) return []
+  const { asset, edits } = file
   const input = inputImage(app, tab, asset.digest)
   if (!asset.mediaType.startsWith('image/') || !input) return []
   const revision = tab.store.revision
   const bytes = await input.load(signal).catch(() => undefined)
   if (signal.aborted || tab.store.revision !== revision || !input.current() || !bytes || bytes.size > 64 * 1024 * 1024) return []
   const payload = bytes.slice(0, bytes.size, asset.mediaType)
-  if (!opaque) return [{ channel: at.inputId, payload, timestamp: 0 }]
+  if (file.rendition !== 'decoded-image-rgb') return [{ channel: at.inputId, payload, timestamp: 0, edits }]
   const image = await decodeRgbImage(payload, signal)
   if (!image || signal.aborted || tab.store.revision !== revision || !input.current()) return []
-  return [{ channel: at.inputId, payload: { image }, timestamp: 0 }]
+  return [{ channel: at.inputId, payload: { image }, timestamp: 0, edits }]
 }
 
 /**
@@ -216,13 +241,21 @@ function numericImageData(value: unknown): ImageData | undefined {
 }
 
 /** A streamed or literal image of a readable size; the caller closes it. */
-export async function frameBitmap(frame: PreviewData): Promise<ImageBitmap | undefined> {
+export async function frameBitmap(frame: CompareFrame): Promise<ImageBitmap | undefined> {
   const payload = frame.payload
   const source = payload instanceof Blob ? payload : payload instanceof ArrayBuffer ? new Blob([payload])
     : payload['image'] instanceof ImageData ? payload['image'] : undefined
   if (source === undefined || source instanceof Blob && source.size > 64 * 1024 * 1024) return undefined
   const image = await createImageBitmap(source).catch(() => undefined)
   if (image === undefined) return undefined
+  if (frame.edits?.length) {
+    try {
+      const media = applyMediaEdits(image, frame.edits, false)
+      if (typeof media === 'string' || media.width > 4096 || media.height > 4096) return
+      const { x, y, width, height } = media.box
+      return await createImageBitmap(image, x, y, width, height).catch(() => undefined)
+    } finally { image.close() }
+  }
   if (image.width < 1 || image.height < 1 || image.width > 4096 || image.height > 4096) { image.close(); return undefined }
   return image
 }
