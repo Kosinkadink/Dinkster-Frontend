@@ -7,7 +7,6 @@
 import { createEffect, createSignal, For, onCleanup, onMount, Show } from 'solid-js'
 import type { LucideIcon } from 'lucide-solid'
 import { ProductMenu, ProductResizeHandle, ProductScrollbar, ProductSegmented, type ProductMenuItem } from '@dinkster/ui'
-import ChevronDown from 'lucide-solid/icons/chevron-down'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
 import Cloud from 'lucide-solid/icons/cloud'
 import Folder from 'lucide-solid/icons/folder'
@@ -96,9 +95,9 @@ export interface AssetPlace {
  * A path too long for the space folds: the folders between become one "..."
  * word that goes up one folder, and when the place's word still does not fit
  * whole it joins the "..." too. Only the open folder is ever cut.
- * The arrow after them opens the place menu: "All" first, then every place
- * with the open one checked, then Storage. Choosing the open place again
- * returns to its top folder.
+ * The current folder's icon, word and arrow open the place menu: "All"
+ * first, then every place with the open one checked, then Storage.
+ * Choosing the open place again returns to its top folder.
  */
 export function AssetPlaceMenu(props: {
   readonly places: readonly AssetPlace[]
@@ -168,8 +167,7 @@ export function AssetPlaceMenu(props: {
   const up = () => <><ProductButton class="asset-place-name asset-place-word" variant="ghost" size="compact" data-testid="asset-place-up" aria-label={message('assets.place.up')}
     onClick={() => props.onFolder(words().at(-2)!.path)}>...</ProductButton><Icon icon={ChevronRight} /></>
   return <div ref={element} class="asset-place" data-tooltip-label={cut() ? words().map((entry) => entry.label).join(' > ') : undefined}>
-    <Show when={props.placeIcon !== false ? current() : undefined} keyed>{(place) => <Icon icon={icon(place)} />}</Show>
-    <Show when={words().length > 1} fallback={<span class="asset-place-name" data-open="">{words()[0]!.label}</span>}>
+    <Show when={words().length > 1}>
       <Show when={folded() < 2} fallback={up()}>
         {word(words()[0]!)}
         <Icon icon={ChevronRight} />
@@ -177,9 +175,11 @@ export function AssetPlaceMenu(props: {
           {up()}
         </Show>
       </Show>
-      <span class="asset-place-name" data-open="">{words().at(-1)!.label}</span>
     </Show>
-    <ProductMenu label={message('assets.place.label')} icon={ChevronDown} iconOnly fill="quiet" items={[
+    <ProductMenu label={message('assets.place.label')}
+      {...(props.placeIcon !== false && current() ? { icon: icon(current()!) } : {})}
+      labelContent={<span class="asset-place-name" data-open="">{words().at(-1)!.label}</span>}
+      fill="quiet" items={[
       ...props.places.map((place) => ({
         label: place.label,
         icon: icon(place),
