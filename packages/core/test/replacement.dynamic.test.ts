@@ -187,6 +187,37 @@ function withChoices(slotVariants: Readonly<Record<string, string>>): Replacemen
 
 describe('wire-28 dynamic replacement targets', () => {
 
+  it.each([true, false])('matches a type choice without copying its pick as a literal (literal=%s)', (literal) => {
+    const migration: ReplacementRule = { from: 'fixture.choice', cases: [{
+      to: 'fixture.integer', when: { kind: 'valueEquals', input: 'source', value: 'number' },
+      inputs: { amount: { kind: 'copy', input: 'source' } },
+    }] }
+    const schemas = parseDinksterNodes({ dinkster: { version: 'test', schemaWire: 2 }, nodes: {
+      'fixture.integer': { body: [{ kind: 'input', id: 'amount', type: concrete('INT') }], replacements: [migration] },
+      'fixture.source': { body: [{ kind: 'output', id: 'value', type: concrete('INT') }] },
+    } }).schemas
+    const before: WorkflowDocument = { ...sourceDocument(), graphs: { g0: graph({ id: 'g0', nodes: {
+      old: { id: asNodeId('old'), type: 'fixture.choice', values: literal ? { source: 17 } : {}, dynamic: { source: { selected: 'number' } } },
+      producer: { id: asNodeId('producer'), type: 'fixture.source', values: {} },
+    }, links: literal ? {} : {
+      media: { id: asLinkId('media'), from: { node: asNodeId('producer'), port: asPortId('value') }, to: { node: asNodeId('old'), port: asPortId('source') } },
+    } }) } }
+    const resolve = (type: string) => schemas.get(type)
+    const planned = planReplacement(before, 'g0', 'old', migration, resolve)
+    expect(planned.plan, JSON.stringify(planned.diagnostics)).toBeDefined()
+    const store = new DocumentStore(before, coreCommandRegistry(), 200, undefined,
+      () => ({ kind: 'initial', schemaResolverFor: () => resolve }))
+    expect(store.dispatch({ command: 'node.replace', params: { plan: planned.plan! } as unknown as Json }).ok).toBe(true)
+    expect(store.doc.graphs.g0!.nodes.old).toMatchObject({ type: 'fixture.integer', values: literal ? { amount: 17 } : {} })
+    if (!literal) {
+      expect(store.doc.graphs.g0!.nodes.old!.values).toEqual({})
+      expect(store.doc.graphs.g0!.links.media!.to).toEqual({ node: 'old', port: 'amount' })
+    }
+    expect(loadDocument(JSON.parse(JSON.stringify(store.doc))).document).toEqual(store.doc)
+    expect(store.undo()).toBe(true)
+    expect(store.doc).toEqual(before)
+  })
+
   it('migrates a new choice while retaining a declared historical selector', () => {
     const type = 'fixture.edit'
     const migration: ReplacementRule = { from: type, migration: { historicalInputs: ['operation', 'oldSize'] }, cases: [{

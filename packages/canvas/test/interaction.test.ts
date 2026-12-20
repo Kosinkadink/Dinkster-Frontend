@@ -6206,7 +6206,7 @@ describe('group resizing', () => {
     scene.groups = [{ id: 'g', title: 'Group', x: -20, y: -20, width: 500, height: 300 }]
     const harness = interactionHarness(scene)
 
-    harness.fire('pointerdown', -20, -20)
+    harness.fire('pointerdown', -21, -21)
     harness.fire('pointermove', -37.5, -21.25)
     harness.fire('pointermove', 1000, 1000)
     harness.fire('pointerup', 1000, 1000)

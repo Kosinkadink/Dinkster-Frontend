@@ -50,7 +50,7 @@ export function rowMotionKey(row: LayoutRow): string {
   }
 }
 
-/** Values and ordinary reflow are immediate; only disclosure changes morph. */
+/** Values and ordinary node reflow are immediate; disclosure changes morph. */
 export function foldChanged(from: NodeLayout, to: NodeLayout): boolean {
   const state = (layout: NodeLayout) => JSON.stringify([
     layout.minimized === true,
@@ -152,7 +152,10 @@ export function foldForPaint(from: NodeLayout, to: NodeLayout, elapsed: number, 
   const pins = [...to.pins, ...from.pins.filter((pin) => !newPins.has(pinKey(pin)))].map((pin) => {
     const before = oldPins.get(pinKey(pin))
     const after = newPins.get(pinKey(pin))
-    const projected = { ...pin, y: mix(before?.y ?? pin.y, after?.y ?? pin.y) }
+    const projected = { ...pin, y: mix(before?.y ?? pin.y, after?.y ?? pin.y),
+      ...(pin.x === undefined ? {} : { x: mix(before?.x ?? pin.x, after?.x ?? pin.x) }),
+      ...(pin.innerX === undefined ? {} : { innerX: mix(before?.innerX ?? pin.innerX, after?.innerX ?? pin.innerX) }),
+    }
     pinOpacity.set(projected, opacity(before !== undefined && pinVisible(before, from),
       after !== undefined && pinVisible(after, to), before && initial?.pinOpacity.get(before)))
     return projected

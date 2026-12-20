@@ -276,12 +276,16 @@ is preserved, while ancestor instances retain their own suffixes and consume
 the migrated definition prefix. Stale binding identities and unsupported
 nested source state fail explicitly.
 
-Explicit `copy` mappings in marked same-type migrations retain stored static
-and family-member literals even when the target input has no widget. Widget
-presentation does not determine whether a native input can store a value;
-controller modes still require a controller-capable target widget. Ordinary
-cross-type replacements retain their warning-and-drop behavior for non-widget
-literals.
+Explicit `copy` mappings retain stored static and family-member literals even
+when the target input has no widget or the replacement changes node type.
+Widget presentation does not determine whether a native input can store a value;
+controller modes still require a controller-capable target widget. TypeChoice
+predicates match the selected variant, while copies move only stored literals
+and connections, never the variant name. Generic destinations retain the source
+runtime type with a typed literal; an unrecoverable type refuses replacement
+and leaves the original node unchanged. Saved-workflow execution reports the
+localized instruction to review a refused replacement in the editor; detailed
+planning diagnostics remain available through the replacement scanner.
 
 In native graphs, numeric widgets on an `INT | FLOAT` input submit a `FLOAT` typed literal,
 including stored, promoted and default values. The backend must advertise

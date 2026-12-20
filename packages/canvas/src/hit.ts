@@ -167,7 +167,7 @@ export type Hit =
     }
   | { readonly kind: 'netStub'; readonly stub: SceneNetStub }
   /** A group's title band: drag handle + menu surface. */
-  | { readonly kind: 'group-header'; readonly group: SceneGroup }
+  | { readonly kind: 'group-header'; readonly group: SceneGroup; readonly fold?: true }
   /** One of a group's four invisible corner resize targets. */
   | { readonly kind: 'group-resize'; readonly group: SceneGroup; readonly handle: ResizeHandle }
   /**
@@ -614,6 +614,11 @@ export function hitTestGroup(
     if (frameContentOccludedAt(scene, g.source?.frameId, wx, wy)) continue
     const right = g.x + g.width
     const bottom = g.y + g.height
+    // The visible fold control wins where the screen-sized resize corner overlaps it.
+    if (resizeEnabled && wx >= g.x && wx <= Math.min(right, g.x + GROUP_HEADER_HEIGHT) &&
+      wy >= g.y && wy <= Math.min(bottom, g.y + GROUP_HEADER_HEIGHT)) {
+      return { kind: 'group-header', group: g, fold: true }
+    }
     let handle: ResizeHandle | undefined
     if (Math.abs(wx - g.x) <= corner && Math.abs(wy - g.y) <= corner) handle = 'nw'
     else if (Math.abs(wx - right) <= corner && Math.abs(wy - g.y) <= corner) handle = 'ne'

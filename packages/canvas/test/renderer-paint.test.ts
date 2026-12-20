@@ -182,6 +182,53 @@ function mutableCanvas(ctx: CanvasRenderingContext2D, clientWidth: number, clien
 const measure: TextMeasurer = (text) => text.length * 6
 const widgetMeasure: WidgetMeasure = Object.assign(() => ({ viewId: 'core.line', rows: 1 }), { representations: builtInWidgetLooks })
 
+it('open wall sockets preserve required and optional semantics on both faces without changing Repeat controls', () => {
+  const type = { kind: 'concrete' as const, name: 'INT' }
+  const schema: NodeSchema = { type: 'Sockets', displayName: 'Sockets', category: 'test', source: 'v3', isOutputNode: false,
+    body: [
+      { kind: 'input', id: 'required', type, optional: false },
+      { kind: 'input', id: 'optional', type, optional: true },
+      { kind: 'output', id: 'guaranteed', type },
+      { kind: 'output', id: 'maybe', type, optional: true },
+    ] }
+  const document = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'wall-sockets', root: 'root', graphs: {
+    root: { id: 'root', name: 'Root', nextOrdinal: 1, links: {}, nets: {}, reroutes: {}, nodes: {
+      frame: { id: 'frame', type: '#body', values: { $times: 3 }, region: { kind: 'repeat', countPort: '$times',
+        outputRoles: { guaranteed: { kind: 'last' }, maybe: { kind: 'last' } } } },
+    } },
+    body: { id: 'body', name: 'Body', nextOrdinal: 1, links: {}, nets: {}, reroutes: {},
+      nodes: { inner: { id: 'inner', type: 'Sockets', values: {} } },
+      boundary: { body: [
+        { kind: 'input', id: 'required', binds: { kind: 'port', node: 'inner', port: 'required' } },
+        { kind: 'input', id: 'optional', binds: { kind: 'port', node: 'inner', port: 'optional' } },
+        { kind: 'output', id: 'guaranteed', binds: { kind: 'port', node: 'inner', port: 'guaranteed' } },
+        { kind: 'output', id: 'maybe', binds: { kind: 'port', node: 'inner', port: 'maybe' } },
+      ] } },
+  }, view: { graphs: { root: { nodes: { frame: { position: { x: 100, y: 100 }, frame: { open: true } } } },
+    body: { nodes: { inner: { position: { x: 40, y: 40 } } } } } } }).document!
+  const scene = buildScene({ document, graphId: 'root', resolve: documentResolver(document, () => schema), tokens: defaultTokens, measure, widgetMeasure })
+  const frame = scene.nodes.find((node) => node.id === 'frame')!
+  const { ctx, calls } = recordingCtx()
+  const renderer = new CanvasRenderer(fakeCanvas(ctx), defaultTokens)
+  try {
+    renderer.setScene(scene)
+    renderer.setOverlay({ hoveredNode: frame.id })
+    renderer.renderNow()
+    const holeRadius = Math.max(canvasPaintTokens.pin.optionalMinRadius,
+      defaultTokens.pinRadius * canvasPaintTokens.pin.optionalRadiusRatio)
+    for (const pin of frame.layout.pins.filter((pin) => !pin.ghost)) {
+      const hollow = pin.portId === 'optional' || pin.portId === 'maybe' || pin.portId === '$times'
+      const xs = [pin.x ?? (pin.direction === 'in' ? 0 : frame.layout.width),
+        ...(pin.innerX === undefined ? [] : [pin.innerX])]
+      for (const x of xs) {
+        const arcs = calls.filter((call) => call.method === 'arc' && call.args[0] === frame.x + x && call.args[1] === frame.y + pin.y)
+        expect(arcs.some((call) => call.args[2] === defaultTokens.pinRadius), pin.portId).toBe(true)
+        expect(arcs.some((call) => call.args[2] === holeRadius), pin.portId).toBe(hollow)
+      }
+    }
+  } finally { renderer.dispose() }
+})
+
 it('keeps nested gesture coordinates through late scenes without changing accepted input', () => {
   const schema: NodeSchema = { type: 'Amount', displayName: 'Amount', category: 'test', source: 'v3', isOutputNode: false,
     body: [{ kind: 'input', id: 'amount', type: { kind: 'concrete', name: 'INT' }, optional: false,
@@ -561,6 +608,98 @@ it.each(['plain', 'repeat', 'carried', 'fan-out'])('keeps walls fixed during nod
       }
     } finally { renderer.dispose() }
   }
+})
+
+it('settles automatic frame bounds and both wall-wire anchors without delaying the dragged child or adding undo', () => {
+  const type = { kind: 'concrete' as const, name: 'INT' }
+  const schema: NodeSchema = { type: 'Pass', displayName: 'Pass', category: 'test', source: 'v3', isOutputNode: false,
+    body: [{ kind: 'input', id: 'in', type, optional: true }, { kind: 'output', id: 'out', type }] }
+  const document = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'frame-settle', root: 'root', graphs: {
+    root: { id: 'root', name: 'Root', nextOrdinal: 1, nodes: {
+      frame: { id: 'frame', type: '#body', values: {} }, source: { id: 'source', type: 'Pass', values: {} },
+      sink: { id: 'sink', type: 'Pass', values: {} },
+    }, links: {
+      incoming: { id: 'incoming', from: { node: 'source', port: 'out' }, to: { node: 'frame', port: 'input' } },
+      outgoing: { id: 'outgoing', from: { node: 'frame', port: 'output' }, to: { node: 'sink', port: 'in' } },
+    }, nets: {}, reroutes: {} },
+    body: { id: 'body', name: 'Body', nextOrdinal: 1, nodes: { inner: { id: 'inner', type: 'Pass', values: {} } },
+      links: {}, nets: {}, reroutes: {}, boundary: { body: [
+        { kind: 'input', id: 'input', binds: { kind: 'port', node: 'inner', port: 'in' } },
+        { kind: 'output', id: 'output', binds: { kind: 'port', node: 'inner', port: 'out' } },
+      ] } },
+  }, view: { graphs: { root: { nodes: {
+    frame: { position: { x: 400, y: 200 }, frame: { open: true } },
+    source: { position: { x: 50, y: 100 } }, sink: { position: { x: 1200, y: 100 } },
+  } }, body: { nodes: { inner: { position: { x: 80, y: 70 } } } } } } }).document!
+  const project = (document: WorkflowDocument) => buildScene({ document, graphId: 'root',
+    resolve: documentResolver(document, () => schema), tokens: defaultTokens, measure, widgetMeasure })
+  let now = 1000
+  vi.spyOn(performance, 'now').mockImplementation(() => now)
+  const { ctx, calls } = recordingCtx()
+  const renderer = new CanvasRenderer(fakeCanvas(ctx), defaultTokens)
+  try {
+    const original = project(document)
+    for (const [dx, dy] of [[430, 170], [-230, -140]] as const) {
+      const store = new DocumentStore(document, coreCommandRegistry())
+      renderer.setScene(original)
+      const frame = renderer.getScene().nodes.find((node) => node.id === 'frame')!
+      const child = original.nodes.find((node) => node.source?.nodeId === 'inner')!
+      renderer.setOverlay({ dragOffsets: new Map([[child.id, { dx, dy }]]) })
+      expect(renderer.nodeForPaint(child)).toMatchObject({ x: child.x + dx, y: child.y + dy })
+      const release = renderer.retainGesturePresentation()
+      expect(store.dispatch(commandForScene(original, { command: 'node.move', params: {
+        graphId: 'root', positions: { [child.id]: { x: child.x + dx, y: child.y + dy } },
+      } }, document)).ok).toBe(true)
+      const target = project(store.doc)
+      renderer.setScene(target, true)
+      release()
+      const settled = renderer.getScene().nodes.find((node) => node.id === 'frame')!
+      const snapshot = structuredClone(store.doc)
+      expect(renderer.nodeForPaint(settled).layout.width).toBe(frame.layout.width)
+      now += canvasPaintTokens.motion.fold / 2
+      calls.length = 0
+      renderer.renderNow()
+      const shown = renderer.nodeForPaint(settled)
+      expect(shown.layout.width).toBeGreaterThan(frame.layout.width)
+      expect(shown.layout.width).toBeLessThan(settled.layout.width)
+      expect(renderer.nodeForPaint(renderer.getScene().nodes.find((node) => node.id === child.id)!))
+        .toMatchObject({ x: child.x + dx, y: child.y + dy })
+      const curves = calls.flatMap((call, index) => call.method === 'bezierCurveTo' ? [{ start: calls[index - 1]!, end: call }] : [])
+      for (const link of target.links) {
+        const internal = link.source?.frameId === 'frame'
+        const end = internal ? link.from : link.to
+        const entering = end.kind === 'port' && end.node === 'frame'
+        const pin = shown.layout.pins.find((pin) => pin.direction === (entering ? 'in' : 'out'))!
+        const x = shown.x + ((internal ? pin.innerX : pin.x) ?? (entering ? 0 : shown.layout.width))
+        const y = shown.y + pin.y
+        const wallAtStart = internal === entering
+        expect(curves.filter(({ start }) => start.method === 'moveTo')
+          .map(({ start, end }) => [start.args[0], start.args[1], end.args[4], end.args[5]]), link.id).toContainEqual([
+          expect.closeTo(wallAtStart ? x : link.x1, 7), expect.closeTo(wallAtStart ? y : link.y1, 7),
+          expect.closeTo(wallAtStart ? link.x2 : x, 7), expect.closeTo(wallAtStart ? link.y2 : y, 7),
+        ])
+      }
+      const committedPin = settled.layout.pins.find((pin) => pin.direction === 'out')!
+      expect(hitTestPin(renderer.getScene(), settled.x + (committedPin.x ?? settled.layout.width), settled.y + committedPin.y))
+        .toMatchObject({ node: { id: 'frame' }, pin: { portId: 'output' } })
+      const oldPin = frame.layout.pins.find((pin) => pin.direction === 'out')!
+      expect(hitTestPin(renderer.getScene(), frame.x + (oldPin.x ?? frame.layout.width), frame.y + oldPin.y)?.node.id).not.toBe('frame')
+      const halfway = { x: shown.x, y: shown.y, width: shown.layout.width }
+      renderer.setScene(original, true)
+      expect(renderer.nodeForPaint(renderer.getScene().nodes.find((node) => node.id === 'frame')!))
+        .toMatchObject({ x: halfway.x, y: halfway.y, layout: { width: halfway.width } })
+      renderer.setReducedMotion(true)
+      expect(renderer.nodeForPaint(renderer.getScene().nodes.find((node) => node.id === 'frame')!)).toEqual(frame)
+      renderer.setScene(target, true)
+      expect(renderer.nodeForPaint(renderer.getScene().nodes.find((node) => node.id === 'frame')!)).toEqual(settled)
+      renderer.setReducedMotion(false)
+      expect(store.doc).toEqual(snapshot)
+      expect(store.undo()).toBe(true)
+      expect(store.doc.view).toEqual(document.view)
+      expect(store.undo()).toBe(false)
+      now += 1000
+    }
+  } finally { renderer.dispose(); vi.restoreAllMocks() }
 })
 
 it.each([true, false])('lets opened frames shrink around folded previews and grows them when previews open (declared: %s)', (declared) => {

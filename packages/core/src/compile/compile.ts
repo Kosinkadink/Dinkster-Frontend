@@ -92,10 +92,9 @@ import {
 import { solveElaboratedNodeTypes, solveGraphTypes, type SolveResult } from '../schema/solve.js'
 import { constructsOf } from '../schema/body.js'
 import { boundaryOutputCandidates, innerConstructAddress, matchBoundaryItem, outerConstructAddress, projectConstructs, projectEditableOptions } from './crossing.js'
-import { assetTypeId, inputsOf, outputsOf, canonicalTypeIdOf, declaredWidgetLooksOnly, effectiveAbsentPolicy, isAssetRefDestinationTypeId, isAssetSourceTypeId, listTypeId, parseListTypeId, resolveWidgetRepresentation, scopeRowsOf, typeExprFromTypeId, type InputSpec, selectedMember, type NodeSchema, type NodeSelectorSpec, type TypeExpr, type WidgetSpec } from '../schema/model.js'
-import { effectiveWidgetDefault, isAssetRefValue, sentSpecOf, sentWhenUnset } from '../schema/widget-defaults.js'
+import { inputsOf, outputsOf, canonicalTypeIdOf, declaredWidgetLooksOnly, effectiveAbsentPolicy, isAssetRefDestinationTypeId, isAssetSourceTypeId, resolveWidgetRepresentation, scopeRowsOf, typeExprFromTypeId, type InputSpec, selectedMember, type NodeSchema, type NodeSelectorSpec, type TypeExpr, type WidgetSpec } from '../schema/model.js'
+import { assetSourceTypeOf, effectiveWidgetDefault, sentSpecOf, sentWhenUnset } from '../schema/widget-defaults.js'
 import { isCanonicalUnsafeInteger } from '../schema/numeric-step.js'
-import { widgetValueOf } from '../schema/widget-value.js'
 import {
   decimalIntegerWire,
   DINKSTER_GRAPH_FEATURE_ABSENT_INPUT,
@@ -2589,46 +2588,6 @@ function compileImpl(
   // -- Pass 2: values -> overrides -> links (connections beat values) --------
 
   /**
-   * The runtime type of a widget-held literal when it DIFFERS from the
-   * input's declared type. Asset-source references stored by an ASSET widget
-   * or an IMAGE/AUDIO capture editor on a concrete
-   * NON-asset-reference input have runtime type asset<T> (one ref: decode
-   * arm, incl. asset<list<T>> onto a list<T> input) or list<asset<T>> (N
-   * refs: merge arm onto scalar T, lift arm onto list<T>), never the
-   * declared type. Undefined everywhere else: asset-REFERENCE destinations
-   * (bare ASSET, asset<...>, lists of either) receive refs AS-IS per
-   * the joint pins - stamping there would route a valid plain delivery into
-   * the coercion planner, which has no asset-to-asset vocabulary; other
-   * widgets and non-ref-shaped values pass through untouched. No scalar-T
-   * ASSET binding is schema-expressible today (backend AssetWidget binding
-   * policy, 72c0719) - this keeps lowering correct for fixtures and for
-   * the ledgered relaxation, with the server planner enforcing anyway.
-   */
-  const assetSourceTypeOf = (input: ElaboratedInput, value: Json): string | undefined => {
-    const type = input.spec.type
-    // A stored file on an IMAGE or AUDIO input decodes only as that media.
-    const media = type.kind !== 'concrete' ? undefined : type.name === 'IMAGE' ? 'image/' : type.name === 'AUDIO' ? 'audio/' : undefined
-    const mediaSource = media !== undefined && isAssetRefValue(value) ? value.mediaType.startsWith(media) : undefined
-    if (mediaSource === false) return undefined
-    if (widgetValueOf(input.spec.widget) !== 'file' && mediaSource !== true) return undefined
-    // An input declared as the editor's own kind already receives that kind.
-    if (type.kind === 'concrete' && type.name === input.spec.widget?.widgetType) return undefined
-    if (input.spec.widget?.selection === true && input.spec.type.kind === 'union') {
-      if (typeof value === 'string') return 'COMBO'
-      if (isAssetRefValue(value)) return 'ASSET'
-      return undefined
-    }
-    const dstTypeId = canonicalTypeIdOf(input.spec.type)
-    if (dstTypeId === undefined || isAssetRefDestinationTypeId(dstTypeId)) return undefined
-    if (isAssetRefValue(value)) return assetTypeId(dstTypeId)
-    if (!Array.isArray(value) || value.length === 0 || !value.every(isAssetRefValue)) return undefined
-    // N refs: merge arm on a scalar destination (list<asset<T>>), lift arm
-    // on a list<T> destination (list<asset<T>> with T = the list element).
-    const element = parseListTypeId(dstTypeId)
-    return listTypeId(assetTypeId(element ?? dstTypeId))
-  }
-
-  /**
    * A generic input's literal uses the type established by its connections.
    * Stamp it so the engine does not have to infer a type from its value,
    * including empty lists that carry no element-type evidence.
@@ -2686,7 +2645,7 @@ function compileImpl(
       sink.push(diag('error', 'compile', 'compile.value.decimalIntUnsupported', `${fn.node.type}.${input.spec.id}: engine cannot preserve this large integer`, { anchor: { occurrence: fn.occ, port: { node: fn.occ.node, port: input.address.port } as PortRef } }))
       return undefined
     }
-    const sourceType = assetSourceTypeOf(input, value) ?? boundLiteralTypeOf(fn, input, value)
+    const sourceType = assetSourceTypeOf(input.spec, value) ?? boundLiteralTypeOf(fn, input, value)
     if (sourceType === undefined) return value
     if (emitTypedLiterals) return typedLiteralWire(sourceType, value) as Json
     sink.push(diag('error', 'compile', 'compile.value.assetSourceUnsupported', `${fn.node.type}.${input.spec.id}: engine cannot preserve the asset source type`, { anchor: { occurrence: fn.occ, port: { node: fn.occ.node, port: input.address.port } as PortRef } }))
@@ -2840,10 +2799,10 @@ function compileImpl(
       if (decimalInteger !== undefined) return { value: bindSeed(decimalInteger), typeId: 'INT' }
       const stamped = parseTypedLiteralWire(staged)
       if (stamped !== undefined) return { value: bindSeed(stamped.value), typeId: stamped.type }
-      return { value: bindSeed(staged), typeId: assetSourceTypeOf(input.input, staged) ?? typeId }
+      return { value: bindSeed(staged), typeId: assetSourceTypeOf(input.input.spec, staged) ?? typeId }
     }
     const stored = (occCtxByPath.get(pathKey(sourcePath))?.values.get(node.id) ?? node.values)[valueKeyOf(input.input)]
-    if (stored !== undefined) return { value: bindSeed(stored), typeId: assetSourceTypeOf(input.input, stored) ?? typeId }
+    if (stored !== undefined) return { value: bindSeed(stored), typeId: assetSourceTypeOf(input.input.spec, stored) ?? typeId }
     // Schema default, then the widget kind's intrinsic value - a tapped INT
     // widget showing 0 taps as 0; only kinds with no intrinsic value (ASSET,
     // remote COMBO, ...) leave the tap valueless.
@@ -2863,7 +2822,7 @@ function compileImpl(
       anchor: { occurrence: { instancePath: path, node: nodeId }, port: { node: nodeId, port: input.input.address.port as PortRef['port'] } },
       ref: { graphId: defId, nodeId, valueKey: valueKeyOf(input.input), direction: 'input' },
     }
-    return { value: bindSeed(fallback), typeId: assetSourceTypeOf(input.input, fallback) ?? typeId, ...(passedAutomatic !== undefined ? { passedAutomatic } : {}) }
+    return { value: bindSeed(fallback), typeId: assetSourceTypeOf(input.input.spec, fallback) ?? typeId, ...(passedAutomatic !== undefined ? { passedAutomatic } : {}) }
   }
 
   for (const region of regions.values()) {
