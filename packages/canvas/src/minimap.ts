@@ -18,6 +18,7 @@
 import type { NodeRunState } from '@dinkster/core'
 import type { Viewport } from './renderer.js'
 import { linkControlOffset } from './hit.js'
+import { wireSegments, type WireStyle } from './wire-route.js'
 import { canvasPaintTokens, typeColor, type DesignTokens } from './tokens.js'
 import { wheelZoomScale } from './zoom.js'
 import { paintIconNodes, type IconNode } from './icons.js'
@@ -85,8 +86,9 @@ export interface MinimapInput {
   readonly visibility?: {
     readonly groups?: boolean
   }
-  /** Wires drawn underneath nodes, as the main canvas's curves. */
+  /** Wires drawn underneath nodes, in the main canvas's chosen style. */
   readonly links?: readonly MinimapLink[]
+  readonly wireStyle?: WireStyle
   /**
    * Wires in their type colors and nodes with a title line; false draws
    * every wire in one grey and no title lines.
@@ -302,7 +304,12 @@ export function drawMinimapGraph(ctx: CanvasRenderingContext2D | OffscreenCanvas
       const x2 = px(link.to.x)
       const y2 = py(link.to.y)
       ctx.moveTo(x1, y1)
-      if (curved) {
+      if (input.wireStyle !== undefined && input.wireStyle !== 'curves') {
+        for (const { to, controls } of wireSegments(link.from.x, link.from.y, link.to.x, link.to.y, input.wireStyle)) {
+          if (controls === undefined) ctx.lineTo(px(to[0]), py(to[1]))
+          else ctx.bezierCurveTo(px(controls[0][0]), py(controls[0][1]), px(controls[1][0]), py(controls[1][1]), px(to[0]), py(to[1]))
+        }
+      } else if (curved) {
         // The main canvas's curve, scaled: the same bend at overview size.
         const dx = linkControlOffset(link.from.x, link.to.x) * tf.scale
         ctx.bezierCurveTo(x1 + dx, y1, x2 - dx, y2, x2, y2)

@@ -25,6 +25,7 @@ import {
   type MinimapTransform,
   type Scene,
   type Viewport,
+  type WireStyle,
 } from "@dinkster/canvas";
 import type { NodeProgress } from "@dinkster/core";
 import type { SettingsRegistry } from "./settings.js";
@@ -45,6 +46,7 @@ export function minimapSceneInput(
   | "renderErrorState"
   | "visibility"
   | "links"
+  | "wireStyle"
   | "linkColors"
   | "reroutes"
 > {
@@ -82,6 +84,7 @@ export function minimapSceneInput(
           }))
       : [],
     linkColors: settings.get<boolean>("canvas.minimap.nodes"),
+    wireStyle: settings.get<WireStyle>("canvas.wireStyle"),
     reroutes: settings.get<boolean>("canvas.minimap.noodles")
       ? sc.reroutes.map((r) => ({ x: r.x, y: r.y }))
       : [],

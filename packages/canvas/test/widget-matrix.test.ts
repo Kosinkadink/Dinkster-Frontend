@@ -47,6 +47,7 @@ function controllerFor(scene: Scene, activate: (hit: unknown, x: number, y: numb
   const controller = new InteractionController(canvas, {
     getScene: () => scene, toWorld: (x: number, y: number) => ({ x, y }), getViewport: () => ({ x: 0, y: 0, scale: 1 }),
     getDetailLevel: () => 'controls',
+    getWireStyle: () => 'curves',
     cancelViewportAnimation: () => undefined,
     setViewportGesture: () => undefined,
     getOverlay: () => ({}), setOverlay: () => {}, onSceneReplaced: () => () => {}, getBadges: () => ({}),
