@@ -2035,6 +2035,41 @@ describe('drop target paint for a held wire', () => {
 
 describe('link midpoint affordance', () => {
 
+  it.each([
+    ['straight', 300, 130, 210, 151],
+    ['linear', 210, 100 + 200 * 95 / 370, 300, 130],
+    ['soft-elbows', 260, 142, 300, 130],
+  ] as const)('keeps %s wires, picking and drag previews on the chosen route', (style, x, y, missX, missY) => {
+    const link = typedLensLink('wire', 'INT', 100, 100, 500, 300)
+    const scene = emptyScene({ links: [link] })
+    expect(hitTestLink(scene, x, y, false, 1, style)?.id).toBe(link.id)
+    expect(hitTestLink(scene, missX, missY, false, 1, style)).toBeUndefined()
+    const painted = paintWith(scene, (renderer) => renderer.setWireStyle(style))
+    const previewed = paintWith(emptyScene(), (renderer) => {
+      renderer.setWireStyle(style)
+      renderer.setOverlay({ ghostLink: { x1: 100, y1: 100, x2: 500, y2: 300, typeName: 'INT' } })
+    })
+    const paths = (calls: PaintCall[]) => calls.filter((call) => ['moveTo', 'lineTo', 'bezierCurveTo'].includes(call.method))
+      .map((call) => [call.method, ...call.args])
+    expect(paths(previewed)).toEqual(paths(painted))
+    // Sample what was actually painted, including rounded turns. Picking
+    // must follow every span, not only the endpoint and midpoint handles.
+    let from = [100, 100]
+    for (const [method, ...args] of paths(painted)) {
+      if (method === 'moveTo') { from = args as number[]; continue }
+      const values = args as number[]
+      const end = values.slice(-2)
+      for (const t of [0.2, 0.5, 0.8]) {
+        const point = (axis: number) => method === 'lineTo'
+          ? from[axis]! + t * (end[axis]! - from[axis]!)
+          : (1 - t) ** 3 * from[axis]! + 3 * (1 - t) ** 2 * t * values[axis]! +
+            3 * (1 - t) * t ** 2 * values[axis + 2]! + t ** 3 * end[axis]!
+        expect(hitTestLink(scene, point(0), point(1), false, 1, style)?.id).toBe(link.id)
+      }
+      from = end
+    }
+  })
+
   it('paints no midpoint dot on a net delivery noodle, only its name label', () => {
     const scene = emptyScene({
       links: [{

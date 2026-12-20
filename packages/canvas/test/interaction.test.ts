@@ -65,6 +65,7 @@ function interactionHarness(
     toWorld: (x: number, y: number) => ({ x: x / viewportScale + viewportOffset.x, y: y / viewportScale + viewportOffset.y }),
     getViewport: () => ({ x: -viewportOffset.x * viewportScale, y: -viewportOffset.y * viewportScale, scale: viewportScale }),
     getDetailLevel: () => viewportScale < 0.5 ? 'overview' : viewportScale < 0.75 ? 'content' : 'controls',
+    getWireStyle: () => 'curves',
     setViewport: vi.fn(),
     cancelViewportAnimation: () => undefined,
     setViewportGesture: () => undefined,
