@@ -2676,11 +2676,28 @@ it.each([false, true])(
 );
 
 it("keeps outputs hidden for one project only, across page loads", async () => {
+  const base = source(projects);
+  const [image] = await base.listOutputs("p-valley", 1);
+  const data: ProjectsSource = {
+    ...base,
+    listOutputs: async (id) =>
+      id === "p-valley"
+        ? [image!]
+        : ["video/mp4", "audio/flac", "text/plain"].map((mediaType, index) => ({
+            ...image!,
+            asset: {
+              ...image!.asset,
+              digest: `blake3:${index + 2}`,
+              name: ["film.mp4", "sound.flac", "notes.txt"][index]!,
+              mediaType,
+            },
+          })),
+  };
   const first = render(
     () => (
       <ProjectsView
         shell={shell({ projectId: "p-valley", line: "Opening" })}
-        source={source(projects)}
+        source={data}
       />
     ),
     document.body,
@@ -2709,16 +2726,36 @@ it("keeps outputs hidden for one project only, across page loads", async () => {
     () => (
       <ProjectsView
         shell={shell({ projectId: "p-valley", line: "Opening" })}
-        source={source(projects)}
+        source={data}
       />
     ),
     document.body,
   );
   await settle();
   expect(button("Show")).not.toBeUndefined();
+  const switchTo = async (name: string) => {
+    [...document.querySelectorAll<HTMLElement>('[role="option"]')]
+      .find((row) => row.textContent?.startsWith(name))!
+      .click();
+    await settle();
+  };
+  const previews = () =>
+    [...document.querySelectorAll('img[src$="/preview"], video')].map((node) =>
+      node.getAttribute("src"),
+    );
+  expect(previews()).toEqual([]);
+  await switchTo("Film");
+  expect(previews()).toEqual([
+    "/api/assets/blake3%3A2/preview",
+    "/api/assets/blake3%3A3/preview",
+  ]);
   expect(
-    localStorage.getItem("dinkster.p.p-film.projectsPage.outputsHidden"),
-  ).toBeNull();
+    document.querySelector('[aria-label="notes.txt"]')?.textContent,
+  ).toContain("notes.txt");
+  await switchTo("Valley");
+  expect(previews()).toEqual([]);
+  button("Show")!.click();
+  expect(previews()).toEqual(["/api/assets/blake3%3A1/preview"]);
 });
 
 const button = (label: string) =>

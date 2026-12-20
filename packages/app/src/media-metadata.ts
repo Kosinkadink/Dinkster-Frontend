@@ -4,7 +4,7 @@ export interface DecodedMediaMetadata {
   readonly duration?: number;
 }
 
-function browserMediaKind(
+export function browserMediaKind(
   mediaType: string,
 ): "picture" | "video" | "sound" | undefined {
   const normalized = mediaType.split(";", 1)[0]!.trim().toLowerCase();
