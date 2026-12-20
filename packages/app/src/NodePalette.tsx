@@ -368,7 +368,7 @@ export function NodePalette(props: {
     const label = () => message(direction === 'takes' ? 'palette.filter.takes' : 'palette.filter.gives')
     const options = createMemo(() => typeOptions(direction === 'takes' ? 'in' : 'out'))
     const owners = createMemo(() => typeListOwners(options(), props.typeDisplayNames))
-    return <ProductMenu fill="quiet" align="end"
+    return <ProductMenu fill="quiet" align="end" bounds={() => panel}
       label={label()} title={label()}
       filter={{ label: message(direction === 'takes' ? 'palette.filter.inputTypes' : 'palette.filter.outputTypes'), placeholder: message('palette.filter.findType') }}
       items={options().map((type) => ({
@@ -388,7 +388,7 @@ export function NodePalette(props: {
     ]
   })
   const filters = <>{typeMenu('takes')}{typeMenu('gives')}
-    <ProductMenu fill="quiet" align="end" label={message('palette.filter.category')}
+    <ProductMenu fill="quiet" align="end" bounds={() => panel} label={message('palette.filter.category')}
       filter={{ label: message('palette.filter.categories'), placeholder: message('palette.filter.findCategory') }}
       items={[
         { label: message('palette.category.back'), selected: category() === undefined,
