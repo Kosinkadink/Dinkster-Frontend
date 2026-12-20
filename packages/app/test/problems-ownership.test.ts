@@ -624,6 +624,7 @@ describe('workflow asset presence', () => {
       metadata.mockImplementation((digest) => digest === first.digest ? facts.promise : Promise.resolve({
         digest, metadata: { factsError: 'Cannot read file facts: corrupt image data' },
       }))
+      backend.connection.ingest({ type: 'library_changed' })
       await app.openDocument({ ...document, lineage: `missing-and-unreadable-${factsFirst}` }, 'Files')
       const tab = app.activeTab()!
       app.setTabTarget(tab.id, backend.id)
@@ -719,6 +720,16 @@ describe('workflow asset presence', () => {
     backend.connection.ingest({ type: 'mounts_changed', progressOnly: true })
     await vi.waitFor(() => expect(backend.fileFacts.read(first.digest)?.width).toBe(13))
     expect(metadata).toHaveBeenCalledTimes(reads)
+    backend.lookupGeneration.update((value) => value + 1)
+    await app.workflowChecks.refreshWorkflowAssets(tab)
+    const presenceReads = presence.mock.calls.length
+    for (let index = 0; index < 3; index++) {
+      backend.connection.ingest({ type: 'mounts_changed', progressOnly: true })
+      backend.lookupGeneration.update((value) => value + 1)
+      await app.workflowChecks.refreshWorkflowAssets(tab)
+    }
+    expect(presence).toHaveBeenCalledTimes(presenceReads)
+    expect(missing()).toEqual([])
   })
 
   it('keeps formula reads through scan progress but retires facts when library authority changes', async () => {

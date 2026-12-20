@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, onCleanup, Show, type Component } from 'solid-js'
-import { activeLocale, assetMultiSelect, type CollectionEntry, type WidgetSpec, type TypeExpr } from '@dinkster/core'
+import { activeLocale, assetMultiSelect, type CollectionEntry, type ReadonlySignal, type WidgetSpec, type TypeExpr } from '@dinkster/core'
 import { CanvasRowField, CanvasRowPopup, ProductButton, ProductInlineProblem, type CanvasBox, ProductScrollbar } from '@dinkster/ui'
 import Check from 'lucide-solid/icons/check'
 import Folder from 'lucide-solid/icons/folder'
@@ -56,11 +56,11 @@ export interface AssetQuickListProps extends Pick<WidgetEditorImplementationProp
 }
 
 /** The name of the picture under the pointer, with its facts and age at the right. */
-function GridCaption(props: { readonly entry: CollectionEntry; readonly assetUrl: (digest: string) => string }) {
+function GridCaption(props: { readonly entry: CollectionEntry; readonly assetUrl: (digest: string) => string; readonly principal: ReadonlySignal<number> }) {
   const message = useAppMessage()
   const typeLabel = useModelKindLabel('singular')
   const [element, setElement] = createSignal<Element>()
-  const preview = createAssetPreview(() => props.entry, props.assetUrl, element)
+  const preview = createAssetPreview(() => props.entry, props.assetUrl, element, () => props.principal)
   const modified = () => assetItemOf(props.entry)?.modifiedAt
   return <div ref={setElement} class="asset-quick-caption" data-testid="asset-quick-caption">
     <FileName value={props.entry.title} />
@@ -204,12 +204,12 @@ export const AssetQuickList: Component<AssetQuickListProps> = (props) => {
                 }}
                 entryContent={(entry, _selected, scope) => {
                   createEffect(() => { if (matchesStoredAsset(entry())) setHeld(entry()) })
-                  return <Show when={scope.mode() === 'grid'} fallback={<AssetRow entry={entry()} assetUrl={assetUrl}>
+                  return <Show when={scope.mode() === 'grid'} fallback={<AssetRow entry={entry()} assetUrl={assetUrl} principal={backend.connection.principalGeneration}>
                     <Show when={matchesStoredAsset(entry())}><span class="asset-quick-check"><Icon icon={Check} /></span></Show>
                   </AssetRow>}>
                     <span class="asset-quick-picture" onPointerEnter={() => setPointed(entry())}
                       onPointerLeave={() => { if (pointed() === entry()) setPointed(undefined) }}>
-                      <AssetCard entry={entry()} assetUrl={assetUrl} pictureOnly picked={matchesStoredAsset(entry()) ? true : undefined}>
+                      <AssetCard entry={entry()} assetUrl={assetUrl} principal={backend.connection.principalGeneration} pictureOnly picked={matchesStoredAsset(entry()) ? true : undefined}>
                         <span class="dinkster-visually-hidden">{entry().title}</span>
                       </AssetCard>
                     </span>
@@ -220,7 +220,7 @@ export const AssetQuickList: Component<AssetQuickListProps> = (props) => {
                   onPick: (entry) => { const item = assetItemOf(entry); commit(item === undefined ? undefined : committableAssetRef(item)) } }} />
               <Show when={mode() === 'grid'}>
                 <Show when={pointed() ?? held()} keyed fallback={<div class="asset-quick-caption" />}>
-                  {(entry) => <GridCaption entry={entry} assetUrl={assetUrl} />}
+                  {(entry) => <GridCaption entry={entry} assetUrl={assetUrl} principal={backend.connection.principalGeneration} />}
                 </Show>
               </Show>
               <Show when={discovery.probeFailures().length > 0}>
