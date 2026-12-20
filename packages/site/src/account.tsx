@@ -123,6 +123,7 @@ export interface AccountModel {
   titlePending?: boolean
   screen: {
     id: string
+    state_of?: string
     layout: string
     nav?: string
     blocks: AccountBlock[]
@@ -687,6 +688,9 @@ export function accountView(options: AccountViewOptions) {
             >
               <ProductAuthCard
                 title={model()!.titlePending ? undefined : title()}
+                signIn={
+                  (model()!.screen.state_of ?? model()!.screen.id) === 'sign-in'
+                }
                 footer={
                   <Show when={model()!.screen.footer}>
                     {(footer) => (

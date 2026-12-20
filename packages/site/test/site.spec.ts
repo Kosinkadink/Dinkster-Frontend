@@ -510,7 +510,7 @@ for (const width of [1280, 1440, 1920, 390]) {
   test(`service card adopts the approved sign-in layout at ${width}px`, async ({
     page,
   }) => {
-    await page.setViewportSize({ width, height: 1000 })
+    await page.setViewportSize({ width, height: width === 390 ? 568 : 640 })
     await open(page, {
       ...structuredClone(profile),
       screen: {
@@ -518,22 +518,28 @@ for (const width of [1280, 1440, 1920, 390]) {
         layout: 'card',
         blocks: [
           { t: 'h1', text: 'Sign in' },
-          { t: 'field', id: 'username', label: 'Username or email' },
-          { t: 'field', id: 'password', kind: 'password', label: 'Password' },
-          { t: 'button', text: 'Sign in', press: 'commits' },
-          { t: 'or', text: 'or' },
-          {
-            t: 'provider',
-            text: 'Continue with GitHub',
-            provider: 'github',
-            press: 'opens',
-          },
           {
             t: 'provider',
             text: 'Continue with Google',
             provider: 'google',
             press: 'opens',
           },
+          {
+            t: 'provider',
+            text: 'Continue with GitHub',
+            provider: 'github',
+            press: 'opens',
+          },
+          { t: 'or', text: 'or' },
+          { t: 'field', id: 'username', label: 'Username or email' },
+          {
+            t: 'field',
+            id: 'password',
+            kind: 'password',
+            label: 'Password',
+            aside: { text: 'Forgot password?', go: 'reset.request' },
+          },
+          { t: 'button', text: 'Sign in', press: 'commits' },
         ],
         footer: {
           text: 'New to Dinkster?',
@@ -548,11 +554,12 @@ for (const width of [1280, 1440, 1920, 390]) {
     await expect(page.locator('.dinkster-topbar')).toHaveCount(0)
     const card = page.locator('.dinkster-auth-card')
     await expect(card).toBeVisible()
-    expect(
-      await page
-        .locator('.dinkster-wordmark')
-        .evaluate((element) => element.getBoundingClientRect().top),
-    ).toBe(200)
+    await expect(page.locator('.dinkster-wordmark')).toBeInViewport({
+      ratio: 1,
+    })
+    await expect(
+      page.getByRole('button', { name: 'Create an account' }),
+    ).toBeInViewport({ ratio: 1 })
     expect(
       await card.evaluate((element) => element.getBoundingClientRect().width),
     ).toBe(Math.min(440, width - 32))
@@ -560,9 +567,9 @@ for (const width of [1280, 1440, 1920, 390]) {
       'New to Dinkster?',
     )
     await expect(card.getByRole('button')).toHaveText([
-      'Sign in',
-      'Continue with GitHub',
       'Continue with Google',
+      'Continue with GitHub',
+      'Sign in',
     ])
     for (const button of await card
       .locator('.dinkster-provider button')
@@ -579,7 +586,10 @@ for (const width of [1280, 1440, 1920, 390]) {
         await button.evaluate(
           (element) => element.getBoundingClientRect().width,
         ),
-      ).toBe(220)
+      ).toBe(
+        (await page.getByLabel('Password', { exact: true }).boundingBox())!
+          .width,
+      )
     }
     await page
       .getByLabel('Password', { exact: true })
@@ -619,7 +629,7 @@ for (const motion of ['no-preference', 'reduce'] as const) {
       await page
         .locator('.dinkster-wordmark')
         .evaluate((element) => element.getBoundingClientRect().top),
-    ).toBe(48)
+    ).toBe(12)
     const samples = await page.evaluate(async () => {
       const current = window as unknown as {
         model: AccountModel
