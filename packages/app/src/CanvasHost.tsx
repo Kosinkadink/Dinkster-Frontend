@@ -3098,6 +3098,14 @@ export function CanvasHost(props: {
     let controller!: InteractionController;
     let selectionIntentVersion = 0;
     let pruningSelection = false;
+    const selectedToolbarGroup = () => {
+      if (controller.getSelection().size || controller.getRerouteSelection().size || controller.getLinkSelection().size || controller.getNetViewSelection().size || controller.getGroupSelection().size !== 1) return undefined;
+      return renderer.getScene(true).groups.find((group) => !group.source && controller.getGroupSelection().has(group.id));
+    };
+    const toolbarGroupNodeIds = () => {
+      const group = selectedToolbarGroup();
+      return group === undefined ? undefined : nodesInGroup(renderer.getScene(true), group);
+    };
     const selectedSurface = () =>
       selectionOnSurface(scene, {
         nodes: controller.getSelection(),
@@ -4373,7 +4381,7 @@ export function CanvasHost(props: {
       const tab = activeTab();
       const def = tab?.store.doc.graphs[tab.store.doc.root];
       const selected = def
-        ? [...controller.getSelection()].filter((id) => def.nodes[id])
+        ? (toolbarGroupNodeIds() ?? [...controller.getSelection()]).filter((id) => def.nodes[id])
         : [];
       const scopes =
         hit && !hit.button.disabled && hit.button.reason === undefined && tab
@@ -5106,7 +5114,7 @@ export function CanvasHost(props: {
           const targets = selected.map((node) => sceneNodeTarget(scene, node));
           const graphId = targets[0]?.graphId ?? currentGraphId(tab);
           const def = tab.store.doc.graphs[graphId];
-          const nodeIds = targets
+          const nodeIds = toolbarGroupNodeIds() ?? targets
             .filter((target) => target.graphId === graphId)
             .map((target) => target.nodeId)
             .filter((id) => def?.nodes[id]);
@@ -11551,7 +11559,8 @@ export function CanvasHost(props: {
         return;
       }
       const arrange = toolboxButton({ id: "core.arrange", icon: "columns-2", label: message("arrange.selection") });
-      if (sel.length === 0) {
+      const group = selectedToolbarGroup();
+      if (sel.length === 0 && group === undefined) {
         const hasGroup = scene.groups.some(group => !group.source && controller.getGroupSelection().has(group.id));
         renderer.setToolbox(hasGroup ? [[arrange]] : []);
         return;
@@ -11573,11 +11582,12 @@ export function CanvasHost(props: {
         ...(graphId === currentGraphId(tab) ? [arrange] : []),
       ];
       const rows: ToolboxRow[] = [];
-      if (graphId === tab.store.doc.root) {
+      const executionNodeIds = toolbarGroupNodeIds() ?? sel;
+      if (graphId === tab.store.doc.root && executionNodeIds.length > 0) {
         backendsTick();
         const blockedReason = props.app.engineOffReason(tab, message);
         const scopes =
-          props.app.compilePreviews.previewSelectionExecutionScopes(tab, sel);
+          props.app.compilePreviews.previewSelectionExecutionScopes(tab, executionNodeIds);
         rows.push(
           partialExecutionButtons(
             blockedReason !== undefined
@@ -11602,8 +11612,29 @@ export function CanvasHost(props: {
                       : {}),
                   },
             scopes?.between !== undefined,
-          ).map(toolboxButton),
+          ).filter((button) => group === undefined || button.id !== "core.queueUpToHere").map(toolboxButton),
         );
+      }
+      if (group !== undefined) {
+        rows.push([
+          arrange,
+          toolboxButton({
+            id: "core.extractSubgraph",
+            icon: "subgraph",
+            label: message("canvas.hover.toolbox.create"),
+            disabled: !canExtractSubgraph(),
+          }),
+          toolboxSeparator(),
+          toolboxButton({
+            id: "core.color",
+            icon: "circle",
+            label: message("canvas.hover.toolbox.color"),
+            ...(group.color === undefined ? {} : { iconColor: group.color }),
+          }),
+        ]);
+        renderer.setToolbox(rows);
+        untrack(() => controller.refreshHover());
+        return;
       }
       if (sel.length === 1) {
         const defId = subgraphDefIdOf(def.nodes[sel[0]!]!.type);
