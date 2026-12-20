@@ -866,7 +866,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
         </Show>
       }>
         <Show when={assetSelection().length < 2} fallback={
-          <PickedList entries={assetSelection().map(pickedEntry)} assetUrl={assetUrl} onMove={moveAssetSelection} onRemove={removeAssetSelection} />
+          <PickedList entries={assetSelection().map(pickedEntry)} assetUrl={assetUrl} principal={props.backend().connection.principalGeneration} onMove={moveAssetSelection} onRemove={removeAssetSelection} />
         }>
           <Show when={assetSelection()[0]} keyed fallback={
             <Show when={assetPreview()} fallback={<>
@@ -879,7 +879,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
               </div>}
             </Show>
           }>
-            {(ref) => <PickedFile entry={pickedEntry(ref)} assetUrl={assetUrl} measured={assetPreviewDims()} place={pickedPlace(ref)} path={pickedPath(ref)}
+            {(ref) => <PickedFile entry={pickedEntry(ref)} assetUrl={assetUrl} principal={props.backend().connection.principalGeneration} measured={assetPreviewDims()} place={pickedPlace(ref)} path={pickedPath(ref)}
               {...(assetPreview() !== undefined || assetPreviewFailed() ? { picture: <PickedPicture /> } : {})} />}
           </Show>
         </Show>
@@ -942,8 +942,8 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
         entryContent={(entry, _selected, scope) => {
           const index = () => pickedIndex(entry())
           const picked = () => index() < 0 ? undefined : assetMulti ? index() + 1 : true as const
-          return <Show when={scope.mode() === 'grid'} fallback={<AssetRow entry={entry()} assetUrl={assetUrl} picked={picked()} />}>
-            <AssetCard entry={entry()} assetUrl={assetUrl} picked={picked()} />
+          return <Show when={scope.mode() === 'grid'} fallback={<AssetRow entry={entry()} assetUrl={assetUrl} principal={props.backend().connection.principalGeneration} picked={picked()} />}>
+            <AssetCard entry={entry()} assetUrl={assetUrl} principal={props.backend().connection.principalGeneration} picked={picked()} />
           </Show>
         }}
         pick={{

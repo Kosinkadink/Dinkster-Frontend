@@ -753,6 +753,7 @@ export class DinksterConnection {
     ) {
       if (raw.type === "mounts_changed") {
         const progressOnly = raw["progressOnly"] === true;
+        if (!progressOnly) this.invalidateMountSettings();
         for (const listener of [...this.mountListeners]) listener(progressOnly);
       } else {
         const kinds = raw["kinds"];
