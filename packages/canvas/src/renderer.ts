@@ -557,6 +557,7 @@ export interface GhostLink {
   readonly x2: number
   readonly y2: number
   readonly typeName?: string
+  readonly temporaryPin?: PinLayout
 }
 
 export interface PlacementGhost {
@@ -4471,29 +4472,14 @@ export class CanvasRenderer {
       ctx.setLineDash([])
     }
 
-    if (this.overlay.ghostLink) {
-      const g = this.overlay.ghostLink
-      ctx.save()
-      this.drawLink(ctx, g.x1, g.y1, g.x2, g.y2, g.typeName)
-      ctx.restore()
-    }
-
+    if (this.overlay.ghostLink) this.drawGhostLink(ctx, this.overlay.ghostLink)
     for (const { wire } of this.placementWires.values()) {
-      if ('linkId' in wire) continue
-      ctx.save()
-      this.drawLink(ctx, wire.x1, wire.y1, wire.x2, wire.y2, wire.typeName)
-      ctx.restore()
+      if (!('linkId' in wire)) this.drawGhostLink(ctx, wire)
     }
 
     this.drawLineList(ctx)
 
-    if (this.overlay.ghostLinks) {
-      ctx.save()
-      for (const g of this.overlay.ghostLinks) {
-        this.drawLink(ctx, g.x1, g.y1, g.x2, g.y2, g.typeName)
-      }
-      ctx.restore()
-    }
+    if (this.overlay.ghostLinks) for (const g of this.overlay.ghostLinks) this.drawGhostLink(ctx, g)
 
     if (this.overlay.marquee) {
       const m = this.overlay.marquee
@@ -4976,6 +4962,19 @@ export class CanvasRenderer {
         ctx.font = `${canvasPaintTokens.type.semiboldWeight} ${t.titleFontSize}px ${t.fontFamily}`
       }
       if (right > left) paintCenteredText(ctx, fitText(ctx, group.title, right - left), left, cy, t.titleFontSize)
+    }
+    ctx.restore()
+  }
+
+  private drawGhostLink(ctx: CanvasRenderingContext2D, g: GhostLink): void {
+    ctx.save()
+    this.drawLink(ctx, g.x1, g.y1, g.x2, g.y2, g.typeName)
+    const pin = g.temporaryPin
+    if (pin) {
+      const input = pin.direction === 'in'
+      const point = edgePinPoint(this.tokens, pin.direction, input ? g.x2 : g.x1, input ? g.y2 : g.y1)
+      paintTypedPin(ctx, this.tokens, pin.type, point.x, point.y, this.viewport.scale,
+        input ? pin.optional || pin.familyMember : pin.maybeAbsent, pin.direction, this.tokens.pinRadius, input && pin.acceptsList)
     }
     ctx.restore()
   }

@@ -1741,6 +1741,7 @@ type Gesture =
       readonly presenceOrigin?: LinkDragPresenceOrigin
       /** Fixed end of the ghost noodle (world coords). */
       readonly anchor: { x: number; y: number }
+      readonly temporaryPin?: PinLayout
       /** Which end the cursor drags: 'to' seeks inputs, 'from' seeks outputs. */
       readonly seeking: 'in' | 'out'
       /** Type at the fixed end, for compatibility highlighting. */
@@ -2948,7 +2949,9 @@ export class InteractionController {
           this.completeLink(pending, scene, w, true, false, pin)
           this.pushOverlay()
         } else if (pin !== undefined) {
-          this.beginPinGesture(scene, pin, e.shiftKey, e.altKey)
+          // The list remains a drop target, but disappears when starting a wire.
+          const anchor = pinPosition(list.node, pin.pin.portId, pin.pin.direction, pin.kind === 'widgetTap')!
+          this.beginPinGesture(scene, { ...pin, ...anchor }, e.shiftKey, e.altKey)
           this.hoveredLine = undefined
           this.pushOverlay()
         }
@@ -3369,6 +3372,7 @@ export class InteractionController {
     this.gesture = move ?? {
       kind: 'link', anchor: { x: hit.x, y: hit.y }, seeking: 'in',
       presenceOrigin: { kind: 'widgetTap', node: hit.node.id, input: hit.input },
+      ...(hit.pin.lineHidden ? { temporaryPin: hit.pin } : {}),
       anchorType: hit.type,
       ...(canonicalTypeIdOf(hit.type) !== undefined ? { anchorTypeName: canonicalTypeIdOf(hit.type)! } : {}),
       fromTap: { node: hit.node.id, tap: hit.input },
@@ -3575,6 +3579,7 @@ export class InteractionController {
       kind: 'link',
       presenceOrigin: { kind: 'port', node: hit.node.id, port: hit.portId, side: 'in' },
       anchor: { x: hit.x, y: hit.y },
+      ...(hit.pin.lineHidden ? { temporaryPin: hit.pin } : {}),
       seeking: 'out',
       anchorType: hit.type,
       ...(canonicalTypeIdOf(hit.type) !== undefined ? { anchorTypeName: canonicalTypeIdOf(hit.type)! } : {}),
@@ -5148,18 +5153,14 @@ export class InteractionController {
           wire.bodyCandidate = undefined
         }
         const end = candidate ?? w
-        const ghost: GhostLink =
-          wire.seeking === 'in'
-            ? {
-                x1: wire.anchor.x, y1: wire.anchor.y, x2: end.x, y2: end.y,
-                ...(wire.anchorTypeName ? { typeName: wire.anchorTypeName } : {}),
-              }
-            : {
-                x1: end.x, y1: end.y, x2: wire.anchor.x, y2: wire.anchor.y,
-                ...(wire.anchorTypeName ? { typeName: wire.anchorTypeName } : {}),
-              }
+        const from = wire.seeking === 'in' ? wire.anchor : end
+        const to = wire.seeking === 'in' ? end : wire.anchor
         this.pushOverlay({
-          ghostLink: ghost,
+          ghostLink: {
+            x1: from.x, y1: from.y, x2: to.x, y2: to.y,
+            ...(wire.anchorTypeName ? { typeName: wire.anchorTypeName } : {}),
+            ...(wire.temporaryPin ? { temporaryPin: wire.temporaryPin } : {}),
+          },
           dropTargets: nodeCandidate
             ? new Set([dropTargetKey(nodeCandidate.node.id, nodeCandidate.pin.portId, nodeCandidate.pin.direction, nodeCandidate.pin.widgetTap === true)])
             : boundaryCandidate ? new Set([boundaryTargetKey(boundaryCandidate.bnode.side, boundaryCandidate.item)]) : wire.dropTargets,
