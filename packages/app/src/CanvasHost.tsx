@@ -51,6 +51,7 @@ import { problemBoxLines, problemBoxRows, runtimeProblemBoxLines, type ProblemBo
 import { NodeProblemBox } from "./NodeProblemBox.js"
 import { wireDescription } from "./wire-description.js"
 import { BlueprintBodyCache, blueprintFailureDiagnostic, fetchSavedBlueprintBody, insertBlueprintIntoTab, listSavedBlueprints, type SavedBlueprint } from "./blueprints.js"
+import { blueprintReplacements } from "./blueprint-replacements.js"
 import { pasteClipboardIntoTab } from "./clipboard-paste.js"
 import { pastedImageName, readClipboardImage } from "./clipboard-image.js"
 import { pendingClipboardText, writeClipboardText } from "./clipboard-text.js"
@@ -2330,10 +2331,11 @@ export function CanvasHost(props: {
     }
     const reg = registry() ?? keptRegistry();
     if (reg) {
+      const replacements = blueprintReplacements(reg);
       for (const s of reg.schemas.values()) {
         // Deprecated (structured, legacy, or explicit demotion) and hidden
         // schemas stay OUT of ordinary search; both remain valid on canvas.
-        if (searchVisibilityOf(s) !== "normal") continue;
+        if (searchVisibilityOf(s) !== "normal" || replacements.has(s.type)) continue;
         entries.push({
           type: s.type,
           name: s.displayName,

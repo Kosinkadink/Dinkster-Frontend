@@ -28,8 +28,6 @@ import {
   type BlueprintInsertOutcome,
 } from '../src/blueprints.js'
 
-const DIGEST = 'sha256:' + 'a'.repeat(64)
-
 const validBody = {
   format: 'dinkster-workflow',
   formatVersion: 1,
@@ -50,6 +48,7 @@ const validBody = {
   view: { graphs: { g0: { nodes: { n0: { position: { x: 0, y: 0 } } } } } },
 }
 
+const DIGEST = 'sha256:' + createHash('sha256').update(JSON.stringify(validBody)).digest('hex')
 const jsonResponse = (body: unknown): Response =>
   ({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)) }) as unknown as Response
 const textResponse = (text: string): Response =>

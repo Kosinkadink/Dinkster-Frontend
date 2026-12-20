@@ -1,6 +1,6 @@
 import { prepareWorkflowApp } from './fixtures/workflow-app.js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { asNodeId, boundaryItems, documentResolver, resolveImportedNodePacks, builtInWidgetLooks } from '@dinkster/core'
+import { asNodeId, boundaryItems, documentResolver, resolveImportedNodePacks, builtInWidgetLooks, loadDocument } from '@dinkster/core'
 import { buildScene, CanvasRenderer, defaultTokens } from '@dinkster/canvas'
 import type { CommandOutcome, DinksterNodesPayload, NodeSchema, WorkflowDocument } from '@dinkster/core'
 import { buildDinksterRegistry } from '@dinkster/client'
@@ -78,6 +78,50 @@ it.each(['workflow', 'api'])('prepares the same linked ComfyUI %s in the editor 
   if (!cli.ok || !gui?.ok) throw new Error(JSON.stringify([cli, gui]))
   expect(cli.artifact.prompt).toEqual(gui.artifact.prompt)
   expect(cli.artifact.prompt.n3?.inputs).toMatchObject({ width: 83, height: 47 })
+})
+
+it('embeds the same editable blueprint on import and headless run and keeps its links on undo', async () => {
+  const backend = app.backends.get()[0]!
+  const descriptor = { id: 'create', name: 'Create', digest: 'sha256:' + 'a'.repeat(64), replaces: 'Creator' }
+  const registry = buildDinksterRegistry(backend.id, { ...nativePayload,
+    packs: { images: { displayName: 'Images', blueprints: [descriptor] } },
+    nodes: { ...nativePayload.nodes, Creator: { ...nativePayload.nodes.EmptyImage, nodeType: 'Creator', pack: 'images' },
+      Primitive: { ...nativePayload.nodes.EmptyImage, nodeType: 'Primitive' } } })
+  const inner = seedSubgraph.graphs.g1
+  const body = loadDocument({ ...seedSubgraph, root: 'g1', graphs: { g1: { ...inner,
+    nodes: { n0: { ...inner.nodes.n0, type: 'Primitive' } },
+    boundary: { body: [ ...Object.keys(inner.nodes.n0.values).map(id => ({ kind: 'input', id, promoted: true,
+      binds: { kind: 'port', node: 'n0', port: id } })),
+      { kind: 'output', id: 'image', binds: { kind: 'port', node: 'n0', port: 'image' } } ] },
+  } }, view: { graphs: {} } }).document!
+  const fetchBody = vi.spyOn(app.connection, 'fetchBlueprintBody').mockResolvedValue(body)
+  vi.spyOn(app.connection, 'fetchSchemas').mockResolvedValue(registry)
+  backend.registry.set(registry)
+  const raw = { 3: { class_type: 'Creator', inputs: { width: 83, height: 47, batch_size: 1, color: 0 } },
+    5: { class_type: 'PreviewImage', inputs: { images: ['3', 0] } } }
+  const cli = await prepareSavedWorkflow(app.connection, raw, { kind: 'full' })
+  expect(await app.openDocument(raw, 'Editable')).toEqual([])
+  const tab = app.activeTab()!
+  await vi.waitFor(() => expect(tab.store.doc.graphs.g0!.nodes.n3!.type).toMatch(/^#/))
+  const gui = app.compileTab(tab)
+  if (!cli.ok || !gui?.ok) throw new Error(JSON.stringify([cli, gui]))
+  expect(cli.artifact.prompt).toEqual(gui.artifact.prompt)
+  expect(gui.artifact.prompt['n3.n0']?.inputs).toMatchObject({ width: 83, height: 47 })
+  const nested = structuredClone(seedSubgraph)
+  nested.graphs.g1.nodes.n0.type = 'Creator'
+  nested.graphs.g1.boundary.body[1]!.binds.port = 'image'
+  const compiled = await prepareSavedWorkflow(app.connection, nested, { kind: 'full' })
+  expect(compiled.ok && compiled.artifact.prompt['n0.n0.n0']?.inputs.color).toBe(123)
+  const saved = JSON.parse(JSON.stringify(tab.store.doc))
+  expect(tab.store.undo()).toBe(true)
+  expect(tab.store.doc.graphs.g0!.nodes.n3!.type).toBe('Creator')
+  expect(tab.store.doc.graphs.g0!.links).toEqual(saved.graphs.g0.links)
+  fetchBody.mockClear().mockResolvedValue(undefined)
+  const reopened = await prepareSavedWorkflow(app.connection, saved, { kind: 'full' })
+  expect(fetchBody).not.toHaveBeenCalled()
+  expect(reopened.ok && reopened.artifact.prompt).toEqual(gui.artifact.prompt)
+  const missing = await prepareSavedWorkflow(app.connection, raw, { kind: 'full' })
+  expect(missing).toMatchObject({ ok: false, diagnostics: [{ code: 'blueprint.loadFailed' }] })
 })
 
 it('never submits a mixed document or an import that drops a link', async () => {
