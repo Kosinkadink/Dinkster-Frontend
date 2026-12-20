@@ -19,6 +19,13 @@ test('selected media stays paused and releases playback when leaving the Assets 
   await page.route(/\/api\/assets\//, (route) => {
     const url = new URL(route.request().url())
     if (url.pathname.includes('e'.repeat(64))) return route.fulfill({ status: 404 })
+    if (url.pathname.endsWith('/metadata')) return route.fulfill({ json: {
+      digest: `blake3:${'b'.repeat(64)}`, metadata: { facts: { duration: 0.5, fps: 24, frames: 12, width: 96, height: 64 } },
+    } })
+    if (url.pathname.endsWith('/video') && url.searchParams.has('frame')) return route.fulfill({
+      contentType: 'image/png', headers: { 'X-Dinkster-Frame-Index': '6', 'X-Dinkster-Frame-Time': '0.25' },
+      path: new URL('../fixtures/media-overlay/with_metadata.png', import.meta.url).pathname,
+    })
     const original = !url.pathname.endsWith('/thumbnail') && !url.pathname.endsWith('/video')
     const video = url.pathname.includes('b'.repeat(64))
     const audio = url.pathname.includes('c'.repeat(64))
@@ -59,7 +66,16 @@ test('selected media stays paused and releases playback when leaving the Assets 
   await expect(summary.locator('.video-preview-picture canvas')).toBeVisible()
   await expect(summary.getByRole('button', { name: 'Play video', exact: true })).toBeVisible()
   await expect(summary.locator('video')).toHaveCount(0)
+  const position = summary.getByRole('slider', { name: 'Video position', exact: true })
+  await expect(position).toHaveAttribute('aria-valuemax', '0.5')
+  await expect(position).toBeEnabled()
   await page.screenshot({ path: testInfo.outputPath('video-dark.png') })
+  await position.focus()
+  await page.keyboard.press('Home')
+  await page.keyboard.press('ArrowRight')
+  await expect(position).toHaveAttribute('aria-valuenow', '0.25')
+  await expect(summary).toContainText('frame 7 of 12')
+  await expect(summary.locator('video')).toHaveCount(0)
   await summary.getByRole('button', { name: 'Play video', exact: true }).click()
   await expect.poll(() => summary.locator('video').evaluate((video: HTMLVideoElement) => !video.paused && video.currentTime > 0)).toBe(true)
   const oldVideo = await summary.locator('video').elementHandle()

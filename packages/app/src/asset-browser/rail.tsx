@@ -18,6 +18,7 @@ import { AssetFileLocation } from '../AssetFileLocation.js'
 import { AudioTransport } from '../AudioTransport.js'
 import { CollectionImage } from '../CollectionImage.js'
 import { FileName } from '../FileName.js'
+import type { FileFacts } from '../file-facts.js'
 import { VideoPreview } from '../VideoPreview.js'
 import { originalVideoPreview } from '../video-preview.js'
 import { activeProjectId } from '../projects.js'
@@ -118,6 +119,7 @@ function AssetEntrySelectionContent(props: {
   readonly preview?: CollectionEntry | undefined
   readonly assetUrl: (digest: string) => string
   readonly assetTransport: DinksterConnection['assetTransport']
+  readonly fileFacts?: FileFacts | undefined
   readonly adapters: readonly AssetSourceAdapter[]
   readonly backendId: string
   readonly additionalFacts: NonNullable<CollectionEntry['details']>
@@ -132,13 +134,14 @@ function AssetEntrySelectionContent(props: {
     if (!item.digest || item.availability !== undefined && item.availability !== 'available'
       || item.kind !== undefined && !item.kind.startsWith('media/')) return undefined
     const kind = item.mediaType?.startsWith('video/') ? 'video' : item.mediaType?.startsWith('audio/') ? 'audio' : undefined
-    return kind === undefined ? undefined : { kind, src: props.assetUrl(item.digest), mime: item.mediaType! }
+    return kind === undefined ? undefined : { kind, digest: item.digest, src: props.assetUrl(item.digest), mime: item.mediaType! }
   })
   const [video, setVideo] = createSignal<Awaited<ReturnType<typeof originalVideoPreview>>>()
   const [audio, setAudio] = createSignal<string>()
   createEffect(() => {
     const selected = media()
     const transport = props.assetTransport
+    const facts = props.fileFacts
     setVideo(undefined)
     setAudio(undefined)
     setDimensions(undefined)
@@ -149,7 +152,9 @@ function AssetEntrySelectionContent(props: {
     let audioUrl: string | undefined
     void (async () => {
       if (selected.kind === 'video') {
-        const preview = await originalVideoPreview(selected.src, selected.mime, undefined, transport, request.signal)
+        await facts?.ensure(selected.digest)
+        request.signal.throwIfAborted()
+        const preview = await originalVideoPreview(selected.src, selected.mime, facts?.read(selected.digest), transport, request.signal)
         if (request.signal.aborted) { preview.image?.close(); return }
         picture = preview.image
         setVideo(preview)
@@ -257,6 +262,7 @@ export function AssetEntrySelection(props: {
   readonly adapters: readonly AssetSourceAdapter[]
   readonly backendId: string
   readonly connection: Pick<DinksterConnection, 'assetUrl' | 'assetTransport' | 'fetchAssetLocationDetails' | 'principalGeneration' | 'onMountsChanged'>
+  readonly fileFacts?: FileFacts | undefined
   readonly visibilityConnection?: ({ readonly api: { readonly models: Pick<DinksterConnection["api"]["models"], "hideModel" | "unhideModel"> } })
   readonly onVisibilityChanged?: () => void
   readonly backendUrl: string
@@ -308,12 +314,12 @@ export function AssetEntrySelection(props: {
                 })
               }}
               isCurrent={() => props.connection === connection && props.backendUrl === backendUrl && activeProjectId() === project} />}</Show>
-            <Show when={committableAssetRef(selected)} fallback={<AssetEntrySelectionContent item={selected} assetUrl={(digest) => props.connection.assetUrl(digest)} assetTransport={props.connection.assetTransport} preview={isBrowserPreviewable(selected) ? props.entry : undefined} adapters={props.adapters} backendId={props.backendId} additionalFacts={selectionDetailsOf(props.entry)} actions={undefined} />}>
+            <Show when={committableAssetRef(selected)} fallback={<AssetEntrySelectionContent item={selected} assetUrl={(digest) => props.connection.assetUrl(digest)} assetTransport={props.connection.assetTransport} fileFacts={props.fileFacts} preview={isBrowserPreviewable(selected) ? props.entry : undefined} adapters={props.adapters} backendId={props.backendId} additionalFacts={selectionDetailsOf(props.entry)} actions={undefined} />}>
               {(ref) => <AssetFileLocation compact
               connection={connection} backendUrl={backendUrl} backendLabel={props.backendLabel}
               digest={ref().digest} name={selected.name} project={project}
               isCurrent={() => props.connection === connection && props.backendUrl === backendUrl && activeProjectId() === project}>
-                {(paths, actions) => <AssetEntrySelectionContent item={selected} assetUrl={(digest) => props.connection.assetUrl(digest)} assetTransport={props.connection.assetTransport} preview={isBrowserPreviewable(selected) ? props.entry : undefined} adapters={props.adapters} backendId={props.backendId} additionalFacts={selectionDetailsOf(props.entry)} actions={actions} locationFacts={paths} />}
+                {(paths, actions) => <AssetEntrySelectionContent item={selected} assetUrl={(digest) => props.connection.assetUrl(digest)} assetTransport={props.connection.assetTransport} fileFacts={props.fileFacts} preview={isBrowserPreviewable(selected) ? props.entry : undefined} adapters={props.adapters} backendId={props.backendId} additionalFacts={selectionDetailsOf(props.entry)} actions={actions} locationFacts={paths} />}
               </AssetFileLocation>}
             </Show>
           </>
