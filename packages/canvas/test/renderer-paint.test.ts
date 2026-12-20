@@ -2051,7 +2051,7 @@ describe('graph image reuse', () => {
         globalThis.devicePixelRatio = prevDpr
       }
 
-      // Active zoom paints directly without rebuilding tiles until zoom settles; settled >50% zoom skips empty tiles.
+      // Camera-only zoom reuses painted text until settling, while detail changes repaint immediately.
       vi.useFakeTimers()
       try {
         const zoomCanvas = fakeCanvas(output.ctx)
@@ -2059,7 +2059,7 @@ describe('graph image reuse', () => {
         ;(zoomCanvas as { clientHeight: number }).clientHeight = 1080
         const zoomRenderer = new CanvasRenderer(zoomCanvas, defaultTokens)
         try {
-          zoomRenderer.setScene({ ...base, nodes: [node], links: [] })
+          zoomRenderer.setScene({ ...base, nodes: [node, { ...node, id: 'zoom-edge', x: 1600, y: 700 }], links: [] })
           zoomRenderer.setOverlay({ selection: new Set([node.id]) })
           zoomRenderer.setViewport({ x: 100, y: 100, scale: 1 })
           const beforeSingle = images.length
@@ -2070,16 +2070,65 @@ describe('graph image reuse', () => {
 
           const beforeActiveZoom = images.length
           output.calls.length = 0
+          painted.calls.length = 0
           zoomRenderer.setViewport({ x: 100, y: 100, scale: 1.25 }, { interactiveZoom: true })
           zoomRenderer.renderNow()
           expect(images.length).toBe(beforeActiveZoom)
-          expect(output.calls.some((call) => call.method === 'fillText')).toBe(true)
+          expect(output.calls.some((call) => call.method === 'drawImage')).toBe(true)
+          expect(output.calls.some((call) => call.method === 'fillText')).toBe(false)
+          expect(painted.calls.some((call) => call.method === 'fillText')).toBe(false)
+          expect(zoomRenderer.getViewport()).toEqual({ x: 100, y: 100, scale: 1.25 })
+
+          zoomRenderer.setViewport({ x: 100, y: 100, scale: 1 }, { interactiveZoom: true })
+          painted.calls.length = 0
+          zoomRenderer.renderNow()
+          expect(painted.calls.some((call) => call.method === 'fillText')).toBe(false)
+          expect(images.length).toBe(beforeActiveZoom)
+          zoomRenderer.setViewport({ x: 100, y: 100, scale: 1.25 }, { interactiveZoom: true })
+          zoomRenderer.renderNow()
 
           vi.advanceTimersByTime(canvasPaintTokens.graphCache.scaleSettleMs + 10)
           zoomRenderer.renderNow()
           const settledAt125 = images.length - beforeActiveZoom
           expect(settledAt125).toBeGreaterThan(0)
           expect(settledAt125).toBeLessThanOrEqual(4)
+
+          zoomRenderer.setDetailMinScale(1.2)
+          zoomRenderer.setViewport({ x: 100, y: 100, scale: 1.1 }, { interactiveZoom: true })
+          const beforeDetailCrossing = images.length
+          output.calls.length = 0
+          painted.calls.length = 0
+          zoomRenderer.renderNow()
+          const overviewText = output.calls.filter((call) => call.method === 'fillText').map((call) => call.args[0])
+          expect(overviewText.length).toBeGreaterThan(0)
+          expect(images.length).toBe(beforeDetailCrossing)
+          zoomRenderer.setViewport({ x: 100, y: 100, scale: 1.3 }, { interactiveZoom: true })
+          output.calls.length = 0
+          zoomRenderer.renderNow()
+          expect(images.length).toBe(beforeDetailCrossing)
+          expect(output.calls.some((call) => call.method === 'drawImage')).toBe(true)
+
+          zoomRenderer.setViewport({ x: 100, y: 100, scale: 1.1 })
+          zoomRenderer.renderNow()
+          const beforeControlsCrossing = images.length
+          zoomRenderer.setViewport({ x: 100, y: 100, scale: 1.3 }, { interactiveZoom: true })
+          output.calls.length = 0
+          painted.calls.length = 0
+          zoomRenderer.renderNow()
+          const contentText = output.calls.filter((call) => call.method === 'fillText').map((call) => call.args[0])
+          expect(contentText.some((text) => !overviewText.includes(text))).toBe(true)
+          expect(images.length).toBe(beforeControlsCrossing)
+          expect(painted.calls.some((call) => call.method === 'fillText')).toBe(false)
+          output.calls.length = 0
+          zoomRenderer.setScene({ ...base, nodes: [{ ...node, layout: { ...node.layout, title: 'Updated title' } }], links: [] })
+          zoomRenderer.renderNow()
+          expect(output.calls.some((call) => call.method === 'fillText' && call.args[0] === 'Updated title')).toBe(true)
+          zoomRenderer.invalidate()
+          zoomRenderer.renderNow()
+          output.calls.length = 0
+          zoomRenderer.setBadges({ [node.id]: [{ id: 'fresh', glyph: 'Fresh', color: defaultTokens.colors.label, placement: 'below' }] })
+          zoomRenderer.renderNow()
+          expect(output.calls.some((call) => call.method === 'fillText' && call.args[0] === 'Fresh')).toBe(true)
         } finally {
           zoomRenderer.dispose()
         }
@@ -2091,6 +2140,62 @@ describe('graph image reuse', () => {
       vi.stubGlobal('OffscreenCanvas', fallback)
     }
     expect(images.every((image) => image.close.mock.calls.length === 1)).toBe(true)
+  })
+
+  it('keeps cold zoom content fresh when a snapshot completes after invalidation', async () => {
+    const fallback = globalThis.OffscreenCanvas
+    const capture = globalThis.createImageBitmap
+    const pending: ((image: ImageBitmap) => void)[] = []
+    const images: { close: ReturnType<typeof vi.fn> }[] = []
+    vi.stubGlobal('OffscreenCanvas', class {
+      private readonly context = recordingCtx().ctx
+      constructor(readonly width: number, readonly height: number) {}
+      getContext() { return this.context }
+      transferToImageBitmap() { return { close() {} } }
+    })
+    vi.stubGlobal('createImageBitmap', () => new Promise<ImageBitmap>((resolve) => pending.push(resolve)))
+    const output = recordingCtx()
+    const renderer = new CanvasRenderer(fakeCanvas(output.ctx), defaultTokens)
+    const complete = async () => {
+      const image = { close: vi.fn() }
+      images.push(image)
+      expect(pending.length).toBeGreaterThan(0)
+      pending.shift()!(image as unknown as ImageBitmap)
+      await Promise.resolve()
+    }
+    try {
+      const scene = fixtureScene('clean')
+      renderer.setScene(scene)
+      renderer.setDetailMode('fixed')
+      renderer.setDetailMinScale(.3)
+      renderer.setViewport({ x: 0, y: 0, scale: .24 })
+      renderer.renderNow()
+      renderer.setViewport({ x: 0, y: 0, scale: .31 }, { interactiveZoom: true })
+      renderer.renderNow()
+      renderer.setBadges({ [scene.nodes[0]!.id]: [{ id: 'fresh', glyph: 'Fresh', color: defaultTokens.colors.label, placement: 'below' }] })
+      await complete()
+      output.calls.length = 0
+      renderer.setViewport({ x: 0, y: 0, scale: .32 }, { interactiveZoom: true })
+      renderer.renderNow()
+      expect(output.calls.some((call) => call.method === 'fillText' && call.args[0] === 'Fresh')).toBe(true)
+      await complete()
+      output.calls.length = 0
+      renderer.setViewport({ x: 0, y: 0, scale: .34 }, { interactiveZoom: true })
+      renderer.renderNow()
+      expect(output.calls.some((call) => call.method === 'fillText')).toBe(false)
+      expect(output.calls.some((call) => call.method === 'drawImage')).toBe(true)
+      output.calls.length = 0
+      renderer.setViewport({ x: 40, y: 0, scale: .33 }, { interactiveZoom: true })
+      renderer.renderNow()
+      expect(output.calls.some((call) => call.method === 'fillText' && call.args[0] === 'Fresh')).toBe(true)
+      renderer.dispose()
+      await complete()
+      expect(images.every((image) => image.close.mock.calls.length === 1)).toBe(true)
+    } finally {
+      renderer.dispose()
+      vi.stubGlobal('OffscreenCanvas', fallback)
+      vi.stubGlobal('createImageBitmap', capture)
+    }
   })
 })
 
