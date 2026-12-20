@@ -15,6 +15,8 @@ export function coversVideoTimeline(actual: number, expected: number, fps: numbe
 }
 
 export interface VideoPlaybackState {
+  restorePicture?(key: string): VideoTransportPicture | undefined
+  rememberPicture?(key: string, picture: VideoTransportPicture): void
   current?: {
     readonly index: number
     readonly position: number
@@ -28,11 +30,43 @@ export interface VideoPlaybackState {
 /** Playback belongs to the view and source, not a temporarily mounted player. */
 export class VideoPlaybackMemory {
   private readonly states = new Map<string, VideoPlaybackState>()
+  private readonly pictures = new Map<string, VideoTransportPicture & { readonly image: HTMLCanvasElement }>()
+  private pixels = 0
 
   for(source: string): VideoPlaybackState {
     let state = this.states.get(source)
     if (state === undefined) {
-      state = {}
+      const keyOf = (key: string) => JSON.stringify([source, key, state?.current?.index, state?.current?.position, state?.current?.frame])
+      state = {
+        restorePicture: (key) => {
+          const id = keyOf(key), picture = this.pictures.get(id)
+          if (picture) { this.pictures.delete(id); this.pictures.set(id, picture) }
+          return picture
+        },
+        rememberPicture: (key, picture) => {
+          const { image, sourceBox: box } = picture
+          if (image instanceof HTMLVideoElement && (image.readyState < 2 || image.seeking)) return
+          if (image instanceof HTMLImageElement && !image.naturalWidth) return
+          const width = Math.ceil(box.width), height = Math.ceil(box.height)
+          // Retain pixels only, never an offscreen player, frame map or object URL.
+          if (width <= 0 || height <= 0 || width * height > 16 * 1024 * 1024) return
+          const canvas = document.createElement('canvas')
+          canvas.width = width; canvas.height = height
+          const context = canvas.getContext('2d')
+          if (!context) return
+          context.drawImage(image, box.x, box.y, box.width, box.height, 0, 0, width, height)
+          const id = keyOf(key), previous = this.pictures.get(id)
+          if (previous) this.pixels -= previous.image.width * previous.image.height
+          this.pictures.delete(id)
+          this.pictures.set(id, { image: canvas, sourceBox: { x: 0, y: 0, width, height }, revision: 0 })
+          this.pixels += width * height
+          while (this.pictures.size > 32 || this.pixels > 16 * 1024 * 1024) {
+            const [oldest, value] = this.pictures.entries().next().value!
+            this.pictures.delete(oldest)
+            this.pixels -= value.image.width * value.image.height
+          }
+        },
+      }
       this.states.set(source, state)
     }
     return state
@@ -57,7 +91,7 @@ export interface VideoPlayableSource {
 }
 
 export interface VideoTransportPicture {
-  readonly image: HTMLVideoElement | HTMLImageElement
+  readonly image: HTMLVideoElement | HTMLImageElement | HTMLCanvasElement
   readonly sourceBox: VideoTransportSource['sourceBox']
   readonly revision: number
 }
@@ -119,6 +153,10 @@ export function createVideoTransport(options: {
     setPicture(undefined); setReady(false); setPending(false); setError(undefined); setPlaying(false)
     setRangeFrameCount(undefined)
     if (source === undefined) return
+    const sourceKey = JSON.stringify([source.src, source.sourceBox, source.sourceFps, source.fps, source.frames])
+    const pictureKey = () => JSON.stringify([sourceKey, options.range?.()])
+    setPicture(playback?.restorePicture?.(pictureKey()))
+    let shownKey = pictureKey(), shownPosition = playback?.current?.position ?? 0, shownFrame = playback?.current?.frame ?? 0
     const element = document.createElement('video')
     video = element
     const controller = new AbortController(), saved = playback?.current
@@ -168,11 +206,14 @@ export function createVideoTransport(options: {
       : ((playable === undefined ? source.frames?.[at] ?? at : at) + 0.5) / rate()
     remember = () => {
       if (playback !== undefined) playback.current = { index: saved?.index ?? 0, position: position(),
-        ...(source.inspection?.canSelectFrame && inspected === undefined ? {} : { frame: frame() }),
+        ...(source.inspection?.canSelectFrame && inspected === undefined
+          ? loading && position() === saved?.position && saved.frame !== undefined ? { frame: saved.frame } : {}
+          : { frame: frame() }),
         playing: wanted, level, preferences: { ...preferences } }
     }
     const paint = () => {
       if (closed || (inspected === undefined && (loading || element.readyState < 2))) return
+      shownKey = pictureKey(); shownPosition = position(); shownFrame = frame()
       setPicture(inspected === undefined
         ? { image: element, sourceBox: playable?.sourceBox ?? source.sourceBox, revision: ++revision }
         : { image: inspected.image, sourceBox: { x: 0, y: 0, width: inspected.image.naturalWidth, height: inspected.image.naturalHeight }, revision: ++revision })
@@ -502,7 +543,11 @@ export function createVideoTransport(options: {
     controls = { volume, muted: (muted) => { preferences = { ...preferences, muted }; setMuted(muted); configure(); remember() },
       loop: (loop) => { preferences = { ...preferences, loop }; setLoop(loop); remember() } }
     onCleanup(() => {
-      remember(); closed = true; controller.abort()
+      remember()
+      const shown = picture()
+      if (shown && shownFrame === frame() && shownPosition === position() && shownKey === pictureKey()
+        && (inspected !== undefined || !pending() && !element.seeking)) playback?.rememberPicture?.(shownKey, shown)
+      closed = true; controller.abort()
       stopRefresh?.()
       clearBoundary()
       inspectionRequest?.abort()

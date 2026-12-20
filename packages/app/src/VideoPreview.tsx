@@ -8,7 +8,7 @@ import { ProductSlider } from '@dinkster/ui'
 import { VideoControls } from './VideoControls.js'
 import { createPreviewMenu, menuKey, type ShowAsset } from './PreviewMenu.js'
 import { useAppMessage } from './locale.js'
-import { DEFAULT_VIDEO_PREFERENCES, videoInspectionOf, type VideoInspection, type VideoNodePreview, type VideoPlaybackState, type VideoPreferences } from './video-preview.js'
+import { DEFAULT_VIDEO_PREFERENCES, videoInspectionOf, type VideoInspection, type VideoNodePreview, type VideoPlaybackState, type VideoPreferences, type VideoTransportPicture } from './video-preview.js'
 
 export function VideoPreview(props: {
   readonly showAsset?: ShowAsset | undefined
@@ -59,6 +59,9 @@ export function VideoPreview(props: {
   let sourceRequest: AbortController | undefined
   let sourceDispose: (() => void) | undefined
   let playback: VideoPlaybackState | undefined
+  let pictureSource: string | undefined
+  let frameImage: HTMLImageElement | undefined
+  const [retainedPicture, setRetainedPicture] = createSignal<VideoTransportPicture>()
   // Cleanup cannot refresh a departing editor's stale preference computations.
   let playbackPreferences = DEFAULT_VIDEO_PREFERENCES
   let restoring: VideoPlaybackState['current']
@@ -223,6 +226,7 @@ export function VideoPreview(props: {
   const muted = () => props.overview === true || preferences().muted
   const clearFrame = (): void => {
     if (frame()) URL.revokeObjectURL(frame()!)
+    frameImage = undefined
     setFrame(undefined)
     setIndexedFrame(undefined)
   }
@@ -255,6 +259,7 @@ export function VideoPreview(props: {
     if (!video?.requestVideoFrameCallback) return
     presentationRequest = video.requestVideoFrameCallback((_now, metadata) => {
       presentedTime = metadata.mediaTime
+      if (!video?.seeking && Math.abs(metadata.mediaTime - position()) <= 1 / (inspection()?.fps ?? 25)) setRetainedPicture(undefined)
       trackPresentation()
     })
   }
@@ -321,6 +326,14 @@ export function VideoPreview(props: {
       playing: playing(), level: level(), preferences: { ...playbackPreferences },
     }
   }
+  const rememberPicture = (): void => {
+    if (framePending() || buffering()) return
+    const image = frameImage ?? (!frame() && !inspecting() && !video?.seeking ? video : undefined)
+    if (!image) return
+    const width = image instanceof HTMLVideoElement ? image.videoWidth : image.naturalWidth
+    const height = image instanceof HTMLVideoElement ? image.videoHeight : image.naturalHeight
+    playback?.rememberPicture?.(pictureSource ?? '', { image, sourceBox: { x: 0, y: 0, width, height }, revision: 0 })
+  }
   const loadVideo = (): void => {
     const saved = (props.media as VideoNodePreview).videoSource!
     const controller = new AbortController()
@@ -338,7 +351,10 @@ export function VideoPreview(props: {
   }
   createEffect(on([source, retainedPlayback], () => {
     rememberPlayback()
+    rememberPicture()
     playback = retainedPlayback()
+    pictureSource = source()
+    setRetainedPicture(playback?.restorePicture?.(pictureSource ?? ''))
     restoring = playback?.current
     setLevel(restoring?.level ?? 1)
     if (restoring !== undefined) {
@@ -348,7 +364,10 @@ export function VideoPreview(props: {
         props.onPreferences?.(restoring.preferences)
       }
     }
-    if (props.initialIndex !== undefined && props.initialIndex !== restoring?.index) restoring = undefined
+    if (props.initialIndex !== undefined && props.initialIndex !== restoring?.index) {
+      restoring = undefined
+      setRetainedPicture(undefined)
+    }
     selection++
     fallbackRequest?.abort()
     fallbackRequest = undefined
@@ -481,6 +500,7 @@ export function VideoPreview(props: {
         return
       }
       if (frame()) URL.revokeObjectURL(frame()!)
+      frameImage = undefined
       setFrame(URL.createObjectURL(new Blob([result.bytes], { type: result.mime })))
       setIndexedFrame(result.frameIndex)
       setShownFrame(result.frameIndex)
@@ -575,6 +595,7 @@ export function VideoPreview(props: {
   const select = async (index: number): Promise<void> => {
     const source = inspection()
     if (!source || index < 0 || index >= source.count) return
+    setRetainedPicture(undefined)
     if (restoring !== undefined && restoring.index !== index) restoring = undefined
     const request = ++selection
     selectionRequest?.abort()
@@ -623,6 +644,7 @@ export function VideoPreview(props: {
   onCleanup(() => {
     props.onFacts?.(undefined)
     rememberPlayback()
+    rememberPicture()
     closing = true
     selection++
     sourceRequest?.abort()
@@ -632,6 +654,7 @@ export function VideoPreview(props: {
     selectionRequest?.abort()
     video?.pause()
     if (presentationRequest !== undefined) video?.cancelVideoFrameCallback?.(presentationRequest)
+    if (video) { video.removeAttribute('src'); video.load() }
     releaseFrame()
     releaseThumbs()
     if (selectedUrl) URL.revokeObjectURL(selectedUrl)
@@ -761,7 +784,10 @@ export function VideoPreview(props: {
               if (event.currentTarget.paused && (resume?.playing ?? autoplay())) void play()
             }, onTimeUpdate: sync, onPlay: sync, onPause: sync }}
             onError={failPlayback} />
-        <Show when={frame()}>{(url) => <span class="video-preview-frame"><ProductImage place="viewer" loading="eager" draggable src={url()} alt={message('videoPreview.frameImage', { frame: indexedFrame() ?? 0 })} onError={() => { releaseFrame(); setError('frame') }} /></span>}</Show>
+        <Show when={retainedPicture()}>{(picture) => <ProductImage place="viewer" src={undefined} image={picture().image}
+          sourceBox={picture().sourceBox} alt={props.ariaLabel ?? message('videoPreview.preview')} />}</Show>
+        <Show when={frame()}>{(url) => <span class="video-preview-frame"><ProductImage place="viewer" loading="eager" draggable src={url()} alt={message('videoPreview.frameImage', { frame: indexedFrame() ?? 0 })}
+          onLoad={(event) => { frameImage = event.currentTarget; setRetainedPicture(undefined) }} onError={() => { releaseFrame(); setError('frame') }} /></span>}</Show>
         <Show when={buffering() || framePending()}><span class="video-preview-buffering" role="status">{message('videoPreview.loading')}</span></Show>
         <Show when={hovering() && thumbs()}>{(url) => <div class="video-preview-thumbs"><ProductImage place="viewer" loading="eager" draggable src={url()} alt={message('videoPreview.thumbnails', { count: inspection()?.thumbnailCount ?? 0 })} onError={releaseThumbs} /><Show when={thumbColor()}>{(label) => <span>{message('videoPreview.thumbnailColor', { transform: label() })}</span>}</Show></div>}</Show>
       </div>
