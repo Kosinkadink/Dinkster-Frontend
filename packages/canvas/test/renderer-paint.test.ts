@@ -2091,7 +2091,7 @@ describe('graph image reuse', () => {
           output.calls.length = 0
           painted.calls.length = 0
           zoomRenderer.renderNow()
-          const overviewText = output.calls.filter((call) => call.method === 'fillText').map((call) => call.args[0])
+          const overviewText = painted.calls.filter((call) => call.method === 'fillText').map((call) => call.args[0])
           expect(overviewText.length).toBeGreaterThan(0)
           expect(images.length).toBe(beforeDetailCrossing)
           zoomRenderer.setViewport({ x: 100, y: 100, scale: 1.3 }, { interactiveZoom: true })
@@ -2107,10 +2107,17 @@ describe('graph image reuse', () => {
           output.calls.length = 0
           painted.calls.length = 0
           zoomRenderer.renderNow()
-          const contentText = output.calls.filter((call) => call.method === 'fillText').map((call) => call.args[0])
+          const contentText = painted.calls.filter((call) => call.method === 'fillText').map((call) => call.args[0])
           expect(contentText.some((text) => !overviewText.includes(text))).toBe(true)
           expect(images.length).toBe(beforeControlsCrossing)
+          expect(output.calls.some((call) => call.method === 'drawImage')).toBe(true)
+          painted.calls.length = 0
+          zoomRenderer.setViewport({ x: 100, y: 100, scale: 1.4 }, { interactiveZoom: true })
+          zoomRenderer.renderNow()
           expect(painted.calls.some((call) => call.method === 'fillText')).toBe(false)
+          zoomRenderer.setScene({ ...base, nodes: [{ ...node, layout: { ...node.layout, title: 'Updated title' } }], links: [] })
+          zoomRenderer.renderNow()
+          expect(painted.calls.some((call) => call.method === 'fillText' && call.args[0] === 'Updated title')).toBe(true)
         } finally {
           zoomRenderer.dispose()
         }
