@@ -229,7 +229,9 @@ it('keeps each clip time, playback and sound settings when its player is recreat
   setVisible(false)
   setClip('second')
   setVisible(true)
+  click('Play video')
   video = loaded()
+  expect(video.paused).toBe(false)
   expect(video.currentTime).toBe(0)
   expect(video.volume).toBe(1)
   expect(video.loop).toBe(true)
@@ -599,9 +601,14 @@ it.each([false, true])('keeps the last unbuffered target until playback catches 
   await vi.waitFor(() => expect(root.querySelector('video')).toBeTruthy())
   const player = root.querySelector('video')!
   let end = 0.15
+  let readyState = 1
   Object.defineProperties(player, {
-    readyState: { value: 4 }, buffered: { value: { length: 1, start: () => 0, end: () => end } },
+    videoWidth: { value: 320 }, videoHeight: { value: 180 },
+    readyState: { get: () => readyState }, buffered: { value: { length: 1, start: () => 0, end: () => end } },
   })
+  player.dispatchEvent(new Event('loadedmetadata'))
+  expect(play).toHaveBeenCalledOnce()
+  readyState = 4
   player.dispatchEvent(new Event('canplay'))
   const slider = root.querySelector<HTMLElement>('[aria-label="Video position"]')!
   for (let i = 0; i < 3; i++) slider.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageUp', bubbles: true }))
