@@ -2327,6 +2327,7 @@ button.dinkster-row-main { cursor: pointer; }
 .menu-description { display: block; color: var(--dinkster-text-secondary); font-size: var(--dinkster-type-metadata-size); line-height: var(--dinkster-type-metadata-line); white-space: normal; }
 .menu-item.active .menu-description { color: inherit; }
 .menu-icon { display: inline-flex; width: 14px; height: 14px; flex: none; color: var(--dinkster-text-secondary); }
+.menu-color-swatch { width: 100%; height: 100%; stroke: var(--dinkster-border-strong); stroke-width: var(--dinkster-border-width); }
 .menu-shortcut { margin-left: auto; }
 .menu-item:is(.disabled, [data-disabled]) .menu-icon, .menu-item:is(.disabled, [data-disabled]) .menu-shortcut, .menu-item:is(.disabled, [data-disabled]) .dinkster-shortcut { color: var(--dinkster-text-disabled); }
 .menu-hint { margin-left: auto; padding-left: var(--dinkster-space-16); color: var(--dinkster-text-muted); white-space: nowrap; }
