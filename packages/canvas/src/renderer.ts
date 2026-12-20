@@ -1105,7 +1105,7 @@ export class CanvasRenderer {
   private readonly placements = new Map<string, { started: number; fromWire: boolean }>()
   private readonly wirePlacements = new Map<string, number>()
   private readonly placementWires = new Map<string, { wire: GhostLink | { readonly linkId: string }; ghost?: PlacementGhost }>()
-  private readonly folds = new Map<string, { from: NodeLayout; to: NodeLayout; started: number; initial?: FoldPaint }>()
+  private readonly folds = new Map<string, { from: NodeLayout; to: NodeLayout; started: number; initial?: FoldPaint; frameFrom?: SceneNode }>()
   private readonly foldPaint = new Map<string, FoldPaint>()
   private regionFold: RegionFold | undefined
   private regionPaint: Scene | undefined
@@ -1257,7 +1257,10 @@ export class CanvasRenderer {
       this.releasedGestures.clear()
       this.sceneAfterGestures = undefined
     }
+    this.updatePresentation()
     const previous = this.scene
+    const previousFrames = new Map(animate && !this.reducedMotion ? previous.nodes.filter((node) => node.frame !== undefined)
+      .map((node) => [node.id, this.nodeForPaint(node)]) : [])
     const countsOnly = onlyListCountsChanged(this.baseScene, scene)
     if (previous.graphId !== scene.graphId) this.textScrolls.clear()
     else if (this.textScrolls.size && previous.nodes !== scene.nodes) {
@@ -1293,12 +1296,19 @@ export class CanvasRenderer {
           continue
         }
         if (before === undefined) this.placements.set(node.id, { started: now, fromWire: this.placementWires.has(node.id) })
-        else if (before.node.type !== node.node.type || !structuralEqual(before.node.dynamic, node.node.dynamic)) this.folds.delete(node.id)
-        else if (before.layout !== node.layout && foldChanged(before.layout, node.layout)) {
+        else if (before.node.type !== node.node.type || !structuralEqual(before.node.dynamic, node.node.dynamic) ||
+            before.frame !== undefined && node.frame !== undefined &&
+            (before.frame.offsetX !== node.frame.offsetX || before.frame.offsetY !== node.frame.offsetY)) this.folds.delete(node.id)
+        else if ((before.layout !== node.layout && foldChanged(before.layout, node.layout)) ||
+            (before.frame !== undefined && node.frame !== undefined &&
+            !this.overlay.dragOffsets?.has(node.id) && this.overlay.resizePreview?.nodeId !== node.id &&
+            (before.x !== node.x || before.y !== node.y || before.layout.width !== node.layout.width ||
+              before.layout.height !== node.layout.height || !structuralEqual(before.layout.pins, node.layout.pins)))) {
           const active = this.folds.get(node.id)
           const initial = active === undefined ? undefined : foldForPaint(active.from, active.to, now - active.started, active.initial,
             (pin, layout) => this.foldPinVisible(node.id, pin, layout))
           this.folds.set(node.id, { from: initial?.layout ?? before.layout, to: node.layout, started: now,
+            ...(node.frame === undefined ? {} : { frameFrom: previousFrames.get(node.id)! }),
             ...(initial === undefined ? {} : { initial }) })
         } else {
           const active = this.folds.get(node.id)
@@ -1491,6 +1501,12 @@ export class CanvasRenderer {
 
   setOverlay(overlay: OverlayState): void {
     const previous = this.overlay
+    for (const [id, fold] of this.folds) {
+      if (fold.frameFrom !== undefined && (overlay.dragOffsets?.has(id) || overlay.resizePreview?.nodeId === id)) {
+        this.folds.delete(id)
+        this.foldPaint.delete(id)
+      }
+    }
     if (this.getDetailLevel() === 'overview' &&
         (((this.scene.links.length >= 256 || this.scene.reroutes.length >= 256) &&
           (previous.dragOffsets === undefined) !== (overlay.dragOffsets === undefined)) ||
@@ -5224,7 +5240,22 @@ export class CanvasRenderer {
       }
     }
     const fold = this.foldPaint.get(node.id)
-    if (fold !== undefined) node = { ...node, layout: fold.layout }
+    if (fold !== undefined && frameBounds === undefined && !this.overlay.dragOffsets?.has(node.id)) {
+      const active = this.folds.get(node.id)!
+      const from = active.frameFrom
+      if (from?.frame !== undefined && node.frame !== undefined) {
+        const progress = productMotionProgress((this.paintTime - active.started) / productMotion.fold)
+        const mix = (a: number, b: number) => a + (b - a) * progress
+        const header = node.frame.header
+        node = { ...node, x: mix(from.x, node.x), y: mix(from.y, node.y),
+          frame: { ...node.frame, ...(header === undefined ? {} : { header: { ...header,
+            x: mix(from.frame.header?.x ?? header.x, header.x),
+            width: mix(from.frame.header?.width ?? header.width, header.width),
+          } }) },
+          layout: { ...fold.layout, rows: frameRows(node, fold.layout.pins, fold.layout.width) },
+        }
+      } else node = { ...node, layout: fold.layout }
+    }
     const lines = this.overlay.textBoxLines
     if (lines?.nodeId === node.id) {
       return { ...node, layout: projectTextBoxLines(node.layout, lines.valueKey, lines.lines, this.tokens) }
