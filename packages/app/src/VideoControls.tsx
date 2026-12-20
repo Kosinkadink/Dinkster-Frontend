@@ -7,14 +7,15 @@ import StepBack from 'lucide-solid/icons/step-back'
 import StepForward from 'lucide-solid/icons/step-forward'
 import { MediaVolume, holdToRepeat } from './MediaVolume.js'
 import { useAppMessage } from './locale.js'
+import type { FrameTarget } from './frame-steps.js'
 
 export function VideoControls(props: {
   readonly playing: boolean
   readonly disabled: boolean
   readonly time: JSX.Element
+  readonly target: FrameTarget | undefined
   readonly onPlayPause: () => void
   readonly step?: {
-    readonly ready: boolean
     readonly timingKnown: boolean | undefined
     readonly previousDisabled: boolean
     readonly nextDisabled: boolean
@@ -27,12 +28,24 @@ export function VideoControls(props: {
   readonly onVolumeInput?: ((value: number) => void) | undefined
 }) {
   const message = useAppMessage()
-  const previous = holdToRepeat(() => props.step?.onStep(-1), () => props.step?.ready === true)
-  const next = holdToRepeat(() => props.step?.onStep(1), () => props.step?.ready === true)
-  return <div class="media-player-row">
+  const previous = holdToRepeat(() => props.step?.onStep(-1), () => props.step?.previousDisabled === false)
+  const next = holdToRepeat(() => props.step?.onStep(1), () => props.step?.nextDisabled === false)
+  return <div class="media-player-row" onKeyDown={(event) => {
+    if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || !props.step) return
+    if (event.key !== ',' && event.key !== '.') return
+    event.preventDefault(); event.stopPropagation()
+    const forward = event.key === '.'
+    if (!(forward ? props.step.nextDisabled : props.step.previousDisabled)) props.step.onStep(forward ? 1 : -1)
+  }}>
     <ProductIconButton fill="outline" disabled={props.disabled} icon={props.playing ? Pause : Play}
       label={message(props.playing ? 'videoPreview.pauseLabel' : 'videoPreview.playLabel')} onClick={props.onPlayPause} />
-    <span class="media-player-time" data-testid="video-timing">{props.time}</span>
+    <span class="media-player-time" data-testid="video-timing">
+      <Show keyed when={props.target} fallback={props.time}>{(target) =>
+        <span aria-busy="true">{message('videoPreview.frame', {
+          frame: 'index' in target ? target.index + 1 : `${target.offset >= 0 ? '+' : ''}${target.offset}`,
+        })}...</span>}
+      </Show>
+    </span>
     <span class="media-player-gap" />
     <Show when={props.step}>
       <ProductIconButton fill="outline" data-frame-step="" label={message('videoPreview.previousFrame')} icon={StepBack}

@@ -61,15 +61,16 @@ function createEditorVideo(props: MediaSpaceProps, range?: () => { start: number
 function EditorVideoControls(props: { transport: VideoTransport; timingKnown: boolean; duration: number; scrub?: boolean }) {
   const message = useAppMessage()
   const video = props.transport
-  const available = () => video.picture() !== undefined && video.error() === undefined && !video.pending()
+  const available = () => video.picture() !== undefined && video.error() === undefined
+    && (!video.pending() || video.target() !== undefined || (video.ready() && video.rangeFrameCount() !== undefined))
   return <div class="video-preview-controls">
     <Show when={props.scrub}><ProductSlider ariaLabel={message('videoPreview.position')} min={0} max={props.duration}
       step={0.01} value={video.display() ?? video.position()} disabled={!available()} onInput={video.scrubTime} onCommit={video.seekTime} /></Show>
-    <VideoControls playing={video.playing()} disabled={!available()}
+    <VideoControls playing={video.playing()} disabled={!available()} target={video.target()}
       time={video.pending() ? <span role="status">{message('videoPreview.loading')}</span>
         : `${formatMediaClock(video.position(), props.duration)} / ${formatMediaClock(props.duration, props.duration)}`}
       onPlayPause={() => { if (video.playing()) video.pause(); else void video.play().catch(() => {}) }}
-      step={{ ready: available(), timingKnown: props.timingKnown, previousDisabled: !available() || video.atFirst(),
+      step={{ timingKnown: props.timingKnown, previousDisabled: !available() || video.atFirst(),
         nextDisabled: !available() || video.atLast(), onStep: video.step }}
       loop={video.loop()} onLoop={() => video.setLoop(!video.loop())}
       volume={video.muted() ? 0 : video.volume()} unmutedVolume={video.volume()} onVolumeInput={video.setVolume} />

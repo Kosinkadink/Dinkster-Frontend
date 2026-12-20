@@ -3097,8 +3097,7 @@ describe('node chrome paint on the live renderer', () => {
       call.args[2] === defaultTokens.pinRadius)
     // One circular proxy contributes one fill path and one outline path.
     expect(proxyArcs).toHaveLength(2)
-    // Without a wire only a required wire-only input contributes a proxy.
-    // Its hollow center distinguishes the missing required connection.
+    // A compatible drag reveals the input without changing its requiredness.
     for (const annotations of [{}, { optional: true as const }, { widgetBacked: true as const }]) {
       renderer.setScene(emptyScene({ nodes: [{
         ...minimizedSource,
@@ -3107,15 +3106,19 @@ describe('node chrome paint on the live renderer', () => {
           { ...output, ...annotations, portId: 'required', direction: 'in', address: { port: 'required' }, y: source.layout.headerHeight / 2 },
         ] },
       }] }))
-      calls.length = 0
-      renderer.renderNow()
-      const inputArcs = calls.filter((call) => call.method === 'arc' &&
-        call.args[0] === source.x + PIN_INSET &&
-        call.args[1] === source.y + source.layout.headerHeight / 2 + PIN_DROP)
-      expect(inputArcs.map((call) => call.args[2])).toEqual('optional' in annotations || 'widgetBacked' in annotations
-        ? []
-        : [defaultTokens.pinRadius, defaultTokens.pinRadius,
-            Math.max(canvasPaintTokens.pin.optionalMinRadius, defaultTokens.pinRadius * canvasPaintTokens.pin.optionalRadiusRatio)])
+      const inputRadii = () => {
+        calls.length = 0
+        renderer.renderNow()
+        return calls.filter((call) => call.method === 'arc' &&
+          call.args[0] === source.x + PIN_INSET &&
+          call.args[1] === source.y + source.layout.headerHeight / 2 + PIN_DROP).map((call) => call.args[2])
+      }
+      expect(inputRadii()).toEqual([])
+      renderer.setOverlay({ dropTargets: new Set([dropTargetKey(source.id, 'required', 'in')]) })
+      const optionalRadius = Math.max(canvasPaintTokens.pin.optionalMinRadius, defaultTokens.pinRadius * canvasPaintTokens.pin.optionalRadiusRatio)
+      expect(inputRadii()).toEqual([defaultTokens.pinRadius, defaultTokens.pinRadius, ...('optional' in annotations ? [optionalRadius] : [])])
+      renderer.setOverlay({})
+      expect(inputRadii()).toEqual([])
       expect(calls.some((call) => call.method === 'arc' &&
         call.args[0] === source.x + minimizedSource.layout.width - PIN_INSET &&
         call.args[1] === source.y + source.layout.headerHeight / 2 + PIN_DROP)).toBe(false)
@@ -4663,12 +4666,13 @@ describe('node chrome paint on the live renderer', () => {
     const proxy = { px: small.x + PIN_INSET, py: small.y + small.layout.headerHeight / 2 + PIN_DROP }
     const withInputs = (ids: readonly string[]): Scene => ({
       ...minimized,
-      nodes: minimized.nodes.map((n) => n.id === 'sub'
-        ? { ...n, layout: { ...n.layout, pins: n.layout.pins.filter((p) => p.direction !== 'in' || ids.includes(p.portId)) } }
-        : n),
+      links: ids.map((port) => ({
+        id: port, from: { kind: 'port', node: 'source', port: 'image' }, to: { kind: 'port', node: 'sub', port },
+        x1: 0, y1: 0, x2: small.x, y2: small.y + small.layout.headerHeight / 2,
+      })),
     })
     expect(shapesAt(withInputs(['lists']), { proxy }).proxy!.diamond).toBe(true)
-    expect(shapesAt(withInputs(['lists', 'mixed']), { proxy }).proxy!.diamond).toBe(false)
+    expect(shapesAt(withInputs(['lists', 'mixed']), { proxy }).proxy!.circle).toBe(true)
 
     const inside = buildScene({ document: doc, graphId: 'body', resolve, tokens: defaultTokens, measure, widgetMeasure })
     const panel = inside.boundaryNodes.find((b) => b.side === 'inputs')!

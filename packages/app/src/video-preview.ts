@@ -4,6 +4,7 @@ import { assetRenditionUrl, fetchMediaBlob, fetchVideoFrameRendition, RequestFai
 import type { NodeViewState } from '@dinkster/core'
 import { createEffect, createMemo, createSignal, on, onCleanup, type Accessor } from 'solid-js'
 import { fetchPeekRendition, type PeekCandidate } from './peek-preview.js'
+import { createFrameSteps, type FrameTarget } from './frame-steps.js'
 
 export type VideoPreferences = NonNullable<NodeViewState['video']>
 export const DEFAULT_VIDEO_PREFERENCES: VideoPreferences = { loop: true, muted: true, autoplay: false }
@@ -102,6 +103,7 @@ export interface VideoTransport {
   readonly loop: Accessor<boolean>
   readonly ready: Accessor<boolean>
   readonly pending: Accessor<boolean>
+  readonly target: Accessor<FrameTarget | undefined>
   readonly atFirst: Accessor<boolean>
   readonly atLast: Accessor<boolean>
   readonly rangeFrameCount: Accessor<number | undefined>
@@ -135,6 +137,8 @@ export function createVideoTransport(options: {
   const [frame, setFrame] = createSignal(0), [playing, setPlaying] = createSignal(false)
   const [position, setPosition] = createSignal(0)
   const [pending, setPending] = createSignal(false)
+  const [stepping, setStepping] = createSignal<ReturnType<typeof createFrameSteps>>()
+  const target = () => stepping()?.target()
   const [atFirst, setAtFirst] = createSignal(true), [atLast, setAtLast] = createSignal(false)
   const [rangeFrameCount, setRangeFrameCount] = createSignal<number>()
   const [volume, setVolume] = createSignal(1), [muted, setMuted] = createSignal(true), [loop, setLoop] = createSignal(true)
@@ -228,6 +232,14 @@ export function createVideoTransport(options: {
       remember()
     }
     pause = () => { intent++; wanted = false; clearBoundary(); element.pause(); setPlaying(false); remember() }
+    const cancelRead = () => {
+      inspectionRequest?.abort()
+      inspectionRequest = undefined
+      retryInspection = undefined
+    }
+    const steps = createFrameSteps(clamp, cancelRead, (index) => void inspect(index))
+    setStepping(steps)
+    const cancelInspection = () => { steps.reset(); cancelRead(); setPending(false) }
     inspect = async (selector, delta = 0) => {
       pause()
       const inspection = source.inspection
@@ -235,7 +247,8 @@ export function createVideoTransport(options: {
         seek(typeof selector === 'number' ? selector : Number(selector.slice(0, -1)) * source.fps)
         return
       }
-      inspectionRequest?.abort()
+      cancelRead()
+      steps.start(selector, delta)
       const pending = new AbortController()
       inspectionRequest = pending
       setPending(true)
@@ -248,8 +261,11 @@ export function createVideoTransport(options: {
         let result = await (opening ?? readFrame({ frame: selector, signal: pending.signal }))
         if (pending.signal.aborted || closed) return
         if (result.available && result.frameIndex !== undefined) {
-          const at = clamp(result.frameIndex + delta)
-          if (at !== result.frameIndex) result = await readFrame({ frame: at, signal: pending.signal })
+          const at = steps.resolve(result.frameIndex)
+          if (at !== result.frameIndex) {
+            selector = at; delta = 0
+            result = await readFrame({ frame: at, signal: pending.signal })
+          }
         }
         if (pending.signal.aborted || closed) return
         if (!result.available || result.mime !== 'image/png' || result.frameIndex === undefined || result.frameTime === undefined) {
@@ -267,7 +283,7 @@ export function createVideoTransport(options: {
         setError(undefined)
         setReady(!loading && (source.frames === undefined || playable !== undefined))
         seek(result.frameIndex); paint()
-        if (opening) await boundsReady
+        if (opening) { steps.reset(); await boundsReady }
       } catch (cause) {
         if (!pending.signal.aborted && !closed) {
           retryInspection = () => { boundsKey = ''; applyRange(); void inspect(selector, delta) }
@@ -277,11 +293,13 @@ export function createVideoTransport(options: {
         if (url) URL.revokeObjectURL(url)
         if (inspectionRequest === pending && !closed) {
           inspectionRequest = undefined
+          steps.reset()
           setPending(loading)
         }
       }
     }
     step = (delta) => {
+      if (steps.target() || (inspectionRequest && timedRange && !loading)) { steps.move(delta); return }
       if (source.inspection?.canSelectFrame && inspected === undefined && (playable !== undefined || source.frames === undefined)) {
         void inspect(`${element.currentTime}s`, delta)
       } else void inspect(clamp(frame() + delta))
@@ -303,9 +321,8 @@ export function createVideoTransport(options: {
     }
     scrubTime = (value) => {
       pause()
-      inspectionRequest?.abort()
+      cancelInspection()
       inspected = undefined
-      setPending(false)
       const { start: lower, last: upper } = nativeBounds()
       const at = Math.max(lower, Math.min(upper, rulerTime(value)))
       if (element.readyState >= 1) element.currentTime = at
@@ -332,7 +349,7 @@ export function createVideoTransport(options: {
       if (key === boundsKey) return
       const changed = boundsKey !== '', at = inspected?.index
       const position = element.currentTime
-      if (changed) { pause(); inspectionRequest?.abort() }
+      if (changed) { pause(); cancelInspection() }
       const rangeIntent = intent
       boundsKey = key
       rangeFailed = false
@@ -454,8 +471,7 @@ export function createVideoTransport(options: {
     play = async () => {
       intent++
       wanted = true
-      inspectionRequest?.abort()
-      setPending(false)
+      cancelInspection()
       if (source.frames !== undefined && playable === undefined) {
         if (options.resolvePlayback === undefined) {
           const cause = new Error('Mapped video needs a playable rendition with matching audio')
@@ -474,7 +490,7 @@ export function createVideoTransport(options: {
       if (end <= lower) { pause(); return }
       setError(undefined); applyRange(); remember()
       await boundsReady
-      if (closed || error() !== undefined) return
+      if (closed || !wanted || error() !== undefined) return
       if (inspected !== undefined) {
         element.currentTime = Math.max(timedRange?.start ?? 0, inspected.time)
         inspected = undefined
@@ -557,7 +573,8 @@ export function createVideoTransport(options: {
       remember(); closed = true; controller.abort()
       stopRefresh?.()
       clearBoundary()
-      inspectionRequest?.abort()
+      cancelInspection()
+      setStepping(undefined)
       if (inspectionUrl) URL.revokeObjectURL(inspectionUrl)
       if (request !== undefined) element.cancelVideoFrameCallback?.(request)
       element.onloadedmetadata = null; element.onloadeddata = null; element.onseeked = null
@@ -571,7 +588,9 @@ export function createVideoTransport(options: {
     })
   }))
   createEffect(on(() => options.range?.(), () => applyRange()))
-  return { picture, frame, position, display, playing, volume, muted, loop, ready, pending, atFirst, atLast, rangeFrameCount, error, play: () => video === undefined ? Promise.reject(new Error('No video source')) : play(),
+  return { picture, frame, position, display, playing, volume, muted, loop, ready, pending, target, rangeFrameCount, error,
+    atFirst: () => stepping()?.atBoundary(-1) ?? atFirst(), atLast: () => stepping()?.atBoundary(1) ?? atLast(),
+    play: () => video === undefined ? Promise.reject(new Error('No video source')) : play(),
     pause: () => { if (playing() && source()?.inspection?.canSelectFrame) seekTime(video?.currentTime ?? position()); else pause() },
     seek: (frame) => { void inspect(frame) }, seekTime: (time) => seekTime(time), scrubTime: (time) => scrubTime(time), step: (delta) => step(delta), setVolume: (level) => controls?.volume(level),
     setMuted: (muted) => controls?.muted(muted), setLoop: (loop) => controls?.loop(loop) }

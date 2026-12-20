@@ -29,7 +29,7 @@ import { linkBounds, linkControlOffset, minimizeArrowRect, previewEdgeShown } fr
 import { TextBoxScroll } from './text-box-scroll.js'
 import { NodePaintCache } from './node-paint-cache.js'
 import { animationFrameAt, containRect, minimizedStripContent, paintContainedImage, previewCaptionParts, previewHasPanel, splitPreviewRect, type NodePreview, type OutputTextMap, type PreviewMap } from './previews.js'
-import { memberSpans, positionDeclaredPreview, projectNodeLayoutHeight, projectNodeLayoutWidth, projectPictureHeight, projectTextBoxLines, sectionSubgraphMarkRect, shapeChainRect, TITLE_START, widgetChromeRect, withCompactPreviewRegion, withFoldedPreviewRegion, withPreviewRegion, withTextOutputRegion, type LayoutLine, type LayoutRow, type MemberGrip, type MemberRemoval, type NodeLayout, type NoteLookupLine, type PinLayout, noteLookupRows, noteLookupRetryRect } from './layout.js'
+import { memberSpans, positionDeclaredPreview, projectNodeLayoutHeight, projectNodeLayoutWidth, projectPictureHeight, projectTextBoxLines, sectionSubgraphMarkRect, shapeChainRect, TITLE_START, widgetChromeRect, withCompactPreviewRegion, withFoldedPreviewRegion, withPreviewRegion, withTextOutputRegion, type LayoutLine, type LayoutRow, type MemberGrip, type MemberRemoval, type NodeLayout, type NoteLookupLine, noteLookupRows, noteLookupRetryRect } from './layout.js'
 import {
   boundaryFieldNode,
   boundarySceneId,
@@ -557,6 +557,7 @@ export interface GhostLink {
   readonly x2: number
   readonly y2: number
   readonly typeName?: string
+  readonly temporaryPin?: PinLayout
 }
 
 export interface PlacementGhost {
@@ -4471,29 +4472,14 @@ export class CanvasRenderer {
       ctx.setLineDash([])
     }
 
-    if (this.overlay.ghostLink) {
-      const g = this.overlay.ghostLink
-      ctx.save()
-      this.drawLink(ctx, g.x1, g.y1, g.x2, g.y2, g.typeName)
-      ctx.restore()
-    }
-
+    if (this.overlay.ghostLink) this.drawGhostLink(ctx, this.overlay.ghostLink)
     for (const { wire } of this.placementWires.values()) {
-      if ('linkId' in wire) continue
-      ctx.save()
-      this.drawLink(ctx, wire.x1, wire.y1, wire.x2, wire.y2, wire.typeName)
-      ctx.restore()
+      if (!('linkId' in wire)) this.drawGhostLink(ctx, wire)
     }
 
     this.drawLineList(ctx)
 
-    if (this.overlay.ghostLinks) {
-      ctx.save()
-      for (const g of this.overlay.ghostLinks) {
-        this.drawLink(ctx, g.x1, g.y1, g.x2, g.y2, g.typeName)
-      }
-      ctx.restore()
-    }
+    if (this.overlay.ghostLinks) for (const g of this.overlay.ghostLinks) this.drawGhostLink(ctx, g)
 
     if (this.overlay.marquee) {
       const m = this.overlay.marquee
@@ -4976,6 +4962,19 @@ export class CanvasRenderer {
         ctx.font = `${canvasPaintTokens.type.semiboldWeight} ${t.titleFontSize}px ${t.fontFamily}`
       }
       if (right > left) paintCenteredText(ctx, fitText(ctx, group.title, right - left), left, cy, t.titleFontSize)
+    }
+    ctx.restore()
+  }
+
+  private drawGhostLink(ctx: CanvasRenderingContext2D, g: GhostLink): void {
+    ctx.save()
+    this.drawLink(ctx, g.x1, g.y1, g.x2, g.y2, g.typeName)
+    const pin = g.temporaryPin
+    if (pin) {
+      const input = pin.direction === 'in'
+      const point = edgePinPoint(this.tokens, pin.direction, input ? g.x2 : g.x1, input ? g.y2 : g.y1)
+      paintTypedPin(ctx, this.tokens, pin.type, point.x, point.y, this.viewport.scale,
+        input ? pin.optional || pin.familyMember : pin.maybeAbsent, pin.direction, this.tokens.pinRadius, input && pin.acceptsList)
     }
     ctx.restore()
   }
@@ -6449,15 +6448,14 @@ export class CanvasRenderer {
       ? matchVariableAt(this.overlay.hoveredPin)
       : undefined
     if (l.minimized) {
-      const isConnected = (pin: PinLayout): boolean => {
-        const key = pin.widgetTap === true ? pin.address.port as string : pin.portId
-        return pin.direction === 'in'
-          ? this.connectedInputPins.has(`${node.id}\u0000${key}`)
-          : this.connectedOutputPins.has(`${node.id}\u0000${key}`)
-      }
       const paintAggregate = (direction: 'in' | 'out'): void => {
-        const pins = l.pins.filter((pin) => pin.direction === direction &&
-          (isConnected(pin) || (direction === 'in' && !pin.widgetBacked && !pin.optional)))
+        const pins = l.pins.filter((pin) => {
+          if (pin.direction !== direction) return false
+          const key = `${node.id}\u0000${pin.widgetTap ? pin.address.port : pin.portId}`
+          if (direction === 'out') return this.connectedOutputPins.has(key)
+          return this.connectedInputPins.has(key) || (!pin.lineHidden && pin.kept === undefined &&
+            this.overlay.dropTargets?.has(dropTargetKey(node.id, pin.portId, direction)))
+        })
         if (pins.length === 0) return
         const first = JSON.stringify(pins[0]!.type)
         const type = pins.every((pin) => JSON.stringify(pin.type) === first)
@@ -6473,7 +6471,7 @@ export class CanvasRenderer {
           point.x,
           point.y,
           this.viewport.scale,
-          direction === 'in' && !pins.some(isConnected),
+          direction === 'in' && pins.every((pin) => pin.optional || pin.familyMember),
           direction,
           pinRadius,
           acceptsList,

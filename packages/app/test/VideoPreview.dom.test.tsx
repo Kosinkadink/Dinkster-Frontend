@@ -428,9 +428,24 @@ it('steps saved files with decoded positions instead of their average frame rate
   expect(native.paused).toBe(true)
   transport.step(1)
   await vi.waitFor(() => expect(transport.position()).toBe(0.36))
+  const obsolete = deferred<void>()
+  lastFrame = obsolete.promise
+  const beforeStep = selectors.length
+  transport.step(1)
+  await vi.waitFor(() => expect(selectors.slice(beforeStep)).toEqual(['4']))
+  expect(transport.atLast()).toBe(true)
+  transport.step(1)
+  transport.step(-1)
+  expect(transport.atLast()).toBe(false)
   transport.step(-1)
   await vi.waitFor(() => expect(transport.position()).toBe(0.31))
+  expect(selectors.slice(beforeStep)).toEqual(['4', '2'])
+  transport.step(1)
+  transport.step(1)
   await transport.play()
+  obsolete.resolve()
+  lastFrame = undefined
+  expect(transport.target()).toBeUndefined()
   expect(native.currentTime).toBe(0.31)
   expect(native.paused).toBe(false)
   const beforeMotion = selectors.length
@@ -621,6 +636,7 @@ it('holds the edited picture through a seek and applies rapid steps to the reque
   await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(2))
   const next = root.querySelector<HTMLButtonElement>('[aria-label="Next frame"]')!
   next.click(); next.click()
+  expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toBe('frame +2...')
   expect(shown()).toBe('blob:first')
   expect(root.querySelector('[role="status"]')?.textContent).toBe('Loading video...')
   seek.resolve(picture(3))
@@ -906,23 +922,39 @@ it('keeps failures scoped to the unusable video or frame and reports editor play
 
 })
 
-it('keeps stepping while a step button is held and dims Previous at the first frame', async () => {
+it('advances a held target past a blocked read, clamps and reverses without fetching skipped frames', async () => {
   vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:frame')
   vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
   vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {})
+  const slow = deferred<void>()
   const request = vi.fn<VideoInspection['request']>(async (_kind, options) => {
     const index = typeof options.frame === 'number' ? options.frame : 0
+    if (index === 1) await slow.promise
     return { available: true, bytes: new ArrayBuffer(1), mime: 'image/png', fingerprint: 'frame', kind: 'frame', frameIndex: index, frameTime: index / 24 }
   })
-  const { root } = mount({ index: 0, count: 1, canSelectFrame: true, frameCount: 48, frameCountKind: 'exact', duration: 2, request,
+  const { root } = mount({ index: 0, count: 1, canSelectFrame: true, frameCount: 5, frameCountKind: 'exact', duration: 2, request,
     select: async () => { throw new Error('No second video') } })
   const button = (label: string) => root.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!
   expect(root.querySelector<HTMLButtonElement>('[aria-label="Previous frame"]')!.disabled).toBe(true)
   expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toBe('0:00.0 / 0:02.0')
-  button('Next frame').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }))
-  await vi.waitFor(() => expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toBe('frame 4 of 48'), { timeout: 2000 })
-  document.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0 }))
-  const held = request.mock.calls.length
-  await new Promise((resolve) => setTimeout(resolve, 300))
-  expect(request).toHaveBeenCalledTimes(held)
+  const timing = () => root.querySelector('[data-testid="video-timing"]')?.textContent
+  vi.useFakeTimers()
+  try {
+    button('Next frame').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(timing()).toBe('frame 2...')
+    await vi.advanceTimersByTimeAsync(640)
+    document.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0 }))
+    expect(timing()).toBe('frame 5...')
+    expect(button('Next frame').disabled).toBe(true)
+    expect(request.mock.calls[1]![1].signal?.aborted).toBe(true)
+    button('Previous frame').click()
+    expect(timing()).toBe('frame 4...')
+    await vi.advanceTimersByTimeAsync(300)
+    expect(timing()).toBe('frame 4 of 5')
+    slow.resolve()
+    await vi.advanceTimersByTimeAsync(300)
+    expect(timing()).toBe('frame 4 of 5')
+    expect(request.mock.calls.map(([, options]) => options.frame)).toEqual(['0s', 1, 3])
+  } finally { vi.useRealTimers() }
 })
