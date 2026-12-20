@@ -4437,7 +4437,8 @@ export class InteractionController {
     }
     // Widget taps are excluded from the ranking: a body drop away from a
     // field lands on real ports only.
-    const pins = node.layout.pins.filter((pin) => pin.direction === g.seeking && pin.widgetTap !== true && !pin.lineHidden)
+    const pins = node.layout.pins.filter((pin) => pin.direction === g.seeking && pin.widgetTap !== true &&
+      !pin.lineHidden && !(node.layout.minimized && pin.direction === 'in' && pin.kept !== undefined))
     // Links hidden by the gesture (the grabbed rewire or net delivery) do
     // not occupy their sink: the drag is moving them off it.
     const isOccupied = (pin: PinLayout): boolean =>

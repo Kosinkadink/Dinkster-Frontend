@@ -3094,6 +3094,9 @@ describe('node-body link drops', () => {
     ['compact body', 250, 45],
   ] as const)('keeps the expanded compatible body-drop targets at the minimized %s', (_surface, x, y) => {
     const scene = typedScene() as any
+    scene.nodes[1].layout.pins.unshift({
+      ...scene.nodes[1].layout.pins[0], portId: 'old', address: { port: 'old' }, inactive: true, kept: 'Inactive branch',
+    })
     scene.nodes[1].layout = {
       ...scene.nodes[1].layout,
       height: 60,

@@ -29,7 +29,7 @@ import { linkBounds, linkControlOffset, minimizeArrowRect, previewEdgeShown } fr
 import { TextBoxScroll } from './text-box-scroll.js'
 import { NodePaintCache } from './node-paint-cache.js'
 import { animationFrameAt, containRect, minimizedStripContent, paintContainedImage, previewCaptionParts, previewHasPanel, splitPreviewRect, type NodePreview, type OutputTextMap, type PreviewMap } from './previews.js'
-import { memberSpans, positionDeclaredPreview, projectNodeLayoutHeight, projectNodeLayoutWidth, projectPictureHeight, projectTextBoxLines, sectionSubgraphMarkRect, shapeChainRect, TITLE_START, widgetChromeRect, withCompactPreviewRegion, withFoldedPreviewRegion, withPreviewRegion, withTextOutputRegion, type LayoutLine, type LayoutRow, type MemberGrip, type MemberRemoval, type NodeLayout, type NoteLookupLine, type PinLayout, noteLookupRows, noteLookupRetryRect } from './layout.js'
+import { memberSpans, positionDeclaredPreview, projectNodeLayoutHeight, projectNodeLayoutWidth, projectPictureHeight, projectTextBoxLines, sectionSubgraphMarkRect, shapeChainRect, TITLE_START, widgetChromeRect, withCompactPreviewRegion, withFoldedPreviewRegion, withPreviewRegion, withTextOutputRegion, type LayoutLine, type LayoutRow, type MemberGrip, type MemberRemoval, type NodeLayout, type NoteLookupLine, noteLookupRows, noteLookupRetryRect } from './layout.js'
 import {
   boundaryFieldNode,
   boundarySceneId,
@@ -6449,15 +6449,14 @@ export class CanvasRenderer {
       ? matchVariableAt(this.overlay.hoveredPin)
       : undefined
     if (l.minimized) {
-      const isConnected = (pin: PinLayout): boolean => {
-        const key = pin.widgetTap === true ? pin.address.port as string : pin.portId
-        return pin.direction === 'in'
-          ? this.connectedInputPins.has(`${node.id}\u0000${key}`)
-          : this.connectedOutputPins.has(`${node.id}\u0000${key}`)
-      }
       const paintAggregate = (direction: 'in' | 'out'): void => {
-        const pins = l.pins.filter((pin) => pin.direction === direction &&
-          (isConnected(pin) || (direction === 'in' && !pin.widgetBacked && !pin.optional)))
+        const pins = l.pins.filter((pin) => {
+          if (pin.direction !== direction) return false
+          const key = `${node.id}\u0000${pin.widgetTap ? pin.address.port : pin.portId}`
+          if (direction === 'out') return this.connectedOutputPins.has(key)
+          return this.connectedInputPins.has(key) || (!pin.lineHidden && pin.kept === undefined &&
+            this.overlay.dropTargets?.has(dropTargetKey(node.id, pin.portId, direction)))
+        })
         if (pins.length === 0) return
         const first = JSON.stringify(pins[0]!.type)
         const type = pins.every((pin) => JSON.stringify(pin.type) === first)
@@ -6473,7 +6472,7 @@ export class CanvasRenderer {
           point.x,
           point.y,
           this.viewport.scale,
-          direction === 'in' && !pins.some(isConnected),
+          direction === 'in' && pins.every((pin) => pin.optional || pin.familyMember),
           direction,
           pinRadius,
           acceptsList,
