@@ -57,6 +57,71 @@ async function cross(page: Page, nodeId: string) {
   }, nodeId)
 }
 
+test('selection actions highlight individually and color swatches apply and reset the selection', async ({ page }, testInfo) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  const canvas = page.getByTestId('graph-canvas')
+  const menuItem = (id: string) => page.locator(`[data-item-id="core.node.color.${id}"]`)
+  const button = (id: string) => page.evaluate((id) => {
+    const renderer = window.__dinksterTest!.renderer!
+    const entry = renderer.getToolboxLayout()!.buttons.find((entry) => entry.button.id === id)!
+    const viewport = renderer.getViewport()
+    const canvas = document.querySelector<HTMLCanvasElement>('[data-testid=graph-canvas]')!
+    const rect = canvas.getBoundingClientRect()
+    const x = entry.x * viewport.scale + viewport.x
+    const y = entry.y * viewport.scale + viewport.y
+    const size = entry.size * viewport.scale
+    return { x: rect.left + x + size / 2, y: rect.top + y + size / 2, size,
+      pixel: [...canvas.getContext('2d')!.getImageData(x + 5, y + 5, 1, 1).data] }
+  }, id)
+  const colors = () => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.map((node) => node.color))
+  for (const selected of [['minimum'], ['minimum', 'extra']]) {
+    await page.evaluate((ids) => window.__dinksterTest!.controller!.setSelection(ids), selected)
+    await expect(canvas).toHaveAttribute('data-selection', String(selected.length))
+    const ids = await page.evaluate(() => window.__dinksterTest!.renderer!.getToolboxLayout()!.buttons
+      .filter((entry) => !entry.button.disabled && !entry.button.active).map((entry) => entry.button.id))
+    await page.mouse.move(5, 5)
+    await page.screenshot({ path: testInfo.outputPath(`${selected.length}-selection-idle.png`) })
+    for (const id of ids) {
+      await page.mouse.move(5, 5)
+      const idle = await button(id)
+      await page.mouse.move(idle.x, idle.y)
+      await expect.poll(async () => (await button(id)).pixel).not.toEqual(idle.pixel)
+      const hover = await button(id)
+      expect({ x: hover.x, y: hover.y, size: hover.size }).toEqual({ x: idle.x, y: idle.y, size: idle.size })
+      if (id === 'core.queueUpToHere' || id === 'core.color')
+        await page.screenshot({ path: testInfo.outputPath(`${selected.length}-selection-${id}.png`) })
+    }
+    const point = await button('core.color')
+    await page.mouse.click(point.x, point.y)
+    await expect(menuItem('default')).toHaveAttribute('data-checked', '')
+    const palette = [['blue', '#355c7d'], ['green', '#3f6e4e'], ['red', '#7d3b3b'], ['yellow', '#7d6f3b'], ['purple', '#5e4b7d']]
+    const start = (await menuItem('default').locator('.menu-label').boundingBox())!.x
+    for (const [name, color] of palette) {
+      await expect(menuItem(name!).locator('rect')).toHaveAttribute('fill', color!)
+      expect((await menuItem(name!).locator('.menu-label').boundingBox())!.x).toBe(start)
+    }
+    await page.screenshot({ path: testInfo.outputPath(`${selected.length}-selection-colors.png`) })
+    // The menu owns keyboard focus; one arrow reaches Blue, and Escape returns to the canvas.
+    await expect(page.locator('.context-menu-cascade')).toBeFocused()
+    await page.keyboard.press('ArrowDown')
+    await page.keyboard.press('Enter')
+    await expect(page.getByTestId('context-menu')).toHaveCount(0)
+    await expect.poll(colors).toEqual(selected.length === 1 ? ['#355c7d', undefined] : ['#355c7d', '#355c7d'])
+    const reopen = await button('core.color')
+    await page.mouse.click(reopen.x, reopen.y)
+    await expect(menuItem('blue')).toHaveAttribute('data-checked', '')
+    await menuItem('default').click()
+    await expect.poll(colors).toEqual([undefined, undefined])
+    await page.mouse.click(reopen.x, reopen.y)
+    await page.keyboard.press('Escape')
+    await expect(page.getByTestId('context-menu')).toHaveCount(0)
+    await expect(canvas).toBeFocused()
+    await page.mouse.click(reopen.x, reopen.y)
+    await page.mouse.click(1100, 700)
+    await expect(page.getByTestId('context-menu')).toHaveCount(0)
+  }
+})
+
 test('the minimum-row cross is absent without moving the field, and returns after undo', async ({ page }, testInfo) => {
   const before = await cross(page, 'extra')
   await page.mouse.move(before.x, before.y)
@@ -152,7 +217,7 @@ test('unavailable run actions explain the refusal without submitting a run', asy
     const reason = kind === 'circle' ? 'Some of these nodes are wired in a circle.' : 'Nothing selected can run.'
     await expect.poll(() => page.evaluate(() =>
       window.__dinksterTest!.renderer!.getToolboxLayout()?.buttons.some((entry) => entry.button.id === 'core.queueUpToHere'))).toBe(true)
-    const point = await page.evaluate(() => {
+    const runButton = () => page.evaluate(() => {
       const renderer = window.__dinksterTest!.renderer!
       const button = renderer.getToolboxLayout()!.buttons.find((entry) => entry.button.id === 'core.queueUpToHere')!
       const viewport = renderer.getViewport()
@@ -167,7 +232,8 @@ test('unavailable run actions explain the refusal without submitting a run', asy
       return { x: rect.left + button.x * viewport.scale + viewport.x + button.size * viewport.scale / 2,
         y: rect.top + button.y * viewport.scale + viewport.y + button.size * viewport.scale / 2, ink }
     })
-    expect(point.ink).toBeGreaterThan(0)
+    await expect.poll(async () => (await runButton()).ink).toBeGreaterThan(0)
+    const point = await runButton()
     await page.screenshot({ path: testInfo.outputPath(`${kind}-toolbox.png`) })
     await page.mouse.move(point.x, point.y)
     await expect(page.getByRole('tooltip')).toContainText('Run up to here')

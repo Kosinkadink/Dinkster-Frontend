@@ -193,12 +193,9 @@ export const canvasPaintTokens = {
     /** The flat-title look's rule under the title, inside the title bar. */
     headerRuleStroke: 1,
     titleBadgeGap: canvasSemanticTokens.space[4],
-    /**
-     * The minimize arrow at the left end of the title bar: its square target
-     * starts `left` in from the node's edge, and the title starts where the
-     * target ends. The arrow itself is the section disclosure triangle.
-     */
-    minimizeArrow: { left: 5, target: 18, hoverRadius: 3 },
+    titleStart: 23,
+    /** The disclosure triangle and hover fill share the larger click target's center. */
+    minimizeArrow: { left: 3, target: 18, hoverSize: 16, hoverRadius: 3 },
     drop: { outset: 2, opacity: 0.65, stroke: 1.5 },
     scope: { outset: 5, stroke: 2.5, minScreenStroke: 2 },
     progress: { height: 3, minScreenHeight: 1.5 },

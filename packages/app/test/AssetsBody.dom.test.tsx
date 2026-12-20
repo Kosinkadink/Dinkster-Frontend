@@ -795,9 +795,9 @@ describe('Options of the shared card, row and control bar', () => {
       expect(icons!.querySelector('.dinkster-segmented')?.hasAttribute('data-icon-only')).toBe(true)
       expect(words!.querySelector('.dinkster-segmented')?.hasAttribute('data-icon-only')).toBe(false)
       const [bare, full] = [...root.querySelectorAll('.asset-place')]
-      expect(bare!.firstElementChild?.classList.contains('asset-place-name')).toBe(true)
+      expect(bare!.querySelector('.lucide-layout-grid')).toBeNull()
       expect(bare!.querySelector('.asset-place-name')?.textContent).toBe('All')
-      expect(full!.firstElementChild?.tagName.toLowerCase()).toBe('svg')
+      expect(full!.querySelector('.lucide-layout-grid')).not.toBeNull()
     } finally { dispose() }
   })
 })

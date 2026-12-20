@@ -172,6 +172,8 @@ interface MenuItemBase {
   readonly description?: string
   /** Optional frontend-local decorative icon name. */
   readonly icon?: string
+  /** Applied identity color shown before the label. */
+  readonly colorSwatch?: string
   /** Socket kind shown before the label using its shared type presentation. */
   readonly socketType?: TypeExpr
   /** Optional visible keybinding display string. */

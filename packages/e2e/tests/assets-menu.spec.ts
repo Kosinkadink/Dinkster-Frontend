@@ -5,6 +5,81 @@ const digest = (character: string): string => `blake3:${character.repeat(64)}`
 const ZETA_DIGEST = `blake3:${'0123456789abcdef'.repeat(4)}`
 const AMBER_DIGEST = digest('b')
 
+test('the current Assets location opens its menu across the whole control', async ({ page }, testInfo) => {
+  await page.routeWebSocket('**/api/events?*', () => {})
+  await page.route('/supervisor/status', (route) => route.fulfill({ status: 502 }))
+  await page.route('/api/nodes*', (route) => route.fulfill({ json: {
+    schemaVersion: 1, epoch: 1, dinkster: { version: 'assets', schemaWire: 2 }, nodes: {},
+  } }))
+  await page.goto('/')
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest?.app.backends.get()[0]?.protocol)).toBe('dinkster')
+  await page.evaluate(() => {
+    const connection = window.__dinksterTest!.app.backends.get()[0]!.connection
+    const mounts = [{ id: 'output', mode: 'readwrite', state: 'ready' }, { id: 'input', mode: 'read', state: 'ready' }]
+    Object.assign(connection, {
+      listMounts: async () => mounts,
+      fetchMountSettings: async () => ({ mounts, outputMount: 'output', mountChangesAllowed: false }),
+      listMountEntries: async (_mount: string | undefined, request?: { path?: string }) => ({ entries: [],
+        folders: ({ '': ['portraits'], portraits: ['a long intermediate folder'],
+          'portraits/a long intermediate folder': ['a very long current folder name'] } as Record<string, string[]>)[request?.path ?? ''] ?? [],
+      }),
+    })
+  })
+  await page.getByTestId('assets-toggle').click()
+  const panel = page.getByTestId('assets-overlay')
+  const place = panel.locator('.asset-place')
+  const trigger = place.getByRole('button', { name: 'Place', exact: true })
+  const menu = page.getByRole('menu', { name: 'Place', exact: true })
+  await trigger.click()
+  await page.getByRole('menuitemradio', { name: 'All', exact: true }).click()
+  await expect(place.locator('.dinkster-menu-popover')).toHaveCount(0)
+  await page.screenshot({ path: testInfo.outputPath('location-root.png') })
+  await place.getByText('All', { exact: true }).click()
+  await expect(menu).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(trigger).toBeFocused()
+  await trigger.press('Space')
+  await page.getByRole('menuitemradio', { name: 'Outputs', exact: true }).click()
+  await expect(menu).toBeHidden()
+  await place.locator('svg').first().click()
+  await expect(menu).toBeVisible()
+  await trigger.click()
+  await expect(menu).toBeHidden()
+  const gap = await trigger.evaluate((button) => {
+    const icon = button.querySelector('svg')!.getBoundingClientRect()
+    const label = button.querySelector('.asset-place-name')!.getBoundingClientRect()
+    return { x: (icon.right + label.left) / 2, y: (icon.top + icon.bottom) / 2 }
+  })
+  await page.mouse.click(gap.x, gap.y)
+  await expect(menu).toBeVisible()
+  await page.keyboard.press('Escape')
+  await trigger.press('Enter')
+  await panel.getByTestId('collection-search').click()
+  await expect(menu).toBeHidden()
+  for (const name of ['portraits', 'a long intermediate folder', 'a very long current folder name']) {
+    await panel.getByRole('button', { name, exact: true }).click()
+  }
+  await expect.poll(() => place.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true)
+  await place.getByText('a very long current folder name', { exact: true }).click()
+  await expect(menu).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(place.locator('.dinkster-menu-popover')).toHaveCount(0)
+  await page.screenshot({ path: testInfo.outputPath('location-nested.png') })
+  await page.setViewportSize({ width: 900, height: 700 })
+  await expect(place.getByTestId('asset-place-up')).toBeVisible()
+  await place.getByText('a very long current folder name', { exact: true }).click()
+  await expect(menu).toBeVisible()
+  await expect(menu).toHaveCSS('opacity', '1')
+  await page.screenshot({ path: testInfo.outputPath('location-narrow-menu.png') })
+  await page.keyboard.press('Escape')
+  await place.getByTestId('asset-place-up').click()
+  await expect(panel.getByRole('button', { name: 'a very long current folder name', exact: true })).toBeVisible()
+  await trigger.press('ArrowDown')
+  await page.getByRole('menuitemradio', { name: 'Outputs', exact: true }).click()
+  await expect(panel.getByRole('button', { name: 'portraits', exact: true })).toBeVisible()
+  await expect(menu).toBeHidden()
+})
+
 test('every folder remains reachable after leaving Models with cached listings', async ({ page }) => {
   await page.routeWebSocket('**/api/events?*', () => {})
   await page.route('/supervisor/status', (route) => route.fulfill({ status: 502 }))
