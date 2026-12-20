@@ -2686,10 +2686,13 @@ export function layoutNode(
     for (const direction of ['in', 'out'] as const) {
       const own = (pin: PinLayout): boolean => fields.has(pin.portId) && pin.direction === direction &&
         (direction === 'in' ? pin.widgetBacked === true && !options.wirelessInputs?.has(pin.portId) : pin.widgetTap === true)
-      const wired = pins.filter((pin) => own(pin) && isConnected(direction, pin.portId))
-      const unwired = pins.filter((pin) => own(pin) && !isConnected(direction, pin.portId))
-      pins.splice(0, pins.length, ...pins.filter((pin) => !own(pin)), ...unwired.map((pin) => ({ ...pin, y: center, lineHidden: true as const })), ...wired.map((pin, index) => {
-        const { dy, stacked } = pressed(index, wired.length)
+      const members = pins.filter(own)
+      const wired = members.filter((pin) => isConnected(direction, pin.portId))
+      let index = 0
+      pins.splice(0, pins.length, ...pins.filter((pin) => !own(pin)), ...members.map((pin) => {
+        // A helper drag previews this field's slot without moving existing wires.
+        if (pin !== wired[index]) return { ...pin, y: center + pressed(index, wired.length + 1).dy, lineHidden: true as const }
+        const { dy, stacked } = pressed(index++, wired.length)
         return { ...pin, y: center + dy, pressed: true as const, ...(stacked ? { stacked: true as const } : {}) }
       }))
     }
