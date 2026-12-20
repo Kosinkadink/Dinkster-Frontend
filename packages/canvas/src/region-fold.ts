@@ -125,15 +125,22 @@ export class RegionFold {
     })
     // Keep the lead on its socket until the moving edge covers it, then
     // carry it along that edge to the folded header.
-    const lead = (barY: number, pinY: number) => this.closedGroup && pinY > barY
-      ? Math.min(1, this.clipRect.height / (pinY - barY)) : this.openness
+    const lead = (barX: number, barY: number, pinX: number, pinY: number) => {
+      const { x, y, width, height } = this.clipRect
+      if (!this.closedGroup || pinY <= y || barX === pinX && barY === pinY)
+        return { x: mix(barX, pinX), y: mix(barY, pinY) }
+      if (pinY <= y + height) return { x: pinX, y: pinY }
+      const edge = barX === x ? x : x + width
+      const turn = Math.min(GROUP_HEADER_HEIGHT / 2, (pinY - y) / 2)
+      if (height <= turn) return { x: edge, y: barY + (y + turn - barY) * height / turn }
+      return { x: edge + (pinX - edge) * (height - turn) / (pinY - y - turn), y: y + height }
+    }
     const links = this.open.links.map(link => {
       const end = this.links.get(link.id)
       if (!end || end.x1 === link.x1 && end.x2 === link.x2 && end.y1 === link.y1 && end.y2 === link.y2) return link
-      const from = lead(end.y1, link.y1)
-      const to = lead(end.y2, link.y2)
-      return { ...link, x1: end.x1 + (link.x1 - end.x1) * from, x2: end.x2 + (link.x2 - end.x2) * to,
-        y1: end.y1 + (link.y1 - end.y1) * from, y2: end.y2 + (link.y2 - end.y2) * to }
+      const from = lead(end.x1, end.y1, link.x1, link.y1)
+      const to = lead(end.x2, end.y2, link.x2, link.y2)
+      return { ...link, x1: from.x, y1: from.y, x2: to.x, y2: to.y }
     })
     return { ...this.open, groups, nodes, links }
   }

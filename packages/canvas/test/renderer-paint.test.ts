@@ -894,11 +894,13 @@ it('folds a nested group and its crossing wire together without placing restored
     renderer.setScene(grouped(true), true)
     expect(renderer.getScene().groups).toHaveLength(1)
     expect(paint()).toEqual(open)
-    now = 75
+    now = 25
+    expect(paint().y).toBe(open.y)
+    now = 55
     const partial = paint()
     expect(partial.height).toBeGreaterThan(GROUP_HEADER_HEIGHT)
     expect(partial.height).toBeLessThan(open.height)
-    expect(partial.y).toBeGreaterThan(group.y + GROUP_HEADER_HEIGHT / 2)
+    expect(partial.y).toBeCloseTo(group.y + partial.height)
     expect(partial.y).toBeLessThan(open.y)
     renderer.setScene(grouped(false), true)
     expect(paint()).toEqual(partial)
