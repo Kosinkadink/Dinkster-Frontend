@@ -663,7 +663,7 @@ export function LibraryPanel(props: LibraryPanelProps) {
           detailRail={(entry) =>
             directSource() || activitySource() ? (
               <LibraryDetailRail
-                entry={entry}
+                entry={entry()}
                 sourceId={sourceId()}
                 message={message}
                 onAction={entryAction}

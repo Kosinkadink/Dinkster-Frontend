@@ -186,9 +186,10 @@ export function CollectionPanel(props: {
   readonly reveal?: { query: string; matches: (entry: CollectionEntry) => boolean } | undefined
   /**
    * Host-owned rail rendered beside the items (details, inspections, ...).
-   * Receives the selected entry; re-renders on every selection change.
+   * Receives a live selected-entry accessor so the rail keeps its layout
+   * while its selection changes.
    */
-  readonly detailRail?: (entry: CollectionEntry | undefined) => JSX.Element
+  readonly detailRail?: (entry: () => CollectionEntry | undefined, placement: 'inline' | 'rail') => JSX.Element
   /** Inline in name view, below the grid in picture view; other hosts keep a rail. */
   readonly detailPlacement?: 'rail' | 'inline'
   /** Keep toolbar search/view/actions mounted when the first load fails. */
@@ -860,7 +861,7 @@ export function CollectionPanel(props: {
         <Actions entry={p.entry} />
       </Show>
       </>}>
-        <div class="collection-inline-detail" onClick={(event) => event.stopPropagation()}>{props.detailRail?.(p.entry)}</div>
+        <div class="collection-inline-detail" onClick={(event) => event.stopPropagation()}>{props.detailRail?.(() => p.entry, 'inline')}</div>
       </Show>
     </div>
   )
@@ -1203,7 +1204,7 @@ export function CollectionPanel(props: {
           <ProductScrollbar />
         </Show>
         <Show when={(props.detailPlacement !== 'inline' || mode() === 'grid') && (!loading() && !firstLoadFailed() || visibleItems().length > 0)}>
-          {props.detailRail?.(selectedEntry())}
+          {props.detailRail?.(selectedEntry, 'rail')}
         </Show>
       </div>
       <ProductScrollbar />

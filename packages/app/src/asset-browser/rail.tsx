@@ -8,12 +8,14 @@
  * next selection.
  */
 
-import { createEffect, createMemo, createSignal, For, onCleanup, Show, type JSX } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, type JSX } from 'solid-js'
 import EyeOff from 'lucide-solid/icons/eye-off'
 import Undo2 from 'lucide-solid/icons/undo-2'
 import { formatByteSize, t, type CollectionEntry } from '@dinkster/core'
 import { fetchMediaBlob, type DinksterConnection } from '@dinkster/client'
-import { ProductDisclosure, ProductErrorBanner, ProductLoading, ProductPath, ProductToast, type ProductToastNotification } from '@dinkster/ui'
+import { productGeometry, ProductDisclosure, ProductErrorBanner, ProductLoading, ProductPath, ProductToast, type ProductToastNotification } from '@dinkster/ui'
+import { safeLocalStorage } from '../collections.js'
+import { ShellResizeHandle } from '../ShellChrome.js'
 import { AssetFileLocation } from '../AssetFileLocation.js'
 import { AudioTransport } from '../AudioTransport.js'
 import { CollectionImage } from '../CollectionImage.js'
@@ -30,6 +32,74 @@ import { committableAssetRef, isBrowserPreviewable } from './helpers.js'
 import { inspectAssetMetadata, METADATA_INSPECTION_UNSUPPORTED } from './metadata.js'
 import { assetEntryKindOf, assetItemOf, assetKindOf, assetKindLabel } from './collection-adapter.js'
 import { AssetModifiedTime } from './presentation.js'
+
+const PREVIEW_HEIGHT_KEY = 'dinkster.assetsPanel.previewHeight.v1'
+const PREVIEW_MIN_HEIGHT = 180
+const PREVIEW_DEFAULT_HEIGHT = 300
+const BROWSE_MIN_HEIGHT = 96
+
+function storedPreviewHeight(): number {
+  try {
+    const value = Number(safeLocalStorage()?.getItem(PREVIEW_HEIGHT_KEY))
+    if (Number.isFinite(value) && value >= PREVIEW_MIN_HEIGHT) return value
+  } catch { /* Keep the default when browser storage is unavailable. */ }
+  return PREVIEW_DEFAULT_HEIGHT
+}
+const [previewHeight, setPreviewHeight] = createSignal(storedPreviewHeight())
+
+/** The bottom selection owns its space before any asset request resolves. */
+export function AssetSelectionArea(props: { readonly placement: 'inline' | 'rail'; readonly children: JSX.Element }) {
+  if (props.placement === 'inline') return props.children
+  const message = useAppMessage()
+  let element!: HTMLDivElement
+  let stopDrag: (() => void) | undefined
+  const [available, setAvailable] = createSignal(PREVIEW_DEFAULT_HEIGHT + BROWSE_MIN_HEIGHT)
+  const maximum = () => Math.max(0, Math.floor(available() - BROWSE_MIN_HEIGHT))
+  const minimum = () => Math.min(PREVIEW_MIN_HEIGHT, maximum())
+  // A window clamp never writes the saved preference.
+  const height = () => Math.min(previewHeight(), maximum())
+  const resize = (value: number) => setPreviewHeight(Math.max(minimum(), Math.min(maximum(), Math.round(value))))
+  const save = () => {
+    try { safeLocalStorage()?.setItem(PREVIEW_HEIGHT_KEY, String(previewHeight())) } catch { /* Keep the height for this session. */ }
+  }
+  const beginDrag = (down: PointerEvent) => {
+    down.preventDefault()
+    stopDrag?.()
+    const start = height()
+    const preferred = previewHeight()
+    const move = (event: PointerEvent) => {
+      if (event.pointerId === down.pointerId) resize(start + down.clientY - event.clientY)
+    }
+    const dispose = () => {
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', up)
+      window.removeEventListener('pointercancel', cancel)
+      window.removeEventListener('lostpointercapture', cancel, true)
+      stopDrag = undefined
+    }
+    const up = (event: PointerEvent) => { if (event.pointerId === down.pointerId) { dispose(); save() } }
+    const cancel = (event: PointerEvent) => { if (event.pointerId === down.pointerId) { dispose(); setPreviewHeight(preferred) } }
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', up)
+    window.addEventListener('pointercancel', cancel)
+    window.addEventListener('lostpointercapture', cancel, true)
+    stopDrag = dispose
+  }
+  onMount(() => {
+    const parent = element.parentElement!
+    setAvailable(parent.clientHeight)
+    const observer = new ResizeObserver(([entry]) => { if (entry) setAvailable(entry.contentRect.height) })
+    observer.observe(parent)
+    onCleanup(() => observer.disconnect())
+  })
+  onCleanup(() => stopDrag?.())
+  return <div ref={element} class="asset-selection-area" use:productGeometry={{ height: `${height()}px` }}>
+    <ShellResizeHandle region="bottom" label={message('common.resize', { label: message('assets.selection.title') })}
+      testId="asset-selection-resize" value={height()} min={minimum()} max={maximum()}
+      onPointerDown={beginDrag} onResize={(value) => { resize(value); save() }} />
+    {props.children}
+  </div>
+}
 
 const likelyModel = (item: AssetBrowserItem | undefined): boolean =>
   !!item?.digest && !!item?.kind?.startsWith('model/') && (item.mediaType?.includes('safetensors') || item.name.toLowerCase().endsWith('.safetensors'))
@@ -180,6 +250,7 @@ function AssetEntrySelectionContent(props: {
         <Show when={dimensions()}>{(value) => <span>{message('assets.selection.dimensions', { width: value().width, height: value().height })}, </span>}</Show>
         {props.item.size === undefined ? message('assets.value.unknown') : formatByteSize(props.item.size)}<Show when={props.item.modifiedAt !== undefined}>, <AssetModifiedTime value={props.item.modifiedAt!} /></Show>
       </div>
+      <div class="asset-selection-media">
       <Show when={media()?.kind === 'video'}>
         <div class="asset-video-preview" data-testid="asset-selection-video">
           <Show when={video()} keyed fallback={<Show when={previewFailed()} fallback={<ProductLoading label={message('preview.loading.video')} />}>
@@ -206,6 +277,7 @@ function AssetEntrySelectionContent(props: {
             if (naturalWidth > 0 && naturalHeight > 0) setDimensions({ width: naturalWidth, height: naturalHeight })
           }} />}
       </Show>
+      </div>
       {props.actions}
       <AssetSelectionDetails item={props.item} dimensions={dimensions()} adapters={props.adapters} backendId={props.backendId} additionalFacts={props.additionalFacts} locationFacts={props.locationFacts} />
     </>
@@ -269,7 +341,11 @@ export function AssetEntrySelection(props: {
   readonly backendLabel?: string | undefined
 }) {
   const message = useAppMessage()
-  const item = createMemo((): AssetBrowserItem | undefined => selectionItemOf(props.entry))
+  const selection = createMemo(() => {
+    const item = selectionItemOf(props.entry)
+    // Refreshes dispose media even when the page reuses its asset object.
+    return item === undefined ? undefined : { item }
+  })
   const [notification, setNotification] = createSignal<ProductToastNotification>()
   const [showError, setShowError] = createSignal(false)
   let showing = false
@@ -277,7 +353,7 @@ export function AssetEntrySelection(props: {
   return (
     <section class="asset-selection-summary asset-browser-selection" data-testid="asset-selection-summary" aria-label={message('assets.selection.title')}>
       <Show when={showError()}><ProductErrorBanner onDismiss={() => setShowError(false)}>{message('modelVisibility.error')}</ProductErrorBanner></Show>
-      <Show when={item()} keyed fallback={
+      <Show when={selection()} keyed fallback={
         <>
           <header class="asset-section-heading">
             <div>
@@ -288,7 +364,8 @@ export function AssetEntrySelection(props: {
           <ProductEmptyState testId="asset-selection-empty" title={message('assets.selection.empty.detail')} />
         </>
       }>
-        {(selected) => {
+        {(selection) => {
+          const selected = selection.item
           const connection = props.connection
           const backendUrl = props.backendUrl
           const project = activeProjectId()

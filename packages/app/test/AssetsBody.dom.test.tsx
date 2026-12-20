@@ -376,7 +376,7 @@ describe('Assets dock body', () => {
         expect(root.querySelector('[data-testid="asset-selection-summary"]')).toBeNull()
         root.querySelector<HTMLElement>('[data-testid="collection-entry"]')!.click()
         await vi.waitFor(() => expect(fetchAsset).toHaveBeenCalledTimes(2))
-        expect(root.querySelector('.collection-content > [data-testid="asset-selection-summary"]')).not.toBeNull()
+        expect(root.querySelector('.collection-content [data-testid="asset-selection-summary"]')).not.toBeNull()
         expect(root.querySelectorAll('img')).toHaveLength(0)
         if (scenario === 'closed' || scenario === 'late-body') { dispose(); closed = true }
         if (scenario === 'stale-connection') setSelected(stubConnection({ assetUrl: () => '/other', listMounts: async () => [] }))
