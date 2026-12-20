@@ -224,6 +224,39 @@ describe('MediaResolver', () => {
     }
   })
 
+  it('bounds failed preview retries while cancellation, explicit clear, and expiry allow recovery', async () => {
+    vi.useFakeTimers()
+    const store = createMediaPreviewStore<{ picture?: string }>()
+    let repaired = false
+    const load = vi.fn(async () => {
+      if (!repaired) throw new Error('Thumbnail unavailable')
+      return { picture: 'repaired' }
+    })
+    try {
+      const first = store.acquire('broken', load)
+      await expect(first.promise).rejects.toThrow('Thumbnail unavailable')
+      first.release()
+      await vi.advanceTimersByTimeAsync(29_999)
+      repaired = true
+      await expect(store.acquire('broken', load).promise).rejects.toThrow('Thumbnail unavailable')
+      expect(load).toHaveBeenCalledTimes(1)
+      await vi.advanceTimersByTimeAsync(1)
+      await expect(store.acquire('broken', load).promise).resolves.toEqual({ picture: 'repaired' })
+      expect(load).toHaveBeenCalledTimes(2)
+      repaired = false
+      await expect(store.acquire('other', load).promise).rejects.toThrow()
+      repaired = true
+      store.clear((key) => key === 'other')
+      await expect(store.acquire('other', load).promise).resolves.toEqual({ picture: 'repaired' })
+      const cancelled = store.acquire('cancelled', (signal) => new Promise((_resolve, reject) => {
+        signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+      }))
+      cancelled.release()
+      await expect(cancelled.promise).rejects.toThrow()
+      await expect(store.acquire('cancelled', load).promise).resolves.toEqual({ picture: 'repaired' })
+    } finally { store.clear(); vi.useRealTimers() }
+  })
+
   it('evicts oldest entries and revokes cached object URLs on MediaPreviewStore clear', async () => {
     const revokeSpy = vi
       .spyOn(URL, 'revokeObjectURL')

@@ -557,6 +557,7 @@ interface PreviewLoad<T> {
   readonly promise: Promise<T>
   readonly controller: AbortController
   value?: T
+  failedAt?: number
   waiters: number
   settled: boolean
 }
@@ -579,6 +580,7 @@ export function createMediaPreviewStore<
   T extends { readonly picture?: string | undefined },
 >(maxEntries = 400): MediaPreviewStore<T> {
   const previews = new Map<string, PreviewLoad<T>>()
+  const failureRetryMs = 30_000
 
   const forget = (key: string, load: PreviewLoad<T>): void => {
     if (previews.get(key) !== load) return
@@ -596,6 +598,10 @@ export function createMediaPreviewStore<
   return {
     acquire(key, load) {
       let current = previews.get(key)
+      if (current?.failedAt !== undefined && Date.now() - current.failedAt >= failureRetryMs) {
+        forget(key, current)
+        current = undefined
+      }
       if (current === undefined) {
         const controller = new AbortController()
         const entry: PreviewLoad<T> = {
@@ -611,7 +617,11 @@ export function createMediaPreviewStore<
           },
           () => {
             entry.settled = true
-            if (previews.get(key) === entry) previews.delete(key)
+            // Remounting a failed tile must not immediately retry the same bytes.
+            // Cancellation is not a media failure and must remain retryable.
+            if (controller.signal.aborted) {
+              if (previews.get(key) === entry) previews.delete(key)
+            } else entry.failedAt = Date.now()
           },
         )
         previews.set(key, entry)

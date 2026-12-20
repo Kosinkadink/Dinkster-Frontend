@@ -6,7 +6,7 @@
  * shows the same file.
  */
 
-import { children, createEffect, createSignal, Match, onCleanup, Show, Switch, type JSX } from 'solid-js'
+import { children, createEffect, createMemo, createSignal, Match, onCleanup, Show, Switch, type JSX } from 'solid-js'
 import { formatByteSize, t, type CollectionEntry } from '@dinkster/core'
 import {
   assetRenditionUrl,
@@ -146,13 +146,19 @@ function createSeen(element: () => Element | undefined): () => boolean {
 export function createAssetPreview(entry: () => CollectionEntry, assetUrl: (digest: string) => string, element: () => Element | undefined): () => AssetPreview | undefined {
   const seen = createSeen(element)
   const [preview, setPreview] = createSignal<AssetPreview>()
-  createEffect(() => {
+  const rendition = createMemo(() => {
     const current = entry()
     const family = assetFamilyOf(current)
+    const item = assetItemOf(current)
+    const url = family === 'model' || family === 'latent' || family === 'file' ? '' : assetUrl(item?.digest ?? '')
+    const key = JSON.stringify([activeProjectId(), url, item?.digest ?? current.id,
+      family, item?.mediaType, item?.availability, item?.modifiedAt, item?.size])
+    return { current, family, key }
+  }, undefined, { equals: (before, after) => before.key === after.key })
+  createEffect(() => {
+    const { current, family, key } = rendition()
     setPreview(undefined)
     if (!seen() || family === 'model' || family === 'latent' || family === 'file') return
-    const item = assetItemOf(current)
-    const key = `${activeProjectId()}|${assetUrl(item?.digest ?? '')}|${item?.digest ?? current.id}|${family}`
     const held = currentPreviewStore().acquire(key, (signal) => loadPreview(current, family, assetUrl, signal))
     setPreview(held.value)
     let live = true

@@ -73,7 +73,12 @@ const DATA_DOMAINS = {
   "workflow-search": { on: ["reconnect", "library-authority", "library-view", "library-additions"] },
   "collab-sessions": { on: ["reconnect"] },
   "model-presence": { on: ["reconnect", "mounts", "mounts-progress", "library-authority", "library-additions"] },
-  "asset-presence": { on: ["reconnect", "mounts", "mounts-progress", "library-authority", "library-additions"] },
+  "asset-presence": {
+    on: ["reconnect", "mounts", "mounts-progress", "library-authority", "library-additions"],
+    only: (event, entry) =>
+      (event !== "mounts-progress" && event !== "library-additions") ||
+      (entry.value as readonly { readonly status: string }[] | undefined)?.some((row) => row.status !== "available") !== false,
+  },
   "asset-locations": { on: ["reconnect", "mounts", "mounts-progress", "library-authority", "library-additions"] },
   "asset-reveal": { on: [] },
   "model-inventory": { on: ["reconnect", "home-restart", "mounts", "mounts-progress", "library-authority", "library-additions"] },
@@ -307,6 +312,7 @@ const SPIED_CONNECTION_METHODS = [
   "listMounts",
   "fetchModelSettings",
   "fetchAssetMetadata",
+  "checkAssetAvailability",
 ] as const;
 
 export function dataStoreOwner(target: StoreTarget | string = ""): object {
