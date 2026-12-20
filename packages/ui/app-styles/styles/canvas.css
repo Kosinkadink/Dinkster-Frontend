@@ -517,8 +517,13 @@
 
 /* The comparison's divider is dragged across its picture once both images are there. */
 .node-image-compare[data-images='2'] {
+  background: repeating-conic-gradient(var(--dinkster-checker-light) 0% 25%, var(--dinkster-checker-dark) 0% 50%) 0 0 / var(--dinkster-space-16) var(--dinkster-space-16);
   cursor: ew-resize;
   touch-action: none;
+}
+
+.node-image-compare[data-pan='true'] {
+  cursor: grab;
 }
 
 .node-video-frames {

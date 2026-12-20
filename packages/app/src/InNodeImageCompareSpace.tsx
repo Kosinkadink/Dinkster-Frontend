@@ -1,44 +1,157 @@
 import type { PreviewData } from '@dinkster/client'
 import { canvasPaintTokens } from '@dinkster/canvas'
-import { CanvasEditorChoice, CanvasEditorControls, CanvasEditorLine, CanvasEditorNumber, CanvasEditorPicture } from '@dinkster/ui'
-import { createEffect, createSignal, onCleanup, Show, untrack } from 'solid-js'
-import { drawImageCompare, frameBitmap, IMAGE_COMPARE_SIDES, type ImageCompareSide } from './image-compare-frames.js'
+import {
+  CanvasEditorChoice,
+  CanvasEditorControls,
+  CanvasEditorLine,
+  CanvasEditorNote,
+  CanvasEditorNumber,
+  CanvasEditorPicture,
+  ProductSlider,
+} from '@dinkster/ui'
+import { createEffect, createMemo, createSignal, onCleanup, Show } from 'solid-js'
+import {
+  drawImageCompare,
+  frameBitmap,
+  IMAGE_COMPARE_SIDES,
+  maskOverlay,
+  type CompareFrame,
+  type CompareMode,
+  type ComparePicture,
+  type ImageCompareSide,
+} from './image-compare-frames.js'
+import { createEditorVideo } from './InNodeMediaSpaces.js'
+import { CompareAudio } from './CompareAudio.js'
 import { useAppMessage } from './locale.js'
 
-/**
- * The comparison's controls in the node: known inputs or the last run with
- * the divider between them, dragged in the picture, then Wipe divider (%) and
- * the frame each side shows. Nothing is stored; the divider and the frames
- * start again when the workflow is opened again.
- */
-export function ImageCompareSpace(props: {
-  readonly frames: Readonly<Record<ImageCompareSide, readonly PreviewData[]>>
+interface CompareProps {
+  readonly frames: Readonly<Record<ImageCompareSide, readonly CompareFrame[]>>
   readonly pictureHeight?: number
   readonly measured?: (height: number) => void
-}) {
+}
+
+export function ImageCompareSpace(props: CompareProps) {
+  const a = () => props.frames.image_a[0]?.audio
+  const b = () => props.frames.image_b[0]?.audio
+  return (
+    <Show when={a() || b()} fallback={<ComparePictures {...props} />}>
+      <CompareAudio a={a()} b={b()} measured={props.measured} />
+    </Show>
+  )
+}
+
+function ComparePictures(props: CompareProps) {
   const message = useAppMessage()
   const [split, setSplit] = createSignal<number>(canvasPaintTokens.editor.imageCompare.initialSplit)
   const [selected, setSelected] = createSignal<Record<ImageCompareSide, number>>({ image_a: 0, image_b: 0 })
   let canvas: HTMLCanvasElement | undefined
   let picture: HTMLDivElement | undefined
-  const shown = (side: ImageCompareSide): PreviewData | undefined => {
+  const shown = (side: ImageCompareSide) => {
     const available = props.frames[side]
     return available.find((frame) => (frame.frameIndex ?? 0) === selected()[side]) ?? available[0]
   }
   const count = () => IMAGE_COMPARE_SIDES.filter((side) => props.frames[side].length > 0).length
+  const [choice, setChoice] = createSignal<CompareMode>('wipe')
+  const [zoom, setZoom] = createSignal(100)
+  const [pan, setPan] = createSignal({ x: 0, y: 0 })
+  const [alternate, setAlternate] = createSignal(false)
+  const [locked, setLocked] = createSignal(false)
+  const [position, setPosition] = createSignal(0)
+  const mask = (side: ImageCompareSide) => shown(side)?.mask || shown(side)?.stream?.startsWith('mask_')
+  const modes = (): CompareMode[] => {
+    const result: CompareMode[] = ['wipe', 'pair', 'blink']
+    if (mask('image_a') && mask('image_b')) result.push('overlap', 'aOnly', 'bOnly')
+    else if ((mask('image_a') || mask('image_b')) && !videos().length) result.push('overlay')
+    return result
+  }
+  const mode = () => (count() === 2 && modes().includes(choice()) ? choice() : 'wipe')
+  const label = (kind: CompareMode) => message(`inNodeCompare.${kind}`)
+  const videos = () => IMAGE_COMPARE_SIDES.flatMap((side) => shown(side)?.video ?? [])
+  const limit = () =>
+    Math.min(
+      ...videos().map((v) =>
+        locked() ? (v.count ?? Math.ceil(v.duration! * v.sourceFps!)) - 1 : Math.max(0, v.duration! - 1 / v.sourceFps!),
+      ),
+    )
+  const video = (side: ImageCompareSide) => {
+    const { transport } = createEditorVideo({
+      get source() {
+        return shown(side)?.video
+      },
+    })
+    return {
+      transport,
+      frame: createMemo(() => {
+        const source = transport.picture()
+        if (!source || transport.pending()) return
+        const { x, y, width, height } = source.sourceBox
+        const result = document.createElement('canvas')
+        result.width = width
+        result.height = height
+        result.getContext('2d')!.drawImage(source.image, x, y, width, height, 0, 0, width, height)
+        return result
+      }),
+    }
+  }
+  const players = { image_a: video('image_a'), image_b: video('image_b') }
+  const videoError = () => IMAGE_COMPARE_SIDES.some((side) => shown(side)?.video && players[side].transport.error())
+  const seek = (value: number) => {
+    setPosition(value)
+    for (const side of IMAGE_COMPARE_SIDES) {
+      if (!shown(side)?.video) continue
+      const player = players[side].transport
+      if (locked()) player.seek(value)
+      else player.seekTime(value)
+    }
+  }
+  createEffect(() => {
+    if (mode() !== 'blink') return
+    const timer = setInterval(() => setAlternate((value) => !value), 600)
+    onCleanup(() => clearInterval(timer))
+  })
   // Each side's picture, with the frame it was made from; a replaced picture is closed.
   const loaded: Partial<Record<ImageCompareSide, { readonly frame: PreviewData; readonly image: ImageBitmap }>> = {}
   const wanted: Partial<Record<ImageCompareSide, PreviewData>> = {}
+  const [revision, refresh] = createSignal(0)
+  const still = (side: ImageCompareSide) => (loaded[side]?.frame === shown(side) ? loaded[side]?.image : undefined)
+  const mismatch = () => {
+    revision()
+    const a = shown('image_a')?.video?.media ?? still('image_a')
+    const b = shown('image_b')?.video?.media ?? still('image_b')
+    return a && b && (a.width !== b.width || a.height !== b.height)
+  }
+  const overlay = createMemo(() => {
+    revision()
+    const a = still('image_a'),
+      b = still('image_b')
+    if (a && b && !mismatch() && ['overlap', 'aOnly', 'bOnly', 'overlay'].includes(mode()))
+      return maskOverlay(a, b, mode(), !!mask('image_a'))
+  })
   const redraw = (): void => {
     if (canvas === undefined) return
     // Drawn at twice the picture's size, so it stays sharp when the canvas is zoomed in.
     canvas.width = Math.max(1, Math.round(canvas.clientWidth * 2))
     canvas.height = Math.max(1, Math.round((props.pictureHeight ?? picture?.clientHeight ?? 0) * 2))
-    const images = Object.fromEntries(IMAGE_COMPARE_SIDES.flatMap((side) =>
-      loaded[side] !== undefined && loaded[side]!.frame === wanted[side] ? [[side, loaded[side]!.image]] : []))
-    drawImageCompare(canvas, images, split(), {
-      color: canvasPaintTokens.editor.imageCompare.dividerColor, width: canvasPaintTokens.editor.imageCompare.dividerWidth * 2,
-    })
+    revision()
+    const images: Partial<Record<ImageCompareSide, ComparePicture>> = {}
+    const tint = overlay()
+    if (tint) images.image_a = tint
+    else
+      for (const side of IMAGE_COMPARE_SIDES) {
+        if (mode() === 'blink' && alternate() !== (side === 'image_b')) continue
+        const image = shown(side)?.video ? players[side].frame() : still(side)
+        if (image) images[side] = image
+      }
+    drawImageCompare(
+      canvas,
+      images,
+      split(),
+      {
+        color: canvasPaintTokens.editor.imageCompare.dividerColor,
+        width: canvasPaintTokens.editor.imageCompare.dividerWidth * 2,
+      },
+      { pair: mode() === 'pair', zoom: zoom() / 100, ...pan() },
+    )
   }
   createEffect(() => {
     for (const side of IMAGE_COMPARE_SIDES) {
@@ -46,70 +159,164 @@ export function ImageCompareSpace(props: {
       if (frame === wanted[side]) continue
       if (frame === undefined) delete wanted[side]
       else wanted[side] = frame
-      if (frame === undefined) continue
+      if (frame === undefined || frame.video) continue
       void frameBitmap(frame).then((image) => {
         if (image === undefined) return
         // A frame replaced while it loaded is not drawn.
-        if (wanted[side] !== frame) { image.close(); return }
+        if (wanted[side] !== frame) {
+          image.close()
+          return
+        }
         loaded[side]?.image.close()
         loaded[side] = { frame, image }
         if (props.pictureHeight === undefined && picture !== undefined) {
           const first = loaded.image_a?.image ?? loaded.image_b?.image
           if (first !== undefined) picture.style.aspectRatio = `${first.width} / ${first.height}`
         }
-        redraw()
+        refresh((value) => value + 1)
       })
     }
-    split()
-    props.pictureHeight
-    untrack(redraw)
+    redraw()
   })
-  onCleanup(() => { for (const side of IMAGE_COMPARE_SIDES) { delete wanted[side]; loaded[side]?.image.close() } })
+  onCleanup(() => {
+    for (const side of IMAGE_COMPARE_SIDES) {
+      delete wanted[side]
+      loaded[side]?.image.close()
+    }
+  })
   // The divider follows the pointer while it is held on the picture.
   const drag = (event: PointerEvent): void => {
     if (canvas === undefined || count() < 2 || (event.type === 'pointermove' && event.buttons === 0)) return
     const box = canvas.getBoundingClientRect()
     if (box.width <= 0) return
-    setSplit(Math.round(Math.max(0, Math.min(1, (event.clientX - box.left) / box.width)) * 100))
+    if (zoom() > 100 && !event.shiftKey) {
+      if (event.type === 'pointermove')
+        setPan((old) => ({ x: old.x + event.movementX / box.width, y: old.y + event.movementY / box.height }))
+    } else if (mode() === 'wipe')
+      setSplit(Math.round(Math.max(0, Math.min(1, (event.clientX - box.left) / box.width)) * 100))
   }
   const frameLabel = (frame: PreviewData) =>
     message('inNodeCompare.frame', { index: (frame.frameIndex ?? 0) + 1, count: frame.frameCount ?? 1 })
   return (
     <>
-      <CanvasEditorPicture resizeLabel={message('inNodeEditor.pictureHeight')} ref={(element) => {
-        picture = element
-        if (props.pictureHeight !== undefined) return
-        const observer = new ResizeObserver(redraw)
-        observer.observe(element)
-        onCleanup(() => observer.disconnect())
-      }}
-        {...(count() === 0 ? { message: message('inNodeEditor.notKnown') } : {})}>
-        <canvas class="node-image-compare" data-images={count()} role="img" aria-label={message('imageCompareWidget.preview')}
-          ref={(element) => { canvas = element }}
+      <CanvasEditorPicture
+        resizeLabel={message('inNodeEditor.pictureHeight')}
+        ref={(element) => {
+          picture = element
+          if (props.pictureHeight !== undefined) return
+          const observer = new ResizeObserver(redraw)
+          observer.observe(element)
+          onCleanup(() => observer.disconnect())
+        }}
+        message={
+          videoError()
+            ? message('videoPreview.cannotShowFrame')
+            : count() === 0
+              ? message('inNodeEditor.notKnown')
+              : undefined
+        }
+      >
+        <canvas
+          class="node-image-compare"
+          data-images={count()}
+          data-pan={zoom() > 100}
+          role="img"
+          aria-label={message('imageCompareWidget.preview')}
+          ref={(element) => {
+            canvas = element
+          }}
           onPointerDown={(event) => {
             if (count() < 2) return
             event.currentTarget.setPointerCapture(event.pointerId)
             drag(event)
           }}
-          onPointerMove={drag} />
+          onPointerMove={drag}
+        />
       </CanvasEditorPicture>
       <CanvasEditorControls measured={props.measured}>
         <Show when={count() === 2}>
           <CanvasEditorLine>
-            <CanvasEditorNumber label={message('inNodeCompare.divider')} value={split()} min={0} max={100} step={1}
-              onChange={(value) => setSplit(Math.round(value))} />
+            <CanvasEditorChoice
+              label={message('inNodeCompare.view')}
+              value={label(mode())}
+              options={modes().map(label)}
+              onChange={(value) => setChoice(modes().find((kind) => label(kind) === value)!)}
+            />
+          </CanvasEditorLine>
+          <CanvasEditorLine>
+            <CanvasEditorNumber
+              label={message('inNodeCompare.zoom')}
+              value={zoom()}
+              min={100}
+              max={1600}
+              step={25}
+              onChange={(value) => {
+                setZoom(value)
+                if (value === 100) setPan({ x: 0, y: 0 })
+              }}
+            />
+          </CanvasEditorLine>
+          <Show when={mismatch() || (videos().length === 2 && videos()[0]!.sourceFps !== videos()[1]!.sourceFps)}>
+            <CanvasEditorNote>{message('inNodeCompare.mismatch')}</CanvasEditorNote>
+          </Show>
+        </Show>
+        <Show when={videos().length > 0}>
+          <CanvasEditorLine>
+            <CanvasEditorChoice
+              label={message('inNodeCompare.lock')}
+              value={message(locked() ? 'inNodeCompare.index' : 'inNodeCompare.time')}
+              options={[message('inNodeCompare.time'), message('inNodeCompare.index')]}
+              onChange={(value) => {
+                setLocked(value === message('inNodeCompare.index'))
+                seek(0)
+              }}
+            />
+          </CanvasEditorLine>
+          <CanvasEditorLine>
+            <CanvasEditorNumber
+              label={message(locked() ? 'inNodeCompare.index' : 'inNodeCompare.time')}
+              value={position()}
+              min={0}
+              max={limit()}
+              step={locked() ? 1 : 0.01}
+              precision={locked() ? 0 : 2}
+              onChange={(value) => seek(locked() ? Math.round(value) : value)}
+            />
+          </CanvasEditorLine>
+          <ProductSlider
+            ariaLabel={message('videoPreview.position')}
+            min={0}
+            max={limit()}
+            step={locked() ? 1 : 0.01}
+            value={position()}
+            onInput={seek}
+            onCommit={seek}
+          />
+        </Show>
+        <Show when={count() === 2 && mode() === 'wipe'}>
+          <CanvasEditorLine>
+            <CanvasEditorNumber
+              label={message('inNodeCompare.divider')}
+              value={split()}
+              min={0}
+              max={100}
+              step={1}
+              onChange={(value) => setSplit(Math.round(value))}
+            />
           </CanvasEditorLine>
         </Show>
         {IMAGE_COMPARE_SIDES.map((side) => (
           <Show when={props.frames[side].length > 1}>
             <CanvasEditorLine>
-              <CanvasEditorChoice label={message(`imageCompareWidget.${side}`)}
+              <CanvasEditorChoice
+                label={message(`imageCompareWidget.${side}`)}
                 value={frameLabel(shown(side)!)}
                 options={props.frames[side].map(frameLabel)}
                 onChange={(label) => {
                   const frame = props.frames[side].find((entry) => frameLabel(entry) === label)
                   if (frame !== undefined) setSelected((previous) => ({ ...previous, [side]: frame.frameIndex ?? 0 }))
-                }} />
+                }}
+              />
             </CanvasEditorLine>
           </Show>
         ))}
