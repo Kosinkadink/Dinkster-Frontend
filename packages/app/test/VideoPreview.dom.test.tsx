@@ -214,7 +214,7 @@ it('keeps each clip time, playback and sound settings when its player is recreat
   const root = document.createElement('div')
   document.body.append(root)
   disposers.push(render(() => <Show when={visible()}>
-    <VideoPreview media={{ kind: 'video', src: `blob:${clip()}`, mime: 'video/mp4' }} playback={(projection(), memory.for(clip()))} />
+    <VideoPreview media={{ kind: 'video', src: `blob:${clip()}`, mime: 'video/mp4' }} playback={(projection(), memory.for(clip(), 'preview'))} />
   </Show>, root))
   const loaded = () => {
     const video = root.querySelector('video')!
@@ -259,6 +259,23 @@ it('keeps each clip time, playback and sound settings when its player is recreat
   expect(video.currentTime).toBe(23.75)
   expect(video.paused).toBe(false)
   expect(video.volume).toBeCloseTo(0.37)
+  setVisible(false)
+  setClip('interim-asset')
+  setVisible(true)
+  video = loaded()
+  expect(video.paused).toBe(true)
+  click('Play video')
+  video.currentTime = 1.25
+  video.dispatchEvent(new Event('timeupdate'))
+  click('Pause video')
+  setVisible(false)
+  setClip('first')
+  setVisible(true)
+  video = loaded()
+  expect(video.currentTime).toBe(23.75)
+  expect(video.paused).toBe(true)
+  click('Play video')
+  expect(video.paused).toBe(false)
   setVisible(false)
   setClip('second')
   setVisible(true)

@@ -134,7 +134,7 @@ for (const intent of ['play', 'pause', 'different value'] as const) test(`App pr
       }, links: { link: { id: 'link', from: { node: 'source', port: 'video' }, to: { node: 'preview', port: 'video' } } },
       nets: {}, reroutes: {}, nextOrdinal: 3 } },
       view: { graphs: { g0: { nodes: {} } } },
-      ext: { 'dinkster.exposedPreviews': [{ graphId: 'g0', nodeId: 'preview' }] },
+      ext: { 'dinkster.exposedPreviews': [{ graphId: 'g0', nodeId: 'source' }, { graphId: 'g0', nodeId: 'preview' }] },
     }, 'Video replacement')
     const compiled = app.compileTab(app.activeTab()!)
     if (!compiled?.ok) throw new Error(JSON.stringify(compiled?.diagnostics))
@@ -148,10 +148,12 @@ for (const intent of ['play', 'pause', 'different value'] as const) test(`App pr
   })
   await page.getByTestId('views-switcher').click()
   await page.getByRole('menuitemradio', { name: 'App', exact: true }).click()
-  const controls = page.getByTestId('app-preview-row').getByRole('group', { name: 'Video preview controls', exact: true })
+  const controls = page.getByTestId('app-preview-row').filter({ hasText: 'Video preview' }).getByRole('group', { name: 'Video preview controls', exact: true })
+  const independent = page.getByTestId('app-preview-row').filter({ hasText: 'Video source' }).getByRole('group', { name: 'Video preview controls', exact: true })
   const player = controls.locator('video')
   await controls.getByRole('button', { name: 'Play video', exact: true }).click()
   await expect(player).toHaveJSProperty('paused', false)
+  await expect(independent.locator('video')).toHaveJSProperty('paused', true)
   const departing = await player.elementHandle()
   if (intent === 'pause') await controls.getByRole('button', { name: 'Pause video', exact: true }).click()
   const original = await player.getAttribute('src')

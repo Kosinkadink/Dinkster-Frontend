@@ -348,6 +348,7 @@ export function VideoPreview(props: {
     rememberPlayback()
     playback = retainedPlayback()
     restoring = playback?.current
+    if (restoring !== undefined && playback?.intent?.paused) restoring = { ...restoring, playing: false }
     setLevel(restoring?.level ?? 1)
     if (restoring !== undefined) {
       const previous = preferences()
@@ -777,7 +778,10 @@ export function VideoPreview(props: {
           value={position()} disabled={busy() || total() <= 0} onInput={(value) => seek(`${value}s`)} />
         <VideoControls playing={playing()} disabled={!canPlay() || busy()} target={steps.target()}
           time={inspecting() && shownFrame() !== undefined ? frameReadout(shownFrame()!) : `${formatMediaClock(position(), total())} / ${formatMediaClock(total(), total())}`}
-          onPlayPause={() => { if (playing()) pause(); else void play() }}
+          onPlayPause={() => {
+            if (playback?.intent) playback.intent.paused = playing()
+            if (playing()) pause(); else void play()
+          }}
           step={{
             timingKnown: inspection()?.canSelectFrame === true || inspection()?.fps !== undefined ? true : rendered() === undefined ? undefined : false,
             previousDisabled: !stepAvailable() || atFirstFrame(), nextDisabled: !stepAvailable() || atLastFrame(), onStep: step,

@@ -16,6 +16,8 @@ export function coversVideoTimeline(actual: number, expected: number, fps: numbe
 }
 
 export interface VideoPlaybackState {
+  /** Explicit Pause cancels older playback snapshots in the same mounted view. */
+  readonly intent?: { paused: boolean }
   current?: {
     readonly index: number
     readonly position: number
@@ -29,11 +31,20 @@ export interface VideoPlaybackState {
 /** Playback belongs to the view and source, not a temporarily mounted player. */
 export class VideoPlaybackMemory {
   private readonly states = new Map<string, VideoPlaybackState>()
+  private readonly intents = new Map<string, { paused: boolean }>()
 
-  for(source: string): VideoPlaybackState {
+  for(source: string, scope?: string): VideoPlaybackState {
     let state = this.states.get(source)
     if (state === undefined) {
-      state = {}
+      if (scope === undefined) state = {}
+      else {
+        let intent = this.intents.get(scope)
+        if (intent === undefined) {
+          intent = { paused: false }
+          this.intents.set(scope, intent)
+        }
+        state = { intent }
+      }
       this.states.set(source, state)
     }
     return state
