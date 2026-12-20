@@ -33,6 +33,7 @@ import { EMPTY_COMPOSITOR_RECIPE, isCompositorRecipe } from '../compositor.js'
 import { isComboValue, normalizeComboOption } from './combo-options.js'
 import { isIntegerWidgetValue } from './numeric-step.js'
 import type { InputSpec, TypeExpr, WidgetSpec } from './model.js'
+import { assetTypeId, canonicalTypeIdOf, isAssetRefDestinationTypeId, listTypeId, parseListTypeId } from './model.js'
 import { widgetValueOf } from './widget-value.js'
 
 const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
@@ -83,6 +84,30 @@ export function isAssetRefValue(v: unknown): v is AssetRef {
     typeof asset['name'] === 'string' &&
     typeof asset['size'] === 'number' && Number.isSafeInteger(asset['size']) && (asset['size'] as number) >= 0 &&
     typeof asset['mediaType'] === 'string' && typeof asset['virtualPath'] === 'string'
+}
+
+/** Runtime asset type when a stored file must decode into the declared input type. */
+export function assetSourceTypeOf(spec: InputSpec, value: Json): string | undefined {
+  const type = spec.type
+  // A stored file on an IMAGE or AUDIO input decodes only as that media.
+  const media = type.kind !== 'concrete' ? undefined : type.name === 'IMAGE' ? 'image/' : type.name === 'AUDIO' ? 'audio/' : undefined
+  const mediaSource = media !== undefined && isAssetRefValue(value) ? value.mediaType.startsWith(media) : undefined
+  if (mediaSource === false) return undefined
+  if (widgetValueOf(spec.widget) !== 'file' && mediaSource !== true) return undefined
+  // Asset-reference destinations receive references without decoding.
+  if (type.kind === 'concrete' && type.name === spec.widget?.widgetType) return undefined
+  if (spec.widget?.selection === true && type.kind === 'union') {
+    if (typeof value === 'string') return 'COMBO'
+    if (isAssetRefValue(value)) return 'ASSET'
+    return undefined
+  }
+  const dstTypeId = canonicalTypeIdOf(type)
+  if (dstTypeId === undefined || isAssetRefDestinationTypeId(dstTypeId)) return undefined
+  if (isAssetRefValue(value)) return assetTypeId(dstTypeId)
+  if (!Array.isArray(value) || value.length === 0 || !value.every(isAssetRefValue)) return undefined
+  // Multiple refs merge into a scalar or lift into the destination's list element.
+  const element = parseListTypeId(dstTypeId)
+  return listTypeId(assetTypeId(element ?? dstTypeId))
 }
 
 /**
