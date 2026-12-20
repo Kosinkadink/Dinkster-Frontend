@@ -35,6 +35,7 @@ import { allocateOne, graphAllocator } from './alloc.js'
 import { buildRerouteIndex, rerouteBoundaryInput, rerouteDriverOf, traceEndpointAll, wouldCreateRerouteCycle, wouldCreateTapCycle } from '../reroute.js'
 import { createTransactionBuilder, executeCommand, type CommandDefinition, type CommandExecutionContext, type TransactionBuilder } from './contract.js'
 import { BOUNDARY_COMMANDS } from './boundary-commands.js'
+import { applyModelProfile } from './model-profiles.js'
 import { SUBGRAPH_COMMANDS } from './subgraph-commands.js'
 import { DYNAMIC_COMMANDS } from './dynamic-commands.js'
 import { MEMBER_COMMANDS } from './member-commands.js'
@@ -178,7 +179,7 @@ function regionNode(doc: WorkflowDocument, params: JsonObject, command: string):
 
 const nodeAdd: CommandDefinition = {
   id: 'node.add',
-  run(doc, params, tx) {
+  run(doc, params, tx, context) {
     if (!isObj(params)) return [err('params.invalid', 'node.add: params must be an object')]
     const def = graphOf(doc, params.graphId)
     if (!def) return [err('graph.missing', `node.add: unknown graph '${String(params.graphId)}'`)]
@@ -193,9 +194,13 @@ const nodeAdd: CommandDefinition = {
 
     const graphId = params.graphId as string
     const id = allocateOne(tx, graphId, def, 'n')
+    const profiles = context.kind === 'initial' ? context.schemaResolverFor?.(doc)(params.type)?.modelProfiles : undefined
+    const protectedKeys = Array.isArray(params.explicitValues) ? params.explicitValues : []
+    const eligible = profiles && [...new Set(profiles.flatMap(profile => Object.keys(profile.defaults)))].filter(key => !protectedKeys.includes(key))
     tx.set(['graphs', graphId, 'nodes', id], {
       id,
       type: params.type,
+      ...(eligible?.length ? { modelProfile: { eligible } } : {}),
       values: isObj(params.values) ? params.values : {},
       ...(isObj(params.dynamic) && Object.keys(params.dynamic).length > 0 ? { dynamic: params.dynamic } : {}),
       ...(region !== undefined ? { region } : {}),
@@ -3274,6 +3279,7 @@ const rerouteRemove: CommandDefinition = {
 
 export const CORE_COMMANDS: readonly CommandDefinition[] = [
   nodeAdd,
+  applyModelProfile,
   regionSetRepeat,
   regionSetCarriedPair,
   regionSetPortRole,

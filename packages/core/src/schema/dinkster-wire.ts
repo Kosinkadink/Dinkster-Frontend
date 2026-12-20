@@ -220,6 +220,7 @@ export interface DinksterWireSchema {
   readonly deprecation?: unknown
   readonly replacements?: unknown
   readonly presets?: unknown
+  readonly modelProfiles?: unknown
   readonly searchVisibility?: unknown
   readonly searchTerms?: unknown
   /** Optional document-time branch selector. */
@@ -2446,6 +2447,20 @@ export function parseDinksterSchema(nodeType: string, wire: DinksterWireSchema, 
         })
       }
     }
+    const modelProfiles = wireList(wire.modelProfiles ?? [], 'modelProfiles').map(item => {
+      const profile = wireObject(item, 'modelProfile')
+      const defaults: Record<string, string | number | boolean> = {}
+      for (const [key, value] of Object.entries(wireObject(profile['defaults'], 'defaults'))) {
+        if (typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'boolean')
+          throw new Error('model profile defaults must be scalar')
+        defaults[key] = value
+      }
+      return {
+        family: wireString(profile['family'], 'family'), input: wireString(profile['input'], 'input'), defaults,
+        sourceTypes: wireList(profile['sourceTypes'], 'sourceTypes').map(type => wireString(type, 'sourceType')),
+        filenames: wireList(profile['filenames'], 'filenames').map(name => wireString(name, 'filename')),
+      }
+    })
     const searchVisibility = decodeSearchVisibility(nodeType, wire.searchVisibility, diags)
     const searchTerms = Array.isArray(wire.searchTerms) && wire.searchTerms.every((term) => typeof term === 'string') ? ([...wire.searchTerms] as string[]) : []
     const executionArms = Array.isArray(wire.executionArms)
@@ -2495,6 +2510,7 @@ export function parseDinksterSchema(nodeType: string, wire: DinksterWireSchema, 
       ...(deprecation !== undefined ? { deprecation } : {}),
       ...(replacements !== undefined ? { replacements } : {}),
       ...(presets.length > 0 ? { presets } : {}),
+      ...(modelProfiles.length > 0 ? { modelProfiles } : {}),
       ...(importRules !== undefined ? { importRules } : {}),
       ...(searchVisibility !== undefined ? { searchVisibility } : {}),
       searchTerms,

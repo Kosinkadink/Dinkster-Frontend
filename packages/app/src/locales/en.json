@@ -1,5 +1,8 @@
 {
   "brand.name": "Dinkster",
+  "modelProfile.title": "Use {family} defaults?",
+  "modelProfile.description": "Only these settings will change. Cancel to keep your current values.",
+  "modelProfile.apply": "Use defaults",
   "outputs.position": "Output {index} of {count}",
   "appView.text.boldSymbol": "B",
   "appView.colorLabel": "{label}: {color}",

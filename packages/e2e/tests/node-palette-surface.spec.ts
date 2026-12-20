@@ -1,6 +1,6 @@
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { expect, mockProjectPacks, nativeTest as test, setShellRegion, waitForWorkspaceReady, type Page } from './fixtures.js'
+import { expect, mockProjectPacks, nativeTest as test, setShellRegion, settleWorkflow, waitForWorkspaceReady, type Page } from './fixtures.js'
 
 const proofDir = process.env['DINKSTER_PALETTE_PROOF_DIR']
 if (proofDir !== undefined) mkdirSync(proofDir, { recursive: true })
@@ -122,6 +122,69 @@ async function openPalette(page: Page): Promise<void> {
 }
 
 test.beforeEach(async ({ page }) => installPaletteFixture(page))
+
+test('model defaults fill untouched fields once and preserve a searched preset', async ({ page }) => {
+  await page.evaluate(() => {
+    const app = window.__dinksterTest!.app
+    const model = { kind: 'concrete', name: 'MODEL' } as const
+    const base = { category: 'Sampling', source: 'v3', isOutputNode: false } as const
+    app.registerSchemas([{
+      ...base, type: 'ProfileSampler', displayName: 'Sampler',
+      body: [
+        { kind: 'input', id: 'model', type: model, optional: false },
+        ...['steps', 'cfg'].map(id => ({ kind: 'input' as const, id, optional: false,
+          type: { kind: 'concrete' as const, name: 'FLOAT' },
+          widget: { widgetType: 'FLOAT', default: id === 'steps' ? 20 : 8, options: { step: 0.1 } } })),
+      ],
+      modelProfiles: [
+        { family: 'Flux', input: 'model', sourceTypes: ['Flux'], filenames: [], defaults: { steps: 20, cfg: 1 } },
+        { family: 'SD3', input: 'model', sourceTypes: ['SD3'], filenames: [], defaults: { steps: 28, cfg: 4.5 } },
+      ],
+      presets: [{ from: 'QuickSample', name: 'Quick sample' }],
+      replacements: [{ from: 'QuickSample', preset: { name: 'Quick sample' }, sourceBody: [],
+        cases: [{ to: 'ProfileSampler', inputs: { steps: { kind: 'constant', value: 20 } } }] }],
+    }, ...['Flux', 'SD3'].map(type => ({ ...base, type, displayName: type,
+      body: [{ kind: 'output' as const, id: 'model', type: model }] }))])
+  })
+  await openPalette(page)
+  await page.getByTestId('palette-search').fill('Quick sample')
+  await expect(page.locator('[data-key="entry:preset:ProfileSampler/QuickSample"]')).toBeVisible()
+  await page.getByTestId('palette-search').press('Enter')
+  await page.getByTestId('graph-canvas').click({ position: { x: 640, y: 220 } })
+  const values = () => page.evaluate(() => Object.values(window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes)
+    .find(node => node.type === 'ProfileSampler')?.values)
+  await expect.poll(values).toEqual({ steps: 20, cfg: 8 })
+  const connect = (family: string) => page.evaluate(type => {
+    const store = window.__dinksterTest!.app.activeTab()!.store
+    const graphId = 'g0'
+    const nodes = Object.values(store.doc.graphs.g0!.nodes)
+    if (!nodes.some(node => node.type === type)) store.dispatch({ command: 'node.add', params: {
+      graphId, type, position: { x: 120, y: type === 'Flux' ? 320 : 130 },
+    } })
+    const source = Object.values(store.doc.graphs.g0!.nodes).find(node => node.type === type)!.id
+    const target = nodes.find(node => node.type === 'ProfileSampler')!.id
+    const result = store.dispatch({ command: 'link.connect', params: {
+      graphId, from: { node: source, port: 'model' }, to: { node: target, port: 'model' },
+    } })
+    if (!result.ok) throw new Error(JSON.stringify(result.diagnostics))
+  }, family)
+  await connect('SD3')
+  await expect.poll(values).toEqual({ steps: 20, cfg: 4.5 })
+  await connect('Flux')
+  const dialog = page.getByTestId('model-profile-offer')
+  await expect(dialog).toContainText('Use Flux defaults?')
+  await settleWorkflow(page)
+  await capture(page, 'profile-offer')
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  expect(await values()).toEqual({ steps: 20, cfg: 4.5 })
+  await connect('SD3')
+  await connect('Flux')
+  await dialog.getByRole('button', { name: 'Use defaults' }).click()
+  await expect.poll(values).toEqual({ steps: 20, cfg: 1 })
+  await expect(dialog).toBeHidden()
+  await settleWorkflow(page)
+  await capture(page, 'profile-settled')
+})
 
 test('previews and places a preset as one configured operation', async ({ page }) => {
   await page.evaluate(() => window.__dinksterTest!.app.registerSchemas([{
