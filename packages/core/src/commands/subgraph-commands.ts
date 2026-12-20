@@ -66,7 +66,7 @@ import { newBoundaryDisplayName } from './command-support.js'
 import { groupAllocationFloor } from '../group-alloc.js'
 import { belongsToGroup, enclosingGroupBounds, initialGroupMembership, remapGroupMembership } from '../group-membership.js'
 import { decodeModePanelConfig, MODE_PANEL_TYPE } from '../surfaces/mode-panel.js'
-import { planSubgraphDefinitionCleanup } from '../lifecycle/definition-cleanup.js'
+import { planOrphanedDefinitions, planSubgraphDefinitionCleanup } from '../lifecycle/definition-cleanup.js'
 import { NET_VIEWS_EXT_KEY, netViewToJson, parseNetViewPosition, type NetViewGeometry } from '../format/net-views.js'
 import { boundaryBindingKey, boundaryButtons, boundaryItems, boundaryOf, mapBoundaryItems, suppressedDeliveryKey, withBoundaryItems, type BoundaryButtonEntry } from '../format/document.js'
 
@@ -2594,10 +2594,44 @@ const occurrenceLocalize: CommandDefinition = {
   },
 }
 
+/** Run once after the complete command, including every member of a batch. */
+export function pruneOrphanedDefinitions(before: WorkflowDocument, tx: TransactionBuilder): void {
+  const candidates = new Set<string>()
+  const addType = (type: Json | undefined): void => {
+    if (typeof type !== 'string') return
+    const id = subgraphDefIdOf(type)
+    if (id !== undefined) candidates.add(id)
+  }
+  const addNodes = (nodes: Json | undefined): void => {
+    if (isObj(nodes)) for (const node of Object.values(nodes)) if (isObj(node)) addType(node.type)
+  }
+  // Inspect only replaced topology, so a value or view edit never triggers a document walk.
+  for (const op of tx.forward) {
+    if (op.op === 'add' || op.path[0] !== 'graphs') continue
+    const [, graphId, area, nodeId, field] = op.path
+    if (graphId === undefined && isObj(op.oldValue)) {
+      for (const graph of Object.values(op.oldValue)) if (isObj(graph)) addNodes(graph.nodes)
+    } else if (area === undefined && isObj(op.oldValue)) addNodes(op.oldValue.nodes)
+    else if (area === 'nodes' && nodeId === undefined) addNodes(op.oldValue)
+    else if (area === 'nodes' && field === undefined && isObj(op.oldValue)) addType(op.oldValue.type)
+    else if (area === 'nodes' && field === 'type') addType(op.oldValue)
+  }
+  const removed = planOrphanedDefinitions(before, tx.current, candidates)
+  if (removed.size > 0) removeDefinitionSupportState(tx.current, removed, tx)
+}
+
 function removeDefinitionSupportState(doc: WorkflowDocument, removed: ReadonlySet<string>, tx: TransactionBuilder): void {
   for (const graphId of removed) {
     tx.remove(['graphs', graphId])
     if (doc.view.graphs[graphId] !== undefined) tx.remove(['view', 'graphs', graphId])
+  }
+  for (const [key, topology] of Object.entries(doc.occurrenceTopologies ?? {})) {
+    if (!removed.has(topology.bodyGraph)) continue
+    tx.remove(['occurrenceTopologies', key])
+    if (doc.view.occurrenceReroutes?.[key] !== undefined) tx.remove(['view', 'occurrenceReroutes', key])
+  }
+  for (const [key, state] of Object.entries(doc.occurrenceListCounts ?? {})) {
+    if (removed.has(state.graphId)) tx.remove(['occurrenceListCounts', key])
   }
 
   const exposed = doc.ext?.[EXPOSED_EXT_KEY]
