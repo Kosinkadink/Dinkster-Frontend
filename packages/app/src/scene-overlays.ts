@@ -23,7 +23,6 @@ import {
   logWarningBadge,
   mediaDiagnosticBadge,
   outputRowKey,
-  previewFoldedOf,
   PROBLEM_ERROR_BADGE,
   PROBLEM_WARNING_BADGE,
   problemBadge,
@@ -1506,7 +1505,7 @@ export function deriveSceneOverlays(args: {
       : undefined
     const surface = deriveNodePreviewSurface({
       nodeId: n.id,
-      folded: previewFoldedOf(n),
+      folded: n.layout.minimized === true || n.previewFolded === true,
       isSubgraph: n.isSubgraph,
       schema,
       ...(n.elaborated === undefined ? {} : { elaborated: n.elaborated }),

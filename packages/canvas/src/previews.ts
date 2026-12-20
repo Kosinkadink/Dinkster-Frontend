@@ -177,17 +177,15 @@ export interface NodeOutputText {
 export type OutputTextMap = Readonly<Record<string, NodeOutputText>>
 
 /**
- * What a minimized node shows in its folded caption row: real content only. A
- * decoded picture the canvas paints (an image or a 3D model's poster) comes
- * before a recorded text result. A pending or unavailable preview, or a ready
- * audio or video player (hidden while minimized), is not content to show.
+ * A decoded picture, including a video poster, takes priority over text
+ * such as the frame rate. Players stay hidden while minimized.
  */
 export function minimizedStripContent(
   preview: NodePreview | undefined,
   text: NodeOutputText | undefined,
 ): 'picture' | 'text' | undefined {
   if (preview?.image !== undefined && preview.status === undefined &&
-      !(preview.src !== undefined && (preview.kind === 'video' || preview.kind === 'audio'))) return 'picture'
+      !(preview.src !== undefined && preview.kind === 'audio')) return 'picture'
   return text === undefined ? undefined : 'text'
 }
 
