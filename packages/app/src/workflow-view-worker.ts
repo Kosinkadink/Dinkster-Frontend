@@ -78,8 +78,11 @@ const same = <Input extends ViewInput>(
   a.input.schemas === b.input.schemas &&
   a.signature === b.signature;
 
+let nextViewWorkerId = 0;
+
 /** One running evaluation per view; obsolete evaluations are interrupted. */
 export class WorkflowViewWorker<Input extends ViewInput, Result> {
+  private readonly viewWorkerId = ++nextViewWorkerId;
   private worker: Worker | undefined;
   private workerReady = false;
   private sender = new WorkflowWorkerSender();
@@ -134,7 +137,8 @@ export class WorkflowViewWorker<Input extends ViewInput, Result> {
   }
 
   private threadSlotName(key: string): string {
-    return `${this.threadBinding!.kind}:${key}`;
+    // Split panes can read the same lineage concurrently, with different snapshots.
+    return `${this.threadBinding!.kind}:${this.viewWorkerId}:${key}`;
   }
 
   snapshot(
