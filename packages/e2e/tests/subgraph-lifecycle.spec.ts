@@ -1,5 +1,5 @@
 
-import { expect, nativeTest, openRailPanel, test, waitForWorkspaceReady, subgraphMarkPoint, type Page } from './fixtures.js'
+import { expect, nativeTest, openRailPanel, settleWorkflow, test, waitForWorkspaceReady, subgraphMarkPoint, type Page } from './fixtures.js'
 
 nativeTest('typed drop refusals leave real workflow Problems unchanged', async ({ page }) => {
   await page.route(/\/api\/(?!library\/retention(?:s\/|-clients(?:\?|$))).*/, (route) => route.fulfill({ status: 503, json: {} }))
@@ -466,7 +466,10 @@ nativeTest('the Open in place toolbox makes room with spacing enabled without co
   })).toEqual({ second: { x: 380, y: 25 }, open: true })
 })
 
-nativeTest('frame corners move without resizing and entered breadcrumbs follow rename Undo', async ({ page }) => {
+nativeTest('frame corners resize around stationary children, titles carry them, and breadcrumbs follow rename Undo', async ({ page }, testInfo) => {
+  const scale = 0.15
+  await page.setViewportSize({ width: 1920, height: 1080 })
+  await page.emulateMedia({ reducedMotion: 'reduce' })
   await page.route(/\/api\/(?!library\/retention(?:s\/|-clients(?:\?|$))).*/, (route) => route.fulfill({ status: 503, json: {} }))
   await page.route('**/api/nodes*', (route) => route.fulfill({ json: {
     schemaVersion: 1, epoch: 1, dinkster: { version: 'editor-fixture', schemaWire: 2 }, nodes: {},
@@ -475,30 +478,68 @@ nativeTest('frame corners move without resizing and entered breadcrumbs follow r
   await ready(page)
   expect(await page.evaluate(async () => {
     const app = window.__dinksterTest!.app
+    app.registerSchemas([{ type: 'FrameChild', displayName: 'Child', category: 'test', source: 'v3', isOutputNode: false, body: [] }])
     return app.openDocument({
       format: 'dinkster-workflow', formatVersion: 1, lineage: 'frame-corner-history', root: 'root',
       graphs: {
         root: { id: 'root', name: 'Root', nextOrdinal: 1, nodes: { box: { id: 'box', type: '#sub', values: {} } }, links: {}, nets: {}, reroutes: {} },
-        sub: { id: 'sub', name: 'Original name', nextOrdinal: 1, nodes: {}, links: {}, nets: {}, reroutes: {}, boundary: { body: [] } },
+        sub: { id: 'sub', name: 'Original name', nextOrdinal: 1,
+          nodes: { inner: { id: 'inner', type: 'FrameChild', values: {} } },
+          links: {}, nets: {}, reroutes: {}, boundary: { body: [] } },
       },
-      view: { graphs: { root: { nodes: { box: { position: { x: 350, y: 180 }, frame: { open: true } } } }, sub: { nodes: {} } } },
+      view: { graphs: { root: { nodes: { box: { position: { x: 350, y: 180 }, frame: { open: true } } } },
+        sub: { nodes: { inner: { position: { x: 100, y: 100 } } } } } },
     }, 'Frame history')
   })).toEqual([])
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.some((node) => node.frame !== undefined))).toBe(true)
-  await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 }))
+  await page.evaluate((scale) => {
+    window.__dinksterTest!.app.settings.set('canvas.detailMode', 'fixed')
+    window.__dinksterTest!.app.settings.set('canvas.detailMinPercent', 15)
+    window.__dinksterTest!.renderer!.setViewport({ x: 120, y: 100, scale })
+  }, scale)
   const geometry = () => page.evaluate(() => {
     const node = window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.id === 'box')!
     return { x: node.x, y: node.y, width: node.layout.width, height: node.layout.height }
   })
+  const child = () => page.evaluate(() => {
+    const node = window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.source?.nodeId === 'inner')!
+    return { x: node.x, y: node.y }
+  })
   const before = await geometry()
+  const childBefore = await child()
   const canvas = (await page.getByTestId('graph-canvas').boundingBox())!
-  await page.mouse.move(canvas.x + before.x, canvas.y + before.y)
-  await page.mouse.down()
-  await page.mouse.move(canvas.x + before.x - 40, canvas.y + before.y - 30, { steps: 5 })
-  await page.mouse.up()
-  await expect.poll(geometry).toEqual({ ...before, x: before.x - 40, y: before.y - 30 })
-  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.view.graphs.root!.nodes.box!.position))
-    .toEqual({ x: before.x - 40, y: before.y - 30 })
+  const drag = async (x: number, y: number, dx: number, dy: number) => {
+    const sx = Math.round(canvas.x + 120 + x * scale), sy = Math.round(canvas.y + 100 + y * scale)
+    await page.mouse.move(sx, sy)
+    await page.mouse.down()
+    await page.mouse.move(sx + dx * scale, sy + dy * scale, { steps: 5 })
+    await page.mouse.up()
+    await settleWorkflow(page)
+  }
+  for (const handle of ['nw', 'ne', 'se', 'sw']) {
+    await page.evaluate(() => window.__dinksterTest!.controller!.setSelection([]))
+    const west = handle.includes('w'), north = handle.includes('n')
+    const x = west ? before.x - 1 / scale : before.x + before.width + 1 / scale
+    const y = north ? before.y - 1 / scale : before.y + before.height + 1 / scale
+    const dx = west ? -80 : 80, dy = north ? -40 : 40
+    await drag(x, y, dx, dy)
+    await expect.poll(geometry).toEqual({
+      x: before.x + (west ? dx : 0), y: before.y + (north ? dy : 0),
+      width: before.width + 80, height: before.height + 40,
+    })
+    expect(await child()).toEqual(childBefore)
+    if (handle === 'nw') await page.screenshot({ path: testInfo.outputPath('frame-nw-expanded.png') })
+    await drag(x + dx, y + dy, -dx, -dy)
+    await expect.poll(geometry).toEqual(before)
+    expect(await child()).toEqual(childBefore)
+    await page.keyboard.press('Control+z')
+    await page.keyboard.press('Control+z')
+    await settleWorkflow(page)
+    await expect.poll(geometry).toEqual(before)
+  }
+  await drag(before.x + before.width / 2, before.y + 12, 80, 40)
+  await expect.poll(geometry).toEqual({ ...before, x: before.x + 80, y: before.y + 40 })
+  expect(await child()).toEqual({ x: childBefore.x + 80, y: childBefore.y + 40 })
   await page.evaluate(async () => {
     const app = window.__dinksterTest!.app
     const tab = app.activeTab()!

@@ -1198,19 +1198,17 @@ export class CanvasRenderer {
       return offset === undefined ? item : { ...item, x: item.x + offset.dx, y: item.y + offset.dy }
     }
     const paintedNodes = this.scene.nodes.map((node) => this.nodeForPaint(node))
-    const deltas = new Map(paintedNodes.map((node, index) => [node.id, {
-      dx: node.x - this.scene.nodes[index]!.x, dy: node.y - this.scene.nodes[index]!.y,
-    }]))
+    // Title drags move frame contents; resizing only moves the walls.
     const rebaseSource = <T extends { readonly source?: { readonly frameId: string; readonly offsetX: number; readonly offsetY: number } }>(item: T): T => {
-      const delta = item.source === undefined ? undefined : deltas.get(item.source.frameId)
+      const delta = item.source === undefined ? undefined : dragOffsets?.get(item.source.frameId)
       if (delta === undefined || delta.dx === 0 && delta.dy === 0) return item
       return { ...item, source: { ...item.source!, offsetX: item.source!.offsetX + delta.dx, offsetY: item.source!.offsetY + delta.dy } }
     }
     const scene: Scene = { ...this.scene,
       nodes: paintedNodes.map((node) => {
         const rebased = rebaseSource(node)
-        const delta = deltas.get(node.id)!
-        return node.frame === undefined || delta.dx === 0 && delta.dy === 0 ? rebased
+        const delta = dragOffsets?.get(node.id)
+        return node.frame === undefined || delta === undefined || delta.dx === 0 && delta.dy === 0 ? rebased
           : { ...rebased, frame: moveFrameOrigin(node.frame, delta.dx, delta.dy) }
       }),
       links: this.scene.links.map((link) => {
