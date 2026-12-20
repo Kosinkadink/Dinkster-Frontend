@@ -483,6 +483,16 @@ const subgraphImport: CommandDefinition = {
       const gv = view !== undefined && isObj(view) ? view[defId] : undefined
       tx.set(['view', 'graphs', defId], gv ?? { nodes: {} })
     }
+    // An identity-boundary replacement keeps the occurrence, links, values and after-run modes.
+    const target = params.replace
+    if (target !== undefined) {
+      if (!isObj(target) || typeof target.graphId !== 'string' || typeof target.nodeId !== 'string' ||
+        typeof target.from !== 'string' || typeof target.rootId !== 'string' ||
+        !Object.hasOwn(params.graphs, target.rootId) || !tx.current.graphs[target.rootId]?.boundary ||
+        doc.graphs[target.graphId]?.nodes[target.nodeId]?.type !== target.from)
+        return [err('params.invalid', 'subgraph.import: replacement target or definition changed')]
+      tx.set(['graphs', target.graphId, 'nodes', target.nodeId, 'type'], `#${target.rootId}`)
+    }
     return diags
   },
 }

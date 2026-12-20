@@ -1213,6 +1213,9 @@ export interface PackBlueprintDescriptor {
   /** Blueprint id within the pack (closed name grammar, backend-validated). */
   readonly id: string
   readonly name: string
+  /** A same-pack node with the same port ids, unless a catalog dependency requires its implementation. */
+  readonly replaces?: string
+  readonly unlessNodes?: readonly string[]
   readonly description?: string
   readonly tags?: readonly string[]
   /** 'sha256:<hex>' over the exact body bytes; the body endpoint's ETag. */

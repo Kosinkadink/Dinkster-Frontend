@@ -54,7 +54,7 @@ export class BlueprintBodyCache {
     blueprintId: string,
     digest: string,
   ): Promise<WorkflowDocument | undefined> {
-    return this.loadWith(digest, () => connection.fetchBlueprintBody(packId, blueprintId))
+    return this.loadWith(digest, () => connection.fetchBlueprintBody(packId, blueprintId, digest))
   }
 
   /**

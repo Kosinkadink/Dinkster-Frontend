@@ -3204,6 +3204,8 @@ export function packsFromDinksterWire(payload: DinksterNodesPayload): ReadonlyMa
         const b = rawBp as {
           id?: unknown
           name?: unknown
+          replaces?: unknown
+          unlessNodes?: unknown
           description?: unknown
           tags?: unknown
           digest?: unknown
@@ -3223,10 +3225,14 @@ export function packsFromDinksterWire(payload: DinksterNodesPayload): ReadonlyMa
         const tags = strings(b.tags)
         const boundaryInputs = strings(b.boundaryInputs)
         const boundaryOutputs = strings(b.boundaryOutputs)
+        const replaces = opt(b.replaces)
+        const unlessNodes = strings(b.unlessNodes)
         blueprints.push({
           id,
           name,
           digest,
+          ...(replaces !== undefined ? { replaces } : {}),
+          ...(unlessNodes !== undefined ? { unlessNodes } : {}),
           ...(description !== undefined ? { description } : {}),
           ...(tags !== undefined ? { tags } : {}),
           ...(boundaryInputs !== undefined ? { boundaryInputs } : {}),

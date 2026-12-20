@@ -2,12 +2,13 @@ import {
   CORE_VIRTUAL_NODE_KINDS, coreCommandRegistry, createTransactionBuilder, diag, diagnosticBlocksExecution,
   attachReplacementRules, detectFormat, documentNeedsReplacementRules, importLitegraph, loadDocument,
   resolvePreviewPolicy, t, type JsonObject,
-  type CompileResult, type Diagnostic, type ExecutionScope, type Json, type LookupAnswerState,
+  type CommandInvocation, type CompileResult, type Diagnostic, type ExecutionScope, type Json, type LookupAnswerState,
 } from '@dinkster/core'
 import { ExecutionRequestError, RequestFailure, type DinksterConnection, type LookupCall } from '@dinkster/client'
 import { load3dKind, webcamKind } from '@dinkster/widgets'
 import { fileFactAnswer } from './file-fact-answer.js'
 import { importTranslations } from './import-translations.js'
+import { planBlueprintReplacements } from './blueprint-replacements.js'
 import { workflowReplacements } from './workflow-replacements.js'
 import { prepareWorkflow, queueCaptureTargets, virtualResolver, workflowCompileInput } from './workflow-preparation.js'
 
@@ -48,14 +49,17 @@ export async function prepareSavedWorkflow(connection: DinksterConnection, raw: 
   const plan = workflowReplacements({ document, schemas, safeOnly: true, extraRules: [],
     ...(registry.replacements ? { sources: registry.replacements.sources } : {}),
     typeDisplayNames: registry.resolve.typeDisplayNames, typeAcceptance: registry.resolve.typeAcceptance?.() })
-  diagnostics.push(...plan.diagnostics)
-  if (plan.invocation) {
-    const tx = createTransactionBuilder(document)
-    const { command, params } = plan.invocation
-    diagnostics.push(...coreCommandRegistry().get(command)!.run(document, params as Json, tx,
+  const tx = createTransactionBuilder(document)
+  const apply = (replacement: { diagnostics: readonly Diagnostic[]; invocation: CommandInvocation | undefined }) => {
+    diagnostics.push(...replacement.diagnostics)
+    if (!replacement.invocation) return
+    const { command, params } = replacement.invocation
+    diagnostics.push(...coreCommandRegistry().get(command)!.run(tx.current, params, tx,
       { kind: 'initial', schemaResolverFor: () => registry.resolve }))
-    document = tx.current
   }
+  apply(plan)
+  apply(await planBlueprintReplacements(tx.current, registry, connection))
+  document = tx.current
   if (diagnostics.some(diagnosticBlocksExecution)) return { ok: false, diagnostics }
   const resolve = virtualResolver(registry.resolve, new Map(CORE_VIRTUAL_NODE_KINDS.map(kind => [kind.id, kind])))
   const files = new Map<string, ReturnType<typeof fileFactAnswer>['facts']>()
