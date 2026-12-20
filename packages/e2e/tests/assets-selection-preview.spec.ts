@@ -1,7 +1,19 @@
 import { expect, test } from '../visual.js'
 import { mockProjectPacks, waitForWorkspaceReady } from './fixtures.js'
 
-test('Assets preview keeps its resized height across media, pending requests, failures and reload without autoplay', async ({ page }, testInfo) => {
+test('Assets preview keeps its resized height across media, pending requests, failures and reload without autoplay', async ({ page, browserName }, testInfo) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  const portrait = await page.evaluate(() => {
+    const canvas = document.createElement('canvas')
+    canvas.width = 1090; canvas.height = 1938
+    const context = canvas.getContext('2d')!
+    context.fillStyle = '#32e6c5'; context.fillRect(0, 0, canvas.width, canvas.height)
+    context.fillStyle = '#ff7468'; context.fillRect(0, 0, canvas.width / 2, canvas.height / 3)
+    const image = canvas.toDataURL().split(',')[1]!
+    canvas.width = 1444; canvas.height = 1580
+    context.fillStyle = '#32e6c5'; context.fillRect(0, 0, canvas.width, canvas.height)
+    return { image, poster: canvas.toDataURL().split(',')[1]! }
+  })
   const tone = Buffer.alloc(44 + 8000 * 3 * 2)
   tone.write('RIFF'); tone.writeUInt32LE(tone.length - 8, 4); tone.write('WAVEfmt ', 8)
   tone.writeUInt32LE(16, 16); tone.writeUInt16LE(1, 20); tone.writeUInt16LE(1, 22)
@@ -27,8 +39,10 @@ test('Assets preview keeps its resized height across media, pending requests, fa
     { name: 'sound.wav', mediaType: 'audio/wav' },
     { name: 'notes.txt', mediaType: 'text/plain' },
     { name: 'missing.png', mediaType: 'image/png' },
+    { name: 'portrait.png', mediaType: 'image/png' },
+    { name: 'portrait.webm', mediaType: 'video/webm' },
   ].map((item, index) => ({ ...item, virtualPath: `mounts/input/${item.name}`,
-    digest: `blake3:${'abcde'[index]!.repeat(64)}`, size: 42000 })) } }))
+    digest: `blake3:${'abcdef0'[index]!.repeat(64)}`, size: 42000 })) } }))
   let unavailableAudio = false
   let holdAudio = false
   let releaseAudio!: () => void
@@ -37,6 +51,14 @@ test('Assets preview keeps its resized height across media, pending requests, fa
   const audioGate = new Promise<void>((resolve) => { releaseAudio = resolve })
   await page.route(/\/api\/assets\//, async (route) => {
     const url = new URL(route.request().url())
+    if (url.pathname.includes('f'.repeat(64))) return route.fulfill({ contentType: 'image/png', body: Buffer.from(portrait.image, 'base64') })
+    if (url.pathname.includes('0'.repeat(64))) {
+      if (url.pathname.endsWith('/metadata')) return route.fulfill({ json: {
+        digest: `blake3:${'0'.repeat(64)}`, metadata: { facts: { duration: 1, fps: 4, frames: 4, width: 1444, height: 1580 } },
+      } })
+      if (url.pathname.endsWith('/thumbnail')) return route.fulfill({ contentType: 'image/png', body: Buffer.from(portrait.poster, 'base64') })
+      return route.fulfill({ contentType: 'video/webm', path: new URL('../fixtures/media-overlay/portrait.webm', import.meta.url).pathname })
+    }
     if (url.pathname.includes('e'.repeat(64))) return route.fulfill({ status: 404 })
     if (unavailableAudio && url.pathname.includes('c'.repeat(64))) return route.fulfill({ status: 404 })
     if (url.pathname.endsWith('/metadata')) return route.fulfill({ json: {
@@ -55,8 +77,8 @@ test('Assets preview keeps its resized height across media, pending requests, fa
     }
     if (original && url.pathname.includes('d'.repeat(64))) return route.fulfill({ contentType: 'text/plain', body: 'Studio notes\nA second line\n' })
     return route.fulfill({
-      contentType: original && video ? 'video/mp4' : 'image/png',
-      path: new URL(`../fixtures/media-overlay/${original && video ? 'supported-audio-video.mp4' : 'visible-2s.png'}`, import.meta.url).pathname,
+      contentType: original && video ? browserName === 'firefox' ? 'video/webm' : 'video/mp4' : 'image/png',
+      path: new URL(`../fixtures/media-overlay/${original && video ? browserName === 'firefox' ? 'visible-2s.webm' : 'supported-audio-video.mp4' : 'visible-2s.png'}`, import.meta.url).pathname,
     })
   })
   await page.goto('/?dinksterTheme=dark')
@@ -76,6 +98,59 @@ test('Assets preview keeps its resized height across media, pending requests, fa
   const summary = panel.getByTestId('asset-selection-summary')
   const area = panel.locator('.asset-selection-area')
   const splitter = panel.getByTestId('asset-selection-resize')
+  const checkMediaBounds = async (name: string, capture: string) => {
+    await panel.getByRole('option', { name, exact: true }).click()
+    const media = summary.locator(name.endsWith('.png') ? 'img.asset-preview' : '.video-preview-picture canvas').first()
+    await expect(media).toBeVisible()
+    await expect.poll(() => media.evaluate((element) => {
+      const box = element.getBoundingClientRect()
+      const well = element.closest('.video-preview-picture, .asset-selection-media')!.getBoundingClientRect()
+      return Math.max(Math.abs(box.width - well.width), Math.abs(box.height - well.height))
+    })).toBeLessThan(1)
+    const bounds = await media.evaluate((element) => {
+      const box = element.getBoundingClientRect()
+      const width = element instanceof HTMLImageElement ? element.naturalWidth : (element as HTMLCanvasElement).width
+      const height = element instanceof HTMLImageElement ? element.naturalHeight : (element as HTMLCanvasElement).height
+      const scale = Math.min(box.width / width, box.height / height)
+      return { well: { width: box.width, height: box.height }, natural: { width, height },
+        fitted: { width: width * scale, height: height * scale }, fit: getComputedStyle(element).objectFit }
+    })
+    expect(bounds.natural.width).toBeGreaterThan(0)
+    expect(bounds.fit).toBe('contain')
+    expect(bounds.fitted.width).toBeLessThanOrEqual(bounds.well.width + 1)
+    expect(bounds.fitted.height).toBeLessThanOrEqual(bounds.well.height + 1)
+    expect(Math.min(Math.abs(bounds.fitted.width - bounds.well.width), Math.abs(bounds.fitted.height - bounds.well.height))).toBeLessThan(1)
+    if (name.startsWith('portrait')) expect(bounds.natural.height).toBeGreaterThan(bounds.natural.width)
+    else expect(bounds.natural.width).toBeGreaterThan(bounds.natural.height)
+    if (!name.endsWith('.png')) {
+      await expect(summary.locator('.asset-video-preview')).toHaveCSS('border-top-width', '0px')
+      await expect(summary.locator('.asset-video-preview')).toHaveCSS('border-radius', '0px')
+      const available = await summary.locator('.asset-selection-media').boundingBox()
+      const controls = await summary.locator('.video-preview-controls').boundingBox()
+      expect(Math.abs(bounds.well.height + controls!.height - available!.height)).toBeLessThan(1)
+      await expect(summary.locator('video')).toHaveCount(0)
+    }
+    await testInfo.attach(`${capture}-bounds`, { body: JSON.stringify(bounds), contentType: 'application/json' })
+    await page.screenshot({ path: testInfo.outputPath(`${capture}-dark.png`) })
+    if (!name.endsWith('.png')) {
+      await summary.getByRole('button', { name: 'Play video', exact: true }).click()
+      const video = summary.locator('video')
+      await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.videoWidth > 0 && !element.paused && element.currentTime > 0)).toBe(true)
+      const playing = await video.evaluate((element: HTMLVideoElement) => {
+        const box = element.getBoundingClientRect()
+        const well = element.closest('.video-preview-picture')!.getBoundingClientRect()
+        return { width: box.width, height: box.height, well: { width: well.width, height: well.height },
+          natural: { width: element.videoWidth, height: element.videoHeight }, fit: getComputedStyle(element).objectFit }
+      })
+      expect(Math.abs(playing.width - playing.well.width)).toBeLessThan(1)
+      expect(Math.abs(playing.height - playing.well.height)).toBeLessThan(1)
+      expect(playing.fit).toBe('contain')
+      expect(playing.natural.height > playing.natural.width).toBe(name.startsWith('portrait'))
+      await testInfo.attach(`${capture}-playing-bounds`, { body: JSON.stringify(playing), contentType: 'application/json' })
+      await page.screenshot({ path: testInfo.outputPath(`${capture}-playing-dark.png`) })
+      await summary.getByRole('button', { name: 'Pause video', exact: true }).click()
+    }
+  }
   await panel.getByRole('option', { name: /motion\.mp4/ }).click()
   await expect(summary).toContainText('motion.mp4')
   await expect(summary.locator('.video-preview-picture canvas')).toBeVisible()
@@ -85,11 +160,14 @@ test('Assets preview keeps its resized height across media, pending requests, fa
   const grip = (await splitter.boundingBox())!
   await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2)
   await page.mouse.down()
-  await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2 - 90, { steps: 5 })
+  await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2 - 177, { steps: 5 })
   await page.mouse.up()
-  const chosenHeight = initialHeight + 90
+  const chosenHeight = initialHeight + 177
   const expectHeight = () => expect.poll(async () => (await area.boundingBox())!.height).toBe(chosenHeight)
   await expectHeight()
+  for (const name of ['portrait.png', 'landscape.png', 'portrait.webm', 'motion.mp4']) await checkMediaBounds(name, `resized-${name}`)
+  await panel.getByRole('option', { name: 'portrait.png', exact: true }).click()
+  await panel.getByRole('option', { name: 'motion.mp4', exact: true }).click()
   // Observe every layout change, including those between two awaited states.
   await area.evaluate((element) => {
     const heights: number[] = []
@@ -177,6 +255,7 @@ test('Assets preview keeps its resized height across media, pending requests, fa
   }
   await page.setViewportSize({ width: 900, height: 650 })
   await expect.poll(async () => (await area.boundingBox())!.height).toBeLessThan(chosenHeight)
+  for (const name of ['portrait.png', 'landscape.png', 'portrait.webm', 'motion.mp4']) await checkMediaBounds(name, `short-${name}`)
   await page.screenshot({ path: testInfo.outputPath('video-narrow-dark.png') })
   await expect(panel.getByRole('listbox')).toBeVisible()
   const bounds = await panel.boundingBox()
@@ -215,4 +294,43 @@ test('Assets preview keeps its resized height across media, pending requests, fa
   await page.screenshot({ path: testInfo.outputPath('cramped-dark.png') })
   await page.setViewportSize({ width: 1440, height: 900 })
   await expect.poll(async () => (await area.boundingBox())!.height).toBe(chosenHeight - 16)
+  const dockGrip = (await page.getByTestId('dock-resize').boundingBox())!
+  const areaWidth = (await area.boundingBox())!.width
+  await page.mouse.move(dockGrip.x + dockGrip.width / 2, dockGrip.y + dockGrip.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(dockGrip.x + dockGrip.width / 2 + 746 - areaWidth, dockGrip.y + dockGrip.height / 2, { steps: 5 })
+  await page.mouse.up()
+  await expect.poll(async () => (await area.boundingBox())!.width).toBe(746)
+  const minimumGrip = (await splitter.boundingBox())!
+  const shrink = (await area.boundingBox())!.height - 180
+  await page.mouse.move(minimumGrip.x + minimumGrip.width / 2, minimumGrip.y + minimumGrip.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(minimumGrip.x + minimumGrip.width / 2, minimumGrip.y + minimumGrip.height / 2 + shrink, { steps: 5 })
+  await page.mouse.up()
+  await expect.poll(async () => (await area.boundingBox())!.height).toBe(180)
+  const checkDetailsFits = async (name: string, capture: string) => {
+    await checkMediaBounds(name, capture)
+    const details = summary.locator('summary')
+    await expect.poll(() => details.evaluate((element) => {
+      const parent = element.closest('.asset-selection-summary')!
+      return element.getBoundingClientRect().bottom - (parent.getBoundingClientRect().bottom - parseFloat(getComputedStyle(parent).paddingBottom))
+    })).toBeLessThanOrEqual(0)
+    expect(await summary.evaluate((element) => element.scrollHeight - element.clientHeight)).toBe(0)
+    await page.screenshot({ path: testInfo.outputPath(`${capture}-dark.png`) })
+    await details.click()
+    const lastFact = summary.locator('details dd').last()
+    await lastFact.scrollIntoViewIfNeeded()
+    const fact = (await lastFact.boundingBox())!
+    const card = (await summary.boundingBox())!
+    expect(fact.y + fact.height).toBeLessThanOrEqual(card.y + card.height)
+    await details.scrollIntoViewIfNeeded()
+    await details.click()
+    await expect(summary.locator('details')).not.toHaveAttribute('open', '')
+  }
+  for (const name of ['portrait.png', 'landscape.png', 'portrait.webm', 'motion.mp4']) await checkDetailsFits(name, `minimum-${name}`)
+  await page.reload()
+  await waitForWorkspaceReady(page, 0)
+  if (!await panel.isVisible()) await page.getByTestId('assets-toggle').click()
+  await checkDetailsFits('portrait.png', 'minimum-reloaded')
+  await expect.poll(async () => (await area.boundingBox())!.height).toBe(180)
 })
