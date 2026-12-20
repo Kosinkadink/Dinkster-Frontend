@@ -269,6 +269,9 @@
 .assets-panel .collection-content > .asset-selection-summary .asset-selection-quiet-facts { display: block; }
 .assets-panel .asset-selection-summary .asset-preview { height: auto; min-height: 0; max-height: calc(var(--dinkster-space-32) * 4); border: 0; object-fit: contain; background: var(--dinkster-surface-canvas); }
 .assets-panel .asset-selection-summary h3 { font-weight: var(--dinkster-weight-regular); }
+@media (max-height: 800px) {
+  .assets-panel .asset-selection-summary .video-preview-picture { height: calc(var(--dinkster-space-32) * 2); }
+}
 .assets-panel .asset-file-location { display: flex; flex-wrap: wrap; align-items: center; gap: var(--dinkster-space-4); padding: 0; }
 .assets-panel .asset-file-location[data-compact='true'] { min-height: var(--dinkster-control-compact-height); flex-wrap: nowrap; }
 .assets-panel .asset-file-location[data-compact='true']:empty { display: none; }

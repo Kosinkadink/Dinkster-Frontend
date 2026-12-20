@@ -2,6 +2,12 @@ import { expect, test } from '../visual.js'
 import { mockProjectPacks, waitForWorkspaceReady } from './fixtures.js'
 
 test('selected media stays paused and releases playback when leaving the Assets summary', async ({ page }, testInfo) => {
+  const tone = Buffer.alloc(44 + 8000 * 3 * 2)
+  tone.write('RIFF'); tone.writeUInt32LE(tone.length - 8, 4); tone.write('WAVEfmt ', 8)
+  tone.writeUInt32LE(16, 16); tone.writeUInt16LE(1, 20); tone.writeUInt16LE(1, 22)
+  tone.writeUInt32LE(8000, 24); tone.writeUInt32LE(16000, 28); tone.writeUInt16LE(2, 32); tone.writeUInt16LE(16, 34)
+  tone.write('data', 36); tone.writeUInt32LE(tone.length - 44, 40)
+  for (let offset = 44; offset < tone.length; offset += 2) tone.writeInt16LE(Math.round(Math.sin(offset / 7) * 10000), offset)
   await page.routeWebSocket('**/api/events?*', () => {})
   await page.route('/supervisor/status', (route) => route.fulfill({ status: 502 }))
   await page.route('/api/**', (route) => route.fulfill({ status: 503 }))
@@ -16,9 +22,10 @@ test('selected media stays paused and releases playback when leaving the Assets 
     const original = !url.pathname.endsWith('/thumbnail') && !url.pathname.endsWith('/video')
     const video = url.pathname.includes('b'.repeat(64))
     const audio = url.pathname.includes('c'.repeat(64))
+    if (original && audio) return route.fulfill({ contentType: 'audio/wav', body: tone })
     return route.fulfill({
-      contentType: original && (video || audio) ? (audio ? 'audio/mp4' : 'video/mp4') : 'image/png',
-      path: new URL(`../fixtures/media-overlay/${original && (video || audio) ? 'supported-audio-video.mp4' : 'with_metadata.png'}`, import.meta.url).pathname,
+      contentType: original && video ? 'video/mp4' : 'image/png',
+      path: new URL(`../fixtures/media-overlay/${original && video ? 'supported-audio-video.mp4' : 'with_metadata.png'}`, import.meta.url).pathname,
     })
   })
   await page.goto('/?dinksterTheme=dark')
@@ -37,7 +44,7 @@ test('selected media stays paused and releases playback when leaving the Assets 
       listMountEntries: async () => ({ entries: [
         { name: 'landscape.png', mediaType: 'image/png' },
         { name: 'motion.mp4', mediaType: 'video/mp4' },
-        { name: 'sound.m4a', mediaType: 'audio/mp4' },
+        { name: 'sound.wav', mediaType: 'audio/wav' },
         { name: 'notes.txt', mediaType: 'text/plain' },
         { name: 'missing.png', mediaType: 'image/png' },
       ].map((item, index) => ({ ...item, virtualPath: `mounts/input/${item.name}`,
@@ -56,7 +63,7 @@ test('selected media stays paused and releases playback when leaving the Assets 
   await summary.getByRole('button', { name: 'Play video', exact: true }).click()
   await expect.poll(() => summary.locator('video').evaluate((video: HTMLVideoElement) => !video.paused && video.currentTime > 0)).toBe(true)
   const oldVideo = await summary.locator('video').elementHandle()
-  await panel.getByRole('option', { name: /sound\.m4a/ }).click()
+  await panel.getByRole('option', { name: /sound\.wav/ }).click()
   await expect.poll(() => oldVideo!.evaluate((video: HTMLVideoElement) => video.paused)).toBe(true)
   const audio = summary.locator('audio')
   await expect.poll(() => audio.evaluate((audio: HTMLAudioElement) => audio.readyState >= 1 && audio.paused && audio.currentTime === 0)).toBe(true)
@@ -101,6 +108,14 @@ test('selected media stays paused and releases playback when leaving the Assets 
   await page.screenshot({ path: testInfo.outputPath('video-narrow-dark.png') })
   await expect(panel.getByRole('listbox')).toBeVisible()
   const bounds = await panel.boundingBox()
+  const summaryBounds = await summary.boundingBox()
   const controls = await summary.locator('.media-player-row').boundingBox()
   expect(controls!.x + controls!.width).toBeLessThanOrEqual(bounds!.x + bounds!.width)
+  expect(controls!.y + controls!.height).toBeLessThanOrEqual(summaryBounds!.y + summaryBounds!.height)
+  await expect(summary.getByRole('heading', { name: 'motion.mp4', exact: true })).toBeVisible()
+  await summary.locator('summary').scrollIntoViewIfNeeded()
+  await summary.locator('summary').click()
+  await expect(summary.locator('details')).toHaveAttribute('open', '')
+  await expect(summary.locator('details')).toContainText('MP4 video')
+  await expect(summary.locator('details')).toContainText('mounts/input/motion.mp4')
 })
