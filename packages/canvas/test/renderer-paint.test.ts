@@ -3171,7 +3171,8 @@ describe('node chrome paint on the live renderer', () => {
     const renderer = new CanvasRenderer(fakeCanvas(ctx), defaultTokens)
     renderer.setScene(emptyScene({ nodes: [minimized] }))
     renderer.setBadges({ [minimized.id]: [MUTED_BADGE] })
-    renderer.setNodePreviews({ [minimized.id]: { image, width: 320, height: 240 } })
+    renderer.setNodeOutputTexts({ [minimized.id]: { text: 'fps: 24' } })
+    renderer.setNodePreviews({ [minimized.id]: { kind: 'video', src: 'clip.mp4', image, width: 320, height: 240 } })
     const projected = nodeOf(renderer.getScene(), minimized.id)
     // Header badges sit in the title bar as on the open node; they do not widen it.
     expect(projected.layout.width).toBe(200)

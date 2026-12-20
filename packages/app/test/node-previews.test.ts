@@ -220,18 +220,29 @@ describe('input preview recovery', () => {
       await flush()
       expect(presence).toHaveBeenCalledTimes(2)
       expect(bytes).toHaveBeenCalledTimes(2)
+      available = false
+      const trimmed = l.inputAssetSource!('missing', 'video/mp4', 'video', [
+        { kind: 'trim', unit: 'time', start: 1, length: 0 },
+      ], 'video', true)!
+      await expect(trimmed.load()).resolves.toMatchObject({ status: 'unavailable' })
+      expect(bytes).toHaveBeenCalledTimes(2)
     } finally { l.dispose() }
   })
 })
 
 it('defers the original when Frames keeps the whole clip and keeps a changed window sequential', async () => {
   const requests: URL[] = []
+  const picture = { width: 160, height: 90 }
+  vi.stubGlobal('createImageBitmap', async () => picture)
   const l = createPreviewLoader({
     assetUrlForExecution: () => '', assetUrlForInput: () => 'http://backend/api/assets/clip',
     inputVideoAvailable: async () => true,
     inputFileFacts: async () => ({ width: 320, height: 180, frames: 48, fps: 24, duration: 2 }),
     fetchRecordedOutput: async (url) => {
       requests.push(new URL(String(url)))
+      if (requests.at(-1)!.searchParams.has('edits')) return new Response('frame', { headers: {
+        'Content-Type': 'image/png', 'X-Dinkster-Frame-Index': '0', 'X-Dinkster-Frame-Time': '0',
+      } })
       return new Response('', { status: 404 })
     },
     onDecoded: () => {},
@@ -254,7 +265,14 @@ it('defers the original when Frames keeps the whole clip and keeps a changed win
       { kind: 'frames', start: 1, count: 48, fps: 24, pick: { kind: 'every-nth', nth: 1 }, width: 128, height: 96 },
     ])!.load()
     expect(resized).toMatchObject({ width: 128, height: 96 })
-  } finally { l.dispose() }
+    const folded = await l.inputAssetSource!('clip', 'video/mp4', 'video', [
+      { kind: 'trim', unit: 'time', start: 1, length: 0 },
+    ], 'video', true)!.load()
+    expect(folded).toMatchObject({ image: picture, width: 320, height: 180 })
+    expect(requests).toHaveLength(3)
+    expect(requests[2]!.searchParams.get('frame')).toBe('0')
+    expect(JSON.parse(requests[2]!.searchParams.get('edits')!)).toMatchObject([{ trim: { start_time: 1 } }])
+  } finally { l.dispose(); vi.unstubAllGlobals() }
 })
 
 it('leaves an uncomputable before-run trim empty instead of marking its source unavailable', async () => {

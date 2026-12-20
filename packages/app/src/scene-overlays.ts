@@ -672,7 +672,11 @@ export function representedPreviewAssetForNode(
     for (const output of elabOutputsOf(node.elaborated)) {
       if (output.spec.preview !== true) continue
       const media = mediaOutputs.get(output.address.port)
-      if (media === undefined || (media.edits.length === 0 && !supportsOutputRepresentation(output.spec.represents))) continue
+      if (media === undefined) continue
+      // Minimized nodes have no file row to read. An unchanged video still
+      // shows the selected input, just as it does with the row visible.
+      if (media.edits.length === 0 && media.rendition === 'video') return previewAssetOf(media.asset as unknown as Json, previewRendererFor)
+      if (media.edits.length === 0 && !supportsOutputRepresentation(output.spec.represents)) continue
       const selected = previewAssetOf(media.asset as unknown as Json, previewRendererFor)
       if (selected !== undefined) return { ...selected, edits: media.edits, rendition: media.rendition, outputId: output.address.port }
     }
@@ -1501,6 +1505,7 @@ export function deriveSceneOverlays(args: {
       : undefined
     const surface = deriveNodePreviewSurface({
       nodeId: n.id,
+      folded: n.layout.minimized === true || n.previewFolded === true,
       isSubgraph: n.isSubgraph,
       schema,
       ...(n.elaborated === undefined ? {} : { elaborated: n.elaborated }),
