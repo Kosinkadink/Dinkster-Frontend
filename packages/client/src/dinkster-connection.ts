@@ -498,6 +498,7 @@ export class DinksterConnection {
     string,
     { readonly controller: AbortController; readonly promise: Promise<unknown> }
   >();
+  private folderReadRevision = 0;
   private mountRequestGeneration = 0;
   private newestMountFetch:
     | { generation: number; promise: Promise<MountSettings> }
@@ -695,10 +696,13 @@ export class DinksterConnection {
     return () => this.mountWriteListeners.delete(listener);
   }
 
-  /** Drop in-flight folder metadata reads so the next read fetches fresh mount state. */
-  invalidateMountSettings(): void {
-    for (const read of this.folderReads.values()) read.controller.abort();
-    this.folderReads.clear();
+  /** Events refresh pending reads after they settle; writes and authority changes abort them. */
+  invalidateMountSettings(pending: "abort" | "refresh" = "abort"): void {
+    this.folderReadRevision++;
+    if (pending === "abort") {
+      for (const read of this.folderReads.values()) read.controller.abort();
+      this.folderReads.clear();
+    }
     for (const listener of [...this.mountWriteListeners]) listener();
   }
 
@@ -712,7 +716,20 @@ export class DinksterConnection {
     previous?.controller.abort();
     const controller = new AbortController();
     const promise = requestWithDeadline(
-      read,
+      async (signal) => {
+        for (;;) {
+          const revision = this.folderReadRevision;
+          try {
+            const result = await read(signal);
+            signal.throwIfAborted();
+            if (revision === this.folderReadRevision) return result;
+          } catch (error) {
+            signal.throwIfAborted();
+            if (revision === this.folderReadRevision) throw error;
+          }
+          // A burst shares this read and one trailing refresh, never its old answer.
+        }
+      },
       undefined,
       AbortSignal.any([this.principalRequests.signal, controller.signal]),
     );
@@ -753,7 +770,7 @@ export class DinksterConnection {
     ) {
       if (raw.type === "mounts_changed") {
         const progressOnly = raw["progressOnly"] === true;
-        if (!progressOnly) this.invalidateMountSettings();
+        if (!progressOnly) this.invalidateMountSettings("refresh");
         for (const listener of [...this.mountListeners]) listener(progressOnly);
       } else {
         const kinds = raw["kinds"];
