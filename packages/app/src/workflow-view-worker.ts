@@ -271,6 +271,18 @@ export class WorkflowViewWorker<Input extends ViewInput, Result> {
     slot.running = undefined;
   }
 
+  private releaseThreadSlot(slot: Slot<Input, Result>): void {
+    this.cancelThreadSlot(slot);
+    if (
+      slot.lineage !== undefined &&
+      this.threadBinding!.pool.hasThread(slot.lineage)
+    ) {
+      this.threadBinding!.pool
+        .threadFor(slot.lineage)
+        .releaseSlot(this.threadSlotName(slot.viewKey));
+    }
+  }
+
   private releaseLineageSlots(lineage: string): void {
     for (const [viewKey, active] of [...this.activeLineageByViewKey]) {
       if (active === lineage) this.activeLineageByViewKey.delete(viewKey);
@@ -594,7 +606,7 @@ export class WorkflowViewWorker<Input extends ViewInput, Result> {
       this.activeLineageByViewKey.delete(key);
       for (const [slotKey, slot] of [...this.slots]) {
         if (slot.viewKey !== key) continue;
-        this.cancelThreadSlot(slot);
+        this.releaseThreadSlot(slot);
         slot.settle?.();
         slot.settle = undefined;
         this.slots.delete(slotKey);
@@ -654,7 +666,7 @@ export class WorkflowViewWorker<Input extends ViewInput, Result> {
       for (const unsubscribe of this.resetUnsubscribes.values()) unsubscribe();
       this.resetUnsubscribes.clear();
       for (const slot of this.slots.values()) {
-        this.cancelThreadSlot(slot);
+        this.releaseThreadSlot(slot);
         slot.settle?.();
       }
       this.slots.clear();

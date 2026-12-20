@@ -3005,11 +3005,15 @@ describe('WorkflowWorkerSender and WorkflowWorkerReceiver', () => {
     })
     // Deliver both requests before answering their first measurement reads.
     const messages: (() => void)[] = []
+    const heldResults: (() => void)[] = []
+    let holdResults = false
     class LocalThreadWorker {
       onmessage: ((event: MessageEvent) => void) | null = null
       onerror: ((event: Event) => void) | null = null
       private readonly server = new WorkflowThreadServer((reply) => {
-        messages.push(() => this.onmessage?.({ data: structuredClone(reply) } as MessageEvent))
+        const deliver = () => this.onmessage?.({ data: structuredClone(reply) } as MessageEvent)
+        if (holdResults && typeof reply === 'object' && reply !== null && 'result' in reply) heldResults.push(deliver)
+        else messages.push(deliver)
       })
       postMessage(message: WorkflowThreadInboundMessage): void {
         messages.push(() => this.server.handleMessage(structuredClone(message)))
@@ -3041,6 +3045,21 @@ describe('WorkflowWorkerSender and WorkflowWorkerReceiver', () => {
       expect(livePicture.pending).toBe(false)
       expect(frozenPicture.result?.[0]?.scene.nodes.map(({ x, y }) => ({ x, y }))).toEqual([{ x: 31, y: 47 }])
       expect(livePicture.result?.[0]?.scene.nodes.map(({ x, y }) => ({ x, y }))).toEqual([{ x: 173, y: 89 }])
+
+      // A delta posted before release must decode before its release acknowledgment.
+      holdResults = true
+      frozen.snapshot('displayed', liveInput, 'moved', read)
+      for (let step = 0; messages.length > 0 && step < 100; step++) messages.shift()!()
+      expect(heldResults).toHaveLength(1)
+      frozen.release('displayed')
+      frozen.snapshot('displayed', frozenInput, 'reopened', read)
+      holdResults = false
+      for (const deliver of heldResults.splice(0)) deliver()
+      for (let step = 0; messages.length > 0 && step < 100; step++) messages.shift()!()
+      const reopened = frozen.snapshot('displayed', frozenInput, 'reopened', read)
+      expect(reopened.pending).toBe(false)
+      expect(reopened.result?.[0]?.scene.nodes.map(({ x, y }) => ({ x, y }))).toEqual([{ x: 31, y: 47 }])
+      expect(live.snapshot('displayed', liveInput, 'live', read).result).toBe(livePicture.result)
     } finally {
       frozen.dispose()
       live.dispose()

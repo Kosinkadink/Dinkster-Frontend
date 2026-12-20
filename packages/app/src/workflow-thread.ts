@@ -121,6 +121,19 @@ export class WorkflowThread {
     this.notifyIdleListeners()
   }
 
+  releaseSlot(slot: string): void {
+    for (const [id, task] of this.pending) {
+      if (task.slot === slot) this.cancel(id)
+    }
+    this.sender.releaseSlot(slot)
+    if (this.worker !== undefined) {
+      // Keep decoding already-posted deltas until the worker acknowledges the release.
+      this.worker.postMessage({ id: ++this.nextId, releaseSlot: slot })
+    } else {
+      this.slotDecoded.delete(slot)
+    }
+  }
+
   isSettled(maxPriority = WORKFLOW_PRIORITY_DISPLAYED_SCENE): boolean {
     if (this.disposed) return true
     for (const task of this.pending.values()) {
@@ -336,6 +349,7 @@ export class WorkflowThread {
       reads?: readonly ViewRead[]
       dependencies?: readonly ViewRead[]
       ready?: boolean
+      releasedSlot?: string
       ask?: number
       answer?: unknown
     }>) => {
@@ -346,6 +360,10 @@ export class WorkflowThread {
         return
       }
       if (data.ready) return
+      if (data.releasedSlot !== undefined) {
+        this.slotDecoded.delete(data.releasedSlot)
+        return
+      }
       const task = this.pending.get(data.id)
       if (task === undefined) return
       if (data.cancelled) {
