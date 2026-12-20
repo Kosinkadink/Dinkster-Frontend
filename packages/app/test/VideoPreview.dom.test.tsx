@@ -675,29 +675,43 @@ it.each([
   expect(timing.textContent).toBe('0:00 / 1:05')
 })
 
-it('scrubs locally and resolves only the latest exact picture after a burst', async () => {
+it('replaces a superseded scrub without waiting for its obsolete picture', async () => {
   vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {})
   vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:final')
   vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
   const first = deferred<RenditionResult>()
-  const request = vi.fn<VideoInspection['request']>().mockReturnValueOnce(first.promise).mockResolvedValue({
-    available: true, bytes: new ArrayBuffer(1), mime: 'image/png', fingerprint: 'last', kind: 'frame', frameIndex: 7, frameTime: 0.28,
-  })
+  const last = deferred<RenditionResult>()
+  const request = vi.fn<VideoInspection['request']>().mockReturnValueOnce(first.promise).mockReturnValueOnce(last.promise)
   const { root } = mount({ index: 0, count: 1, duration: 2, canSelectFrame: true, request,
     select: async () => { throw new Error('No second video') } })
   const slider = root.querySelector<HTMLElement>('[aria-label="Video position"]')!
   const advance = () => slider.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageUp', bubbles: true }))
-  advance()
-  await vi.waitFor(() => expect(request).toHaveBeenCalledOnce())
-  advance()
-  advance()
-  expect(root.querySelector('video')!.currentTime).toBeCloseTo(0.3)
-  expect(request).toHaveBeenCalledOnce()
-  first.resolve({ available: true, bytes: new ArrayBuffer(1), mime: 'image/png', fingerprint: 'old', kind: 'frame', frameIndex: 2, frameTime: 0.08 })
-  await vi.waitFor(() => expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toBe('frame 8'))
-  expect(request.mock.calls.map(([, options]) => options.frame)).toEqual(['0.1s', '0.3s'])
-  expect(URL.createObjectURL).toHaveBeenCalledOnce()
-  expect(root.querySelector('video')!.currentTime).toBe(0.28)
+  vi.useFakeTimers()
+  try {
+    advance()
+    await vi.advanceTimersByTimeAsync(40)
+    expect(request).toHaveBeenCalledOnce()
+    const signal = request.mock.calls[0]![1].signal!
+    await vi.advanceTimersByTimeAsync(10)
+    advance()
+    advance()
+    expect(root.querySelector('video')!.currentTime).toBeCloseTo(0.3)
+    await vi.advanceTimersByTimeAsync(109)
+    expect(request).toHaveBeenCalledOnce()
+    expect(signal.aborted).toBe(false)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(signal.aborted).toBe(true)
+    expect(request.mock.calls.map(([, options]) => options.frame)).toEqual(['0.1s', '0.3s'])
+    first.resolve({ available: true, bytes: new ArrayBuffer(1), mime: 'image/png', fingerprint: 'old', kind: 'frame', frameIndex: 2, frameTime: 0.08 })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(URL.createObjectURL).not.toHaveBeenCalled()
+    expect(root.querySelector('video')!.currentTime).toBeCloseTo(0.3)
+    last.resolve({ available: true, bytes: new ArrayBuffer(1), mime: 'image/png', fingerprint: 'last', kind: 'frame', frameIndex: 7, frameTime: 0.28 })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toBe('frame 8')
+    expect(URL.createObjectURL).toHaveBeenCalledOnce()
+    expect(root.querySelector('video')!.currentTime).toBe(0.28)
+  } finally { vi.useRealTimers() }
 })
 
 it('holds the edited picture through a seek and applies rapid steps to the requested frame', async () => {
