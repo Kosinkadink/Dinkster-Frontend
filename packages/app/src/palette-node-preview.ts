@@ -61,13 +61,14 @@ export function palettePreviewLayout(
   tokens: DesignTokens,
   measure: TextMeasurer,
   widgetMeasure: WidgetMeasure,
+  previewNode?: NodeData,
 ): { readonly node: NodeData; readonly layout: NodeLayout } {
-  const node = transientPreviewNode(schema)
+  const node = previewNode ?? transientPreviewNode(schema)
   return { node, layout: layoutNode(schema, node, tokens, measure, widgetMeasure) }
 }
 
 /** The same renderer and widget views paint both installed and registry previews. */
-export function paintSchemaPreview(canvas: HTMLCanvasElement, schema: NodeSchema, widgets: WidgetRegistry, isSubgraph = false, maximize = false, typeDisplayNames?: TypeDisplayNames): void {
+export function paintSchemaPreview(canvas: HTMLCanvasElement, schema: NodeSchema, widgets: WidgetRegistry, isSubgraph = false, maximize = false, typeDisplayNames?: TypeDisplayNames, previewNode?: NodeData): void {
   canvas.removeAttribute('data-preview-ready')
   const theme = document.documentElement.dataset['theme'] === 'light' ? 'light' : 'dark'
   const tokens = { ...defaultTokens, colors: canvasColorsForTheme(theme), ...canvasTypePaintForTheme(theme), typeDisplayNames }
@@ -80,7 +81,7 @@ export function paintSchemaPreview(canvas: HTMLCanvasElement, schema: NodeSchema
     return context.measureText(text).width
   }
   const widgetMeasure = registryWidgetMeasure(widgets)
-  const { node, layout } = palettePreviewLayout(schema, tokens, measure, widgetMeasure)
+  const { node, layout } = palettePreviewLayout(schema, tokens, measure, widgetMeasure, previewNode)
   const paint = canvasPaintTokens.preview.palette
   const availableWidth = Math.max(1, (canvas.parentElement?.clientWidth ?? layout.width + paint.availableWidthPadding) - paint.availableWidthPadding)
   const scale = Math.min(1, availableWidth / layout.width, paint.maxHeight / layout.height)

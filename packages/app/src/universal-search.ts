@@ -102,7 +102,19 @@ export function registerCoreSearchProviders(app: AppState): readonly (() => void
         }, (schema) => schema.displayName)
       }
       const matches = nodeSearch(q)
-      return matches.map((schema, index) => {
+      const presets = (tab === undefined || tab.execution !== undefined ? [] : app.canvasBridge.get()?.presetEntries?.() ?? []).flatMap((entry): SearchResult[] => {
+        if (entry.schema === undefined) return []
+        const score = scoreMatch(q, entry.fields)
+        if (score === undefined) return []
+        return [{
+          id: entry.type, title: entry.name, detail: searchPlace(entry.category), score,
+          preview: { version: 1, title: entry.name, fields: [{ label: 'Where', value: searchPlace(entry.category) }] },
+          action: { kind: 'host', action: 'node.armPlacement', params: {
+            type: entry.type, schemaKey: placementSchemaKey(entry.schema), backendId,
+          } },
+        }]
+      })
+      return [...matches.map((schema, index) => {
         const entry = externalByType.get(schema.type)
         return {
         id: schema.type, title: schema.displayName, detail: entry === undefined ? searchPlace(nodeSearchDetail(schema, duplicateNames, registry?.packs))
@@ -117,7 +129,7 @@ export function registerCoreSearchProviders(app: AppState): readonly (() => void
           schemaKey: entry === undefined ? placementSchemaKey(schema) : catalogNodeKey(entry),
           backendId,
         } },
-      }})
+      }}), ...presets]
     } },
     { id: 'core.blueprints', get label() { return t('search.providers.blueprints') }, priority: 55, query: (q) => {
       const tab = app.activeTab()
@@ -205,7 +217,8 @@ export function searchNodeSchema(app: AppState, action: SearchAction): NodeSchem
     if (entry === undefined) return undefined
     return palettePreviewSchema(entry)
   }
-  const installed = (app.registryForTab(tab) ?? app.keptRegistryForTab(tab))?.resolve(decoded.params.type)
+  const preset = app.canvasBridge.get()?.presetEntries?.().find((entry) => entry.type === decoded.params.type)
+  const installed = preset?.schema ?? (app.registryForTab(tab) ?? app.keptRegistryForTab(tab))?.resolve(decoded.params.type)
   if (decoded.action === 'node.armPlacement') return installed !== undefined && placementSchemaKey(installed) === decoded.params.schemaKey ? installed : undefined
   if (installed !== undefined) return undefined
   const entry = app.searchCatalog.get().find((entry) => entry.schema.type === decoded.params.type)

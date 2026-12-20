@@ -184,6 +184,23 @@ describe('universal search model', () => {
     })
     dispose.forEach((fn) => fn())
   })
+  it('finds installed presets by their own names and keeps their placement identity', async () => {
+    const app = prepareWorkflowApp(new AppState())
+    await app.createWorkflow()
+    const schema = parseDinksterSchema('test.merge', { schemaVersion: DINKSTER_SCHEMA_WIRE_VERSION,
+      version: 1, displayName: 'Merge blocks', category: 'models', body: [] }).schema!
+    const entry = { type: 'preset:test.merge/SD1', name: 'Merge SD1', category: 'models', kind: 'node' as const,
+      schema, preset: { target: schema.type, from: 'SD1' }, fields: [{ text: 'Merge SD1', weight: 3 }] }
+    const armNodePlacement = vi.fn((_type: string) => true)
+    app.canvasBridge.set({ armNodePlacement, presetEntries: () => [entry] } as never)
+    const dispose = registerCoreSearchProviders(app)
+    const provider = app.searchRegistry.list().find((item) => item.id === 'core.nodes')!
+    const rows = provider.query('Merge SD1', { selection: { nodes: [] }, signal: new AbortController().signal }) as readonly SearchResult[]
+    expect(rows.map((row) => [row.id, row.title])).toEqual([[entry.type, entry.name]])
+    expect(runSearchAction(app, rows[0]!.action)).toBe(true)
+    expect(armNodePlacement.mock.calls[0]?.[0]).toBe(entry.type)
+    dispose.forEach((fn) => fn())
+  })
   it('rejects malformed host actions before settings or canvas effects', () => {
     const app = prepareWorkflowApp(new AppState())
     const armNodePlacement = vi.fn(() => true)
