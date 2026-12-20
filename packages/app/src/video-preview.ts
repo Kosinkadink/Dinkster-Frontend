@@ -203,8 +203,9 @@ export function createVideoTransport(options: {
     if (source === undefined) return
     const sourceKey = JSON.stringify([source.src, source.sourceBox, source.sourceFps, source.fps, source.frames])
     const pictureKey = () => JSON.stringify([sourceKey, options.range?.()])
-    setPicture(playback?.restorePicture?.(pictureKey()))
-    let shownKey = pictureKey(), shownPosition = playback?.current?.position ?? 0, shownFrame = playback?.current?.frame ?? 0
+    let currentPictureKey = pictureKey()
+    setPicture(playback?.restorePicture?.(currentPictureKey))
+    let shownKey = currentPictureKey, shownPosition = playback?.current?.position ?? 0, shownFrame = playback?.current?.frame ?? 0
     const element = document.createElement('video')
     video = element
     const controller = new AbortController(), saved = playback?.current
@@ -425,6 +426,8 @@ export function createVideoTransport(options: {
       remember()
     }
     applyRange = () => {
+      // Cleanup must not refresh a departing editor's range computations.
+      currentPictureKey = pictureKey()
       const inspection = source.inspection
       if (!inspection?.canSelectFrame) {
         const { start, end } = bounds()
@@ -668,7 +671,7 @@ export function createVideoTransport(options: {
     onCleanup(() => {
       remember()
       const shown = picture()
-      if (shown && shownFrame === frame() && shownPosition === position() && shownKey === pictureKey()
+      if (shown && shownFrame === frame() && shownPosition === position() && shownKey === currentPictureKey
         && (inspected !== undefined || !pending() && !element.seeking)) playback?.rememberPicture?.(shownKey, shown)
       closed = true; controller.abort()
       stopRefresh?.()

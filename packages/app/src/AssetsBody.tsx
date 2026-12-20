@@ -134,7 +134,7 @@ export function AssetsBody(props: {
         }))
         if (!active || request !== generation) return
         if (scanning) {
-          timer = setTimeout(() => { invalidateMountsStore(connection); void discover() }, 1000)
+          timer = setTimeout(() => { invalidateMountsStore(connection, { progressOnly: true }) }, 1000)
         }
       } finally {
         if (active && request === generation && !discovery.pending() && discovery.value() !== undefined) finishDiscovery()
@@ -167,11 +167,16 @@ export function AssetsBody(props: {
   const placeLabel = (id: string) => assetPlaceLabel(id, message, mounts().find((mount) => mount.id === id)?.name)
   const assetUrl = (digest: string) => props.connection.assetUrl(digest)
 
+  // Scan progress changes the status display, not the collection's source.
+  const places = createMemo(() => mounts().map((mount) => ({ id: mount.id, label: placeLabel(mount.id) })), undefined, {
+    equals: (before, after) => before.length === after.length
+      && before.every((place, index) => place.id === after[index]!.id && place.label === after[index]!.label),
+  })
   const adapters = createMemo(() => {
-    const names = Object.fromEntries(mounts().map((mount) => [mount.id, placeLabel(mount.id)]))
+    const names = Object.fromEntries(places().map((place) => [place.id, place.label]))
     return [
-      ...(mounts().length === 1 ? [] : [mountAssetSource(props.connection, mounts().map((mount) => mount.id), { folders: true, names })]),
-      ...mounts().map((mount) => mountAssetSource(props.connection, mount.id, { folders: true, names })),
+      ...(places().length === 1 ? [] : [mountAssetSource(props.connection, places().map((place) => place.id), { folders: true, names })]),
+      ...places().map((place) => mountAssetSource(props.connection, place.id, { folders: true, names })),
     ]
   })
   const KindRow = () => <div class="asset-kinds" role="radiogroup" aria-label={message('assets.kind.label')}>
@@ -192,7 +197,7 @@ export function AssetsBody(props: {
           if (discoveryError() && mounts().length === 0) return { items: [], owner }
           return { ...await source.page(request), owner }
         },
-        label: adapter.id === 'all-mounts' ? message('assets.place.all') : placeLabel(adapter.label),
+        label: adapter.id === 'all-mounts' ? message('assets.place.all') : adapter.label,
         filters: [],
       }
     })
@@ -284,8 +289,8 @@ export function AssetsBody(props: {
         renderState={(state) => (loading() && state.kind !== 'loading') || (discoveryError() && mounts().length === 0)
           ? <></> : assetState(state, message, widenSearch(), widerLabel())}
         entryContent={(entry, selected, scope) => <Show when={scope.mode() === 'grid'}
-          fallback={<AssetRow entry={entry()} assetUrl={assetUrl} />}>
-          <AssetCard entry={entry()} assetUrl={assetUrl} picked={selected() ? true : undefined} />
+          fallback={<AssetRow entry={entry()} assetUrl={assetUrl} principal={props.connection.principalGeneration} />}>
+          <AssetCard entry={entry()} assetUrl={assetUrl} principal={props.connection.principalGeneration} picked={selected() ? true : undefined} />
         </Show>}
         detailPlacement="inline" detailRail={(entry) => <Show when={entry}>{(selected) => <AssetEntrySelection entry={selected()} adapters={adapters()}
           backendId={props.backendId} connection={props.connection} fileFacts={props.fileFacts} backendUrl={props.baseUrl ?? ''} backendLabel={props.backendLabel} />}</Show>}

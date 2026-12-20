@@ -2956,6 +2956,45 @@ describe("mount listing decode", () => {
     },
   );
 
+  it("shares one new mount snapshot when a change overtakes reconnect reads", async () => {
+    let finish!: (response: Response) => void;
+    const snapshot = (id: string) =>
+      jsonResponse(200, {
+        mounts: [{ id, mode: "readwrite", state: "ready" }],
+        outputMount: id,
+        mountChangesAllowed: true,
+      });
+    const fetchFn = vi
+      .fn<FetchLike>()
+      .mockReturnValueOnce(
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+      )
+      .mockResolvedValueOnce(snapshot("current"));
+    const connection = new DinksterConnection({
+      id: C0,
+      baseUrl: "",
+      clientId: "test",
+      webSocketFactory: () => ({}) as WebSocketLike,
+      fetchFn,
+    });
+    const reads = [connection.fetchMountSettings()];
+    connection.onMountsChanged(() => {
+      reads.push(connection.fetchMountSettings());
+    });
+    connection.ingest({ type: "mounts_changed", progressOnly: true });
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+    connection.ingest({ type: "mounts_changed" });
+    finish(snapshot("obsolete"));
+    expect((await Promise.all(reads)).map((read) => read.outputMount)).toEqual([
+      "current",
+      "current",
+      "current",
+    ]);
+    expect(fetchFn).toHaveBeenCalledTimes(2);
+  });
+
   it("does not clear a newer mount failure when an older snapshot arrives", async () => {
     let finish!: (response: Response) => void;
     const fetchFn = vi

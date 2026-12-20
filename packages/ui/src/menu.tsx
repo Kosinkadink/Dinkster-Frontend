@@ -117,6 +117,8 @@ function Menu(props: {
   align?: 'start' | 'end' | undefined
   /** Match this container's width without extending below it. */
   fitTo?: (() => HTMLElement | undefined) | undefined
+  /** Keep the menu inside this container without matching its width. */
+  bounds?: (() => HTMLElement | undefined) | undefined
   busy?: boolean
   title?: string | undefined
   heading?: string | undefined
@@ -254,15 +256,17 @@ function Menu(props: {
       menu.showPopover()
       const place = () => {
         const anchor = contextPoint ?? trigger.getBoundingClientRect()
-        const container = props.fitTo?.()?.getBoundingClientRect()
-        if (container) {
+        const container = (props.fitTo ?? props.bounds)?.()?.getBoundingClientRect()
+        if (container && props.fitTo) {
           menu.style.width = `${container.width}px`
+        } else if (container) {
+          menu.style.maxWidth = `${container.width}px`
         }
         const surface = { width: menu.offsetWidth, height: menu.offsetHeight }
         const margin = container ? 0 : tokens.space[8]
         const bounds = {
           left: container?.left ?? 0,
-          top: 0,
+          top: props.bounds ? container?.top ?? 0 : 0,
           right: container?.right ?? window.innerWidth,
           bottom: container?.bottom ?? window.innerHeight,
         }
@@ -312,7 +316,7 @@ function Menu(props: {
       // A newly visible scrollbar lane can change the menu's intrinsic width.
       placementObserver?.disconnect()
       placementObserver = new ResizeObserver(place)
-      placementObserver.observe(menu)
+      placementObserver.observe(menu, { box: props.bounds ? 'border-box' : 'content-box' })
       focusInitialItem(last)
     })
   }
@@ -444,7 +448,7 @@ function Menu(props: {
           data-closing={!open() ? '' : undefined}
           inert={!open()}
           aria-hidden={!open() || undefined}
-          data-fit-container={props.fitTo ? '' : undefined}
+          data-fit-container={props.fitTo || props.bounds ? '' : undefined}
           data-account={props.account ? '' : undefined}
           data-project={props.project ? '' : undefined}
           role={props.filter ? 'group' : 'menu'}
@@ -684,6 +688,8 @@ export function ProductMenu(props: {
   align?: 'start' | 'end'
   /** Match this container's width without extending below it. */
   fitTo?: () => HTMLElement | undefined
+  /** Keep the menu inside this container without matching its width. */
+  bounds?: () => HTMLElement | undefined
   /** Shown on the trigger's corner and read after its name. */
   attention?: ProductAttention | undefined
   /** Filters canonical item labels; descriptions and custom presentation do not affect matches. */
@@ -707,6 +713,7 @@ export function ProductMenu(props: {
       intent={props.intent}
       align={props.align}
       fitTo={props.fitTo}
+      bounds={props.bounds}
       attention={props.attention}
       title={props.title}
       heading={props.heading}

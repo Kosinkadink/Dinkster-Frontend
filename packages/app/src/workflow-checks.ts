@@ -780,7 +780,7 @@ export class WorkflowChecks
           scope: "local",
           signal: AbortSignal.timeout(5000),
         }),
-      { shared: () => !this.app.workflowCatalogPending(tab), live: false },
+      { versioned: true, cacheable: () => !this.app.workflowCatalogPending(tab), live: false },
     );
     let latestRows = retainedPageValue(read);
     const publishRows = (rows: Awaited<ReturnType<typeof read>>): void => {

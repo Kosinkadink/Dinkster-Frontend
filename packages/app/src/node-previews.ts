@@ -10,7 +10,7 @@
 
 import { canvasPaintTokens, type EditorSummary, type NodePreview, type NodePreviewAnimation } from '@dinkster/canvas'
 import type { DinksterConnection, DinksterValuesClient, ExecutionState, PreviewData, PreviewRing } from '@dinkster/client'
-import { assetRenditionUrl, fetchMediaResponse, requestWithDeadline } from '@dinkster/client'
+import { assetRenditionUrl, classifyLibraryChange, fetchMediaResponse, requestWithDeadline } from '@dinkster/client'
 import {
   parseListTypeId,
   typeExprFromTypeId,
@@ -1598,8 +1598,8 @@ export function createPreviewLoader(deps: {
       availabilityRequested = false
       const current = (asset: NonNullable<PreviewSource['inputAsset']>) => deps.assetUrlForInput(asset.digest) === asset.url &&
         (asset.scope === undefined || deps.inputImage?.(asset.digest)?.scope === asset.scope)
-      const candidates = [...failedInputs.values()].filter(({ asset, failureKey, key }) =>
-        current(asset) && (imageMisses.has(failureKey) || cache.get(key)?.status === 'unavailable'))
+      const candidates = [...failedInputs.values()].filter(({ asset, failureKey, key, available }) =>
+        available !== true && current(asset) && (imageMisses.has(failureKey) || cache.get(key)?.status === 'unavailable'))
       if (candidates.length === 0) return
       const controller = new AbortController()
       availabilityRead = controller
@@ -1768,8 +1768,8 @@ export function watchInputPreviewAvailability(loader: ReturnType<typeof createPr
     retry()
   }
   const stop = [
-    connection.onMountsChanged(retry),
-    connection.onLibraryChanged(retry),
+    connection.onMountsChanged((progressOnly) => { if (progressOnly) retry(); else changedScope() }),
+    connection.onLibraryChanged((kinds) => { if (classifyLibraryChange(kinds) === 'authority') changedScope(); else retry() }),
     connection.status.subscribe(changedScope),
     connection.principalGeneration.subscribe(changedScope),
   ]
