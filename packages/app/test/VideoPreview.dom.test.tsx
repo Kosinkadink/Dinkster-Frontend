@@ -198,7 +198,7 @@ it.each([
   await expect(transport.play()).rejects.toThrow(reason)
 })
 
-it('keeps each clip time, playback and sound settings when its player is recreated', () => {
+it('keeps each clip time, playback and sound settings when its player is recreated', async () => {
   vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(async function (this: HTMLMediaElement) {
     Object.defineProperty(this, 'paused', { configurable: true, value: false })
     this.dispatchEvent(new Event('play'))
@@ -230,6 +230,14 @@ it('keeps each clip time, playback and sound settings when its player is recreat
   expect(video.paused).toBe(true)
   click('Play video')
   setProjection(1)
+  // The last fraction of a loop and the wrap can both fall between timeupdate events.
+  video.dispatchEvent(new Event('playing'))
+  const fill = root.querySelector<HTMLElement>('[aria-label="Video position"] .product-slider-fill')!
+  for (const time of [39.8, 39.96, 0.04]) {
+    video.currentTime = time
+    await new Promise(requestAnimationFrame)
+    expect(parseFloat(fill.style.width)).toBeCloseTo(time / 40 * 100)
+  }
   video.currentTime = 18.5
   video.dispatchEvent(new Event('timeupdate'))
   click('Pause video')

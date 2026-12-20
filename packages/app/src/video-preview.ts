@@ -8,6 +8,33 @@ import { fetchPeekRendition, type PeekCandidate } from './peek-preview.js'
 export type VideoPreferences = NonNullable<NodeViewState['video']>
 export const DEFAULT_VIDEO_PREFERENCES: VideoPreferences = { loop: true, muted: true, autoplay: false }
 
+/** Sample only the moving bar. Decoded pictures, seeks and playback memory keep their own cadence. */
+export function watchVideoDisplay(active: Accessor<HTMLVideoElement | undefined>, update: (time: number | undefined) => void) {
+  createEffect(() => {
+    const element = active()
+    if (!element) return
+    let request: number | undefined
+    const tick = () => {
+      update(element.currentTime)
+      request = requestAnimationFrame(tick)
+    }
+    const stop = () => {
+      if (request !== undefined) cancelAnimationFrame(request)
+      request = undefined
+    }
+    const resume = () => { if (request === undefined) request = requestAnimationFrame(tick) }
+    element.addEventListener('waiting', stop)
+    element.addEventListener('playing', resume)
+    if (element.readyState >= 2) resume()
+    onCleanup(() => {
+      stop()
+      element.removeEventListener('waiting', stop)
+      element.removeEventListener('playing', resume)
+      update(undefined)
+    })
+  })
+}
+
 /** Container rounding may shorten a timestamp slightly; AAC padding may extend it. */
 export function coversVideoTimeline(actual: number, expected: number, fps: number): boolean {
   return Number.isFinite(actual) && actual >= expected - Math.max(0.001, 0.25 / fps)
@@ -66,6 +93,8 @@ export interface VideoTransport {
   readonly picture: Accessor<VideoTransportPicture | undefined>
   readonly frame: Accessor<number>
   readonly position: Accessor<number>
+  /** Moving ruler in the editor's units, absent while paused. */
+  readonly display: Accessor<number | undefined>
   readonly playing: Accessor<boolean>
   readonly volume: Accessor<number>
   readonly muted: Accessor<boolean>
@@ -110,8 +139,9 @@ export function createVideoTransport(options: {
   const [volume, setVolume] = createSignal(1), [muted, setMuted] = createSignal(true), [loop, setLoop] = createSignal(true)
   const [ready, setReady] = createSignal(false), [error, setError] = createSignal<unknown>()
   let video: HTMLVideoElement | undefined
+  const [display, setDisplay] = createSignal<number>()
   let controls: { volume(value: number): void; muted(value: boolean): void; loop(value: boolean): void } | undefined
-  let remember = () => {}, seek = (_frame: number) => {}, pause = () => {}, applyRange = () => {}
+  let remember = () => {}, pause = () => {}, applyRange = () => {}
   let inspect: (selector: number | `${number}s`, delta?: number) => Promise<void> = async () => {}
   let step = (_delta: number) => {}, seekTime = (_time: number) => {}, scrubTime = (_time: number) => {}
   let play: () => Promise<void> = async () => { throw new Error('No video source') }
@@ -146,6 +176,17 @@ export function createVideoTransport(options: {
     setFrame(saved?.frame ?? Math.max(0, Math.floor((saved?.position ?? 0) * source.fps)))
     setPosition(saved?.position ?? 0)
     const rate = () => playable === undefined ? source.sourceFps : source.fps
+    const project = (time: number) => {
+      const range = options.range?.()
+      if (!range) return time
+      if (range.unit === 'seconds') return Math.max(range.start, Math.min(range.end, time))
+      // Use the decoded interval, including the last frame's entire span, even for sparse video.
+      const first = timedRange?.start ?? range.start / rate()
+      const end = timedRange?.end ?? range.end / rate()
+      const progress = end > first ? Math.max(0, Math.min(1, (time - first) / (end - first))) : 0
+      return range.start + progress * (range.end - range.start)
+    }
+    watchVideoDisplay(() => playing() ? element : undefined, (time) => setDisplay(time === undefined ? undefined : project(time)))
     const bounds = () => {
       if (timedRange) return { start: timedRange.firstIndex, end: timedRange.lastIndex + 1 }
       const inspection = source.inspection
@@ -177,12 +218,12 @@ export function createVideoTransport(options: {
         ? { image: element, sourceBox: playable?.sourceBox ?? source.sourceBox, revision: ++revision }
         : { image: inspected.image, sourceBox: { x: 0, y: 0, width: inspected.image.naturalWidth, height: inspected.image.naturalHeight }, revision: ++revision })
     }
-    seek = (value) => {
+    const seek = (value: number, target?: number) => {
       const at = clamp(value)
       setFrame(at)
       setAtFirst(at <= bounds().start); setAtLast(at >= bounds().end - 1)
       setPosition(source.inspection?.canSelectFrame ? time(at) : at / source.fps)
-      if (element.readyState >= 1) element.currentTime = time(at)
+      if (element.readyState >= 1) element.currentTime = target ?? time(at)
       remember()
     }
     pause = () => { intent++; wanted = false; clearBoundary(); element.pause(); setPlaying(false); remember() }
@@ -349,7 +390,8 @@ export function createVideoTransport(options: {
         const at = Math.floor((timestamp + 1e-6) * rate()), { start, end } = bounds()
         if ((timedRange ? timestamp >= timedRange.end - 1e-6 : at >= end) || element.ended) {
           if (preferences.loop && wanted && end > start) {
-            seek(start)
+            // Loop to the boundary, not the midpoint used to inspect a single frame.
+            seek(start, timedRange?.start ?? start / rate())
             if (element.paused) void play().catch(() => {})
           }
           else { seek(Math.max(start, end - 1)); pause() }
@@ -469,7 +511,11 @@ export function createVideoTransport(options: {
       scheduleBoundary()
     }
     element.onplay = () => { setPlaying(true); remember(); scheduleBoundary() }
-    element.onpause = () => { clearBoundary(); if (!loading && !element.ended) wanted = false; setPlaying(false); remember() }
+    element.onpause = () => {
+      // A queued pause from the previous end can arrive after the loop has restarted.
+      if (!element.paused) return
+      clearBoundary(); if (!loading && !element.ended) wanted = false; setPlaying(false); remember()
+    }
     element.onended = () => sync()
     element.onerror = () => {
       if (source.fallbackSrc === undefined || fallback !== undefined || playable !== undefined) { failed(element.error); return }
@@ -513,13 +559,13 @@ export function createVideoTransport(options: {
       element.pause(); element.removeAttribute('src'); element.load()
       if (fallback) URL.revokeObjectURL(fallback)
       video = undefined
-      seek = () => {}; pause = () => {}; applyRange = () => {}; remember = () => {}
+      pause = () => {}; applyRange = () => {}; remember = () => {}
       inspect = async () => {}; step = () => {}; seekTime = () => {}; scrubTime = () => {}
       controls = undefined
     })
   }))
   createEffect(on(() => options.range?.(), () => applyRange()))
-  return { picture, frame, position, playing, volume, muted, loop, ready, pending, atFirst, atLast, rangeFrameCount, error, play: () => video === undefined ? Promise.reject(new Error('No video source')) : play(),
+  return { picture, frame, position, display, playing, volume, muted, loop, ready, pending, atFirst, atLast, rangeFrameCount, error, play: () => video === undefined ? Promise.reject(new Error('No video source')) : play(),
     pause: () => { if (playing() && source()?.inspection?.canSelectFrame) seekTime(video?.currentTime ?? position()); else pause() },
     seek: (frame) => { void inspect(frame) }, seekTime: (time) => seekTime(time), scrubTime: (time) => scrubTime(time), step: (delta) => step(delta), setVolume: (level) => controls?.volume(level),
     setMuted: (muted) => controls?.muted(muted), setLoop: (loop) => controls?.loop(loop) }
