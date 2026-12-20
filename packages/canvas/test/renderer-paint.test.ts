@@ -2035,6 +2035,45 @@ describe('drop target paint for a held wire', () => {
 
 describe('link midpoint affordance', () => {
 
+  it('keeps bundled strands individually pickable and in the same lanes across node moves', () => {
+    const { ctx } = recordingCtx()
+    const renderer = new CanvasRenderer(fakeCanvas(ctx), defaultTokens)
+    const links = [200, 340, 490].map((y2, i) => ({
+      ...typedLensLink(`wire${i}`, 'INT', 100, 100, 500 + i * 90, y2),
+      from: { kind: 'port' as const, node: 'source', port: 'out' },
+    }))
+    const scene = emptyScene({ links })
+    try {
+      renderer.setScene(scene)
+      renderer.setWireStyle('straight')
+      expect(renderer.getBundleNearbyWires()).toBe(false)
+      expect(renderer.getScene().links.every((link) => link.bundleOffset === undefined)).toBe(true)
+      renderer.setBundleNearbyWires(true)
+      const lanes = renderer.getScene().links.map((link) => link.bundleOffset!)
+      expect(new Set(lanes).size).toBe(links.length)
+      for (const style of ['straight', 'soft-elbows'] as const) {
+        renderer.setWireStyle(style)
+        for (const dx of [0, 475, -120]) {
+          renderer.setScene(emptyScene({ links: [...links].reverse().map((link) => ({ ...link, x1: link.x1 + dx })) }))
+          for (const [i, link] of links.entries()) {
+            const x = 100 + dx + lanes[i]!
+            const hit = hitTest(renderer.getScene(), x, 160, { scale: 0.25, detailLevel: 'overview', wireStyle: style })
+            expect(hit.kind === 'link' ? hit.link.id : undefined).toBe(link.id)
+          }
+        }
+      }
+      for (const style of ['curves', 'linear'] as const) {
+        renderer.setWireStyle(style)
+        expect(renderer.getScene().links.every((link) => link.bundleOffset === undefined)).toBe(true)
+      }
+      renderer.setWireStyle('straight')
+      renderer.setBundleNearbyWires(false)
+      expect(renderer.getScene().links.every((link) => link.bundleOffset === undefined)).toBe(true)
+    } finally {
+      renderer.dispose()
+    }
+  })
+
   it.each([
     ['straight', 300, 130, 210, 151],
     ['linear', 210, 100 + 200 * 95 / 370, 300, 130],

@@ -27,6 +27,7 @@ import {
 import { automaticNumberLayout, controllerChipRect, controllerChipTextRight, CONTROLLER_CHIP_TEXT_GAP, EDGE_ACTION_GLYPH_HALF, edgeActionCenterX, widgetFieldBounds } from './controller-chip.js'
 import { linkBounds, minimizeArrowRect, previewEdgeShown } from './hit.js'
 import { appendWirePath, type WireStyle } from './wire-route.js'
+import { WireBundles } from './wire-bundles.js'
 import { TextBoxScroll } from './text-box-scroll.js'
 import { NodePaintCache } from './node-paint-cache.js'
 import { ZoomPaintSurface } from './zoom-paint.js'
@@ -868,7 +869,7 @@ const structureCullPad = (scale: number, pinRadius: number, detailLevel: CanvasD
 }
 
 function linkVisualBounds(link: Scene['links'][number], x1 = link.x1, y1 = link.y1, x2 = link.x2, y2 = link.y2): ReturnType<typeof linkBounds> {
-  const bounds = linkBounds(x1, y1, x2, y2)
+  const bounds = linkBounds(x1, y1, x2, y2, link.bundleOffset)
   const name = link.netName === undefined ? undefined : netNameRect({ ...link, x1, y1, x2, y2 })
   if (name !== undefined) {
     bounds.minX = Math.min(bounds.minX, name.x)
@@ -1152,6 +1153,15 @@ export class CanvasRenderer {
   }
 
   private replacePaintScene(scene: Scene): void {
+    const bundled = this.bundleNearbyWires && (this.wireStyle === 'straight' || this.wireStyle === 'soft-elbows')
+    if (bundled) this.wireBundles.update(scene.links, scene.graphId)
+    if (bundled || scene.links.some((link) => link.bundleOffset !== undefined)) {
+      scene = { ...scene, links: scene.links.map((link) => {
+        const { bundleOffset: _offset, ...plain } = link
+        const offset = bundled ? this.wireBundles.lanes.get(link.id) : undefined
+        return offset === undefined ? plain : { ...plain, bundleOffset: offset }
+      }) }
+    }
     this.clearDragPaint()
     const {
       nodes: beforeNodes, links: beforeLinks, groups: beforeGroups, reroutes: beforeReroutes,
@@ -1695,6 +1705,19 @@ export class CanvasRenderer {
   }
 
   private wireStyle: WireStyle = 'curves'
+  private bundleNearbyWires = false
+  private readonly wireBundles = new WireBundles()
+
+  getBundleNearbyWires(): boolean {
+    return this.bundleNearbyWires
+  }
+
+  setBundleNearbyWires(bundle: boolean): void {
+    if (bundle === this.bundleNearbyWires) return
+    this.bundleNearbyWires = bundle
+    this.replacePaintScene(this.scene)
+    this.invalidate()
+  }
 
   getWireStyle(): WireStyle {
     return this.wireStyle
@@ -1703,6 +1726,7 @@ export class CanvasRenderer {
   setWireStyle(style: WireStyle): void {
     if (style === this.wireStyle) return
     this.wireStyle = style
+    this.replacePaintScene(this.scene)
     this.invalidate()
   }
 
@@ -4115,16 +4139,16 @@ export class CanvasRenderer {
     if (!dynamicPass && !this.regionFold && detailLevel === 'overview' && this.scene.links.length >= 256 && !this.folds.size && !this.wirePlacements.size &&
         this.overlay.dragOffsets === undefined && this.overlay.resizePreview === undefined &&
         this.scopeHighlight === undefined && this.inactiveNodes === undefined) {
-      const batches = new Map<string | undefined, Array<readonly [number, number, number, number]>>()
+      const batches = new Map<string | undefined, Array<readonly [number, number, number, number, number | undefined]>>()
       for (const link of scene.links) {
         if (layer === 'static' && linkIsDynamic(link)) continue
         if (link.hidden === true || this.overlay.hiddenLinkIds?.has(link.id) === true ||
             this.overlay.linkSelection?.has(link.id) === true || link.maybeAbsent === true || this.nothingLinks.has(link.id) || link.dimmed === true || link.sourceMuted === true || link.mismatch === true) continue
-        const bounds = linkBounds(link.x1, link.y1, link.x2, link.y2)
+        const bounds = linkBounds(link.x1, link.y1, link.x2, link.y2, link.bundleOffset)
         if (bounds.maxX + paintPad < view.x || bounds.minX - paintPad > view.x + view.w ||
             bounds.maxY + paintPad < view.y || bounds.minY - paintPad > view.y + view.h) continue
         const batch = batches.get(link.typeName) ?? []
-        batch.push([link.x1, link.y1, link.x2, link.y2])
+        batch.push([link.x1, link.y1, link.x2, link.y2, link.bundleOffset === undefined ? undefined : link.x1 + link.bundleOffset])
         batches.set(link.typeName, batch)
         batchedOverviewLinks.add(link.id)
       }
@@ -4134,7 +4158,7 @@ export class CanvasRenderer {
           ? t.colors.linkDefault
           : presentedType(t, { kind: 'concrete', name: typeName }).color
         ctx.beginPath()
-        for (const [x1, y1, x2, y2] of batch) this.appendLinkPath(ctx, x1, y1, x2, y2)
+        for (const [x1, y1, x2, y2, bendX] of batch) this.appendLinkPath(ctx, x1, y1, x2, y2, undefined, bendX)
         ctx.stroke()
       }
     }
@@ -4163,6 +4187,7 @@ export class CanvasRenderer {
       const y1 = from.y
       const x2 = to.x
       const y2 = to.y
+      const bendX = link.bundleOffset === undefined ? undefined : x1 + link.bundleOffset
       // Include the name backing and the curve's control hull: both can
       // extend beyond the endpoints.
       // Pad by paint thickness so a selected stroke or the midpoint dot
@@ -4192,7 +4217,7 @@ export class CanvasRenderer {
           color: this.tokens.colors.nodeSelectedBorder,
           width: canvasPaintTokens.link.selectedStroke,
           minScreenWidth: canvasPaintTokens.link.selectedMinScreenStroke,
-        }, wireProgress)
+        }, wireProgress, bendX)
       }
       // A wire a finished run proved empty keeps its route and color and
       // takes the skipped node's dots, distinct from the maybe-absent dash
@@ -4207,9 +4232,9 @@ export class CanvasRenderer {
           color: link.mismatchKind === 'warning' ? PROBLEM_WARNING_BADGE.color : t.colors.error,
           width: canvasPaintTokens.link.mismatchStroke,
           minScreenWidth: canvasPaintTokens.link.mismatchMinScreenStroke,
-        }, wireProgress)
+        }, wireProgress, bendX)
       } else {
-        this.drawLink(ctx, x1, y1, x2, y2, link.typeName, undefined, wireProgress)
+        this.drawLink(ctx, x1, y1, x2, y2, link.typeName, undefined, wireProgress, bendX)
       }
       if (nothing || link.maybeAbsent === true || link.dimmed === true) ctx.setLineDash([])
       // Midpoint grab dot: a visible handle for clicking the noodle (and
@@ -4219,9 +4244,7 @@ export class CanvasRenderer {
       // Net delivery noodles carry NO dot: splicing between a Set and a
       // Get has no defined semantics, and their midpoint is the name label.
       if (contentDetail && !link.foldedEndpoint && link.netId === undefined && wireProgress === 1) {
-        // Bezier t=0.5 with symmetric horizontal control offsets: the
-        // offsets cancel, so the handle sits at the plain segment midpoint.
-        const mx = (x1 + x2) / 2
+        const mx = bendX ?? (x1 + x2) / 2
         const my = (y1 + y2) / 2
         ctx.beginPath()
         const midpointHovered = this.overlay.hoveredLinkMidpoint === link.id
@@ -5133,12 +5156,13 @@ export class CanvasRenderer {
     typeName?: string,
     style?: { readonly color: string; readonly width: number; readonly minScreenWidth?: number },
     progress?: number,
+    bendX?: number,
   ): void {
     const t = this.tokens
     ctx.strokeStyle = style?.color ?? (typeName ? presentedType(t, { kind: 'concrete', name: typeName }).color : t.colors.linkDefault)
     ctx.lineWidth = screenAwareStroke(style?.width ?? canvasPaintTokens.link.stroke, this.viewport.scale, style?.minScreenWidth ?? canvasPaintTokens.link.minScreenStroke)
     ctx.beginPath()
-    this.appendLinkPath(ctx, x1, y1, x2, y2, progress)
+    this.appendLinkPath(ctx, x1, y1, x2, y2, progress, bendX)
     ctx.stroke()
   }
 
@@ -5149,8 +5173,9 @@ export class CanvasRenderer {
     x2: number,
     y2: number,
     progress?: number,
+    bendX?: number,
   ): void {
-    appendWirePath(ctx, x1, y1, x2, y2, this.wireStyle, progress)
+    appendWirePath(ctx, x1, y1, x2, y2, this.wireStyle, progress, bendX)
   }
 
   /** Keep attached noodle endpoints on the live geometry of their painted pins. */

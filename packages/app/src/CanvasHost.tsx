@@ -3050,6 +3050,9 @@ export function CanvasHost(props: {
       settingsTick();
       renderer.setGridVisible(props.app.settings.get("canvas.grid.visible"));
       renderer.setWireStyle(props.app.settings.get<WireStyle>("canvas.wireStyle"));
+      renderer.setBundleNearbyWires(
+        props.app.settings.get<boolean>("canvas.bundleNearbyWires"),
+      );
       renderer.setDetailMinScale(
         props.app.settings.get<number>("canvas.detailMinPercent") / 100,
       );
@@ -6163,7 +6166,8 @@ export function CanvasHost(props: {
       const viewport = renderer.getViewport();
       const bounds = canvasEl.getBoundingClientRect();
       const x =
-        bounds.left + viewport.x + ((link.x1 + link.x2) / 2) * viewport.scale;
+        bounds.left + viewport.x +
+        (link.bundleOffset === undefined ? (link.x1 + link.x2) / 2 : link.x1 + link.bundleOffset) * viewport.scale;
       const y =
         bounds.top + viewport.y + ((link.y1 + link.y2) / 2) * viewport.scale;
       props.tooltips?.show(
@@ -9704,7 +9708,7 @@ export function CanvasHost(props: {
             viewportCenteredOnNode(
               renderer.getViewport(),
               {
-                x: (link.x1 + link.x2) / 2,
+                x: link.bundleOffset === undefined ? (link.x1 + link.x2) / 2 : link.x1 + link.bundleOffset,
                 y: (link.y1 + link.y2) / 2,
                 width: 0,
                 height: 0,

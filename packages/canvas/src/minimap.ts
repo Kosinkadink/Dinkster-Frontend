@@ -64,6 +64,7 @@ export interface MinimapMarker {
 export interface MinimapLink {
   readonly from: { readonly x: number; readonly y: number }
   readonly to: { readonly x: number; readonly y: number }
+  readonly bundleOffset?: number
   /** Concrete type name: the wire takes that type's color. */
   readonly typeName?: string
 }
@@ -305,7 +306,7 @@ export function drawMinimapGraph(ctx: CanvasRenderingContext2D | OffscreenCanvas
       const y2 = py(link.to.y)
       ctx.moveTo(x1, y1)
       if (input.wireStyle !== undefined && input.wireStyle !== 'curves') {
-        for (const { to, controls } of wireSegments(link.from.x, link.from.y, link.to.x, link.to.y, input.wireStyle)) {
+        for (const { to, controls } of wireSegments(link.from.x, link.from.y, link.to.x, link.to.y, input.wireStyle, link.bundleOffset === undefined ? undefined : link.from.x + link.bundleOffset)) {
           if (controls === undefined) ctx.lineTo(px(to[0]), py(to[1]))
           else ctx.bezierCurveTo(px(controls[0][0]), py(controls[0][1]), px(controls[1][0]), py(controls[1][1]), px(to[0]), py(to[1]))
         }

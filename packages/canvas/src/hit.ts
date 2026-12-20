@@ -593,7 +593,7 @@ export function hitTest(scene: Scene, wx: number, wy: number, opts?: HitOptions)
     // Net delivery noodles advertise no midpoint handle (no dot is painted),
     // so their curve hits never carry the midpoint flag.
     const midpoint = contentDetail && link.netId === undefined &&
-      Math.hypot(wx - (link.x1 + link.x2) / 2, wy - (link.y1 + link.y2) / 2) <= LINK_MIDPOINT_HIT_RADIUS
+      Math.hypot(wx - (link.bundleOffset === undefined ? (link.x1 + link.x2) / 2 : link.x1 + link.bundleOffset), wy - (link.y1 + link.y2) / 2) <= LINK_MIDPOINT_HIT_RADIUS
     return { kind: 'link', link, midpoint }
   }
 
@@ -734,19 +734,20 @@ export function hitTestNetStub(scene: Scene, wx: number, wy: number): SceneNetSt
  * control points sit at (x1+dx, y1) and (x2-dx, y2), so a long REVERSE link
  * (x2 < x1) bulges well past both endpoints horizontally; y stays within
  * [y1, y2] because the control ys equal the endpoint ys.
- * The opt-in routes also stay inside this hull: their exits are shorter
- * than the minimum cubic handle and their turns stay between endpoint ys.
+ * Unbundled opt-in routes stay inside this hull. Retained bundle lanes
+ * widen it when a dragged outlet passes its targets.
  */
 export function linkBounds(
   x1: number,
   y1: number,
   x2: number,
   y2: number,
+  bundleOffset?: number,
 ): { minX: number; minY: number; maxX: number; maxY: number } {
   const dx = linkControlOffset(x1, x2)
   return {
     minX: Math.min(x1, x2 - dx),
-    maxX: Math.max(x1 + dx, x2),
+    maxX: Math.max(x1 + dx, x2, x1 + (bundleOffset ?? 0)),
     minY: Math.min(y1, y2),
     maxY: Math.max(y1, y2),
   }
@@ -943,7 +944,8 @@ export function hitTestLink(
     // onto the curve-distance scale so the nearest link still wins ties.
     // Net delivery noodles paint no dot, so they get no widened ring; only
     // the curve itself is their hit surface.
-    const midDist = Math.hypot(wx - (link.x1 + link.x2) / 2, wy - (link.y1 + link.y2) / 2)
+    const bendX = link.bundleOffset === undefined ? undefined : link.x1 + link.bundleOffset
+    const midDist = Math.hypot(wx - (bendX ?? (link.x1 + link.x2) / 2), wy - (link.y1 + link.y2) / 2)
     if (midpointHandle && link.netId === undefined && midDist <= LINK_MIDPOINT_HIT_RADIUS) {
       const scaled = midDist * (hitRadius / LINK_MIDPOINT_HIT_RADIUS)
       if (scaled < bestDist) {
@@ -951,7 +953,7 @@ export function hitTestLink(
         best = link
       }
     }
-    const bounds = linkBounds(link.x1, link.y1, link.x2, link.y2)
+    const bounds = linkBounds(link.x1, link.y1, link.x2, link.y2, link.bundleOffset)
     if (
       wx < bounds.minX - hitRadius ||
       wx > bounds.maxX + hitRadius ||
@@ -967,7 +969,7 @@ export function hitTestLink(
         link.x2 - dx, link.y2, link.x2, link.y2, bestDist)
     } else {
       d = Infinity
-      for (const { from, to, controls } of wireSegments(link.x1, link.y1, link.x2, link.y2, wireStyle)) {
+      for (const { from, to, controls } of wireSegments(link.x1, link.y1, link.x2, link.y2, wireStyle, bendX)) {
         d = Math.min(d, controls === undefined
           ? segmentDistance(wx, wy, ...from, ...to)
           : cubicDistance(wx, wy, ...from, ...controls[0], ...controls[1], ...to, bestDist))

@@ -619,6 +619,8 @@ export interface SceneLink {
   readonly y1: number
   readonly x2: number
   readonly y2: number
+  /** Retained outlet-lane offset installed by the renderer, never stored in the document. */
+  readonly bundleOffset?: number
   /** Declared endpoint types, retained for link-splice search. */
   readonly fromType?: TypeExpr
   readonly toType?: TypeExpr

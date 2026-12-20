@@ -13,7 +13,7 @@ export function linkControlOffset(x1: number, x2: number): number {
 }
 
 /** One route for paint, picking and partial-wire animation. */
-export function wireSegments(x1: number, y1: number, x2: number, y2: number, style: WireStyle): readonly WireSegment[] {
+export function wireSegments(x1: number, y1: number, x2: number, y2: number, style: WireStyle, bendX?: number): readonly WireSegment[] {
   const a: Point = [x1, y1]
   const b: Point = [x2, y2]
   const p = canvasPaintTokens.link
@@ -21,10 +21,11 @@ export function wireSegments(x1: number, y1: number, x2: number, y2: number, sty
     const dx = linkControlOffset(x1, x2)
     return [{ from: a, to: b, controls: [[x1 + dx, y1], [x2 - dx, y2]] }]
   }
-  const m = (x1 + x2) / 2
+  const m = bendX ?? (x1 + x2) / 2
   let points: readonly Point[]
   if (style === 'straight') points = [a, [x1 + p.squareExit, y1], [m, y1], [m, y2], [x2 - p.squareExit, y2], b]
   else if (style === 'linear') points = [a, [x1 + p.diagonalExit, y1], [x2 - p.diagonalExit, y2], b]
+  else if (bendX !== undefined) points = [a, [m, y1], [m, y2], b]
   else if (x2 - x1 < p.softReturnThreshold) {
     const y = (y1 + y2) / 2
     points = [a, [x1 + p.softReturnExit, y1], [x1 + p.softReturnExit, y], [x2 - p.softReturnExit, y], [x2 - p.softReturnExit, y2], b]
@@ -79,7 +80,7 @@ function appendSegment(ctx: CanvasRenderingContext2D, segment: WireSegment, prog
   }
 }
 
-export function appendWirePath(ctx: CanvasRenderingContext2D, x1: number, y1: number, x2: number, y2: number, style: WireStyle, progress?: number): void {
+export function appendWirePath(ctx: CanvasRenderingContext2D, x1: number, y1: number, x2: number, y2: number, style: WireStyle, progress?: number, bendX?: number): void {
   ctx.moveTo(x1, y1)
   // Preserve the allocation-free resting path for the default style.
   if (style === 'curves' && (progress === undefined || progress === 1)) {
@@ -87,7 +88,7 @@ export function appendWirePath(ctx: CanvasRenderingContext2D, x1: number, y1: nu
     ctx.bezierCurveTo(x1 + dx, y1, x2 - dx, y2, x2, y2)
     return
   }
-  const segments = wireSegments(x1, y1, x2, y2, style)
+  const segments = wireSegments(x1, y1, x2, y2, style, bendX)
   if (progress === undefined || progress === 1 || style === 'curves') {
     for (const segment of segments) appendSegment(ctx, segment, progress)
     return
