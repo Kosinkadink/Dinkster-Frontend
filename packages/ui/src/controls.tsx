@@ -509,7 +509,7 @@ export function ProductTile(props: {
           when={props.picture}
           fallback={<span class="dinkster-tile-empty">{props.empty}</span>}
         >
-          {props.picture}
+          {(picture) => picture()}
         </Show>
       </span>
       <Show when={props.caption}>
