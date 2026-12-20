@@ -189,9 +189,7 @@ export function CollectionPanel(props: {
    * Receives a live selected-entry accessor so the rail keeps its layout
    * while its selection changes.
    */
-  readonly detailRail?: (entry: () => CollectionEntry | undefined, placement: 'inline' | 'rail') => JSX.Element
-  /** Inline in name view, below the grid in picture view; other hosts keep a rail. */
-  readonly detailPlacement?: 'rail' | 'inline'
+  readonly detailRail?: (entry: () => CollectionEntry | undefined) => JSX.Element
   /** Keep toolbar search/view/actions mounted when the first load fails. */
   readonly keepControlsOnError?: boolean
   /** Show the loading state immediately without waiting for the debounce delay. */
@@ -791,7 +789,6 @@ export function CollectionPanel(props: {
         'dinkster-list-row': mode() === 'list',
         'collection-child': p.child === true,
         selected: highlighted(p.entry),
-        'collection-entry-open': props.detailPlacement === 'inline' && mode() === 'list' && p.entry.id === selectedId(),
         folder: p.entry.folder !== undefined,
         disabled: props.pick !== undefined && p.entry.folder === undefined && !props.pick.pickable(p.entry),
       }}
@@ -813,7 +810,6 @@ export function CollectionPanel(props: {
       onClick={(event) => { if (!fromNestedDialog(event)) activate(p.entry) }}
       onDblClick={(event) => { if (props.pick?.confirm && !fromNestedDialog(event)) activate(p.entry, true) }}
     >
-      <Show when={props.detailPlacement === 'inline' && mode() === 'list' && p.entry.id === selectedId()} fallback={<>
       <Show when={props.entryContent} fallback={<>
       <Thumb entry={p.entry} />
       <div class="collection-text">
@@ -859,9 +855,6 @@ export function CollectionPanel(props: {
       </Show>
       <Show when={props.entryContent === undefined && p.entry.id === selectedId() && (p.entry.actions ?? []).length > 0}>
         <Actions entry={p.entry} />
-      </Show>
-      </>}>
-        <div class="collection-inline-detail" onClick={(event) => event.stopPropagation()}>{props.detailRail?.(() => p.entry, 'inline')}</div>
       </Show>
     </div>
   )
@@ -1045,7 +1038,6 @@ export function CollectionPanel(props: {
       data-testid="collection-panel"
       data-layout={visibleItems().length <= 3 && cursor() === undefined ? 'sparse' : 'filled'}
       data-search-priority={props.searchPriority ?? 'toolbar'}
-      data-detail-placement={props.detailPlacement ?? 'rail'}
       ref={rootEl}
       onKeyDown={keydown}
       onScroll={(event) => loadNearEnd(event.currentTarget)}
@@ -1203,8 +1195,8 @@ export function CollectionPanel(props: {
           </div>
           <ProductScrollbar />
         </Show>
-        <Show when={(props.detailPlacement !== 'inline' || mode() === 'grid') && (!loading() && !firstLoadFailed() || visibleItems().length > 0)}>
-          {props.detailRail?.(selectedEntry, 'rail')}
+        <Show when={!loading() && !firstLoadFailed() || visibleItems().length > 0}>
+          {props.detailRail?.(selectedEntry)}
         </Show>
       </div>
       <ProductScrollbar />

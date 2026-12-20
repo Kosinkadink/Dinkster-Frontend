@@ -80,7 +80,7 @@ test('the current Assets location opens its menu across the whole control', asyn
   await expect(menu).toBeHidden()
 })
 
-test('every folder remains reachable after leaving Models with cached listings', async ({ page }) => {
+test('asset tabs share layout while single-layout Models preserves it and cached folders remain reachable', async ({ page }) => {
   await page.routeWebSocket('**/api/events?*', () => {})
   await page.route('/supervisor/status', (route) => route.fulfill({ status: 502 }))
   await page.route('/api/nodes*', (route) => route.fulfill({ json: {
@@ -90,7 +90,7 @@ test('every folder remains reachable after leaving Models with cached listings',
   await expect.poll(() => page.evaluate(() => window.__dinksterTest?.app.backends.get()[0]?.protocol)).toBe('dinkster')
   await page.evaluate(() => {
     const connection = window.__dinksterTest!.app.backends.get()[0]!.connection
-    const mounts = [{ id: 'output', mode: 'readwrite', state: 'ready' },
+    const mounts = [{ id: 'output', mode: 'readwrite', state: 'ready', kinds: ['data/latent'] },
       { id: 'checkpoint', mode: 'read', state: 'ready', kind: 'model/checkpoint' }]
     Object.assign(connection, {
       listMounts: async () => mounts,
@@ -108,11 +108,22 @@ test('every folder remains reachable after leaving Models with cached listings',
   })
   await page.getByTestId('assets-toggle').click()
   const panel = page.getByTestId('assets-overlay')
+  for (const name of ['All', 'All except models', 'Images', 'Video', 'Audio', '3D', 'Text', 'Latent']) {
+    await panel.getByRole('radio', { name, exact: true }).click()
+    await expect(panel.getByRole('radio', { name: 'Grid', exact: true })).toBeChecked()
+  }
   await panel.getByRole('radio', { name: 'Text', exact: true }).click()
+  await panel.getByRole('radio', { name: 'List', exact: true }).press('Space')
+  for (const name of ['Images', 'All', 'Audio']) {
+    await panel.getByRole('radio', { name, exact: true }).click()
+    await expect(panel.getByRole('radio', { name: 'List', exact: true })).toBeChecked()
+  }
+  await panel.getByRole('radio', { name: 'Grid', exact: true }).press('Space')
   await expect(panel.getByRole('list', { name: 'Folders' })).toBeVisible()
   await panel.getByRole('radio', { name: 'Models', exact: true }).click()
   await expect(panel.getByText('base.safetensors', { exact: true })).toBeVisible()
   await panel.getByRole('radio', { name: 'Text', exact: true }).click()
+  await expect(panel.getByRole('radio', { name: 'Grid', exact: true })).toBeChecked()
   const folders = panel.getByRole('list', { name: 'Folders' })
   await expect(folders).toBeVisible()
   await folders.evaluate((element) => { element.scrollTop = element.scrollHeight })
@@ -151,6 +162,8 @@ test('global Assets browse surface is aggregated, persistent, and read-only', as
     const query = (url.searchParams.get('q') ?? '').toLowerCase()
     const entries = ids.flatMap((id) => mounted[id as keyof typeof mounted] ?? [])
       .filter((entry) => entry.name.toLowerCase().includes(query))
+      .filter((entry) => url.searchParams.get('excludeModels') !== 'true' || !entry.kind.startsWith('model/'))
+      .filter((entry) => !url.searchParams.has('kind') || entry.kind === url.searchParams.get('kind'))
       .sort((a, b) => a.name.localeCompare(b.name))
     return void route.fulfill({ json: { entries } })
   })
@@ -179,6 +192,14 @@ test('global Assets browse surface is aggregated, persistent, and read-only', as
   const titles = page.locator('[data-testid="collection-entry"] .asset-card-name')
   await expect(titles).toHaveText(['amber.png', 'blue.png', 'zeta.safetensors'])
   await page.screenshot({ path: `${PROOF}/02-all-assets-interleaved.png`, fullPage: true })
+  await assetsPanel.getByRole('radio', { name: 'All except models', exact: true }).click()
+  await expect(titles).toHaveText(['amber.png', 'blue.png'])
+  await page.screenshot({ path: `${PROOF}/02a-all-except-models.png`, fullPage: true })
+  await assetsPanel.getByTestId('collection-search').fill('zeta')
+  await expect(assetsPanel.getByRole('option')).toHaveCount(0)
+  await assetsPanel.getByRole('radio', { name: 'All', exact: true }).click()
+  await expect(assetsPanel.getByRole('option', { name: /zeta\.safetensors/ })).toBeVisible()
+  await assetsPanel.getByTestId('collection-search').fill('')
 
   await sourceSelect.click()
   const alphaPlace = page.getByRole('menuitemradio', { name: 'Alpha', exact: true })
@@ -199,7 +220,9 @@ test('global Assets browse surface is aggregated, persistent, and read-only', as
   await page.screenshot({ path: `${PROOF}/04-search-narrowed.png`, fullPage: true })
 
   await assetsPanel.getByTestId('collection-search').fill('')
+  await assetsPanel.getByRole('radio', { name: 'Images', exact: true }).click()
   await assetsPanel.getByRole('radio', { name: 'List', exact: true }).press('Space')
+  await assetsPanel.getByRole('radio', { name: 'All', exact: true }).click()
   await expect(assetsPanel.getByTestId('collection-items')).toHaveAttribute('data-mode', 'list')
   expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.revision)).toBe(initialRevision)
   await page.reload()
@@ -244,4 +267,9 @@ test('global Assets browse surface is aggregated, persistent, and read-only', as
 
   expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.revision)).toBe(reloadRevision)
   await page.screenshot({ path: `${PROOF}/08-read-only-final.png`, fullPage: true })
+  await assetsPanel.getByRole('radio', { name: 'Audio', exact: true }).click()
+  await assetsPanel.getByRole('radio', { name: 'Grid', exact: true }).press('Space')
+  await page.reload()
+  if (!await assetsPanel.isVisible()) await page.getByTestId('assets-toggle').click()
+  await expect(assetsPanel.getByRole('radio', { name: 'Grid', exact: true })).toBeChecked()
 })

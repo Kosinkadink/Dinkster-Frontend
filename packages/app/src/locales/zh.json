@@ -1503,6 +1503,7 @@
   "assets.place.models": "模型",
   "assets.kind.label": "文件种类",
   "assets.kind.all": "全部",
+  "assets.kind.non-models": "除模型外的全部资源",
   "assets.kind.images": "图像",
   "assets.kind.video": "视频",
   "assets.kind.audio": "音频",

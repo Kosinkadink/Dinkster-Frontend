@@ -35,7 +35,9 @@ test('Assets preview keeps its resized height across media, pending requests, fa
   let requestedAudio!: () => void
   const audioRequested = new Promise<void>((resolve) => { requestedAudio = resolve })
   const audioGate = new Promise<void>((resolve) => { releaseAudio = resolve })
+  let mediaRequests = 0
   await page.route(/\/api\/assets\//, async (route) => {
+    mediaRequests++
     const url = new URL(route.request().url())
     if (url.pathname.includes('e'.repeat(64))) return route.fulfill({ status: 404 })
     if (unavailableAudio && url.pathname.includes('c'.repeat(64))) return route.fulfill({ status: 404 })
@@ -103,6 +105,22 @@ test('Assets preview keeps its resized height across media, pending requests, fa
   await expect(position).toHaveAttribute('aria-valuemax', '0.5')
   await expect(position).toBeEnabled()
   await page.screenshot({ path: testInfo.outputPath('video-dark.png') })
+  const settledRequests = mediaRequests
+  const selectedVideo = await summary.locator('.video-preview-picture canvas').elementHandle()
+  for (const view of ['List', 'Grid', 'List']) {
+    await panel.getByRole('radio', { name: view, exact: true }).press('Space')
+    await expect(panel.getByRole('option', { name: /motion\.mp4/ })).toHaveAttribute('aria-selected', 'true')
+    await expectHeight()
+    await expect(summary.locator('video')).toHaveCount(0)
+    expect(await selectedVideo!.evaluate((canvas) => canvas.isConnected)).toBe(true)
+    expect(mediaRequests).toBe(settledRequests)
+    await summary.locator('summary').click()
+    await expect(summary.locator('details')).toHaveAttribute('open', '')
+    await expect(summary.locator('details')).toContainText('mounts/input/motion.mp4')
+    await page.screenshot({ path: testInfo.outputPath(`selected-${view.toLowerCase()}-dark.png`) })
+    await summary.locator('summary').click()
+  }
+  await panel.getByRole('radio', { name: 'Grid', exact: true }).press('Space')
   await position.focus()
   await page.keyboard.press('Home')
   await page.keyboard.press('ArrowRight')
