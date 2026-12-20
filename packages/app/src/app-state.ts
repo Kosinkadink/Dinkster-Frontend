@@ -4920,6 +4920,19 @@ export class AppState {
     return request;
   }
 
+  async presetRuleForTab(tab: Tab, targetType: string, from: string): Promise<ReplacementRule | undefined> {
+    const registry = this.registryForTab(tab);
+    if (registry === undefined) return undefined;
+    try {
+      const schemas = await this.ensureRegistryReplacements(this.backendForTab(tab), registry);
+      if (this.registryForTab(tab) !== registry) return undefined;
+      return schemas.get(targetType)?.replacements?.find((rule) => rule.from === from && rule.preset !== undefined);
+    } catch (error) {
+      this.problems.report(tab.id, [failureDiagnostic(appFailure(error), "schema.preset.failed", tab.id)]);
+      return undefined;
+    }
+  }
+
   /** What an enabled pack says to use instead of a node type it removed, translated when its catalog has it. */
   removedNodeNote(tab: Tab, nodeType: string): string | undefined {
     const registry = this.registryForTab(tab);

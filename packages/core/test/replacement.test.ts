@@ -18,6 +18,7 @@ import { asGraphDefId, asLineageId, asLinkId, asNetId, asNodeId, asPortId, isPor
 import { checkDocument } from '../src/invariants.js'
 import { isReplacementRule, type ReplacementRule } from '../src/replace/model.js'
 import { planReplacement, REPLACEMENT_MIGRATION_ARCHIVE_EXT_KEY, type NodeReplacePlan } from '../src/replace/plan.js'
+import { planPresetInsertion } from '../src/replace/preset.js'
 import { createReplacementRegistry } from '../src/replace/registry.js'
 import { registerSchemaRules, replacementInvocation, scanReplacements } from '../src/replace/scan.js'
 import type { BodyRow, GroupSpec, InputSpec, NodeSchema, OutputSpec, TypeExpr } from '../src/schema/model.js'
@@ -26,6 +27,7 @@ import { compile } from '../src/compile/compile.js'
 import { joinedNodeRemovalInvocation, planReplacementJoins } from '../src/replace/join-plan.js'
 import { importLitegraph } from '../src/format/import-litegraph.js'
 import { parseDinksterSchema } from '../src/schema/dinkster-wire.js'
+import { loadDocument } from '../src/format/migrate.js'
 import { PRIMITIVE_SCHEMAS, withPrimitives } from './fixtures/primitive-schemas.js'
 
 // ---------------------------------------------------------------------------
@@ -142,6 +144,29 @@ function doc(graphs: Record<string, GraphDef>, root = 'g0'): WorkflowDocument {
     view: { graphs: {} },
   }
 }
+
+it('inserts a single-operation preset through its migration mapping and preserves undo', () => {
+  const rule: ReplacementRule = {
+    from: 'LegacyModelOnly', preset: { name: 'Model only' },
+    sourceBody: [{ kind: 'input', id: 'strength', type: { kind: 'concrete', types: ['FLOAT'] },
+      default: -0.75, widget: { type: 'number', options: {} } }],
+    cases: [{ to: 'NewNode', inputs: { strength: { kind: 'copy', input: 'strength' } } }],
+  }
+  const document = doc({ g0: graph({ id: 'g0' }) })
+  const result = planPresetInsertion(document, 'g0', 'n100', rule, resolve)
+  expect(result.diagnostics).toEqual([])
+  expect(result.plan?.values).toEqual({ strength: -0.75, mode: 'bilinear' })
+  const store = new DocumentStore(document, coreCommandRegistry())
+  expect(store.dispatch({ command: 'node.add', params: {
+    graphId: 'g0', type: result.plan!.to, values: result.plan!.values,
+    position: { x: 30, y: 50 },
+  } }).ok).toBe(true)
+  expect(Object.values(store.doc.graphs.g0!.nodes)).toMatchObject([{ type: 'NewNode', values: { strength: -0.75, mode: 'bilinear' } }])
+  expect(Object.keys(store.doc.graphs)).toEqual(['g0'])
+  expect(loadDocument(JSON.parse(JSON.stringify(store.doc))).document).toBeDefined()
+  store.undo()
+  expect(store.doc.graphs.g0!.nodes).toEqual({})
+})
 
 const node = (id: string, type: string, values: Record<string, Json> = {}, extra?: object) => ({
   id: asNodeId(id),

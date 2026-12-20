@@ -226,6 +226,12 @@ export interface ReplacementCase {
 export interface ReplacementRule {
   /** Source node type this rule migrates away from. */
   readonly from: string
+  /** Offer this one-operation mapping as an ordinary node insertion. */
+  readonly preset?: {
+    readonly name: string
+    readonly category?: string
+    readonly searchTerms?: readonly string[]
+  }
   /** Native document identity recorded before the source node was retired. */
   readonly fromSignature?: string
   /** Litegraph node properties.ver, not the publishing pack's version. */
@@ -739,6 +745,17 @@ export const isReplacementRule = (v: unknown): v is ReplacementRule => {
   }
   if (v.note !== undefined && typeof v.note !== 'string') return false
   if (v.sourceBody !== undefined && (!Array.isArray(v.sourceBody) || !ownJson(v.sourceBody).ok)) return false
+  if (v.preset !== undefined) {
+    if (!isObj(v.preset) || typeof v.preset.name !== 'string' || !v.preset.name ||
+      (v.preset.category !== undefined && typeof v.preset.category !== 'string') ||
+      (v.preset.searchTerms !== undefined && (!Array.isArray(v.preset.searchTerms) ||
+        !v.preset.searchTerms.every((term) => typeof term === 'string' && term.length > 0))) ||
+      v.sourceBody === undefined || !Array.isArray(v.cases) || v.cases.length !== 1) return false
+    const candidate: unknown = v.cases[0]
+    if (!isCase(candidate) || (candidate.when !== undefined && candidate.when.kind !== 'always') ||
+      candidate.nodes !== undefined || candidate.links !== undefined || candidate.joins !== undefined ||
+      candidate.indexedInputs !== undefined) return false
+  }
   if (v.migration !== undefined) {
     if (!isObj(v.migration) || !hasExactKeys(v.migration, ['historicalInputs'])) return false
     const historicalInputs = v.migration.historicalInputs

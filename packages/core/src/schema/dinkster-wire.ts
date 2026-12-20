@@ -219,6 +219,7 @@ export interface DinksterWireSchema {
   readonly ioBound?: unknown
   readonly deprecation?: unknown
   readonly replacements?: unknown
+  readonly presets?: unknown
   readonly searchVisibility?: unknown
   readonly searchTerms?: unknown
   /** Optional document-time branch selector. */
@@ -2427,6 +2428,24 @@ export function parseDinksterSchema(nodeType: string, wire: DinksterWireSchema, 
     const additionalInputs = wire.additionalInputs === undefined ? undefined : wireType(wire.additionalInputs, 'additionalInputs')
     const deprecation = decodeDeprecation(nodeType, wire.deprecation, diags)
     const { replacements, importRules } = decodeReplacements(nodeType, wire.replacements, diags)
+    const presets: NonNullable<NodeSchema['presets']>[number][] = []
+    if (wire.presets !== undefined) {
+      if (!Array.isArray(wire.presets)) throw new Error('presets must be an array')
+      for (const item of wire.presets) {
+        const preset = wireObject(item, 'presets')
+        if (typeof preset['from'] !== 'string' || !preset['from'] ||
+          typeof preset['name'] !== 'string' || !preset['name'] ||
+          (preset['category'] !== undefined && typeof preset['category'] !== 'string') ||
+          (preset['searchTerms'] !== undefined && (!Array.isArray(preset['searchTerms']) ||
+            !preset['searchTerms'].every((term: unknown) => typeof term === 'string' && term.length > 0)))) {
+          throw new Error('preset requires from, name and optional category and searchTerms')
+        }
+        presets.push({ from: preset['from'], name: preset['name'],
+          ...(typeof preset['category'] === 'string' ? { category: preset['category'] } : {}),
+          ...(Array.isArray(preset['searchTerms']) ? { searchTerms: preset['searchTerms'] as string[] } : {}),
+        })
+      }
+    }
     const searchVisibility = decodeSearchVisibility(nodeType, wire.searchVisibility, diags)
     const searchTerms = Array.isArray(wire.searchTerms) && wire.searchTerms.every((term) => typeof term === 'string') ? ([...wire.searchTerms] as string[]) : []
     const executionArms = Array.isArray(wire.executionArms)
@@ -2475,6 +2494,7 @@ export function parseDinksterSchema(nodeType: string, wire: DinksterWireSchema, 
       ...(wire.hasDocs === true ? { hasDocs: true } : {}),
       ...(deprecation !== undefined ? { deprecation } : {}),
       ...(replacements !== undefined ? { replacements } : {}),
+      ...(presets.length > 0 ? { presets } : {}),
       ...(importRules !== undefined ? { importRules } : {}),
       ...(searchVisibility !== undefined ? { searchVisibility } : {}),
       searchTerms,

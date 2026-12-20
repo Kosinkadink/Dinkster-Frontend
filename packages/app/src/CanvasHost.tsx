@@ -1,6 +1,7 @@
 import { batch, createEffect, createMemo, createSignal as createSolidSignal, mapArray, on, onCleanup, onMount, Show, For, Switch, Match, untrack } from "solid-js"
 import { productGeometry } from '@dinkster/ui'
 import { currentViewMenuItem, type MenuContext, type NodeViewState } from "@dinkster/core"
+import { planPresetInsertion } from "@dinkster/core"
 import { editorUnfoldedByDefault } from "@dinkster/canvas"
 import { assetRenditionUrl, classifyLibraryChange, fetchMediaBlob, type ExecutionLogEntry, type ExecutionState, type LookupClient, type PresenceChannel, type PresenceLinkDrag } from "@dinkster/client"
 import { sceneNodeTarget, sceneValueTarget, slotSpecialization, buildScene, groupItemGeometry, GROUP_HEADER_HEIGHT, boundarySceneId, CanvasRenderer, canvasColorsForTheme, canvasTypePaintForTheme, canvasPaintTokens, createRegistryPainter, widgetValueText, defaultTokens, presentedType, sceneEndId, netNameRect, hitTest, hoveredNodeAt, InteractionController, commandForScene, linkDropDestination, placementDestination, frameInsertionGrowthCommands, frameShellInsertionCommand, boundaryFieldNode, nodesInGroup, partialExecutionButtons, splitPreviewRect, previewCaptionParts, toolboxButton, toolboxSeparator, updateSceneNodePositions, retainFrameSceneInput, memberAt, memberRemovalAt, rowSideEdges, IN_NODE_EDITORS, type Hit, type GhostLink, type PlacementGhost, type LinkDoubleClickContext, type LinkDropContext, type WireDropPin, type CompanionMap, type EditorSummaryMap, type PresenceActor, type StoredValueRow, type LayoutRow, type ReplacementSocket, type Scene, type SceneLinkEnd, type SceneNode, type ScopeHighlight, type ToolboxRow, type WheelNavigationMode, type WidgetMeasure, type NodePreview, type NodeValueContent, type OccurrenceMutationPlanner, type ButtonPaint, type ButtonPaintMap, type NodeBadge, BUTTON_CANCEL_ZONE, outputRowKey, problemBoxPlacement } from "@dinkster/canvas"
@@ -2331,6 +2332,23 @@ export function CanvasHost(props: {
     const reg = registry() ?? keptRegistry();
     if (reg) {
       for (const s of reg.schemas.values()) {
+        for (const preset of s.presets ?? []) {
+          entries.push({
+            type: `preset:${s.type}/${preset.from}`,
+            name: preset.name,
+            category: preset.category ?? s.category,
+            ...(s.pack === undefined ? {} : { pack: reg.packs?.get(s.pack)?.displayName ?? s.pack }),
+            kind: "node",
+            schema: s,
+            preset: { target: s.type, from: preset.from },
+            fields: [
+              { text: preset.name, weight: 3 },
+              { text: preset.from, weight: 2 },
+              ...(preset.searchTerms ?? []).map((text) => ({ text, weight: 2 })),
+              { text: preset.category ?? s.category, weight: 1 },
+            ],
+          });
+        }
         // Deprecated (structured, legacy, or explicit demotion) and hidden
         // schemas stay OUT of ordinary search; both remain valid on canvas.
         if (searchVisibilityOf(s) !== "normal") continue;
@@ -7465,6 +7483,14 @@ export function CanvasHost(props: {
         return;
       }
       const reg = registry() ?? keptRegistry();
+      const presetRule = entry.preset === undefined ? undefined : await props.app.presetRuleForTab(
+        tab, entry.preset.target, entry.preset.from,
+      );
+      if (entry.preset !== undefined && presetRule === undefined) return;
+      if (entry.preset !== undefined && (
+        !continuesAs(tab, activeTab()) || isReadOnlyTab(activeTab()) ||
+        props.app.registryForTab(tab) !== reg
+      )) return;
       // Predict through the session so solo and actor-scoped allocation use
       // the same cursor and formatting rules as node.add.
       const expectedId = tab.store.predictedNodeId(graphId);
@@ -7474,16 +7500,23 @@ export function CanvasHost(props: {
         : () => undefined;
       const schema: NodeSchema | undefined =
         entry.schema ?? resolve(entry.type);
+      const preset = presetRule === undefined ? undefined : planPresetInsertion(
+        tab.store.doc, graphId, expectedId, presetRule, resolve,
+      );
+      if (preset !== undefined && preset.plan === undefined) {
+        showGestureRefusal(preset.diagnostics);
+        return;
+      }
       const virtualKind = props.app.virtualNodeKinds.get(entry.type);
       // Registry state can change after the palette opens. Preserve the old
       // unresolved-node fallback rather than turning that narrow race into a
       // silent no-op; only known schemas can contribute defaults or state.
       const values = {
-        ...(virtualKind?.defaultValues ??
+        ...(preset?.plan?.values ?? virtualKind?.defaultValues ??
           (schema ? (initialValuesOf(schema) as Record<string, Json>) : {})),
         ...startValues,
       };
-      const dynamic = schema ? initialDynamicStateOf(schema) : {};
+      const dynamic = preset?.plan?.dynamic ?? (schema ? initialDynamicStateOf(schema) : {});
       const fileFields =
         schema === undefined ||
         schema.source === "subgraph" ||
@@ -7508,7 +7541,8 @@ export function CanvasHost(props: {
         command: "node.add",
         params: {
           graphId,
-          type: entry.type,
+          type: preset?.plan?.to ?? entry.type,
+          ...(entry.preset === undefined ? {} : { title: entry.name }),
           ...(virtualKind !== undefined ? { virtual: true } : {}),
           position,
           values,
@@ -13044,6 +13078,7 @@ export function CanvasHost(props: {
             ? undefined
             : placementSchemaKey(entry.schema),
         blueprint: entry.blueprint,
+        preset: entry.preset,
       });
     const armedPlacementIsCurrent = (placement: ArmedPlacement): boolean => {
       const tab = activeTab();
@@ -17054,6 +17089,20 @@ export function CanvasHost(props: {
             entries={paletteEntries}
             recentTypes={recentNodeTypes}
             widgetRegistry={widgetRegistry()}
+            presetPreview={async (entry) => {
+              const tab = activeTab();
+              const reg = tab && props.app.registryForTab(tab);
+              if (!tab || !reg || !entry.preset) return undefined;
+              const rule = await props.app.presetRuleForTab(tab, entry.preset.target, entry.preset.from);
+              if (!rule || !continuesAs(tab, activeTab()) || props.app.registryForTab(tab) !== reg) return undefined;
+              const id = asNodeId("__palette_preview__");
+              const result = planPresetInsertion(tab.store.doc, currentGraphId(tab), id, rule, reg.resolve);
+              return result.plan === undefined ? undefined : {
+                id, type: result.plan.to, values: result.plan.values,
+                ...(result.plan.dynamic === undefined ? {} : { dynamic: result.plan.dynamic }),
+                title: entry.name,
+              };
+            }}
             typeDisplayNames={(registry() ?? keptRegistry())?.typeDisplayNames}
             catalogRecovery={
               registry()?.schemas.size === 0 && activeTab() !== undefined ? (
