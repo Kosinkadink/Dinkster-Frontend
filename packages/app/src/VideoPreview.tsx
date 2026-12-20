@@ -484,7 +484,7 @@ export function VideoPreview(props: {
         }
       }
       if (!result.available || result.mime !== 'image/png' || result.frameIndex === undefined || result.frameTime === undefined) {
-        setError('frame')
+        if (steps.nextSample() === undefined) setError('frame')
         return
       }
       if (frame()) URL.revokeObjectURL(frame()!)
@@ -499,12 +499,12 @@ export function VideoPreview(props: {
       setColor(result.colorTransform)
       setError(undefined)
     } catch {
-      if (!obsolete()) setError('frame')
+      if (!obsolete() && steps.nextSample() === undefined) setError('frame')
     } finally {
       if (frameRequest === controller) {
         frameRequest = undefined
-        if (!queuedScrub) { steps.reset(); setFramePending(false) }
-        else flushScrub()
+        if (queuedScrub) flushScrub()
+        else if (steps.finish()) setFramePending(false)
       }
     }
   }

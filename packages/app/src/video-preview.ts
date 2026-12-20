@@ -195,7 +195,7 @@ export function createVideoTransport(options: {
       inspectionRequest = undefined
       retryInspection = undefined
     }
-    const steps = createFrameSteps(clamp, cancelRead, (index) => void inspect(index))
+    const steps = createFrameSteps(clamp, cancelRead, (index) => void requestFrame(index))
     setStepping(steps)
     const cancelInspection = () => { steps.reset(); cancelRead(); setPending(false) }
     inspect = async (selector, delta = 0) => {
@@ -207,6 +207,9 @@ export function createVideoTransport(options: {
       }
       cancelRead()
       steps.start(selector, delta)
+      await requestFrame(selector, delta)
+    }
+    const requestFrame = async (selector: number | `${number}s`, delta = 0) => {
       const pending = new AbortController()
       inspectionRequest = pending
       setPending(true)
@@ -243,7 +246,7 @@ export function createVideoTransport(options: {
         seek(result.frameIndex); paint()
         if (opening) { steps.reset(); await boundsReady }
       } catch (cause) {
-        if (!pending.signal.aborted && !closed) {
+        if (!pending.signal.aborted && !closed && steps.nextSample() === undefined) {
           retryInspection = () => { boundsKey = ''; applyRange(); void inspect(selector, delta) }
           inspectionFailed(cause)
         }
@@ -251,8 +254,7 @@ export function createVideoTransport(options: {
         if (url) URL.revokeObjectURL(url)
         if (inspectionRequest === pending && !closed) {
           inspectionRequest = undefined
-          steps.reset()
-          setPending(loading)
+          if (steps.finish()) setPending(loading)
         }
       }
     }
