@@ -1187,19 +1187,71 @@ function expectRetainedGraphOrdinals(undone: unknown, highWater: unknown): void 
   }
 }
 
-nativeTest('creates an empty subgraph from universal search and returns through its path', async ({ page }) => {
+nativeTest('places empty subgraphs from the command and menu without leaving the parent viewport', async ({ page }, testInfo) => {
+  await page.route(/\/api\//, (route) => route.fulfill({ status: 503, json: {} }))
+  await page.route('**/api/nodes*', (route) => route.fulfill({ json: {
+    schemaVersion: 1, epoch: 1, dinkster: { version: 'empty-subgraph-fixture', schemaWire: 2 }, nodes: {},
+  } }))
+  await page.routeWebSocket('**/api/events?*', () => {})
   await ready(page, true)
-  await page.getByTestId('topbar-search').click()
-  await page.getByTestId('universal-search-input').fill('> Create empty subgraph')
-  await page.locator('[data-group="core.commands"] [role="option"]', { hasText: 'Create empty subgraph' }).click()
-  await expect(page.getByTestId('graph-breadcrumb')).toBeVisible()
-  await expect(page.getByTestId('graph-breadcrumb').getByRole('button', { name: 'Untitled', exact: true })).toBeVisible()
-  await expect(page.getByTestId('graph-breadcrumb').locator('[aria-current="location"]')).toHaveText('New Subgraph')
-  await expect(page.getByTestId('graph-breadcrumb').getByRole('button', { name: 'New Subgraph', exact: true })).toHaveCount(0)
-  expect(await page.evaluate(() => Object.keys(window.__dinksterTest!.app.activeTab()!.store.doc.graphs).length)).toBeGreaterThan(1)
-  await page.getByTestId('graph-breadcrumb').getByRole('button').first().click()
-  await expect(page.getByTestId('graph-breadcrumb')).toHaveCount(0)
-  expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.graphStack.get().length)).toBe(1)
+  for (const depth of ['root', 'nested']) {
+    let lastNodeId = ''
+    for (const path of ['command', 'menu']) {
+      await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 47, y: -31, scale: 0.8 }))
+      const before = await page.evaluate(() => {
+        const tab = window.__dinksterTest!.app.activeTab()!
+        const stack = tab.graphStack.get()
+        const graphId = stack.at(-1)!
+        const canvas = document.querySelector('[data-testid=graph-canvas]')!
+        return { stack, path: tab.instancePath.get(), graphId,
+          nodes: Object.keys(tab.store.doc.graphs[graphId]!.nodes),
+          viewport: window.__dinksterTest!.renderer!.getViewport(),
+          width: canvas.clientWidth, height: canvas.clientHeight }
+      })
+      const point = { x: 170, y: 210 }
+      if (path === 'command') {
+        await page.getByTestId('topbar-search').click()
+        await page.getByTestId('universal-search-input').fill('> Create empty subgraph')
+        await page.locator('[data-group="core.commands"] [role="option"]', { hasText: 'Create empty subgraph' }).click()
+      } else {
+        const box = await page.getByTestId('graph-canvas').boundingBox()
+        if (!box) throw new Error('graph canvas has no bounds')
+        await page.mouse.click(box.x + point.x, box.y + point.y, { button: 'right' })
+        await page.locator('[data-item-id="core.canvas.createSubgraph"]').click()
+        await expect(page.getByTestId('context-menu')).toBeHidden()
+      }
+      await expect.poll(() => page.evaluate((graphId) =>
+        Object.keys(window.__dinksterTest!.app.activeTab()!.store.doc.graphs[graphId]!.nodes).length,
+      before.graphId)).toBe(before.nodes.length + 1)
+      await settleWorkflow(page)
+      const after = await page.evaluate((before) => {
+        const tab = window.__dinksterTest!.app.activeTab()!
+        const graph = tab.store.doc.graphs[before.graphId]!
+        const nodeId = Object.keys(graph.nodes).find((id) => !before.nodes.includes(id))!
+        return { stack: tab.graphStack.get(), path: tab.instancePath.get(), nodeId,
+          position: tab.store.doc.view.graphs[before.graphId]!.nodes[nodeId]!.position,
+          viewport: window.__dinksterTest!.renderer!.getViewport() }
+      }, before)
+      expect(after.stack).toEqual(before.stack)
+      expect(after.path).toEqual(before.path)
+      expect(after.viewport).toEqual(before.viewport)
+      const screenPoint = path === 'command' ? { x: before.width / 2, y: before.height / 2 } : point
+      const expected = {
+        x: (screenPoint.x - before.viewport.x) / before.viewport.scale,
+        y: (screenPoint.y - before.viewport.y) / before.viewport.scale,
+      }
+      expect(after.position).toEqual(path === 'menu' ? { x: Math.round(expected.x), y: Math.round(expected.y) } : expected)
+      await expect.poll(() => page.evaluate((id) =>
+        window.__dinksterTest!.renderer!.getScene().nodes.some((node) => node.id === id), after.nodeId)).toBe(true)
+      await page.screenshot({ path: testInfo.outputPath(`${depth}-${path}.png`) })
+      lastNodeId = after.nodeId
+    }
+    const mark = await subgraphMarkPoint(page, lastNodeId)
+    await page.mouse.dblclick(mark.x, mark.y)
+    await expect.poll(() => page.evaluate(() =>
+      window.__dinksterTest!.app.activeTab()!.graphStack.get().length)).toBe(depth === 'root' ? 2 : 3)
+    await expect(page.getByTestId('graph-breadcrumb')).toBeVisible()
+  }
 })
 
 test('previews and removes root-unreachable subgraph definitions', async ({ page }, testInfo) => {
