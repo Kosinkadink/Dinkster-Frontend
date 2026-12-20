@@ -566,8 +566,12 @@ export function deriveNodePreviewSurface(args: {
         (source.key.startsWith('frame:') || (savingFrames && source.mediaKind === 'image'))))) {
       const outputOrder = outputs.map((item) => item.id)
       const aliases = exec.artifact?.provenance.outputAliases
+      // A missing node event can mean the consumer is still waiting. Only
+      // explicit previews may borrow inputs before a successful run ends.
+      const showProducer = outputs.some((output) => output.preview === true ||
+        (exec.status === 'completed' && mediaKindOfType(output.type) !== undefined))
       const recorded = peekCandidatesFor({
-        sources: args.companionSources,
+        sources: showProducer ? args.companionSources : undefined,
         execNodes: exec.nodes,
         execOutputs: exec.outputs,
         nodeId: args.nodeId,
