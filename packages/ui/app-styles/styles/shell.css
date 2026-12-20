@@ -152,10 +152,33 @@
 }
 
 .bottom-panel {
-  min-height: 120px;
   flex: none;
-  margin-top: 6px;
+  justify-content: flex-end;
+  clip-path: inset(-6px 0 0);
   border-radius: var(--dinkster-radius-card);
+}
+
+.bottom-panel > .dock-zone {
+  flex: none;
+  height: var(--panel-content-height);
+  opacity: var(--panel-content-opacity);
+  transform: translateY(var(--panel-content-offset));
+}
+
+.body :is(.dock-panel, .rail, .bottom-panel)[data-close-cue] > .dock-zone { opacity: 0.45; }
+.body [data-close-cue]::after {
+  content: attr(data-close-cue);
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  white-space: nowrap;
+  padding: var(--dinkster-space-4) var(--dinkster-space-12);
+  border-radius: var(--dinkster-radius-control);
+  border: var(--dinkster-border-width) solid var(--dinkster-border-strong);
+  background: var(--dinkster-surface-panel);
+  color: var(--dinkster-text-primary);
 }
 
 .rail {

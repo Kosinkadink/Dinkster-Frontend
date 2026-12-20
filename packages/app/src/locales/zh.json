@@ -3288,6 +3288,7 @@
   "shell.primaryDockPanels": "主停靠面板",
   "shell.primaryNavigation": "主导航",
   "shell.resize.bottomPanels": "调整底部面板大小",
+  "shell.resize.releaseToClose": "松开以关闭",
   "shell.resize.editorGroups": "调整编辑组大小",
   "shell.resize.inspectorPanels": "调整检查器面板大小",
   "shell.resize.primaryDockPanels": "调整主停靠面板大小",

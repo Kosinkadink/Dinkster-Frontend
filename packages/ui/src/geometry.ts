@@ -3,12 +3,12 @@ import { createRenderEffect, type Accessor, type JSX } from 'solid-js'
 const measurements = [
   'left', 'top', 'right', 'bottom', 'width', 'height',
   'min-width', 'min-height', 'max-width', 'max-height', 'margin-left', 'margin-right',
-  'padding-left', 'transform', 'transform-origin', 'clip-path',
+  'margin-top', 'padding-left', 'transform', 'transform-origin', 'clip-path',
   'grid-column', 'grid-row', 'flex', 'opacity',
 ] as const satisfies readonly (keyof JSX.CSSProperties)[]
 
 const variables = [
-  '--tab-drag-width', '--panel-content-width', '--panel-content-opacity',
+  '--tab-drag-width', '--panel-content-width', '--panel-content-height', '--panel-content-opacity',
   '--panel-content-offset', '--canvas-fixes-width', '--canvas-grid-spacing',
   '--canvas-grid-radius', '--viewer-split', '--viewer-video-aspect',
   '--viewer-mark-a-left', '--viewer-mark-a-right', '--viewer-mark-a-top',
