@@ -283,7 +283,9 @@ controller modes still require a controller-capable target widget. TypeChoice
 predicates match the selected variant, while copies move only stored literals
 and connections, never the variant name. Generic destinations retain the source
 runtime type with a typed literal; an unrecoverable type refuses replacement
-and leaves the original node unchanged.
+and leaves the original node unchanged. Saved-workflow execution reports the
+localized instruction to review a refused replacement in the editor; detailed
+planning diagnostics remain available through the replacement scanner.
 
 In native graphs, numeric widgets on an `INT | FLOAT` input submit a `FLOAT` typed literal,
 including stored, promoted and default values. The backend must advertise
