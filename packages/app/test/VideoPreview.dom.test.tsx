@@ -31,6 +31,39 @@ function mount(inspection: VideoInspection) {
   return { root, dispose, setMedia }
 }
 
+it('shows the exact opening Crop picture before the native seek and last-frame read finish', async () => {
+  const last = deferred<void>(), selectors: string[] = []
+  const inspection = fileVideoInspection({ fps: 25, frames: 5, duration: 0.2 }, {
+    url: '/edited.mp4',
+    fetch: async (url) => {
+      const selector = new URL(url, 'http://engine').searchParams.get('frame')!
+      selectors.push(selector)
+      if (selector === '4') await last.promise
+      return new Response(new Uint8Array([1]), { headers: {
+        'Content-Type': 'image/png', 'X-Dinkster-Frame-Index': selector, 'X-Dinkster-Frame-Time': String(Number(selector) / 25),
+      } })
+    },
+  })!
+  let native!: HTMLVideoElement
+  vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(function (this: HTMLVideoElement) { native = this })
+  vi.spyOn(HTMLImageElement.prototype, 'decode').mockResolvedValue(undefined)
+  let transport!: VideoTransport
+  disposers.push(render(() => {
+    transport = createVideoTransport({ source: () => ({ src: '/original.mp4', sourceFps: 25, fps: 25, inspection,
+      sourceBox: { x: 20, y: 10, width: 60, height: 40 } }), playback: () => undefined })
+    return null
+  }, document.createElement('div')))
+  await vi.waitFor(() => expect(transport.picture()?.image).toBeInstanceOf(HTMLImageElement))
+  expect(transport.pending()).toBe(true)
+  expect(transport.playing()).toBe(false)
+  last.resolve()
+  await vi.waitFor(() => expect(transport.rangeFrameCount()).toBe(5))
+  expect(transport.pending()).toBe(true)
+  native.dispatchEvent(new Event('loadedmetadata'))
+  expect(transport.pending()).toBe(false)
+  expect(selectors).toEqual(['0', '4'])
+})
+
 it('maps original frame inspection to one native playable timeline and retains sound and position across remounts', async () => {
   let presented!: VideoFrameRequestCallback
   vi.spyOn(HTMLVideoElement.prototype, 'requestVideoFrameCallback').mockImplementation((callback) => { presented = callback; return 0 })
