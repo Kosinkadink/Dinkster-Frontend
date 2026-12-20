@@ -283,7 +283,8 @@ export function VideoPreview(props: {
       video.currentTime = target
       return
     }
-    if (video.readyState < 2) return
+    // With metadata preloading the browser can wait for play() to decode the first frame.
+    if (video.readyState < 2 && (target > 0 || !playing())) return
     setBuffering(false)
     if (playing()) void startPlayback()
   }
@@ -740,7 +741,7 @@ export function VideoPreview(props: {
               const resume = restoring
               restoring = undefined
               if (resume !== undefined) event.currentTarget.currentTime = Math.min(resume.position, event.currentTarget.duration)
-              if (buffering() && !edited()) event.currentTarget.currentTime = position()
+              if (buffering() && !edited() && position() !== event.currentTarget.currentTime) event.currentTarget.currentTime = position()
               if (fallbackTime !== undefined) {
                 event.currentTarget.currentTime = fallbackTime
                 fallbackTime = undefined
@@ -756,8 +757,8 @@ export function VideoPreview(props: {
                 if (playing()) void startPlayback()
                 return
               }
-              if (resume?.playing ?? autoplay()) void play()
-              else event.currentTarget.pause()
+              // A new source is paused by default. Play may already be waiting for this metadata.
+              if (event.currentTarget.paused && (resume?.playing ?? autoplay())) void play()
             }, onTimeUpdate: sync, onPlay: sync, onPause: sync }}
             onError={failPlayback} />
         <Show when={frame()}>{(url) => <span class="video-preview-frame"><ProductImage place="viewer" loading="eager" draggable src={url()} alt={message('videoPreview.frameImage', { frame: indexedFrame() ?? 0 })} onError={() => { releaseFrame(); setError('frame') }} /></span>}</Show>
