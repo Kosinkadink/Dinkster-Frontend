@@ -254,7 +254,9 @@ test('approved site centered card bundles provider logos and has no shell', asyn
         ),
       ).toBe(true)
       expect((await logo.boundingBox())!.width).toBe(20)
-      expect((await button.boundingBox())!.width).toBe(220)
+      expect((await button.boundingBox())!.width).toBe(
+        (await card.getByLabel('Email').boundingBox())!.width,
+      )
     }
     const rect = (await card.boundingBox())!
     expect(rect.width).toBe(width < 768 ? 358 : 440)

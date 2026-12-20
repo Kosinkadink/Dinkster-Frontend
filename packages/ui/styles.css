@@ -1362,6 +1362,22 @@ button.dinkster-row-main { cursor: pointer; }
 [data-density='site'] .dinkster-provider-logo { width: var(--dinkster-site-provider-logo-size); height: var(--dinkster-site-provider-logo-size); }
 [data-density='site'] .dinkster-auth-footer { display: grid; justify-items: center; gap: var(--dinkster-space-12); width: 100%; }
 [data-density='site'] .dinkster-auth-footer .dinkster-button { width: 100%; }
+[data-density='site'] .dinkster-auth[data-sign-in] { padding-block: clamp(var(--dinkster-space-12), calc(50dvh - 300px), 20dvh) var(--dinkster-space-12); }
+[data-density='site'] .dinkster-auth[data-sign-in] .dinkster-auth-column { gap: var(--dinkster-space-16); }
+[data-density='site'] .dinkster-auth[data-sign-in] .dinkster-title { text-align: center; }
+[data-density='site'] .dinkster-auth[data-sign-in] .dinkster-auth-separator { display: flex; align-items: center; gap: var(--dinkster-space-12); }
+[data-density='site'] .dinkster-auth[data-sign-in] .dinkster-auth-separator::before,
+[data-density='site'] .dinkster-auth[data-sign-in] .dinkster-auth-separator::after { content: ''; flex: 1; border-top: var(--dinkster-border-width) solid var(--dinkster-border-subtle); }
+[data-density='site'] .dinkster-auth[data-sign-in] .dinkster-field:has(> .dinkster-field-controls) { grid-template-columns: auto 1fr; }
+[data-density='site'] .dinkster-auth[data-sign-in] .dinkster-field-controls { grid-area: 1 / 2; margin-top: 0; text-align: right; }
+[data-density='site'] .dinkster-auth[data-sign-in] .dinkster-field > :is(.dinkster-input, .dinkster-description, .dinkster-field-error) { grid-column: 1 / -1; }
+[data-density='site'] .dinkster-auth[data-sign-in] :is(.dinkster-auth-card-content, .dinkster-page-body) { gap: var(--dinkster-space-12); }
+[data-density='site'] .dinkster-auth[data-sign-in] :is(.dinkster-field, .dinkster-auth-footer) { gap: var(--dinkster-space-8); }
+[data-density='site'] .dinkster-auth[data-sign-in] .dinkster-provider { width: 100%; margin-top: 0; }
+@media (max-height: 606px) {
+  [data-density='site'] .dinkster-auth[data-sign-in] .dinkster-auth-card { padding-block: var(--dinkster-space-16); }
+  [data-density='site'] .dinkster-auth[data-sign-in] .dinkster-auth-column { gap: var(--dinkster-space-8); }
+}
 @media (max-width: DINKSTER_SIDEBAR_BREAKPOINT) {
   [data-density='site'] .dinkster-topbar-inner { width: calc(100% - var(--dinkster-site-mobile-top-bar-padding) * 2); }
   [data-density='site'] .dinkster-brand-title { display: none; }

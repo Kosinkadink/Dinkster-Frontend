@@ -314,10 +314,12 @@ Use these inside `data-density="site"` with the shipped stylesheet:
 
 - `ProductAuthCard` takes `title`, `children` and optional `footer`. It owns a
   centered 440px card with 28px padding and a 40px wordmark, without top bar or
-  navigation. It does not own submission, OAuth or session logic.
+  navigation. Use `signIn` for compact spacing on the sign-in form and its
+  error states. It does not own submission, OAuth or session logic.
 - `ProductProviderButton` takes `provider` (`github` or `google`), translated
   children and ordinary button attributes. Its bundled SVG logo is 20px; the
-  button is 220px wide and 36px high. Put providers after the form and "or".
+  button is 36px high and 220px wide by default. On sign-in, put full-width
+  Google and GitHub buttons above "or" and the password form.
 - `ProductPanel` groups fields or facts inside one bordered 8px panel.
   `ProductField` children become label/control rows; controls are at most
   360px wide, and stack below labels on phones. Keep Save outside the panel
