@@ -47,8 +47,10 @@ export function VideoPreview(props: {
   let presentationRequest: number | undefined
   let focused = false
   let frameRequest: AbortController | undefined
+  let frameSelector: number | `${number}s` | undefined
   let scrubTimer: ReturnType<typeof setTimeout> | undefined
-  let queuedScrub: (() => void) | undefined
+  let scrubQuietTimer: ReturnType<typeof setTimeout> | undefined
+  let queuedScrub: { source: VideoInspection; selector: `${number}s` } | undefined
   let thumbsRequest: AbortController | undefined
   let selectionRequest: AbortController | undefined
   let selection = 0
@@ -239,6 +241,8 @@ export function VideoPreview(props: {
   const cancelFrame = (): void => {
     clearTimeout(scrubTimer)
     scrubTimer = undefined
+    clearTimeout(scrubQuietTimer)
+    scrubQuietTimer = undefined
     queuedScrub = undefined
     steps.reset()
     frameRequest?.abort()
@@ -309,7 +313,7 @@ export function VideoPreview(props: {
   }
   const play = async (): Promise<void> => {
     if (unavailable()) return
-    if (steps.target()) cancelFrame()
+    cancelFrame()
     if (!onDemand() || (!edited() && video && !buffering())) return startPlayback()
     setPlaying(true)
     setBuffering(true)
@@ -449,7 +453,8 @@ export function VideoPreview(props: {
     else pause()
   }))
   const flushScrub = (): void => {
-    if (!frameRequest && scrubTimer === undefined) queuedScrub?.()
+    if (frameRequest || scrubTimer !== undefined || !queuedScrub) return
+    void requestFrame(queuedScrub.source, queuedScrub.selector)
   }
   const seek = (selector: number | `${number}s`, delta = 0): void => {
     if (busy() || unavailable()) return
@@ -481,21 +486,42 @@ export function VideoPreview(props: {
     }
     setFramePending(true)
     if (typeof selector === 'string' && !delta) {
-      // Native seeking tracks the drag. Aborting HTTP does not stop a decoder already running.
+      if (frameRequest && selector === frameSelector) {
+        clearTimeout(scrubTimer)
+        scrubTimer = undefined
+        clearTimeout(scrubQuietTimer)
+        scrubQuietTimer = undefined
+        queuedScrub = undefined
+        return
+      }
+      if (queuedScrub?.source === source && queuedScrub.selector === selector) return
       clearTimeout(scrubTimer)
-      queuedScrub = () => { void requestFrame(source, selector) }
+      clearTimeout(scrubQuietTimer)
+      queuedScrub = { source, selector }
       scrubTimer = setTimeout(() => {
         scrubTimer = undefined
         settle()
         flushScrub()
       }, 40)
+      // Continuous input lets a sample finish; a settled new destination releases its old decoder.
+      if (frameRequest) scrubQuietTimer = setTimeout(() => {
+        scrubQuietTimer = undefined
+        if (queuedScrub) void requestFrame(queuedScrub.source, queuedScrub.selector)
+      }, 110)
     } else void requestFrame(source, selector)
   }
   const requestFrame = async (source: VideoInspection, selector: number | `${number}s`): Promise<void> => {
     queuedScrub = undefined
+    clearTimeout(scrubTimer)
+    scrubTimer = undefined
+    clearTimeout(scrubQuietTimer)
+    scrubQuietTimer = undefined
+    frameRequest?.abort()
     const controller = new AbortController()
     frameRequest = controller
-    const obsolete = () => controller.signal.aborted || queuedScrub !== undefined
+    frameSelector = selector
+    // Relative steps belong to the queued timestamp, not to an earlier sample.
+    const obsolete = () => controller.signal.aborted || frameRequest !== controller || (queuedScrub !== undefined && steps.target() !== undefined)
     try {
       let result = await source.request('frame', { frame: selector, signal: controller.signal })
       if (obsolete()) return
@@ -507,23 +533,25 @@ export function VideoPreview(props: {
         }
       }
       if (!result.available || result.mime !== 'image/png' || result.frameIndex === undefined || result.frameTime === undefined) {
-        if (steps.nextSample() === undefined) setError('frame')
+        if (!queuedScrub && steps.nextSample() === undefined) setError('frame')
         return
       }
       if (frame()) URL.revokeObjectURL(frame()!)
       frameImage = undefined
       setFrame(URL.createObjectURL(new Blob([result.bytes], { type: result.mime })))
       setIndexedFrame(result.frameIndex)
-      setShownFrame(result.frameIndex)
-      const time = Math.max(0, result.frameTime)
-      presentedTime = time
-      if (!edited() || typeof selector === 'number') setPosition(time)
-      if (video && !edited()) video.currentTime = time
+      if (!queuedScrub) {
+        setShownFrame(result.frameIndex)
+        const time = Math.max(0, result.frameTime)
+        presentedTime = time
+        if (!edited() || typeof selector === 'number') setPosition(time)
+        if (video && !edited()) video.currentTime = time
+      }
       if (edited()) settle()
       setColor(result.colorTransform)
       setError(undefined)
     } catch {
-      if (!obsolete() && steps.nextSample() === undefined) setError('frame')
+      if (!obsolete() && !queuedScrub && steps.nextSample() === undefined) setError('frame')
     } finally {
       if (frameRequest === controller) {
         frameRequest = undefined

@@ -215,6 +215,8 @@ export function createVideoTransport(options: {
     let playable: VideoPlayableSource | undefined, resolving: Promise<void> | undefined
     let inspected: { index: number; time: number; image: HTMLImageElement } | undefined
     let inspectionRequest: AbortController | undefined, inspectionUrl: string | undefined
+    let scrubRequest: `${number}s` | undefined, queuedScrub: `${number}s` | undefined
+    let scrubTimer: ReturnType<typeof setTimeout> | undefined, scrubAt = 0, scrubbing = false
     let timedRange: { start: number; last: number; end: number; firstIndex: number; lastIndex: number } | undefined
     let boundsKey = '', boundsReady: Promise<void> | undefined
     let rangeFailed = false
@@ -274,7 +276,7 @@ export function createVideoTransport(options: {
     const paint = () => {
       if (closed || (inspected === undefined && (loading || element.seeking || element.readyState < 2 || inspectionRequest !== undefined
         || source.inspection?.canSelectFrame && timedRange === undefined))) return
-      shownKey = pictureKey(); shownPosition = position(); shownFrame = frame()
+      shownKey = pictureKey(); shownPosition = inspected?.time ?? position(); shownFrame = inspected?.index ?? frame()
       setPicture(inspected === undefined
         ? { image: element, sourceBox: playable?.sourceBox ?? source.sourceBox, revision: ++revision }
         : { image: inspected.image, sourceBox: { x: 0, y: 0, width: inspected.image.naturalWidth, height: inspected.image.naturalHeight }, revision: ++revision })
@@ -289,9 +291,18 @@ export function createVideoTransport(options: {
     }
     pause = () => { intent++; wanted = false; clearBoundary(); element.pause(); setPlaying(false); remember() }
     const cancelRead = () => {
+      clearTimeout(scrubTimer)
+      scrubRequest = undefined; queuedScrub = undefined; scrubbing = false
       inspectionRequest?.abort()
       inspectionRequest = undefined
       retryInspection = undefined
+    }
+    const flushScrub = () => {
+      const selector = queuedScrub
+      if (selector === undefined || scrubbing) return
+      cancelRead()
+      scrubRequest = selector
+      void requestFrame(selector)
     }
     const steps = createFrameSteps(clamp, cancelRead, (index) => void requestFrame(index))
     setStepping(steps)
@@ -318,8 +329,8 @@ export function createVideoTransport(options: {
         if (!opening) await boundsReady
         if (pending.signal.aborted || closed || rangeFailed) return
         let result = await (opening ?? readFrame({ frame: selector, signal: pending.signal }))
-        if (pending.signal.aborted || closed) return
-        if (result.available && result.frameIndex !== undefined) {
+        if (pending.signal.aborted || closed || scrubbing || queuedScrub !== undefined && steps.target()) return
+        if (queuedScrub === undefined && !scrubbing && result.available && result.frameIndex !== undefined) {
           const at = steps.resolve(result.frameIndex)
           if (at !== result.frameIndex) {
             selector = at; delta = 0
@@ -334,17 +345,19 @@ export function createVideoTransport(options: {
         const image = new Image()
         image.src = url
         await image.decode()
-        if (pending.signal.aborted || closed || rangeFailed || (opening && error() !== undefined)) return
+        if (pending.signal.aborted || closed || rangeFailed || scrubbing || (opening && error() !== undefined)) return
         inspected = { index: result.frameIndex, time: result.frameTime, image }
         if (inspectionUrl) URL.revokeObjectURL(inspectionUrl)
         inspectionUrl = url; url = undefined
         retryInspection = undefined
         setError(undefined)
         setReady(!loading && (source.frames === undefined || playable !== undefined))
-        seek(result.frameIndex); paint()
+        // Show completed samples without rolling the requested ruler backward.
+        if (queuedScrub === undefined && !scrubbing) seek(result.frameIndex)
+        paint()
         if (opening) { steps.reset(); await boundsReady }
       } catch (cause) {
-        if (!pending.signal.aborted && !closed && steps.nextSample() === undefined) {
+        if (!pending.signal.aborted && !closed && queuedScrub === undefined && !scrubbing && steps.nextSample() === undefined) {
           retryInspection = () => { boundsKey = ''; applyRange(); void inspect(selector, delta) }
           inspectionFailed(cause)
         }
@@ -352,7 +365,12 @@ export function createVideoTransport(options: {
         if (url) URL.revokeObjectURL(url)
         if (inspectionRequest === pending && !closed) {
           inspectionRequest = undefined
-          if (steps.finish()) setPending(loading)
+          if (queuedScrub !== undefined && !scrubbing) flushScrub()
+          else {
+            scrubRequest = undefined
+            if (steps.finish()) setPending(loading)
+            if (scrubbing) paint()
+          }
         }
       }
     }
@@ -370,7 +388,24 @@ export function createVideoTransport(options: {
       if (value <= range.start) return timedRange.start
       return value >= range.end - 1 / source.fps ? timedRange.last : value
     }
-    seekTime = (time) => { void inspect(`${rulerTime(time)}s`) }
+    seekTime = (time) => {
+      const selector = `${rulerTime(time)}s` as const
+      if (!source.inspection?.canSelectFrame) { void inspect(selector); return }
+      pause()
+      scrubbing = false
+      steps.start(selector, 0)
+      clearTimeout(scrubTimer)
+      if (scrubRequest !== undefined && inspectionRequest !== undefined) {
+        if (selector === scrubRequest) { queuedScrub = undefined; return }
+        if (queuedScrub !== selector) scrubAt = performance.now() + 110
+        queuedScrub = selector
+        // Distinct settled seeks cancel promptly; repeated commits let a sample finish.
+        scrubTimer = setTimeout(flushScrub, Math.max(0, scrubAt - performance.now()))
+      } else {
+        queuedScrub = selector
+        flushScrub()
+      }
+    }
     const nativeBounds = () => {
       const preview = options.previewRange?.()
       return preview ? { start: preview.start, last: Math.max(preview.start, preview.end - 1e-6) }
@@ -379,7 +414,20 @@ export function createVideoTransport(options: {
     }
     scrubTime = (value) => {
       pause()
-      cancelInspection()
+      if (scrubRequest !== undefined && !options.previewRange?.()) {
+        steps.reset()
+        // Short commits can finish samples; a held native drag abandons the old read.
+        if (!scrubbing) {
+          clearTimeout(scrubTimer)
+          scrubTimer = setTimeout(() => {
+            cancelInspection()
+            scrubbing = true
+            paint()
+          }, 110)
+        }
+      }
+      else cancelInspection()
+      scrubbing = true
       inspected = undefined
       const { start: lower, last: upper } = nativeBounds()
       const at = Math.max(lower, Math.min(upper, rulerTime(value)))

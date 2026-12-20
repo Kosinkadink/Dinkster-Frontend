@@ -437,13 +437,15 @@ it('steps saved files with decoded positions instead of their average frame rate
   const times = [0, 0.08, 0.31, 0.36, 0.92]
   const selectors: string[] = []
   let lastFrame: Promise<void> | undefined
-  let delayedTime: string | undefined, timeResponse: Promise<void> | undefined
+  let delayedTime: string | undefined, timeResponse: Promise<void> | undefined, otherTimeResponse: Promise<void> | undefined
+  let timeSignal: AbortSignal | null | undefined
   const inspection = fileVideoInspection({ fps: 25, frames: 5, duration: 0.96 }, {
     url: '/api/assets/source/video?edits=%5B%5D',
-    fetch: async (url) => {
+    fetch: async (url, options) => {
       const selector = new URL(url, 'http://engine').searchParams.get('frame')!
       selectors.push(selector)
-      if (selector === delayedTime) await timeResponse
+      if (selector === delayedTime) { timeSignal = options?.signal; await timeResponse }
+      else if (selector.endsWith('s')) await otherTimeResponse
       const index = selector.endsWith('s') ? times.filter((time) => time <= Number(selector.slice(0, -1))).length - 1 : Number(selector)
       if (index === 4) await lastFrame
       return new Response(new Uint8Array([index]), { headers: {
@@ -535,6 +537,69 @@ it('steps saved files with decoded positions instead of their average frame rate
   transport.seekTime(0.60)
   await vi.waitFor(() => expect(transport.frame()).toBe(3))
   expect(transport.position()).toBe(0.36)
+  const firstSample = deferred<void>(), latestSample = deferred<void>()
+  delayedTime = '0.2s'; timeResponse = firstSample.promise
+  otherTimeResponse = latestSample.promise
+  transport.scrubTime(0.2); transport.seekTime(0.2)
+  await vi.waitFor(() => expect(selectors.at(-1)).toBe('0.2s'))
+  const beforeSamples = transport.picture()?.image
+  vi.useFakeTimers()
+  try {
+    for (const at of [0.4, 0.6, 0.7]) {
+      await vi.advanceTimersByTimeAsync(40)
+      transport.scrubTime(at); transport.seekTime(at)
+    }
+    firstSample.resolve()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(transport.picture()?.image).not.toBe(beforeSamples)
+    expect(transport.picture()?.image).toBeInstanceOf(HTMLImageElement)
+    expect(transport.position()).toBe(0.7)
+    expect(native.currentTime).toBe(0.7)
+    expect(transport.pending()).toBe(true)
+    transport.step(-1)
+    expect(transport.target()).toEqual({ offset: -1 })
+    await vi.advanceTimersByTimeAsync(40)
+    otherTimeResponse = undefined
+    transport.scrubTime(0.25); transport.seekTime(0.25)
+    transport.step(1); transport.step(1)
+    await vi.advanceTimersByTimeAsync(110)
+    expect(transport.position()).toBe(0.36)
+    expect(transport.frame()).toBe(3)
+    expect(transport.pending()).toBe(false)
+    latestSample.resolve()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(transport.position()).toBe(0.36)
+    expect(transport.frame()).toBe(3)
+  } finally { vi.useRealTimers() }
+  for (const abandon of [false, true]) {
+    const precedingCommit = deferred<void>()
+    delayedTime = '0.2s'; timeResponse = precedingCommit.promise
+    transport.scrubTime(0.2); transport.seekTime(0.2)
+    await vi.waitFor(() => expect(selectors.at(-1)).toBe('0.2s'))
+    if (abandon) vi.useFakeTimers()
+    try {
+      transport.scrubTime(0.7)
+      native.dispatchEvent(new Event('seeked'))
+      if (abandon) {
+        await vi.advanceTimersByTimeAsync(40)
+        transport.scrubTime(0.65)
+        await vi.advanceTimersByTimeAsync(40)
+        transport.scrubTime(0.7)
+        await vi.advanceTimersByTimeAsync(30)
+        expect(timeSignal?.aborted).toBe(true)
+        expect(transport.pending()).toBe(false)
+      }
+      precedingCommit.resolve()
+      await vi.waitFor(() => expect(transport.pending()).toBe(false))
+      expect(transport.picture()?.image).toBe(native)
+      native.dispatchEvent(new Event('seeked'))
+      expect(transport.picture()?.image).toBe(native)
+      expect(transport.position()).toBe(0.7)
+      expect(native.currentTime).toBe(0.7)
+    } finally { if (abandon) vi.useRealTimers() }
+    transport.seekTime(0.6)
+    await vi.waitFor(() => expect(transport.position()).toBe(0.36))
+  }
   await transport.play()
   transport.setLoop(false)
   native.currentTime = 0.96
@@ -675,29 +740,43 @@ it.each([
   expect(timing.textContent).toBe('0:00 / 1:05')
 })
 
-it('scrubs locally and resolves only the latest exact picture after a burst', async () => {
+it('replaces a superseded scrub without waiting for its obsolete picture', async () => {
   vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {})
   vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:final')
   vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
   const first = deferred<RenditionResult>()
-  const request = vi.fn<VideoInspection['request']>().mockReturnValueOnce(first.promise).mockResolvedValue({
-    available: true, bytes: new ArrayBuffer(1), mime: 'image/png', fingerprint: 'last', kind: 'frame', frameIndex: 7, frameTime: 0.28,
-  })
+  const last = deferred<RenditionResult>()
+  const request = vi.fn<VideoInspection['request']>().mockReturnValueOnce(first.promise).mockReturnValueOnce(last.promise)
   const { root } = mount({ index: 0, count: 1, duration: 2, canSelectFrame: true, request,
     select: async () => { throw new Error('No second video') } })
   const slider = root.querySelector<HTMLElement>('[aria-label="Video position"]')!
   const advance = () => slider.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageUp', bubbles: true }))
-  advance()
-  await vi.waitFor(() => expect(request).toHaveBeenCalledOnce())
-  advance()
-  advance()
-  expect(root.querySelector('video')!.currentTime).toBeCloseTo(0.3)
-  expect(request).toHaveBeenCalledOnce()
-  first.resolve({ available: true, bytes: new ArrayBuffer(1), mime: 'image/png', fingerprint: 'old', kind: 'frame', frameIndex: 2, frameTime: 0.08 })
-  await vi.waitFor(() => expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toBe('frame 8'))
-  expect(request.mock.calls.map(([, options]) => options.frame)).toEqual(['0.1s', '0.3s'])
-  expect(URL.createObjectURL).toHaveBeenCalledOnce()
-  expect(root.querySelector('video')!.currentTime).toBe(0.28)
+  vi.useFakeTimers()
+  try {
+    advance()
+    await vi.advanceTimersByTimeAsync(40)
+    expect(request).toHaveBeenCalledOnce()
+    const signal = request.mock.calls[0]![1].signal!
+    await vi.advanceTimersByTimeAsync(10)
+    advance()
+    advance()
+    expect(root.querySelector('video')!.currentTime).toBeCloseTo(0.3)
+    await vi.advanceTimersByTimeAsync(109)
+    expect(request).toHaveBeenCalledOnce()
+    expect(signal.aborted).toBe(false)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(signal.aborted).toBe(true)
+    expect(request.mock.calls.map(([, options]) => options.frame)).toEqual(['0.1s', '0.3s'])
+    first.resolve({ available: true, bytes: new ArrayBuffer(1), mime: 'image/png', fingerprint: 'old', kind: 'frame', frameIndex: 2, frameTime: 0.08 })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(URL.createObjectURL).not.toHaveBeenCalled()
+    expect(root.querySelector('video')!.currentTime).toBeCloseTo(0.3)
+    last.resolve({ available: true, bytes: new ArrayBuffer(1), mime: 'image/png', fingerprint: 'last', kind: 'frame', frameIndex: 7, frameTime: 0.28 })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toBe('frame 8')
+    expect(URL.createObjectURL).toHaveBeenCalledOnce()
+    expect(root.querySelector('video')!.currentTime).toBe(0.28)
+  } finally { vi.useRealTimers() }
 })
 
 it('holds the edited picture through a seek and applies rapid steps to the requested frame', async () => {
@@ -708,7 +787,7 @@ it('holds the edited picture through a seek and applies rapid steps to the reque
     available: true, bytes: new ArrayBuffer(1), mime: 'image/png', fingerprint: 'picture', kind: 'frame', frameIndex, frameTime: frameIndex / 30,
   })
   const request = vi.fn<VideoInspection['request']>().mockResolvedValueOnce(picture(0)).mockReturnValueOnce(seek.promise)
-    .mockImplementation(async (_, { frame }) => picture(Number(frame)))
+    .mockImplementation(async (_, { frame = 0 }) => picture(typeof frame === 'number' ? frame : Math.floor(Number.parseFloat(frame) * 30)))
   const inspection = { index: 0, count: 1, duration: 2, canSelectFrame: true, request,
     select: async () => { throw new Error('No second video') } }
   const { root, setMedia } = mount(inspection)
@@ -718,14 +797,15 @@ it('holds the edited picture through a seek and applies rapid steps to the reque
   await vi.waitFor(() => expect(shown()).toBe('blob:first'))
   root.querySelector('[aria-label="Video position"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageUp', bubbles: true }))
   await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(2))
+  root.querySelector('[aria-label="Video position"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageUp', bubbles: true }))
   const next = root.querySelector<HTMLButtonElement>('[aria-label="Next frame"]')!
   next.click(); next.click()
   expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toBe('frame +2...')
   expect(shown()).toBe('blob:first')
   expect(root.querySelector('[role="status"]')?.textContent).toBe('Loading video...')
   seek.resolve(picture(3))
-  await vi.waitFor(() => expect(shown()).toBe('blob:next'))
-  expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toBe('frame 6')
+  await vi.waitFor(() => expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toBe('frame 9'))
+  expect(shown()).toBe('blob:next')
   expect(root.querySelector('[role="status"]')).toBeNull()
 })
 
