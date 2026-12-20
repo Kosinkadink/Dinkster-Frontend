@@ -98,6 +98,7 @@ import { CanvasSemanticNavigator, buildCanvasSemanticItems, type CanvasSemanticI
 import { AudioRecordSpace, CAMERA_ANGLE_PARTS, CameraAngleSpace, createAudioRecorders, CurveSpace, editorSpaceItems, latestCurveHistogram, NodeEditorSpaceOverlay, SaveTargetSpace, WebcamSpace, wiredEditorSummaries, type EditorSpaceItem, type EditorWires } from "./InNodeEditorSpaces.js"
 import { Load3dSpace } from "./InNodeLoad3dSpace.js"
 import { ImageCompareSpace } from "./InNodeImageCompareSpace.js"
+import { TemporaryWireViewer, type TemporaryWireTarget } from "./TemporaryWireViewer.js"
 import { videoFramesEdit } from "./video-frames.js"
 import { openVideoFramesPicture, VideoFramesSpace } from "./InNodeVideoFrames.js"
 import { createImageCompareFrames } from "./image-compare-frames.js"
@@ -2213,6 +2214,37 @@ export function CanvasHost(props: {
    */
   let linkMenuOpenedAt = 0;
   const LINK_MENU_DISMISS_GRACE_MS = 350;
+  const wireViewersEnabled = import.meta.env.DEV && import.meta.env['VITE_WIRE_VIEWERS'] === '1';
+  const [wireComparisonA, setWireComparisonA] = createSolidSignal<TemporaryWireTarget>();
+  const [wireViewer, setWireViewer] = createSolidSignal<{ a: TemporaryWireTarget; b?: TemporaryWireTarget }>();
+  const wireTarget = (menu: NonNullable<ReturnType<typeof linkDoubleClickMenu>>): TemporaryWireTarget | undefined => {
+    const tab = activeTab();
+    const scene = canvasRenderer?.getScene();
+    if (!scene) return;
+    const link = scene.links.find(link => link.id === menu.context.linkId);
+    if (!tab || !link || link.to.kind !== 'port') return;
+    const node = scene.nodes.find(node => node.id === (link.to as { node: string }).node);
+    if (!node) return;
+    const revision = tab.store.revision;
+    const execution = props.app.executionForTab(tab);
+    const backend = props.app.backendForTab(tab).connection;
+    const principal = backend.principalGeneration.get();
+    return {
+      tab,
+      at: { ...sceneNodeTarget(scene, node, viewInstancePath(tab)), inputId: link.to.port },
+      label: `${node.layout.title} / ${link.to.port}`,
+      valid: () => menu.valid() && tab.store.revision === revision &&
+        props.app.executionForTab(tab)?.key === execution?.key &&
+        props.app.executionForTab(tab)?.status === execution?.status && props.app.backendForTab(tab).connection === backend &&
+        backend.principalGeneration.get() === principal,
+    };
+  };
+  createEffect(() => {
+    docTick(); executions(); backendsTick(); activeTab();
+    const viewer = wireViewer();
+    if (viewer && (!viewer.a.valid() || viewer.b && !viewer.b.valid())) setWireViewer(undefined);
+    if (wireComparisonA() && !wireComparisonA()!.valid()) setWireComparisonA(undefined);
+  });
   const [recentNodeTypes, setRecentNodeTypes] = createSolidSignal<
     readonly string[]
   >([]);
@@ -17190,6 +17222,25 @@ export function CanvasHost(props: {
                   (registry() ?? keptRegistry())?.typeDisplayNames,
                 )}
               </div>
+              <Show when={wireViewersEnabled && wireTarget(linkMenu)} keyed>
+                {_target => <>
+                  <ProductButton variant="ghost" size="compact" onClick={() => {
+                    const target = wireTarget(linkMenu);
+                    if (!target?.valid()) return;
+                    setLinkDoubleClickMenu(undefined);
+                    setWireViewer({ a: target });
+                  }}>{message('wireViewer.open')}</ProductButton>
+                  <Show when={wireComparisonA()?.valid()}>
+                    <ProductButton variant="ghost" size="compact" onClick={() => {
+                      const target = wireTarget(linkMenu);
+                      if (!target?.valid()) return;
+                      setLinkDoubleClickMenu(undefined);
+                      setWireViewer({ a: wireComparisonA()!, b: target });
+                      setWireComparisonA(undefined);
+                    }}>{message('wireViewer.compare')}</ProductButton>
+                  </Show>
+                </>}
+              </Show>
               <ProductButton
                 icon={Plus}
                 variant="ghost"
@@ -17221,6 +17272,12 @@ export function CanvasHost(props: {
         )}
       </Show>
 
+      <Show when={wireViewer()} keyed>
+        {viewer => <TemporaryWireViewer app={props.app} {...viewer} close={() => setWireViewer(undefined)} compare={() => {
+          setWireComparisonA(viewer.a);
+          setWireViewer(undefined);
+        }} />}
+      </Show>
       <Show when={tidy()} keyed>
         {(preview) => <TidySpacing preview={preview} close={() => setTidy(undefined)} />}
       </Show>

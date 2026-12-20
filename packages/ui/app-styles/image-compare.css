@@ -6,3 +6,7 @@
 .app-image-controls button:disabled { opacity: var(--dinkster-interaction-disabled-opacity); cursor: default; }
 .app-image-controls { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; padding: 8px; }
 .image-preview-refusal { padding: 8px; white-space: normal; overflow-wrap: anywhere; color: var(--dinkster-warning-foreground); background: var(--dinkster-surface-inset); }
+.temporary-wire-label { padding-block: 8px; color: var(--dinkster-text-secondary); overflow-wrap: anywhere; }
+.temporary-wire-value { padding: 16px; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--dinkster-surface-inset); }
+.temporary-wire-picture { width: 100%; }
+.temporary-wire-picture .dinkster-canvas-editor-picture { width: 100%; height: 360px; aspect-ratio: auto; }
