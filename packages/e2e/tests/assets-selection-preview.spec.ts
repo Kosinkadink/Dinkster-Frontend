@@ -1,7 +1,7 @@
 import { expect, test } from '../visual.js'
 import { mockProjectPacks, waitForWorkspaceReady } from './fixtures.js'
 
-test('selected media stays paused and releases playback when leaving the Assets summary', async ({ page }, testInfo) => {
+test('Assets preview keeps its resized height across media, pending requests, failures and reload without autoplay', async ({ page }, testInfo) => {
   const tone = Buffer.alloc(44 + 8000 * 3 * 2)
   tone.write('RIFF'); tone.writeUInt32LE(tone.length - 8, 4); tone.write('WAVEfmt ', 8)
   tone.writeUInt32LE(16, 16); tone.writeUInt16LE(1, 20); tone.writeUInt16LE(1, 22)
@@ -16,8 +16,26 @@ test('selected media stays paused and releases playback when leaving the Assets 
     schemaVersion: 1, epoch: 1, dinkster: { version: 'assets-preview', schemaWire: 2 }, nodes: {},
   } }))
   await page.route('/api/mounts/locations*', (route) => route.fulfill({ json: { locations: [] } }))
+  await page.route(/\/api\/mounts(?:\?|$)/, (route) => route.fulfill({ json: {
+    mounts: [{ id: 'input', name: 'Studio', mode: 'read', state: 'ready' },
+      { id: 'output', name: 'Outputs', mode: 'readwrite', state: 'ready' }],
+    outputMount: 'output', mountChangesAllowed: false,
+  } }))
+  await page.route(/\/api\/mounts\/(?:[^/]+\/)?entries(?:\?|$)/, (route) => route.fulfill({ json: { entries: [
+    { name: 'landscape.png', mediaType: 'image/png' },
+    { name: 'motion.mp4', mediaType: 'video/mp4' },
+    { name: 'sound.wav', mediaType: 'audio/wav' },
+    { name: 'notes.txt', mediaType: 'text/plain' },
+    { name: 'missing.png', mediaType: 'image/png' },
+  ].map((item, index) => ({ ...item, virtualPath: `mounts/input/${item.name}`,
+    digest: `blake3:${'abcde'[index]!.repeat(64)}`, size: 42000 })) } }))
   let unavailableAudio = false
-  await page.route(/\/api\/assets\//, (route) => {
+  let holdAudio = false
+  let releaseAudio!: () => void
+  let requestedAudio!: () => void
+  const audioRequested = new Promise<void>((resolve) => { requestedAudio = resolve })
+  const audioGate = new Promise<void>((resolve) => { releaseAudio = resolve })
+  await page.route(/\/api\/assets\//, async (route) => {
     const url = new URL(route.request().url())
     if (url.pathname.includes('e'.repeat(64))) return route.fulfill({ status: 404 })
     if (unavailableAudio && url.pathname.includes('c'.repeat(64))) return route.fulfill({ status: 404 })
@@ -31,41 +49,54 @@ test('selected media stays paused and releases playback when leaving the Assets 
     const original = !url.pathname.endsWith('/thumbnail') && !url.pathname.endsWith('/video')
     const video = url.pathname.includes('b'.repeat(64))
     const audio = url.pathname.includes('c'.repeat(64))
-    if (original && audio) return route.fulfill({ contentType: 'audio/wav', body: tone })
+    if (original && audio) {
+      if (holdAudio) { requestedAudio(); await audioGate }
+      return route.fulfill({ contentType: 'audio/wav', body: tone })
+    }
+    if (original && url.pathname.includes('d'.repeat(64))) return route.fulfill({ contentType: 'text/plain', body: 'Studio notes\nA second line\n' })
     return route.fulfill({
       contentType: original && video ? 'video/mp4' : 'image/png',
-      path: new URL(`../fixtures/media-overlay/${original && video ? 'supported-audio-video.mp4' : 'with_metadata.png'}`, import.meta.url).pathname,
+      path: new URL(`../fixtures/media-overlay/${original && video ? 'supported-audio-video.mp4' : 'visible-2s.png'}`, import.meta.url).pathname,
     })
   })
   await page.goto('/?dinksterTheme=dark')
   await waitForWorkspaceReady(page, 0)
   await page.evaluate(() => {
     const connection = window.__dinksterTest!.app.backends.get()[0]!.connection
-    const mounts = [{ id: 'input', name: 'Studio', mode: 'read', state: 'ready' },
-      { id: 'output', name: 'Outputs', mode: 'readwrite', state: 'ready' }]
     Object.assign(connection, {
-      fetchMountSettings: async () => ({ mounts, outputMount: 'output', mountChangesAllowed: false }),
       onLibraryChanged: (listener: (kinds: readonly string[]) => void) => {
         const refresh = () => listener(['observation'])
         document.addEventListener('preview-refresh', refresh)
         return () => document.removeEventListener('preview-refresh', refresh)
       },
-      listMountEntries: async () => ({ entries: [
-        { name: 'landscape.png', mediaType: 'image/png' },
-        { name: 'motion.mp4', mediaType: 'video/mp4' },
-        { name: 'sound.wav', mediaType: 'audio/wav' },
-        { name: 'notes.txt', mediaType: 'text/plain' },
-        { name: 'missing.png', mediaType: 'image/png' },
-      ].map((item, index) => ({ ...item, virtualPath: `mounts/input/${item.name}`,
-        digest: `blake3:${'abcde'[index]!.repeat(64)}`, size: 42000 })) }),
     })
   })
   await page.getByTestId('assets-toggle').click()
   const panel = page.getByTestId('assets-overlay')
   const summary = panel.getByTestId('asset-selection-summary')
+  const area = panel.locator('.asset-selection-area')
+  const splitter = panel.getByTestId('asset-selection-resize')
   await panel.getByRole('option', { name: /motion\.mp4/ }).click()
   await expect(summary).toContainText('motion.mp4')
   await expect(summary.locator('.video-preview-picture canvas')).toBeVisible()
+  await expect(splitter).toBeVisible()
+  const initialHeight = (await area.boundingBox())!.height
+  await page.screenshot({ path: testInfo.outputPath('default-dark.png') })
+  const grip = (await splitter.boundingBox())!
+  await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2 - 90, { steps: 5 })
+  await page.mouse.up()
+  const chosenHeight = initialHeight + 90
+  const expectHeight = () => expect.poll(async () => (await area.boundingBox())!.height).toBe(chosenHeight)
+  await expectHeight()
+  // Observe every layout change, including those between two awaited states.
+  await area.evaluate((element) => {
+    const heights: number[] = []
+    const observer = new ResizeObserver(() => heights.push(element.getBoundingClientRect().height))
+    observer.observe(element)
+    Object.assign(window, { previewHeights: heights, previewObserver: observer })
+  })
   await expect(summary.getByRole('button', { name: 'Play video', exact: true })).toBeVisible()
   await expect(summary.locator('video')).toHaveCount(0)
   const position = summary.getByRole('slider', { name: 'Video position', exact: true })
@@ -81,8 +112,22 @@ test('selected media stays paused and releases playback when leaving the Assets 
   await summary.getByRole('button', { name: 'Play video', exact: true }).click()
   await expect.poll(() => summary.locator('video').evaluate((video: HTMLVideoElement) => !video.paused && video.currentTime > 0)).toBe(true)
   const oldVideo = await summary.locator('video').elementHandle()
+  holdAudio = true
   await panel.getByRole('option', { name: /sound\.wav/ }).click()
+  await audioRequested
   await expect.poll(() => oldVideo!.evaluate((video: HTMLVideoElement) => video.paused)).toBe(true)
+  await expect(summary).toContainText('Loading audio')
+  await expectHeight()
+  await page.screenshot({ path: testInfo.outputPath('loading-dark.png') })
+  for (const name of [/motion\.mp4/, /landscape\.png/, /sound\.wav/, /landscape\.png/]) {
+    await panel.getByRole('option', { name }).click()
+    await expectHeight()
+  }
+  holdAudio = false
+  releaseAudio()
+  await expect(summary.locator('img.asset-preview')).toBeVisible()
+  await expect(summary.locator('audio, video')).toHaveCount(0)
+  await panel.getByRole('option', { name: /sound\.wav/ }).click()
   const audio = summary.locator('audio')
   await expect.poll(() => audio.evaluate((audio: HTMLAudioElement) => audio.readyState >= 1 && audio.paused && audio.currentTime === 0)).toBe(true)
   await expect(summary.locator('.dinkster-audio-waveform')).not.toHaveAttribute('data-empty')
@@ -101,6 +146,14 @@ test('selected media stays paused and releases playback when leaving the Assets 
   await panel.getByRole('option', { name: /notes\.txt/ }).click()
   await expect(summary.locator('img, video, audio')).toHaveCount(0)
   await expect(summary.getByText('notes.txt', { exact: true })).toBeVisible()
+  await expectHeight()
+  await page.screenshot({ path: testInfo.outputPath('non-media-dark.png') })
+  const heights = await page.evaluate(() => {
+    const state = window as unknown as { previewHeights: number[]; previewObserver: ResizeObserver }
+    state.previewObserver.disconnect()
+    return state.previewHeights
+  })
+  expect([...new Set(heights)]).toEqual([chosenHeight])
   await panel.getByRole('option', { name: /motion\.mp4/ }).click()
   await summary.getByRole('button', { name: 'Play video', exact: true }).click()
   await expect.poll(() => summary.locator('video').evaluate((video: HTMLVideoElement) => !video.paused)).toBe(true)
@@ -123,6 +176,7 @@ test('selected media stays paused and releases playback when leaving the Assets 
     await expect(summary.locator('video')).toHaveCount(0)
   }
   await page.setViewportSize({ width: 900, height: 650 })
+  await expect.poll(async () => (await area.boundingBox())!.height).toBeLessThan(chosenHeight)
   await page.screenshot({ path: testInfo.outputPath('video-narrow-dark.png') })
   await expect(panel.getByRole('listbox')).toBeVisible()
   const bounds = await panel.boundingBox()
@@ -136,9 +190,29 @@ test('selected media stays paused and releases playback when leaving the Assets 
   await expect(summary.locator('details')).toHaveAttribute('open', '')
   await expect(summary.locator('details')).toContainText('MP4 video')
   await expect(summary.locator('details')).toContainText('mounts/input/motion.mp4')
+  await page.screenshot({ path: testInfo.outputPath('details-dark.png') })
   unavailableAudio = true
   await panel.getByRole('option', { name: /sound\.wav/ }).click()
   await expect(summary.getByText('Audio unavailable', { exact: true })).toBeVisible()
   await expect(summary.locator('audio')).toHaveCount(0)
   await page.screenshot({ path: testInfo.outputPath('audio-unavailable-dark.png') })
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await expectHeight()
+  await page.reload()
+  await waitForWorkspaceReady(page, 0)
+  if (!await panel.isVisible()) await page.getByTestId('assets-toggle').click()
+  await panel.getByRole('option', { name: /landscape\.png/ }).click()
+  await expect(summary.locator('img.asset-preview')).toBeVisible()
+  await expectHeight()
+  await page.screenshot({ path: testInfo.outputPath('reloaded-dark.png') })
+  await splitter.focus()
+  await page.keyboard.press('ArrowDown')
+  await expect.poll(async () => (await area.boundingBox())!.height).toBe(chosenHeight - 16)
+  await page.setViewportSize({ width: 900, height: 400 })
+  await expect.poll(async () => (await area.boundingBox())!.height).toBeLessThan(180)
+  await splitter.focus()
+  await page.keyboard.press('Home')
+  await page.screenshot({ path: testInfo.outputPath('cramped-dark.png') })
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await expect.poll(async () => (await area.boundingBox())!.height).toBe(chosenHeight - 16)
 })
