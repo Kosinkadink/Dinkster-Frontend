@@ -438,6 +438,8 @@ export function CollectionPanel(props: {
   let loadedScope = ''
   let loadedOwner: object | undefined
   let controller: AbortController | undefined
+  let readingScope: { owner: object; key: string } | undefined
+  let refreshPending = false
   // One-shot: armed until a fresh page in the navigated folder contains
   // the initial row. A non-recursive root page cannot contain a nested
   // current asset, so folder navigation must not disarm it prematurely.
@@ -455,15 +457,11 @@ export function CollectionPanel(props: {
   const runPage = (append: boolean, delay = 0): void => {
     const src = source()
     if (!src) return
-    const gen = ++generation
-    controller?.abort()
-    controller = new AbortController()
     const cur = append ? cursor() : undefined
     const req = {
       query: query().trim(),
       limit: props.pageSize ?? PAGE_SIZE,
       filters: { ...filters(), ...props.hostFilters },
-      signal: controller.signal,
       ...(props.recursive !== undefined ? { recursive: props.recursive } : {}),
       ...(props.sort !== undefined ? { sort: props.sort } : {}),
       ...(src.folders === true && folder() !== '' ? { folder: folder() } : {}),
@@ -471,6 +469,16 @@ export function CollectionPanel(props: {
     }
     const identity = src.readIdentity?.() ?? { owner: src, key: '' }
     const scope = JSON.stringify(['collection', identity.key, src.id, req.query, Object.entries(req.filters).sort(), req.folder, req.recursive, req.sort, req.limit])
+    if (!append && readingScope?.owner === identity.owner && readingScope.key === scope) {
+      refreshPending = true
+      return
+    }
+    const gen = ++generation
+    controller?.abort()
+    controller = new AbortController()
+    const controllerSignal = controller.signal
+    readingScope = { owner: identity.owner, key: scope }
+    refreshPending = false
     const changed = scope !== loadedScope || identity.owner !== loadedOwner
     const previous = append ? untrack(items) : []
     let retainedItems: readonly CollectionEntry[] = []
@@ -485,11 +493,11 @@ export function CollectionPanel(props: {
     if (!append) setPageOwner(undefined)
     const reading = pageLoad.load(async () => {
       if (src.ready !== undefined) await src.ready
-      req.signal.throwIfAborted()
+      controllerSignal.throwIfAborted()
       return requestWithDeadline(async (signal) => {
-        const request = { ...req, signal: AbortSignal.any([req.signal, signal]),
+        const request = { ...req, signal: AbortSignal.any([controllerSignal, signal]),
           onPage: (page: CollectionPage) => queueMicrotask(() => {
-            if (gen !== generation || request.signal?.aborted || loadedScope !== scope || loadedOwner !== identity.owner) return
+            if (gen !== generation || refreshPending || request.signal?.aborted || loadedScope !== scope || loadedOwner !== identity.owner) return
             batch(() => {
               setItems([...new Map([...retainedItems, ...page.items].map((entry) => [entry.id, entry])).values()])
               setTotal(undefined)
@@ -525,6 +533,10 @@ export function CollectionPanel(props: {
     retainedItems = untrack(items)
     void reading.then(() => {
         if (gen !== generation) return // a newer query/source superseded us
+        // Finish an unsettled read instead of restarting it for every event.
+        // Its answer is not current when another refresh arrived meanwhile.
+        readingScope = undefined
+        if (refreshPending) { untrack(() => runPage(false)); return }
         if (pageLoad.error()) throw pageLoad.error()
         const page = pageLoad.value()!
         loadedScope = scope
@@ -561,6 +573,8 @@ export function CollectionPanel(props: {
       })
       .catch((reason: unknown) => {
         if (gen !== generation) return // superseded (incl. our own abort)
+        readingScope = undefined
+        if (refreshPending) { untrack(() => runPage(false)); return }
         if (scope !== loadedScope) {
           setItems([])
           setTotal(undefined)
