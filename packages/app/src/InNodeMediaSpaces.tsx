@@ -39,7 +39,7 @@ const number = (value: Json | undefined) => typeof value === 'number' && Number.
 const RECTANGLE = ['x', 'y', 'width', 'height'] as const
 const EDGES = ['left', 'top', 'right', 'bottom'] as const
 
-function createEditorVideo(props: MediaSpaceProps, range?: () => { start: number; end: number; unit?: 'seconds' | 'frames' },
+export function createEditorVideo(props: Pick<MediaSpaceProps, 'source' | 'playback'>, range?: () => { start: number; end: number; unit?: 'seconds' | 'frames' },
   previewRange?: () => { start: number; end: number } | undefined) {
   const source = createMemo<VideoTransportSource | undefined>(() => {
     const incoming = props.source

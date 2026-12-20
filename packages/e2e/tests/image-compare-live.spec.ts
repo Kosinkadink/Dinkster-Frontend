@@ -249,3 +249,201 @@ test('compares real completed image batches in the node with independent keyboar
   await expect(editor.getByRole('button', { name: /^image a frame/ })).toBeVisible()
   await capture('compare-single')
 })
+
+for (const kind of ['images', 'masks', 'overlay', 'videos', 'reference', 'audio'])
+  test(`adaptive ${kind}`, async ({ page }, info) => {
+    await page.goto('/')
+    await waitForWorkspaceReady(page)
+    await page.evaluate(async (kind) => {
+      const app = window.__dinksterTest!.app
+      const nodes: Record<string, unknown> = { compare: { id: 'compare', type: 'dinkster.image.image_compare', values: {} } }
+      const links: Record<string, unknown> = {}
+      function link(from: string, port: string, node: string, input: string) {
+        const id = `l${Object.keys(links).length}`
+        links[id] = { id, from: { node: from, port }, to: { node, port: input } }
+      }
+      for (const id of ['a', 'b']) {
+        const first = id === 'a'
+        if (kind === 'videos' || kind === 'reference') {
+          nodes[id] = {
+            id,
+            type: 'dinkster.image.empty_image',
+            values: { width: 96, height: 64, color: first ? 0x277acf : 0xedaa42, batch_size: 1 },
+          }
+          if (!first && kind === 'reference') link(id, 'IMAGE', 'compare', 'image_b')
+          else {
+            nodes[id + 'end'] = {
+              id: id + 'end',
+              type: 'dinkster.image.empty_image',
+              values: { width: 96, height: 64, color: first ? 0xff0000 : 0x00ff00, batch_size: 3 },
+            }
+            nodes[id + 'batch'] = {
+              id: id + 'batch',
+              type: 'dinkster.image.batch',
+              values: {},
+              dynamic: { items: { members: ['item0', 'item1'], seq: 2 } },
+            }
+            link(id, 'IMAGE', id + 'batch', 'items.item0')
+            link(id + 'end', 'IMAGE', id + 'batch', 'items.item1')
+            nodes[id + 'v'] = { id: id + 'v', type: 'dinkster.video.create_video', values: { fps: first ? 2 : 3 } }
+            link(id + 'batch', 'batch', id + 'v', 'images')
+            link(id + 'v', 'video', 'compare', 'image_' + id)
+          }
+          continue
+        }
+        const audio = kind === 'audio'
+        let body: Blob
+        if (audio) {
+          const bytes = new ArrayBuffer(44 + 48000 * 6),
+            view = new DataView(bytes)
+          for (const [offset, text] of [
+            [0, 'RIFF'],
+            [8, 'WAVEfmt '],
+            [36, 'data'],
+          ] as const)
+            new Uint8Array(bytes, offset, text.length).set(new TextEncoder().encode(text))
+          for (const [offset, value] of [
+            [4, bytes.byteLength - 8],
+            [16, 16],
+            [24, 48000],
+            [28, 96000],
+            [40, bytes.byteLength - 44],
+          ] as const)
+            view.setUint32(offset, value, true)
+          for (const [offset, value] of [
+            [20, 1],
+            [22, 1],
+            [32, 2],
+            [34, 16],
+          ] as const)
+            view.setUint16(offset, value, true)
+          for (let i = 0; i < 144000; i++)
+            view.setInt16(44 + 2 * i, 22000 * Math.sin(i / 32) * Math.sin(i / (first ? 7000 : 6000)), true)
+          body = new Blob([bytes], { type: 'audio/wav' })
+        } else {
+          const canvas = document.createElement('canvas')
+          canvas.width = 320
+          canvas.height = 220
+          const ctx = canvas.getContext('2d')!
+          ctx.fillStyle = first ? '#e9694e' : '#3078bc'
+          ctx.beginPath()
+          ctx.arc(first ? 120 : 200, 110, 98, 0, 2 * Math.PI)
+          ctx.fill()
+          body = await new Promise<Blob>((resolve) => canvas.toBlob((blob) => resolve(blob!)))
+        }
+        const query = new URLSearchParams({
+          scope: 'local',
+          kind: audio ? 'media/audio' : 'media/image',
+          name: id + (audio ? '.wav' : '.png'),
+          project: 'default',
+        })
+        const res = await fetch(`/api/assets/media?${query}`, {
+          method: 'POST',
+          headers: { 'Content-Type': body.type },
+          body,
+        })
+        if (!res.ok) throw Error(await res.text())
+        const asset = (await res.json()).asset
+        nodes[id] = {
+          id,
+          type: audio ? 'dinkster.audio.load_audio' : 'dinkster.image.load_image',
+          values: audio ? { audio: asset } : { image: asset },
+        }
+        link(
+          id,
+          audio ? 'AUDIO' : kind === 'masks' || (kind === 'overlay' && first) ? 'mask' : 'images',
+          'compare',
+          'image_' + id,
+        )
+      }
+      const diagnostics = await app.openDocument(
+        {
+          format: 'dinkster-workflow',
+          formatVersion: 1,
+          lineage: `compare-${kind}`,
+          root: 'g0',
+          graphs: { g0: { id: 'g0', name: 'Compare', nodes, links, nets: {}, reroutes: {}, nextOrdinal: 12 } },
+          view: {
+            graphs: {
+              g0: {
+                nodes: Object.fromEntries(
+                  Object.keys(nodes).map((id, i) => [
+                    id,
+                    { position: { x: id === 'compare' ? 140 : -1000, y: id === 'compare' ? 80 : 300 * i } },
+                  ]),
+                ),
+              },
+            },
+          },
+        } as never,
+        'Compare',
+      )
+      if (diagnostics.length) throw Error(JSON.stringify(diagnostics))
+      window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
+      await app.queueSelection(app.activeTab()!, ['compare'])
+    }, kind)
+    const editor = page.locator('.node-editor-space-overlay[data-node-id="compare"][data-value-key="comparison"]')
+    await expect(page.getByTestId('execution-row').first().locator('.execution-status')).toHaveText('Completed', {
+      timeout: 30000,
+    })
+    const capture = async (name: string) => {
+      await editor.screenshot({ path: info.outputPath(`${kind}-${name}.png`) })
+    }
+    const choose = async (label: string, text: string) => {
+      await editor.getByRole('button', { name: new RegExp('^' + label) }).click()
+      await page.getByRole('option', { name: text, exact: true }).click()
+      await expect(editor).toContainText(text)
+      await capture(text)
+    }
+    if (kind === 'audio') {
+      await editor.getByRole('button', { name: 'Play audio' }).click()
+      await capture('A')
+      await choose('Listen', 'B')
+      await choose('Listen', 'A minus B')
+      await expect(editor.getByRole('button', { name: 'Pause audio' })).toBeVisible()
+    } else {
+      await expect(editor.locator('canvas.node-image-compare')).toHaveAttribute('data-images', '2')
+      await capture('wipe')
+      if (kind === 'masks') for (const label of ['Overlap', 'A only', 'B only']) await choose('View', label)
+      if (kind === 'overlay') await choose('View', 'Mask over image')
+      if (kind === 'images') {
+        await choose('View', 'Side by side')
+        await editor.getByRole('button', { name: /^Zoom/ }).click()
+        await page.keyboard.press('ControlOrMeta+A')
+        await page.keyboard.type('200')
+        await page.keyboard.press('Enter')
+        const canvas = editor.locator('canvas.node-image-compare')
+        const before = await canvas.evaluate((el) => (el as HTMLCanvasElement).toDataURL())
+        await canvas.hover()
+        await page.mouse.down()
+        await page.mouse.move((await canvas.boundingBox())!.x + 55, (await canvas.boundingBox())!.y + 60, { steps: 4 })
+        await page.mouse.up()
+        expect(await canvas.evaluate((el) => (el as HTMLCanvasElement).toDataURL())).not.toBe(before)
+        await capture('pan')
+        await choose('View', 'Blink')
+      }
+      if (kind === 'videos' || kind === 'reference') {
+        await editor.getByRole('button', { name: /^Time/ }).click()
+        await page.keyboard.press('ControlOrMeta+A')
+        await page.keyboard.type('0.5')
+        await page.keyboard.press('Enter')
+        const colors = () =>
+          editor.locator('canvas.node-image-compare').evaluate((el) => {
+            const canvas = el as HTMLCanvasElement
+            return [0.25, 0.75].map((x) =>
+              [...canvas.getContext('2d')!.getImageData(canvas.width * x, canvas.height / 2, 1, 1).data].slice(0, 3),
+            )
+          })
+        await expect.poll(colors).toEqual([[255, 0, 0], kind === 'videos' ? [0, 255, 0] : [237, 170, 66]])
+        await capture('time')
+        await choose('Align by', 'Frame index')
+        await expect.poll(colors).toEqual([
+          [39, 122, 207],
+          [237, 170, 66],
+        ])
+      }
+    }
+    expect(
+      await page.evaluate(() => window.__dinksterTest!.app.executionsForTab(window.__dinksterTest!.app.activeTab()!).length),
+    ).toBe(1)
+  })

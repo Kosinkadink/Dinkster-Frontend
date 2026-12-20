@@ -715,10 +715,10 @@ describe('Shared asset selection', () => {
 })
 
 describe('Options of the shared card, row and control bar', () => {
-  const picture = (name: string, kind: string, size: number) => assetEntryOf({ id: name, name, kind, size, digest: `blake3:${'b'.repeat(64)}`,
+  const picture = (name: string, kind: string, size: number, modifiedAt = 1700000000) => assetEntryOf({ id: name, name, kind, size, modifiedAt, digest: `blake3:${'b'.repeat(64)}`,
     virtualPath: `mounts/output/${name}`, rawRef: { digest: `blake3:${'b'.repeat(64)}`, virtualPath: `mounts/output/${name}` }, source: { id: 'mount:output', label: 'output' } })
 
-  it('retires successful and refused previews when principal authority or connection changes', async () => {
+  it('shares content previews across file aliases and retires them when principal authority or connection changes', async () => {
     vi.useFakeTimers()
     let permitted = true
     const fetch = vi.fn(async () => permitted
@@ -729,10 +729,11 @@ describe('Options of the shared card, row and control bar', () => {
     const principal = createCoreSignal(0)
     const [authority, setAuthority] = createSignal(principal)
     const entry = picture('protected.png', 'media/image', 10)
+    const alias = picture('copy.png', 'media/image', 10, 1700000001)
     const root = document.createElement('div'); document.body.append(root)
     const dispose = render(() => <>
       <AssetCard entry={entry} assetUrl={() => '/protected'} principal={authority()} />
-      <AssetRow entry={entry} assetUrl={() => '/protected'} principal={authority()} />
+      <AssetRow entry={alias} assetUrl={() => '/protected'} principal={authority()} />
     </>, root)
     try {
       await vi.advanceTimersByTimeAsync(0)

@@ -5,7 +5,14 @@ import type { TooltipContent, VisibleTooltip } from './tooltip-controller.js'
 import { visibleAnchor } from './anchor-visibility.js'
 import { ProductScrollbar } from './scroll.js'
 
-export function ProductTooltip(props: { readonly tip: VisibleTooltip; readonly label: string; readonly scrollable?: boolean }) {
+export function ProductTooltip(props: {
+  readonly tip: VisibleTooltip
+  readonly label: string
+  readonly scrollable?: boolean
+  readonly id?: string
+  /** Prefer above the help button. Below it, clear the value even when the row stacks. */
+  readonly settingRow?: HTMLElement
+}) {
   let element!: HTMLElement
   let content!: HTMLDivElement
   let readoutHeight: number | undefined
@@ -38,10 +45,13 @@ export function ProductTooltip(props: { readonly tip: VisibleTooltip; readonly l
     if (tip.fit !== undefined) readoutHeight ??= naturalHeight
     let available = bottomEdge - topEdge - 16
     let above = false
+    const rowBottom = props.settingRow?.getBoundingClientRect().bottom
     if (rect !== undefined && !beside) {
-      const belowSpace = bottomEdge - rect.bottom - 16
+      const belowSpace = bottomEdge - (rowBottom ?? rect.bottom) - 16
       const aboveSpace = rect.top - topEdge - 16
-      above = tip.element?.dataset['tooltipPlace'] === 'above' || (readoutHeight ?? naturalHeight) > belowSpace && aboveSpace > belowSpace
+      above = tip.element?.dataset['tooltipPlace'] === 'above' ||
+        (props.settingRow !== undefined && naturalHeight <= aboveSpace) ||
+        ((readoutHeight ?? naturalHeight) > belowSpace && aboveSpace > belowSpace)
       available = above ? aboveSpace : belowSpace
     }
     if (tip.fit !== undefined) {
@@ -90,7 +100,7 @@ export function ProductTooltip(props: { readonly tip: VisibleTooltip; readonly l
         top = rect.top + (rect.height - height) / 2
       } else {
         left = rect.left + (rect.width - width) / 2
-        top = above ? rect.top - height - 8 : rect.bottom + 8
+        top = above ? rect.top - height - 8 : (rowBottom ?? rect.bottom) + 8
       }
     } else if (tip.above !== undefined && top + height > window.innerHeight - 8 && tip.above - height >= 8) {
       // A painted target's tooltip that does not fit below opens above it,
@@ -132,7 +142,7 @@ export function ProductTooltip(props: { readonly tip: VisibleTooltip; readonly l
   })
   return (
     <aside ref={element} popover="manual" class="app-tooltip" aria-label={props.label} data-testid="app-tooltip" data-scrollable={props.scrollable ? '' : undefined}>
-      <div ref={content} role="tooltip" data-picture={displayed().picture ? '' : undefined} data-path={props.tip.element?.matches('.dinkster-path') ? '' : undefined}>
+      <div ref={content} id={props.id} role="tooltip" data-picture={displayed().picture ? '' : undefined} data-path={props.tip.element?.matches('.dinkster-path') ? '' : undefined}>
         <Show when={displayed().title}><div class="app-tooltip-title">
           {displayed().title}<Show when={displayed().shortcut}>{(keys) => <>{' '}<ProductShortcut keys={keys()} /></>}</Show>
         </div></Show>
