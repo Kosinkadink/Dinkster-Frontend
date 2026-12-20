@@ -104,14 +104,18 @@ export class RegionFold {
       const height = mix(closed.layout.height, node.layout.height)
       const y = mix(closed.y, node.y)
       const top = node.layout.headerHeight + node.frame.stripHeight
-      this.clipRect = { x: node.x, y: y + top, width, height: Math.max(0, height - top) }
+      const { wallWidth, footHeight } = canvasPaintTokens.region
+      this.clipRect = { x: node.x + wallWidth, y: y + top, width: Math.max(0, width - 2 * wallWidth),
+        height: Math.max(0, height - top - footHeight) }
       const pins = node.layout.pins.map(pin => {
+        if (pin.repeatControl) return { ...pin, x: pin.repeatControl === 'round' ? wallWidth : width - wallWidth }
         const end = closed.layout.pins.find(other => other.direction === pin.direction && other.portId === pin.portId)
-        const left = pin.repeatControl ? pin.repeatControl === 'round' : pin.direction === 'in'
-        const x = end?.x ?? (left ? 0 : closed.layout.width)
-        return { ...pin, y: mix(end?.y ?? closed.layout.headerHeight / 2, pin.y),
+        const x = end?.x ?? (pin.direction === 'in' ? 0 : closed.layout.width)
+        const pinY = mix(end?.y ?? closed.layout.headerHeight / 2, pin.y)
+        const inset = wallWidth * Math.min(1, Math.max(0, (pinY - node.layout.headerHeight) / (node.frame!.stripHeight || node.layout.headerHeight)))
+        return { ...pin, y: pinY,
           ...(pin.x === undefined ? {} : { x: mix(x, pin.x) }),
-          ...(pin.innerX === undefined ? {} : { innerX: mix(x, pin.innerX) }) }
+          ...(pin.innerX === undefined ? {} : { innerX: pin.direction === 'in' ? inset : width - inset }) }
       })
       const header = node.frame.header
       this.frame = { ...node, y, frame: { ...node.frame,

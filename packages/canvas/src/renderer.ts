@@ -4348,9 +4348,11 @@ export class CanvasRenderer {
       const node = this.nodeForPaint(sceneNode)
       ctx.save()
       const reveal = this.regionFold?.frame?.id === node.id ? this.regionFold.openness : 1
+      const bodyTop = node.layout.headerHeight + node.frame!.stripHeight
       ctx.font = `${t.fontSize}px ${t.fontFamily}`
       ctx.textBaseline = 'middle'
       for (const pin of node.layout.pins) {
+        if (reveal < 1 && pin.repeatControl && pin.y + t.pinRadius > node.layout.height) continue
         const x = node.x + (pin.x ?? (pin.direction === 'in' ? 0 : node.layout.width))
         const y = node.y + pin.y
         const count = pin.direction === 'in' && pin.portId === node.node.region?.countPort
@@ -4358,7 +4360,8 @@ export class CanvasRenderer {
         const target = this.overlay.dropTargets?.has(dropTargetKey(node.id, pin.portId, pin.direction, false)) ?? false
         if (count && !connected && !target && this.overlay.hoveredNode !== node.id) continue
         ctx.save()
-        if (pin.repeatControl) ctx.globalAlpha *= reveal
+        if (reveal < 1 && (pin.repeatControl || this.regionFold?.closedFrame?.layout.minimized &&
+            !(pin.direction === 'in' ? connected : this.connectedOutputPins.has(`${node.id}\u0000${pin.portId}`)))) ctx.globalAlpha *= reveal
         if (pin.ghost) ctx.globalAlpha *= GHOST_ALPHA
         // The wire through the wall runs under both of its pins.
         if (!pin.ghost && pin.innerX !== undefined && (pin.repeatChoice === undefined || pin.repeatChoice.choices.length < 2)) {
@@ -4392,7 +4395,7 @@ export class CanvasRenderer {
             node.x + (pin.repeatControl === 'round' ? canvasPaintTokens.region.wallWidth / 2
               : node.layout.width - canvasPaintTokens.region.wallWidth / 2), y)
         }
-        if (!contentDetail || pin.label === undefined || count) {
+        if (!contentDetail || pin.label === undefined || count || reveal < 1 && pin.y - t.fontSize < bodyTop) {
           ctx.restore()
           continue
         }
@@ -4415,6 +4418,11 @@ export class CanvasRenderer {
       }
       if (contentDetail) {
         ctx.globalAlpha *= reveal
+        if (reveal < 1) {
+          ctx.beginPath()
+          ctx.rect(node.x, node.y + node.layout.headerHeight, node.layout.width, Math.max(0, node.layout.height - node.layout.headerHeight))
+          ctx.clip()
+        }
         for (const row of node.layout.rows) {
           if (row.kind === 'widget') this.drawFieldRow(ctx, node, node, row)
         }
@@ -5529,7 +5537,7 @@ export class CanvasRenderer {
         const top = node.y + l.headerHeight + stripHeight
         ctx.beginPath()
         ctx.rect(node.x + wall, top, l.width - wall * 2,
-          l.height - l.headerHeight - stripHeight - canvasPaintTokens.region.footHeight)
+          Math.max(0, l.height - l.headerHeight - stripHeight - canvasPaintTokens.region.footHeight))
         ctx.fillStyle = tintHex(t.colors.canvasBackground, t.colors.nodeBody, Math.min(1, (node.frame.depth + 1) / 3))
         ctx.fill()
         ctx.strokeStyle = t.colors.nodeIdleOutline
