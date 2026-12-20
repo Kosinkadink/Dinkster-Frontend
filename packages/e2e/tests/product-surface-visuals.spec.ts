@@ -58,14 +58,14 @@ const boot = async (page: Page): Promise<void> => {
   );
 };
 
-test("side-panel content fades from its own edge and settles under reduced motion", async ({
+test("panel content fades from its own edge and settles under reduced motion", async ({
   page,
 }) => {
   await boot(page);
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await page.clock.install({ time: new Date("2026-01-01T00:00:00Z") });
   await page.clock.pauseAt(new Date("2026-01-01T00:00:01Z"));
-  for (const side of ["left", "right"] as const) {
+  for (const side of ["left", "right", "bottom"] as const) {
     const toggle = (open: boolean) =>
       page.evaluate(
         ({ side, open }) => {
@@ -75,13 +75,14 @@ test("side-panel content fades from its own edge and settles under reduced motio
       );
     const content = page.getByTestId(`dock-zone-${side}`);
     const sample = () =>
-      content.evaluate((element) => {
+      content.evaluate((element, edge) => {
         const style = getComputedStyle(element);
+        const transform = new DOMMatrix(style.transform);
         return {
           opacity: Number(style.opacity),
-          offset: new DOMMatrix(style.transform).m41,
+          offset: edge === "bottom" ? transform.m42 : transform.m41,
         };
-      });
+      }, side);
     await toggle(false);
     await page.clock.runFor(240);
     await toggle(true);

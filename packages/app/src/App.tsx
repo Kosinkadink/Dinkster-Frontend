@@ -1076,17 +1076,20 @@ export function App(props: {
   // The in-flight resize drag's disposer: unmounting mid-drag must drop the
   // window listeners instead of leaving them until a stray pointerup.
   let endRegionResize: (() => void) | undefined;
+  const [closePreview, setClosePreview] = createSolidSignal<ShellRegion>();
+  const closeCue = (region: ShellRegion) =>
+    closePreview() === region ? message("shell.resize.releaseToClose") : undefined;
   const beginResize =
-    (region: ShellRegion, sign: 1 | -1) =>
+    (region: ShellRegion) =>
     (down: PointerEvent): void => {
+      if (!down.isPrimary) return;
       endRegionResize?.();
-      if (region === "left") app.shell.previewSize(region, renderedDockWidth());
-      if (region === "right")
-        app.shell.previewSize(region, renderedRailWidth());
-      if (region === "bottom")
-        app.shell.previewSize(region, renderedBottomHeight());
-      endRegionResize = beginRegionResize(app.shell, region, down, sign, () =>
-        maximumRegionSize(region),
+      endRegionResize = beginRegionResize(
+        app.shell, region, down,
+        region === "bottom" ? renderedBottomHeight() : sidePanelSizes()[region],
+        () => maximumRegionSize(region),
+        (armed) => setClosePreview(armed ? region : undefined),
+        () => setRegionOpen(region, false),
       );
     };
   const resizeFromKeyboard =
@@ -3168,29 +3171,22 @@ export function App(props: {
   const renderedRailWidth = () => sidePanelSizes().right;
   const renderedBottomHeight = () =>
     Math.min(bottomHeight(), maximumRegionSize("bottom"));
-  const [paintedDockWidth, setPaintedDockWidth] = createSolidSignal(0);
-  const [paintedRailWidth, setPaintedRailWidth] = createSolidSignal(0);
-  const [dockContentProgress, setDockContentProgress] = createSolidSignal(0);
-  const [railContentProgress, setRailContentProgress] = createSolidSignal(0);
-  for (const side of ["left", "right"] as const) {
-    const target = createMemo(() =>
-      side === "left" ? renderedDockWidth() : renderedRailWidth(),
-    );
-    const painted = side === "left" ? paintedDockWidth : paintedRailWidth;
-    const publish = side === "left" ? setPaintedDockWidth : setPaintedRailWidth;
-    const content = side === "left" ? dockContentProgress : railContentProgress;
-    const publishContent =
-      side === "left" ? setDockContentProgress : setRailContentProgress;
+  function regionMotion(size: () => number) {
+    const target = createMemo(size);
+    const [painted, publish] = createSolidSignal(0);
+    const [content, publishContent] = createSolidSignal(0);
+    const [extent, setExtent] = createSolidSignal(0);
     let previous: number | undefined;
     createEffect(() => {
-      const width = target();
+      const length = target();
+      if (length > 0) setExtent(length);
       // Include the shell gap in the animation so removing the host cannot jump the edge.
-      const end = width > 0 ? width + 6 : 0;
+      const end = length > 0 ? length + 6 : 0;
       const toggled =
-        previous !== undefined && (previous === 0) !== (width === 0);
-      previous = width;
+        previous !== undefined && (previous === 0) !== (length === 0);
+      previous = length;
       const duration = toggled
-        ? width > 0
+        ? length > 0
           ? productMotion.panelOpen
           : productMotion.panelClose
         : 0;
@@ -3202,7 +3198,7 @@ export function App(props: {
       );
       const cancelContent = animateProductNumber(
         untrack(content),
-        width > 0 ? 1 : 0,
+        length > 0 ? 1 : 0,
         duration,
         publishContent,
       );
@@ -3211,7 +3207,11 @@ export function App(props: {
         cancelContent();
       });
     });
+    return { painted, content, extent };
   }
+  const { painted: paintedDockWidth, content: dockContentProgress, extent: dockExtent } = regionMotion(renderedDockWidth);
+  const { painted: paintedRailWidth, content: railContentProgress, extent: railExtent } = regionMotion(renderedRailWidth);
+  const bottomMotion = regionMotion(() => bottomOpen() ? renderedBottomHeight() : 0);
   const { panelDrag, beginPanelDrag, updatePanelDragTabFit } = createPanelDrag({
     app,
     tooltips,
@@ -4904,13 +4904,14 @@ export function App(props: {
               <Show when={paintedDockWidth() > 0}>
                 <aside
                   class="dock-panel"
+                  data-close-cue={closeCue("left")}
                   data-testid="dock-panel"
                   data-active-panel={leftActiveId()}
                   aria-label={message("shell.primaryDockPanels")}
                   use:productGeometry={{
                     width: `${Math.max(0, paintedDockWidth() - 6)}px`,
                     "margin-right": `${Math.min(0, paintedDockWidth() - 6)}px`,
-                    "--panel-content-width": `${renderedDockWidth() || dockWidth()}px`,
+                    "--panel-content-width": `${dockExtent()}px`,
                     "--panel-content-opacity": dockContentProgress(),
                     "--panel-content-offset": `${-productMotion.panelOffset * (1 - dockContentProgress())}px`,
                   }}
@@ -4938,7 +4939,7 @@ export function App(props: {
                     min={REGION_SIZE_BOUNDS.left.min}
                     max={maximumRegionSize("left")}
                     testId="dock-resize"
-                    onPointerDown={beginResize("left", 1)}
+                    onPointerDown={beginResize("left")}
                     onResize={resizeFromKeyboard("left")}
                   />
                 </aside>
@@ -5019,12 +5020,19 @@ export function App(props: {
                     }
                   />
                 </div>
-                <Show when={bottomOpen()}>
+                <Show when={bottomMotion.painted() > 0}>
                   <section
                     class="bottom-panel"
+                    data-close-cue={closeCue("bottom")}
                     data-testid="bottom-panel"
                     data-active-panel={bottomActiveId()}
-                    use:productGeometry={{ height: `${renderedBottomHeight()}px` }}
+                    use:productGeometry={{
+                      height: `${Math.max(0, bottomMotion.painted() - 6)}px`,
+                      "margin-top": `${Math.min(6, bottomMotion.painted())}px`,
+                      "--panel-content-height": `${bottomMotion.extent()}px`,
+                      "--panel-content-opacity": bottomMotion.content(),
+                      "--panel-content-offset": `${productMotion.panelOffset * (1 - bottomMotion.content())}px`,
+                    }}
                   >
                     <ShellResizeHandle
                       region="bottom"
@@ -5033,7 +5041,7 @@ export function App(props: {
                       min={REGION_SIZE_BOUNDS.bottom.min}
                       max={maximumRegionSize("bottom")}
                       testId="bottom-resize"
-                      onPointerDown={beginResize("bottom", -1)}
+                      onPointerDown={beginResize("bottom")}
                       onResize={resizeFromKeyboard("bottom")}
                     />
                     <DockZoneHost
@@ -5060,11 +5068,12 @@ export function App(props: {
               <Show when={paintedRailWidth() > 0}>
                 <aside
                   class="rail"
+                  data-close-cue={closeCue("right")}
                   aria-label={message("shell.inspectorPanels")}
                   use:productGeometry={{
                     width: `${Math.max(0, paintedRailWidth() - 6)}px`,
                     "margin-left": `${Math.min(0, paintedRailWidth() - 6)}px`,
-                    "--panel-content-width": `${renderedRailWidth() || railWidth()}px`,
+                    "--panel-content-width": `${railExtent()}px`,
                     "--panel-content-opacity": railContentProgress(),
                     "--panel-content-offset": `${productMotion.panelOffset * (1 - railContentProgress())}px`,
                   }}
@@ -5076,7 +5085,7 @@ export function App(props: {
                     min={REGION_SIZE_BOUNDS.right.min}
                     max={maximumRegionSize("right")}
                     testId="rail-resize"
-                    onPointerDown={beginResize("right", -1)}
+                    onPointerDown={beginResize("right")}
                     onResize={resizeFromKeyboard("right")}
                   />
                   {/* requestClose must be idempotent (SurfaceContext contract):

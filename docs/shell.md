@@ -758,9 +758,10 @@ unrelated settings change never clobbers an in-flight drag preview. Sizes
 update live during a drag through `previewSize` and persist once at drag end
 through `commitSize`; the shared gesture
 (`beginRegionResize`) covers all three regions, is owned by the pointer
-that started it (foreign pointers ignored; pointercancel disposes without
-committing), returns an AP8-idempotent disposer, and is sign-aware (left
-grows rightward; rail and bottom grow toward the canvas). Canvas viewport
+that started it, and grows each panel toward the canvas. Dragging 48 pixels
+past minimum previews a close. Reverse to disarm or release to close without
+changing the saved size. Escape, lost capture, blur and pointer cancellation
+restore the original preference without closing. Canvas viewport
 and lens choice stay per-view session state, deliberately not persisted
 here. Keyboard separators use the same preview/commit path and clamp each
 discrete key action before committing it.

@@ -3288,6 +3288,7 @@
   "shell.primaryDockPanels": "Primary dock panels",
   "shell.primaryNavigation": "Primary navigation",
   "shell.resize.bottomPanels": "Resize bottom panels",
+  "shell.resize.releaseToClose": "Release to close",
   "shell.resize.editorGroups": "Resize editor groups",
   "shell.resize.inspectorPanels": "Resize inspector panels",
   "shell.resize.primaryDockPanels": "Resize primary dock panels",

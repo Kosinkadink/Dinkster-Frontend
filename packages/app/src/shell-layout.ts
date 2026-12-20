@@ -150,19 +150,26 @@ export function beginRegionResize(
   layout: ShellLayout,
   region: ShellRegion,
   down: PointerEvent,
-  sign: 1 | -1,
-  maximum: () => number = () => Number.POSITIVE_INFINITY,
+  startSize: number,
+  maximum: () => number,
+  previewClose: (armed: boolean) => void,
+  close: () => void,
 ): () => void {
   down.preventDefault()
   const pointerId = down.pointerId
   const axis = region === 'bottom' ? 'clientY' : 'clientX'
   const start = down[axis]
-  const startSize =
+  const preferred =
     region === 'left' ? layout.leftWidth.get() : region === 'right' ? layout.rightWidth.get() : layout.bottomHeight.get()
+  const sign = region === 'left' ? 1 : -1
+  const size = (e: PointerEvent) => startSize + sign * (e[axis] - start)
+  // Leave room to hit the minimum without accidentally closing the panel.
+  const armed = (e: PointerEvent) => size(e) <= REGION_SIZE_BOUNDS[region].min - 48
   let done = false
   const move = (e: PointerEvent) => {
     if (e.pointerId !== pointerId) return
-    layout.previewSize(region, Math.min(maximum(), startSize + sign * (e[axis] - start)))
+    layout.previewSize(region, Math.min(maximum(), size(e)))
+    previewClose(armed(e))
   }
   const dispose = () => {
     if (done) return
@@ -170,17 +177,42 @@ export function beginRegionResize(
     window.removeEventListener('pointermove', move)
     window.removeEventListener('pointerup', up)
     window.removeEventListener('pointercancel', cancel)
+    window.removeEventListener('lostpointercapture', cancel, true)
+    window.removeEventListener('keydown', key, true)
+    window.removeEventListener('blur', rollback)
+    previewClose(false)
+  }
+  const rollback = () => {
+    if (done) return
+    dispose()
+    layout.previewSize(region, preferred)
   }
   const up = (e: PointerEvent) => {
     if (done || e.pointerId !== pointerId) return
+    if (armed(e)) {
+      close()
+      rollback()
+      return
+    }
+    if (e[axis] === start) return rollback()
+    move(e)
     dispose()
     layout.commitSize(region)
   }
   const cancel = (e: PointerEvent) => {
-    if (e.pointerId === pointerId) dispose()
+    if (e.pointerId === pointerId) rollback()
+  }
+  const key = (e: KeyboardEvent) => {
+    if (e.key !== 'Escape') return
+    e.preventDefault()
+    e.stopImmediatePropagation()
+    rollback()
   }
   window.addEventListener('pointermove', move)
   window.addEventListener('pointerup', up)
   window.addEventListener('pointercancel', cancel)
-  return dispose
+  window.addEventListener('lostpointercapture', cancel, true)
+  window.addEventListener('keydown', key, true)
+  window.addEventListener('blur', rollback)
+  return rollback
 }

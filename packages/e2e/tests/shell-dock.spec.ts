@@ -609,13 +609,13 @@ test('dock is drag-resizable within bounds via the grab rail', async ({ page }) 
   const wider = (await dock.boundingBox())!
   expect(wider.width).toBeGreaterThan(before.width + 100)
 
-  // Dragging far left clamps at the minimum width, not zero.
+  // A small overshoot clamps at minimum without arming a close.
   await page.mouse.move(wider.x + wider.width, rail.y + 200)
   await page.mouse.down()
-  await page.mouse.move(50, rail.y + 200)
+  await page.mouse.move(wider.x + 260, rail.y + 200)
   await page.mouse.up()
   const clamped = (await dock.boundingBox())!
-  expect(clamped.width).toBeGreaterThanOrEqual(260)
+  expect(clamped.width).toBe(280)
 })
 
 test('rail and bottom panel are drag-resizable within bounds', async ({ page }) => {
@@ -630,7 +630,7 @@ test('rail and bottom panel are drag-resizable within bounds', async ({ page }) 
   const railAfter = (await rail.boundingBox())!
   expect(railAfter.width).toBeGreaterThan(railBefore.width + 100)
 
-  // Bottom: drag its top-edge handle upward to grow, then far down to clamp.
+  // Bottom: grow, then overshoot the minimum by a small amount.
   await page.getByTestId('bottom-panel-toggle').click()
   const panel = page.getByTestId('bottom-panel')
   const panelBefore = (await panel.boundingBox())!
@@ -645,10 +645,10 @@ test('rail and bottom panel are drag-resizable within bounds', async ({ page }) 
   const grownHandle = (await page.getByTestId('bottom-resize').boundingBox())!
   await page.mouse.move(grownHandle.x + 300, grownHandle.y + grownHandle.height / 2)
   await page.mouse.down()
-  await page.mouse.move(grownHandle.x + 300, grownHandle.y + 2000)
+  await page.mouse.move(grownHandle.x + 300, grown.y + grown.height - 100)
   await page.mouse.up()
   const clamped = (await panel.boundingBox())!
-  expect(clamped.height).toBeGreaterThanOrEqual(110)
+  expect(clamped.height).toBe(120)
 })
 
 test('layout persists across reload: open panels, rail state, and sizes', async ({ page }) => {

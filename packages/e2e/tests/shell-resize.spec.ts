@@ -1,6 +1,6 @@
 import { expect, nativeTest as test, mockProjectPacks, setShellRegion } from './fixtures.js'
 
-test('opening and resizing panels preserves their neighbours and restores sizes when room returns', async ({ page }, info) => {
+test.beforeEach(async ({ page }) => {
   await page.route('**/api/**', (route) => route.fulfill({ status: 404 }))
   await page.route('**/api/mounts', (route) => route.fulfill({ json: { mountChangesAllowed: false, mounts: [] } }))
   await page.route('**/api/assets/catalog*', (route) => route.fulfill({ json: { assets: [] } }))
@@ -11,6 +11,51 @@ test('opening and resizing panels preserves their neighbours and restores sizes 
   } }))
   await page.route('/supervisor/**', (route) => route.fulfill({ status: 404 }))
   await page.routeWebSocket('**/api/events?*', () => {})
+})
+
+test('outer edges preview closing reversibly and restore their size after reload', async ({ page }, info) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/')
+  await expect(page.getByTestId('queue-button')).toBeEnabled()
+  for (const [region, id, key] of [['left', 'dock', 'ArrowRight'], ['right', 'rail', 'ArrowLeft'], ['bottom', 'bottom', 'ArrowUp']] as const) {
+    await setShellRegion(page, region, true)
+    const handle = page.getByTestId(`${id}-resize`)
+    await handle.press(key)
+    const size = Number(await handle.getAttribute('aria-valuenow'))
+    const minimum = Number(await handle.getAttribute('aria-valuemin'))
+    const box = (await handle.boundingBox())!
+    const move = (value: number) => page.mouse.move(
+      box.x + box.width / 2 + (region === 'bottom' ? 0 : (region === 'left' ? 1 : -1) * (value - size)),
+      box.y + box.height / 2 + (region === 'bottom' ? size - value : 0),
+    )
+    const cue = page.locator('[data-close-cue]')
+    await move(size)
+    await page.mouse.down()
+    await move(minimum - 60)
+    await expect(cue).toBeVisible()
+    await expect(handle).toHaveAttribute('aria-valuenow', String(minimum))
+    await page.screenshot({ path: info.outputPath(`${region}-close.png`) })
+    await move(minimum - 10)
+    await expect(cue).toHaveCount(0)
+    await move(minimum - 60)
+    await page.keyboard.press('Escape')
+    await page.mouse.up()
+    await expect(handle).toHaveAttribute('aria-valuenow', String(size))
+    await move(size)
+    await page.mouse.down()
+    await move(minimum - 60)
+    await page.mouse.up()
+    await expect(handle).toBeHidden()
+    await page.reload()
+    await expect(page.getByTestId('queue-button')).toBeEnabled()
+    await expect(handle).toBeHidden()
+    await setShellRegion(page, region, true)
+    await expect(handle).toHaveAttribute('aria-valuenow', String(size))
+  }
+})
+
+test('opening and resizing panels preserves their neighbours and restores sizes when room returns', async ({ page }, info) => {
   // Opening a side panel slides its content in; widths read mid-slide are off by a float step.
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await page.goto('/')
@@ -105,16 +150,6 @@ test('opening and resizing panels preserves their neighbours and restores sizes 
 })
 
 test('panel sizes use available window space without changing the opposite panel or stored preferences', async ({ page }, info) => {
-  await page.route('**/api/**', (route) => route.fulfill({ status: 404 }))
-  await page.route('**/api/mounts', (route) => route.fulfill({ json: { mountChangesAllowed: false, mounts: [] } }))
-  await page.route('**/api/assets/catalog*', (route) => route.fulfill({ json: { assets: [] } }))
-  await page.route('**/api/docs?*', (route) => route.fulfill({ json: { docs: [] } }))
-  await mockProjectPacks(page)
-  await page.route('**/api/nodes*', (route) => route.fulfill({ json: {
-    schemaVersion: 1, epoch: 1, dinkster: { version: 'shell-resize', schemaWire: 2 }, nodes: {},
-  } }))
-  await page.route('/supervisor/**', (route) => route.fulfill({ status: 404 }))
-  await page.routeWebSocket('**/api/events?*', () => {})
   await page.setViewportSize({ width: 1920, height: 1080 })
   await page.goto('/')
   await expect(page.getByTestId('queue-button')).toBeEnabled()
@@ -161,6 +196,7 @@ test('panel sizes use available window space without changing the opposite panel
   await setShellRegion(page, 'left', false)
   await setShellRegion(page, 'right', false)
   await setShellRegion(page, 'bottom', true)
+  await expect(page.getByTestId('dock-zone-bottom')).toHaveCSS('opacity', '1')
   await drag('bottom-resize', 0, -1080)
   const bottom = page.getByTestId('bottom-panel')
   const bottomHeight = (await bottom.boundingBox())!.height
