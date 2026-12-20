@@ -5834,7 +5834,8 @@ export class CanvasRenderer {
     const progress = this.nodeStates[sceneNode.id]
 
     // Compact rows are content-tier detail; their pins paint independently.
-    if (contentDetail) {
+    // Virtual notes paint their rendered body below, never the raw editor rows.
+    if (contentDetail && node.virtual === undefined) {
       if (fold !== undefined) {
         ctx.save()
         ctx.beginPath()
