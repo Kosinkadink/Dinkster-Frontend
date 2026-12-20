@@ -13,6 +13,8 @@ setCanvasMediaBlobLoader((url, signal) =>
   }),
 )
 
+const thumbnailCache = new Map<string, readonly string[]>()
+
 export function mount(src: string, fallbackSrc: string) {
   const [seek, setSeek] = createSignal(0)
   const [failed, setFailed] = createSignal(false)
@@ -31,6 +33,7 @@ export function mount(src: string, fallbackSrc: string) {
             sourceFps={24}
             sourceBox={{ x: 0, y: 0, width: 64, height: 64 }}
             seek={seek()}
+            thumbnailCache={thumbnailCache}
             onError={() => setFailed(true)}
             onThumbnails={(frames) => setThumbnails(frames.length)}
           />
@@ -42,5 +45,5 @@ export function mount(src: string, fallbackSrc: string) {
     ),
     container,
   )
-  return { setSeek, dispose }
+  return { setSeek, dispose, thumbnails }
 }

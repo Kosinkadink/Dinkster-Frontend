@@ -846,6 +846,8 @@ export function CanvasHost(props: {
         );
   };
   const audioRecorders = createAudioRecorders();
+  const trimThumbnails = new Map<string, readonly string[]>();
+  onCleanup(() => trimThumbnails.clear());
   const visibleEditorSpaceKeys = createMemo(
     (): readonly string[] => {
       const viewport = settledEditorViewport();
@@ -15647,12 +15649,19 @@ export function CanvasHost(props: {
               { ...at.target, inputId },
             );
             const owner = pictureOwner()!;
+            const principal = backend.connection.principalGeneration.get();
+            const project = activeProjectId();
+            const thumbnailSource = (content: string) => JSON.stringify([
+              owner, backend.id, principal, project, content,
+            ]);
             const runtime = !source
               ? props.app.executionForTab(at.tab)
               : undefined;
             const identity = JSON.stringify([
               owner,
               backend.id,
+              principal,
+              project,
               source,
               runtime?.key,
               runtime?.status,
@@ -15678,7 +15687,7 @@ export function CanvasHost(props: {
               )
                 .then((picture) => {
                   if (request === pictureRequest && picture)
-                    setPictureSource({ ...picture, owner });
+                    setPictureSource({ ...picture, owner, thumbnailSource: thumbnailSource(picture.thumbnailSource ?? picture.src) });
                 })
                 .catch(() => {
                   /* An expired input leaves the picture unknown. */
@@ -15712,6 +15721,7 @@ export function CanvasHost(props: {
               const picture: MediaPictureSource & { owner: string } = {
                 owner,
                 src: url,
+                thumbnailSource: thumbnailSource(source.asset.digest),
                 video: source.rendition === "video",
                 media,
                 ...(source.rendition === "video"
@@ -16442,6 +16452,7 @@ export function CanvasHost(props: {
                                 fallback={
                                   <TrimSpace
                                     source={pictureSource()}
+                                    thumbnailCache={trimThumbnails}
                                     playback={editorPlayback()}
                                     field={at().field}
                                     choice={at().choice}
