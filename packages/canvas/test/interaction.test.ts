@@ -3325,7 +3325,9 @@ describe('link drops on a field row', () => {
         kind: 'input', id, type, optional: false, widget: { widgetType: type.name, options: {} },
       })) }],
     }
-    const layout = layoutNode(schema, node.node, defaultTokens, (text) => text.length * 6, measureNumbers())
+    const layout = layoutNode(schema, node.node, defaultTokens, (text) => text.length * 6, measureNumbers(), {
+      connectedPorts: new Set(['out:seed']),
+    })
     const harness = interactionHarness({ ...scene, nodes: [scene.nodes[0]!, { ...node, layout }] })
     const row = layout.rows[0] as Extract<LayoutRow, { kind: 'widget' }>
     const rowY = node.y + layout.rows[0]!.y + layout.rows[0]!.height / 2
@@ -3344,7 +3346,13 @@ describe('link drops on a field row', () => {
     harness.fire('pointermove', x, second)
     harness.fire('pointerdown', x, second)
     harness.fire('pointermove', 10, 48)
+    expect(harness.renderer.getOverlay().hoveredLine).toBeUndefined()
+    expect(harness.renderer.getOverlay().ghostLink).toMatchObject({
+      x1: node.x + layout.width, y1: rowY + canvasPaintTokens.node.box.clusterPitch.two / 2,
+      x2: 10, y2: 48,
+    })
     harness.fire('pointerup', 10, 48)
+    expect(harness.renderer.getOverlay().ghostLink).toBeUndefined()
     expect(harness.dispatched).toEqual([{ command: 'link.connect', params: {
       graphId: 'g0', from: { node: 'n2', tap: 'denoise' }, to: { node: 'n1', port: 'in' },
     } }])

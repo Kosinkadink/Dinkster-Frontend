@@ -75,7 +75,9 @@ it('retains derived pictures across unanswered frame reads and clears a genuine 
   await vi.waitFor(() => expect(disabled()).toBe(false))
   status = 502
   slider.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }))
-  expect(disabled()).toBe(true)
+  expect(disabled()).toBe(false)
+  expect(element.textContent).toContain('Loading video...')
+  await vi.waitFor(() => expect(element.textContent).not.toContain('Loading video...'))
   await vi.waitFor(() => expect({ disabled: disabled(), unavailable: element.textContent!.includes('Picture unavailable') })
     .toEqual({ disabled: false, unavailable: false }))
   status = 200
