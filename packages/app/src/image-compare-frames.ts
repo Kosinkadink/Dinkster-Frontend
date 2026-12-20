@@ -1,4 +1,4 @@
-import { canvasPaintTokens } from '@dinkster/canvas'
+import { canvasPaintTokens, defaultTokens } from '@dinkster/canvas'
 import { createEffect, createMemo, createSignal, onCleanup } from 'solid-js'
 import { imageScope, inputImage } from './input-image.js'
 import { useSignal } from './solid-adapter.js'
@@ -7,11 +7,18 @@ import { asNodeId, asPortId, isAssetRefValue, occurrencesForView, occurrenceWalk
 import { representedFileOf } from './media-before-run.js'
 import { viewInstancePath, type AppState, type Tab } from './app-state.js'
 import { liveExactnessFor } from './companion-display.js'
-import { editorInputSource, type EditorInputAddress } from './in-node-editor-source.js'
+import { editorInputSource, openEditorPicture, type EditorInputAddress } from './in-node-editor-source.js'
+import { audioPreview } from './audio-preview.js'
+import type { MediaPictureSource } from './InNodeMediaSpaces.js'
 import { decodeRgbImage } from './rgb-image.js'
 
 export const IMAGE_COMPARE_SIDES = ['image_a', 'image_b'] as const
 export type ImageCompareSide = typeof IMAGE_COMPARE_SIDES[number]
+export interface CompareFrame extends PreviewData {
+  readonly video?: MediaPictureSource
+  readonly audio?: ReturnType<typeof audioPreview>
+  readonly mask?: boolean
+}
 
 function representedInput(app: AppState, tab: Tab, at: EditorInputAddress) {
   const resolve = app.registryForTab(tab)?.resolve
@@ -28,7 +35,7 @@ function representedInput(app: AppState, tab: Tab, at: EditorInputAddress) {
 export function createImageCompareFrames(app: AppState, target: () => {
   tab: Tab; at: EditorInputAddress; parts: WidgetParts | undefined; fromInputs: boolean
 } | undefined) {
-  const [frames, setFrames] = createSignal<Readonly<Record<ImageCompareSide, readonly PreviewData[]>>>({ image_a: [], image_b: [] })
+  const [frames, setFrames] = createSignal<Readonly<Record<ImageCompareSide, readonly CompareFrame[]>>>({ image_a: [], image_b: [] })
   const address = createMemo(target)
   const connection = createMemo(() => {
     const context = address()
@@ -67,7 +74,7 @@ export function createImageCompareFrames(app: AppState, target: () => {
       previous = covered ? undefined : key
       controller?.abort()
       pendingRevision = undefined
-      const update = (value: readonly PreviewData[]) => setFrames(old => ({ ...old, [side]: value }))
+      const update = (value: readonly CompareFrame[]) => setFrames(old => ({ ...old, [side]: value }))
       update([])
       if (!tab || !at || covered) return
       controller = new AbortController()
@@ -90,13 +97,21 @@ export function createImageCompareFrames(app: AppState, target: () => {
 }
 
 /** A known wired image can be shown before the comparison node itself runs. */
-export async function readImageCompareInput(app: AppState, tab: Tab, at: EditorInputAddress, signal: AbortSignal): Promise<readonly PreviewData[]> {
+export async function readImageCompareInput(app: AppState, tab: Tab, at: EditorInputAddress, signal: AbortSignal): Promise<readonly CompareFrame[]> {
   let source = editorInputSource(app, tab, at, signal)
   if (source?.kind === 'producer') {
     const { values, query, current } = source
     const peek = await values.peek(query, { signal })
     if (!current()) return []
-    if (peek.available && peek.descriptor.typeId === 'IMAGE') {
+    const frame = { channel: at.inputId, timestamp: 0, payload: {} }
+    if (peek.available && peek.descriptor.typeId === 'AUDIO') {
+      return [{ ...frame, audio: audioPreview(values, query, peek.descriptor, peek.renditions) }]
+    }
+    if (peek.available && peek.descriptor.typeId === 'VIDEO') {
+      const video = await openEditorPicture(app, tab, at, signal)
+      return current() && video && !video.still ? [{ ...frame, video }] : []
+    }
+    if (peek.available && ['IMAGE', 'MASK'].includes(peek.descriptor.typeId)) {
       const info = peek.renditions.find((entry) => entry.mime === 'image/png')
       if (info !== undefined) {
         const result = await values.read(query, peek.descriptor, () => values.rendition(query, info.kind, { signal, descriptor: peek.descriptor,
@@ -105,7 +120,7 @@ export async function readImageCompareInput(app: AppState, tab: Tab, at: EditorI
         if (!current()) return []
         if (result.available && result.mime === info.mime && result.fingerprint === peek.descriptor.fingerprint
           && result.bytes.byteLength <= 64 * 1024 * 1024) {
-          return [{ channel: at.inputId, payload: new Blob([result.bytes], { type: result.mime }), timestamp: 0 }]
+          return [{ ...frame, payload: new Blob([result.bytes], { type: result.mime }), mask: peek.descriptor.typeId === 'MASK' }]
         }
       }
     }
@@ -165,8 +180,9 @@ export function imageCompareFrames(app: AppState, tab: Tab, at: OccurrencePlace 
     const row = parts === undefined ? undefined
       : Object.hasOwn(parts.writes, side) ? parts.writes[side] : Object.hasOwn(parts.reads, side) ? parts.reads[side] : undefined
     if (row === undefined) return []
-    const ring = execution.previewRings?.[runtimeId]?.[row]
-    const still = execution.previews[runtimeId]?.[row]
+    const maskRow = row.replace(/^image_/, 'mask_')
+    const ring = execution.previewRings?.[runtimeId]?.[row] ?? execution.previewRings?.[runtimeId]?.[maskRow]
+    const still = execution.previews[runtimeId]?.[row] ?? execution.previews[runtimeId]?.[maskRow]
     return ring ? Object.entries(ring.frames).sort(([a], [b]) => Number(a) - Number(b)).map(([, frame]) => frame)
       : still ? [still] : []
   }
@@ -211,33 +227,69 @@ export async function frameBitmap(frame: PreviewData): Promise<ImageBitmap | und
   return image
 }
 
-/**
- * Fit each image to the canvas and show only its side of the divider.
- * One image alone fills the canvas with no divider.
- */
-export function drawImageCompare(canvas: HTMLCanvasElement, images: Partial<Record<ImageCompareSide, ImageBitmap>>, split: number, divider: { readonly color: string; readonly width: number }): void {
+export type CompareMode = 'wipe' | 'pair' | 'blink' | 'overlap' | 'aOnly' | 'bOnly' | 'overlay'
+export type ComparePicture = ImageBitmap | HTMLCanvasElement
+
+/** Build a display-only tint from the soft mask channels, never from the background's alpha. */
+export function maskOverlay(a: ImageBitmap, b: ImageBitmap, mode: CompareMode, firstMask: boolean) {
+  const canvas = document.createElement('canvas')
+  canvas.width = a.width
+  canvas.height = a.height
+  const ctx = canvas.getContext('2d', { willReadFrequently: true })!
+  const pixels = (image: ImageBitmap) => {
+    ctx.clearRect(0, 0, a.width, a.height)
+    ctx.drawImage(image, 0, 0)
+    return ctx.getImageData(0, 0, a.width, a.height)
+  }
+  const left = pixels(a), right = pixels(b)
+  const color = mode === 'aOnly' ? defaultTokens.colors.error : mode === 'bOnly' ? defaultTokens.colors.pressedIcon : defaultTokens.colors.companionEstimate
+  const tint = left
+  ctx.fillStyle = color
+  for (let i = 0; i < tint.data.length; i += 4) {
+    const x = left.data[i]!, y = right.data[i]!
+    tint.data[i + 3] = mode === 'overlay' ? (firstMask ? x : y) * 0.6
+      : mode === 'aOnly' ? x - y : mode === 'bOnly' ? y - x : Math.min(x, y)
+  }
+  ctx.putImageData(tint, 0, 0)
+  ctx.globalCompositeOperation = 'source-in'
+  ctx.fillRect(0, 0, canvas.width, canvas.height)
+  if (mode === 'overlay') {
+    ctx.globalCompositeOperation = 'destination-over'
+    ctx.drawImage(firstMask ? b : a, 0, 0)
+  }
+  return canvas
+}
+
+export function drawImageCompare(canvas: HTMLCanvasElement, images: Partial<Record<ImageCompareSide, ComparePicture>>, split: number, divider: { readonly color: string; readonly width: number },
+  view = { pair: false, zoom: 1, x: 0, y: 0 }): void {
   const context = canvas.getContext('2d')
   if (!context) return
   context.clearRect(0, 0, canvas.width, canvas.height)
-  const draw = (image: ImageBitmap): void => {
-    const scale = Math.min(canvas.width / image.width, canvas.height / image.height)
+  const pane = view.pair ? canvas.width / 2 : canvas.width
+  const draw = (image: ComparePicture, start: number): void => {
+    const scale = Math.min(pane / image.width, canvas.height / image.height) * view.zoom
     const width = image.width * scale; const height = image.height * scale
-    context.drawImage(image, (canvas.width - width) / 2, (canvas.height - height) / 2, width, height)
+    context.save()
+    context.beginPath()
+    context.rect(start, 0, pane, canvas.height)
+    context.clip()
+    context.drawImage(image, start + (pane - width) / 2 + view.x * pane, (canvas.height - height) / 2 + view.y * canvas.height, width, height)
+    context.restore()
   }
-  if (images.image_b) draw(images.image_b)
+  if (images.image_b) draw(images.image_b, canvas.width - pane)
   if (images.image_a) {
     context.save()
-    if (images.image_b) {
+    if (images.image_b && !view.pair) {
       context.beginPath()
       context.rect(0, 0, canvas.width * split / canvasPaintTokens.editor.imageCompare.percentScale, canvas.height)
       context.clip()
       // Transparent pixels in A must not reveal B.
       context.clearRect(0, 0, canvas.width, canvas.height)
     }
-    draw(images.image_a)
+    draw(images.image_a, 0)
     context.restore()
   }
-  if (images.image_a && images.image_b) {
+  if (images.image_a && images.image_b && !view.pair) {
     context.fillStyle = divider.color
     context.fillRect(canvas.width * split / canvasPaintTokens.editor.imageCompare.percentScale - divider.width / 2, 0, divider.width, canvas.height)
   }
