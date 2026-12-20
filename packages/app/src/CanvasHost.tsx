@@ -2,7 +2,7 @@ import { batch, createEffect, createMemo, createSignal as createSolidSignal, map
 import { productGeometry } from '@dinkster/ui'
 import { currentViewMenuItem, type MenuContext, type NodeViewState } from "@dinkster/core"
 import { planPresetInsertion } from "@dinkster/core"
-import { editorUnfoldedByDefault } from "@dinkster/canvas"
+import { editorUnfoldedByDefault, memberSpans } from "@dinkster/canvas"
 import { assetRenditionUrl, classifyLibraryChange, fetchMediaBlob, type ExecutionLogEntry, type ExecutionState, type LookupClient, type PresenceChannel, type PresenceLinkDrag } from "@dinkster/client"
 import { sceneNodeTarget, sceneValueTarget, slotSpecialization, buildScene, groupItemGeometry, GROUP_HEADER_HEIGHT, boundarySceneId, CanvasRenderer, canvasColorsForTheme, canvasTypePaintForTheme, canvasPaintTokens, createRegistryPainter, widgetValueText, defaultTokens, presentedType, sceneEndId, netNameRect, hitTest, hoveredNodeAt, InteractionController, commandForScene, linkDropDestination, placementDestination, frameInsertionGrowthCommands, frameShellInsertionCommand, boundaryFieldNode, nodesInGroup, partialExecutionButtons, splitPreviewRect, previewCaptionParts, toolboxButton, toolboxSeparator, updateSceneNodePositions, retainFrameSceneInput, memberAt, memberRemovalAt, rowSideEdges, IN_NODE_EDITORS, type Hit, type GhostLink, type PlacementGhost, type LinkDoubleClickContext, type LinkDropContext, type WireDropPin, type CompanionMap, type EditorSummaryMap, type PresenceActor, type StoredValueRow, type LayoutRow, type ReplacementSocket, type Scene, type SceneLinkEnd, type SceneNode, type ScopeHighlight, type ToolboxRow, type WheelNavigationMode, type WidgetMeasure, type NodePreview, type NodeValueContent, type OccurrenceMutationPlanner, type ButtonPaint, type ButtonPaintMap, type NodeBadge, BUTTON_CANCEL_ZONE, outputRowKey, problemBoxPlacement } from "@dinkster/canvas"
 import { resultBadge } from "./data-lens.js"
@@ -6298,7 +6298,7 @@ export function CanvasHost(props: {
       if (target.kind === "node" || target.kind === "boundary")
         return controller.getSelection().has(target.id);
       if (target.kind === "port" || target.kind === "widget") return false;
-      if (target.kind === "minimize") return false;
+      if (target.kind === "minimize" || target.kind === "groupAction") return false;
       if (target.kind === "link")
         return controller.getLinkSelection().has(target.id);
       if (target.kind === "reroute")
@@ -6308,6 +6308,35 @@ export function CanvasHost(props: {
       return controller.getGroupSelection().has(target.id);
     };
     activateSemanticTarget = (target): void => {
+      if (target.kind === "groupAction") {
+        const tab = activeTab();
+        const scene = renderer.getScene();
+        const node = scene.nodes.find((entry) => entry.id === target.nodeId);
+        if (!tab || !node || refuseFrozenEdit()) return;
+        const owner = sceneNodeTarget(scene, node);
+        if (target.action === "add") {
+          const row = node.layout.rows.find((entry) => entry.kind === "growth" && entry.construct === target.construct);
+          if (row?.kind === "growth") void dispatchGesture(tab, {
+            command: "dynamic.materialize",
+            params: {
+              graphId: row.editOwner?.graphId ?? owner.graphId,
+              nodeId: row.editOwner?.nodeId ?? owner.nodeId,
+              frames: row.frames.map((frame) => ({ ...frame, members: [...frame.members] })),
+            },
+          }, owner.instancePath);
+        } else if (target.member !== undefined) {
+          if (target.action === "remove") removeMember(tab, owner.graphId, owner.nodeId, target.construct, target.member);
+          else {
+            const index = memberSpans(node.layout, target.construct).findIndex((member) => member.member === target.member);
+            if (index >= 0) void dispatchGesture(tab, {
+              command: "dynamic.moveMember",
+              params: { graphId: owner.graphId, nodeId: owner.nodeId, construct: target.construct,
+                member: target.member, index: index + (target.action === "up" ? -1 : 1) },
+            }, owner.instancePath);
+          }
+        }
+        return;
+      }
       if (target.kind === "minimize") {
         // A button, not a place: it acts on its node alone and keeps the selection.
         const tab = activeTab();
