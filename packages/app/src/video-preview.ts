@@ -216,7 +216,8 @@ export function createVideoTransport(options: {
         playing: wanted, level, preferences: { ...preferences } }
     }
     const paint = () => {
-      if (closed || (inspected === undefined && (loading || element.readyState < 2))) return
+      if (closed || (inspected === undefined && (loading || element.seeking || element.readyState < 2 || inspectionRequest !== undefined
+        || source.inspection?.canSelectFrame && timedRange === undefined))) return
       shownKey = pictureKey(); shownPosition = position(); shownFrame = frame()
       setPicture(inspected === undefined
         ? { image: element, sourceBox: playable?.sourceBox ?? source.sourceBox, revision: ++revision }
@@ -348,7 +349,10 @@ export function createVideoTransport(options: {
       if (key === boundsKey) return
       const changed = boundsKey !== '', at = inspected?.index
       const position = element.currentTime
-      if (changed) { pause(); cancelInspection() }
+      if (changed) {
+        pause(); cancelInspection()
+        inspected = undefined; setPicture(undefined); setPending(true)
+      }
       const rangeIntent = intent
       boundsKey = key
       rangeFailed = false
