@@ -5331,6 +5331,36 @@ describe('badge and toolbox paint on the live renderer', () => {
     expect(texts(paintWith(withRoom(200, '4 steps'), (renderer) => renderer.setRenamingNode(target.id)))).not.toContain('4 steps')
   })
 
+  it('paints only rendered virtual note text through scope previews and node modes', () => {
+    const base = nodeOf(fixtureScene('clean'), 'c1')
+    const text = '[Model](https://example.com/model)'
+    for (const scale of [1, 0.4]) for (const mode of ['active', 'muted', 'bypassed'] as const) {
+      const node: SceneNode = {
+        ...base,
+        node: { ...base.node, mode, values: { text } },
+        virtual: { format: 'markdown', text },
+        layout: {
+          ...base.layout, width: 360, height: 200, pins: [],
+          rows: [{ kind: 'widget', inputId: 'text', valueKey: 'text', label: 'text',
+            y: 30, height: 150, inset: 10, rows: 1, type: typed('STRING'), viewId: 'core.text',
+            spec: { widgetType: 'STRING', options: {} } }],
+        },
+      }
+      for (const scope of [undefined, new Set([node.id]), new Set<string>()]) {
+        const calls = paintWith(emptyScene({ nodes: [node] }), (renderer) => {
+          renderer.setViewport({ x: 0, y: 0, scale })
+          renderer.setScopeHighlight(scope === undefined ? undefined : { nodes: scope, reroutes: new Set() })
+        })
+        const painted = calls.filter(call => call.method === 'fillText')
+        expect(painted.some(call => String(call.args[0]).includes('https://'))).toBe(false)
+        const rendered = painted.filter(call => call.args[0] === 'Model')
+        expect(rendered).toHaveLength(1)
+        const modeAlpha = mode === 'active' ? 1 : canvasPaintTokens.node.modeOpacity
+        expect(rendered[0]!.globalAlpha).toBeCloseTo(modeAlpha * (scope?.has(node.id) === false ? 0.72 : 1))
+      }
+    }
+  })
+
   it('scope preview accents included nodes and only mildly dims excluded nodes', () => {
     const scene = fixtureScene('clean')
     const included = nodeOf(scene, 'c1')
