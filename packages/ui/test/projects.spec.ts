@@ -1,6 +1,41 @@
 import { expect, test } from '../../e2e/shared-class-test.js'
 import axe from 'axe-core'
 
+test('installation fact help opens by click or keyboard and dismisses without hover tips', async ({ page }) => {
+  await page.goto('/#projects')
+  await page.getByRole('button', { name: 'Installations', exact: true }).click()
+  const facts = page.getByRole('group', { name: 'About this installation', exact: true })
+  const help = facts.getByRole('button', { name: 'Context help', exact: true })
+  const tip = page.getByRole('tooltip')
+  const explanation = 'Installed software, including any shared software store. Models, outputs and workflows are not counted.'
+  await page.clock.install()
+  for (const installation of ['Stable', 'Nightly']) {
+    await page.getByRole('gridcell').filter({ has: page.getByText(installation, { exact: true }) }).click()
+    await help.hover()
+    await page.clock.fastForward(2000)
+    await expect(tip).toHaveCount(0)
+    await help.click()
+    await expect(help).toHaveAttribute('aria-expanded', 'true')
+    await expect(tip).toHaveText(explanation)
+    await page.clock.fastForward(2000)
+    await expect(tip).toHaveCount(1)
+    await help.click()
+    await expect(tip).toHaveCount(0)
+    for (const key of ['Enter', 'Space']) {
+      await help.focus()
+      await help.press(key)
+      await expect(tip).toHaveText(explanation)
+      await page.keyboard.press('Escape')
+      await expect(tip).toHaveCount(0)
+      await expect(help).toBeFocused()
+    }
+    await help.click()
+    await facts.getByText('Engine host', { exact: true }).click()
+    await expect(tip).toHaveCount(0)
+    await expect(help).toHaveAttribute('aria-expanded', 'false')
+  }
+})
+
 test('path disclosures preserve their label and copy the whole value without changing editable paths', async ({ page, context }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write'])
   const full = '/home/sam/workspaces/generation-projects/shared-installations/dinkster/nightly'
