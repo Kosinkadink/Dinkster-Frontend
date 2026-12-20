@@ -162,6 +162,13 @@ it('maps original frame inspection to one native playable timeline and retains s
   expect(original.muted).toBe(false)
   expect(transport.playing()).toBe(true)
   // The decoder can deliver the first excluded frame before the playback clock reaches it.
+  transport.setLoop(true)
+  original.currentTime = 0.71
+  const picture = transport.picture()
+  presented(0, { mediaTime: 0.75 } as VideoFrameCallbackMetadata)
+  expect(original.currentTime).toBe(0.71)
+  expect(transport.picture()).toBe(picture)
+  transport.setLoop(false)
   original.currentTime = 0.749
   presented(0, { mediaTime: 0.75 } as VideoFrameCallbackMetadata)
   expect(transport.frame()).toBe(2)
@@ -237,7 +244,7 @@ it.each([
   await expect(transport.play()).rejects.toThrow(reason)
 })
 
-it('keeps each clip time, playback and sound settings when its player is recreated', () => {
+it('keeps each clip time, playback and sound settings when its player is recreated', async () => {
   vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(async function (this: HTMLMediaElement) {
     Object.defineProperty(this, 'paused', { configurable: true, value: false })
     this.dispatchEvent(new Event('play'))
@@ -269,6 +276,14 @@ it('keeps each clip time, playback and sound settings when its player is recreat
   expect(video.paused).toBe(true)
   click('Play video')
   setProjection(1)
+  // The last fraction of a loop and the wrap can both fall between timeupdate events.
+  video.dispatchEvent(new Event('playing'))
+  const fill = root.querySelector<HTMLElement>('[aria-label="Video position"] .product-slider-fill')!
+  for (const time of [39.8, 39.96, 0.04]) {
+    video.currentTime = time
+    await new Promise(requestAnimationFrame)
+    expect(parseFloat(fill.style.width)).toBeCloseTo(time / 40 * 100)
+  }
   video.currentTime = 18.5
   video.dispatchEvent(new Event('timeupdate'))
   click('Pause video')
@@ -992,5 +1007,45 @@ it('advances a held target past a blocked read, clamps and reverses without fetc
     await vi.advanceTimersByTimeAsync(300)
     expect(timing()).toBe('frame 4 of 5')
     expect(request.mock.calls.map(([, options]) => options.frame)).toEqual(['0s', 1, 3])
+  } finally { vi.useRealTimers() }
+})
+
+it('paints slow samples during a sustained hold and settles on the reversed target', async () => {
+  vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {})
+  vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+  const painted: number[] = []
+  let decoded = 0
+  vi.spyOn(URL, 'createObjectURL').mockImplementation(() => { painted.push(decoded); return `blob:${decoded}` })
+  const request = vi.fn<VideoInspection['request']>(async (_, { frame }) => {
+    if (typeof frame === 'number') await new Promise((resolve) => setTimeout(resolve, 900))
+    decoded = typeof frame === 'number' ? frame : 0
+    return { available: true, bytes: new ArrayBuffer(1), mime: 'image/png', fingerprint: 'frame', kind: 'frame', frameIndex: decoded, frameTime: decoded / 24 }
+  })
+  const { root } = mount({ index: 0, count: 1, canSelectFrame: true, frameCount: 216, frameCountKind: 'exact', duration: 9, request,
+    select: async () => { throw new Error('No second video') } })
+  const press = (label: string) => root.querySelector(`[aria-label="${label}"]`)!.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }))
+  const release = () => document.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0 }))
+  const timing = () => root.querySelector('[data-testid="video-timing"]')!.textContent!
+  vi.useFakeTimers()
+  try {
+    press('Next frame')
+    await vi.advanceTimersByTimeAsync(4000)
+    release()
+    expect(painted.length).toBeGreaterThanOrEqual(3)
+    const forward = Number(timing().match(/frame (\d+)\.\.\./)![1])
+    expect(forward).toBeGreaterThan(painted.at(-1)! + 1)
+    const beforeReverse = painted.length
+    await vi.advanceTimersByTimeAsync(130)
+    press('Previous frame')
+    expect(timing()).toBe(`frame ${forward - 1}...`)
+    await vi.advanceTimersByTimeAsync(2500)
+    release()
+    expect(painted.length - beforeReverse).toBeGreaterThanOrEqual(2)
+    expect(painted.at(-1)!).toBeLessThan(painted.at(-2)!)
+    const final = Number(timing().match(/frame (\d+)\.\.\./)![1])
+    await vi.advanceTimersByTimeAsync(1100)
+    expect(timing()).toBe(`frame ${final} of 216`)
+    expect(painted.at(-1)).toBe(final - 1)
+    expect(request.mock.calls.length).toBeLessThanOrEqual(12)
   } finally { vi.useRealTimers() }
 })

@@ -605,6 +605,8 @@ export interface OverlayState {
   readonly hoveredLinkMidpoint?: string
   /** Node under the idle pointer: its widget-backed input pins reveal. */
   readonly hoveredNode?: string
+  /** Selection action under the idle pointer, independent of its toggled state. */
+  readonly hoveredToolboxButton?: string
   /** One ordinary node pin under the idle pointer; identity is allocation-light. */
   readonly hoveredPin?: {
     readonly nodeId: string
@@ -1499,8 +1501,8 @@ export class CanvasRenderer {
       const before = previous[key]
       const after = overlay[key]
       if (before === after) continue
-      // The keyboard ring is painted above retained imagery, not into node tiles.
-      if (key === 'focusedTarget') continue
+      // Keyboard rings and toolbox hover paint above retained node imagery.
+      if (key === 'focusedTarget' || key === 'hoveredToolboxButton') continue
       if (key === 'hoveredLine' &&
           previous.hoveredLine !== undefined && overlay.hoveredLine !== undefined &&
           previous.hoveredLine.nodeId === overlay.hoveredLine.nodeId &&
@@ -4901,11 +4903,12 @@ export class CanvasRenderer {
       }
       const r = entry
       const active = r.button.active === true
+      const hovered = r.button.disabled !== true && this.overlay.hoveredToolboxButton === r.button.id
       ctx.save()
       if (r.button.disabled === true) ctx.globalAlpha *= paint.disabledOpacity
       ctx.beginPath()
       ctx.roundRect(r.x, r.y, r.size, r.size, paint.buttonRadius / scale)
-      ctx.fillStyle = active ? t.colors.selection : t.colors.widgetBackground
+      ctx.fillStyle = active ? t.colors.selection : hovered ? t.colors.buttonFillHover : t.colors.widgetBackground
       ctx.fill()
       const glyphColor = r.button.iconColor ?? (active ? t.colors.canvasBackground : t.colors.label)
       if (r.button.icon) {
@@ -5205,22 +5208,23 @@ export class CanvasRenderer {
   /** The title bar's minimize arrow: down on an open node, right on a minimized one. */
   private drawMinimizeArrow(ctx: CanvasRenderingContext2D, node: SceneNode): void {
     const rect = minimizeArrowRect(node)
+    const cx = rect.x + rect.width / 2
+    const cy = rect.y + rect.height / 2
     const hovered = this.overlay.hoveredMinimize === node.id
     if (hovered) {
+      const { hoverSize, hoverRadius } = canvasPaintTokens.node.minimizeArrow
+      const size = Math.min(hoverSize, rect.width)
       ctx.fillStyle = this.tokens.colors.widgetRaised
       ctx.beginPath()
-      ctx.roundRect(rect.x, rect.y, rect.width, rect.height, canvasPaintTokens.node.minimizeArrow.hoverRadius)
+      ctx.roundRect(cx - size / 2, cy - size / 2, size, size, hoverRadius)
       ctx.fill()
     }
     ctx.fillStyle = hovered ? this.tokens.colors.title : this.tokens.colors.label
     const open = this.regionFold?.closedFrame?.id === node.id && this.regionFold.closedFrame.layout.minimized
       ? this.regionFold.openness : this.foldPaint.get(node.id)?.arrows.get('node')
-    if (open === undefined) {
-      paintDisclosureArrow(ctx, rect.x + rect.width / 2, rect.y + rect.height / 2, node.layout.minimized !== true)
-      return
-    }
+    if (open === undefined) return paintDisclosureArrow(ctx, cx, cy, node.layout.minimized !== true)
     ctx.save()
-    ctx.translate(rect.x + rect.width / 2, rect.y + rect.height / 2)
+    ctx.translate(cx, cy)
     ctx.rotate(open * Math.PI / 2)
     paintDisclosureArrow(ctx, 0, 0, false)
     ctx.restore()

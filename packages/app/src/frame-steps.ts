@@ -6,11 +6,34 @@ export type FrameTarget = { index: number } | { offset: number }
 export function createFrameSteps(clamp: (index: number) => number, cancel: () => void, read: (index: number) => void) {
   const [target, setTarget] = createSignal<FrameTarget>()
   let timer: ReturnType<typeof setTimeout> | undefined
+  let sample: number | undefined
+  let direction = 0, sampleAt = 0
   let lower = -Infinity, upper = Infinity
   const reset = () => {
     clearTimeout(timer)
+    sample = undefined
+    direction = 0
     lower = -Infinity; upper = Infinity
     setTarget(undefined)
+  }
+  const sampleLatest = (index: number) => {
+    sample = index
+    read(index)
+  }
+  const nextSample = () => {
+    const current = target()
+    if (sample !== undefined && current && 'index' in current && current.index !== sample) return current.index
+    return undefined
+  }
+  const finish = () => {
+    const next = nextSample()
+    if (next !== undefined) {
+      clearTimeout(timer)
+      sampleLatest(next)
+      return false
+    }
+    reset()
+    return true
   }
   const move = (delta: number) => {
     const current = target()
@@ -23,14 +46,29 @@ export function createFrameSteps(clamp: (index: number) => number, cancel: () =>
     }
     const index = clamp(current.index + delta)
     if (index === current.index) return
-    cancel()
     setTarget({ index })
     clearTimeout(timer)
-    // A running engine decode can outlive HTTP abort. Wait past the 80 ms
-    // hold repeat before replacing it, without delaying the first press.
-    timer = setTimeout(() => read(index), 110)
+    if (direction !== delta) {
+      cancel()
+      // Once sampling, coalesce a reversal without waiting for another hold.
+      sampleAt = performance.now() + (sample === undefined ? 320 : 80)
+      sample = undefined
+      direction = delta
+    }
+    // A held button repeats every 80 ms. Let one slow sample finish, then
+    // skip straight to the latest target. Release and reversal take priority.
+    if (sample === undefined && performance.now() >= sampleAt) sampleLatest(index)
+    else timer = setTimeout(() => {
+      cancel()
+      if (performance.now() >= sampleAt) sampleLatest(index)
+      else {
+        direction = 0
+        read(index)
+      }
+    }, 110)
   }
   const resolve = (base: number) => {
+    if (sample !== undefined) return base
     const current = target()
     const index = current && 'offset' in current
       ? clamp(Math.max(lower, Math.min(upper, base + current.offset))) : clamp(base)
@@ -46,5 +84,5 @@ export function createFrameSteps(clamp: (index: number) => number, cancel: () =>
     if (typeof selector === 'number') setTarget({ index: clamp(selector) })
     else if (delta) move(delta)
   }
-  return { target, reset, move, resolve, start, atBoundary }
+  return { target, reset, move, resolve, start, atBoundary, finish, nextSample }
 }
