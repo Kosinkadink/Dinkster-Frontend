@@ -769,11 +769,15 @@ test('right-zone tab strip keeps every tab in a row that scrolls sideways, with 
   })
   // Drag the rail to its minimum width so the tabs plus the zone
   // actions compete for horizontal space.
-  const handle = (await page.getByTestId('rail-resize').boundingBox())!
+  const separator = page.getByTestId('rail-resize')
+  const handle = (await separator.boundingBox())!
+  const minimum = (await separator.getAttribute('aria-valuemin'))!
+  const travel = Number(await separator.getAttribute('aria-valuenow')) - Number(minimum)
   await page.mouse.move(handle.x + handle.width / 2, handle.y + 200)
   await page.mouse.down()
-  await page.mouse.move(handle.x + handle.width / 2 + 400, handle.y + 200)
+  await page.mouse.move(handle.x + handle.width / 2 + travel, handle.y + 200)
   await page.mouse.up()
+  await expect(separator).toHaveAttribute('aria-valuenow', minimum)
 
   // Like the canvas tab row, the strip scrolls instead of dropping tabs.
   const zone = page.getByTestId('dock-zone-right')
