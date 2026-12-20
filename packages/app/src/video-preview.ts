@@ -408,20 +408,25 @@ export function createVideoTransport(options: {
       setPlaying(!element.paused)
       remember()
     }
+    const loopEnd = () => timedRange?.end ?? bounds().end / rate()
     const scheduleBoundary = () => {
       clearBoundary()
-      if (closed || loading || element.paused || element.seeking || timedRange === undefined) return
+      if (closed || loading || element.paused || element.seeking) return
+      const end = loopEnd()
+      if (!Number.isFinite(end)) return
       // Sparse video frames and timeupdate events can both arrive after the audio crosses the kept end.
       boundaryTimer = setTimeout(() => {
         boundaryTimer = undefined
         sync()
         scheduleBoundary()
-      }, Math.max(1, (timedRange.end - element.currentTime) / element.playbackRate * 1000))
+      }, Math.max(1, (end - element.currentTime) / element.playbackRate * 1000))
     }
     const present: VideoFrameRequestCallback = (_now, metadata) => {
-      // A decoded frame can reach the compositor before the playback clock reaches its timestamp.
-      sync(metadata.mediaTime)
-      if (!element.seeking) paint()
+      // An excluded picture can arrive early or survive a seek. Never paint it or let it restart a loop.
+      const outside = wanted && preferences.loop && (metadata.mediaTime < (timedRange?.start ?? bounds().start / rate()) - 1e-6
+        || metadata.mediaTime >= loopEnd() - 1e-6)
+      sync(outside ? element.currentTime : metadata.mediaTime)
+      if (!outside && !element.seeking) paint()
       if (!closed) request = element.requestVideoFrameCallback?.(present)
     }
     const configure = () => {

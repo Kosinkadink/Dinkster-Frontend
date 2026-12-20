@@ -123,6 +123,13 @@ it('maps original frame inspection to one native playable timeline and retains s
   expect(original.muted).toBe(false)
   expect(transport.playing()).toBe(true)
   // The decoder can deliver the first excluded frame before the playback clock reaches it.
+  transport.setLoop(true)
+  original.currentTime = 0.71
+  const picture = transport.picture()
+  presented(0, { mediaTime: 0.75 } as VideoFrameCallbackMetadata)
+  expect(original.currentTime).toBe(0.71)
+  expect(transport.picture()).toBe(picture)
+  transport.setLoop(false)
   original.currentTime = 0.749
   presented(0, { mediaTime: 0.75 } as VideoFrameCallbackMetadata)
   expect(transport.frame()).toBe(2)
