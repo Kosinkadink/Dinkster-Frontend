@@ -123,6 +123,7 @@ export interface AccountModel {
   titlePending?: boolean
   screen: {
     id: string
+    state_of?: string
     layout: string
     nav?: string
     blocks: AccountBlock[]
@@ -422,30 +423,26 @@ export function accountView(options: AccountViewOptions) {
         )
       case 'field':
         return (
-          <>
-            <ProductField
-              label={label()}
-              description={item.hint ?? ''}
-              error={item.error ?? ''}
-            >
-              {(attributes) => (
-                <ProductTextInput
-                  {...attributes}
-                  data-account-field={item.id}
-                  type={item.kind === 'password' ? 'password' : 'text'}
-                  value={item.value ?? ''}
-                  disabled={!!pending()}
-                  autocomplete="off"
-                  inputmode={item.kind === 'code' ? 'numeric' : undefined}
-                  maxlength={item.kind === 'code' ? 6 : undefined}
-                  onInput={(event) =>
-                    change(item.id!, event.currentTarget.value)
-                  }
-                />
-              )}
-            </ProductField>
-            {item.aside && action(item.aside, true)}
-          </>
+          <ProductField
+            label={label()}
+            description={item.hint ?? ''}
+            error={item.error ?? ''}
+            controls={item.aside && action(item.aside, true)}
+          >
+            {(attributes) => (
+              <ProductTextInput
+                {...attributes}
+                data-account-field={item.id}
+                type={item.kind === 'password' ? 'password' : 'text'}
+                value={item.value ?? ''}
+                disabled={!!pending()}
+                autocomplete="off"
+                inputmode={item.kind === 'code' ? 'numeric' : undefined}
+                maxlength={item.kind === 'code' ? 6 : undefined}
+                onInput={(event) => change(item.id!, event.currentTarget.value)}
+              />
+            )}
+          </ProductField>
         )
       case 'select':
         return (
@@ -687,6 +684,9 @@ export function accountView(options: AccountViewOptions) {
             >
               <ProductAuthCard
                 title={model()!.titlePending ? undefined : title()}
+                signIn={
+                  (model()!.screen.state_of ?? model()!.screen.id) === 'sign-in'
+                }
                 footer={
                   <Show when={model()!.screen.footer}>
                     {(footer) => (
