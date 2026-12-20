@@ -10,6 +10,7 @@ export { typeDisplayAliases } from '@dinkster/core'
 /** Fixed paint geometry shared with layout and hit testing. */
 export const canvasPaintTokens = {
   motion: {
+    fast: productMotion.fast,
     fold: productMotion.fold,
     foldRows: productMotion.foldRows,
     foldRowsDelay: productMotion.foldRowsDelay,

@@ -2198,12 +2198,18 @@ describe('glsl image estimate overlay', () => {
     loader: upstreamLoader,
   })
 
-  it('shows a recorded upstream image when the downstream node has not run', () => {
+  it('keeps reference images off waiting consumers while preserving explicit and post-run media previews', () => {
     const source: PreviewSource = { key: 'peek:src', runtimeId: 'src', outputId: 'out', load: async () => decodedUpstream }
-    const model = deriveSceneOverlays({
+    const derive = (status: ExecutionState['status'], name: string, preview = false) => deriveSceneOverlays({
       ...mirrorBase(),
       mirrorPreviews: false,
-      exec: exec({ nodes: { src: { state: 'done', outputs: { out: { typeId: 'IMAGE' } } } } }),
+      resolveSchema: (type) => type === 'test.adjust' ? {
+        ...adjustSchema,
+        body: [...adjustSchema.body.slice(0, -1), {
+          kind: 'output', id: 'image', type: { kind: 'concrete', name }, ...(preview ? { preview: true as const } : {}),
+        }],
+      } : resolveMirrorSchemas(type),
+      exec: exec({ status, nodes: { src: { state: 'done', outputs: { out: { typeId: 'IMAGE' } } } } }),
       exactProducer: (id) => id === 'src',
       values: {} as never,
       loader: {
@@ -2212,6 +2218,11 @@ describe('glsl image estimate overlay', () => {
         resolve: () => decodedUpstream,
       },
     })
+    expect(derive('running', 'LATENT').previews.a1).toBeUndefined()
+    expect(derive('cancelled', 'LATENT').previews.a1).toBeUndefined()
+    expect(derive('running', 'IMAGE').previews.a1).toBeUndefined()
+    expect(derive('running', 'IMAGE', true).previews.a1).toBe(decodedUpstream)
+    const model = derive('completed', 'IMAGE')
     expect(model.previews.a1).toBe(decodedUpstream)
     expect(model.previewSources.a1).toBe(source)
   })

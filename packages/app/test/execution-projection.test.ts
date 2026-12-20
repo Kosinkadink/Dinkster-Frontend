@@ -30,6 +30,35 @@ describe('execution occurrence projection', () => {
     expect(projected).toEqual({ root: { state: 'running', value: 0.25 } })
   })
 
+  it('ends the load highlight before output publication without hiding other loads or a retry', () => {
+    const store = new ExecutionStore()
+    const normalizer = new DinksterNormalizer(asConnectionId('local'))
+    let seq = 0
+    const receive = (nodeId: string, type: string, operationId?: string, operationState?: string) => {
+      const message = { type, nodeId, seq: ++seq, jobId: 'loads', runId: 'loads',
+        ...(operationId ? { event: 'log', data: { level: 'info', message: 'model', operationKind: 'loading', operationId, operationState } } : {}) }
+      for (const event of normalizer.normalize(message)) store.apply(event)
+    }
+    const paint = () => {
+      const run = [...store.executions.get().values()][0]!
+      return projectExecutionNodeStates({ states: run.nodes, logs: run.logs, instancePath: [],
+        scene: scene({ id: 'a', isSubgraph: false }, { id: 'b', isSubgraph: false }) })
+    }
+    receive('a', 'node_started')
+    receive('a', 'node_event', 'first', 'running')
+    receive('a', 'node_event', 'second', 'running')
+    receive('b', 'node_started')
+    receive('a', 'node_event', 'first', 'completed')
+    expect(paint().a?.state).toBe('running')
+    receive('a', 'node_event', 'second', 'completed')
+    expect(paint().a).toBeUndefined()
+    expect(paint().b?.state).toBe('running')
+    receive('a', 'node_failed')
+    expect(paint().a?.state).toBe('error')
+    receive('a', 'node_started')
+    expect(paint().a?.state).toBe('running')
+  })
+
   it('decorates only the nested occurrence selected by the expanded view', () => {
     const projected = projectExecutionNodeStates({
       states: states(['run-left', { state: 'done' }], ['run-right', { state: 'error' }]),

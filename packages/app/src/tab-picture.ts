@@ -62,6 +62,7 @@ export function tabPicture(
       ? {}
       : projectExecutionNodeStates({
           states: execution.nodes,
+          logs: execution.logs,
           scene,
           instancePath: [],
           toSource: execution.artifact?.provenance.toSource,
