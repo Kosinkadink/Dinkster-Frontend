@@ -60,6 +60,22 @@ test('settings opens in a dialog and search spans groups before opening as a tab
   await expect(page.getByRole('tab', { name: 'Settings', exact: true })).toHaveCount(1)
 })
 
+test('canvas wire style starts with curves and keeps an opt-in style after reload', async ({ page }) => {
+  const openStyle = async () => {
+    await page.getByTestId('settings-button').click()
+    const dialog = page.getByRole('region', { name: 'Settings', exact: true }).and(page.locator('.dinkster-settings'))
+    await dialog.getByRole('combobox', { name: 'Search settings', exact: true }).fill('wire style')
+    return dialog.getByRole('combobox', { name: 'Wire style', exact: true })
+  }
+  const style = await openStyle()
+  await expect(style).toContainText('Curves')
+  await chooseOption(style, 'Soft elbows')
+  await page.keyboard.press('Escape')
+  await page.reload()
+  await waitForWorkspaceReady(page, 0)
+  await expect(await openStyle()).toContainText('Soft elbows')
+})
+
 test('captured chord dispatches, conflicts are surfaced, and reset restores the default', async ({ page }) => {
   await page.getByTestId('settings-button').click()
   const dialog = page.getByRole('region', { name: 'Settings', exact: true }).and(page.locator('.dinkster-settings'))

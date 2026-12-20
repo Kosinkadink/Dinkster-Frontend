@@ -7,6 +7,22 @@ import type { SettingsRegistry } from "./settings.js";
 /** Preferences available before a project or engine is opened. */
 export function registerAppSettings(settings: SettingsRegistry): void {
   settings.register({
+    id: "canvas.wireStyle",
+    get name() {
+      return t("settings.canvas.wireStyle.name");
+    },
+    type: "combo",
+    defaultValue: "curves",
+    get options() {
+      return [
+        { value: "curves", label: t("settings.canvas.wireStyle.curves") },
+        { value: "straight", label: t("settings.canvas.wireStyle.straight") },
+        { value: "linear", label: t("settings.canvas.wireStyle.linear") },
+        { value: "soft-elbows", label: t("settings.canvas.wireStyle.softElbows") },
+      ];
+    },
+  });
+  settings.register({
     id: "canvas.grid.visible",
     get name() {
       return t("settings.canvas.grid.visible");

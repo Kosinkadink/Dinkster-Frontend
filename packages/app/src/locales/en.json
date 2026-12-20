@@ -1,5 +1,10 @@
 {
   "brand.name": "Dinkster",
+  "settings.canvas.wireStyle.name": "Wire style",
+  "settings.canvas.wireStyle.curves": "Curves",
+  "settings.canvas.wireStyle.straight": "Straight",
+  "settings.canvas.wireStyle.linear": "Linear",
+  "settings.canvas.wireStyle.softElbows": "Soft elbows",
   "outputs.position": "Output {index} of {count}",
   "appView.text.boldSymbol": "B",
   "appView.colorLabel": "{label}: {color}",

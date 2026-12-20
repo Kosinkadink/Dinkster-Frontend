@@ -25,7 +25,8 @@ import {
   type RowProblemMap,
 } from './badges.js'
 import { automaticNumberLayout, controllerChipRect, controllerChipTextRight, CONTROLLER_CHIP_TEXT_GAP, EDGE_ACTION_GLYPH_HALF, edgeActionCenterX, widgetFieldBounds } from './controller-chip.js'
-import { linkBounds, linkControlOffset, minimizeArrowRect, previewEdgeShown } from './hit.js'
+import { linkBounds, minimizeArrowRect, previewEdgeShown } from './hit.js'
+import { appendWirePath, type WireStyle } from './wire-route.js'
 import { TextBoxScroll } from './text-box-scroll.js'
 import { NodePaintCache } from './node-paint-cache.js'
 import { ZoomPaintSurface } from './zoom-paint.js'
@@ -1693,6 +1694,18 @@ export class CanvasRenderer {
     for (const link of this.scene.links)
       if (this.nothingLinks.has(link.id) && link.to.kind === 'port') nodes.add(link.to.node)
     return nodes
+  }
+
+  private wireStyle: WireStyle = 'curves'
+
+  getWireStyle(): WireStyle {
+    return this.wireStyle
+  }
+
+  setWireStyle(style: WireStyle): void {
+    if (style === this.wireStyle) return
+    this.wireStyle = style
+    this.invalidate()
   }
 
   setReducedMotion(reduced: boolean): void {
@@ -5139,26 +5152,7 @@ export class CanvasRenderer {
     y2: number,
     progress?: number,
   ): void {
-    ctx.moveTo(x1, y1)
-    // Shared with hit testing and culling (hit.ts linkControlOffset).
-    const dx = linkControlOffset(x1, x2)
-    if (progress === undefined || progress === 1) {
-      ctx.bezierCurveTo(x1 + dx, y1, x2 - dx, y2, x2, y2)
-      return
-    }
-    // De Casteljau's left subcurve grows along the real output-to-input route.
-    const mix = (a: number, b: number) => a + (b - a) * progress
-    const ax = mix(x1, x1 + dx)
-    const bx = mix(x1 + dx, x2 - dx)
-    const cx = mix(x2 - dx, x2)
-    const ay = y1
-    const by = mix(y1, y2)
-    const cy = y2
-    const abx = mix(ax, bx)
-    const aby = mix(ay, by)
-    const bcx = mix(bx, cx)
-    const bcy = mix(by, cy)
-    ctx.bezierCurveTo(ax, ay, abx, aby, mix(abx, bcx), mix(aby, bcy))
+    appendWirePath(ctx, x1, y1, x2, y2, this.wireStyle, progress)
   }
 
   /** Keep attached noodle endpoints on the live geometry of their painted pins. */
