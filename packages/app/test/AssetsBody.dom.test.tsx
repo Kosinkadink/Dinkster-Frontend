@@ -11,6 +11,7 @@ import { AssetCard, AssetRow } from '../src/asset-browser/asset-tiles.js'
 import { AssetPlaceMenu, AssetViewSwitch, assetSort, setAssetSort } from '../src/asset-browser/control-bar.js'
 import { assetEntryOf } from '../src/asset-browser/collection-adapter.js'
 import { ASSET_DRAG_TYPE, readAssetDrag } from '../src/asset-browser/drag.js'
+import { invalidateOnLibraryChanged, invalidateOnMountsChanged } from '../src/data-invalidation.js'
 import type { DinksterDesktopBridge } from '../src/desktop-bridge.js'
 import '../src/locale.js'
 
@@ -105,7 +106,6 @@ describe('Assets dock body', () => {
     let release!: () => void
     let files = new Promise<void>((resolve) => { release = resolve })
     let refresh!: () => void
-    let libraryChanged!: (kinds: readonly string[]) => void
     let name = 'first.txt'
     const connection = stubConnection({
       listMounts: async () => { await discovery; return [{ id: 'input', mode: 'read', state: 'ready' }] },
@@ -114,7 +114,6 @@ describe('Assets dock body', () => {
         return { entries: [{ virtualPath: `mounts/input/${name}`, name, digest: 'blake3:a', size: 7, mediaType: 'text/plain' }] }
       },
       onEvent: (callback: (event: { kind: string }) => void) => { refresh = () => callback({ kind: 'completed' }); return () => undefined },
-      onLibraryChanged: (callback: (kinds: readonly string[]) => void) => { libraryChanged = callback; return () => undefined },
       assetUrl: () => '',
     })
     const root = document.createElement('div'); document.body.append(root)
@@ -146,9 +145,75 @@ describe('Assets dock body', () => {
       await vi.advanceTimersByTimeAsync(0)
       expect(root.querySelector('[data-testid="collection-entry"]')?.textContent).toContain('second.txt')
       name = 'third.txt'
-      libraryChanged(['observation'])
+      invalidateOnLibraryChanged(connection, ['observation'])
       await vi.advanceTimersByTimeAsync(0)
       expect(root.querySelector('[data-testid="collection-entry"]')?.textContent).toContain('third.txt')
+    } finally { dispose() }
+  })
+
+  it('finishes unsettled entries reads before a current refresh, while new queries and principals supersede them', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+    const principal = createCoreSignal(0)
+    const reads: { signal: AbortSignal | undefined; query: string | undefined; finish: (name: string) => void }[] = []
+    const libraryListeners = new Set<(kinds: readonly string[]) => void>()
+    const connection = stubConnection({
+      principalGeneration: principal,
+      listMounts: async () => [{ id: 'input', mode: 'read', state: 'ready' }],
+      listMountEntries: (_id: string, request: { signal?: AbortSignal; q?: string }) => new Promise((resolve) => {
+        reads.push({ signal: request.signal, query: request.q, finish: (name) => resolve({ entries: [
+          { virtualPath: `mounts/input/${name}`, name, size: 7, mediaType: 'text/plain' },
+        ] }) })
+      }),
+      onLibraryChanged: (callback: (kinds: readonly string[]) => void) => { libraryListeners.add(callback); return () => libraryListeners.delete(callback) },
+      assetUrl: () => '',
+    })
+    const publish = (kinds: readonly string[]) => {
+      invalidateOnLibraryChanged(connection, kinds)
+      for (const listener of libraryListeners) listener(kinds)
+    }
+    const root = document.createElement('div'); document.body.append(root)
+    const dispose = render(() => <AssetsBody connection={connection} backendId="native" />, root)
+    try {
+      await vi.advanceTimersByTimeAsync(0)
+      expect(reads).toHaveLength(1)
+      for (let i = 0; i < 20; i++) {
+        invalidateOnMountsChanged(connection)
+        publish(['observation'])
+      }
+      await vi.advanceTimersByTimeAsync(0)
+      expect(reads).toHaveLength(1)
+      expect(reads[0]!.signal?.aborted).toBe(false)
+      reads[0]!.finish('outdated.txt')
+      await vi.advanceTimersByTimeAsync(0)
+      expect(reads).toHaveLength(2)
+      expect(root.textContent).not.toContain('outdated.txt')
+      reads[1]!.finish('current.txt')
+      await vi.advanceTimersByTimeAsync(0)
+      expect(root.querySelector('[data-testid="collection-entry"]')?.textContent).toContain('current.txt')
+      publish(['project', 'record', 'workflow'])
+      await vi.advanceTimersByTimeAsync(0)
+      expect(reads).toHaveLength(2)
+      invalidateOnMountsChanged(connection)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(reads).toHaveLength(3)
+      const search = root.querySelector<HTMLInputElement>('[data-testid="collection-search"]')!
+      search.value = 'fresh'
+      search.dispatchEvent(new InputEvent('input', { bubbles: true }))
+      expect(reads[2]!.signal?.aborted).toBe(true)
+      await vi.advanceTimersByTimeAsync(120)
+      expect(reads).toHaveLength(4)
+      expect(reads[3]!.query).toBe('fresh')
+      principal.update((value) => value + 1)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(reads[3]!.signal?.aborted).toBe(true)
+      expect(reads).toHaveLength(5)
+      reads[2]!.finish('old-scope.txt')
+      reads[3]!.finish('old-principal.txt')
+      reads[4]!.finish('fresh.txt')
+      await vi.advanceTimersByTimeAsync(0)
+      expect(root.querySelector('[data-testid="collection-entry"]')?.textContent).toContain('fresh.txt')
+      expect(root.textContent).not.toContain('old-scope.txt')
+      expect(root.textContent).not.toContain('old-principal.txt')
     } finally { dispose() }
   })
 

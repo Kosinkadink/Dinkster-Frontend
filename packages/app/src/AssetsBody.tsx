@@ -1,7 +1,7 @@
 import Images from 'lucide-solid/icons/images'
 import type { PanelDescriptor } from './panels.js'
 import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from 'solid-js'
-import { classifyLibraryChange, type DinksterConnection, type ModelDownloadJob, type MountSettings } from '@dinkster/client'
+import type { DinksterConnection, ModelDownloadJob, MountSettings } from '@dinkster/client'
 import { formatNumber, type CollectionEntry, type CollectionSource, type MessageParams, type ReadonlySignal } from '@dinkster/core'
 import { createPageLoad, type PageLoadError, ProductButton as ProductFilledButton, ProductLoading, ProductNotice, ProductPanelMessage, ProductProgress } from '@dinkster/ui'
 import Folder from 'lucide-solid/icons/folder'
@@ -145,14 +145,11 @@ export function AssetsBody(props: {
     })
     const watchedMounts = engineMountSettingsRead(connection)
     const unsubscribeMounts = watchData(watchedMounts, () => { void discover() })
-    const unsubscribeLibrary = connection.onLibraryChanged((kinds) => {
-      if (classifyLibraryChange(kinds) !== 'authority') setRefreshTick((tick) => tick + 1)
-    })
     void discover()
     onCleanup(() => {
       active = false
       finishDiscovery()
-      unsubscribe(); unsubscribeMounts(); unsubscribeLibrary()
+      unsubscribe(); unsubscribeMounts()
       if (timer !== undefined) clearTimeout(timer)
     })
   })
