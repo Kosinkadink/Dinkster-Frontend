@@ -28,6 +28,7 @@ import { automaticNumberLayout, controllerChipRect, controllerChipTextRight, CON
 import { linkBounds, linkControlOffset, minimizeArrowRect, previewEdgeShown } from './hit.js'
 import { TextBoxScroll } from './text-box-scroll.js'
 import { NodePaintCache } from './node-paint-cache.js'
+import { ZoomPaintSurface } from './zoom-paint.js'
 import { animationFrameAt, containRect, minimizedStripContent, paintContainedImage, previewCaptionParts, previewHasPanel, splitPreviewRect, type NodePreview, type OutputTextMap, type PreviewMap } from './previews.js'
 import { memberSpans, positionDeclaredPreview, projectNodeLayoutHeight, projectNodeLayoutWidth, projectPictureHeight, projectTextBoxLines, sectionSubgraphMarkRect, shapeChainRect, TITLE_START, widgetChromeRect, withCompactPreviewRegion, withFoldedPreviewRegion, withPreviewRegion, withTextOutputRegion, type LayoutLine, type LayoutRow, type MemberGrip, type MemberRemoval, type NodeLayout, type NoteLookupLine, type PinLayout, noteLookupRows, noteLookupRetryRect } from './layout.js'
 import {
@@ -1125,6 +1126,7 @@ export class CanvasRenderer {
   private graphTileSurface: OffscreenCanvas | undefined
   private graphPatchSurface: OffscreenCanvas | undefined
   private dynamicTileSurface: OffscreenCanvas | undefined
+  private readonly zoomSurface = new ZoomPaintSurface()
   private readonly nodePaintCache = new NodePaintCache()
   private replayNodePaint = false
   private paintedTileScene: Scene | undefined
@@ -2891,6 +2893,7 @@ export class CanvasRenderer {
 
   private clearGraphTiles(): void {
     this.clearDragPaint()
+    this.zoomSurface.clear()
     for (const tile of this.graphTiles.values()) tile?.close()
     this.graphTiles.clear()
     this.clearStaleGraphTiles()
@@ -3003,6 +3006,7 @@ export class CanvasRenderer {
 
   private invalidateGraphBounds(bounds: ReturnType<typeof linkBounds>): void {
     this.clearDragPaint()
+    this.zoomSurface.clear()
     if (this.graphTiles.size === 0 && this.staleGraphTiles.size === 0) return
     const [scale, densityX, densityY] = this.graphTileTransform.split('/').map(Number) as [number, number, number]
     const { tilePixels: size, bleedPixels: bleed } = canvasPaintTokens.graphCache
@@ -3114,6 +3118,7 @@ export class CanvasRenderer {
 
   private invalidateNodeTiles(ids: ReadonlySet<string>): void {
     if (ids.size === 0) return
+    this.zoomSurface.clear()
     if (this.graphTiles.size === 0 && this.staleGraphTiles.size === 0) return
     const matched = new Set<string>()
     for (const node of this.scene.nodes) {
@@ -3436,22 +3441,7 @@ export class CanvasRenderer {
         this.previewPixelCount = 0
       }
     }
-    const t = this.tokens
-    ctx.setTransform(pixelWidth / w, 0, 0, pixelHeight / h, 0, 0)
-    ctx.fillStyle = t.colors.canvasBackground
-    ctx.fillRect(0, 0, w, h)
-
     const { scale } = this.viewport
-    // Align paint, not the logical camera, to physical pixels so camera-only
-    // translation preserves sharp retained imagery without bitmap resampling.
-    const vx = Math.round(this.viewport.x * pixelWidth / w) / (pixelWidth / w)
-    const vy = Math.round(this.viewport.y * pixelHeight / h) / (pixelHeight / h)
-    ctx.translate(vx, vy)
-    ctx.scale(scale, scale)
-
-    // Visible world rect for culling.
-    const view = { x: -vx / scale, y: -vy / scale, w: w / scale, h: h / scale }
-    this.drawCanvasLayers('background', ctx, view, scale)
     if (this.graphTileSurface?.getContext('2d')?.isContextLost() || this.graphPatchSurface?.getContext('2d')?.isContextLost() || this.dynamicTileSurface?.getContext('2d')?.isContextLost()) {
       this.clearGraphTiles()
       this.graphTileSurface = undefined
@@ -3466,19 +3456,37 @@ export class CanvasRenderer {
     const [cachedScale, cachedDensityX, cachedDensityY, cachedDetail] = this.graphTileTransform.split('/')
     const ratio = scale / Number(cachedScale)
     // Keep warm tiles when their detail and raster scale still suit the camera.
-    // Cold tiers paint directly, without a synchronous offscreen fill and copy.
     const retainZoom = ratio >= 0.5 && ratio <= 2 && cachedDetail === this.getDetailLevel() &&
       Number(cachedDensityX) === dpr && Number(cachedDensityY) === dpr
-    if (
-      !dynamicFrameActive && !this.regionPaint && (!scaleChanging || retainZoom && dynamicIds.size === 0) &&
+    const retainGraph = !dynamicFrameActive && !this.regionPaint &&
       typeof OffscreenCanvas !== 'undefined' &&
       typeof OffscreenCanvas.prototype.transferToImageBitmap === 'function' &&
       !animateCarry && !this.hasRunningNodes && !this.hasBusyButtons && !this.placements.size && !this.wirePlacements.size
-    ) {
+    // The core grid is one pattern fill and can compose behind graph pixels.
+    // Pack layers retain their source-over draw order on the direct path.
+    const coldZoom = retainGraph && scaleChanging && !retainZoom && dynamicIds.size === 0 &&
+      typeof createImageBitmap === 'function' &&
+      !this.canvasLayers.some(layer => layer.position === 'background' && layer.id !== 'core.canvas.grid')
+    const t = this.tokens
+    ctx.setTransform(pixelWidth / w, 0, 0, pixelHeight / h, 0, 0)
+    if (coldZoom) ctx.clearRect(0, 0, w, h)
+    else { ctx.fillStyle = t.colors.canvasBackground; ctx.fillRect(0, 0, w, h) }
+    // Align paint, not the logical camera, to physical pixels.
+    const vx = Math.round(this.viewport.x * pixelWidth / w) / (pixelWidth / w)
+    const vy = Math.round(this.viewport.y * pixelHeight / h) / (pixelHeight / h)
+    ctx.translate(vx, vy)
+    ctx.scale(scale, scale)
+    const view = { x: -vx / scale, y: -vy / scale, w: w / scale, h: h / scale }
+    if (!coldZoom) this.drawCanvasLayers('background', ctx, view, scale)
+    if (retainGraph && (!scaleChanging || retainZoom && dynamicIds.size === 0)) {
       ctx.save()
       ctx.setTransform(1, 0, 0, 1, 0, 0)
       this.drawRetainedGraph(ctx, pixelWidth, pixelHeight, dpr, dynamicIds, scaleChanging ? Number(cachedScale) : scale)
       ctx.restore()
+      this.drawTopGraphOverlays(ctx, scale)
+    } else if (coldZoom) {
+      this.zoomSurface.paint(ctx, pixelWidth, pixelHeight, pixelWidth / w, pixelHeight / h, scale, this.getDetailLevel(), this.scene,
+        () => this.drawGraph(ctx, view, scale, this.scene, 'tile-merged'))
       this.drawTopGraphOverlays(ctx, scale)
     } else if (!scaleChanging && !this.regionPaint && typeof OffscreenCanvas !== 'undefined' && !animateCarry && !this.hasRunningNodes && !this.hasBusyButtons && !this.placements.size && !this.wirePlacements.size && !this.folds.size) {
       ctx.save()
@@ -3489,7 +3497,15 @@ export class CanvasRenderer {
     } else {
       this.drawGraph(ctx, view, scale, this.regionPaint)
     }
-
+    if (coldZoom) {
+      ctx.save()
+      ctx.globalCompositeOperation = 'destination-over'
+      this.drawCanvasLayers('background', ctx, view, scale)
+      ctx.setTransform(pixelWidth / w, 0, 0, pixelHeight / h, 0, 0)
+      ctx.fillStyle = t.colors.canvasBackground
+      ctx.fillRect(0, 0, w, h)
+      ctx.restore()
+    }
     const tl = this.getToolboxLayout()
     if (tl) this.drawToolbox(ctx, tl)
     this.drawKeyboardFocus(ctx, scale)
