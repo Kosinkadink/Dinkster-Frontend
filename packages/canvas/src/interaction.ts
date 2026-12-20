@@ -93,7 +93,7 @@ import { hitTestBadge, SUBGRAPH_BADGE, type BadgeHit, type BadgeRect, type NodeB
 import { controllerChipContains } from './controller-chip.js'
 import { subgraphMarkRect } from './registry-painter.js'
 import { hitTestToolbox, insideToolbox, type ToolboxButtonRect } from './toolbox.js'
-import { hitTest, hitTestRerouteRevealZone, hoveredNodeAt, minimizeArrowRect, pinPosition, previewEdgeShown, PIN_HIT_RADIUS, type Hit, type HitOptions, type ResizeHandle } from './hit.js'
+import { hitTest, hitTestRerouteRevealZone, hoveredNodeAt, pinPosition, previewEdgeShown, PIN_HIT_RADIUS, type Hit, type HitOptions, type ResizeHandle } from './hit.js'
 import { canvasPaintTokens, IN_NODE_EDITORS, type DesignTokens } from './tokens.js'
 import { BOUNDARY_ADD_SLOT, clampTextBoxLines, memberRemovalAt, memberSpans, multilineWidgetHeight, projectPictureHeight, projectTextBoxLines, sectionSubgraphMarkRect, type LayoutRow, type MemberGrip, type PinLayout } from './layout.js'
 import { PointerTrace, type PointerTraceEntry, type PointerTraceReason } from './pointer-trace.js'
@@ -3065,7 +3065,7 @@ export class InteractionController {
         }
       }
     }
-    if (hit.kind === 'header' && !e.shiftKey && !e.ctrlKey && !e.metaKey && this.minimizeArrowContains(hit, w.x, w.y)) {
+    if (hit.kind === 'header' && hit.minimize && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
       this.gesture = { kind: 'title-press', node: hit.node, startWX: w.x, startWY: w.y }
       return
     }
@@ -4918,7 +4918,7 @@ export class InteractionController {
     }))
     const removal = hoveredNode === undefined || overview ? undefined : memberRemovalAt(hoveredNode.layout, w.y - hoveredNode.y)
     this.setAffordanceHover(hit, {
-      ...(hit?.kind === 'header' && this.minimizeArrowContains(hit, w.x, w.y) ? { minimize: hit.node.id } : {}),
+      ...(hit?.kind === 'header' && hit.minimize ? { minimize: hit.node.id } : {}),
       ...(removal !== undefined ? { member: { nodeId: hoveredNode!.id, ...removal } } : {}),
       ...(badge !== undefined ? { badge: { nodeId: badge.node.id, badgeId: badge.badge.id } } : {}),
     })
@@ -4934,7 +4934,7 @@ export class InteractionController {
         ? 'nwse-resize'
         : 'nesw-resize'
       : hit?.kind === 'text-box-edge' ? 'ns-resize'
-      : hit?.kind === 'line' ? 'pointer'
+      : hit?.kind === 'line' || (hit?.kind === 'header' && hit.minimize) ? 'pointer'
       : hit?.kind === 'grip' && hit.grip.alone !== true ? 'grab' : ''
     const controllerChip = hit?.kind === 'widget' && hit.row.controllerMode !== undefined
       && this.controllerChipContains(hit)
@@ -7166,7 +7166,7 @@ export class InteractionController {
     }
     const hit = hitTest(scene, w.x, w.y, this.hitOptions({ pinRevealed: this.pinRevealed(scene) }))
     // Each click on the minimize arrow already toggled.
-    if (this.minimizeArrowContains(hit, w.x, w.y)) return
+    if (hit.kind === 'header' && hit.minimize) return
     if (hit.kind === 'header') {
       this.toggleMinimized(scene, hit.node)
     } else if (hit.kind === 'text-box-edge') {
@@ -7640,13 +7640,6 @@ export class InteractionController {
     this.commitTextBoxLines(scene, node.id, row.valueKey, fitted)
   }
 
-
-  /** Whether a header hit lands on the minimize arrow, at a zoom where the title bar takes clicks. */
-  private minimizeArrowContains(hit: Hit | undefined, wx: number, wy: number): boolean {
-    if (hit?.kind !== 'header' || this.renderer.getDetailLevel() === 'overview') return false
-    const rect = minimizeArrowRect(hit.node)
-    return wx >= rect.x && wx <= rect.x + rect.width && wy >= rect.y && wy <= rect.y + rect.height
-  }
 
   /** Keep scene ids for routing across frames, but skip targets removed since paint. */
   minimizeTargets(scene: Scene, ids: ReadonlySet<string>): { id: string; collapsed: boolean }[] {

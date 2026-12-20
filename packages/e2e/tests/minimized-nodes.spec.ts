@@ -241,6 +241,18 @@ test('a menu left open reverses the accepted minimize state and ignores a delete
   }
 })
 
+test('the minimize arrow wins inside the zoomed-out resize corner', async ({ page }) => {
+  await openProof(page)
+  await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 200, y: 180, scale: 0.5 }))
+  const arrow = await minimizeArrowPoint(page, 'target')
+  await page.mouse.move(...xy(arrow))
+  await expect(page.getByTestId('graph-canvas')).toHaveCSS('cursor', 'pointer')
+  await page.mouse.click(...xy(arrow))
+  expect((await activeDoc(page)).view.graphs.g0!.nodes.target!.collapsed).toBe(true)
+  await page.mouse.click(...xy(await minimizeArrowPoint(page, 'target')))
+  expect((await activeDoc(page)).view.graphs.g0!.nodes.target!.collapsed).not.toBe(true)
+})
+
 test('title-bar arrow, title, shortcut, context menu, save, and clipboard preserve minimized state', async ({ page }, testInfo) => {
   await openProof(page)
   await capture(page, 'expanded', testInfo.project.name, testInfo.outputPath('expanded.png'), async (path) => {
