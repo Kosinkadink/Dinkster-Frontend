@@ -2004,7 +2004,7 @@ describe('graph image reuse', () => {
         globalThis.devicePixelRatio = prevDpr
       }
 
-      // Active zoom paints directly without rebuilding tiles until zoom settles; settled >50% zoom skips empty tiles.
+      // Camera-only zoom reuses painted text until settling, while detail changes repaint immediately.
       vi.useFakeTimers()
       try {
         const zoomCanvas = fakeCanvas(output.ctx)
@@ -2023,16 +2023,31 @@ describe('graph image reuse', () => {
 
           const beforeActiveZoom = images.length
           output.calls.length = 0
+          painted.calls.length = 0
           zoomRenderer.setViewport({ x: 100, y: 100, scale: 1.25 }, { interactiveZoom: true })
           zoomRenderer.renderNow()
           expect(images.length).toBe(beforeActiveZoom)
-          expect(output.calls.some((call) => call.method === 'fillText')).toBe(true)
+          expect(output.calls.some((call) => call.method === 'drawImage')).toBe(true)
+          expect(output.calls.some((call) => call.method === 'fillText')).toBe(false)
+          expect(painted.calls.some((call) => call.method === 'fillText')).toBe(false)
+          expect(zoomRenderer.getViewport()).toEqual({ x: 100, y: 100, scale: 1.25 })
 
           vi.advanceTimersByTime(canvasPaintTokens.graphCache.scaleSettleMs + 10)
           zoomRenderer.renderNow()
           const settledAt125 = images.length - beforeActiveZoom
           expect(settledAt125).toBeGreaterThan(0)
           expect(settledAt125).toBeLessThanOrEqual(4)
+
+          zoomRenderer.setDetailMinScale(1.2)
+          zoomRenderer.setViewport({ x: 100, y: 100, scale: 1.1 }, { interactiveZoom: true })
+          painted.calls.length = 0
+          zoomRenderer.renderNow()
+          const overviewText = painted.calls.filter((call) => call.method === 'fillText').map((call) => call.args[0])
+          zoomRenderer.setViewport({ x: 100, y: 100, scale: 1.3 }, { interactiveZoom: true })
+          painted.calls.length = 0
+          zoomRenderer.renderNow()
+          const contentText = painted.calls.filter((call) => call.method === 'fillText').map((call) => call.args[0])
+          expect(contentText.some((text) => !overviewText.includes(text))).toBe(true)
         } finally {
           zoomRenderer.dispose()
         }

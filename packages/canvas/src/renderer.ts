@@ -2807,7 +2807,6 @@ export class CanvasRenderer {
   }
 
   private markScaleChanging(): void {
-    this.clearGraphTiles()
     clearTimeout(this.scaleSettleTimer)
     this.scaleSettleTimer = setTimeout(() => {
       this.scaleSettleTimer = undefined
@@ -3442,18 +3441,18 @@ export class CanvasRenderer {
     }
     const animateCarry = this.hasAnimatedCarryLines()
     const scaleChanging = this.isScaleChanging()
+    const dynamicIds = this.dynamicOverlayIds()
     const dynamicFrameActive = this.overlay.resizePreview !== undefined &&
       this.scene.nodes.some((n) => n.id === this.overlay.resizePreview?.nodeId && n.frame !== undefined)
     if (
-      !scaleChanging && !dynamicFrameActive &&
+      !dynamicFrameActive && (!scaleChanging || dynamicIds.size === 0) &&
       typeof OffscreenCanvas !== 'undefined' &&
       typeof OffscreenCanvas.prototype.transferToImageBitmap === 'function' &&
       !animateCarry && !this.hasRunningNodes && !this.hasBusyButtons && !this.placements.size && !this.wirePlacements.size
     ) {
-      const dynamicIds = this.dynamicOverlayIds()
       ctx.save()
       ctx.setTransform(1, 0, 0, 1, 0, 0)
-      this.drawGraphTiles(ctx, pixelWidth, pixelHeight, dpr, dpr, dynamicIds)
+      this.drawRetainedGraph(ctx, pixelWidth, pixelHeight, dpr, dynamicIds)
       ctx.restore()
       this.drawTopGraphOverlays(ctx, scale)
     } else if (!scaleChanging && typeof OffscreenCanvas !== 'undefined' && !animateCarry && !this.hasRunningNodes && !this.hasBusyButtons && !this.placements.size && !this.wirePlacements.size && !this.folds.size) {
@@ -3473,6 +3472,35 @@ export class CanvasRenderer {
     this.drawCanvasLayers('foreground', ctx, view, scale)
     ctx.setTransform(1, 0, 0, 1, 0, 0)
     for (const listener of this.presentationListeners) listener()
+  }
+
+  /** Resample a stable tile grid during zoom; new detail and settled scales rasterize afresh. */
+  private drawRetainedGraph(
+    ctx: CanvasRenderingContext2D,
+    pixelWidth: number,
+    pixelHeight: number,
+    density: number,
+    dynamicIds: ReadonlySet<string>,
+  ): void {
+    const viewport = this.viewport
+    const [cachedScale, cachedDensityX, cachedDensityY, cachedDetail] = this.graphTileTransform.split('/')
+    const previousScale = Number(cachedScale)
+    const ratio = viewport.scale / previousScale
+    // Rebase long zoom-outs before the retained grid exceeds four viewport areas.
+    const reuse = this.isScaleChanging() &&
+      previousScale > 0 && ratio >= 0.5 && ratio <= 2 &&
+      Number(cachedDensityX) === density && Number(cachedDensityY) === density &&
+      cachedDetail === this.getDetailLevel()
+    const zoom = reuse ? ratio : 1
+    ctx.scale(zoom, zoom)
+    // Paint newly exposed tiles with the same world-space metrics as their neighbors.
+    // The logical camera is restored before overlays, presentation or viewport listeners run.
+    this.viewport = reuse ? { x: viewport.x / zoom, y: viewport.y / zoom, scale: previousScale } : viewport
+    try {
+      this.drawGraphTiles(ctx, pixelWidth / zoom, pixelHeight / zoom, density, density, dynamicIds, zoom)
+    } finally {
+      this.viewport = viewport
+    }
   }
 
   /** Full-scene repaints share the retained images' raster origins and alpha composition, not their candidate bins or pixels. */
@@ -3534,13 +3562,14 @@ export class CanvasRenderer {
     densityX: number,
     densityY: number,
     dynamicIds: ReadonlySet<string>,
+    zoom: number,
   ): void {
     const cache = canvasPaintTokens.graphCache
     const { tilePixels: size, bleedPixels: bleed } = cache
     const { x, y, scale } = this.viewport
     const detailLevel = this.getDetailLevel()
-    const pixelX = Math.round(x * densityX)
-    const pixelY = Math.round(y * densityY)
+    const pixelX = Math.round(x * densityX * zoom) / zoom
+    const pixelY = Math.round(y * densityY * zoom) / zoom
     const firstColumn = Math.floor(-pixelX / size)
     const lastColumn = Math.ceil((pixelWidth - pixelX) / size) - 1
     const firstRow = Math.floor(-pixelY / size)
