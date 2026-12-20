@@ -2194,7 +2194,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
         >
           {(live) => <>
             <AppPreviewSurface surface={live().surface} loader={previewLoader} ariaLabelledBy={accessibleLabelId}
-              videoPlayback={props.app.videoPlayback.for(JSON.stringify(['app', activeTab()?.id, row().entry.graphId, row().entry.nodeId, live().surface.source?.key]))}
+              videoPlayback={props.app.videoPlayback.for(JSON.stringify(['app', activeTab()?.id, row().entry.graphId, row().entry.nodeId, live().surface.source?.playbackKey ?? live().surface.source?.key]))}
               actionsInHeading={picture() !== undefined || output() !== undefined || playable() !== undefined}
               autoplay={(() => { settingsTick(); return props.app.settings.get<boolean>('execution.videoAutoplay') })()}
               onMediaDownload={setMediaDownload}
