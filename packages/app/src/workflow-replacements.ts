@@ -56,7 +56,7 @@ export function workflowReplacements(input: WorkflowReplacementsInput): Workflow
       .filter(item => pending.has(JSON.stringify([item.graphId, item.nodeId])))
     const scanned = candidates.filter(item => item.status !== 'cycle' && item.hops.length > 0 && (!input.safeOnly || item.safe))
     if (input.safeOnly && !scanned.length) {
-      for (const item of candidates) diagnostics.push(...item.diagnostics, diag('error', 'schema', 'replace.review',
+      for (const item of candidates) diagnostics.push(diag('error', 'schema', 'replace.review',
         t('diagnostic.savedReplacement', { type: item.sourceType, path: `${item.graphId}/${item.nodeId}` }),
         { refs: [{ graphId: item.graphId, nodeId: item.nodeId }] }))
     }

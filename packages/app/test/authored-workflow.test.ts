@@ -137,6 +137,33 @@ it('never submits a mixed document or an import that drops a link', async () => 
   expect(submit).not.toHaveBeenCalled()
 })
 
+it('refuses an unsafe saved replacement with an actionable review message and keeps the original', async () => {
+  const backend = app.backends.get()[0]!
+  backend.registry.set(buildDinksterRegistry(backend.id, {
+    dinkster: { version: 'test', schemaWire: 2 },
+    nodes: { New: {
+      body: [{ kind: 'input', id: 'dest', type: { kind: 'variable', templateId: 'T' } }],
+      replacements: [{ from: 'Old', cases: [{ to: 'New', inputs: { dest: { kind: 'copy', input: 'source' } } }] }],
+    } },
+  }))
+  vi.spyOn(app.connection, 'fetchSchemas').mockResolvedValue(app.registry.get()!)
+  const raw = {
+    format: 'dinkster-workflow', formatVersion: 1, lineage: 'unsafe-copy', root: 'g0',
+    graphs: { g0: { id: 'g0', name: 'Saved', nextOrdinal: 1, links: {}, nets: {}, reroutes: {},
+      nodes: { old: { id: 'old', type: 'Old', values: { source: 17 } } },
+    } }, view: { graphs: {} },
+  }
+  const original = structuredClone(raw)
+  const result = await savedWorkflow(app.connection, raw, { kind: 'full' }, 'Unsafe copy', 'run', 'once')
+  expect(result.ok).toBe(false)
+  expect(result.diagnostics).toEqual([expect.objectContaining({
+    severity: 'error', code: 'replace.review',
+    message: 'Review the replacement of Old at g0/old in the editor.',
+    refs: [{ graphId: 'g0', nodeId: 'old' }],
+  })])
+  expect(raw).toEqual(original)
+})
+
 it.each([false, true])('keeps the empty Repeat walls fixed after its last node moves out, keep pins=%s', async (keep) => {
   loadNativeSchemas()
   await app.openDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'repeat-drop', root: 'root', graphs: {
