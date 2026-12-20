@@ -423,6 +423,131 @@ test('execute-between toolbox hover previews and submits the selected sinks', as
   expect(exec.promptIds).toEqual(['n0', 'n1'])
 })
 
+test('region toolbar runs the actual nested members, expanded or folded, like explicit selection', async ({ page }, info) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    const diagnostics = await app.openDocument({
+      format: 'dinkster-workflow', formatVersion: 1, lineage: 'region-actions', root: 'g0',
+      graphs: { g0: { id: 'g0', name: 'Region actions', nodes: {
+        upstream: { id: 'upstream', type: 'dev.execution.value', values: { value: 17 } },
+        first: { id: 'first', type: 'dev.execution.add', values: { amount: 3 } },
+        second: { id: 'second', type: 'dev.execution.add', values: { amount: 5 } },
+        downstream: { id: 'downstream', type: 'dev.execution.output', values: {} },
+        unrelated: { id: 'unrelated', type: 'dev.execution.output', values: { value: 99 } },
+      }, links: Object.fromEntries([
+        ['upstream', 'first'], ['first', 'second'], ['second', 'downstream'],
+      ].map(([from, to], index) => [`l${index}`, {
+        id: `l${index}`, from: { node: from, port: 'value' }, to: { node: to, port: 'value' },
+      }])), nets: {}, reroutes: {}, nextOrdinal: 6 } },
+      view: { graphs: { g0: { nodes: Object.fromEntries([
+        ['upstream', 20, 300], ['first', 320, 300], ['second', 640, 300],
+        ['downstream', 1400, 300], ['unrelated', 1400, 600],
+      ].map(([id, x, y]) => [id, { position: { x, y } }])) } } },
+    } as never, 'Region actions')
+    if (diagnostics.length) throw new Error(JSON.stringify(diagnostics))
+    const tab = app.activeTab()!
+    for (const [title, bounds] of [
+      ['Inner', { x: 620, y: 250, width: 300, height: 280 }],
+      ['Region', { x: 300, y: 200, width: 640, height: 360 }],
+    ] as const) await app.dispatchTo(tab, { command: 'view.createGroup', params: { graphId: 'g0', title, bounds } })
+    await app.settleWorkflow(tab)
+    window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 0.6 })
+  })
+  await queueAndComplete(page)
+  const select = (region: boolean) => page.evaluate((region) => {
+    window.__dinksterTest!.controller!.setSelection(region ? [] : ['first', 'second'], [], [], region ? ['grp1'] : [])
+  }, region)
+  const highlight = () => page.evaluate(() => {
+    const scope = window.__dinksterTest!.renderer!.getScopeHighlight()
+    return scope ? [...scope.nodes].sort() : null
+  })
+  const run = async (id: string) => {
+    const previous = (await latestExecution(page)).ref
+    await expect.poll(() => page.evaluate((id) => window.__dinksterTest!.renderer!.getToolboxLayout()?.buttons
+      .some(({ button }) => button.id === id), id)).toBe(true)
+    await expect.poll(async () => {
+      const point = await toolboxButtonPoint(page, id)
+      await page.mouse.move(point.x, point.y)
+      return highlight()
+    }).not.toBeNull()
+    const scope = await highlight()
+    await page.mouse.click(...xy(await toolboxButtonPoint(page, id)))
+    await expect.poll(async () => (await latestExecution(page)).ref).not.toEqual(previous)
+    await expect.poll(async () => (await latestExecution(page)).status).toBe('completed')
+    const execution = await latestExecution(page)
+    return { scope, scopeKind: execution.scopeKind, targets: execution.partialTargets, prompt: execution.promptIds }
+  }
+  for (const id of ['core.queueBetween', 'core.queueFromHere']) {
+    await select(false)
+    const explicit = await run(id)
+    expect(explicit.scopeKind).toBe('partial')
+    expect(explicit.prompt).toContain('second')
+    expect(explicit.prompt).not.toContain('unrelated')
+    expect(explicit.prompt.includes('downstream')).toBe(id === 'core.queueFromHere')
+    for (const folded of [false, true]) {
+      await page.evaluate(async (folded) => {
+        const app = window.__dinksterTest!.app
+        const doc = app.activeTab()!.store.doc as import('@dinkster/core').WorkflowDocument
+        if ((doc.view.graphs.g0!.groups!.grp1!.folded === true) !== folded) {
+          await app.dispatchTo(app.activeTab()!, { command: 'view.toggleGroupFold', params: { graphId: 'g0', groupId: 'grp1' } })
+        }
+      }, folded)
+      await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.some((node) => node.id === 'first'))).toBe(!folded)
+      await select(true)
+      await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getToolboxLayout()?.buttons
+        .filter(({ button }) => button.id.startsWith('core.queue')).map(({ button }) => button.id)))
+        .toEqual(['core.queueBetween', 'core.queueFromHere'])
+      expect(await run(id)).toEqual(explicit)
+      expect(await page.evaluate(() => [...window.__dinksterTest!.controller!.getSelection()])).toEqual([])
+      await expect(page.getByTestId('graph-canvas')).toHaveAttribute('data-group-selection', '1')
+      await page.mouse.move(5, 5)
+      await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getToolboxLayout()?.buttons
+        .filter(({ button }) => button.id.startsWith('core.queue')).map(({ button }) => button.id)))
+        .toEqual(['core.queueBetween', 'core.queueFromHere'])
+      await page.screenshot({ path: info.outputPath(`region-${id}-${folded ? 'folded' : 'expanded'}.png`), animations: 'disabled' })
+    }
+    await page.evaluate(async () => {
+      const app = window.__dinksterTest!.app
+      await app.dispatchTo(app.activeTab()!, { command: 'view.toggleGroupFold', params: { graphId: 'g0', groupId: 'grp1' } })
+    })
+  }
+  await select(true)
+  const beforeColor = await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc)
+  const openColor = async () => page.mouse.click(...xy(await toolboxButtonPoint(page, 'core.color')))
+  await openColor()
+  await expect(page.locator('[data-item-id="core.group.color.blue"]')).toBeVisible()
+  await page.screenshot({ path: info.outputPath('region-color-menu.png'), animations: 'disabled' })
+  await page.keyboard.press('Escape')
+  await expect(page.getByTestId('context-menu')).toBeHidden()
+  await openColor()
+  await page.mouse.click(5, 5)
+  await expect(page.getByTestId('context-menu')).toBeHidden()
+  await openColor()
+  await page.locator('[data-item-id="core.group.color.blue"]').click()
+  await expect(page.getByTestId('context-menu')).toBeHidden()
+  const colored = await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc)
+  expect(colored.graphs).toEqual(beforeColor.graphs)
+  expect(colored.view.graphs.g0!.nodes).toEqual(beforeColor.view.graphs.g0!.nodes)
+  expect(colored.view.graphs.g0!.groups!.grp0).toEqual(beforeColor.view.graphs.g0!.groups!.grp0)
+  expect(colored.view.graphs.g0!.groups!.grp1!.color).toBe('#355c7d')
+  await page.mouse.click(...xy(await toolboxButtonPoint(page, 'core.extractSubgraph')))
+  await expect.poll(() => page.evaluate(() => Object.keys(window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes).length)).toBe(4)
+  const converted = await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!)
+  const shell = Object.values(converted.nodes).find((node) => node.type.startsWith('#'))!
+  expect(Object.values(converted.links).some((link) => 'node' in link.from && 'node' in link.to && link.from.node === 'upstream' && link.to.node === shell.id)).toBe(true)
+  expect(Object.values(converted.links).some((link) => 'node' in link.from && 'node' in link.to && link.from.node === shell.id && link.to.node === 'downstream')).toBe(true)
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    await app.settleWorkflow(app.activeTab()!)
+  })
+  await settlePaint(page)
+  await page.screenshot({ path: info.outputPath('region-converted.png'), animations: 'disabled' })
+  await page.keyboard.press('Control+z')
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes)).toEqual(colored.graphs.g0!.nodes)
+  expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.links)).toEqual(colored.graphs.g0!.links)
+})
+
 test('Results lens toggles via the lens menu and D hotkey; panels are presentation only', async ({ page }) => {
   await page.evaluate(async () => {
     const app = window.__dinksterTest!.app
