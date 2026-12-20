@@ -26,6 +26,7 @@ import Ellipsis from "lucide-solid/icons/ellipsis";
 import Eye from "lucide-solid/icons/eye";
 import EyeOff from "lucide-solid/icons/eye-off";
 import File from "lucide-solid/icons/file";
+import Film from "lucide-solid/icons/film";
 import FolderOpen from "lucide-solid/icons/folder-open";
 import ExternalLink from "lucide-solid/icons/external-link";
 import LayoutTemplate from "lucide-solid/icons/layout-template";
@@ -134,6 +135,7 @@ import {
   urlForView,
 } from "../shell-route.js";
 import { desktopBridge } from "../desktop-bridge.js";
+import { browserMediaKind } from "../media-metadata.js";
 import { ProjectAccountLink } from "../ProjectAccountLink.js";
 import {
   dataRead,
@@ -1410,7 +1412,7 @@ export function ProjectsView(props: {
     const availability = createPageLoad<readonly AssetAvailability[]>();
     const availabilityRead = createMemo(() => {
       const outputs = outputPage.value();
-      if (!outputs) return async () => [];
+      if (!outputs || outputsHidden(id)) return async () => [];
       const digests = [
         ...new Set(outputs.map(({ asset }) => asset.digest)),
       ].sort();
@@ -2108,12 +2110,12 @@ export function ProjectsView(props: {
               aside={
                 <Show when={(outputs()?.length ?? 0) > 0}>
                   <Show
-                    when={outputsHidden(project().id)}
+                    when={outputsHidden(id)}
                     fallback={
                       <ProductButton
                         density="panel"
                         icon={EyeOff}
-                        onClick={() => toggleOutputs(project().id)}
+                        onClick={() => toggleOutputs(id)}
                       >
                         {message("projects.outputs.hide")}
                       </ProductButton>
@@ -2122,7 +2124,7 @@ export function ProjectsView(props: {
                     <ProductButton
                       density="panel"
                       icon={Eye}
-                      onClick={() => toggleOutputs(project().id)}
+                      onClick={() => toggleOutputs(id)}
                     >
                       {message("projects.outputs.show")}
                     </ProductButton>
@@ -2151,10 +2153,11 @@ export function ProjectsView(props: {
                   </Show>
                 }
               >
-                <Show when={!outputsHidden(project().id)}>
+                <Show when={!outputsHidden(id)}>
                   <ProductTileGrid size="narrow">
                     <For each={outputs()}>
                       {(output) => {
+                        const kind = browserMediaKind(output.asset.mediaType);
                         const [pictureFailed, setPictureFailed] =
                           createSignal(false);
                         const availability = () =>
@@ -2174,12 +2177,12 @@ export function ProjectsView(props: {
                                     ? undefined
                                     : message("projects.facts.reading")
                                   : installation()
-                                    ? undefined
+                                    ? output.asset.name
                                     : unavailable()
                             }
                             picture={
                               availability() === "available" &&
-                              output.asset.mediaType.startsWith("image/") &&
+                              kind &&
                               !pictureFailed() ? (
                                 <ProductImage
                                   src={assetPreviewUrl("", output.asset.digest)}
@@ -2194,13 +2197,13 @@ export function ProjectsView(props: {
                               <>
                                 <ProductIcon
                                   icon={
-                                    output.asset.mediaType.startsWith("image/")
+                                    kind === "picture"
                                       ? ImageIcon
-                                      : output.asset.mediaType.startsWith(
-                                            "audio/",
-                                          )
-                                        ? AudioLines
-                                        : File
+                                      : kind === "video"
+                                        ? Film
+                                        : kind === "sound"
+                                          ? AudioLines
+                                          : File
                                   }
                                 />
                                 <span>{output.asset.name}</span>
