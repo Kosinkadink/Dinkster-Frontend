@@ -74,16 +74,18 @@ function ComparePictures(props: CompareProps) {
       ),
     )
   const video = (side: ImageCompareSide) => {
+    const source = createMemo(() => shown(side)?.video)
     const { transport } = createEditorVideo({
+      inspectAt: () => locked() ? Math.min(position(), limit()) : `${Math.min(position(), limit())}s`,
       get source() {
-        return shown(side)?.video
+        return source()
       },
     })
     return {
       transport,
       frame: createMemo(() => {
         const source = transport.picture()
-        if (!source || transport.pending()) return
+        if (!source) return
         const { x, y, width, height } = source.sourceBox
         const result = document.createElement('canvas')
         result.width = width
@@ -104,6 +106,9 @@ function ComparePictures(props: CompareProps) {
       else player.seekTime(value)
     }
   }
+  createEffect(() => {
+    if (position() > limit()) seek(limit())
+  })
   createEffect(() => {
     if (mode() !== 'blink') return
     const timer = setInterval(() => setAlternate((value) => !value), 600)
@@ -218,6 +223,7 @@ function ComparePictures(props: CompareProps) {
       >
         <canvas
           class="node-image-compare"
+          classList={{ 'dinkster-transparency-checker': count() > 0 }}
           data-images={count()}
           data-pan={zoom() > 100}
           role="img"
