@@ -7,6 +7,17 @@ import type { SettingsRegistry } from "./settings.js";
 /** Preferences available before a project or engine is opened. */
 export function registerAppSettings(settings: SettingsRegistry): void {
   settings.register({
+    id: "canvas.bundleNearbyWires",
+    get name() {
+      return t("settings.canvas.bundleNearbyWires.name");
+    },
+    get description() {
+      return t("settings.canvas.bundleNearbyWires.description");
+    },
+    type: "boolean",
+    defaultValue: false,
+  });
+  settings.register({
     id: "canvas.wireStyle",
     get name() {
       return t("settings.canvas.wireStyle.name");

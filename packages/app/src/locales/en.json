@@ -1,5 +1,7 @@
 {
   "brand.name": "Dinkster",
+  "settings.canvas.bundleNearbyWires.name": "Bundle nearby wires",
+  "settings.canvas.bundleNearbyWires.description": "Prototype: parallel outlet lanes for Straight and Soft elbows. Other wire styles stay unchanged.",
   "settings.canvas.wireStyle.name": "Wire style",
   "settings.canvas.wireStyle.curves": "Curves",
   "settings.canvas.wireStyle.straight": "Straight",

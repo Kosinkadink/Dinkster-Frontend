@@ -1,5 +1,7 @@
 {
   "brand.name": "Dinkster",
+  "settings.canvas.bundleNearbyWires.name": "捆束邻近连线",
+  "settings.canvas.bundleNearbyWires.description": "原型：为直角折线和柔和折角使用平行输出通道。其他连线样式保持不变。",
   "settings.canvas.wireStyle.name": "连线样式",
   "settings.canvas.wireStyle.curves": "曲线",
   "settings.canvas.wireStyle.straight": "直角折线",

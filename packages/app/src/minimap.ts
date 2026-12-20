@@ -80,6 +80,7 @@ export function minimapSceneInput(
           .map((link) => ({
             from: { x: link.x1, y: link.y1 },
             to: { x: link.x2, y: link.y2 },
+            ...(link.bundleOffset === undefined ? {} : { bundleOffset: link.bundleOffset }),
             ...(link.typeName !== undefined ? { typeName: link.typeName } : {}),
           }))
       : [],

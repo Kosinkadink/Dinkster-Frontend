@@ -554,6 +554,7 @@ export const canvasPaintTokens = {
   link: {
     minControlOffset: 40,
     controlOffsetRatio: 0.5,
+    bundle: { minGap: 120, outletExit: 40, laneGap: 12, inletReserve: 20 },
     squareExit: 10,
     diagonalExit: 15,
     softReturnThreshold: 35,
