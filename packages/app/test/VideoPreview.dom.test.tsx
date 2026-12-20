@@ -437,13 +437,14 @@ it('steps saved files with decoded positions instead of their average frame rate
   const times = [0, 0.08, 0.31, 0.36, 0.92]
   const selectors: string[] = []
   let lastFrame: Promise<void> | undefined
-  let delayedTime: string | undefined, timeResponse: Promise<void> | undefined
+  let delayedTime: string | undefined, timeResponse: Promise<void> | undefined, otherTimeResponse: Promise<void> | undefined
   const inspection = fileVideoInspection({ fps: 25, frames: 5, duration: 0.96 }, {
     url: '/api/assets/source/video?edits=%5B%5D',
     fetch: async (url) => {
       const selector = new URL(url, 'http://engine').searchParams.get('frame')!
       selectors.push(selector)
       if (selector === delayedTime) await timeResponse
+      else if (selector.endsWith('s')) await otherTimeResponse
       const index = selector.endsWith('s') ? times.filter((time) => time <= Number(selector.slice(0, -1))).length - 1 : Number(selector)
       if (index === 4) await lastFrame
       return new Response(new Uint8Array([index]), { headers: {
@@ -535,6 +536,40 @@ it('steps saved files with decoded positions instead of their average frame rate
   transport.seekTime(0.60)
   await vi.waitFor(() => expect(transport.frame()).toBe(3))
   expect(transport.position()).toBe(0.36)
+  const firstSample = deferred<void>(), latestSample = deferred<void>()
+  delayedTime = '0.2s'; timeResponse = firstSample.promise
+  otherTimeResponse = latestSample.promise
+  transport.scrubTime(0.2); transport.seekTime(0.2)
+  await vi.waitFor(() => expect(selectors.at(-1)).toBe('0.2s'))
+  const beforeSamples = transport.picture()?.image
+  vi.useFakeTimers()
+  try {
+    for (const at of [0.4, 0.6, 0.7]) {
+      await vi.advanceTimersByTimeAsync(40)
+      transport.scrubTime(at); transport.seekTime(at)
+    }
+    firstSample.resolve()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(transport.picture()?.image).not.toBe(beforeSamples)
+    expect(transport.picture()?.image).toBeInstanceOf(HTMLImageElement)
+    expect(transport.position()).toBe(0.7)
+    expect(native.currentTime).toBe(0.7)
+    expect(transport.pending()).toBe(true)
+    transport.step(-1)
+    expect(transport.target()).toEqual({ offset: -1 })
+    await vi.advanceTimersByTimeAsync(40)
+    otherTimeResponse = undefined
+    transport.scrubTime(0.25); transport.seekTime(0.25)
+    transport.step(1); transport.step(1)
+    await vi.advanceTimersByTimeAsync(110)
+    expect(transport.position()).toBe(0.36)
+    expect(transport.frame()).toBe(3)
+    expect(transport.pending()).toBe(false)
+    latestSample.resolve()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(transport.position()).toBe(0.36)
+    expect(transport.frame()).toBe(3)
+  } finally { vi.useRealTimers() }
   await transport.play()
   transport.setLoop(false)
   native.currentTime = 0.96
