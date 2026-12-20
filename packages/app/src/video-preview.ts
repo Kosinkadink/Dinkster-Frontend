@@ -142,6 +142,7 @@ export function createVideoTransport(options: {
         throw new RequestFailure('GET', source.src, result.status)
       return result
     }
+    let openingFrame: ReturnType<typeof readFrame> | undefined
     setFrame(saved?.frame ?? Math.max(0, Math.floor((saved?.position ?? 0) * source.fps)))
     setPosition(saved?.position ?? 0)
     const rate = () => playable === undefined ? source.sourceFps : source.fps
@@ -171,7 +172,7 @@ export function createVideoTransport(options: {
         playing: wanted, level, preferences: { ...preferences } }
     }
     const paint = () => {
-      if (element.readyState < 2 || loading || closed) return
+      if (closed || (inspected === undefined && (loading || element.readyState < 2))) return
       setPicture(inspected === undefined
         ? { image: element, sourceBox: playable?.sourceBox ?? source.sourceBox, revision: ++revision }
         : { image: inspected.image, sourceBox: { x: 0, y: 0, width: inspected.image.naturalWidth, height: inspected.image.naturalHeight }, revision: ++revision })
@@ -198,9 +199,11 @@ export function createVideoTransport(options: {
       setPending(true)
       let url: string | undefined
       try {
-        await boundsReady
+        const opening = openingFrame
+        openingFrame = undefined
+        if (!opening) await boundsReady
         if (pending.signal.aborted || closed || rangeFailed) return
-        let result = await readFrame({ frame: selector, signal: pending.signal })
+        let result = await (opening ?? readFrame({ frame: selector, signal: pending.signal }))
         if (pending.signal.aborted || closed) return
         if (result.available && result.frameIndex !== undefined) {
           const at = clamp(result.frameIndex + delta)
@@ -214,14 +217,15 @@ export function createVideoTransport(options: {
         const image = new Image()
         image.src = url
         await image.decode()
-        if (pending.signal.aborted || closed) return
+        if (pending.signal.aborted || closed || rangeFailed || (opening && error() !== undefined)) return
         inspected = { index: result.frameIndex, time: result.frameTime, image }
         if (inspectionUrl) URL.revokeObjectURL(inspectionUrl)
         inspectionUrl = url; url = undefined
         retryInspection = undefined
         setError(undefined)
-        setReady(source.frames === undefined || playable !== undefined)
+        setReady(!loading && (source.frames === undefined || playable !== undefined))
         seek(result.frameIndex); paint()
+        if (opening) await boundsReady
       } catch (cause) {
         if (!pending.signal.aborted && !closed) {
           retryInspection = () => { boundsKey = ''; applyRange(); void inspect(selector, delta) }
@@ -229,7 +233,10 @@ export function createVideoTransport(options: {
         }
       } finally {
         if (url) URL.revokeObjectURL(url)
-        if (inspectionRequest === pending && !closed) setPending(false)
+        if (inspectionRequest === pending && !closed) {
+          inspectionRequest = undefined
+          setPending(loading)
+        }
       }
     }
     step = (delta) => {
@@ -292,7 +299,8 @@ export function createVideoTransport(options: {
       const frameTime = (selector: number | `${number}s`): Promise<{ index: number; time: number }> => {
         let time = frameTimes.get(selector)
         if (!time) {
-          time = readFrame({ frame: selector, signal: controller.signal }).then((result) => {
+          const request = selector === 0 && openingFrame ? openingFrame : readFrame({ frame: selector, signal: controller.signal })
+          time = request.then((result) => {
             if (!result.available || result.frameTime === undefined || result.frameIndex === undefined) throw new Error('Video range timing unavailable')
             return { index: result.frameIndex, time: result.frameTime }
           }).catch((cause) => {
@@ -442,6 +450,7 @@ export function createVideoTransport(options: {
         }
       }
       loading = false; seek(frame())
+      if (!inspectionRequest) setPending(false)
       applyRange()
       setReady(source.frames === undefined || playable !== undefined)
       if (!initialized && source.inspection?.canSelectFrame) {
@@ -475,6 +484,15 @@ export function createVideoTransport(options: {
     }
     request = element.requestVideoFrameCallback?.(present)
     element.src = source.src
+    // Crop's first boundary includes the edited picture. Decode it while the native timeline loads;
+    // a trimmed interval or a restored playhead may need a different frame.
+    if (!wanted && !options.range && (saved?.frame ?? saved?.position ?? 0) === 0 && source.inspection?.canSelectFrame
+      && source.inspection.frameCountKind === 'exact' && Number.isFinite(source.inspection.duration)) {
+      initialized = true
+      openingFrame = readFrame({ frame: 0, signal: controller.signal })
+      applyRange()
+      void inspect(0)
+    }
     element.load()
     const volume = (value: number) => {
       if (value > 0) level = Math.max(0, Math.min(1, value))
