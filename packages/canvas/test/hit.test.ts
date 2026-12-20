@@ -776,22 +776,35 @@ describe('group hit testing', () => {
   // subgraph fixture: grp0 at (40,140) 760x300; nodes n0/n1/n2 inside it.
   const scene = sceneOf('subgraph')
   const group = scene.groups[0]!
+  const groupOnly = { ...scene, nodes: [], links: [] }
 
   it('the title band resolves to group-header', () => {
     const hit = hitTest(scene, group.x + 60, group.y + GROUP_HEADER_HEIGHT / 2)
     expect(hit.kind).toBe('group-header')
     if (hit.kind === 'group-header') expect(hit.group.id).toBe('grp0')
+    for (const scale of [0.15, 0.3, 0.5, 1, 2.5]) {
+      for (const folded of [false, true]) {
+        const drawn = { ...groupOnly, groups: [{ ...group, folded }] }
+        expect(hitTest(drawn, group.x + 13, group.y + 13, { scale })).toMatchObject({
+          kind: 'group-header', group: { id: 'grp0' }, fold: true,
+        })
+        expect(hitTest(drawn, group.x + 13, group.y + 13, { scale, detailLevel: 'overview' }))
+          .not.toHaveProperty('fold')
+      }
+    }
   })
 
   it('all four 10px screen-space corners resolve at non-unit zoom', () => {
     const points = {
-      nw: [group.x, group.y], ne: [group.x + group.width, group.y],
+      nw: [group.x - 1, group.y - 1], ne: [group.x + group.width, group.y],
       se: [group.x + group.width, group.y + group.height], sw: [group.x, group.y + group.height],
     } as const
-    for (const [handle, point] of Object.entries(points)) {
-      expect(hitTest(scene, point[0], point[1], { scale: 2.5 })).toMatchObject({
-        kind: 'group-resize', group: { id: 'grp0' }, handle,
-      })
+    for (const scale of [0.15, 0.3, 0.5, 1, 2.5]) {
+      for (const [handle, point] of Object.entries(points)) {
+        expect(hitTest(groupOnly, point[0], point[1], { scale })).toMatchObject({
+          kind: 'group-resize', group: { id: 'grp0' }, handle,
+        })
+      }
     }
     expect(hitTest(scene, group.x + group.width - 4.1, group.y + group.height - 4.1, { scale: 2.5 }).kind)
       .not.toBe('group-resize')
