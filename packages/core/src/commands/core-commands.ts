@@ -194,13 +194,16 @@ const nodeAdd: CommandDefinition = {
 
     const graphId = params.graphId as string
     const id = allocateOne(tx, graphId, def, 'n')
-    const profiles = context.kind === 'initial' ? context.schemaResolverFor?.(doc)(params.type)?.modelProfiles : undefined
+    const source = params.type.startsWith('#') && typeof params.profileType === 'string' ? params.profileType : undefined
+    const profiles = context.kind === 'initial' ? context.schemaResolverFor?.(doc)(source ?? params.type)?.modelProfiles : undefined
     const protectedKeys = Array.isArray(params.explicitValues) ? params.explicitValues : []
-    const eligible = profiles && [...new Set(profiles.flatMap(profile => Object.keys(profile.defaults)))].filter(key => !protectedKeys.includes(key))
+    const exposed = source ? boundaryItems(doc.graphs[params.type.slice(1)]?.boundary, 'inputs') : undefined
+    const eligible = profiles && [...new Set(profiles.flatMap(profile => Object.keys(profile.defaults)))].filter(key =>
+      !protectedKeys.includes(key) && (!exposed || exposed.some(item => item.promoted && item.id === key)))
     tx.set(['graphs', graphId, 'nodes', id], {
       id,
       type: params.type,
-      ...(eligible?.length ? { modelProfile: { eligible } } : {}),
+      ...(eligible?.length ? { modelProfile: { eligible, ...(source ? { source } : {}) } } : {}),
       values: isObj(params.values) ? params.values : {},
       ...(isObj(params.dynamic) && Object.keys(params.dynamic).length > 0 ? { dynamic: params.dynamic } : {}),
       ...(region !== undefined ? { region } : {}),

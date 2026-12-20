@@ -14,7 +14,7 @@ type Profile = NonNullable<NodeSchema['modelProfiles']>[number]
 
 function connectedProfile(graph: GraphDef, node: NodeData, resolve: SchemaResolver): Profile | undefined {
   const index = buildRerouteIndex(graph)
-  return resolve(node.type)?.modelProfiles?.find(profile => {
+  return resolve(node.modelProfile?.source ?? node.type)?.modelProfiles?.find(profile => {
     const key = portRefKey({ node: node.id, port: asPortId(profile.input) })
     const from = index.inputDriverOf.get(key)?.from ?? index.netSourceOf.get(key)
     if (!from) return false

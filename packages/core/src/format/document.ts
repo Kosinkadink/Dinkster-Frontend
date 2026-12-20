@@ -283,7 +283,7 @@ export interface NodeData {
   /** Input values keyed by schema input id. Only present for widget-backed inputs. */
   readonly values: Readonly<Record<string, Json>>
   /** Absent on older nodes: saved values never opt into model defaults implicitly. */
-  readonly modelProfile?: { readonly eligible: readonly string[]; readonly family?: string }
+  readonly modelProfile?: { readonly eligible: readonly string[]; readonly family?: string; readonly source?: string }
   /** Controller modes keyed by input id (only inputs whose spec has a controller slot). */
   readonly controllers?: Readonly<Record<string, ControllerMode>>
   /** Closed typed-number chains by first member; anchors survive rounding and workflow reload. */

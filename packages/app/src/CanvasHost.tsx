@@ -7314,6 +7314,7 @@ export function CanvasHost(props: {
       });
       try {
         const outcome = await insertBlueprintIntoTab({
+          ...("packId" in bp ? { packBlueprint: bp } : {}),
           loadBody: () =>
             "packId" in bp
               ? blueprintBodies.load(

@@ -339,7 +339,8 @@ function checkNode(c: ShapeChecker, v: unknown, path: string): void {
   if (v['virtual'] !== undefined && v['virtual'] !== true) c.fail(`${path}.virtual`, 'expected true')
   c.obj(v['values'], `${path}.values`)
   if (v['modelProfile'] !== undefined && c.obj(v['modelProfile'], `${path}.modelProfile`)) {
-    const { eligible, family } = v['modelProfile']
+    const { eligible, family, source } = v['modelProfile']
+    if (source !== undefined) c.str(source, `${path}.modelProfile.source`)
     if (c.arr(eligible, `${path}.modelProfile.eligible`)) eligible.forEach(key => c.str(key, `${path}.modelProfile.eligible`))
     if (family !== undefined) c.str(family, `${path}.modelProfile.family`)
   }

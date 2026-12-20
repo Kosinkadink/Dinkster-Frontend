@@ -529,7 +529,7 @@ export const WORKFLOW_SCHEMA = {
         values: { type: 'object' },
         modelProfile: {
           type: 'object', required: ['eligible'],
-          properties: { eligible: { type: 'array', items: { type: 'string' } }, family: { type: 'string' } },
+          properties: { eligible: { type: 'array', items: { type: 'string' } }, family: { type: 'string' }, source: { type: 'string' } },
         },
         additionalInputs: { type: 'array', uniqueItems: true, items: { type: 'string', minLength: 1, pattern: '^[^\\u0000]+$' } },
         controllers: {
