@@ -722,7 +722,7 @@ export function CanvasHost(props: {
   >();
   const paintedNodeFor = (nodeId: string): SceneNode | undefined =>
     presentationNodes.get(nodeId)?.[0]();
-  let nodePresentationForPaint: CanvasRenderer["nodePresentationForPaint"] =
+  let previewPresentationForPaint: CanvasRenderer["previewPresentationForPaint"] =
     () => ({ opacity: 1, scale: 1 });
   let rowPresentationForPaint: CanvasRenderer["rowPresentationForPaint"] =
     () => ({ opacity: 1, scale: 1 });
@@ -935,7 +935,10 @@ export function CanvasHost(props: {
   ): T & { opacity: number; paintScale: number } => {
     const node = paintedNodeFor(item.id);
     const preview = node?.layout.preview;
-    const paint = nodePresentationForPaint(item.id);
+    const paint =
+      node === undefined
+        ? { opacity: 0, scale: 1 }
+        : previewPresentationForPaint(node, item.output?.refusal === undefined);
     return {
       ...item,
       opacity:
@@ -1041,6 +1044,7 @@ export function CanvasHost(props: {
         [...mediaPreviewById().values()],
         (item) => item.id,
         (item) =>
+          item.opacity > 0 &&
           mediaScreenRect(item.node, item.preview, viewport, canvas) !==
           undefined,
         (item) => active.has(`media:${item.id}`) || selected.has(item.id),
@@ -1062,6 +1066,7 @@ export function CanvasHost(props: {
         [...valuePreviewById().values()],
         (item) => item.id,
         (item) =>
+          item.opacity > 0 &&
           mediaScreenRect(item.node, item.preview, viewport, canvas) !==
           undefined,
         (item) => selected.has(item.id),
@@ -1098,6 +1103,7 @@ export function CanvasHost(props: {
           // A refusal's alert is not drawn, so it needs no room for controls;
           // heading controls are clipped to the canvas with their row.
           return (
+            item.opacity > 0 &&
             rect !== undefined &&
             (item.output.refusal !== undefined ||
               item.heading !== undefined ||
@@ -6045,8 +6051,8 @@ export function CanvasHost(props: {
       if (settledViewportTimer !== undefined)
         clearTimeout(settledViewportTimer);
     });
-    nodePresentationForPaint = (nodeId) =>
-      renderer.nodePresentationForPaint(nodeId);
+    previewPresentationForPaint = (node, body) =>
+      renderer.previewPresentationForPaint(node, body);
     rowPresentationForPaint = (nodeId, row) =>
       renderer.rowPresentationForPaint(nodeId, row);
     const refreshPresentationNodes = () => {
@@ -11197,6 +11203,9 @@ export function CanvasHost(props: {
             : companionDisplays[nodeId]?.[valueKey]?.value,
       };
       refreshPresentationNodes();
+      const paintedPreviewNodes = renderer.getScene().nodes.map((node) =>
+        renderer.nodeForPaint(node),
+      );
       setEditorSpaces((previous) => {
         const scope = `${tab.id}:${currentGraphId(tab)}:${(viewInstancePath(tab) ?? []).join("/")}:`;
         // Controls report their height on mount, so their lifetime must match the measurement scope.
@@ -11235,14 +11244,15 @@ export function CanvasHost(props: {
         ),
       );
       setValuePreviews(
-        renderer.getScene().nodes.flatMap((node) => {
+        paintedPreviewNodes.flatMap((node) => {
           const value = previews[node.id];
           const preview = node.layout.preview;
           if (
             node.layout.minimized ||
             value?.value === undefined ||
             preview === undefined ||
-            preview.compact === true
+            (preview.compact === true &&
+              renderer.previewPresentationForPaint(node).opacity === 0)
           )
             return [];
           return [
@@ -11266,7 +11276,7 @@ export function CanvasHost(props: {
         }),
       );
       setMediaPreviews(
-        renderer.getScene().nodes.flatMap((node) => {
+        paintedPreviewNodes.flatMap((node) => {
           if (node.layout.minimized) return [];
           const content = previews[node.id];
           const media =
@@ -11284,7 +11294,9 @@ export function CanvasHost(props: {
           const preview = node.layout.preview;
           // A folded or pending preview is only its caption row.
           const mediaRect =
-            preview === undefined || preview.compact === true
+            preview === undefined ||
+            (preview.compact === true &&
+              renderer.previewPresentationForPaint(node).opacity === 0)
               ? undefined
               : splitPreviewRect(
                   preview,
@@ -11317,7 +11329,7 @@ export function CanvasHost(props: {
             : [];
         }),
       );
-      const outputItems = renderer.getScene().nodes.flatMap((node) => {
+      const outputItems = paintedPreviewNodes.flatMap((node) => {
         if (node.layout.minimized) return [];
         const output = model.executedImages[node.id];
         const content = model.previews[node.id];
@@ -11332,7 +11344,8 @@ export function CanvasHost(props: {
         const mediaRect =
           preview === undefined
             ? undefined
-            : preview.compact === true
+            : preview.compact === true &&
+                renderer.previewPresentationForPaint(node).opacity === 0
               ? output?.refusal === undefined
                 ? undefined
                 : preview
