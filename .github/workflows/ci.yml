@@ -162,9 +162,9 @@ jobs:
           cache: pnpm
           cache-dependency-path: pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
-      - name: Install Chromium
+      - name: Install browsers
         timeout-minutes: 3
-        run: pnpm --filter @dinkster/e2e exec playwright install chromium
+        run: pnpm --filter @dinkster/e2e exec playwright install chromium firefox
       - name: Build and validate site screenshots
         run: pnpm --filter @dinkster/site test:browser --reporter=list
       - name: Validate production screenshots
