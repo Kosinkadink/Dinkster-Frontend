@@ -1498,6 +1498,7 @@
   "assets.place.models": "Models",
   "assets.kind.label": "Kind of file",
   "assets.kind.all": "All",
+  "assets.kind.non-models": "All except models",
   "assets.kind.images": "Images",
   "assets.kind.video": "Video",
   "assets.kind.audio": "Audio",

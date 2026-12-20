@@ -394,7 +394,7 @@ describe('Assets dock body', () => {
           expect(details.textContent).toContain('mounts/input/a.png')
           root.querySelector<HTMLInputElement>('input[type="radio"][value="list"]')!.click()
           expect(localStorage.getItem('dinkster.assetsPanel.view.v1:all')).toBe('list')
-          expect(root.querySelector('.collection-inline-detail [data-testid="asset-selection-summary"]')).not.toBeNull()
+          expect(root.querySelector('.asset-selection-area .asset-preview')).toBe(image)
           const blob = createUrl.mock.calls[0]![0] as Blob
           expect(blob.type).toBe('image/png')
           expect([...new Uint8Array(await blob.arrayBuffer())]).toEqual([17, 31, 7])

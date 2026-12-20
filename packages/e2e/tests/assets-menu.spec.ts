@@ -1,5 +1,6 @@
 import { mkdir } from 'node:fs/promises'
 import { expect, test } from '../visual.js'
+import { waitForWorkspaceReady } from './fixtures.js'
 
 const digest = (character: string): string => `blake3:${character.repeat(64)}`
 const ZETA_DIGEST = `blake3:${'0123456789abcdef'.repeat(4)}`
@@ -80,7 +81,7 @@ test('the current Assets location opens its menu across the whole control', asyn
   await expect(menu).toBeHidden()
 })
 
-test('every folder remains reachable after leaving Models with cached listings', async ({ page }) => {
+test('asset tabs share layout while single-layout Models preserves it and cached folders remain reachable', async ({ page }) => {
   await page.routeWebSocket('**/api/events?*', () => {})
   await page.route('/supervisor/status', (route) => route.fulfill({ status: 502 }))
   await page.route('/api/nodes*', (route) => route.fulfill({ json: {
@@ -90,7 +91,7 @@ test('every folder remains reachable after leaving Models with cached listings',
   await expect.poll(() => page.evaluate(() => window.__dinksterTest?.app.backends.get()[0]?.protocol)).toBe('dinkster')
   await page.evaluate(() => {
     const connection = window.__dinksterTest!.app.backends.get()[0]!.connection
-    const mounts = [{ id: 'output', mode: 'readwrite', state: 'ready' },
+    const mounts = [{ id: 'output', mode: 'readwrite', state: 'ready', kinds: ['data/latent'] },
       { id: 'checkpoint', mode: 'read', state: 'ready', kind: 'model/checkpoint' }]
     Object.assign(connection, {
       listMounts: async () => mounts,
@@ -108,11 +109,22 @@ test('every folder remains reachable after leaving Models with cached listings',
   })
   await page.getByTestId('assets-toggle').click()
   const panel = page.getByTestId('assets-overlay')
+  for (const name of ['All', 'All except models', 'Images', 'Video', 'Audio', '3D', 'Text', 'Latent']) {
+    await panel.getByRole('radio', { name, exact: true }).click()
+    await expect(panel.getByRole('radio', { name: 'Grid', exact: true })).toBeChecked()
+  }
   await panel.getByRole('radio', { name: 'Text', exact: true }).click()
+  await panel.getByRole('radio', { name: 'List', exact: true }).press('Space')
+  for (const name of ['Images', 'All', 'Audio']) {
+    await panel.getByRole('radio', { name, exact: true }).click()
+    await expect(panel.getByRole('radio', { name: 'List', exact: true })).toBeChecked()
+  }
+  await panel.getByRole('radio', { name: 'Grid', exact: true }).press('Space')
   await expect(panel.getByRole('list', { name: 'Folders' })).toBeVisible()
   await panel.getByRole('radio', { name: 'Models', exact: true }).click()
   await expect(panel.getByText('base.safetensors', { exact: true })).toBeVisible()
   await panel.getByRole('radio', { name: 'Text', exact: true }).click()
+  await expect(panel.getByRole('radio', { name: 'Grid', exact: true })).toBeChecked()
   const folders = panel.getByRole('list', { name: 'Folders' })
   await expect(folders).toBeVisible()
   await folders.evaluate((element) => { element.scrollTop = element.scrollHeight })
@@ -151,6 +163,8 @@ test('global Assets browse surface is aggregated, persistent, and read-only', as
     const query = (url.searchParams.get('q') ?? '').toLowerCase()
     const entries = ids.flatMap((id) => mounted[id as keyof typeof mounted] ?? [])
       .filter((entry) => entry.name.toLowerCase().includes(query))
+      .filter((entry) => url.searchParams.get('excludeModels') !== 'true' || !entry.kind.startsWith('model/'))
+      .filter((entry) => !url.searchParams.has('kind') || entry.kind === url.searchParams.get('kind'))
       .sort((a, b) => a.name.localeCompare(b.name))
     return void route.fulfill({ json: { entries } })
   })
@@ -158,10 +172,14 @@ test('global Assets browse surface is aggregated, persistent, and read-only', as
     await new Promise((resolve) => setTimeout(resolve, 300))
     await route.fulfill({ json: { tensorCount: 2, dtypes: { F16: 2 } } })
   })
-  await page.route('**/api/assets/*', (route) => void route.fulfill({
-    contentType: 'image/png',
-    body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAAAgUlEQVR42u3YsRUAEBBEwWtCrFf1qUcgoQNibgLhBSb6b2P2sk6vtnF8r98HAAAAAAAAkBjg9w/e7gEAAAAAAIDMAEoQAAAAAAAAsAcoQQAAAAAAAMAeoAQBAAAAAAAAe4ASBAAAAAAAAOwBShAAAAAAAACwByhBAAAAAAAA4DuADXYIgobovTz/AAAAAElFTkSuQmCC', 'base64'),
-  }))
+  let previewRequests = 0
+  await page.route('**/api/assets/*', (route) => {
+    if (decodeURIComponent(route.request().url()).includes(AMBER_DIGEST)) previewRequests++
+    return void route.fulfill({
+      contentType: 'image/png',
+      body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAAAgUlEQVR42u3YsRUAEBBEwWtCrFf1qUcgoQNibgLhBSb6b2P2sk6vtnF8r98HAAAAAAAAkBjg9w/e7gEAAAAAAIDMAEoQAAAAAAAAsAcoQQAAAAAAAMAeoAQBAAAAAAAAe4ASBAAAAAAAAOwBShAAAAAAAACwByhBAAAAAAAA4DuADXYIgobovTz/AAAAAElFTkSuQmCC', 'base64'),
+    })
+  })
 
   await page.goto('/')
   await expect.poll(() => page.evaluate(() => window.__dinksterTest?.app.backends.get()[0]?.protocol ?? 'pending')).toBe('dinkster')
@@ -179,6 +197,14 @@ test('global Assets browse surface is aggregated, persistent, and read-only', as
   const titles = page.locator('[data-testid="collection-entry"] .asset-card-name')
   await expect(titles).toHaveText(['amber.png', 'blue.png', 'zeta.safetensors'])
   await page.screenshot({ path: `${PROOF}/02-all-assets-interleaved.png`, fullPage: true })
+  await assetsPanel.getByRole('radio', { name: 'All except models', exact: true }).click()
+  await expect(titles).toHaveText(['amber.png', 'blue.png'])
+  await page.screenshot({ path: `${PROOF}/02a-all-except-models.png`, fullPage: true })
+  await assetsPanel.getByTestId('collection-search').fill('zeta')
+  await expect(assetsPanel.getByRole('option')).toHaveCount(0)
+  await assetsPanel.getByRole('radio', { name: 'All', exact: true }).click()
+  await expect(assetsPanel.getByRole('option', { name: /zeta\.safetensors/ })).toBeVisible()
+  await assetsPanel.getByTestId('collection-search').fill('')
 
   await sourceSelect.click()
   const alphaPlace = page.getByRole('menuitemradio', { name: 'Alpha', exact: true })
@@ -199,7 +225,9 @@ test('global Assets browse surface is aggregated, persistent, and read-only', as
   await page.screenshot({ path: `${PROOF}/04-search-narrowed.png`, fullPage: true })
 
   await assetsPanel.getByTestId('collection-search').fill('')
+  await assetsPanel.getByRole('radio', { name: 'Images', exact: true }).click()
   await assetsPanel.getByRole('radio', { name: 'List', exact: true }).press('Space')
+  await assetsPanel.getByRole('radio', { name: 'All', exact: true }).click()
   await expect(assetsPanel.getByTestId('collection-items')).toHaveAttribute('data-mode', 'list')
   expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.revision)).toBe(initialRevision)
   await page.reload()
@@ -241,7 +269,40 @@ test('global Assets browse surface is aggregated, persistent, and read-only', as
   await page.mouse.move(1000, 700)
   await page.waitForTimeout(400)
   await page.screenshot({ path: `${PROOF}/06b-image-selection.png`, fullPage: true })
+  const area = assetsPanel.locator('.asset-selection-area')
+  await assetsPanel.getByTestId('asset-selection-resize').focus()
+  await page.keyboard.press('ArrowUp')
+  const selectedHeight = (await area.boundingBox())!.height
+  const selectedImage = await selection.locator('img.asset-preview').elementHandle()
+  const settledRequests = previewRequests
+  expect(settledRequests).toBeGreaterThan(0)
+  for (const view of ['Grid', 'List', 'Grid']) {
+    await assetsPanel.getByRole('radio', { name: view, exact: true }).press('Space')
+    const selectedRow = assetsPanel.getByRole('option', { name: /amber\.png/ })
+    await expect(selectedRow).toHaveAttribute('aria-selected', 'true')
+    expect(await selectedImage!.evaluate((image) => image.isConnected)).toBe(true)
+    expect((await area.boundingBox())!.height).toBe(selectedHeight)
+    expect(previewRequests).toBe(settledRequests)
+    await expect(selection.locator('video, audio')).toHaveCount(0)
+    if (view === 'List') {
+      expect((await selectedRow.boundingBox())!.height).toBe((await assetsPanel.getByRole('option', { name: /blue\.png/ }).boundingBox())!.height)
+    }
+    await selection.locator('summary').click()
+    await expect(selection.locator('details')).toHaveAttribute('open', '')
+    await expect(selection.locator('details')).toContainText('mounts/alpha/images/amber.png')
+    await page.screenshot({ path: `${PROOF}/selected-${view.toLowerCase()}-dark.png` })
+    await selection.locator('summary').click()
+  }
 
   expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.revision)).toBe(reloadRevision)
   await page.screenshot({ path: `${PROOF}/08-read-only-final.png`, fullPage: true })
+  await assetsPanel.getByRole('radio', { name: 'Audio', exact: true }).click()
+  await assetsPanel.getByRole('radio', { name: 'Grid', exact: true }).press('Space')
+  await page.reload()
+  await waitForWorkspaceReady(page, 0)
+  if (!await assetsPanel.isVisible()) await page.getByTestId('assets-toggle').click()
+  await expect(assetsPanel.getByRole('radio', { name: 'Grid', exact: true })).toBeChecked()
+  await assetsPanel.getByRole('radio', { name: 'All', exact: true }).click()
+  await assetsPanel.getByRole('option', { name: /amber\.png/ }).click()
+  expect((await area.boundingBox())!.height).toBe(selectedHeight)
 })

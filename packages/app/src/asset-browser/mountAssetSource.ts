@@ -18,7 +18,7 @@ export function normalizeMountEntry(adapterId: string, label: string, entry: Mou
  * pages and searches; a search then names the folders whose own name
  * matches. Without it only a shallow page that is not a search has them.
  */
-export function mountAssetSource(connection: DinksterConnection, mount: string | readonly string[], opts: { readonly folders?: boolean; readonly names?: Readonly<Record<string, string>> } = {}): AssetSourceAdapter {
+export function mountAssetSource(connection: DinksterConnection, mount: string | readonly string[], opts: { readonly folders?: boolean; readonly names?: Readonly<Record<string, string>>; readonly excludeModels?: boolean } = {}): AssetSourceAdapter {
   const mountId = typeof mount === 'string' ? mount : undefined
   const mountIds = typeof mount === 'string' ? undefined : [...mount]
   const id = mountId === undefined ? 'all-mounts' : `mount:${mountId}`
@@ -26,7 +26,7 @@ export function mountAssetSource(connection: DinksterConnection, mount: string |
   return {
     id, label, sourceLabel: label,
     readIdentity: () => ({ owner: connection, key: JSON.stringify([
-      connection.principalGeneration.get(), mountId, mountIds, opts.folders, opts.names,
+      connection.principalGeneration.get(), mountId, mountIds, opts.folders, opts.names, opts.excludeModels,
     ]) }),
     readRevision: dataRevision(connection, 'mount-entries'),
     capabilities: { folders: mountId !== undefined, query: true, kindFilter: true, thumbnails: true, actions: false },
@@ -42,6 +42,7 @@ export function mountAssetSource(connection: DinksterConnection, mount: string |
         ...(req.cursor ? { cursor: req.cursor } : {}),
         limit: req.limit,
         ...(req.kind ? { kind: req.kind } : {}),
+        ...(opts.excludeModels === true ? { excludeModels: true } : {}),
         ...(opts.folders === true ? { folders: true } : {}),
         ...(req.signal !== undefined ? { signal: req.signal } : {}),
       })

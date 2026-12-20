@@ -159,7 +159,7 @@ export function AssetModels(props: {
     if (job && (job.status === 'failed' || job.status === 'cancelled')) props.onDownload?.(job)
   }
 
-  return <div class="collection-panel asset-models" data-search-priority="primary" data-detail-placement="inline" data-testid="asset-models"
+  return <div class="collection-panel asset-models" data-search-priority="primary" data-testid="asset-models"
     aria-busy={models.loading() || busy()}>
     <div class="collection-toolbar">
       <span class="collection-search-field">
