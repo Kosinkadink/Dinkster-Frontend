@@ -570,6 +570,21 @@ it('steps saved files with decoded positions instead of their average frame rate
     expect(transport.position()).toBe(0.36)
     expect(transport.frame()).toBe(3)
   } finally { vi.useRealTimers() }
+  const precedingCommit = deferred<void>()
+  delayedTime = '0.2s'; timeResponse = precedingCommit.promise
+  transport.scrubTime(0.2); transport.seekTime(0.2)
+  await vi.waitFor(() => expect(selectors.at(-1)).toBe('0.2s'))
+  transport.scrubTime(0.7)
+  native.dispatchEvent(new Event('seeked'))
+  precedingCommit.resolve()
+  await vi.waitFor(() => expect(transport.pending()).toBe(false))
+  expect(transport.picture()?.image).toBe(native)
+  native.dispatchEvent(new Event('seeked'))
+  expect(transport.picture()?.image).toBe(native)
+  expect(transport.position()).toBe(0.7)
+  expect(native.currentTime).toBe(0.7)
+  transport.seekTime(0.6)
+  await vi.waitFor(() => expect(transport.position()).toBe(0.36))
   await transport.play()
   transport.setLoop(false)
   native.currentTime = 0.96

@@ -329,7 +329,7 @@ export function createVideoTransport(options: {
         if (!opening) await boundsReady
         if (pending.signal.aborted || closed || rangeFailed) return
         let result = await (opening ?? readFrame({ frame: selector, signal: pending.signal }))
-        if (pending.signal.aborted || closed || queuedScrub !== undefined && steps.target()) return
+        if (pending.signal.aborted || closed || scrubbing || queuedScrub !== undefined && steps.target()) return
         if (queuedScrub === undefined && !scrubbing && result.available && result.frameIndex !== undefined) {
           const at = steps.resolve(result.frameIndex)
           if (at !== result.frameIndex) {
@@ -345,7 +345,7 @@ export function createVideoTransport(options: {
         const image = new Image()
         image.src = url
         await image.decode()
-        if (pending.signal.aborted || closed || rangeFailed || (opening && error() !== undefined)) return
+        if (pending.signal.aborted || closed || rangeFailed || scrubbing || (opening && error() !== undefined)) return
         inspected = { index: result.frameIndex, time: result.frameTime, image }
         if (inspectionUrl) URL.revokeObjectURL(inspectionUrl)
         inspectionUrl = url; url = undefined
@@ -369,6 +369,7 @@ export function createVideoTransport(options: {
           else {
             scrubRequest = undefined
             if (steps.finish()) setPending(loading)
+            if (scrubbing) paint()
           }
         }
       }
