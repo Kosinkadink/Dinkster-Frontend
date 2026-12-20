@@ -15,7 +15,7 @@ import { assetCollectionSource, assetItemOf } from './asset-browser/collection-a
 import { mountAssetSource } from './asset-browser/mountAssetSource.js'
 import { ASSET_FAMILY_ICONS, AssetCard, AssetRow } from './asset-browser/asset-tiles.js'
 import { AssetFolderRows, AssetOptionsMenu, AssetPlaceMenu, AssetViewSwitch, assetPlaceLabel, assetSort, setAssetSort } from './asset-browser/control-bar.js'
-import { AssetEntrySelection } from './asset-browser/rail.js'
+import { AssetEntrySelection, AssetSelectionArea } from './asset-browser/rail.js'
 import { AssetModels } from './asset-browser/asset-models.js'
 import { Icon } from './Icon.js'
 import { ProductButton } from './ProductControls.js'
@@ -292,8 +292,10 @@ export function AssetsBody(props: {
           fallback={<AssetRow entry={entry()} assetUrl={assetUrl} principal={props.connection.principalGeneration} />}>
           <AssetCard entry={entry()} assetUrl={assetUrl} principal={props.connection.principalGeneration} picked={selected() ? true : undefined} />
         </Show>}
-        detailPlacement="inline" detailRail={(entry) => <Show when={entry}>{(selected) => <AssetEntrySelection entry={selected()} adapters={adapters()}
-          backendId={props.backendId} connection={props.connection} fileFacts={props.fileFacts} backendUrl={props.baseUrl ?? ''} backendLabel={props.backendLabel} />}</Show>}
+        detailPlacement="inline" detailRail={(entry, placement) => <Show when={entry() !== undefined}><AssetSelectionArea placement={placement}>
+          <AssetEntrySelection entry={entry()} adapters={adapters()}
+            backendId={props.backendId} connection={props.connection} fileFacts={props.fileFacts} backendUrl={props.baseUrl ?? ''} backendLabel={props.backendLabel} />
+        </AssetSelectionArea></Show>}
       />
     </Show>
   </div>

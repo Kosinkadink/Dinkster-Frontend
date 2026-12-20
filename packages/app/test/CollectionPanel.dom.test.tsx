@@ -289,7 +289,7 @@ describe('CollectionPanel folder navigation', () => {
     document.body.append(root)
     const unmount = render(() => <>
       <CollectionPanel sources={[source]} pick={{ confirm: true, pickable: () => true, onPick: (entry) => setChosen((previous) => `${previous}${entry.title};`) }}
-        detailRail={(entry) => <aside>{entry?.description}</aside>} />
+        detailRail={(entry) => <aside>{entry()?.description}</aside>} />
       <output>{chosen()}</output>
     </>, root)
     await vi.waitFor(() => expect(root.querySelector('[data-entry="a"]')).not.toBeNull())

@@ -1,4 +1,5 @@
 import { importTranslations } from "./import-translations.js"
+import { blueprintReplacements, planBlueprintReplacements } from "./blueprint-replacements.js"
 import { BlueprintIcon } from "@dinkster/ui"
 import { assetUrl, classifyLibraryChange, PresenceChannel, RequestFailure, routeLabel } from "@dinkster/client"
 import { desktopSaveBridge } from "./desktop-bridge.js"
@@ -6253,6 +6254,24 @@ export class AppState {
           this.workflowCatalogPending(current)
         )
           return;
+        if (!this.settings.get<boolean>("execution.reviewUpgrades") && blueprintReplacements(registry).size) {
+          // Canonical replacements can promote an imported tab to a new store.
+          const live = current.store;
+          const before = live.doc;
+          const plan = await planBlueprintReplacements(before, registry, this.backendForTab(current).connection, onlyNodes);
+          const stale = () => this.disposed || this.liveTabContinuing(live) !== current || live.doc !== before ||
+            this.registryForTab(current) !== registry || this.workflowCatalogPending(current) ||
+            this.settings.get<boolean>("execution.reviewUpgrades") || isReadOnlyTab(current);
+          if (stale()) return;
+          if (plan.diagnostics.length) this.problems.report(GLOBAL_PROBLEMS_OWNER, plan.diagnostics);
+          if (plan.invocation) {
+            const prepared = await this.prepareEditInBackground(current, plan.invocation, "automatic");
+            if (stale()) return;
+            const outcome = prepared.ok ? prepared.commit() : prepared;
+            this.acceptPendingRedoBranch(current, plan.invocation, outcome);
+            if (!outcome.ok) this.problems.report(GLOBAL_PROBLEMS_OWNER, outcome.diagnostics);
+          }
+        }
         this.reportUnresolvedTypes(current);
         if (
           initial &&

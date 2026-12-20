@@ -1,5 +1,6 @@
 import { GROUP_HEADER_HEIGHT, type Scene, type SceneNode } from './scene.js'
 import { canvasPaintTokens } from './tokens.js'
+import { foldOpacity } from './motion.js'
 
 const motion = canvasPaintTokens.motion
 
@@ -83,11 +84,10 @@ export class RegionFold {
 
   sample(now: number): Scene | undefined {
     const elapsed = now - this.started
-    if (elapsed >= Math.max(motion.fold, motion.foldRowsDelay + motion.foldRows)) return undefined
+    if (elapsed >= motion.fold) return undefined
     const progress = motion.sample(elapsed / motion.fold)
     this.openness = this.initial + (Number(this.opening) - this.initial) * progress
-    this.opacity = this.opening ? this.initialOpacity + (1 - this.initialOpacity) * progress
-      : this.initialOpacity * (1 - motion.sample((elapsed - motion.foldRowsDelay) / motion.foldRows))
+    this.opacity = foldOpacity(this.initialOpacity, this.opening, elapsed)
     const mix = (a: number, b: number) => a + (b - a) * this.openness
     const groups = this.open.groups.map(group => {
       const bar = this.closedGroup

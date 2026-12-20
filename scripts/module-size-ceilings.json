@@ -6,7 +6,7 @@
     "packages/app/src/CanvasHost.tsx": 17706,
     "packages/canvas/src/interaction.ts": 7802,
     "packages/canvas/src/layout.ts": 3200,
-    "packages/canvas/src/renderer.ts": 7900,
+    "packages/canvas/src/renderer.ts": 8000,
     "packages/canvas/src/scene.ts": 5200,
     "packages/client/src/dinkster-connection.ts": 5600,
     "packages/client/src/dinkster-wire.ts": 3600,

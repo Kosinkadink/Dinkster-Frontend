@@ -870,6 +870,99 @@ it('morphs a fold with its wire attached while committed hit geometry changes im
   }
 })
 
+it('fades departing parts while retained sockets and result rows move without dimming, overlap or jumps', () => {
+  let now = 0
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => now)
+  const { ctx, calls } = recordingCtx()
+  const renderer = new CanvasRenderer(fakeCanvas(ctx), defaultTokens)
+  try {
+    const base = fixtureScene('clean')
+    const target = base.nodes.find((node) => node.id === 'c2')!
+    const loose = { ...target.layout.pins[0]!, portId: 'loose', y: target.layout.height - 10 }
+    const open = { ...target, layout: { ...target.layout, pins: [...target.layout.pins, loose],
+      preview: { x: 8, y: target.layout.height, width: target.layout.width - 16, height: 24, compact: true as const } } }
+    const closed = { ...open, layout: { ...open.layout, minimized: true as const, rows: [],
+      height: open.layout.headerHeight + 24,
+      preview: { ...open.layout.preview, y: open.layout.headerHeight },
+      pins: open.layout.pins.map((pin) => ({ ...pin, minimized: true as const, y: open.layout.headerHeight / 2 })) } }
+    const scene = (node: SceneNode) => ({ ...base, nodes: base.nodes.map((candidate) => candidate.id === node.id ? node : candidate) })
+    const pinAlpha = (node: SceneNode, port: string) => {
+      const pin = node.layout.pins.find((pin) => pin.portId === port)!
+      return calls.find((call) => call.method === 'arc' && call.args[0] === node.x + PIN_INSET &&
+        call.args[1] === node.y + pin.y + PIN_DROP)?.globalAlpha
+    }
+    renderer.setScene(scene(open))
+    renderer.setScene(scene(closed), true)
+    now = 40
+    renderer.renderNow()
+    expect(pinAlpha(renderer.nodeForPaint(closed), 'loose')).toBeLessThan(1)
+    now = 100
+    calls.length = 0
+    renderer.renderNow()
+    const painted = renderer.nodeForPaint(closed)
+    const alpha = pinAlpha(painted, 'loose')!
+    expect(alpha).toBeGreaterThan(0)
+    expect(alpha).toBeLessThan(1)
+    expect(pinAlpha(painted, target.layout.pins[0]!.portId)).toBe(1)
+    for (const row of painted.layout.rows) {
+      const presentation = renderer.rowPresentationForPaint(target.id, row)
+      expect(presentation.opacity).toBeCloseTo(alpha)
+      expect(presentation.clip!.y + presentation.clip!.height).toBeLessThanOrEqual(painted.layout.preview!.y)
+    }
+    renderer.setScene(scene(open), true)
+    calls.length = 0
+    renderer.renderNow()
+    expect(pinAlpha(renderer.nodeForPaint(open), 'loose')).toBeCloseTo(alpha)
+    now += 60
+    calls.length = 0
+    renderer.renderNow()
+    expect(pinAlpha(renderer.nodeForPaint(open), 'loose')).toBeGreaterThan(alpha)
+    expect(pinAlpha(renderer.nodeForPaint(open), target.layout.pins[0]!.portId)).toBe(1)
+    renderer.setReducedMotion(true)
+    renderer.setScene(scene(closed), true)
+    renderer.renderNow()
+    expect(renderer.nodeForPaint(closed).layout).toBe(renderer.getScene().nodes.find((node) => node.id === target.id)!.layout)
+    renderer.setReducedMotion(false)
+    const source = base.nodes[0]!
+    for (const text of ['124', 'First line\nSecond line\nThird line']) {
+      const open = { ...source, previewCapable: true as const }
+      const closed = { ...open, layout: { ...open.layout, minimized: true as const, rows: [],
+        height: open.layout.headerHeight, pins: open.layout.pins.map((pin) => ({ ...pin, y: open.layout.headerHeight / 2 })) } }
+      const scene = (node: SceneNode) => ({ ...base, nodes: [node] })
+      renderer.setNodeOutputTexts({ [open.id]: { text } })
+      for (const [from, to] of [[open, closed], [closed, open]]) {
+        now += 1000
+        renderer.setScene(scene(from!))
+        const startNode = renderer.getScene().nodes[0]!
+        const first = (startNode.layout.preview ?? startNode.layout.textOutput)!
+        renderer.setScene(scene(to!), true)
+        const lastNode = renderer.getScene().nodes[0]!
+        const last = (lastNode.layout.preview ?? lastNode.layout.textOutput)!
+        const started = now
+        let previous = first.y
+        for (const elapsed of [0, 40, 100, 160, 179, 180]) {
+          now = started + elapsed
+          calls.length = 0
+          renderer.renderNow()
+          const painted = renderer.nodeForPaint(lastNode)
+          const region = (painted.layout.preview ?? painted.layout.textOutput)!
+          expect(region.y).toBeGreaterThanOrEqual(Math.min(first.y, last.y))
+          expect(region.y).toBeLessThanOrEqual(Math.max(first.y, last.y))
+          expect(Math.abs(last.y - region.y)).toBeLessThanOrEqual(Math.abs(last.y - previous))
+          if (elapsed === 0) expect(region.y).toBe(first.y)
+          if (elapsed === 180) expect(region.y).toBe(last.y)
+          const caption = calls.find((call) => call.method === 'fillText' && call.args[0] === 'Preview')!
+          expect(caption.globalAlpha).toBe(1)
+          previous = region.y
+        }
+      }
+    }
+  } finally {
+    renderer.dispose()
+    clock.mockRestore()
+  }
+})
+
 it('folds a nested group and its crossing wire together without placing restored nodes again', () => {
   let now = 0
   const clock = vi.spyOn(performance, 'now').mockImplementation(() => now)
