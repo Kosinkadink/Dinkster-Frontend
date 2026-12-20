@@ -50,18 +50,21 @@ export function createFrameSteps(clamp: (index: number) => number, cancel: () =>
     clearTimeout(timer)
     if (direction !== delta) {
       cancel()
+      // Once sampling, coalesce a reversal without waiting for another hold.
+      sampleAt = performance.now() + (sample === undefined ? 320 : 80)
       sample = undefined
       direction = delta
-      sampleAt = performance.now() + 320
     }
     // A held button repeats every 80 ms. Let one slow sample finish, then
     // skip straight to the latest target. Release and reversal take priority.
     if (sample === undefined && performance.now() >= sampleAt) sampleLatest(index)
     else timer = setTimeout(() => {
       cancel()
-      sample = undefined
-      direction = 0
-      read(index)
+      if (performance.now() >= sampleAt) sampleLatest(index)
+      else {
+        direction = 0
+        read(index)
+      }
     }, 110)
   }
   const resolve = (base: number) => {
