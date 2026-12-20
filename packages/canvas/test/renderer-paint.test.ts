@@ -2131,6 +2131,12 @@ describe('graph image reuse', () => {
           zoomRenderer.setViewport({ x: 100, y: 100, scale: 1.3 }, { interactiveZoom: true })
           zoomRenderer.renderNow()
           expect(painted.calls.some((call) => call.method === 'fillText')).toBe(false)
+          zoomRenderer.invalidate()
+          zoomRenderer.renderNow()
+          painted.calls.length = 0
+          zoomRenderer.setBadges({ [node.id]: [{ id: 'fresh', glyph: 'Fresh', color: defaultTokens.colors.label, placement: 'below' }] })
+          zoomRenderer.renderNow()
+          expect(painted.calls.some((call) => call.method === 'fillText' && call.args[0] === 'Fresh')).toBe(true)
         } finally {
           zoomRenderer.dispose()
         }

@@ -3117,7 +3117,9 @@ export class CanvasRenderer {
   }
 
   private invalidateNodeTiles(ids: ReadonlySet<string>): void {
-    if (ids.size === 0 || this.graphTiles.size === 0 && this.staleGraphTiles.size === 0) return
+    if (ids.size === 0) return
+    this.zoomSurface.clear()
+    if (this.graphTiles.size === 0 && this.staleGraphTiles.size === 0) return
     const matched = new Set<string>()
     for (const node of this.scene.nodes) {
       if (!ids.has(node.id)) continue
