@@ -9,7 +9,7 @@ import { VideoControls } from './VideoControls.js'
 import { createFrameSteps } from './frame-steps.js'
 import { createPreviewMenu, menuKey, type ShowAsset } from './PreviewMenu.js'
 import { useAppMessage } from './locale.js'
-import { DEFAULT_VIDEO_PREFERENCES, videoInspectionOf, type VideoInspection, type VideoNodePreview, type VideoPlaybackState, type VideoPreferences } from './video-preview.js'
+import { DEFAULT_VIDEO_PREFERENCES, videoInspectionOf, watchVideoDisplay, type VideoInspection, type VideoNodePreview, type VideoPlaybackState, type VideoPreferences } from './video-preview.js'
 
 export function VideoPreview(props: {
   readonly showAsset?: ShowAsset | undefined
@@ -97,6 +97,8 @@ export function VideoPreview(props: {
   const onDemand = () => edited() || (props.media as VideoNodePreview).videoSource?.deferred === true
   const [buffering, setBuffering] = createSignal(false)
   const [inspecting, setInspecting] = createSignal(false)
+  const [display, setDisplay] = createSignal<number>()
+  watchVideoDisplay(() => playing() && !buffering() && !inspecting() ? video : undefined, setDisplay)
   const [frame, setFrame] = createSignal<string>()
   const [indexedFrame, setIndexedFrame] = createSignal<number>()
   // The last frame shown by stepping or scrubbing; the readout keeps it while the next one loads.
@@ -295,7 +297,8 @@ export function VideoPreview(props: {
     setBuffering(false)
     if (playing()) void startPlayback()
   }
-  const pause = (): void => {
+  const pause = (explicit = false): void => {
+    if (explicit && playback?.intent) playback.intent.paused = true
     setPlaying(false)
     video?.pause()
   }
@@ -348,6 +351,7 @@ export function VideoPreview(props: {
     rememberPlayback()
     playback = retainedPlayback()
     restoring = playback?.current
+    if (restoring !== undefined && playback?.intent?.paused) restoring = { ...restoring, playing: false }
     setLevel(restoring?.level ?? 1)
     if (restoring !== undefined) {
       const previous = preferences()
@@ -484,7 +488,7 @@ export function VideoPreview(props: {
         }
       }
       if (!result.available || result.mime !== 'image/png' || result.frameIndex === undefined || result.frameTime === undefined) {
-        setError('frame')
+        if (steps.nextSample() === undefined) setError('frame')
         return
       }
       if (frame()) URL.revokeObjectURL(frame()!)
@@ -499,12 +503,12 @@ export function VideoPreview(props: {
       setColor(result.colorTransform)
       setError(undefined)
     } catch {
-      if (!obsolete()) setError('frame')
+      if (!obsolete() && steps.nextSample() === undefined) setError('frame')
     } finally {
       if (frameRequest === controller) {
         frameRequest = undefined
-        if (!queuedScrub) { steps.reset(); setFramePending(false) }
-        else flushScrub()
+        if (queuedScrub) flushScrub()
+        else if (steps.finish()) setFramePending(false)
       }
     }
   }
@@ -513,7 +517,7 @@ export function VideoPreview(props: {
     if (framePending()) {
       steps.move(delta)
       setInspecting(true)
-      pause()
+      pause(true)
       setBuffering(false)
       return
     }
@@ -522,7 +526,7 @@ export function VideoPreview(props: {
       const current = inspecting() ? shownFrame() ?? frameAt(position(), fps) : frameAt(video?.currentTime ?? position(), fps)
       const index = Math.max(0, Math.min(current + delta, lastFrame()))
       if (index === current) return
-      video?.pause()
+      pause(true)
       setInspecting(true)
       setShownFrame(index)
       setPosition(index / fps)
@@ -535,11 +539,12 @@ export function VideoPreview(props: {
     if (current === undefined) {
       const time = presentedTime ?? video?.currentTime ?? position()
       if (delta < 0 ? time <= 0 : total() > 0 && time >= total()) return
+      pause(true)
       if (time === 0 && onDemand()) seek(Math.min(1, lastFrame()))
       else seek(`${time}s`, delta)
     } else {
       const index = Math.max(0, Math.min(current + delta, lastFrame()))
-      if (index !== current) seek(index)
+      if (index !== current) { pause(true); seek(index) }
     }
   }
   createEffect(() => { if (total() > 0) props.onDuration?.(total()) })
@@ -774,10 +779,13 @@ export function VideoPreview(props: {
       </div>
       <div class="video-preview-controls">
         <ProductSlider ariaLabel={message('videoPreview.position')} min={0} max={total()} step={0.01} repeatBoundaryInput
-          value={position()} disabled={busy() || total() <= 0} onInput={(value) => seek(`${value}s`)} />
+          value={display() ?? position()} disabled={busy() || total() <= 0} onInput={(value) => seek(`${value}s`)} />
         <VideoControls playing={playing()} disabled={!canPlay() || busy()} target={steps.target()}
           time={inspecting() && shownFrame() !== undefined ? frameReadout(shownFrame()!) : `${formatMediaClock(position(), total())} / ${formatMediaClock(total(), total())}`}
-          onPlayPause={() => { if (playing()) pause(); else void play() }}
+          onPlayPause={() => {
+            if (playback?.intent) playback.intent.paused = playing()
+            if (playing()) pause(); else void play()
+          }}
           step={{
             timingKnown: inspection()?.canSelectFrame === true || inspection()?.fps !== undefined ? true : rendered() === undefined ? undefined : false,
             previousDisabled: !stepAvailable() || atFirstFrame(), nextDisabled: !stepAvailable() || atLastFrame(), onStep: step,

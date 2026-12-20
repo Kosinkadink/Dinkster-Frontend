@@ -140,6 +140,7 @@ export function CanvasTrimStrip(props: {
   minimumSpan?: number
   secondSpan?: number
   playhead?: number | undefined
+  displayPlayhead?: number | undefined
   thumbnails?: readonly string[] | undefined
   startFixed?: boolean; endFixed?: boolean
   startColor?: string | undefined; endColor?: string | undefined
@@ -155,11 +156,14 @@ export function CanvasTrimStrip(props: {
   let rulerIn!: HTMLSpanElement
   const [knob, setKnob] = createSignal<HTMLSpanElement>()
   const [width, setWidth] = createSignal(1000)
+  const displayed = () => props.displayPlayhead ?? props.playhead!
   createEffect(() => {
     rulerIn.style.left = `${props.total > 0 ? props.start / props.total * 100 : 0}%`
     rulerIn.style.width = `${props.total > 0 ? (props.end - props.start) / props.total * 100 : 0}%`
+  })
+  createEffect(() => {
     const element = knob()
-    if (element) element.style.left = `${props.total > 0 ? props.playhead! / props.total * 100 : 0}%`
+    if (element) element.style.left = `${props.total > 0 ? displayed() / props.total * 100 : 0}%`
   })
   onMount(() => {
     // The layout width, not the on-screen one: the canvas zoom must not
@@ -250,9 +254,9 @@ export function CanvasTrimStrip(props: {
         <path class="dinkster-trim-outline" d={`M${position(props.start)} 1H${position(props.end)} M${position(props.start)} 29H${position(props.end)}`} />
       </Show>
       <Show when={props.playhead !== undefined}>
-        <line class="dinkster-trim-playhead" x1={position(props.playhead!)} x2={position(props.playhead!)} y1="0" y2="30" />
+        <line class="dinkster-trim-playhead" x1={position(displayed())} x2={position(displayed())} y1="0" y2="30" />
         <Show when={props.onSeek}><line class="dinkster-trim-playhead" data-handle="seek"
-          x1={position(props.playhead!)} x2={position(props.playhead!)} y1="0" y2="30" /></Show>
+          x1={position(displayed())} x2={position(displayed())} y1="0" y2="30" /></Show>
       </Show>
       <For each={['start', 'end'] as const}>{(handle) => <Show when={handle === 'start' ? props.startKnown !== false : props.endKnown !== false}>
         <rect class="dinkster-trim-handle" data-handle={handle} data-fixed={locked(handle)} tabindex={locked(handle) ? -1 : 0}

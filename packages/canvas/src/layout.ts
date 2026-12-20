@@ -756,7 +756,7 @@ export interface NodeLayout {
 }
 
 /** Offset from a node's left edge to its title, past the minimize arrow's target. */
-export const TITLE_START: number = canvasPaintTokens.node.minimizeArrow.left + canvasPaintTokens.node.minimizeArrow.target
+export const TITLE_START: number = canvasPaintTokens.node.titleStart
 
 /** Where one stored member of a group that can be reordered lies, node-local. */
 export interface MemberSpan {

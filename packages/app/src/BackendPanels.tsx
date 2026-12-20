@@ -98,6 +98,7 @@ export function createBackendPanels(host: BackendPanelsHost) {
           return backend.protocol === "dinkster" ? (
             <AssetsBody
               connection={backend.connection}
+              fileFacts={backend.fileFacts}
               backendId={String(backend.id)}
               baseUrl={backend.baseUrl}
               backendLabel={backend.label}

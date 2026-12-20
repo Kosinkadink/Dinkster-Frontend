@@ -20,6 +20,7 @@ import { AssetModels } from './asset-browser/asset-models.js'
 import { Icon } from './Icon.js'
 import { ProductButton } from './ProductControls.js'
 import { useAppMessage } from './locale.js'
+import type { FileFacts } from './file-facts.js'
 import { ProductEmptyState } from './ProductSurfaces.js'
 import { pageLoadFailure } from './request-failure.js'
 import { activeProjectId } from './projects.js'
@@ -67,6 +68,7 @@ function assetState(state: CollectionPanelState, message: AssetMessage, widen?: 
 
 export function AssetsBody(props: {
   readonly connection: DinksterConnection; readonly backendId: string; readonly baseUrl?: string; readonly backendLabel?: string
+  readonly fileFacts?: FileFacts | undefined
   readonly onOpenStorage?: () => void; readonly mountFocus?: { readonly mountId: string } | undefined
   readonly assetFocus?: { readonly digest: string; readonly name: string } | undefined
   /** Opens the kind Models at one model folder. */
@@ -286,7 +288,7 @@ export function AssetsBody(props: {
           <AssetCard entry={entry()} assetUrl={assetUrl} picked={selected() ? true : undefined} />
         </Show>}
         detailPlacement="inline" detailRail={(entry) => <Show when={entry}>{(selected) => <AssetEntrySelection entry={selected()} adapters={adapters()}
-          backendId={props.backendId} connection={props.connection} backendUrl={props.baseUrl ?? ''} backendLabel={props.backendLabel} />}</Show>}
+          backendId={props.backendId} connection={props.connection} fileFacts={props.fileFacts} backendUrl={props.baseUrl ?? ''} backendLabel={props.backendLabel} />}</Show>}
       />
     </Show>
   </div>

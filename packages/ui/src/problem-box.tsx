@@ -43,16 +43,21 @@ export function ProductActionInfo(props: { readonly description: string }) {
       if (event.target instanceof Element && event.target.closest('.app-tooltip')) return
       if (event.target instanceof Node && !anchor()?.contains(event.target)) setAnchor(undefined)
     }
-    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') setAnchor(undefined) }
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || !anchor()) return
+      event.preventDefault()
+      event.stopPropagation()
+      setAnchor(undefined)
+    }
     document.addEventListener('pointerdown', dismiss)
-    document.addEventListener('keydown', escape)
+    document.addEventListener('keydown', escape, true)
     onCleanup(() => {
       document.removeEventListener('pointerdown', dismiss)
-      document.removeEventListener('keydown', escape)
+      document.removeEventListener('keydown', escape, true)
     })
   })
   return <>
-    <ProductIconButton icon={Info} label={strings.contextHelp} aria-expanded={anchor() !== undefined}
+    <ProductIconButton icon={Info} label={strings.contextHelp} data-tooltip-label={undefined} aria-expanded={anchor() !== undefined}
       onClick={(event) => { event.stopPropagation(); setAnchor(anchor() === event.currentTarget ? undefined : event.currentTarget) }} />
     <Show when={anchor()}>{(element) => <ProductTooltip label={strings.contextHelp} scrollable
       tip={{ element: element(), x: 0, y: 0, detailed: false, lines: props.description.split('\n') }} />}</Show>

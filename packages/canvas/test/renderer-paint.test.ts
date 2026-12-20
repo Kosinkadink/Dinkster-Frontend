@@ -5158,7 +5158,7 @@ describe('badge and toolbox paint on the live renderer', () => {
 
   it('paints the minimize arrow before the title, down when open and right when minimized', () => {
     const plain = nodeOf(fixtureScene('clean'), 'c1')
-    const cx = plain.x + 14
+    const cx = plain.x + 12
     const cy = plain.y + plain.layout.headerHeight / 2
     const arrow = (calls: readonly PaintCall[]) => {
       const start = calls.findIndex((call) => call.method === 'moveTo' && Math.abs(Number(call.args[0]) - cx) <= 4 && Math.abs(Number(call.args[1]) - cy) <= 4)
@@ -5172,7 +5172,8 @@ describe('badge and toolbox paint on the live renderer', () => {
     expect(arrow(paint(emptyScene({ nodes: [minimized] })))).toEqual([[cx - 2.5, cy - 4], [cx + 3.5, cy], [cx - 2.5, cy + 4]])
 
     const hovered = paintWith(emptyScene({ nodes: [plain] }), (renderer) => renderer.setOverlay({ hoveredMinimize: plain.id }))
-    expect(hovered.some((call) => call.method === 'roundRect' && call.args[0] === plain.x + 5 && call.args[2] === 18)).toBe(true)
+    expect(arrow(hovered)).toEqual(arrow(open))
+    expect(hovered).toContainEqual(expect.objectContaining({ method: 'roundRect', args: [plain.x + 4, cy - 8, 16, 16, 3] }))
   })
 
   it('paints mode badges with the active theme tokens', () => {

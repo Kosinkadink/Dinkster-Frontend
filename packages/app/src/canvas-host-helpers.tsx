@@ -975,7 +975,7 @@ export function linkDropPaletteGhost(
       };
 }
 
-/** Turn toolbar menu buttons into the same node target used by right-click. */
+/** Turn toolbar menu buttons into the same target used by right-click. */
 export function toolboxMenuRequest(
   hit: ToolboxButtonRect,
   selectedNodeIds: readonly string[],
@@ -992,13 +992,13 @@ export function toolboxMenuRequest(
   const id = hit.button.id;
   if (id !== "core.more" && id !== "core.arrange" && id !== "core.color" && id !== "core.mode") return undefined;
   const target: MenuTarget | undefined = nodeId !== undefined ? { kind: "node", nodeId }
-    : id === "core.arrange" && groupId !== undefined ? { kind: "group", groupId } : undefined;
+    : (id === "core.arrange" || id === "core.color") && groupId !== undefined ? { kind: "group", groupId } : undefined;
   if (!target) return undefined;
   return {
     target,
     worldX: hit.x + hit.size / 2,
     worldY: hit.y + hit.size / 2,
-    ...(id === "core.more" ? {} : { submenuId: id === "core.arrange" ? id : id.replace("core.", "core.node.") }),
+    ...(id === "core.more" ? {} : { submenuId: id === "core.arrange" ? id : id.replace("core.", target.kind === "group" ? "core.group." : "core.node.") }),
   };
 }
 

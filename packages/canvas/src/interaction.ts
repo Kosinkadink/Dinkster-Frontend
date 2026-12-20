@@ -7340,6 +7340,7 @@ export class InteractionController {
       ...(this.hoveredReroute !== undefined ? { hoveredReroute: this.hoveredReroute } : {}),
       ...(this.hoveredLinkMidpoint !== undefined ? { hoveredLinkMidpoint: this.hoveredLinkMidpoint } : {}),
       ...(this.hoveredNode !== undefined ? { hoveredNode: this.hoveredNode } : {}),
+      ...(this.hoveredToolboxButton !== undefined ? { hoveredToolboxButton: this.hoveredToolboxButton } : {}),
       ...(this.hoveredPinNode !== undefined ? {
         hoveredPin: {
           nodeId: this.hoveredPinNode,

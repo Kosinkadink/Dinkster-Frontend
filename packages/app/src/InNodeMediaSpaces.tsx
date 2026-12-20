@@ -65,7 +65,7 @@ function EditorVideoControls(props: { transport: VideoTransport; timingKnown: bo
     && (!video.pending() || video.target() !== undefined || (video.ready() && video.rangeFrameCount() !== undefined))
   return <div class="video-preview-controls">
     <Show when={props.scrub}><ProductSlider ariaLabel={message('videoPreview.position')} min={0} max={props.duration}
-      step={0.01} value={video.position()} disabled={!available()} onInput={video.scrubTime} onCommit={video.seekTime} /></Show>
+      step={0.01} value={video.display() ?? video.position()} disabled={!available()} onInput={video.scrubTime} onCommit={video.seekTime} /></Show>
     <VideoControls playing={video.playing()} disabled={!available()} target={video.target()}
       time={video.pending() ? <span role="status">{message('videoPreview.loading')}</span>
         : `${formatMediaClock(video.position(), props.duration)} / ${formatMediaClock(props.duration, props.duration)}`}
@@ -255,6 +255,7 @@ export function TrimSpace(props: MediaSpaceProps & { thumbnailCache?: CanvasThum
     <CanvasEditorControls measured={props.measured}><Show when={props.source}>
       <CanvasTrimStrip start={from()} end={to()} total={total() ?? 0}
         playhead={frames() ? frameIndex() : video.transport.position()}
+        displayPlayhead={video.transport.display()}
         thumbnails={thumbnails()} startFixed={props.fixed(startPart())} endFixed={props.fixed(lengthPart())}
         startKnown={start() !== undefined} endKnown={end() !== undefined}
         startColor={props.wireColor?.(startPart())} endColor={props.wireColor?.(lengthPart())}

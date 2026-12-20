@@ -2042,6 +2042,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
   }) => {
     const row = createMemo(() => renderedPreviewsByKey().get(previewProps.flow.previewKey)!)
     const accessibleLabelId = `app-view-preview-${createUniqueId()}`
+    const playbackScope = () => JSON.stringify(['app', activeTab()?.id, row().entry.graphId, row().entry.nodeId])
     const output = () => {
       const current = row()
       const output = current.kind === 'live' ? current.surface.executedOutput : undefined
@@ -2194,7 +2195,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
         >
           {(live) => <>
             <AppPreviewSurface surface={live().surface} loader={previewLoader} ariaLabelledBy={accessibleLabelId}
-              videoPlayback={props.app.videoPlayback.for(JSON.stringify(['app', activeTab()?.id, row().entry.graphId, row().entry.nodeId, live().surface.source?.key]))}
+              videoPlayback={props.app.videoPlayback.for(JSON.stringify([playbackScope(), live().surface.source?.playbackKey ?? live().surface.source?.key]), playbackScope())}
               actionsInHeading={picture() !== undefined || output() !== undefined || playable() !== undefined}
               autoplay={(() => { settingsTick(); return props.app.settings.get<boolean>('execution.videoAutoplay') })()}
               onMediaDownload={setMediaDownload}
