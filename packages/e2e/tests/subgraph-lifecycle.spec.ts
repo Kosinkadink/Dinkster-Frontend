@@ -1730,7 +1730,7 @@ test('opens a subgraph from the selection toolbar and from the node menu', async
 })
 
 const subgraphToolboxButtons = (page: Page) => page.evaluate(() => window.__dinksterTest!.renderer!.getToolboxLayout()!.buttons
-  .filter((entry) => ['core.openSubgraph', 'core.extractSubgraph', 'core.flattenSubgraph'].includes(entry.button.id))
+  .filter((entry) => ['core.openSubgraph', 'core.extractSubgraph', 'core.flatten'].includes(entry.button.id))
   .map((entry) => ({ id: entry.button.id, icon: entry.button.icon, label: entry.button.label, disabled: entry.button.disabled === true })))
 
 const graphCount = (page: Page) => page.evaluate(() => Object.keys(window.__dinksterTest!.app.activeTab()!.store.doc.graphs).length)
@@ -1804,7 +1804,7 @@ test('the toolbox creates a wired-only shorthand from one ordinary node, hides c
   await expect.poll(() => graphCount(page)).toBe(before + 1)
   await expect.poll(() => subgraphToolboxButtons(page)).toEqual([
     { id: 'core.openSubgraph', icon: 'group', label: 'Open subgraph', disabled: false },
-    { id: 'core.flattenSubgraph', icon: 'ungroup', label: 'Flatten subgraph', disabled: false },
+    { id: 'core.flatten', icon: 'ungroup', label: 'Flatten', disabled: false },
   ])
   const minimized = await page.evaluate(() => {
     const tab = window.__dinksterTest!.app.activeTab()!
@@ -1999,9 +1999,92 @@ test('toolbox flatten explains why Repeat must stay intact', async ({ page }) =>
   })
   await selectNode(page, target.index)
   const before = await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc)
-  await clickToolboxButton(page, 'core.flattenSubgraph')
+  await clickToolboxButton(page, 'core.flatten')
+  await page.getByRole('menuitem', { name: /^Into nodes/ }).click()
   const refusal = page.locator('.dinkster-toast-message:not([data-message-measuring])')
   await expect(refusal).toBeVisible()
   await expect(refusal).toContainText('A repeating subgraph cannot be flattened.')
   expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc)).toEqual(before)
+})
+
+nativeTest('selection toolbar offers only eligible arrangement and one undoable Flatten menu', async ({ page }, testInfo) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.route(/\/api\/(?!library\/retention(?:s\/|-clients(?:\?|$))).*/, (route) => route.fulfill({ status: 503, json: {} }))
+  await page.route('**/api/nodes*', (route) => route.fulfill({ json: {
+    schemaVersion: 1, epoch: 1, dinkster: { version: 'toolbar-fixture', schemaWire: 2 }, nodes: {},
+  } }))
+  await page.routeWebSocket('**/api/events?*', () => {})
+  await ready(page)
+  expect(await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    app.registerSchemas([{ type: 'ToolbarValue', displayName: 'Value', category: 'test', source: 'v3', isOutputNode: false,
+      body: [{ kind: 'output', id: 'value', type: { kind: 'concrete', name: 'INT' } }] }])
+    const value = (id: string) => ({ id, type: 'ToolbarValue', values: {} })
+    return app.openDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'selection-toolbar', root: 'root', graphs: {
+      root: { id: 'root', name: 'Root', nextOrdinal: 10, links: {}, nets: {}, reroutes: {}, nodes: {
+        a: value('a'), b: value('b'), c: value('c'), shell: { id: 'shell', type: '#outer', values: {} },
+      } },
+      outer: { id: 'outer', name: 'Outer', nextOrdinal: 10, links: {}, nets: {}, reroutes: {}, boundary: { body: [] }, nodes: {
+        child: { id: 'child', type: '#inner', values: {} }, other: value('other'),
+      } },
+      inner: { id: 'inner', name: 'Inner', nextOrdinal: 10, links: {}, nets: {}, reroutes: {}, boundary: { body: [] }, nodes: {
+        leaf: value('leaf'),
+      } },
+    }, view: { graphs: {
+      root: { nodes: { a: { position: { x: 140, y: 240 } }, b: { position: { x: 370, y: 340 } },
+        c: { position: { x: 700, y: 280 } }, shell: { position: { x: 700, y: 510 } } },
+        groups: { frame: { id: 'frame', title: 'Values', bounds: { x: 100, y: 180, width: 500, height: 280 } } },
+        groupMembership: { nodes: { a: 'frame', b: 'frame' }, groups: {}, reroutes: {}, boundary: {} } },
+      outer: { nodes: { child: { position: { x: 220, y: 240 } }, other: { position: { x: 500, y: 320 } } } },
+      inner: { nodes: { leaf: { position: { x: 220, y: 240 } } } },
+    } } }, 'Selection toolbar')
+  })).toEqual([])
+  await settleWorkflow(page)
+  await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 }))
+  const buttons = () => page.evaluate(() => window.__dinksterTest!.renderer!.getToolboxLayout()?.buttons.map(({ button }) => button.id) ?? [])
+  const select = async (nodes: string[], groups: string[] = []) => {
+    await page.evaluate(({ nodes, groups }) => window.__dinksterTest!.controller!.setSelection(nodes, [], [], groups), { nodes, groups })
+    await expect.poll(buttons).toContain('core.color')
+  }
+  for (const [name, nodes, groups, eligible] of [
+    ['single', ['a'], [], false], ['two', ['a', 'b'], [], true], ['three', ['a', 'b', 'c'], [], true],
+    ['group', [], ['frame'], false], ['mixed', ['c'], ['frame'], true],
+  ] as const) {
+    await select([...nodes], [...groups])
+    await expect.poll(async () => (await buttons()).includes('core.arrange')).toBe(eligible)
+    await page.screenshot({ path: testInfo.outputPath(`${name}.png`), animations: 'disabled' })
+  }
+  await select(['shell'])
+  await page.screenshot({ path: testInfo.outputPath('subgraph.png'), animations: 'disabled' })
+  await clickToolboxButton(page, 'core.openSubgraph')
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.graphStack.get().length)).toBe(2)
+  await select(['child'])
+  await page.screenshot({ path: testInfo.outputPath('nested-subgraph.png'), animations: 'disabled' })
+  await expect.poll(buttons).toContain('core.toggleSubgraphFrame')
+  const doc = () => page.evaluate(() => structuredClone(window.__dinksterTest!.app.activeTab()!.store.doc))
+  const before = await doc()
+  await clickToolboxButton(page, 'core.flatten')
+  const intoNodes = page.getByRole('menuitem', { name: /^Into nodes/ })
+  const intoGroup = page.getByRole('menuitem', { name: 'Into group', exact: true })
+  await expect(intoNodes).toBeVisible()
+  await expect(intoGroup).toBeVisible()
+  expect(await doc()).toEqual(before)
+  await page.screenshot({ path: testInfo.outputPath('flatten-menu.png'), animations: 'disabled' })
+  await page.keyboard.press('Escape')
+  await expect(intoNodes).toBeHidden()
+  await clickToolboxButton(page, 'core.flatten')
+  await page.getByTestId('graph-canvas').click({ position: { x: 30, y: 600 } })
+  await expect(intoNodes).toBeHidden()
+  expect(await doc()).toEqual(before)
+  for (const group of [false, true]) {
+    await select(['child'])
+    await clickToolboxButton(page, 'core.flatten')
+    await (group ? intoGroup : intoNodes).click()
+    await expect(intoNodes).toHaveCount(0)
+    await expect.poll(async () => Object.values((await doc()).graphs.outer!.nodes).map((node) => node.type).sort()).toEqual(['ToolbarValue', 'ToolbarValue'])
+    expect(Object.keys((await doc()).view.graphs.outer!.groups ?? {}).length).toBe(group ? 1 : 0)
+    await page.screenshot({ path: testInfo.outputPath(group ? 'into-group.png' : 'into-nodes.png'), animations: 'disabled' })
+    await page.keyboard.press('Control+z')
+    await expect.poll(async () => withoutAllocatorCursors(await doc())).toEqual(withoutAllocatorCursors(before))
+  }
 })
