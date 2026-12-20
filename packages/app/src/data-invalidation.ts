@@ -200,6 +200,32 @@ function domainRule(key: string): DomainRule | undefined {
 }
 
 const domainRevisions = new WeakMap<object, Map<StoreDomain, Signal<number>>>();
+const mountProgressReads = new WeakMap<object, {
+  last: number;
+  timer?: ReturnType<typeof setTimeout> | undefined;
+}>();
+
+/** Events and fallback polls share one progress cadence; authority never waits. */
+function refreshMountProgress(owner: object): void {
+  let state = mountProgressReads.get(owner);
+  if (state === undefined) mountProgressReads.set(owner, state = { last: -Infinity });
+  if (state.timer !== undefined) return;
+  const refresh = (): void => {
+    state.timer = undefined;
+    state.last = Date.now();
+    bumpDomains(owner, (domain) => domain === "mounts");
+    invalidateStoreKeys(owner, (key) => parseStoreDomain(key) === "mounts", EVENT_OPTIONS["mounts-progress"]);
+  };
+  const delay = state.last + 1000 - Date.now();
+  if (delay <= 0) refresh();
+  else state.timer = setTimeout(refresh, delay);
+}
+
+function resetMountProgress(owner: object): void {
+  const state = mountProgressReads.get(owner);
+  if (state?.timer !== undefined) clearTimeout(state.timer);
+  mountProgressReads.set(owner, { last: Date.now() });
+}
 
 function domainRevision(owner: object, domain: StoreDomain): Signal<number> {
   let revisions = domainRevisions.get(owner);
@@ -248,8 +274,12 @@ export function dataRevision(
 
 /** Make old every held answer the table says this event reaches. */
 function applyDataEvent(target: StoreTarget | string, event: DataEvent): void {
+  const owner = dataStoreOwner(target);
+  const progress = event === "mounts-progress";
+  if (progress) refreshMountProgress(owner);
+  else if ((DATA_DOMAINS.mounts.on as readonly DataEvent[]).includes(event)) resetMountProgress(owner);
   bumpDomains(dataStoreOwner(target), (domain) =>
-    (DATA_DOMAINS[domain].on as readonly DataEvent[]).includes(event),
+    !(progress && domain === "mounts") && (DATA_DOMAINS[domain].on as readonly DataEvent[]).includes(event),
   );
   invalidateStoreKeys(
     dataStoreOwner(target),
@@ -257,6 +287,7 @@ function applyDataEvent(target: StoreTarget | string, event: DataEvent): void {
       const rule = domainRule(key);
       return (
         rule !== undefined &&
+        !(progress && parseStoreDomain(key) === "mounts") &&
         rule.on.includes(event) &&
         (rule.only?.(event, entry) ?? true)
       );
@@ -449,8 +480,13 @@ export function invalidateOnMountsChanged(
 
 export function invalidateMountsStore(
   target: StoreTarget | string,
-  options?: { readonly notify?: boolean },
+  options?: { readonly notify?: boolean; readonly progressOnly?: boolean },
 ): void {
+  if (options?.progressOnly) {
+    refreshMountProgress(dataStoreOwner(target));
+    return;
+  }
+  resetMountProgress(dataStoreOwner(target));
   invalidateStoreDomains(target, ["mounts", "mount-locations"], options);
 }
 
@@ -642,6 +678,7 @@ export function watchData(
 
 /** Principal change: evicts held answers and ETags so data never crosses principal boundaries. */
 export function evictOnPrincipalChanged(connection: DinksterConnection): void {
+  resetMountProgress(dataStoreOwner(connection));
   invalidateStoreKeys(dataStoreOwner(connection), undefined, {
     dropValues: true,
   });
