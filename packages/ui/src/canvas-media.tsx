@@ -305,6 +305,9 @@ export function setCanvasMediaBlobLoader(loader: CanvasMediaBlobLoader | undefin
   defaultCanvasMediaBlobLoader = loader
 }
 
+const stripLength = 10
+export type CanvasThumbnailCache = Map<string, readonly string[]>
+
 /** Draws only the upstream kept pixels and frames, without creating a new file. */
 export function CanvasMediaPicture(props: {
   src: string; video: boolean; sourceBox: CanvasCropBox
@@ -317,6 +320,8 @@ export function CanvasMediaPicture(props: {
   checker?: boolean
   /** Layout px kept clear around the picture, so an overlay can draw past its edges. */
   inset?: number
+  thumbnailCache?: CanvasThumbnailCache | undefined
+  thumbnailSource?: string | undefined
   onThumbnails?: (frames: readonly string[]) => void
   onError?: () => void; onFrame?: (index: number) => void
 }) {
@@ -388,28 +393,46 @@ export function CanvasMediaPicture(props: {
   createEffect(() => {
     const src = playbackSrc(), frames = props.frames, box = props.sourceBox, rate = props.sourceFps ?? props.fps
     const receive = props.onThumbnails
-    if (!props.video || !receive || !rate) return
+    if (!receive) return
+    if (!props.video || !rate) { receive([]); return }
+    const sample = (index: number, count: number) => Math.min(count - 1, Math.floor((index + 0.5) / stripLength * count))
+    // Only the sampled indices affect this strip. Never retain the full frame map or a decoder.
+    const cache = props.thumbnailCache
+    const key = JSON.stringify([props.thumbnailSource ?? props.src, props.fallbackSrc, box, rate,
+      frames && Array.from({ length: stripLength }, (_, index) => frames[sample(index, frames.length)])])
+    const images = [...(cache?.get(key) ?? [])]
+    const publish = () => {
+      const strip = [...images]
+      if (cache && strip.length) {
+        cache.delete(key)
+        cache.set(key, strip)
+        if (cache.size > 32) cache.delete(cache.keys().next().value!)
+      }
+      receive(strip)
+    }
+    publish()
+    if (images.length === stripLength) return
     const video = document.createElement('video'), thumb = document.createElement('canvas')
     video.crossOrigin = 'anonymous'; video.muted = true; video.preload = 'auto'
     thumb.width = 80; thumb.height = 45
-    const images: string[] = []
-    let index = 0
     const seek = () => {
       const count = frames?.length ?? Math.floor(video.duration * rate)
-      const at = Math.min(count - 1, Math.floor((index + 0.5) / 10 * count))
+      const at = sample(images.length, count)
       video.currentTime = (frames?.[at] ?? at) / rate
     }
+    const release = () => { video.onloadeddata = null; video.onseeked = null; video.removeAttribute('src'); video.load() }
     video.onloadeddata = seek
     video.onseeked = () => {
       const context = thumb.getContext('2d')!
       context.clearRect(0, 0, thumb.width, thumb.height)
       paintContainedImage(context, video, { x: 0, y: 0, width: thumb.width, height: thumb.height }, box)
       images.push(thumb.toDataURL('image/jpeg', 0.6))
-      receive([...images])
-      if (++index < 10) seek()
+      publish()
+      if (images.length < stripLength) seek()
+      else release()
     }
     video.src = src
-    onCleanup(() => { video.onloadeddata = null; video.onseeked = null; video.removeAttribute('src'); video.load() })
+    onCleanup(release)
   })
   createEffect(() => {
     props.sourceBox; props.frames; props.end

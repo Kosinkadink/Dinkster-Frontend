@@ -292,6 +292,7 @@ export async function openEditorPicture(
         });
         return {
           src,
+          thumbnailSource: JSON.stringify([result.fingerprint, playable.kind, playable.version]),
           video: true,
           sourceFps: fps,
           duration,

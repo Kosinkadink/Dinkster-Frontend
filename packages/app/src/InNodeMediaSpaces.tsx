@@ -3,12 +3,13 @@ import { CANVAS_EDITOR_INSET, CanvasCropOverlay, CanvasEditorControls, CanvasEdi
 import { Show, createEffect, createMemo, createSignal, onCleanup } from 'solid-js'
 import { cropBox, roundHalfUp, type EditedMedia, type MediaEdit } from './media-before-run.js'
 import { useAppMessage } from './locale.js'
-import { ProductSlider } from '@dinkster/ui'
+import { ProductSlider, type CanvasThumbnailCache } from '@dinkster/ui'
 import { VideoControls } from './VideoControls.js'
 import { createVideoTransport, type VideoInspection, type VideoPlaybackState, type VideoPlayableSource, type VideoTransport, type VideoTransportSource } from './video-preview.js'
 
 export interface MediaPictureSource {
   readonly src: string
+  readonly thumbnailSource?: string | undefined
   readonly fallbackSrc?: string | undefined
   readonly video: boolean
   /** A video frame rendition is an image, but retains video crop rounding. */
@@ -175,7 +176,7 @@ export function CropSpace(props: MediaSpaceProps) {
   </>
 }
 
-export function TrimSpace(props: MediaSpaceProps) {
+export function TrimSpace(props: MediaSpaceProps & { thumbnailCache?: CanvasThumbnailCache }) {
   const message = useAppMessage()
   const preview = props.preview
   const [draft, setDraft] = createSignal<{ start: number; end: number }>()
@@ -229,7 +230,6 @@ export function TrimSpace(props: MediaSpaceProps) {
   const format = (value: number) => frames() ? message('inNodeTrim.frames', { value: Math.round(value) }) : message('inNodeTrim.seconds', { value: value.toFixed(2) })
   const unit = createMemo(() => props.choice('unit'))
   createEffect(() => { props.source; unit(); setDraft(undefined); setReleased(undefined); setFailed(false) })
-  createEffect(() => { props.source; setThumbnails([]) })
   const keptCount = () => video.source()?.inspection?.canSelectFrame ? video.transport.rangeFrameCount()
     : frames() && props.source?.inspection?.frameCountKind === 'exact' ? Math.round(to() - from()) : undefined
   const note = () => {
@@ -247,6 +247,7 @@ export function TrimSpace(props: MediaSpaceProps) {
       <Show when={props.source}>{(source) => <CanvasMediaPicture src={source().src} video={source().video && !source().still} sourceBox={source().media.box}
         fallbackSrc={source().fallbackSrc}
         picture={video.source() ? video.transport.picture : undefined}
+        thumbnailCache={props.thumbnailCache} thumbnailSource={source().thumbnailSource}
         frames={source().media.frames} sourceFps={source().sourceFps} fps={fps()} onThumbnails={setThumbnails}
         onError={() => setFailed(true)} />}</Show>
     </CanvasEditorPicture>

@@ -179,6 +179,21 @@ test('video editors draw and seek the browser rendition when the original cannot
     const [red, green, blue] = await pixel()
     return red! < 10 && green! < 10 && blue! > 240
   }).toBe(true)
+  // A remount must restore the strip before the new playback blob can load.
+  expect(await page.evaluate(() => {
+    const { mediaPictureFixture, mediaPictureState } = window as typeof window & {
+      mediaPictureFixture: typeof import('./fixtures/media-picture.js')
+      mediaPictureState: ReturnType<typeof import('./fixtures/media-picture.js').mount>
+    }
+    mediaPictureState.dispose()
+    const warm = mediaPictureFixture.mount('/original.mkv', '/browser-video')
+    const restored = warm.thumbnails()
+    warm.dispose()
+    const other = mediaPictureFixture.mount('/replacement.mkv', '/browser-video')
+    const replacement = other.thumbnails()
+    other.dispose()
+    return { restored, replacement }
+  })).toEqual({ restored: 10, replacement: 0 })
 })
 
 test('Field names use the unused room before their drawn values', async ({ page }) => {
