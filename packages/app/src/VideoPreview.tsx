@@ -297,7 +297,8 @@ export function VideoPreview(props: {
     setBuffering(false)
     if (playing()) void startPlayback()
   }
-  const pause = (): void => {
+  const pause = (explicit = false): void => {
+    if (explicit && playback?.intent) playback.intent.paused = true
     setPlaying(false)
     video?.pause()
   }
@@ -516,7 +517,7 @@ export function VideoPreview(props: {
     if (framePending()) {
       steps.move(delta)
       setInspecting(true)
-      pause()
+      pause(true)
       setBuffering(false)
       return
     }
@@ -525,7 +526,7 @@ export function VideoPreview(props: {
       const current = inspecting() ? shownFrame() ?? frameAt(position(), fps) : frameAt(video?.currentTime ?? position(), fps)
       const index = Math.max(0, Math.min(current + delta, lastFrame()))
       if (index === current) return
-      video?.pause()
+      pause(true)
       setInspecting(true)
       setShownFrame(index)
       setPosition(index / fps)
@@ -538,11 +539,12 @@ export function VideoPreview(props: {
     if (current === undefined) {
       const time = presentedTime ?? video?.currentTime ?? position()
       if (delta < 0 ? time <= 0 : total() > 0 && time >= total()) return
+      pause(true)
       if (time === 0 && onDemand()) seek(Math.min(1, lastFrame()))
       else seek(`${time}s`, delta)
     } else {
       const index = Math.max(0, Math.min(current + delta, lastFrame()))
-      if (index !== current) seek(index)
+      if (index !== current) { pause(true); seek(index) }
     }
   }
   createEffect(() => { if (total() > 0) props.onDuration?.(total()) })
