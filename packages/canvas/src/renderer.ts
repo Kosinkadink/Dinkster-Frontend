@@ -4450,11 +4450,14 @@ export class CanvasRenderer {
             ctx.stroke()
           }
         } else {
+          const optional = pin.repeatControl !== undefined ? false : count ? !connected
+            : pin.maybeAbsent === true || (pin.direction === 'in' && (pin.optional === true || pin.familyMember === true)) ||
+              (pin.direction === 'out' ? this.nothingOutputs : this.nothingInputs).has(`${node.id}\u0000${pin.portId}`)
           paintTypedPin(ctx, t, pin.type, x, y, scale,
-            pin.repeatControl !== undefined ? false : count ? !connected : true, pin.direction, t.pinRadius, Boolean(pin.acceptsList))
+            optional, pin.direction, t.pinRadius, Boolean(pin.acceptsList))
           if (pin.innerX !== undefined) {
             const innerX = node.x + pin.innerX
-            paintTypedPin(ctx, t, pin.innerType ?? pin.type, innerX, y, scale, true,
+            paintTypedPin(ctx, t, pin.innerType ?? pin.type, innerX, y, scale, optional,
               pin.direction === 'in' ? 'out' : 'in')
           }
         }

@@ -182,6 +182,53 @@ function mutableCanvas(ctx: CanvasRenderingContext2D, clientWidth: number, clien
 const measure: TextMeasurer = (text) => text.length * 6
 const widgetMeasure: WidgetMeasure = Object.assign(() => ({ viewId: 'core.line', rows: 1 }), { representations: builtInWidgetLooks })
 
+it('open wall sockets preserve required and optional semantics on both faces without changing Repeat controls', () => {
+  const type = { kind: 'concrete' as const, name: 'INT' }
+  const schema: NodeSchema = { type: 'Sockets', displayName: 'Sockets', category: 'test', source: 'v3', isOutputNode: false,
+    body: [
+      { kind: 'input', id: 'required', type, optional: false },
+      { kind: 'input', id: 'optional', type, optional: true },
+      { kind: 'output', id: 'guaranteed', type },
+      { kind: 'output', id: 'maybe', type, optional: true },
+    ] }
+  const document = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'wall-sockets', root: 'root', graphs: {
+    root: { id: 'root', name: 'Root', nextOrdinal: 1, links: {}, nets: {}, reroutes: {}, nodes: {
+      frame: { id: 'frame', type: '#body', values: { $times: 3 }, region: { kind: 'repeat', countPort: '$times',
+        outputRoles: { guaranteed: { kind: 'last' }, maybe: { kind: 'last' } } } },
+    } },
+    body: { id: 'body', name: 'Body', nextOrdinal: 1, links: {}, nets: {}, reroutes: {},
+      nodes: { inner: { id: 'inner', type: 'Sockets', values: {} } },
+      boundary: { body: [
+        { kind: 'input', id: 'required', binds: { kind: 'port', node: 'inner', port: 'required' } },
+        { kind: 'input', id: 'optional', binds: { kind: 'port', node: 'inner', port: 'optional' } },
+        { kind: 'output', id: 'guaranteed', binds: { kind: 'port', node: 'inner', port: 'guaranteed' } },
+        { kind: 'output', id: 'maybe', binds: { kind: 'port', node: 'inner', port: 'maybe' } },
+      ] } },
+  }, view: { graphs: { root: { nodes: { frame: { position: { x: 100, y: 100 }, frame: { open: true } } } },
+    body: { nodes: { inner: { position: { x: 40, y: 40 } } } } } } }).document!
+  const scene = buildScene({ document, graphId: 'root', resolve: documentResolver(document, () => schema), tokens: defaultTokens, measure, widgetMeasure })
+  const frame = scene.nodes.find((node) => node.id === 'frame')!
+  const { ctx, calls } = recordingCtx()
+  const renderer = new CanvasRenderer(fakeCanvas(ctx), defaultTokens)
+  try {
+    renderer.setScene(scene)
+    renderer.setOverlay({ hoveredNode: frame.id })
+    renderer.renderNow()
+    const holeRadius = Math.max(canvasPaintTokens.pin.optionalMinRadius,
+      defaultTokens.pinRadius * canvasPaintTokens.pin.optionalRadiusRatio)
+    for (const pin of frame.layout.pins.filter((pin) => !pin.ghost)) {
+      const hollow = pin.portId === 'optional' || pin.portId === 'maybe' || pin.portId === '$times'
+      const xs = [pin.x ?? (pin.direction === 'in' ? 0 : frame.layout.width),
+        ...(pin.innerX === undefined ? [] : [pin.innerX])]
+      for (const x of xs) {
+        const arcs = calls.filter((call) => call.method === 'arc' && call.args[0] === frame.x + x && call.args[1] === frame.y + pin.y)
+        expect(arcs.some((call) => call.args[2] === defaultTokens.pinRadius), pin.portId).toBe(true)
+        expect(arcs.some((call) => call.args[2] === holeRadius), pin.portId).toBe(hollow)
+      }
+    }
+  } finally { renderer.dispose() }
+})
+
 it('keeps nested gesture coordinates through late scenes without changing accepted input', () => {
   const schema: NodeSchema = { type: 'Amount', displayName: 'Amount', category: 'test', source: 'v3', isOutputNode: false,
     body: [{ kind: 'input', id: 'amount', type: { kind: 'concrete', name: 'INT' }, optional: false,
