@@ -4,7 +4,7 @@ import { createSignal } from 'solid-js'
 import { render } from 'solid-js/web'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DinksterConnection, RequestFailure } from '@dinkster/client'
-import { asConnectionId, setLocale } from '@dinkster/core'
+import { asConnectionId, createSignal as createCoreSignal, setLocale } from '@dinkster/core'
 import { AssetsBody } from '../src/AssetsBody.js'
 import { AssetEntrySelection } from '../src/asset-browser/rail.js'
 import { AssetCard, AssetRow } from '../src/asset-browser/asset-tiles.js'
@@ -717,6 +717,44 @@ describe('Shared asset selection', () => {
 describe('Options of the shared card, row and control bar', () => {
   const picture = (name: string, kind: string, size: number) => assetEntryOf({ id: name, name, kind, size, digest: `blake3:${'b'.repeat(64)}`,
     virtualPath: `mounts/output/${name}`, rawRef: { digest: `blake3:${'b'.repeat(64)}`, virtualPath: `mounts/output/${name}` }, source: { id: 'mount:output', label: 'output' } })
+
+  it('retires successful and refused previews when principal authority or connection changes', async () => {
+    vi.useFakeTimers()
+    let permitted = true
+    const fetch = vi.fn(async () => permitted
+      ? new Response(new Uint8Array([1]), { headers: { 'content-type': 'image/png' } })
+      : new Response('', { status: 403 }))
+    vi.stubGlobal('fetch', fetch)
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:authorized')
+    const principal = createCoreSignal(0)
+    const [authority, setAuthority] = createSignal(principal)
+    const entry = picture('protected.png', 'media/image', 10)
+    const root = document.createElement('div'); document.body.append(root)
+    const dispose = render(() => <>
+      <AssetCard entry={entry} assetUrl={() => '/protected'} principal={authority()} />
+      <AssetRow entry={entry} assetUrl={() => '/protected'} principal={authority()} />
+    </>, root)
+    try {
+      await vi.advanceTimersByTimeAsync(0)
+      expect(fetch).toHaveBeenCalledTimes(1)
+      expect(root.querySelectorAll('.asset-picture img')).toHaveLength(2)
+      permitted = false
+      principal.set(1)
+      expect(root.querySelectorAll('.asset-picture img')).toHaveLength(0)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(fetch).toHaveBeenCalledTimes(2)
+      permitted = true
+      principal.set(2)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(fetch).toHaveBeenCalledTimes(3)
+      expect(root.querySelectorAll('.asset-picture img')).toHaveLength(2)
+      permitted = false
+      setAuthority(createCoreSignal(0))
+      await vi.advanceTimersByTimeAsync(0)
+      expect(fetch).toHaveBeenCalledTimes(4)
+      expect(root.querySelectorAll('.asset-picture img')).toHaveLength(0)
+    } finally { dispose() }
+  })
 
   it('recovers a visible 503 without interaction while sharing retries and keeping valid pictures warm', async () => {
     vi.useFakeTimers()

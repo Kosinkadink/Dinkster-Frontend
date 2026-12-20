@@ -289,8 +289,8 @@ export function AssetsBody(props: {
         renderState={(state) => (loading() && state.kind !== 'loading') || (discoveryError() && mounts().length === 0)
           ? <></> : assetState(state, message, widenSearch(), widerLabel())}
         entryContent={(entry, selected, scope) => <Show when={scope.mode() === 'grid'}
-          fallback={<AssetRow entry={entry()} assetUrl={assetUrl} />}>
-          <AssetCard entry={entry()} assetUrl={assetUrl} picked={selected() ? true : undefined} />
+          fallback={<AssetRow entry={entry()} assetUrl={assetUrl} principal={props.connection.principalGeneration} />}>
+          <AssetCard entry={entry()} assetUrl={assetUrl} principal={props.connection.principalGeneration} picked={selected() ? true : undefined} />
         </Show>}
         detailPlacement="inline" detailRail={(entry) => <Show when={entry}>{(selected) => <AssetEntrySelection entry={selected()} adapters={adapters()}
           backendId={props.backendId} connection={props.connection} fileFacts={props.fileFacts} backendUrl={props.baseUrl ?? ''} backendLabel={props.backendLabel} />}</Show>}
