@@ -718,6 +718,43 @@ describe('Options of the shared card, row and control bar', () => {
   const picture = (name: string, kind: string, size: number) => assetEntryOf({ id: name, name, kind, size, digest: `blake3:${'b'.repeat(64)}`,
     virtualPath: `mounts/output/${name}`, rawRef: { digest: `blake3:${'b'.repeat(64)}`, virtualPath: `mounts/output/${name}` }, source: { id: 'mount:output', label: 'output' } })
 
+  it('recovers a visible 503 without interaction while sharing retries and keeping valid pictures warm', async () => {
+    vi.useFakeTimers()
+    const requests: string[] = []
+    let repaired = false
+    vi.stubGlobal('fetch', async (url: string) => {
+      requests.push(url)
+      if (url.includes('missing')) return new Response('', { status: 404 })
+      if (url.includes('transient') && !repaired) return new Response('', { status: 503 })
+      return new Response(new Uint8Array([1]), { headers: { 'content-type': 'image/png' } })
+    })
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:recovered')
+    const entry = picture('retry.png', 'media/image', 10)
+    const root = document.createElement('div'); document.body.append(root)
+    const dispose = render(() => <>
+      <AssetCard entry={entry} assetUrl={() => '/transient'} />
+      <AssetRow entry={entry} assetUrl={() => '/transient'} />
+      <AssetCard entry={entry} assetUrl={() => '/valid'} />
+      <AssetCard entry={entry} assetUrl={() => '/missing'} />
+    </>, root)
+    const count = (name: string) => requests.filter((url) => url.includes(name)).length
+    let disposed = false
+    try {
+      await vi.advanceTimersByTimeAsync(0)
+      expect([count('transient'), count('valid'), count('missing')]).toEqual([1, 1, 1])
+      expect(root.querySelectorAll('.asset-picture img')).toHaveLength(1)
+      repaired = true
+      await vi.advanceTimersByTimeAsync(29_999)
+      expect(count('transient')).toBe(1)
+      await vi.advanceTimersByTimeAsync(1)
+      expect([count('transient'), count('valid'), count('missing')]).toEqual([2, 1, 2])
+      expect(root.querySelectorAll('.asset-picture img')).toHaveLength(3)
+      dispose(); disposed = true
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect([count('transient'), count('valid'), count('missing')]).toEqual([2, 1, 2])
+    } finally { if (!disposed) dispose() }
+  })
+
   it('waits before showing a thumbnail placeholder and shows a seen picture immediately on return', async () => {
     vi.useFakeTimers()
     let finish!: (response: Response) => void

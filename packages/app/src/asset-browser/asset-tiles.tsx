@@ -159,11 +159,24 @@ export function createAssetPreview(entry: () => CollectionEntry, assetUrl: (dige
     const { current, family, key } = rendition()
     setPreview(undefined)
     if (!seen() || family === 'model' || family === 'latent' || family === 'file') return
-    const held = currentPreviewStore().acquire(key, (signal) => loadPreview(current, family, assetUrl, signal))
-    setPreview(held.value)
+    const store = currentPreviewStore()
     let live = true
-    held.promise.then((value) => { if (live) setPreview(value) }, () => { if (live) setPreview({}) })
-    onCleanup(() => { live = false; held.release() })
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let release: (() => void) | undefined
+    const acquire = (): void => {
+      release?.()
+      const held = store.acquire(key, (signal) => loadPreview(current, family, assetUrl, signal))
+      release = held.release
+      setPreview(held.value)
+      held.promise.then((value) => { if (live) setPreview(value) }, () => {
+        if (!live) return
+        setPreview({})
+        const retryAt = held.retryAt
+        if (retryAt !== undefined) timer = setTimeout(acquire, Math.max(0, retryAt - Date.now()))
+      })
+    }
+    acquire()
+    onCleanup(() => { live = false; if (timer !== undefined) clearTimeout(timer); release?.() })
   })
   return preview
 }

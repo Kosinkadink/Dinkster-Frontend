@@ -571,6 +571,8 @@ export interface MediaPreviewStore<
   ): {
     readonly promise: Promise<T>
     readonly value: T | undefined
+    /** A failed observed preview may retry at this time without a new rendition. */
+    readonly retryAt: number | undefined
     readonly release: () => void
   }
   clear(predicate?: (key: string) => boolean): void
@@ -640,6 +642,7 @@ export function createMediaPreviewStore<
       return {
         promise: held.promise,
         value: held.value,
+        get retryAt() { return held.failedAt === undefined ? undefined : held.failedAt + failureRetryMs },
         release: () => {
           if (released) return
           released = true
