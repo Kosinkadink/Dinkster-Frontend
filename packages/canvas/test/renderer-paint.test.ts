@@ -870,6 +870,53 @@ it('morphs a fold with its wire attached while committed hit geometry changes im
   }
 })
 
+it('folds a nested group and its crossing wire together without placing restored nodes again', () => {
+  let now = 0
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => now)
+  const { ctx, calls } = recordingCtx()
+  const renderer = new CanvasRenderer(fakeCanvas(ctx), defaultTokens)
+  const scene = fixtureScene('clean')
+  const group = { id: 'outer', title: 'Outer', x: 350, y: 130, width: 400, height: 300 }
+  const grouped = (folded: boolean) => ({ ...scene,
+    groups: [{ ...group, folded }, { id: 'inner', title: 'Inner', x: 390, y: 180, width: 320, height: 200 }],
+    groupMembership: { nodes: { c2: 'inner' }, groups: { inner: 'outer' }, reroutes: {}, boundary: {} },
+  })
+  const paint = () => {
+    calls.length = 0
+    renderer.renderNow()
+    const box = calls.find(call => call.method === 'roundRect' && call.args[0] === group.x)!
+    const wire = calls.find(call => call.method === 'bezierCurveTo')!
+    return { height: Number(box.args[3]), y: Number(wire.args[5]) }
+  }
+  try {
+    renderer.setScene(grouped(false))
+    const open = paint()
+    renderer.setScene(grouped(true), true)
+    expect(renderer.getScene().groups).toHaveLength(1)
+    expect(paint()).toEqual(open)
+    now = 25
+    expect(paint().y).toBe(open.y)
+    now = 55
+    const partial = paint()
+    expect(partial.height).toBeGreaterThan(GROUP_HEADER_HEIGHT)
+    expect(partial.height).toBeLessThan(open.height)
+    expect(partial.y).toBeCloseTo(group.y + partial.height)
+    expect(partial.y).toBeLessThan(open.y)
+    renderer.setScene(grouped(false), true)
+    expect(paint()).toEqual(partial)
+    expect(renderer.nodePresentationForPaint('c2').scale).toBe(1)
+    now += 40
+    expect(paint().height).toBeGreaterThan(partial.height)
+    renderer.setReducedMotion(true)
+    expect(paint()).toEqual(open)
+    renderer.setScene(grouped(true), true)
+    expect(paint()).toEqual({ height: GROUP_HEADER_HEIGHT, y: group.y + GROUP_HEADER_HEIGHT / 2 })
+  } finally {
+    renderer.dispose()
+    clock.mockRestore()
+  }
+})
+
 it('replaces a node type without painting the previous type during disclosure motion', () => {
   let now = 0
   const clock = vi.spyOn(performance, 'now').mockImplementation(() => now)
