@@ -7,13 +7,13 @@ import { ProductIcon, ProductIconButton } from './controls.js'
 import { useProductStrings } from './strings.js'
 import { copyText } from './clipboard.js'
 
-export function ProductCopyButton(props: Omit<ComponentProps<typeof ProductIconButton>, 'label' | 'labelContent' | 'icon' | 'pending' | 'onClick'> & {
+export function ProductCopyButton(props: Omit<ComponentProps<typeof ProductIconButton>, 'label' | 'icon' | 'pending' | 'onClick'> & {
   label?: string
   iconOnly?: boolean
   copy: () => Promise<void>
 }) {
   const strings = useProductStrings()
-  const [local, button] = splitProps(props, ['label', 'iconOnly', 'copy'])
+  const [local, button] = splitProps(props, ['label', 'labelContent', 'iconOnly', 'copy'])
   const [pending, setPending] = createSignal(false)
   const [result, setResult] = createSignal<'copied' | 'failed'>()
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -24,7 +24,7 @@ export function ProductCopyButton(props: Omit<ComponentProps<typeof ProductIconB
       data-copy-result={result()}
       icon={result() === 'failed' ? CircleAlert : result() === 'copied' ? Check : Copy} label={label()}
       data-tooltip-label={result() === 'failed' ? strings.couldNotCopy : local.iconOnly ? label() : ''}
-      labelContent={local.iconOnly ? undefined : <span role="status">{label()}</span>}
+      labelContent={local.iconOnly ? undefined : local.labelContent ?? <span role="status">{label()}</span>}
       pending={pending()} onClick={async () => {
         if (pending()) return
         clearTimeout(timer)
