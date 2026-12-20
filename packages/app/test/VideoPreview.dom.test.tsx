@@ -413,9 +413,24 @@ it('steps saved files with decoded positions instead of their average frame rate
   expect(native.paused).toBe(true)
   transport.step(1)
   await vi.waitFor(() => expect(transport.position()).toBe(0.36))
+  const obsolete = deferred<void>()
+  lastFrame = obsolete.promise
+  const beforeStep = selectors.length
+  transport.step(1)
+  await vi.waitFor(() => expect(selectors.slice(beforeStep)).toEqual(['4']))
+  expect(transport.atLast()).toBe(true)
+  transport.step(1)
+  transport.step(-1)
+  expect(transport.atLast()).toBe(false)
   transport.step(-1)
   await vi.waitFor(() => expect(transport.position()).toBe(0.31))
+  expect(selectors.slice(beforeStep)).toEqual(['4', '2'])
+  transport.step(1)
+  transport.step(1)
   await transport.play()
+  obsolete.resolve()
+  lastFrame = undefined
+  expect(transport.target()).toBeUndefined()
   expect(native.currentTime).toBe(0.31)
   expect(native.paused).toBe(false)
   const beforeMotion = selectors.length

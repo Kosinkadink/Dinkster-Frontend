@@ -34,7 +34,7 @@ export function createFrameSteps(clamp: (index: number) => number, cancel: () =>
     const current = target()
     const index = current && 'offset' in current
       ? clamp(Math.max(lower, Math.min(upper, base + current.offset))) : clamp(base)
-    if (current) setTarget({ index })
+    setTarget({ index })
     return index
   }
   const atBoundary = (delta: number) => {

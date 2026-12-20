@@ -257,7 +257,7 @@ export function createVideoTransport(options: {
       }
     }
     step = (delta) => {
-      if (steps.target()) { steps.move(delta); return }
+      if (steps.target() || (inspectionRequest && timedRange && !loading)) { steps.move(delta); return }
       if (source.inspection?.canSelectFrame && inspected === undefined && (playable !== undefined || source.frames === undefined)) {
         void inspect(`${element.currentTime}s`, delta)
       } else void inspect(clamp(frame() + delta))

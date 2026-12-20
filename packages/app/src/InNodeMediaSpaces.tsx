@@ -62,6 +62,7 @@ function EditorVideoControls(props: { transport: VideoTransport; timingKnown: bo
   const message = useAppMessage()
   const video = props.transport
   const available = () => video.picture() !== undefined && video.error() === undefined
+    && (!video.pending() || video.target() !== undefined || (video.ready() && video.rangeFrameCount() !== undefined))
   return <div class="video-preview-controls">
     <Show when={props.scrub}><ProductSlider ariaLabel={message('videoPreview.position')} min={0} max={props.duration}
       step={0.01} value={video.position()} disabled={!available()} onInput={video.scrubTime} onCommit={video.seekTime} /></Show>
