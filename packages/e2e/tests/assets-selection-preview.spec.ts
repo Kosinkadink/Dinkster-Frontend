@@ -16,9 +16,11 @@ test('selected media stays paused and releases playback when leaving the Assets 
     schemaVersion: 1, epoch: 1, dinkster: { version: 'assets-preview', schemaWire: 2 }, nodes: {},
   } }))
   await page.route('/api/mounts/locations*', (route) => route.fulfill({ json: { locations: [] } }))
+  let unavailableAudio = false
   await page.route(/\/api\/assets\//, (route) => {
     const url = new URL(route.request().url())
     if (url.pathname.includes('e'.repeat(64))) return route.fulfill({ status: 404 })
+    if (unavailableAudio && url.pathname.includes('c'.repeat(64))) return route.fulfill({ status: 404 })
     if (url.pathname.endsWith('/metadata')) return route.fulfill({ json: {
       digest: `blake3:${'b'.repeat(64)}`, metadata: { facts: { duration: 0.5, fps: 24, frames: 12, width: 96, height: 64 } },
     } })
@@ -134,4 +136,9 @@ test('selected media stays paused and releases playback when leaving the Assets 
   await expect(summary.locator('details')).toHaveAttribute('open', '')
   await expect(summary.locator('details')).toContainText('MP4 video')
   await expect(summary.locator('details')).toContainText('mounts/input/motion.mp4')
+  unavailableAudio = true
+  await panel.getByRole('option', { name: /sound\.wav/ }).click()
+  await expect(summary.getByText('Audio unavailable', { exact: true })).toBeVisible()
+  await expect(summary.locator('audio')).toHaveCount(0)
+  await page.screenshot({ path: testInfo.outputPath('audio-unavailable-dark.png') })
 })

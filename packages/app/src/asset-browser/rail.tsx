@@ -183,7 +183,7 @@ function AssetEntrySelectionContent(props: {
       <Show when={media()?.kind === 'video'}>
         <div class="asset-video-preview" data-testid="asset-selection-video">
           <Show when={video()} keyed fallback={<Show when={previewFailed()} fallback={<ProductLoading label={message('preview.loading.video')} />}>
-            <div role="status">{message('assets.preview.unavailable')}</div>
+            <div role="status">{message('preview.unavailable.video')}</div>
           </Show>}>
             {(preview) => <VideoPreview media={preview} autoplay={false} onDimensions={setDimensions} />}
           </Show>
@@ -191,7 +191,7 @@ function AssetEntrySelectionContent(props: {
       </Show>
       <Show when={media()?.kind === 'audio'}>
         <Show when={audio()} keyed fallback={<Show when={previewFailed()} fallback={<ProductLoading label={message('preview.loading.audio')} />}>
-          <div role="status">{message('assets.preview.unavailable')}</div>
+          <div role="status">{message('preview.unavailable.audio')}</div>
         </Show>}>
           {(src) => <AudioTransport media={{ src, kind: 'audio' }} decodeWaveform />}
         </Show>
