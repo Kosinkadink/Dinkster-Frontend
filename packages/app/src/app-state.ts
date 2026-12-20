@@ -12235,6 +12235,7 @@ export class AppState {
       );
       if (deleted) {
         clearExecutionResultJobRef(backend.id, runId);
+        dataChanged(backend.connection, "run-log");
       }
       this.problems.clearAction("history.deleteFailed", JSON.stringify([owner, runId]));
       return deleted;
@@ -12268,6 +12269,7 @@ export class AppState {
         scope: LIBRARY_SCOPE,
       });
       clearExecutionResults(backend.id);
+      dataChanged(backend.connection, "run-log");
       this.problems.clearAction("history.clearFailed", owner);
       return deleted;
     } catch (e) {

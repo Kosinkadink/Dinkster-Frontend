@@ -2118,6 +2118,7 @@
   "executionLog.description.noExecution": "Run a workflow to see its log here.",
   "executionLog.description.noRecords": "Node output, warnings, and errors from this run will appear here.",
   "executionLog.empty.noExecution": "No runs yet",
+  "executionLog.historyError": "Could not load the run log.",
   "executionLog.empty.noRecords": "No log records",
   "executionLog.field.node": "Node",
   "problems.unreadableNode": "Dinkster cannot read this node. Update Dinkster to use it.",
