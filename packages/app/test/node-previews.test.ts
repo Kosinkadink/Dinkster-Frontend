@@ -220,6 +220,12 @@ describe('input preview recovery', () => {
       await flush()
       expect(presence).toHaveBeenCalledTimes(2)
       expect(bytes).toHaveBeenCalledTimes(2)
+      available = false
+      const trimmed = l.inputAssetSource!('missing', 'video/mp4', 'video', [
+        { kind: 'trim', unit: 'time', start: 1, length: 0 },
+      ], 'video', true)!
+      await expect(trimmed.load()).resolves.toMatchObject({ status: 'unavailable' })
+      expect(bytes).toHaveBeenCalledTimes(2)
     } finally { l.dispose() }
   })
 })

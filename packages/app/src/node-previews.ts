@@ -1238,7 +1238,12 @@ export function createPreviewLoader(deps: {
         load: async (signal) => {
           const facts = await deps.inputFileFacts?.(digest)
           signal?.throwIfAborted()
-          if (!facts?.width || !facts.height) throw Object.assign(new Error('File picture facts unavailable'), { transient: true })
+          if (!facts?.width || !facts.height) {
+            if (mediaKind === 'video' && await deps.inputVideoAvailable?.(digest, signal) === false) {
+              return { kind: 'video', status: 'unavailable' }
+            }
+            throw Object.assign(new Error('File picture facts unavailable'), { transient: true })
+          }
           const media = applyMediaEdits({ ...facts, width: facts.width, height: facts.height,
             ...(facts.frames === undefined ? {} : { frameCount: facts.frames }) }, edits, mediaKind === 'video')
           // An estimate that needs execution has no result yet; its file did not fail to load.
