@@ -722,7 +722,7 @@ it('holds the edited picture through a seek and applies rapid steps to the reque
     available: true, bytes: new ArrayBuffer(1), mime: 'image/png', fingerprint: 'picture', kind: 'frame', frameIndex, frameTime: frameIndex / 30,
   })
   const request = vi.fn<VideoInspection['request']>().mockResolvedValueOnce(picture(0)).mockReturnValueOnce(seek.promise)
-    .mockImplementation(async (_, { frame }) => picture(Number(frame)))
+    .mockImplementation(async (_, { frame = 0 }) => picture(typeof frame === 'number' ? frame : Math.floor(Number.parseFloat(frame) * 30)))
   const inspection = { index: 0, count: 1, duration: 2, canSelectFrame: true, request,
     select: async () => { throw new Error('No second video') } }
   const { root, setMedia } = mount(inspection)
@@ -732,14 +732,15 @@ it('holds the edited picture through a seek and applies rapid steps to the reque
   await vi.waitFor(() => expect(shown()).toBe('blob:first'))
   root.querySelector('[aria-label="Video position"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageUp', bubbles: true }))
   await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(2))
+  root.querySelector('[aria-label="Video position"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageUp', bubbles: true }))
   const next = root.querySelector<HTMLButtonElement>('[aria-label="Next frame"]')!
   next.click(); next.click()
   expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toBe('frame +2...')
   expect(shown()).toBe('blob:first')
   expect(root.querySelector('[role="status"]')?.textContent).toBe('Loading video...')
   seek.resolve(picture(3))
-  await vi.waitFor(() => expect(shown()).toBe('blob:next'))
-  expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toBe('frame 6')
+  await vi.waitFor(() => expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toBe('frame 9'))
+  expect(shown()).toBe('blob:next')
   expect(root.querySelector('[role="status"]')).toBeNull()
 })
 

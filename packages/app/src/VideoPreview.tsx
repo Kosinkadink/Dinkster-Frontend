@@ -520,7 +520,8 @@ export function VideoPreview(props: {
     const controller = new AbortController()
     frameRequest = controller
     frameSelector = selector
-    const obsolete = () => controller.signal.aborted || frameRequest !== controller
+    // Relative steps belong to the queued timestamp, not to an earlier sample.
+    const obsolete = () => controller.signal.aborted || frameRequest !== controller || (queuedScrub !== undefined && steps.target() !== undefined)
     try {
       let result = await source.request('frame', { frame: selector, signal: controller.signal })
       if (obsolete()) return
