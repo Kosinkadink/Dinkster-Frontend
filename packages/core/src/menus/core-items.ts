@@ -151,6 +151,7 @@ const nodeColor: MenuContribution = {
       return {
         id: `core.node.color.${label.toLowerCase()}`,
         label,
+        ...(color === null ? {} : { colorSwatch: color }),
         checked: nodeIds.every((id) => (viewNodes[id]?.color ?? null) === color),
         action: {
           kind: 'command',
@@ -847,6 +848,7 @@ const groupColor: MenuContribution = {
       children: COLOR_PRESETS.map(({ label, color }): MenuItem => ({
         id: `core.group.color.${label.toLowerCase()}`,
         label,
+        ...(color === null ? {} : { colorSwatch: color }),
         checked: (group.color ?? null) === color,
         action: {
           kind: 'command',

@@ -1,14 +1,20 @@
 import { ProductScrollbar } from '../src/scroll.js'
 import { For } from 'solid-js'
-import type { MenuItem, ResolvedMenuGroup } from '@dinkster/core'
+import { coreMenuContributions, loadDocument, type MenuItem, type ResolvedMenuGroup } from '@dinkster/core'
 import { ProductCascadingMenu } from '../src/cascading-menu.js'
 import { menuFlat } from '../../app/src/menu-target.js'
+import seed from '../../core/fixtures/workflows/seed-basic.json'
 
 const action = { kind: 'host', action: 'gallery' } as const
 const item = (id: string, label: string, more: Partial<MenuItem> = {}): MenuItem =>
   ({ id, label, action, ...more }) as MenuItem
 const submenu = (id: string, label: string, icon?: string): MenuItem =>
   ({ id, label, ...(icon ? { icon } : {}), children: [item(`${id}.child`, 'Child')] }) as MenuItem
+
+const nodeColor = coreMenuContributions().find((menu) => menu.id === 'core.node.color')!.resolve({
+  doc: loadDocument(seed).document!, graphId: 'g0', target: { kind: 'node', nodeId: 'n0' },
+  selection: { nodes: ['n0'], links: [], reroutes: [] }, worldX: 0, worldY: 0,
+})[0]!
 
 interface MenuExample {
   readonly id: string
@@ -22,7 +28,7 @@ const examples: readonly MenuExample[] = [
     id: 'icons',
     caption: 'Every item has an icon: the icons, then the labels, start 12 px in.',
     groups: [
-      { group: 'a', items: [submenu('mode', 'Mode', 'sliders-horizontal'), submenu('color', 'Color', 'palette')] },
+      { group: 'a', items: [submenu('mode', 'Mode', 'sliders-horizontal'), nodeColor] },
       { group: 'b', items: [item('copy', 'Copy', { icon: 'copy', shortcut: 'ctrl+c' }), item('delete', 'Delete', { icon: 'trash-2', shortcut: 'delete' })] },
       { group: 'c', items: [item('up-to', 'Run up to selection', { icon: 'circle-play', disabled: true })] },
     ],

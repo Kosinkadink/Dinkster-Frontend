@@ -385,7 +385,7 @@ export function ProductCascadingMenu(props: {
           // Each panel reserves trailing checks and leading icons independently,
           // so choosing an item never shifts its label or hides its icon.
           const checkColumn = panel.entries.some((entry) => entry.item.checked !== undefined)
-          const iconColumn = panel.entries.some((entry) => menuIcon(entry.item) !== undefined)
+          const iconColumn = panel.entries.some((entry) => menuIcon(entry.item) !== undefined || entry.item.colorSwatch !== undefined)
           let panelElement: HTMLDivElement | undefined
           createEffect(() => {
             const point = position()
@@ -460,6 +460,11 @@ export function ProductCascadingMenu(props: {
                       >
                         <Show when={iconColumn}>
                           <span class="menu-icon" data-testid={menuIcon(entry().item) ? 'menu-icon' : undefined}>
+                            <Show when={entry().item.colorSwatch}>{(color) =>
+                              <svg class="menu-color-swatch" viewBox="0 0 14 14" aria-hidden="true">
+                                <rect x="1" y="1" width="12" height="12" rx="2" fill={color()} />
+                              </svg>
+                            }</Show>
                             <Show when={menuIcon(entry().item)}>{(icon) => <Dynamic component={icon()} aria-hidden="true" size="1em" stroke-width={2} />}</Show>
                             <Show when={entry().item.icon === 'monitor' || entry().item.icon === 'server'}><span class="dinkster-connection-dot" aria-hidden="true" /></Show>
                           </span>

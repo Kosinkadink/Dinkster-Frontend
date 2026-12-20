@@ -604,6 +604,8 @@ export interface OverlayState {
   readonly hoveredLinkMidpoint?: string
   /** Node under the idle pointer: its widget-backed input pins reveal. */
   readonly hoveredNode?: string
+  /** Selection action under the idle pointer, independent of its toggled state. */
+  readonly hoveredToolboxButton?: string
   /** One ordinary node pin under the idle pointer; identity is allocation-light. */
   readonly hoveredPin?: {
     readonly nodeId: string
@@ -1488,8 +1490,8 @@ export class CanvasRenderer {
       const before = previous[key]
       const after = overlay[key]
       if (before === after) continue
-      // The keyboard ring is painted above retained imagery, not into node tiles.
-      if (key === 'focusedTarget') continue
+      // Keyboard rings and toolbox hover paint above retained node imagery.
+      if (key === 'focusedTarget' || key === 'hoveredToolboxButton') continue
       if (key === 'hoveredLine' &&
           previous.hoveredLine !== undefined && overlay.hoveredLine !== undefined &&
           previous.hoveredLine.nodeId === overlay.hoveredLine.nodeId &&
@@ -4858,11 +4860,12 @@ export class CanvasRenderer {
       }
       const r = entry
       const active = r.button.active === true
+      const hovered = r.button.disabled !== true && this.overlay.hoveredToolboxButton === r.button.id
       ctx.save()
       if (r.button.disabled === true) ctx.globalAlpha *= paint.disabledOpacity
       ctx.beginPath()
       ctx.roundRect(r.x, r.y, r.size, r.size, paint.buttonRadius / scale)
-      ctx.fillStyle = active ? t.colors.selection : t.colors.widgetBackground
+      ctx.fillStyle = active ? t.colors.selection : hovered ? t.colors.buttonFillHover : t.colors.widgetBackground
       ctx.fill()
       const glyphColor = r.button.iconColor ?? (active ? t.colors.canvasBackground : t.colors.label)
       if (r.button.icon) {
