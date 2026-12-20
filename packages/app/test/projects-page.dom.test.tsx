@@ -2755,6 +2755,7 @@ it("keeps outputs hidden for one project only, across page loads", async () => {
   await switchTo("Valley");
   expect(previews()).toEqual([]);
   button("Show")!.click();
+  await settle();
   expect(previews()).toEqual(["/api/assets/blake3%3A1/preview"]);
 });
 

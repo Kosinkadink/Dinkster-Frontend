@@ -1412,7 +1412,7 @@ export function ProjectsView(props: {
     const availability = createPageLoad<readonly AssetAvailability[]>();
     const availabilityRead = createMemo(() => {
       const outputs = outputPage.value();
-      if (!outputs) return async () => [];
+      if (!outputs || outputsHidden(id)) return async () => [];
       const digests = [
         ...new Set(outputs.map(({ asset }) => asset.digest)),
       ].sort();
@@ -2177,7 +2177,7 @@ export function ProjectsView(props: {
                                     ? undefined
                                     : message("projects.facts.reading")
                                   : installation()
-                                    ? undefined
+                                    ? output.asset.name
                                     : unavailable()
                             }
                             picture={
