@@ -811,13 +811,13 @@ it("keeps recorded facts with their selected installation through late replies, 
     document.querySelector('[aria-label="About this installation"]')!;
   expect(facts().textContent).toContain(nightly.root);
   expect(facts().textContent).toContain("NVIDIA graphics");
-  expect(
-    facts()
-      .querySelector(".dinkster-project-fact-info")
-      ?.getAttribute("data-tooltip-label"),
-  ).toBe(
+  facts()
+    .querySelector<HTMLButtonElement>('button[aria-label="Context help"]')!
+    .click();
+  expect(document.querySelector('[role="tooltip"]')?.textContent).toBe(
     "Installed software, including any shared software store. Models, outputs and workflows are not counted.",
   );
+  document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
   expect(facts().textContent).toContain("WSL2");
   expect(facts().textContent).toContain("WSL2 - private Linux disk");
   const copyButton = [
