@@ -2307,6 +2307,20 @@ export function CanvasHost(props: {
 
   // Backend schemas + this document's subgraph definitions, one flat list.
   // Extensions add entries by registering schemas, not by patching the UI.
+  const presetPreview = async (entry: PaletteEntry): Promise<NodeData | undefined> => {
+    const tab = activeTab();
+    const reg = tab && props.app.registryForTab(tab);
+    if (!tab || !reg || !entry.preset) return undefined;
+    const rule = await props.app.presetRuleForTab(tab, entry.preset.target, entry.preset.from);
+    if (!rule || !continuesAs(tab, activeTab()) || props.app.registryForTab(tab) !== reg) return undefined;
+    const id = asNodeId("__palette_preview__");
+    const result = planPresetInsertion(tab.store.doc, currentGraphId(tab), id, rule, reg.resolve);
+    return result.plan === undefined ? undefined : {
+      id, type: result.plan.to, values: result.plan.values,
+      ...(result.plan.dynamic === undefined ? {} : { dynamic: result.plan.dynamic }),
+      title: entry.name,
+    };
+  };
   const paletteEntries = (): PaletteEntry[] => {
     props.app.extensionRevision.get();
     const entries: PaletteEntry[] = [
@@ -13873,6 +13887,8 @@ export function CanvasHost(props: {
         if (armed) queueMicrotask(() => canvasEl.focus());
         return armed;
       },
+      presetEntries: () => paletteEntries().filter((entry) => entry.preset !== undefined),
+      presetPreview,
       blueprintEntries: () =>
         paletteEntries().filter((entry) => entry.kind === "blueprint"),
       armBlueprintPlacement: (type, backendId) => {
@@ -17104,20 +17120,7 @@ export function CanvasHost(props: {
             entries={paletteEntries}
             recentTypes={recentNodeTypes}
             widgetRegistry={widgetRegistry()}
-            presetPreview={async (entry) => {
-              const tab = activeTab();
-              const reg = tab && props.app.registryForTab(tab);
-              if (!tab || !reg || !entry.preset) return undefined;
-              const rule = await props.app.presetRuleForTab(tab, entry.preset.target, entry.preset.from);
-              if (!rule || !continuesAs(tab, activeTab()) || props.app.registryForTab(tab) !== reg) return undefined;
-              const id = asNodeId("__palette_preview__");
-              const result = planPresetInsertion(tab.store.doc, currentGraphId(tab), id, rule, reg.resolve);
-              return result.plan === undefined ? undefined : {
-                id, type: result.plan.to, values: result.plan.values,
-                ...(result.plan.dynamic === undefined ? {} : { dynamic: result.plan.dynamic }),
-                title: entry.name,
-              };
-            }}
+            presetPreview={presetPreview}
             typeDisplayNames={(registry() ?? keptRegistry())?.typeDisplayNames}
             catalogRecovery={
               registry()?.schemas.size === 0 && activeTab() !== undefined ? (
