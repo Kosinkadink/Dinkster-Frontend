@@ -31,6 +31,45 @@ function mount(inspection: VideoInspection) {
   return { root, dispose, setMedia }
 }
 
+it('restores the last paused picture before a returning editor reloads, without reusing it after an edit', async () => {
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ drawImage() {} } as unknown as CanvasRenderingContext2D)
+  vi.spyOn(HTMLImageElement.prototype, 'decode').mockImplementation(async function (this: HTMLImageElement) {
+    Object.defineProperties(this, { naturalWidth: { value: 60 }, naturalHeight: { value: 40 } })
+  })
+  let native!: HTMLVideoElement
+  vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(function (this: HTMLVideoElement) { native = this })
+  const inspection = fileVideoInspection({ fps: 25, frames: 5, duration: 0.2 }, { url: '/edited.mp4', fetch: async () =>
+    new Response(new Uint8Array([1]), { headers: {
+      'Content-Type': 'image/png', 'X-Dinkster-Frame-Index': '0', 'X-Dinkster-Frame-Time': '0',
+    } }),
+  })!
+  const memory = new VideoPlaybackMemory(), state = memory.for('editor/source')
+  const [visible, setVisible] = createSignal(true), [url, setUrl] = createSignal('/original.mp4')
+  let transport!: VideoTransport
+  const Picture = () => {
+    transport = createVideoTransport({ source: () => ({ src: url(), sourceFps: 25, fps: 25, inspection,
+      sourceBox: { x: 20, y: 10, width: 60, height: 40 } }), playback: () => state })
+    return null
+  }
+  disposers.push(render(() => <Show when={visible()}><Picture /></Show>, document.createElement('div')))
+  await vi.waitFor(() => expect(transport.picture()?.image).toBeInstanceOf(HTMLImageElement))
+  const old = native
+  setVisible(false)
+  expect(old.getAttribute('src')).toBeNull()
+  setVisible(true)
+  expect(transport.picture()?.image).toBeInstanceOf(HTMLCanvasElement)
+  expect(transport.picture()?.sourceBox).toEqual({ x: 0, y: 0, width: 60, height: 40 })
+  expect(transport.pending()).toBe(true)
+  expect(transport.playing()).toBe(false)
+  setVisible(false)
+  setVisible(true)
+  expect(transport.picture()?.image).toBeInstanceOf(HTMLCanvasElement)
+  setVisible(false)
+  setUrl('/replacement.mp4')
+  setVisible(true)
+  expect(transport.picture()).toBeUndefined()
+})
+
 it('shows the exact opening Crop picture before the native seek and last-frame read finish', async () => {
   const last = deferred<void>(), selectors: string[] = []
   const inspection = fileVideoInspection({ fps: 25, frames: 5, duration: 0.2 }, {
@@ -516,6 +555,18 @@ it('steps saved files with decoded positions instead of their average frame rate
   transport.step(-1)
   await vi.waitFor(() => expect(transport.position()).toBe(0.08))
   expect(transport.atFirst()).toBe(true)
+  const changedRange = deferred<void>()
+  delayedTime = `${0.9 - 1e-6}s`; timeResponse = changedRange.promise
+  const previousPicture = transport.picture()
+  setRange({ start: 0.32, end: 0.9, unit: 'seconds' })
+  expect(transport.picture()).toBeUndefined()
+  expect(transport.pending()).toBe(true)
+  native.dispatchEvent(new Event('loadeddata'))
+  expect(transport.picture()).toBeUndefined()
+  changedRange.resolve()
+  await vi.waitFor(() => expect(transport.position()).toBe(0.36))
+  expect(transport.picture()?.image).toBeInstanceOf(HTMLImageElement)
+  expect(transport.picture()).not.toBe(previousPicture)
   setRange({ start: 0.08, end: 0.36, unit: 'seconds' })
   transport.seekTime(0.08)
   await vi.waitFor(() => expect(transport.pending()).toBe(false))
