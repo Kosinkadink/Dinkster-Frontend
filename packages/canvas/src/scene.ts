@@ -488,6 +488,9 @@ export interface SceneNode {
     readonly header?: { readonly x: number; readonly width: number; readonly stripWidth: number }
     readonly wallPadding?: { readonly left: number; readonly right: number }
     readonly padding?: { readonly x: number; readonly y: number; readonly bottom?: number }
+    /** Opposite-edge minima keep body contents fixed during north/west resizing. */
+    readonly minWidthFromWest?: number
+    readonly minHeightFromNorth?: number
   }
   readonly layout: NodeLayout
   readonly node: NodeData
@@ -4530,8 +4533,8 @@ function projectSubgraphFrames(
     }
     const offsetX = node.x + origin.x
     const offsetY = node.y + origin.y
-    const minWidth = Math.max(node.layout.minWidth, stripWidth + (stripRow?.kind === 'widget' ? stripRow.inset * 2 : 0),
-      origin.x + right + (view?.header === undefined ? edgePad : rightPad))
+    const headerMinWidth = Math.max(node.layout.minWidth, stripWidth + (stripRow?.kind === 'widget' ? stripRow.inset * 2 : 0))
+    const minWidth = Math.max(headerMinWidth, origin.x + right + (view?.header === undefined ? edgePad : rightPad))
     const carriedPairs = node.regionKind !== undefined
       ? Object.values(node.node.region?.outputRoles ?? {}).filter((role) => role.kind === 'state').length : 0
     const returnRoom = carriedPairs === 0 ? 0 : canvasPaintTokens.region.returnLine.inset
@@ -4623,6 +4626,8 @@ function projectSubgraphFrames(
     const frame: SceneNode = { ...node, y: node.y - stripHeight - headerExtra,
       frame: { graphId, instancePath, depth: 0, offsetX, offsetY, stripHeight, headerExtra,
         header: header ?? { x: 0, width, stripWidth }, wallPadding: { left: leftPad, right: rightPad },
+        minWidthFromWest: Math.max(headerMinWidth, width - origin.x - left + (view?.header === undefined ? edgePad : leftPad)),
+        minHeightFromNorth: height - origin.y - top + node.layout.headerHeight + verticalPad + stripHeight + headerExtra,
         ...(body.occurrence === undefined ? {} : { occurrence: body.occurrence }),
         padding: { x: edgePad, y: verticalPad, bottom: verticalPad + returnRoom } },
       layout: { ...node.layout, headerHeight, width, height: height + stripHeight + headerExtra, minWidth,

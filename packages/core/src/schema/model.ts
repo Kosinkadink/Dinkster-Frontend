@@ -1422,6 +1422,8 @@ export interface NodeSchema {
   readonly deprecation?: DeprecationInfo
   /** Rules shipped by the successor; source node schemas need not be served. */
   readonly replacements?: readonly ReplacementRule[]
+  /** Search descriptors; their replacement mappings load only on insertion. */
+  readonly presets?: readonly (NonNullable<ReplacementRule['preset']> & { readonly from: string })[]
   /** Foreign workflow rewrites, excluded from native document migrations. */
   readonly importRules?: readonly ImportRule[]
   /** Explicit search demotion; omitted = normal. See searchVisibilityOf. */

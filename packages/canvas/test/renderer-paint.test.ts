@@ -260,6 +260,17 @@ it('keeps nested gesture coordinates through late scenes without changing accept
   const renderer = new CanvasRenderer(fakeCanvas(ctx), defaultTokens)
   try {
     renderer.setScene(accepted)
+    for (const [dx, dy] of [[-80, -40], [0, -40], [-80, 0], [0, 0]] as const) {
+      renderer.setOverlay({ resizePreview: { nodeId: frame.id, x: frame.x + dx, y: frame.y + dy,
+        width: frame.layout.width + 80, height: frame.layout.height + 40 } })
+      const release = renderer.retainGesturePresentation()
+      const store = new DocumentStore(document, coreCommandRegistry())
+      expect(store.dispatch(commandForScene(renderer.getScene(), { command: 'node.move', params: {
+        graphId: 'root', positions: { [child.id]: { x: child.x + 23, y: child.y + 9 } },
+      } }, store.doc)).ok).toBe(true)
+      expect(store.doc.view.graphs.body!.nodes.inner!.position).toEqual({ x: 63, y: 49 })
+      release()
+    }
     let layerPosition: { readonly x: number; readonly y: number } | undefined
     renderer.setCanvasLayers([{ id: 'test.pending', position: 'foreground', draw: ({ nodes }) => {
       const node = nodes.find((item) => item.id === child.id)!

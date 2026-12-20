@@ -246,9 +246,6 @@ export function nodeResizeHandle(
   const top = node.y
   const right = left + node.layout.width
   const bottom = top + node.layout.height
-  if (node.frame !== undefined) {
-    return Math.abs(wx - right) <= corner && Math.abs(wy - bottom) <= corner ? 'se' : undefined
-  }
   if (Math.abs(wx - left) <= corner && Math.abs(wy - top) <= corner) return 'nw'
   if (Math.abs(wx - right) <= corner && Math.abs(wy - top) <= corner) return 'ne'
   if (Math.abs(wx - right) <= corner && Math.abs(wy - bottom) <= corner) return 'se'
@@ -519,7 +516,14 @@ export function hitTest(scene: Scene, wx: number, wy: number, opts?: HitOptions)
     // Check each node in draw order before its body. This lets a top node's
     // strict body beat a lower node's outset while preserving corner reach.
     const resize = contentDetail ? nodeResizeHandle(node, wx, wy, opts?.scale) : undefined
-    if (resize) return { kind: 'resize', node, handle: resize }
+    if (resize) {
+      // A child's invisible corner must not reach over its frame's header or exterior corners.
+      const parent = node.source === undefined ? undefined : nodes.find((candidate) => candidate.id === node.source!.frameId)
+      if (parent === undefined || wx >= parent.x && wx <= parent.x + parent.layout.width &&
+        wy >= parent.y + parent.layout.headerHeight + (parent.frame?.stripHeight ?? 0) && wy <= parent.y + parent.layout.height) {
+        return { kind: 'resize', node, handle: resize }
+      }
+    }
     if (!inside && !minimizedProxy) continue
     if (wy <= node.y + l.headerHeight) return { kind: 'header', node }
     if (contentDetail) {
