@@ -2125,6 +2125,12 @@ describe('graph image reuse', () => {
           const resized = output.calls.find((call) => call.method === 'drawImage')!.args[0] as { width: number; height: number }
           expect(resized.width).toBeLessThanOrEqual(640 + canvasPaintTokens.graphCache.bleedPixels * 2)
           expect(resized.height).toBeLessThanOrEqual(360 + canvasPaintTokens.graphCache.bleedPixels * 2)
+          zoomRenderer.setViewport({ x: 100, y: 100, scale: 1.35 }, { interactiveZoom: true })
+          zoomRenderer.renderNow()
+          painted.calls.length = 0
+          zoomRenderer.setViewport({ x: 100, y: 100, scale: 1.3 }, { interactiveZoom: true })
+          zoomRenderer.renderNow()
+          expect(painted.calls.some((call) => call.method === 'fillText')).toBe(false)
         } finally {
           zoomRenderer.dispose()
         }
