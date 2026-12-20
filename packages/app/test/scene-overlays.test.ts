@@ -10,7 +10,7 @@ import { lastRunListCounts } from '../src/companion-display.js'
 import { WORKFLOW_PRIORITY_DISPLAYED_SCENE, WORKFLOW_PRIORITY_READERS, WorkflowThreadPool } from '../src/workflow-thread.js'
 import { WorkflowThreadServer, type WorkflowThreadInboundMessage } from '../src/workflow-thread-server.js'
 import { WorkflowViewWorker } from '../src/workflow-view-worker.js'
-import { canRetainCompanionDisplay, type DisplayCompanionInput } from '../src/display-companion-sources.js'
+import { displayCompanionSources, pendingCompanions, type DisplayCompanionInput } from '../src/display-companion-sources.js'
 import { receiveWorkflowScenes, WorkflowSceneSender } from '../src/workflow-scene-transfer.js'
 import type { WorkflowDependencies, WorkflowDependenciesInput } from '../src/workflow-asset-locations.js'
 import type { WorkflowScenes, WorkflowScenesInput } from '../src/workflow-scenes.js'
@@ -372,14 +372,14 @@ describe('represented output previews', () => {
       instancePath: [], schemas: new Map(), automaticValues: undefined, mirrorPreviews: true }
     const refreshed = { ...previous, schemas: new Map<string, NodeSchema>() }
     const retained = deriveSceneOverlays({ ...representedBase(), companionSources: () => ({
-      sources: new Map(), pending: !canRetainCompanionDisplay(previous, refreshed),
+      sources: new Map(), pending: pendingCompanions(previous, refreshed),
     }) })
     expect(retained.previews['loader']).toEqual({ ...decoded, count: 1, state: 'estimate' })
-    expect(canRetainCompanionDisplay(undefined, refreshed)).toBe(false)
-    expect(canRetainCompanionDisplay(previous, { ...refreshed, document: { ...document, graphs: { ...document.graphs } } })).toBe(false)
-    expect(canRetainCompanionDisplay(previous, { ...refreshed, def: { ...previous.def!, nodes: {} } })).toBe(false)
-    expect(canRetainCompanionDisplay(previous, { ...refreshed, instancePath: ['other'] })).toBe(false)
-    expect(canRetainCompanionDisplay(previous, { ...refreshed, mirrorPreviews: false })).toBe(false)
+    expect(pendingCompanions(undefined, refreshed)).toBe(true)
+    expect(pendingCompanions(previous, { ...refreshed, document: { ...document, graphs: { ...document.graphs } } })).toBe(true)
+    expect(pendingCompanions(previous, { ...refreshed, def: { ...previous.def!, nodes: {} } })).toBe(true)
+    expect(pendingCompanions(previous, { ...refreshed, instancePath: ['other'] })).toBe(true)
+    expect(pendingCompanions(previous, { ...refreshed, mirrorPreviews: false })).toBe(true)
     // An edit elsewhere leaves the last answer in place until the next one arrives.
     const held = deriveSceneOverlays({ ...representedBase(),
       companionSources: () => ({ sources: new Map(), media: new Map(), pending: true }),
@@ -389,6 +389,39 @@ describe('represented output previews', () => {
       companionSources: () => ({ sources: new Map(), pending: false }),
     })
     expect(ready.previews['loader']).toEqual({ ...decoded, count: 1, state: 'estimate' })
+  })
+
+  it('keeps independent previews and sibling inputs current while a draft propagates', () => {
+    const def = {
+      ...representedBase().def,
+      nodes: {
+        text: { id: 'text', type: 'T', values: { value: 'old' } },
+        image: { id: 'image', type: 'I', values: { width: 672 } },
+        target: { id: 'target', type: 'V', values: {} },
+      },
+      links: {
+        a: { id: 'a', from: { node: 'text', tap: 'value' }, to: { node: 'target', port: 'prompt' } },
+        b: { id: 'b', from: { node: 'image', tap: 'width' }, to: { node: 'target', port: 'width' } },
+      },
+    } as unknown as GraphDef
+    const document = { ...boundarySample(1), root: def.id, graphs: { [def.id]: def } }
+    const previous: DisplayCompanionInput = { document, def, instancePath: [], schemas: new Map(), automaticValues: undefined }
+    const shown = scene(Object.keys(def.nodes).map(id => ({ id })))
+    const draw = (id: string, values: Record<string, string | number>, ready = false) => {
+      const edited = { ...def, nodes: { ...def.nodes, [id]: { ...def.nodes[id]!, values } } }
+      const current = { ...previous, def: edited }
+      return deriveSceneOverlays({ ...base, doc: document, def: edited, mirrorPreviews: true,
+        scene: { ...shown, nodes: shown.nodes.map(n => ({ ...n, previewCapable: true })) },
+        companionSources: () => ({ ...displayCompanionSources(ready ? current : previous),
+          pending: !ready && pendingCompanions(previous, current) }),
+      })
+    }
+    const typing = draw('text', { value: 'new' })
+    expect(typing.companions.target).toEqual({ prompt: { value: 'old', stale: true }, width: { value: 672 } })
+    expect(typing.previews.image).toBeUndefined()
+    expect(typing.previews.target?.status).toBe('loading')
+    expect(draw('text', { value: 'new' }, true).companions.target?.prompt).toEqual({ value: 'new' })
+    expect(draw('image', { width: 736 }).companions.target).toEqual({ prompt: { value: 'old' }, width: { value: 672, stale: true } })
   })
 
   it('falls back to the unattributed selected-input preview when mirrors are disabled', () => {
