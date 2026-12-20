@@ -1186,7 +1186,7 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-about-preview { background: var(--dinkster-surface-canvas); color: var(--dinkster-text-primary); border: var(--dinkster-border-width) solid var(--dinkster-border-subtle); border-radius: var(--dinkster-radius-card); }
 .dinkster-choice { display: flex; align-items: center; gap: var(--dinkster-space-8); }
 .dinkster-textarea { resize: none; field-sizing: content; height: auto; min-height: calc((var(--dinkster-type-body-line) + var(--dinkster-space-8) + var(--dinkster-border-width)) * 2); max-height: calc(var(--dinkster-space-32) * 6); padding-block: var(--dinkster-space-8); overflow-y: auto; }
-.dinkster-menu-anchor { position: relative; }
+.dinkster-menu-anchor, .dinkster-context-menu { position: relative; }
 .dinkster-menu-anchor[data-context-menu] { display: contents; }
 .dinkster-menu-trigger { user-select: none; }
 .dinkster-menu-filter { position: sticky; top: 0; z-index: 1; padding: var(--dinkster-space-4); margin-bottom: var(--dinkster-space-4); border-bottom: var(--dinkster-border-width) solid var(--dinkster-border-subtle); background: inherit; }
@@ -2273,9 +2273,6 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-problem-choice-separate { display: inline-flex; flex: none; align-items: center; gap: var(--dinkster-space-4); }
 .dinkster-problem-group > .dinkster-disclosure > .dinkster-stack > .dinkster-problem-details { padding-top: 0; }
 .dinkster-problem-block { min-width: 0; cursor: pointer; }
-.dinkster-context-menu > .dinkster-problem-block .problem-box-line:hover { background: var(--dinkster-interaction-hover); }
-/* The hovered row takes the chips' own surface, so they step back to the group's. */
-.dinkster-context-menu > .dinkster-problem-block .problem-box-line:hover .dinkster-name-chip { background: var(--dinkster-surface-quiet); }
 .dinkster-problem-block .problem-box-line { flex-wrap: wrap; align-items: center; min-height: var(--dinkster-control-compact-height); padding-inline: var(--dinkster-space-4); border: none; }
 .dinkster-problem-block .problem-box-icon { width: var(--dinkster-icon-size); height: var(--dinkster-icon-size); margin-top: calc((1lh - var(--dinkster-icon-size)) / 2); }
 .dinkster-problem-block .problem-box-icon .dinkster-spinner { width: var(--dinkster-icon-size); height: var(--dinkster-icon-size); }

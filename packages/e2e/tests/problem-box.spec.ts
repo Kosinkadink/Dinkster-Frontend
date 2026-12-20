@@ -613,7 +613,7 @@ test('a long declared fix keeps a short button and readable help inside a narrow
     const hovered = rows.find((row) => row.matches(':hover'))!
     const other = rows.find((row) => row !== hovered)!
     const block = hovered.parentElement!
-    return getComputedStyle(hovered).backgroundColor !== getComputedStyle(other).backgroundColor &&
+    return getComputedStyle(hovered).backgroundColor === getComputedStyle(other).backgroundColor &&
       getComputedStyle(block).backgroundColor === getComputedStyle(other).backgroundColor
   })).toBe(true)
   await page.screenshot({ path: info.outputPath('declared-help-300.png'), animations: 'disabled' })
