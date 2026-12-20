@@ -166,6 +166,23 @@ for (const intent of ['play', 'pause', 'different value'] as const) test(`App pr
   await expect(player).toHaveJSProperty('paused', intent !== 'play')
   await expect(controls.getByRole('button', { name: intent === 'play' ? 'Pause video' : 'Play video', exact: true })).toBeVisible()
   expect(await departing!.evaluate((element) => (element as HTMLVideoElement).paused)).toBe(true)
+  const previousRun = await player.elementHandle()
+  const previousSource = await player.getAttribute('src')
+  await page.evaluate(() => {
+    const app = window.__dinksterTest!.app
+    const compiled = app.compileTab(app.activeTab()!)
+    if (!compiled?.ok) throw new Error(JSON.stringify(compiled?.diagnostics))
+    const execution = { connection: compiled.artifact.connection, prompt: 'video-replacement-next-run' as never }
+    app.store.register(execution, compiled.artifact, Date.now())
+    app.store.apply({ kind: 'started', execution, timestamp: Date.now() })
+    app.store.apply({ kind: 'nodeStates', execution, timestamp: Date.now(), nodes: {
+      preview: { state: 'done', outputs: { video: { typeId: 'VIDEO' } } },
+    } })
+    app.store.apply({ kind: 'completed', execution, timestamp: Date.now() })
+  })
+  await expect(player).not.toHaveAttribute('src', previousSource!)
+  await expect(player).toHaveJSProperty('paused', intent !== 'play')
+  expect(await previousRun!.evaluate((element) => (element as HTMLVideoElement).paused)).toBe(true)
   await controls.screenshot({ path: testInfo.outputPath(`app-preview-${intent.replaceAll(' ', '-')}.png`) })
 })
 

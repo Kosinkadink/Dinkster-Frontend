@@ -133,7 +133,7 @@ function framePayloadId(payload: Blob | ArrayBuffer): number {
 export interface PreviewSource {
   /** Decoded input images use scoped digest identity; direct audio/video includes MIME and its owning URL. */
   readonly key: string
-  /** One decoded video's value identity, independent of the candidates used to find it. */
+  /** One decoded video's content identity, independent of its execution and candidate URLs. */
   readonly playbackKey?: string | undefined
   /** Backend/URL-specific failure identity for sources that depend on an owning backend. */
   readonly failureKey?: string
@@ -1518,7 +1518,7 @@ export function createPreviewLoader(deps: {
           peekAttribution.set(decoded, { runtimeId: result.node, outputId: result.output,
             // A list's indexes belong to its candidate order; only a single value can cross that change.
             ...(videoInspection?.count !== 1 || result.video === undefined ? {} : {
-              playbackKey: `video:${JSON.stringify([exec.key, result.video.descriptor.fingerprint])}`,
+              playbackKey: `video:${JSON.stringify([exec.ref.connection, result.video.descriptor.fingerprint])}`,
             }),
           })
           return decoded
