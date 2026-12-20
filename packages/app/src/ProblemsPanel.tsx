@@ -391,9 +391,8 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
           return { ...line, diagnostic }
         }),
       })) }
-    const snapshot = fieldWorker.snapshot(tab.id, input, JSON.stringify(input.groups))
-    // Names may remain visible while checking, but pending fields offer no new actions.
-    return snapshot
+    // Keep the last field actions mounted during a scan. Repairs recheck the live document on click.
+    return fieldWorker.snapshot(tab.id, input, JSON.stringify(input.groups)).result
   })
   const blocks = createMemo(() => {
     documentTick()
@@ -408,10 +407,9 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
     return groups().map((group): ProductProblemBlock => {
       const graph = doc.graphs[group.graphId]
       const node = group.nodeId === undefined ? undefined : graph?.nodes[group.nodeId]
-      const field = evaluated?.result?.get(group.key)
+      const field = evaluated?.get(group.key)
       const rows = (field?.rows ?? []).map((row) => ({ ...row,
         name: row.record === undefined ? row.name : message('canvas.record.fieldOf', { record: row.record }),
-        field: row.field && evaluated?.pending !== true,
       }))
       const lines = problemBoxLines(group.lines, rows, () => '', (line) => {
         const compilerMessage = compilerProblemMessage(line.diagnostic, doc, registry, (type) => props.app.removedNodeNote(tab, type))
@@ -419,7 +417,7 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
         const prefix = group.nodeId === undefined || line.row === undefined ? undefined : `${group.nodeId}.${line.row}: `
         return prefix !== undefined && line.diagnostic.message.startsWith(prefix)
           ? line.diagnostic.message.slice(prefix.length) : line.diagnostic.message
-      }, { document: doc, resolve, readOnly: isReadOnlyTab(tab) || evaluated?.pending !== false,
+      }, { document: doc, resolve, readOnly: isReadOnlyTab(tab),
         listRepairs: field?.listRepairs ?? new Map(), ...(group.nodeId === undefined ? {} : {
         occurrence: { instancePath: (group.instancePath ?? []).map(asNodeId), node: asNodeId(group.nodeId) },
       }) }).map((line) => {
