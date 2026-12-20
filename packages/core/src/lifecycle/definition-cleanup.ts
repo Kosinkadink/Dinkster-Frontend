@@ -33,6 +33,45 @@ const definitionDependencies = (doc: WorkflowDocument, graphId: string): readonl
     .filter((id): id is string => id !== undefined))].sort(compareStrings)
 }
 
+/** Only references lost in this edit can start a cascade; pre-existing unused definitions stay. */
+export function planOrphanedDefinitions(
+  before: WorkflowDocument,
+  after: WorkflowDocument,
+  candidates: ReadonlySet<string>,
+): ReadonlySet<string> {
+  const removed = new Set<string>()
+  if (candidates.size === 0) return removed
+  const counts = new Map<string, number>()
+  const previouslyUsed = new Set<string>()
+  for (const graph of Object.values(before.graphs)) {
+    for (const node of Object.values(graph.nodes)) {
+      const id = subgraphDefIdOf(node.type)
+      if (id !== undefined) previouslyUsed.add(id)
+    }
+  }
+  for (const graph of Object.values(after.graphs)) {
+    for (const node of Object.values(graph.nodes)) {
+      const id = subgraphDefIdOf(node.type)
+      if (id !== undefined) counts.set(id, (counts.get(id) ?? 0) + 1)
+    }
+  }
+  const pending = [...candidates]
+  while (pending.length > 0) {
+    const id = pending.pop()!
+    const graph = after.graphs[id]
+    if (id === after.root || graph === undefined || removed.has(id) ||
+        (before.graphs[id] !== undefined && !previouslyUsed.has(id)) || (counts.get(id) ?? 0) > 0) continue
+    removed.add(id)
+    for (const node of Object.values(graph.nodes)) {
+      const child = subgraphDefIdOf(node.type)
+      if (child === undefined) continue
+      counts.set(child, (counts.get(child) ?? 0) - 1)
+      pending.push(child)
+    }
+  }
+  return removed
+}
+
 const reachableDefinitions = (doc: WorkflowDocument): ReadonlySet<string> => {
   const reachable = new Set<string>()
   const pending = [doc.root as string]

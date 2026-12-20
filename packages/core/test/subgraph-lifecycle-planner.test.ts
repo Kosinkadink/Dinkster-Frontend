@@ -2172,7 +2172,7 @@ describe('subgraph.flatten L5-L6 core command', () => {
     ])
   })
 
-  it('is one undo and redo with materialized state, clean allocator high-water marks, and retained orphan definition', () => {
+  it('is one undo and redo with materialized state, clean allocator high-water marks, and collected orphan definition', () => {
     const initial = flattenDocument()
     initial.graphs.root!.nodes.occurrence!.values.input = 41
     delete initial.graphs.root!.nodes.survivor
@@ -2181,7 +2181,8 @@ describe('subgraph.flatten L5-L6 core command', () => {
     const session = createLocalSession(initial, coreCommandRegistry())
     expect(session.dispatch(invocation).ok).toBe(true)
     expect(session.revision).toBe(1)
-    expect(session.doc.graphs.body).toBeDefined()
+    expect(session.doc.graphs.body).toBeUndefined()
+    expect(session.doc.view.graphs.body).toBeUndefined()
     expect(session.doc.graphs.root!.nextOrdinal).toBe(106)
     expect(session.doc.view.graphs.root!.groupSeq).toBe(6)
     expect(session.undo()).toBe(true)
@@ -2191,6 +2192,7 @@ describe('subgraph.flatten L5-L6 core command', () => {
     expect(session.doc.view.graphs.root!.groupSeq).toBe(6)
     expect(session.redo()).toBe(true)
     expect(session.doc.graphs.root!.nodes.occurrence).toBeUndefined()
+    expect(session.doc.graphs.body).toBeUndefined()
     expect(session.doc.graphs.root!.nextOrdinal).toBe(106)
     expect(session.doc.view.graphs.root!.groupSeq).toBe(6)
     expect(session.canRedo).toBe(false)

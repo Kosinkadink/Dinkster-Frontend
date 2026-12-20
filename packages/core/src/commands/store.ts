@@ -34,6 +34,7 @@ import { applyOps, applyOwnedOps, getAtPath, invertOps, patchRun, type DocPath, 
 import { pruneDetachedBoundaryReroutes } from './occurrence-cleanup.js'
 import { nodesChangedBy, pruneOccurrenceListCounts, storeKnownListCounts, storeStartState } from './start-state.js'
 import { pruneUnusedBoundaryPins } from './unused-boundary-pins.js'
+import { pruneOrphanedDefinitions } from './subgraph-commands.js'
 import { groupMembershipAfter, type GroupGeometryResolver } from '../group-membership.js'
 
 export type BoundaryPositionResolver = (
@@ -706,6 +707,7 @@ export class DocumentStore implements DocumentStoreContract {
       const context = this.executionContext()
       commandDiags = executeCommand(def, this.doc, ownedInvocation.params, tx, context)
       if (!def.replaysHistory && !hasErrors(commandDiags)) {
+        pruneOrphanedDefinitions(this.doc, tx)
         pruneUnusedBoundaryPins(this.doc, tx)
         pruneDetachedBoundaryReroutes(this.doc, tx)
       }
