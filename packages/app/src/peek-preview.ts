@@ -202,7 +202,7 @@ export async function fetchPeekRendition(
   jobId: string,
   candidates: readonly PeekCandidate[],
   validate?: (result: { readonly bytes: ArrayBuffer; readonly mime: string }, deadline?: number) => Promise<boolean>,
-  options?: { readonly batchIndex?: number; readonly elementIndex?: number; readonly signal?: AbortSignal; readonly onType?: (typeId: string) => void },
+  options?: { readonly batchIndex?: number; readonly elementIndex?: number; readonly posterOnly?: boolean; readonly signal?: AbortSignal; readonly onType?: (typeId: string) => void },
 ): Promise<{
   readonly bytes: ArrayBuffer
   readonly mime: string
@@ -443,7 +443,7 @@ export async function fetchPeekRendition(
     const video = c.mediaKind === 'video' || (parseAssetTypeId(peeked.descriptor.typeId) ?? peeked.descriptor.typeId) === 'VIDEO'
     // Original VIDEO bytes ignore lazy edits and may require an unbounded decode.
     const renditions = video
-      ? ['preview', 'poster'].flatMap((kind) => peeked.renditions.filter((rendition) => rendition.kind === kind))
+      ? (options?.posterOnly ? ['poster'] : ['preview', 'poster']).flatMap((kind) => peeked.renditions.filter((rendition) => rendition.kind === kind))
       : batchCount !== undefined
         ? batchRenditions
         : [defaultRenditionOf(peeked.renditions)].filter((rendition) => rendition !== undefined)
