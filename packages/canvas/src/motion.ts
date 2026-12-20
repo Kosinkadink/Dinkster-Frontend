@@ -1,8 +1,42 @@
+import type { NodeProgress } from '@dinkster/core'
 import type { LayoutRow, NodeLayout } from './layout.js'
 import { canvasPaintTokens } from './tokens.js'
 
 const productMotion = canvasPaintTokens.motion
 const productMotionProgress = productMotion.sample
+
+/** Only interpolate advances within a running attempt, never a reset or a restored snapshot. */
+export class HeaderProgress {
+  private advances = new Map<string, { from: number; started: number }>()
+
+  clear(): void { this.advances.clear() }
+
+  update(before: Readonly<Record<string, NodeProgress>>, after: Readonly<Record<string, NodeProgress>>): void {
+    const now = performance.now()
+    for (const id of this.advances.keys()) {
+      if (after[id]?.state !== 'running' || !Number.isFinite(after[id]?.value)) this.advances.delete(id)
+    }
+    for (const [id, next] of Object.entries(after)) {
+      const previous = before[id]
+      if (next.state !== 'running' || previous?.state !== 'running' || !Number.isFinite(next.value)) continue
+      const from = previous.value ?? 0
+      if (next.value! > from) this.advances.set(id, { from: this.sample(id, from, now), started: now })
+      else if (next.value !== from) this.advances.delete(id)
+    }
+  }
+
+  sample(id: string, value: number, now: number): number {
+    const target = Math.min(1, Math.max(0, value))
+    const advance = this.advances.get(id)
+    if (!advance) return target
+    const elapsed = now - advance.started
+    if (elapsed >= productMotion.fast) {
+      this.advances.delete(id)
+      return target
+    }
+    return advance.from + (target - advance.from) * productMotionProgress(elapsed / productMotion.fast)
+  }
+}
 
 export function rowMotionKey(row: LayoutRow): string {
   switch (row.kind) {

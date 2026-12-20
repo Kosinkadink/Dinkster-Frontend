@@ -1022,6 +1022,7 @@ export function deriveSceneOverlays(args: {
   const states = exec
     ? projectExecutionNodeStates({
         states: exec.nodes,
+        logs: exec.logs,
         scene,
         instancePath,
         toSource: exec.artifact?.provenance.toSource,
