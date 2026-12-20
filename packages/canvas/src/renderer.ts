@@ -5595,7 +5595,7 @@ export class CanvasRenderer {
     }
     if (running && !this.reducedMotion) this.drawRunningAccent(ctx, node.x, node.y, l.width, l.height)
 
-    this.drawMinimizeArrow(ctx, node)
+    if (contentDetail) this.drawMinimizeArrow(ctx, node)
     if (!contentDetail) {
       const headerX = node.x + (node.frame?.header?.x ?? 0)
       const headerWidth = node.frame?.header?.width ?? l.width

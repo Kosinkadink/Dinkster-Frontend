@@ -141,7 +141,7 @@ export type Hit =
     }
   /** The caption row of a preview or text result that folds it. */
   | { readonly kind: 'preview-caption'; readonly node: SceneNode }
-  | { readonly kind: 'header'; readonly node: SceneNode }
+  | { readonly kind: 'header'; readonly node: SceneNode; readonly minimize?: true }
   | { readonly kind: 'body'; readonly node: SceneNode }
   | { readonly kind: 'resize'; readonly node: SceneNode; readonly handle: ResizeHandle }
   | {
@@ -451,6 +451,13 @@ export function hitTest(scene: Scene, wx: number, wy: number, opts?: HitOptions)
     // Row controls are boundary affordances too: edge steppers and sockets
     // must remain usable where they meet the resize band.
     if (inside && contentDetail) {
+      // The screen-sized corner grows over the title control as zoom decreases.
+      if (wy <= node.y + l.headerHeight) {
+        const rect = minimizeArrowRect(node)
+        if (wx >= rect.x && wx <= rect.x + rect.width && wy >= rect.y && wy <= rect.y + rect.height) {
+          return { kind: 'header', node, minimize: true }
+        }
+      }
       // The node's corners stay resizable where a text box edge meets them.
       const edge = textBoxEdgeAt(node, wx, wy, opts?.widgetContentWidth, opts?.textScrollbarWidth)
       if (edge !== undefined && nodeResizeHandle(node, wx, wy, opts?.scale) === undefined) {
