@@ -5208,22 +5208,23 @@ export class CanvasRenderer {
   /** The title bar's minimize arrow: down on an open node, right on a minimized one. */
   private drawMinimizeArrow(ctx: CanvasRenderingContext2D, node: SceneNode): void {
     const rect = minimizeArrowRect(node)
+    const cx = rect.x + rect.width / 2
+    const cy = rect.y + rect.height / 2
     const hovered = this.overlay.hoveredMinimize === node.id
     if (hovered) {
+      const { hoverSize, hoverRadius } = canvasPaintTokens.node.minimizeArrow
+      const size = Math.min(hoverSize, rect.width)
       ctx.fillStyle = this.tokens.colors.widgetRaised
       ctx.beginPath()
-      ctx.roundRect(rect.x, rect.y, rect.width, rect.height, canvasPaintTokens.node.minimizeArrow.hoverRadius)
+      ctx.roundRect(cx - size / 2, cy - size / 2, size, size, hoverRadius)
       ctx.fill()
     }
     ctx.fillStyle = hovered ? this.tokens.colors.title : this.tokens.colors.label
     const open = this.regionFold?.closedFrame?.id === node.id && this.regionFold.closedFrame.layout.minimized
       ? this.regionFold.openness : this.foldPaint.get(node.id)?.arrows.get('node')
-    if (open === undefined) {
-      paintDisclosureArrow(ctx, rect.x + rect.width / 2, rect.y + rect.height / 2, node.layout.minimized !== true)
-      return
-    }
+    if (open === undefined) return paintDisclosureArrow(ctx, cx, cy, node.layout.minimized !== true)
     ctx.save()
-    ctx.translate(rect.x + rect.width / 2, rect.y + rect.height / 2)
+    ctx.translate(cx, cy)
     ctx.rotate(open * Math.PI / 2)
     paintDisclosureArrow(ctx, 0, 0, false)
     ctx.restore()

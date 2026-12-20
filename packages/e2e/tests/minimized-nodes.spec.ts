@@ -49,7 +49,7 @@ async function toolboxPoint(page: Page, id: string) {
   }, id)
 }
 
-/** The middle of a node's title-bar minimize arrow: an 18 px target 5 px in from its left edge. */
+/** The middle of the title-bar minimize arrow. */
 async function minimizeArrowPoint(page: Page, nodeId: string) {
   return page.evaluate((nodeId) => {
     const renderer = window.__dinksterTest!.renderer!
@@ -57,7 +57,7 @@ async function minimizeArrowPoint(page: Page, nodeId: string) {
     const node = renderer.getScene().nodes.find((candidate) => candidate.id === nodeId)!
     const canvas = document.querySelector('[data-testid="graph-canvas"]')!.getBoundingClientRect()
     return {
-      x: canvas.left + (node.x + 5 + 9) * viewport.scale + viewport.x,
+      x: canvas.left + (node.x + 12) * viewport.scale + viewport.x,
       y: canvas.top + (node.y + node.layout.headerHeight / 2) * viewport.scale + viewport.y,
     }
   }, nodeId)
