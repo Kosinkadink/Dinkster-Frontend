@@ -2118,6 +2118,13 @@ describe('graph image reuse', () => {
           zoomRenderer.setScene({ ...base, nodes: [{ ...node, layout: { ...node.layout, title: 'Updated title' } }], links: [] })
           zoomRenderer.renderNow()
           expect(painted.calls.some((call) => call.method === 'fillText' && call.args[0] === 'Updated title')).toBe(true)
+          ;(zoomCanvas as { clientWidth: number }).clientWidth = 640
+          ;(zoomCanvas as { clientHeight: number }).clientHeight = 360
+          output.calls.length = 0
+          zoomRenderer.renderNow()
+          const resized = output.calls.find((call) => call.method === 'drawImage')!.args[0] as { width: number; height: number }
+          expect(resized.width).toBeLessThanOrEqual(640 + canvasPaintTokens.graphCache.bleedPixels * 2)
+          expect(resized.height).toBeLessThanOrEqual(360 + canvasPaintTokens.graphCache.bleedPixels * 2)
         } finally {
           zoomRenderer.dispose()
         }

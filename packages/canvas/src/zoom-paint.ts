@@ -19,14 +19,15 @@ export class ZoomPaintSurface {
     const { x, y, scale } = viewport
     const pixelX = Math.round(x * density)
     const pixelY = Math.round(y * density)
+    const { bleedPixels: bleed } = canvasPaintTokens.graphCache
     let cached = this.cached
     let zoom = cached === undefined ? 1 : scale / cached.scale
     if (cached === undefined || cached.scene !== scene || cached.density !== density || cached.detail !== detail ||
+        cached.surface.width !== width + bleed * 2 || cached.surface.height !== height + bleed * 2 ||
         zoom < 0.5 || zoom > 2 || cached.surface.getContext('2d')!.isContextLost() ||
         cached.x * zoom + pixelX > 0 || cached.y * zoom + pixelY > 0 ||
         (cached.x + cached.surface.width) * zoom + pixelX < width ||
         (cached.y + cached.surface.height) * zoom + pixelY < height) {
-      const { bleedPixels: bleed } = canvasPaintTokens.graphCache
       const left = -pixelX - bleed
       const top = -pixelY - bleed
       const surface = cached?.surface ?? new OffscreenCanvas(width + bleed * 2, height + bleed * 2)
