@@ -318,6 +318,15 @@ test('a problem outlines its row and the tab opens one box under the node', asyn
   await openRailPanel(page, 'Problems')
   await expect(page.getByTestId('problems-panel').getByTestId('problem-box-line')).toHaveCount(3)
 
+  // An unrelated value commit must not tear down a focused action while fields are checked.
+  const edit = page.getByTestId('problems-panel').locator('[data-row="width"]').getByTestId('problem-box-edit-field')
+  await edit.focus()
+  await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.dispatch({
+    command: 'node.setValue', params: { graphId: 'g0', nodeId: 'gen', inputId: 'steps', value: 12001 },
+  }))
+  await settleWorkflow(page)
+  await expect(edit).toBeFocused()
+
   // A minimized node keeps every problem's tab, including a field check on a
   // row it no longer draws.
   await page.keyboard.press('Escape')
