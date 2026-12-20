@@ -8,7 +8,7 @@ import { applyMediaEdits, editedMediaUrl, mediaBeforeRun, type MediaBeforeRun, t
 import { fileVideoInspection } from './video-preview.js'
 import { viewInstancePath, type AppState, type Tab } from './app-state.js'
 import { liveExactnessFor } from './companion-display.js'
-import { editorInputSource, openEditorPicture, type EditorInputAddress } from './in-node-editor-source.js'
+import { editorInputSource, editorVideoInspection, openEditorPicture, type EditorInputAddress } from './in-node-editor-source.js'
 import { audioPreview } from './audio-preview.js'
 import type { MediaPictureSource } from './InNodeMediaSpaces.js'
 import { decodeRgbImage } from './rgb-image.js'
@@ -137,6 +137,12 @@ export async function readImageCompareInput(app: AppState, tab: Tab, at: EditorI
       return [{ ...frame, audio: audioPreview(values, query, peek.descriptor, peek.renditions) }]
     }
     if (peek.available && peek.descriptor.typeId === 'VIDEO') {
+      const inspection = editorVideoInspection(source, peek)
+      const { width, height, fps, duration, frameCount } = inspection
+      if (inspection.canSelectFrame && width && height && fps && duration) {
+        const media = { width, height, box: { x: 0, y: 0, width, height }, frames: undefined, fps }
+        return [{ ...frame, video: { src: '', video: true, media, inspection, sourceFps: fps, count: frameCount, duration } }]
+      }
       const video = await openEditorPicture(app, tab, at, signal)
       return current() && video && !video.still ? [{ ...frame, video }] : []
     }
