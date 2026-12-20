@@ -438,12 +438,13 @@ it('steps saved files with decoded positions instead of their average frame rate
   const selectors: string[] = []
   let lastFrame: Promise<void> | undefined
   let delayedTime: string | undefined, timeResponse: Promise<void> | undefined, otherTimeResponse: Promise<void> | undefined
+  let timeSignal: AbortSignal | null | undefined
   const inspection = fileVideoInspection({ fps: 25, frames: 5, duration: 0.96 }, {
     url: '/api/assets/source/video?edits=%5B%5D',
-    fetch: async (url) => {
+    fetch: async (url, options) => {
       const selector = new URL(url, 'http://engine').searchParams.get('frame')!
       selectors.push(selector)
-      if (selector === delayedTime) await timeResponse
+      if (selector === delayedTime) { timeSignal = options?.signal; await timeResponse }
       else if (selector.endsWith('s')) await otherTimeResponse
       const index = selector.endsWith('s') ? times.filter((time) => time <= Number(selector.slice(0, -1))).length - 1 : Number(selector)
       if (index === 4) await lastFrame
@@ -570,21 +571,35 @@ it('steps saved files with decoded positions instead of their average frame rate
     expect(transport.position()).toBe(0.36)
     expect(transport.frame()).toBe(3)
   } finally { vi.useRealTimers() }
-  const precedingCommit = deferred<void>()
-  delayedTime = '0.2s'; timeResponse = precedingCommit.promise
-  transport.scrubTime(0.2); transport.seekTime(0.2)
-  await vi.waitFor(() => expect(selectors.at(-1)).toBe('0.2s'))
-  transport.scrubTime(0.7)
-  native.dispatchEvent(new Event('seeked'))
-  precedingCommit.resolve()
-  await vi.waitFor(() => expect(transport.pending()).toBe(false))
-  expect(transport.picture()?.image).toBe(native)
-  native.dispatchEvent(new Event('seeked'))
-  expect(transport.picture()?.image).toBe(native)
-  expect(transport.position()).toBe(0.7)
-  expect(native.currentTime).toBe(0.7)
-  transport.seekTime(0.6)
-  await vi.waitFor(() => expect(transport.position()).toBe(0.36))
+  for (const abandon of [false, true]) {
+    const precedingCommit = deferred<void>()
+    delayedTime = '0.2s'; timeResponse = precedingCommit.promise
+    transport.scrubTime(0.2); transport.seekTime(0.2)
+    await vi.waitFor(() => expect(selectors.at(-1)).toBe('0.2s'))
+    if (abandon) vi.useFakeTimers()
+    try {
+      transport.scrubTime(0.7)
+      native.dispatchEvent(new Event('seeked'))
+      if (abandon) {
+        await vi.advanceTimersByTimeAsync(40)
+        transport.scrubTime(0.65)
+        await vi.advanceTimersByTimeAsync(40)
+        transport.scrubTime(0.7)
+        await vi.advanceTimersByTimeAsync(30)
+        expect(timeSignal?.aborted).toBe(true)
+        expect(transport.pending()).toBe(false)
+      }
+      precedingCommit.resolve()
+      await vi.waitFor(() => expect(transport.pending()).toBe(false))
+      expect(transport.picture()?.image).toBe(native)
+      native.dispatchEvent(new Event('seeked'))
+      expect(transport.picture()?.image).toBe(native)
+      expect(transport.position()).toBe(0.7)
+      expect(native.currentTime).toBe(0.7)
+    } finally { if (abandon) vi.useRealTimers() }
+    transport.seekTime(0.6)
+    await vi.waitFor(() => expect(transport.position()).toBe(0.36))
+  }
   await transport.play()
   transport.setLoop(false)
   native.currentTime = 0.96

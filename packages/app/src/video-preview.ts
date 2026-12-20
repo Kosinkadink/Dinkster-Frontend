@@ -414,7 +414,18 @@ export function createVideoTransport(options: {
     }
     scrubTime = (value) => {
       pause()
-      if (scrubRequest !== undefined && !options.previewRange?.()) steps.reset()
+      if (scrubRequest !== undefined && !options.previewRange?.()) {
+        steps.reset()
+        // Short commits can finish samples; a held native drag abandons the old read.
+        if (!scrubbing) {
+          clearTimeout(scrubTimer)
+          scrubTimer = setTimeout(() => {
+            cancelInspection()
+            scrubbing = true
+            paint()
+          }, 110)
+        }
+      }
       else cancelInspection()
       scrubbing = true
       inspected = undefined
