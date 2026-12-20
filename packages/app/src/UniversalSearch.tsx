@@ -2,6 +2,7 @@ import {
   createDeferred,
   createEffect,
   createMemo,
+  createResource,
   createSignal,
   onCleanup,
   onMount,
@@ -486,6 +487,16 @@ export function UniversalSearch(props: { app: AppState }) {
   ];
   // Canvas previews yield to row selection and rapid keyboard/pointer movement.
   const previewRef = createDeferred(currentRef);
+  const selectedPreset = createMemo(() => {
+    const ref = previewRef();
+    if (ref?.kind !== "result" || searchNodeSchema(props.app, ref.item.action) === undefined) return undefined;
+    const action = hostAction(ref.item);
+    if (action?.action !== "node.armPlacement") return undefined;
+    return props.app.canvasBridge.get()?.presetEntries?.().find((entry) => entry.type === action.params.type);
+  });
+  const [presetPreview] = createResource(selectedPreset, async (entry) => ({
+    type: entry.type, node: await props.app.canvasBridge.get()?.presetPreview?.(entry),
+  }));
   const preview = createMemo(() => {
     const ref = previewRef();
     if (ref?.kind !== "result" || !nodeLike(ref.item)) return undefined;
@@ -503,6 +514,7 @@ export function UniversalSearch(props: { app: AppState }) {
               drawing: (
                 <SchemaPreview
                   schema={schema}
+                  node={presetPreview()?.type === selectedPreset()?.type ? presetPreview()?.node : undefined}
                   widgets={props.app.widgetRegistryForTab(
                     props.app.activeTab(),
                   )}

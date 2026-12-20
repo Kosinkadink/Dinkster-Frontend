@@ -2956,8 +2956,14 @@ describe("mount listing decode", () => {
     },
   );
 
-  it("shares one new mount snapshot when a change overtakes reconnect reads", async () => {
+  it("shares a current mount snapshot after full event bursts overtake reconnect reads", async () => {
     let finish!: (response: Response) => void;
+    let finishRefresh!: (response: Response) => void;
+    let refreshStarted!: () => void;
+    const refreshing = new Promise<void>((resolve) => {
+      refreshStarted = resolve;
+    });
+    const signals: (AbortSignal | null | undefined)[] = [];
     const snapshot = (id: string) =>
       jsonResponse(200, {
         mounts: [{ id, mode: "readwrite", state: "ready" }],
@@ -2966,12 +2972,20 @@ describe("mount listing decode", () => {
       });
     const fetchFn = vi
       .fn<FetchLike>()
-      .mockReturnValueOnce(
-        new Promise((resolve) => {
+      .mockImplementationOnce((_url, init) => {
+        signals.push(init?.signal);
+        return new Promise((resolve) => {
           finish = resolve;
-        }),
-      )
-      .mockResolvedValueOnce(snapshot("current"));
+        });
+      })
+      .mockImplementationOnce((_url, init) => {
+        signals.push(init?.signal);
+        refreshStarted();
+        return new Promise((resolve) => {
+          finishRefresh = resolve;
+        });
+      })
+      .mockImplementation(async () => snapshot("current"));
     const connection = new DinksterConnection({
       id: C0,
       baseUrl: "",
@@ -2985,14 +2999,20 @@ describe("mount listing decode", () => {
     });
     connection.ingest({ type: "mounts_changed", progressOnly: true });
     expect(fetchFn).toHaveBeenCalledTimes(1);
-    connection.ingest({ type: "mounts_changed" });
+    for (let i = 0; i < 20; i++) connection.ingest({ type: "mounts_changed" });
+    const firstBurstReads = fetchFn.mock.calls.length;
     finish(snapshot("obsolete"));
-    expect((await Promise.all(reads)).map((read) => read.outputMount)).toEqual([
-      "current",
-      "current",
-      "current",
-    ]);
-    expect(fetchFn).toHaveBeenCalledTimes(2);
+    await refreshing;
+    for (let i = 0; i < 20; i++) connection.ingest({ type: "mounts_changed" });
+    const secondBurstReads = fetchFn.mock.calls.length;
+    finishRefresh(snapshot("also-obsolete"));
+    expect((await Promise.all(reads)).map((read) => read.outputMount)).toEqual(
+      Array.from({ length: 42 }, () => "current"),
+    );
+    expect(firstBurstReads).toBe(1);
+    expect(secondBurstReads).toBe(2);
+    expect(fetchFn).toHaveBeenCalledTimes(3);
+    expect(signals.every((signal) => signal?.aborted === false)).toBe(true);
   });
 
   it("does not clear a newer mount failure when an older snapshot arrives", async () => {

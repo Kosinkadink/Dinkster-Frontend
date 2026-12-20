@@ -123,6 +123,41 @@ async function openPalette(page: Page): Promise<void> {
 
 test.beforeEach(async ({ page }) => installPaletteFixture(page))
 
+test('previews and places a preset as one configured operation', async ({ page }) => {
+  await page.evaluate(() => window.__dinksterTest!.app.registerSchemas([{
+    type: 'PresetTarget', displayName: 'Full operation', category: 'test', source: 'v3', isOutputNode: false,
+    body: [{ kind: 'choice', id: 'layout', required: true, default: 'full', shared: [], options: [
+      { key: 'full', rows: [] },
+      { key: 'model_only', rows: [{ kind: 'input', id: 'strength', optional: false,
+        type: { kind: 'concrete', name: 'FLOAT' }, widget: { widgetType: 'number', default: 1, options: {} } }] },
+    ] }],
+    presets: [{ from: 'OldModelOnly', name: 'Model only preset', searchTerms: ['single model'] }],
+    replacements: [{ from: 'OldModelOnly', preset: { name: 'Model only preset' },
+      sourceBody: [{ kind: 'input', id: 'amount', type: { kind: 'concrete', types: ['FLOAT'] },
+        default: -0.75, widget: { type: 'number', options: {} } }],
+      cases: [{ to: 'PresetTarget', inputs: { 'layout.strength': { kind: 'copy', input: 'amount' } },
+        slotVariants: { layout: 'model_only' } }],
+    }],
+  }]))
+  const canvas = page.getByTestId('graph-canvas')
+  const box = (await canvas.boundingBox())!
+  await canvas.dblclick({ position: { x: box.width - 60, y: 100 } })
+  await page.getByTestId('palette-search').fill('single model')
+  await expect(page.locator('[data-key="entry:preset:PresetTarget/OldModelOnly"]')).toBeVisible()
+  await expect(page.getByTestId('search-node-preview')).toHaveAttribute('aria-label', /Model only preset/)
+  await expect(page.getByTestId('search-node-preview')).toHaveAttribute('data-preview-ready', 'PresetTarget')
+  await page.getByTestId('palette-search').press('Enter')
+  await canvas.click({ position: { x: 400, y: 170 } })
+  await expect.poll(() => page.evaluate(() => {
+    const doc = window.__dinksterTest!.app.activeTab()!.store.doc
+    return Object.values(doc.graphs[doc.root]!.nodes)
+  })).toMatchObject([{
+    type: 'PresetTarget', title: 'Model only preset',
+    values: { 'layout.strength': -0.75 }, dynamic: { layout: { selected: 'model_only' } },
+  }])
+  expect(await page.evaluate(() => Object.keys(window.__dinksterTest!.app.activeTab()!.store.doc.graphs))).toEqual(['g0'])
+})
+
 test('places a node in a fresh workflow before its first scene is ready', async ({ page }) => {
   let release!: () => void
   const sceneReady = new Promise<void>((resolve) => { release = resolve })
