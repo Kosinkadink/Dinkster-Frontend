@@ -8,7 +8,7 @@ import { AppState, type Tab } from '../src/app-state.js'
 import { FixesNotice } from '../src/FixesNotice.js'
 import { prepareWorkflowApp } from './fixtures/workflow-app.js'
 import { adjustmentNoticeStatus, type AdjustmentNoticeInput } from '../src/adjustment-replay.js'
-import { WorkflowWorkerReceiver, type WorkflowWorkerSnapshot } from '../src/workflow-worker-snapshot.js'
+import { WorkflowThreadReceiver, type WorkflowThreadSnapshot } from '../src/workflow-worker-snapshot.js'
 
 const nodesNamed = (count: number) => Object.fromEntries(Array.from({ length: count }, (_, index) => {
   const id = `n${index + 1}`
@@ -179,12 +179,16 @@ describe('the notice of the editor\'s own fixes', () => {
     vi.stubGlobal('Worker', class {
       onmessage: ((event: { data: unknown }) => void) | null = null
       onerror = null
-      private snapshots = new WorkflowWorkerReceiver()
+      private snapshots = new WorkflowThreadReceiver()
       constructor() {
         queueMicrotask(() => this.onmessage?.({ data: { ready: true } }))
       }
-      postMessage(data: { id: number } & WorkflowWorkerSnapshot<AdjustmentNoticeInput>) {
-        if (data.releaseLineage !== undefined) return
+      postMessage(data: { id: number; releaseSlot?: string } & WorkflowThreadSnapshot<AdjustmentNoticeInput>) {
+        if (data.releaseSlot !== undefined) {
+          this.snapshots.releaseSlot(data.releaseSlot)
+          this.onmessage?.({ data: { id: data.id, releasedSlot: data.releaseSlot } })
+          return
+        }
         const input = this.snapshots.receive(data)
         replies.push(() => this.onmessage?.({ data: { id: data.id, result: adjustmentNoticeStatus(input) } }))
       }

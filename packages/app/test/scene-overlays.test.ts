@@ -2989,6 +2989,85 @@ describe('WorkflowWorkerSender and WorkflowWorkerReceiver', () => {
     }
   })
 
+  it('settles simultaneous live and frozen pictures of one lineage without canceling either pane', () => {
+    const schema: NodeSchema = { type: 'pane.node', displayName: 'Pane node', category: 'test', source: 'v3', isOutputNode: false, body: [] }
+    const document = loadDocument({
+      format: 'dinkster-workflow', formatVersion: 1, lineage: 'split-pictures', root: 'root',
+      graphs: { root: { id: 'root', name: 'Root', nodes: { n: { id: 'n', type: schema.type, values: {} } }, links: {}, nets: {}, reroutes: {}, nextOrdinal: 1 } },
+      view: { graphs: { root: { nodes: { n: { position: { x: 31, y: 47 } } } } } },
+    }).document!
+    const liveDocument: WorkflowDocument = { ...document, view: { graphs: { root: { nodes: { n: { position: { x: 173, y: 89 } } } } } } }
+    const table = new Map([[schema.type, schema]])
+    const input = (doc: WorkflowDocument): WorkflowScenesInput => ({
+      document: doc, schemas: table, typeDisplayNames: undefined, typeAcceptance: undefined,
+      locale: 'en', seedControllerEnabled: false, schemasPending: false, live: false,
+      onlyCurrent: true, current: { graphId: doc.root, path: [], presentation: {} },
+    })
+    // Deliver both requests before answering their first measurement reads.
+    const messages: (() => void)[] = []
+    const heldResults: (() => void)[] = []
+    let holdResults = false
+    class LocalThreadWorker {
+      onmessage: ((event: MessageEvent) => void) | null = null
+      onerror: ((event: Event) => void) | null = null
+      private readonly server = new WorkflowThreadServer((reply) => {
+        const deliver = () => this.onmessage?.({ data: structuredClone(reply) } as MessageEvent)
+        if (holdResults && typeof reply === 'object' && reply !== null && 'result' in reply) heldResults.push(deliver)
+        else messages.push(deliver)
+      })
+      postMessage(message: WorkflowThreadInboundMessage): void {
+        messages.push(() => this.server.handleMessage(structuredClone(message)))
+      }
+      terminate(): void { this.server.dispose() }
+    }
+    const previousWorker = globalThis.Worker
+    ;(globalThis as { Worker?: unknown }).Worker = LocalThreadWorker
+    const pool = new WorkflowThreadPool(() => new LocalThreadWorker() as unknown as Worker)
+    const pane = () => new WorkflowViewWorker<WorkflowScenesInput, WorkflowScenes>(
+      undefined, () => [], () => {}, {
+        immediate: true, receiveResult: receiveWorkflowScenes,
+        thread: { pool, kind: 'scenes', priority: WORKFLOW_PRIORITY_DISPLAYED_SCENE },
+      },
+    )
+    const frozen = pane()
+    const live = pane()
+    const frozenInput = input(document)
+    const liveInput = input(liveDocument)
+    const read = (query: { method: string; args: readonly unknown[] }) => query.method === 'measure' ? String(query.args[0]).length * 7 : undefined
+    try {
+      frozen.snapshot('displayed', frozenInput, 'frozen', read)
+      live.snapshot('displayed', liveInput, 'live', read)
+      for (let step = 0; messages.length > 0 && step < 100; step++) messages.shift()!()
+      expect(messages).toHaveLength(0)
+      const frozenPicture = frozen.snapshot('displayed', frozenInput, 'frozen', read)
+      const livePicture = live.snapshot('displayed', liveInput, 'live', read)
+      expect(frozenPicture.pending).toBe(false)
+      expect(livePicture.pending).toBe(false)
+      expect(frozenPicture.result?.[0]?.scene.nodes.map(({ x, y }) => ({ x, y }))).toEqual([{ x: 31, y: 47 }])
+      expect(livePicture.result?.[0]?.scene.nodes.map(({ x, y }) => ({ x, y }))).toEqual([{ x: 173, y: 89 }])
+
+      // A delta posted before release must decode before its release acknowledgment.
+      holdResults = true
+      frozen.snapshot('displayed', liveInput, 'moved', read)
+      for (let step = 0; messages.length > 0 && step < 100; step++) messages.shift()!()
+      expect(heldResults).toHaveLength(1)
+      frozen.release('displayed')
+      frozen.snapshot('displayed', frozenInput, 'reopened', read)
+      holdResults = false
+      for (const deliver of heldResults.splice(0)) deliver()
+      for (let step = 0; messages.length > 0 && step < 100; step++) messages.shift()!()
+      const reopened = frozen.snapshot('displayed', frozenInput, 'reopened', read)
+      expect(reopened.pending).toBe(false)
+      expect(reopened.result?.[0]?.scene.nodes.map(({ x, y }) => ({ x, y }))).toEqual([{ x: 31, y: 47 }])
+      expect(live.snapshot('displayed', liveInput, 'live', read).result).toBe(livePicture.result)
+    } finally {
+      frozen.dispose()
+      live.dispose()
+      pool.dispose()
+      ;(globalThis as { Worker?: unknown }).Worker = previousWorker
+    }
+  })
+
   it('decodes WorkflowThread scene deltas across release and canceled replies while preserving kept schemas across placeholder reads', async () => {
     const keptSchema: NodeSchema = {
       type: 'visual.Gone',

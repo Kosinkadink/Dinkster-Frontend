@@ -51,6 +51,7 @@ export type WorkflowThreadInboundMessage = {
   readonly slot?: string
   readonly answers?: ReadonlyMap<string, unknown>
   readonly cancel?: boolean
+  readonly releaseSlot?: string
   readonly ask?: number
   readonly question?: { readonly sockets: readonly ReplacementSocket[] }
 } & Partial<WorkflowThreadSnapshot<WorkflowWorkerInput>>
@@ -393,6 +394,17 @@ export class WorkflowThreadServer {
   }
 
   handleMessage(data: WorkflowThreadInboundMessage): void {
+    if (data.releaseSlot !== undefined) {
+      const slot = data.releaseSlot
+      const taskId = this.slotTaskIds.get(slot)
+      if (taskId !== undefined) this.removeTask(taskId)
+      this.receiver.releaseSlot(slot)
+      this.builtBySlot.delete(slot)
+      this.sceneSenders.delete(slot)
+      this.keptScenesBySlot.delete(slot)
+      this.post({ id: data.id, releasedSlot: slot })
+      return
+    }
     if (data.ask !== undefined) {
       let answer: unknown
       try {

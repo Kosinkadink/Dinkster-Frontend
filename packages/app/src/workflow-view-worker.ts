@@ -78,8 +78,11 @@ const same = <Input extends ViewInput>(
   a.input.schemas === b.input.schemas &&
   a.signature === b.signature;
 
+let nextViewWorkerId = 0;
+
 /** One running evaluation per view; obsolete evaluations are interrupted. */
 export class WorkflowViewWorker<Input extends ViewInput, Result> {
+  private readonly viewWorkerId = ++nextViewWorkerId;
   private worker: Worker | undefined;
   private workerReady = false;
   private sender = new WorkflowWorkerSender();
@@ -134,7 +137,8 @@ export class WorkflowViewWorker<Input extends ViewInput, Result> {
   }
 
   private threadSlotName(key: string): string {
-    return `${this.threadBinding!.kind}:${key}`;
+    // Split panes can read the same lineage concurrently, with different snapshots.
+    return `${this.threadBinding!.kind}:${this.viewWorkerId}:${key}`;
   }
 
   snapshot(
@@ -265,6 +269,18 @@ export class WorkflowViewWorker<Input extends ViewInput, Result> {
     }
     delete slot.runningThread;
     slot.running = undefined;
+  }
+
+  private releaseThreadSlot(slot: Slot<Input, Result>): void {
+    this.cancelThreadSlot(slot);
+    if (
+      slot.lineage !== undefined &&
+      this.threadBinding!.pool.hasThread(slot.lineage)
+    ) {
+      this.threadBinding!.pool
+        .threadFor(slot.lineage)
+        .releaseSlot(this.threadSlotName(slot.viewKey));
+    }
   }
 
   private releaseLineageSlots(lineage: string): void {
@@ -590,7 +606,7 @@ export class WorkflowViewWorker<Input extends ViewInput, Result> {
       this.activeLineageByViewKey.delete(key);
       for (const [slotKey, slot] of [...this.slots]) {
         if (slot.viewKey !== key) continue;
-        this.cancelThreadSlot(slot);
+        this.releaseThreadSlot(slot);
         slot.settle?.();
         slot.settle = undefined;
         this.slots.delete(slotKey);
@@ -650,7 +666,7 @@ export class WorkflowViewWorker<Input extends ViewInput, Result> {
       for (const unsubscribe of this.resetUnsubscribes.values()) unsubscribe();
       this.resetUnsubscribes.clear();
       for (const slot of this.slots.values()) {
-        this.cancelThreadSlot(slot);
+        this.releaseThreadSlot(slot);
         slot.settle?.();
       }
       this.slots.clear();

@@ -426,6 +426,10 @@ export class WorkflowThreadSender {
   private readonly sentSchemas = new Map<string, NodeSchema>()
   private initialized = false
 
+  releaseSlot(slot: string): void {
+    this.retainedInputs.delete(slot)
+  }
+
   send<Input extends WorkflowWorkerInput>(
     port: Pick<Worker, 'postMessage'>,
     id: number,
@@ -588,6 +592,10 @@ export class WorkflowThreadReceiver {
 
   activate(input: WorkflowWorkerInput): void {
     this.interfaces.activate(input.document, input.schemas)
+  }
+
+  releaseSlot(slot: string): void {
+    this.retainedInputs.delete(slot)
   }
 
   receive<Input extends WorkflowWorkerInput>(snapshot: WorkflowThreadSnapshot<Input>): Input {
