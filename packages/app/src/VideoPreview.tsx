@@ -6,6 +6,7 @@ import ChevronLeft from 'lucide-solid/icons/chevron-left'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
 import { ProductSlider } from '@dinkster/ui'
 import { VideoControls } from './VideoControls.js'
+import { createFrameSteps } from './frame-steps.js'
 import { createPreviewMenu, menuKey, type ShowAsset } from './PreviewMenu.js'
 import { useAppMessage } from './locale.js'
 import { DEFAULT_VIDEO_PREFERENCES, videoInspectionOf, type VideoInspection, type VideoNodePreview, type VideoPlaybackState, type VideoPreferences } from './video-preview.js'
@@ -46,7 +47,6 @@ export function VideoPreview(props: {
   let presentationRequest: number | undefined
   let focused = false
   let frameRequest: AbortController | undefined
-  let queuedSteps = 0
   let scrubTimer: ReturnType<typeof setTimeout> | undefined
   let queuedScrub: (() => void) | undefined
   let thumbsRequest: AbortController | undefined
@@ -117,6 +117,10 @@ export function VideoPreview(props: {
   const [rendered, setRendered] = createSignal<{ readonly width: number; readonly height: number }>()
   const total = () => boundedPreview() ? duration() : inspection()?.duration ?? duration()
   const lastFrame = () => inspection()?.frameCountKind === 'exact' ? (inspection()?.frameCount ?? Infinity) - 1 : Infinity
+  const steps = createFrameSteps((index) => Math.max(0, Math.min(index, lastFrame())), () => {
+    frameRequest?.abort()
+    frameRequest = undefined
+  }, (index) => void requestFrame(inspection()!, index))
   const approximateCount = () => !['exact', 'header', 'decoded'].includes(inspection()?.frameCountKind ?? '')
   // While stepping the time reads as the frame, counted from one: "frame 13 of 48".
   const frameReadout = (frame: number) => {
@@ -130,12 +134,12 @@ export function VideoPreview(props: {
   const localFps = () => inspection()?.canSelectFrame === true ? undefined : inspection()?.fps
   const frameAt = (time: number, fps: number) => Math.max(0, Math.min(Math.floor(time * fps + 1e-6), lastFrame()))
   const stepAvailable = () => canSelectFrame() || (localFps() !== undefined && !busy())
-  const canStep = () => stepAvailable() && !framePending()
   // The frame on show while stepping; otherwise the playback time decides the ends.
   const steppedFrame = () => inspecting() ? indexedFrame() ?? shownFrame() : undefined
-  const atFirstFrame = () => (steppedFrame() ?? (position() > 0 ? 1 : 0)) <= 0
+  const atFirstFrame = () => steps.atBoundary(-1) ?? (steppedFrame() ?? (position() > 0 ? 1 : 0)) <= 0
   // A frame from the engine is last only by an exact count; a time is last within one frame of the length.
   const atLastFrame = () => {
+    if (steps.target()) return steps.atBoundary(1)!
     const frame = steppedFrame()
     if (frame !== undefined && frame >= lastFrame()) return true
     if (indexedFrame() !== undefined) return false
@@ -226,14 +230,17 @@ export function VideoPreview(props: {
     setFrame(undefined)
     setIndexedFrame(undefined)
   }
-  const releaseFrame = (): void => {
+  const cancelFrame = (): void => {
     clearTimeout(scrubTimer)
     scrubTimer = undefined
     queuedScrub = undefined
-    queuedSteps = 0
+    steps.reset()
     frameRequest?.abort()
     frameRequest = undefined
     setFramePending(false)
+  }
+  const releaseFrame = (): void => {
+    cancelFrame()
     clearFrame()
   }
   const releaseThumbs = (): void => {
@@ -294,6 +301,7 @@ export function VideoPreview(props: {
   }
   const play = async (): Promise<void> => {
     if (unavailable()) return
+    if (steps.target()) cancelFrame()
     if (!onDemand() || (!edited() && video && !buffering())) return startPlayback()
     setPlaying(true)
     setBuffering(true)
@@ -391,7 +399,7 @@ export function VideoPreview(props: {
       if (resume) void play()
       else if (inspection() && (edited() || position() > 0)) {
         setFramePending(true)
-        void requestFrame(inspection()!, `${position()}s`, 0)
+        void requestFrame(inspection()!, `${position()}s`)
       }
     } else if (saved) loadVideo()
     const index = props.initialIndex ?? restoring?.index
@@ -429,7 +437,8 @@ export function VideoPreview(props: {
     }
     setInspecting(true)
     video?.pause()
-    queuedSteps = 0
+    if (steps.target()) cancelFrame()
+    steps.start(selector, delta)
     // Only a native seek can replace the still during a drag. Otherwise keep it until the next PNG arrives.
     if (video && !edited() && typeof selector === 'string' && !delta && video.readyState >= 2) {
       clearFrame()
@@ -451,15 +460,15 @@ export function VideoPreview(props: {
     if (typeof selector === 'string' && !delta) {
       // Native seeking tracks the drag. Aborting HTTP does not stop a decoder already running.
       clearTimeout(scrubTimer)
-      queuedScrub = () => { void requestFrame(source, selector, delta) }
+      queuedScrub = () => { void requestFrame(source, selector) }
       scrubTimer = setTimeout(() => {
         scrubTimer = undefined
         settle()
         flushScrub()
       }, 40)
-    } else void requestFrame(source, selector, delta)
+    } else void requestFrame(source, selector)
   }
-  const requestFrame = async (source: VideoInspection, selector: number | `${number}s`, delta: number): Promise<void> => {
+  const requestFrame = async (source: VideoInspection, selector: number | `${number}s`): Promise<void> => {
     queuedScrub = undefined
     const controller = new AbortController()
     frameRequest = controller
@@ -467,14 +476,12 @@ export function VideoPreview(props: {
     try {
       let result = await source.request('frame', { frame: selector, signal: controller.signal })
       if (obsolete()) return
-      // Coalesce extra presses against the decoded index, including during the opening read.
-      while ((delta || queuedSteps) && result.available && result.frameIndex !== undefined) {
-        const next = Math.max(0, Math.min(result.frameIndex + delta + queuedSteps, lastFrame()))
-        delta = queuedSteps = 0
-        if (next === result.frameIndex) break
-        selector = next
-        result = await source.request('frame', { frame: next, signal: controller.signal })
-        if (obsolete()) return
+      if (steps.target() && result.available && result.frameIndex !== undefined) {
+        selector = steps.resolve(result.frameIndex)
+        if (selector !== result.frameIndex) {
+          result = await source.request('frame', { frame: selector, signal: controller.signal })
+          if (obsolete()) return
+        }
       }
       if (!result.available || result.mime !== 'image/png' || result.frameIndex === undefined || result.frameTime === undefined) {
         setError('frame')
@@ -496,7 +503,7 @@ export function VideoPreview(props: {
     } finally {
       if (frameRequest === controller) {
         frameRequest = undefined
-        if (!queuedScrub) setFramePending(false)
+        if (!queuedScrub) { steps.reset(); setFramePending(false) }
         else flushScrub()
       }
     }
@@ -504,7 +511,7 @@ export function VideoPreview(props: {
   const step = (delta: number): void => {
     if (unavailable() || !stepAvailable()) return
     if (framePending()) {
-      queuedSteps += delta
+      steps.move(delta)
       setInspecting(true)
       pause()
       setBuffering(false)
@@ -768,12 +775,12 @@ export function VideoPreview(props: {
       <div class="video-preview-controls">
         <ProductSlider ariaLabel={message('videoPreview.position')} min={0} max={total()} step={0.01} repeatBoundaryInput
           value={position()} disabled={busy() || total() <= 0} onInput={(value) => seek(`${value}s`)} />
-        <VideoControls playing={playing()} disabled={!canPlay() || busy()}
+        <VideoControls playing={playing()} disabled={!canPlay() || busy()} target={steps.target()}
           time={inspecting() && shownFrame() !== undefined ? frameReadout(shownFrame()!) : `${formatMediaClock(position(), total())} / ${formatMediaClock(total(), total())}`}
           onPlayPause={() => { if (playing()) pause(); else void play() }}
           step={{
             timingKnown: inspection()?.canSelectFrame === true || inspection()?.fps !== undefined ? true : rendered() === undefined ? undefined : false,
-            ready: canStep(), previousDisabled: !stepAvailable() || atFirstFrame(), nextDisabled: !stepAvailable() || atLastFrame(), onStep: step,
+            previousDisabled: !stepAvailable() || atFirstFrame(), nextDisabled: !stepAvailable() || atLastFrame(), onStep: step,
           }}
           loop={preferences().loop} onLoop={() => changePreference('loop', !preferences().loop)}
           volume={muted() ? 0 : level()} unmutedVolume={level()} onVolumeInput={props.overview !== true ? changeVolume : undefined} />
