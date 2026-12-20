@@ -217,7 +217,7 @@ test('unavailable run actions explain the refusal without submitting a run', asy
     const reason = kind === 'circle' ? 'Some of these nodes are wired in a circle.' : 'Nothing selected can run.'
     await expect.poll(() => page.evaluate(() =>
       window.__dinksterTest!.renderer!.getToolboxLayout()?.buttons.some((entry) => entry.button.id === 'core.queueUpToHere'))).toBe(true)
-    const point = await page.evaluate(() => {
+    const runButton = () => page.evaluate(() => {
       const renderer = window.__dinksterTest!.renderer!
       const button = renderer.getToolboxLayout()!.buttons.find((entry) => entry.button.id === 'core.queueUpToHere')!
       const viewport = renderer.getViewport()
@@ -232,7 +232,8 @@ test('unavailable run actions explain the refusal without submitting a run', asy
       return { x: rect.left + button.x * viewport.scale + viewport.x + button.size * viewport.scale / 2,
         y: rect.top + button.y * viewport.scale + viewport.y + button.size * viewport.scale / 2, ink }
     })
-    expect(point.ink).toBeGreaterThan(0)
+    await expect.poll(async () => (await runButton()).ink).toBeGreaterThan(0)
+    const point = await runButton()
     await page.screenshot({ path: testInfo.outputPath(`${kind}-toolbox.png`) })
     await page.mouse.move(point.x, point.y)
     await expect(page.getByRole('tooltip')).toContainText('Run up to here')
