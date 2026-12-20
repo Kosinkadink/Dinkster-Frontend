@@ -105,6 +105,89 @@ async function install(
   return requests
 }
 
+for (const intent of ['play', 'pause', 'different value'] as const) test(`App preview retains only same-value intent across late output descriptors: ${intent}`, async ({ page }, testInfo) => {
+  await install(page)
+  if (intent === 'different value') await page.route(/\/api\/values\?.*nodeId=preview(?:&|$)/, (route) => {
+    if (new URL(route.request().url()).searchParams.has('rendition')) return route.fulfill({
+      contentType: 'video/mp4', body: mp4,
+      headers: { 'X-Dinkster-Rendition': 'preview', 'X-Dinkster-Fingerprint': 'different-video' },
+    })
+    return route.fulfill({ json: { available: true,
+      descriptor: { typeId: 'VIDEO', fingerprint: 'different-video', meta },
+      renditions: [{ kind: 'preview', mime: 'video/mp4' }],
+    } })
+  })
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    const video = { kind: 'concrete', name: 'VIDEO' } as const
+    app.registerSchemas([
+      { type: 'VideoSourceTest', displayName: 'Video source', category: 'test', source: 'v3',
+        body: [{ kind: 'output', id: 'video', type: video }] },
+      { type: 'VideoPassTest', displayName: 'Video preview', category: 'test', source: 'v3', isOutputNode: true,
+        body: [{ kind: 'input', id: 'video', type: video }, { kind: 'output', id: 'video', type: video, preview: true }] },
+    ])
+    await app.openDocument({
+      format: 'dinkster-workflow', formatVersion: 1, lineage: 'video-replacement', root: 'g0',
+      graphs: { g0: { id: 'g0', name: 'Video replacement', nodes: {
+        source: { id: 'source', type: 'VideoSourceTest', values: {} },
+        preview: { id: 'preview', type: 'VideoPassTest', values: {} },
+      }, links: { link: { id: 'link', from: { node: 'source', port: 'video' }, to: { node: 'preview', port: 'video' } } },
+      nets: {}, reroutes: {}, nextOrdinal: 3 } },
+      view: { graphs: { g0: { nodes: {} } } },
+      ext: { 'dinkster.exposedPreviews': [{ graphId: 'g0', nodeId: 'source' }, { graphId: 'g0', nodeId: 'preview' }] },
+    }, 'Video replacement')
+    const compiled = app.compileTab(app.activeTab()!)
+    if (!compiled?.ok) throw new Error(JSON.stringify(compiled?.diagnostics))
+    const ref = { connection: compiled.artifact.connection, prompt: 'video-replacement-run' as never }
+    app.store.register(ref, compiled.artifact, Date.now())
+    app.store.apply({ kind: 'started', execution: ref, timestamp: Date.now() })
+    app.store.apply({ kind: 'nodeStates', execution: ref, timestamp: Date.now(), nodes: {
+      source: { state: 'done', outputs: { video: { typeId: 'VIDEO' } } },
+    } })
+    app.store.apply({ kind: 'completed', execution: ref, timestamp: Date.now() })
+  })
+  await page.getByTestId('views-switcher').click()
+  await page.getByRole('menuitemradio', { name: 'App', exact: true }).click()
+  const controls = page.getByTestId('app-preview-row').filter({ hasText: 'Video preview' }).getByRole('group', { name: 'Video preview controls', exact: true })
+  const independent = page.getByTestId('app-preview-row').filter({ hasText: 'Video source' }).getByRole('group', { name: 'Video preview controls', exact: true })
+  const player = controls.locator('video')
+  await controls.getByRole('button', { name: 'Play video', exact: true }).click()
+  await expect(player).toHaveJSProperty('paused', false)
+  await expect(independent.locator('video')).toHaveJSProperty('paused', true)
+  const departing = await player.elementHandle()
+  if (intent === 'pause') await controls.getByRole('button', { name: 'Pause video', exact: true }).click()
+  const original = await player.getAttribute('src')
+  await page.evaluate(() => {
+    const app = window.__dinksterTest!.app
+    const execution = [...app.store.executions.get().values()].find((entry) => entry.ref.prompt === 'video-replacement-run')!
+    app.store.apply({ kind: 'nodeStates', execution: execution.ref, timestamp: Date.now(), nodes: {
+      preview: { state: 'done', outputs: { video: { typeId: 'VIDEO' } } },
+    } })
+  })
+  await expect(player).not.toHaveAttribute('src', original!)
+  await expect(player).toHaveJSProperty('paused', intent !== 'play')
+  await expect(controls.getByRole('button', { name: intent === 'play' ? 'Pause video' : 'Play video', exact: true })).toBeVisible()
+  expect(await departing!.evaluate((element) => (element as HTMLVideoElement).paused)).toBe(true)
+  const previousRun = await player.elementHandle()
+  const previousSource = await player.getAttribute('src')
+  await page.evaluate(() => {
+    const app = window.__dinksterTest!.app
+    const compiled = app.compileTab(app.activeTab()!)
+    if (!compiled?.ok) throw new Error(JSON.stringify(compiled?.diagnostics))
+    const execution = { connection: compiled.artifact.connection, prompt: 'video-replacement-next-run' as never }
+    app.store.register(execution, compiled.artifact, Date.now())
+    app.store.apply({ kind: 'started', execution, timestamp: Date.now() })
+    app.store.apply({ kind: 'nodeStates', execution, timestamp: Date.now(), nodes: {
+      preview: { state: 'done', outputs: { video: { typeId: 'VIDEO' } } },
+    } })
+    app.store.apply({ kind: 'completed', execution, timestamp: Date.now() })
+  })
+  await expect(player).not.toHaveAttribute('src', previousSource!)
+  await expect(player).toHaveJSProperty('paused', intent !== 'play')
+  expect(await previousRun!.evaluate((element) => (element as HTMLVideoElement).paused)).toBe(true)
+  await controls.screenshot({ path: testInfo.outputPath(`app-preview-${intent.replaceAll(' ', '-')}.png`) })
+})
+
 for (const appView of [false, true]) test(`VIDEO scrub, frames, outputs and persisted preferences in ${appView ? 'App View' : 'Canvas'}`, async ({ page }, testInfo) => {
   const errors: string[] = []
   page.on('pageerror', (error) => errors.push(error.message))

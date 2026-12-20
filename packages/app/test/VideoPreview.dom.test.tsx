@@ -205,7 +205,9 @@ it.each([
   await expect(transport.play()).rejects.toThrow(reason)
 })
 
-it('keeps each clip time, playback and sound settings when its player is recreated', async () => {
+it.each(['Pause video', 'native step', 'indexed step'])('keeps each clip time, playback and sound settings when its player is recreated (%s)', async (action) => {
+  vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:frame')
+  vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
   vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(async function (this: HTMLMediaElement) {
     Object.defineProperty(this, 'paused', { configurable: true, value: false })
     this.dispatchEvent(new Event('play'))
@@ -220,8 +222,20 @@ it('keeps each clip time, playback and sound settings when its player is recreat
   const [projection, setProjection] = createSignal(0)
   const root = document.createElement('div')
   document.body.append(root)
+  const inspection: VideoInspection = {
+    fps: 4, duration: 40, frameCount: 160, frameCountKind: 'exact', index: 0, count: 1,
+    canSelectFrame: action === 'indexed step',
+    request: async (_kind, options) => {
+      const index = typeof options?.frame === 'number' ? options.frame : 5
+      return { available: true, bytes: new ArrayBuffer(1), mime: 'image/png', fingerprint: 'frame', kind: 'frame',
+        frameIndex: index, frameTime: index / 4 }
+    },
+    select: async () => { throw new Error('No second video') },
+  }
   disposers.push(render(() => <Show when={visible()}>
-    <VideoPreview media={{ kind: 'video', src: `blob:${clip()}`, mime: 'video/mp4' }} playback={(projection(), memory.for(clip()))} />
+    <VideoPreview media={{ kind: 'video', src: `blob:${clip()}`, mime: 'video/mp4',
+      videoInspection: clip() === 'interim-asset' ? inspection : undefined } as VideoNodePreview}
+      playback={(projection(), memory.for(clip(), 'preview'))} />
   </Show>, root))
   const loaded = () => {
     const video = root.querySelector('video')!
@@ -274,6 +288,25 @@ it('keeps each clip time, playback and sound settings when its player is recreat
   expect(video.currentTime).toBe(23.75)
   expect(video.paused).toBe(false)
   expect(video.volume).toBeCloseTo(0.37)
+  setVisible(false)
+  setClip('interim-asset')
+  setVisible(true)
+  video = loaded()
+  expect(video.paused).toBe(true)
+  click('Play video')
+  video.currentTime = 1.25
+  video.dispatchEvent(new Event('timeupdate'))
+  click(action === 'Pause video' ? action : 'Next frame')
+  if (action !== 'Pause video') await vi.waitFor(() => expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toBe('frame 7 of 160'))
+  expect(video.paused).toBe(true)
+  setVisible(false)
+  setClip('first')
+  setVisible(true)
+  video = loaded()
+  expect(video.currentTime).toBe(23.75)
+  expect(video.paused).toBe(true)
+  click('Play video')
+  expect(video.paused).toBe(false)
   setVisible(false)
   setClip('second')
   setVisible(true)
