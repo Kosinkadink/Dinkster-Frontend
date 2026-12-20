@@ -160,8 +160,9 @@ export function createAssetPreview(entry: () => CollectionEntry, assetUrl: (dige
     const { owner, generation } = authority()
     const revision = generation()
     const url = family === 'model' || family === 'latent' || family === 'file' ? '' : assetUrl(item?.digest ?? '')
+    // File aliases can have different modification times for the same digest bytes.
     const key = JSON.stringify([activeProjectId(), revision, url, item?.digest ?? current.id,
-      family, item?.mediaType, item?.availability, item?.modifiedAt, item?.size])
+      family, item?.mediaType, item?.availability, item?.size])
     return { current, family, key, owner, revision }
   }, undefined, { equals: (before, after) => before.key === after.key && before.owner === after.owner })
   createEffect(() => {
