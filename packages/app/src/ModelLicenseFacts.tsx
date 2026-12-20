@@ -1,7 +1,6 @@
 import { Show } from 'solid-js'
 import ExternalLink from 'lucide-solid/icons/external-link'
-import Info from 'lucide-solid/icons/info'
-import { ProductButton, ProductFacts, ProductIconButton } from '@dinkster/ui'
+import { ProductActionInfo, ProductButton, ProductFacts } from '@dinkster/ui'
 import type { ModelLicenseDecision } from '@dinkster/client'
 import { useAppMessage } from './locale.js'
 
@@ -14,7 +13,7 @@ export function ModelLicenseFacts(props: { readonly decision: ModelLicenseDecisi
     } catch { return undefined }
   }
   return <div class="dinkster-stack">
-    <div class="dinkster-actions">{message(`modelLicenses.category.${props.decision.category}`)}<ProductIconButton icon={Info} label={message('modelLicenses.obligations')} /></div>
+    <div class="dinkster-actions">{message(`modelLicenses.category.${props.decision.category}`)}<ProductActionInfo description={message('modelLicenses.obligations')} /></div>
     <Show when={props.sourceDetails !== false}>
       <Show when={props.decision.source} fallback={<p>{message('modelLicenses.noSource')}</p>}>{(source) => <ProductFacts label={message('modelLicenses.title')} items={[
         { label: message('modelDownloads.from'), value: source().repo },

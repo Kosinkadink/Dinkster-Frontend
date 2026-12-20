@@ -17,12 +17,12 @@ import {
 } from 'solid-js'
 import ChevronLeft from 'lucide-solid/icons/chevron-left'
 import Copy from 'lucide-solid/icons/copy'
-import Info from 'lucide-solid/icons/info'
 import Plus from 'lucide-solid/icons/plus'
 import TriangleAlert from 'lucide-solid/icons/triangle-alert'
 import { ProductButton, ProductIcon, ProductTextInput } from './controls.js'
 import { ProductPointerChoice, ProductProgress } from './messages.js'
 import { ProductCopyButton } from './account.js'
+import { ProductActionInfo } from './problem-box.js'
 import { copyText } from './clipboard.js'
 import { ProductScrollbar } from './scroll.js'
 
@@ -629,9 +629,8 @@ export function ProductProjectFacts(props: {
                       {item.label}
                       <Show when={item.info}>
                         {(info) => (
-                          <span class="dinkster-project-fact-info" tabindex="0" role="img"
-                            aria-label={info()} data-tooltip-label={info()}>
-                            <ProductIcon icon={Info} />
+                          <span class="dinkster-project-fact-info">
+                            <ProductActionInfo description={info()} />
                           </span>
                         )}
                       </Show>
