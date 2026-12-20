@@ -5342,7 +5342,7 @@ describe('badge and toolbox paint on the live renderer', () => {
         layout: {
           ...base.layout, width: 360, height: 200, pins: [],
           rows: [{ kind: 'widget', inputId: 'text', valueKey: 'text', label: 'text',
-            y: 30, height: 150, inset: 10, rows: 1, type: typed('STRING'), viewId: 'core.text',
+            y: 30, height: 150, inset: 10, rows: 1, address: { port: 'text' }, type: typed('STRING'), viewId: 'core.text',
             spec: { widgetType: 'STRING', options: {} } }],
         },
       }
