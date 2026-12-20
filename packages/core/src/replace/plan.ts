@@ -31,6 +31,10 @@ import { planReplacementJoins } from "./join-plan.js";
 import { parseDinksterSchema } from "../schema/dinkster-wire.js";
 import type { Diagnostic } from "../diagnostics.js";
 import { canonicalJson, fnv1a64 } from "../compile/hash.js";
+import {
+  parseTypedLiteralWire,
+  typedLiteralWire,
+} from "../compile/dinkster-graph.js";
 import type {
   BoundaryBinding,
   DynamicPortState,
@@ -503,7 +507,11 @@ export const evaluatePredicate = (
     case "valuePresent":
       return storedSourceValue(s, p.input) !== undefined;
     case "valueEquals":
-      return deepEquals(storedSourceValue(s, p.input), p.value);
+      // TypeChoice selects a case by variant; mappings still copy its value.
+      return deepEquals(
+        s.node.dynamic?.[p.input]?.selected ?? storedSourceValue(s, p.input),
+        p.value,
+      );
     case "indexedInputUnconnected": {
       const raw = storedSourceValue(s, p.countInput);
       const count = raw === undefined ? p.defaultCount : raw;
@@ -2162,7 +2170,16 @@ function planReplacementForCase(
     sourceInput = mapping.input,
     copyController: boolean,
   ): void => {
-    const raw = storedSourceValue(state, sourceInput);
+    const spec = activeTargetInput(address);
+    const socketLiteral =
+      mapping.kind === "copy" &&
+      spec !== undefined &&
+      spec.widget === undefined &&
+      address.schema.selector?.input !== address.port;
+    // A TypeChoice pick describes the socket; it is not its literal value.
+    const raw = socketLiteral
+      ? state.node.values[sourceInput]
+      : storedSourceValue(state, sourceInput);
     const ctrl = copyController
       ? state.node.controllers?.[sourceInput]
       : undefined;
@@ -2178,6 +2195,37 @@ function planReplacementForCase(
       return; // nothing stored; target keeps its default
     }
     let out: Json = raw;
+    if (
+      socketLiteral &&
+      canonicalTypeIdOf(spec.type) === undefined &&
+      parseTypedLiteralWire(raw) === undefined
+    ) {
+      const sourceSpec =
+        sourceOutputSchema === undefined
+          ? undefined
+          : elabInputsOf(
+              elaborateInterface(
+                sourceOutputSchema,
+                node,
+                buildGraphConnectivity(def)(node.id),
+              ),
+            ).find((input) => valueKeyOf(input) === sourceInput)?.spec;
+      const sourceType =
+        sourceSpec === undefined
+          ? undefined
+          : canonicalTypeIdOf(sourceSpec.type);
+      if (sourceType === undefined) {
+        errors.push(
+          diag(
+            "error",
+            "replace.value.typeUnknown",
+            `replace: cannot preserve the runtime type of '${sourceInput}' on '${address.port}'`,
+          ),
+        );
+        return;
+      }
+      out = typedLiteralWire(sourceType, raw);
+    }
     if (mapping.kind === "value" && mapping.transform) {
       const t = mapping.transform;
       if (t.kind === "prefix") {
@@ -2383,21 +2431,12 @@ function planReplacementForCase(
         moveConnectionTo(address, mapping.input);
         break;
       case "copy":
-        if (holdsValue || rule.migration !== undefined)
-          copyValueTo(
-            address,
-            mapping,
-            mapping.input,
-            spec.widget?.controller !== undefined,
-          );
-        else if (state.node.values[mapping.input] !== undefined)
-          warnings.push(
-            diag(
-              "warning",
-              "replace.value.dropped",
-              `replace: stored value of '${mapping.input}' is lost - target input '${targetInput}' has no widget`,
-            ),
-          );
+        copyValueTo(
+          address,
+          mapping,
+          mapping.input,
+          spec.widget?.controller !== undefined,
+        );
         moveConnectionTo(address, mapping.input);
         break;
     }
@@ -2478,21 +2517,12 @@ function planReplacementForCase(
       } else if (mapping.kind === "link") {
         moveConnectionTo(address, source);
       } else {
-        if (spec.widget !== undefined || rule.migration !== undefined)
-          copyValueTo(
-            address,
-            mapping,
-            source,
-            spec.widget?.controller !== undefined,
-          );
-        else if (state.node.values[source] !== undefined)
-          warnings.push(
-            diag(
-              "warning",
-              "replace.value.dropped",
-              `replace: stored value of '${source}' is lost - target family input '${family.id}.${targetInput}' has no widget`,
-            ),
-          );
+        copyValueTo(
+          address,
+          mapping,
+          source,
+          spec.widget?.controller !== undefined,
+        );
         moveConnectionTo(address, source);
       }
     }

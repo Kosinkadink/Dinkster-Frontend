@@ -187,6 +187,29 @@ function withChoices(slotVariants: Readonly<Record<string, string>>): Replacemen
 
 describe('wire-28 dynamic replacement targets', () => {
 
+  it('matches a type choice variant while copying its literal input unchanged', () => {
+    const migration: ReplacementRule = { from: 'fixture.choice', cases: [{
+      to: 'fixture.integer', when: { kind: 'valueEquals', input: 'source', value: 'number' },
+      inputs: { amount: { kind: 'copy', input: 'source' } },
+    }] }
+    const schemas = parseDinksterNodes({ dinkster: { version: 'test', schemaWire: 2 }, nodes: {
+      'fixture.integer': { body: [{ kind: 'input', id: 'amount', type: concrete('INT') }], replacements: [migration] },
+    } }).schemas
+    const before: WorkflowDocument = { ...sourceDocument(), graphs: { g0: graph({ id: 'g0', nodes: {
+      old: { id: asNodeId('old'), type: 'fixture.choice', values: { source: 17 }, dynamic: { source: { selected: 'number' } } },
+    } }) } }
+    const resolve = (type: string) => schemas.get(type)
+    const planned = planReplacement(before, 'g0', 'old', migration, resolve)
+    expect(planned.plan, JSON.stringify(planned.diagnostics)).toBeDefined()
+    const store = new DocumentStore(before, coreCommandRegistry(), 200, undefined,
+      () => ({ kind: 'initial', schemaResolverFor: () => resolve }))
+    expect(store.dispatch({ command: 'node.replace', params: { plan: planned.plan! } as unknown as Json }).ok).toBe(true)
+    expect(store.doc.graphs.g0!.nodes.old).toMatchObject({ type: 'fixture.integer', values: { amount: 17 } })
+    expect(loadDocument(JSON.parse(JSON.stringify(store.doc))).document).toEqual(store.doc)
+    expect(store.undo()).toBe(true)
+    expect(store.doc).toEqual(before)
+  })
+
   it('migrates a new choice while retaining a declared historical selector', () => {
     const type = 'fixture.edit'
     const migration: ReplacementRule = { from: type, migration: { historicalInputs: ['operation', 'oldSize'] }, cases: [{
