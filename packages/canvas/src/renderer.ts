@@ -1296,7 +1296,8 @@ export class CanvasRenderer {
         else if (before.node.type !== node.node.type || !structuralEqual(before.node.dynamic, node.node.dynamic)) this.folds.delete(node.id)
         else if (before.layout !== node.layout && foldChanged(before.layout, node.layout)) {
           const active = this.folds.get(node.id)
-          const initial = active === undefined ? undefined : foldForPaint(active.from, active.to, now - active.started, active.initial)
+          const initial = active === undefined ? undefined : foldForPaint(active.from, active.to, now - active.started, active.initial,
+            (pin, layout) => this.foldPinVisible(node.id, pin, layout))
           this.folds.set(node.id, { from: initial?.layout ?? before.layout, to: node.layout, started: now,
             ...(initial === undefined ? {} : { initial }) })
         } else {
@@ -1376,6 +1377,21 @@ export class CanvasRenderer {
     const clip = fold?.rowClip.get(row)
     const placement = this.nodePresentationForPaint(nodeId)
     return { opacity: (fold?.rowOpacity.get(row) ?? 1) * placement.opacity, scale: placement.scale, ...(clip === undefined ? {} : { clip }) }
+  }
+
+  previewPresentationForPaint(node: SceneNode, body = true): { opacity: number; scale: number } {
+    const paint = this.nodePresentationForPaint(node.id)
+    const fold = this.foldPaint.get(node.id)
+    const region = node.layout.preview ?? node.layout.textOutput
+    const visible = !node.layout.minimized && region !== undefined && (!body || !region.folded && !('compact' in region && region.compact))
+    return { ...paint, opacity: paint.opacity * (fold?.regionOpacity.get(body ? 'body' : 'surface') ?? Number(visible)) }
+  }
+
+  private foldPinVisible(nodeId: string, pin: PinLayout, layout: NodeLayout): boolean {
+    if (!layout.minimized) return !pin.stacked && !pin.lineHidden
+    const key = `${nodeId}\u0000${pin.widgetTap ? pin.address.port : pin.portId}`
+    return pin.direction === 'out' ? this.connectedOutputPins.has(key) : this.connectedInputPins.has(key) ||
+      (!pin.lineHidden && pin.kept === undefined && this.overlay.dropTargets?.has(dropTargetKey(nodeId, pin.portId, pin.direction)) === true)
   }
 
   private overlay: OverlayState = {}
@@ -3412,8 +3428,9 @@ export class CanvasRenderer {
       if (this.paintTime - started >= productMotion.wireDelay + productMotion.wireDraw) this.wirePlacements.delete(id)
     }
     for (const [id, fold] of this.folds) {
-      if (this.paintTime - fold.started >= Math.max(productMotion.fold, productMotion.foldRowsDelay + productMotion.foldRows)) this.folds.delete(id)
-      else this.foldPaint.set(id, foldForPaint(fold.from, fold.to, this.paintTime - fold.started, fold.initial))
+      if (this.paintTime - fold.started >= productMotion.fold) this.folds.delete(id)
+      else this.foldPaint.set(id, foldForPaint(fold.from, fold.to, this.paintTime - fold.started, fold.initial,
+        (pin, layout) => this.foldPinVisible(id, pin, layout)))
     }
   }
 
@@ -5855,7 +5872,9 @@ export class CanvasRenderer {
         ctx.globalAlpha = rowAlpha
       }
       // Outlines first, outer boxes before the boxes inside them.
+      const boxesAlpha = ctx.globalAlpha
       for (const box of l.boxes ?? []) {
+        ctx.globalAlpha = boxesAlpha * (fold?.boxOpacity.get(box) ?? 1)
         const half = boxPaint.stroke / 2
         const x = node.x + box.x + half
         const y = node.y + box.y + half
@@ -5884,6 +5903,7 @@ export class CanvasRenderer {
         }
         ctx.stroke()
       }
+      ctx.globalAlpha = boxesAlpha
       const paintArrow = (cx: number, cy: number, open: boolean, color: string, sectionId?: string): void => {
         const arrow = boxPaint.arrow
         ctx.fillStyle = color
@@ -5900,7 +5920,9 @@ export class CanvasRenderer {
       }
       const linePaint = canvasPaintTokens.node.line
       for (const line of l.lines ?? []) {
-        if (line.folded || line.railInset === undefined) continue
+        const opacity = fold?.lineOpacity.get(line)
+        if ((opacity === undefined ? line.folded : opacity === 0) || line.railInset === undefined) continue
+        ctx.globalAlpha = boxesAlpha * (opacity ?? 1)
         const firstRow = l.rows[line.first]!
         const lastRow = l.rows[line.last]!
         const x = node.x + line.railInset
@@ -5929,6 +5951,7 @@ export class CanvasRenderer {
         ctx.lineTo(cx, bottom - linePaint.railLineBottom)
         ctx.stroke()
       }
+      ctx.globalAlpha = boxesAlpha
       /** A remove cross centered on `cy`, its right edge at `right`. */
       const paintCross = (right: number, cy: number): void => {
         const cross = boxPaint.cross
@@ -6271,6 +6294,9 @@ export class CanvasRenderer {
     const smallFont = `${Math.max(canvasPaintTokens.type.smallMinSize, t.fontSize - canvasPaintTokens.type.smallReduction)}px ${t.fontFamily}`
     const regionRadius = Math.max(canvasPaintTokens.preview.minRadius, t.cornerRadius - canvasPaintTokens.preview.radiusInset)
     const emptyMediaLabel = this.scenePending ? 'loading...' : 'no picture yet'
+    const regionAlpha = ctx.globalAlpha
+    ctx.save()
+    ctx.globalAlpha *= fold?.regionOpacity.get('surface') ?? 1
     if (preview !== undefined && l.preview !== undefined) {
       const rect = {
         x: node.x + l.preview.x,
@@ -6278,7 +6304,8 @@ export class CanvasRenderer {
         width: l.preview.width,
         height: l.preview.height,
       }
-      const panel = l.preview.compact === true ? undefined : splitPreviewRect(rect, t.previewCaptionHeight, preview.savedCaptionHeight)
+      const panel = l.preview.compact === true && (fold?.regionOpacity.get('body') ?? 0) === 0
+        ? undefined : splitPreviewRect(rect, t.previewCaptionHeight, preview.savedCaptionHeight)
       const folded = l.preview.folded === true
       const rowText = CanvasRenderer.valueRowText(preview, l, this.canvas, t)
       const statusLabel = (this.scenePending && preview.statusMessage === 'nothing yet' ? 'loading...' : preview.statusMessage) ?? (preview.status === undefined
@@ -6287,6 +6314,8 @@ export class CanvasRenderer {
           : preview.status === 'unavailable' ? 'unavailable' : 'loading...')
       if (panel !== undefined) {
         const mediaRect = panel.media
+        ctx.save()
+        ctx.globalAlpha = regionAlpha * (fold?.regionOpacity.get('body') ?? 1)
         ctx.fillStyle = t.colors.widgetBackground
         ctx.strokeStyle = t.colors.nodeBorder
         ctx.lineWidth = canvasPaintTokens.preview.stroke
@@ -6337,6 +6366,7 @@ export class CanvasRenderer {
           ctx.globalAlpha = alpha
         }
         // A ready video or audio player is DOM the host mounts over the media area.
+        ctx.restore()
       }
       if (contentDetail) {
         const detailParts = (panel !== undefined || folded) && preview.statusCaption === undefined
@@ -6414,8 +6444,9 @@ export class CanvasRenderer {
         : outputText.error === true
           ? t.colors.error
           : t.colors.companionValue
-      if (!folded) {
+      if (!folded || (fold?.regionOpacity.get('body') ?? 0) > 0) {
         ctx.save()
+        ctx.globalAlpha = regionAlpha * (fold?.regionOpacity.get('body') ?? 1)
         ctx.fillStyle = t.colors.widgetBackground
         ctx.strokeStyle = t.colors.nodeBorder
         ctx.lineWidth = canvasPaintTokens.preview.stroke
@@ -6490,6 +6521,7 @@ export class CanvasRenderer {
         height: l.preview.height,
       }, { label: 'Preview', arrow, detail: node.textPreview === true ? 'no text yet' : node.audioPreview === true ? 'no sound yet' : emptyMediaLabel, detailColor: t.colors.label, detailFont: smallFont, hovered: captionHovered })
     }
+    ctx.restore()
     if (previewEdgeShown(node) && contentDetail) {
       // The text box's bar, inside the node just above its bottom edge: it
       // sizes the open preview through the node's height.
@@ -6545,13 +6577,7 @@ export class CanvasRenderer {
       : undefined
     if (l.minimized) {
       const paintAggregate = (direction: 'in' | 'out'): void => {
-        const pins = l.pins.filter((pin) => {
-          if (pin.direction !== direction) return false
-          const key = `${node.id}\u0000${pin.widgetTap ? pin.address.port : pin.portId}`
-          if (direction === 'out') return this.connectedOutputPins.has(key)
-          return this.connectedInputPins.has(key) || (!pin.lineHidden && pin.kept === undefined &&
-            this.overlay.dropTargets?.has(dropTargetKey(node.id, pin.portId, direction)))
-        })
+        const pins = l.pins.filter((pin) => pin.direction === direction && this.foldPinVisible(node.id, pin, l))
         if (pins.length === 0) return
         const first = JSON.stringify(pins[0]!.type)
         const type = pins.every((pin) => JSON.stringify(pin.type) === first)
@@ -6578,8 +6604,11 @@ export class CanvasRenderer {
       ctx.globalAlpha = 1
       return
     }
+    const pinsAlpha = ctx.globalAlpha
     for (const pin of l.pins) {
-      if (pin.stacked === true || pin.lineHidden === true) continue
+      const opacity = fold?.pinOpacity.get(pin)
+      if (opacity === undefined ? pin.stacked === true || pin.lineHidden === true : opacity === 0) continue
+      ctx.globalAlpha = pinsAlpha * (opacity ?? 1)
       if (!contentDetail && l.rows.some((row) => row.kind === 'editorSpace' && pin.y >= row.y && pin.y < row.y + row.height)) continue
       const { x: px, y: py } = edgePinPoint(t, pin.direction, pin.direction === 'in' ? node.x : node.x + l.width, node.y + pin.y)
       const targetKey = dropTargetKey(node.id, pin.portId, pin.direction, pin.widgetTap === true)
@@ -6671,6 +6700,7 @@ export class CanvasRenderer {
       }
     }
 
+    ctx.globalAlpha = pinsAlpha
     if (contentDetail && node.virtual !== undefined) {
       const paint = canvasPaintTokens.virtualNote
       const bodyX = node.x + t.padX

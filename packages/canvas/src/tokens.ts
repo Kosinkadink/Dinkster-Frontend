@@ -12,8 +12,6 @@ export const canvasPaintTokens = {
   motion: {
     fast: productMotion.fast,
     fold: productMotion.fold,
-    foldRows: productMotion.foldRows,
-    foldRowsDelay: productMotion.foldRowsDelay,
     nodePlace: productMotion.nodePlace,
     nodeScale: productMotion.nodeScale,
     wireDelay: productMotion.wireDelay,
