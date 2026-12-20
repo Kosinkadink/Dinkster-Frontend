@@ -506,11 +506,11 @@ for (const width of [1280, 1440, 1920, 390]) {
   })
 }
 
-for (const width of [1280, 1440, 1920, 390]) {
+for (const width of [1280, 1440, 1920, 390, 320]) {
   test(`service card adopts the approved sign-in layout at ${width}px`, async ({
     page,
   }) => {
-    await page.setViewportSize({ width, height: width === 390 ? 568 : 640 })
+    await page.setViewportSize({ width, height: width <= 390 ? 568 : 640 })
     await open(page, {
       ...structuredClone(profile),
       screen: {
@@ -591,10 +591,20 @@ for (const width of [1280, 1440, 1920, 390]) {
           .width,
       )
     }
-    await page
-      .getByLabel('Password', { exact: true })
-      .fill('test-only-password')
-    await page.getByLabel('Password', { exact: true }).press('Enter')
+    const password = page.getByLabel('Password', { exact: true })
+    const forgot = page.getByRole('link', { name: 'Forgot password?' })
+    const label = (await card
+      .getByText('Password', { exact: true })
+      .boundingBox())!
+    const link = (await forgot.boundingBox())!
+    expect(link.y).toBeCloseTo(label.y, 0)
+    expect(link.x).toBeGreaterThan(label.x + label.width)
+    await page.getByLabel('Username or email').press('Tab')
+    await expect(password).toBeFocused()
+    await password.press('Tab')
+    await expect(forgot).toBeFocused()
+    await password.fill('test-only-password')
+    await password.press('Enter')
     await expect
       .poll(() =>
         page.evaluate(

@@ -7,6 +7,7 @@ import {
   ProductDisclosure,
   ProductFacts,
   ProductField,
+  ProductLink,
   ProductList,
   ProductListRow,
   ProductPage,
@@ -65,7 +66,12 @@ export function SiteGallery(props: {
           <ProductField label="Email">
             {(attributes) => <ProductTextInput {...attributes} type="email" />}
           </ProductField>
-          <ProductField label="Password">
+          <ProductField
+            label="Password"
+            controls={
+              <ProductLink href="#site-card">Forgot password?</ProductLink>
+            }
+          >
             {(attributes) => (
               <ProductTextInput {...attributes} type="password" />
             )}
