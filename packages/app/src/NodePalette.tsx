@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, on, Show, type JSX } from 'solid-js'
+import { createEffect, createMemo, createResource, createSignal, on, Show, type JSX } from 'solid-js'
 import { Portal } from 'solid-js/web'
 import Download from 'lucide-solid/icons/download'
 import PanelTop from 'lucide-solid/icons/panel-top'
@@ -13,7 +13,7 @@ import {
   hintsMatchPortFilters, isDeprecated, parseSearchFilters, typeProblemWords,
   createNodeSearch, schemaForEditorRole, schemaInputTypes, schemaMatchesLinkDrop,
   schemaMatchesPortFilters, schemaOutputTypes, semanticDesignTokens, parseAssetTypeId, parseListTypeId, parseStreamTypeId, typeExprFromTypeId, typeIdOwner, typeListOwners,
-  type Json, type NodeSchema, type PackBlueprintDescriptor, type SearchAction, type TypeExpr, type TypeDisplayNames, type WidgetRegistry,
+  type Json, type NodeData, type NodeSchema, type PackBlueprintDescriptor, type SearchAction, type TypeExpr, type TypeDisplayNames, type WidgetRegistry,
 } from '@dinkster/core'
 import { placeFloatingSurface } from '@dinkster/core/floating-surface'
 import {
@@ -49,6 +49,7 @@ export interface PaletteEntry {
   readonly pack?: string
   readonly kind: 'node' | 'subgraph' | 'blueprint' | 'utility'
   readonly schema?: NodeSchema
+  readonly preset?: { readonly target: string; readonly from: string }
   /** Wire capabilities for frontend utilities that have no node schema. */
   readonly acceptsAnyType?: boolean
   readonly givesAnyType?: boolean
@@ -151,6 +152,7 @@ export function NodePalette(props: {
   entries: () => PaletteEntry[]
   recentTypes: () => readonly string[]
   widgetRegistry: WidgetRegistry
+  presetPreview?: (entry: PaletteEntry) => Promise<NodeData | undefined>
   typeDisplayNames?: TypeDisplayNames | undefined
   catalogRecovery?: JSX.Element
   replacement?: {
@@ -194,7 +196,7 @@ export function NodePalette(props: {
   const matches = createMemo(() => {
     const filters = parseSearchFilters(query())
     const pool = entries().filter((entry) => {
-      if (props.replacement !== undefined && (entry.schema === undefined || entry.install !== undefined || entry.kind === 'utility' || entry.kind === 'blueprint')) return false
+      if (props.replacement !== undefined && (entry.schema === undefined || entry.preset !== undefined || entry.install !== undefined || entry.kind === 'utility' || entry.kind === 'blueprint')) return false
       const drop = props.anchor.linkDrop
       if (drop !== undefined && !paletteEntryMatchesLinkDrop(entry, drop)) return false
       const splice = props.anchor.splice
@@ -282,6 +284,11 @@ export function NodePalette(props: {
     return keys.includes(current() ?? '') ? current() : keys[0]
   }
   const selected = () => matches().find((entry) => `entry:${entry.type}` === selectedKey())
+  const [presetPreview] = createResource(
+    () => props.presetPreview !== undefined && selected()?.preset !== undefined ? selected() : undefined,
+    async (entry) => ({ type: entry.type, node: await props.presetPreview!(entry) }),
+  )
+  const previewNode = (entry: PaletteEntry) => presetPreview()?.type === entry.type ? presetPreview()?.node : undefined
   const announcement = () => {
     const rows = groups().flatMap((group) => group.rows)
     const index = rows.findIndex((item) => item.key === selectedKey())
@@ -492,7 +499,7 @@ export function NodePalette(props: {
               ...(entry().schema !== undefined && isDeprecated(entry().schema!) ? [message('palette.status.deprecated')] : []),
               ...(entry().schema?.experimental === true ? [message('palette.status.experimental')] : []),
             ]}
-            drawing={<Show when={palettePreviewSchema(entry(), props.typeDisplayNames)}>{(schema) => <SchemaPreview schema={schema()} widgets={props.widgetRegistry} typeDisplayNames={props.typeDisplayNames} maximize subgraph={entry().kind === 'subgraph' || entry().kind === 'blueprint'} />}</Show>} />
+            drawing={<Show when={entry().preset === undefined || previewNode(entry()) !== undefined}><Show when={palettePreviewSchema(entry(), props.typeDisplayNames)}>{(schema) => <SchemaPreview schema={schema()} node={previewNode(entry())} widgets={props.widgetRegistry} typeDisplayNames={props.typeDisplayNames} maximize subgraph={entry().kind === 'subgraph' || entry().kind === 'blueprint'} />}</Show></Show>} />
           <Show when={entry().schema?.hasDocs === true && props.onHelp !== undefined}>
             <ProductButton icon={CircleHelp} onClick={() => props.onHelp?.(entry())}>{message('nodeHelp.action.help')}</ProductButton>
           </Show>

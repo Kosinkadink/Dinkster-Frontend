@@ -140,6 +140,7 @@ export * from "./replace/repeat-topology.js";
 export * from "./replace/join.js";
 export * from "./replace/join-plan.js";
 export * from "./replace/plan.js";
+export * from "./replace/preset.js";
 export * from "./replace/registry.js";
 export * from "./replace/scan.js";
 export * from "./commands/replace-commands.js";

@@ -531,6 +531,8 @@ export interface CanvasBridge {
   ) => boolean;
   /** The blueprints node search lists, so Ctrl+K finds the same ones. */
   readonly blueprintEntries?: () => readonly PaletteEntry[];
+  readonly presetEntries?: () => readonly PaletteEntry[];
+  readonly presetPreview?: (entry: PaletteEntry) => Promise<NodeData | undefined>;
   /** Arms the placement ghost for the blueprint entry of that type, as node search does. */
   readonly armBlueprintPlacement?: (type: string, backendId: string) => boolean;
   readonly createEmptySubgraph?: (
