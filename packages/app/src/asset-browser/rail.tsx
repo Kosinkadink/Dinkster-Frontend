@@ -58,7 +58,10 @@ export function AssetSelectionArea(props: { readonly placement: 'inline' | 'rail
   const minimum = () => Math.min(PREVIEW_MIN_HEIGHT, maximum())
   // A window clamp never writes the saved preference.
   const height = () => Math.min(previewHeight(), maximum())
-  const resize = (value: number) => setPreviewHeight(Math.max(minimum(), Math.min(maximum(), Math.round(value))))
+  const resize = (value: number) => {
+    if (maximum() <= PREVIEW_MIN_HEIGHT) return
+    setPreviewHeight(Math.max(PREVIEW_MIN_HEIGHT, Math.min(maximum(), Math.round(value))))
+  }
   const save = () => {
     try { safeLocalStorage()?.setItem(PREVIEW_HEIGHT_KEY, String(previewHeight())) } catch { /* Keep the height for this session. */ }
   }
