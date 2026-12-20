@@ -9,10 +9,14 @@ declare global {
   }
 }
 
-// The scanning folders below keep the panel re-reading its places. An open
-// menu must still be open after the next read.
+// A folder change refreshes the reading without closing its open menu.
 const nextStorageRead = async (page: Page) => {
   const seen = await page.evaluate(() => window.storageReads ?? 0)
+  await page.evaluate(() => {
+    const backend = window.__dinksterTest!.app.backends.get().find((row) => row.protocol === 'dinkster')!
+    if (backend.protocol !== 'dinkster') throw new Error('Native backend missing')
+    backend.connection.ingest({ type: 'mounts_changed' })
+  })
   await expect.poll(() => page.evaluate(() => window.storageReads ?? 0)).toBeGreaterThan(seen)
 }
 
@@ -240,6 +244,7 @@ test('Storage shows engine file and byte reading progress on model folders and m
   await shared.getByRole('button', { name: 'Actions for shared', exact: true }).click()
   await expect(page.getByRole('menuitem', { name: 'Edit model folder', exact: true })).toBeVisible()
   const sharedBefore = await sharedRead()
+  await nextStorageRead(page)
   await expect.poll(sharedRead).toBeGreaterThan(sharedBefore)
   await expect(page.getByRole('menuitem', { name: 'Edit model folder', exact: true })).toBeVisible()
   await page.keyboard.press('Escape')
