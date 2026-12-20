@@ -18,7 +18,6 @@ import {
   ProductSegmented,
 } from "@dinkster/ui";
 import {
-  asPromptId,
   diag,
   documentIdentityOf,
   documentResolver,
@@ -67,7 +66,8 @@ import { useSignal } from "./solid-adapter.js";
 import { activateProblem } from "./ProblemsPanel.js";
 import { stoppedRepeats } from "./region-iteration.js";
 import { activeProjectId } from "./projects.js";
-import { appDiagnostic, useAppMessage } from "./locale.js";
+import { useAppMessage } from "./locale.js";
+import { storedRunSummary } from "./log-history.js";
 import {
   ChosenRun,
   RunDetails,
@@ -590,9 +590,12 @@ export function createRunsView(host: RunsViewHost) {
       appScopeRequest={appLogRequest}
       dropped={logsDropped}
       onClear={() => app.clearLogs()}
-      executions={() => {
-        executions();
-        return app.executionList();
+      executions={workflowExecutions}
+      historySource={() => {
+        const tab = activeTab();
+        if (!tab || tab.execution || tab.readOnlyDocument) return;
+        const { id, connection } = activeBackend();
+        return { id, connection, clientId: `${app.backendClientId}:${id}`, lineage: tab.store.doc.lineage };
       }}
       active={selectedRun}
       nodeTitle={runtimeNodeTitle}
@@ -711,33 +714,11 @@ export function createRunsView(host: RunsViewHost) {
           throw new Error("Stored run outputs are malformed");
         }
         const execution: ExecutionState = {
-          ref: { connection: backend.id, prompt: asPromptId(run.jobId) },
-          key: JSON.stringify([backend.id, run.clientId, run.jobId, runId]),
-          status: run.state === "failed" ? "error" : run.state,
+          ...storedRunSummary(backend.id, run),
           nodes: nodeStatesFromDinksterJob(job),
-          blockedNodes: {},
-          expandedNodes: {},
-          regions: {},
           outputs: (rawOutputs as ExecutionState["outputs"]) ?? {},
           artifacts: job.artifacts ?? [],
           artifactsHydrated: true,
-          previews: {},
-          activities: [],
-          logs: [],
-          logsDropped: 0,
-          errors:
-            run.error?.message === undefined
-              ? []
-              : [appDiagnostic("error", "runtime", "history.failed", "runs.outputs.failed", {}, { data: { detail: run.error.message } })],
-          jobRef: runId,
-          ...(run.sourceDocument === undefined
-            ? {}
-            : { sourceDocument: run.sourceDocument }),
-          ...(run.workflowName === undefined
-            ? {}
-            : { workflowName: run.workflowName }),
-          queuedAt: run.submittedAt * 1000,
-          endedAt: run.finishedAt * 1000,
         };
         const values = backend.connection.historyValues(run);
         setLoaded({ execution, values });

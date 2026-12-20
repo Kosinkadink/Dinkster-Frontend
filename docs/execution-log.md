@@ -65,6 +65,12 @@ sequence number, so a row is never shown twice. The journal retains operation
 boundaries, log-only diagnostics and warnings after a run finishes. Other
 info records expire at completion. Servers without a journal show live rows only.
 
+After a reload, opening Run checks the most recent 40 finished runs for
+this browser's project and backend. It matches the producing document's
+lineage, not the workflow name. Runs with missing or unreadable documents
+cannot be attributed. Selecting a run reads its retained journal and any
+recorded failure without restoring outputs or changing the live canvas.
+
 The store retains the latest 2000 log records per run in memory. When a run
 exceeds that, the oldest records are discarded and the panel shows a
 truncation notice with the exact discarded count. Individual messages are

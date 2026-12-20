@@ -486,24 +486,9 @@ export class ExecutionStore {
     // predecessor that reused this key.
     this.provisionallyLost.delete(key)
     this.put({
-      ref,
-      key,
+      ...emptyExecution(ref, now),
       artifact,
-      status: 'queued',
-      nodes: {},
-      blockedNodes: {},
-      expandedNodes: {},
-      regions: {},
-      outputs: {},
-      artifacts: [],
-      artifactsHydrated: false,
-      previews: {},
-      activities: [],
-      logs: [],
-      logsDropped: 0,
-      errors: [],
       ...identity,
-      queuedAt: now,
     })
     this.evictExecutionEntries(ref.connection)
   }
@@ -1175,24 +1160,7 @@ export class ExecutionStore {
     const key = executionKey(ref)
     const existing = this.map.get(key)
     if (existing) return existing
-    const created: ExecutionState = {
-      ref,
-      key,
-      status: 'queued',
-      nodes: {},
-      blockedNodes: {},
-      expandedNodes: {},
-      regions: {},
-      outputs: {},
-      artifacts: [],
-      artifactsHydrated: false,
-      previews: {},
-      activities: [],
-      logs: [],
-      logsDropped: 0,
-      errors: [],
-      queuedAt: now,
-    }
+    const created = emptyExecution(ref, now)
     this.map.set(key, created)
     return created
   }
@@ -1200,5 +1168,26 @@ export class ExecutionStore {
   private put(state: ExecutionState): void {
     this.map.set(state.key, state)
     this.executionsSignal.set(new Map(this.map))
+  }
+}
+
+export function emptyExecution(ref: ExecutionRef, queuedAt: number): ExecutionState {
+  return {
+    ref,
+    key: executionKey(ref),
+    status: 'queued',
+    nodes: {},
+    blockedNodes: {},
+    expandedNodes: {},
+    regions: {},
+    outputs: {},
+    artifacts: [],
+    artifactsHydrated: false,
+    previews: {},
+    activities: [],
+    logs: [],
+    logsDropped: 0,
+    errors: [],
+    queuedAt,
   }
 }

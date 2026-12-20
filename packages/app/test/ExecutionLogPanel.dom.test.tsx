@@ -2,7 +2,7 @@
 
 import { asConnectionId, asLineageId, asPromptId, diag, DinksterNormalizer, type CompileArtifact } from '@dinkster/core'
 import { registerCatalog, setLocale } from '@dinkster/core'
-import { ExecutionStore, type ExecutionState } from '@dinkster/client'
+import { DinksterConnection, ExecutionStore, type ExecutionState } from '@dinkster/client'
 import { render } from 'solid-js/web'
 import { createSignal } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -11,6 +11,38 @@ import { executionMessages } from '../src/execution-log.js'
 import { LogPanel } from '../src/LogPanel.js'
 
 describe('Log scope', () => {
+  it('recovers only the current project and workflow journal with an empty live store', async () => {
+    const id = asConnectionId('local')
+    const clientId = 'project-a:local'
+    const connection = new DinksterConnection({ id, clientId, baseUrl: '' })
+    const run = {
+      jobId: 'job', jobRef: 'saved', runId: 'saved', scope: 'local', clientId, workflowName: 'Portrait',
+      state: 'completed' as const, submittedAt: 1, finishedAt: 2, executed: 1, cached: 0, skipped: 0, priority: 0,
+      sourceDocument: 'original',
+    }
+    vi.spyOn(connection, 'listHistory').mockResolvedValue({ records: [
+      { ...run, jobRef: 'foreign', clientId: 'project-b:local', submittedAt: 5 },
+      { ...run, jobRef: 'other', sourceDocument: 'duplicate', submittedAt: 3 }, run,
+    ] })
+    vi.spyOn(connection, 'fetchAssetText').mockImplementation(async digest => JSON.stringify({ lineage: digest }))
+    vi.spyOn(connection, 'fetchRunJournal').mockImplementation(async jobRef => ({
+      latestSeq: 2, coalescedBelow: 0, records: [{ name: 'log', seq: 2, payload: {
+        type: 'node_event', event: 'log', jobId: 'job', jobRef, clientId, seq: 2,
+        data: { level: 'warning', message: `Warning from ${jobRef}`, ts: 1.5 },
+      } }],
+    }))
+    const [lineage, changeWorkflow] = createSignal('original')
+    const root = document.createElement('div')
+    document.body.append(root)
+    const dispose = render(() => <ExecutionLogPanel active={() => undefined} executions={() => []}
+      nodeTitle={(_entry, node) => node} historySource={() => ({ connection, id, clientId, lineage: lineage() })} />, root)
+    await vi.waitFor(() => expect(root.textContent).toContain('Warning from saved'))
+    changeWorkflow('duplicate')
+    expect(root.textContent).not.toContain('Warning from saved')
+    await vi.waitFor(() => expect(root.textContent).toContain('Warning from other'))
+    dispose()
+  })
+
   it('defaults to App without a run and switches to the requested run from a node badge', async () => {
     const [active, setActive] = createSignal<ExecutionState>()
     const [appRequest, setAppRequest] = createSignal<number>()

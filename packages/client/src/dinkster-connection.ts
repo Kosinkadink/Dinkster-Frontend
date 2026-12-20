@@ -1762,8 +1762,19 @@ export class DinksterConnection {
     runId: string,
     scope: string,
   ): Promise<void> {
+    await this.readRunLog(runId, scope, (wire) => this.emitRaw(wire, false),
+      this.runLogCursors.get(runId) ?? 0, (seq) => this.runLogCursors.set(runId, seq));
+  }
+
+  /** A history reader must neither publish live events nor advance the live cursor. */
+  async readRunLog(
+    runId: string,
+    scope: string,
+    receive: (wire: DinksterRawJson) => void,
+    after = 0,
+    advance?: (seq: number) => void,
+  ): Promise<void> {
     const principal = this.principalGeneration.get();
-    let after = this.runLogCursors.get(runId) ?? 0;
     for (let pages = 0; pages < RUN_JOURNAL_MAX_PAGES; pages++) {
       const page = await this.fetchRunJournal(runId, scope, after);
       if (principal !== this.principalGeneration.get() || page === undefined)
@@ -1772,12 +1783,12 @@ export class DinksterConnection {
         if (record.name !== "log") continue;
         const wire = record.payload;
         if (wire === undefined || typeof wire["type"] !== "string") continue;
-        this.emitRaw(wire as DinksterRawJson, false);
+        receive(wire as DinksterRawJson);
       }
       const tail = page.records[page.records.length - 1];
       if (tail !== undefined && tail.seq > after) {
         after = tail.seq;
-        this.runLogCursors.set(runId, after);
+        advance?.(after);
       }
       if (tail === undefined || after >= page.latestSeq) return;
     }

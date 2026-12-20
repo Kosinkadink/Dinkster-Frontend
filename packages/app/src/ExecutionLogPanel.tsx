@@ -20,6 +20,7 @@ import { ProductButton } from './ProductControls.js'
 import { ProductSelect, type ProductSelectOption } from './ProductSelect.js'
 import { ProductEmptyState } from './ProductSurfaces.js'
 import { RuntimeErrorHints } from './RuntimeErrorHints.js'
+import { createLogHistory, type LogHistorySource } from './log-history.js'
 
 export type ExecutionLogRowLevel = 'info' | 'warning' | 'error'
 
@@ -71,9 +72,10 @@ export function executionLogRows(execution: ExecutionState): readonly ExecutionL
   }))
   const diagnostics: ExecutionLogRow[] = execution.errors.map((diagnostic) => {
     const runtimeId = diagnostic.data?.['runtimeId']
+    const detail = diagnostic.data?.['detail']
     return {
       level: diagnostic.severity,
-      message: diagnostic.message,
+      message: diagnostic.code === 'history.failed' && typeof detail === 'string' ? detail : diagnostic.message,
       timestamp: execution.endedAt ?? execution.queuedAt,
       ...(typeof runtimeId === 'string' ? { runtimeNodeId: runtimeId } : {}),
       source: 'diagnostic' as const,
@@ -104,6 +106,7 @@ export function executionLogRows(execution: ExecutionState): readonly ExecutionL
 
 export interface ExecutionLogPanelProps {
   readonly scopeControl?: () => JSX.Element
+  readonly historySource?: () => LogHistorySource | undefined
   /** Selectable runs for the active workflow, as the queue rail lists them. */
   readonly executions: () => readonly ExecutionState[]
   /** The run the active tab currently shows; the default selection follows it. */
@@ -144,9 +147,19 @@ export function ExecutionLogPanel(props: ExecutionLogPanelProps) {
     setGroupFilter(undefined)
   })
 
-  const executions = createMemo(() => [...props.executions()].sort((a, b) => b.queuedAt - a.queuedAt))
-  const execution = (): ExecutionState | undefined =>
-    executions().find((entry) => entry.key === selectedKey()) ?? executions()[0]
+  const history = createLogHistory(() => props.historySource?.(), () => props.executions())
+  const executions = createMemo(() => [...history.executions()].sort((a, b) => b.queuedAt - a.queuedAt))
+  const selected = createMemo(() => executions().find((entry) => entry.key === selectedKey()) ?? executions()[0])
+  const journal = history.journalFor(selected)
+  const execution = createMemo(() => {
+    const entry = selected()
+    const replay = journal()?.value()
+    return entry && replay ? { ...entry, logs: replay.logs, logsDropped: replay.logsDropped } : entry
+  })
+  const emptyTitle = (fallback: string) => {
+    const page = selected() ? journal() : history.page()
+    return message(page?.pending() ? 'collection.state.loading' : page?.error() ? 'executionLog.historyError' : fallback)
+  }
 
   const rows = createMemo((): readonly ExecutionLogRow[] => {
     const entry = execution()
@@ -184,7 +197,7 @@ export function ExecutionLogPanel(props: ExecutionLogPanelProps) {
   // A pinned run that disappears (cleared history) falls back to following.
   createEffect(() => {
     const key = selectedKey()
-    if (key !== '' && !props.executions().some((entry) => entry.key === key)) setSelectedKey('')
+    if (key !== '' && !executions().some((entry) => entry.key === key)) setSelectedKey('')
   })
 
   // A badge's "Open in Execution log" targets the active run's node rows.
@@ -313,7 +326,7 @@ export function ExecutionLogPanel(props: ExecutionLogPanelProps) {
       >
         <Show
           when={execution() !== undefined}
-          fallback={<ProductEmptyState class="execution-log-empty" testId="execution-log-empty" title={message('executionLog.empty.noExecution')} />}
+          fallback={<ProductEmptyState class="execution-log-empty" testId="execution-log-empty" title={emptyTitle('executionLog.empty.noExecution')} />}
         >
           <Show when={(execution()?.logsDropped ?? 0) > 0}>
             <p class="execution-log-truncated" data-testid="execution-log-truncated" role="status">
@@ -322,7 +335,7 @@ export function ExecutionLogPanel(props: ExecutionLogPanelProps) {
           </Show>
           <Show
             when={visibleRows().length > 0}
-            fallback={<ProductEmptyState class="execution-log-empty" testId="execution-log-empty" title={message('executionLog.empty.noRecords')} />}
+            fallback={<ProductEmptyState class="execution-log-empty" testId="execution-log-empty" title={emptyTitle('executionLog.empty.noRecords')} />}
           >
             <Show when={logWindow().active}>
               <VirtualSpacer space={logWindow().topSpace} />

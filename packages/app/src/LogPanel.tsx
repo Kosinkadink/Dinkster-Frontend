@@ -40,7 +40,7 @@ export function LogPanel(props: ExecutionLogPanelProps & {
         <ActivityLog entries={props.entries} {...(props.dropped === undefined ? {} : { dropped: props.dropped })} controls={() => <Show when={scope() === 'app'}>{scopeControl()}</Show>} onClear={props.onClear} />
       </div>
       <div class="combined-log-feed" hidden={scope() !== 'run'}>
-        <ExecutionLogPanel {...props} scopeControl={() => <Show when={scope() === 'run'}>{scopeControl()}</Show>} />
+        <ExecutionLogPanel {...props} historySource={() => scope() === 'run' ? props.historySource?.() : undefined} scopeControl={() => <Show when={scope() === 'run'}>{scopeControl()}</Show>} />
       </div>
     </section>
   )
