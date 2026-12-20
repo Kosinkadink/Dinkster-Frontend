@@ -369,7 +369,7 @@ function Menu(props: {
     : props.triggerName
   return (
     <div
-      class={props.onActivate ? 'dinkster-menu-anchor'
+      class={props.onActivate ? 'dinkster-menu-anchor dinkster-context-menu'
         : props.windowAction ? 'dinkster-menu-anchor dinkster-window-action' : 'dinkster-menu-anchor'}
       data-context-menu={props.contextMenu && !props.onActivate || undefined}
       data-project={props.project ? '' : undefined}
