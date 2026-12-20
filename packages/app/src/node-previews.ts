@@ -133,6 +133,8 @@ function framePayloadId(payload: Blob | ArrayBuffer): number {
 export interface PreviewSource {
   /** Decoded input images use scoped digest identity; direct audio/video includes MIME and its owning URL. */
   readonly key: string
+  /** One decoded video's content identity, independent of its execution and candidate URLs. */
+  readonly playbackKey?: string | undefined
   /** Backend/URL-specific failure identity for sources that depend on an owning backend. */
   readonly failureKey?: string
   /** Exact runtime occurrence selected for a frame or recorded output. */
@@ -775,7 +777,7 @@ export function createPreviewLoader(deps: {
   const listShapes = new Map<string, { readonly count: number; readonly starts?: readonly number[] }>()
   const imageRefusals = new Map<string, AppFailure>()
   const peekTypes = new Map<string, string>()
-  const peekAttribution = new WeakMap<NodePreview, { readonly runtimeId: string; readonly outputId: string }>()
+  const peekAttribution = new WeakMap<NodePreview, { readonly runtimeId: string; readonly outputId: string; readonly playbackKey?: string }>()
   const requests = new Map<string, { readonly key: string; readonly controller: AbortController }>()
   const file3dResources = new WeakMap<NodePreview, () => void>()
   const failedInputs = new Map<string, {
@@ -1362,6 +1364,10 @@ export function createPreviewLoader(deps: {
           const preview = cache.get(key)
           return preview === undefined ? undefined : peekAttribution.get(preview)?.outputId
         },
+        get playbackKey() {
+          const preview = cache.get(key)
+          return preview === undefined ? undefined : peekAttribution.get(preview)?.playbackKey
+        },
         get imageBatch() { return imageBatches.get(baseKey) },
         get listCount() { return listShapes.get(baseKey)?.count },
         get listStarts() { return listShapes.get(baseKey)?.starts },
@@ -1509,7 +1515,12 @@ export function createPreviewLoader(deps: {
               width: videoInspection.width, height: videoInspection.height,
             }),
           }
-          peekAttribution.set(decoded, { runtimeId: result.node, outputId: result.output })
+          peekAttribution.set(decoded, { runtimeId: result.node, outputId: result.output,
+            // A list's indexes belong to its candidate order; only a single value can cross that change.
+            ...(videoInspection?.count !== 1 || result.video === undefined ? {} : {
+              playbackKey: `video:${JSON.stringify([exec.ref.connection, result.video.descriptor.fingerprint])}`,
+            }),
+          })
           return decoded
         },
       }

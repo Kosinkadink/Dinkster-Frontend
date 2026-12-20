@@ -46,6 +46,8 @@ export function coversVideoTimeline(actual: number, expected: number, fps: numbe
 export interface VideoPlaybackState {
   restorePicture?(key: string): VideoTransportPicture | undefined
   rememberPicture?(key: string, picture: VideoTransportPicture): void
+  /** Explicit Pause cancels older playback snapshots in the same mounted view. */
+  readonly intent?: { paused: boolean }
   current?: {
     readonly index: number
     readonly position: number
@@ -61,12 +63,23 @@ export class VideoPlaybackMemory {
   private readonly states = new Map<string, VideoPlaybackState>()
   private readonly pictures = new Map<string, VideoTransportPicture & { readonly image: HTMLCanvasElement }>()
   private pixels = 0
+  private readonly intents = new Map<string, { paused: boolean }>()
 
-  for(source: string): VideoPlaybackState {
+  for(source: string, scope?: string): VideoPlaybackState {
     let state = this.states.get(source)
     if (state === undefined) {
+      if (scope === undefined) state = {}
+      else {
+        let intent = this.intents.get(scope)
+        if (intent === undefined) {
+          intent = { paused: false }
+          this.intents.set(scope, intent)
+        }
+        state = { intent }
+      }
       const keyOf = (key: string) => JSON.stringify([source, key, state?.current?.index, state?.current?.position, state?.current?.frame])
       state = {
+        ...state,
         restorePicture: (key) => {
           const id = keyOf(key), picture = this.pictures.get(id)
           if (picture) { this.pictures.delete(id); this.pictures.set(id, picture) }
