@@ -2059,7 +2059,7 @@ describe('graph image reuse', () => {
         ;(zoomCanvas as { clientHeight: number }).clientHeight = 1080
         const zoomRenderer = new CanvasRenderer(zoomCanvas, defaultTokens)
         try {
-          zoomRenderer.setScene({ ...base, nodes: [node], links: [] })
+          zoomRenderer.setScene({ ...base, nodes: [node, { ...node, id: 'zoom-edge', x: 1600, y: 700 }], links: [] })
           zoomRenderer.setOverlay({ selection: new Set([node.id]) })
           zoomRenderer.setViewport({ x: 100, y: 100, scale: 1 })
           const beforeSingle = images.length
@@ -2078,6 +2078,14 @@ describe('graph image reuse', () => {
           expect(output.calls.some((call) => call.method === 'fillText')).toBe(false)
           expect(painted.calls.some((call) => call.method === 'fillText')).toBe(false)
           expect(zoomRenderer.getViewport()).toEqual({ x: 100, y: 100, scale: 1.25 })
+
+          zoomRenderer.setViewport({ x: 100, y: 100, scale: 1 }, { interactiveZoom: true })
+          painted.calls.length = 0
+          zoomRenderer.renderNow()
+          expect(painted.calls.some((call) => call.method === 'fillText')).toBe(false)
+          expect(images.length).toBe(beforeActiveZoom)
+          zoomRenderer.setViewport({ x: 100, y: 100, scale: 1.25 }, { interactiveZoom: true })
+          zoomRenderer.renderNow()
 
           vi.advanceTimersByTime(canvasPaintTokens.graphCache.scaleSettleMs + 10)
           zoomRenderer.renderNow()

@@ -3920,9 +3920,12 @@ export class CanvasRenderer {
       }
     }
 
-    // Retain only the visible working set, independent of total graph size or pan distance.
+    // Keep departed tiles during zoom reversals, bounded by the physical viewport
+    // and the 2x raster-scale limit rather than graph size or camera travel.
+    const limit = this.isScaleChanging()
+      ? 4 * (Math.ceil(pixelWidth * zoom / size) + 2) * (Math.ceil(pixelHeight * zoom / size) + 2) : used.size
     for (const [key, tile] of this.graphTiles) {
-      if (used.has(key)) continue
+      if (used.has(key) || this.graphTiles.size <= limit) continue
       tile?.close()
       this.graphTiles.delete(key)
       this.graphTileBins.delete(key)
