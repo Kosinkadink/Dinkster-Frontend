@@ -1,5 +1,43 @@
 import { expect, test } from '../../e2e/shared-class-test.js'
 
+test('the dirty dot and close icon share a pixel-aligned target in the tab row', async ({
+  page,
+}) => {
+  await page.goto('/#page-tabs')
+  await page.getByRole('textbox', { name: 'Board note' }).fill('Frame 43')
+  const tab = page
+    .locator('.tab')
+    .filter({ has: page.getByRole('tab', { name: 'Board, unsaved changes' }) })
+  const close = tab.getByRole('button', { name: 'Close Board', exact: true })
+  const dot = (await tab.locator('.tab-dirty').boundingBox())!
+  const button = (await close.boundingBox())!
+  const icon = (await close.locator('svg').boundingBox())!
+  const title = (await tab.locator('.tab-title').boundingBox())!
+  const plus = (await page
+    .getByRole('button', { name: 'New workflow', exact: true })
+    .boundingBox())!
+  expect(button.width).toBeGreaterThanOrEqual(32)
+  expect(button.height).toBeGreaterThanOrEqual(32)
+  expect(icon.x + icon.width / 2).toBe(dot.x + dot.width / 2)
+  expect(icon.y + icon.height / 2).toBe(dot.y + dot.height / 2)
+  expect(icon.y + icon.height / 2).toBe(title.y + title.height / 2)
+  expect(icon.y + icon.height / 2).toBe(plus.y + plus.height / 2)
+  expect(icon.x).toBe(Math.round(icon.x))
+  expect(icon.y).toBe(Math.round(icon.y))
+  await close.hover()
+  await expect(tab.locator('.tab-dirty')).toBeHidden()
+  await expect(close).toHaveCSS('opacity', '1')
+  expect(await close.boundingBox()).toEqual(button)
+  expect(await tab.locator('.tab-title').boundingBox()).toEqual(title)
+  await page.mouse.move(0, 0)
+  await page.getByRole('tab', { name: 'Board, unsaved changes' }).focus()
+  await page.keyboard.press('Tab')
+  await expect(close).toBeFocused()
+  await expect(close).toHaveCSS('outline-style', 'solid')
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('tab')).toHaveText(['Diner shot', 'Templates'])
+})
+
 test('pages open once, documents open again, and each keeps its data across selection', async ({
   page,
 }) => {
