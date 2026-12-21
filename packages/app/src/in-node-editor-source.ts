@@ -8,14 +8,14 @@ import {
   type Json,
   type OccurrencePlace,
 } from "@dinkster/core";
-import type { DinksterValuesClient, ValueQuery } from "@dinkster/client";
+import type { DinksterValuesClient, ValuePeekResult, ValueQuery } from "@dinkster/client";
 import { isCurveValue } from "@dinkster/widgets";
 import { viewInstancePath, type AppState, type Tab } from "./app-state.js";
 import { inspectMediaMetadata } from "./media-metadata.js";
 import { liveExactnessFor } from "./companion-display.js";
 import { editableRegions } from "./edited-regions.js";
 import type { MediaPictureSource } from "./InNodeMediaSpaces.js";
-import { coversVideoTimeline, videoTiming } from "./video-preview.js";
+import { coversVideoTimeline, videoTiming, type VideoInspection } from "./video-preview.js";
 
 /** An editor's input on one node, in the occurrence of its graph the node is drawn in. */
 export type EditorInputAddress = OccurrencePlace & {
@@ -217,6 +217,47 @@ export async function readEditorRegions(
   });
 }
 
+/** Decoded frame selectors do not require a browser-playable MP4. */
+export function editorVideoInspection(
+  { values, query, current }: ProducerValue,
+  peek: Extract<ValuePeekResult, { available: true }>,
+): VideoInspection {
+  const frameInfo = peek.renditions.find(
+    (entry) => entry.kind === "frame" && entry.parameters?.includes("frame") && entry.mime === "image/png",
+  );
+  return {
+    ...videoTiming(peek.descriptor.meta),
+    index: 0,
+    count: 1,
+    canSelectFrame: frameInfo !== undefined,
+    request: async (kind, options) => {
+      if (!current() || kind !== "frame" || frameInfo === undefined)
+        return {
+          available: false as const,
+          status: 406,
+          reason: "unadvertised-rendition",
+          error: "Incoming frame is unavailable",
+        };
+      const result = await values.rendition(query, "frame", {
+        ...options,
+        descriptor: peek.descriptor,
+        ...(frameInfo.version === undefined ? {} : { rendererVersion: frameInfo.version }),
+      });
+      if (!current() || (result.available && result.fingerprint !== peek.descriptor.fingerprint))
+        return {
+          available: false as const,
+          status: 409,
+          reason: "stale-value",
+          error: "Incoming frame is out of date",
+        };
+      return result;
+    },
+    select: async () => {
+      throw new Error("An editor has one incoming video");
+    },
+  };
+}
+
 /** A matching run's incoming pixels, not the editor node's cropped result. */
 export async function openEditorPicture(
   app: AppState,
@@ -240,13 +281,7 @@ export async function openEditorPicture(
   )
     return undefined;
   const video = peek.descriptor.typeId === "VIDEO";
-  const facts = video ? videoTiming(peek.descriptor.meta) : undefined;
-  const frameInfo = peek.renditions.find(
-    (entry) =>
-      entry.kind === "frame" &&
-      entry.parameters?.includes("frame") &&
-      entry.mime === "image/png",
-  );
+  const facts = video ? editorVideoInspection(source, peek) : undefined;
   const playable = peek.renditions.find(
     (entry) => entry.kind === "preview" && entry.mime === "video/mp4",
   );
@@ -297,43 +332,7 @@ export async function openEditorPicture(
           sourceFps: fps,
           duration,
           count: facts.frameCount,
-          inspection: {
-            ...facts,
-            index: 0,
-            count: 1,
-            canSelectFrame: frameInfo !== undefined,
-            request: async (kind, options) => {
-              if (!current() || kind !== "frame" || frameInfo === undefined)
-                return {
-                  available: false as const,
-                  status: 406,
-                  reason: "unadvertised-rendition",
-                  error: "Incoming frame is unavailable",
-                };
-              const result = await values.rendition(query, "frame", {
-                ...options,
-                descriptor: peek.descriptor,
-                ...(frameInfo.version === undefined
-                  ? {}
-                  : { rendererVersion: frameInfo.version }),
-              });
-              if (
-                !current() ||
-                (result.available &&
-                  result.fingerprint !== peek.descriptor.fingerprint)
-              )
-                return {
-                  available: false as const,
-                  status: 409,
-                  reason: "stale-value",
-                  error: "Incoming frame is out of date",
-                };
-              return result;
-            },
-            select: async () => {
-              throw new Error("An editor has one incoming video");
-            },
-          },
+          inspection: facts,
           media: {
             width,
             height,
