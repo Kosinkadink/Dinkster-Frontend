@@ -285,6 +285,7 @@ it("retires account caches and the event stream on verified identity changes, ne
   connection.onEvent((event) => events.push(event));
   const oldMessage = sockets.at(-1)!.onmessage!;
   const oldValues = connection.values();
+  const oldVideo = connection.assetTransport!;
   let finishNeeds!: (value: Response) => void;
   delayed = new Promise((resolve) => {
     finishNeeds = resolve;
@@ -299,6 +300,9 @@ it("retires account caches and the event stream on verified identity changes, ne
   status = { ...signedOut, signedIn: true, principalRevision: "verified-a" };
   await connection.api.identity.account();
   expect(requestSignal?.aborted).toBe(true);
+  await expect(oldVideo(connection.assetUrl("movie"))).rejects.toMatchObject({
+    name: "AbortError",
+  });
   finishNeeds(jsonResponse(200, { packs: [], extra: [], unknown: [] }));
   await needsRefused;
   expect(await connection.projectNeeds("default")).toEqual({

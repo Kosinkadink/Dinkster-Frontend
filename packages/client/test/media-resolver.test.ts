@@ -10,7 +10,7 @@ import {
 import { subscribeRequestFailures } from '../src/request-failure.js'
 
 describe('MediaResolver', () => {
-  it('streams only proven native ranges and owns one complete blob for authenticated or non-range video', async () => {
+  it('uses a complete blob without a credential bridge or native range support', async () => {
     const url = 'https://engine/api/assets/saved?scope=local'
     const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
     const create = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:video')
@@ -44,6 +44,45 @@ describe('MediaResolver', () => {
     } finally { vi.restoreAllMocks() }
   })
 
+  it('authorizes each native seek and retires the handle when access is revoked', async () => {
+    const origin = 'https://editor.test'
+    const url = 'https://engine.test/api/assets/movie/video?scope=local'
+    const controller = { scriptURL: `${origin}/video-worker.js` }
+    const workers = Object.assign(new EventTarget(), { controller })
+    vi.stubGlobal('location', { origin })
+    vi.stubGlobal('navigator', { serviceWorker: workers })
+    const abort = new AbortController()
+    const fetchFn = vi.fn(async (_url: string, _init?: RequestInit) => new Response(null, { status: 403 }))
+    fetchFn.mockResolvedValueOnce(new Response('xyz', { status: 206, headers: { 'Content-Range': 'bytes 7-9/10' } }))
+    try {
+      const source = await resolveVideoSource(url, 'video/mp4', { fetchFn, signal: abort.signal })
+      expect(new URL(source.src).origin).toBe(origin)
+      expect(source.src).not.toContain('movie')
+      expect(fetchFn).not.toHaveBeenCalled()
+      const seek = () => new Promise<Response | null>((resolve) => {
+        const { port1, port2 } = new MessageChannel()
+        port1.onmessage = ({ data }) => {
+          port1.close()
+          resolve(data && new Response(data.body, data))
+        }
+        workers.dispatchEvent(Object.assign(new Event('message'), {
+          source: controller, data: { video: source.src, range: 'bytes=7-' }, ports: [port2],
+        }))
+      })
+      const partial = await seek()
+      expect(partial?.status).toBe(206)
+      expect(partial?.headers.get('Content-Range')).toBe('bytes 7-9/10')
+      expect(await partial?.text()).toBe('xyz')
+      expect(fetchFn).toHaveBeenCalledWith(url, expect.objectContaining({
+        redirect: 'error', cache: 'no-store', headers: { range: 'bytes=7-' },
+      }))
+      expect(await seek()).toBeNull()
+      expect(fetchFn.mock.calls[0]?.[1]?.signal?.aborted).toBe(true)
+      expect(await seek()).toBeNull()
+      expect(fetchFn).toHaveBeenCalledTimes(2)
+    } finally { abort.abort(); vi.unstubAllGlobals() }
+  })
+
   it('plays a completed fragmented MP4 incrementally', async () => {
     let ended!: (reason?: EndOfStreamError) => void
     let sourceBufferCodec: string | undefined
@@ -62,11 +101,12 @@ describe('MediaResolver', () => {
     vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:fragmented')
     const fetchFn = vi.fn(async (_url: string, init?: RequestInit) => {
       expect(new Headers(init?.headers).get('Accept')).toBe('video/mp4;profile=fragmented')
+      expect(new Headers(init?.headers).get('Range')).toBe('bytes=0-')
       return new Response(new ReadableStream<Uint8Array>({ start(controller) {
         controller.enqueue(new Uint8Array([0, 0, 0, 8, 0x66, 0x74, 0x79, 0x70]))
         controller.enqueue(new Uint8Array([0, 0, 0, 0x14, 0x6d, 0x6f, 0x6f, 0x76, 0x61, 0x76, 0x63, 0x43, 1, 0x64, 0, 0x28, 0x6d, 0x70, 0x34, 0x61, 0x00]))
         controller.enqueue(new Uint8Array([0, 0, 0, 8, 0x66, 0x72, 0x65, 0x65])); controller.close()
-      } }), { headers: { 'Content-Type': 'video/mp4;profile=fragmented' } })
+      } }), { status: 206, headers: { 'Content-Type': 'video/mp4;profile=fragmented', 'Content-Range': 'bytes 0-36/37' } })
     })
     try {
       const progress = vi.fn()

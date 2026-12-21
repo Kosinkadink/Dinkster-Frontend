@@ -16,6 +16,7 @@ import type { FetchLike } from '../connection-contract.js'
 interface AssetReadOptions {
   readonly signal?: AbortSignal
   readonly cache?: RequestCache
+  readonly redirect?: RequestRedirect
   readonly head?: true
   readonly headers?: Readonly<Record<string, string>>
   readonly ignoreFailure?: true
@@ -135,6 +136,7 @@ export function requestAssetUrl(
     ...(init?.headers === undefined ? {} : { headers }),
     ...(init?.signal == null ? {} : { signal: init.signal }),
     ...(init?.cache === undefined ? {} : { cache: init.cache }),
+    ...(init?.redirect === undefined ? {} : { redirect: init.redirect }),
     expectedStatuses: init?.expectedStatuses ?? [],
     ...(init?.method === 'HEAD' ? { head: true } : {}),
   })

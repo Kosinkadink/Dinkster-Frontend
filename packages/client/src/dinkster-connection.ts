@@ -2683,9 +2683,11 @@ export class DinksterConnection {
   get assetTransport(): FetchLike | undefined {
     if (this.usesSharedTransport) return undefined;
     const prefix = this.assetUrl("");
+    const principal = this.principalRequests.signal;
     return async (url, init) => {
       if (!url.startsWith(prefix)) throw new Error("Unexpected asset origin");
-      return this.fetchFn(url, init);
+      principal.throwIfAborted();
+      return this.fetchFn(url, { ...init, redirect: "error" });
     };
   }
 
