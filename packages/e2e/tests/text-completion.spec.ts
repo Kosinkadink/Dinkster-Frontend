@@ -194,6 +194,116 @@ test.beforeEach(async ({ page }) => {
   expect(diagnostics).toEqual([])
 })
 
+test('only the active multiline editor takes the wheel from canvas navigation', async ({ page }, info) => {
+  await declareCompletions(page, [])
+  const value = Array.from({ length: 40 }, (_, index) => `Long prompt line ${index + 1}: a quiet forest in the morning light.`).join('\n')
+  await page.evaluate((value) => {
+    const app = window.__dinksterTest!.app
+    app.settings.set('canvas.smoothWheelZoom', false)
+    const tab = app.activeTab()!
+    tab.store.dispatch({ command: 'node.setValue', params: { graphId: 'g0', nodeId: 'clip', inputId: 'text', value } })
+  }, value)
+  await page.waitForFunction((value) => window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.id === 'clip')?.node.values.text === value, value)
+  const viewport = () => page.evaluate(() => window.__dinksterTest!.renderer!.getViewport())
+  const textTop = () => page.evaluate(() => (window.__dinksterTest!.renderer! as unknown as {
+    textBoxScroll(node: string, key: string): { top: number }
+  }).textBoxScroll('clip', 'text').top)
+  const field = page.getByTestId('widget-editor').locator('textarea')
+  for (const mode of ['zoom', 'pan'] as const) {
+    await page.evaluate((mode) => window.__dinksterTest!.app.settings.set('canvas.scrollBehavior', mode), mode)
+    await placeNode(page, false)
+    await page.evaluate(() => {
+      const renderer = window.__dinksterTest!.renderer!
+      const view = renderer.getViewport()
+      renderer.setViewport({ ...view, y: view.y + 160 })
+    })
+    const navigate = async (state: string) => {
+      const point = await textRow(page)
+      const before = await viewport()
+      const top = await textTop()
+      await page.mouse.move(point.x, point.y)
+      await page.mouse.wheel(0, 60)
+      await expect.poll(viewport).not.toEqual(before)
+      const after = await viewport()
+      if (mode === 'zoom') expect(after.scale).toBeLessThan(before.scale)
+      else expect(after).toEqual({ ...before, y: before.y - 60 })
+      expect(await textTop()).toBe(top)
+      await page.screenshot({ path: info.outputPath(`${mode}-${state}.png`) })
+    }
+    await navigate('before-focus')
+    let point = await textRow(page)
+    await page.mouse.click(point.x, point.y)
+    await expect(field).toBeFocused()
+    await field.press('Control+Home')
+    const editingView = await viewport()
+    expect(await field.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true)
+    await page.mouse.wheel(0, 80)
+    await expect.poll(() => field.evaluate((el) => el.scrollTop)).toBeGreaterThan(0)
+    expect(await viewport()).toEqual(editingView)
+    await page.screenshot({ path: info.outputPath(`${mode}-editing.png`) })
+    // Keyboard editing and caret navigation still belong to the focused field.
+    await field.press('Control+End')
+    await field.press('x')
+    await expect(field).toHaveValue(`${value}x`)
+    await field.press('Backspace')
+    await page.getByTestId('graph-canvas').focus()
+    await expect(field).toHaveCount(0)
+    await navigate('after-blur')
+    point = await textRow(page)
+    await page.mouse.click(point.x, point.y)
+    await expect(field).toBeFocused()
+    await expect(field).toHaveValue(value)
+    await field.press('Escape')
+    await expect(field).toHaveCount(0)
+    await navigate('after-escape')
+  }
+  await placeNode(page, false)
+  const point = await textRow(page)
+  await page.mouse.click(point.x, point.y)
+  await expect(field).toBeFocused()
+  await field.press('Control+Home')
+  await expect.poll(() => field.evaluate((el) => el.scrollTop < el.clientHeight)).toBe(true)
+  await page.getByTestId('graph-canvas').focus()
+  await expect(field).toHaveCount(0)
+  const edge = await page.evaluate(() => {
+    const node = window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.id === 'clip')!
+    const row = node.layout.rows.find((row) => row.kind === 'widget' && row.inputId === 'text')!
+    return { right: node.layout.width / 2 - row.inset!, height: row.height }
+  })
+  const beforeDrag = await viewport()
+  const top = await textTop()
+  await page.mouse.move(point.x + edge.right - 4, point.y - 5)
+  await page.mouse.down()
+  await page.mouse.move(point.x + edge.right - 4, point.y + edge.height, { steps: 4 })
+  await page.mouse.up()
+  await expect(field).toHaveCount(0)
+  expect(await textTop()).toBeGreaterThan(top)
+  expect(await viewport()).toEqual(beforeDrag)
+  await page.screenshot({ path: info.outputPath('scrollbar-without-focus.png') })
+  // Trackpad pinch uses the Ctrl+wheel path even when ordinary scrolling pans.
+  await page.mouse.move(point.x, point.y)
+  await page.keyboard.down('Control')
+  await page.mouse.wheel(0, -60)
+  await page.keyboard.up('Control')
+  await expect.poll(async () => (await viewport()).scale).toBeGreaterThan(beforeDrag.scale)
+  for (const button of ['middle', 'left'] as const) {
+    const point = await textRow(page)
+    const before = await viewport()
+    await page.getByTestId('graph-canvas').focus()
+    if (button === 'left') await page.keyboard.down('Space')
+    await page.mouse.move(point.x, point.y)
+    await page.mouse.down({ button })
+    await page.mouse.move(point.x + 31, point.y + 17, { steps: 3 })
+    await page.mouse.up({ button })
+    if (button === 'left') await page.keyboard.up('Space')
+    const after = await viewport()
+    expect(after.x).toBeCloseTo(before.x + 31, 10)
+    expect(after.y).toBeCloseTo(before.y + 17, 10)
+    expect(after.scale).toBe(before.scale)
+    await expect(field).toHaveCount(0)
+  }
+})
+
 test('ordinary Text uses a compact editor and switches views only from its context menu', async ({ page }) => {
   await expect.poll(() => page.evaluate(() => {
     const test = window.__dinksterTest!

@@ -7227,13 +7227,6 @@ export class InteractionController {
     if (this.gesture.kind !== 'idle' && this.activePointerType === 'mouse' && e.buttons === 0)
       this.recoverMissedRelease('wheel-buttons0')
     const { sx, sy } = this.toScreen(e)
-    const w = this.renderer.toWorld(sx, sy)
-    if (!e.ctrlKey && e.deltaY !== 0 && this.gesture.kind === 'idle' && this.renderer.hasTextScrollAt(w.x, w.y)) {
-      const scene = this.renderer.getScene()
-      const hit = hitTest(scene, w.x, w.y, this.hitOptions({ pinRevealed: this.pinRevealed(scene) }))
-      const scroll = hit.kind === 'widget' && hit.row.viewId === 'core.text' && this.renderer.textBoxScroll(hit.node.id, hit.row.valueKey)
-      if (scroll && scroll.contains(w.x, w.y)) return scroll.wheel(e, this.renderer.getDesignTokens(), this.renderer.getViewport().scale)
-    }
     const mode = this.host.wheelNavigationMode?.() ?? 'zoom'
     const input = {
       screenX: sx,

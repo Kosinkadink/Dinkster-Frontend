@@ -78,7 +78,6 @@ function interactionHarness(
     getNodeBadgeLayout: (node: SceneNode) => layoutNodeBadges(node, badges[node.id] ?? [], { tokens: defaultTokens }),
     getLensCapabilities: () => lensCapabilities,
     getDesignTokens: () => defaultTokens,
-    hasTextScrollAt: () => false,
     textBoxScroll: () => undefined,
     widgetRowStepperZone: () => defaultTokens.rowGeometry.stepperZone,
     widgetContentWidth: (node: SceneNode, row: Extract<LayoutRow, { kind: 'widget' }>) =>
