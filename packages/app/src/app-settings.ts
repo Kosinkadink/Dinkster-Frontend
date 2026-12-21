@@ -223,6 +223,14 @@ export function registerAppSettings(settings: SettingsRegistry): void {
     defaultValue: false,
   });
   settings.register({
+    id: "features.wireViewers.enabled",
+    get name() {
+      return t("settings.features.wireViewers");
+    },
+    type: "boolean",
+    defaultValue: false,
+  });
+  settings.register({
     id: "tooltips.delayMs",
     get name() {
       return t("settings.tooltips.delayMs");

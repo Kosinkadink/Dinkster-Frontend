@@ -71,6 +71,7 @@ const BACKEND_SERIAL_SPECS = [
   "recording-3d-editors-live.spec.ts",
   "painter-live.spec.ts",
   "image-compare-live.spec.ts",
+  "wire-viewer-prototype.spec.ts",
   "camera-angle-live.spec.ts",
   "save-target-live.spec.ts",
   "video-frame-stepping-live.spec.ts",
