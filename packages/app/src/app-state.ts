@@ -3715,18 +3715,14 @@ export class AppState {
           // emit them; refreshForEpoch exists only for the native protocol.
           switch (e.kind) {
             case "schemaChanged":
-              this.log(
-                "info",
-                label,
-                `schema surface changed (epoch ${e.epoch})`,
-              );
+              console.debug(label, `schema surface changed (epoch ${e.epoch})`);
               invalidateOnSchemaChanged(connection, e.epoch);
               refreshForEpoch?.(e.epoch);
               return;
             case "compositionProgress":
               compositionSettled = false;
-              this.log(
-                "info",
+              lookups.setCatalogPending(true);
+              console.debug(
                 label,
                 `composing packs ${e.done}/${e.total}${e.phase ? ` (${e.phase})` : ""}`,
               );
@@ -3757,8 +3753,7 @@ export class AppState {
             }
             case "packFailed":
               compositionRequest += 1;
-              this.log(
-                "warn",
+              console.debug(
                 label,
                 `pack "${e.pack}" failed to load: ${e.error}`,
               );
@@ -3828,6 +3823,14 @@ export class AppState {
           this.backendsTick.update((v) => v + 1),
         ),
         base.supervisor.subscribe((status) => {
+          if (
+            !compositionSettled &&
+            (status?.state === "starting" || status?.progress !== undefined)
+          ) {
+            lookups.setCatalogPending(true);
+            if (base.schemaState.get().status === "ready")
+              base.schemaState.set({ status: "waiting" });
+          }
           if (
             status?.state === "failed" &&
             status.detail &&
@@ -4037,6 +4040,11 @@ export class AppState {
             publishedExtraSchemasRevision = this.extraSchemasRevision;
             registry.set(this.cachedPackLocaleOverlay(layered) ?? layered);
             base.invalidateRemoteChoices();
+            if (
+              !isComposing() &&
+              (fresh.epoch === undefined || fresh.epoch >= targetEpoch)
+            )
+              lookups.setCatalogPending(false);
             this.refreshWorkerCatalog(nativeBackend, layered);
             void this.refreshPackLocaleOverlay(nativeBackend, fresh);
             requestCurrentDiagnostics(gen);
@@ -4054,7 +4062,7 @@ export class AppState {
               fresh.epoch >= targetEpoch ||
               targetEpoch === goal
             ) {
-              base.schemaState.set({ status: "ready" });
+              base.schemaState.set({ status: isComposing() ? "waiting" : "ready" });
               void this.projectNeeds.checkProjectNeeds(
                 nativeBackend,
                 undefined,
@@ -4137,18 +4145,26 @@ export class AppState {
         return refreshing;
       };
       const refreshForEpoch = (epoch: number): void => {
+        // Intermediate epochs describe a partial surface. Completion carries
+        // the final epoch, including when every attempted pack failed.
+        if (isComposing()) return;
+        const heldEpoch = registry.get()?.epoch ?? 0;
+        if (freshGen >= staleGen && heldEpoch >= epoch) {
+          if (heldEpoch >= targetEpoch) {
+            lookups.setCatalogPending(false);
+            if (base.schemaState.get().status === "waiting" && registry.get())
+              base.schemaState.set({ status: "ready" });
+          }
+          return;
+        }
         // The ping itself retires choice authority. Do not wait for schema
         // refetch success: a failed refetch must not leave old choices live.
+        lookups.setCatalogPending(true);
         if (epoch > targetEpoch) {
           base.invalidateRemoteChoices();
           this.invalidateWorkerCatalog(nativeBackend);
         }
         targetEpoch = Math.max(targetEpoch, epoch);
-        // Intermediate pack epochs cannot answer a catalog read. The completion
-        // event carries the final epoch; keep the last complete surface until then.
-        if (isComposing()) return;
-        if (freshGen >= staleGen && (registry.get()?.epoch ?? 0) >= epoch)
-          return;
         startRefresh(`schema change (epoch ${epoch})`);
       };
       const refreshOnConnect = (): void => {
@@ -4159,6 +4175,7 @@ export class AppState {
           return;
         }
         connectedOnce = true;
+        lookups.setCatalogPending(true);
         invalidateOnConnectionLifecycle(connection, "reconnect");
         staleGen += 1;
         targetEpoch = 0;
@@ -4197,9 +4214,10 @@ export class AppState {
         }
         this.invalidateWorkerCatalog(nativeBackend);
         base.invalidateRemoteChoices();
-        // A new server life may answer differently: ask again what is shown.
-        lookups.invalidate();
-        if (held !== undefined && isComposing()) return;
+        if (held !== undefined && isComposing()) {
+          base.schemaState.set({ status: "waiting" });
+          return;
+        }
         startRefresh("reconnect");
       };
       const handleStatusChange = (status: ConnectionStatus): void => {
@@ -12894,6 +12912,7 @@ export class AppState {
   /** Connect a backend and load its schema registry; failures land in Problems. */
   async startBackend(backend: Backend): Promise<void> {
     this.startingBackends.add(backend);
+    if (backend.protocol === "dinkster") backend.lookups.setCatalogPending(true);
     backend.connection.connect();
     if (backend.protocol === "dinkster") this.superviseBackend(backend);
     if (backend.protocol === "dinkster")
@@ -13143,6 +13162,8 @@ export class AppState {
       backend.registry.set(this.cachedPackLocaleOverlay(layered) ?? layered);
       backend.schemaState.set({ status: "ready" });
       backend.invalidateRemoteChoices();
+      if (!this.backendCatalogPending(backend))
+        backend.lookups.setCatalogPending(false);
       this.refreshWorkerCatalog(backend, layered);
       // Advisory and non-blocking: older native backends without the endpoint
       // simply report no problems, while v1's implementation is a no-op.
@@ -13217,6 +13238,8 @@ export class AppState {
             return state.status === "error" && state.reason === "unanswered";
           },
           onReady: () => {
+            // A supervisor probe can predate the stream's pack progress.
+            if (backend.composition.get() !== undefined) return;
             // The 503 gate or a library pause may have deferred schema loading;
             // the engine answering healthy without a pause retries it.
             if (
