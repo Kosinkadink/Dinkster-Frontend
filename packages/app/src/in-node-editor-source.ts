@@ -4,7 +4,6 @@ import {
   occurrencesForView,
   occurrenceWalker,
   type CompanionSource,
-  type CompileResult,
   type Json,
   type OccurrencePlace,
 } from "@dinkster/core";
@@ -12,7 +11,7 @@ import type { DinksterValuesClient, ValuePeekResult, ValueQuery } from "@dinkste
 import { isCurveValue } from "@dinkster/widgets";
 import { viewInstancePath, type AppState, type Tab } from "./app-state.js";
 import { inspectMediaMetadata } from "./media-metadata.js";
-import { liveExactnessFor } from "./companion-display.js";
+import { liveExactnessFor, type LiveRecipeResult } from "./companion-display.js";
 import { editableRegions } from "./edited-regions.js";
 import type { MediaPictureSource } from "./InNodeMediaSpaces.js";
 import { coversVideoTimeline, videoTiming, type VideoInspection } from "./video-preview.js";
@@ -40,20 +39,17 @@ export function producerValue(
   source: Extract<CompanionSource, { kind: "producer" }>,
   at: OccurrencePlace,
   signal?: AbortSignal,
-  compare: () => CompileResult | undefined = () => app.compilePreviews.compileTabCached(tab),
+  compare: () => LiveRecipeResult | undefined = () => app.compilePreviews.compileTabCached(tab),
 ): ProducerValue | undefined {
   const backend = app.backendForTab(tab);
   const execution = app.executionForTab(tab);
-  const compiled = compare();
   const path = viewInstancePath(tab);
   if (
     backend.protocol !== "dinkster" ||
     execution?.status !== "completed" ||
     !execution.artifact ||
-    !compiled?.ok ||
     !path ||
     execution.ref.connection !== backend.id ||
-    compiled.artifact.connection !== backend.id ||
     execution.artifact.snapshot.lineage !== tab.store.doc.lineage
   )
     return undefined;
@@ -67,8 +63,11 @@ export function producerValue(
       toSource: execution.artifact.provenance.toSource,
     }).own.get(asNodeId(source.node)) ?? [];
   const runtimeId = ids.length === 1 ? ids[0] : undefined;
+  if (!runtimeId) return undefined;
+  const compiled = compare();
   if (
-    !runtimeId ||
+    !compiled?.ok ||
+    compiled.artifact.connection !== backend.id ||
     liveExactnessFor(compiled.artifact, execution.artifact)?.(runtimeId) !==
       true
   )
@@ -109,7 +108,7 @@ export function editorInputSource(
   tab: Tab,
   at: EditorInputAddress,
   signal?: AbortSignal,
-  compare: () => CompileResult | undefined = () => app.compilePreviews.compileTabCached(tab),
+  compare: () => LiveRecipeResult | undefined = () => app.compilePreviews.compileTabCached(tab),
 ):
   | { readonly kind: "literal"; readonly value: Json }
   | ({ readonly kind: "producer" } & ProducerValue)
