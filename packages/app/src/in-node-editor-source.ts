@@ -4,7 +4,6 @@ import {
   occurrencesForView,
   occurrenceWalker,
   type CompanionSource,
-  type CompileResult,
   type Json,
   type OccurrencePlace,
 } from "@dinkster/core";
@@ -12,7 +11,7 @@ import type { DinksterValuesClient, ValuePeekResult, ValueQuery } from "@dinkste
 import { isCurveValue } from "@dinkster/widgets";
 import { viewInstancePath, type AppState, type Tab } from "./app-state.js";
 import { inspectMediaMetadata } from "./media-metadata.js";
-import { liveExactnessFor } from "./companion-display.js";
+import { liveExactnessFor, type LiveRecipeResult } from "./companion-display.js";
 import { editableRegions } from "./edited-regions.js";
 import type { MediaPictureSource } from "./InNodeMediaSpaces.js";
 import { coversVideoTimeline, videoTiming, type VideoInspection } from "./video-preview.js";
@@ -40,7 +39,7 @@ export function producerValue(
   source: Extract<CompanionSource, { kind: "producer" }>,
   at: OccurrencePlace,
   signal?: AbortSignal,
-  compare: () => CompileResult | undefined = () => app.compilePreviews.compileTabCached(tab),
+  compare: () => LiveRecipeResult | undefined = () => app.compilePreviews.compileTabCached(tab),
 ): ProducerValue | undefined {
   const backend = app.backendForTab(tab);
   const execution = app.executionForTab(tab);
@@ -110,7 +109,7 @@ export function editorInputSource(
   tab: Tab,
   at: EditorInputAddress,
   signal?: AbortSignal,
-  compare: () => CompileResult | undefined = () => app.compilePreviews.compileTabCached(tab),
+  compare: () => LiveRecipeResult | undefined = () => app.compilePreviews.compileTabCached(tab),
 ):
   | { readonly kind: "literal"; readonly value: Json }
   | ({ readonly kind: "producer" } & ProducerValue)

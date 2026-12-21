@@ -2227,11 +2227,23 @@ function planReplacementForCase(
       spec !== undefined &&
       spec.widget === undefined &&
       address.schema.selector?.input !== address.port;
-    // A TypeChoice pick describes the socket; it is not its literal value.
-    const raw =
-      mapping.kind === "copy"
-        ? state.node.values[sourceInput]
-        : storedSourceValue(state, sourceInput);
+    // Historical choices can store their value only in `selected`. A
+    // TypeChoice pick describes the socket, not a literal to copy.
+    let raw = storedSourceValue(state, sourceInput);
+    if (
+      mapping.kind === "copy" &&
+      state.node.values[sourceInput] === undefined &&
+      raw !== undefined &&
+      (spec?.widget === undefined ||
+        !normalizedComboOptions(spec.widget).some(
+          (option) => option.value === raw,
+        ) ||
+        (sourceOutputSchema !== undefined &&
+          declaredChoiceAt(sourceOutputSchema, sourceInput, node.dynamic ?? {})
+            ?.kind === "typeChoice"))
+    ) {
+      raw = undefined;
+    }
     const ctrl = copyController
       ? state.node.controllers?.[sourceInput]
       : undefined;
