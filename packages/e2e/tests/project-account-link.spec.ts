@@ -61,6 +61,7 @@ async function accountFixture(page: Page) {
   ] }))
   await page.route('/api/nodes*', (route) => route.fulfill({ json: { schemaVersion: 1, epoch: 1, packs: {}, nodes: {} } }))
   await page.route('/api/environment', (route) => route.fulfill({ json: { environment: null } }))
+  await page.route('/api/library?*', (route) => route.fulfill({ json: { records: [], cursor: null } }))
   await page.route('/api/projects?*', (route) => route.fulfill({ json: { items: [project(), sibling], cursor: null } }))
   await page.route('/api/projects/default', (route) => route.fulfill({ json: { project: project() } }))
   await page.route('/api/projects/default/needs', (route) => route.fulfill({ json: { packs: [], installed: [], extra: [], unknown: [] } }))

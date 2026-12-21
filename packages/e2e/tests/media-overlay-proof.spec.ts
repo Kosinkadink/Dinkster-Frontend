@@ -992,9 +992,12 @@ test('real media, controls, zoom transitions, forwarding, clipping, and cleanup'
     }
   }, previewCaptionHeight)
   expect(captionBoundary.overlayTop).toBeCloseTo(captionBoundary.captionBottom, 1)
+  // Cold previews are read only when their row enters the canvas.
+  await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 0, y: -390, scale: 1 }))
   await expect.poll(() => page.evaluate(() =>
     window.__dinksterTest!.renderer!.getNodePreviews()['failed']?.status,
   )).toBe('unavailable')
+  await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 }))
   await expect(page.locator('.node-media-overlay').filter({ has: page.locator('[src]') })).toHaveCount(5)
   await page.screenshot({ path: `${proofDir}/01-ready-mp4-webm-wav-list-failure.png`, animations: 'disabled' })
 
