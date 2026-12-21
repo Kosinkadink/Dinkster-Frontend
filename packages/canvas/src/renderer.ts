@@ -1845,19 +1845,38 @@ export class CanvasRenderer {
 
   private previewHeadingControls: Readonly<Record<string, boolean>> = {}
 
+  // Mounting a player or heading changes only the preview pixels. Invalidating
+  // the node and its wires here discards the tiles prepared ahead of a pan.
+  private invalidatePreviewMounts(before: Readonly<Record<string, boolean>>, after: Readonly<Record<string, boolean>>): void {
+    const changed = new Set([...Object.keys(before), ...Object.keys(after)].filter(id => before[id] !== after[id]))
+    if (!changed.size) return
+    for (const node of this.scene.nodes) {
+      if (!changed.has(node.id) || node.frame !== undefined || this.folds.size) continue
+      const rect = node.layout.preview
+      if (!rect) continue
+      const minX = node.x + rect.x, minY = node.y + rect.y
+      this.invalidateGraphBounds({ minX, minY, maxX: minX + rect.width, maxY: minY + rect.height })
+      changed.delete(node.id)
+    }
+    this.invalidateNodeTiles(changed)
+    this.requestRender()
+  }
+
   /**
    * Nodes whose host draws the open preview heading's count, size and
    * actions itself; false leaves only the fold arrow, without "Preview".
    */
   setPreviewHeadingControls(nodes: Readonly<Record<string, boolean>>): void {
-    this.updateNodePaint(this.previewHeadingControls, nodes, () => { this.previewHeadingControls = nodes })
+    this.invalidatePreviewMounts(this.previewHeadingControls, nodes)
+    this.previewHeadingControls = nodes
   }
 
   private videoPreviewPlayers: Readonly<Record<string, boolean>> = {}
 
   /** Only a mounted player replaces the canvas poster; capped previews keep it. */
   setVideoPreviewPlayers(nodes: Readonly<Record<string, boolean>>): void {
-    this.updateNodePaint(this.videoPreviewPlayers, nodes, () => { this.videoPreviewPlayers = nodes })
+    this.invalidatePreviewMounts(this.videoPreviewPlayers, nodes)
+    this.videoPreviewPlayers = nodes
   }
 
   getRowMarks(): RowMarkMap {
