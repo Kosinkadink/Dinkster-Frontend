@@ -137,6 +137,8 @@ export interface PreviewSource {
   readonly playbackKey?: string | undefined
   /** Backend/URL-specific failure identity for sources that depend on an owning backend. */
   readonly failureKey?: string
+  /** The canvas node requesting a native value can differ from its runtime producer. */
+  readonly peekNodeId?: string
   /** Exact runtime occurrence selected for a frame or recorded output. */
   readonly runtimeId?: string | undefined
   readonly declaredIntent?: true
@@ -666,8 +668,7 @@ export function deriveNodePreviewSurface(args: {
     const thumbnailAt = source.thumbnailAt
     const strip: NodePreviewStrip = {
       starts: new Set(listStarts),
-      imageAt(index) {
-        if (batch) return batch.imageAt(index)
+      imageAt: batch?.imageAt ?? ((index) => {
         if (thumbnailAt) return thumbnailAt(index)
         if (images.length) return images[index]
         const item = itemSource?.(index)
@@ -677,7 +678,7 @@ export function deriveNodePreviewSurface(args: {
           key: item.key, url: tile.src, kind: 'rendition', runtimeId: item.runtimeId ?? args.nodeId,
           outputId: item.outputId ?? '', descriptorIndex: index, mediaType: 'image/png',
         }
-      },
+      }),
     }
     executedOutput = { ...executedOutput, strip }
   }
@@ -754,6 +755,8 @@ export function createPreviewLoader(deps: {
   readFile3dAsset?: (execution: ExecutionState['ref'], asset: Readonly<Record<string, Json>>, signal?: AbortSignal) => Promise<ArrayBuffer | undefined>
   /** A finished async decode: re-assemble the preview map. */
   onDecoded: () => void
+  /** Revisit a cold result when its node comes into view. */
+  deferPeek?: (nodeId: string) => boolean
   /** Browser metadata validation lets corrupt AV fall through to the next candidate; the loop's shared deadline bounds the whole sequence. */
   validateMediaRendition?: (result: { readonly bytes: ArrayBuffer; readonly mime: string }, deadline?: number) => Promise<boolean>
   /** Injectable GLB poster render; the default lazy-loads three.js. Tests inject a fake (no WebGL in jsdom). */
@@ -829,8 +832,10 @@ export function createPreviewLoader(deps: {
     if (preview.src !== undefined) URL.revokeObjectURL(preview.src)
   }
 
-  const weightOf = (preview: NodePreview): number =>
-    (1 + (preview.animation?.frames.length ?? 0)) * Math.max(1, Math.ceil((preview.width ?? 1) * (preview.height ?? 1) / (256 * 1024)))
+  const weightOf = (preview: NodePreview): number => {
+    const pixels = typeof ImageBitmap !== 'undefined' && preview.image instanceof ImageBitmap ? preview.image : preview
+    return (1 + (preview.animation?.frames.length ?? 0)) * Math.max(1, Math.ceil((pixels.width ?? 1) * (pixels.height ?? 1) / (256 * 1024)))
+  }
   let cacheWeight = 0
 
   const evict = (key: string): void => {
@@ -841,11 +846,36 @@ export function createPreviewLoader(deps: {
     release(old)
   }
 
+  // At overview zoom the visible pictures alone can exceed the bitmap budget.
+  // Keep a one-unit canvas copy and the original PNG for opening and saving.
+  const compactPicture = (): boolean => {
+    if (typeof OffscreenCanvas === 'undefined' || typeof ImageBitmap === 'undefined') return false
+    for (const [key, preview] of cache) {
+      const { image, download } = preview
+      const attribution = peekAttribution.get(preview)
+      if (!attribution || preview.kind === 'video' || preview.mime !== 'image/png' || !download || download.src !== preview.src ||
+          !(image instanceof ImageBitmap) || weightOf(preview) <= 1) continue
+      const scale = 512 / Math.max(image.width, image.height)
+      const canvas = new OffscreenCanvas(Math.max(1, Math.round(image.width * scale)), Math.max(1, Math.round(image.height * scale)))
+      const context = canvas.getContext('2d')
+      if (!context) return false
+      context.drawImage(image, 0, 0, canvas.width, canvas.height)
+      const compact = { ...preview, image: canvas.transferToImageBitmap(), download: { ...download, mediaType: preview.mime } }
+      peekAttribution.set(compact, attribution)
+      cache.set(key, compact)
+      cacheWeight -= weightOf(preview) - weightOf(compact)
+      image.close()
+      return true
+    }
+    return false
+  }
+
   const put = (key: string, preview: NodePreview): void => {
     evict(key)
     cache.set(key, preview)
     cacheWeight += weightOf(preview)
     while ((cache.size > PREVIEW_CACHE_MAX || cacheWeight > PREVIEW_CACHE_WEIGHT_MAX) && cache.size > 1) {
+      if (cache.size <= PREVIEW_CACHE_MAX && compactPicture()) continue
       evict((cache.keys().next().value as string))
     }
   }
@@ -1011,7 +1041,8 @@ export function createPreviewLoader(deps: {
   }
 
   const decodeRendition = async (result: Awaited<ReturnType<typeof fetchPeekRendition>>): Promise<NodePreview> => {
-    const src = URL.createObjectURL(new Blob([result.bytes], { type: result.mime }))
+    const blob = new Blob([result.bytes], { type: result.mime })
+    const src = URL.createObjectURL(blob)
     const download = {
       src, name: downloadNameForRendition(result.output, result.mime),
       ...(result.previewOnly === true ? { previewOnly: true as const } : {}),
@@ -1022,7 +1053,7 @@ export function createPreviewLoader(deps: {
     }
     if (result.mime.startsWith('image/')) {
       try {
-        const decoded = await decodeFrame(result.bytes)
+        const decoded = await decodeFrame(blob)
         const shape = result.nesting === undefined ? undefined : nestedListFacts(result.nesting)
         return { ...decoded, mime: result.mime, src, download, ...metadata,
           ...(shape === undefined ? {} : { caption: `${shape}, ${decoded.width} x ${decoded.height}` }) }
@@ -1354,6 +1385,7 @@ export function createPreviewLoader(deps: {
       return {
         key,
         failureKey,
+        peekNodeId: sceneNodeId,
         cancellationKey: baseKey,
         get runtimeId() {
           const preview = cache.get(key)
@@ -1647,6 +1679,7 @@ export function createPreviewLoader(deps: {
       if (imageMisses.has(source.failureKey ?? source.key)) return undefined
       const failed = retryableFailures.get(source.key)
       if (pending.has(source.key)) return failed
+      if (source.peekNodeId !== undefined && deps.deferPeek?.(source.peekNodeId)) return failed
       const claim = Symbol(source.key)
       pending.set(source.key, claim)
       const availabilityAtStart = availabilityEpoch

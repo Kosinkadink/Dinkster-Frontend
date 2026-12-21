@@ -567,11 +567,32 @@ function PicturePane(props: {
   )
 }
 
+// A compact strip can leave and re-enter the canvas on every pan. Keep only
+// small copies for its batch reader, never the mounted tile's full-size URL.
+type StripReader = (index: number) => ExecutedImage | undefined
+const stripThumbnails = new WeakMap<StripReader, Map<string, string>>()
+
+function rememberStripThumbnail(reader: StripReader, key: string, element: HTMLImageElement) {
+  const { naturalWidth, naturalHeight } = element
+  if (!naturalWidth || !naturalHeight) return
+  const scale = Math.min(1, 96 / Math.max(naturalWidth, naturalHeight))
+  const canvas = document.createElement('canvas')
+  canvas.width = Math.max(1, Math.round(naturalWidth * scale))
+  canvas.height = Math.max(1, Math.round(naturalHeight * scale))
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return
+  ctx.drawImage(element, 0, 0, canvas.width, canvas.height)
+  const kept = stripThumbnails.get(reader) ?? new Map<string, string>()
+  if (kept.size >= 24) kept.delete(kept.keys().next().value!)
+  kept.set(key, canvas.toDataURL())
+  stripThumbnails.set(reader, kept)
+}
+
 /** The small pictures along the bottom. Only the tiles in view are mounted, so a long batch loads a screenful. */
 export function ResultStrip(props: {
   readonly compact?: ReadonlySet<number>
   readonly count: number
-  readonly imageAt: (index: number) => ExecutedImage | undefined
+  readonly imageAt: StripReader
   readonly shown: number
   readonly compared?: { readonly a: number; readonly b: number } | undefined
   readonly title?: (image: ExecutedImage) => string
@@ -649,8 +670,15 @@ export function ResultStrip(props: {
             equals: (a, b) => a?.key === b?.key && a?.url === b?.url,
           })
           const [fallback, setFallback] = createSolidSignal<string>()
-          const tile = createMemo(() => {
+          const tile = createMemo<ExecutedImage>(() => {
             const item = image()!
+            if (props.compact && item?.load && fallback() !== item.key) {
+              const url = stripThumbnails.get(props.imageAt)?.get(item.key)
+              if (url) {
+                const { load: _load, ...picture } = item
+                return { ...picture, url }
+              }
+            }
             return props.compact && item?.digest && fallback() !== item.key
               ? { ...item, url: assetRenditionUrl(item.url, 'thumbnail') } : item
           })
@@ -665,7 +693,10 @@ export function ResultStrip(props: {
                 onClick={() => props.onChoose(index)}>
                 <Show when={kindOf(item().mediaType) === 'picture'} fallback={<ProductIcon icon={kindIcon(kindOf(item().mediaType))} />}>
                   <Show when={!props.failure?.(item())} fallback={<ProductImageUnavailable />}>
-                    <ViewerImage image={tile()} alt="" checker onLoad={(element) => props.onLoad?.(item(), element)} onError={(reason) => {
+                    <ViewerImage image={tile()} alt="" checker onLoad={(element) => {
+                      if (props.compact && tile().load) rememberStripThumbnail(props.imageAt, item().key, element)
+                      props.onLoad?.(item(), element)
+                    }} onError={(reason) => {
                       if (tile() !== item()) setFallback(item().key)
                       else props.onError?.(item(), reason)
                     }} />
