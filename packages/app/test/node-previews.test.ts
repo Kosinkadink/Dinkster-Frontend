@@ -49,6 +49,46 @@ const preview = (): NodePreview => ({ image: {} as CanvasImageSource, width: 1, 
 
 const flush = () => new Promise((r) => setTimeout(r, 0))
 
+it.each([[64, 1024], [65, 1024], [160, 512], [161, 512]] as const)(
+  'settles %i pictures of width %i and admits deferred pictures when demand shrinks', async (count, side) => {
+    let closed = 0
+    class Bitmap {
+      width = side
+      height = side
+      close() { closed++ }
+    }
+    vi.stubGlobal('ImageBitmap', Bitmap)
+    const l = loader()
+    const load = vi.fn(async () => ({ image: new Bitmap() as ImageBitmap, width: side, height: side }))
+    const sources = Array.from({ length: count }, (_, i) => ({ key: String(i), load }))
+    const pass = () => sources.filter(source => {
+      l.resolve(source)
+      return !l.resolve(source)
+    })
+    try {
+      pass()
+      await flush()
+      const missing = pass()
+      for (let i = 0; i < 8; i++) {
+        await flush()
+        expect(pass()).toEqual(missing)
+      }
+      expect(load).toHaveBeenCalledTimes(count)
+      expect(missing).toHaveLength(count - (side === 1024 ? 64 : 160))
+      expect(closed).toBe(missing.length)
+      if (missing.length) {
+        await flush()
+        l.resolve(missing[0]!)
+        await flush()
+        l.resolve(missing[0]!)
+        await flush()
+        expect(l.resolve(missing[0]!)?.image).toBeDefined()
+      }
+    } finally { l.dispose(); vi.unstubAllGlobals() }
+    expect(closed).toBe(load.mock.calls.length)
+  },
+)
+
 const outputImage = (name: string) => ({
   typeId: 'ASSET', fingerprint: `blake3:${'d'.repeat(64)}`,
   meta: { digest: `blake3:${'d'.repeat(64)}`, mediaType: 'image/png', name },

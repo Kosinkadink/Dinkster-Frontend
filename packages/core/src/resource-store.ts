@@ -123,9 +123,22 @@ export function keepResourceEqual(previous: unknown, next: unknown): unknown {
   return next
 }
 
+const MAX_IDLE_KEYS = 256
+
 export class ResourceStore {
   private readonly retained = new WeakMap<object, Map<string, RetainedResourceEntry>>()
   private readonly watchers = new WeakMap<object, Map<string, Set<() => void>>>()
+  private readonly idle = new WeakMap<object, Set<string>>()
+
+  private updateIdle(owner: object, key: string): void {
+    let keys = this.idle.get(owner)
+    keys?.delete(key)
+    const entry = this.getEntry(owner, key)
+    if (!entry || entry.pending || this.watchers.get(owner)?.has(key)) return
+    if (!keys) this.idle.set(owner, (keys = new Set()))
+    keys.add(key)
+    if (keys.size > MAX_IDLE_KEYS) this.deleteEntry(owner, keys.values().next().value!)
+  }
 
   getEntry(owner: object, key: string): RetainedResourceEntry | undefined {
     return this.retained.get(owner)?.get(key)
@@ -136,6 +149,7 @@ export class ResourceStore {
     if (!values) this.retained.set(owner, (values = new Map()))
     let entry = values.get(key)
     if (!entry) values.set(key, (entry = { request, generation: 0 }))
+    this.updateIdle(owner, key)
     return entry
   }
 
@@ -143,6 +157,7 @@ export class ResourceStore {
     const values = this.retained.get(owner)
     if (!values) return
     values.delete(key)
+    this.idle.get(owner)?.delete(key)
     if (values.size === 0) this.retained.delete(owner)
   }
 
@@ -158,9 +173,12 @@ export class ResourceStore {
     let listeners = byKey.get(key)
     if (!listeners) byKey.set(key, (listeners = new Set()))
     listeners.add(listener)
+    this.idle.get(owner)?.delete(key)
     return () => {
-      listeners.delete(listener)
-      if (listeners.size === 0) byKey.delete(key)
+      if (listeners.delete(listener) && listeners.size === 0) {
+        byKey.delete(key)
+        this.updateIdle(owner, key)
+      }
     }
   }
 
@@ -296,6 +314,7 @@ export class ResourceStore {
         return nextValue
       })().finally(() => this.finishRead(owner, key, current, pending))
       current.pending = pending
+      this.idle.get(owner)?.delete(key)
       current.pendingGeneration = startGeneration
       return pending
     }
@@ -315,6 +334,7 @@ export class ResourceStore {
     if (entry.pending !== pending) return
     delete entry.pending
     delete entry.pendingGeneration
+    this.updateIdle(owner, key)
     if (entry.refreshAfterPending && this.getEntry(owner, key) === entry) {
       delete entry.refreshAfterPending
       entry.generation += 1
@@ -350,6 +370,7 @@ export class ResourceStore {
           finish,
         )
         entry.pending = pending
+        this.idle.get(owner)?.delete(key)
         return pending
       }),
       complete === undefined ? {} : { complete },
@@ -394,6 +415,7 @@ export class ResourceStore {
         if (options?.clearVersion) delete entry.version
         if (options?.retainOnFailure && entry.answer !== undefined) entry.retainOnFailure = true
       }
+      this.updateIdle(owner, key)
       invalidatedKeys.push(key)
     }
     if (values.size === 0) this.retained.delete(owner)
@@ -425,7 +447,9 @@ export class ResourceStore {
       }
     }
     this.retained.delete(owner)
+    this.idle.delete(owner)
     if (answers.size > 0) this.retained.set(owner, answers)
+    for (const key of answers.keys()) this.updateIdle(owner, key)
     for (const key of invalidatedKeys) this.notifyWatchers(owner, key)
   }
 }
