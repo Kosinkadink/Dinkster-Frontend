@@ -6,7 +6,7 @@
  * file owns "given those flags, the right pixels get the right color".
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
-import { asConnectionId, asGraphDefId, asLineageId, asLinkId, asNodeId, asPortId, compile, coreCommandRegistry, DocumentStore, documentResolver, loadDocument, occurrenceDynamicView, occurrenceWalker, parseDinksterSchema, type InputSpec, type Json, type NodeSchema, type WidgetKind, type WidgetRegistry, type WidgetView, type WorkflowDocument, builtInWidgetLooks, type WidgetSpec } from '@dinkster/core'
+import { asConnectionId, asGraphDefId, asLineageId, asLinkId, asNodeId, asPortId, compile, coreCommandRegistry, DocumentStore, documentResolver, loadDocument, occurrenceDynamicView, occurrenceWalker, parseDinksterSchema, semanticTokensForTheme, type InputSpec, type Json, type NodeSchema, type WidgetKind, type WidgetRegistry, type WidgetView, type WorkflowDocument, builtInWidgetLooks, type WidgetSpec } from '@dinkster/core'
 import { buildScene, frameBoundaryGrowthCommands, GROUP_HEADER_HEIGHT, REROUTE_RADIUS, REROUTE_SOCKET_OFFSET, REROUTE_SOCKET_RADIUS, type Scene, type SceneNode } from '../src/scene.js'
 import { paintToolboxIcon } from '../src/icons.js'
 import { createRegistryPainter } from '../src/registry-painter.js'
@@ -3420,6 +3420,42 @@ const FLOATC = typeColor(defaultTokens, 'FLOAT')
 const SEL = defaultTokens.colors.selection
 
 describe('node chrome paint on the live renderer', () => {
+  it('uses add and remove action colors for shared member controls without recoloring ordinary buttons', () => {
+    const schema: NodeSchema = { type: 'Members', displayName: 'Members', category: 'test', source: 'v3', isOutputNode: false,
+      body: [
+        { kind: 'group', id: 'items', grows: 'button', minMembers: 0, maxMembers: 4, addLabel: 'Add item',
+          keys: { kind: 'numbered', prefix: 'item', start: 0, pad: 0 }, member: [
+            { kind: 'input', id: 'value', type: { kind: 'concrete', name: 'FLOAT' }, optional: true },
+          ] },
+        { kind: 'button', id: 'reset', label: 'Reset', steps: [] },
+      ] }
+    const document = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'member-action-colors', root: 'g',
+      graphs: { g: { id: 'g', name: 'Graph', nextOrdinal: 100, links: {}, nets: {}, reroutes: {}, nodes: {
+        n: { id: 'n', type: schema.type, values: {}, dynamic: { items: { members: ['item0', 'item1'] } } },
+      } } }, view: { graphs: {} } }).document!
+    for (const theme of ['dark', 'light'] as const) {
+      const tokens = { ...defaultTokens, colors: canvasColorsForTheme(theme) }
+      const roles = semanticTokensForTheme(theme)
+      const scene = buildScene({ document, graphId: 'g', resolve: () => schema, tokens, measure, widgetMeasure })
+      for (const state of ['idle', 'hover', 'pressed'] as const) {
+        const calls = paintWithTokens(scene, tokens, (renderer) => renderer.setOverlay({
+          hoveredMember: { nodeId: 'n', construct: 'items', member: 'item0' },
+          ...(state === 'idle' ? {} : { hoveredButton: { nodeId: 'n', key: 'growth:items' } }),
+          ...(state === 'pressed' ? { pressedButton: { nodeId: 'n', key: 'growth:items' } } : {}),
+        }))
+        expect(calls.find((call) => call.method === 'fillText' && call.args[0] === '+ Add item')?.fillStyle)
+          .toBe(roles.meaning.accent.foreground)
+        const fill = state === 'pressed' ? roles.meaning.accent.washPressed
+          : state === 'hover' ? roles.meaning.accent.wash : roles.meaning.accent.buttonFill
+        expect(calls.some((call) => call.method === 'fill' && call.fillStyle === fill)).toBe(true)
+        expect(calls.some((call) => call.method === 'stroke' && call.strokeStyle === roles.meaning.danger.foreground)).toBe(true)
+        expect(calls.find((call) => call.method === 'fillText' && call.args[0] === 'Reset')?.fillStyle)
+          .toBe(roles.text.primary)
+        expect(calls.some((call) => call.method === 'fill' && call.fillStyle === roles.action.neutralBg)).toBe(true)
+      }
+    }
+  })
+
   it('draws empty media in its displayed kind even without a declared preview output', () => {
     const source = { ...nodeOf(fixtureScene('clean'), 'img') }
     delete source.previewType
