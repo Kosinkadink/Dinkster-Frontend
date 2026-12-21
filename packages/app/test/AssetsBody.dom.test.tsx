@@ -42,6 +42,7 @@ const stubConnection = <T extends object>(members: T): DinksterConnection => ({
   uploadLimits: createCoreSignal(undefined),
   status: createCoreSignal('connected'),
   principalGeneration: { get: () => 0, subscribe: () => () => undefined },
+  api: { identity: { authority: async () => ({ principalId: 'local', local: true, grants: { local: ['assets:write'] }, sessionId: null }) } },
   onEvent: () => () => undefined,
   onMountsChanged: () => () => undefined,
   onLibraryChanged: () => () => undefined,
@@ -72,6 +73,8 @@ const folderRow = (root: Element, name: string) => folderRows(root).find((row) =
 describe('Assets dock body', () => {
   it('imports media into the browsed folder, reveals it and refuses model weights and denied uploads', async () => {
     const limits = createCoreSignal<false | undefined>(undefined)
+    const principal = createCoreSignal(0)
+    let permitted = true
     let imported = false
     const uploadMediaAsset = vi.fn(async () => {
       imported = true
@@ -79,6 +82,8 @@ describe('Assets dock body', () => {
     })
     const connection = stubConnection({
       uploadLimits: limits,
+      principalGeneration: principal,
+      api: { identity: { authority: async () => ({ principalId: 'user', local: false, grants: { local: permitted ? ['assets:write'] : [] }, sessionId: null }) } },
       listMounts: async () => [{ id: 'pictures', mode: 'readwrite', state: 'ready' }],
       listMountEntries: async () => ({ entries: imported ? [{
         name: 'clip.gif', virtualPath: 'mounts/pictures/clip.gif', digest: 'blake3:uploaded', size: 7, mediaType: 'image/gif',
@@ -96,6 +101,7 @@ describe('Assets dock body', () => {
     try {
       await vi.waitFor(() => expect(root.querySelector('[data-testid="assets-upload"]')).not.toBeNull())
       await vi.waitFor(() => expect(place(root)).toBe('pictures'))
+      await vi.waitFor(() => expect(root.querySelector<HTMLButtonElement>('[data-testid="assets-upload"]')?.disabled).toBe(false))
       pick('weights.safetensors', '')
       await vi.waitFor(() => expect(root.querySelector('[role="alert"]')?.textContent).toContain('Model weights'))
       expect(uploadMediaAsset).not.toHaveBeenCalled()
@@ -107,6 +113,13 @@ describe('Assets dock body', () => {
       limits.set(false)
       expect(root.querySelector<HTMLButtonElement>('[data-testid="assets-upload"]')?.disabled).toBe(true)
       pick('other.png', 'image/png')
+      expect(uploadMediaAsset).toHaveBeenCalledTimes(1)
+      limits.set(undefined)
+      permitted = false
+      principal.set(1)
+      await vi.waitFor(() => expect(root.querySelector<HTMLButtonElement>('[data-testid="assets-upload"]')?.disabled).toBe(true))
+      expect(root.querySelector('[data-testid="assets-upload"]')?.getAttribute('data-tooltip-label')).toBe('You do not have access.')
+      pick('forbidden.png', 'image/png')
       expect(uploadMediaAsset).toHaveBeenCalledTimes(1)
     } finally { dispose() }
   })

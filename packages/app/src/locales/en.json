@@ -1582,6 +1582,8 @@
   "assets.source.label": "Source",
   "assets.upload.action": "Upload",
   "assets.upload.busy": "Uploading...",
+  "assets.upload.checking": "Checking upload permission...",
+  "assets.upload.unavailable": "Upload permission could not be checked. Reopen Assets to try again.",
   "assets.upload.mediaOnly": "Choose an image, audio or video file. Model weights cannot be uploaded here.",
   "assets.upload.success": "Imported {name}",
   "assets.source.local": "Local assets",
