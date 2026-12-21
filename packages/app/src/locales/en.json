@@ -1,5 +1,6 @@
 {
   "brand.name": "Dinkster",
+  "startup.failed": "Dinkster could not start. Reload to try again.",
   "modelProfile.title": "{family} defaults",
   "modelProfile.presets": "Presets",
   "modelProfile.apply": "Use defaults",

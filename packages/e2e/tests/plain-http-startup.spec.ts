@@ -1,6 +1,21 @@
 import { writeFile } from 'node:fs/promises'
 import { expect, nativeTest as test, mockProjectPacks } from './fixtures.js'
 
+test('the editor opens with a fallback when a bundled font fails', async ({ page }) => {
+  const errors: Error[] = []
+  page.on('pageerror', (error) => errors.push(error))
+  let aborted = false
+  await page.route('**/NotoSansMono-Regular*.woff2', (route) => {
+    aborted = true
+    return route.abort()
+  })
+  await page.route(/\/(?:api|supervisor)\//, (route) => route.fulfill({ status: 503 }))
+  await page.goto('/')
+  await expect(page.getByTestId('graph-canvas')).toBeVisible()
+  expect(aborted).toBe(true)
+  expect(errors).toEqual([])
+})
+
 test('production app does not expose mutable test handles', async ({ page }) => {
   await page.route(/\/(?:api|supervisor)\//, (route) => route.fulfill({
     status: 503,
