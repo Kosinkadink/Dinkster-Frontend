@@ -1370,13 +1370,13 @@ export function createPreviewLoader(deps: {
               ...(media.fps === undefined ? {} : { fps: media.fps }),
               ...(duration === undefined ? {} : { duration: Math.min(duration, 120) }),
               ...(count === undefined ? {} : { frames: count }) },
-            { url: renditionUrl, ...(deps.fetchRecordedOutput === undefined ? {} : { fetch: deps.fetchRecordedOutput }) })!
+            { url: renditionUrl, ...(videoFetch === undefined ? {} : { fetch: videoFetch }) })!
             const frame = poster ? await videoInspection.request('frame', { frame: 0, ...(signal && { signal }) }) : undefined
             if (frame && !frame.available) return { kind: 'video', status: 'unavailable' }
             return { kind: 'video', mime: 'video/mp4', src: renditionUrl,
               ...(frame && await decodeFrame(frame.bytes)),
               width: media.width, height: media.height,
-              videoSource: editedVideoSource(renditionUrl, deps.fetchRecordedOutput),
+              videoSource: editedVideoSource(renditionUrl, videoFetch),
               videoInspection }
           }
           const bytes = renditionUrl === url ? await originalBytes(signal) : await readInputBytes(renditionUrl, signal)

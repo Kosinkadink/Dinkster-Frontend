@@ -8,6 +8,7 @@
  * `URL.revokeObjectURL` cleanup.
  */
 import type { FetchLike } from './connection-contract.js'
+import { bridgeVideo } from './video-bridge.js'
 import { requestAssetUrl } from './routes/assets.js'
 import { requestWithDeadline } from './request-deadline.js'
 import {
@@ -126,18 +127,26 @@ export async function fetchMediaBytes(
   return { bytes, contentType }
 }
 
-/** Native players cannot use a caller's credential headers. Only stream proven byte ranges. */
+/** Keep custom credentials on the page. Only hand a direct URL to a native player after a range probe. */
 export async function resolveVideoSource(
   url: string,
   mime: string,
   options?: { readonly signal?: AbortSignal | undefined; readonly fetchFn?: FetchLike | undefined },
 ): Promise<{ readonly src: string; readonly mime: string; dispose(): void }> {
   const transport = resolveTransport(options?.fetchFn)
+  if (options?.fetchFn) {
+    const source = await bridgeVideo(url, mime, transport, options.signal)
+    if (source) return source
+  }
   const response = await transport(url, {
+    redirect: 'error', cache: 'no-store',
     ...(options?.signal === undefined ? {} : { signal: options.signal }),
     ...(options?.fetchFn === undefined ? { headers: { Range: 'bytes=0-0' } } : {}),
   })
-  if (!response.ok) return failMediaResponse(response, undefined)
+  if (!response.ok || response.redirected) {
+    await response.body?.cancel()
+    return failMediaResponse(response, undefined)
+  }
   if (options?.fetchFn === undefined && response.status === 206 &&
       /^bytes 0-0\/[1-9]\d*$/u.test(response.headers.get('Content-Range') ?? '')) {
     await response.body?.cancel()
@@ -213,12 +222,20 @@ export async function resolveFragmentedVideoSource(
   else options?.signal?.addEventListener('abort', abort, { once: true })
   let response: Response
   try {
-    response = await resolveTransport(options?.fetchFn)(url, { headers: { Accept: FRAGMENTED_MP4_MEDIA_TYPE }, signal: controller.signal })
+    response = await resolveTransport(options?.fetchFn)(url, {
+      headers: { Accept: FRAGMENTED_MP4_MEDIA_TYPE, Range: 'bytes=0-' },
+      redirect: 'error', cache: 'no-store', signal: controller.signal,
+    })
   } catch (error) {
     options?.signal?.removeEventListener('abort', abort)
     throw error
   }
-  if (response.ok && response.body !== null && mp4Response(response.headers.get('content-type')) && !fragmentedMp4Response(response.headers.get('content-type'))) {
+  if (response.redirected || !response.ok || response.body === null || !mp4Response(response.headers.get('content-type'))) {
+    await response.body?.cancel()
+    options?.signal?.removeEventListener('abort', abort)
+    throw new Error('Fragmented MP4 rendition is unavailable')
+  }
+  if (!fragmentedMp4Response(response.headers.get('content-type'))) {
     try {
       const blob = await response.blob()
       options?.signal?.throwIfAborted()
@@ -227,11 +244,6 @@ export async function resolveFragmentedVideoSource(
     } finally {
       options?.signal?.removeEventListener('abort', abort)
     }
-  }
-  if (!response.ok || !fragmentedMp4Response(response.headers.get('content-type')) || response.body === null) {
-    await response.body?.cancel()
-    options?.signal?.removeEventListener('abort', abort)
-    throw new Error('Fragmented MP4 rendition is unavailable')
   }
   const mediaSource = new MediaSource(), src = URL.createObjectURL(mediaSource)
   let closed = false, reader: ReadableStreamDefaultReader<Uint8Array> | undefined
