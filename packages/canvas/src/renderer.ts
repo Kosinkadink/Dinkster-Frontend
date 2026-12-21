@@ -6374,7 +6374,6 @@ export class CanvasRenderer {
             ? animationFrameAt(preview.animation, this.animationTimeMs)
             : undefined
           ctx.save()
-          if (preview.dimmed === true) ctx.globalAlpha *= canvasPaintTokens.widget.inactiveOpacity
           this.paintPreviewPicture(ctx, animated ?? preview.image, containRect(mediaRect, preview),
             node.frame === undefined && fold === undefined ? sceneNode : undefined)
           ctx.restore()

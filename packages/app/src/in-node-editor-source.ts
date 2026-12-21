@@ -44,16 +44,13 @@ export function producerValue(
 ): ProducerValue | undefined {
   const backend = app.backendForTab(tab);
   const execution = app.executionForTab(tab);
-  const compiled = compare();
   const path = viewInstancePath(tab);
   if (
     backend.protocol !== "dinkster" ||
     execution?.status !== "completed" ||
     !execution.artifact ||
-    !compiled?.ok ||
     !path ||
     execution.ref.connection !== backend.id ||
-    compiled.artifact.connection !== backend.id ||
     execution.artifact.snapshot.lineage !== tab.store.doc.lineage
   )
     return undefined;
@@ -67,8 +64,12 @@ export function producerValue(
       toSource: execution.artifact.provenance.toSource,
     }).own.get(asNodeId(source.node)) ?? [];
   const runtimeId = ids.length === 1 ? ids[0] : undefined;
+  // A partial run cannot supply facts for a producer outside its closure.
+  if (!runtimeId) return undefined;
+  const compiled = compare();
   if (
-    !runtimeId ||
+    !compiled?.ok ||
+    compiled.artifact.connection !== backend.id ||
     liveExactnessFor(compiled.artifact, execution.artifact)?.(runtimeId) !==
       true
   )

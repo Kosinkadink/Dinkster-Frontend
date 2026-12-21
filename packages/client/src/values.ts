@@ -376,6 +376,11 @@ export class DinksterValuesClient {
   private readonly lifetime: AbortSignal | undefined
   /** Normalized selectors plus ETag (or advertised/legacy fallback) -> bytes. */
   private readonly renditionCache = new Map<string, CachedRendition>()
+  private readonly pendingRenditions = new Map<string, {
+    readonly controller: AbortController
+    readonly result: Promise<RenditionResult>
+    readers: number
+  }>()
   /** Query URL and announced identity -> cache key for no-network repeats. */
   private readonly urlCacheKey = new Map<string, string>()
   private readonly peekIdentity = new Map<string, PeekIdentity>()
@@ -606,23 +611,59 @@ export class DinksterValuesClient {
         return { available: true, ...hit }
       }
     }
+    const load = (signal: AbortSignal | undefined) => this.fetchRendition(params, kind, signal, {
+      queryUrl, requestKey, advertisedCacheKey, announcedIdentity, peekEpoch,
+    })
+    // Only a declared identity allows the node and run row to share an in-flight read.
+    const { signal } = normalized
+    if (!announcement) return load(signal)
+    let pending = this.pendingRenditions.get(requestKey)
+    if (!pending) {
+      const controller = new AbortController()
+      pending = { controller, readers: 0, result: load(controller.signal) }
+      this.pendingRenditions.set(requestKey, pending)
+    }
+    const read = pending
+    read.readers++
+    return new Promise<RenditionResult>((resolve, reject) => {
+      let released = false
+      const release = () => {
+        if (released) return
+        released = true
+        signal?.removeEventListener('abort', cancel)
+        if (--read.readers === 0) {
+          this.pendingRenditions.delete(requestKey)
+          if (signal?.aborted) read.controller.abort()
+        }
+      }
+      const cancel = () => { release(); resolve(aborted()) }
+      signal?.addEventListener('abort', cancel, { once: true })
+      if (signal?.aborted) cancel()
+      read.result.then(value => { release(); resolve(value) }, error => { release(); reject(error) })
+    })
+  }
+
+  private async fetchRendition(params: ExecutionValueQuery, kind: string, signal: AbortSignal | undefined, identityOfRead: {
+    queryUrl: string; requestKey: string; advertisedCacheKey: string | undefined; announcedIdentity: string | undefined; peekEpoch: number
+  }): Promise<RenditionResult> {
+    const { queryUrl, requestKey, advertisedCacheKey, announcedIdentity, peekEpoch } = identityOfRead
     let res: Response
     try {
-      res = await this.execution.value(params, normalized.signal === undefined ? {} : { signal: normalized.signal })
+      res = await this.execution.value(params, signal === undefined ? {} : { signal })
     } catch (error) {
-      return transportRefusal(error, normalized.signal)
+      return transportRefusal(error, signal)
     }
     if (!res.ok) {
-      const decoded = await responseJson(res, normalized.signal)
+      const decoded = await responseJson(res, signal)
       return decoded.ok ? refusalOf(res.status, decoded.body) : decoded.refusal
     }
     let bytes: ArrayBuffer
     try {
-      if (signalAborted(normalized.signal)) return aborted()
+      if (signalAborted(signal)) return aborted()
       bytes = await res.arrayBuffer()
-      if (signalAborted(normalized.signal)) return aborted()
+      if (signalAborted(signal)) return aborted()
     } catch (error) {
-      return transportRefusal(error, normalized.signal)
+      return transportRefusal(error, signal)
     }
     const mime = res.headers.get('Content-Type') ?? 'application/octet-stream'
     const typeId = res.headers.get('X-Dinkster-Type-Id') ?? undefined

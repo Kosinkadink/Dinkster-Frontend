@@ -8,7 +8,9 @@ import {
   availabilityStands,
   fullScopeClosure,
   liveRecipe,
+  queueCompile,
   selectionExecutionScopes,
+  type QueueCompileInput,
   type AvailabilityStandsInput,
   type ComparisonCompileInput,
   type KeptLiveRecipe,
@@ -328,14 +330,18 @@ export class WorkflowThreadServer {
           this.executeWithReads(task, (read) => fullScopeClosure(input, read))
           return
         }
+        case 'queueCompile': {
+          this.executeWithReads(task, (read) => queueCompile(task.input as QueueCompileInput, read))
+          return
+        }
         case 'selectionScopes': {
           const input = task.input as SelectionScopesInput
           this.executeWithReads(task, (read) => {
             const scopes = selectionExecutionScopes(input, read)
-            const { analysis: _analysis, ...result } = scopes ?? {
+            const { analysis, ...result } = scopes ?? {
               analysis: undefined,
             }
-            return result
+            return { ...result, last: analysis?.last }
           })
           return
         }
