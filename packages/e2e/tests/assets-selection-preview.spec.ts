@@ -1,7 +1,7 @@
-import { expect, test, type WebSocketRoute } from '../visual.js'
+import { expect, test, type Page, type TestInfo, type WebSocketRoute } from '../visual.js'
 import { mockProjectPacks, waitForWorkspaceReady } from './fixtures.js'
 
-test('Assets preview keeps its resized height across media, pending requests, failures and reload without autoplay', async ({ page, browserName }, testInfo) => {
+async function openResizedPreview(page: Page, browserName: string, testInfo: TestInfo) {
   await page.emulateMedia({ reducedMotion: 'reduce' })
   const portrait = await page.evaluate(() => {
     const canvas = document.createElement('canvas')
@@ -44,8 +44,7 @@ test('Assets preview keeps its resized height across media, pending requests, fa
     { name: 'portrait.webm', mediaType: 'video/webm' },
   ].map((item, index) => ({ ...item, virtualPath: `mounts/input/${item.name}`,
     digest: `blake3:${'abcdef0'[index]!.repeat(64)}`, size: 42000 })) } }))
-  let unavailableAudio = false
-  let holdAudio = false
+  const audioResponse = { unavailable: false, hold: false }
   let releaseAudio!: () => void
   let requestedAudio!: () => void
   const audioRequested = new Promise<void>((resolve) => { requestedAudio = resolve })
@@ -61,7 +60,7 @@ test('Assets preview keeps its resized height across media, pending requests, fa
       return route.fulfill({ contentType: 'video/webm', path: new URL('../fixtures/media-overlay/portrait.webm', import.meta.url).pathname })
     }
     if (url.pathname.includes('e'.repeat(64))) return route.fulfill({ status: 404 })
-    if (unavailableAudio && url.pathname.includes('c'.repeat(64))) return route.fulfill({ status: 404 })
+    if (audioResponse.unavailable && url.pathname.includes('c'.repeat(64))) return route.fulfill({ status: 404 })
     if (url.pathname.endsWith('/metadata')) return route.fulfill({ json: {
       digest: `blake3:${'b'.repeat(64)}`, metadata: { facts: { duration: 0.5, fps: 24, frames: 12, width: 96, height: 64 } },
     } })
@@ -73,7 +72,7 @@ test('Assets preview keeps its resized height across media, pending requests, fa
     const video = url.pathname.includes('b'.repeat(64))
     const audio = url.pathname.includes('c'.repeat(64))
     if (original && audio) {
-      if (holdAudio) { requestedAudio(); await audioGate }
+      if (audioResponse.hold) { requestedAudio(); await audioGate }
       return route.fulfill({ contentType: 'audio/wav', body: tone })
     }
     if (original && url.pathname.includes('d'.repeat(64))) return route.fulfill({ contentType: 'text/plain', body: 'Studio notes\nA second line\n' })
@@ -156,6 +155,17 @@ test('Assets preview keeps its resized height across media, pending requests, fa
   const chosenHeight = initialHeight + 177
   const expectHeight = () => expect.poll(async () => (await area.boundingBox())!.height).toBe(chosenHeight)
   await expectHeight()
+  const refreshLibrary = async () => {
+    await expect.poll(() => events !== undefined).toBe(true)
+    events!.send(JSON.stringify({ type: 'library_changed', kinds: ['observation'] }))
+  }
+  return { panel, summary, area, splitter, chosenHeight, expectHeight, checkMediaBounds,
+    audioResponse, audioRequested, releaseAudio, refreshLibrary }
+}
+
+test('Assets preview keeps its resized height across media, pending requests and failures without autoplay', async ({ page, browserName }, testInfo) => {
+  const { panel, summary, area, chosenHeight, expectHeight, checkMediaBounds,
+    audioResponse, audioRequested, releaseAudio, refreshLibrary } = await openResizedPreview(page, browserName, testInfo)
   for (const name of ['portrait.png', 'landscape.png', 'portrait.webm', 'motion.mp4']) await checkMediaBounds(name, `resized-${name}`)
   await panel.getByRole('option', { name: 'portrait.png', exact: true }).click()
   await panel.getByRole('option', { name: 'motion.mp4', exact: true }).click()
@@ -181,7 +191,7 @@ test('Assets preview keeps its resized height across media, pending requests, fa
   await summary.getByRole('button', { name: 'Play video', exact: true }).click()
   await expect.poll(() => summary.locator('video').evaluate((video: HTMLVideoElement) => !video.paused && video.currentTime > 0)).toBe(true)
   const oldVideo = await summary.locator('video').elementHandle()
-  holdAudio = true
+  audioResponse.hold = true
   await panel.getByRole('option', { name: /sound\.wav/ }).click()
   await audioRequested
   await expect.poll(() => oldVideo!.evaluate((video: HTMLVideoElement) => video.paused)).toBe(true)
@@ -192,7 +202,7 @@ test('Assets preview keeps its resized height across media, pending requests, fa
     await panel.getByRole('option', { name }).click()
     await expectHeight()
   }
-  holdAudio = false
+  audioResponse.hold = false
   releaseAudio()
   await expect(summary.locator('img.asset-preview')).toBeVisible()
   await expect(summary.locator('audio, video')).toHaveCount(0)
@@ -227,8 +237,7 @@ test('Assets preview keeps its resized height across media, pending requests, fa
   await summary.getByRole('button', { name: 'Play video', exact: true }).click()
   await expect.poll(() => summary.locator('video').evaluate((video: HTMLVideoElement) => !video.paused)).toBe(true)
   const closingVideo = await summary.locator('video').elementHandle()
-  await expect.poll(() => events !== undefined).toBe(true)
-  events!.send(JSON.stringify({ type: 'library_changed', kinds: ['observation'] }))
+  await refreshLibrary()
   await expect.poll(() => closingVideo!.evaluate((video: HTMLVideoElement) => video.paused)).toBe(true)
   await expect(summary.locator('video')).toHaveCount(0)
   await expect(summary.locator('.video-preview-picture canvas')).toBeVisible()
@@ -245,6 +254,11 @@ test('Assets preview keeps its resized height across media, pending requests, fa
     await expect(summary.locator('.video-preview-picture canvas')).toBeVisible()
     await expect(summary.locator('video')).toHaveCount(0)
   }
+})
+
+test('Assets preview fits short panels and restores resized and minimum heights on reload', async ({ page, browserName }, testInfo) => {
+  const { panel, summary, area, splitter, chosenHeight, expectHeight, checkMediaBounds, audioResponse } =
+    await openResizedPreview(page, browserName, testInfo)
   await page.setViewportSize({ width: 900, height: 650 })
   await expect.poll(async () => (await area.boundingBox())!.height).toBeLessThan(chosenHeight)
   for (const name of ['portrait.png', 'landscape.png', 'portrait.webm', 'motion.mp4']) await checkMediaBounds(name, `short-${name}`)
@@ -262,7 +276,7 @@ test('Assets preview keeps its resized height across media, pending requests, fa
   await expect(summary.locator('details')).toContainText('MP4 video')
   await expect(summary.locator('details')).toContainText('mounts/input/motion.mp4')
   await page.screenshot({ path: testInfo.outputPath('details-dark.png') })
-  unavailableAudio = true
+  audioResponse.unavailable = true
   await panel.getByRole('option', { name: /sound\.wav/ }).click()
   await expect(summary.getByText('Audio unavailable', { exact: true })).toBeVisible()
   await expect(summary.locator('audio')).toHaveCount(0)
