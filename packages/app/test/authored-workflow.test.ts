@@ -754,6 +754,57 @@ describe('authored workflows on a native backend', () => {
     }))
   })
 
+  it('logs imported-node problems only when they appear while retaining execution blocks', async () => {
+    loadNativeSchemas()
+    await app.openDocument({ nodes: [
+      { id: 41, type: 'UnknownImported', pos: [20, 40] },
+      { id: 72, type: 'UnknownImported', pos: [340, 40] },
+    ], links: [] }, 'Unconverted imports')
+    const tab = app.activeTab()!
+    const problems = () => app.problems.get().filter((entry) => entry.owner === tab.id && entry.code === 'schema.unresolvedType')
+    const logs = () => app.logs.get().filter((entry) => entry.message.includes('(schema.unresolvedType)'))
+    const original = problems()
+    expect(original).toHaveLength(2)
+    expect(original.map((entry) => entry.refs)).toEqual([
+      [{ graphId: 'g0', nodeId: 'n41' }], [{ graphId: 'g0', nodeId: 'n72' }],
+    ])
+    expect(original.every((entry) => entry.blocksExecution)).toBe(true)
+    const blocked = () => app.compileTab(tab, { kind: 'partial', targets: [{ instancePath: [], node: asNodeId('n41') }] })
+    const refusal = blocked()
+    expect(refusal).toMatchObject({ ok: false, diagnostics: expect.arrayContaining([
+      expect.objectContaining({ code: 'compile.schema.unknown', anchor: { occurrence: { instancePath: [], node: 'n41' } } }),
+    ]) })
+    expect(logs()).toHaveLength(2)
+    const addAndDelete = () => {
+      const nodeId = tab.store.predictedNodeId('g0')!
+      expect(tab.store.dispatch({ command: 'node.add', params: {
+        graphId: 'g0', type: 'EmptyImage', position: { x: 40, y: 200 },
+      } }).ok).toBe(true)
+      expect(tab.store.dispatch({ command: 'node.remove', params: { graphId: 'g0', nodeIds: [nodeId] } }).ok).toBe(true)
+    }
+    addAndDelete()
+    expect(logs()).toHaveLength(2)
+    expect(problems()).toEqual(original)
+    expect(blocked()).toEqual(refusal)
+    expect(logs()[0]!.message).toContain('n41')
+    expect(logs()[1]!.message).toContain('n72')
+    expect(logs().every((entry) => entry.message.includes('UnknownImported'))).toBe(true)
+    expect(tab.store.dispatch({ command: 'node.remove', params: { graphId: 'g0', nodeIds: ['n41'] } }).ok).toBe(true)
+    expect(problems()).toEqual([original[1]])
+    expect(logs()).toHaveLength(2)
+    expect(tab.store.undo()).toBe(true)
+    expect(problems()).toHaveLength(2)
+    expect(problems()).toEqual(expect.arrayContaining(original))
+    expect(logs()).toHaveLength(3)
+    expect(logs()[2]!.message).toContain('n41')
+    expect(logs()[2]!.message).toContain('UnknownImported')
+    expect(tab.store.dispatch({ command: 'node.remove', params: { graphId: 'g0', nodeIds: ['n41', 'n72'] } }).ok).toBe(true)
+    expect(problems()).toEqual([])
+    addAndDelete()
+    expect(problems()).toEqual([])
+    expect(logs()).toHaveLength(3)
+  })
+
   it('preserves native document output identities instead of repairing them from a schema', async () => {
     loadNativeSchemas()
     const document = structuredClone(app.tabs.get()[0]!.store.doc)

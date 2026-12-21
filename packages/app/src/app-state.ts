@@ -1622,10 +1622,13 @@ export class AppState {
         if (previous.has(problem)) continue;
         const detail = problem.data?.["appMessage"] !== undefined && typeof problem.data["detail"] === "string"
           ? problem.data["detail"] : problem.message;
+        const nodeIds = problem.refs?.flatMap((ref) => ref.nodeId === undefined ? [] : [ref.nodeId]);
+        const node = problem.code === "schema.unresolvedType" && nodeIds?.length
+          ? ` [${problem.data?.["nodeType"]}: ${nodeIds.join(", ")}]` : "";
         this.log(
           problem.severity === "warning" ? "warn" : problem.severity,
           problem.origin,
-          `${detail} (${problem.code})`,
+          `${detail}${node} (${problem.code})`,
         );
       }
       previousProblems = problems;
@@ -6476,6 +6479,12 @@ export class AppState {
         missing.set(node.type, (missing.get(node.type) ?? 0) + 1);
       }
     const backend = this.backendForTab(tab);
+    // A refresh retains identical live entries so the Problems subscriber logs
+    // only new or changed diagnoses. Cleared entries are not retained for Undo.
+    const previous = new Map(
+      this.problems.get().filter((entry) => entry.owner === tab.id)
+        .map((entry) => [JSON.stringify(entry), entry]),
+    );
     batch(() => {
       this.problems.update((problems) => [
         ...problems.filter(
@@ -6500,10 +6509,10 @@ export class AppState {
                 ))
             ),
         ),
-        ...[...unreadable, ...unconverted].map((entry) => ({
-          ...entry,
-          owner: tab.id,
-        })),
+        ...[...unreadable, ...unconverted].map((entry) => {
+          const owned = { ...entry, owner: tab.id };
+          return previous.get(JSON.stringify(owned)) ?? owned;
+        }),
       ]);
       this.problems.report(
         tab.id,
