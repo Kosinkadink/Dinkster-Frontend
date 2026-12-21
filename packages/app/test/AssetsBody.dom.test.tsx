@@ -39,6 +39,8 @@ afterEach(() => {
 
 const stubConnection = <T extends object>(members: T): DinksterConnection => ({
   id: 'native',
+  uploadLimits: createCoreSignal(undefined),
+  status: createCoreSignal('connected'),
   principalGeneration: { get: () => 0, subscribe: () => () => undefined },
   onEvent: () => () => undefined,
   onMountsChanged: () => () => undefined,
@@ -68,6 +70,47 @@ const folderRows = (root: Element) => [...root.querySelectorAll<HTMLButtonElemen
 const folderRow = (root: Element, name: string) => folderRows(root).find((row) => row.querySelector('.asset-folder-name')?.textContent === name)
 
 describe('Assets dock body', () => {
+  it('imports media into the browsed folder, reveals it and refuses model weights and denied uploads', async () => {
+    const limits = createCoreSignal<false | undefined>(undefined)
+    let imported = false
+    const uploadMediaAsset = vi.fn(async () => {
+      imported = true
+      return { digest: 'blake3:uploaded', name: 'clip.gif', mediaType: 'image/gif', size: 7 }
+    })
+    const connection = stubConnection({
+      uploadLimits: limits,
+      listMounts: async () => [{ id: 'pictures', mode: 'readwrite', state: 'ready' }],
+      listMountEntries: async () => ({ entries: imported ? [{
+        name: 'clip.gif', virtualPath: 'mounts/pictures/clip.gif', digest: 'blake3:uploaded', size: 7, mediaType: 'image/gif',
+      }] : [] }),
+      uploadMediaAsset, assetUrl: () => '',
+    })
+    const root = document.createElement('div'); document.body.append(root)
+    const onImported = vi.fn()
+    const dispose = render(() => <AssetsBody connection={connection} backendId="native" onImported={onImported} />, root)
+    const pick = (name: string, type: string) => {
+      const input = root.querySelector<HTMLInputElement>('input[type="file"]')!
+      Object.defineProperty(input, 'files', { configurable: true, value: [new File(['content'], name, { type })] })
+      input.dispatchEvent(new Event('change', { bubbles: true }))
+    }
+    try {
+      await vi.waitFor(() => expect(root.querySelector('[data-testid="assets-upload"]')).not.toBeNull())
+      await vi.waitFor(() => expect(place(root)).toBe('pictures'))
+      pick('weights.safetensors', '')
+      await vi.waitFor(() => expect(root.querySelector('[role="alert"]')?.textContent).toContain('Model weights'))
+      expect(uploadMediaAsset).not.toHaveBeenCalled()
+      pick('clip.gif', 'image/gif')
+      await vi.waitFor(() => expect(root.querySelector('[data-testid="collection-entry"]')?.textContent).toContain('clip.gif'))
+      expect(uploadMediaAsset).toHaveBeenCalledWith(expect.any(File), expect.objectContaining({ kind: 'media/image', mount: 'pictures' }))
+      expect(onImported).toHaveBeenCalledWith('clip.gif')
+      expect(root.querySelector('[role="alert"]')).toBeNull()
+      limits.set(false)
+      expect(root.querySelector<HTMLButtonElement>('[data-testid="assets-upload"]')?.disabled).toBe(true)
+      pick('other.png', 'image/png')
+      expect(uploadMediaAsset).toHaveBeenCalledTimes(1)
+    } finally { dispose() }
+  })
+
   it('keeps a numbered filename ending when space is short and leaves short names whole', async () => {
     vi.stubGlobal('ResizeObserver', class {
       constructor(private callback: ResizeObserverCallback) {}
