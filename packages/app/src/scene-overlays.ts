@@ -107,6 +107,7 @@ import {
   deriveNodePreviewSurface,
   previewAssetOf,
   selectedPreviewAssetForRows,
+  type PreviewExecution,
   type PreviewLoader,
   type NodePreviewStrip,
   type PreviewSource,
@@ -165,7 +166,7 @@ const controllerSensitiveFor = (
 }
 
 export interface RetainedExecutionView {
-  readonly execution: ExecutionState
+  readonly execution: PreviewExecution
   /** Runtime occurrences whose data was copied from an older execution. */
   readonly retainedRuntimeIds: ReadonlySet<string>
 }
@@ -393,7 +394,7 @@ export function retainProvenExecution(
     ...Object.keys(current.previews),
     ...current.artifacts.map((artifact) => artifact.nodeId),
   ])
-  const selected = new Set<string>()
+  const selected = new Map<string, ExecutionState>()
   const candidates = executions
     .filter((candidate) => candidate.key !== current.key && candidate.queuedAt < current.queuedAt)
     .sort((a, b) => b.queuedAt - a.queuedAt)
@@ -447,12 +448,15 @@ export function retainProvenExecution(
       const priorArtifacts = candidate.artifacts.filter((artifact) => artifact.nodeId === runtimeId)
       artifacts.push(...priorArtifacts)
       if (nodes[runtimeId] !== undefined || outputs[runtimeId] !== undefined || priorArtifacts.length > 0) {
-        selected.add(runtimeId)
+        selected.set(runtimeId, candidate)
       }
     }
   }
   if (selected.size === 0) return unchanged()
-  return { execution: { ...current, nodes, outputs, previews, artifacts }, retainedRuntimeIds: selected }
+  return {
+    execution: { ...current, nodes, outputs, previews, artifacts, retainedRuns: selected },
+    retainedRuntimeIds: new Set(selected.keys()),
+  }
 }
 
 /** One derivation pass, ready for the host to install on the renderer. */

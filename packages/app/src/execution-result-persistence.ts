@@ -1,5 +1,7 @@
 import {
+  canonicalJson,
   projectWorkspaceCompileArtifact,
+  sha256Hex,
   type CompileArtifact,
   type ConnectionId,
   type ExecutionRef,
@@ -7,7 +9,6 @@ import {
   type NodeProgress,
   type SelectorChoice,
   type WorkspaceCompileArtifact,
-  type WorkspaceProvenance,
 } from '@dinkster/core'
 import type { ExecutionArtifact, ExecutionState, ExecutionSubmitter } from '@dinkster/client'
 import { scopedStorageKey } from './projects.js'
@@ -30,11 +31,7 @@ export interface PersistedCompileProof {
   readonly scope: CompileArtifact['scope']
   readonly connection: ConnectionId
   readonly schemaHash: string
-  readonly prompt: CompileArtifact['prompt']
-  readonly dinksterGraph?: CompileArtifact['dinksterGraph']
-  readonly dinksterTargets?: readonly string[]
-  readonly partialTargets?: readonly string[]
-  readonly provenance: WorkspaceProvenance
+  readonly digest: string
   readonly choices?: readonly SelectorChoice[]
   readonly listCountChoices?: CompileArtifact['listCountChoices']
 }
@@ -131,9 +128,23 @@ const persistedOutputs = (outputs: ExecutionState['outputs']): PersistedExecutio
     return Object.keys(descriptors).length === 0 ? [] : [[runtimeId, descriptors]]
   }))
 
-export function persistedCompileProof(artifact: CompileArtifact): PersistedCompileProof {
-  const projected: WorkspaceCompileArtifact = projectWorkspaceCompileArtifact(artifact)
+function compactProof(proof: Omit<PersistedCompileProof, 'digest'>): PersistedCompileProof {
+  const { revision, semanticHash, scope, connection, schemaHash, choices, listCountChoices } = proof
   return {
+    revision, semanticHash, scope, connection, schemaHash,
+    ...(choices === undefined ? {} : { choices }),
+    ...(listCountChoices === undefined ? {} : { listCountChoices }),
+    digest: sha256Hex(canonicalJson(proof)),
+  }
+}
+
+const proofs = new WeakMap<CompileArtifact, PersistedCompileProof>()
+
+export function persistedCompileProof(artifact: CompileArtifact): PersistedCompileProof {
+  const cached = proofs.get(artifact)
+  if (cached !== undefined) return cached
+  const projected: WorkspaceCompileArtifact = projectWorkspaceCompileArtifact(artifact)
+  const proof = {
     revision: projected.revision,
     semanticHash: projected.semanticHash,
     scope: projected.scope,
@@ -147,6 +158,9 @@ export function persistedCompileProof(artifact: CompileArtifact): PersistedCompi
     ...(projected.choices === undefined ? {} : { choices: projected.choices }),
     ...(projected.listCountChoices === undefined ? {} : { listCountChoices: projected.listCountChoices }),
   }
+  const compact = compactProof(proof)
+  proofs.set(artifact, compact)
+  return compact
 }
 
 function decodeResult(value: unknown): PersistedExecutionResult | undefined {
@@ -164,10 +178,13 @@ function decodeResult(value: unknown): PersistedExecutionResult | undefined {
     !string(ref['connection']) || !string(ref['prompt']) ||
     !Number.isSafeInteger(proof['revision']) || !string(proof['semanticHash']) ||
     !string(proof['connection']) || !string(proof['schemaHash']) ||
-    !record(proof['prompt']) || !record(proof['provenance']) || !record(proof['scope']) || !validListCountChoices(proof['listCountChoices']) ||
+    !record(proof['scope']) || !validListCountChoices(proof['listCountChoices']) ||
     !record(submittedBy) || !string(submittedBy['principalId']) ||
     (submittedBy['kind'] !== 'human' && submittedBy['kind'] !== 'agent')) return undefined
-  return value as unknown as PersistedExecutionResult
+  const result = value as unknown as PersistedExecutionResult
+  if (string(proof['digest'])) return result
+  if (!record(proof['prompt']) || !record(proof['provenance'])) return undefined
+  return { ...result, proof: compactProof(result.proof) }
 }
 
 function readEnvelope(): ExecutionResultsEnvelope {
@@ -188,6 +205,7 @@ function readEnvelope(): ExecutionResultsEnvelope {
 function writeResults(results: readonly PersistedExecutionResult[]): void {
   const bounded = [...results]
     .sort((left, right) => right.endedAt - left.endedAt)
+    .filter(result => bytesOf(JSON.stringify({ v: 1, results: [result] })) <= MAX_PERSISTED_EXECUTION_BYTES)
     .slice(0, MAX_PERSISTED_EXECUTION_RESULTS)
   while (bounded.length > 0) {
     const raw = JSON.stringify({ v: 1, results: bounded } satisfies ExecutionResultsEnvelope)
@@ -197,6 +215,7 @@ function writeResults(results: readonly PersistedExecutionResult[]): void {
         return
       } catch {
         // Quota may be shared with other project state; evict oldest first.
+        if (bounded.length === 1) return
       }
     }
     bounded.pop()

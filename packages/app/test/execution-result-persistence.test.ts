@@ -84,7 +84,7 @@ describe('execution result persistence', () => {
   it('retains scalar and digest metadata but never runtime models, tensors, or preview bytes', () => {
     saveExecutionResult(completed('job-1'), identity)
     const [saved] = loadExecutionResults(identity)
-    expect(saved?.proof.prompt.producer?.outputIds).toEqual(['value', 'image'])
+    expect(saved?.proof).not.toHaveProperty('prompt')
     expect(saved?.nodes.producer?.outputs?.value).toEqual({ typeId: 'FLOAT', value: 7.5 })
     expect(saved?.nodes.producer?.outputs?.regions).toEqual({ typeId: 'REGION',
       meta: { region_count: 3, region_frames: 2, region_fields: ['label', 'reviewed'] } })
@@ -116,11 +116,13 @@ describe('execution result persistence', () => {
     expect(byteBounded.length).toBeGreaterThan(0)
     expect(byteBounded.length).toBeLessThan(MAX_PERSISTED_EXECUTION_RESULTS)
     expect(byteBounded[0]?.endedAt).toBe(MAX_PERSISTED_EXECUTION_RESULTS - 1)
-    ;(globalThis as { localStorage: Storage }).localStorage = makeStorage(300_000)
+    ;(globalThis as { localStorage: Storage }).localStorage = makeStorage(200_000)
     for (let index = 0; index < 8; index += 1) saveExecutionResult(completed(largeId(index), index), identity)
     const quotaBounded = loadExecutionResults(identity)
     expect(quotaBounded).toHaveLength(1)
     expect(quotaBounded[0]?.endedAt).toBe(7)
+    saveExecutionResult(completed('x'.repeat(MAX_PERSISTED_EXECUTION_BYTES)), identity)
+    expect(loadExecutionResults(identity)).toEqual(quotaBounded)
   })
 
   it('clears stale backend/runtime identity partitions and explicit backend state', () => {

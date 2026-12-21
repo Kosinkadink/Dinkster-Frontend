@@ -418,6 +418,11 @@ async function fetchRecordedText(
   return texts.size === 1 ? [...texts][0]! : undefined
 }
 
+/** Retained runtime ids may belong to different earlier partial runs. */
+export interface PreviewExecution extends ExecutionState {
+  readonly retainedRuns?: ReadonlyMap<string, ExecutionState>
+}
+
 /**
  * Derives the preview surface shared by the graph and App views. Declared
  * text previews use recorded strings; otherwise media wins over automatic
@@ -429,7 +434,7 @@ export function deriveNodePreviewSurface(args: {
   readonly isSubgraph: boolean
   readonly schema: NodeSchema | undefined
   readonly elaborated?: ElaboratedInterface
-  readonly exec: ExecutionState | undefined
+  readonly exec: PreviewExecution | undefined
   /** Own and nested runtime occurrences accepted by live/output imagery. */
   readonly runtimeIds: readonly string[]
   /** Own occurrences used by recorded output and producer attribution. */
@@ -447,8 +452,7 @@ export function deriveNodePreviewSurface(args: {
   readonly typeDisplayNames?: TypeDisplayNames | undefined
 }): NodePreviewSurface {
   const { exec } = args
-  // While a job runs, the overlay may still carry outputs from its predecessor.
-  const prior = exec?.status === 'queued' || exec?.status === 'running' ? args.retainedRuntimeIds : undefined
+  const owner = (id: string) => args.retainedRuntimeIds?.has(id) ? exec?.retainedRuns?.get(id) : exec
   const anyKind = anyKindPreviewOutput(args.schema)
   const recorded = anyKind === undefined || exec === undefined ? undefined
     : (args.runtimeIdsOf?.(args.nodeId) ?? []).flatMap((runtimeId) => {
@@ -461,6 +465,7 @@ export function deriveNodePreviewSurface(args: {
       : (exec.outputs[recorded.runtimeId]?.[recorded.outputId] as { readonly meta?: Readonly<Record<string, unknown>> } | undefined)?.meta
     if (recorded !== undefined && !drawnAsMedia(recorded.summary.typeId, { length: recorded.summary.length, meta: recordedMeta })) {
       const { runtimeId, outputId } = recorded
+      const run = owner(runtimeId)
       const { typeId, length, value } = recorded.summary
       const summary = {
         typeId,
@@ -473,17 +478,17 @@ export function deriveNodePreviewSurface(args: {
       // Preview hands its background picture on as "drawn" for kinds drawn on a picture.
       const drawnId = exec.artifact?.provenance.outputAliases?.[runtimeId]?.['drawn'] ?? 'drawn'
       const background = (typeId === 'REGION' || typeId === 'POINTS') && exec.nodes[runtimeId]?.outputs?.[drawnId] !== undefined
-        ? { jobId: exec.ref.prompt, nodeId: runtimeId, outputId: drawnId } : undefined
+        ? { jobId: (run ?? exec).ref.prompt, nodeId: runtimeId, outputId: drawnId } : undefined
       const source: PreviewSource = {
-        key: `value:${JSON.stringify([exec.key, runtimeId, outputId])}`,
+        key: `value:${JSON.stringify([run?.key, runtimeId, outputId])}`,
         runtimeId,
         outputId,
-        load: (signal) => values === undefined
+        load: (signal) => values === undefined || run === undefined
           ? Promise.reject(new Error('The value cannot be read here.'))
-          : loadValuePreview(values, { jobId: exec.ref.prompt, nodeId: runtimeId, outputId }, names, signal, background),
+          : loadValuePreview(values, { jobId: run.ref.prompt, nodeId: runtimeId, outputId }, names, signal, background),
       }
       const inline = valueViewOf(summary, names)
-      const decoded = (prior?.has(runtimeId) ? undefined : args.loader.resolve(source)) ??
+      const decoded = (run === undefined ? undefined : args.loader.resolve(source)) ??
         { kind: 'value' as const, value: inline.content, ...(inline.caption === undefined ? {} : { caption: inline.caption }) }
       const retained = args.retainedRuntimeIds?.has(runtimeId) === true ||
         (!args.frozen && !args.running && args.exactProducer?.(runtimeId) !== true)
@@ -501,10 +506,12 @@ export function deriveNodePreviewSurface(args: {
     if (inline !== null) return inline
     if (args.running || args.values === undefined || exec === undefined || args.loader.resolveText === undefined) return null
     const pending = recordedTextOutputTargetsForNode({ id: args.nodeId, isSubgraph: args.isSubgraph }, context, selectedOutputIds)
-    if (pending === null || pending.targets.some(({ runtimeId }) => prior?.has(runtimeId))) return null
+    if (pending === null) return null
+    const run = owner(pending.targets[0]!.runtimeId)
+    if (!run || pending.targets.some(({ runtimeId }) => owner(runtimeId) !== run)) return null
     const values = args.values
-    const jobId = exec.ref.prompt
-    const key = `text:${JSON.stringify([exec.key, pending.targets, exec.status === 'running'])}`
+    const jobId = run.ref.prompt
+    const key = `text:${JSON.stringify([run.key, pending.targets, run.status === 'running'])}`
     const loaded = args.loader.resolveText(key, (signal) => fetchRecordedText(values, jobId, pending.targets, signal))
     if (loaded === undefined) return null
     return pending.stale ? { text: loaded, stale: true } : { text: loaded }
@@ -606,10 +613,12 @@ export function deriveNodePreviewSurface(args: {
         exec.outputs[candidate.node]?.[candidate.output] !== undefined)
       const candidates = [...declared, ...images.filter((image) =>
         !declared.some((candidate) => candidate.node === image.node && candidate.output === image.output))]
-        .filter((candidate) => !prior?.has(candidate.node))
-      if (candidates.length > 0) {
+      const run = candidates.some(candidate => owner(candidate.node) === exec) ? exec
+        : candidates.length === 0 ? undefined : owner(candidates[0]!.node)
+      if (run !== undefined) {
         const values = args.values
-        itemSource = (index) => args.loader.peekSource(values, exec, candidates, args.nodeId, index, args.folded)
+        const owned = candidates.filter(candidate => owner(candidate.node) === run)
+        itemSource = (index) => args.loader.peekSource(values, run, owned, args.nodeId, index, args.folded)
         source = itemSource(args.outputIndex?.(args.outputKey)) ?? source
       }
     }

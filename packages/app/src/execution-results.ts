@@ -1,7 +1,8 @@
 
 import { canonicalJson, regionOutputMetadataOf, automaticValuesOfJob, compile, loadDocument, nodeStatesFromDinksterJob, type NodeOutputSummary, type NodeProgress, type WorkflowDocument } from "@dinkster/core"
 import { hydrateDinksterTerminalExecution, type ExecutionStore, type ExecutionState, type PrepareExecutionHydration, type SchemaRegistry } from "@dinkster/client"
-import { activeProjectId } from "./projects.js"
+import { activeProjectId, scopedStorageKey } from "./projects.js"
+import { drawnAsMedia } from "./value-preview.js"
 import { loadExecutionResults, persistedCompileProof, removeExecutionResult, type ExecutionResultBackendIdentity, type PersistedExecutionResult } from "./execution-result-persistence.js"
 import { workspaceRecord, LIBRARY_SCOPE } from "./app-state-workspace-events.js"
 import { type Backend } from "./app-state-persistence.js"
@@ -53,8 +54,7 @@ export class ExecutionResults extends AppStatePiece<ExecutionResultsHost> {
   > {
     if (
       result.ref.connection !== backend.id ||
-      result.proof.connection !== backend.id ||
-      result.proof.schemaHash !== registry.hash
+      result.proof.connection !== backend.id
     )
       return undefined;
     const history = await backend.connection.getHistoryRun(
@@ -165,9 +165,6 @@ export class ExecutionResults extends AppStatePiece<ExecutionResultsHost> {
           Record<string, Readonly<Record<string, unknown>>>
         >,
       );
-    if ([...queries.values()].reduce((total, ids) => total + ids.size, 0) > 512)
-      return undefined;
-
     const jobNodes = job === undefined ? {} : nodeStatesFromDinksterJob(job);
     const nodes: Record<string, NodeProgress> = {};
     const outputs: Record<string, Record<string, unknown>> = {};
@@ -182,6 +179,17 @@ export class ExecutionResults extends AppStatePiece<ExecutionResultsHost> {
       for (const outputId of outputIds) {
         if (!stillCurrent() || !this.app.store.canRestoreCompleted(result.ref))
           return null;
+        // A type is only a hint for the preview loader. Never revive a cached
+        // URL or value: the rendition read still has to succeed for this job.
+        const typeId = progress.outputs?.[outputId]?.typeId ??
+          result.nodes[nodeId]?.outputs?.[outputId]?.typeId;
+        if (typeof typeId === "string" && drawnAsMedia(typeId)) {
+          nodes[nodeId] = {
+            ...progress,
+            outputs: { ...nodes[nodeId]?.outputs, [outputId]: { typeId } },
+          };
+          continue;
+        }
         const peek = await backend.connection
           .values()
           .peek({ jobId: result.ref.prompt, nodeId, outputId });
@@ -302,7 +310,7 @@ export class ExecutionResults extends AppStatePiece<ExecutionResultsHost> {
   ): Promise<void> {
     const identity = this.executionResultIdentity(backend, registry);
     if (identity === undefined || !schemasCurrent()) return;
-    const project = activeProjectId();
+    const scope = scopedStorageKey("dinkster.executionResults");
     let connectionChanged = false;
     const unsubscribe = backend.connection.status.subscribe(() => {
       connectionChanged = true;
@@ -312,7 +320,7 @@ export class ExecutionResults extends AppStatePiece<ExecutionResultsHost> {
       return (
         !this.app.disposed &&
         !connectionChanged &&
-        activeProjectId() === project &&
+        scopedStorageKey("dinkster.executionResults") === scope &&
         this.app.backends.get().includes(backend) &&
         schemasCurrent() &&
         (held === registry ||
@@ -323,6 +331,8 @@ export class ExecutionResults extends AppStatePiece<ExecutionResultsHost> {
     try {
       for (const result of loadExecutionResults(identity)) {
         if (!current()) return;
+        // A composing catalog can be replaced before startup settles.
+        if (result.proof.schemaHash !== registry.hash) continue;
         if (!this.app.store.canRestoreCompleted(result.ref)) continue;
         let held = this.app.store.get(result.ref);
         const resultCurrent = (): boolean =>
