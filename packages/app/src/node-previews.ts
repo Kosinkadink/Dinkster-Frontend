@@ -491,7 +491,7 @@ export function deriveNodePreviewSurface(args: {
       const decoded = (run === undefined ? undefined : args.loader.resolve(source)) ??
         { kind: 'value' as const, value: inline.content, ...(inline.caption === undefined ? {} : { caption: inline.caption }) }
       const retained = args.retainedRuntimeIds?.has(runtimeId) === true ||
-        (!args.frozen && !args.running && args.exactProducer?.(runtimeId) !== true)
+        (!args.frozen && !args.running && (exec.restored || args.exactProducer?.(runtimeId) !== true))
       return { preview: retained ? { ...decoded, state: 'cached' as const } : decoded, source }
     }
   }
@@ -735,7 +735,7 @@ export function deriveNodePreviewSurface(args: {
     : downloadedPreview
   const retainedPreview = source.runtimeId !== undefined && (
     args.retainedRuntimeIds?.has(source.runtimeId) === true ||
-    (!args.frozen && !args.running && args.exactProducer?.(source.runtimeId) !== true)
+    (!args.frozen && !args.running && (exec?.restored || args.exactProducer?.(source.runtimeId) !== true))
   )
     ? { ...preview, state: 'cached' as const }
     : preview
