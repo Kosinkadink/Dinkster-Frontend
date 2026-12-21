@@ -305,7 +305,7 @@ test('multiline preview expands with node height while representation, editor, a
   expect(taller.calls.map((call) => call.text)).toEqual(expect.arrayContaining(['fourth line', 'fifth line', 'sixth line']))
   const secondLineY = taller.calls.find((call) => call.text === 'second line')!.y
   const fourthLineY = taller.calls.find((call) => call.text === 'fourth line')!.y
-  expect(fourthLineY - secondLineY).toBe(40)
+  expect(fourthLineY - secondLineY).toBe(32)
   const wider = await paintAt(natural.width + 240, natural.height + 96, 'multiline-wider')
   expect(wider.rowHeight).toBe(taller.rowHeight)
   // Intersecting raster tiles repaint the same world-space text placement.
@@ -469,8 +469,8 @@ test('in-node multiline editor tracks camera and keeps commit, cancel, and blur 
     }
   })
   expect(styles.fontFamily).toContain('Noto Sans')
-  expect(styles.fontSize).toBe('14px')
-  expect(styles.lineHeight).toBe('20px')
+  expect(styles.fontSize).toBe('12px')
+  expect(styles.lineHeight).toBe('16px')
   expect(styles.resize).toBe('none')
   expect(styles.outlineStyle).toBe('none')
   expect(styles.borderTopWidth).toBe('0px')
@@ -484,8 +484,8 @@ test('in-node multiline editor tracks camera and keeps commit, cancel, and blur 
   for (const key of ['left', 'top', 'width', 'height'] as const) {
     expect(Math.abs(movedGeometry.actual[key] - movedGeometry.expected[key])).toBeLessThan(0.02)
   }
-  await expect(textarea).toHaveCSS('font-size', '19.6px')
-  await expect(textarea).toHaveCSS('line-height', '28px')
+  await expect(textarea).toHaveCSS('font-size', '16.8px')
+  await expect(textarea).toHaveCSS('line-height', '22.4px')
 
   const baselineValue = await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes.clip!.values.value)
   // Look-don't-touch editing closes without changing the value.
