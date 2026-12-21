@@ -1,4 +1,4 @@
-import { mkdirSync } from 'node:fs'
+import { mkdirSync, readFileSync } from 'node:fs'
 import type { WorkflowDocument } from '@dinkster/core'
 import { expect, openRailPanel, test, waitForWorkspaceReady, type Page, chooseRunScope } from './fixtures.js'
 
@@ -153,6 +153,57 @@ test.beforeEach(async ({ page }) => {
   } }))
   await page.route('**/api/assets/*', (route) => route.fulfill({ contentType: 'image/png', body: pixel }))
   await openDoc(page)
+})
+
+test('hand panning starts over an image preview control without opening its viewer', async ({ page }, testInfo) => {
+  const image = readFileSync(new URL('../fixtures/media-overlay/with_metadata.png', import.meta.url))
+  await page.route('**/api/assets/*', (route) => route.fulfill({ contentType: 'image/png', body: image }))
+  await completeRunA(page, true)
+  const open = page.locator('[data-testid="node-output-pager"] .node-output-open').first()
+  await expect(open).toBeAttached()
+  await page.getByTestId('graph-canvas').hover({ position: { x: 200, y: 200 } })
+  const viewport = () => page.evaluate(() => window.__dinksterTest!.renderer!.getViewport())
+  for (const space of [false, true]) {
+    await open.focus()
+    await page.getByTestId('graph-canvas').focus()
+    const box = await open.boundingBox()
+    expect(box).not.toBeNull()
+    const x = box!.x + box!.width / 2, y = box!.y + box!.height / 2
+    await page.mouse.move(x, y)
+    const before = await viewport()
+    if (space) {
+      await page.keyboard.down('Space')
+      await expect(open).toHaveCSS('cursor', 'grab')
+      await page.screenshot({ path: testInfo.outputPath('space-ready.png') })
+    }
+    await page.mouse.down({ button: space ? 'left' : 'middle' })
+    await expect(open).toHaveCSS('cursor', 'grabbing')
+    await page.mouse.move(x + 73, y + 41, { steps: 4 })
+    await expect.poll(viewport).toEqual({ ...before, x: before.x + 73, y: before.y + 41 })
+    await expect.poll(async () => {
+      const moved = await open.boundingBox()
+      return moved !== null && Math.abs(moved.x - box!.x - 73) < 0.1 && Math.abs(moved.y - box!.y - 41) < 0.1
+    }).toBe(true)
+    await expect(open).toHaveCSS('cursor', 'grabbing')
+    await page.screenshot({ path: testInfo.outputPath(space ? 'space-pan.png' : 'middle-pan.png') })
+    await page.mouse.up({ button: space ? 'left' : 'middle' })
+    if (space) {
+      await expect(open).toHaveCSS('cursor', 'grab')
+      await page.keyboard.up('Space')
+    }
+    await expect(open).not.toHaveCSS('cursor', 'grabbing')
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+  }
+  for (const activation of ['click', 'Space', 'Enter']) {
+    await test.step(`Open preview with ${activation}`, async () => {
+      await open.focus()
+      if (activation === 'click') await open.click()
+      else await page.keyboard.press(activation)
+      await expect(page.getByRole('dialog')).toBeVisible()
+      await page.keyboard.press('Escape')
+      await expect(page.getByRole('dialog')).toHaveCount(0)
+    })
+  }
 })
 
 test('saving the first executed previews preserves positions inside offset and nested frames', async ({ page }, testInfo) => {

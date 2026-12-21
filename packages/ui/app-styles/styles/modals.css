@@ -156,6 +156,17 @@
   user-select: none;
 }
 
+[data-canvas-hand="grab"],
+[data-canvas-hand="grab"] * {
+  cursor: grab !important;
+}
+
+[data-canvas-hand="grabbing"],
+[data-canvas-hand="grabbing"] * {
+  cursor: grabbing !important;
+  user-select: none !important;
+}
+
 .dinkster-engine-settings :is(.dinkster-setting-locked, .dinkster-settings-note),
 .dinkster-engine-settings .dinkster-settings-section:has(.dinkster-setting-locked) > h2 {
   color: var(--dinkster-text-primary);

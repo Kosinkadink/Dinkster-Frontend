@@ -4,7 +4,7 @@
     "packages/app/src/app-state.ts": 15400,
     "packages/app/src/App.tsx": 5400,
     "packages/app/src/CanvasHost.tsx": 17777,
-    "packages/canvas/src/interaction.ts": 7802,
+    "packages/canvas/src/interaction.ts": 7829,
     "packages/canvas/src/layout.ts": 3200,
     "packages/canvas/src/renderer.ts": 8000,
     "packages/canvas/src/scene.ts": 5200,
