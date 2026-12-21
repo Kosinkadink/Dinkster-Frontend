@@ -1924,6 +1924,33 @@ export function CanvasHost(props: {
   // (added/rewired after the run) - its producers' outputs; candidates come
   // from peekCandidatesFor (host state: companion sources + occurrences).
   const [previewTick, setPreviewTick] = createSolidSignal(0);
+  const refreshPreviews = () => setPreviewTick((v) => v + 1);
+  const deferredPeeks = new Set<string>();
+  const peekVisible = (id: string) => {
+    const node = paintedNodeFor(id);
+    if (!node) return false;
+    const { x, y, scale } = settledEditorViewport();
+    const { width, height } = canvasClientRect();
+    return (
+      node.x * scale + x < width &&
+      node.y * scale + y < height &&
+      (node.x + node.layout.width) * scale + x > 0 &&
+      (node.y + node.layout.height) * scale + y > 0
+    );
+  };
+  // Only a cold node entering the canvas needs a new overlay pass. Resolve
+  // from the current execution rather than retaining a job across viewport changes.
+  createEffect(() => {
+    settledEditorViewport();
+    canvasClientRect();
+    sceneVersion();
+    for (const id of deferredPeeks) {
+      if (peekVisible(id)) {
+        canvasRenderer?.scheduleBeforePaint(refreshPreviews);
+        break;
+      }
+    }
+  });
   const previewLoader = createPreviewLoader({
     inputImage: (digest) => inputImage(props.app, activeTab(), digest),
     inputVideoTransport: () => previewConnection()?.assetTransport,
@@ -1960,7 +1987,16 @@ export function CanvasHost(props: {
       await backend.fileFacts.ensure(digest);
       return backend.fileFacts.displayRead(digest);
     },
-    onDecoded: () => setPreviewTick((v) => v + 1),
+    deferPeek: (id) => {
+      if (peekVisible(id)) return false;
+      deferredPeeks.add(id);
+      return true;
+    },
+    // Coalesce bursts, but publish a lone playback frame as soon as it decodes.
+    onDecoded: (morePending = true) => {
+      if (morePending) canvasRenderer?.scheduleBeforePaint(refreshPreviews);
+      else refreshPreviews();
+    },
     validateMediaRendition: validateBrowserMediaRendition,
   });
 
@@ -10301,6 +10337,7 @@ export function CanvasHost(props: {
         sceneBuildContext?.key === `${tab.id}:${currentGraphId(tab)}`
       )
         return;
+      deferredPeeks.clear();
       if (!tab) {
         displayCompanionWorker.dispose();
         executedPreviews.clear();
