@@ -39,6 +39,8 @@ export function widgetInputValueCommand(
       nodeId: owner?.nodeId ?? target.nodeId, binding: String(value) },
   }
   if (target.repeatPin !== undefined) {
+    const carry = target.repeatPin.carryChoices?.find((choice) => choice.value === value)
+    if (carry !== undefined) return carry.invocation
     const { side, port } = target.repeatPin
     return {
       command: side === 'in' ? 'region.setPortRole' : 'region.setOutputRole',

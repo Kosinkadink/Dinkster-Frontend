@@ -58,7 +58,7 @@ import { blueprintReplacements } from "./blueprint-replacements.js"
 import { pasteClipboardIntoTab } from "./clipboard-paste.js"
 import { pastedImageName, readClipboardImage } from "./clipboard-image.js"
 import { pendingClipboardText, writeClipboardText } from "./clipboard-text.js"
-import { appDiagnostic, useAppMessage } from "./locale.js"
+import { appDiagnostic, editRefusalMessage, useAppMessage } from "./locale.js"
 import { showInactiveKindNotices, showUnusedPinNotices } from "./unused-pin-notices.js"
 import { useSignal } from "./solid-adapter.js"
 import { captureUpload } from "./capture-upload.js"
@@ -309,8 +309,9 @@ export function CanvasHost(props: {
       readonly read?: NonNullable<ReturnType<typeof gestureRefusal>>["read"];
     },
   ): void => {
-    const diagnostic = diagnostics[0];
-    if (diagnostic === undefined) return;
+    const first = diagnostics[0];
+    if (first === undefined) return;
+    const diagnostic = { ...first, message: editRefusalMessage(first) };
     if (
       !readOnlyRefusal(diagnostic) &&
       diagnostic.code !== "subgraph.extract.mixedSurfaces" &&
@@ -325,7 +326,9 @@ export function CanvasHost(props: {
           diagnostic?.code === "boundary.tapUnsupported" ||
           diagnostic?.code === "boundary.choiceOptionsMismatch" ||
           diagnostic?.code === "clipboard.recursive" ||
-          diagnostic?.code === "region.listNeedsEachItem") &&
+          diagnostic?.code === "region.listNeedsEachItem" ||
+          diagnostic?.code.startsWith("doc.region.") ||
+          diagnostic?.code.startsWith("region.")) &&
           diagnostic.message
           ? diagnostic.message
           : message(
@@ -425,8 +428,8 @@ export function CanvasHost(props: {
     const text =
       diagnostic.code === "wire.typeRefused" && types !== undefined
         ? wireTypeRefusalText(types.from, types.to, pin)
-        : diagnostic.code === "boundary.tapUnsupported"
-          ? diagnostic.message
+        : diagnostic.code === "boundary.tapUnsupported" || diagnostic.code.startsWith("doc.region.") || diagnostic.code.startsWith("region.")
+          ? editRefusalMessage(diagnostic)
           : message(
               diagnostic.code === "wire.direction"
                 ? "canvas.wire.direction"
@@ -5825,7 +5828,7 @@ export function CanvasHost(props: {
           ) {
             additionalGroups.push({
               group: "40-repeat-choice",
-              items: repeatPin.repeatChoice.choices.map((choice) => ({
+              items: repeatPin.repeatChoice.choices.filter((choice) => choice.value !== "state").map((choice) => ({
                 id: `core.repeat.${choice.value}`,
                 label: choice.label,
                 checked: choice.value === repeatPin.repeatChoice!.value,
@@ -7259,7 +7262,7 @@ export function CanvasHost(props: {
           props.app.dispatchTo(
             m.tab,
             item.action.invocation,
-            item.action.invocation.command === "region.setPortRole"
+            item.action.invocation.command.startsWith("region.")
               ? reportGestureRefusal
               : undefined,
           ),
@@ -12082,6 +12085,28 @@ export function CanvasHost(props: {
               return pin?.wallType ?? pin?.innerType ?? pin?.type;
             })();
       const rowLookups = rowLookupsOf(tab, hit.node.id, hit.row.inputId);
+      const carryChoices = (() => {
+        if (repeatPin?.side !== "out") return undefined;
+        const registry = props.app.registryForTab(tab);
+        if (registry === undefined) return [];
+        const group = carriedPairMenuGroup({
+          document: tab.store.doc, scene: renderer.getScene(),
+          graphId: valueGraphId, nodeId: valueNodeId,
+          instancePath: valueOwner.instancePath, side: "out", port: repeatPin.port,
+          resolve: documentResolver(tab.store.doc, registry.resolve), disabled: false,
+        });
+        const item = group?.items[0];
+        return (item?.children ?? (item === undefined ? [] : [item])).flatMap((choice) => {
+          if (choice.action?.kind !== "command") return [];
+          const params = choice.action.invocation.params as JsonObject;
+          const inputId = String(params["inputId"]);
+          return [{ value: `state:${inputId}`,
+            label: choice === item ? inputId : choice.label,
+            selected: choice.checked === true,
+            invocation: { command: "region.setCarriedPair", params: { ...params, carried: true } },
+          }];
+        });
+      })();
       const fieldInsetY = tokens.rowGeometry.fieldInsetY;
       const inputItem = schema?.body.find(
         (item) => item.kind === "input" && item.id === hit.row.inputId,
@@ -12140,6 +12165,7 @@ export function CanvasHost(props: {
                 repeatPin: {
                   ...hit.row.repeatPin,
                   ...(wallType === undefined ? {} : { type: wallType }),
+                  ...(carryChoices === undefined ? {} : { carryChoices }),
                 },
               }
             : {}),

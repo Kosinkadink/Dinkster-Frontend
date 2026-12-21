@@ -129,7 +129,14 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps 
     onCleanup(connection.principalGeneration.subscribe(loadMounts))
   }
 
-  const declared = comboOptions(spec)
+  const carryChoices = repeatPin?.carryChoices
+  const declared = carryChoices === undefined ? comboOptions(spec) : [
+    ...comboOptions(spec).filter((option) => option.value !== 'state'),
+    ...carryChoices.map((choice) => ({ value: choice.value,
+      label: carryChoices.length === 1 ? message('canvas.repeat.carryToInput', { input: choice.label }) : choice.label,
+      ...(carryChoices.length > 1 ? { folder: message('canvas.menu.carryToNextRound') } : {}),
+    })),
+  ]
   const [authoredOptions, setAuthoredOptions] = createSignal<readonly ComboOption[]>()
   // A press's Pick updates its list in place so retry keeps the filter and focus.
   const pickList = ed.target.kind === 'local' ? ed.target.list : undefined
@@ -171,7 +178,7 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps 
     try { await lookup.refresh() }
     finally { setRetryState(undefined) }
   }
-  const stored = mount ? ed.initial ?? '' : ed.initial
+  const stored = carryChoices?.find((choice) => choice.selected)?.value ?? (mount ? ed.initial ?? '' : ed.initial)
   const options = createMemo<readonly ComboOption[]>(() => {
     if (mount) {
       const settings = mountSettings()
