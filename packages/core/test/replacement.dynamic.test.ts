@@ -627,6 +627,31 @@ describe('wire-28 dynamic replacement targets', () => {
     })])
   })
 
+  it.each(['on', 'off', 'unknown'])('validates a stored %s switch choice before replacement', (selected) => {
+    const { schemas } = parseDinksterNodes({ dinkster: { version: 'test', schemaWire: 2 }, nodes: { 'fixture.switch': {
+      schemaVersion: 2, nodeType: 'fixture.switch', displayName: 'Switch', category: 'fixture',
+      body: [{ kind: 'choice', id: 'sampling', options: [
+        { key: 'on', rows: [] }, { key: 'off', rows: [] },
+      ] }],
+    } as DinksterWireSchema } })
+    const before = sourceDocument()
+    const planned = planReplacement({
+      ...before,
+      graphs: { ...before.graphs, g0: { ...before.graphs.g0!, nodes: { old: {
+        id: asNodeId('old'), type: 'fixture.switch', values: {}, dynamic: { sampling: { selected } },
+      } } } },
+    }, 'g0', 'old', { from: 'fixture.switch', cases: [{ to: 'fixture.dynamic-legacy' }] },
+    (type) => schemas.get(type) ?? resolve(type))
+
+    if (selected === 'unknown') {
+      expect(planned.plan).toBeUndefined()
+      expect(planned.diagnostics).toContainEqual(expect.objectContaining({ code: 'replace.source.invalid' }))
+    } else {
+      expect(planned.diagnostics.filter((diagnostic) => diagnostic.severity === 'error')).toEqual([])
+      expect(planned.plan?.to).toBe('fixture.dynamic-legacy')
+    }
+  })
+
   it('does not copy a controller onto an ordinary widget without a controller slot', () => {
     const legacy = resolve('fixture.dynamic-legacy')!
     const before = sourceDocument()
