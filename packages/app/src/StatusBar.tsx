@@ -126,7 +126,7 @@ function BackendTasks(props: {
   createEffect(() => {
     const progress =
       connection() === "connected"
-        ? (supervisor()?.progress ?? composition())
+        ? (composition() ?? supervisor()?.progress)
         : undefined;
     props.update([
       ...downloads(),

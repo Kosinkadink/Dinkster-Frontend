@@ -1,7 +1,7 @@
 /**
  * Epoch-gated schema refresh: schema_changed / composition_complete pings on
  * a native backend invalidate its registry (refetch /api/nodes), gated by the
- * held epoch and coalesced under concurrent pings. Composition narration and
+ * held epoch and coalesced under concurrent pings. Composition summaries and
  * pack failures surface in the activity log / problems, never the execution
  * store. Events are pushed through the real WS data path (handleWsData ->
  * normalizer -> wire listener), so this covers the full pipeline.
@@ -551,7 +551,16 @@ describe('composition narration and pack failures', () => {
     const states: string[] = []
     const unsub = backend.schemaState.subscribe((state) => states.push(state.status))
     const fetchSpy = vi.spyOn(backend.connection, 'fetchSchemas').mockResolvedValue(reg(backend, 11))
+    const epochs: (string | null)[] = []
+    const lookup = { nodeType: 'Picker', node: 'a', function: 'pack.list', args: [] }
+    const http = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      if (!String(input).endsWith('/api/lookups')) return Response.json({})
+      epochs.push(new Headers(init?.headers).get('if-match'))
+      return Response.json({ answer: epochs.length })
+    })
     try {
+      backend.invalidateRemoteChoices()
+      expect(await backend.lookups.request(lookup)).toEqual({ state: 'ready', answer: 1 })
       backend.supervisor.set({
         protocol: 1,
         state: 'ready',
@@ -561,8 +570,10 @@ describe('composition narration and pack failures', () => {
       for (let done = 1; done <= 10; done += 1) {
         push(backend, { type: 'schema_changed', epoch: done + 1 })
         push(backend, { type: 'composition_progress', done, total: 10, phase: 'packs' })
+        await backend.lookups.request(lookup)
         await flush()
       }
+      expect(epochs).toEqual(['11'])
       expect(fetchSpy).not.toHaveBeenCalled()
       expect(states).not.toContain('loading')
       push(backend, { type: 'composition_complete', epoch: 11 })
@@ -571,7 +582,11 @@ describe('composition narration and pack failures', () => {
       expect(fetchSpy).toHaveBeenCalledTimes(1)
       expect(backend.registry.get()?.epoch).toBe(11)
       expect(states).not.toContain('loading')
+      expect(await backend.lookups.request(lookup)).toEqual({ state: 'ready', answer: 2 })
+      await backend.lookups.request(lookup)
+      expect(epochs).toEqual(['11', '11'])
     } finally {
+      http.mockRestore()
       unsub()
     }
   })
@@ -590,16 +605,19 @@ describe('composition narration and pack failures', () => {
     expect(backend.schemaState.get().status).toBe('ready')
   })
 
-  it('composition_progress narrates in the activity log without touching executions', () => {
+  it('updates progress in place and logs one summary with failed packs', () => {
+    backend.registry.set(reg(backend, 2))
     push(backend, { type: 'composition_progress', done: 2, total: 5, phase: 'packs' })
-    expect(app.logs.get().find((l) => l.message.includes('2/5'))?.source).toBe('Native')
-    expect(app.store.executions.get().size).toBe(0)
-  })
-
-  it('pack_failed lands in both the activity log and problems', () => {
+    push(backend, { type: 'schema_changed', epoch: 2 })
+    push(backend, { type: 'composition_progress', done: 3, total: 5, phase: 'packs' })
+    expect(backend.composition.get()).toMatchObject({ done: 3, total: 5 })
     push(backend, { type: 'pack_failed', pack: 'vhs.video', error: 'boom' })
-    const log = app.logs.get().find((l) => l.message.includes('vhs.video'))
-    expect(log).toMatchObject({ severity: 'warn', source: 'Native' })
+    push(backend, { type: 'composition_complete', epoch: 2, failed: ['vhs.video'] })
+    expect(backend.composition.get()).toBeUndefined()
+    expect(app.logs.get().filter((l) => l.source === 'Native')).toEqual([
+      expect.objectContaining({ severity: 'warn', message: expect.stringContaining('vhs.video') }),
+    ])
+    expect(app.store.executions.get().size).toBe(0)
     const problem = app.problems.get().find((p) => p.code === 'schema.packFailed')
     expect(problem?.message).toContain('vhs.video')
     expect(problem?.data?.detail).toBe('boom')
