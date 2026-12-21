@@ -118,7 +118,7 @@ const INPUT_FACTS = 'inputFacts'
  * which every question to the host was answered.
  */
 export function workflowScenes(input: WorkflowScenesInput, read?: (query: ViewRead) => unknown,
-  factCache = new Map<string, ReturnType<typeof videoInputFacts>>(), keeps?: WorkflowSceneKeeps): WorkflowScenes {
+  factCache = new Map<string, Pick<KeptInputFact, 'answer' | 'files'>>(), keeps?: WorkflowSceneKeeps): WorkflowScenes {
   setLocale(input.locale)
   // The pictures hold functions made here. Those must not reach the last pictures, or each picture would hold the one before it:
   // whatever holds the last pictures is cleared before returning.
@@ -177,15 +177,21 @@ export function workflowScenes(input: WorkflowScenesInput, read?: (query: ViewRe
     const graph = input.document.graphs[place.graphId]
     const recording = reads
     reads = undefined
-    const files = new Map<string, unknown>()
-    const trackedFileFacts: NonNullable<BuildSceneInput['fileFacts']> = (digest) => {
-      const found = fileFacts(digest)
-      files.set(digest, found)
-      return found
+    let cached = remember ? factCache.get(key) : undefined
+    if (cached === undefined) {
+      const files = new Map<string, unknown>()
+      const answer = graph && videoInputFacts(walker ??= occurrenceWalker(input.document, base), digest => {
+        const found = fileFacts(digest)
+        files.set(digest, found)
+        return found
+      }, { ...place, nodeId, inputId: field })
+      cached = { answer, files }
+      if (remember) factCache.set(key, cached)
+    } else {
+      // Only the final measurement pass publishes dependencies, even for unanswered files.
+      for (const digest of cached.files.keys()) fileFacts(digest)
     }
-    const chosen = remember && factCache.has(key) ? factCache.get(key)
-      : graph && videoInputFacts(walker ??= occurrenceWalker(input.document, base), trackedFileFacts, { ...place, nodeId, inputId: field })
-    if (remember) factCache.set(key, chosen)
+    const { answer: chosen, files } = cached
     const askedHost = Boolean(input.recordedInputFacts && !(chosen && !chosen.pending?.length))
     const answer = !askedHost ? chosen
       : ask('input', [place, nodeId, field, chosen]) as ReturnType<NonNullable<BuildSceneInput['inputFacts']>>
