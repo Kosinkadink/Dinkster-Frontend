@@ -115,7 +115,8 @@ it.each(['connection', 'authority'])('shares held answers and discards pending r
 
 it('keeps unsupported facts unknown and records refusal or mismatched metadata without publishing numbers', async () => {
   let answer: unknown = { digest, metadata: { format: 'unknown' } }
-  const provider = new FileFacts(async () => answer)
+  let metadataReads = 0
+  const provider = new FileFacts(async () => { metadataReads++; return answer })
   provider.reset(true)
   await provider.ensure(digest)
   expect(provider.read(digest)?.width).toBeUndefined()
@@ -151,8 +152,16 @@ it('keeps unsupported facts unknown and records refusal or mismatched metadata w
   await provider.ensure(digest)
   expect(provider.read(digest)).toBeUndefined()
   expect(provider.reason(digest)).toBe(english['request.fileReadFailed'])
-  expect(provider.retryUnknown()).toBe(true)
+  const failedReads = metadataReads
+  let availabilityChecks = 0
+  for (let progress = 0; progress < 10; progress++) {
+    await provider.retryAvailable(async () => { availabilityChecks++; return [digest] })
+    await provider.ensure(digest)
+  }
+  expect(availabilityChecks).toBe(1)
+  expect(metadataReads).toBe(failedReads + 1)
   answer = { digest, metadata: { facts: { width: 127 } } }
+  await provider.recheckAvailability(async () => [digest])
   await provider.ensure(digest)
   expect(provider.read(digest)).toEqual({ width: 127 })
   expect(provider.reason(digest)).toBeUndefined()

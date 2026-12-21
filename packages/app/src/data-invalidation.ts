@@ -79,7 +79,7 @@ const DATA_DOMAINS = {
       (event !== "mounts-progress" && event !== "library-additions") ||
       (entry.value as readonly { readonly status: string }[] | undefined)?.some((row) => row.status !== "available") !== false,
   },
-  "asset-locations": { on: ["reconnect", "mounts", "mounts-progress", "library-authority", "library-additions"] },
+  "asset-locations": { on: ["reconnect", "mounts", "library-authority", "library-additions"] },
   "asset-reveal": { on: [] },
   "model-inventory": { on: ["reconnect", "home-restart", "mounts", "mounts-progress", "library-authority", "library-additions"] },
   templates: { on: ["reconnect", "library-view", "library-additions"] },
