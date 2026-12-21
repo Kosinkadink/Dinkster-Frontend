@@ -2765,17 +2765,15 @@ export class CanvasRenderer {
   setNodeOutputTexts(outputTexts: OutputTextMap): void {
     if (this.outputTexts === outputTexts ||
         (Object.keys(this.outputTexts).length === 0 && Object.keys(outputTexts).length === 0)) return
-    const lineCounts = (texts: OutputTextMap): string => this.baseScene.nodes
-      .flatMap((node) => texts[node.id] === undefined
-        ? []
-        : [`${node.id}\u0000${this.outputTextLineCount(node.layout, texts[node.id]!.text)}`])
-      .sort()
-      .join('\u0000')
-    const before = lineCounts(this.outputTexts)
-    const after = lineCounts(outputTexts)
+    const layoutChanged = this.baseScene.nodes.some(({ id, layout }) => {
+      const before = this.outputTexts[id]?.text, after = outputTexts[id]?.text
+      if (before === after) return false
+      return before === undefined || after === undefined ||
+        this.outputTextLineCount(layout, before) !== this.outputTextLineCount(layout, after)
+    })
     this.updateNodePaint(this.outputTexts, outputTexts, () => {
       this.outputTexts = outputTexts
-      if (before !== after) {
+      if (layoutChanged) {
         this.replacePaintScene(this.measuredScene(this.baseScene))
         for (const listener of this.sceneReplacedListeners) listener(this.scene)
       }
@@ -3825,14 +3823,15 @@ export class CanvasRenderer {
             target.drawImage(stale.tile, 0, 0)
             stale.tile.close()
             const patch = this.graphPatchSurface ??= new OffscreenCanvas(fullTileSize, fullTileSize)
-            for (const area of areas) {
+            // Paint shared nodes and wires once, then copy only the changed rectangles.
+            if (areas.length) {
               patch.width = patch.height = fullTileSize
               const paint = patch.getContext('2d')! as unknown as CanvasRenderingContext2D
               // Paint may spill past an item's bounds by up to the bleed, as it may past a tile's edge.
-              const inArea = (bounds: ReturnType<typeof linkBounds>): boolean =>
+              const inArea = (bounds: ReturnType<typeof linkBounds>): boolean => areas.some(area =>
                 !(bounds.maxX * densityX * scale + originX < area.left - bleed || bounds.minX * densityX * scale + originX > area.right + bleed ||
-                  bounds.maxY * densityY * scale + originY < area.top - bleed || bounds.minY * densityY * scale + originY > area.bottom + bleed)
-              this.partialTilePaint = [area]
+                  bounds.maxY * densityY * scale + originY < area.top - bleed || bounds.minY * densityY * scale + originY > area.bottom + bleed))
+              this.partialTilePaint = areas
               paint.setTransform(densityX * scale, 0, 0, densityY * scale, originX, originY)
               try {
                 this.drawGraph(paint, view, scale, { ...this.scene, nodes: tileScene.nodes.filter(node => inArea(this.staticNodePaintBounds(node))),
@@ -3840,7 +3839,9 @@ export class CanvasRenderer {
               } finally {
                 this.partialTilePaint = undefined
               }
-              // Rasterize without an extra clip, which can change antialiasing at item edges.
+            }
+            // Rasterize without an extra clip, which can change antialiasing at item edges.
+            for (const area of areas) {
               const width = area.right - area.left, height = area.bottom - area.top
               target.clearRect(area.left, area.top, width, height)
               target.drawImage(patch, area.left, area.top, width, height, area.left, area.top, width, height)
