@@ -48,7 +48,7 @@ import { sameExecutionDocument, WorkflowViewWorker } from "./workflow-view-worke
 import { usedSchemasForDocument, usedSchemasForMap } from "./workflow-worker-snapshot.js"
 import { workflowScenes as buildWorkflowScenes, type WorkflowScenesInput } from "./workflow-scenes.js"
 import { receiveWorkflowScenes } from "./workflow-scene-transfer.js"
-import { pendingCompanions, displayCompanionSources } from "./display-companion-sources.js"
+import { pendingCompanions, pendingPreviewChanges, displayCompanionSources } from "./display-companion-sources.js"
 import { compilerProblemMessage, composeCanvasProblemDiagnostics, deriveProblemProjectionKept, type KeptProblemProjection, executionProblemDiagnostics, problemDisplay, type NodeProblemKind, type NodeProblemMap } from "./problem-display.js"
 import { problemBoxLines, problemBoxRows, runtimeProblemBoxLines, type ProblemBoxLine } from "./problem-box.js"
 import { NodeProblemBox } from "./NodeProblemBox.js"
@@ -9141,12 +9141,12 @@ export function CanvasHost(props: {
           hideCanvasTooltips();
           setSceneVersion((version) => version + 1);
         }
-        // A layout-only rebuild blocks scene reads, but the painted preview answers still apply.
-        renderer.setScenePending(
-          displayedScenePending &&
-            previousBuild !== undefined &&
-            !sameExecutionDocument(previousBuild.sourceDocument, doc),
-        );
+        const changed = displayedScenePending && previousBuild !== undefined &&
+          !sameExecutionDocument(previousBuild.sourceDocument, doc) &&
+          pendingPreviewChanges(previousBuild.sourceDocument, doc);
+        renderer.setScenePending(changed && (node => changed(
+          node.source?.graphId ?? graphId, node.source?.nodeId ?? node.id, node.source?.instancePath ?? path,
+        )));
         return;
       }
       displayedScenePending = false;
