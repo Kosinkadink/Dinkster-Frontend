@@ -2,7 +2,7 @@
 import { canonicalJson, regionOutputMetadataOf, automaticValuesOfJob, compile, loadDocument, nodeStatesFromDinksterJob, type NodeOutputSummary, type NodeProgress, type WorkflowDocument } from "@dinkster/core"
 import { hydrateDinksterTerminalExecution, type ExecutionStore, type ExecutionState, type PrepareExecutionHydration, type SchemaRegistry } from "@dinkster/client"
 import { activeProjectId } from "./projects.js"
-import { loadExecutionResults, persistedCompileProof, removeExecutionResult, type ExecutionResultBackendIdentity, type PersistedExecutionResult } from "./execution-result-persistence.js"
+import { executionResultsKey, loadExecutionResults, persistedCompileProof, removeExecutionResult, type ExecutionResultBackendIdentity, type PersistedExecutionResult } from "./execution-result-persistence.js"
 import { workspaceRecord, LIBRARY_SCOPE } from "./app-state-workspace-events.js"
 import { type Backend } from "./app-state-persistence.js"
 import type { AppState } from "./app-state.js";
@@ -53,8 +53,7 @@ export class ExecutionResults extends AppStatePiece<ExecutionResultsHost> {
   > {
     if (
       result.ref.connection !== backend.id ||
-      result.proof.connection !== backend.id ||
-      result.proof.schemaHash !== registry.hash
+      result.proof.connection !== backend.id
     )
       return undefined;
     const history = await backend.connection.getHistoryRun(
@@ -140,40 +139,16 @@ export class ExecutionResults extends AppStatePiece<ExecutionResultsHost> {
       terminal?.offers.flatMap((offer) =>
         offer.artifact === undefined || !offer.complete ? [] : [offer.artifact],
       ) ?? [];
-    const queries = new Map<string, Set<string>>();
-    const addQueries = (
-      byNode: Readonly<Record<string, Readonly<Record<string, unknown>>>>,
-    ): void => {
-      for (const [nodeId, outputs] of Object.entries(byNode)) {
-        let ids = queries.get(nodeId);
-        if (!ids) queries.set(nodeId, (ids = new Set()));
-        for (const outputId of Object.keys(outputs)) ids.add(outputId);
-      }
-    };
-    addQueries(result.outputs);
-    addQueries(
-      Object.fromEntries(
-        Object.entries(result.nodes).map(([nodeId, progress]) => [
-          nodeId,
-          progress.outputs ?? {},
-        ]),
-      ),
-    );
-    if (workspaceRecord(job?.outputs))
-      addQueries(
-        job.outputs as Readonly<
-          Record<string, Readonly<Record<string, unknown>>>
-        >,
-      );
-    if ([...queries.values()].reduce((total, ids) => total + ids.size, 0) > 512)
-      return undefined;
-
     const jobNodes = job === undefined ? {} : nodeStatesFromDinksterJob(job);
+    const targets = workspaceRecord(job?.outputs) ? job.outputs : {};
     const nodes: Record<string, NodeProgress> = {};
     const outputs: Record<string, Record<string, unknown>> = {};
-    for (const [nodeId, outputIds] of queries) {
-      const progress = jobNodes[nodeId];
-      if (progress?.state !== "done" && progress?.state !== "cached") continue;
+    let retry = false;
+    for (const [nodeId, progress] of Object.entries(jobNodes)) {
+      if (progress.state !== "done" && progress.state !== "cached") continue;
+      const descriptors = targets[nodeId];
+      const hints = result.nodes[nodeId]?.outputs;
+      const outputIds = new Set([...Object.keys(hints ?? {}), ...Object.keys(progress.outputs ?? {})]);
       if (progress.unmadeOutputs?.length)
         nodes[nodeId] = {
           state: progress.state,
@@ -182,6 +157,26 @@ export class ExecutionResults extends AppStatePiece<ExecutionResultsHost> {
       for (const outputId of outputIds) {
         if (!stillCurrent() || !this.app.store.canRestoreCompleted(result.ref))
           return null;
+        // A type is only a hint for the preview loader. Never revive a cached
+        // URL or value: the rendition read still has to succeed for this job.
+        const target = progress.outputs?.[outputId];
+        const hint = hints?.[outputId];
+        const typeId = target?.typeId ?? hint?.typeId;
+        if (typeof typeId !== "string" || progress.unmadeOutputs?.includes(outputId)) continue;
+        const inline = target?.value !== undefined || hint?.inline || (hint && "value" in hint);
+        if (!inline && typeId !== "REGION") {
+          nodes[nodeId] = {
+            ...progress,
+            outputs: { ...nodes[nodeId]?.outputs, [outputId]: target ?? { typeId } },
+          };
+          // The Runs panel also needs the live target's descriptor for its thumbnail.
+          if (target && workspaceRecord(descriptors))
+            outputs[nodeId] = { ...outputs[nodeId], [outputId]: descriptors[outputId] };
+          continue;
+        }
+        // Inline companions require an authoritative value. A service failure
+        // must not strand independent previews or trigger a retry per port.
+        if (retry) continue;
         const peek = await backend.connection
           .values()
           .peek({ jobId: result.ref.prompt, nodeId, outputId });
@@ -195,7 +190,7 @@ export class ExecutionResults extends AppStatePiece<ExecutionResultsHost> {
             peek.status >= 500 ||
             peek.reason === "malformed-response"
           )
-            return null;
+            retry = true;
           continue;
         }
         const descriptor = peek.descriptor;
@@ -230,6 +225,7 @@ export class ExecutionResults extends AppStatePiece<ExecutionResultsHost> {
         nodes[artifact.nodeId] = progress;
       }
     }
+    if (retry && artifacts.length === 0 && !Object.values(nodes).some(node => node.outputs)) return null;
     if (Object.keys(nodes).length === 0) return undefined;
     return {
       ref: result.ref,
@@ -302,7 +298,7 @@ export class ExecutionResults extends AppStatePiece<ExecutionResultsHost> {
   ): Promise<void> {
     const identity = this.executionResultIdentity(backend, registry);
     if (identity === undefined || !schemasCurrent()) return;
-    const project = activeProjectId();
+    const scope = executionResultsKey();
     let connectionChanged = false;
     const unsubscribe = backend.connection.status.subscribe(() => {
       connectionChanged = true;
@@ -312,7 +308,7 @@ export class ExecutionResults extends AppStatePiece<ExecutionResultsHost> {
       return (
         !this.app.disposed &&
         !connectionChanged &&
-        activeProjectId() === project &&
+        executionResultsKey() === scope &&
         this.app.backends.get().includes(backend) &&
         schemasCurrent() &&
         (held === registry ||
@@ -323,6 +319,8 @@ export class ExecutionResults extends AppStatePiece<ExecutionResultsHost> {
     try {
       for (const result of loadExecutionResults(identity)) {
         if (!current()) return;
+        // A composing catalog can be replaced before startup settles.
+        if (result.proof.schemaHash !== registry.hash) continue;
         if (!this.app.store.canRestoreCompleted(result.ref)) continue;
         let held = this.app.store.get(result.ref);
         const resultCurrent = (): boolean =>
