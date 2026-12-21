@@ -245,6 +245,7 @@ describe('Dinkster clipboard', () => {
     const plan = planClipboardPaste(source, 'outer', subtree, undefined, undefined, false, undefined, ['second'])!
     const store = new DocumentStore(source, coreCommandRegistry())
     expect(store.dispatch(plan.invocation).ok).toBe(true)
+    expect(store.doc.graphs.outer!.nodes[plan.nodeIds[0]!]!.type).toBe('#inner')
     expect(occurrenceDynamicView(store.doc, () => undefined, ['second', plan.nodeIds[0]!]).values.get('pass')?.count).toBe(3)
     const first = envelope.occurrenceListCounts![0]
     for (const raw of [

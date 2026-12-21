@@ -525,7 +525,9 @@ test('copying expanded frames keeps their groups and converting groups preserves
   ]) {
     await expect.poll(() => page.evaluate(({ nodeId, title }) => {
       const scene = window.__dinksterTest!.renderer!.getScene()
-      return scene.nodes.some((node) => node.id === nodeId || node.source?.nodeId === nodeId)
+      // The extracted frame also contains inner. Wait for undo to restore its original path.
+      return scene.nodes.some((node) => node.id === nodeId ||
+        (node.source?.instancePath[0] === 'outer' && node.source.nodeId === nodeId))
         && scene.groups.some((group) => group.title === title)
     }, { nodeId, title })).toBe(true)
     await page.evaluate(({ nodeId, title }) => {
@@ -858,11 +860,8 @@ test('subgraph copy across tabs carries nested definitions and undoes atomically
   await page.mouse.dblclick(point.x, point.y)
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.graphStack.get().at(-1))).toBe(pasted.outerId)
 
-  const nestedId = await page.evaluate(() => {
-    window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
-    return window.__dinksterTest!.renderer!.getScene().nodes[0]!.id
-  })
-  const nestedPoint = await subgraphMarkPoint(page, nestedId)
+  await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 }))
+  const nestedPoint = await subgraphMarkPoint(page, 'nested')
   await page.mouse.dblclick(nestedPoint.x, nestedPoint.y)
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.graphStack.get().at(-1))).toBe(pasted.innerId)
   if (proofDir) await page.screenshot({ path: join(proofDir, 'cross-tab-nested-definition.png'), animations: 'disabled', fullPage: true })

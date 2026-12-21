@@ -22,7 +22,7 @@ export interface DinksterClipboardEnvelope {
   readonly groupMembership?: GroupMembership
   /** Versions 2+. Version 1 readers remain accepted and have no stubs. */
   readonly externalIncoming?: readonly ExternalIncomingStub[]
-  readonly scope?: { readonly lineage: string; readonly graph: string; readonly token: string }
+  readonly scope?: { readonly lineage: string; readonly graph: string; readonly token: string; readonly instancePath?: readonly string[] }
   /** Versions 3+. Closed occurrence-owner topology subtrees. */
   readonly occurrenceTopologies?: readonly Json[]
   readonly occurrenceReroutes?: WorkflowDocument['view']['occurrenceReroutes']
@@ -389,6 +389,8 @@ function normalizeEnvelope(value: unknown): DinksterClipboardEnvelope | undefine
   if (value.version >= 2) {
     if (!Array.isArray(value.externalIncoming) || !value.externalIncoming.every(validStub) || !object(value.scope) ||
       typeof value.scope.lineage !== 'string' || typeof value.scope.graph !== 'string' || typeof value.scope.token !== 'string') return undefined
+    const path = value.scope.instancePath
+    if (path !== undefined && (!Array.isArray(path) || !path.every(id => typeof id === 'string'))) return undefined
     externalIncoming.push(...value.externalIncoming)
   }
   const hasOccurrences = value.version === 3 ||
@@ -621,7 +623,8 @@ export function serializeSelection(
       groups: new Map([...groups].map((id) => [id, id])),
       boundary: new Map(),
     }) } : {}),
-    scope: { lineage: doc.lineage, graph: graphId, token: scopeToken },
+    scope: { lineage: doc.lineage, graph: graphId, token: scopeToken,
+      ...(hasDefinitions && instancePath?.length ? { instancePath } : {}) },
     externalIncoming: Object.values(graph.links).flatMap((link): ExternalIncomingStub[] => {
       if ((!isPortEndpoint(link.from) && !isWidgetTapRef(link.from)) || !isPortEndpoint(link.to) ||
         !nodes.has(link.to.node) || nodes.has(link.from.node)) return []
@@ -789,12 +792,13 @@ function planDefinitionPaste(
   if (closure === undefined) return { ids: new Map(), imports: [] }
   const graphs = closure.graphs as unknown as Readonly<Record<string, GraphDef>>
   const views = closure.view as unknown as Readonly<Record<string, GraphViewState>>
-  // A definition id can be reused after undo. Only the root graph's node
-  // allocation history survives removal of the entire copied family.
+  // Undo can release an entire family of graph IDs. Follow the original
+  // occurrence from the root before trusting IDs local to any definition.
+  const source = graphAtInstancePath(doc, envelope.scope?.instancePath ?? [])
   const stillReferences = (graph: GraphDef, node: NodeData) =>
     subgraphDefIdOf(node.type) === undefined || graph.nodes[node.id]?.type === node.type
-  if (envelope.scope?.lineage === doc.lineage && envelope.scope.graph === doc.root &&
-      envelope.nodes.every(item => stillReferences(doc.graphs[doc.root]!, item.data as unknown as NodeData)) &&
+  if (envelope.scope?.lineage === doc.lineage && source?.id === envelope.scope.graph &&
+      envelope.nodes.every(item => stillReferences(source, item.data as unknown as NodeData)) &&
       Object.values(graphs).every(graph => {
         const current = doc.graphs[graph.id]
         return current !== undefined && Object.values(graph.nodes).every(node => stillReferences(current, node))
