@@ -115,6 +115,7 @@
   "machines.all": "Run all here",
   "machines.subgraph": "Run this subgraph on",
   "machines.imported": "This workflow uses your machines instead of the machine names in the imported file.",
+  "queue.workflowChanged": "The workflow or its nodes changed while preparing the run. Run again.",
   "queue.noActiveJobs": "No active jobs",
   "queue.hideRunsNamed": "{summary}: Hide runs for {title}",
   "queue.showRunsNamed": "{summary}: Show runs for {title}",

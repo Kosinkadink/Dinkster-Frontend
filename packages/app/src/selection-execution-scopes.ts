@@ -12,6 +12,9 @@ import { isAvailabilityProblem } from './availability-problems.js'
 import { lastRunListCounts, liveExactnessFor, type LiveRecipe } from './companion-display.js'
 import { pictureDescriptorFacts, videoInputFacts } from './video-frames.js'
 import { videoTiming } from './video-preview.js'
+import { portableWorkflow, workerFor, type MachinePlan } from './run-machines.js'
+import { prepareWorkflow } from './workflow-preparation.js'
+import { runModelReferences } from './workflow-asset-locations.js'
 
 declare const __DINKSTER_COMPARE_INTERFACES__: boolean
 const comparing = typeof __DINKSTER_COMPARE_INTERFACES__ !== 'undefined' && __DINKSTER_COMPARE_INTERFACES__
@@ -50,6 +53,25 @@ export interface SelectionScopesInput {
 }
 
 export type ComparisonCompileInput = Omit<SelectionScopesInput, 'nodeIds'>
+export interface QueueCompileInput extends ComparisonCompileInput {
+  readonly scope: ExecutionScope
+  readonly machines: MachinePlan | undefined
+}
+
+export function queueCompile(input: QueueCompileInput, read: (query: ViewRead) => unknown) {
+  const { compileInput, inputFacts, base } = workerCompileContext(input, read)
+  const { machines } = input
+  const result = prepareWorkflow({
+    ...compileInput, inputFacts, scope: input.scope, document: portableWorkflow(input.document),
+    ...(machines && { workerForOccurrence: (occurrence) => workerFor(machines, occurrence) }),
+    // The worker may repeat the compile as file facts arrive. Roll once for each selector.
+    pickCandidate: ({ graph, selector, count }) => (read({
+      method: 'pick', key: JSON.stringify(['pick', graph, selector, count]), args: [count],
+    }) as number | undefined) ?? 0,
+  })
+  return { result, models: result.ok ? runModelReferences(result.artifact.snapshot, base, compileInput.lookupAnswers) : [] }
+}
+
 /** A workflow to compile, with an earlier version of it to compare against. */
 export type AvailabilityStandsInput = ComparisonCompileInput & { readonly beforeEdit?: WorkflowDocument }
 
