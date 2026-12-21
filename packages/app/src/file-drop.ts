@@ -12,7 +12,7 @@ const PNG_SIGNATURE = [137, 80, 78, 71, 13, 10, 26, 10] as const
 
 export type FileDropClassification =
   | { readonly kind: 'workflow'; readonly document: unknown }
-  | { readonly kind: 'image'; readonly mediaType: 'image/png' | 'image/jpeg' | 'image/webp'; readonly embeddedWorkflow?: unknown; readonly embeddedPrompt?: JsonObject }
+  | { readonly kind: 'image'; readonly mediaType: 'image/png' | 'image/jpeg' | 'image/webp' | 'image/gif'; readonly embeddedWorkflow?: unknown; readonly embeddedPrompt?: JsonObject }
   | { readonly kind: 'video'; readonly mediaType: 'video/mp4' | 'video/webm'; readonly embeddedWorkflow?: unknown; readonly embeddedPrompt?: JsonObject }
   | { readonly kind: 'audio'; readonly mediaType: 'audio/wav' | 'audio/flac' | 'audio/mpeg' | 'audio/ogg' | 'audio/mp4' }
   | { readonly kind: 'latent'; readonly metadata: LatentMetadata }
@@ -206,6 +206,7 @@ const CLASSIFIERS: readonly Classifier[] = [
     },
   },
   { classify: (bytes) => startsWith(bytes, [0xff, 0xd8, 0xff]) ? { kind: 'image', mediaType: 'image/jpeg' } : undefined },
+  { classify: (bytes) => /^GIF8[79]a$/.test(String.fromCharCode(...bytes.subarray(0, 6))) ? { kind: 'image', mediaType: 'image/gif' } : undefined },
   { classify: (bytes) => startsWith(bytes, [0x52, 0x49, 0x46, 0x46]) && startsWith(bytes.subarray(8), [0x57, 0x45, 0x42, 0x50]) ? { kind: 'image', mediaType: 'image/webp' } : undefined },
   { classify: (bytes) => startsWith(bytes, [0x52, 0x49, 0x46, 0x46]) && startsWith(bytes.subarray(8), [0x57, 0x41, 0x56, 0x45]) ? { kind: 'audio', mediaType: 'audio/wav' } : undefined },
   { classify: (bytes) => startsWith(bytes, [0x66, 0x4c, 0x61, 0x43]) ? { kind: 'audio', mediaType: 'audio/flac' } : undefined },
@@ -238,7 +239,7 @@ export async function classifyDroppedFile(file: Pick<File, 'name' | 'size' | 'sl
     for (const classifier of CLASSIFIERS) {
       const result = await classifier.classify(bytes, file)
       if (result === undefined) continue
-      if ((result.kind === 'image' || result.kind === 'video') && result.mediaType !== 'image/png') {
+      if ((result.kind === 'image' || result.kind === 'video') && result.mediaType !== 'image/png' && result.mediaType !== 'image/gif') {
         const embedded = await readEmbeddedWorkflow(file, result.mediaType)
         if (embedded?.workflow !== undefined) {
           return { ...result, embeddedWorkflow: embedded.workflow, ...(embedded.prompt !== undefined ? { embeddedPrompt: embedded.prompt } : {}) }
