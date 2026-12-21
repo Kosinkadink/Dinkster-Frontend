@@ -2792,8 +2792,10 @@ export class CanvasRenderer {
     if (nodes === this.inactiveNodes) return
     const changed = new Set([...nodes ?? [], ...this.inactiveNodes ?? []]
       .filter(id => (nodes?.has(id) === true) !== (this.inactiveNodes?.has(id) === true)))
-    // Even an empty set disables overview wire batching, so preserve that transition.
-    const batchingChanged = (nodes === undefined) !== (this.inactiveNodes === undefined)
+    // An empty set disables overview wire batching. At other detail levels
+    // a pending scope answer must not discard every visible preview tile.
+    const batchingChanged = this.getDetailLevel() === 'overview' && this.scene.links.length >= 256 &&
+      (nodes === undefined) !== (this.inactiveNodes === undefined)
     this.invalidateNodeTiles(changed)
     this.inactiveNodes = nodes
     this.invalidateNodeTiles(changed)
