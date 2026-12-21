@@ -61,7 +61,7 @@ interface KeptInputFact {
   readonly instancePath: readonly string[]
   readonly nodeId: string
   readonly field: string
-  readonly answer: ReturnType<NonNullable<BuildSceneInput['inputFacts']>>
+  readonly answer: ReturnType<typeof videoInputFacts>
   readonly files: ReadonlyMap<string, unknown>
   readonly askedHost: boolean
 }
