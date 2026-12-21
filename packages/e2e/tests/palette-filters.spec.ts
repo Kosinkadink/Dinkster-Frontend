@@ -34,11 +34,12 @@ test('in: filters by declared input type with residual text ranking', async ({ p
   await expect(page.locator('[data-key="entry:dinkster.latent.vae_decode"]')).toBeVisible()
   await expect(page.locator('[data-key="entry:dinkster.image.load_image"]')).not.toBeVisible()
   await search.fill('in:latent')
-  const sampler = page.locator('[data-key="entry:dinkster.sampling.k_sampler"]')
+  const sampler = page.locator('[data-key="entry:blueprint:dinkster-sampling/k-sampler"]')
   const count = Number(await rows(page).first().getAttribute('aria-setsize'))
   // Only near-visible results mount; navigate the list to reveal the matching node.
   for (let index = 0; index < count && !await sampler.isVisible(); index++) await search.press('ArrowDown')
   await expect(sampler).toBeVisible()
+  await expect(page.locator('[data-key="entry:dinkster.sampling.k_sampler"]')).toHaveCount(0)
 })
 
 nativeTest('long node names do not overlap their row context or preview pack', async ({ page }) => {
