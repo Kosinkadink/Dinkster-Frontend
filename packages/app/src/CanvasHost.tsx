@@ -2550,7 +2550,7 @@ export function CanvasHost(props: {
     canvas: () => canvasEl,
     viewport: editorViewport,
     refusal: {
-      reading: () => gestureRefusal()?.input !== undefined,
+      reading: () => gestureRefusal() !== undefined,
       element: () => refusalElement,
       dismiss: dismissRefusal,
     },
