@@ -90,12 +90,28 @@ test('whole-workflow and executing-node progress update from the same execution 
   const firstBitmap = await page.getByTestId('graph-canvas').evaluate((canvas) =>
     (canvas as HTMLCanvasElement).toDataURL())
 
-  await page.evaluate(({ execution, runningNode }) => {
-    window.__dinksterTest!.app.store.apply({
-      kind: 'nodeStates', execution, timestamp: Date.now(), snapshot: false,
-      nodes: { [runningNode]: { state: 'running', value: 0.25, max: 20 } },
-    } as never)
+  const projections = await page.evaluate(async ({ execution, runningNode }) => {
+    const { app, renderer } = window.__dinksterTest!
+    const install = renderer!.setNodeStates
+    const values: (number | undefined)[] = []
+    renderer!.setNodeStates = function (states) {
+      values.push(states[runningNode]?.value)
+      install.call(this, states)
+    }
+    try {
+      for (const value of [0.6, 0.8, 0.25]) {
+        app.store.apply({
+          kind: 'nodeStates', execution, timestamp: Date.now(), snapshot: false,
+          nodes: { [runningNode]: { state: 'running', value, max: 20 } },
+        } as never)
+      }
+      await new Promise(requestAnimationFrame)
+      return values
+    } finally {
+      renderer!.setNodeStates = install
+    }
   }, seed)
+  expect(projections).toEqual([0.25])
   await settlePaint(page)
   await expect(workflowProgress).toHaveAttribute('aria-valuenow', '0.5625')
   const changedBitmap = await page.getByTestId('graph-canvas').evaluate((canvas) =>
