@@ -6,7 +6,7 @@ import {
 } from './fixtures.js'
 
 test.use({
-  video: 'on',
+  video: { mode: 'on', size: { width: 1440, height: 1000 } },
   viewport: { width: 1440, height: 1000 },
   launchOptions: {
     slowMo: process.env['DINKSTER_RECORD_REVIEW'] === '1' ? 300 : 0,
@@ -191,7 +191,29 @@ test('temporary wire inspection and comparison leave the saved workflow byte-ide
   }
   await page.getByRole('button', { name: 'Preview last-run value' }).click()
   await expect(picture).toHaveAttribute('data-images', '1')
+  await expect(dialog).toHaveRole('region')
+  await expect(page.locator(':modal')).toHaveCount(0)
   await capture('image-wire')
+  const viewport = await page.evaluate(() =>
+    window.__dinksterTest!.renderer!.getViewport(),
+  )
+  const canvas = await page.getByTestId('graph-canvas').boundingBox()
+  await page.mouse.move(
+    canvas!.x + canvas!.width - 60,
+    canvas!.y + canvas!.height - 60,
+  )
+  await page.mouse.wheel(0, -120)
+  await expect
+    .poll(() =>
+      page.evaluate(() => window.__dinksterTest!.renderer!.getViewport().scale),
+    )
+    .not.toBe(viewport.scale)
+  await expect(dialog).toBeVisible()
+  await capture('canvas-interactive')
+  await page.evaluate(
+    (viewport) => window.__dinksterTest!.renderer!.setViewport(viewport),
+    viewport,
+  )
   await dialog.getByRole('button', { name: 'Close', exact: true }).click()
   await expect(dialog).not.toBeVisible()
   for (const [id, expected] of [
@@ -202,7 +224,12 @@ test('temporary wire inspection and comparison leave the saved workflow byte-ide
     await page.getByRole('button', { name: 'Preview last-run value' }).click()
     await expect(dialog.locator('pre')).toHaveText(expected!)
     await capture(`${id}-wire`)
-    await page.keyboard.press('Escape')
+    if (id === 'text') {
+      await page.mouse.click(
+        canvas!.x + canvas!.width - 60,
+        canvas!.y + 200,
+      )
+    } else await page.keyboard.press('Escape')
     await expect(dialog).not.toBeVisible()
   }
   await openWire('a')
@@ -211,7 +238,14 @@ test('temporary wire inspection and comparison leave the saved workflow byte-ide
   await dialog
     .getByRole('button', { name: 'Keep as A and choose another wire' })
     .click()
+  await expect(dialog).not.toBeVisible()
+  await expect(page.getByTestId('temporary-wire-a')).toContainText(
+    'A: Inspect A / input',
+  )
+  await capture('wire-a-selected')
   await openWire('b')
+  await expect(page.getByTestId('temporary-wire-a')).toBeVisible()
+  await capture('choosing-wire-b')
   await page.getByRole('button', { name: 'Compare with wire A' }).click()
   await expect(picture).toHaveAttribute('data-images', '2')
   await expect
@@ -267,6 +301,7 @@ test('temporary wire inspection and comparison leave the saved workflow byte-ide
   await capture('compare-wires')
   await dialog.getByRole('button', { name: 'Close', exact: true }).click()
   await expect(dialog).not.toBeVisible()
+  await expect(page.getByTestId('temporary-wire-a')).toHaveCount(0)
   await capture('closed-viewer')
   await writeFile(info.outputPath('workflow-before.json'), before)
   await writeFile(info.outputPath('workflow-after.json'), await saved())

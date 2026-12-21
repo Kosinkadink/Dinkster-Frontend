@@ -2233,6 +2233,12 @@ export function CanvasHost(props: {
       tab,
       at: { ...sceneNodeTarget(scene, node, viewInstancePath(tab)), inputId: link.to.port },
       label: `${node.layout.title} / ${link.to.port}`,
+      point: () => {
+        const viewport = editorViewport();
+        const rect = canvasEl.getBoundingClientRect();
+        return { x: rect.left + (link.x1 + link.x2) / 2 * viewport.scale + viewport.x,
+          y: rect.top + (link.y1 + link.y2) / 2 * viewport.scale + viewport.y, right: rect.right, bottom: rect.bottom };
+      },
       valid: () => menu.valid() && tab.store.revision === revision &&
         props.app.executionForTab(tab)?.key === execution?.key &&
         props.app.executionForTab(tab)?.status === execution?.status && props.app.backendForTab(tab).connection === backend &&
@@ -2244,6 +2250,28 @@ export function CanvasHost(props: {
     const viewer = wireViewer();
     if (viewer && (!viewer.a.valid() || viewer.b && !viewer.b.valid())) setWireViewer(undefined);
     if (wireComparisonA() && !wireComparisonA()!.valid()) setWireComparisonA(undefined);
+  });
+  const dismissWireViewer = () => {
+    setWireViewer(undefined);
+    setWireComparisonA(undefined);
+  };
+  onMount(() => {
+    if (!wireViewersEnabled) return;
+    const outside = (event: PointerEvent) => {
+      if (!(event.target instanceof Element) || event.target.closest('.temporary-wire-viewer, .temporary-wire-marker, .link-double-click-menu')) return;
+      setWireViewer(undefined);
+      // The canvas remains available for panning and choosing B while A is marked.
+      if (!event.target.closest('.graph-canvas')) setWireComparisonA(undefined);
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !event.defaultPrevented) dismissWireViewer();
+    };
+    window.addEventListener('pointerdown', outside, true);
+    window.addEventListener('keydown', escape, true);
+    onCleanup(() => {
+      window.removeEventListener('pointerdown', outside, true);
+      window.removeEventListener('keydown', escape, true);
+    });
   });
   const [recentNodeTypes, setRecentNodeTypes] = createSolidSignal<
     readonly string[]
@@ -17228,6 +17256,7 @@ export function CanvasHost(props: {
                     const target = wireTarget(linkMenu);
                     if (!target?.valid()) return;
                     setLinkDoubleClickMenu(undefined);
+                    setWireComparisonA(undefined);
                     setWireViewer({ a: target });
                   }}>{message('wireViewer.open')}</ProductButton>
                   <Show when={wireComparisonA()?.valid()}>
@@ -17236,7 +17265,6 @@ export function CanvasHost(props: {
                       if (!target?.valid()) return;
                       setLinkDoubleClickMenu(undefined);
                       setWireViewer({ a: wireComparisonA()!, b: target });
-                      setWireComparisonA(undefined);
                     }}>{message('wireViewer.compare')}</ProductButton>
                   </Show>
                 </>}
@@ -17272,8 +17300,15 @@ export function CanvasHost(props: {
         )}
       </Show>
 
+      <Show when={wireComparisonA()} keyed>
+        {target => <div class="temporary-wire-marker" data-testid="temporary-wire-a"
+          use:productGeometry={{ left: `${target.point().x}px`, top: `${target.point().y}px` }}>
+          <span>{message('wireViewer.sideA', { wire: target.label })}</span>
+          <ProductButton size="compact" variant="ghost" onClick={dismissWireViewer}>{message('common.close')}</ProductButton>
+        </div>}
+      </Show>
       <Show when={wireViewer()} keyed>
-        {viewer => <TemporaryWireViewer app={props.app} {...viewer} close={() => setWireViewer(undefined)} compare={() => {
+        {viewer => <TemporaryWireViewer app={props.app} {...viewer} close={dismissWireViewer} compare={() => {
           setWireComparisonA(viewer.a);
           setWireViewer(undefined);
         }} />}

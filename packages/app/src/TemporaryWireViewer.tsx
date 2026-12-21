@@ -1,5 +1,5 @@
 import { createEffect, createSignal, onCleanup, onMount, Show } from 'solid-js'
-import { ProductButton, ProductDialog, ProductNotice } from '@dinkster/ui'
+import { ProductButton, productGeometry } from '@dinkster/ui'
 import {
   asNodeId,
   occurrencesForView,
@@ -23,6 +23,7 @@ export interface TemporaryWireTarget {
   readonly tab: Tab
   readonly at: EditorInputAddress
   readonly label: string
+  readonly point: () => { x: number; y: number; right: number; bottom: number }
   readonly valid: () => boolean
 }
 
@@ -47,9 +48,16 @@ export function TemporaryWireViewer(props: {
   }>({ image_a: [], image_b: [] })
   const [text, setText] = createSignal<string>()
   const [pending, setPending] = createSignal(true)
+  const [height, setHeight] = createSignal(0)
+  let surface!: HTMLElement
   const controller = new AbortController()
   onCleanup(() => controller.abort())
   onMount(() => {
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry) setHeight(entry.borderBoxSize[0]!.blockSize)
+    })
+    observer.observe(surface)
+    onCleanup(() => observer.disconnect())
     void Promise.all(
       ([props.a, props.b] as const).map(async (target, index) => {
         if (!target?.valid()) return
@@ -127,13 +135,28 @@ export function TemporaryWireViewer(props: {
       })
   })
   return (
-    <ProductDialog
-      title={message(props.b ? 'wireViewer.compareTitle' : 'wireViewer.title')}
-      size="wide"
-      testId="temporary-wire-viewer"
-      onDismiss={props.close}
+    <section
+      class="temporary-wire-viewer"
+      role="region"
+      aria-label={message(
+        props.b ? 'wireViewer.compareTitle' : 'wireViewer.title',
+      )}
+      data-testid="temporary-wire-viewer"
+      ref={surface}
+      use:productGeometry={{
+        left: `clamp(var(--dinkster-space-8), ${(props.b ?? props.a).point().x}px, calc(${(props.b ?? props.a).point().right}px - var(--temporary-wire-width) - var(--dinkster-space-16)))`,
+        top: `clamp(var(--dinkster-space-8), ${(props.b ?? props.a).point().y}px, calc(${(props.b ?? props.a).point().bottom}px - ${height()}px - var(--dinkster-space-8)))`,
+      }}
     >
-      <ProductNotice>{message('wireViewer.notice')}</ProductNotice>
+      <header class="temporary-wire-heading">
+        <strong>
+          {message(props.b ? 'wireViewer.compareTitle' : 'wireViewer.title')}
+        </strong>
+        <ProductButton fill="quiet" onClick={props.close}>
+          {message('common.close')}
+        </ProductButton>
+      </header>
+      <p class="temporary-wire-notice">{message('wireViewer.notice')}</p>
       <div class="temporary-wire-label">
         {message('wireViewer.sideA', { wire: props.a.label })}
       </div>
@@ -167,6 +190,6 @@ export function TemporaryWireViewer(props: {
           {message('wireViewer.chooseSecond')}
         </ProductButton>
       </Show>
-    </ProductDialog>
+    </section>
   )
 }
