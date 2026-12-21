@@ -850,6 +850,7 @@ interface DinksterTestBridge {
   };
   renderer?: {
     fitToScene(margin?: number): void;
+    setNodeStates(states: DinksterBridgeNodeStatesEvent["nodes"]): void;
     getDetailLevel(): "overview" | "content" | "controls";
     getViewport(): { x: number; y: number; scale: number };
     nodePresentationForPaint(nodeId: string): {

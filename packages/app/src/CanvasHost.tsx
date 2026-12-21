@@ -8509,6 +8509,16 @@ export function CanvasHost(props: {
         ? undefined
         : props.app.executionForTab(tab)?.automaticValues;
     });
+    // Progress alone does not change the recorded inputs used for layout.
+    const completedInputs = createMemo(() => {
+      executions();
+      overlayPins();
+      docTick();
+      const tab = activeTab();
+      if (!tab || isFrozenTab(tab)) return undefined;
+      const execution = props.app.executionForTab(tab);
+      return execution?.status === "completed" ? execution : undefined;
+    });
     let sceneViewportOwner:
       | { readonly tabId: string; readonly graphId: string }
       | undefined;
@@ -8767,12 +8777,7 @@ export function CanvasHost(props: {
       const recordedAutomatic = frozenAutomatic();
       const countEstimates = lastRunCounts();
       const countFallback = lastRunCountFallback();
-      executions();
-      const execution = isFrozenTab(tab)
-        ? undefined
-        : props.app.executionForTab(tab);
-      const inputFactsExecution =
-        execution?.status === "completed" ? execution : undefined;
+      const inputFactsExecution = completedInputs();
       // A read-only view calls no lookups.
       const lookupBackend = !isFrozenTab(tab)
         ? props.app.backendForTab(tab)
@@ -11579,12 +11584,10 @@ export function CanvasHost(props: {
       minimap.paint();
     }
 
-    // Reactive driver for the overlay helper: execution progress, overlay
-    // pinning, finished preview decodes, and registry (rule) arrival. Scene
-    // rebuilds are NOT a dependency - the scene effect invokes the helper
-    // directly, untracked, right after renderer.setScene.
+    // The store applies each event in order. Paint its latest state once per
+    // frame, leaving scene replacements and interactions synchronous.
+    createEffect(on(executions, () => renderer.scheduleBeforePaint(refreshPreviews), { defer: true }));
     createEffect(() => {
-      executions(); // track execution state changes
       machineChanges();
       backendsTick();
       iterationSelections();
