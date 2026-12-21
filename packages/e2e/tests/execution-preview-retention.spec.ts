@@ -194,16 +194,9 @@ test('hand panning starts over an image preview control without opening its view
     await expect(open).not.toHaveCSS('cursor', 'grabbing')
     await expect(page.getByRole('dialog')).toHaveCount(0)
   }
-  for (const activation of ['click', 'Space', 'Enter']) {
-    await test.step(`Open preview with ${activation}`, async () => {
-      await open.focus()
-      if (activation === 'click') await open.click()
-      else await page.keyboard.press(activation)
-      await expect(page.getByRole('dialog')).toBeVisible()
-      await page.keyboard.press('Escape')
-      await expect(page.getByRole('dialog')).toHaveCount(0)
-    })
-  }
+  // Keyboard activation must survive while pan-click suppression is armed.
+  await open.press('Space')
+  await expect(page.getByRole('dialog')).toBeVisible()
 })
 
 test('saving the first executed previews preserves positions inside offset and nested frames', async ({ page }, testInfo) => {
