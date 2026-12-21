@@ -90,7 +90,10 @@ export function shapePairEdit(document: WorkflowDocument, edit: CommandInvocatio
     || !other.spec.widget.chain.members.includes(params.inputId)) return edit
   const previous = node.values[params.inputId] ?? effectiveWidgetDefault(row.spec.widget)
   const otherValue = node.values[pair] ?? effectiveWidgetDefault(other.spec.widget)
-  if (previous !== 0 || typeof otherValue !== 'number' || otherValue <= 0) return edit
+  // Omission can mean the source size in a saved pair. Store the chain's zero
+  // when sizing it, even if the unedited side already displays as automatic.
+  const follow = other.spec.automatic !== undefined && node.values[pair] === undefined && otherValue === 0
+  if (!follow && (previous !== 0 || typeof otherValue !== 'number' || otherValue <= 0)) return edit
   return { ...edit, command: 'node.setValues', params: { graphId: params.graphId, nodeId: params.nodeId,
     values: { [params.inputId]: params.value, [pair]: 0 } } }
 }

@@ -1,6 +1,6 @@
 import { batch, createEffect, createMemo, createSignal as createSolidSignal, mapArray, on, onCleanup, onMount, Show, For, Switch, Match, untrack } from "solid-js"
 import { productGeometry } from '@dinkster/ui'
-import { currentViewMenuItem, type MenuContext, type NodeViewState } from "@dinkster/core"
+import { buildGraphConnectivity, currentViewMenuItem, type MenuContext, type NodeViewState } from "@dinkster/core"
 import { planPresetInsertion } from "@dinkster/core"
 import { ModelProfileSuggestions } from "./ModelProfileSuggestions.js"
 import { applyNodePreset, presetMenu } from "./node-presets.js"
@@ -15436,16 +15436,14 @@ export function CanvasHost(props: {
             )
               return;
             const parts = at.current.field.parts;
-            const node =
-              at.tab.store.doc.graphs[at.target.graphId]?.nodes[
-                at.target.nodeId
-              ];
+            const graph = at.tab.store.doc.graphs[at.target.graphId];
+            const node = graph?.nodes[at.target.nodeId];
             const schema =
               node && props.app.registryForTab(at.tab)?.resolve(node.type);
             const inputs =
-              schema && node
+              schema && node && graph
                 ? elabInputsOf(
-                    elaborateInterface(schema, node, undefined, {
+                    elaborateInterface(schema, node, buildGraphConnectivity(graph)(node.id), {
                       fileFacts: props.app.backendForTab(at.tab).fileFacts
                         .displayRead,
                       inputFacts: (path) =>
