@@ -36,6 +36,13 @@ async function selectTopology(page: Page): Promise<void> {
   await page.evaluate(() => window.__dinksterTest!.controller!.setSelection(['n0', 'n1'], [], ['r0']))
 }
 
+async function waitForClipboardWorkspace(page: Page, lineage: string): Promise<void> {
+  await page.waitForFunction((expected) => {
+    const tab = window.__dinksterTest!.app.activeTab()
+    return tab?.store.doc.lineage === expected && 'status' in tab.store
+  }, lineage)
+}
+
 type SelectionController = {
   getSelection(): Set<string>
   getRerouteSelection(): Set<string>
@@ -55,10 +62,7 @@ test.beforeEach(async ({ context, page }) => {
   await page.goto('/')
   await waitForWorkspaceReady(page)
   await openFixture(page)
-  await page.waitForFunction(() => {
-    const tab = window.__dinksterTest!.app.activeTab()
-    return tab?.store.doc.lineage === 'clipboard-e2e' && 'status' in tab.store
-  })
+  await waitForClipboardWorkspace(page, 'clipboard-e2e')
   await expect.poll(() => page.evaluate(() => {
     const nodes = window.__dinksterTest!.renderer!.getScene().nodes
     return ['n0', 'n1', 'text'].every((id) => nodes.some((node) => node.id === id))
@@ -756,13 +760,16 @@ test('connected paste restores an incoming link into a widget-backed input (audi
 })
 
 test('system clipboard pastes into a second document and foreign text is ignored', async ({ page }) => {
+  await page.evaluate(() => navigator.clipboard.writeText('not copied'))
   await selectTopology(page)
   await page.keyboard.press('Control+c')
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toContain('dinkster.image.empty_image')
   await page.evaluate(async () => (await window.__dinksterTest!.app.openDocument({
     format: 'dinkster-workflow', formatVersion: 1, lineage: 'clipboard-target', root: 'g0',
     graphs: { g0: { id: 'g0', name: 'root', nodes: {}, links: {}, nets: {}, reroutes: {}, nextOrdinal: 0 } },
     view: { graphs: { g0: { nodes: {} } } },
   }, 'Clipboard Target')))
+  await waitForClipboardWorkspace(page, 'clipboard-target')
   await page.keyboard.press('Control+v')
   await expect.poll(() => graphCounts(page)).toEqual({ nodes: 2, links: 2, reroutes: 1 })
 
@@ -822,10 +829,7 @@ test('subgraph copy across tabs carries nested definitions and undoes atomically
     graphs: { g0: { id: 'g0', name: 'Target', nodes: {}, links: {}, nets: {}, reroutes: {}, nextOrdinal: 0 } },
     view: { graphs: { g0: { nodes: {} } } },
   }, 'Subgraph Target')))
-  await page.waitForFunction(() => {
-    const tab = window.__dinksterTest!.app.activeTab()
-    return tab?.store.doc.lineage === 'clipboard-subgraph-target' && 'status' in tab.store
-  })
+  await waitForClipboardWorkspace(page, 'clipboard-subgraph-target')
   await page.mouse.move(620, 360)
   await page.keyboard.press('Control+v')
 
