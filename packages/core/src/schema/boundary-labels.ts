@@ -6,10 +6,15 @@ export function repeatPinChoices(region: RegionContract, side: 'in' | 'out', por
   readonly value: string
   readonly choices: readonly { readonly value: string; readonly label: string }[]
 } {
-  if ((side === 'in' && (region.countPort === port || region.statePorts?.includes(port))) ||
-      (side === 'out' && (region.outputRoles?.[port]?.kind === 'state' || region.untilOutput === port)))
+  if ((side === 'in' && region.countPort === port) ||
+      (side === 'out' && region.untilOutput === port))
     return { value: '', choices: [] }
   if (side === 'in') {
+    const paired = Object.entries(region.outputRoles ?? {}).find(([, role]) => role.kind === 'state' && role.statePort === port)
+    if (paired !== undefined) return { value: 'state', choices: [
+      { value: 'state', label: `carried from ${paired[0]}` },
+      { value: 'broadcast', label: 'same every time' },
+    ] }
     const each = region.elementPorts?.includes(port) === true
     return { value: each ? 'element' : 'broadcast', choices: each || type?.kind === 'list' ? [
       { value: 'element', label: 'each item' }, { value: 'broadcast', label: 'same every time' },
@@ -21,6 +26,8 @@ export function repeatPinChoices(region: RegionContract, side: 'in' | 'out', por
     { value: 'compact', label: 'collect, skipping empty rounds' },
     ...(type?.kind === 'list' ? [{ value: 'flatten', label: "join the rounds' lists" }] : []),
     { value: 'last', label: 'last value' },
+    { value: 'state', label: region.outputRoles?.[port]?.kind === 'state'
+      ? `carry to ${region.outputRoles[port].statePort}` : 'Carry to next round' },
   ] }
 }
 
