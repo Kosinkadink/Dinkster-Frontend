@@ -1,5 +1,6 @@
 {
   "brand.name": "Dinkster",
+  "startup.failed": "Dinkster 无法启动。请重新加载以重试。",
   "modelProfile.title": "{family} 默认值",
   "modelProfile.presets": "预设",
   "modelProfile.apply": "使用默认值",
