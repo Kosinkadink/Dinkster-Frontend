@@ -891,15 +891,19 @@ interface DinksterTestBridge {
       Record<string, ReadonlyArray<{ id: string; glyph?: string }>>
     >;
     /** Where each badge of a node is painted and hit, in world units. */
-    getNodeBadgeLayout(
-      node: unknown,
-    ): ReadonlyArray<{
-      badge: { id: string; placement?: string };
+    getNodeBadgeLayout(node: unknown): ReadonlyArray<{
+      badge: { id: string; placement?: string; count?: number };
       x: number;
       y: number;
       width: number;
       height: number;
     }>;
+    getNodeTitleRect(node: unknown): {
+      x: number;
+      y: number;
+      width: number;
+      height: number;
+    };
     getNodeOutputTexts(): Readonly<
       Record<string, { text: string; stale?: true; estimate?: true }>
     >;
