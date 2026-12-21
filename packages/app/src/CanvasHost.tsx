@@ -4298,7 +4298,15 @@ export function CanvasHost(props: {
               .flatMap((group) => group.items)
               .find((item) => item.id === submenuId);
       const groups =
-        submenuId === undefined
+        submenuId === "core.flatten"
+          ? [{ group: "toolbox-core.flatten", items: resolvedGroups.flatMap((group) => group.items)
+              .filter((item) => item.id === "core.subgraph.flatten" || item.id === "core.subgraph.flattenIntoGroup")
+              .map((item) => ({ ...item,
+                label: message(item.id === "core.subgraph.flatten" ? "canvas.hover.toolbox.intoNodes" : "canvas.hover.toolbox.intoGroup"),
+                disabled: isReadOnlyTab(tab) || (flattenRefusal !== undefined && flattenRefusal.code !== "subgraph.flatten.repeatUnsupported"),
+                ...(flattenRefusal ? { disabledReason: flattenRefusal.message } : {}),
+              })) }]
+          : submenuId === undefined
           ? resolvedGroups
           : submenu?.children !== undefined
             ? [{ group: `toolbox-${submenuId}`, items: submenu.children }]
@@ -5144,10 +5152,6 @@ export function CanvasHost(props: {
             return void beginExtractSubgraph();
           if (b.id === "core.repeatSelection")
             return void beginExtractSubgraph(true);
-          if (b.id === "core.flattenSubgraph")
-            return void flattenSelectedSubgraph();
-          if (b.id === "core.flattenIntoGroup")
-            return void flattenSelectedSubgraph(true);
           const scene = renderer.getScene();
           const selected = scene.nodes.filter((node) =>
             controller.getSelection().has(node.id),
@@ -5165,6 +5169,10 @@ export function CanvasHost(props: {
             controller.getGroupSelection().values().next().value,
           );
           if (menuRequest) {
+            if (menuRequest.submenuId !== undefined && menu()?.groups.some(group => group.group === `toolbox-${menuRequest.submenuId}`)) {
+              setMenu(undefined);
+              return;
+            }
             openCanvasMenu(
               menuRequest.target,
               menuRequest.worldX,
@@ -11623,10 +11631,10 @@ export function CanvasHost(props: {
         return;
       }
       const arrange = toolboxButton({ id: "core.arrange", icon: "columns-2", label: message("arrange.selection") });
+      const arrangeButtons = graphId === currentGraphId(tab) && layoutFor(tab).count >= 2 ? [arrange] : [];
       const group = selectedToolbarGroup();
       if (sel.length === 0 && group === undefined) {
-        const hasGroup = scene.groups.some(group => !group.source && controller.getGroupSelection().has(group.id));
-        renderer.setToolbox(hasGroup ? [[arrange]] : []);
+        renderer.setToolbox(arrangeButtons.length ? [arrangeButtons] : []);
         return;
       }
       const selectedColors = sel.map(
@@ -11643,7 +11651,7 @@ export function CanvasHost(props: {
           icon: "sliders-horizontal",
           label: message("canvas.hover.toolbox.mode"),
         }),
-        ...(graphId === currentGraphId(tab) ? [arrange] : []),
+        ...arrangeButtons,
       ];
       const rows: ToolboxRow[] = [];
       const executionNodeIds = toolbarGroupNodeIds() ?? sel;
@@ -11681,7 +11689,7 @@ export function CanvasHost(props: {
       }
       if (group !== undefined) {
         rows.push([
-          arrange,
+          ...arrangeButtons,
           toolboxButton({
             id: "core.extractSubgraph",
             icon: "subgraph",
@@ -11748,11 +11756,11 @@ export function CanvasHost(props: {
       }
       if (canFlattenSubgraph()) {
         const flattenRefusal = flattenRefusalOfSelection(tab);
-        for (const intoGroup of [false, true]) modifications.push(
+        modifications.push(
           toolboxButton({
-            id: intoGroup ? "core.flattenIntoGroup" : "core.flattenSubgraph",
-            icon: intoGroup ? "group" : "ungroup",
-            label: message(intoGroup ? "canvas.hover.toolbox.flattenIntoGroup" : "canvas.hover.toolbox.flatten"),
+            id: "core.flatten",
+            icon: "ungroup",
+            label: message("canvas.hover.toolbox.flattenMenu"),
             ...(flattenRefusal !== undefined
               ? {
                   disabled:
