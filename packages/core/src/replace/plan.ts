@@ -2965,9 +2965,10 @@ function planReplacementForCase(
       );
       continue;
     }
+    const available =
+      activeTargetOutput(from) || recordOutputs.has(internal.from);
     if (
-      (!activeTargetOutput(from) &&
-        (from.port.includes(".") || from.port.includes("#"))) ||
+      (!available && (from.port.includes(".") || from.port.includes("#"))) ||
       (!activeInputs.has(targetKey(to.localId)) &&
         staticTargetInput(to.schema, to.port) === undefined &&
         (to.port.includes(".") || to.port.includes("#")))
@@ -2981,7 +2982,7 @@ function planReplacementForCase(
       );
       continue;
     }
-    if (!activeTargetOutput(from)) {
+    if (!available) {
       errors.push(
         diag(
           "error",
