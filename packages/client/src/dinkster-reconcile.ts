@@ -48,7 +48,12 @@ export async function hydrateDinksterTerminalExecution(
   const artifact = store.get(ref)?.artifact
   const jobRef = store.get(ref)?.jobRef
   const admit = prepareHydration?.(ref)
-  const job = await connection.fetchJob(ref.prompt)
+  let job = await connection.fetchJob(ref.prompt)
+  // A terminal notification can beat persistence. Only a still-live record
+  // needs a follow-up read; a completed result stays a single request.
+  if (job?.state === 'running' || job?.state === 'queued') {
+    job = await connection.fetchJob(ref.prompt)
+  }
   if (admit !== undefined && !await admit(job)) {
     // The terminal event may beat the submit identity. Re-read under its new owner
     // rather than publishing the rejected result.
