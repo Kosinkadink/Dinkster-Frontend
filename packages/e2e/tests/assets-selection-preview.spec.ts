@@ -1,4 +1,4 @@
-import { expect, test } from '../visual.js'
+import { expect, test, type WebSocketRoute } from '../visual.js'
 import { mockProjectPacks, waitForWorkspaceReady } from './fixtures.js'
 
 test('Assets preview keeps its resized height across media, pending requests, failures and reload without autoplay', async ({ page, browserName }, testInfo) => {
@@ -20,7 +20,8 @@ test('Assets preview keeps its resized height across media, pending requests, fa
   tone.writeUInt32LE(8000, 24); tone.writeUInt32LE(16000, 28); tone.writeUInt16LE(2, 32); tone.writeUInt16LE(16, 34)
   tone.write('data', 36); tone.writeUInt32LE(tone.length - 44, 40)
   for (let offset = 44; offset < tone.length; offset += 2) tone.writeInt16LE(Math.round(Math.sin(offset / 7) * 10000), offset)
-  await page.routeWebSocket('**/api/events?*', () => {})
+  let events: WebSocketRoute | undefined
+  await page.routeWebSocket('**/api/events?*', (socket) => { events = socket })
   await page.route('/supervisor/status', (route) => route.fulfill({ status: 502 }))
   await page.route('/api/**', (route) => route.fulfill({ status: 503 }))
   await mockProjectPacks(page)
@@ -83,16 +84,6 @@ test('Assets preview keeps its resized height across media, pending requests, fa
   })
   await page.goto('/?dinksterTheme=dark')
   await waitForWorkspaceReady(page, 0)
-  await page.evaluate(() => {
-    const connection = window.__dinksterTest!.app.backends.get()[0]!.connection
-    Object.assign(connection, {
-      onLibraryChanged: (listener: (kinds: readonly string[]) => void) => {
-        const refresh = () => listener(['observation'])
-        document.addEventListener('preview-refresh', refresh)
-        return () => document.removeEventListener('preview-refresh', refresh)
-      },
-    })
-  })
   await page.getByTestId('assets-toggle').click()
   const panel = page.getByTestId('assets-overlay')
   const summary = panel.getByTestId('asset-selection-summary')
@@ -236,7 +227,8 @@ test('Assets preview keeps its resized height across media, pending requests, fa
   await summary.getByRole('button', { name: 'Play video', exact: true }).click()
   await expect.poll(() => summary.locator('video').evaluate((video: HTMLVideoElement) => !video.paused)).toBe(true)
   const closingVideo = await summary.locator('video').elementHandle()
-  await page.evaluate(() => document.dispatchEvent(new Event('preview-refresh')))
+  await expect.poll(() => events !== undefined).toBe(true)
+  events!.send(JSON.stringify({ type: 'library_changed', kinds: ['observation'] }))
   await expect.poll(() => closingVideo!.evaluate((video: HTMLVideoElement) => video.paused)).toBe(true)
   await expect(summary.locator('video')).toHaveCount(0)
   await expect(summary.locator('.video-preview-picture canvas')).toBeVisible()
