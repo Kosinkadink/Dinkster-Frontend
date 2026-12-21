@@ -350,7 +350,8 @@ test('only the active multiline editor takes the wheel from canvas navigation', 
   await page.keyboard.up('Control')
   await expect.poll(async () => (await viewport()).scale).toBeGreaterThan(beforeDrag.scale)
   for (const button of ['middle', 'left'] as const) {
-    const point = await textRow(page)
+    const row = await textRow(page)
+    const point = { x: Math.round(row.x), y: Math.round(row.y) }
     const before = await viewport()
     await page.getByTestId('graph-canvas').focus()
     if (button === 'left') await page.keyboard.down('Space')
