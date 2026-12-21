@@ -699,6 +699,7 @@ it('uses occurrence output types for Repeat choices, pins and outgoing wires, re
         { value: 'compact', label: 'collect, skipping empty rounds' },
         ...(list ? [{ value: 'flatten', label: "join the rounds' lists" }] : []),
         { value: 'last', label: 'last value' },
+        { value: 'state', label: 'Carry to next round' },
       ] })
     }
   }

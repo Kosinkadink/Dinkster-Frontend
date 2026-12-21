@@ -89,7 +89,6 @@ import {
 } from "./ExecutedImageViewer.js";
 import {
   executedFiles,
-  executedImageInventory,
   executedImageLabel,
   executedMediaItems,
   isPlayableMedia,
@@ -98,6 +97,7 @@ import {
 import {
   ExecutionSquare,
   RunSquare,
+  runPictures,
   fileIcon,
   runStatusIcon,
 } from "./RunThumbnail.js";
@@ -1315,13 +1315,11 @@ function Outputs(props: {
     setViewerIndex(undefined);
     setFailed(new Set<string>());
   });
-  const images = createMemo(() =>
-    executedImageInventory(props.execution, {
-      assetUrlForExecution: (ref, digest) =>
-        props.app.assetUrlForExecution(ref, digest),
-      values: values(),
-    }),
-  );
+  const images = runPictures(() => ({
+    execution: props.execution,
+    assetUrl: (digest) => props.app.assetUrlForExecution(props.execution.ref, digest),
+    values: values(),
+  }));
   const imageGroups = createMemo(() => {
     const groups = new Map<
       string,

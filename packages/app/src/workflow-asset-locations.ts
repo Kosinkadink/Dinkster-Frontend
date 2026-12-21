@@ -93,6 +93,11 @@ export function workflowModelOccurrences(
   return workflowNamedAssetOccurrences(doc, resolveSchema, lookupAnswers).filter((field) => field.kind.startsWith('model/'))
 }
 
+export function runModelReferences(...args: Parameters<typeof workflowModelOccurrences>) {
+  return workflowModelOccurrences(...args).flatMap(({ name, kind, asset }) =>
+    asset === undefined ? [] : [{ name, kind, asset }])
+}
+
 /** Active, unwired file fields, shared by model presence and run notices. */
 function workflowNamedAssetOccurrences(
   doc: WorkflowDocument,
