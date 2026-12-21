@@ -240,7 +240,6 @@ export function lastRunListCounts(
   if (current === undefined) return undefined
   const result: Record<string, Record<string, NonNullable<ReturnType<OccurrenceListCountEstimate>>>> = {}
   for (const [key, ids] of Object.entries(ran.provenance.fromSource)) {
-    if (!ids.every((id) => current(id) && live.provenance.fromSource[key]?.includes(id))) continue
     const ports = new Set(ids.flatMap((id) => {
       const aliases = Object.entries(ran.provenance.outputAliases?.[id] ?? {})
       return [...aliases.map(([port]) => port), ...Object.keys(execution.nodes[id]?.outputs ?? {})
@@ -257,7 +256,10 @@ export function lastRunListCounts(
             !Number.isSafeInteger(count) || count < 0 ? undefined
           : { kind: 'estimate', count, sources: ['last-run'] }
       }))
-      if (fact?.kind === 'estimate') (result[key] ??= {})[port] = fact
+      if (fact?.kind !== 'estimate') continue
+      // Compare upstream recipes once per source, only when a list count exists.
+      if (result[key] === undefined && !ids.every((id) => current(id) && live.provenance.fromSource[key]?.includes(id))) break
+      (result[key] ??= {})[port] = fact
     }
   }
   return result

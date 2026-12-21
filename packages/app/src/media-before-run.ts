@@ -226,7 +226,9 @@ export function representedFileOf(walker: OccurrenceWalker, source: Extract<Comp
   { readonly value: Json; readonly represents: OutputRepresents } | undefined {
   const place = { graphId: source.graphId ?? at.graphId, instancePath: source.instancePath ?? at.instancePath }
   const found = walker.nodeOf({ ...place, nodeId: source.node })
-  if (found === undefined) return undefined
+  // Generated outputs cannot represent a file under any choice. Avoid rebuilding
+  // connectivity and elaborating their producers on every progress frame.
+  if (found === undefined || !allRowsOf(found.schema.body).some(row => row.kind === 'output' && row.represents !== undefined)) return undefined
   const represents = elabOutputsOf(mediaInterface(walker, place, found))
     .find((output) => output.address.port === source.output)?.spec.represents
   if (represents === undefined) return undefined
