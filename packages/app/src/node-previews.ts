@@ -11,7 +11,7 @@
 import { canvasPaintTokens, type EditorSummary, type NodePreview, type NodePreviewAnimation } from '@dinkster/canvas'
 import type { DinksterConnection, DinksterValuesClient, ExecutionState, PreviewData, PreviewRing } from '@dinkster/client'
 import { imageScope } from './input-image.js'
-import { assetRenditionUrl, classifyLibraryChange, fetchMediaResponse, requestWithDeadline } from '@dinkster/client'
+import { assetRenditionUrl, fetchMediaResponse, requestWithDeadline } from '@dinkster/client'
 import {
   parseListTypeId,
   typeExprFromTypeId,
@@ -1832,32 +1832,5 @@ export function createPreviewLoader(deps: {
       peekMisses.clear()
       imageMisses.clear()
     },
-  }
-}
-
-export function watchInputPreviewAvailability(loader: ReturnType<typeof createPreviewLoader>, connection: DinksterConnection): () => void {
-  let controller = new AbortController()
-  const retry = (): void => {
-    if (connection.status.get() !== 'connected') return
-    void loader.retryAvailableInputs(async (digests, signal) => {
-      const answers = await connection.checkAssetAvailability(digests, { scope: 'local', signal })
-      return answers.filter((answer) => answer.status === 'available').map((answer) => answer.digest)
-    }, controller.signal)
-  }
-  const changedScope = (): void => {
-    controller.abort()
-    controller = new AbortController()
-    retry()
-  }
-  const stop = [
-    connection.onMountsChanged((progressOnly) => { if (progressOnly) retry(); else changedScope() }),
-    connection.onLibraryChanged((kinds) => { if (classifyLibraryChange(kinds) === 'authority') changedScope(); else retry() }),
-    connection.status.subscribe(changedScope),
-    connection.principalGeneration.subscribe(changedScope),
-  ]
-  retry()
-  return () => {
-    controller.abort()
-    stop.forEach((dispose) => dispose())
   }
 }

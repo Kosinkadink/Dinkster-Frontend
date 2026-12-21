@@ -35,7 +35,8 @@ import { lastRunListCountChoices, lastRunListCounts, liveExactnessFor } from "./
 import { drawnAnewInputs, RunStandingMemory, runStandingFor } from "./run-problem-standing.js"
 import { createGlslMirrorRunner } from "./mirror-glsl-runner.js"
 import { createMirrorImageEstimator } from "./mirror-image-previews.js"
-import { assetRowThumbnails, createPreviewLoader, validateBrowserMediaRendition, watchInputPreviewAvailability, type PreviewSource } from "./node-previews.js"
+import { assetRowThumbnails, createPreviewLoader, validateBrowserMediaRendition, type PreviewSource } from "./node-previews.js"
+import { watchInputPreviewAvailability } from "./input-preview-availability.js"
 import { anyKindPreviewOutput } from "./value-preview.js"
 import { inRowValueKept, tabDocumentUnchanged, widgetEditorAnchorAlive, widgetEditorTarget } from "./widget-editor-anchor.js"
 import { createAssetFieldImports } from "./asset-field-imports.js"
@@ -116,6 +117,7 @@ import { bindFocusedCanvasTestBridge } from "./test-bridge.js"
 import { isPointerTraceEnabled } from "./scoped-browser-storage.js"
 import { boundaryItems, isDisconnectedBoundaryItem } from "@dinkster/core"
 import { fetchSavePlaces, savePlacesRead, placeLabel } from "./storage-places.js"
+import { watchMountChanges } from "./data-invalidation.js"
 import Undo2 from "lucide-solid/icons/undo-2"
 import { companionGraphToken, automaticValuesOf, outputPreviewDocumentToken, widgetEditorSizing, usedWiredColor, companionsAsUsed, selectedInputPreviewA11yTargets, CanvasPreviewA11y, lazyInactiveSceneNodes, clipboardScopes, clipboardEndpointKey, clipboardSceneEndpointTypes, armedPlacementStatus, seededPointerWorld, titleCenteredPlacement, armedPlacementGhost, palettePickCommitsImmediately, storedValueProblems, unavailableFieldProblems, installCanvasGestureGuards, linkSpliceInvocations, rerouteDropInvocations, placedSceneItemId, frameOwnerGuard, linkDropInvocations, recordFieldInsertions, linkDropPaletteGhost, toolboxMenuRequest, nodeTitleInvocation, extractSubgraphInvocationThroughBridge, flattenSubgraphThroughBridge, geometryOfLifecycleScene, occurrenceDeleteDecision, lifecycleOtherSelectionCount, selectionDeleteInvocation, type WidgetLayoutRow, type CanvasPreviewA11yTarget, type PlacementGeometry } from "./canvas-host-helpers.js"
 import { arrangement, type ArrangeAction } from "./arrange.js"
@@ -2997,7 +2999,7 @@ export function CanvasHost(props: {
         }
       };
       read();
-      const stop = backend.connection.onMountsChanged(read);
+      const stop = watchMountChanges(backend.connection, read);
       const stopLibrary = backend.connection.onLibraryChanged((kinds) => {
         if (classifyLibraryChange(kinds) === "additions") read();
       });
@@ -3055,7 +3057,7 @@ export function CanvasHost(props: {
       };
       setMountReadFailed(connection.mountError.get() !== undefined);
       read();
-      const stop = connection.onMountsChanged(read);
+      const stop = watchMountChanges(connection, read);
       const stopPrincipal = connection.principalGeneration.subscribe(read);
       const stopStatus = connection.status.subscribe(read);
       const stopError = connection.mountError.subscribe((error) => {
@@ -15310,7 +15312,7 @@ export function CanvasHost(props: {
             const connection = saveTargetMounts();
             if (connection === undefined) return;
             onCleanup(
-              connection.onMountsChanged(() =>
+              watchMountChanges(connection, () =>
                 setSaveTargetMountVersion((value) => value + 1),
               ),
             );
@@ -16031,7 +16033,7 @@ export function CanvasHost(props: {
                             };
                             const stops = [
                               backend.connection.status.subscribe(refresh),
-                              backend.connection.onMountsChanged(refresh),
+                              watchMountChanges(backend.connection, refresh, refresh),
                               backend.connection.onLibraryChanged(refresh),
                               backend.supervisor.subscribe((status) => {
                                 if (

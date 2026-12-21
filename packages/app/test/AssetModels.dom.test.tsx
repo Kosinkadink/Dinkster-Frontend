@@ -42,7 +42,8 @@ describe('Models in the Assets panel', () => {
     ]
     let phase: 'mixed' | 'waiting' | 'reading' = 'mixed'
     let ready = false
-    let changed = () => {}
+    let entryReads = 0
+    let changed = (_progressOnly?: boolean) => {}
     const connection = new DinksterConnection({ id: asConnectionId('reading'), baseUrl: '', clientId: 'human', project: 'studio', fetchFn: async (input) => {
       const path = new URL(String(input), 'http://example.test').pathname
       if (path === '/api/models/settings') return Response.json({ settings: { version: 1, downloadLocation: null, locations }, locations, revision: 'one', project: 'studio', changesAllowed: true, restartRequired: false, pendingRemovals: [] })
@@ -54,7 +55,10 @@ describe('Models in the Assets panel', () => {
           elapsedSeconds: 1, waitingForRun: phase === 'waiting' || (phase === 'mixed' && id !== 'archive'),
         } } : {}),
       })) })
-      if (path.endsWith('/entries')) return Response.json({ entries: [] })
+      if (path.endsWith('/entries')) {
+        entryReads++
+        return Response.json({ entries: [] })
+      }
       throw new Error(`Unexpected route ${path}`)
     } })
     vi.spyOn(connection, 'onMountsChanged').mockImplementation((listener) => { changed = listener; return () => {} })
@@ -78,8 +82,10 @@ describe('Models in the Assets panel', () => {
       expect(status()[0]!.textContent).not.toContain('files')
       expect(progress()).toBeNull()
       phase = 'waiting'
-      changed()
+      const initialReads = entryReads
+      changed(true)
       await vi.waitFor(() => expect(status()[0]!.textContent).toContain('Waiting for the run'))
+      expect(entryReads).toBe(initialReads)
       expect(status()[0]!.textContent).not.toContain('files')
       choosePlace(root, 'All models')
       expect(status()).toHaveLength(1)
@@ -88,6 +94,7 @@ describe('Models in the Assets panel', () => {
       phase = 'reading'
       changed()
       await vi.waitFor(() => expect(status()[0]!.textContent).toContain('3 of 11 files'))
+      await vi.waitFor(() => expect(entryReads).toBeGreaterThan(initialReads))
       expect(status()[0]!.textContent).not.toContain('Waiting for the run')
       ready = true
       changed()

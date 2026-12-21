@@ -146,15 +146,18 @@ export function createAssetSourceDiscovery(
     probeAbort?.abort()
   })
 
+  const sourcesRead = (owner: DinksterConnection, wanted: string | undefined) =>
+    dataRead(owner, 'asset-sources', [owner.principalGeneration.get(), wanted], async () => {
+      const mounts = await engineMountsListRead(owner)()
+      const { known, probing } = classifyMounts(mounts, wanted)
+      return { connection: owner, wanted, mounts, known, probing }
+    }, { live: false })
+
   const load = async () => {
     if (!enabled()) return
     const owner = connection()
     const wanted = kind()
-    await page.load(dataRead(owner, 'asset-sources', [owner.principalGeneration.get(), wanted], async () => {
-      const mounts = await engineMountsListRead(owner)()
-      const { known, probing } = classifyMounts(mounts, wanted)
-      return { connection: owner, wanted, mounts, known, probing }
-    }, { live: false }))
+    await page.load(sourcesRead(owner, wanted))
     const value = page.value()
     if (value && value.connection === owner && value.wanted === wanted && !page.error()) {
       startProbes(owner, wanted, value.probing, true)
@@ -176,9 +179,7 @@ export function createAssetSourceDiscovery(
     if (!enabled()) return
     const owner = connection()
     useSignal(owner.principalGeneration)()
-    kind()
-    const mountsRead = engineMountsListRead(owner)
-    onCleanup(watchData(mountsRead, () => { void load() }))
+    onCleanup(watchData(sourcesRead(owner, kind()), () => { void load() }))
     untrack(() => { void load() })
   })
 
