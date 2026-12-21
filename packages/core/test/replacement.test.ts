@@ -1094,21 +1094,31 @@ describe('input family replacement', () => {
       incoming: link('incoming', port('src', 'out'), port('old', 'a')),
       outgoing: link('outgoing', port('old', 'out'), port('sink', 'a')),
     } }) })
-    const plan = (path: string, explicit = true) => planReplacement(original, 'g0', 'old', {
-      from: source.type, cases: [{ to: target.type, outputs: { [path]: 'out' },
-        inputFamilies: explicit ? { branches: { kind: 'members', members: [
+    const plan = (path: string, explicit = true, internal = false) => planReplacement(original, 'g0', 'old', {
+      from: source.type, cases: [{ ...(internal ? {
+        to: 'Sink', nodes: { helper: { type: target.type } },
+        links: [{ from: `helper:${path}`, to: 'value' }], outputs: { result: 'out' },
+      } : { to: target.type, outputs: { [path]: 'out' } }),
+        inputFamilies: explicit ? { [internal ? 'helper:branches' : 'branches']: { kind: 'members', members: [
           { suffix: '7', inputs: { value: { kind: 'copy', input: 'a' } } },
         ] } } : {},
       }],
-    }, resolver)
+    }, type => type === 'Sink' ? schemaOf('Sink', [input('value'), output('result')]) : resolver(type))
     const planned = plan('branches.7.result')
     expect(planned.diagnostics).toEqual([])
     expect(planned.plan?.inputRewires).toEqual([{ link: 'incoming', port: 'branches.7.value' }])
     expect(planned.plan?.outputRewires).toEqual([{ link: 'outgoing', port: 'branches.7.result', fromPort: 'out' }])
-    for (const invalid of [plan('branches.7.value'), plan('branches.7.missing'),
-      plan('branches.1.result'), plan('branches.1.result', false)]) {
-      expect(invalid.plan).toBeUndefined()
-      expect(invalid.diagnostics.some(d => d.code === 'replace.target.dynamicPath')).toBe(true)
+    const linked = plan('branches.7.result', true, true)
+    expect(linked.diagnostics).toEqual([])
+    expect(linked.plan?.links).toEqual([
+      { from: port('old:helper', 'branches.7.result'), to: port('old', 'value') },
+    ])
+    for (const internal of [false, true]) {
+      for (const invalid of [plan('branches.7.value', true, internal), plan('branches.7.missing', true, internal),
+        plan('branches.1.result', true, internal), plan('branches.1.result', false, internal)]) {
+        expect(invalid.plan).toBeUndefined()
+        expect(invalid.diagnostics.some(d => d.code === 'replace.target.dynamicPath')).toBe(true)
+      }
     }
   })
 
