@@ -66,6 +66,23 @@ export function useNow(): () => number {
   return now
 }
 
+/** A native summary toggle beside, rather than around, independent run actions. */
+export function RunSummary(props: {
+  readonly name: string
+  readonly selected: boolean
+  readonly onSelect?: (() => void) | undefined
+  readonly children: JSX.Element
+}) {
+  return <div class="run-row-summary">
+    <Show when={props.onSelect}>{(select) =>
+      <ProductButton type="button" variant="ghost" class="run-row-toggle"
+        aria-label={props.name} aria-expanded={props.selected}
+        onClick={() => select()()} />
+    }</Show>
+    {props.children}
+  </div>
+}
+
 /**
  * One run as one line: ring or clock (or the thumbnail of a finished run),
  * name, percent or place in line, the snowflake, and the slim X while the job
@@ -125,6 +142,7 @@ export function RunRow(props: {
       data-selected={props.selected === true ? 'true' : undefined}
       aria-current={props.selected === true ? 'true' : undefined}
     >
+      <RunSummary name={props.name} selected={props.selected === true} onSelect={props.onSelect}>
       <div class="run-row-line">
         <Show when={runIsPending(props.entry)} fallback={
           <span class="run-row-thumbnail">{props.thumbnail}</span>
@@ -135,12 +153,7 @@ export function RunRow(props: {
           </span>
         </Show>
         <span class="run-row-text">
-          <Show when={props.onSelect} fallback={<span class="run-row-name">{props.name}</span>}>
-            {(select) => (
-              <ProductButton type="button" variant="ghost" size="compact" class="run-row-name"
-                aria-pressed={props.selected === true} onClick={() => select()()}>{props.name}</ProductButton>
-            )}
-          </Show>
+          <span class="run-row-name">{props.name}</span>
           <Show when={props.entry.status === 'running' ? step() : undefined}>
             {(note) => <span class="run-row-note">{note()}</span>}
           </Show>
@@ -170,6 +183,7 @@ export function RunRow(props: {
             nodeLabel={message('runs.row.progress', { name: step() ?? props.workflow })} />
         )}
       </Show>
+      </RunSummary>
       {props.children}
     </article>
   )

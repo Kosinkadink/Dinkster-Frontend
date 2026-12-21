@@ -73,6 +73,7 @@ import {
   RunDetails,
   RunRow,
   RunSection,
+  RunSummary,
   placeInLine,
   runAge,
   runIsPending,
@@ -166,21 +167,28 @@ export function createRunsView(host: RunsViewHost) {
   const logs = useSignal(app.logs);
   const logsDropped = useSignal(app.logsDropped);
   const [runScope, setRunScope] = createSolidSignal("workflow");
-  const [selectedRunKey, setSelectedRunKey] = createSolidSignal<string>();
+  // Undefined follows the active run; null keeps the panel explicitly collapsed.
+  const [selectedRunKey, setSelectedRunKey] = createSolidSignal<string | null>();
   const [selectedStoredRun, setSelectedStoredRun] =
     createSolidSignal<ExecutionState>();
-  createEffect(() => {
+  const selectionLineage = createMemo(() => {
     activeTabId();
+    return activeTab()?.store.doc.lineage;
+  });
+  createEffect(() => {
+    selectionLineage();
     setSelectedRunKey(undefined);
     setSelectedStoredRun(undefined);
   });
   const selectedRun = (): ExecutionState | undefined =>
-    selectedRunKey() === undefined
-      ? activeExecution()
-      : (executions().get(selectedRunKey()!) ??
-        (selectedStoredRun()?.key === selectedRunKey()
-          ? selectedStoredRun()
-          : undefined));
+    selectedRunKey() === null
+      ? undefined
+      : selectedRunKey() === undefined
+        ? activeExecution()
+        : (executions().get(selectedRunKey()!) ??
+          (selectedStoredRun()?.key === selectedRunKey()
+            ? selectedStoredRun()
+            : undefined));
   const hiddenHistoryExecutions = useSignal(app.hiddenHistoryExecutions);
   const workflowExecutions = (): readonly ExecutionState[] => {
     executions();
@@ -375,7 +383,7 @@ export function createRunsView(host: RunsViewHost) {
     const live = () => liveTabOf(p.exec);
     const pending = createMemo(() => runIsPending(p.exec));
     // A finished run shows its outputs while it is the chosen run; a running or
-    // queued one only once its name is pressed, so the list stays one line each.
+    // queued one only once its summary is pressed, so the list stays one line each.
     const selected = () =>
       selectedRunKey() === p.exec.key ||
       (selectedRunKey() === undefined &&
@@ -434,13 +442,7 @@ export function createRunsView(host: RunsViewHost) {
             <span class="run-row-menu" ref={setMenuMount} />
           </Show>
         }
-        onSelect={() =>
-          setSelectedRunKey(
-            selected() && selectedRunKey() === p.exec.key
-              ? undefined
-              : p.exec.key,
-          )
-        }
+        onSelect={() => setSelectedRunKey(selected() ? null : p.exec.key)}
       >
         <Show when={selected()}>
           <StoppedRepeats execution={p.exec} />
@@ -641,6 +643,7 @@ export function createRunsView(host: RunsViewHost) {
   const StoredRun = (p: {
     entry: CollectionEntry;
     selected: () => boolean;
+    onSelect: () => void;
     canDelete: boolean;
   }) => {
     const [loaded, setLoaded] = createSolidSignal<{
@@ -933,7 +936,10 @@ export function createRunsView(host: RunsViewHost) {
       />
     );
     return (
-      <div class="runs-stored-row" data-job={record()?.jobId ?? p.entry.id}>
+      <div class="runs-stored-row" data-job={record()?.jobId ?? p.entry.id}
+        onClick={(event) => event.stopPropagation()}>
+        <RunSummary name={known() ? runName(known()!) : p.entry.title}
+          selected={p.selected()} onSelect={p.onSelect}>
         <div class="run-row-line">
           <span class="run-row-thumbnail" ref={square}>
             <Show
@@ -985,6 +991,7 @@ export function createRunsView(host: RunsViewHost) {
             <span class="run-row-menu" ref={setMenuMount} />
           </Show>
         </div>
+        </RunSummary>
         <Show when={p.selected()}>
           <Show when={loading()}>
             <p role="status">{message("runs.loading")}</p>
@@ -1139,10 +1146,11 @@ export function createRunsView(host: RunsViewHost) {
                       </Show>
                     ) : undefined
                   }
-                  entryContent={(entry, selected) => (
+                  entryContent={(entry, selected, scope) => (
                     <StoredRun
                       entry={entry()}
                       selected={selected}
+                      onSelect={scope.activate}
                       canDelete={canDelete(entry().owner)}
                     />
                   )}
