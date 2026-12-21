@@ -58,7 +58,7 @@ import { blueprintReplacements } from "./blueprint-replacements.js"
 import { pasteClipboardIntoTab } from "./clipboard-paste.js"
 import { pastedImageName, readClipboardImage } from "./clipboard-image.js"
 import { pendingClipboardText, writeClipboardText } from "./clipboard-text.js"
-import { appDiagnostic, editRefusalMessage, useAppMessage } from "./locale.js"
+import { appDiagnostic, useAppMessage } from "./locale.js"
 import { showInactiveKindNotices, showUnusedPinNotices } from "./unused-pin-notices.js"
 import { useSignal } from "./solid-adapter.js"
 import { captureUpload } from "./capture-upload.js"
@@ -309,9 +309,8 @@ export function CanvasHost(props: {
       readonly read?: NonNullable<ReturnType<typeof gestureRefusal>>["read"];
     },
   ): void => {
-    const first = diagnostics[0];
-    if (first === undefined) return;
-    const diagnostic = { ...first, message: editRefusalMessage(first) };
+    const diagnostic = diagnostics[0];
+    if (diagnostic === undefined) return;
     if (
       !readOnlyRefusal(diagnostic) &&
       diagnostic.code !== "subgraph.extract.mixedSurfaces" &&
@@ -429,7 +428,7 @@ export function CanvasHost(props: {
       diagnostic.code === "wire.typeRefused" && types !== undefined
         ? wireTypeRefusalText(types.from, types.to, pin)
         : diagnostic.code === "boundary.tapUnsupported" || diagnostic.code.startsWith("doc.region.") || diagnostic.code.startsWith("region.")
-          ? editRefusalMessage(diagnostic)
+          ? diagnostic.message
           : message(
               diagnostic.code === "wire.direction"
                 ? "canvas.wire.direction"

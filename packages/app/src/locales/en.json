@@ -77,7 +77,6 @@
   "canvas.menu.showOnSubgraphNode": "Show on subgraph node",
   "canvas.menu.display": "Display",
   "canvas.menu.carryToNextRound": "Carry to next round",
-  "canvas.repeat.startingValueMissing": "Connect a starting value to {input} first.",
   "canvas.repeat.carryToInput": "Carry to next round: {input}",
   "canvas.menu.disconnect": "Disconnect",
   "canvas.menu.hideHistogramInput": "Hide histogram input",

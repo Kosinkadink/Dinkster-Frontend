@@ -3495,6 +3495,7 @@ function compileImpl(
   // the upstream closure (and its structural diagnostics are needed to
   // explain a broken in-scope path).
 
+  let missingCarriedStart = false
   for (const fn of flat.values()) {
     if (!validatesNode(fn.runtimeId)) continue
     for (const diagnostic of fn.elab.diagnostics) {
@@ -3551,8 +3552,12 @@ function compileImpl(
           continue
         }
       }
+      // A carry always needs a start, even if the body's input is optional.
+      // Its pairing is valid while unwired, but no part of this run may start.
+      const carriedStart = fn.node.region?.statePorts?.includes(input.address.port) === true && value === undefined
+      if (carriedStart) missingCarriedStart = true
       // A visible-hidden row is revealed; a declaration-hidden field belongs to the node.
-      if (missingInputValue(input, value)) {
+      if (carriedStart || missingInputValue(input, value)) {
         // A cleared file is missing, not a literal for native type validation.
         delete fn.inputs[spec.id]
         // Server-side validation is authoritative; surface early as a warning.
@@ -3566,6 +3571,7 @@ function compileImpl(
           : `'${fn.node.type}' required input '${spec.id}' has no value or connection`
         diags.push(diag('warning', 'compile', 'compile.input.missing', message, {
           blocksExecution: true,
+          ...(carriedStart ? { data: { carriedStart: true } } : {}),
           ...(hidden ? { hiddenRequiredField: name } : {}),
           anchor: { occurrence: fn.occ, ...(hidden ? {} : { port: { node: fn.occ.node, port: input.address.port } as PortRef }) },
         }))
@@ -3604,7 +3610,7 @@ function compileImpl(
         })] : []))
   diags.push(...missingCarriedOutputs)
   const errors = diags.filter((d) => d.severity === 'error')
-  if (errors.length > 0 || missingCarriedOutputs.length > 0) {
+  if (errors.length > 0 || missingCarriedStart || missingCarriedOutputs.length > 0) {
     if (part !== undefined) part.stage = 'checked'
     return { result: { ok: false, diagnostics: diags } }
   }

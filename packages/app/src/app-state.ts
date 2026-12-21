@@ -61,7 +61,7 @@ import { DockLayout } from "./dock-layout.js"
 import { EditorSplitStore } from "./editor-split-store.js"
 import { setPanelOpen } from "./panel-location.js"
 import { PanelRegistry, type PanelDescriptor } from "./panels.js"
-import { isObsoleteLayoutDiagnostic, isRepeatOutputTypeProblem } from "./problem-display.js"
+import { isObsoleteLayoutDiagnostic, isLiveRegionProblem } from "./problem-display.js"
 import { problemWireRemoval } from "./problem-box.js"
 import { createProblemsStore } from "./problems.js"
 import { ProjectNeedsController } from "./project-needs.js"
@@ -7426,7 +7426,7 @@ export class AppState {
       ...diags
         .filter(
           (d) =>
-            !isRepeatOutputTypeProblem(d) &&
+            !isLiveRegionProblem(d) &&
             (d.code !== "compile.schema.unknown" ||
               !unreadable?.has(String(d.data?.["nodeType"]))),
         )
