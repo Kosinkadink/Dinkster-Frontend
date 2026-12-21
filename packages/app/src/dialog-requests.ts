@@ -173,8 +173,10 @@ export function installAssetConsent(p: {
     // request object it installed itself.
     let owner: AssetConsentRequest
     unsubscribeModels?.()
-    const exact = transfers ? (p.modelReferences ?? []).filter((requirement) => requirement.asset !== undefined &&
-      assets.some((asset) => asset.digest === requirement.asset!.digest)) : []
+    const exact = transfers ? (p.modelReferences ?? []).flatMap((requirement) => {
+      const missing = requirement.asset && assets.find((asset) => asset.digest === requirement.asset!.digest)
+      return missing ? [missing.sources.length ? { ...requirement, sources: missing.sources } : requirement] : []
+    }) : []
     const keys = new Set<string>()
     const requirements = (includeModels ? [...(models ?? []), ...exact] : []).filter((requirement) => {
       const key = JSON.stringify([requirement.name, requirement.kind, requirement.asset?.digest])
@@ -190,10 +192,19 @@ export function installAssetConsent(p: {
       return
     }
     transfers?.ensure(requirements, result !== undefined)
+    for (const requirement of requirements) {
+      const row = transfers?.rows.get().find((row) => row.requirement.name === requirement.name &&
+        row.requirement.kind === requirement.kind && row.requirement.asset?.digest === requirement.asset?.digest)
+      if (requirement.sources?.length && !row?.source && !row?.job && !row?.pending &&
+        (!row?.plan || row.plan.status === 'picker-required')) {
+        if (requirement.sources.length === 1) transfers?.setSource(requirement, requirement.sources[0]!)
+        transfers?.invalidate(requirement)
+      }
+    }
     const currentModels = (): readonly ModelConsentState[] => requirements.flatMap((requirement) => {
       const row = transfers?.rows.get().find((row) => row.requirement.name === requirement.name && row.requirement.kind === requirement.kind &&
         row.requirement.asset?.digest === requirement.asset?.digest)
-      return row ? [row] : [{ requirement, pending: false }]
+      return row ? [{ ...row, requirement }] : [{ requirement, pending: false }]
     })
     const update = (): void => {
       if (!owned() || settled) return
