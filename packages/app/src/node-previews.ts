@@ -1113,11 +1113,16 @@ export function createPreviewLoader(deps: {
     }
   }
 
-  const decodeRendition = async (result: Awaited<ReturnType<typeof fetchPeekRendition>>): Promise<NodePreview> => {
+  const decodeRendition = async (result: Awaited<ReturnType<typeof fetchPeekRendition>>, original?: ExecutedImage): Promise<NodePreview> => {
     const blob = new Blob([result.bytes], { type: result.mime })
     const src = URL.createObjectURL(blob)
     const download = {
       src, name: downloadNameForRendition(result.output, result.mime),
+      ...(original && { src: original.url, mediaType: 'image/png', load: async (signal: AbortSignal) => {
+        const full = await original.load!(signal)
+        if (!full.available) throw new Error(full.error)
+        return new Blob([full.bytes], { type: full.mime })
+      } }),
       ...(result.previewOnly === true ? { previewOnly: true as const } : {}),
     }
     const metadata = {
@@ -1128,8 +1133,10 @@ export function createPreviewLoader(deps: {
       try {
         const decoded = await decodeFrame(blob)
         const shape = result.nesting === undefined ? undefined : nestedListFacts(result.nesting)
-        return { ...decoded, mime: result.mime, src, download, ...metadata,
-          ...(shape === undefined ? {} : { caption: `${shape}, ${decoded.width} x ${decoded.height}` }) }
+        const source = original?.descriptor?.meta?.['shape'] as number[] | undefined
+        const dimensions = source ? { width: source[2]!, height: source[1]! } : decoded
+        return { ...decoded, ...dimensions, mime: result.mime, src, download, ...metadata,
+          ...(shape === undefined ? {} : { caption: `${shape}, ${dimensions.width} x ${dimensions.height}` }) }
       } catch (error) {
         URL.revokeObjectURL(src)
         throw error
@@ -1502,11 +1509,11 @@ export function createPreviewLoader(deps: {
           const known = imageBatches.get(baseKey)
           if (known !== undefined) {
             const image = known.imageAt(Math.max(0, Math.min(batchIndex, known.count - 1)))
-            const result = await image.load!(signal ?? new AbortController().signal)
+            const result = await image.load!(signal ?? new AbortController().signal, 512)
             signal?.throwIfAborted()
             if (!result.available) throw Object.assign(new Error(`Image preview unavailable. ${result.error}`), { negativeCache: [400, 404, 406, 410].includes(result.status) })
             const typeId = image.descriptor?.typeId
-            const preview = { ...await decodeRendition({ ...result, node: image.runtimeId, output: image.outputId, count: known.count }),
+            const preview = { ...await decodeRendition({ ...result, node: image.runtimeId, output: image.outputId, count: known.count }, result.kind === 'thumbnail' ? image : undefined),
               ...(typeId === undefined ? {} : { typeId }) }
             peekAttribution.set(preview, { runtimeId: image.runtimeId, outputId: image.outputId })
             return preview
@@ -1595,13 +1602,16 @@ export function createPreviewLoader(deps: {
                 return {
                   key: `${baseKey}:${JSON.stringify(item.query.element)}:${item.descriptor.fingerprint}:${JSON.stringify(item.rendition.version)}:batch:${batchIndex}`,
                   runtimeId: item.query.nodeId, outputId: item.query.outputId, descriptorIndex: 0,
-                  url: '', kind: 'rendition', mediaType,
+                  get url() { return item.thumbnail ? values.imageUrl?.(item.query, batchIndex) ?? '' : '' },
+                  kind: 'rendition', mediaType,
                   descriptor: item.descriptor, listPath: item.query.element ?? [], batchIndex,
-                  load: async (signal) => {
-                    const result = await values.rendition(item.query, item.rendition.kind, {
-                      ...(item.rendition.parameters?.includes('batch') ? { batch: batchIndex } : {}),
+                  load: async (signal, size) => {
+                    const info = (size && item.thumbnail) ?? item.rendition
+                    const result = await values.rendition(item.query, info.kind, {
+                      ...(info.parameters?.includes('batch') ? { batch: batchIndex } : {}),
+                      ...(size && info === item.thumbnail ? { size } : {}),
                       signal, descriptor: item.descriptor,
-                      ...(item.rendition.version !== undefined ? { rendererVersion: item.rendition.version } : {}),
+                      ...(info.version !== undefined ? { rendererVersion: info.version } : {}),
                     })
                     if (result.available && (result.mime !== 'image/png' || result.bytes.byteLength > 64 * 1024 * 1024)) {
                       return { available: false, status: 406, reason: 'preview-budget', error: 'Expected a PNG preview no larger than 64 MB' }
@@ -1616,7 +1626,8 @@ export function createPreviewLoader(deps: {
           signal?.throwIfAborted()
           const typeId = peekTypes.get(key)
           const download = videoInspection?.download?.(videoInspection.index)
-          const preview = { ...await decodeRendition(result), ...(typeId === undefined ? {} : { typeId }) }
+          const original = batch?.thumbnail ? imageBatches.get(baseKey)?.imageAt(Math.max(0, Math.min(batchIndex, batch.count - 1))) : undefined
+          const preview = { ...await decodeRendition(result, original), ...(typeId === undefined ? {} : { typeId }) }
           if (videoInspection === undefined && result.video === undefined && batch === undefined && (result.count ?? 0) > 1 && recorded.current()) {
             if (listShapes.size >= PREVIEW_CACHE_MAX) listShapes.delete(listShapes.keys().next().value!)
             listShapes.set(baseKey, { count: result.count!, ...(result.nesting === undefined ? {} : { starts: result.nesting.starts }) })

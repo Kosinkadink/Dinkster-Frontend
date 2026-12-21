@@ -952,6 +952,37 @@ describe('peekSource negative cache', () => {
     } finally { l.dispose(); vi.unstubAllGlobals() }
   })
 
+  it('loads bounded canvas and strip pictures but opens and saves the selected original', async () => {
+    const reads: string[] = []
+    const client = new DinksterValuesClient({ baseUrl: 'http://owner', clientId: 'client', fetchFn: async (url) => {
+      const params = new URL(url).searchParams
+      const kind = params.get('rendition')
+      if (!kind) return Response.json({ available: true,
+        descriptor: { typeId: 'IMAGE', fingerprint: 'fp', meta: { shape: [3, 1080, 1920, 3] } },
+        renditions: [{ kind: 'png', mime: 'image/png', default: true, parameters: ['batch'] },
+          { kind: 'thumbnail', mime: 'image/png', parameters: ['batch', 'size'] }],
+      })
+      reads.push([kind, params.get('batch'), params.get('size')].join(':'))
+      return new Response(kind, { headers: { 'Content-Type': 'image/png', 'X-Dinkster-Fingerprint': 'fp', 'X-Dinkster-Rendition': kind } })
+    } })
+    const l = loader()
+    vi.stubGlobal('createImageBitmap', vi.fn(async () => ({ width: 512, height: 288 })))
+    try {
+      const signal = new AbortController().signal
+      const first = l.peekSource(client, exec({}), candidates, 'scene', 2)!
+      l.resolve(first); await flush(); await flush()
+      const image = first.imageBatch!.imageAt(1)
+      await image.load!(signal, 128)
+      const second = l.peekSource(client, exec({}), candidates, 'scene', 1)!
+      l.resolve(second); await flush(); await flush()
+      expect(l.resolve(first)).toMatchObject({ width: 1920, height: 1080 })
+      expect(reads).toEqual(['thumbnail:2:512', 'thumbnail:1:128', 'thumbnail:1:512'])
+      expect(await (await l.resolve(first)!.download!.load!(signal)).text()).toBe('png')
+      await image.load!(signal)
+      expect(reads.slice(3)).toEqual(['png:2:', 'png:1:'])
+    } finally { l.dispose(); vi.unstubAllGlobals() }
+  })
+
   it('keeps a refused batch page on the selected output and allows paging back', async () => {
     const requests: URL[] = []
     const client = new DinksterValuesClient({ baseUrl: 'http://owner', clientId: 'client', fetchFn: async (url) => {

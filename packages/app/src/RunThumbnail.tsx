@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, Show } from 'solid-js'
-import { assetRenditionUrl, type ExecutionState, type ExecutionStatus } from '@dinkster/client'
+import { assetRenditionUrl, assetThumbnailUrl, type ExecutionState, type ExecutionStatus } from '@dinkster/client'
 import { parseAssetTypeId } from '@dinkster/core'
 import type { LucideIcon } from 'lucide-solid'
 import AudioLines from 'lucide-solid/icons/audio-lines'
@@ -19,8 +19,9 @@ import type { PeekValues } from './peek-preview.js'
 
 /** A paused video frame or image in a run row. */
 export function RunThumbnail(props: { readonly url: string; readonly mediaType: string }) {
-  return <ProductImage place="run" src={props.mediaType.startsWith('video/') ? assetRenditionUrl(props.url, 'thumbnail') : props.url}
-    sourceKey={props.mediaType} alt="" draggable fallback={<span class="run-thumbnail"><ProductImageUnavailable /></span>} />
+  return <ProductImage place="run" src={props.mediaType.startsWith('video/') ? assetRenditionUrl(props.url, 'thumbnail') : assetThumbnailUrl(props.url, 128)}
+    sourceKey={props.mediaType} alt="" draggable dragSource={props.mediaType.startsWith('image/') ? props.url : undefined}
+    fallback={<span class="run-thumbnail"><ProductImageUnavailable /></span>} />
 }
 
 type OutputKind = 'video' | 'audio' | 'model' | 'image' | 'text' | 'file'
@@ -96,7 +97,7 @@ export function RunSquare(props: {
     }>{(image) => {
       return 'load' in image && image.load !== undefined
         ? <Show when={!failed()} fallback={<ProductImageUnavailable />}>
-            <ViewerImage image={image} alt="" onError={() => setFailed(true)} />
+            <ViewerImage image={image} thumbnail={128} alt="" onError={() => setFailed(true)} />
           </Show>
         : <RunThumbnail url={image.url} mediaType={image.mediaType} />
     }}</Show>

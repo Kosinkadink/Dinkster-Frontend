@@ -38,12 +38,16 @@ export function createPreviewMenu(showAsset: ShowAsset | undefined) {
     <Show when={target()} keyed>{(item) => {
       // Freeze pixels before another video presentation or frame seek can replace them.
       const canvas = document.createElement('canvas')
-      canvas.width = item.width
-      canvas.height = item.height
-      canvas.getContext('2d')!.drawImage(item.pixels, 0, 0, item.width, item.height)
+      const original = !item.video && item.download.mediaType === 'image/png' ? item.download.load : undefined
+      if (!original) {
+        canvas.width = item.width
+        canvas.height = item.height
+        canvas.getContext('2d')!.drawImage(item.pixels, 0, 0, item.width, item.height)
+      }
       const copy = async () => {
         // A compact canvas picture still owns its full-resolution PNG.
-        const png = !item.video && item.download.mediaType === 'image/png' && item.src.startsWith('blob:')
+        const png = original ? original(new AbortController().signal)
+          : !item.video && item.download.mediaType === 'image/png' && item.src.startsWith('blob:')
           ? fetchMediaBlob(item.src).then(result => result.blob)
           : new Promise<Blob>((resolve, reject) => canvas.toBlob((blob) => blob ? resolve(blob) : reject(), 'image/png'))
         await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })])
@@ -76,7 +80,7 @@ export function createPreviewMenu(showAsset: ShowAsset | undefined) {
           close()
           item.focus.focus({ preventScroll: true })
           switch (id) {
-            case 'open': void openSavedFile(item.src, item.download.mediaType, item.download.load); break
+            case 'open': void openSavedFile(original ? item.download.src : item.src, item.download.mediaType, item.download.load); break
             case 'download': void savePreview(item.download, new AbortController().signal)
               .catch(() => failure.show(item.focus, message('request.downloadFailed'))); break
             case 'copy': void copy().catch(() => failure.show(item.focus, message('viewer.copyFailed'))); break

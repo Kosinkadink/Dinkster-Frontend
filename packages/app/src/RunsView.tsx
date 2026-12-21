@@ -1459,6 +1459,7 @@ function Outputs(props: {
                           >
                             <ViewerImage
                               image={image}
+                              thumbnail={256}
                               alt=""
                               checker
                               onError={() => markFailed(image.key)}

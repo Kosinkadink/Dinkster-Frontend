@@ -12,6 +12,7 @@ import {
 } from '../http-endpoint.js'
 import { ENGINE_ROUTES } from '../http-routes.generated.js'
 import type { FetchLike } from '../connection-contract.js'
+import type { ThumbnailSize } from '../values.js'
 
 interface AssetReadOptions {
   readonly signal?: AbortSignal
@@ -90,6 +91,15 @@ function assetLocation(url: string):
     }
   }
   return undefined
+}
+
+/** Blob URLs and already rendered pictures have no server-side thumbnail. */
+export function assetThumbnailUrl(source: string, size: ThumbnailSize): string {
+  const location = assetLocation(source)
+  if (location?.rendition !== 'bytes') return source
+  return routeUrl(location.baseUrl, 'assets', 'thumbnail', {
+    params: { digest: location.digest }, query: { ...location.query, size: String(size) },
+  })
 }
 
 /** Derive browser renditions from a canonical asset URL without spelling paths in views. */

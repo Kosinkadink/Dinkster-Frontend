@@ -50,6 +50,7 @@ export function ProductImage(props: {
   readonly fallback?: JSX.Element
   readonly loading?: 'lazy' | 'eager'
   readonly draggable?: boolean
+  readonly dragSource?: string | undefined
   readonly onError?: (() => void) | undefined
   readonly onLoad?: JSX.EventHandler<HTMLImageElement, Event>
 }) {
@@ -126,6 +127,13 @@ export function ProductImage(props: {
             src={url()}
             alt={props.alt}
             draggable={props.draggable ?? false}
+            onDragStart={(event) => {
+              if (!props.dragSource || !event.dataTransfer) return
+              const original = new URL(props.dragSource, document.baseURI).href
+              event.dataTransfer.clearData()
+              event.dataTransfer.setData('text/uri-list', original)
+              event.dataTransfer.setData('text/plain', original)
+            }}
             loading={props.loading ?? 'lazy'}
             decoding="async"
             onLoad={(event) => {

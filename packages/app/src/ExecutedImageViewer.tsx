@@ -1,6 +1,6 @@
 import { batch, createEffect, createMemo, createSignal as createSolidSignal, For, onCleanup, onMount, Show, untrack, type JSX } from 'solid-js'
 import { productGeometry } from '@dinkster/ui'
-import { assetRenditionUrl, fetchMediaBlob, fetchMediaBytes, probeMediaStatus, type ConnectionStatus, type ExecutionState, type SchemaRegistry } from '@dinkster/client'
+import { assetRenditionUrl, assetThumbnailUrl, fetchMediaBlob, probeMediaStatus, type ConnectionStatus, type ExecutionState, type SchemaRegistry, type ThumbnailSize } from '@dinkster/client'
 import { documentIdentityOf, documentResolver, t } from '@dinkster/core'
 import { COMPARISON_A, COMPARISON_B } from '@dinkster/core/display-tokens'
 import AudioLines from 'lucide-solid/icons/audio-lines'
@@ -83,6 +83,8 @@ const clamp = (value: number, count: number): number => Math.max(0, Math.min(Mat
 /** Each mounted tile owns its request and URL; unmounting cancels and releases both. */
 export function ViewerImage(props: {
   readonly image: ExecutedImage
+  readonly thumbnail?: ThumbnailSize
+  readonly dragSource?: string
   readonly alt: string
   readonly fit?: boolean
   /** Draws the transparency checker behind the picture. */
@@ -93,14 +95,16 @@ export function ViewerImage(props: {
   readonly onError: (message?: string) => void
 }) {
   const message = useAppMessage()
-  const [url, setUrl] = createSolidSignal(props.image.load === undefined ? props.image.url : '')
+  const source = () => props.thumbnail && props.image.digest ? assetThumbnailUrl(props.image.url, props.thumbnail) : props.image.url
+  const [url, setUrl] = createSolidSignal(props.image.load === undefined ? source() : '')
   const [color, setColor] = createSolidSignal<string>()
   const [ready, setReady] = createSolidSignal(false)
   createEffect(() => {
     const image = props.image
     // A fresh copy of the same item keeps its loaded picture: the img stays and fires no second load.
-    if (image.load === undefined) {
-      if (image.url !== untrack(url)) { setReady(false); setUrl(image.url) }
+    const read = image.load
+    if (read === undefined) {
+      if (source() !== untrack(url)) { setReady(false); setUrl(source()) }
       return
     }
     setReady(false)
@@ -110,16 +114,7 @@ export function ViewerImage(props: {
     setColor(undefined)
     const load = async () => {
       if (controller.signal.aborted) return
-      const result = image.load === undefined
-        ? await fetchMediaBytes(image.url, {
-            signal: controller.signal,
-            errorMessage: (status) => `Image unavailable: ${status}`,
-          }).then(({ bytes, contentType }) => ({
-            available: true as const,
-            bytes,
-            mime: contentType ?? image.mediaType,
-          }))
-        : await image.load(controller.signal)
+      const result = await read(controller.signal, props.thumbnail)
       if (controller.signal.aborted) return
       if (!result.available) { props.onError(`${result.reason}: ${result.error}`); return }
       if (!result.mime.startsWith('image/') || result.bytes.byteLength > 64 * 1024 * 1024) {
@@ -142,7 +137,7 @@ export function ViewerImage(props: {
     <Show when={!ready()}><span class="output-image-pending" aria-hidden="true" /></Show>
     <Show when={url()}>
       <ProductImage place="viewer" src={url()} alt={props.alt} fit={props.fit} checker={props.checker} placement={props.placement}
-        loading="eager" draggable fallback={<></>}
+        loading="eager" draggable dragSource={props.dragSource ?? (props.thumbnail ? props.image.url : undefined)} fallback={<></>}
         onLoad={(event) => { setReady(true); props.onLoad?.(event.currentTarget) }} onError={() => props.onError()} />
     </Show>
     <Show when={color()}>{(label) => <span class="output-preview-color">{message('preview.displayColor', { color: label() })}</span>}</Show>
@@ -597,8 +592,6 @@ export function ResultStrip(props: {
   readonly compared?: { readonly a: number; readonly b: number } | undefined
   readonly title?: (image: ExecutedImage) => string
   readonly failure?: (image: ExecutedImage) => string | undefined
-  readonly onLoad?: (image: ExecutedImage, element: HTMLImageElement) => void
-  readonly onError?: (image: ExecutedImage, message?: string) => void
   readonly onChoose: (index: number) => void
 }) {
   const message = useAppMessage()
@@ -670,6 +663,7 @@ export function ResultStrip(props: {
             equals: (a, b) => a?.key === b?.key && a?.url === b?.url,
           })
           const [fallback, setFallback] = createSolidSignal<string>()
+          const [failed, setFailed] = createSolidSignal<string>()
           const tile = createMemo<ExecutedImage>(() => {
             const item = image()!
             if (props.compact && item?.load && fallback() !== item.key) {
@@ -679,8 +673,7 @@ export function ResultStrip(props: {
                 return { ...picture, url }
               }
             }
-            return props.compact && item?.digest && fallback() !== item.key
-              ? { ...item, url: assetRenditionUrl(item.url, 'thumbnail') } : item
+            return item
           })
           const mark = () => props.compared === undefined ? undefined : index === props.compared.a ? COMPARISON_A : index === props.compared.b ? COMPARISON_B : undefined
           return <Show when={image()}>{(item) => (
@@ -692,13 +685,12 @@ export function ResultStrip(props: {
                 data-mark={mark()}
                 onClick={() => props.onChoose(index)}>
                 <Show when={kindOf(item().mediaType) === 'picture'} fallback={<ProductIcon icon={kindIcon(kindOf(item().mediaType))} />}>
-                  <Show when={!props.failure?.(item())} fallback={<ProductImageUnavailable />}>
-                    <ViewerImage image={tile()} alt="" checker onLoad={(element) => {
+                  <Show when={failed() !== item().key && !props.failure?.(item())} fallback={<ProductImageUnavailable />}>
+                    <ViewerImage image={tile()} thumbnail={128} dragSource={item().url} alt="" checker onLoad={(element) => {
                       if (props.compact && tile().load) rememberStripThumbnail(props.imageAt, item().key, element)
-                      props.onLoad?.(item(), element)
-                    }} onError={(reason) => {
+                    }} onError={() => {
                       if (tile() !== item()) setFallback(item().key)
-                      else props.onError?.(item(), reason)
+                      else setFailed(item().key)
                     }} />
                   </Show>
                 </Show>
@@ -1051,7 +1043,7 @@ export function ViewerBody(props: ViewerResults & {
       <Show when={count() > 1}>
         <ResultStrip count={count()} imageAt={imageAt} shown={index()} title={title}
           compared={compare() === undefined ? undefined : { a: index(), b: compare()!.b }}
-          failure={failure} onLoad={recordSize} onError={(image, reason) => markFailed(image, reason)} onChoose={choose} />
+          failure={failure} onChoose={choose} />
       </Show>
     </div>
   )
