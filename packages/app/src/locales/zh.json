@@ -113,6 +113,7 @@
   "machines.all": "全部在此运行",
   "machines.subgraph": "选择运行此子图的计算机",
   "machines.imported": "此工作流使用你的计算机设置，不使用导入文件中的计算机名称。",
+  "queue.workflowChanged": "准备运行时工作流或节点已更改。请重新运行。",
   "queue.noActiveJobs": "没有活动任务",
   "queue.hideRunsNamed": "{summary}：隐藏 {title} 的运行记录",
   "queue.showRunsNamed": "{summary}：显示 {title} 的运行记录",

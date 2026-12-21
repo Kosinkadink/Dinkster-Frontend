@@ -22,7 +22,7 @@ import { lookupAnswersOf, recordRunAnswers } from "./lookup-demand.js"
 import { FileFacts } from "./file-facts.js"
 import { prepareWorkflow, queueCaptureTargets, virtualResolver } from "./workflow-preparation.js"
 import { VideoPlaybackMemory } from "./video-preview.js"
-import { DINKSTER_GRAPH_FEATURE_PLACEMENT, DinksterConnection, EngineNotReadyError, SchemaVersionMismatchError, ExecutionStore, createScopedClient, createLookupClient, discoverBackend, hydrateDinksterTerminalExecution, noEngineOpen, reconcileDinksterExecutions, restartSupervisorEngine, subscribeRequestFailures, type ConnectionStatus, type ModelDownloadRequirement, type ExecutionState, type ExecutionSubmitter, type ExecutionStatus, type LibraryRecord, type BackendDiscovery, type DinksterSubmitResult, type DinksterValuesClient, type PreviewMode, type PrepareExecutionHydration, type CompatSkip, type PackInferenceUnavailable, type RefreshableScopedClient, type ReplacementProblem, type SchemaRegistry, type SupervisorProgress, type SupervisorStatus } from "@dinkster/client"
+import { DINKSTER_GRAPH_FEATURE_PLACEMENT, DinksterConnection, EngineNotReadyError, SchemaVersionMismatchError, ExecutionStore, createScopedClient, createLookupClient, discoverBackend, noEngineOpen, reconcileDinksterExecutions, restartSupervisorEngine, subscribeRequestFailures, type ConnectionStatus, type ModelDownloadRequirement, type ExecutionState, type ExecutionSubmitter, type ExecutionStatus, type LibraryRecord, type BackendDiscovery, type DinksterSubmitResult, type DinksterValuesClient, type PreviewMode, type PrepareExecutionHydration, type CompatSkip, type PackInferenceUnavailable, type RefreshableScopedClient, type ReplacementProblem, type SchemaRegistry, type SupervisorProgress, type SupervisorStatus } from "@dinkster/client"
 import { createTextWidgetEditorExtensionRegistry, createWidgetRegistry, registerCoreWidgets, SchemaTextCompletionProvider, webcamKind, type TextWidgetEditorExtension } from "@dinkster/widgets"
 import { BYPASSED_BADGE, buildScene, canvasGridLayer, CanvasRenderer, defaultTokens, MAX_SCALE, MIN_SCALE, MUTED_BADGE, type Model3dCameraState, type Model3dTransform, type Viewport } from "@dinkster/canvas"
 import { canvasMeasures } from "./canvas-measures.js"
@@ -56,7 +56,7 @@ import { importAssetBasenamesForNames, importAssetDigestHintsForNames, isAbsolut
 import { createCoreLensRegistry } from "./lenses.js"
 import { APP_EDITOR_KIND, EditorBindingRegistry, EditorRegistry, GLSL_EDITOR_KIND, GRAPH_EDITOR_KIND, isFrozenTab, isReadOnlyTab, type EditorBindingContext, type EditorKindDescriptor } from "./editors.js"
 import { validFile3dAsset } from "./file3d-preview.js"
-import { workflowModelOccurrences } from "./workflow-asset-locations.js"
+import { runModelReferences } from "./workflow-asset-locations.js"
 import { DockLayout } from "./dock-layout.js"
 import { EditorSplitStore } from "./editor-split-store.js"
 import { setPanelOpen } from "./panel-location.js"
@@ -4339,12 +4339,7 @@ export class AppState {
         else void this.loadBackendSchemas(nativeBackend);
       });
       const disposeTerminalHydration = connection.onLiveTerminal((ref) => {
-        hydrateDinksterTerminalExecution(
-          connection,
-          this.store,
-          ref,
-          prepareHydration,
-        ).then(() => this.problems.clearAction("execution.artifactHydrationFailed", executionKey(ref))).catch((error: unknown) => {
+        this.executionResults.hydrateTerminal(nativeBackend, ref).then(() => this.problems.clearAction("execution.artifactHydrationFailed", executionKey(ref))).catch((error: unknown) => {
           this.problems.report(GLOBAL_PROBLEMS_OWNER, [
             failureDiagnostic(appFailure(error, "action.hydrate", { machine: label }), "execution.artifactHydrationFailed", executionKey(ref)),
           ]);
@@ -13331,7 +13326,7 @@ export class AppState {
       if (settled === undefined) return;
       tab = settled;
     }
-    const scope = this.compilePreviews.selectionExecutionScopes(tab, nodeIds)?.upTo;
+    const scope = (await this.compilePreviews.queuedScopes(tab, nodeIds))?.upTo;
     if (scope) await this.queue(tab, scope);
   }
 
@@ -13345,7 +13340,7 @@ export class AppState {
       if (settled === undefined) return;
       tab = settled;
     }
-    const scope = this.compilePreviews.selectionExecutionScopes(tab, nodeIds)?.between;
+    const scope = (await this.compilePreviews.queuedScopes(tab, nodeIds))?.between;
     if (scope) await this.queue(tab, scope);
   }
 
@@ -13359,9 +13354,9 @@ export class AppState {
       if (settled === undefined) return;
       tab = settled;
     }
-    const scopes = this.compilePreviews.selectionExecutionScopes(tab, nodeIds);
+    const scopes = await this.compilePreviews.queuedScopes(tab, nodeIds);
     if (scopes?.fromOnwards)
-      await this.queue(tab, scopes.fromOnwards, scopes.analysis.last);
+      await this.queue(tab, scopes.fromOnwards, scopes.last);
   }
 
   /** Completion targets the exact live document owner and preserves later input edits. */
@@ -14399,7 +14394,10 @@ export class AppState {
     const machines = (allHere && selected) || (!selected && pending)
       ? { worker: selected?.worker ?? "local", overrides: new Map() }
       : selected;
-    let result = this.compileTab(tab, scope, undefined, undefined, machines);
+    const prepared = typeof Worker === "undefined"
+      ? { result: this.compileTab(tab, scope, undefined, undefined, machines) }
+      : await this.compilePreviews.queuedCompile(tab, scope, machines);
+    let result = prepared?.result;
     if (!result || !registry) return;
     if (!result.ok) {
       // Queueing refreshes THIS tab's Problems entries (compile results
@@ -14412,20 +14410,12 @@ export class AppState {
       return;
     }
     const initialArtifact = result.artifact;
-    let modelReferences = workflowModelOccurrences(
+    // Camera changes while the worker compiled do not change run inputs.
+    compiledDocument = tab.store.doc;
+    let modelReferences = prepared?.models ?? runModelReferences(
       initialArtifact.snapshot,
       registry.resolve,
       lookupAnswersOf(this.backendForTab(tab).lookups),
-    ).flatMap((occurrence) =>
-      occurrence.asset === undefined
-        ? []
-        : [
-            {
-              name: occurrence.name,
-              kind: occurrence.kind,
-              asset: occurrence.asset,
-            },
-          ],
     );
     const missingRequired = requiredRootNodes.filter(
       (required) =>
@@ -14519,20 +14509,10 @@ export class AppState {
         this.replaceProblems(tab.id, result.artifact.diagnostics);
         plan = this.preparedAdvancement(tab.store, result.artifact);
         const compiledRegistry = this.retainedRegistries.get(result.artifact)!;
-        modelReferences = workflowModelOccurrences(
+        modelReferences = runModelReferences(
           result.artifact.snapshot,
           compiledRegistry.resolve,
           lookupAnswersOf(this.backendForTab(tab).lookups),
-        ).flatMap((occurrence) =>
-          occurrence.asset === undefined
-            ? []
-            : [
-                {
-                  name: occurrence.name,
-                  kind: occurrence.kind,
-                  asset: occurrence.asset,
-                },
-              ],
         );
       }
       if (lease.signal.aborted) return;

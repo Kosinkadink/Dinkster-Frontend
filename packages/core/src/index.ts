@@ -66,6 +66,7 @@ export * from "./compile/artifact.js";
 export * from "./compile/recipe.js";
 export * from "./compile/hash.js";
 export * from "./compile/compile.js";
+export { deepFreeze } from "./compile/execution-target.js";
 export * from "./compile/bypass.js";
 export * from "./compile/dinkster-graph.js";
 export * from "./compile/occurrence-view.js";
