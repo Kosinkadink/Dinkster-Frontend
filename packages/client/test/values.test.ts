@@ -122,6 +122,21 @@ describe('rendition: bytes and immutable cache', () => {
       },
     })
 
+  it('shares a declared frame between tiles without letting one unmount cancel the other', async () => {
+    const { client, urls } = harness(url => url.includes('rendition=')
+      ? renditionResponse('batch', 'png')
+      : jsonResponse(200, { available: true, descriptor: { typeId: 'IMAGE', fingerprint: 'batch' }, renditions: [{ kind: 'png', mime: 'image/png' }] }))
+    expect((await client.peek(Q)).available).toBe(true)
+    const controller = new AbortController()
+    const first = client.rendition(Q, 'png', { signal: controller.signal, batch: 1 })
+    const second = client.rendition(Q, 'png', { batch: 1 })
+    const other = client.rendition(Q, 'png', { batch: 2 })
+    controller.abort()
+    expect(await first).toMatchObject({ available: false, reason: 'aborted' })
+    expect((await second).available && (await other).available).toBe(true)
+    expect(urls).toHaveLength(3)
+  })
+
   it('fetches raw bytes with rendition metadata from headers', async () => {
     const { client, urls } = harness(() => renditionResponse('fp-1', 'png'))
     const res = await client.rendition(Q, 'default')

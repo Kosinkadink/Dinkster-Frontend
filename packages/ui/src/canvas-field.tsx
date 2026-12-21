@@ -262,13 +262,18 @@ export function canvasPanelLayout(
     Math.min(row.y, bottom - row.height - (panelPlace === 'below' ? panel : 0)))
   let column = { ...row, y: rowTop - (panelPlace === 'above' ? panel : 0), height: row.height + panel }
   const facts = canvasSideLayout(column, bounds, side, scale, node)
-  const place = opening?.place ?? facts.place
+  const sideX = row.x + (opening?.sideLeft ?? (opening?.place === 'left' ? -side.width
+    : opening?.place === 'right' ? row.width / zoom : 0)) * zoom
+  // A refusal can add a side part after opening. Hold its place only while
+  // its measured width still fits the visible canvas.
+  const held = sideX < bounds.x || sideX + side.width * zoom > bounds.x + bounds.width ? undefined : opening
+  const place = held?.place ?? facts.place
   const beside = place === 'right' || place === 'left'
   const joined = place === 'below-field'
   const gap = joined ? 0 : canvasPaintTokens.node.editorSpace.pad
-  const hidden = opening?.sideHidden ?? (side.width * zoom > bounds.width ||
+  const hidden = held?.sideHidden ?? (side.width * zoom > bounds.width ||
     (beside ? side.height * zoom > bounds.height : column.height + gap + side.height * zoom > bounds.height))
-  if (!opening && joined && !hidden) {
+  if (!held && joined && !hidden) {
     rowTop = Math.min(rowTop, bottom - row.height - (panelPlace === 'below' ? panel : 0) - side.height * zoom)
     column = { ...column, y: rowTop - (panelPlace === 'above' ? panel : 0) }
   }
@@ -279,8 +284,8 @@ export function canvasPanelLayout(
     rowTop,
     panelPlace,
     ...(panel < panelHeight * zoom ? { panelMaxHeight: panel / zoom } : {}),
-    sideTop: opening?.sideTop ?? (top - column.y) / zoom,
-    sideLeft: joined ? undefined : opening?.sideLeft ?? facts.sideLeft!,
+    sideTop: held?.sideTop ?? (top - column.y) / zoom,
+    sideLeft: joined ? undefined : held === undefined ? facts.sideLeft : held.sideLeft,
     sideHidden: hidden,
   }
 }

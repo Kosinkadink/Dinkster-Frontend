@@ -1729,6 +1729,17 @@ describe('region commands and atomic composition', () => {
       statePorts: ['state'], outputRoles: { result: { kind: 'state', statePort: 'state' }, others: { kind: 'last' } } })
     expect(store.undo()).toBe(true)
     expect(store.doc).toEqual(paired)
+    expect(store.dispatch({ command: 'region.setOutputRole', params: {
+      graphId: 'root', nodeId: 'n0', outputId: 'others', role: 'gather',
+    } }).ok).toBe(true)
+    expect(store.doc.graphs.root!.nodes.n0!.region).toEqual({ kind: 'repeat', countPort: '$times',
+      statePorts: ['state'], outputRoles: { result: { kind: 'state', statePort: 'state' } } })
+    expect(store.undo()).toBe(true)
+    expect(store.doc).toEqual(paired)
+    expect(store.redo()).toBe(true)
+    expect(store.doc.graphs.root!.nodes.n0!.region?.statePorts).toEqual(['state'])
+    expect(store.dispatch({ command: 'region.setCarriedPair', params: { ...params, carried: true } }).ok).toBe(true)
+    expect(store.doc).toEqual(paired)
     const each = new DocumentStore(documentWith({ kind: 'repeat', elementPorts: ['item'] }), coreCommandRegistry())
     expect(each.dispatch({ command: 'region.setCarriedPair', params: { ...params, inputId: 'item', carried: true } }).ok).toBe(false)
   })

@@ -63,6 +63,7 @@ export function producerValue(
       toSource: execution.artifact.provenance.toSource,
     }).own.get(asNodeId(source.node)) ?? [];
   const runtimeId = ids.length === 1 ? ids[0] : undefined;
+  // A partial run cannot supply facts for a producer outside its closure.
   if (!runtimeId) return undefined;
   const compiled = compare();
   if (

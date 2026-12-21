@@ -220,6 +220,7 @@ export interface DinksterWireSchema {
   readonly deprecation?: unknown
   readonly replacements?: unknown
   readonly presets?: unknown
+  readonly modelProfiles?: unknown
   readonly searchVisibility?: unknown
   readonly searchTerms?: unknown
   /** Optional document-time branch selector. */
@@ -2435,17 +2436,33 @@ export function parseDinksterSchema(nodeType: string, wire: DinksterWireSchema, 
         const preset = wireObject(item, 'presets')
         if (typeof preset['from'] !== 'string' || !preset['from'] ||
           typeof preset['name'] !== 'string' || !preset['name'] ||
+          (preset['searchable'] !== undefined && typeof preset['searchable'] !== 'boolean') ||
           (preset['category'] !== undefined && typeof preset['category'] !== 'string') ||
           (preset['searchTerms'] !== undefined && (!Array.isArray(preset['searchTerms']) ||
             !preset['searchTerms'].every((term: unknown) => typeof term === 'string' && term.length > 0)))) {
           throw new Error('preset requires from, name and optional category and searchTerms')
         }
         presets.push({ from: preset['from'], name: preset['name'],
+          ...(preset['searchable'] === false ? { searchable: false } : {}),
           ...(typeof preset['category'] === 'string' ? { category: preset['category'] } : {}),
           ...(Array.isArray(preset['searchTerms']) ? { searchTerms: preset['searchTerms'] as string[] } : {}),
         })
       }
     }
+    const modelProfiles = wireList(wire.modelProfiles ?? [], 'modelProfiles').map(item => {
+      const profile = wireObject(item, 'modelProfile')
+      const defaults: Record<string, string | number | boolean> = {}
+      for (const [key, value] of Object.entries(wireObject(profile['defaults'], 'defaults'))) {
+        if (typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'boolean')
+          throw new Error('model profile defaults must be scalar')
+        defaults[key] = value
+      }
+      return {
+        family: wireString(profile['family'], 'family'), input: wireString(profile['input'], 'input'), defaults,
+        sourceTypes: wireList(profile['sourceTypes'], 'sourceTypes').map(type => wireString(type, 'sourceType')),
+        filenames: wireList(profile['filenames'], 'filenames').map(name => wireString(name, 'filename')),
+      }
+    })
     const searchVisibility = decodeSearchVisibility(nodeType, wire.searchVisibility, diags)
     const searchTerms = Array.isArray(wire.searchTerms) && wire.searchTerms.every((term) => typeof term === 'string') ? ([...wire.searchTerms] as string[]) : []
     const executionArms = Array.isArray(wire.executionArms)
@@ -2495,6 +2512,7 @@ export function parseDinksterSchema(nodeType: string, wire: DinksterWireSchema, 
       ...(deprecation !== undefined ? { deprecation } : {}),
       ...(replacements !== undefined ? { replacements } : {}),
       ...(presets.length > 0 ? { presets } : {}),
+      ...(modelProfiles.length > 0 ? { modelProfiles } : {}),
       ...(importRules !== undefined ? { importRules } : {}),
       ...(searchVisibility !== undefined ? { searchVisibility } : {}),
       searchTerms,
