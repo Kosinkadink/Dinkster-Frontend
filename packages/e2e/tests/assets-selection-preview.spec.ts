@@ -34,16 +34,18 @@ async function openResizedPreview(page: Page, browserName: string, testInfo: Tes
       { id: 'output', name: 'Outputs', mode: 'readwrite', state: 'ready' }],
     outputMount: 'output', mountChangesAllowed: false,
   } }))
+  let notesName = 'notes.txt'
+  let videoDigest = 'b'.repeat(64)
   await page.route(/\/api\/mounts\/(?:[^/]+\/)?entries(?:\?|$)/, (route) => route.fulfill({ json: { entries: [
     { name: 'landscape.png', mediaType: 'image/png' },
-    { name: 'motion.mp4', mediaType: 'video/mp4' },
+    { name: 'motion.mp4', mediaType: 'video/mp4', digest: videoDigest },
     { name: 'sound.wav', mediaType: 'audio/wav' },
-    { name: 'notes.txt', mediaType: 'text/plain' },
+    { name: notesName, mediaType: 'text/plain' },
     { name: 'missing.png', mediaType: 'image/png' },
     { name: 'portrait.png', mediaType: 'image/png' },
     { name: 'portrait.webm', mediaType: 'video/webm' },
   ].map((item, index) => ({ ...item, virtualPath: `mounts/input/${item.name}`,
-    digest: `blake3:${'abcdef0'[index]!.repeat(64)}`, size: 42000 })) } }))
+    digest: `blake3:${item.digest ?? 'abcdef0'[index]!.repeat(64)}`, size: 42000 })) } }))
   const audioResponse = { unavailable: false, hold: false }
   let releaseAudio!: () => void
   let requestedAudio!: () => void
@@ -62,14 +64,14 @@ async function openResizedPreview(page: Page, browserName: string, testInfo: Tes
     if (url.pathname.includes('e'.repeat(64))) return route.fulfill({ status: 404 })
     if (audioResponse.unavailable && url.pathname.includes('c'.repeat(64))) return route.fulfill({ status: 404 })
     if (url.pathname.endsWith('/metadata')) return route.fulfill({ json: {
-      digest: `blake3:${'b'.repeat(64)}`, metadata: { facts: { duration: 0.5, fps: 24, frames: 12, width: 96, height: 64 } },
+      digest: `blake3:${videoDigest}`, metadata: { facts: { duration: 0.5, fps: 24, frames: 12, width: 96, height: 64 } },
     } })
     if (url.pathname.endsWith('/video') && url.searchParams.has('frame')) return route.fulfill({
       contentType: 'image/png', headers: { 'X-Dinkster-Frame-Index': '6', 'X-Dinkster-Frame-Time': '0.25' },
       path: new URL('../fixtures/media-overlay/with_metadata.png', import.meta.url).pathname,
     })
     const original = !url.pathname.endsWith('/thumbnail') && !url.pathname.endsWith('/video')
-    const video = url.pathname.includes('b'.repeat(64))
+    const video = url.pathname.includes(videoDigest)
     const audio = url.pathname.includes('c'.repeat(64))
     if (original && audio) {
       if (audioResponse.hold) { requestedAudio(); await audioGate }
@@ -155,8 +157,10 @@ async function openResizedPreview(page: Page, browserName: string, testInfo: Tes
   const chosenHeight = initialHeight + 177
   const expectHeight = () => expect.poll(async () => (await area.boundingBox())!.height).toBe(chosenHeight)
   await expectHeight()
-  const refreshLibrary = async () => {
+  const refreshLibrary = async (change: 'notes' | 'video') => {
     await expect.poll(() => events !== undefined).toBe(true)
+    if (change === 'notes') notesName = 'updated.txt'
+    else videoDigest = '1'.repeat(64)
     events!.send(JSON.stringify({ type: 'library_changed', kinds: ['observation'] }))
   }
   return { panel, summary, area, splitter, chosenHeight, expectHeight, checkMediaBounds,
@@ -237,7 +241,10 @@ test('Assets preview keeps its resized height across media, pending requests and
   await summary.getByRole('button', { name: 'Play video', exact: true }).click()
   await expect.poll(() => summary.locator('video').evaluate((video: HTMLVideoElement) => !video.paused)).toBe(true)
   const closingVideo = await summary.locator('video').elementHandle()
-  await refreshLibrary()
+  await refreshLibrary('notes')
+  await expect(panel.getByRole('option', { name: /updated\.txt/ })).toBeVisible()
+  expect(await closingVideo!.evaluate((video: HTMLVideoElement) => video.isConnected && !video.paused)).toBe(true)
+  await refreshLibrary('video')
   await expect.poll(() => closingVideo!.evaluate((video: HTMLVideoElement) => video.paused)).toBe(true)
   await expect(summary.locator('video')).toHaveCount(0)
   await expect(summary.locator('.video-preview-picture canvas')).toBeVisible()
