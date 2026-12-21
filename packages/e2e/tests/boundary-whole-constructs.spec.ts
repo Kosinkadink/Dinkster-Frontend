@@ -353,7 +353,7 @@ test('entered whole-group file imports reserve space only for their own alias', 
   const response = new Promise<void>((resolve) => { refuse = resolve })
   await page.route('**/api/assets/media?*', async (route) => {
     await response
-    await route.fulfill({ status: 415, json: { error: 'unsupported-media', message: 'uploaded bytes are malformed or unsupported' } })
+    await route.fulfill({ status: 415, json: { error: 'asset-media-unsupported-media', message: 'uploaded bytes are malformed or unsupported' } })
   })
   await page.evaluate(async () => {
     const app = window.__dinksterTest!.app
