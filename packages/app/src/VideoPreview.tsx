@@ -99,7 +99,9 @@ export function VideoPreview(props: {
   const [duration, setDuration] = createSignal(0)
   const [playing, setPlaying] = createSignal(false)
   const edited = () => (props.media as VideoNodePreview).videoSource?.edited === true
+  // A decoded poster already paints paused saved output; resolve its video only for playback.
   const onDemand = () => edited() || (props.media as VideoNodePreview).videoSource?.deferred === true
+    || ((props.media as VideoNodePreview).videoSource !== undefined && props.media.image !== undefined)
   const [buffering, setBuffering] = createSignal(false)
   const [inspecting, setInspecting] = createSignal(false)
   const [display, setDisplay] = createSignal<number>()
