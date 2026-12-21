@@ -1,5 +1,5 @@
 import {
-  buildGraphConnectivity, buildRerouteIndex, deriveMirrorEstimates, documentPrimitiveResolver,
+  buildGraphConnectivity, buildRerouteIndex, changedAroundUses, changedWorkflowParts, deriveMirrorEstimates, documentPrimitiveResolver,
   effectiveWidgetDefault, elabInputsOf, elabOutputsOf, elaborateInterface, hasPreviewSurface, occurrenceWalker, primitiveOf,
   isPortEndpoint, oncePerGraph, reachable, traceEndpoint, valueKeyOf, withPrimitiveValue,
   type CompanionSourceMap, type ElaborateOptions, type GraphDef, type Json, type MirrorEstimateMap, type NodeId,
@@ -69,23 +69,39 @@ export function draftImpact(def: GraphDef, changed: ReadonlySet<string>) {
   }
 }
 
+/** A root edit reaches an inline preview through its own use, not every copy of the definition. */
+export function pendingPreviewChanges(before: WorkflowDocument, after: WorkflowDocument) {
+  if (!sameExecutionDocument({ ...before, graphs: after.graphs }, after)) return () => true
+  if (Object.keys(before.graphs).every(id => id === after.root || before.graphs[id] === after.graphs[id])) {
+    const changes = changedAroundUses(before.graphs, after.graphs)
+    return (graphId: string, nodeId: string, path: readonly string[] | undefined) =>
+      changes.groupChanged(path?.length ? after.root : graphId, path?.[0] ?? nodeId)
+  }
+  return changedWorkflowParts(before.graphs, after.graphs).has
+}
+
 /** Compare with the last completed evaluation, including a draft since retracted or superseded. */
 export function pendingCompanions(previous: DisplayCompanionInput | undefined, current: DisplayCompanionInput): DisplayCompanionSnapshot['pending'] {
-  if (!previous || !sameExecutionDocument(previous.document, current.document) ||
+  if (!previous ||
       previous.mirrorPreviews !== current.mirrorPreviews || previous.hasExecution !== current.hasExecution ||
       JSON.stringify(previous.instancePath) !== JSON.stringify(current.instancePath)) return true
   const before = previous.def
   const def = current.def
-  if (before === def) return false
-  if (!before || !def || before.id !== def.id || before.links !== def.links || before.nets !== def.nets ||
-      before.reroutes !== def.reroutes || Object.keys(before.nodes).length !== Object.keys(def.nodes).length) return true
+  const edited = !sameExecutionDocument(previous.document, current.document)
+  if (!edited && before === def) return false
+  if (!before || !def || before.id !== def.id) return true
+  const stored = current.document.graphs[def.id]
+  if (edited && (!stored || !previous.document.graphs[before.id])) return true
+  if (!edited && (before.links !== def.links || before.nets !== def.nets ||
+      before.reroutes !== def.reroutes || Object.keys(before.nodes).length !== Object.keys(def.nodes).length)) return true
+  const parts = edited && pendingPreviewChanges(previous.document, current.document)
   const changed = new Set<string>()
   for (const [id, node] of Object.entries(def.nodes)) {
     const old = before.nodes[id]
-    if (!old) return true
-    if (old.values !== node.values && JSON.stringify(old.values) !== JSON.stringify(node.values)) changed.add(id)
+    if (!old || old.values !== node.values && JSON.stringify(old.values) !== JSON.stringify(node.values)) changed.add(id)
   }
-  return changed.size === 0 ? false : draftImpact(current.document.graphs[def.id] ?? def, changed)
+  const draft = changed.size > 0 && draftImpact(stored ?? def, changed)
+  return parts ? (id, input) => parts(def.id, id, current.instancePath) || (draft && draft(id, input)) : draft
 }
 
 export function displayCompanionSources(input: DisplayCompanionInput, read?: (query: ViewRead) => unknown): DisplayCompanionResult {

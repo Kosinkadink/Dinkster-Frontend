@@ -154,8 +154,8 @@ catalogTest('file rows and previews follow two wires and source changes, and unw
     return source !== null && source === middle && source === target && ordinary === null
   }).toBe(true)
   const initial = (await pictures())[0]
-  // Paint even short worker waits: opening and folding the source must not turn
-  // the last node's empty preview into a loading indicator for one frame.
+  // Paint even short worker waits: neither folding the source nor adding a
+  // disconnected node should flash a loading indicator on the empty preview.
   const flashes = await page.evaluate(async () => {
     const { app, renderer } = window.__dinksterTest!
     const tab = app.activeTab()!
@@ -179,6 +179,13 @@ catalogTest('file rows and previews follow two wires and source changes, and unw
       await tab.store.dispatch({ command: 'view.setPreviewFolded', params: { graphId: 'g0', nodeId: 'source', folded } })
       await app.settleWorkflow(tab)
     }
+    const added = await app.dispatchEditTo(tab, { command: 'node.add', params: {
+      graphId: 'g0', type: 'FileRow', values: {}, position: { x: 5000, y: 5000 },
+    } })
+    if (!added.ok) throw Error(JSON.stringify(added.diagnostics))
+    await app.settleWorkflow(tab)
+    tab.store.undo()
+    await app.settleWorkflow(tab)
     canvas.setScenePending = pending
     for (const reset of restore) reset()
     return loading

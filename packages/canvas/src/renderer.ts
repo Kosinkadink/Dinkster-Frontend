@@ -1065,7 +1065,7 @@ export interface CanvasFrame {
 export class CanvasRenderer {
   private baseScene: Scene = { graphId: '', nodes: [], links: [], reroutes: [], netStubs: [], groups: [], boundaryNodes: [], diagnostics: [] }
   private scene: Scene = { graphId: '', nodes: [], links: [], reroutes: [], netStubs: [], groups: [], boundaryNodes: [], diagnostics: [] }
-  private scenePending = false
+  private pendingCaptions = new Set<string>()
   private connectedInputPins: ReadonlyMap<string, TypeExpr | undefined> = new Map()
   /**
    * Values a finished run proved absent: the pins and wires of a node it
@@ -2733,14 +2733,20 @@ export class CanvasRenderer {
     return this.previews
   }
 
-  setScenePending(pending: boolean): void {
-    if (this.scenePending === pending) return
-    this.scenePending = pending
-    this.invalidateNodeTiles(new Set(this.scene.nodes.filter((node) => {
+  setScenePending(pending: boolean | ((node: SceneNode) => boolean)): void {
+    if (!pending && !this.pendingCaptions.size) return
+    const next = new Set<string>()
+    if (pending) for (const node of this.scene.nodes) {
       const preview = this.previews[node.id]
-      return node.layout.preview !== undefined && this.outputTexts[node.id] === undefined &&
-        (preview?.statusMessage === 'nothing yet' || preview?.image === undefined && preview?.status === undefined && node.textPreview !== true && node.audioPreview !== true)
-    }).map((node) => node.id)))
+      if (node.layout.preview !== undefined && this.outputTexts[node.id] === undefined &&
+          (preview?.statusMessage === 'nothing yet' || preview?.image === undefined && preview?.status === undefined && node.textPreview !== true && node.audioPreview !== true) &&
+          (pending === true || pending(node))) next.add(node.id)
+    }
+    const changed = this.pendingCaptions
+    for (const id of next) if (!changed.delete(id)) changed.add(id)
+    this.pendingCaptions = next
+    if (!changed.size) return
+    this.invalidateNodeTiles(changed)
     this.requestRender()
   }
 
@@ -6359,7 +6365,8 @@ export class CanvasRenderer {
       ? previewFoldedOf(node) ? 'folded' : 'open' : undefined
     const smallFont = `${Math.max(canvasPaintTokens.type.smallMinSize, t.fontSize - canvasPaintTokens.type.smallReduction)}px ${t.fontFamily}`
     const regionRadius = Math.max(canvasPaintTokens.preview.minRadius, t.cornerRadius - canvasPaintTokens.preview.radiusInset)
-    const emptyMediaLabel = this.scenePending ? 'loading...' : 'no picture yet'
+    const pending = this.pendingCaptions.has(sceneNode.id)
+    const emptyMediaLabel = pending ? 'loading...' : 'no picture yet'
     const regionAlpha = ctx.globalAlpha
     ctx.save()
     ctx.globalAlpha *= fold?.regionOpacity.get('surface') ?? 1
@@ -6374,7 +6381,7 @@ export class CanvasRenderer {
         ? undefined : splitPreviewRect(rect, t.previewCaptionHeight, preview.savedCaptionHeight)
       const folded = l.preview.folded === true
       const rowText = CanvasRenderer.valueRowText(preview, l, this.canvas, t)
-      const statusLabel = (this.scenePending && preview.statusMessage === 'nothing yet' ? 'loading...' : preview.statusMessage) ?? (preview.status === undefined
+      const statusLabel = (pending && preview.statusMessage === 'nothing yet' ? 'loading...' : preview.statusMessage) ?? (preview.status === undefined
         ? node.audioPreview === true ? 'no sound yet' : emptyMediaLabel
         : preview.status === 'failed' ? 'failed'
           : preview.status === 'unavailable' ? 'unavailable' : 'loading...')
