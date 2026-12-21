@@ -389,29 +389,33 @@ it('keeps frame-step controls visible but disabled without frame timing or selec
   expect([...steps()].map((step) => (step as HTMLButtonElement).disabled)).toEqual([true, true])
 })
 
-it('defers poster-backed saved video until Play while retaining autoplay and restored playback', async () => {
+it('defers poster-backed saved video until Play or seek while retaining autoplay and restored playback', async () => {
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ drawImage() {} } as unknown as CanvasRenderingContext2D)
   vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => {})
   const play = vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined)
   const preferences = { autoplay: false, muted: true, loop: false }
-  for (const mode of ['paused', 'cancelled', 'autoplay', 'restored', 'posterless'] as const) {
+  for (const mode of ['paused', 'seek', 'cancelled', 'autoplay', 'restored', 'posterless'] as const) {
     const root = document.createElement('div')
     document.body.append(root)
     const pending = deferred<{ src: string; mime: string; dispose(): void }>()
     const load = vi.fn(async () => pending.promise)
     const image = document.createElement('canvas')
     const media: VideoNodePreview = { kind: 'video', src: '/saved.mp4', mime: 'video/mp4',
-      ...(mode === 'posterless' ? {} : { image }), videoSource: { load, fallback: load } }
+      ...(mode === 'posterless' ? {} : { image }), videoSource: { load, fallback: load },
+      ...(mode === 'seek' ? { videoInspection: fileVideoInspection({ duration: 3 }, {
+        url: '/frames', fetch: async () => new Response('', { status: 404 }),
+      })! } : {}) }
     const playback = new VideoPlaybackMemory().for(mode)
     if (mode === 'restored') playback.current = { index: 0, position: 1.25, playing: true, level: 0.4, preferences }
     const dispose = render(() => <VideoPreview media={media} preferences={preferences} playback={playback}
       autoplay={mode === 'autoplay'} />, root)
     disposers.push(dispose)
-    if (mode === 'paused' || mode === 'cancelled') {
+    if (mode === 'paused' || mode === 'seek' || mode === 'cancelled') {
       expect(root.querySelector('canvas')).not.toBeNull()
       expect(root.querySelector('video')).toBeNull()
       expect(load).not.toHaveBeenCalled()
-      root.querySelector<HTMLButtonElement>('[aria-label="Play video"]')!.click()
+      if (mode === 'seek') root.querySelector('[aria-label="Video position"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }))
+      else root.querySelector<HTMLButtonElement>('[aria-label="Play video"]')!.click()
       if (mode === 'cancelled') root.querySelector<HTMLButtonElement>('[aria-label="Pause video"]')!.click()
     }
     expect(load).toHaveBeenCalledTimes(1)
@@ -421,8 +425,8 @@ it('defers poster-backed saved video until Play while retaining autoplay and res
     Object.defineProperties(video, { duration: { value: 3 }, videoWidth: { value: 640 } })
     play.mockClear()
     video.dispatchEvent(new Event('loadedmetadata'))
-    expect(play).toHaveBeenCalledTimes(mode === 'posterless' || mode === 'cancelled' ? 0 : 1)
-    expect(video.currentTime).toBe(mode === 'restored' ? 1.25 : 0)
+    expect(play).toHaveBeenCalledTimes(mode === 'posterless' || mode === 'cancelled' || mode === 'seek' ? 0 : 1)
+    expect(video.currentTime).toBe(mode === 'restored' ? 1.25 : mode === 'seek' ? 3 : 0)
     dispose()
   }
 })
