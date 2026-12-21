@@ -8,7 +8,6 @@ import { createTransactionBuilder, type CommandDefinition, type CommandInvocatio
 import { diag, type Diagnostic } from './diagnostics.js'
 import { NET_VIEWS_EXT_KEY, netViewKey, netViewPositions, netViewToJson, parseNetViewPosition, updateNetViewPositions, type NetViewPosition } from './format/net-views.js'
 import { checkDocument, graphAtInstancePath, routeMatchesOwnerChain, subgraphDefIdOf } from './invariants.js'
-import { canonicalJson } from './compile/hash.js'
 import { remapGroupMembership } from './group-membership.js'
 import type { GroupMembership } from './format/document.js'
 import { ownJson } from './format/json.js'
@@ -23,7 +22,7 @@ export interface DinksterClipboardEnvelope {
   readonly groupMembership?: GroupMembership
   /** Versions 2+. Version 1 readers remain accepted and have no stubs. */
   readonly externalIncoming?: readonly ExternalIncomingStub[]
-  readonly scope?: { readonly lineage: string; readonly graph: string; readonly token: string }
+  readonly scope?: { readonly lineage: string; readonly graph: string; readonly token: string; readonly instancePath?: readonly string[] }
   /** Versions 3+. Closed occurrence-owner topology subtrees. */
   readonly occurrenceTopologies?: readonly Json[]
   readonly occurrenceReroutes?: WorkflowDocument['view']['occurrenceReroutes']
@@ -390,6 +389,8 @@ function normalizeEnvelope(value: unknown): DinksterClipboardEnvelope | undefine
   if (value.version >= 2) {
     if (!Array.isArray(value.externalIncoming) || !value.externalIncoming.every(validStub) || !object(value.scope) ||
       typeof value.scope.lineage !== 'string' || typeof value.scope.graph !== 'string' || typeof value.scope.token !== 'string') return undefined
+    const path = value.scope.instancePath
+    if (path !== undefined && (!Array.isArray(path) || !path.every(id => typeof id === 'string'))) return undefined
     externalIncoming.push(...value.externalIncoming)
   }
   const hasOccurrences = value.version === 3 ||
@@ -622,7 +623,8 @@ export function serializeSelection(
       groups: new Map([...groups].map((id) => [id, id])),
       boundary: new Map(),
     }) } : {}),
-    scope: { lineage: doc.lineage, graph: graphId, token: scopeToken },
+    scope: { lineage: doc.lineage, graph: graphId, token: scopeToken,
+      ...(hasDefinitions && instancePath?.length ? { instancePath } : {}) },
     externalIncoming: Object.values(graph.links).flatMap((link): ExternalIncomingStub[] => {
       if ((!isPortEndpoint(link.from) && !isWidgetTapRef(link.from)) || !isPortEndpoint(link.to) ||
         !nodes.has(link.to.node) || nodes.has(link.from.node)) return []
@@ -736,7 +738,10 @@ export function serializeSurfaceSelections(
             surface.nodes.includes(net.source.node) && surface.nodes.includes(sink.node))) } as unknown as Json
         }) }),
     }
-    const failures = materialize(tx, graphId, tx.current.graphs[graphId]!, placed, 0, 0, [], [])
+    // This staging graph already owns the source definitions. Importing a
+    // family per surface here would split links across the selection.
+    const { definitions: _definitions, ...records } = placed
+    const failures = materialize(tx, graphId, tx.current.graphs[graphId]!, records, 0, 0, [], [])
     if (failures.length > 0) return undefined
   }
   const combined = tx.current.graphs[graphId]!
@@ -787,8 +792,17 @@ function planDefinitionPaste(
   if (closure === undefined) return { ids: new Map(), imports: [] }
   const graphs = closure.graphs as unknown as Readonly<Record<string, GraphDef>>
   const views = closure.view as unknown as Readonly<Record<string, GraphViewState>>
-  if (envelope.scope?.lineage === doc.lineage &&
-      Object.keys(graphs).every((id) => doc.graphs[id] !== undefined)) {
+  // Undo can release an entire family of graph IDs. Follow the original
+  // occurrence from the root before trusting IDs local to any definition.
+  const source = graphAtInstancePath(doc, envelope.scope?.instancePath ?? [])
+  const stillReferences = (graph: GraphDef, node: NodeData) =>
+    subgraphDefIdOf(node.type) === undefined || graph.nodes[node.id]?.type === node.type
+  if (envelope.scope?.lineage === doc.lineage && source?.id === envelope.scope.graph &&
+      envelope.nodes.every(item => stillReferences(source, item.data as unknown as NodeData)) &&
+      Object.values(graphs).every(graph => {
+        const current = doc.graphs[graph.id]
+        return current !== undefined && Object.values(graph.nodes).every(node => stillReferences(current, node))
+      })) {
     const currentGraphs = Object.fromEntries(Object.keys(graphs).map((id) => [id, doc.graphs[id]!]))
     const sourceGraphId = envelope.scope.graph
     const currentClosure = { graphs: currentGraphs as unknown as Readonly<Record<string, Json>>, view: closure.view }
@@ -821,9 +835,6 @@ function planDefinitionPaste(
   if (order === undefined) return undefined
 
   const closureNetViews = (closure.netViews ?? []).map((raw) => parseNetViewPosition(raw)!)
-  const comparableNetViews = (entries: readonly NetViewPosition[]): Json => entries
-    .map(netViewToJson)
-    .sort((a, b) => canonicalJson(a).localeCompare(canonicalJson(b))) as Json
 
   const reserved = new Set([...Object.keys(doc.graphs), ...Object.keys(graphs)])
   let nextGraphOrdinal = 0
@@ -842,14 +853,7 @@ function planDefinitionPaste(
     const source = graphs[sourceId]!
     const sourceView = views[sourceId]!
     const sourceNetViews = closureNetViews.filter((entry) => entry.graphId === sourceId)
-    const atSourceId = rewriteDefinition(source, sourceId, ids)
     const existing = doc.graphs[sourceId]
-    if (existing !== undefined && canonicalJson(existing) === canonicalJson(atSourceId) &&
-        canonicalJson(doc.view.graphs[sourceId] ?? { nodes: {} }) === canonicalJson(sourceView) &&
-        canonicalJson(comparableNetViews(netViewPositions(doc, sourceId))) === canonicalJson(comparableNetViews(sourceNetViews))) {
-      ids.set(sourceId, sourceId)
-      continue
-    }
     const id = existing === undefined ? sourceId : freshId()
     if (id === undefined) return undefined
     ids.set(sourceId, id)

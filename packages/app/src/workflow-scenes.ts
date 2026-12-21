@@ -61,7 +61,7 @@ interface KeptInputFact {
   readonly instancePath: readonly string[]
   readonly nodeId: string
   readonly field: string
-  readonly answer: ReturnType<NonNullable<BuildSceneInput['inputFacts']>>
+  readonly answer: ReturnType<typeof videoInputFacts>
   readonly files: ReadonlyMap<string, unknown>
   readonly askedHost: boolean
 }
@@ -78,26 +78,6 @@ interface KeptInputFacts {
   readonly currentPath: string
   readonly schemas: ReadonlyMap<string, NodeSchema>
   readonly byKey: ReadonlyMap<string, KeptInputFact>
-}
-
-function regionsChanged(before: WorkflowDocument['graphs'], after: WorkflowDocument['graphs']): boolean {
-  if (before === after) return false
-  for (const id of new Set([...Object.keys(before), ...Object.keys(after)])) {
-    const was = before[id]
-    const now = after[id]
-    if (was === now) continue
-    if (was === undefined || now === undefined) {
-      if (Object.values((was ?? now)!.nodes).some((node) => node.region !== undefined)) return true
-      continue
-    }
-    if (was.nodes === now.nodes) continue
-    for (const nid of new Set([...Object.keys(was.nodes), ...Object.keys(now.nodes)])) {
-      const a = was.nodes[nid]
-      const b = now.nodes[nid]
-      if (a !== b && (a?.region !== undefined || b?.region !== undefined)) return true
-    }
-  }
-  return false
 }
 
 /** One answer the host gave while a picture was built. */
@@ -138,7 +118,7 @@ const INPUT_FACTS = 'inputFacts'
  * which every question to the host was answered.
  */
 export function workflowScenes(input: WorkflowScenesInput, read?: (query: ViewRead) => unknown,
-  factCache = new Map<string, ReturnType<typeof videoInputFacts>>(), keeps?: WorkflowSceneKeeps): WorkflowScenes {
+  factCache = new Map<string, Pick<KeptInputFact, 'answer' | 'files'>>(), keeps?: WorkflowSceneKeeps): WorkflowScenes {
   setLocale(input.locale)
   // The pictures hold functions made here. Those must not reach the last pictures, or each picture would hold the one before it:
   // whatever holds the last pictures is cleared before returning.
@@ -168,8 +148,7 @@ export function workflowScenes(input: WorkflowScenesInput, read?: (query: ViewRe
     ? undefined : changedWorkflowParts(factsBefore.graphs, input.document.graphs)
   const sameFiles = factsBefore !== undefined && input.lookupGeneration !== undefined && factsBefore.lookupGeneration === input.lookupGeneration
   const sameHostFacts = factsBefore !== undefined && factsBefore.seedControllerEnabled === input.seedControllerEnabled &&
-    factsBefore.currentGraph === input.current.graphId && factsBefore.currentPath === currentPathKey &&
-    !regionsChanged(factsBefore.graphs, input.document.graphs)
+    factsBefore.currentGraph === input.current.graphId && factsBefore.currentPath === currentPathKey
   let standingFacts: Map<string, KeptInputFact> | undefined
   if (factsBefore !== undefined) {
     standingFacts = new Map()
@@ -198,15 +177,21 @@ export function workflowScenes(input: WorkflowScenesInput, read?: (query: ViewRe
     const graph = input.document.graphs[place.graphId]
     const recording = reads
     reads = undefined
-    const files = new Map<string, unknown>()
-    const trackedFileFacts: NonNullable<BuildSceneInput['fileFacts']> = (digest) => {
-      const found = fileFacts(digest)
-      files.set(digest, found)
-      return found
+    let cached = remember ? factCache.get(key) : undefined
+    if (cached === undefined) {
+      const files = new Map<string, unknown>()
+      const answer = graph && videoInputFacts(walker ??= occurrenceWalker(input.document, base), digest => {
+        const found = fileFacts(digest)
+        files.set(digest, found)
+        return found
+      }, { ...place, nodeId, inputId: field })
+      cached = { answer, files }
+      if (remember) factCache.set(key, cached)
+    } else {
+      // Only the final measurement pass publishes dependencies, even for unanswered files.
+      for (const digest of cached.files.keys()) fileFacts(digest)
     }
-    const chosen = remember && factCache.has(key) ? factCache.get(key)
-      : graph && videoInputFacts(walker ??= occurrenceWalker(input.document, base), trackedFileFacts, { ...place, nodeId, inputId: field })
-    if (remember) factCache.set(key, chosen)
+    const { answer: chosen, files } = cached
     const askedHost = Boolean(input.recordedInputFacts && !(chosen && !chosen.pending?.length))
     const answer = !askedHost ? chosen
       : ask('input', [place, nodeId, field, chosen]) as ReturnType<NonNullable<BuildSceneInput['inputFacts']>>

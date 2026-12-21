@@ -1,8 +1,6 @@
 /**
  * BlueprintBodyCache unit tests: fetch-once-per-digest with shared
- * in-flight promises, validate-once via loadDocument, and the
- * definitive-vs-transient failure split (non-OK / bad JSON / invalid
- * document negative-cached per digest; transport rejection retryable).
+ * in-flight promises, validate-once via loadDocument, and retry after failure.
  *
  * insertBlueprintIntoTab unit tests: invocation-time
  * ownership held across the body fetch - stale owners refuse without
@@ -15,6 +13,7 @@ import { DinksterConnection } from '@dinkster/client'
 import { asConnectionId, boundaryOf } from '@dinkster/core'
 import {
   coreCommandRegistry,
+  createLocalSession,
   DocumentStore,
   loadDocument,
   type CommandInvocation,
@@ -96,33 +95,25 @@ describe('BlueprintBodyCache', () => {
     expect(await connection.fetchBlueprintBody('pack', 'bp', `blake3:${digest.slice(7)}`)).toBeUndefined()
   })
 
-  it('404, unparseable JSON, and invalid documents are definitive per digest', async () => {
-    for (const [response, digest] of [
-      [notFound(), 'sha256:' + 'b'.repeat(64)],
-      [textResponse('not json'), 'sha256:' + 'c'.repeat(64)],
-      [jsonResponse({ format: 'dinkster-workflow', formatVersion: 1 }), 'sha256:' + 'd'.repeat(64)],
-    ] as const) {
-      const fetchFn = vi.fn(() => Promise.resolve(response))
-      const cache = new BlueprintBodyCache()
-      const connection = new DinksterConnection({ id: asConnectionId('blueprints'), baseUrl: 'http://b', clientId: 'test', fetchFn })
-      expect(await cache.load(connection, 'p', 'bp', digest)).toBeUndefined()
-      // Negative-cached: the second load never refetches.
-      expect(await cache.load(connection, 'p', 'bp', digest)).toBeUndefined()
-      expect(fetchFn).toHaveBeenCalledTimes(1)
-    }
-  })
-
-  it('a transport failure leaves no record, so the next load retries', async () => {
+  it('shares a failed request, reports its cause and retries until verified bytes arrive', async () => {
     const fetchFn = vi
       .fn<() => Promise<Response>>()
       .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce(notFound())
+      .mockResolvedValueOnce(textResponse(JSON.stringify(validBody) + '\n'))
       .mockResolvedValueOnce(jsonResponse(validBody))
     const cache = new BlueprintBodyCache()
     const connection = new DinksterConnection({ id: asConnectionId('blueprints'), baseUrl: 'http://b', clientId: 'test', fetchFn })
-
-    expect(await cache.load(connection, 'p', 'bp', DIGEST)).toBeUndefined()
-    expect(await cache.load(connection, 'p', 'bp', DIGEST)).toBeDefined()
-    expect(fetchFn).toHaveBeenCalledTimes(2)
+    const report = vi.fn()
+    const load = () => cache.load(connection, 'p', 'bp', DIGEST, report)
+    for (const cause of ['transport', 404, 'digest']) {
+      expect(await Promise.all([load(), load()])).toEqual([undefined, undefined])
+      expect(report.mock.calls).toEqual([[cause], [cause]])
+      report.mockClear()
+    }
+    expect(await load()).toBeDefined()
+    expect(await load()).toBeDefined()
+    expect(fetchFn).toHaveBeenCalledTimes(4)
   })
 
 })
@@ -186,6 +177,31 @@ const invocationsOf = (inv: CommandInvocation): readonly CommandInvocation[] =>
   (inv.params as unknown as { invocations: readonly CommandInvocation[] }).invocations
 
 describe('insertBlueprintIntoTab', () => {
+  it('fills only promoted settings on a new pack instance in the link-drop batch', async () => {
+    const body = loadDocument({ ...validBody, graphs: { g0: { ...validBody.graphs.g0, boundary: { body: [
+      { kind: 'input', id: 'model', binds: { kind: 'port', node: 'n0', port: 'model' } },
+      { kind: 'input', id: 'steps', promoted: true, binds: { kind: 'port', node: 'n0', port: 'steps' } },
+    ] } } } }).document!
+    const resolve = (type: string) => type === 'Sampler' ? {
+      type, displayName: type, category: 'test', source: 'v3' as const, pack: 'sample', isOutputNode: false, body: [],
+      modelProfiles: [{ family: 'A', input: 'model', defaults: { steps: 28, cfg: 4 }, sourceTypes: ['Loader'], filenames: [] }],
+    } : undefined
+    const store = createLocalSession(target, coreCommandRegistry(), { schemaResolverFor: () => resolve })
+    const graphId = 'g0'
+    const source = store.predictedNodeId(graphId)!
+    store.dispatch({ command: 'node.add', params: { graphId, type: 'Loader', position: { x: 0, y: 0 } } })
+    const id = store.predictedNodeId(graphId)!
+    const { deps } = makeDeps({
+      packBlueprint: { packId: 'sample', descriptor: { id: 'sample', name: 'Sample', digest: DIGEST, replaces: 'Sampler' } },
+      loadBody: async () => body, doc: () => store.doc, predictedNodeId: () => id, resolveType: () => resolve,
+      connect: node => [{ command: 'link.connect', params: { graphId, from: { node: source, port: 'out' }, to: { node, port: 'model' } } }],
+      dispatch: invocation => store.dispatch(invocation).ok,
+    })
+    expect(await insertBlueprintIntoTab(deps)).toBe('inserted')
+    expect(store.doc.graphs.g0!.nodes[id]!.type).toMatch(/^#/)
+    expect(store.doc.graphs.g0!.nodes[id]!.values).toEqual({ steps: 28 })
+  })
+
   it('commits ONE batch against the captured graph and reports the allocated node id', async () => {
     const { deps, dispatched, inserted } = makeDeps()
     expect(await insertBlueprintIntoTab(deps)).toBe<BlueprintInsertOutcome>('inserted')

@@ -1064,7 +1064,7 @@ describe('shared DocumentSession', () => {
     expect(boundaryItems(unrelated.session.doc.graphs.g0!.boundary, 'inputs')[1]!.alsoBinds).toEqual([{
       kind: 'port', node: 'n0-actorA', port: 'in',
     }])
-    expect(unrelated.session.doc.graphs.body).toBeDefined()
+    expect(unrelated.session.doc.graphs.body).toBeUndefined()
     expect(unrelated.conn.log).toHaveLength(2)
     expect(unrelated.conn.postedOps).toHaveLength(2)
 

@@ -1,5 +1,5 @@
 import { assetRenditionUrl } from '@dinkster/client'
-import { allRowsOf, asNodeId, asPortId, buildGraphConnectivity, elaborateInterface, elabInputsOf, elabOutputsOf, isAssetRefValue, parseTypedLiteralWire, type AssetRef, type CompanionSource, type ElaboratedEditor, type Json, type OccurrenceNode, type OccurrencePlace, type OccurrenceWalker, type OutputRepresents, valueKeyOf } from '@dinkster/core'
+import { allRowsOf, asNodeId, asPortId, buildGraphConnectivity, elaborateInterface, elabInputsOf, elabOutputsOf, isAssetRefValue, mirroredInput, parseTypedLiteralWire, type AssetRef, type CompanionSource, type ElaboratedEditor, type Json, type OccurrenceNode, type OccurrencePlace, type OccurrenceWalker, type OutputRepresents, valueKeyOf } from '@dinkster/core'
 
 /**
  * The picture of a file chosen upstream, before any run: a node whose output
@@ -16,9 +16,10 @@ export type MediaEdit =
   /**
    * A frame window: frames resampled to `fps` (0 keeps the source rate), then
    * `count` frames from `start` (0 keeps the rest), then `pick`; `width` and
-   * `height` (0 keeps the size) resize the result.
+   * `height` resize the result. Zero follows the other side; an omitted
+   * automatic file dimension in a saved window keeps its source size.
    */
-  | { readonly kind: 'frames'; readonly start: number; readonly count: number; readonly pick: FramePick; readonly fps: number; readonly width: number; readonly height: number; readonly fit?: readonly [number, number, number] }
+  | { readonly kind: 'frames'; readonly start: number; readonly count: number; readonly pick: FramePick; readonly fps: number; readonly width: number | 'source'; readonly height: number | 'source'; readonly fit?: readonly [number, number, number] }
 
 /** Which frames of a window are kept. */
 export type FramePick =
@@ -56,6 +57,9 @@ export interface MediaPassThrough {
 }
 
 const passThroughs = new Map<string, MediaPassThrough>()
+// A walker belongs to one immutable document and resolver. Share the source
+// and edits between remounts, never the player, pixels or permissions.
+let pictures = new WeakMap<OccurrenceWalker, Map<string, MediaBeforeRun | undefined>>()
 
 /** The declared editor's existing media transform, shared by pictures and facts. */
 export const mediaPassThroughOf = (widgetType: string): MediaPassThrough | undefined => passThroughs.get(widgetType)
@@ -63,7 +67,12 @@ export const mediaPassThroughOf = (widgetType: string): MediaPassThrough | undef
 /** Lets a node whose editor has this widget type pass the picture of a chosen file through itself. */
 export function registerMediaPassThrough(widgetType: string, through: MediaPassThrough): () => void {
   passThroughs.set(widgetType, through)
-  return () => { if (passThroughs.get(widgetType) === through) passThroughs.delete(widgetType) }
+  pictures = new WeakMap()
+  return () => {
+    if (passThroughs.get(widgetType) !== through) return
+    passThroughs.delete(widgetType)
+    pictures = new WeakMap()
+  }
 }
 
 const number = (value: Json | undefined): number | undefined => typeof value === 'number' && Number.isFinite(value) ? value : undefined
@@ -115,6 +124,14 @@ function mediaInterface(walker: OccurrenceWalker, place: OccurrencePlace, { grap
  * subgraph is open in place, open in its own tab, or closed.
  */
 export function mediaBeforeRun(walker: OccurrenceWalker, at: MediaPlace): MediaBeforeRun | undefined {
+  let known = pictures.get(walker)
+  if (!known) pictures.set(walker, known = new Map())
+  const key = JSON.stringify([at.graphId, at.instancePath, at.nodeId, 'inputId' in at ? ['input', at.inputId] : ['output', at.outputId]])
+  if (!known.has(key)) known.set(key, tracePicture(walker, at))
+  return known.get(key)
+}
+
+function tracePicture(walker: OccurrenceWalker, at: MediaPlace): MediaBeforeRun | undefined {
   const literal = (place: OccurrencePlace, nodeId: string, tap: string): Json | undefined => {
     const source = walker.sourceOf({ ...place, endpoint: { node: asNodeId(nodeId), tap: asPortId(tap) } })
     return source?.kind === 'literal' ? (parseTypedLiteralWire(source.value)?.value ?? source.value) as Json : undefined
@@ -135,7 +152,7 @@ export function mediaBeforeRun(walker: OccurrenceWalker, at: MediaPlace): MediaB
     }
     if (source?.kind !== 'producer') return undefined
     const at = { graphId: source.graphId ?? place.graphId, instancePath: source.instancePath ?? place.instancePath }
-    const key = JSON.stringify([at.graphId, at.instancePath, source.node])
+    const key = JSON.stringify([at.graphId, at.instancePath, source.node, source.output])
     if (visited.has(key)) return undefined
     visited.add(key)
     const found = walker.nodeOf({ ...at, nodeId: source.node })
@@ -144,10 +161,19 @@ export function mediaBeforeRun(walker: OccurrenceWalker, at: MediaPlace): MediaB
     const rows = allRowsOf(schema.body)
     const passesMedia = rows.some(row => row.kind === 'editor' && passThroughs.has(row.widget.widgetType))
     // A generated picture has no chosen file to trace, regardless of its active rows.
-    if (!passesMedia && !rows.some(row => row.kind === 'output' && row.represents !== undefined)) return undefined
+    if (!passesMedia && !rows.some(row => row.kind === 'output' && (row.represents !== undefined || row.mirror !== undefined))) return undefined
     const elaborated = mediaInterface(walker, at, found)
-    const output = elabOutputsOf(elaborated).find((output) => output.address.port === source.output && output.kept === undefined && output.wireable !== false)?.spec
-    if (output === undefined || output.type.kind === 'concrete' && !['IMAGE', 'MASK', 'VIDEO'].includes(output.type.name)) return undefined
+    const port = elabOutputsOf(elaborated).find((output) => output.address.port === source.output && output.kept === undefined && output.wireable !== false)
+    if (!port) return undefined
+    const output = port.spec
+    if (output.mirror !== undefined) {
+      const inputId = mirroredInput(schema, elaborated, port)
+      if (inputId === undefined) return undefined
+      place = at
+      current = { nodeId: producer.id, inputId }
+      continue
+    }
+    if (output.type.kind === 'concrete' && !['IMAGE', 'MASK', 'VIDEO'].includes(output.type.name)) return undefined
     const choice = (id: string): string | undefined => producer.dynamic?.[id]?.selected
     // The editor in the options the node's choices are set to; its parts are
     // the flattened ids of the rows it names in its own scope.
@@ -163,18 +189,27 @@ export function mediaBeforeRun(walker: OccurrenceWalker, at: MediaPlace): MediaB
       choice,
     })
     if (through !== undefined && edit === undefined) return undefined
-    if (edit) edits.push(edit)
+    const input = through === undefined ? undefined : editor!.parts.reads[through.source]
+    const value = input === undefined ? undefined : literal(at, producer.id, input)
+    if (edit?.kind === 'frames' && isAssetRefValue(value)) {
+      // Tracing has no file facts yet. Defer the file's automatic size until
+      // applyMediaEdits, without treating an explicit zero as an omission.
+      const side = (part: 'width' | 'height') => {
+        const id = row(part)
+        return id && elabInputsOf(elaborated).some(input => valueKeyOf(input) === id && input.automatic?.state === 'default')
+          ? 'source' : edit[part]
+      }
+      edits.push({ ...edit, width: side('width'), height: side('height') })
+    } else if (edit) edits.push(edit)
     const represents = output.represents
     if (represents !== undefined && typeof represents.rendition === 'string') {
       if (represents.applies !== undefined && !Object.entries(represents.applies).every(([id, choices]) =>
         choices.includes(choice(id) ?? ''))) return undefined
       // The node that holds the file adds its own edit; its file input is not followed as a wire.
-      const value = literal(at, producer.id, represents.input)
-      return isAssetRefValue(value) ? { asset: value as unknown as AssetRef, rendition: represents.rendition, edits: edits.reverse() } : undefined
+      const file = represents.input === input ? value : literal(at, producer.id, represents.input)
+      return isAssetRefValue(file) ? { asset: file as unknown as AssetRef, rendition: represents.rendition, edits: edits.reverse() } : undefined
     }
-    const input = through === undefined ? undefined : editor!.parts.reads[through.source]
     if (input === undefined) return undefined
-    const value = literal(at, producer.id, input)
     if (isAssetRefValue(value)) return { asset: value as unknown as AssetRef,
       rendition: value.mediaType.startsWith('video/') ? 'video' : 'image', edits: edits.reverse() }
     place = at
@@ -191,7 +226,9 @@ export function representedFileOf(walker: OccurrenceWalker, source: Extract<Comp
   { readonly value: Json; readonly represents: OutputRepresents } | undefined {
   const place = { graphId: source.graphId ?? at.graphId, instancePath: source.instancePath ?? at.instancePath }
   const found = walker.nodeOf({ ...place, nodeId: source.node })
-  if (found === undefined) return undefined
+  // Generated outputs cannot represent a file under any choice. Avoid rebuilding
+  // connectivity and elaborating their producers on every progress frame.
+  if (found === undefined || !allRowsOf(found.schema.body).some(row => row.kind === 'output' && row.represents !== undefined)) return undefined
   const represents = elabOutputsOf(mediaInterface(walker, place, found))
     .find((output) => output.address.port === source.output)?.spec.represents
   if (represents === undefined) return undefined
@@ -477,35 +514,31 @@ export function applyMediaEdits(facts: { readonly width: number; readonly height
       baseDuration = fps !== undefined && fps > 0 ? ratio(BigInt(base.length) * pictureRate(fps)[1], pictureRate(fps)[0]) : undefined
       held = undefined
       changed = true
-      if ((edit.width > 0 && edit.width !== size.width) || (edit.height > 0 && edit.height !== size.height)) {
-        const width = edit.width || Math.max(2, roundHalfEven(size.width * edit.height / size.height / 2) * 2)
-        const height = edit.height || Math.max(2, roundHalfEven(size.height * edit.width / size.width / 2) * 2)
-        videoEdits.push({ scale: { width, height, fit: edit.width > 0 && edit.height > 0 ? 'crop' : 'stretch', interpolation: 'bilinear' } })
-        if (edit.width > 0 && edit.height > 0) {
-          const ratio = Math.max(width / size.width, height / size.height)
-          const resizedWidth = Math.max(2, Math.ceil(size.width * ratio / 2) * 2)
-          const resizedHeight = Math.max(2, Math.ceil(size.height * ratio / 2) * 2)
-          box = {
-            x: box.x + Math.floor((resizedWidth - width) / 2) * box.width / resizedWidth,
-            y: box.y + Math.floor((resizedHeight - height) / 2) * box.height / resizedHeight,
-            width: width * box.width / resizedWidth,
-            height: height * box.height / resizedHeight,
-          }
-        }
+      // Fit the unrounded ratio once, then center-crop in source pixels as the resize kernel does.
+      const multiple = edit.fit?.[0] ?? 1
+      const fit = (value: number) => roundHalfUp(value / multiple) * multiple
+      const w = edit.width === 'source' ? size.width : edit.width
+      const h = edit.height === 'source' ? size.height : edit.height
+      const width = fit(w || (h ? size.width * h / size.height : size.width))
+      const height = fit(h || (w ? size.height * w / size.width : size.height))
+      if (!width || !height) return 'The fitted frame size is too small.'
+      if (width !== size.width || height !== size.height) {
+        const beforeAspect = size.width / size.height, afterAspect = width / height
+        const x = beforeAspect > afterAspect ? roundHalfEven((size.width - size.width * (afterAspect / beforeAspect)) / 2) : 0
+        const y = beforeAspect < afterAspect ? roundHalfEven((size.height - size.height * (beforeAspect / afterAspect)) / 2) : 0
+        // The asset rendition accepts crop and scale, and crop-mode scale rejects odd sizes.
+        if (x || y) videoEdits.push({ crop: { x, y, width: size.width - 2 * x, height: size.height - 2 * y } })
+        videoEdits.push({ scale: { width, height, fit: 'stretch', interpolation: 'bilinear' } })
+        const dx = x * box.width / size.width, dy = y * box.height / size.height
+        box = { x: box.x + dx, y: box.y + dy, width: box.width - 2 * dx, height: box.height - 2 * dy }
         size = { width, height }
       }
       if (edit.fit) {
-        const [multiple, step, extra] = edit.fit
+        const [, step, extra] = edit.fit
         const kept = base.length - ((base.length - extra) % step + step) % step
         if (kept < Math.max(1, extra)) return 'The video has too few frames for this rule.'
         if (kept !== base.length) videoEdits.push({ frames: { frame_count: kept } })
         base = base.slice(0, kept)
-        const fitted = { width: Math.floor(size.width / multiple + 0.5) * multiple,
-          height: Math.floor(size.height / multiple + 0.5) * multiple }
-        if (fitted.width !== size.width || fitted.height !== size.height) {
-          videoEdits.push({ scale: { ...fitted, fit: 'stretch', interpolation: 'bilinear' } })
-        }
-        size = fitted
         baseDuration = fps !== undefined && fps > 0 ? ratio(BigInt(base.length) * pictureRate(fps)[1], pictureRate(fps)[0]) : undefined
       }
       if (base.length === 0) return 'the edits keep no frames'

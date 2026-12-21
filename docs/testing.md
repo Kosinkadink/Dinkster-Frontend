@@ -93,6 +93,15 @@ values select hosted images for main validation, schedules, and manual runs.
 
 ## Full validation
 
+Full compares unexpected Playwright results with `.github/known-failures.json`.
+Replay a retained browser-timings report with
+`node scripts/full-failures.mjs browser-results.json`. After attribution,
+copy the reported `project`, `file`, `title` and `signature` into the array
+with a positive `issue` number in Kosinkadink/comfy-vibe-station. Remove the
+entry with the repair. A different diagnostic or retry sequence is unlisted.
+The classification step fails on unlisted failures. The browser and aggregate
+checks stay red even when every failure is known.
+
 Native crop, comparison, camera and resolution fixtures use served node IDs
 and ports directly. Replacement-source names belong to legacy-import inputs,
 not native workflow documents. Missing-node skips use `required-nodes.ts` and

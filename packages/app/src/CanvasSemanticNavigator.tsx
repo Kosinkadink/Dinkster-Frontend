@@ -1,8 +1,9 @@
 import { For, Show, createEffect, createMemo, createSignal, onCleanup, untrack } from 'solid-js'
-import { formatReadOnlyWidgetValue, typeExprFromTypeId, typeProblemWords, type NodeProgress, type TypeDisplayNames, type TypeExpr } from '@dinkster/core'
+import { formatReadOnlyWidgetValue, t, typeExprFromTypeId, typeProblemWords, type NodeProgress, type TypeDisplayNames, type TypeExpr } from '@dinkster/core'
 import { ProductShortcutText, ProductScrollbar } from '@dinkster/ui'
 import {
   boundarySceneId,
+  memberSpans,
   nodesInGroup,
   typeExprCanonicalLabel,
   type DataPanelMap,
@@ -25,6 +26,7 @@ export type CanvasSemanticTarget =
   | { readonly kind: 'node'; readonly id: string }
   /** The title bar's minimize arrow of one node. */
   | { readonly kind: 'minimize'; readonly nodeId: string }
+  | { readonly kind: 'groupAction'; readonly nodeId: string; readonly construct: string; readonly action: 'add' | 'remove' | 'up' | 'down'; readonly member?: string }
   | { readonly kind: 'port'; readonly nodeId: string; readonly id: string; readonly direction: 'in' | 'out'; readonly widgetTap?: true }
   | { readonly kind: 'widget'; readonly nodeId: string; readonly valueKey: string }
   | { readonly kind: 'boundary'; readonly id: string }
@@ -293,7 +295,35 @@ export function buildCanvasSemanticItems(source: CanvasSemanticSource): readonly
         },
       })
     }
+    const groupActions = new Set<string>()
+    const memberIndices = new Map<string, ReadonlyMap<string, number>>()
     for (const row of node.layout.rows) {
+      const actions: { action: 'add' | 'remove' | 'up' | 'down'; construct: string; member?: string; label: string }[] = []
+      if (row.kind === 'growth') actions.push({ action: 'add', construct: row.construct, label: row.label })
+      if ('remove' in row && row.remove !== undefined) actions.push({ action: 'remove', ...row.remove, label: t('canvas.menu.remove') })
+      if ('reorder' in row && row.reorder !== undefined) {
+        const grip = row.reorder
+        let indices = memberIndices.get(grip.construct)
+        if (indices === undefined) {
+          indices = new Map(memberSpans(node.layout, grip.construct).map((span, index) => [span.member, index]))
+          memberIndices.set(grip.construct, indices)
+        }
+        const index = indices.get(grip.member) ?? -1
+        if (index > 0) actions.push({ action: 'up', ...grip, label: t('canvas.menu.moveUp') })
+        if (index >= 0 && index < indices.size - 1) actions.push({ action: 'down', ...grip, label: t('canvas.menu.moveDown') })
+      }
+      for (const action of actions) {
+        const key = `groupAction:${node.id}:${action.construct}:${action.member ?? ''}:${action.action}`
+        if (groupActions.has(key)) continue
+        groupActions.add(key)
+        const detail = [node.layout.title, action.construct, action.member].filter(Boolean).join(', ')
+        items.push({
+          key,
+          category: 'groupAction', label: `${action.label}, ${detail}`, kindLabel: '', name: action.label, detail,
+          target: { kind: 'groupAction', nodeId: node.id, construct: action.construct, action: action.action,
+            ...(action.member === undefined ? {} : { member: action.member }) },
+        })
+      }
       if (row.kind !== 'widget') continue
       const connected = (connections.get(pinConnectionKey(node.id, 'in', row.address.port)) ?? 0) > 0
       items.push({

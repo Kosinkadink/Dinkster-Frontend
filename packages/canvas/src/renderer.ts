@@ -25,7 +25,8 @@ import {
   type RowProblemMap,
 } from './badges.js'
 import { automaticNumberLayout, controllerChipRect, controllerChipTextRight, CONTROLLER_CHIP_TEXT_GAP, EDGE_ACTION_GLYPH_HALF, edgeActionCenterX, widgetFieldBounds } from './controller-chip.js'
-import { linkBounds, linkControlOffset, minimizeArrowRect, previewEdgeShown } from './hit.js'
+import { linkBounds, minimizeArrowRect, previewEdgeShown } from './hit.js'
+import { appendWirePath, type WireStyle } from './wire-route.js'
 import { TextBoxScroll } from './text-box-scroll.js'
 import { NodePaintCache } from './node-paint-cache.js'
 import { ZoomPaintSurface } from './zoom-paint.js'
@@ -1064,7 +1065,7 @@ export interface CanvasFrame {
 export class CanvasRenderer {
   private baseScene: Scene = { graphId: '', nodes: [], links: [], reroutes: [], netStubs: [], groups: [], boundaryNodes: [], diagnostics: [] }
   private scene: Scene = { graphId: '', nodes: [], links: [], reroutes: [], netStubs: [], groups: [], boundaryNodes: [], diagnostics: [] }
-  private scenePending = false
+  private pendingCaptions = new Set<string>()
   private connectedInputPins: ReadonlyMap<string, TypeExpr | undefined> = new Map()
   /**
    * Values a finished run proved absent: the pins and wires of a node it
@@ -1113,6 +1114,7 @@ export class CanvasRenderer {
   private readonly previewPixels = new Map<string, { readonly nodeId: string; readonly image: CanvasImageSource; readonly pixels: OffscreenCanvas; readonly left: number; readonly top: number }>()
   private previewPixelCount = 0
   private readonly graphTiles = new Map<string, ImageBitmap | null>()
+  private panIdle: number | undefined
   /**
    * Tiles whose picture is right except inside the `dirty` areas (graph
    * units). The next paint of such a tile starts from this picture and paints
@@ -1693,6 +1695,18 @@ export class CanvasRenderer {
     return nodes
   }
 
+  private wireStyle: WireStyle = 'curves'
+
+  getWireStyle(): WireStyle {
+    return this.wireStyle
+  }
+
+  setWireStyle(style: WireStyle): void {
+    if (style === this.wireStyle) return
+    this.wireStyle = style
+    this.invalidate()
+  }
+
   setReducedMotion(reduced: boolean): void {
     if (this.reducedMotion === reduced) return
     this.reducedMotion = reduced
@@ -1831,19 +1845,38 @@ export class CanvasRenderer {
 
   private previewHeadingControls: Readonly<Record<string, boolean>> = {}
 
+  // Mounting a player or heading changes only the preview pixels. Invalidating
+  // the node and its wires here discards the tiles prepared ahead of a pan.
+  private invalidatePreviewMounts(before: Readonly<Record<string, boolean>>, after: Readonly<Record<string, boolean>>): void {
+    const changed = new Set([...Object.keys(before), ...Object.keys(after)].filter(id => before[id] !== after[id]))
+    if (!changed.size) return
+    for (const node of this.scene.nodes) {
+      if (!changed.has(node.id) || node.frame !== undefined || this.folds.size) continue
+      const rect = node.layout.preview
+      if (!rect) continue
+      const minX = node.x + rect.x, minY = node.y + rect.y
+      this.invalidateGraphBounds({ minX, minY, maxX: minX + rect.width, maxY: minY + rect.height })
+      changed.delete(node.id)
+    }
+    this.invalidateNodeTiles(changed)
+    this.requestRender()
+  }
+
   /**
    * Nodes whose host draws the open preview heading's count, size and
    * actions itself; false leaves only the fold arrow, without "Preview".
    */
   setPreviewHeadingControls(nodes: Readonly<Record<string, boolean>>): void {
-    this.updateNodePaint(this.previewHeadingControls, nodes, () => { this.previewHeadingControls = nodes })
+    this.invalidatePreviewMounts(this.previewHeadingControls, nodes)
+    this.previewHeadingControls = nodes
   }
 
   private videoPreviewPlayers: Readonly<Record<string, boolean>> = {}
 
   /** Only a mounted player replaces the canvas poster; capped previews keep it. */
   setVideoPreviewPlayers(nodes: Readonly<Record<string, boolean>>): void {
-    this.updateNodePaint(this.videoPreviewPlayers, nodes, () => { this.videoPreviewPlayers = nodes })
+    this.invalidatePreviewMounts(this.videoPreviewPlayers, nodes)
+    this.videoPreviewPlayers = nodes
   }
 
   getRowMarks(): RowMarkMap {
@@ -2719,14 +2752,20 @@ export class CanvasRenderer {
     return this.previews
   }
 
-  setScenePending(pending: boolean): void {
-    if (this.scenePending === pending) return
-    this.scenePending = pending
-    this.invalidateNodeTiles(new Set(this.scene.nodes.filter((node) => {
+  setScenePending(pending: boolean | ((node: SceneNode) => boolean)): void {
+    if (!pending && !this.pendingCaptions.size) return
+    const next = new Set<string>()
+    if (pending) for (const node of this.scene.nodes) {
       const preview = this.previews[node.id]
-      return node.layout.preview !== undefined && this.outputTexts[node.id] === undefined &&
-        (preview?.statusMessage === 'nothing yet' || preview?.image === undefined && preview?.status === undefined && node.textPreview !== true && node.audioPreview !== true)
-    }).map((node) => node.id)))
+      if (node.layout.preview !== undefined && this.outputTexts[node.id] === undefined &&
+          (preview?.statusMessage === 'nothing yet' || preview?.image === undefined && preview?.status === undefined && node.textPreview !== true && node.audioPreview !== true) &&
+          (pending === true || pending(node))) next.add(node.id)
+    }
+    const changed = this.pendingCaptions
+    for (const id of next) if (!changed.delete(id)) changed.add(id)
+    this.pendingCaptions = next
+    if (!changed.size) return
+    this.invalidateNodeTiles(changed)
     this.requestRender()
   }
 
@@ -2778,8 +2817,10 @@ export class CanvasRenderer {
     if (nodes === this.inactiveNodes) return
     const changed = new Set([...nodes ?? [], ...this.inactiveNodes ?? []]
       .filter(id => (nodes?.has(id) === true) !== (this.inactiveNodes?.has(id) === true)))
-    // Even an empty set disables overview wire batching, so preserve that transition.
-    const batchingChanged = (nodes === undefined) !== (this.inactiveNodes === undefined)
+    // An empty set disables overview wire batching. At other detail levels
+    // a pending scope answer must not discard every visible preview tile.
+    const batchingChanged = this.getDetailLevel() === 'overview' && this.scene.links.length >= 256 &&
+      (nodes === undefined) !== (this.inactiveNodes === undefined)
     this.invalidateNodeTiles(changed)
     this.inactiveNodes = nodes
     this.invalidateNodeTiles(changed)
@@ -2922,6 +2963,8 @@ export class CanvasRenderer {
   }
 
   private clearGraphTiles(): void {
+    if (this.panIdle !== undefined) cancelIdleCallback(this.panIdle)
+    this.panIdle = undefined
     this.clearDragPaint()
     this.zoomSurface.clear()
     for (const tile of this.graphTiles.values()) tile?.close()
@@ -3061,6 +3104,7 @@ export class CanvasRenderer {
       // An empty tile has no picture to start from; it is painted whole.
       if (tile !== null) this.staleGraphTiles.set(key, { tile, dirty: [bounds] })
       this.graphTiles.delete(key)
+      this.graphTileBins.delete(key)
     }
   }
 
@@ -3449,6 +3493,8 @@ export class CanvasRenderer {
   }
 
   private render(): void {
+    if (this.panIdle !== undefined) cancelIdleCallback(this.panIdle)
+    this.panIdle = undefined
     this.updatePresentation()
     const ctx = this.canvas.getContext('2d')
     if (!ctx) return
@@ -3628,6 +3674,7 @@ export class CanvasRenderer {
     densityY: number,
     dynamicIds: ReadonlySet<string>,
     zoom: number,
+    warm?: { column: number; row: number },
   ): void {
     const cache = canvasPaintTokens.graphCache
     const { tilePixels: size, bleedPixels: bleed } = cache
@@ -3635,10 +3682,10 @@ export class CanvasRenderer {
     const detailLevel = this.getDetailLevel()
     const pixelX = Math.round(x * densityX * zoom) / zoom
     const pixelY = Math.round(y * densityY * zoom) / zoom
-    const firstColumn = Math.floor(-pixelX / size)
-    const lastColumn = Math.ceil((pixelWidth - pixelX) / size) - 1
-    const firstRow = Math.floor(-pixelY / size)
-    const lastRow = Math.ceil((pixelHeight - pixelY) / size) - 1
+    const firstColumn = warm?.column ?? Math.floor(-pixelX / size)
+    const lastColumn = warm?.column ?? Math.ceil((pixelWidth - pixelX) / size) - 1
+    const firstRow = warm?.row ?? Math.floor(-pixelY / size)
+    const lastRow = warm?.row ?? Math.ceil((pixelHeight - pixelY) / size) - 1
     const fullTileSize = size + bleed * 2
     const sameDynamic = this.paintedTileDynamicIds.size === dynamicIds.size &&
       [...dynamicIds].every(id => this.paintedTileDynamicIds.has(id))
@@ -3813,6 +3860,8 @@ export class CanvasRenderer {
       }
     }
 
+    if (warm) return
+
     // Bin dynamic moving items onto the visible tile grid without creating ImageBitmaps.
     type DynBin = { nodes: SceneNode[]; links: Scene['links'][number][]; bounds: ReturnType<typeof linkBounds>[] }
     let dynBins: Map<string, DynBin> | undefined
@@ -3959,6 +4008,32 @@ export class CanvasRenderer {
       }
     }
 
+    // A first draw can synchronously decode a large picture even for a tiny
+    // thumbnail. Prepare one adjacent static tile per idle turn, never a player.
+    if (scale < 1 && !this.isScaleChanging() && !dynamicIds.size && typeof requestIdleCallback === 'function' && Object.keys(this.previews).length) {
+      const pending: { column: number; row: number }[] = []
+      const neighbor = (column: number, row: number) => {
+        const key = `${column}/${row}`
+        if (this.graphTiles.has(key)) used.add(key)
+        else pending.push({ column, row })
+      }
+      for (let c = firstColumn; c <= lastColumn; c++) {
+        neighbor(c, firstRow - 1)
+        neighbor(c, lastRow + 1)
+      }
+      for (let r = firstRow; r <= lastRow; r++) {
+        neighbor(firstColumn - 1, r)
+        neighbor(lastColumn + 1, r)
+      }
+      const prepare = () => {
+        this.panIdle = undefined
+        if (this.dirty || this.viewportGesture || this.viewportAnimation || this.isScaleChanging()) return
+        const next = pending.shift()
+        if (next) this.drawGraphTiles(ctx, pixelWidth, pixelHeight, densityX, densityY, dynamicIds, zoom, next)
+        if (pending.length) this.panIdle = requestIdleCallback(prepare)
+      }
+      if (pending.length) this.panIdle = requestIdleCallback(prepare)
+    }
     // Keep departed tiles during zoom reversals, bounded by the physical viewport
     // and the 2x raster-scale limit rather than graph size or camera travel.
     const limit = this.isScaleChanging()
@@ -5137,26 +5212,7 @@ export class CanvasRenderer {
     y2: number,
     progress?: number,
   ): void {
-    ctx.moveTo(x1, y1)
-    // Shared with hit testing and culling (hit.ts linkControlOffset).
-    const dx = linkControlOffset(x1, x2)
-    if (progress === undefined || progress === 1) {
-      ctx.bezierCurveTo(x1 + dx, y1, x2 - dx, y2, x2, y2)
-      return
-    }
-    // De Casteljau's left subcurve grows along the real output-to-input route.
-    const mix = (a: number, b: number) => a + (b - a) * progress
-    const ax = mix(x1, x1 + dx)
-    const bx = mix(x1 + dx, x2 - dx)
-    const cx = mix(x2 - dx, x2)
-    const ay = y1
-    const by = mix(y1, y2)
-    const cy = y2
-    const abx = mix(ax, bx)
-    const aby = mix(ay, by)
-    const bcx = mix(bx, cx)
-    const bcy = mix(by, cy)
-    ctx.bezierCurveTo(ax, ay, abx, aby, mix(abx, bcx), mix(aby, bcy))
+    appendWirePath(ctx, x1, y1, x2, y2, this.wireStyle, progress)
   }
 
   /** Keep attached noodle endpoints on the live geometry of their painted pins. */
@@ -5853,6 +5909,7 @@ export class CanvasRenderer {
       // A declared button draws its own contents (an icon, or its work) on the face.
       const paintButton = (
         x: number, rowY: number, width: number, height: number, label: string, key: string, enabled: boolean,
+        role: 'add' | 'neutral',
         content?: (chrome: { x: number; y: number; width: number; height: number }, color: string) => void,
       ): void => {
         const paint = canvasPaintTokens.widget.button
@@ -5870,6 +5927,7 @@ export class CanvasRenderer {
           ctx.fill()
         }
         ctx.fillStyle = !enabled ? t.colors.buttonFace
+          : role === 'add' ? pressed ? t.colors.addButtonFillPressed : hovered ? t.colors.addButtonFillHover : t.colors.addButtonFill
           : pressed ? t.colors.buttonFillPressed : hovered ? t.colors.buttonFillHover : t.colors.buttonFill
         ctx.beginPath()
         ctx.roundRect(chrome.x, chrome.y, chrome.width, chrome.height, radius)
@@ -5894,7 +5952,7 @@ export class CanvasRenderer {
           ctx.arcTo(right, top, right, top + inner, inner)
           ctx.stroke()
         }
-        const color = t.colors.value
+        const color = enabled && role === 'add' ? t.colors.addButtonText : t.colors.value
         if (content !== undefined) content(chrome, color)
         else {
           ctx.fillStyle = color
@@ -5989,7 +6047,7 @@ export class CanvasRenderer {
       const paintCross = (right: number, cy: number): void => {
         const cross = boxPaint.cross
         const cx = right - cross.size / 2
-        ctx.strokeStyle = t.colors.boxCount
+        ctx.strokeStyle = t.colors.memberRemove
         ctx.lineWidth = cross.stroke
         ctx.beginPath()
         ctx.moveTo(cx - cross.size / 2, cy - cross.size / 2)
@@ -6161,7 +6219,7 @@ export class CanvasRenderer {
           ctx.globalAlpha = rowAlpha
         } else if (row.kind === 'growth') {
           // A group that grows by hand ends in an Add button, as wide as a member's box.
-          paintButton(node.x + row.inset, rowY, l.width - row.inset * 2, row.height, `+ ${row.label}`, `growth:${row.construct}`, true)
+          paintButton(node.x + row.inset, rowY, l.width - row.inset * 2, row.height, `+ ${row.label}`, `growth:${row.construct}`, true, 'add')
         } else if (row.kind === 'editorSpace') {
           this.paintEditorSpace(ctx, node.x, rowY, row, l.width)
         } else if (row.kind === 'note') {
@@ -6181,7 +6239,7 @@ export class CanvasRenderer {
             if (retry !== undefined) {
               const inset = t.rowGeometry.fieldInsetY
               paintButton(node.x + retry.x, node.y + retry.y - inset, retry.width, retry.height + inset * 2,
-                '', `lookup:${row.noteId}`, true, (chrome, color) => {
+                '', `lookup:${row.noteId}`, true, 'neutral', (chrome, color) => {
                   const size = canvasPaintTokens.node.lookupNote.retryIconSize
                   paintButtonIcon(ctx, 'rotate-ccw', chrome.x + (chrome.width - size) / 2, chrome.y + (chrome.height - size) / 2, size, color)
                 })
@@ -6191,7 +6249,7 @@ export class CanvasRenderer {
           {
             const paint = this.buttonPaint[sceneNode.id]?.[row.buttonId]
             paintButton(node.x + row.inset, rowY, row.width ?? l.width - row.inset * 2, row.height, row.label, `button:${row.buttonId}`,
-              row.enabled !== false && paint?.kind !== 'off',
+              row.enabled !== false && paint?.kind !== 'off', 'neutral',
               (chrome, color) => this.drawButtonContent(ctx, chrome, rowY + row.height / 2, row, paint, color))
           }
         } else if (row.kind === 'fallback') {
@@ -6326,7 +6384,8 @@ export class CanvasRenderer {
       ? previewFoldedOf(node) ? 'folded' : 'open' : undefined
     const smallFont = `${Math.max(canvasPaintTokens.type.smallMinSize, t.fontSize - canvasPaintTokens.type.smallReduction)}px ${t.fontFamily}`
     const regionRadius = Math.max(canvasPaintTokens.preview.minRadius, t.cornerRadius - canvasPaintTokens.preview.radiusInset)
-    const emptyMediaLabel = this.scenePending ? 'loading...' : 'no picture yet'
+    const pending = this.pendingCaptions.has(sceneNode.id)
+    const emptyMediaLabel = pending ? 'loading...' : 'no picture yet'
     const regionAlpha = ctx.globalAlpha
     ctx.save()
     ctx.globalAlpha *= fold?.regionOpacity.get('surface') ?? 1
@@ -6341,7 +6400,7 @@ export class CanvasRenderer {
         ? undefined : splitPreviewRect(rect, t.previewCaptionHeight, preview.savedCaptionHeight)
       const folded = l.preview.folded === true
       const rowText = CanvasRenderer.valueRowText(preview, l, this.canvas, t)
-      const statusLabel = (this.scenePending && preview.statusMessage === 'nothing yet' ? 'loading...' : preview.statusMessage) ?? (preview.status === undefined
+      const statusLabel = (pending && preview.statusMessage === 'nothing yet' ? 'loading...' : preview.statusMessage) ?? (preview.status === undefined
         ? node.audioPreview === true ? 'no sound yet' : emptyMediaLabel
         : preview.status === 'failed' ? 'failed'
           : preview.status === 'unavailable' ? 'unavailable' : 'loading...')
@@ -6380,7 +6439,6 @@ export class CanvasRenderer {
             ? animationFrameAt(preview.animation, this.animationTimeMs)
             : undefined
           ctx.save()
-          if (preview.dimmed === true) ctx.globalAlpha *= canvasPaintTokens.widget.inactiveOpacity
           this.paintPreviewPicture(ctx, animated ?? preview.image, containRect(mediaRect, preview),
             node.frame === undefined && fold === undefined ? sceneNode : undefined)
           ctx.restore()

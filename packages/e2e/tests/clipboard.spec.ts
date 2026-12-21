@@ -85,6 +85,39 @@ test('keyboard copy/paste preserves topology and selection and undoes atomically
   await expect.poll(() => graphCounts(page)).toEqual({ nodes: 3, links: 2, reroutes: 1 })
 })
 
+test('paste restores the copied definition after undo frees its id for another placement', async ({ page }) => {
+  const place = async (name: string) => {
+    const id = await page.evaluate(async (name) => {
+      const app = window.__dinksterTest!.app
+      const tab = app.activeTab()!
+      const inner = { id: 'text', type: 'ClipboardText', values: { text: name } }
+      const definition = { id: 'g1', name: 'Same title', nodes: { text: inner }, links: {}, nets: {}, reroutes: {}, nextOrdinal: 0, boundary: { body: [] } }
+      const result = await app.dispatchTo(tab, { command: 'batch', params: { invocations: [
+        { command: 'subgraph.import', params: { graphs: { g1: definition } } },
+        { command: 'node.add', params: { graphId: 'g0', type: '#g1', position: { x: 850, y: 150 } } },
+      ] } })
+      if (!result.ok) throw new Error(JSON.stringify(result.diagnostics))
+      return Object.values(tab.store.doc.graphs.g0!.nodes).find(node => node.type === '#g1')!.id
+    }, name)
+    await page.waitForFunction(id => window.__dinksterTest!.renderer!.getScene().nodes.some(node => node.id === id), id)
+    return id
+  }
+  const first = await place('First')
+  await page.evaluate(id => window.__dinksterTest!.controller!.setSelection([id]), first)
+  await page.keyboard.press('Control+c')
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toContain('First')
+  await page.keyboard.press('Control+z')
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g1)).toBeUndefined()
+  await place('Second')
+  await page.mouse.move(850, 460)
+  await page.keyboard.press('Control+v')
+  await expect.poll(() => page.evaluate(() => {
+    const { graphs } = window.__dinksterTest!.app.activeTab()!.store.doc
+    return Object.values(graphs.g0!.nodes).filter(node => node.type.startsWith('#'))
+      .map(node => graphs[node.type.slice(1)]!.nodes.text!.values.text).sort()
+  })).toEqual(['First', 'Second'])
+})
+
 test('copying inside an open frame preserves its local topology on the parent canvas', async ({ page }, testInfo) => {
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await page.evaluate(() => window.__dinksterTest!.app.registerSchemas([{
@@ -284,6 +317,8 @@ test('copy and paste combine drawn surfaces without duplicate shared nodes or wa
       const ids = [...window.__dinksterTest!.controller!.getSelection()]
       return {
         nodes: ids.map((id) => ({ data: doc.graphs.g0!.nodes[id]!, view: doc.view.graphs.g0!.nodes[id]! })),
+        frameBodies: ids.map(id => doc.graphs.g0!.nodes[id]!.type).filter(type => type.startsWith('#'))
+          .map(type => doc.graphs[type.slice(1)]!.nodes),
         links: Object.entries(doc.graphs.g0!.links).filter(([id]) => id !== 'l0' && id !== 'wall').map(([, link]) => link),
         bends: Object.entries(doc.view.graphs.g0!.reroutes ?? {}).map(([id, view]) => ({ id, ...view })),
         groups: Object.values(doc.view.graphs.g0!.groups ?? {}),
@@ -301,8 +336,11 @@ test('copy and paste combine drawn surfaces without duplicate shared nodes or wa
     const nodeRef = (label: string) => ({ node: pasted.nodes.find((item) => item.data.values.label === label)!.data.id, port: 'value' })
     const expectedLinks = []
     if (index === 0) expectedLinks.push({ from: nodeRef('outside'), to: nodeRef('outside preview') })
-    if (selected.frames > 0) expectedLinks.push({ from: nodeRef('outside'),
-      to: { node: pasted.nodes.find((item) => item.data.type === '#body')!.data.id, port: 'wall' } })
+    if (selected.frames > 0) {
+      expect(pasted.frameBodies).toEqual([before.graphs.body!.nodes])
+      expectedLinks.push({ from: nodeRef('outside'),
+        to: { node: pasted.nodes.find((item) => item.data.type.startsWith('#'))!.data.id, port: 'wall' } })
+    }
     if (index === 2) {
       const root = positions.find((item) => item.graph === 'g0' && item.id === 'n0')!
       const outside = pasted.nodes.find((item) => item.data.values.label === 'outside')!
@@ -487,7 +525,9 @@ test('copying expanded frames keeps their groups and converting groups preserves
   ]) {
     await expect.poll(() => page.evaluate(({ nodeId, title }) => {
       const scene = window.__dinksterTest!.renderer!.getScene()
-      return scene.nodes.some((node) => node.id === nodeId || node.source?.nodeId === nodeId)
+      // The extracted frame also contains inner. Wait for undo to restore its original path.
+      return scene.nodes.some((node) => node.id === nodeId ||
+        (node.source?.instancePath[0] === 'outer' && node.source.nodeId === nodeId))
         && scene.groups.some((group) => group.title === title)
     }, { nodeId, title })).toBe(true)
     await page.evaluate(({ nodeId, title }) => {
@@ -820,11 +860,8 @@ test('subgraph copy across tabs carries nested definitions and undoes atomically
   await page.mouse.dblclick(point.x, point.y)
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.graphStack.get().at(-1))).toBe(pasted.outerId)
 
-  const nestedId = await page.evaluate(() => {
-    window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
-    return window.__dinksterTest!.renderer!.getScene().nodes[0]!.id
-  })
-  const nestedPoint = await subgraphMarkPoint(page, nestedId)
+  await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 }))
+  const nestedPoint = await subgraphMarkPoint(page, 'nested')
   await page.mouse.dblclick(nestedPoint.x, nestedPoint.y)
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.graphStack.get().at(-1))).toBe(pasted.innerId)
   if (proofDir) await page.screenshot({ path: join(proofDir, 'cross-tab-nested-definition.png'), animations: 'disabled', fullPage: true })

@@ -76,6 +76,7 @@ jobs:
           clean: true
           persist-credentials: false
           repository: Kosinkadink/Dinkster
+          fetch-depth: 0
           ref: ${{ env.DINKSTER_REF }}
           path: .ci/Dinkster
       - uses: astral-sh/setup-uv@v5
@@ -124,6 +125,7 @@ jobs:
           clean: true
           persist-credentials: false
           repository: Kosinkadink/Dinkster
+          fetch-depth: 0
           ref: ${{ env.DINKSTER_REF }}
           path: .ci/Dinkster
 
@@ -205,6 +207,7 @@ jobs:
           clean: true
           persist-credentials: false
           repository: Kosinkadink/Dinkster
+          fetch-depth: 0
           ref: ${{ env.DINKSTER_REF }}
           path: .ci/Dinkster
 
@@ -252,6 +255,14 @@ jobs:
           DINKSTER_E2E_DINKSTER_ROOT: ${{ github.workspace }}/.ci/Dinkster
           DINKSTER_E2E_PORT: "15420"
           DINKSTER_E2E_NATIVE_PORT: "15421"
+      - name: Identify unlisted failures without masking browser results
+        if: ${{ !cancelled() && steps.browser.conclusion != 'skipped' }}
+        run: |
+          reports=(.ci/browser-results.json)
+          if [[ '${{ matrix.name }}' == 'backend serial 1/2' ]]; then
+            reports+=(.ci/extension-contract-results.json)
+          fi
+          node scripts/full-failures.mjs "${reports[@]}"
       - name: Retain browser test timings
         if: always()
         uses: actions/upload-artifact@v4

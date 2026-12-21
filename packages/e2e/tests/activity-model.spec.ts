@@ -58,8 +58,8 @@ async function installFixture(page: Page): Promise<void> {
   })
 }
 
-async function seedExecutions(page: Page): Promise<void> {
-  await page.evaluate(async () => {
+async function seedExecutions(page: Page, withProgress = false): Promise<void> {
+  await page.evaluate(async (withProgress) => {
     const app = window.__dinksterTest!.app
     const document = {
       format: 'dinkster-workflow', formatVersion: 1,
@@ -74,7 +74,7 @@ async function seedExecutions(page: Page): Promise<void> {
       snapshot: tab.store.doc,
       scope: { kind: 'partial' },
       partialTargets: ['target-a', 'target-b'],
-      prompt: {},
+      prompt: withProgress ? Object.fromEntries(['loader', 'sampler', 'preview'].map((id) => [id, { class_type: id, inputs: {} }])) : {},
       provenance: { toSource: {}, toRuntime: {} },
       schemaHash: 'activity-proof',
     }
@@ -117,7 +117,7 @@ async function seedExecutions(page: Page): Promise<void> {
       execution: ref('external-incomplete-' + 'e'.repeat(64)),
       timestamp: Date.now() + 7,
     } as never)
-  })
+  }, withProgress)
 }
 
 async function capture(page: Page, name: string): Promise<void> {
@@ -128,6 +128,147 @@ async function capture(page: Page, name: string): Promise<void> {
   await expect(page.getByTestId('app-tooltip')).toBeHidden()
   await page.screenshot({ path: join(proofDir, `${name}.png`), animations: 'disabled', fullPage: true })
 }
+
+test('run summaries toggle across live states and stored history without activating independent actions', async ({ page }) => {
+  await installFixture(page)
+  const output = { images: { typeId: 'list<ASSET>', elements: [
+    { typeId: 'ASSET', fingerprint: digest('a'), meta: { digest: digest('a'), name: 'output.png', mediaType: 'image/png' } },
+  ] } }
+  await page.route('**/api/assets/**', (route) => route.fulfill({ contentType: 'image/png',
+    body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aX1cAAAAASUVORK5CYII=', 'base64'),
+  }))
+  await page.route('/api/history*', (route) => route.fulfill({ json: { records: [records[16]] } }))
+  await page.route(/\/api\/(?:history|jobs\/by-ref)\/[^/?]+/, (route) => route.fulfill({ json: {
+    ...records[16], outputs: { preview: output }, nodes: {},
+  } }))
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.goto('/')
+  await waitForWorkspaceReady(page)
+  await seedExecutions(page, true)
+  await page.evaluate((output) => {
+    const app = window.__dinksterTest!.app
+    const run = [...app.store.executions.get().values()].find((entry) => entry.ref.prompt === 'completed-fixture-prompt')!
+    ;(app as unknown as { pinExecutionOverlay(tabId: string, ref: unknown): boolean }).pinExecutionOverlay(app.activeTab()!.id, run.ref)
+    app.store.apply({ kind: 'nodeOutput', execution: run.ref, runtimeNodeId: 'preview', timestamp: Date.now(), output } as never)
+  }, output)
+  const panel = page.getByTestId('runs-panel')
+  const completed = panel.locator('[data-testid="execution-row"][data-status="completed"]').first()
+  // The automatically chosen finished run must also collapse on its first press.
+  await expect(completed.locator('.run-row-toggle')).toHaveAttribute('aria-expanded', 'true')
+  await completed.locator('.run-row-toggle').click()
+  await expect(completed.locator('.run-row-toggle')).toHaveAttribute('aria-expanded', 'false')
+
+  for (const status of ['queued', 'running', 'completed', 'error']) {
+    const row = panel.locator(`[data-testid="execution-row"][data-status="${status}"]${status === 'running' ? ':has(.run-row-bar)' : ''}`).first()
+    const toggle = row.locator('.run-row-toggle')
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    await capture(page, `summary-${status}-collapsed`)
+    if (proofDir) await row.screenshot({ path: join(proofDir, `card-${status}-collapsed.png`), animations: 'disabled' })
+    await toggle.hover()
+    expect(await toggle.evaluate((element) => getComputedStyle(element).backgroundColor)).toBe('rgba(0, 0, 0, 0)')
+    expect(await row.locator('.run-row-name').evaluate((element) => getComputedStyle(element).backgroundColor)).toBe('rgba(0, 0, 0, 0)')
+    const targets = [
+      status === 'queued' || status === 'running' ? '.run-row-mark' : '.run-row-thumbnail',
+      '.run-row-name',
+      ...(status === 'queued' ? ['.run-row-detail'] : ['.run-row-note']),
+      ...(status === 'running' ? ['.run-row-detail', '.run-row-bar'] : []),
+      '.run-row-summary',
+    ]
+    for (const selector of targets) {
+      const bounds = await row.locator(selector).boundingBox()
+      expect(bounds).not.toBeNull()
+      // Summary padding is deliberately outside the name, status and thumbnail.
+      const point = selector === '.run-row-summary'
+        ? { x: bounds!.x + 3, y: bounds!.y + 3 }
+        : { x: bounds!.x + bounds!.width / 2, y: bounds!.y + bounds!.height / 2 }
+      await page.mouse.click(point.x, point.y)
+      await expect(toggle).toHaveAttribute('aria-expanded', 'true')
+      await expect(row.locator(status === 'queued' || status === 'running' ? '.dinkster-disclosure' : '.run-row-menu button')).toBeVisible()
+      await page.mouse.click(point.x, point.y)
+      await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    }
+    await toggle.focus()
+    await page.keyboard.press('Enter')
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    await page.keyboard.press('Space')
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    await page.keyboard.press('Space')
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    expect(await toggle.evaluate((element) => element.matches(':focus-visible'))).toBe(true)
+    expect(await row.evaluate((element) => getComputedStyle(element).outlineStyle)).toBe('solid')
+    if (proofDir && status === 'queued') await page.screenshot({ path: join(proofDir, 'summary-keyboard-focus.png'), animations: 'disabled' })
+    if (status === 'queued' || status === 'running') {
+      await row.locator('summary').click()
+      await expect(row.getByTestId('chosen-run-details')).toBeVisible()
+    } else {
+      await row.getByRole('button', { name: /^More for / }).click()
+      await expect(toggle).toHaveAttribute('aria-expanded', 'true')
+      await page.getByRole('menuitem', { name: 'Details', exact: true }).click()
+      await expect(row.getByTestId('chosen-run-details')).toBeVisible()
+    }
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    if (status === 'completed') {
+      await row.locator('.output-thumbnail').click()
+      await expect(page.getByTestId('output-viewer')).toBeVisible()
+      await expect(toggle).toHaveAttribute('aria-expanded', 'true')
+      await page.keyboard.press('Escape')
+      await expect(page.getByTestId('output-viewer')).toHaveCount(0)
+    }
+    await capture(page, `summary-${status}-expanded`)
+    if (proofDir) await row.screenshot({ path: join(proofDir, `card-${status}-expanded.png`), animations: 'disabled' })
+    await toggle.click()
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+  }
+
+  const queued = panel.locator('[data-testid="execution-row"][data-status="queued"]')
+  await page.route('**/api/jobs/*/queued-fixture-prompt', (route) => route.fulfill({ json: {
+    jobId: 'queued-fixture-prompt', clientId: decodeURIComponent(new URL(route.request().url()).pathname.split('/').at(-2)!),
+    state: 'cancelled', outputs: {}, nodes: {},
+  } }))
+  await queued.getByTestId('cancel-execution').click()
+  const cancelled = panel.locator('[data-testid="execution-row"][data-status="cancelled"]')
+  await expect(cancelled).toHaveCount(1)
+  await expect(cancelled.locator('.run-row-toggle')).toHaveAttribute('aria-expanded', 'false')
+
+  // Opening the frozen view is independent even while this run is collapsed.
+  await completed.locator('.execution-open').click()
+  await expect(completed.locator('.run-row-toggle')).toHaveAttribute('aria-expanded', 'false')
+  await chooseRunScope(page, 'all')
+  const stored = panel.getByTestId('collection-entry').filter({ has: page.locator('[data-job^="job-16-"]') })
+  const toggle = stored.locator('.run-row-toggle')
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+  await capture(page, 'summary-stored-collapsed')
+  if (proofDir) await stored.screenshot({ path: join(proofDir, 'card-stored-collapsed.png'), animations: 'disabled' })
+  for (const selector of ['.run-row-thumbnail', '.run-row-name', '.run-row-note', '.run-row-summary']) {
+    const bounds = (await stored.locator(selector).boundingBox())!
+    const point = selector === '.run-row-summary'
+      ? { x: bounds.x + 3, y: bounds.y + 3 }
+      : { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 }
+    await page.mouse.click(point.x, point.y)
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    await page.mouse.click(point.x, point.y)
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+  }
+  await toggle.focus()
+  await page.keyboard.press('Enter')
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true')
+  await page.keyboard.press('Space')
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+  await page.keyboard.press('Space')
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true')
+  await stored.getByRole('button', { name: /^More for / }).click()
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true')
+  await page.getByRole('menuitem', { name: 'Details', exact: true }).click()
+  await stored.getByTestId('chosen-run-details').click()
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true')
+  await stored.locator('.output-thumbnail').click()
+  await expect(page.getByTestId('output-viewer')).toBeVisible()
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true')
+  await page.keyboard.press('Escape')
+  await expect(page.getByTestId('output-viewer')).toHaveCount(0)
+  await capture(page, 'summary-stored-expanded')
+  if (proofDir) await stored.screenshot({ path: join(proofDir, 'card-stored-expanded.png'), animations: 'disabled' })
+})
 
 test('Runs resolves live and stored agent attribution and discards names when access changes', async ({ page }) => {
   await installFixture(page)
@@ -179,7 +320,7 @@ test('Runs resolves live and stored agent attribution and discards names when ac
   await expect(details).toBeHidden()
   expect(reads).toBe(0)
   await page.evaluate(() => window.__dinksterTest!.app.dock.setOpen('right', true))
-  await completed.click()
+  await expect(completed.locator('.run-row-toggle')).toHaveAttribute('aria-expanded', 'true')
   expect(reads).toBe(0)
   await completed.getByRole('button', { name: /^More for / }).click()
   await page.getByRole('menuitem', { name: 'Details', exact: true }).click()

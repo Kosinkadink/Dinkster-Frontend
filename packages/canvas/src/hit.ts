@@ -7,6 +7,8 @@
 import type { TypeExpr } from '@dinkster/core'
 import type { LayoutLine, LayoutRow, MemberGrip, MemberRemoval, PinLayout } from './layout.js'
 import { canvasPaintTokens, defaultTokens, type CanvasDetailLevel } from './tokens.js'
+import { linkControlOffset, wireSegments, type WireStyle } from './wire-route.js'
+export { linkControlOffset } from './wire-route.js'
 import { noteLookupRetryRect, shapeChainRect } from './layout.js'
 import {
   boundaryFieldNode,
@@ -196,6 +198,7 @@ export type Hit =
   | { readonly kind: 'empty' }
 
 export interface HitOptions {
+  readonly wireStyle?: WireStyle
   /**
    * The reroute whose ghost sockets are currently revealed (hover state,
    * owned by the interaction controller). Only THAT junction's sockets are
@@ -585,7 +588,7 @@ export function hitTest(scene: Scene, wx: number, wy: number, opts?: HitOptions)
     }
   }
 
-  const link = hitTestLink(scene, wx, wy, contentDetail, linkHitRadius)
+  const link = hitTestLink(scene, wx, wy, contentDetail, linkHitRadius, opts?.wireStyle)
   if (link) {
     // Net delivery noodles advertise no midpoint handle (no dot is painted),
     // so their curve hits never carry the midpoint flag.
@@ -727,21 +730,12 @@ export function hitTestNetStub(scene: Scene, wx: number, wy: number): SceneNetSt
 }
 
 /**
- * Horizontal control-point offset of a link's cubic. The single source of
- * truth for link curve geometry: paint (renderer.drawLink), culling
- * (linkBounds), and hit testing all derive the same cubic control geometry
- * from it. (Hit testing then approximates that shared cubic with bounded
- * error; see distanceToLinkSquared.)
- */
-export function linkControlOffset(x1: number, x2: number): number {
-  return Math.max(canvasPaintTokens.link.minControlOffset, Math.abs(x2 - x1) * canvasPaintTokens.link.controlOffsetRatio)
-}
-
-/**
  * Conservative world-space bounds of a link's cubic: the control hull. The
  * control points sit at (x1+dx, y1) and (x2-dx, y2), so a long REVERSE link
  * (x2 < x1) bulges well past both endpoints horizontally; y stays within
  * [y1, y2] because the control ys equal the endpoint ys.
+ * The opt-in routes also stay inside this hull: their exits are shorter
+ * than the minimum cubic handle and their turns stay between endpoint ys.
  */
 export function linkBounds(
   x1: number,
@@ -929,6 +923,7 @@ export function hitTestLink(
   wy: number,
   midpointHandle = true,
   hitRadius = LINK_HIT_RADIUS,
+  wireStyle: WireStyle = 'curves',
 ): SceneLink | undefined {
   let best: SceneLink | undefined
   let bestDist = hitRadius
@@ -965,15 +960,19 @@ export function hitTestLink(
     ) {
       continue
     }
-    const dx = linkControlOffset(link.x1, link.x2)
-    const d = cubicDistance(
-      wx, wy,
-      link.x1, link.y1,
-      link.x1 + dx, link.y1,
-      link.x2 - dx, link.y2,
-      link.x2, link.y2,
-      bestDist,
-    )
+    let d: number
+    if (wireStyle === 'curves') {
+      const dx = linkControlOffset(link.x1, link.x2)
+      d = cubicDistance(wx, wy, link.x1, link.y1, link.x1 + dx, link.y1,
+        link.x2 - dx, link.y2, link.x2, link.y2, bestDist)
+    } else {
+      d = Infinity
+      for (const { from, to, controls } of wireSegments(link.x1, link.y1, link.x2, link.y2, wireStyle)) {
+        d = Math.min(d, controls === undefined
+          ? segmentDistance(wx, wy, ...from, ...to)
+          : cubicDistance(wx, wy, ...from, ...controls[0], ...controls[1], ...to, bestDist))
+      }
+    }
     if (d <= bestDist) {
       bestDist = d
       best = link

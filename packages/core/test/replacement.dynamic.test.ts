@@ -627,6 +627,81 @@ describe('wire-28 dynamic replacement targets', () => {
     })])
   })
 
+  it.each(['on', 'off', 'unknown'])('validates a stored %s switch choice before replacement', (selected) => {
+    const { schemas } = parseDinksterNodes({ dinkster: { version: 'test', schemaWire: 2 }, nodes: { 'fixture.switch': {
+      schemaVersion: 2, nodeType: 'fixture.switch', displayName: 'Switch', category: 'fixture',
+      body: [{ kind: 'choice', id: 'sampling', options: [
+        { key: 'on', rows: [] }, { key: 'off', rows: [] },
+      ] }],
+    } as DinksterWireSchema } })
+    const before = sourceDocument()
+    const planned = planReplacement({
+      ...before,
+      graphs: { ...before.graphs, g0: { ...before.graphs.g0!, nodes: { old: {
+        id: asNodeId('old'), type: 'fixture.switch', values: {}, dynamic: { sampling: { selected } },
+      } } } },
+    }, 'g0', 'old', { from: 'fixture.switch', cases: [{ to: 'fixture.dynamic-legacy' }] },
+    (type) => schemas.get(type) ?? resolve(type))
+
+    if (selected === 'unknown') {
+      expect(planned.plan).toBeUndefined()
+      expect(planned.diagnostics).toContainEqual(expect.objectContaining({ code: 'replace.source.invalid' }))
+    } else {
+      expect(planned.diagnostics.filter((diagnostic) => diagnostic.severity === 'error')).toEqual([])
+      expect(planned.plan?.to).toBe('fixture.dynamic-legacy')
+    }
+  })
+
+  it.each(['literal', 'default', 'linked'])('keeps an explicitly copied dormant field and controller (%s)', (mode) => {
+    const { schemas } = parseDinksterNodes({ dinkster: { version: 'test', schemaWire: 2 }, nodes: { 'fixture.future': {
+      schemaVersion: 2, nodeType: 'fixture.future', displayName: 'Future', category: 'fixture',
+      body: [{ kind: 'choice', id: 'sampling', options: [
+        { key: 'on', rows: [{ kind: 'input', id: 'seed', type: concrete('INT'), default: 0, afterRun: 'fixed' }] },
+        { key: 'off', rows: [] },
+      ] }],
+    } as DinksterWireSchema } })
+    const migration: ReplacementRule = { from: 'fixture.old', cases: [{
+      to: 'fixture.future', slotVariants: { sampling: 'off' },
+      inputs: { 'sampling.seed': { kind: 'copy', input: 'sampling.seed' } },
+    }] }
+    const before: WorkflowDocument = { ...sourceDocument(), graphs: { g0: graph({ id: 'g0', nodes: {
+      old: { id: asNodeId('old'), type: 'fixture.old', values: mode === 'default' ? {} : { 'sampling.seed': 4294967319 },
+        controllers: { 'sampling.seed': 'increment' }, dynamic: { sampling: { selected: 'off' } } },
+      source: { id: asNodeId('source'), type: 'fixture.integer-source', values: {} },
+    }, links: mode === 'linked' ? {
+      seed: { id: asLinkId('seed'), from: port('source', 'out'), to: port('old', 'sampling.seed') },
+    } : {} }) } }
+    const resolveSchema = (type: string) => schemas.get(type) ?? resolve(type)
+    const planned = planReplacement(before, 'g0', 'old', migration, resolveSchema)
+    expect(planned.plan, JSON.stringify(planned.diagnostics)).toBeDefined()
+    const store = new DocumentStore(before, coreCommandRegistry(), 200, undefined,
+      () => ({ kind: 'initial', schemaResolverFor: () => resolveSchema }))
+    expect(store.dispatch({ command: 'node.replace', params: { plan: planned.plan! } as unknown as Json }).ok).toBe(true)
+    const updated = store.doc.graphs.g0!.nodes.old!
+    expect(updated.type).toBe('fixture.future')
+    expect(updated.values['sampling.seed']).toBe(mode === 'default' ? undefined : 4294967319)
+    expect(updated.controllers?.['sampling.seed']).toBe('increment')
+    expect(updated.dynamic?.sampling?.selected).toBe('off')
+    expect(store.doc.graphs.g0!.links).toEqual(before.graphs.g0!.links)
+    expect(loadDocument(JSON.parse(JSON.stringify(store.doc))).document?.graphs).toEqual(store.doc.graphs)
+    expect(store.undo()).toBe(true)
+    expect(store.doc.graphs.g0!.nodes.old).toEqual(before.graphs.g0!.nodes.old)
+    for (const mapping of [
+      { kind: 'value', input: 'sampling.seed' },
+      { kind: 'link', input: 'sampling.seed' },
+      { kind: 'constant', value: 13 },
+    ] as const) {
+      const rejected: ReplacementRule = { ...migration, cases: [{ ...migration.cases[0]!,
+        inputs: { 'sampling.seed': mapping },
+      }] }
+      expect(planReplacement(before, 'g0', 'old', rejected, resolveSchema).plan).toBeUndefined()
+    }
+    const unknown: ReplacementRule = { ...migration, cases: [{ ...migration.cases[0]!,
+      inputs: { 'sampling.missing': { kind: 'copy', input: 'sampling.seed' } },
+    }] }
+    expect(planReplacement(before, 'g0', 'old', unknown, resolveSchema).plan).toBeUndefined()
+  })
+
   it('does not copy a controller onto an ordinary widget without a controller slot', () => {
     const legacy = resolve('fixture.dynamic-legacy')!
     const before = sourceDocument()

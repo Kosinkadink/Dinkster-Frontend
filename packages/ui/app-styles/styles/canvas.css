@@ -1,3 +1,29 @@
+.model-profile-suggestion {
+  position: absolute;
+  z-index: 4;
+  display: grid;
+  gap: var(--dinkster-space-4);
+  box-sizing: border-box;
+  width: max-content;
+  min-width: max-content;
+  margin-top: var(--dinkster-space-4);
+  padding: var(--dinkster-space-4);
+  border: var(--dinkster-border-width) solid var(--dinkster-border-subtle);
+  border-radius: var(--dinkster-radius-card);
+  color: var(--dinkster-text-primary);
+  background: var(--dinkster-surface-panel);
+  font-size: var(--dinkster-type-metadata-size);
+}
+.model-profile-heading, .model-profile-field {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--dinkster-space-8);
+}
+.model-profile-field {
+  padding: var(--dinkster-space-4) var(--dinkster-space-8);
+}
+
 .node-media-overlay {
   position: fixed;
   z-index: 3;
@@ -517,7 +543,6 @@
 
 /* The comparison's divider is dragged across its picture once both images are there. */
 .node-image-compare[data-images='2'] {
-  background: repeating-conic-gradient(var(--dinkster-checker-light) 0% 25%, var(--dinkster-checker-dark) 0% 50%) 0 0 / var(--dinkster-space-16) var(--dinkster-space-16);
   cursor: ew-resize;
   touch-action: none;
 }

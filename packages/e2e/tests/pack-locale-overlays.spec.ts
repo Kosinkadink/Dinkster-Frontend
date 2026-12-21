@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { expect, test, type Page } from '../visual.js'
 import { evidencePath } from './evidence-output.js'
 import { mockProjectPacks, openRailPanel, waitForWorkspaceReady } from './fixtures.js'
@@ -67,6 +68,25 @@ async function openPalette(page: Page): Promise<void> {
 
 test('wire 44 pack presentation updates live with exact fallback and no schema refetch', async ({ page }) => {
   await mockProjectPacks(page, ['proof'])
+  const directoryBody = JSON.stringify({ packName: 'dinkster-image', version: '1.0.0', schemas: [{
+    nodeType: 'dinkster.image.painter', schemaVersion: 1, schemaWireVersion: 2, schemaSignature: 'painter',
+    schema: { displayName: 'Painter', category: 'image', body: [
+      { kind: 'output', id: 'image', type: { kind: 'concrete', types: ['IMAGE'] } },
+    ] },
+  }] })
+  let releaseDirectory!: () => void
+  const directoryHeld = new Promise<void>((resolve) => { releaseDirectory = resolve })
+  await page.route('https://registry.dinkster.org/static/schemas/index.json', async (route) => {
+    await directoryHeld
+    await route.fulfill({ headers: { 'Access-Control-Allow-Origin': '*' }, json: { schemaVersion: 1, items: [{
+      name: 'dinkster-image', publisher: 'dinkster', version: '1.0.0', displayName: 'Dinkster Image',
+      platforms: ['linux'], url: 'packs/dinkster-image/1.0.0/schemas.json',
+      digest: `sha256:${createHash('sha256').update(directoryBody).digest('hex')}`,
+    }] } })
+  })
+  await page.route('https://registry.dinkster.org/static/packs/dinkster-image/1.0.0/schemas.json', (route) => route.fulfill({
+    headers: { 'Access-Control-Allow-Origin': '*' }, contentType: 'application/json', body: directoryBody,
+  }))
   let nodeRequests = 0
   let englishCatalogAvailable = true
   const localeRequests: string[] = []
@@ -128,6 +148,10 @@ test('wire 44 pack presentation updates live with exact fallback and no schema r
   const result = page.locator('[data-key="entry:proof.localized"]')
   await expect(result).toContainText('Localized Paint')
   await result.hover()
+  // A later, higher-ranked catalog result must not take the hovered row's preview.
+  releaseDirectory()
+  await expect(page.locator('[data-key="entry:dinkster.image.painter"]')).toBeVisible()
+  await expect(result).toHaveAttribute('aria-selected', 'true')
   const preview = page.getByTestId('search-preview')
   await expect(preview).toContainText('English fallback description from the pack catalog.')
   const drawing = preview.getByTestId('search-node-preview')

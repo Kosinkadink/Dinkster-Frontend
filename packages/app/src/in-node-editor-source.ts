@@ -4,18 +4,18 @@ import {
   occurrencesForView,
   occurrenceWalker,
   type CompanionSource,
-  type CompileResult,
   type Json,
   type OccurrencePlace,
 } from "@dinkster/core";
-import type { DinksterValuesClient, ValueQuery } from "@dinkster/client";
+import type { DinksterValuesClient, ValuePeekResult, ValueQuery } from "@dinkster/client";
 import { isCurveValue } from "@dinkster/widgets";
 import { viewInstancePath, type AppState, type Tab } from "./app-state.js";
 import { inspectMediaMetadata } from "./media-metadata.js";
-import { liveExactnessFor } from "./companion-display.js";
+import { liveExactnessFor, type LiveRecipeResult } from "./companion-display.js";
 import { editableRegions } from "./edited-regions.js";
 import type { MediaPictureSource } from "./InNodeMediaSpaces.js";
-import { coversVideoTimeline, videoTiming } from "./video-preview.js";
+import { coversVideoTimeline, videoTiming, type VideoInspection } from "./video-preview.js";
+import { sameExecutionDocument } from "./workflow-view-worker.js";
 
 /** An editor's input on one node, in the occurrence of its graph the node is drawn in. */
 export type EditorInputAddress = OccurrencePlace & {
@@ -40,20 +40,17 @@ export function producerValue(
   source: Extract<CompanionSource, { kind: "producer" }>,
   at: OccurrencePlace,
   signal?: AbortSignal,
-  compare: () => CompileResult | undefined = () => app.compilePreviews.compileTabCached(tab),
+  compare: () => LiveRecipeResult | undefined = () => app.compilePreviews.compileTabCached(tab),
 ): ProducerValue | undefined {
   const backend = app.backendForTab(tab);
   const execution = app.executionForTab(tab);
-  const compiled = compare();
   const path = viewInstancePath(tab);
   if (
     backend.protocol !== "dinkster" ||
     execution?.status !== "completed" ||
     !execution.artifact ||
-    !compiled?.ok ||
     !path ||
     execution.ref.connection !== backend.id ||
-    compiled.artifact.connection !== backend.id ||
     execution.artifact.snapshot.lineage !== tab.store.doc.lineage
   )
     return undefined;
@@ -67,17 +64,21 @@ export function producerValue(
       toSource: execution.artifact.provenance.toSource,
     }).own.get(asNodeId(source.node)) ?? [];
   const runtimeId = ids.length === 1 ? ids[0] : undefined;
+  // A partial run cannot supply facts for a producer outside its closure.
+  if (!runtimeId) return undefined;
+  const compiled = compare();
   if (
-    !runtimeId ||
+    !compiled?.ok ||
+    compiled.artifact.connection !== backend.id ||
     liveExactnessFor(compiled.artifact, execution.artifact)?.(runtimeId) !==
       true
   )
     return undefined;
   const values = backend.connection.values();
-  const revision = tab.store.revision;
+  const document = tab.store.doc;
   const current = () =>
     signal?.aborted !== true &&
-    tab.store.revision === revision &&
+    sameExecutionDocument(tab.store.doc, document) &&
     app.backendForTab(tab).connection === backend.connection &&
     backend.connection.values() === values &&
     app.executionForTab(tab)?.key === execution.key &&
@@ -109,7 +110,7 @@ export function editorInputSource(
   tab: Tab,
   at: EditorInputAddress,
   signal?: AbortSignal,
-  compare: () => CompileResult | undefined = () => app.compilePreviews.compileTabCached(tab),
+  compare: () => LiveRecipeResult | undefined = () => app.compilePreviews.compileTabCached(tab),
 ):
   | { readonly kind: "literal"; readonly value: Json }
   | ({ readonly kind: "producer" } & ProducerValue)
@@ -217,6 +218,47 @@ export async function readEditorRegions(
   });
 }
 
+/** Decoded frame selectors do not require a browser-playable MP4. */
+export function editorVideoInspection(
+  { values, query, current }: ProducerValue,
+  peek: Extract<ValuePeekResult, { available: true }>,
+): VideoInspection {
+  const frameInfo = peek.renditions.find(
+    (entry) => entry.kind === "frame" && entry.parameters?.includes("frame") && entry.mime === "image/png",
+  );
+  return {
+    ...videoTiming(peek.descriptor.meta),
+    index: 0,
+    count: 1,
+    canSelectFrame: frameInfo !== undefined,
+    request: async (kind, options) => {
+      if (!current() || kind !== "frame" || frameInfo === undefined)
+        return {
+          available: false as const,
+          status: 406,
+          reason: "unadvertised-rendition",
+          error: "Incoming frame is unavailable",
+        };
+      const result = await values.rendition(query, "frame", {
+        ...options,
+        descriptor: peek.descriptor,
+        ...(frameInfo.version === undefined ? {} : { rendererVersion: frameInfo.version }),
+      });
+      if (!current() || (result.available && result.fingerprint !== peek.descriptor.fingerprint))
+        return {
+          available: false as const,
+          status: 409,
+          reason: "stale-value",
+          error: "Incoming frame is out of date",
+        };
+      return result;
+    },
+    select: async () => {
+      throw new Error("An editor has one incoming video");
+    },
+  };
+}
+
 /** A matching run's incoming pixels, not the editor node's cropped result. */
 export async function openEditorPicture(
   app: AppState,
@@ -240,13 +282,7 @@ export async function openEditorPicture(
   )
     return undefined;
   const video = peek.descriptor.typeId === "VIDEO";
-  const facts = video ? videoTiming(peek.descriptor.meta) : undefined;
-  const frameInfo = peek.renditions.find(
-    (entry) =>
-      entry.kind === "frame" &&
-      entry.parameters?.includes("frame") &&
-      entry.mime === "image/png",
-  );
+  const facts = video ? editorVideoInspection(source, peek) : undefined;
   const playable = peek.renditions.find(
     (entry) => entry.kind === "preview" && entry.mime === "video/mp4",
   );
@@ -297,43 +333,7 @@ export async function openEditorPicture(
           sourceFps: fps,
           duration,
           count: facts.frameCount,
-          inspection: {
-            ...facts,
-            index: 0,
-            count: 1,
-            canSelectFrame: frameInfo !== undefined,
-            request: async (kind, options) => {
-              if (!current() || kind !== "frame" || frameInfo === undefined)
-                return {
-                  available: false as const,
-                  status: 406,
-                  reason: "unadvertised-rendition",
-                  error: "Incoming frame is unavailable",
-                };
-              const result = await values.rendition(query, "frame", {
-                ...options,
-                descriptor: peek.descriptor,
-                ...(frameInfo.version === undefined
-                  ? {}
-                  : { rendererVersion: frameInfo.version }),
-              });
-              if (
-                !current() ||
-                (result.available &&
-                  result.fingerprint !== peek.descriptor.fingerprint)
-              )
-                return {
-                  available: false as const,
-                  status: 409,
-                  reason: "stale-value",
-                  error: "Incoming frame is out of date",
-                };
-              return result;
-            },
-            select: async () => {
-              throw new Error("An editor has one incoming video");
-            },
-          },
+          inspection: facts,
           media: {
             width,
             height,

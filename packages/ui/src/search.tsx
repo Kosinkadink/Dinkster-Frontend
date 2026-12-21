@@ -460,9 +460,7 @@ export function ProductSearch(props: {
         data-modified={row.modified}
         data-full-width={row.fullWidth}
         onPointerDown={(event) => event.preventDefault()}
-        onPointerMove={() => {
-          if (!selected()) props.onCurrent(row.key)
-        }}
+        onPointerMove={() => props.onCurrent(row.key)}
         onClick={() => props.onActivate(row.key)}
       >
         <Show when={row.icon} fallback={<span class="dinkster-search-row-icon" />}>

@@ -3,7 +3,7 @@ import { setImmediate } from 'node:timers/promises'
 import { describe, expect, it } from 'vitest'
 import {
   applyOpsToDocument, asConnectionId, coreCommandRegistry, countWork, countWorkUntilDone, DocumentStore, ElaborationMemory, importLitegraph, loadDocument, parseDinksterNodes,
-  syntheticWorkflow, typeAcceptanceFromDinksterWire,
+  builtInWidgetLooks, syntheticWorkflow, typeAcceptanceFromDinksterWire, type WidgetSpec,
   type CommandInvocation, type DinksterNodesPayload, type JsonObject, type NodeSchema, type WorkCounts, type WorkflowDocument,
 } from '@dinkster/core'
 import { scanWorkflowProblems, type ProblemScanKeep } from '../src/workflow-problem-scan.js'
@@ -708,6 +708,35 @@ function createInProcessWorkflowPool() {
   }
   return { pool, sentDeclarationsByLineage, serveAllOpenQuestions, dispose, displayedScenes, companions, liveCompiles, fileRequests }
 }
+
+it('updates video Auto fields when file facts arrive after the first picture', async () => {
+  const harness = createInProcessWorkflowPool()
+  const file = { digest: `blake3:${'a'.repeat(64)}`, name: 'clip.mp4', size: 42, mediaType: 'video/mp4', virtualPath: '' }
+  const document = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'cold-video', root: 'g0',
+    graphs: { g0: { id: 'g0', name: 'root', nextOrdinal: 3, nets: {}, reroutes: {}, links: {
+      wire: { id: 'wire', from: { node: 'clip', port: 'video' }, to: { node: 'frames', port: 'video' } },
+    }, nodes: {
+      clip: { id: 'clip', type: 'dinkster.video.load_video', values: { file } },
+      frames: { id: 'frames', type: 'dinkster.video.get_video_frames', values: {} },
+    } } }, view: { graphs: {} },
+  }).document!
+  const base = { document, schemas: usedSchemasForMap(document, schemas), typeDisplayNames: undefined, typeAcceptance, locale: 'en-US' }
+  try {
+    // Reopening starts cold. A reconnect can retire a read and supply a new answer.
+    for (const [lookupGeneration, frames, fps] of [[0, 0, 0], [1, 60, 30], [2, 0, 0], [3, 48, 24]] as const) {
+      const show = () => harness.displayedScenes.snapshot('displayed', { ...base, seedControllerEnabled: true, schemasPending: false,
+        live: true, onlyCurrent: true, widgetMeasureKey: 'test', lookupGeneration, current: { path: [], graphId: document.root, presentation: {} } }, String(lookupGeneration),
+        query => query.method === 'representations' ? builtInWidgetLooks(query.args[0] as WidgetSpec)
+          : query.method === 'file' && frames ? { width: 640, height: 480, frames, fps } : undefined)
+      await show().completion
+      const node = show().result![0]!.scene.nodes.find(node => node.id === 'frames')!
+      const values = node.layout.rows.flatMap(row => row.kind === 'widget' && (row.inputId === 'frame_count' || row.inputId === 'fps') ? [row.automatic?.value] : [])
+      expect(values).toEqual([frames, fps])
+    }
+  } finally {
+    harness.dispose()
+  }
+})
 
 it('answers an edited video in one companion pass without lending display permissions to a compile', async () => {
   const harness = createInProcessWorkflowPool()

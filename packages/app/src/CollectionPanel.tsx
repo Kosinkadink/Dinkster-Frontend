@@ -130,7 +130,7 @@ export function CollectionPanel(props: {
   readonly populatedTitle?: string
   /** Replace row contents while retaining selection, paging, keyboard navigation and guarded actions. */
   readonly entryContent?: (entry: () => CollectionEntry, selected: () => boolean,
-    scope: { readonly sourceId: () => string; readonly folder: () => string; readonly mode: () => CollectionViewMode }) => JSX.Element
+    scope: { readonly sourceId: () => string; readonly folder: () => string; readonly mode: () => CollectionViewMode; readonly activate: () => void }) => JSX.Element
   /**
    * localStorage key persisting the grid/list mode. Scope is the host's
    * decision: a shared key makes the same surface feel the same across
@@ -189,9 +189,7 @@ export function CollectionPanel(props: {
    * Receives a live selected-entry accessor so the rail keeps its layout
    * while its selection changes.
    */
-  readonly detailRail?: (entry: () => CollectionEntry | undefined, placement: 'inline' | 'rail') => JSX.Element
-  /** Inline in name view, below the grid in picture view; other hosts keep a rail. */
-  readonly detailPlacement?: 'rail' | 'inline'
+  readonly detailRail?: (entry: () => CollectionEntry | undefined) => JSX.Element
   /** Keep toolbar search/view/actions mounted when the first load fails. */
   readonly keepControlsOnError?: boolean
   /** Show the loading state immediately without waiting for the debounce delay. */
@@ -440,6 +438,8 @@ export function CollectionPanel(props: {
   let loadedScope = ''
   let loadedOwner: object | undefined
   let controller: AbortController | undefined
+  let readingScope: { owner: object; key: string } | undefined
+  let refreshPending = false
   // One-shot: armed until a fresh page in the navigated folder contains
   // the initial row. A non-recursive root page cannot contain a nested
   // current asset, so folder navigation must not disarm it prematurely.
@@ -457,15 +457,11 @@ export function CollectionPanel(props: {
   const runPage = (append: boolean, delay = 0): void => {
     const src = source()
     if (!src) return
-    const gen = ++generation
-    controller?.abort()
-    controller = new AbortController()
     const cur = append ? cursor() : undefined
     const req = {
       query: query().trim(),
       limit: props.pageSize ?? PAGE_SIZE,
       filters: { ...filters(), ...props.hostFilters },
-      signal: controller.signal,
       ...(props.recursive !== undefined ? { recursive: props.recursive } : {}),
       ...(props.sort !== undefined ? { sort: props.sort } : {}),
       ...(src.folders === true && folder() !== '' ? { folder: folder() } : {}),
@@ -473,6 +469,16 @@ export function CollectionPanel(props: {
     }
     const identity = src.readIdentity?.() ?? { owner: src, key: '' }
     const scope = JSON.stringify(['collection', identity.key, src.id, req.query, Object.entries(req.filters).sort(), req.folder, req.recursive, req.sort, req.limit])
+    if (!append && readingScope?.owner === identity.owner && readingScope.key === scope) {
+      refreshPending = true
+      return
+    }
+    const gen = ++generation
+    controller?.abort()
+    controller = new AbortController()
+    const controllerSignal = controller.signal
+    readingScope = { owner: identity.owner, key: scope }
+    refreshPending = false
     const changed = scope !== loadedScope || identity.owner !== loadedOwner
     const previous = append ? untrack(items) : []
     let retainedItems: readonly CollectionEntry[] = []
@@ -487,11 +493,11 @@ export function CollectionPanel(props: {
     if (!append) setPageOwner(undefined)
     const reading = pageLoad.load(async () => {
       if (src.ready !== undefined) await src.ready
-      req.signal.throwIfAborted()
+      controllerSignal.throwIfAborted()
       return requestWithDeadline(async (signal) => {
-        const request = { ...req, signal: AbortSignal.any([req.signal, signal]),
+        const request = { ...req, signal: AbortSignal.any([controllerSignal, signal]),
           onPage: (page: CollectionPage) => queueMicrotask(() => {
-            if (gen !== generation || request.signal?.aborted || loadedScope !== scope || loadedOwner !== identity.owner) return
+            if (gen !== generation || refreshPending || request.signal?.aborted || loadedScope !== scope || loadedOwner !== identity.owner) return
             batch(() => {
               setItems([...new Map([...retainedItems, ...page.items].map((entry) => [entry.id, entry])).values()])
               setTotal(undefined)
@@ -527,6 +533,10 @@ export function CollectionPanel(props: {
     retainedItems = untrack(items)
     void reading.then(() => {
         if (gen !== generation) return // a newer query/source superseded us
+        // Finish an unsettled read instead of restarting it for every event.
+        // Its answer is not current when another refresh arrived meanwhile.
+        readingScope = undefined
+        if (refreshPending) { untrack(() => runPage(false)); return }
         if (pageLoad.error()) throw pageLoad.error()
         const page = pageLoad.value()!
         loadedScope = scope
@@ -563,6 +573,8 @@ export function CollectionPanel(props: {
       })
       .catch((reason: unknown) => {
         if (gen !== generation) return // superseded (incl. our own abort)
+        readingScope = undefined
+        if (refreshPending) { untrack(() => runPage(false)); return }
         if (scope !== loadedScope) {
           setItems([])
           setTotal(undefined)
@@ -791,7 +803,6 @@ export function CollectionPanel(props: {
         'dinkster-list-row': mode() === 'list',
         'collection-child': p.child === true,
         selected: highlighted(p.entry),
-        'collection-entry-open': props.detailPlacement === 'inline' && mode() === 'list' && p.entry.id === selectedId(),
         folder: p.entry.folder !== undefined,
         disabled: props.pick !== undefined && p.entry.folder === undefined && !props.pick.pickable(p.entry),
       }}
@@ -813,7 +824,6 @@ export function CollectionPanel(props: {
       onClick={(event) => { if (!fromNestedDialog(event)) activate(p.entry) }}
       onDblClick={(event) => { if (props.pick?.confirm && !fromNestedDialog(event)) activate(p.entry, true) }}
     >
-      <Show when={props.detailPlacement === 'inline' && mode() === 'list' && p.entry.id === selectedId()} fallback={<>
       <Show when={props.entryContent} fallback={<>
       <Thumb entry={p.entry} />
       <div class="collection-text">
@@ -833,7 +843,7 @@ export function CollectionPanel(props: {
         </Show>
       </div>
       </>}>
-        {(render) => render()(() => p.entry, () => p.entry.id === selectedId(), { sourceId, folder, mode })}
+        {(render) => render()(() => p.entry, () => p.entry.id === selectedId(), { sourceId, folder, mode, activate: () => activate(p.entry) })}
       </Show>
       <Show when={(p.entry.children ?? []).length > 0}>
         <ProductButton size="compact"
@@ -859,9 +869,6 @@ export function CollectionPanel(props: {
       </Show>
       <Show when={props.entryContent === undefined && p.entry.id === selectedId() && (p.entry.actions ?? []).length > 0}>
         <Actions entry={p.entry} />
-      </Show>
-      </>}>
-        <div class="collection-inline-detail" onClick={(event) => event.stopPropagation()}>{props.detailRail?.(() => p.entry, 'inline')}</div>
       </Show>
     </div>
   )
@@ -1045,7 +1052,6 @@ export function CollectionPanel(props: {
       data-testid="collection-panel"
       data-layout={visibleItems().length <= 3 && cursor() === undefined ? 'sparse' : 'filled'}
       data-search-priority={props.searchPriority ?? 'toolbar'}
-      data-detail-placement={props.detailPlacement ?? 'rail'}
       ref={rootEl}
       onKeyDown={keydown}
       onScroll={(event) => loadNearEnd(event.currentTarget)}
@@ -1203,8 +1209,8 @@ export function CollectionPanel(props: {
           </div>
           <ProductScrollbar />
         </Show>
-        <Show when={(props.detailPlacement !== 'inline' || mode() === 'grid') && (!loading() && !firstLoadFailed() || visibleItems().length > 0)}>
-          {props.detailRail?.(selectedEntry, 'rail')}
+        <Show when={!loading() && !firstLoadFailed() || visibleItems().length > 0}>
+          {props.detailRail?.(selectedEntry)}
         </Show>
       </div>
       <ProductScrollbar />

@@ -73,6 +73,9 @@ export function ProductModalSurface(props: {
       onClose={requestClose}
       onCancel={(event) => {
         if (props.dismissBlocked) event.preventDefault()
+        // Let native Escape close and restore focus, then retire state before
+        // another activation. The close event may wait until a later frame.
+        else queueMicrotask(requestClose)
       }}
       onPointerDown={(event) => {
         if (event.target !== dialogEl) return

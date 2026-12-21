@@ -274,6 +274,9 @@ it('defers the original when Frames keeps the whole clip and keeps a changed win
     expect(requests).toHaveLength(3)
     expect(requests[2]!.searchParams.get('frame')).toBe('0')
     expect(JSON.parse(requests[2]!.searchParams.get('edits')!)).toMatchObject([{ trim: { start_time: 1 } }])
+    const gif = l.inputAssetSource!('clip', 'image/gif', 'video')!
+    expect(gif.inputAsset?.url).toBe('http://backend/api/assets/clip')
+    expect(await gif.load()).toMatchObject({ kind: 'video', mime: 'video/mp4', src: 'http://backend/api/assets/clip/video' })
   } finally { l.dispose(); vi.unstubAllGlobals() }
 })
 
@@ -775,6 +778,32 @@ describe('sourceFor', () => {
 describe('peekSource negative cache', () => {
   const values = {} as DinksterValuesClient
   const candidates = [{ node: 'n1', output: 'image' }]
+
+  it('keeps cached pictures available and reloads an evicted picture only when its node returns', async () => {
+    let visible = 'left'
+    const l = createPreviewLoader({
+      assetUrlForExecution: () => '', assetUrlForInput: () => undefined, onDecoded: () => {},
+      deferPeek: id => id !== visible,
+    })
+    const load = vi.fn(async () => ({ ...preview(), width: 8192, height: 8192 }))
+    const picture = (id: string) => ({ ...l.peekSource(values, exec({}), candidates, id)!, load })
+    try {
+      const left = picture('left')
+      const right = picture('right')
+      l.resolve(left)
+      await vi.waitFor(() => expect(l.resolve(left)?.image).toBeDefined())
+      visible = 'right'
+      expect(l.resolve(left)?.image).toBeDefined()
+      l.resolve(right)
+      await vi.waitFor(() => expect(l.resolve(right)?.image).toBeDefined())
+      expect(l.resolve(left)).toBeUndefined()
+      expect(load).toHaveBeenCalledTimes(2)
+      visible = 'left'
+      l.resolve(left)
+      await vi.waitFor(() => expect(l.resolve(left)?.image).toBeDefined())
+      expect(load).toHaveBeenCalledTimes(3)
+    } finally { l.dispose() }
+  })
 
   it('keeps the displayed kind on empty media without requesting a rendition', async () => {
     for (const descriptor of [
@@ -1355,6 +1384,32 @@ describe('represented asset source precedence', () => {
     const surface = deriveNodePreviewSurface(args(['current']))
     expect(surface.preview).toEqual(decoded)
     expect(surface.source).toBe(currentSource)
+  })
+
+  it('recovers selected videos from a failed recorded preview without retrying that output', async () => {
+    const l = createPreviewLoader({
+      assetUrlForExecution: () => '', assetUrlForInput: (digest) => `http://backend/${digest}`,
+      inputVideoAvailable: async () => true,
+      onDecoded: () => {},
+    })
+    const failed = vi.fn(async (): Promise<NodePreview> => ({ kind: 'video', status: 'unavailable' }))
+    const source = { ...currentSource, key: 'peek:failed-video', load: failed }
+    l.sourceFor = () => source
+    const { outputId: _, ...asset } = representedAsset
+    const selectedAsset = { ...asset, digest: 'video-a', mediaType: 'video/webm', mediaKind: 'video' as const }
+    const surface = (digest = 'video-a', frozen = false, running = false) => deriveNodePreviewSurface({
+      ...args(['current']), loader: l, frozen, running, selectedAsset: { ...selectedAsset, digest },
+    })
+    try {
+      surface()
+      await flush()
+      for (const digest of ['video-a', 'video-b', 'video-a', 'video-b', 'video-a']) {
+        await vi.waitFor(() => expect(surface(digest).preview).toMatchObject({ kind: 'video', src: `http://backend/${digest}` }))
+      }
+      expect(surface('video-a', true).preview).toMatchObject({ kind: 'video', status: 'unavailable' })
+      expect(surface('video-a', false, true).preview).toMatchObject({ kind: 'video', status: 'unavailable' })
+      expect(failed).toHaveBeenCalledTimes(1)
+    } finally { l.dispose() }
   })
 
   it('the current representation replaces retained cached imagery', () => {

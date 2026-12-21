@@ -11,9 +11,8 @@
  * Pack blueprint bodies are sha256-addressed, not blake3. The two identity
  * domains must never mix.
  *
- * A DEFINITIVE miss (404, non-OK, unparseable JSON, document that fails
- * loadDocument) is negative-cached per digest; a transport failure leaves no
- * record so the next attempt retries naturally.
+ * Only verified bodies are reusable. Concurrent gestures share a failure,
+ * but the next gesture retries, even when the descriptor hasn't changed.
  */
 
 import {
@@ -25,36 +24,29 @@ import {
   type Diagnostic,
   type Json,
   type NodeSchema,
+  type PackBlueprintDescriptor,
   type WorkflowDocument,
 } from '@dinkster/core'
-import type { DinksterConnection, LibraryRecord } from '@dinkster/client'
+import type { BlueprintFailure, DinksterConnection, LibraryRecord } from '@dinkster/client'
 import { appDiagnostic } from './locale.js'
 
 /** Decoded documents are small; 64 cached bodies is plenty for a session. */
 const BODY_CACHE_MAX = 64
 
-type Entry =
-  | { readonly state: 'pending'; readonly promise: Promise<WorkflowDocument | undefined> }
-  | { readonly state: 'ready'; readonly document: WorkflowDocument }
-  | { readonly state: 'failed' }
+type LoadResult = { document: WorkflowDocument } | { failure: BlueprintFailure }
 
 export class BlueprintBodyCache {
   /** digest -> entry; insertion order doubles as eviction age order. */
-  private readonly entries = new Map<string, Entry>()
+  private readonly entries = new Map<string, Promise<LoadResult>>()
 
-  /**
-   * The validated document for a blueprint, fetching on first use.
-   * Returns undefined on any failure (definitive failures stay cached;
-   * transport failures retry on the next call). Concurrent callers for
-   * one digest share a single fetch.
-   */
   load(
     connection: Pick<DinksterConnection, 'fetchBlueprintBody'>,
     packId: string,
     blueprintId: string,
     digest: string,
+    onFailure?: (cause: BlueprintFailure) => void,
   ): Promise<WorkflowDocument | undefined> {
-    return this.loadWith(digest, () => connection.fetchBlueprintBody(packId, blueprintId, digest))
+    return this.loadWith(digest, report => connection.fetchBlueprintBody(packId, blueprintId, digest, report), onFailure)
   }
 
   /**
@@ -62,29 +54,24 @@ export class BlueprintBodyCache {
    * blueprint read from the library by its blake3 digest. Pack digests are
    * sha256-prefixed, so the two never share a key.
    */
-  loadWith(digest: string, fetchBody: () => Promise<WorkflowDocument | undefined>): Promise<WorkflowDocument | undefined> {
-    const existing = this.entries.get(digest)
-    if (existing?.state === 'ready') return Promise.resolve(existing.document)
-    if (existing?.state === 'failed') return Promise.resolve(undefined)
-    if (existing?.state === 'pending') return existing.promise
-
-    const promise = fetchBody()
-      .then((document) => {
-        if (document === undefined) {
-          this.entries.set(digest, { state: 'failed' })
-          return undefined
-        }
-        this.entries.set(digest, { state: 'ready', document })
-        this.evict()
-        return document
-      })
-      .catch(() => {
-        // Transport failure: clear the slot so the next attempt retries.
-        this.entries.delete(digest)
-        return undefined
-      })
-    this.entries.set(digest, { state: 'pending', promise })
-    return promise
+  async loadWith(
+    digest: string,
+    fetchBody: (report: (cause: BlueprintFailure) => void) => Promise<WorkflowDocument | undefined>,
+    onFailure?: (cause: BlueprintFailure) => void,
+  ): Promise<WorkflowDocument | undefined> {
+    let promise = this.entries.get(digest)
+    if (!promise) {
+      let failure: BlueprintFailure = 'transport'
+      promise = fetchBody(cause => { failure = cause })
+        .then(document => document ? { document } : { failure }, () => ({ failure }))
+      this.entries.set(digest, promise)
+      this.evict()
+    }
+    const result = await promise
+    if ('document' in result) return result.document
+    if (this.entries.get(digest) === promise) this.entries.delete(digest)
+    onFailure?.(result.failure)
+    return undefined
   }
 
   private evict(): void {
@@ -130,6 +117,7 @@ export type BlueprintInsertOutcome =
  * materializeBlueprint's contract.
  */
 export const insertBlueprintIntoTab = async (p: {
+  readonly packBlueprint?: { packId: string; descriptor: PackBlueprintDescriptor }
   /** The body fetch (digest-cached) - the await ownership must survive. */
   readonly loadBody: () => Promise<WorkflowDocument | undefined>
   /** Graph the gesture happened in, captured BEFORE the fetch. */
@@ -191,6 +179,11 @@ export const insertBlueprintIntoTab = async (p: {
   const resolve = resolveType ? documentResolver(body, resolveType) : () => undefined
   const schema = resolve(`#${body.root}`)
   const values = schema ? (initialValuesOf(schema) as Record<string, Json>) : {}
+  const replaced = p.packBlueprint?.descriptor.replaces
+  const declaration = replaced && resolveType?.(replaced)
+  const profileType = declaration && declaration.pack === p.packBlueprint?.packId &&
+    (declaration.modelProfiles?.length || declaration.presets?.length)
+    ? replaced : undefined
   const connect = p.connect(expectedId, schema)
   if (connect === undefined) return 'rejected'
   const ok = await p.dispatch({
@@ -206,6 +199,7 @@ export const insertBlueprintIntoTab = async (p: {
           params: {
             graphId: p.graphId,
             type: `#${m.rootId}`,
+            ...(profileType ? { profileType } : {}),
             position: { x: p.position.x, y: p.position.y },
             values,
           },
@@ -231,8 +225,15 @@ export const blueprintFailureDiagnostic = (
   blueprintName: string,
   /** The pack it ships in; undefined for a blueprint saved in this project. */
   packId: string | undefined,
+  cause?: BlueprintFailure,
+  actionScope?: string,
 ): Diagnostic | undefined => {
   if (outcome === 'no-body') {
+    if (packId && cause !== undefined) {
+      const reason = typeof cause === 'number' ? 'http' : cause
+      return appDiagnostic('error', actionScope ? 'action' : 'import', 'blueprint.loadFailed', `diagnostic.blueprint.${reason}`,
+        { name: blueprintName, pack: packId, status: cause }, { data: actionScope ? { cause, actionScope } : { cause } })
+    }
     return appDiagnostic('error', 'import', 'blueprint.loadFailed', packId === undefined
       ? 'diagnostic.blueprintLibraryLoadFailed' : 'diagnostic.blueprintPackLoadFailed',
       { name: blueprintName, pack: packId ?? '' })

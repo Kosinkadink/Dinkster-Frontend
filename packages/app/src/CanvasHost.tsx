@@ -1,9 +1,11 @@
 import { batch, createEffect, createMemo, createSignal as createSolidSignal, mapArray, on, onCleanup, onMount, Show, For, Switch, Match, untrack } from "solid-js"
 import { productGeometry } from '@dinkster/ui'
-import { currentViewMenuItem, type MenuContext, type NodeViewState } from "@dinkster/core"
+import { buildGraphConnectivity, currentViewMenuItem, type MenuContext, type NodeViewState } from "@dinkster/core"
 import { planPresetInsertion } from "@dinkster/core"
-import { editorUnfoldedByDefault } from "@dinkster/canvas"
-import { assetRenditionUrl, classifyLibraryChange, fetchMediaBlob, type ExecutionLogEntry, type ExecutionState, type LookupClient, type PresenceChannel, type PresenceLinkDrag } from "@dinkster/client"
+import { ModelProfileSuggestions } from "./ModelProfileSuggestions.js"
+import { applyNodePreset, presetMenu } from "./node-presets.js"
+import { editorUnfoldedByDefault, memberSpans, type WireStyle } from "@dinkster/canvas"
+import { assetRenditionUrl, classifyLibraryChange, fetchMediaBlob, type BlueprintFailure, type ExecutionLogEntry, type ExecutionState, type LookupClient, type PresenceChannel, type PresenceLinkDrag } from "@dinkster/client"
 import { sceneNodeTarget, sceneValueTarget, slotSpecialization, buildScene, groupItemGeometry, GROUP_HEADER_HEIGHT, boundarySceneId, CanvasRenderer, canvasColorsForTheme, canvasTypePaintForTheme, canvasPaintTokens, createRegistryPainter, widgetValueText, defaultTokens, presentedType, sceneEndId, netNameRect, hitTest, hoveredNodeAt, InteractionController, commandForScene, linkDropDestination, placementDestination, frameInsertionGrowthCommands, frameShellInsertionCommand, boundaryFieldNode, nodesInGroup, partialExecutionButtons, splitPreviewRect, previewCaptionParts, toolboxButton, toolboxSeparator, updateSceneNodePositions, retainFrameSceneInput, memberAt, memberRemovalAt, rowSideEdges, IN_NODE_EDITORS, type Hit, type GhostLink, type PlacementGhost, type LinkDoubleClickContext, type LinkDropContext, type WireDropPin, type CompanionMap, type EditorSummaryMap, type PresenceActor, type StoredValueRow, type LayoutRow, type ReplacementSocket, type Scene, type SceneLinkEnd, type SceneNode, type ScopeHighlight, type ToolboxRow, type WheelNavigationMode, type WidgetMeasure, type NodePreview, type NodeValueContent, type OccurrenceMutationPlanner, type ButtonPaint, type ButtonPaintMap, type NodeBadge, BUTTON_CANCEL_ZONE, outputRowKey, problemBoxPlacement } from "@dinkster/canvas"
 import { resultBadge } from "./data-lens.js"
 import { executionAtIterations } from "./region-iteration.js"
@@ -13,7 +15,7 @@ import { inspectMediaMetadata } from "./media-metadata.js"
 import { fileVideoInspection } from "./video-preview.js"
 import { placeFloatingSurface } from "@dinkster/core/floating-surface"
 import { isCurveValue, isProjectDefaultTarget, isSaveTarget, saveTargetDraft, type CurveValue } from "@dinkster/widgets"
-import { copyText, CanvasEditorNote, CanvasEditorSpace, CanvasFileCopy, createProductMenuPresence, retainedPageValue, retainPageValue, ProductConfirmationDialog, ProductLoading, ProductPointerChoice, ProductRefusal, ProductSecretDialog, ProductTooltip, type CanvasCropBox } from "@dinkster/ui"
+import { copyText, CanvasEditorNote, CanvasEditorSpace, CanvasFileCopy, createProductMenuPresence, retainedPageValue, retainPageValue, ProductConfirmationDialog, ProductImage, ProductLoading, ProductPointerChoice, ProductRefusal, ProductSecretDialog, ProductTooltip, type CanvasCropBox } from "@dinkster/ui"
 import { secretNamesRead } from "./secret-names.js"
 import { failureMessage } from "./request-failure.js"
 import { activeLocale, coreCommandRegistry, createTransactionBuilder, executeCommand, defaultValuesOf, initialValuesOf, formatByteProgress, typeProblemWords, cardinalityOf, normalizedComboOptions, initialGroupMembership, remapGroupMembership, buildRerouteIndex, portRefKey, initialDynamicStateOf, ruleProblemRefs, documentResolver, documentNodeResolver, elaborateInterface, primitiveForField, primitiveOf, valueKeyOf, elabOutputsOf, effectiveWidgetDefault, elabInputsOf, lookupAnswerFits, lookupSitesOf, formatReadOnlyWidgetValue, flattenShellRefusalDiagnostic, scopeClosure, parseOccurrenceKey, asPortId, asNodeId, subgraphDefIdOf, graphAtInstancePath, diag, occurrenceDynamicView, occurrencesForView, autoConnectTarget, canonicalJson, semanticDesignTokens, occurrenceKey, jsonSameValue, canonicalTypeIdOf, nodeSearchFields, searchVisibilityOf, isComboWidgetInput, sameEndpoint, serializeSelection, serializeSurfaceSelections, exposedParameters, exposedKey, exposedPreviews, exposedPreviewKey, type AssetRef, type CommandInvocation, type CommandOutcome, type ControllerMode, type AutomaticState, type Diagnostic, type ExternalIncomingStub, type ExecutionScope, type Json, type JsonObject, type MenuActionItem, type MenuTarget, type ResolvedMenuGroup, type NodeSchema, type NodeData, type CompanionSourceMap, type ViewBookmark, type WorkflowDocument, type TypeExpr, widgetLooksOf, widgetRepresentationChoices } from "@dinkster/core"
@@ -46,7 +48,7 @@ import { sameExecutionDocument, WorkflowViewWorker } from "./workflow-view-worke
 import { usedSchemasForDocument, usedSchemasForMap } from "./workflow-worker-snapshot.js"
 import { workflowScenes as buildWorkflowScenes, type WorkflowScenesInput } from "./workflow-scenes.js"
 import { receiveWorkflowScenes } from "./workflow-scene-transfer.js"
-import { pendingCompanions, displayCompanionSources } from "./display-companion-sources.js"
+import { pendingCompanions, pendingPreviewChanges, displayCompanionSources } from "./display-companion-sources.js"
 import { compilerProblemMessage, composeCanvasProblemDiagnostics, deriveProblemProjectionKept, type KeptProblemProjection, executionProblemDiagnostics, problemDisplay, type NodeProblemKind, type NodeProblemMap } from "./problem-display.js"
 import { problemBoxLines, problemBoxRows, runtimeProblemBoxLines, type ProblemBoxLine } from "./problem-box.js"
 import { NodeProblemBox } from "./NodeProblemBox.js"
@@ -324,7 +326,9 @@ export function CanvasHost(props: {
           diagnostic?.code === "boundary.tapUnsupported" ||
           diagnostic?.code === "boundary.choiceOptionsMismatch" ||
           diagnostic?.code === "clipboard.recursive" ||
-          diagnostic?.code === "region.listNeedsEachItem") &&
+          diagnostic?.code === "region.listNeedsEachItem" ||
+          diagnostic?.code.startsWith("doc.region.") ||
+          diagnostic?.code.startsWith("region.")) &&
           diagnostic.message
           ? diagnostic.message
           : message(
@@ -424,7 +428,7 @@ export function CanvasHost(props: {
     const text =
       diagnostic.code === "wire.typeRefused" && types !== undefined
         ? wireTypeRefusalText(types.from, types.to, pin)
-        : diagnostic.code === "boundary.tapUnsupported"
+        : diagnostic.code === "boundary.tapUnsupported" || diagnostic.code.startsWith("doc.region.") || diagnostic.code.startsWith("region.")
           ? diagnostic.message
           : message(
               diagnostic.code === "wire.direction"
@@ -944,11 +948,7 @@ export function CanvasHost(props: {
         : previewPresentationForPaint(node, item.output?.refusal === undefined);
     return {
       ...item,
-      opacity:
-        paint.opacity *
-        (item.media?.dimmed === true
-          ? canvasPaintTokens.widget.inactiveOpacity
-          : 1),
+      opacity: paint.opacity,
       paintScale: paint.scale,
       ...(node === undefined
         ? {}
@@ -1924,6 +1924,33 @@ export function CanvasHost(props: {
   // (added/rewired after the run) - its producers' outputs; candidates come
   // from peekCandidatesFor (host state: companion sources + occurrences).
   const [previewTick, setPreviewTick] = createSolidSignal(0);
+  const refreshPreviews = () => setPreviewTick((v) => v + 1);
+  const deferredPeeks = new Set<string>();
+  const peekVisible = (id: string) => {
+    const node = paintedNodeFor(id);
+    if (!node) return false;
+    const { x, y, scale } = settledEditorViewport();
+    const { width, height } = canvasClientRect();
+    return (
+      node.x * scale + x < width &&
+      node.y * scale + y < height &&
+      (node.x + node.layout.width) * scale + x > 0 &&
+      (node.y + node.layout.height) * scale + y > 0
+    );
+  };
+  // Only a cold node entering the canvas needs a new overlay pass. Resolve
+  // from the current execution rather than retaining a job across viewport changes.
+  createEffect(() => {
+    settledEditorViewport();
+    canvasClientRect();
+    sceneVersion();
+    for (const id of deferredPeeks) {
+      if (peekVisible(id)) {
+        canvasRenderer?.scheduleBeforePaint(refreshPreviews);
+        break;
+      }
+    }
+  });
   const previewLoader = createPreviewLoader({
     inputImage: (digest) => inputImage(props.app, activeTab(), digest),
     inputVideoTransport: () => previewConnection()?.assetTransport,
@@ -1960,7 +1987,16 @@ export function CanvasHost(props: {
       await backend.fileFacts.ensure(digest);
       return backend.fileFacts.displayRead(digest);
     },
-    onDecoded: () => setPreviewTick((v) => v + 1),
+    deferPeek: (id) => {
+      if (peekVisible(id)) return false;
+      deferredPeeks.add(id);
+      return true;
+    },
+    // Coalesce bursts, but publish a lone playback frame as soon as it decodes.
+    onDecoded: (morePending = true) => {
+      if (morePending) canvasRenderer?.scheduleBeforePaint(refreshPreviews);
+      else refreshPreviews();
+    },
     validateMediaRendition: validateBrowserMediaRendition,
   });
 
@@ -2415,6 +2451,7 @@ export function CanvasHost(props: {
       const replacements = blueprintReplacements(reg);
       for (const s of reg.schemas.values()) {
         for (const preset of s.presets ?? []) {
+          if (preset.searchable === false || replacements.has(s.type)) continue;
           entries.push({
             type: `preset:${s.type}/${preset.from}`,
             name: preset.name,
@@ -2604,7 +2641,7 @@ export function CanvasHost(props: {
     canvas: () => canvasEl,
     viewport: editorViewport,
     refusal: {
-      reading: () => gestureRefusal()?.input !== undefined,
+      reading: () => gestureRefusal() !== undefined,
       element: () => refusalElement,
       dismiss: dismissRefusal,
     },
@@ -2720,7 +2757,7 @@ export function CanvasHost(props: {
           }),
           ...visibleMediaPreviewIds().flatMap((id) => {
             const item = mediaPreviewById().get(id);
-            return item?.media.kind === "model3d" || item?.loading === true
+            return item?.media.kind === "model3d" || item?.media.mime === "image/gif" || item?.loading === true
               ? []
               : [[id, true as const]];
           }),
@@ -3109,6 +3146,7 @@ export function CanvasHost(props: {
     createEffect(() => {
       settingsTick();
       renderer.setGridVisible(props.app.settings.get("canvas.grid.visible"));
+      renderer.setWireStyle(props.app.settings.get<WireStyle>("canvas.wireStyle"));
       renderer.setDetailMinScale(
         props.app.settings.get<number>("canvas.detailMinPercent") / 100,
       );
@@ -4063,6 +4101,9 @@ export function CanvasHost(props: {
         ),
         // Keep the node's own buttons above its standard actions.
         ...nodeMenuButtonGroups(tab, target, targetSchema),
+        ...(targetNode && !isReadOnlyTab(tab) ? presetMenu(
+          menuResolve?.(targetNode.modelProfile?.source ?? targetNode.type), targetNode.id, message("modelProfile.presets"),
+        ) : []),
         ...resolveNodeMenuGroups(
           props.app.menuRegistry,
           ctx,
@@ -4357,7 +4398,15 @@ export function CanvasHost(props: {
               .flatMap((group) => group.items)
               .find((item) => item.id === submenuId);
       const groups =
-        submenuId === undefined
+        submenuId === "core.flatten"
+          ? [{ group: "toolbox-core.flatten", items: resolvedGroups.flatMap((group) => group.items)
+              .filter((item) => item.id === "core.subgraph.flatten" || item.id === "core.subgraph.flattenIntoGroup")
+              .map((item) => ({ ...item,
+                label: message(item.id === "core.subgraph.flatten" ? "canvas.hover.toolbox.intoNodes" : "canvas.hover.toolbox.intoGroup"),
+                disabled: isReadOnlyTab(tab) || (flattenRefusal !== undefined && flattenRefusal.code !== "subgraph.flatten.repeatUnsupported"),
+                ...(flattenRefusal ? { disabledReason: flattenRefusal.message } : {}),
+              })) }]
+          : submenuId === undefined
           ? resolvedGroups
           : submenu?.children !== undefined
             ? [{ group: `toolbox-${submenuId}`, items: submenu.children }]
@@ -4705,6 +4754,7 @@ export function CanvasHost(props: {
       canvasEl,
       renderer,
       {
+        navigationSurface: canvasEl.parentElement!,
         dispatch: (invocation, pin) => {
           const tab = activeTab();
           if (!tab) return { ok: false };
@@ -5120,13 +5170,14 @@ export function CanvasHost(props: {
               void dispatchGesture(tab, repeatInvocation(node));
             return;
           }
-          if (badge.id === "core.closeSubgraphFrame") {
-            tab.store.dispatch({
+          if (badge.id === "core.openSubgraphFrame" || badge.id === "core.closeSubgraphFrame") {
+            const target = sceneNodeTarget(renderer.getScene(), node);
+            void props.app.dispatchTo(tab, {
               command: "view.setSubgraphFrame",
               params: {
-                graphId: sceneNodeTarget(renderer.getScene(), node).graphId,
-                nodeId: sceneNodeTarget(renderer.getScene(), node).nodeId,
-                open: false,
+                graphId: target.graphId,
+                nodeId: target.nodeId,
+                open: badge.id === "core.openSubgraphFrame",
               },
             });
             return;
@@ -5203,10 +5254,6 @@ export function CanvasHost(props: {
             return void beginExtractSubgraph();
           if (b.id === "core.repeatSelection")
             return void beginExtractSubgraph(true);
-          if (b.id === "core.flattenSubgraph")
-            return void flattenSelectedSubgraph();
-          if (b.id === "core.flattenIntoGroup")
-            return void flattenSelectedSubgraph(true);
           const scene = renderer.getScene();
           const selected = scene.nodes.filter((node) =>
             controller.getSelection().has(node.id),
@@ -5224,6 +5271,10 @@ export function CanvasHost(props: {
             controller.getGroupSelection().values().next().value,
           );
           if (menuRequest) {
+            if (menuRequest.submenuId !== undefined && menu()?.groups.some(group => group.group === `toolbox-${menuRequest.submenuId}`)) {
+              setMenu(undefined);
+              return;
+            }
             openCanvasMenu(
               menuRequest.target,
               menuRequest.worldX,
@@ -5498,6 +5549,8 @@ export function CanvasHost(props: {
             };
           } else if (badgeId === "core.machine") {
             tooltip = { title: message("machines.subgraph"), summary: target.hit.badge.glyph, detail: [] };
+          } else if (badgeId === "core.openSubgraphFrame" || badgeId === "core.closeSubgraphFrame") {
+            tooltip = { summary: target.hit.badge.glyph, detail: [] };
           } else if (badgeId === "core.subgraph") {
             const info = subgraphInfoFor(nodeId);
             if (info)
@@ -5867,7 +5920,7 @@ export function CanvasHost(props: {
           ) {
             additionalGroups.push({
               group: "40-repeat-choice",
-              items: repeatPin.repeatChoice.choices.map((choice) => ({
+              items: repeatPin.repeatChoice.choices.filter((choice) => choice.value !== "state").map((choice) => ({
                 id: `core.repeat.${choice.value}`,
                 label: choice.label,
                 checked: choice.value === repeatPin.repeatChoice!.value,
@@ -6358,7 +6411,7 @@ export function CanvasHost(props: {
       if (target.kind === "node" || target.kind === "boundary")
         return controller.getSelection().has(target.id);
       if (target.kind === "port" || target.kind === "widget") return false;
-      if (target.kind === "minimize") return false;
+      if (target.kind === "minimize" || target.kind === "groupAction") return false;
       if (target.kind === "link")
         return controller.getLinkSelection().has(target.id);
       if (target.kind === "reroute")
@@ -6368,6 +6421,35 @@ export function CanvasHost(props: {
       return controller.getGroupSelection().has(target.id);
     };
     activateSemanticTarget = (target): void => {
+      if (target.kind === "groupAction") {
+        const tab = activeTab();
+        const scene = renderer.getScene();
+        const node = scene.nodes.find((entry) => entry.id === target.nodeId);
+        if (!tab || !node || refuseFrozenEdit()) return;
+        const owner = sceneNodeTarget(scene, node);
+        if (target.action === "add") {
+          const row = node.layout.rows.find((entry) => entry.kind === "growth" && entry.construct === target.construct);
+          if (row?.kind === "growth") void dispatchGesture(tab, {
+            command: "dynamic.materialize",
+            params: {
+              graphId: row.editOwner?.graphId ?? owner.graphId,
+              nodeId: row.editOwner?.nodeId ?? owner.nodeId,
+              frames: row.frames.map((frame) => ({ ...frame, members: [...frame.members] })),
+            },
+          }, owner.instancePath);
+        } else if (target.member !== undefined) {
+          if (target.action === "remove") removeMember(tab, owner.graphId, owner.nodeId, target.construct, target.member);
+          else {
+            const index = memberSpans(node.layout, target.construct).findIndex((member) => member.member === target.member);
+            if (index >= 0) void dispatchGesture(tab, {
+              command: "dynamic.moveMember",
+              params: { graphId: owner.graphId, nodeId: owner.nodeId, construct: target.construct,
+                member: target.member, index: index + (target.action === "up" ? -1 : 1) },
+            }, owner.instancePath);
+          }
+        }
+        return;
+      }
       if (target.kind === "minimize") {
         // A button, not a place: it acts on its node alone and keeps the selection.
         const tab = activeTab();
@@ -6984,6 +7066,12 @@ export function CanvasHost(props: {
         )
           removeMember(m.tab, m.editGraphId, nodeId, construct, member);
       },
+      applyNodePreset: (params, m) => {
+        if (!params || typeof params !== "object" || Array.isArray(params)) return;
+        const { nodeId, from } = params as JsonObject;
+        if (typeof nodeId === "string" && typeof from === "string" && m.tab === activeTab())
+          void applyNodePreset(props.app, m.tab, m.editGraphId, nodeId, from);
+      },
       pressNodeMenuButton: (params, m) => {
         if (refuseFrozenEdit()) return;
         if (!params || typeof params !== "object" || Array.isArray(params))
@@ -7295,7 +7383,7 @@ export function CanvasHost(props: {
           props.app.dispatchTo(
             m.tab,
             item.action.invocation,
-            item.action.invocation.command === "region.setPortRole"
+            item.action.invocation.command.startsWith("region.")
               ? reportGestureRefusal
               : undefined,
           ),
@@ -7371,7 +7459,9 @@ export function CanvasHost(props: {
           graphRetired = true;
       });
       try {
+        let cause: BlueprintFailure | undefined;
         const outcome = await insertBlueprintIntoTab({
+          ...("packId" in bp ? { packBlueprint: bp } : {}),
           loadBody: () =>
             "packId" in bp
               ? blueprintBodies.load(
@@ -7379,12 +7469,10 @@ export function CanvasHost(props: {
                   bp.packId,
                   bp.descriptor.id,
                   bp.descriptor.digest,
+                  (reason) => { cause = reason; },
                 )
               : blueprintBodies.loadWith(bp.descriptor.digest, () =>
-                  fetchSavedBlueprintBody(
-                    backend.connection,
-                    bp.descriptor.digest,
-                  ),
+                  fetchSavedBlueprintBody(backend.connection, bp.descriptor.digest),
                 ),
           graphId,
           navigationGraphId,
@@ -7434,12 +7522,10 @@ export function CanvasHost(props: {
             );
           },
         });
-        // A live gesture that failed on payload is surfaced; stale-* refusals
-        // (tab closed / navigated away during the fetch) stay silent.
+        const scope = JSON.stringify([tab.id, bp.descriptor.digest]);
+        if (outcome === "inserted") props.app.problems.clearAction("blueprint.loadFailed", scope);
         const failure = blueprintFailureDiagnostic(
-          outcome,
-          bp.descriptor.name,
-          "packId" in bp ? bp.packId : undefined,
+          outcome, bp.descriptor.name, "packId" in bp ? bp.packId : undefined, cause, scope,
         );
         if (failure) props.app.problems.report(tab.id, [failure]);
       } finally {
@@ -7624,6 +7710,10 @@ export function CanvasHost(props: {
         params: {
           graphId,
           type: preset?.plan?.to ?? entry.type,
+          ...(preset?.plan || startValues ? { explicitValues: [
+            ...Object.keys(startValues ?? {}),
+            ...Object.keys(presetRule?.cases[preset?.plan?.caseIndex ?? 0]?.inputs ?? {}),
+          ] } : {}),
           ...(entry.preset === undefined ? {} : { title: entry.name }),
           ...(virtualKind !== undefined ? { virtual: true } : {}),
           position,
@@ -8476,6 +8566,16 @@ export function CanvasHost(props: {
         ? undefined
         : props.app.executionForTab(tab)?.automaticValues;
     });
+    // Progress alone does not change the recorded inputs used for layout.
+    const completedInputs = createMemo(() => {
+      executions();
+      overlayPins();
+      docTick();
+      const tab = activeTab();
+      if (!tab || isFrozenTab(tab)) return undefined;
+      const execution = props.app.executionForTab(tab);
+      return execution?.status === "completed" ? execution : undefined;
+    });
     let sceneViewportOwner:
       | { readonly tabId: string; readonly graphId: string }
       | undefined;
@@ -8734,12 +8834,7 @@ export function CanvasHost(props: {
       const recordedAutomatic = frozenAutomatic();
       const countEstimates = lastRunCounts();
       const countFallback = lastRunCountFallback();
-      executions();
-      const execution = isFrozenTab(tab)
-        ? undefined
-        : props.app.executionForTab(tab);
-      const inputFactsExecution =
-        execution?.status === "completed" ? execution : undefined;
+      const inputFactsExecution = completedInputs();
       // A read-only view calls no lookups.
       const lookupBackend = !isFrozenTab(tab)
         ? props.app.backendForTab(tab)
@@ -9106,12 +9201,12 @@ export function CanvasHost(props: {
           hideCanvasTooltips();
           setSceneVersion((version) => version + 1);
         }
-        // A layout-only rebuild blocks scene reads, but the painted preview answers still apply.
-        renderer.setScenePending(
-          displayedScenePending &&
-            previousBuild !== undefined &&
-            !sameExecutionDocument(previousBuild.sourceDocument, doc),
-        );
+        const changed = displayedScenePending && previousBuild !== undefined &&
+          !sameExecutionDocument(previousBuild.sourceDocument, doc) &&
+          pendingPreviewChanges(previousBuild.sourceDocument, doc);
+        renderer.setScenePending(changed && (node => changed(
+          node.source?.graphId ?? graphId, node.source?.nodeId ?? node.id, node.source?.instancePath ?? path,
+        )));
         return;
       }
       displayedScenePending = false;
@@ -10304,6 +10399,7 @@ export function CanvasHost(props: {
         sceneBuildContext?.key === `${tab.id}:${currentGraphId(tab)}`
       )
         return;
+      deferredPeeks.clear();
       if (!tab) {
         displayCompanionWorker.dispose();
         executedPreviews.clear();
@@ -10952,24 +11048,20 @@ export function CanvasHost(props: {
             .filter(
               (node) =>
                 node.isSubgraph &&
-                (node.frame !== undefined || node.regionKind !== undefined),
+                tab.store.doc.graphs[subgraphDefIdOf(node.node.type) ?? ""] !== undefined,
             )
             .map((node) => [
               node.id,
               [
                 ...(decorations.badges[node.id] ?? []),
-                ...(node.frame !== undefined
-                  ? [
-                      {
-                        id: "core.closeSubgraphFrame",
-                        glyph: message("common.close"),
-                        icon: "panel-top-close" as const,
-                        placement: "title" as const,
-                        color: defaultTokens.colors.label,
-                      },
-                    ]
-                  : []),
                 {
+                  id: node.frame !== undefined ? "core.closeSubgraphFrame" : "core.openSubgraphFrame",
+                  glyph: message(node.frame !== undefined ? "common.close" : "canvas.menu.openInPlace"),
+                  icon: node.frame !== undefined ? "panel-top-close" as const : "panel-top-open" as const,
+                  placement: "title" as const,
+                  color: defaultTokens.colors.label,
+                },
+                ...(node.frame !== undefined || node.regionKind !== undefined ? [{
                   id: "core.repeat",
                   glyph: message("canvas.hover.region.repeatTitle"),
                   icon: "repeat" as const,
@@ -10978,7 +11070,7 @@ export function CanvasHost(props: {
                   ...(node.frame !== undefined
                     ? { pressed: node.regionKind !== undefined }
                     : { interactive: false as const }),
-                },
+                }] : []),
               ],
             ]),
         ),
@@ -11126,7 +11218,6 @@ export function CanvasHost(props: {
           ...content,
           ...decoded,
           state: "cached",
-          dimmed: true,
         };
         previewSources[node.id] = last.source;
       }
@@ -11416,7 +11507,7 @@ export function CanvasHost(props: {
           return media !== undefined &&
             (loading ||
               ((media.src !== undefined || media.kind === "audio") &&
-                (media.kind === "video" ||
+                (media.mime === "image/gif" || media.kind === "video" ||
                   media.kind === "audio" ||
                   media.kind === "model3d"))) &&
             mediaRect !== undefined
@@ -11550,12 +11641,10 @@ export function CanvasHost(props: {
       minimap.paint();
     }
 
-    // Reactive driver for the overlay helper: execution progress, overlay
-    // pinning, finished preview decodes, and registry (rule) arrival. Scene
-    // rebuilds are NOT a dependency - the scene effect invokes the helper
-    // directly, untracked, right after renderer.setScene.
+    // The store applies each event in order. Paint its latest state once per
+    // frame, leaving scene replacements and interactions synchronous.
+    createEffect(on(executions, () => renderer.scheduleBeforePaint(refreshPreviews), { defer: true }));
     createEffect(() => {
-      executions(); // track execution state changes
       machineChanges();
       backendsTick();
       iterationSelections();
@@ -11682,10 +11771,10 @@ export function CanvasHost(props: {
         return;
       }
       const arrange = toolboxButton({ id: "core.arrange", icon: "columns-2", label: message("arrange.selection") });
+      const arrangeButtons = graphId === currentGraphId(tab) && layoutFor(tab).count >= 2 ? [arrange] : [];
       const group = selectedToolbarGroup();
       if (sel.length === 0 && group === undefined) {
-        const hasGroup = scene.groups.some(group => !group.source && controller.getGroupSelection().has(group.id));
-        renderer.setToolbox(hasGroup ? [[arrange]] : []);
+        renderer.setToolbox(arrangeButtons.length ? [arrangeButtons] : []);
         return;
       }
       const selectedColors = sel.map(
@@ -11702,7 +11791,7 @@ export function CanvasHost(props: {
           icon: "sliders-horizontal",
           label: message("canvas.hover.toolbox.mode"),
         }),
-        ...(graphId === currentGraphId(tab) ? [arrange] : []),
+        ...arrangeButtons,
       ];
       const rows: ToolboxRow[] = [];
       const executionNodeIds = toolbarGroupNodeIds() ?? sel;
@@ -11740,7 +11829,7 @@ export function CanvasHost(props: {
       }
       if (group !== undefined) {
         rows.push([
-          arrange,
+          ...arrangeButtons,
           toolboxButton({
             id: "core.extractSubgraph",
             icon: "subgraph",
@@ -11807,11 +11896,11 @@ export function CanvasHost(props: {
       }
       if (canFlattenSubgraph()) {
         const flattenRefusal = flattenRefusalOfSelection(tab);
-        for (const intoGroup of [false, true]) modifications.push(
+        modifications.push(
           toolboxButton({
-            id: intoGroup ? "core.flattenIntoGroup" : "core.flattenSubgraph",
-            icon: intoGroup ? "group" : "ungroup",
-            label: message(intoGroup ? "canvas.hover.toolbox.flattenIntoGroup" : "canvas.hover.toolbox.flatten"),
+            id: "core.flatten",
+            icon: "ungroup",
+            label: message("canvas.hover.toolbox.flattenMenu"),
             ...(flattenRefusal !== undefined
               ? {
                   disabled:
@@ -12117,6 +12206,28 @@ export function CanvasHost(props: {
               return pin?.wallType ?? pin?.innerType ?? pin?.type;
             })();
       const rowLookups = rowLookupsOf(tab, hit.node.id, hit.row.inputId);
+      const carryChoices = (() => {
+        if (repeatPin?.side !== "out") return undefined;
+        const registry = props.app.registryForTab(tab);
+        if (registry === undefined) return [];
+        const group = carriedPairMenuGroup({
+          document: tab.store.doc, scene: renderer.getScene(),
+          graphId: valueGraphId, nodeId: valueNodeId,
+          instancePath: valueOwner.instancePath, side: "out", port: repeatPin.port,
+          resolve: documentResolver(tab.store.doc, registry.resolve), disabled: false,
+        });
+        const item = group?.items[0];
+        return (item?.children ?? (item === undefined ? [] : [item])).flatMap((choice) => {
+          if (choice.action?.kind !== "command") return [];
+          const params = choice.action.invocation.params as JsonObject;
+          const inputId = String(params["inputId"]);
+          return [{ value: `state:${inputId}`,
+            label: choice === item ? inputId : choice.label,
+            selected: choice.checked === true,
+            invocation: { command: "region.setCarriedPair", params: { ...params, carried: true } },
+          }];
+        });
+      })();
       const fieldInsetY = tokens.rowGeometry.fieldInsetY;
       const inputItem = schema?.body.find(
         (item) => item.kind === "input" && item.id === hit.row.inputId,
@@ -12175,6 +12286,7 @@ export function CanvasHost(props: {
                 repeatPin: {
                   ...hit.row.repeatPin,
                   ...(wallType === undefined ? {} : { type: wallType }),
+                  ...(carryChoices === undefined ? {} : { carryChoices }),
                 },
               }
             : {}),
@@ -12986,6 +13098,7 @@ export function CanvasHost(props: {
       const hit = hitTest(renderer.getScene(), world.x, world.y, {
         scale: renderer.getViewport().scale,
         detailLevel: renderer.getDetailLevel(),
+        wireStyle: renderer.getWireStyle(),
         widgetContentWidth: (node, row) =>
           renderer.widgetContentWidth(node, row),
       });
@@ -14681,7 +14794,7 @@ export function CanvasHost(props: {
               ? undefined
               : mediaScreenRect(
                   current.node,
-                  current.preview,
+                  current.media.mime === "image/gif" ? containRect(current.preview, current.media) : current.preview,
                   editorViewport(),
                   canvasClientRect(),
                   current.paintScale,
@@ -14693,12 +14806,12 @@ export function CanvasHost(props: {
           return (
             <Show when={item() !== undefined && projected() !== undefined}>
               <Show
-                when={!currentItem().loading}
+                when={!currentItem().loading && currentItem().media.mime !== "image/gif"}
                 fallback={
                   <NodeOverlayRoot
                     class="node-media-overlay"
                     ownerId={id}
-                    kind={{}}
+                    kind={currentItem().loading ? {} : { media: "image" }}
                     rect={projected()!}
                     canvas={canvasEl}
                     opacity={currentItem().opacity}
@@ -14708,12 +14821,11 @@ export function CanvasHost(props: {
                       rect={projected()!}
                       scale={editorViewport().scale * currentItem().paintScale}
                     >
-                      <ProductLoading
-                        label={
-                          currentItem().media.statusMessage ??
-                          message("preview.loading")
-                        }
-                      />
+                      <Show when={currentItem().loading} fallback={
+                        <ProductImage src={currentItem().media.src} checker alt={message("preview.image")} />
+                      }>
+                        <ProductLoading label={currentItem().media.statusMessage ?? message("preview.loading")} />
+                      </Show>
                     </NodeMediaWorld>
                   </NodeOverlayRoot>
                 }
@@ -15444,16 +15556,14 @@ export function CanvasHost(props: {
             )
               return;
             const parts = at.current.field.parts;
-            const node =
-              at.tab.store.doc.graphs[at.target.graphId]?.nodes[
-                at.target.nodeId
-              ];
+            const graph = at.tab.store.doc.graphs[at.target.graphId];
+            const node = graph?.nodes[at.target.nodeId];
             const schema =
               node && props.app.registryForTab(at.tab)?.resolve(node.type);
             const inputs =
-              schema && node
+              schema && node && graph
                 ? elabInputsOf(
-                    elaborateInterface(schema, node, undefined, {
+                    elaborateInterface(schema, node, buildGraphConnectivity(graph)(node.id), {
                       fileFacts: props.app.backendForTab(at.tab).fileFacts
                         .displayRead,
                       inputFacts: (path) =>
@@ -16010,12 +16120,11 @@ export function CanvasHost(props: {
             // A field with nothing stored holds what its row shows: an automatic
             // field's value in use, else its widget's default, in the scope the
             // node's choices make active.
-            const inputs =
-              schema && node
-                ? elabInputsOf(elaborateInterface(schema, node))
-                : [];
             const shown = (key: string): Json | undefined => {
-              const input = inputs.find((item) => valueKeyOf(item) === key);
+              if (!schema || !node) return undefined;
+              const input = elabInputsOf(elaborateInterface(schema, node)).find(
+                (item) => valueKeyOf(item) === key,
+              );
               // A field with no widget, such as Points, holds its declared default.
               return (input?.derivedValue ??
                 input?.automatic?.value ??
@@ -16905,6 +17014,7 @@ export function CanvasHost(props: {
         </div>
       </Show>
       <CanvasPreviewA11y targets={previewA11yTargets()} />
+      <ModelProfileSuggestions app={props.app} tab={activeTab()} revision={docTick()} painted={id => paintedNodeOrder().includes(id) ? paintedNodeFor(id) : undefined} viewport={editorViewport()} />
       <Show when={ancestorPromotion()} keyed>
         {(promotion) => (
           <ProductConfirmationDialog

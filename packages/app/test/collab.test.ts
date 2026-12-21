@@ -44,7 +44,7 @@ import { SharedWorkerTabAuthority } from "../src/workspace-worker-authority.js";
 import { connectSharedWorkerSession } from "../src/shared-worker-connection.js";
 import seedBasic from "../../core/fixtures/workflows/seed-basic.json";
 import seedSubgraph from "../../core/fixtures/workflows/seed-subgraph.json";
-import { AppState, type Tab } from "../src/app-state.js";
+import { AppState, pushGraph, type Tab } from "../src/app-state.js";
 import {
   bindBrowserActor,
   COLLAB_ACTOR_ID_KEY,
@@ -2963,11 +2963,14 @@ describe("lifecycle races", () => {
     expect(
       (await appA.createEmptySubgraph(tabA, root, { x: 10, y: 20 })).ok,
     ).toBe(true);
-    const fixedGraphId = tabA.graphStack.get().at(-1)!;
+    const fixedGraphId =
+      tabA.store.doc.graphs[root]!.nodes[winnerNodeId]!.type.slice(1);
     await sharedSession(appA, tabA.id).settle();
     expect(
       (await appB.createEmptySubgraph(tabB, root, { x: 30, y: 40 })).ok,
     ).toBe(true);
+    expect(tabB.graphStack.get()).toEqual([root]);
+    pushGraph(tabB, fixedGraphId, loserNodeId);
     expect(tabB.graphStack.get()).toEqual([root, fixedGraphId]);
     createPostGate.open();
     await until(() => server.staleBases >= 1, "B's stale create refusal");

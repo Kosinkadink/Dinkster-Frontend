@@ -11,6 +11,7 @@ import { AssetCard, AssetRow } from '../src/asset-browser/asset-tiles.js'
 import { AssetPlaceMenu, AssetViewSwitch, assetSort, setAssetSort } from '../src/asset-browser/control-bar.js'
 import { assetEntryOf } from '../src/asset-browser/collection-adapter.js'
 import { ASSET_DRAG_TYPE, readAssetDrag } from '../src/asset-browser/drag.js'
+import { invalidateOnLibraryChanged, invalidateOnMountsChanged } from '../src/data-invalidation.js'
 import type { DinksterDesktopBridge } from '../src/desktop-bridge.js'
 import '../src/locale.js'
 
@@ -38,7 +39,10 @@ afterEach(() => {
 
 const stubConnection = <T extends object>(members: T): DinksterConnection => ({
   id: 'native',
+  uploadLimits: createCoreSignal(undefined),
+  status: createCoreSignal('connected'),
   principalGeneration: { get: () => 0, subscribe: () => () => undefined },
+  api: { identity: { authority: async () => ({ principalId: 'local', local: true, grants: { local: ['assets:write'] }, sessionId: null }) } },
   onEvent: () => () => undefined,
   onMountsChanged: () => () => undefined,
   onLibraryChanged: () => () => undefined,
@@ -67,6 +71,60 @@ const folderRows = (root: Element) => [...root.querySelectorAll<HTMLButtonElemen
 const folderRow = (root: Element, name: string) => folderRows(root).find((row) => row.querySelector('.asset-folder-name')?.textContent === name)
 
 describe('Assets dock body', () => {
+  it('imports media into the browsed folder, reveals it and refuses model weights and denied uploads', async () => {
+    const limits = createCoreSignal<false | undefined>(undefined)
+    const principal = createCoreSignal(0)
+    let permitted = true
+    let imported = false
+    const uploadMediaAsset = vi.fn(async () => {
+      imported = true
+      return { digest: 'blake3:uploaded', name: 'clip.gif', mediaType: 'image/gif', size: 7 }
+    })
+    const connection = stubConnection({
+      uploadLimits: limits,
+      principalGeneration: principal,
+      api: { identity: { authority: async () => ({ principalId: 'user', local: false, grants: { local: permitted ? ['assets:write'] : [] }, sessionId: null }) } },
+      listMounts: async () => [{ id: 'pictures', mode: 'readwrite', state: 'ready' }],
+      listMountEntries: async () => ({ entries: imported ? [{
+        name: 'clip.gif', virtualPath: 'mounts/pictures/clip.gif', digest: 'blake3:uploaded', size: 7, mediaType: 'image/gif',
+      }] : [] }),
+      uploadMediaAsset, assetUrl: () => '',
+    })
+    const root = document.createElement('div'); document.body.append(root)
+    const onImported = vi.fn()
+    const dispose = render(() => <AssetsBody connection={connection} backendId="native" onImported={onImported} />, root)
+    const pick = (name: string, type: string, content = 'content') => {
+      const input = root.querySelector<HTMLInputElement>('input[type="file"]')!
+      Object.defineProperty(input, 'files', { configurable: true, value: [new File([content], name, { type })] })
+      input.dispatchEvent(new Event('change', { bubbles: true }))
+    }
+    try {
+      await vi.waitFor(() => expect(root.querySelector('[data-testid="assets-upload"]')).not.toBeNull())
+      await vi.waitFor(() => expect(place(root)).toBe('pictures'))
+      await vi.waitFor(() => expect(root.querySelector<HTMLButtonElement>('[data-testid="assets-upload"]')?.disabled).toBe(false))
+      pick('weights.safetensors', '')
+      await vi.waitFor(() => expect(root.querySelector('[role="alert"]')?.textContent).toContain('Model weights'))
+      expect(uploadMediaAsset).not.toHaveBeenCalled()
+      pick('clip.gif', '', 'GIF89a content')
+      await vi.waitFor(() => expect(root.querySelector('[data-testid="collection-entry"]')?.textContent).toContain('clip.gif'))
+      expect(uploadMediaAsset).toHaveBeenCalledWith(expect.objectContaining({ name: 'clip.gif', type: '' }),
+        expect.objectContaining({ kind: 'media/image', mediaType: 'image/gif', mount: 'pictures' }))
+      expect(onImported).toHaveBeenCalledWith('clip.gif')
+      expect(root.querySelector('[role="alert"]')).toBeNull()
+      limits.set(false)
+      expect(root.querySelector<HTMLButtonElement>('[data-testid="assets-upload"]')?.disabled).toBe(true)
+      pick('other.png', 'image/png')
+      expect(uploadMediaAsset).toHaveBeenCalledTimes(1)
+      limits.set(undefined)
+      permitted = false
+      principal.set(1)
+      await vi.waitFor(() => expect(root.querySelector('[data-testid="assets-upload"]')?.getAttribute('data-tooltip-label')).toBe('You do not have access.'))
+      expect(root.querySelector<HTMLButtonElement>('[data-testid="assets-upload"]')?.disabled).toBe(true)
+      pick('forbidden.png', 'image/png')
+      expect(uploadMediaAsset).toHaveBeenCalledTimes(1)
+    } finally { dispose() }
+  })
+
   it('keeps a numbered filename ending when space is short and leaves short names whole', async () => {
     vi.stubGlobal('ResizeObserver', class {
       constructor(private callback: ResizeObserverCallback) {}
@@ -105,7 +163,6 @@ describe('Assets dock body', () => {
     let release!: () => void
     let files = new Promise<void>((resolve) => { release = resolve })
     let refresh!: () => void
-    let libraryChanged!: (kinds: readonly string[]) => void
     let name = 'first.txt'
     const connection = stubConnection({
       listMounts: async () => { await discovery; return [{ id: 'input', mode: 'read', state: 'ready' }] },
@@ -114,7 +171,6 @@ describe('Assets dock body', () => {
         return { entries: [{ virtualPath: `mounts/input/${name}`, name, digest: 'blake3:a', size: 7, mediaType: 'text/plain' }] }
       },
       onEvent: (callback: (event: { kind: string }) => void) => { refresh = () => callback({ kind: 'completed' }); return () => undefined },
-      onLibraryChanged: (callback: (kinds: readonly string[]) => void) => { libraryChanged = callback; return () => undefined },
       assetUrl: () => '',
     })
     const root = document.createElement('div'); document.body.append(root)
@@ -146,9 +202,75 @@ describe('Assets dock body', () => {
       await vi.advanceTimersByTimeAsync(0)
       expect(root.querySelector('[data-testid="collection-entry"]')?.textContent).toContain('second.txt')
       name = 'third.txt'
-      libraryChanged(['observation'])
+      invalidateOnLibraryChanged(connection, ['observation'])
       await vi.advanceTimersByTimeAsync(0)
       expect(root.querySelector('[data-testid="collection-entry"]')?.textContent).toContain('third.txt')
+    } finally { dispose() }
+  })
+
+  it('finishes unsettled entries reads before a current refresh, while new queries and principals supersede them', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+    const principal = createCoreSignal(0)
+    const reads: { signal: AbortSignal | undefined; query: string | undefined; finish: (name: string) => void }[] = []
+    const libraryListeners = new Set<(kinds: readonly string[]) => void>()
+    const connection = stubConnection({
+      principalGeneration: principal,
+      listMounts: async () => [{ id: 'input', mode: 'read', state: 'ready' }],
+      listMountEntries: (_id: string, request: { signal?: AbortSignal; q?: string }) => new Promise((resolve) => {
+        reads.push({ signal: request.signal, query: request.q, finish: (name) => resolve({ entries: [
+          { virtualPath: `mounts/input/${name}`, name, size: 7, mediaType: 'text/plain' },
+        ] }) })
+      }),
+      onLibraryChanged: (callback: (kinds: readonly string[]) => void) => { libraryListeners.add(callback); return () => libraryListeners.delete(callback) },
+      assetUrl: () => '',
+    })
+    const publish = (kinds: readonly string[]) => {
+      invalidateOnLibraryChanged(connection, kinds)
+      for (const listener of libraryListeners) listener(kinds)
+    }
+    const root = document.createElement('div'); document.body.append(root)
+    const dispose = render(() => <AssetsBody connection={connection} backendId="native" />, root)
+    try {
+      await vi.advanceTimersByTimeAsync(0)
+      expect(reads).toHaveLength(1)
+      for (let i = 0; i < 20; i++) {
+        invalidateOnMountsChanged(connection)
+        publish(['observation'])
+      }
+      await vi.advanceTimersByTimeAsync(0)
+      expect(reads).toHaveLength(1)
+      expect(reads[0]!.signal?.aborted).toBe(false)
+      reads[0]!.finish('outdated.txt')
+      await vi.advanceTimersByTimeAsync(0)
+      expect(reads).toHaveLength(2)
+      expect(root.textContent).not.toContain('outdated.txt')
+      reads[1]!.finish('current.txt')
+      await vi.advanceTimersByTimeAsync(0)
+      expect(root.querySelector('[data-testid="collection-entry"]')?.textContent).toContain('current.txt')
+      publish(['project', 'record', 'workflow'])
+      await vi.advanceTimersByTimeAsync(0)
+      expect(reads).toHaveLength(2)
+      invalidateOnMountsChanged(connection)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(reads).toHaveLength(3)
+      const search = root.querySelector<HTMLInputElement>('[data-testid="collection-search"]')!
+      search.value = 'fresh'
+      search.dispatchEvent(new InputEvent('input', { bubbles: true }))
+      expect(reads[2]!.signal?.aborted).toBe(true)
+      await vi.advanceTimersByTimeAsync(120)
+      expect(reads).toHaveLength(4)
+      expect(reads[3]!.query).toBe('fresh')
+      principal.update((value) => value + 1)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(reads[3]!.signal?.aborted).toBe(true)
+      expect(reads).toHaveLength(5)
+      reads[2]!.finish('old-scope.txt')
+      reads[3]!.finish('old-principal.txt')
+      reads[4]!.finish('fresh.txt')
+      await vi.advanceTimersByTimeAsync(0)
+      expect(root.querySelector('[data-testid="collection-entry"]')?.textContent).toContain('fresh.txt')
+      expect(root.textContent).not.toContain('old-scope.txt')
+      expect(root.textContent).not.toContain('old-principal.txt')
     } finally { dispose() }
   })
 
@@ -394,7 +516,7 @@ describe('Assets dock body', () => {
           expect(details.textContent).toContain('mounts/input/a.png')
           root.querySelector<HTMLInputElement>('input[type="radio"][value="list"]')!.click()
           expect(localStorage.getItem('dinkster.assetsPanel.view.v1:all')).toBe('list')
-          expect(root.querySelector('.collection-inline-detail [data-testid="asset-selection-summary"]')).not.toBeNull()
+          expect(root.querySelector('.asset-selection-area .asset-preview')).toBe(image)
           const blob = createUrl.mock.calls[0]![0] as Blob
           expect(blob.type).toBe('image/png')
           expect([...new Uint8Array(await blob.arrayBuffer())]).toEqual([17, 31, 7])

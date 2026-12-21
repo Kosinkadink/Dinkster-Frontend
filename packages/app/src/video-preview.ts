@@ -171,6 +171,8 @@ export interface VideoTransport {
 export function createVideoTransport(options: {
   readonly source: Accessor<VideoTransportSource | undefined>
   readonly playback: Accessor<VideoPlaybackState | undefined>
+  /** Paused viewers need only decoded frames, not a second native playback stream. */
+  readonly inspectAt?: () => number | `${number}s`
   /** Incoming frame indexes or seconds, start inclusive and end exclusive. */
   readonly range?: Accessor<{ readonly start: number; readonly end: number; readonly unit?: 'frames' | 'seconds' } | undefined>
   /** Native-only seconds while editing an interval; exact bounds resolve after release. */
@@ -201,6 +203,7 @@ export function createVideoTransport(options: {
     setPicture(undefined); setReady(false); setPending(false); setError(undefined); setPlaying(false)
     setRangeFrameCount(undefined)
     if (source === undefined) return
+    const initialSelector = source.inspection?.canSelectFrame ? options.inspectAt?.() : undefined
     const sourceKey = JSON.stringify([source.src, source.sourceBox, source.sourceFps, source.fps, source.frames])
     const pictureKey = () => JSON.stringify([sourceKey, options.range?.()])
     let currentPictureKey = pictureKey()
@@ -438,6 +441,7 @@ export function createVideoTransport(options: {
       remember()
     }
     applyRange = () => {
+      if (initialSelector !== undefined) return
       // Cleanup must not refresh a departing editor's range computations.
       currentPictureKey = pictureKey()
       const inspection = source.inspection
@@ -661,18 +665,23 @@ export function createVideoTransport(options: {
         fallback = URL.createObjectURL(blob); loading = true; element.src = fallback; element.load()
       }).catch((cause: unknown) => { if (playable === undefined) failed(cause) })
     }
-    request = element.requestVideoFrameCallback?.(present)
-    element.src = source.src
-    // Crop's first boundary includes the edited picture. Decode it while the native timeline loads;
-    // a trimmed interval or a restored playhead may need a different frame.
-    if (!wanted && !options.range && (saved?.frame ?? saved?.position ?? 0) === 0 && source.inspection?.canSelectFrame
-      && source.inspection.frameCountKind === 'exact' && Number.isFinite(source.inspection.duration)) {
-      initialized = true
-      openingFrame = readFrame({ frame: 0, signal: controller.signal })
-      applyRange()
-      void inspect(0)
+    if (initialSelector !== undefined) {
+      loading = false
+      void inspect(initialSelector)
+    } else {
+      request = element.requestVideoFrameCallback?.(present)
+      element.src = source.src
+      // Crop's first boundary includes the edited picture. Decode it while the native timeline loads;
+      // a trimmed interval or a restored playhead may need a different frame.
+      if (!wanted && !options.range && (saved?.frame ?? saved?.position ?? 0) === 0 && source.inspection?.canSelectFrame
+        && source.inspection.frameCountKind === 'exact' && Number.isFinite(source.inspection.duration)) {
+        initialized = true
+        openingFrame = readFrame({ frame: 0, signal: controller.signal })
+        applyRange()
+        void inspect(0)
+      }
+      element.load()
     }
-    element.load()
     const volume = (value: number) => {
       if (value > 0) level = Math.max(0, Math.min(1, value))
       preferences = { ...preferences, muted: value <= 0 }
@@ -759,9 +768,10 @@ export function editedVideoSource(url: string, fetchFn?: FetchLike): NonNullable
 }
 
 export function fileVideoSource(url: string, mime: string, fetchFn?: FetchLike): NonNullable<VideoNodePreview['videoSource']> {
+  const playback = (signal: AbortSignal) => resolveVideoSource(assetRenditionUrl(url, 'video'), 'video/mp4', { fetchFn, signal })
   return {
-    load: (signal) => resolveVideoSource(url, mime, { fetchFn, signal }),
-    fallback: (signal) => resolveVideoSource(assetRenditionUrl(url, 'video'), 'video/mp4', { fetchFn, signal }),
+    load: mime === 'image/gif' ? playback : (signal) => resolveVideoSource(url, mime, { fetchFn, signal }),
+    fallback: playback,
     poster: async (signal) => (await fetchMediaBlob(assetRenditionUrl(url, 'thumbnail'), { fetchFn, signal })).blob,
   }
 }
@@ -785,7 +795,8 @@ export async function originalVideoPreview(url: string, mime: string, facts: Par
     if (frame?.available) image = await createImageBitmap(new Blob([frame.bytes], { type: frame.mime })).catch(() => undefined)
   }
   if (signal.aborted) { image?.close(); signal.throwIfAborted() }
-  return { kind: 'video', src: url, mime, videoSource, videoInspection,
+  const playback = mime === 'image/gif' ? { src: assetRenditionUrl(url, 'video'), mime: 'video/mp4' } : { src: url, mime }
+  return { kind: 'video', ...playback, videoSource, videoInspection,
     ...(image && { image, width: facts?.width ?? image.width, height: facts?.height ?? image.height }) }
 }
 

@@ -11,6 +11,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import { coreCommandRegistry } from '../src/commands/core-commands.js'
+import { createLocalSession } from '../src/commands/session.js'
 import { DocumentStore } from '../src/commands/store.js'
 import type { GraphDef, Json, WorkflowDocument } from '../src/format/document.js'
 import { netViewPositions } from '../src/format/net-views.js'
@@ -144,6 +145,37 @@ function doc(graphs: Record<string, GraphDef>, root = 'g0'): WorkflowDocument {
     view: { graphs: {} },
   }
 }
+
+it('keeps authored values after reopening and accepting defaults from a changed loader', () => {
+  const sampler = { ...schemaOf('Sample', [input('model'), widgetInput('steps', 20), widgetInput('cfg', 8)]),
+    modelProfiles: [
+      { family: 'A', input: 'model', filenames: ['a.sft'], sourceTypes: [], defaults: { steps: 25, cfg: 7 } },
+      { family: 'B', input: 'model', filenames: ['b.sft'], sourceTypes: [], defaults: { steps: 10, cfg: 1 } },
+    ] }
+  const loader = schemaOf('Load', [output('model')])
+  const open = (document: WorkflowDocument) => createLocalSession(document, coreCommandRegistry(), {
+    schemaResolverFor: () => type => type === 'Sample' ? sampler : loader,
+  })
+  const asset = (name: string) => ({ name, virtualPath: name, mediaType: '', size: 1, digest: `blake3:${'a'.repeat(64)}` })
+  const graphId = 'g0'
+  const store = open(doc({ g0: graph({ id: graphId, nodes: {
+    source: { id: asNodeId('source'), type: 'Load', values: { file: asset('a.sft') } },
+    saved: { id: asNodeId('saved'), type: 'Sample', values: { steps: 20, cfg: 8 } },
+  } }) }))
+  const nodeId = store.predictedNodeId(graphId)!
+  store.dispatch({ command: 'node.add', params: { graphId, type: 'Sample', position: { x: 0, y: 0 } } })
+  for (const id of ['saved', nodeId]) store.dispatch({ command: 'link.connect', params: {
+    graphId, from: port('source', 'model'), to: port(id, 'model'),
+  } })
+  expect(store.doc.graphs.g0!.nodes[nodeId]!.values).toEqual({ steps: 25, cfg: 7 })
+  store.dispatch({ command: 'node.setValue', params: { graphId, nodeId, inputId: 'steps', value: 20 } })
+  const reopened = open(loadDocument(JSON.parse(JSON.stringify(store.doc))).document!)
+  reopened.dispatch({ command: 'node.setValue', params: { graphId, nodeId: 'source', inputId: 'file', value: asset('b.sft') } })
+  expect(reopened.doc.graphs.g0!.nodes[nodeId]!.values).toEqual({ steps: 20, cfg: 7 })
+  reopened.dispatch({ command: 'node.applyModelProfile', params: { graphId, nodeId, family: 'B' } })
+  expect(reopened.doc.graphs.g0!.nodes[nodeId]!.values).toEqual({ steps: 20, cfg: 1 })
+  expect(reopened.doc.graphs.g0!.nodes.saved!.values).toEqual({ steps: 20, cfg: 8 })
+})
 
 it('inserts a single-operation preset through its migration mapping and preserves undo', () => {
   const rule: ReplacementRule = {
@@ -1047,6 +1079,38 @@ describe('input family replacement', () => {
     ]),
   }
   const familyResolve = (type: string): NodeSchema | undefined => familySchemas[type]
+
+  it('rewires only declared outputs of explicitly created records', () => {
+    const target = schemaOf('Mixed', [{
+      kind: 'group', id: 'branches', grows: 'button', minMembers: 1,
+      keys: { kind: 'numbered', prefix: '', start: 1, pad: 0 },
+      member: [input('value'), output('result')],
+    }])
+    const source = schemaOf('Legacy', [input('a'), output('out')])
+    const resolver = (type: string) => type === target.type ? target : source
+    const original = doc({ g0: graph({ id: 'g0', nodes: {
+      src: node('src', 'Legacy'), old: node('old', 'Legacy'), sink: node('sink', 'Legacy'),
+    }, links: {
+      incoming: link('incoming', port('src', 'out'), port('old', 'a')),
+      outgoing: link('outgoing', port('old', 'out'), port('sink', 'a')),
+    } }) })
+    const plan = (path: string, explicit = true) => planReplacement(original, 'g0', 'old', {
+      from: source.type, cases: [{ to: target.type, outputs: { [path]: 'out' },
+        inputFamilies: explicit ? { branches: { kind: 'members', members: [
+          { suffix: '7', inputs: { value: { kind: 'copy', input: 'a' } } },
+        ] } } : {},
+      }],
+    }, resolver)
+    const planned = plan('branches.7.result')
+    expect(planned.diagnostics).toEqual([])
+    expect(planned.plan?.inputRewires).toEqual([{ link: 'incoming', port: 'branches.7.value' }])
+    expect(planned.plan?.outputRewires).toEqual([{ link: 'outgoing', port: 'branches.7.result', fromPort: 'out' }])
+    for (const invalid of [plan('branches.7.value'), plan('branches.7.missing'),
+      plan('branches.1.result'), plan('branches.1.result', false)]) {
+      expect(invalid.plan).toBeUndefined()
+      expect(invalid.diagnostics.some(d => d.code === 'replace.target.dynamicPath')).toBe(true)
+    }
+  })
 
   it('keeps an internally wired family member without a source mapping', () => {
     const target = schemaOf('InternalFamily', [{

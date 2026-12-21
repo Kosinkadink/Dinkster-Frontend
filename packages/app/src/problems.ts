@@ -1,5 +1,5 @@
 import { createSignal, type Diagnostic } from "@dinkster/core"
-import { isRepeatOutputTypeProblem } from "./problem-display.js"
+import { isLiveRegionProblem } from "./problem-display.js"
 import type { OwnedDiagnostic, ProblemOwner } from "./app-state-navigation.js"
 
 export const sameProblemIdentity = (a: OwnedDiagnostic, b: OwnedDiagnostic): boolean =>
@@ -45,7 +45,7 @@ export function createProblemsStore() {
         // These failures belong to the live occurrence check, not the Run log.
         const incoming = dedupedReportDiagnostics(
           owner,
-          diags.filter((diagnostic) => !isRepeatOutputTypeProblem(diagnostic)),
+          diags.filter((diagnostic) => !isLiveRegionProblem(diagnostic)),
         );
         const kept = problems.filter((entry) => entry.origin !== 'action' ||
           !incoming.some((candidate) => sameProblemIdentity(candidate, entry)));

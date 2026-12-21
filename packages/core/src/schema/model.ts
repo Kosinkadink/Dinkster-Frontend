@@ -1424,6 +1424,13 @@ export interface NodeSchema {
   readonly replacements?: readonly ReplacementRule[]
   /** Search descriptors; their replacement mappings load only on insertion. */
   readonly presets?: readonly (NonNullable<ReplacementRule['preset']> & { readonly from: string })[]
+  readonly modelProfiles?: readonly {
+    readonly family: string
+    readonly input: string
+    readonly defaults: Readonly<Record<string, string | number | boolean>>
+    readonly sourceTypes: readonly string[]
+    readonly filenames: readonly string[]
+  }[]
   /** Foreign workflow rewrites, excluded from native document migrations. */
   readonly importRules?: readonly ImportRule[]
   /** Explicit search demotion; omitted = normal. See searchVisibilityOf. */

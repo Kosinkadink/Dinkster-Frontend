@@ -76,7 +76,7 @@ export function resettableWidgetsOf(
     if (ghost || materializeFramesOf(elaborated.items, item) !== undefined) continue
     const valueKey = valueKeyOf(item)
     const stored = values[valueKey]
-    if (inheritDefaults || item.spec.automatic !== undefined) {
+    if (inheritDefaults || (item.spec.automatic !== undefined && widget.chain?.behavior !== 'follow_picture')) {
       // A stored value stops inheritance, even one equal to today's default.
       out.push({ item, valueKey, modified: stored !== undefined })
       continue

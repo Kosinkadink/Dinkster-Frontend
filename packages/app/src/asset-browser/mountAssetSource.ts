@@ -2,7 +2,7 @@ import type { DinksterConnection, MountDescriptor, MountEntry } from '@dinkster/
 import type { CollectionPageRequest } from '@dinkster/core'
 import { dataRevision } from '../data-invalidation.js'
 import type { AssetBrowserItem, AssetSourceAdapter } from './types.js'
-import { assetKindMatches, committableAssetRef, isCompatible } from './helpers.js'
+import { assetKindMatches, committableAssetRef, isCompatible, pickerScope } from './helpers.js'
 
 export function normalizeMountEntry(adapterId: string, label: string, entry: MountEntry): AssetBrowserItem {
   return {
@@ -18,7 +18,7 @@ export function normalizeMountEntry(adapterId: string, label: string, entry: Mou
  * pages and searches; a search then names the folders whose own name
  * matches. Without it only a shallow page that is not a search has them.
  */
-export function mountAssetSource(connection: DinksterConnection, mount: string | readonly string[], opts: { readonly folders?: boolean; readonly names?: Readonly<Record<string, string>> } = {}): AssetSourceAdapter {
+export function mountAssetSource(connection: DinksterConnection, mount: string | readonly string[], opts: { readonly folders?: boolean; readonly names?: Readonly<Record<string, string>>; readonly excludeModels?: boolean } = {}): AssetSourceAdapter {
   const mountId = typeof mount === 'string' ? mount : undefined
   const mountIds = typeof mount === 'string' ? undefined : [...mount]
   const id = mountId === undefined ? 'all-mounts' : `mount:${mountId}`
@@ -26,7 +26,7 @@ export function mountAssetSource(connection: DinksterConnection, mount: string |
   return {
     id, label, sourceLabel: label,
     readIdentity: () => ({ owner: connection, key: JSON.stringify([
-      connection.principalGeneration.get(), mountId, mountIds, opts.folders, opts.names,
+      connection.principalGeneration.get(), mountId, mountIds, opts.folders, opts.names, opts.excludeModels,
     ]) }),
     readRevision: dataRevision(connection, 'mount-entries'),
     capabilities: { folders: mountId !== undefined, query: true, kindFilter: true, thumbnails: true, actions: false },
@@ -42,6 +42,8 @@ export function mountAssetSource(connection: DinksterConnection, mount: string |
         ...(req.cursor ? { cursor: req.cursor } : {}),
         limit: req.limit,
         ...(req.kind ? { kind: req.kind } : {}),
+        ...(req.accept ? { accept: req.accept } : {}),
+        ...(opts.excludeModels === true ? { excludeModels: true } : {}),
         ...(opts.folders === true ? { folders: true } : {}),
         ...(req.signal !== undefined ? { signal: req.signal } : {}),
       })
@@ -103,13 +105,14 @@ export async function mountAssetSources(
 /** The first pickable file in the field's all-places quick list order. */
 export async function firstAssetFile(connection: DinksterConnection, accept: readonly string[],
   kind: string | undefined, sort: CollectionPageRequest['sort']) {
-  const sources = await mountAssetSources(connection, kind)
+  const scope = pickerScope(kind, accept)
+  const sources = await mountAssetSources(connection, scope.kind)
   if (sources.length === 0) return undefined
   const all = mountAssetSource(connection, sources.map((source) => source.id.slice('mount:'.length)))
   let cursor: string | undefined
   do {
     const page = await all.page({ query: '', recursive: true, limit: 24,
-      ...(kind === undefined ? {} : { kind }), ...(sort === undefined ? {} : { sort }),
+      ...scope, ...(sort === undefined ? {} : { sort }),
       ...(cursor === undefined ? {} : { cursor }) })
     for (const item of page.items) {
       if (!isCompatible(item, accept, kind)) continue

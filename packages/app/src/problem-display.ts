@@ -47,7 +47,7 @@ export interface NodeProblemLine {
 /** Problem lines per node, strongest first; the host orders rows top to bottom. */
 export type NodeProblemMap = Readonly<Record<string, readonly NodeProblemLine[]>>
 
-export { isRepeatOutputTypeProblem } from './availability-problems.js'
+export { isLiveRegionProblem } from './availability-problems.js'
 
 /** An outer wire and its bound inner input can report the same mismatch. */
 function hasOuterInputProblem(diagnostic: Diagnostic, diagnostics: readonly Diagnostic[], document: WorkflowDocument): boolean {

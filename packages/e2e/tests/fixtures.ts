@@ -167,7 +167,7 @@ export async function expectRunFailure(row: Locator, detail: string): Promise<vo
 export async function executionDetails(row: Locator): Promise<Locator> {
   const chosen = row.getByTestId('chosen-run')
   const fold = row.locator('details[data-surface="runs"]')
-  if (await chosen.count() === 0 && await fold.count() === 0) await row.locator('.run-row-name').click()
+  if (await chosen.count() === 0 && await fold.count() === 0) await row.locator('.run-row-toggle').click()
   await expect(chosen.or(fold).first()).toBeAttached()
   if (await chosen.count() > 0) {
     const details = row.getByTestId('run-details')

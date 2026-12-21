@@ -278,7 +278,7 @@ test('refused file notes retain specific reasons and keep Details usable on narr
   await page.route(/\/api\//, (route) => route.fulfill({ status: 503 }))
   await page.route('/api/mounts', (route) => route.fulfill({ json: { mountChangesAllowed: false, mounts: [] } }))
   await page.route('/api/assets/media*', (route) => route.fulfill({ status: 415,
-    json: knownReason ? { error: 'unsupported-media', message: 'uploaded bytes are malformed or unsupported' } : {},
+    json: knownReason ? { error: 'asset-media-unsupported-media', message: 'uploaded bytes are malformed or unsupported' } : {},
   }))
   await page.route('/api/nodes*', (route) => route.fulfill({ json: {
     schemaVersion: 1, epoch: 1, dinkster: { uploadLimits: null, version: 'file-note-reasons', schemaWire: 2 },

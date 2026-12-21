@@ -39,10 +39,11 @@ test('multiple real videos stay still across refresh and reopen until Play or ex
   }, asset)
   await expect(page.getByTestId('execution-row').first().locator('.execution-status')).toHaveText('Completed', { timeout: 30_000 })
   const controls = page.getByRole('group', { name: 'Video preview controls', exact: true })
-  const expectStill = async (control: typeof controls) => {
+  const expectStill = async (control: typeof controls, wasPoster?: boolean) => {
     await expect(control.getByRole('button', { name: 'Play video', exact: true })).toBeEnabled()
     const poster = control.locator('.video-preview-picture canvas')
-    if (await poster.isVisible()) {
+    if (wasPoster ?? await poster.isVisible()) {
+      await expect(poster).toBeVisible()
       await expect(control.locator('video')).toHaveCount(0)
       return
     }
@@ -59,11 +60,14 @@ test('multiple real videos stay still across refresh and reopen until Play or ex
   await waitForWorkspaceReady(page)
   await still()
   await page.screenshot({ path: info.outputPath('paused-multiple-canvas.png') })
-  // Moving both nodes out of and back into the viewport remounts their players.
+  // A remounted player can paint its retained frame on a canvas before metadata arrives.
+  const posters = await controls.evaluateAll((nodes) => nodes.map((node) => !node.querySelector('video')))
+  expect(posters).toHaveLength(2)
   await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: -10000, y: -10000, scale: 0.8 }))
   await expect(controls).toHaveCount(0)
   await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 0.8 }))
-  await still()
+  await expect(controls).toHaveCount(2)
+  for (const [index, wasPoster] of posters.entries()) await expectStill(controls.nth(index), wasPoster)
   const saved = await page.evaluate(() => {
     const app = window.__dinksterTest!.app, tab = app.activeTab()!
     const doc = JSON.stringify(tab.store.doc)

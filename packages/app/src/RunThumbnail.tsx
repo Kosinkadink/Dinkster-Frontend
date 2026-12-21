@@ -106,15 +106,27 @@ export function RunSquare(props: {
   </>
 }
 
+/** Keep mounted batch tiles through job hydration and unrelated library updates.
+ * The same execution under a different principal must use the new values client. */
+export function runPictures(read: () => { execution: ExecutionState; values: PeekValues | undefined; assetUrl: (digest: string) => string }) {
+  const inventory = createMemo(() => {
+    const { execution, values, assetUrl } = read()
+    const images = executedImageInventory(execution, { assetUrlForExecution: (_ref, digest) => assetUrl(digest), values })
+    return { images, values }
+  }, undefined, {
+    equals: (a, b) => a?.values === b.values && a?.images.length === b.images.length &&
+      b.images.every((image, index) => image.kind === 'rendition' && image.key === a.images[index]?.key),
+  })
+  return () => inventory().images
+}
+
 /** A finished run's square from what it made, counted the way its opened row lists pictures and files. */
 export function ExecutionSquare(props: {
   readonly execution: ExecutionState
   readonly assetUrl: (digest: string) => string
   readonly values: PeekValues | undefined
 }) {
-  const images = createMemo(() => executedImageInventory(props.execution, {
-    assetUrlForExecution: (_ref, digest) => props.assetUrl(digest), values: props.values,
-  }))
+  const images = runPictures(() => props)
   const total = () => images().length + executedFiles(props.execution).length
   const picture = createMemo(() => {
     const saved = executionThumbnail(props.execution)

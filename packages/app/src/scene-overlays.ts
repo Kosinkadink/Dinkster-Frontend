@@ -107,6 +107,7 @@ import {
   deriveNodePreviewSurface,
   previewAssetOf,
   selectedPreviewAssetForRows,
+  type PreviewExecution,
   type PreviewLoader,
   type NodePreviewStrip,
   type PreviewSource,
@@ -165,7 +166,7 @@ const controllerSensitiveFor = (
 }
 
 export interface RetainedExecutionView {
-  readonly execution: ExecutionState
+  readonly execution: PreviewExecution
   /** Runtime occurrences whose data was copied from an older execution. */
   readonly retainedRuntimeIds: ReadonlySet<string>
 }
@@ -393,7 +394,7 @@ export function retainProvenExecution(
     ...Object.keys(current.previews),
     ...current.artifacts.map((artifact) => artifact.nodeId),
   ])
-  const selected = new Set<string>()
+  const selected = new Map<string, ExecutionState>()
   const candidates = executions
     .filter((candidate) => candidate.key !== current.key && candidate.queuedAt < current.queuedAt)
     .sort((a, b) => b.queuedAt - a.queuedAt)
@@ -447,12 +448,15 @@ export function retainProvenExecution(
       const priorArtifacts = candidate.artifacts.filter((artifact) => artifact.nodeId === runtimeId)
       artifacts.push(...priorArtifacts)
       if (nodes[runtimeId] !== undefined || outputs[runtimeId] !== undefined || priorArtifacts.length > 0) {
-        selected.add(runtimeId)
+        selected.set(runtimeId, candidate)
       }
     }
   }
   if (selected.size === 0) return unchanged()
-  return { execution: { ...current, nodes, outputs, previews, artifacts }, retainedRuntimeIds: selected }
+  return {
+    execution: { ...current, nodes, outputs, previews, artifacts, retainedRuns: selected },
+    retainedRuntimeIds: new Set(selected.keys()),
+  }
 }
 
 /** One derivation pass, ready for the host to install on the renderer. */
@@ -649,7 +653,7 @@ export function selectedPreviewAssetForNode(
   return selectedPreviewAssetForRows(
     values,
     node.layout.rows.flatMap((row) => row.kind === 'widget'
-      ? [{ widgetType: row.spec.widgetType, valueKey: row.valueKey }]
+      ? [{ widgetType: row.spec.widgetType, valueKey: row.valueKey, asVideo: row.spec.kind === 'media/video' }]
       : []),
     previewRendererFor,
   )
@@ -673,11 +677,11 @@ export function representedPreviewAssetForNode(
       if (output.spec.preview !== true) continue
       const media = mediaOutputs.get(output.address.port)
       if (media === undefined) continue
+      const selected = previewAssetOf(media.asset as unknown as Json, previewRendererFor, media.rendition === 'video')
       // Minimized nodes have no file row to read. An unchanged video still
       // shows the selected input, just as it does with the row visible.
-      if (media.edits.length === 0 && media.rendition === 'video') return previewAssetOf(media.asset as unknown as Json, previewRendererFor)
+      if (media.edits.length === 0 && media.rendition === 'video') return selected
       if (media.edits.length === 0 && !supportsOutputRepresentation(output.spec.represents)) continue
-      const selected = previewAssetOf(media.asset as unknown as Json, previewRendererFor)
       if (selected !== undefined) return { ...selected, edits: media.edits, rendition: media.rendition, outputId: output.address.port }
     }
   }
@@ -717,7 +721,7 @@ export function chosenUpstreamAsset(
 ): SelectedPreviewAsset | undefined {
   const media = knownMedia === undefined ? mediaBeforeRun(walker, at) : knownMedia.input
   if (media !== undefined) {
-    const selected = previewAssetOf(media.asset as unknown as Json, previewRendererFor)
+    const selected = previewAssetOf(media.asset as unknown as Json, previewRendererFor, media.rendition === 'video')
     if (selected !== undefined) return { ...selected, rendition: media.rendition, ...(media.edits.length === 0 ? {} : { edits: media.edits }) }
   }
   const arriving = walker.sourceOf({ ...at, endpoint: { node: asNodeId(at.nodeId), tap: asPortId(at.inputId) } })
@@ -1129,13 +1133,12 @@ export function deriveSceneOverlays(args: {
       if (args.runChanged(n.id, failed.size > 0 ? [...failed] : ids)) lastRunNodes.add(n.id)
     }
   }
-  // Once a run has ended, the live editor keeps only its errors; what ran,
-  // came from cache or was skipped is drawn in the frozen view.
-  const ended = exec !== undefined && exec.status !== 'queued' && exec.status !== 'running'
+  // What ran, came from cache or was skipped is drawn only in the frozen
+  // view. The live editor keeps current progress and errors throughout a run.
   const shownStates = Object.fromEntries(Object.entries(states).filter(([id, progress]) =>
     progress.state === 'error'
       ? !lastRunNodes.has(id)
-      : args.frozen || !ended || (progress.state !== 'done' && progress.state !== 'cached' && progress.state !== 'skipped')))
+      : args.frozen || (progress.state !== 'done' && progress.state !== 'cached' && progress.state !== 'skipped')))
   const runtimeRows: Record<string, Record<string, ProblemKind>> = {}
   for (const node of scene.nodes) {
     if (lastRunNodes.has(node.id) || args.dismissedErrorNodes?.has(node.id)) continue

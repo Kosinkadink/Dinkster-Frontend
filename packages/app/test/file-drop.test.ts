@@ -57,6 +57,8 @@ describe('safe file-drop classification', () => {
   it('classifies large media without materializing the file and still validates complete PNG framing', async () => {
     for (const [bytes, expected] of [
       [Uint8Array.from([0xff, 0xd8, 0xff, 0x00]), { kind: 'image', mediaType: 'image/jpeg' }],
+      [new TextEncoder().encode('GIF87a'), { kind: 'image', mediaType: 'image/gif' }],
+      [new TextEncoder().encode('GIF89a'), { kind: 'image', mediaType: 'image/gif' }],
       [Uint8Array.from([0x1a, 0x45, 0xdf, 0xa3, 0x87, 0x42, 0x82, 0x84, 0x77, 0x65, 0x62, 0x6d]), { kind: 'video', mediaType: 'video/webm' }],
       [Uint8Array.from([0, 0, 0, 24, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d]), { kind: 'video', mediaType: 'video/mp4' }],
     ] as const) {

@@ -161,7 +161,7 @@ export interface CanvasPopupsHost {
   readonly canvas: () => HTMLCanvasElement;
   readonly viewport: Accessor<{ x: number; y: number; scale: number }>;
   readonly refusal: {
-    /** A gesture refusal with a reader is showing. */
+    /** A gesture refusal is showing, with or without a reader. */
     readonly reading: () => boolean;
     readonly element: () => HTMLElement | undefined;
     readonly dismiss: (restoreFocus?: boolean) => void;

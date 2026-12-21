@@ -1540,6 +1540,8 @@ interface UncheckedTargets {
 const ASK_AHEAD_LIMIT = 24
 
 export interface InteractionHost {
+  /** Canvas and its DOM overlays share navigation gesture ownership. */
+  readonly navigationSurface?: HTMLElement
   /** Resolve after the accepted picture is installed, or the command is refused. */
   dispatch(invocation: CommandInvocation, pin?: WireDropPin): { readonly ok: boolean } | Promise<{ readonly ok: boolean }>
   /**
@@ -2095,6 +2097,22 @@ export class InteractionController {
       return host.dispatch(commandForScene(scene, connectedSlotSpecialization(scene, invocation)), pin)
     } }
     this.lastSceneGraphId = renderer.getScene().graphId
+    const surface = host.navigationSurface ?? canvas
+    let suppressPanClick = false
+    const onNavigationDown = (e: PointerEvent) => {
+      if (this.activePointerId === undefined) suppressPanClick = false
+      if (e.button !== 1 && !(e.button === 0 && this.spaceDown)) return
+      e.preventDefault()
+      e.stopImmediatePropagation()
+      onPointerDown(e)
+      suppressPanClick = this.gesture.kind === 'pan'
+    }
+    const onNavigationClick = (e: MouseEvent) => {
+      // Keyboard activation has no pointer press and must remain available.
+      if (!suppressPanClick || e.detail === 0) return
+      e.preventDefault()
+      e.stopImmediatePropagation()
+    }
     const onWheel = (e: WheelEvent) => this.onWheel(e)
     const onPointerDown = (e: PointerEvent) => {
       this.pointerTrace.recordPointer(e, false)
@@ -2114,6 +2132,7 @@ export class InteractionController {
       // press forever.
       if (this.gesture.kind === 'idle' && this.activePointerId === e.pointerId)
         this.cancelGesture()
+      this.updateNavigationCursor()
     }
     const onPointerMove = (e: PointerEvent) => {
       this.pointerTrace.recordPointer(e, false)
@@ -2154,12 +2173,16 @@ export class InteractionController {
       this.setHoveredPreviewEdge(undefined)
     }
     // Space is tracked at the window so it works without canvas focus, but
-    // never while typing in a field (space must stay a space there).
+    // never while typing or activating a focused control.
     const isEditable = (t: EventTarget | null): boolean =>
       t instanceof HTMLElement &&
-      (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)
+      (t.isContentEditable || t.closest('input, textarea, select, button, a[href], [role="button"], [role="textbox"], [role="combobox"], [role="slider"], [role="checkbox"], [role="radio"], [role="menuitem"]') !== null)
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.code === 'Space' && !isEditable(e.target)) this.spaceDown = true
+      if (e.code === 'Space' && !e.defaultPrevented && !isEditable(e.target)) {
+        e.preventDefault()
+        this.spaceDown = true
+        this.updateNavigationCursor()
+      }
       // Escape aborts the gesture in place: no dispatch, ghosts dropped.
       if (e.code === 'Escape') {
         this.cancelGesture('escape')
@@ -2180,7 +2203,10 @@ export class InteractionController {
       }
     }
     const onKeyUp = (e: KeyboardEvent) => {
-      if (e.code === 'Space') this.spaceDown = false
+      if (e.code === 'Space') {
+        this.spaceDown = false
+        this.updateNavigationCursor()
+      }
     }
     // Losing window focus mid-drag means the pointerup may never arrive
     // (alt-tab, dev tools, native dialogs): abort rather than strand a
@@ -2422,6 +2448,10 @@ export class InteractionController {
         })
       }
     })
+    surface.addEventListener('pointerdown', onNavigationDown, true)
+    surface.addEventListener('click', onNavigationClick, true)
+    surface.addEventListener('auxclick', onNavigationClick, true)
+    surface.addEventListener('dblclick', onNavigationClick, true)
     canvas.addEventListener('wheel', onWheel, { passive: false })
     canvas.addEventListener('pointerdown', onPointerDown)
     canvas.addEventListener('pointermove', onPointerMove)
@@ -2441,6 +2471,11 @@ export class InteractionController {
     this.detach = () => {
       this.clearPendingDragMove()
       detachScene()
+      surface.removeEventListener('pointerdown', onNavigationDown, true)
+      surface.removeEventListener('click', onNavigationClick, true)
+      surface.removeEventListener('auxclick', onNavigationClick, true)
+      surface.removeEventListener('dblclick', onNavigationClick, true)
+      if (host.navigationSurface !== undefined) delete host.navigationSurface.dataset['canvasHand']
       canvas.removeEventListener('wheel', onWheel)
       canvas.removeEventListener('pointerdown', onPointerDown)
       canvas.removeEventListener('pointermove', onPointerMove)
@@ -2460,11 +2495,20 @@ export class InteractionController {
     }
   }
 
+  private updateNavigationCursor(): void {
+    const surface = this.host.navigationSurface
+    const hand = this.gesture.kind === 'pan' ? 'grabbing' : this.spaceDown ? 'grab' : undefined
+    if (surface === undefined) this.canvas.style.cursor = hand ?? ''
+    else if (hand === undefined) delete surface.dataset['canvasHand']
+    else surface.dataset['canvasHand'] = hand
+  }
+
   private hitOptions(options: Omit<HitOptions, 'scale' | 'detailLevel'> = {}): HitOptions {
     return {
       ...options,
       scale: this.renderer.getViewport().scale,
       detailLevel: this.renderer.getDetailLevel(),
+      wireStyle: this.renderer.getWireStyle(),
       textScrollbarWidth: (id, key) => this.renderer.textBoxScroll(id, key)?.gutter ?? 0,
       ...(this.renderer.getLensCapabilities?.().widgetRowAffordance === undefined ? {} : {
         widgetContentWidth: (node, row) => this.renderer.widgetContentWidth(node, row),
@@ -2473,6 +2517,7 @@ export class InteractionController {
   }
 
   dispose(): void {
+    this.spaceDown = false
     this.cancelGesture('dispose')
     this.resetTouchTracking('dispose')
     this.detach()
@@ -2531,13 +2576,15 @@ export class InteractionController {
     this.gestureGraphId = undefined
     this.lastGesturePoint = undefined
     this.releasePointer(pointerId)
+    if (reason !== 'escape') this.spaceDown = false
+    this.gesture = { kind: 'idle' }
+    this.updateNavigationCursor()
     if (kind === 'idle') {
       this.pushOverlay()
       return
     }
     if (kind === 'number-drag') this.renderer.setRowDrag(undefined)
     this.pointerTrace.recordGesture(kind, 'cancel', reason)
-    this.gesture = { kind: 'idle' }
     this.renderer.setViewportGesture(false)
     this.pushOverlay()
   }
@@ -2915,14 +2962,14 @@ export class InteractionController {
     // A second pointer (other mouse button mid-drag, second touch) never
     // steals or restarts the gesture the first pointer owns.
     if (this.activePointerId !== undefined) return
-    // Middle button always pans, wherever it lands.
-    if (e.button === 1) {
+    // Navigation outranks every hit, including expanded lists and overlays.
+    if (e.button === 1 || (e.button === 0 && this.spaceDown)) {
       e.preventDefault()
       const { sx, sy } = this.toScreen(e)
       this.downX = sx
       this.downY = sy
       this.capturePointer(e)
-      this.gesture = { kind: 'pan', lastX: e.clientX, lastY: e.clientY, moved: true }
+      this.gesture = { kind: 'pan', lastX: e.clientX, lastY: e.clientY, moved: e.button === 1, keepSelection: true }
       return
     }
     if (e.button !== 0) return
@@ -2959,20 +3006,6 @@ export class InteractionController {
     }
     this.lineDrop = undefined
     this.hoveredLine = undefined
-
-    // Space+drag pans from anywhere (the ComfyUI hand tool): it outranks
-    // every hit so a crowded canvas stays navigable.
-    if (this.spaceDown) {
-      this.capturePointer(e)
-      this.gesture = {
-        kind: 'pan',
-        lastX: e.clientX,
-        lastY: e.clientY,
-        moved: false,
-        keepSelection: true,
-      }
-      return
-    }
 
     // The selection toolbox floats over everything it acts on, so it claims
     // clicks first: a button fires its action; strip chrome between buttons
@@ -5343,6 +5376,7 @@ export class InteractionController {
     this.gestureGraphId = undefined
     this.lastGesturePoint = undefined
     this.releasePointer(pointerId)
+    this.updateNavigationCursor()
     if (g.kind === 'idle') return
     const scene = this.renderer.getScene(g.kind === 'group' || (g.kind === 'node' && g.groupIds.length > 0))
     // Belt-and-braces behind the scene-replacement hook: captured ids must

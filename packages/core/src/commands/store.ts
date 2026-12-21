@@ -33,7 +33,9 @@ import {
 import { applyOps, applyOwnedOps, getAtPath, invertOps, patchRun, type DocPath, type PatchOp } from './patch.js'
 import { pruneDetachedBoundaryReroutes } from './occurrence-cleanup.js'
 import { nodesChangedBy, pruneOccurrenceListCounts, storeKnownListCounts, storeStartState } from './start-state.js'
+import { storeModelProfiles } from './model-profiles.js'
 import { pruneUnusedBoundaryPins } from './unused-boundary-pins.js'
+import { pruneOrphanedDefinitions } from './subgraph-commands.js'
 import { groupMembershipAfter, type GroupGeometryResolver } from '../group-membership.js'
 
 export type BoundaryPositionResolver = (
@@ -706,6 +708,7 @@ export class DocumentStore implements DocumentStoreContract {
       const context = this.executionContext()
       commandDiags = executeCommand(def, this.doc, ownedInvocation.params, tx, context)
       if (!def.replaysHistory && !hasErrors(commandDiags)) {
+        pruneOrphanedDefinitions(this.doc, tx)
         pruneUnusedBoundaryPins(this.doc, tx)
         pruneDetachedBoundaryReroutes(this.doc, tx)
       }
@@ -716,7 +719,11 @@ export class DocumentStore implements DocumentStoreContract {
       const resolve = context.kind === 'initial' && !hasErrors(commandDiags) ? context.schemaResolverFor?.(tx.current) : undefined
       if (resolve !== undefined) {
         // History restores recorded values, including an absent default.
-        if (!def.replaysHistory) storeStartState(tx, resolve, nodesChangedBy(tx.current, tx.forward))
+        if (!def.replaysHistory) {
+          const touched = nodesChangedBy(tx.current, tx.forward)
+          if (def.id !== 'node.applyModelProfile') storeModelProfiles(this.doc, tx, resolve, touched)
+          storeStartState(tx, resolve, touched)
+        }
         if (!def.replaysHistory && tx.forward.some((op) =>
           op.path[0] === 'graphs' || op.path[0] === 'occurrenceTopologies' || op.path[0] === 'occurrenceListCounts')) {
           storeKnownListCounts(tx, resolve)

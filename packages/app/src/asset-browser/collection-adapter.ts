@@ -139,7 +139,7 @@ export function assetEntryPickable(accept: readonly string[], kind?: string): (e
  */
 export function assetCollectionSource(
   adapter: AssetSourceAdapter,
-  opts: { readonly assetUrl?: (digest: string) => string; readonly fixedKind?: string } = {},
+  opts: { readonly assetUrl?: (digest: string) => string; readonly fixedKind?: string; readonly accept?: readonly string[] } = {},
 ): CollectionSource {
   const seenKinds = new Set<string>()
   return {
@@ -147,7 +147,7 @@ export function assetCollectionSource(
     label: adapter.label,
     ...(adapter.readIdentity === undefined ? {} : { readIdentity: () => {
       const identity = adapter.readIdentity!()
-      return { owner: identity.owner, key: JSON.stringify([identity.key, opts.fixedKind]) }
+      return { owner: identity.owner, key: JSON.stringify([identity.key, opts.fixedKind, opts.accept]) }
     } }),
     ...(adapter.readRevision === undefined ? {} : { readRevision: adapter.readRevision }),
     ...(adapter.capabilities.folders ? { folders: true } : {}),
@@ -173,6 +173,7 @@ export function assetCollectionSource(
           query: req.query,
           limit: req.limit,
           ...(kind !== undefined && kind !== '' ? { kind } : {}),
+          ...(opts.accept ? { accept: opts.accept } : {}),
           ...(folder !== '' ? { folder } : {}),
           ...(req.recursive !== undefined ? { recursive: req.recursive } : {}),
           ...(req.sort !== undefined ? { sort: req.sort } : {}),

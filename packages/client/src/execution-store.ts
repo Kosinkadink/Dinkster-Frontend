@@ -126,6 +126,8 @@ export interface ExecutionState {
   /** Present when this client compiled + submitted it; foreign runs have none. */
   readonly artifact?: CompileArtifact
   readonly status: ExecutionStatus
+  /** A revalidated historical projection, not a new terminal event. */
+  readonly restored?: true
   /** runtime node id -> latest progress. */
   readonly nodes: Readonly<Record<string, NodeProgress>>
   /** Round completion times observed on the live stream, keyed by iteration path. */
@@ -525,6 +527,7 @@ export class ExecutionStore {
       key,
       artifact: state.artifact,
       status: 'completed',
+      restored: true,
       nodes: state.nodes,
       blockedNodes: {},
       expandedNodes: {},
@@ -984,42 +987,38 @@ export class ExecutionStore {
     }
   }
 
-  /**
-   * Merge outputs recovered from server history (cache-hit executions emit no
-   * `executed` events). Live-arrived outputs win over hydrated ones.
-   */
-  hydrateOutputs(
-    ref: ExecutionRef,
-    outputs: Readonly<Record<string, Readonly<Record<string, unknown>>>>,
-  ): void {
-    const state = this.map.get(executionKey(ref))
-    if (!state) return
-    const merged: Record<string, Readonly<Record<string, unknown>>> = { ...state.outputs }
-    for (const [nodeId, output] of Object.entries(outputs)) {
-      merged[nodeId] = { ...output, ...merged[nodeId] }
-    }
-    this.put({ ...state, outputs: merged })
+  hydrateOutputs(ref: ExecutionRef, outputs: ExecutionState['outputs']): void {
+    this.hydrateResult(ref, { outputs })
   }
 
-  /** Install the terminal job's authoritative, already-decoded artifact list. */
   hydrateArtifacts(ref: ExecutionRef, artifacts: readonly ExecutionArtifact[]): void {
-    const state = this.map.get(executionKey(ref))
-    if (!state) return
-    this.put({ ...state, artifacts: [...artifacts], artifactsHydrated: true })
+    this.hydrateResult(ref, { artifacts })
   }
 
-  /** Attach what the run's automatic fields used, from its persisted record. */
   hydrateAutomaticValues(ref: ExecutionRef, automaticValues: readonly AutomaticValueRecord[]): void {
-    const state = this.map.get(executionKey(ref))
-    if (!state) return
-    this.put({ ...state, automaticValues })
+    this.hydrateResult(ref, { automaticValues })
   }
 
-  /** Attach the server-authenticated principal that submitted this job. */
   hydrateSubmittedBy(ref: ExecutionRef, submittedBy: ExecutionSubmitter): void {
+    this.hydrateResult(ref, { submittedBy })
+  }
+
+  /** Publish one job record together so viewers never load a half-hydrated result. */
+  hydrateResult(ref: ExecutionRef, result: Partial<Pick<ExecutionState, 'outputs' | 'artifacts' | 'automaticValues' | 'submittedBy'>>): void {
     const state = this.map.get(executionKey(ref))
-    if (!state) return
-    this.put({ ...state, submittedBy })
+    if (!state || !Object.keys(result).length) return
+    let outputs = state.outputs
+    if (result.outputs) {
+      const merged = { ...outputs }
+      for (const [nodeId, output] of Object.entries(result.outputs)) {
+        // Live arrivals win over history, which also supplies cache hits.
+        merged[nodeId] = { ...output, ...merged[nodeId] }
+      }
+      outputs = merged
+    }
+    this.put({ ...state, ...result, outputs,
+      ...(result.artifacts === undefined ? {} : { artifacts: [...result.artifacts], artifactsHydrated: true }),
+    })
   }
 
   /**

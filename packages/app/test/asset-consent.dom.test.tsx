@@ -12,6 +12,74 @@ beforeEach(() => {
   vi.spyOn(HTMLDialogElement.prototype, 'close').mockImplementation(function (this: HTMLDialogElement) { this.removeAttribute('open') })
 })
 
+it('reviews advertised missing-model sources without manual entry and keeps unknown models unresolved', async () => {
+  const assetConsent = createSignal<AssetConsentRequest | undefined>(undefined)
+  const source = 'https://huggingface.co/official/checkpoints/resolve/main/known.safetensors'
+  const exactSource = 'https://huggingface.co/official/vae/resolve/main/exact.safetensors'
+  const alternatives = [source, 'https://huggingface.co/another/checkpoints/resolve/main/known.safetensors']
+  const asset = { digest: `blake3:${'a'.repeat(64)}`, name: 'exact.safetensors', size: 137,
+    mediaType: 'application/octet-stream', virtualPath: 'models/exact.safetensors' }
+  const connection = new DinksterConnection({ id: asConnectionId('advertised-sources'), baseUrl: '/engine', clientId: 'test',
+    webSocketFactory: () => ({}) as WebSocketLike,
+    fetchFn: async (url, init) => {
+      if (url.includes('/plan')) {
+        const requirement = JSON.parse(String(init?.body)) as { name: string; kind: string; source?: string }
+        if (!requirement.source) return Response.json({ status: 'picker-required', sources: [] })
+        expect(requirement.source).toBe(requirement.name === asset.name ? exactSource : source)
+        return Response.json({ ...requirement, status: 'consent-required', project: 'default',
+          ...(requirement.name === asset.name ? { digest: asset.digest } : {}),
+          provider: 'huggingface', repo: 'official/models', revision: 'b'.repeat(40), file: requirement.name,
+          sha256: 'c'.repeat(64), size: 137, license: 'Apache-2.0', destination: `/models/${requirement.name}`,
+          mount: 'models', planId: requirement.name,
+          destinationSpace: { status: 'available', filesystem: 'models', freeBytes: 10000 },
+        })
+      }
+      if (url.includes('/downloads')) return Response.json({ instance: 'engine', jobs: [] })
+      throw new Error(`Unexpected request: ${url}`)
+    },
+  })
+  const root = document.createElement('div')
+  document.body.append(root)
+  const unmount = render(() => <ModelReviewDialogs app={{ assetConsent } as AppState} />, root)
+  const controller = new ModelDownloadsController(connection, 'default')
+  const known = { name: 'known.safetensors', kind: 'model/checkpoint' }
+  controller.ensure([known])
+  await controller.review(known)
+  try {
+    installAssetConsent({ slot: assetConsent, modelReferences: [{ name: asset.name, kind: 'model/vae', asset }],
+      modelDownloads: { connection, controller, project: 'default' },
+      result: { ok: false, diagnostics: [], assetsMissing: parseAssetsMissingRejection({ error: 'assets-missing', assets: [
+        { name: 'known.safetensors', kind: 'model/checkpoint', status: 'missing', sources: [source], fetchable: false },
+        { name: 'unknown.safetensors', kind: 'model/checkpoint', status: 'missing', sources: [], fetchable: false },
+        { name: 'ambiguous.safetensors', kind: 'model/checkpoint', status: 'missing', sources: alternatives, fetchable: false },
+        { digest: asset.digest, name: asset.name, kind: 'model/vae', status: 'missing', sources: [exactSource], fetchable: true },
+      ] })!, retryWithAssets: vi.fn() },
+      onSubmitted: vi.fn(), onRejected: vi.fn(), onTransportError: vi.fn(), onSuperseded: vi.fn(),
+    })
+    await vi.waitFor(() => {
+      const rows = [...root.querySelectorAll('.dinkster-model-download-row')]
+      expect(rows.find(row => row.textContent?.includes('known.safetensors'))?.getAttribute('data-state')).toBe('available')
+      expect(rows.find(row => row.textContent?.includes('exact.safetensors'))?.getAttribute('data-state')).toBe('available')
+      expect(rows.find(row => row.textContent?.includes('unknown.safetensors'))?.textContent).toContain('No known source')
+      const download = [...root.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Download 2 models')
+      expect(download).toBeDefined()
+      expect(download!.disabled).toBe(false)
+    })
+    const ambiguous = [...root.querySelectorAll('.dinkster-model-download-row')].find(row => row.textContent?.includes('ambiguous.safetensors'))!
+    expect(ambiguous.textContent).not.toContain('No known source')
+    ;[...ambiguous.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Choose a source')!.click()
+    await vi.waitFor(() => {
+      for (const alternative of alternatives) expect(root.textContent).toContain(alternative)
+    })
+  } finally {
+    assetConsent.set(undefined)
+    controller.dispose()
+    unmount()
+    root.remove()
+    vi.restoreAllMocks()
+  }
+})
+
 it('renders plan answers, selected filesystem capacity, and independent downloads through the public client', async () => {
   const clipboard = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue()
   const slot = createSignal<AssetConsentRequest | undefined>(undefined)

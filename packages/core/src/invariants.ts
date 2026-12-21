@@ -859,15 +859,6 @@ function checkRegion(
   const elements = new Set(region.elementPorts ?? [])
   const states = new Set(region.statePorts ?? [])
   const outputRoles = region.outputRoles ?? {}
-  const hasInput = (id: string): boolean =>
-    Object.prototype.hasOwnProperty.call(node.values, id) ||
-    Object.values(doc.graphs[graphId]!.links).some((link) =>
-      !isRerouteRef(link.to) && !isWidgetTapRef(link.to) &&
-      link.to.node === node.id && link.to.port === id) ||
-    Object.values(doc.graphs[graphId]!.nets).some((net) => net.sinks.some((sink) => sink.node === node.id && sink.port === id)) ||
-    boundaryItems(doc.graphs[graphId]!.boundary, 'inputs').some((item) =>
-      [item.binds, ...(item.alsoBinds ?? [])].some((binding) =>
-        binding.kind === 'port' && binding.node === node.id && binding.port === id))
 
   for (const id of elements) {
     const match = matchBoundaryItem(boundaryItems(body.boundary, 'inputs'), { port: id })
@@ -881,7 +872,6 @@ function checkRegion(
   }
   for (const id of states) {
     if (!inputIds.has(id)) report('error', 'doc.region.statePortUndeclared', `state port '${id}' is not a boundary input`, id, 'input')
-    if (inputIds.has(id) && !hasInput(id)) report('error', 'doc.region.inputMissing', `state port '${id}' has no initial value`, id, 'input')
   }
   const stateTargets = new Map<string, string>()
   for (const [id, role] of Object.entries(outputRoles)) {

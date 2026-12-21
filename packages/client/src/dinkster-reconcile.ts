@@ -48,7 +48,12 @@ export async function hydrateDinksterTerminalExecution(
   const artifact = store.get(ref)?.artifact
   const jobRef = store.get(ref)?.jobRef
   const admit = prepareHydration?.(ref)
-  const job = await connection.fetchJob(ref.prompt)
+  let job = await connection.fetchJob(ref.prompt)
+  // A terminal notification can beat persistence. Only a still-live record
+  // needs a follow-up read; a completed result stays a single request.
+  if (job?.state === 'running' || job?.state === 'queued') {
+    job = await connection.fetchJob(ref.prompt)
+  }
   if (admit !== undefined && !await admit(job)) {
     // The terminal event may beat the submit identity. Re-read under its new owner
     // rather than publishing the rejected result.
@@ -58,20 +63,22 @@ export async function hydrateDinksterTerminalExecution(
     }
     return
   }
-  if (job?.state === 'completed' || job?.state === 'failed' || job?.state === 'cancelled') {
-    if (job.submittedBy !== undefined) store.hydrateSubmittedBy(ref, job.submittedBy)
-    // run_finished precedes result persistence; an earlier output fetch may
-    // have observed a still-running job with no descriptors.
-    const outputs = job.outputs
-    if (typeof outputs === 'object' && outputs !== null && !Array.isArray(outputs) &&
-      Object.values(outputs).every((value) => typeof value === 'object' && value !== null && !Array.isArray(value))) {
-      store.hydrateOutputs(ref, outputs as Readonly<Record<string, Readonly<Record<string, unknown>>>>)
-    }
-    if (job.artifacts !== undefined) store.hydrateArtifacts(ref, job.artifacts)
-  }
-  // A failed or cancelled run also records the automatic values it used.
-  const automaticValues = job === undefined ? [] : automaticValuesOfJob(job)
-  if (automaticValues.length > 0) store.hydrateAutomaticValues(ref, automaticValues)
+  if (job) publishResult(store, ref, job)
+}
+
+function publishResult(store: ExecutionStore, ref: ExecutionRef, job: DinksterJobRecord): void {
+  const terminal = job.state === 'completed' || job.state === 'failed' || job.state === 'cancelled'
+  const outputs = terminal ? job.outputs : undefined
+  const automaticValues = automaticValuesOfJob(job)
+  store.hydrateResult(ref, {
+    ...(terminal && job.submittedBy !== undefined ? { submittedBy: job.submittedBy } : {}),
+    ...(terminal && job.artifacts !== undefined ? { artifacts: job.artifacts } : {}),
+    ...(automaticValues.length > 0 ? { automaticValues } : {}),
+    // All-or-nothing: one malformed per-node record rejects output hydration.
+    ...(typeof outputs === 'object' && outputs !== null && !Array.isArray(outputs) &&
+      Object.values(outputs).every((value) => typeof value === 'object' && value !== null && !Array.isArray(value))
+      ? { outputs: outputs as Readonly<Record<string, Readonly<Record<string, unknown>>>> } : {}),
+  })
 }
 
 // Generation-tracked like the V1 reconciler: overlapping reconnects coalesce,
@@ -121,7 +128,7 @@ async function reconcilePass(
       if (isCurrent()) store.markLost(state.ref)
       continue
     }
-    if (job.submittedBy !== undefined) store.hydrateSubmittedBy(state.ref, job.submittedBy)
+    if (job.submittedBy !== undefined) store.hydrateResult(state.ref, { submittedBy: job.submittedBy })
     // Replay for terminal AND still-live jobs: a queued/running record's
     // nodeStates fill the gap the wire dropped (node_started/node_finished
     // are incremental - a node that finished during the gap is never
@@ -137,28 +144,7 @@ async function reconcilePass(
       })
     }
     if (job.state === 'completed' || job.state === 'failed' || job.state === 'cancelled') {
-      const outputs = job.outputs
-      if (
-        typeof outputs === 'object' &&
-        outputs !== null &&
-        !Array.isArray(outputs) &&
-        Object.keys(outputs).length > 0 &&
-        // All-or-nothing: one malformed per-node record rejects hydration
-        // (the run's terminal state is already correct without it).
-        Object.values(outputs).every(
-          (v) => typeof v === 'object' && v !== null && !Array.isArray(v),
-        )
-      ) {
-        store.hydrateOutputs(
-          state.ref,
-          outputs as Readonly<Record<string, Readonly<Record<string, unknown>>>>,
-        )
-      }
-      if (job.artifacts !== undefined) {
-        store.hydrateArtifacts(state.ref, job.artifacts)
-      }
-      const automaticValues = automaticValuesOfJob(job)
-      if (automaticValues.length > 0) store.hydrateAutomaticValues(state.ref, automaticValues)
+      publishResult(store, state.ref, job)
     }
   }
 }

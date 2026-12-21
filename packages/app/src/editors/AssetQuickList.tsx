@@ -14,7 +14,7 @@ import { Icon } from '../Icon.js'
 import { assetCollectionSource, assetEntryPickable, assetItemOf } from '../asset-browser/collection-adapter.js'
 import { AssetCard, AssetRow, assetFacts, createAssetPreview } from '../asset-browser/asset-tiles.js'
 import { AssetPlaceMenu, AssetViewSwitch, assetPlaceLabel, assetSort } from '../asset-browser/control-bar.js'
-import { committableAssetRef, mediaKindForAccept } from '../asset-browser/helpers.js'
+import { committableAssetRef, mediaKindForAccept, pickerScope } from '../asset-browser/helpers.js'
 import { mountAssetSource } from '../asset-browser/mountAssetSource.js'
 import { createAssetSourceDiscovery } from '../asset-browser/asset-source-discovery.js'
 import { AssetModifiedTime } from '../asset-browser/presentation.js'
@@ -97,7 +97,8 @@ export const AssetQuickList: Component<AssetQuickListProps> = (props) => {
     return typeof initial === 'object' && initial !== null && 'digest' in initial && 'virtualPath' in initial &&
       initial.digest === ref?.digest && initial.virtualPath === ref?.virtualPath
   }
-  const discovery = createAssetSourceDiscovery(() => backend.connection, () => kind, () => modelKind === undefined)
+  const scope = pickerScope(kind, accept)
+  const discovery = createAssetSourceDiscovery(() => backend.connection, () => scope.kind, () => modelKind === undefined)
   const adapters = discovery.sources
   const discoveryError = () => {
     const failure = discovery.page.error()
@@ -122,7 +123,7 @@ export const AssetQuickList: Component<AssetQuickListProps> = (props) => {
     if (mounts === undefined || mounts.length === 0) return []
     const ids = mounts.map((mount) => mount.id.slice('mount:'.length))
     return [mountAssetSource(backend.connection, ids), ...mounts].map((adapter) => ({
-      ...assetCollectionSource(adapter, { assetUrl, ...(kind === undefined ? {} : { fixedKind: kind }) }),
+      ...assetCollectionSource(adapter, { assetUrl, ...(scope.kind && { fixedKind: scope.kind }), ...(scope.accept && { accept: scope.accept }) }),
       label: adapter.id === 'all-mounts' ? message('assets.place.all') : assetPlaceLabel(adapter.label, message),
       folders: false,
     }))

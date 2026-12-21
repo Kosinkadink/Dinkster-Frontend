@@ -239,7 +239,7 @@ export function buildPreviewRows(
         node.values,
         inputs.flatMap((input) => input.spec.widget === undefined
           ? []
-          : [{ widgetType: input.spec.widget.widgetType, valueKey: valueKeyOf(input) }]),
+          : [{ widgetType: input.spec.widget.widgetType, valueKey: valueKeyOf(input), asVideo: input.spec.widget.kind === 'media/video' }]),
         previewRendererFor,
       )
     }

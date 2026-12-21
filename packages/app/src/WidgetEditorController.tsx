@@ -64,7 +64,17 @@ export type EditorTarget =
       /** node.values key (layout row's valueKey), NOT the elab view key. */
       readonly valueKey: string
       /** A Repeat frame pin's choice; `type` is one round's value type. */
-      readonly repeatPin?: { readonly side: 'in' | 'out'; readonly port: string; readonly type?: TypeExpr }
+      readonly repeatPin?: {
+        readonly side: 'in' | 'out'
+        readonly port: string
+        readonly type?: TypeExpr
+        readonly carryChoices?: readonly {
+          readonly value: string
+          readonly label: string
+          readonly selected: boolean
+          readonly invocation: CommandInvocation
+        }[]
+      }
       readonly repeatBinding?: true
       /** Ghost/min-fill widget: batch dynamic.materialize with the write. */
       readonly materialize?: readonly MaterializeFrame[]

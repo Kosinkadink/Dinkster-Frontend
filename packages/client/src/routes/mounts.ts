@@ -24,6 +24,8 @@ export interface MountEntriesRequest {
   readonly cursor?: string
   readonly limit?: number
   readonly kind?: string
+  readonly accept?: readonly string[]
+  readonly excludeModels?: boolean
   readonly folders?: boolean
   readonly signal?: AbortSignal
 }
@@ -128,6 +130,8 @@ export class MountsRoutes implements RouteMethods<'mounts'> {
       ...(req.cursor ? { cursor: req.cursor } : {}),
       ...(req.limit === undefined ? {} : { limit: String(req.limit) }),
       ...(req.kind ? { kind: req.kind } : {}),
+      ...(req.accept ? { accept: req.accept } : {}),
+      ...(req.excludeModels === true ? { excludeModels: 'true' } : {}),
       ...(req.folders === true ? { folders: 'true' } : {}),
     }
   }

@@ -1,4 +1,4 @@
-import { mkdirSync } from 'node:fs'
+import { mkdirSync, readFileSync } from 'node:fs'
 import type { WorkflowDocument } from '@dinkster/core'
 import { expect, openRailPanel, test, waitForWorkspaceReady, type Page, chooseRunScope } from './fixtures.js'
 
@@ -155,6 +155,87 @@ test.beforeEach(async ({ page }) => {
   await openDoc(page)
 })
 
+test('preview activation survives native Escape close retirement', async ({ page }) => {
+  const image = readFileSync(new URL('../fixtures/media-overlay/with_metadata.png', import.meta.url))
+  await page.route('**/api/assets/*', (route) => route.fulfill({ contentType: 'image/png', body: image }))
+  await completeRunA(page, true)
+  const open = page.locator('[data-testid="node-output-pager"] .node-output-open').first()
+  const viewer = page.getByTestId('output-viewer')
+  await page.getByTestId('graph-canvas').hover({ position: { x: 200, y: 200 } })
+  await open.click()
+  await expect(viewer).toBeVisible()
+  for (let cycle = 0; cycle < 5; cycle++) {
+    for (const activation of ['click', 'Space', 'Enter']) {
+      const closing = await viewer.elementHandle()
+      expect(closing).not.toBeNull()
+      // Hold the asynchronous close callback until after a real activation.
+      // Escape still performs the browser's default close and restores focus.
+      await closing!.evaluate((dialog) => {
+        dialog.addEventListener('close', (event) => {
+          event.stopImmediatePropagation()
+          dialog.setAttribute('data-close-captured', '')
+        }, { capture: true, once: true })
+      })
+      await page.keyboard.press('Escape')
+      await expect.poll(() => closing!.evaluate((dialog) => dialog.hasAttribute('data-close-captured'))).toBe(true)
+      await expect(open).toBeFocused()
+      if (activation === 'click') await open.click()
+      else await page.keyboard.press(activation)
+      await closing!.evaluate((dialog) => dialog.dispatchEvent(new Event('close')))
+      await expect(viewer).toBeVisible()
+      await expect(viewer).toHaveCount(1)
+      await closing!.dispose()
+    }
+  }
+  await page.keyboard.press('Escape')
+  await expect(viewer).toHaveCount(0)
+  await expect(open).toBeFocused()
+})
+
+test('hand panning starts over an image preview control without opening its viewer', async ({ page }, testInfo) => {
+  const image = readFileSync(new URL('../fixtures/media-overlay/with_metadata.png', import.meta.url))
+  await page.route('**/api/assets/*', (route) => route.fulfill({ contentType: 'image/png', body: image }))
+  await completeRunA(page, true)
+  const open = page.locator('[data-testid="node-output-pager"] .node-output-open').first()
+  await expect(open).toBeAttached()
+  await page.getByTestId('graph-canvas').hover({ position: { x: 200, y: 200 } })
+  const viewport = () => page.evaluate(() => window.__dinksterTest!.renderer!.getViewport())
+  for (const space of [false, true]) {
+    await open.focus()
+    await page.getByTestId('graph-canvas').focus()
+    const box = await open.boundingBox()
+    expect(box).not.toBeNull()
+    const x = box!.x + box!.width / 2, y = box!.y + box!.height / 2
+    await page.mouse.move(x, y)
+    const before = await viewport()
+    if (space) {
+      await page.keyboard.down('Space')
+      await expect(open).toHaveCSS('cursor', 'grab')
+      await page.screenshot({ path: testInfo.outputPath('space-ready.png') })
+    }
+    await page.mouse.down({ button: space ? 'left' : 'middle' })
+    await expect(open).toHaveCSS('cursor', 'grabbing')
+    await page.mouse.move(x + 73, y + 41, { steps: 4 })
+    await expect.poll(viewport).toEqual({ ...before, x: before.x + 73, y: before.y + 41 })
+    await expect.poll(async () => {
+      const moved = await open.boundingBox()
+      return moved !== null && Math.abs(moved.x - box!.x - 73) < 0.1 && Math.abs(moved.y - box!.y - 41) < 0.1
+    }).toBe(true)
+    await expect(open).toHaveCSS('cursor', 'grabbing')
+    await page.screenshot({ path: testInfo.outputPath(space ? 'space-pan.png' : 'middle-pan.png') })
+    await page.mouse.up({ button: space ? 'left' : 'middle' })
+    if (space) {
+      await expect(open).toHaveCSS('cursor', 'grab')
+      await page.keyboard.up('Space')
+    }
+    await expect(open).not.toHaveCSS('cursor', 'grabbing')
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+  }
+  // Keyboard activation must survive while pan-click suppression is armed.
+  await open.press('Space')
+  await expect(page.getByRole('dialog')).toBeVisible()
+})
+
 test('saving the first executed previews preserves positions inside offset and nested frames', async ({ page }, testInfo) => {
   const before = await page.evaluate(async () => {
     const graph = (id: string, nodes: Record<string, unknown>) => ({
@@ -273,15 +354,19 @@ test('canvas: executed image survives an input change and the next run before it
   await page.screenshot({ path: testInfo.outputPath('after-input-edit.png') })
 
   await startWholeB(page)
-  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getNodePreviews()['widgets']?.dimmed)).toBe(true)
+  await expect.poll(() => page.evaluate(() => {
+    const renderer = window.__dinksterTest!.renderer!
+    const node = renderer.getScene().nodes.find((node) => node.id === 'widgets')!
+    const preview = node.layout.preview!
+    const viewport = renderer.getViewport()
+    const canvas = document.querySelector<HTMLCanvasElement>('[data-testid="graph-canvas"]')!
+    const ratio = canvas.width / canvas.clientWidth
+    return [...canvas.getContext('2d')!.getImageData(
+      Math.round(((node.x + preview.x + preview.width / 2) * viewport.scale + viewport.x) * ratio),
+      Math.round(((node.y + preview.y + preview.height / 2) * viewport.scale + viewport.y) * ratio), 1, 1,
+    ).data]
+  }), { message: 'the retained picture should paint at full brightness while its replacement is pending' }).toEqual([15, 118, 110, 255])
   await page.screenshot({ path: testInfo.outputPath('next-run-in-flight.png') })
-  expect(await page.evaluate(() => {
-    const preview = window.__dinksterTest!.renderer!.getNodePreviews()['widgets']
-    const canvas = new OffscreenCanvas(1, 1)
-    const context = canvas.getContext('2d')!
-    if (preview?.image !== undefined) context.drawImage(preview.image, 0, 0, 1, 1)
-    return [...context.getImageData(0, 0, 1, 1).data]
-  }), 'the completed teal picture should remain visible while its replacement is pending').toEqual([15, 118, 110, 255])
 })
 
 test('history: entry admitted from mid-run chatter is labeled unconfirmed', async ({ page }) => {

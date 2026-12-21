@@ -233,6 +233,11 @@ describe('media before a run', () => {
     const wan = applyMediaEdits({ width: 1920, height: 1080, frameCount: 50, fps: 10 }, [model])
     expect(wan).toMatchObject({ width: 1920, height: 1080 })
     expect(typeof wan === 'string' ? undefined : wan.frames).toEqual(Array.from({ length: 49 }, (_, index) => index))
+    const clip = { width: 320, height: 180, frameCount: 50, fps: 10 }
+    // 63 * 9/16 = 35.4375. Rounding to whole or even pixels before fitting can cross a boundary.
+    expect(applyMediaEdits(clip, [{ ...model, width: 63 }])).toMatchObject({ width: 64, height: 32 })
+    expect(applyMediaEdits(clip, [{ ...model, height: 20 }])).toMatchObject({ width: 32, height: 24 })
+    expect(applyMediaEdits(clip, [{ ...model, width: 63, height: 20 }])).toMatchObject({ width: 64, height: 24 })
     expect(applyMediaEdits({ width: 28, height: 20, frameCount: 2, fps: 10 }, [{ ...edit, start: 0, count: 0 }]))
       .toBe('The video has too few frames for this rule.')
   })
@@ -269,9 +274,12 @@ describe('media before a run', () => {
               kind: 'repeat', elementPorts: ['item'], outputRoles: { result: { kind: 'gather' } },
             } },
             read: { id: 'read', type: 'Read', values: {} },
+            other: { id: 'other', type: 'Source', values: {} },
+            independent: { id: 'independent', type: 'Read', values: {} },
           }, links: {
             a: { id: 'a', from: { node: 'source', port: 'masks' }, to: { node: 'each', port: 'item' } },
             b: { id: 'b', from: { node: 'each', port: 'result' }, to: { node: 'read', port: 'list' } },
+            c: { id: 'c', from: { node: 'other', port: 'masks' }, to: { node: 'independent', port: 'list' } },
           } },
           body: { id: 'body', name: 'each mask', nextOrdinal: 1, nets: {}, reroutes: {}, links: {},
             nodes: { pass: { id: 'pass', type: 'Pass', values: {} } }, boundary: { body: [
@@ -282,10 +290,18 @@ describe('media before a run', () => {
         }, view: { graphs: {} },
       }, 'Held mask selection')).toEqual([])
       const tab = app.activeTab()!
-      const run = app.compileTab(tab, { kind: 'partial', targets: [{ instancePath: [asNodeId('each')], node: asNodeId('pass') }] })
+      const run = app.compileTab(tab, { kind: 'partial', targets: [
+        { instancePath: [asNodeId('each')], node: asNodeId('pass') },
+        { instancePath: [], node: asNodeId('other') },
+      ] })
       if (!run?.ok) throw new Error(JSON.stringify(run))
       const ref = { connection: backend.id, prompt: asPromptId('mask-selection') }
       app.registerRun(tab, ref, run.artifact)
+      app.store.apply({ kind: 'nodeOutput', execution: ref, timestamp: 1, runtimeNodeId: 'other', output: {
+        masks: { typeId: `list<${type}>`, length: 1, elements: [
+          { typeId: type, meta: { shape: type === 'MASK' ? [1, 47, 23] : [1, 4, 47, 23] } },
+        ] },
+      } })
       app.store.apply({ kind: 'nodeOutput', execution: ref, timestamp: 1, runtimeNodeId: 'each', output: {
         result: { typeId: `list<${type}>`, fingerprint: 'masks', length: 2, elements: [
           { typeId: type, fingerprint: 'first', meta: { shape: type === 'MASK' ? [1, 29, 13] : [1, 4, 29, 13] } },
@@ -298,6 +314,7 @@ describe('media before a run', () => {
       expect(app.compilePreviews.inputFactsForTab(tab, { graphId: 'g0', instancePath: [] }, 'read', 'list')).toEqual({ kind: type === 'MASK' ? 'mask' : 'latent', sizes: ['13 x 29', '11 x 17'] })
       tab.store.dispatch({ command: 'node.setValue', params: { graphId: 'body', nodeId: 'pass', inputId: 'amount', value: 2 } })
       expect(app.compilePreviews.inputFactsForTab(tab, { graphId: 'g0', instancePath: [] }, 'read', 'list')).toBeUndefined()
+      expect(app.compilePreviews.inputFactsForTab(tab, { graphId: 'g0', instancePath: [] }, 'independent', 'list')?.sizes).toEqual(['23 x 47'])
     } finally {
       app.dispose()
       vi.restoreAllMocks()
