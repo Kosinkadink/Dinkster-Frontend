@@ -148,7 +148,22 @@ export function defaultValuesOf(schema: NodeSchema): Record<string, unknown> {
 
 /** Subgraph uses inherit live defaults; pack nodes store their initial defaults. */
 export function initialValuesOf(schema: NodeSchema): Record<string, unknown> {
-  return schema.source === 'subgraph' ? {} : defaultValuesOf(schema)
+  if (schema.source === 'subgraph') return {}
+  const values = defaultValuesOf(schema)
+  // An automatic picture pair distinguishes a saved, omitted source size
+  // from zero (follow the other side). Seed both even in an inactive choice
+  // so wiring one side first works just like typing it.
+  const seedPairs = (rows: readonly OptionRow[], prefix: string): void => {
+    for (const row of scopeRowsOf(rows)) {
+      if (row.kind === 'choice') {
+        for (const option of row.options) seedPairs(option.rows, `${prefix}${row.id}.`)
+      } else if (row.kind === 'input' && row.automatic && row.widget?.chain?.behavior === 'follow_picture' && row.widget.default === 0) {
+        values[prefix + row.id] = 0
+      }
+    }
+  }
+  seedPairs(schema.body, '')
+  return values
 }
 
 /**

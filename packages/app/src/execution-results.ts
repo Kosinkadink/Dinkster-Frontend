@@ -380,7 +380,22 @@ export class ExecutionResults extends AppStatePiece<ExecutionResultsHost> {
   /** Keys already hydrated (or being hydrated) from /history. */
   readonly hydrated = new Set<string>();
 
-  private pendingExecutionHydrations = 0;
+  private readonly terminalReads = new WeakMap<ExecutionState, Promise<void>>();
+
+  // The store subscription and the socket's terminal notification run in the
+  // same turn. A later notification must read again after result persistence.
+  hydrateTerminal(backend: Backend, ref: ExecutionState["ref"]): Promise<void> {
+    const state = this.app.store.get(ref);
+    if (!state) return Promise.resolve();
+    const pending = this.terminalReads.get(state);
+    if (pending) return pending;
+    const read = hydrateDinksterTerminalExecution(
+      backend.connection, this.app.store, ref, this.prepareExecutionHydration(backend),
+    );
+    this.terminalReads.set(state, read);
+    queueMicrotask(() => this.terminalReads.delete(state));
+    return read;
+  }
 
   prepareExecutionHydration(
     backend: Backend,
@@ -432,21 +447,12 @@ export class ExecutionResults extends AppStatePiece<ExecutionResultsHost> {
       const backend = this.app.backendFor(state.ref.connection);
       if (!backend) continue;
       this.hydrated.add(state.key);
-      this.pendingExecutionHydrations += 1;
-      void hydrateDinksterTerminalExecution(
-        backend.connection,
-        this.app.store,
-        state.ref,
-        this.prepareExecutionHydration(backend),
-      )
+      void this.hydrateTerminal(backend, state.ref)
         .then(() => {
           if (!this.app.store.get(state.ref)?.artifactsHydrated)
             this.hydrated.delete(state.key);
         })
-        .catch(() => this.hydrated.delete(state.key))
-        .finally(() => {
-          this.pendingExecutionHydrations -= 1;
-        });
+        .catch(() => this.hydrated.delete(state.key));
     }
   }
 }

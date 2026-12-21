@@ -1,5 +1,8 @@
 import { isDinksterRegionEntry, type DinksterGraphWire, activeLocale, canonicalJson, compile, createSignal, type ElaborateOptions, occurrenceKey, scopeClosure, type CompileInput, type DocumentSession, type CompileResult, type ConnectionId, type Diagnostic, type ExecutionScope, type ScopeClosure, type WorkflowDocument, type CompileArtifact } from "@dinkster/core"
 import { lookupAnswersOf } from "./lookup-demand.js"
+import { deepFreeze, t } from "@dinkster/core"
+import type { QueueCompileInput, queueCompile } from "./selection-execution-scopes.js"
+import type { MachinePlan } from "./run-machines.js"
 import { workflowCompileInput } from "./workflow-preparation.js"
 import { pictureDescriptorFacts, videoInputFacts } from "./video-frames.js"
 import { videoTiming } from "./video-preview.js"
@@ -25,6 +28,7 @@ type CompilePreviewsHost = Pick<
   | "executionForTab"
   | "extensionRevision"
   | "registryForTab"
+  | "showTransientStatus"
   | "disposed"
   | "workflowThreads"
   | "workflowCatalogPending"
@@ -96,7 +100,7 @@ export class CompilePreviews
         const extensions = this.app.extensionRevision.get();
         const cached = this.videoFactCompiles.get(tab);
         if (
-          cached?.document === tab.store.doc &&
+          cached && sameExecutionDocument(cached.document, tab.store.doc) &&
           cached.registry === registry &&
           cached.connection === backend.id &&
           cached.generation === generation &&
@@ -913,6 +917,57 @@ export class CompilePreviews
               ...(args as Parameters<NonNullable<CompileInput["fileFacts"]>>),
             )
           : undefined;
+  }
+
+  private nextQueueRead = 0;
+
+  // Unlike a hover preview, a queue action cannot supersede an earlier click.
+  private async queueRead<T>(tab: Tab, kind: "selectionScopes" | "queueCompile", input: SelectionScopesInput | QueueCompileInput): Promise<T | undefined> {
+    const thread = this.app.workflowThreads.threadFor(input.document.lineage);
+    const slot = `queue:${++this.nextQueueRead}`;
+    const read = this.selectionScopesReads(tab);
+    try {
+      return await new Promise<T | undefined>((resolve) => {
+        thread.submit<typeof input, T>(slot, kind, WORKFLOW_PRIORITY_COMPILES, input, undefined, {
+          read: (query) => query.method === "pick" ? Math.floor(Math.random() * Number(query.args[0])) : read(query),
+          onResult: (_, result) => resolve(result),
+          onError: () => resolve(undefined),
+        });
+      });
+    } finally {
+      thread.releaseSlot(slot);
+    }
+  }
+
+  private queueCurrent(tab: Tab, input: ComparisonCompileInput, registry: SchemaRegistry | undefined): boolean {
+    if (this.app.disposed || !this.app.tabs.get().includes(tab)) return false;
+    if (this.app.registryForTab(tab) === registry && sameExecutionDocument(tab.store.doc, input.document)) return true;
+    this.app.showTransientStatus(t("queue.workflowChanged"), { tone: "error" });
+    return false;
+  }
+
+  async queuedScopes(tab: Tab, nodeIds: readonly string[]) {
+    const input = this.selectionScopesInput(tab, nodeIds);
+    if (!input) return undefined;
+    if (typeof Worker !== "undefined") {
+      const registry = this.app.registryForTab(tab);
+      const result = await this.queueRead<Omit<SelectionExecutionScopes, "analysis"> & { last: readonly string[] }>(tab, "selectionScopes", input);
+      if (!this.queueCurrent(tab, input, registry)) return undefined;
+      if (result) return result;
+    }
+    const scopes = selectionExecutionScopes(input, this.selectionScopesReads(tab));
+    return scopes && { ...scopes, last: scopes.analysis.last };
+  }
+
+  async queuedCompile(tab: Tab, scope: ExecutionScope, machines: MachinePlan | undefined) {
+    const input = this.selectionScopesInput(tab, []);
+    const registry = this.app.registryForTab(tab);
+    if (!input || !registry) return undefined;
+    const prepared = await this.queueRead<ReturnType<typeof queueCompile>>(tab, "queueCompile", { ...input, scope, machines });
+    if (!this.queueCurrent(tab, input, registry)) return undefined;
+    if (!prepared) return { result: this.app.compileTab(tab, scope, undefined, undefined, machines) };
+    if (prepared.result.ok) this.app.retainedRegistries.set(deepFreeze(prepared.result.artifact), registry);
+    return prepared;
   }
 
   /** Availability is advisory; queue actions still validate the current document. */

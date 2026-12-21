@@ -126,11 +126,11 @@ export const InRowFieldImplementation: Component<WidgetEditorImplementationProps
   // Removing a stored value restores its automatic value or optional absence.
   const clearValue = (): Promise<boolean> => {
     if (ed.target.kind !== 'input') return Promise.resolve(false)
+    const key = ed.target.familyOwner?.valueKey ?? ed.target.valueKey
     return props.commitCommand({ command: 'node.setValues', params: {
       graphId: ed.target.familyOwner?.graphId ?? ed.graphId,
       nodeId: ed.target.familyOwner?.nodeId ?? ed.target.nodeId,
-      values: {},
-      unset: [ed.target.familyOwner?.valueKey ?? ed.target.valueKey],
+      ...(spec.chain?.behavior === 'follow_picture' ? { values: { [key]: 0 } } : { values: {}, unset: [key] }),
     } })
   }
 

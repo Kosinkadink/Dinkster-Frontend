@@ -233,6 +233,11 @@ describe('media before a run', () => {
     const wan = applyMediaEdits({ width: 1920, height: 1080, frameCount: 50, fps: 10 }, [model])
     expect(wan).toMatchObject({ width: 1920, height: 1080 })
     expect(typeof wan === 'string' ? undefined : wan.frames).toEqual(Array.from({ length: 49 }, (_, index) => index))
+    const clip = { width: 320, height: 180, frameCount: 50, fps: 10 }
+    // 63 * 9/16 = 35.4375. Rounding to whole or even pixels before fitting can cross a boundary.
+    expect(applyMediaEdits(clip, [{ ...model, width: 63 }])).toMatchObject({ width: 64, height: 32 })
+    expect(applyMediaEdits(clip, [{ ...model, height: 20 }])).toMatchObject({ width: 32, height: 24 })
+    expect(applyMediaEdits(clip, [{ ...model, width: 63, height: 20 }])).toMatchObject({ width: 64, height: 24 })
     expect(applyMediaEdits({ width: 28, height: 20, frameCount: 2, fps: 10 }, [{ ...edit, start: 0, count: 0 }]))
       .toBe('The video has too few frames for this rule.')
   })

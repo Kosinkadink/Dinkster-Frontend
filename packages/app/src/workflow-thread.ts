@@ -16,6 +16,7 @@ export type WorkflowTaskKind =
   | 'availabilityStands'
   | 'scopeClosure'
   | 'selectionScopes'
+  | 'queueCompile'
   | 'adjustmentNotice'
   | 'problemFields'
   | 'displayCompanion'

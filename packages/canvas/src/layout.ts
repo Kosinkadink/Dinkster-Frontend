@@ -2000,6 +2000,8 @@ export function layoutNode(
     const key = chainKey(output.boxes)
     outputsByBox.set(key, [...(outputsByBox.get(key) ?? []), output])
   }
+  const optionByConstruct = new Map([...decls.values()]
+    .filter((decl) => decl.kind === 'option').map((decl) => [decl.construct, decl]))
   for (const [key, list] of outputsByBox) {
     let next = 0
     for (const row of pending) {
@@ -2017,17 +2019,21 @@ export function layoutNode(
       // A node's own outputs beyond its pin rows get rows of their own after
       // every row, but before the boxes ending the node that hold only outputs.
       const outputsOnly = (row: PendingRow): boolean => {
-        const top = row.boxes[0] ?? (row.header !== undefined ? row.header.id : undefined)
+        // An output-only option starts at its dropdown, not its first pin row.
+        const top = row.boxes[0] ?? row.header?.id ??
+          (row.widget?.selector === undefined ? undefined : optionByConstruct.get(row.widget.selector.construct)?.id)
         return top !== undefined && !holdsMoreThanOutputs.has(top)
       }
       let at = pending.length
       while (at > 0 && outputsOnly(pending[at - 1]!)) at -= 1
       pending.splice(at, 0, ...extra)
     } else {
-      // Inside a box: after the last row the box holds.
+      // Inside a box: after its last row, or its dropdown if it only holds outputs.
+      const decl = decls.get(chain.at(-1)!)!
       let at = -1
       for (const [index, row] of pending.entries()) {
-        if (row.header?.id === chain.at(-1) || chainKey(row.boxes.slice(0, chain.length)) === key) at = index
+        if (row.header?.id === decl.id || chainKey(row.boxes.slice(0, chain.length)) === key ||
+          decl.kind === 'option' && row.widget?.selector?.construct === decl.construct) at = index
       }
       pending.splice(at < 0 ? pending.length : at + 1, 0, ...extra)
     }
@@ -2759,8 +2765,8 @@ export function layoutNode(
     if (rows.some(other => other.kind === 'widget' && memberYs.has(other.y) && !chain.members.includes(other.inputId))) continue
     const peer = members[members.length - 1]!
     if (peer.kind !== 'widget') continue
-    const firstValue = node.values[row.valueKey] ?? row.spec.default
-    const secondValue = node.values[peer.valueKey] ?? peer.spec.default
+    const firstValue = node.values[row.valueKey] ?? row.automatic?.value ?? row.spec.default
+    const secondValue = node.values[peer.valueKey] ?? peer.automatic?.value ?? peer.spec.default
     const unwired = wired.length === 1 ? (wired[0] === row.inputId ? peer : row) : undefined
     const reserve = canvasPaintTokens.widget.opener.trailingReserve
     for (const member of members) {
@@ -2770,7 +2776,7 @@ export function layoutNode(
     }
     rows[index] = { ...rows[index] as typeof row,
       shapeChain: { peer: peer.inputId, ...(unwired === undefined ? {} : { unwired: unwired.inputId }),
-        closed: unwired !== undefined ? (node.values[unwired.valueKey] ?? unwired.spec.default) === 0
+        closed: unwired !== undefined ? (unwired === row ? firstValue : secondValue) === 0
           : chain.behavior === 'follow_picture' ? (firstValue === 0) !== (secondValue === 0)
             : node.numberChains?.[row.valueKey] !== undefined } }
   }

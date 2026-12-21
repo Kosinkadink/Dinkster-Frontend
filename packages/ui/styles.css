@@ -2575,6 +2575,11 @@ button.dinkster-row-main { cursor: pointer; }
 /* Each run sits in its own rounded box with a quiet fill and no outline; the shared list row raises it under the pointer and while chosen. */
 .run-row { gap: var(--dinkster-space-4); padding-block: var(--dinkster-space-4); border-radius: var(--dinkster-radius-card); background: var(--dinkster-surface-quiet); }
 .run-row.dinkster-list-row::before { background: var(--dinkster-accent-rest-border); }
+.run-row-summary { position: relative; display: grid; min-width: 0; gap: var(--dinkster-space-4); margin: calc(-1 * var(--dinkster-space-4)) calc(-1 * var(--dinkster-space-12)); padding: var(--dinkster-space-4) var(--dinkster-space-12); }
+.run-row-summary > .product-button.run-row-toggle { position: absolute; z-index: 1; inset: 0; width: 100%; height: 100%; min-height: 0; padding: 0; border: 0; border-radius: var(--dinkster-radius-card); background: transparent; box-shadow: none; }
+.run-row-summary > .product-button.run-row-toggle[data-variant='ghost']:is(:hover, :active, :focus-visible) { background: transparent; outline: none; box-shadow: none; }
+.run-row-line :is(button, a) { position: relative; z-index: 2; }
+.dinkster-list-row:has(.run-row-toggle:focus-visible) { outline: var(--dinkster-focus-ring-width) solid var(--dinkster-border-keyboard-focus); outline-offset: -2px; }
 .run-row-line { display: flex; align-items: center; gap: var(--dinkster-space-8); min-width: 0; min-height: var(--dinkster-control-compact-height); }
 .run-row-mark { display: inline-flex; flex: none; color: var(--dinkster-text-secondary); }
 .run-row-mark[data-status='running'] { color: var(--dinkster-accent-rest-border); }
@@ -2594,8 +2599,6 @@ button.dinkster-row-main { cursor: pointer; }
 .run-row-thumbnail-count { position: absolute; right: 2px; bottom: 2px; padding: 0 var(--dinkster-space-4); border-radius: var(--dinkster-radius-small); color: var(--dinkster-text-primary); background: var(--dinkster-surface-panel); font-size: var(--dinkster-type-metadata-size); line-height: 16px; font-variant-numeric: tabular-nums; }
 .run-row-text { display: grid; flex: 1; min-width: 0; }
 .run-row-name { min-width: 0; overflow: hidden; color: var(--dinkster-text-primary); text-overflow: ellipsis; white-space: nowrap; }
-.run-row-line button.run-row-name { display: block; min-height: 0; padding: 0; border: 0; background: transparent; font: inherit; text-align: left; cursor: pointer; }
-.run-row-line button.run-row-name:hover { background: transparent; }
 .run-row-note { min-width: 0; overflow: hidden; color: var(--dinkster-text-muted); font-size: var(--dinkster-type-metadata-size); text-overflow: ellipsis; white-space: nowrap; }
 .run-row-note > .execution-status { color: inherit; font-size: inherit; font-weight: inherit; }
 .run-row-detail { flex: none; color: var(--dinkster-text-secondary); font-variant-numeric: tabular-nums; white-space: nowrap; }
