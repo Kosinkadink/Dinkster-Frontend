@@ -990,7 +990,7 @@ export function toolboxMenuRequest(
   | undefined {
   const nodeId = selectedNodeIds[0];
   const id = hit.button.id;
-  if (id !== "core.more" && id !== "core.arrange" && id !== "core.color" && id !== "core.mode") return undefined;
+  if (id !== "core.more" && id !== "core.arrange" && id !== "core.flatten" && id !== "core.color" && id !== "core.mode") return undefined;
   const target: MenuTarget | undefined = nodeId !== undefined ? { kind: "node", nodeId }
     : (id === "core.arrange" || id === "core.color") && groupId !== undefined ? { kind: "group", groupId } : undefined;
   if (!target) return undefined;
@@ -998,7 +998,7 @@ export function toolboxMenuRequest(
     target,
     worldX: hit.x + hit.size / 2,
     worldY: hit.y + hit.size / 2,
-    ...(id === "core.more" ? {} : { submenuId: id === "core.arrange" ? id : id.replace("core.", target.kind === "group" ? "core.group." : "core.node.") }),
+    ...(id === "core.more" ? {} : { submenuId: id === "core.arrange" || id === "core.flatten" ? id : id.replace("core.", target.kind === "group" ? "core.group." : "core.node.") }),
   };
 }
 
