@@ -48,6 +48,29 @@ describe('native open-time replacement', () => {
   beforeEach(() => { app = createWorkflowApp(null) })
   afterEach(() => { app.dispose(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
+  it('maps saved choices on a local definition and its renamed promoted override without replacing either', async () => {
+    const backend = app.backends.get()[0]!
+    backend.registry.set(buildDinksterRegistry(backend.id, { ...payload, nodes: {
+      Current: { displayName: 'Current', body: [
+        { kind: 'input', id: 'flag', type: { kind: 'concrete', types: ['BOOLEAN'] }, default: false },
+      ], replacements: [{ from: 'Current', migration: { historicalInputs: ['flag'] }, cases: [{
+        to: 'Current', inputs: { flag: { kind: 'value', input: 'flag',
+          transform: { kind: 'enumRename', map: { keep: true, discard: false } } } },
+      }] }] },
+    } }))
+    const base = document()
+    const graph = { ...base.graphs.g0, links: {} }
+    const view = { nodes: { first: base.view.graphs.g0.nodes.first } }
+    expect(await app.openDocument({ ...base, graphs: {
+      g0: { ...graph, nodes: { first: { id: 'first', type: '#local', values: { preserve: 'discard' } } } },
+      local: { ...graph, id: 'local', nodes: { first: { id: 'first', title: 'My edit', type: 'Current', values: { flag: 'keep' } } },
+        boundary: { body: [{ kind: 'input', id: 'preserve', promoted: true, binds: { kind: 'port', node: 'first', port: 'flag' } }] } },
+    }, view: { graphs: { g0: view, local: view } } }, 'Saved copy')).toEqual([])
+    const { graphs } = app.activeTab()!.store.doc
+    expect(graphs.g0!.nodes.first).toMatchObject({ type: '#local', values: { preserve: false } })
+    expect(graphs.local!.nodes.first).toMatchObject({ title: 'My edit', values: { flag: true } })
+  })
+
   it('names an unconverted source node and explains its declined rule instead of asking for installation', async () => {
     const backend = app.backends.get()[0]!
     backend.registry.set(buildDinksterRegistry(backend.id, { ...payload, nodes: {

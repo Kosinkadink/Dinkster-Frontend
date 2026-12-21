@@ -26,8 +26,10 @@
 import { createTransactionBuilder } from '../commands/contract.js'
 import { REPLACE_COMMANDS } from '../commands/replace-commands.js'
 import type { Diagnostic } from '../diagnostics.js'
-import type { GraphDef, Json, JsonObject, NodeData, WorkflowDocument } from '../format/document.js'
+import { boundaryItems, type GraphDef, type Json, type JsonObject, type NodeData, type WorkflowDocument } from '../format/document.js'
 import { isWidgetTapRef } from '../ids.js'
+import { subgraphDefIdOf } from '../invariants.js'
+import { widgetValueOf } from '../schema/widget-value.js'
 import { applyUse, keyPosition, memberRowsOf } from '../schema/body.js'
 import { attachReplacementRules, type DecodedReplacementRules } from '../schema/dinkster-wire.js'
 import {
@@ -72,6 +74,9 @@ export function registerSchemaRules(
   const diags: Diagnostic[] = []
   for (const schema of schemas) {
     for (const rule of schema.replacements ?? []) {
+      // Literal-only upgrades also reach promoted values on subgraph instances.
+      // They never replace the node or consume its wires.
+      if (toggleMigration(rule)) continue
       const rejected = registry.register('schema', rule)
       diags.push(
         ...rejected.map((d) => ({ ...d, message: `${d.message} (shipped by schema '${schema.type}')` })),
@@ -79,6 +84,56 @@ export function registerSchemaRules(
     }
   }
   return diags
+}
+
+function toggleMigration(rule: ReplacementRule) {
+  const branch = rule.cases[0]
+  if (!isSameTypeMigration(rule) || rule.fromVersion || rule.fromSignature || rule.cases.length !== 1 ||
+    !branch || (branch.when && branch.when.kind !== 'always')) return undefined
+  const fields = Object.entries(branch.inputs ?? {})
+  if (fields.length !== 1) return undefined
+  const [port, mapping] = fields[0]!
+  if (mapping.kind !== 'value' || mapping.input !== port || !rule.migration?.historicalInputs.includes(port) ||
+    mapping.transform?.kind !== 'enumRename' || !Object.values(mapping.transform.map).every(v => typeof v === 'boolean')) return undefined
+  return { port, map: mapping.transform.map }
+}
+
+/** Resolve saved overrides through the local definition, never the latest pack blueprint. */
+function promotedTarget(document: WorkflowDocument, node: NodeData, port: string) {
+  const seen = new Set<string>()
+  while (node.type.startsWith('#')) {
+    if (seen.has(node.type)) return undefined
+    seen.add(node.type)
+    const graph = document.graphs[subgraphDefIdOf(node.type)!]
+    const binding = boundaryItems(graph?.boundary, 'inputs').find(item => item.id === port && item.promoted)?.binds
+    if (!graph || binding?.kind !== 'port') return undefined
+    const target = graph.nodes[binding.node]
+    if (!target) return undefined
+    node = target
+    port = binding.port
+  }
+  return { type: node.type, port }
+}
+
+export function storedToggleReplacements(document: WorkflowDocument, schemas: ReadonlyMap<string, NodeSchema>) {
+  const changes: { graphId: string; nodeId: string; inputId: string; value: boolean }[] = []
+  for (const graph of Object.values(document.graphs)) {
+    for (const node of Object.values(graph.nodes)) {
+      for (const [inputId, raw] of Object.entries(node.values)) {
+        if (typeof raw !== 'string') continue
+        const target = promotedTarget(document, node, inputId)
+        if (!target) continue
+        for (const rule of schemas.get(target.type)?.replacements ?? []) {
+          if (rule.from !== target.type) continue
+          const migration = toggleMigration(rule)
+          if (migration?.port !== target.port) continue
+          const value = migration.map[raw]
+          if (typeof value === 'boolean') changes.push({ graphId: graph.id, nodeId: node.id, inputId, value })
+        }
+      }
+    }
+  }
+  return changes
 }
 
 function isDeclaredValueKey(
@@ -194,7 +249,16 @@ export function documentNeedsReplacementRules(
   for (const graph of Object.values(document.graphs)) {
     let connectivityOf: ReturnType<typeof buildGraphConnectivity> | undefined
     for (const node of Object.values(graph.nodes)) {
-      if (node.type.startsWith('#')) continue
+      if (node.type.startsWith('#')) {
+        for (const [port, value] of Object.entries(node.values)) {
+          if (typeof value !== 'string') continue
+          const target = promotedTarget(document, node, port)
+          if (!target || !sources.has(target.type)) continue
+          const owner = schemas?.get(target.type)
+          if (owner && inputsOf(owner).some(input => input.id === target.port && widgetValueOf(input.widget) === 'toggle')) return true
+        }
+        continue
+      }
       const schema = schemas?.get(node.type)
       if (!sources.has(node.type)) {
         if (schema === undefined) {
@@ -222,6 +286,7 @@ export function documentNeedsReplacementRules(
         migrated['environmentSignature'] === (environmentSignature ?? null)
           ? migrated['signature']
           : environmentSignature
+      if (inputsOf(schema).some(input => typeof node.values[input.id] === 'string' && widgetValueOf(input.widget) === 'toggle')) return true
       if (signature === schema.signature) continue
       if (signature !== undefined) return true
       connectivityOf ??= buildGraphConnectivity(graph)
