@@ -7,7 +7,8 @@
  */
 import { describe, expect, it, vi } from 'vitest'
 import type { NodePreview } from '@dinkster/canvas'
-import { DinksterValuesClient, type ExecutionState, type FetchLike } from '@dinkster/client'
+import { DinksterConnection, DinksterValuesClient, type ExecutionState, type FetchLike } from '@dinkster/client'
+import { imageScope } from '../src/input-image.js'
 import { asConnectionId, asPromptId, elaborateInterface, hasPreviewSurface, type NodeSchema } from '@dinkster/core'
 import { createPreviewLoader, deriveNodePreviewSurface, type PreviewLoader, type PreviewSource } from '../src/node-previews.js'
 import '../src/locale.js'
@@ -54,6 +55,58 @@ const outputImage = (name: string) => ({
 })
 
 describe('input preview recovery', () => {
+  it.each(['audio', 'video'] as const)('isolates same-URL %s and rejects obsolete completions', async (kind) => {
+    let principalRevision = 'alice'
+    const connect = (id: string, project: string) => new DinksterConnection({
+      id: asConnectionId(id), baseUrl: 'http://backend', clientId: 'test', project,
+      fetchFn: async () => Response.json({ principalRevision, available: true, canStartSignIn: true,
+        signInUnavailableReason: null, signedIn: true, profile: null, signIn: { state: 'idle' } }),
+    })
+    let connection = connect('first', 'one')
+    await connection.api.identity.account()
+    const digest = `blake3:${'a'.repeat(64)}`
+    const mime = kind === 'audio' ? 'audio/wav' : 'video/mp4'
+    const saved = exec({ artifacts: [{ nodeId: 'save', digest, mediaType: mime, name: 'same', size: 1, virtualPath: 'same' }] })
+    const onDecoded = vi.fn()
+    const l = createPreviewLoader({
+      assetUrlForInput: () => connection.assetUrl(digest), assetUrlForExecution: () => connection.assetUrl(digest),
+      executionConnection: () => connection,
+      inputImage: () => ({ scope: imageScope(connection), load: async () => new Blob([imageScope(connection)]) }),
+      inputVideoAvailable: async () => true, fetchRecordedOutput: async () => new Response(imageScope(connection)), onDecoded,
+    })
+    const source = () => l.inputAssetSource!(digest, mime, kind)!
+    try {
+      for (const change of ['user', 'project', 'backend', 'permission', 'dispose']) {
+        const before = source()
+        const recorded = l.sourceFor(saved, ['save'], false)!
+        l.resolve(before)
+        await flush()
+        const ready = l.resolve(before)
+        expect(ready?.kind).toBe(kind)
+        if (kind === 'audio') expect(await (await fetch(ready!.src!)).text()).toBe(imageScope(connection))
+        let finish!: (preview: NodePreview) => void
+        l.resolve({ ...before, key: before.key + ':late', load: () => new Promise(resolve => { finish = resolve }) })
+        onDecoded.mockClear()
+        if (change === 'user') { principalRevision = 'bob'; await connection.api.identity.account() }
+        if (change === 'project') connection = connect('first', 'two')
+        if (change === 'backend') connection = connect('second', 'two')
+        if (change === 'permission') connection.ingest({ type: 'library_changed', kinds: ['revoke'] })
+        if (change === 'dispose') l.dispose()
+        const src = URL.createObjectURL(new Blob(['obsolete']))
+        finish({ src, kind, mime })
+        await flush()
+        expect(onDecoded, change).not.toHaveBeenCalled()
+        await expect(fetch(src)).rejects.toThrow()
+        expect(l.resolve(before), change).toBeUndefined()
+        await expect(recorded.download!.load!(new AbortController().signal)).rejects.toMatchObject({ name: 'AbortError' })
+        if (change === 'dispose') break
+        expect(source().key, change).not.toBe(before.key)
+        expect(l.sourceFor(saved, ['save'], false)!.key, change).not.toBe(recorded.key)
+        expect(l.resolve(source()), change).toBeUndefined()
+      }
+    } finally { l.dispose() }
+  })
+
   it.each([
     ['network', false], ['server', false], ['network', true], ['server', true],
   ])('retries a temporary %s failure on the next availability event (edited: %s)', async (failure, edited) => {

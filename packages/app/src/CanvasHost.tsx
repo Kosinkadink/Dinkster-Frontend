@@ -1954,6 +1954,7 @@ export function CanvasHost(props: {
   const previewLoader = createPreviewLoader({
     inputImage: (digest) => inputImage(props.app, activeTab(), digest),
     inputVideoTransport: () => previewConnection()?.assetTransport,
+    executionConnection: (ref) => props.app.executionConnection(ref),
     assetUrlForExecution: (ref, digest) =>
       props.app.assetUrlForExecution(ref, digest),
     readFile3dAsset: (ref, asset, signal) =>
