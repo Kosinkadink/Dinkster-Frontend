@@ -304,6 +304,20 @@ describe('asset collection source paging', () => {
 })
 
 describe('mount source discovery', () => {
+  it('finds the same GIF in an image-only mount for both loaders without admitting other images as video', async () => {
+    const gif = { virtualPath: 'mounts/input/loop.gif', name: 'loop.gif', digest: 'blake3:g', size: 42, mediaType: 'image/gif', kind: 'media/image' }
+    const connection = {
+      listMounts: async () => [{ id: 'input', mode: 'read', state: 'ready', kinds: ['media/image'] }],
+      listMountEntries: async () => ({ entries: [gif] }),
+    } as unknown as DinksterConnection
+    const accept = ['video/*', 'image/gif']
+    const video = await firstAssetFile(connection, accept, 'media/video', 'name')
+    expect(video?.digest).toBe(gif.digest)
+    expect(video).toEqual(await firstAssetFile(connection, ['image/*'], 'media/image', 'name'))
+    expect(isCompatible(item, accept, 'media/video')).toBe(false)
+    expect(isCompatible({ ...item, ...gif }, ['video/*'], 'media/video')).toBe(false)
+  })
+
   it('chooses the first compatible file in display order across pages and leaves an empty list empty', async () => {
     const newest = { virtualPath: 'mounts/input/z.png', name: 'z.png', digest: 'blake3:z', size: 27, mediaType: 'image/png', kind: 'media/image' }
     const older = { ...newest, virtualPath: 'mounts/input/a.png', name: 'a.png', digest: 'blake3:a' }

@@ -655,6 +655,12 @@ export function selectedPreviewAssetForNode(
   )
 }
 
+function representedFilePreview(media: MediaBeforeRun, previewRendererFor: WidgetRegistry['previewRendererFor']) {
+  const selected = previewAssetOf(media.asset as unknown as Json, previewRendererFor)
+  return media.rendition === 'video' && selected?.mediaType === 'image/gif'
+    ? { ...selected, mediaKind: 'video' as const } : selected
+}
+
 /**
  * The media a preview output will hold before a run, else the first supported
  * output representation satisfied by this node's effective values. A subgraph
@@ -675,9 +681,9 @@ export function representedPreviewAssetForNode(
       if (media === undefined) continue
       // Minimized nodes have no file row to read. An unchanged video still
       // shows the selected input, just as it does with the row visible.
-      if (media.edits.length === 0 && media.rendition === 'video') return previewAssetOf(media.asset as unknown as Json, previewRendererFor)
+      if (media.edits.length === 0 && media.rendition === 'video') return representedFilePreview(media, previewRendererFor)
       if (media.edits.length === 0 && !supportsOutputRepresentation(output.spec.represents)) continue
-      const selected = previewAssetOf(media.asset as unknown as Json, previewRendererFor)
+      const selected = representedFilePreview(media, previewRendererFor)
       if (selected !== undefined) return { ...selected, edits: media.edits, rendition: media.rendition, outputId: output.address.port }
     }
   }
@@ -717,7 +723,7 @@ export function chosenUpstreamAsset(
 ): SelectedPreviewAsset | undefined {
   const media = knownMedia === undefined ? mediaBeforeRun(walker, at) : knownMedia.input
   if (media !== undefined) {
-    const selected = previewAssetOf(media.asset as unknown as Json, previewRendererFor)
+    const selected = representedFilePreview(media, previewRendererFor)
     if (selected !== undefined) return { ...selected, rendition: media.rendition, ...(media.edits.length === 0 ? {} : { edits: media.edits }) }
   }
   const arriving = walker.sourceOf({ ...at, endpoint: { node: asNodeId(at.nodeId), tap: asPortId(at.inputId) } })

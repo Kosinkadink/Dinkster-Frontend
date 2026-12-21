@@ -768,9 +768,10 @@ export function editedVideoSource(url: string, fetchFn?: FetchLike): NonNullable
 }
 
 export function fileVideoSource(url: string, mime: string, fetchFn?: FetchLike): NonNullable<VideoNodePreview['videoSource']> {
+  const playback = (signal: AbortSignal) => resolveVideoSource(assetRenditionUrl(url, 'video'), 'video/mp4', { fetchFn, signal })
   return {
-    load: (signal) => resolveVideoSource(url, mime, { fetchFn, signal }),
-    fallback: (signal) => resolveVideoSource(assetRenditionUrl(url, 'video'), 'video/mp4', { fetchFn, signal }),
+    load: mime === 'image/gif' ? playback : (signal) => resolveVideoSource(url, mime, { fetchFn, signal }),
+    fallback: playback,
     poster: async (signal) => (await fetchMediaBlob(assetRenditionUrl(url, 'thumbnail'), { fetchFn, signal })).blob,
   }
 }
