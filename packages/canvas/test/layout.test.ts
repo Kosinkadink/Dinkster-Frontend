@@ -637,7 +637,7 @@ describe('declared order', () => {
       ]), { ...nodeData, dynamic: { mode: { selected } } }, defaultTokens, measure, widgetMeasure,
       { sectionOverrides: { folder: folded } })
       const selector = layout.rows.find(row => row.kind === 'widget' && row.inputId === 'mode')!
-      const choice = layout.boxes.find(box => box.kind === 'option')!
+      const choice = layout.boxes!.find(box => box.kind === 'option')!
       const images = layout.pins.find(pin => pin.direction === 'out' && pin.portId === 'mode.images')!
       const masks = layout.pins.find(pin => pin.direction === 'out' && pin.portId === 'mode.masks')!
       const names = layout.pins.find(pin => pin.portId === 'file_names')!
