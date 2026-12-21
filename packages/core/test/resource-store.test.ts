@@ -6,6 +6,32 @@ import {
 } from '../src/resource-store.js'
 
 describe('ResourceStore', () => {
+  it('bounds idle keys without detaching watchers or splitting pending reads', async () => {
+    const store = createResourceStore()
+    const owner = {}
+    let notifications = 0
+    const stop = store.subscribeKey(owner, 'visible', () => notifications++)
+    store.seedValue({ owner, key: 'visible' }, 'selected')
+    const read = store.sharedRead(owner, 'pending', async () => 1)
+    const pending = read()
+    for (const prefix of ['first', 'second']) {
+      for (let i = 0; i < 2000; i++) {
+        const key = `${prefix}:${i}`
+        const release = store.subscribeKey(owner, key, () => {})
+        store.seedValue({ owner, key }, i)
+        release()
+      }
+      expect([...store.inspectEntries(owner)]).toHaveLength(258)
+      expect(read()).toBe(pending)
+      expect(store.getEntry(owner, 'visible')?.answer?.value).toBe('selected')
+    }
+    store.invalidateKeys(owner, key => key === 'visible')
+    expect(notifications).toBe(1)
+    stop()
+    await pending
+    expect([...store.inspectEntries(owner)]).toHaveLength(256)
+  })
+
   it('retains answers per owner and key and supports conditional versionedRead 304 reuse', async () => {
     const store = createResourceStore()
     const owner = {}

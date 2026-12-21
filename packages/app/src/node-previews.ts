@@ -200,7 +200,7 @@ export interface PreviewLoader {
    * DEFINITIVE peek failures are negative-cached, transient transport
    * failures stay retryable.
    */
-  resolve(source: PreviewSource): NodePreview | undefined
+  resolve(source: PreviewSource, nodeId?: string): NodePreview | undefined
   /**
    * Cached decode of one ring-addressed live animation frame; kicks the
    * decode (and later onDecoded) when absent. Shares the bounded
@@ -655,7 +655,7 @@ export function deriveNodePreviewSurface(args: {
     const text = resolveRecordedText()
     return text === null ? {} : { text }
   }
-  const decoded = args.loader.resolve(source.thumbnailAt ? { ...source, cancellationKey: args.outputKey } : source)
+  const decoded = args.loader.resolve(source.thumbnailAt ? { ...source, cancellationKey: args.outputKey } : source, args.nodeId)
   const batch = source.imageBatch
   const refusal = source.refusal
   const batchDescriptor = batch?.imageAt(Math.max(0, Math.min(args.outputIndex?.(args.outputKey) ?? 0, batch.count - 1))).descriptor
@@ -875,6 +875,31 @@ export function createPreviewLoader(deps: {
   }
   let cacheWeight = 0
 
+  // Each synchronous overlay pass visits the requested sources, often twice.
+  // Remember keys, not load closures or tabs. A completion can cause another
+  // pass, but is not itself a reason to retry a picture that did not fit.
+  const demand = new Set<string>()
+  const deferred = new Set<string>()
+  let prioritizeVisible = false
+  let collecting = false
+  const requestPicture = (key: string): boolean => {
+    if (!collecting) {
+      collecting = true
+      demand.clear()
+      queueMicrotask(() => {
+        collecting = false
+        if (disposed || !deferred.size) return
+        for (const id of deferred) if (!demand.has(id)) deferred.delete(id)
+        if (deferred.size && [...cache.keys()].some(id => !demand.has(id))) {
+          deferred.clear()
+          deps.onDecoded()
+        }
+      })
+    }
+    demand.add(key)
+    return !deferred.has(key)
+  }
+
   const evict = (key: string): void => {
     const old = cache.get(key)
     if (old === undefined) return
@@ -912,8 +937,14 @@ export function createPreviewLoader(deps: {
     cache.set(key, preview)
     cacheWeight += weightOf(preview)
     while ((cache.size > PREVIEW_CACHE_MAX || cacheWeight > PREVIEW_CACHE_WEIGHT_MAX) && cache.size > 1) {
-      if (cache.size <= PREVIEW_CACHE_MAX && compactPicture()) continue
-      evict((cache.keys().next().value as string))
+      prioritizeVisible = true
+      const cold = [...cache.keys()].find(id => !demand.has(id))
+      if (cold !== undefined) evict(cold)
+      else if (cache.size > PREVIEW_CACHE_MAX || !compactPicture()) {
+        deferred.add(key)
+        evict(key)
+        break
+      }
     }
   }
 
@@ -1609,7 +1640,7 @@ export function createPreviewLoader(deps: {
     },
 
     resolveFrame(key, payload) {
-      if (disposed) return undefined
+      if (disposed || !requestPicture(key)) return undefined
       const decoded = cache.get(key)
       if (decoded !== undefined) return decoded.image
       if (pending.has(key)) return undefined
@@ -1713,7 +1744,7 @@ export function createPreviewLoader(deps: {
         }
       }
     },
-    resolve(source) {
+    resolve(source, nodeId) {
       if (!current(source)) return undefined
       const cancellationKey = source.cancellationKey ?? source.key
       const prior = requests.get(cancellationKey)
@@ -1722,13 +1753,17 @@ export function createPreviewLoader(deps: {
         pending.delete(prior.key)
         requests.delete(cancellationKey)
       }
+      // Under pressure, apply the native peek viewport policy to file previews too.
+      const target = source.peekNodeId ?? (prioritizeVisible ? nodeId : undefined)
+      const offscreen = target !== undefined && deps.deferPeek?.(target)
+      if (!offscreen && !requestPicture(source.key)) return undefined
       const decoded = cache.get(source.key)
       if (decoded) return decoded
       if (peekMisses.has(source.failureKey ?? source.key)) return undefined
       if (imageMisses.has(source.failureKey ?? source.key)) return undefined
       const failed = retryableFailures.get(source.key)
       if (pending.has(source.key)) return failed
-      if (source.peekNodeId !== undefined && deps.deferPeek?.(source.peekNodeId)) return failed
+      if (offscreen) return failed
       const claim = Symbol(source.key)
       pending.set(source.key, claim)
       const availabilityAtStart = availabilityEpoch
@@ -1825,6 +1860,8 @@ export function createPreviewLoader(deps: {
       peekTypes.clear()
       for (const old of cache.values()) release(old)
       cache.clear()
+      demand.clear()
+      deferred.clear()
       retryableFailures.clear()
       cacheWeight = 0
       animatedLatest.clear()

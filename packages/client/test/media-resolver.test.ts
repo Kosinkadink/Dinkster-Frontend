@@ -257,7 +257,7 @@ describe('MediaResolver', () => {
     } finally { store.clear(); vi.useRealTimers() }
   })
 
-  it('evicts oldest entries and revokes cached object URLs on MediaPreviewStore clear', async () => {
+  it('evicts only released URLs and waits for the last lease after clear', async () => {
     const revokeSpy = vi
       .spyOn(URL, 'revokeObjectURL')
       .mockImplementation(() => {})
@@ -266,26 +266,30 @@ describe('MediaResolver', () => {
       let nextUrl = 0
       const loader = vi.fn(async () => ({ picture: `blob:test/${++nextUrl}` }))
 
-      await expect(store.acquire('a', loader).promise).resolves.toEqual({
-        picture: 'blob:test/1',
-      })
-      await expect(store.acquire('a', loader).promise).resolves.toEqual({
-        picture: 'blob:test/1',
-      })
+      const first = store.acquire('a', loader)
+      const second = store.acquire('a', loader)
+      expect(await first.promise).toBe(await second.promise)
       expect(loader).toHaveBeenCalledTimes(1)
 
-      await expect(store.acquire('b', loader).promise).resolves.toEqual({
-        picture: 'blob:test/2',
-      })
-      await expect(store.acquire('c', loader).promise).resolves.toEqual({
-        picture: 'blob:test/3',
-      })
-      expect(revokeSpy).toHaveBeenCalledWith('blob:test/1')
-
-      store.clear()
+      const b = store.acquire('b', loader)
+      const c = store.acquire('c', loader)
+      await Promise.all([b.promise, c.promise])
+      expect(revokeSpy).not.toHaveBeenCalled()
+      b.release()
       await Promise.resolve()
       expect(revokeSpy).toHaveBeenCalledWith('blob:test/2')
+      c.release()
+
+      store.clear()
+      first.release()
+      first.release()
+      await Promise.resolve()
       expect(revokeSpy).toHaveBeenCalledWith('blob:test/3')
+      expect(revokeSpy).not.toHaveBeenCalledWith('blob:test/1')
+      second.release()
+      await Promise.resolve()
+      expect(revokeSpy).toHaveBeenCalledWith('blob:test/1')
+      expect(revokeSpy).toHaveBeenCalledTimes(3)
     } finally {
       revokeSpy.mockRestore()
     }

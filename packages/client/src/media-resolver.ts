@@ -584,10 +584,7 @@ export function createMediaPreviewStore<
   const previews = new Map<string, PreviewLoad<T>>()
   const failureRetryMs = 30_000
 
-  const forget = (key: string, load: PreviewLoad<T>): void => {
-    if (previews.get(key) !== load) return
-    previews.delete(key)
-    if (!load.settled) load.controller.abort()
+  const revoke = (load: PreviewLoad<T>): void => {
     void load.promise.then(
       (preview) => {
         if (preview.picture?.startsWith('blob:'))
@@ -595,6 +592,22 @@ export function createMediaPreviewStore<
       },
       () => undefined,
     )
+  }
+
+  const forget = (key: string, load: PreviewLoad<T>): void => {
+    previews.delete(key)
+    if (!load.settled) load.controller.abort()
+    // Clear detaches the old authority immediately, but an existing tile
+    // still owns its URL until the tile releases its last lease.
+    if (!load.waiters) revoke(load)
+  }
+
+  const trim = (): void => {
+    if (previews.size <= maxEntries) return
+    for (const [key, entry] of previews) {
+      if (!entry.waiters) forget(key, entry)
+      if (previews.size <= maxEntries) break
+    }
   }
 
   return {
@@ -627,10 +640,6 @@ export function createMediaPreviewStore<
           },
         )
         previews.set(key, entry)
-        while (previews.size > maxEntries) {
-          const [oldest, value] = previews.entries().next().value!
-          forget(oldest, value)
-        }
         current = entry
       } else {
         previews.delete(key)
@@ -638,6 +647,7 @@ export function createMediaPreviewStore<
       }
       const held = current
       held.waiters++
+      trim()
       let released = false
       return {
         promise: held.promise,
@@ -647,10 +657,10 @@ export function createMediaPreviewStore<
           if (released) return
           released = true
           held.waiters--
-          if (held.waiters === 0 && !held.settled) {
-            held.controller.abort()
-            if (previews.get(key) === held) previews.delete(key)
-          }
+          if (held.waiters) return
+          if (previews.get(key) !== held) revoke(held)
+          else if (!held.settled) forget(key, held)
+          else trim()
         },
       }
     },
