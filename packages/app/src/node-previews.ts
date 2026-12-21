@@ -137,6 +137,8 @@ export interface PreviewSource {
   readonly playbackKey?: string | undefined
   /** Backend/URL-specific failure identity for sources that depend on an owning backend. */
   readonly failureKey?: string
+  /** The canvas node requesting a native value can differ from its runtime producer. */
+  readonly peekNodeId?: string
   /** Exact runtime occurrence selected for a frame or recorded output. */
   readonly runtimeId?: string | undefined
   readonly declaredIntent?: true
@@ -419,6 +421,11 @@ async function fetchRecordedText(
   return texts.size === 1 ? [...texts][0]! : undefined
 }
 
+/** Retained runtime ids may belong to different earlier partial runs. */
+export interface PreviewExecution extends ExecutionState {
+  readonly retainedRuns?: ReadonlyMap<string, ExecutionState>
+}
+
 /**
  * Derives the preview surface shared by the graph and App views. Declared
  * text previews use recorded strings; otherwise media wins over automatic
@@ -430,7 +437,7 @@ export function deriveNodePreviewSurface(args: {
   readonly isSubgraph: boolean
   readonly schema: NodeSchema | undefined
   readonly elaborated?: ElaboratedInterface
-  readonly exec: ExecutionState | undefined
+  readonly exec: PreviewExecution | undefined
   /** Own and nested runtime occurrences accepted by live/output imagery. */
   readonly runtimeIds: readonly string[]
   /** Own occurrences used by recorded output and producer attribution. */
@@ -448,8 +455,7 @@ export function deriveNodePreviewSurface(args: {
   readonly typeDisplayNames?: TypeDisplayNames | undefined
 }): NodePreviewSurface {
   const { exec } = args
-  // While a job runs, the overlay may still carry outputs from its predecessor.
-  const prior = exec?.status === 'queued' || exec?.status === 'running' ? args.retainedRuntimeIds : undefined
+  const owner = (id: string) => args.retainedRuntimeIds?.has(id) ? exec?.retainedRuns?.get(id) : exec
   const anyKind = anyKindPreviewOutput(args.schema)
   const recorded = anyKind === undefined || exec === undefined ? undefined
     : (args.runtimeIdsOf?.(args.nodeId) ?? []).flatMap((runtimeId) => {
@@ -462,6 +468,7 @@ export function deriveNodePreviewSurface(args: {
       : (exec.outputs[recorded.runtimeId]?.[recorded.outputId] as { readonly meta?: Readonly<Record<string, unknown>> } | undefined)?.meta
     if (recorded !== undefined && !drawnAsMedia(recorded.summary.typeId, { length: recorded.summary.length, meta: recordedMeta })) {
       const { runtimeId, outputId } = recorded
+      const run = owner(runtimeId)
       const { typeId, length, value } = recorded.summary
       const summary = {
         typeId,
@@ -474,17 +481,17 @@ export function deriveNodePreviewSurface(args: {
       // Preview hands its background picture on as "drawn" for kinds drawn on a picture.
       const drawnId = exec.artifact?.provenance.outputAliases?.[runtimeId]?.['drawn'] ?? 'drawn'
       const background = (typeId === 'REGION' || typeId === 'POINTS') && exec.nodes[runtimeId]?.outputs?.[drawnId] !== undefined
-        ? { jobId: exec.ref.prompt, nodeId: runtimeId, outputId: drawnId } : undefined
+        ? { jobId: (run ?? exec).ref.prompt, nodeId: runtimeId, outputId: drawnId } : undefined
       const source: PreviewSource = {
-        key: `value:${JSON.stringify([exec.key, runtimeId, outputId])}`,
+        key: `value:${JSON.stringify([run?.key, runtimeId, outputId])}`,
         runtimeId,
         outputId,
-        load: (signal) => values === undefined
+        load: (signal) => values === undefined || run === undefined
           ? Promise.reject(new Error('The value cannot be read here.'))
-          : loadValuePreview(values, { jobId: exec.ref.prompt, nodeId: runtimeId, outputId }, names, signal, background),
+          : loadValuePreview(values, { jobId: run.ref.prompt, nodeId: runtimeId, outputId }, names, signal, background),
       }
       const inline = valueViewOf(summary, names)
-      const decoded = (prior?.has(runtimeId) ? undefined : args.loader.resolve(source)) ??
+      const decoded = (run === undefined ? undefined : args.loader.resolve(source)) ??
         { kind: 'value' as const, value: inline.content, ...(inline.caption === undefined ? {} : { caption: inline.caption }) }
       const retained = args.retainedRuntimeIds?.has(runtimeId) === true ||
         (!args.frozen && !args.running && args.exactProducer?.(runtimeId) !== true)
@@ -502,10 +509,12 @@ export function deriveNodePreviewSurface(args: {
     if (inline !== null) return inline
     if (args.running || args.values === undefined || exec === undefined || args.loader.resolveText === undefined) return null
     const pending = recordedTextOutputTargetsForNode({ id: args.nodeId, isSubgraph: args.isSubgraph }, context, selectedOutputIds)
-    if (pending === null || pending.targets.some(({ runtimeId }) => prior?.has(runtimeId))) return null
+    if (pending === null) return null
+    const run = owner(pending.targets[0]!.runtimeId)
+    if (!run || pending.targets.some(({ runtimeId }) => owner(runtimeId) !== run)) return null
     const values = args.values
-    const jobId = exec.ref.prompt
-    const key = `text:${JSON.stringify([exec.key, pending.targets, exec.status === 'running'])}`
+    const jobId = run.ref.prompt
+    const key = `text:${JSON.stringify([run.key, pending.targets, run.status === 'running'])}`
     const loaded = args.loader.resolveText(key, (signal) => fetchRecordedText(values, jobId, pending.targets, signal))
     if (loaded === undefined) return null
     return pending.stale ? { text: loaded, stale: true } : { text: loaded }
@@ -607,10 +616,12 @@ export function deriveNodePreviewSurface(args: {
         exec.outputs[candidate.node]?.[candidate.output] !== undefined)
       const candidates = [...declared, ...images.filter((image) =>
         !declared.some((candidate) => candidate.node === image.node && candidate.output === image.output))]
-        .filter((candidate) => !prior?.has(candidate.node))
-      if (candidates.length > 0) {
+      const run = candidates.some(candidate => owner(candidate.node) === exec) ? exec
+        : candidates.length === 0 ? undefined : owner(candidates[0]!.node)
+      if (run !== undefined) {
         const values = args.values
-        itemSource = (index) => args.loader.peekSource(values, exec, candidates, args.nodeId, index, args.folded)
+        const owned = candidates.filter(candidate => owner(candidate.node) === run)
+        itemSource = (index) => args.loader.peekSource(values, run, owned, args.nodeId, index, args.folded)
         source = itemSource(args.outputIndex?.(args.outputKey)) ?? source
       }
     }
@@ -669,8 +680,7 @@ export function deriveNodePreviewSurface(args: {
     const thumbnailAt = source.thumbnailAt
     const strip: NodePreviewStrip = {
       starts: new Set(listStarts),
-      imageAt(index) {
-        if (batch) return batch.imageAt(index)
+      imageAt: batch?.imageAt ?? ((index) => {
         if (thumbnailAt) return thumbnailAt(index)
         if (images.length) return images[index]
         const item = itemSource?.(index)
@@ -680,7 +690,7 @@ export function deriveNodePreviewSurface(args: {
           key: item.key, url: tile.src, kind: 'rendition', runtimeId: item.runtimeId ?? args.nodeId,
           outputId: item.outputId ?? '', descriptorIndex: index, mediaType: 'image/png',
         }
-      },
+      }),
     }
     executedOutput = { ...executedOutput, strip }
   }
@@ -730,7 +740,7 @@ export function deriveNodePreviewSurface(args: {
     : downloadedPreview
   const retainedPreview = source.runtimeId !== undefined && (
     args.retainedRuntimeIds?.has(source.runtimeId) === true ||
-    (!args.frozen && !args.running && args.exactProducer?.(source.runtimeId) !== true)
+    (!args.frozen && !args.running && (exec?.restored || args.exactProducer?.(source.runtimeId) !== true))
   )
     ? { ...preview, state: 'cached' as const }
     : preview
@@ -757,7 +767,9 @@ export function createPreviewLoader(deps: {
   inputFileFacts?: (digest: string) => Promise<ReturnType<NonNullable<ElaborateOptions['fileFacts']>>>
   readFile3dAsset?: (execution: ExecutionState['ref'], asset: Readonly<Record<string, Json>>, signal?: AbortSignal) => Promise<ArrayBuffer | undefined>
   /** A finished async decode: re-assemble the preview map. */
-  onDecoded: () => void
+  onDecoded: (morePending?: boolean) => void
+  /** Revisit a cold result when its node comes into view. */
+  deferPeek?: (nodeId: string) => boolean
   /** Browser metadata validation lets corrupt AV fall through to the next candidate; the loop's shared deadline bounds the whole sequence. */
   validateMediaRendition?: (result: { readonly bytes: ArrayBuffer; readonly mime: string }, deadline?: number) => Promise<boolean>
   /** Injectable GLB poster render; the default lazy-loads three.js. Tests inject a fake (no WebGL in jsdom). */
@@ -833,8 +845,10 @@ export function createPreviewLoader(deps: {
     if (preview.src !== undefined) URL.revokeObjectURL(preview.src)
   }
 
-  const weightOf = (preview: NodePreview): number =>
-    (1 + (preview.animation?.frames.length ?? 0)) * Math.max(1, Math.ceil((preview.width ?? 1) * (preview.height ?? 1) / (256 * 1024)))
+  const weightOf = (preview: NodePreview): number => {
+    const pixels = typeof ImageBitmap !== 'undefined' && preview.image instanceof ImageBitmap ? preview.image : preview
+    return (1 + (preview.animation?.frames.length ?? 0)) * Math.max(1, Math.ceil((pixels.width ?? 1) * (pixels.height ?? 1) / (256 * 1024)))
+  }
   let cacheWeight = 0
 
   const evict = (key: string): void => {
@@ -845,11 +859,36 @@ export function createPreviewLoader(deps: {
     release(old)
   }
 
+  // At overview zoom the visible pictures alone can exceed the bitmap budget.
+  // Keep a one-unit canvas copy and the original PNG for opening and saving.
+  const compactPicture = (): boolean => {
+    if (typeof OffscreenCanvas === 'undefined' || typeof ImageBitmap === 'undefined') return false
+    for (const [key, preview] of cache) {
+      const { image, download } = preview
+      const attribution = peekAttribution.get(preview)
+      if (!attribution || preview.kind === 'video' || preview.mime !== 'image/png' || !download || download.src !== preview.src ||
+          !(image instanceof ImageBitmap) || weightOf(preview) <= 1) continue
+      const scale = 512 / Math.max(image.width, image.height)
+      const canvas = new OffscreenCanvas(Math.max(1, Math.round(image.width * scale)), Math.max(1, Math.round(image.height * scale)))
+      const context = canvas.getContext('2d')
+      if (!context) return false
+      context.drawImage(image, 0, 0, canvas.width, canvas.height)
+      const compact = { ...preview, image: canvas.transferToImageBitmap(), download: { ...download, mediaType: preview.mime } }
+      peekAttribution.set(compact, attribution)
+      cache.set(key, compact)
+      cacheWeight -= weightOf(preview) - weightOf(compact)
+      image.close()
+      return true
+    }
+    return false
+  }
+
   const put = (key: string, preview: NodePreview): void => {
     evict(key)
     cache.set(key, preview)
     cacheWeight += weightOf(preview)
     while ((cache.size > PREVIEW_CACHE_MAX || cacheWeight > PREVIEW_CACHE_WEIGHT_MAX) && cache.size > 1) {
+      if (cache.size <= PREVIEW_CACHE_MAX && compactPicture()) continue
       evict((cache.keys().next().value as string))
     }
   }
@@ -1015,7 +1054,8 @@ export function createPreviewLoader(deps: {
   }
 
   const decodeRendition = async (result: Awaited<ReturnType<typeof fetchPeekRendition>>): Promise<NodePreview> => {
-    const src = URL.createObjectURL(new Blob([result.bytes], { type: result.mime }))
+    const blob = new Blob([result.bytes], { type: result.mime })
+    const src = URL.createObjectURL(blob)
     const download = {
       src, name: downloadNameForRendition(result.output, result.mime),
       ...(result.previewOnly === true ? { previewOnly: true as const } : {}),
@@ -1026,7 +1066,7 @@ export function createPreviewLoader(deps: {
     }
     if (result.mime.startsWith('image/')) {
       try {
-        const decoded = await decodeFrame(result.bytes)
+        const decoded = await decodeFrame(blob)
         const shape = result.nesting === undefined ? undefined : nestedListFacts(result.nesting)
         return { ...decoded, mime: result.mime, src, download, ...metadata,
           ...(shape === undefined ? {} : { caption: `${shape}, ${decoded.width} x ${decoded.height}` }) }
@@ -1358,6 +1398,7 @@ export function createPreviewLoader(deps: {
       return {
         key,
         failureKey,
+        peekNodeId: sceneNodeId,
         cancellationKey: baseKey,
         get runtimeId() {
           const preview = cache.get(key)
@@ -1651,6 +1692,7 @@ export function createPreviewLoader(deps: {
       if (imageMisses.has(source.failureKey ?? source.key)) return undefined
       const failed = retryableFailures.get(source.key)
       if (pending.has(source.key)) return failed
+      if (source.peekNodeId !== undefined && deps.deferPeek?.(source.peekNodeId)) return failed
       const claim = Symbol(source.key)
       pending.set(source.key, claim)
       const availabilityAtStart = availabilityEpoch
@@ -1680,7 +1722,7 @@ export function createPreviewLoader(deps: {
           retryableFailures.delete(source.key)
           put(source.key, p)
           if (p.status === 'unavailable') rememberFailedInput(source)
-          deps.onDecoded()
+          deps.onDecoded(pending.size > 1)
         })
         .catch((e: unknown) => {
           if (disposed || controller.signal.aborted && !timedOut) return

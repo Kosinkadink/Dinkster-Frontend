@@ -1,4 +1,4 @@
-import { isDinksterRegionEntry, type DinksterGraphWire, activeLocale, canonicalJson, compile, createSignal, type ElaborateOptions, occurrenceKey, scopeClosure, type CompileInput, type DocumentSession, type CompileResult, type ConnectionId, type Diagnostic, type ExecutionScope, type ScopeClosure, type WorkflowDocument, type CompileArtifact } from "@dinkster/core"
+import { isDinksterRegionEntry, occurrencesForViews, parseOccurrenceKey, runtimeIdsFor, activeLocale, canonicalJson, compile, createSignal, type ElaborateOptions, occurrenceKey, scopeClosure, type CompileInput, type DocumentSession, type CompileResult, type ConnectionId, type Diagnostic, type ExecutionScope, type ScopeClosure, type WorkflowDocument, type CompileArtifact } from "@dinkster/core"
 import { lookupAnswersOf } from "./lookup-demand.js"
 import { deepFreeze, t } from "@dinkster/core"
 import type { QueueCompileInput, queueCompile } from "./selection-execution-scopes.js"
@@ -12,7 +12,7 @@ import { WORKFLOW_PRIORITY_COMPILES, WORKFLOW_PRIORITY_READERS } from "./workflo
 import { WorkflowViewWorker, type ViewRead } from "./workflow-view-worker.js"
 import { usedSchemasForMap } from "./workflow-worker-snapshot.js"
 import { isAvailabilityProblem } from "./availability-problems.js"
-import { lastRunListCountChoices, lastRunListCounts, resolveLiveRecipeForEstimates, type LiveRecipeResult } from "./companion-display.js"
+import { lastRunListCountChoices, lastRunListCounts, resolveLiveRecipeForEstimates, type LiveRecipe, type LiveRecipeResult } from "./companion-display.js"
 import { availabilityStands, fullScopeClosure, liveRecipe, type AvailabilityStandsInput, selectionExecutionScopes, type ComparisonCompileInput, type LiveRecipeInput, type SentLiveRecipe, type SelectionExecutionScopes, type SelectionScopesInput } from "./selection-execution-scopes.js"
 import { occurrenceWalker, type OccurrencePlace } from "@dinkster/core"
 import { workspaceRecord } from "./app-state-workspace-events.js"
@@ -21,6 +21,34 @@ import type { Backend } from "./app-state-persistence.js"
 import type { AppState } from "./app-state.js";
 import { sameExecutionDocument } from "./workflow-view-worker.js";
 import { AppStatePiece, type TabLifecycle } from "./app-state-piece.js";
+
+// The prompt omits Repeat bodies and their seed bindings. Leave changed
+// occurrences out of the comparison so upstreamRecipesEqual also rejects
+// their consumers, without discarding facts from independent producers.
+function mediaRecipe(live: CompileArtifact, recorded: CompileArtifact): LiveRecipe | undefined {
+  const now = live.dinksterGraph;
+  const was = recorded.dinksterGraph;
+  if (!now && !was) return live;
+  if (canonicalJson(now?.seedFields ?? {}) !== canonicalJson(was?.seedFields ?? {})) return undefined;
+  const changed: ReturnType<typeof parseOccurrenceKey>[] = [];
+  for (const id of new Set([...Object.keys(now?.nodes ?? {}), ...Object.keys(was?.nodes ?? {})])) {
+    const a = now?.nodes[id];
+    const b = was?.nodes[id];
+    if ((a && isDinksterRegionEntry(a) || b && isDinksterRegionEntry(b)) && canonicalJson(a) !== canonicalJson(b))
+      changed.push(parseOccurrenceKey(id));
+  }
+  if (!changed.length) return live;
+  const views = occurrencesForViews({
+    instancePaths: changed.map((entry) => entry.instancePath),
+    runtimeIds: Object.keys(live.prompt),
+    toSource: live.provenance.toSource,
+  });
+  const prompt = { ...live.prompt };
+  changed.forEach(({ node }, index) => {
+    for (const id of runtimeIdsFor(views[index]!, node)) delete prompt[id];
+  });
+  return { ...live, prompt };
+}
 
 type CompilePreviewsHost = Pick<
   AppState,
@@ -112,23 +140,8 @@ export class CompilePreviews
         // Compare upstream recipes without asking these same incoming facts recursively.
         const compiled =
           input && compile({ ...input, inputFacts: () => undefined });
-        // Prompt recipes omit native region bodies and seed bindings. Compare
-        // those too, without invalidating sources when downstream controls change.
-        const regions = (graph: DinksterGraphWire | undefined): string =>
-          canonicalJson({
-            nodes: Object.fromEntries(
-              Object.entries(graph?.nodes ?? {}).filter(([, entry]) =>
-                isDinksterRegionEntry(entry),
-              ),
-            ),
-            seedFields: graph?.seedFields ?? {},
-          });
-        const result =
-          compiled?.ok &&
-          regions(compiled.artifact.dinksterGraph) !==
-            regions(recorded.dinksterGraph)
-            ? undefined
-            : compiled;
+        const artifact = compiled?.ok ? mediaRecipe(compiled.artifact, recorded) : undefined;
+        const result = artifact && { ok: true as const, artifact };
         this.videoFactCompiles.set(tab, {
           document: tab.store.doc,
           registry,
@@ -169,7 +182,7 @@ export class CompilePreviews
       generation: number;
       extensions: number;
       recorded: CompileArtifact;
-      result: CompileResult | undefined;
+      result: LiveRecipeResult | undefined;
     }
   >();
 

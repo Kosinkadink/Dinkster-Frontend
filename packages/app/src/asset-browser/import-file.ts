@@ -23,6 +23,8 @@ export async function importAssetFile(
     readonly connection: Pick<DinksterConnection, 'uploadMediaAsset' | 'uploadLatentAsset' | 'uploadNamedAsset'>
     readonly accept: readonly string[]
     readonly kind: string | undefined
+    /** The shared byte classifier can supply the MIME the browser omitted. */
+    readonly mediaType?: string
     readonly destination: AssetUploadDestination
     readonly current: () => boolean
     readonly signal: AbortSignal
@@ -32,7 +34,8 @@ export async function importAssetFile(
 ): Promise<{ readonly asset: MediaAssetRef; readonly existing: boolean } | undefined> {
   const { accept, kind, current, signal, connection } = options
   signal.throwIfAborted()
-  const effectiveType = model3dMimeFor(file.name, file.type) ?? file.type
+  const mediaType = options.mediaType ?? file.type
+  const effectiveType = model3dMimeFor(file.name, mediaType) ?? mediaType
   const media = kind === 'media/video' && effectiveType === 'image/gif' ? 'media/image'
     : kind === 'media/image' || kind === 'media/audio' || kind === 'media/video' || kind === 'media/model3d' ? kind : undefined
   const latent = kind === 'data/latent'

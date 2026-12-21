@@ -80,26 +80,6 @@ interface KeptInputFacts {
   readonly byKey: ReadonlyMap<string, KeptInputFact>
 }
 
-function regionsChanged(before: WorkflowDocument['graphs'], after: WorkflowDocument['graphs']): boolean {
-  if (before === after) return false
-  for (const id of new Set([...Object.keys(before), ...Object.keys(after)])) {
-    const was = before[id]
-    const now = after[id]
-    if (was === now) continue
-    if (was === undefined || now === undefined) {
-      if (Object.values((was ?? now)!.nodes).some((node) => node.region !== undefined)) return true
-      continue
-    }
-    if (was.nodes === now.nodes) continue
-    for (const nid of new Set([...Object.keys(was.nodes), ...Object.keys(now.nodes)])) {
-      const a = was.nodes[nid]
-      const b = now.nodes[nid]
-      if (a !== b && (a?.region !== undefined || b?.region !== undefined)) return true
-    }
-  }
-  return false
-}
-
 /** One answer the host gave while a picture was built. */
 interface HostRead {
   readonly method: string
@@ -168,8 +148,7 @@ export function workflowScenes(input: WorkflowScenesInput, read?: (query: ViewRe
     ? undefined : changedWorkflowParts(factsBefore.graphs, input.document.graphs)
   const sameFiles = factsBefore !== undefined && input.lookupGeneration !== undefined && factsBefore.lookupGeneration === input.lookupGeneration
   const sameHostFacts = factsBefore !== undefined && factsBefore.seedControllerEnabled === input.seedControllerEnabled &&
-    factsBefore.currentGraph === input.current.graphId && factsBefore.currentPath === currentPathKey &&
-    !regionsChanged(factsBefore.graphs, input.document.graphs)
+    factsBefore.currentGraph === input.current.graphId && factsBefore.currentPath === currentPathKey
   let standingFacts: Map<string, KeptInputFact> | undefined
   if (factsBefore !== undefined) {
     standingFacts = new Map()

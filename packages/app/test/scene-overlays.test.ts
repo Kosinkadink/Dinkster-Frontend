@@ -2108,11 +2108,19 @@ describe('deriveSceneOverlays', () => {
   it('never labels a peek source retained without selected runtime provenance', () => {
     const decoded = { image: {} as CanvasImageSource, width: 20, height: 10 }
     const peek: PreviewSource = { key: 'peek:k', load: async () => decoded }
-    const loader: PreviewLoader = { sourceFor: () => undefined, peekSource: () => peek, resolve: () => decoded }
+    const original = exec({ key: 'original' })
+    const loader: PreviewLoader = {
+      sourceFor: () => undefined,
+      peekSource: (_values, run) => run === original ? peek : undefined,
+      resolve: () => decoded,
+    }
     const m = deriveSceneOverlays({
       ...base,
       scene: scene([{ id: 'n1' }]),
-      exec: exec({ nodes: { n1: { state: 'cached', outputs: { out: { typeId: 'std.image' } } } } }),
+      exec: exec({
+        nodes: { n1: { state: 'cached', outputs: { out: { typeId: 'std.image' } } } },
+        retainedRuns: new Map([['n1', original]]),
+      }),
       retainedRuntimeIds: new Set(['n1']),
       loader,
       values: { valuesClient: true } as never,

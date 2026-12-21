@@ -76,9 +76,9 @@ jobs:
           clean: true
           persist-credentials: false
           repository: Kosinkadink/Dinkster
+          fetch-depth: 0
           ref: ${{ env.DINKSTER_REF }}
           path: .ci/Dinkster
-          fetch-depth: 0
       - uses: astral-sh/setup-uv@v5
         with:
           python-version: "3.12"
@@ -125,6 +125,7 @@ jobs:
           clean: true
           persist-credentials: false
           repository: Kosinkadink/Dinkster
+          fetch-depth: 0
           ref: ${{ env.DINKSTER_REF }}
           path: .ci/Dinkster
 
@@ -206,9 +207,9 @@ jobs:
           clean: true
           persist-credentials: false
           repository: Kosinkadink/Dinkster
+          fetch-depth: 0
           ref: ${{ env.DINKSTER_REF }}
           path: .ci/Dinkster
-          fetch-depth: 0
 
       - uses: pnpm/action-setup@v4
         with:

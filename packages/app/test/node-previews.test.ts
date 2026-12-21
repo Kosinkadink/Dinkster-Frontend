@@ -779,6 +779,32 @@ describe('peekSource negative cache', () => {
   const values = {} as DinksterValuesClient
   const candidates = [{ node: 'n1', output: 'image' }]
 
+  it('keeps cached pictures available and reloads an evicted picture only when its node returns', async () => {
+    let visible = 'left'
+    const l = createPreviewLoader({
+      assetUrlForExecution: () => '', assetUrlForInput: () => undefined, onDecoded: () => {},
+      deferPeek: id => id !== visible,
+    })
+    const load = vi.fn(async () => ({ ...preview(), width: 8192, height: 8192 }))
+    const picture = (id: string) => ({ ...l.peekSource(values, exec({}), candidates, id)!, load })
+    try {
+      const left = picture('left')
+      const right = picture('right')
+      l.resolve(left)
+      await vi.waitFor(() => expect(l.resolve(left)?.image).toBeDefined())
+      visible = 'right'
+      expect(l.resolve(left)?.image).toBeDefined()
+      l.resolve(right)
+      await vi.waitFor(() => expect(l.resolve(right)?.image).toBeDefined())
+      expect(l.resolve(left)).toBeUndefined()
+      expect(load).toHaveBeenCalledTimes(2)
+      visible = 'left'
+      l.resolve(left)
+      await vi.waitFor(() => expect(l.resolve(left)?.image).toBeDefined())
+      expect(load).toHaveBeenCalledTimes(3)
+    } finally { l.dispose() }
+  })
+
   it('keeps the displayed kind on empty media without requesting a rendition', async () => {
     for (const descriptor of [
       { typeId: 'IMAGE', fingerprint: 'image', meta: { shape: [0, 64, 96, 3] } },

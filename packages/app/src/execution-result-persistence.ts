@@ -1,15 +1,14 @@
 import {
+  canonicalJson,
   projectWorkspaceCompileArtifact,
+  sha256Hex,
   type CompileArtifact,
   type ConnectionId,
   type ExecutionRef,
-  type NodeOutputSummary,
-  type NodeProgress,
   type SelectorChoice,
   type WorkspaceCompileArtifact,
-  type WorkspaceProvenance,
 } from '@dinkster/core'
-import type { ExecutionArtifact, ExecutionState, ExecutionSubmitter } from '@dinkster/client'
+import type { ExecutionState, ExecutionSubmitter } from '@dinkster/client'
 import { scopedStorageKey } from './projects.js'
 
 export const EXECUTION_RESULTS_STORAGE_KEY = 'dinkster.executionResults'
@@ -30,11 +29,7 @@ export interface PersistedCompileProof {
   readonly scope: CompileArtifact['scope']
   readonly connection: ConnectionId
   readonly schemaHash: string
-  readonly prompt: CompileArtifact['prompt']
-  readonly dinksterGraph?: CompileArtifact['dinksterGraph']
-  readonly dinksterTargets?: readonly string[]
-  readonly partialTargets?: readonly string[]
-  readonly provenance: WorkspaceProvenance
+  readonly digest: string
   readonly choices?: readonly SelectorChoice[]
   readonly listCountChoices?: CompileArtifact['listCountChoices']
 }
@@ -45,9 +40,9 @@ export interface PersistedExecutionResult {
   readonly jobRef: string
   readonly sourceDocument: string
   readonly proof: PersistedCompileProof
-  readonly nodes: Readonly<Record<string, NodeProgress>>
-  readonly outputs: Readonly<Record<string, Readonly<Record<string, unknown>>>>
-  readonly artifacts: readonly ExecutionArtifact[]
+  readonly nodes: Readonly<Record<string, {
+    readonly outputs?: Readonly<Record<string, { readonly typeId: string; readonly inline?: boolean }>>
+  }>>
   readonly submittedBy?: ExecutionSubmitter
   readonly queuedAt: number
   readonly endedAt: number
@@ -58,82 +53,45 @@ interface ExecutionResultsEnvelope {
   readonly results: readonly PersistedExecutionResult[]
 }
 
-const storageKey = (): string => scopedStorageKey(EXECUTION_RESULTS_STORAGE_KEY)
+export const executionResultsKey = (): string => scopedStorageKey(EXECUTION_RESULTS_STORAGE_KEY)
 const record = (value: unknown): value is Readonly<Record<string, unknown>> =>
   value !== null && typeof value === 'object' && !Array.isArray(value)
 const string = (value: unknown): value is string => typeof value === 'string' && value.length > 0
 const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value)
-const scalar = (value: unknown): value is string | number | boolean =>
-  typeof value === 'string' || typeof value === 'boolean' || finite(value)
 const bytesOf = (value: string): number => new TextEncoder().encode(value).byteLength
 
 export const validListCountChoices = (value: unknown): boolean => value === undefined || record(value) &&
   Object.values(value).every(counts => record(counts) && Object.values(counts).every(count =>
     typeof count === 'number' && Number.isSafeInteger(count) && count >= 0))
 
-const outputSummary = (value: NodeOutputSummary): NodeOutputSummary => ({
-  typeId: value.typeId,
-  ...(value.length === undefined ? {} : { length: value.length }),
-  ...(value.value === undefined ? {} : { value: value.value }),
-  ...(value.meta === undefined ? {} : { meta: value.meta }),
-})
-
-const persistedNodes = (nodes: ExecutionState['nodes']): Record<string, NodeProgress> =>
+// The live job lists target descriptors, but intermediate outputs are only
+// announced on the event stream. Remember their addresses, not their values.
+const persistedNodes = (nodes: ExecutionState['nodes']): PersistedExecutionResult['nodes'] =>
   Object.fromEntries(Object.entries(nodes).flatMap(([runtimeId, progress]) => {
     if (progress.state !== 'done' && progress.state !== 'cached') return []
-    const outputs = progress.outputs === undefined
-      ? undefined
-      : Object.fromEntries(Object.entries(progress.outputs).map(([outputId, summary]) => [
-          outputId,
-          outputSummary(summary),
-        ]))
-    return [[runtimeId, {
-      state: progress.state,
-      ...(progress.executionArm === undefined ? {} : { executionArm: progress.executionArm }),
-      ...(progress.provider === undefined ? {} : { provider: progress.provider }),
-      ...(progress.pack === undefined ? {} : { pack: progress.pack }),
-      ...(progress.worker === undefined ? {} : { worker: progress.worker }),
-      ...(outputs === undefined ? {} : { outputs }),
-      ...(progress.unmadeOutputs === undefined ? {} : { unmadeOutputs: [...progress.unmadeOutputs] }),
-    } satisfies NodeProgress]]
+    const outputs = Object.fromEntries(Object.entries(progress.outputs ?? {}).map(([id, summary]) => [
+      id, { typeId: summary.typeId, ...(summary.value === undefined ? {} : { inline: true }) },
+    ]))
+    return [[runtimeId, { outputs }]]
   }))
 
-const META_KEYS = new Set([
-  'digest', 'mediaType', 'name', 'size', 'virtualPath', 'width', 'height',
-  'duration', 'frameCount', 'fps', 'channels', 'sampleRate',
-])
-
-const persistedDescriptor = (value: unknown, depth = 0): unknown => {
-  if (!record(value) || depth > 8 || !string(value['typeId'])) return undefined
-  const descriptor: Record<string, unknown> = { typeId: value['typeId'] }
-  if (string(value['fingerprint'])) descriptor['fingerprint'] = value['fingerprint']
-  if (scalar(value['value'])) descriptor['value'] = value['value']
-  if (Number.isSafeInteger(value['length']) && (value['length'] as number) >= 0) descriptor['length'] = value['length']
-  if (record(value['meta'])) {
-    const meta = Object.fromEntries(Object.entries(value['meta'])
-      .filter(([key, item]) => META_KEYS.has(key) && scalar(item)))
-    if (Object.keys(meta).length > 0) descriptor['meta'] = meta
+function compactProof(proof: Omit<PersistedCompileProof, 'digest'>): PersistedCompileProof {
+  const { revision, semanticHash, scope, connection, schemaHash, choices, listCountChoices } = proof
+  return {
+    revision, semanticHash, scope, connection, schemaHash,
+    ...(choices === undefined ? {} : { choices }),
+    ...(listCountChoices === undefined ? {} : { listCountChoices }),
+    digest: sha256Hex(canonicalJson(proof)),
   }
-  if (Array.isArray(value['elements'])) {
-    const elements = value['elements'].slice(0, 64).map((item) => persistedDescriptor(item, depth + 1))
-    if (elements.every((item) => item !== undefined)) descriptor['elements'] = elements
-  }
-  if (value['elementsTruncated'] === true) descriptor['elementsTruncated'] = true
-  return descriptor
 }
 
-const persistedOutputs = (outputs: ExecutionState['outputs']): PersistedExecutionResult['outputs'] =>
-  Object.fromEntries(Object.entries(outputs).flatMap(([runtimeId, byOutput]) => {
-    const descriptors = Object.fromEntries(Object.entries(byOutput).flatMap(([outputId, value]) => {
-      const descriptor = persistedDescriptor(value)
-      return descriptor === undefined ? [] : [[outputId, descriptor]]
-    }))
-    return Object.keys(descriptors).length === 0 ? [] : [[runtimeId, descriptors]]
-  }))
+const proofs = new WeakMap<CompileArtifact, PersistedCompileProof>()
 
 export function persistedCompileProof(artifact: CompileArtifact): PersistedCompileProof {
+  const cached = proofs.get(artifact)
+  if (cached !== undefined) return cached
   const projected: WorkspaceCompileArtifact = projectWorkspaceCompileArtifact(artifact)
-  return {
+  const proof = {
     revision: projected.revision,
     semanticHash: projected.semanticHash,
     scope: projected.scope,
@@ -147,11 +105,14 @@ export function persistedCompileProof(artifact: CompileArtifact): PersistedCompi
     ...(projected.choices === undefined ? {} : { choices: projected.choices }),
     ...(projected.listCountChoices === undefined ? {} : { listCountChoices: projected.listCountChoices }),
   }
+  const compact = compactProof(proof)
+  proofs.set(artifact, compact)
+  return compact
 }
 
 function decodeResult(value: unknown): PersistedExecutionResult | undefined {
   if (!record(value) || !record(value['backend']) || !record(value['ref']) || !record(value['proof']) ||
-    !record(value['nodes']) || !record(value['outputs']) || !Array.isArray(value['artifacts']) ||
+    !record(value['nodes']) ||
     !string(value['jobRef']) || !string(value['sourceDocument']) ||
     !finite(value['queuedAt']) || !finite(value['endedAt'])) return undefined
   const backend = value['backend']
@@ -164,15 +125,18 @@ function decodeResult(value: unknown): PersistedExecutionResult | undefined {
     !string(ref['connection']) || !string(ref['prompt']) ||
     !Number.isSafeInteger(proof['revision']) || !string(proof['semanticHash']) ||
     !string(proof['connection']) || !string(proof['schemaHash']) ||
-    !record(proof['prompt']) || !record(proof['provenance']) || !record(proof['scope']) || !validListCountChoices(proof['listCountChoices']) ||
+    !record(proof['scope']) || !validListCountChoices(proof['listCountChoices']) ||
     !record(submittedBy) || !string(submittedBy['principalId']) ||
     (submittedBy['kind'] !== 'human' && submittedBy['kind'] !== 'agent')) return undefined
-  return value as unknown as PersistedExecutionResult
+  const result = value as unknown as PersistedExecutionResult
+  if (string(proof['digest'])) return result
+  if (!record(proof['prompt']) || !record(proof['provenance'])) return undefined
+  return { ...result, proof: compactProof(result.proof) }
 }
 
 function readEnvelope(): ExecutionResultsEnvelope {
   try {
-    const raw = globalThis.localStorage?.getItem(storageKey())
+    const raw = globalThis.localStorage?.getItem(executionResultsKey())
     if (raw === null || raw === undefined || bytesOf(raw) > MAX_PERSISTED_EXECUTION_BYTES) return { v: 1, results: [] }
     const parsed: unknown = JSON.parse(raw)
     if (!record(parsed) || parsed['v'] !== 1 || !Array.isArray(parsed['results'])) return { v: 1, results: [] }
@@ -188,21 +152,23 @@ function readEnvelope(): ExecutionResultsEnvelope {
 function writeResults(results: readonly PersistedExecutionResult[]): void {
   const bounded = [...results]
     .sort((left, right) => right.endedAt - left.endedAt)
+    .filter(result => bytesOf(JSON.stringify({ v: 1, results: [result] })) <= MAX_PERSISTED_EXECUTION_BYTES)
     .slice(0, MAX_PERSISTED_EXECUTION_RESULTS)
   while (bounded.length > 0) {
     const raw = JSON.stringify({ v: 1, results: bounded } satisfies ExecutionResultsEnvelope)
     if (bytesOf(raw) <= MAX_PERSISTED_EXECUTION_BYTES) {
       try {
-        globalThis.localStorage?.setItem(storageKey(), raw)
+        globalThis.localStorage?.setItem(executionResultsKey(), raw)
         return
       } catch {
         // Quota may be shared with other project state; evict oldest first.
+        if (bounded.length === 1) return
       }
     }
     bounded.pop()
   }
   try {
-    globalThis.localStorage?.removeItem(storageKey())
+    globalThis.localStorage?.removeItem(executionResultsKey())
   } catch {
     // Browser storage is advisory.
   }
@@ -212,7 +178,7 @@ export function saveExecutionResult(
   execution: ExecutionState,
   backend: ExecutionResultBackendIdentity,
 ): void {
-  if (execution.status !== 'completed' || execution.artifact === undefined ||
+  if (execution.restored || execution.status !== 'completed' || execution.artifact === undefined ||
     execution.jobRef === undefined || execution.sourceDocument === undefined ||
     execution.submittedBy === undefined || execution.endedAt === undefined) return
   const result: PersistedExecutionResult = {
@@ -222,9 +188,7 @@ export function saveExecutionResult(
     sourceDocument: execution.sourceDocument,
     proof: persistedCompileProof(execution.artifact),
     nodes: persistedNodes(execution.nodes),
-    outputs: persistedOutputs(execution.outputs),
-    artifacts: execution.artifacts.map((artifact) => ({ ...artifact })),
-    ...(execution.submittedBy === undefined ? {} : { submittedBy: execution.submittedBy }),
+    submittedBy: execution.submittedBy,
     queuedAt: execution.queuedAt,
     endedAt: execution.endedAt,
   }

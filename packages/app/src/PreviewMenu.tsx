@@ -1,6 +1,7 @@
 import { createSignal, onCleanup, Show } from 'solid-js'
 import { Portal } from 'solid-js/web'
 import type { NodePreview } from '@dinkster/canvas'
+import { fetchMediaBlob } from '@dinkster/client'
 import type { MenuActionItem, MenuItem } from '@dinkster/core'
 import { createActionFailure, ProductCascadingMenu } from '@dinkster/ui'
 import { useAppMessage } from './locale.js'
@@ -41,7 +42,10 @@ export function createPreviewMenu(showAsset: ShowAsset | undefined) {
       canvas.height = item.height
       canvas.getContext('2d')!.drawImage(item.pixels, 0, 0, item.width, item.height)
       const copy = async () => {
-        const png = new Promise<Blob>((resolve, reject) => canvas.toBlob((blob) => blob ? resolve(blob) : reject(), 'image/png'))
+        // A compact canvas picture still owns its full-resolution PNG.
+        const png = !item.video && item.download.mediaType === 'image/png' && item.src.startsWith('blob:')
+          ? fetchMediaBlob(item.src).then(result => result.blob)
+          : new Promise<Blob>((resolve, reject) => canvas.toBlob((blob) => blob ? resolve(blob) : reject(), 'image/png'))
         await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })])
       }
       const outside = (event: PointerEvent) => {

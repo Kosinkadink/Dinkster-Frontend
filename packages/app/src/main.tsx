@@ -1,6 +1,6 @@
 import { render } from 'solid-js/web'
 import { createSignal } from 'solid-js'
-import { syntheticWorkflow } from '@dinkster/core'
+import { syntheticWorkflow, t } from '@dinkster/core'
 import { fetchMediaBlob, uuidv4 } from '@dinkster/client'
 import { setCanvasMediaBlobLoader } from '@dinkster/ui'
 import { App } from './App.js'
@@ -88,8 +88,8 @@ async function bootstrap(): Promise<void> {
   const installationRead = projectsPage !== undefined && validProjectId(project)
     ? readProjectInstallation(project).then((installation) => ({ projectId: project, installation })).catch(() => undefined) : undefined
   const frontendsRead = installationRead === undefined ? undefined : readInstallationFrontends().catch(() => undefined)
-  // Canvas measurement must use the same loaded faces as DOM text.
-  await Promise.all([
+  // Wait for the other faces even if one fails so canvas and DOM agree on metrics.
+  await Promise.allSettled([
     document.fonts.load('400 13px "Noto Sans"'),
     document.fonts.load('600 13px "Noto Sans"'),
     document.fonts.load('italic 600 13px "Noto Sans"'),
@@ -275,6 +275,13 @@ async function startEditor(
   return { app, dispose }
 }
 
-// Do not hide startup failures: a rejected bootstrap remains an observable
-// unhandled rejection, matching the previous failed module-evaluation path.
-void bootstrap()
+void bootstrap().catch((error: unknown) => {
+  console.error('Dinkster startup failed', error)
+  hideBoot()
+  const alert = document.createElement('div')
+  alert.className = 'boot-indicator'
+  alert.setAttribute('role', 'alert')
+  alert.textContent = t('startup.failed')
+  root.replaceChildren(alert)
+  revealRoot()
+})

@@ -47,6 +47,7 @@ async function openMembers(
                   }
                 : { kind: 'numbered', prefix: 'branch', start: 1, pad: 0 },
               grows: named ? 'link' : 'button',
+              addLabel: 'Add branch',
               minMembers: 1,
               reorderable: !named,
             },
@@ -414,4 +415,59 @@ test('growing members preserve wires and undo, and refusals use one readable toa
     await expect(page.getByTestId('gesture-refusal-toast')).toBeHidden()
     expect(await graph(page)).toEqual(before)
   })
+})
+
+test('keyboard group actions preserve member wires and survive reopening', async ({
+  page,
+}) => {
+  await openMembers(page, false)
+  const before = await graph(page)
+  const nav = page.getByTestId('canvas-semantic-navigator')
+  const activate = async (label: string) => {
+    await nav.focus()
+    await page.keyboard.press('Home')
+    for (let index = 0; index < 80; index++) {
+      const active = await nav.getAttribute('aria-activedescendant')
+      if (
+        (await page.locator(`[id="${active}"]`).getAttribute('aria-label')) ===
+        label
+      ) {
+        await page.keyboard.press('Enter')
+        return
+      }
+      await page.keyboard.press('ArrowDown')
+    }
+    throw new Error(`Missing group action: ${label}`)
+  }
+  await activate('Move up, Switch, branch, branch3')
+  await expect
+    .poll(async () => (await graph(page)).nodes.sw!.dynamic!.branch!.members)
+    .toEqual(['branch1', 'branch3', 'branch2'])
+  expect((await graph(page)).links).toEqual(before.links)
+  await activate('Remove, Switch, branch, branch1')
+  await expect
+    .poll(async () => Object.keys((await graph(page)).links))
+    .toEqual(['l2', 'l3'])
+  await activate('Add branch, Switch, branch')
+  await expect
+    .poll(
+      async () =>
+        (await graph(page)).nodes.sw!.dynamic!.branch!.members!.length,
+    )
+    .toBe(3)
+  const edited = await graph(page)
+  const saved = await page.evaluate(() =>
+    JSON.parse(
+      JSON.stringify(window.__dinksterTest!.app.activeTab()!.store.doc),
+    ),
+  )
+  await page.evaluate(async (document) => {
+    const app = window.__dinksterTest!.app
+    await app.openDocument(
+      { ...document, lineage: 'reopened-members' },
+      'Reopened members',
+    )
+    await app.settleWorkflow(app.activeTab()!)
+  }, saved)
+  expect(await graph(page)).toEqual(edited)
 })
