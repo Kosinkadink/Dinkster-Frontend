@@ -754,7 +754,7 @@ export function createPreviewLoader(deps: {
   inputFileFacts?: (digest: string) => Promise<ReturnType<NonNullable<ElaborateOptions['fileFacts']>>>
   readFile3dAsset?: (execution: ExecutionState['ref'], asset: Readonly<Record<string, Json>>, signal?: AbortSignal) => Promise<ArrayBuffer | undefined>
   /** A finished async decode: re-assemble the preview map. */
-  onDecoded: () => void
+  onDecoded: (morePending?: boolean) => void
   /** Revisit a cold result when its node comes into view. */
   deferPeek?: (nodeId: string) => boolean
   /** Browser metadata validation lets corrupt AV fall through to the next candidate; the loop's shared deadline bounds the whole sequence. */
@@ -1709,7 +1709,7 @@ export function createPreviewLoader(deps: {
           retryableFailures.delete(source.key)
           put(source.key, p)
           if (p.status === 'unavailable') rememberFailedInput(source)
-          deps.onDecoded()
+          deps.onDecoded(pending.size > 1)
         })
         .catch((e: unknown) => {
           if (disposed || controller.signal.aborted && !timedOut) return

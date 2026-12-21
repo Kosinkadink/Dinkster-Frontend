@@ -1992,7 +1992,11 @@ export function CanvasHost(props: {
       deferredPeeks.add(id);
       return true;
     },
-    onDecoded: () => canvasRenderer?.scheduleBeforePaint(refreshPreviews),
+    // Coalesce bursts, but publish a lone playback frame as soon as it decodes.
+    onDecoded: (morePending = true) => {
+      if (morePending) canvasRenderer?.scheduleBeforePaint(refreshPreviews);
+      else refreshPreviews();
+    },
     validateMediaRendition: validateBrowserMediaRendition,
   });
 
