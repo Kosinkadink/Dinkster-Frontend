@@ -2759,8 +2759,8 @@ export function layoutNode(
     if (rows.some(other => other.kind === 'widget' && memberYs.has(other.y) && !chain.members.includes(other.inputId))) continue
     const peer = members[members.length - 1]!
     if (peer.kind !== 'widget') continue
-    const firstValue = node.values[row.valueKey] ?? row.spec.default
-    const secondValue = node.values[peer.valueKey] ?? peer.spec.default
+    const firstValue = node.values[row.valueKey] ?? row.automatic?.value ?? row.spec.default
+    const secondValue = node.values[peer.valueKey] ?? peer.automatic?.value ?? peer.spec.default
     const unwired = wired.length === 1 ? (wired[0] === row.inputId ? peer : row) : undefined
     const reserve = canvasPaintTokens.widget.opener.trailingReserve
     for (const member of members) {
@@ -2770,7 +2770,7 @@ export function layoutNode(
     }
     rows[index] = { ...rows[index] as typeof row,
       shapeChain: { peer: peer.inputId, ...(unwired === undefined ? {} : { unwired: unwired.inputId }),
-        closed: unwired !== undefined ? (node.values[unwired.valueKey] ?? unwired.spec.default) === 0
+        closed: unwired !== undefined ? (unwired === row ? firstValue : secondValue) === 0
           : chain.behavior === 'follow_picture' ? (firstValue === 0) !== (secondValue === 0)
             : node.numberChains?.[row.valueKey] !== undefined } }
   }

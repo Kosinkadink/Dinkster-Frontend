@@ -158,6 +158,70 @@ test.beforeEach(async ({ page }, info) => {
   await expect(page.getByTestId('execution-row')).toHaveCount(1)
 })
 
+test('frozen hints close on the next outside press without taking its action or focus', async ({ page }, info) => {
+  await openRun(page)
+  const originalGraph = await graph(page)
+  const toast = page.getByTestId('gesture-refusal-toast')
+  const canvas = page.getByTestId('graph-canvas')
+  const blank = await canvas.boundingBox()
+  const outside = { x: blank!.x + blank!.width - 100, y: blank!.y + 200 }
+  await page.clock.install()
+  await page.clock.pauseAt(new Date(Date.now() + 100))
+  const showHint = async () => {
+    const widget = await pointOn(page, 'n0', 'widget')
+    await page.mouse.click(widget.x, widget.y)
+    await expect(toast).toHaveText('Frozen. Open as copy to edit.')
+    await expect(page.getByTestId('widget-editor')).toBeHidden()
+  }
+
+  await showHint()
+  await page.screenshot({ path: info.outputPath('hint-trigger.png') })
+  await page.mouse.click(outside.x, outside.y)
+  await expect(toast).toBeHidden()
+  await expect(canvas).toBeFocused()
+  await page.screenshot({ path: info.outputPath('hint-blank-canvas.png') })
+
+  await showHint()
+  const header = await pointOn(page, 'n1', 'header')
+  await page.mouse.click(header.x, header.y)
+  await expect(toast).toBeHidden()
+  expect(await page.evaluate(() => [...window.__dinksterTest!.controller!.getSelection()])).toEqual(['n1'])
+  await page.screenshot({ path: info.outputPath('hint-selection.png') })
+
+  await showHint()
+  const viewport = await page.evaluate(() => window.__dinksterTest!.renderer!.getViewport())
+  await page.mouse.move(outside.x, outside.y)
+  await page.mouse.down({ button: 'middle' })
+  await expect(toast).toBeHidden()
+  await page.mouse.move(outside.x - 60, outside.y - 35, { steps: 5 })
+  await page.mouse.up({ button: 'middle' })
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getViewport())).toEqual({ ...viewport, x: viewport.x - 60, y: viewport.y - 35 })
+  await page.screenshot({ path: info.outputPath('hint-pan.png') })
+
+  await showHint()
+  const runs = page.getByTestId('workflow-queue-toggle')
+  await expect(runs).toHaveAttribute('aria-expanded', 'false')
+  await runs.click()
+  await expect(toast).toBeHidden()
+  await expect(runs).toHaveAttribute('aria-expanded', 'true')
+  await expect(runs).toBeFocused()
+  await page.screenshot({ path: info.outputPath('hint-other-control.png') })
+  await runs.click()
+  await showHint()
+  await toast.getByRole('button', { name: 'Dismiss refusal message' }).click()
+  await expect(toast).toBeHidden()
+  await showHint()
+  await page.clock.fastForward(4_000)
+  await expect(toast).toBeHidden()
+  expect(await graph(page)).toEqual(originalGraph)
+
+  await showHint()
+  await page.getByTestId('frozen-open-copy').click()
+  await expect(toast).toBeHidden()
+  await expect(page.getByTestId('frozen-banner')).toBeHidden()
+  await expect(page.getByRole('tab', { name: /^Portrait copy,/ })).toBeVisible()
+})
+
 test('frozen layout is temporary, edits are refused, and copies keep the arrangement', async ({ page }, info) => {
   await page.evaluate(() => {
     const app = window.__dinksterTest!.app, run = [...app.store.executions.get().values()][0]!

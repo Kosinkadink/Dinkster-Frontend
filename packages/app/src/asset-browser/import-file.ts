@@ -104,7 +104,7 @@ export async function importAssetFile(
     } catch (error) {
       // The refusal stays the cause, so a keyed projection can read its code, kind and cap.
       if (error instanceof UploadRefusal) throw new FileImportError(assetUploadFailure(file, error))
-      if (error instanceof RequestFailure && error.code === 'unsupported-media') throw new FileImportError({
+      if (error instanceof RequestFailure && error.code === 'asset-media-unsupported-media') throw new FileImportError({
         key: 'assets.import.malformedMedia', params: { name: file.name }, retryable: false, cause: error,
       })
       throw error

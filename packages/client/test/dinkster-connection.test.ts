@@ -6947,7 +6947,11 @@ describe("reconcileDinksterExecutions", () => {
       });
       conn.ingest({ type: "job_state", jobId: "j1", state });
       expect(hydration).toBeDefined();
+      const results = vi.fn();
+      const unsubscribe = store.executions.subscribe(results);
       await hydration;
+      unsubscribe();
+      expect(results).toHaveBeenCalledTimes(1);
       expect(store.get(ref("j1"))!.status).toBe(
         state === "failed" ? "error" : state,
       );

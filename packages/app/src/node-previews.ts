@@ -731,8 +731,7 @@ export function deriveNodePreviewSurface(args: {
     ? { ...preview, state: 'cached' as const }
     : preview
   return {
-    preview: retainedPreview.state === 'cached' && (exec?.status === 'queued' || exec?.status === 'running')
-      ? { ...retainedPreview, dimmed: true } : retainedPreview,
+    preview: retainedPreview,
     source,
     ...(refusal === undefined ? {} : { refusal }),
     ...(executedOutput === undefined ? {} : { executedOutput }),
@@ -1306,7 +1305,7 @@ export function createPreviewLoader(deps: {
             try {
               preview = mediaKind === 'audio'
                 ? { kind: mediaKind, mime: mediaType, src } as const
-                : mediaKind === 'model3d' ? await model3dPreview(src, mediaType) : { ...await decodeUrl(src), src }
+                : mediaKind === 'model3d' ? await model3dPreview(src, mediaType) : { ...await decodeUrl(src), src, mime: mediaType }
               signal?.throwIfAborted()
               return preview
             } catch (error) {

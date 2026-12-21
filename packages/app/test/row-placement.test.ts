@@ -94,4 +94,16 @@ describe('rowPlacement', () => {
     expect(canvasListLayout(field, canvas(300, 330), 90, facts, 0.5, undefined, list))
       .toMatchObject({ rowTop: 10, sideTop: 236, place: 'below-field', sideHidden: false })
   })
+
+  it('keeps a newly appearing list refusal inside the canvas without moving its controls', () => {
+    const field = { x: 850, y: 120, width: 240, height: 26 }
+    for (const scale of [0.7, 2]) {
+      const opening = canvasListLayout(field, canvas(1128, 800), 150, { width: 0, height: 0 }, scale)
+      expect(opening.place).toBe('right')
+      const refused = canvasListLayout(field, canvas(1128, 800), 150, { width: 230, height: 84 }, scale, undefined, opening)
+      expect(refused).toMatchObject({ place: 'left', rowTop: opening.rowTop, listPlace: opening.listPlace, sideHidden: false })
+      expect(refused.sideLeft).toBeUndefined()
+      expect(refused.sideTop).toBe(0)
+    }
+  })
 })
