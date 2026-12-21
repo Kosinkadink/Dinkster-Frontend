@@ -4314,13 +4314,18 @@ export class AppState {
         }
         this.backendsTick.update((value) => value + 1);
       };
+      let lastMountProgress = -Infinity;
       const disposeLookupFiles = connection.onMountsChanged((progressOnly) => {
         if (progressOnly) {
+          const now = Date.now();
+          if (now - lastMountProgress < 1000) return;
+          lastMountProgress = now;
           for (const piece of this.backendPieces)
             piece.backendMountProgress?.(nativeBackend);
           void fileFacts.retryAvailable(availableFileDigests);
           return;
         }
+        lastMountProgress = -Infinity;
         invalidateFiles();
       });
       const disposeLibraryChanges = connection.onLibraryChanged((kinds) => {

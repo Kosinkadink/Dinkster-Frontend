@@ -47,6 +47,7 @@ export class FileFacts {
   private active = false;
   private availabilityRead: AbortController | undefined;
   private availabilityRequested = false;
+  private readonly confirmedAvailable = new Set<string>();
 
   constructor(
     private readonly fetchMetadata: (
@@ -204,6 +205,7 @@ export class FileFacts {
       signal: AbortSignal,
     ) => Promise<readonly string[]>,
   ): Promise<void> {
+    this.confirmedAvailable.clear();
     this.availabilityRead?.abort();
     this.availabilityRead = undefined;
     for (const [digest, entry] of this.entries) {
@@ -231,7 +233,7 @@ export class FileFacts {
     this.availabilityRequested = false;
     const candidates = new Map(
       [...this.entries].filter(
-        ([, entry]) => (!entry.hasFacts || !entry.available) && !entry.reading,
+        ([digest, entry]) => (!entry.hasFacts || !entry.available) && !entry.reading && !this.confirmedAvailable.has(digest),
       ),
     );
     if (candidates.size === 0) return;
@@ -253,6 +255,8 @@ export class FileFacts {
       );
       let restored = false;
       for (const digest of confirmed) {
+        // Readable bytes with failed metadata do not become a new file on every scan tick.
+        this.confirmedAvailable.add(digest);
         const entry = candidates.get(digest)!;
         if (!entry.available && entry.hasFacts) {
           entry.available = true;
@@ -291,6 +295,7 @@ export class FileFacts {
   setActive(active: boolean): void {
     if (this.active === active) return;
     this.active = active;
+    this.confirmedAvailable.clear();
     this.availabilityRead?.abort();
     this.availabilityRead = undefined;
     for (const [digest, entry] of this.entries) {
@@ -304,6 +309,7 @@ export class FileFacts {
   /** Authority changes retire answers; display may retain the previous content facts. */
   reset(active = this.active, retainDisplay = false): void {
     this.active = active;
+    this.confirmedAvailable.clear();
     this.availabilityRead?.abort();
     this.availabilityRead = undefined;
     for (const entry of this.entries.values()) entry.controller.abort();

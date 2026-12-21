@@ -11,7 +11,7 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, type JSX } from 'solid-js'
 import EyeOff from 'lucide-solid/icons/eye-off'
 import Undo2 from 'lucide-solid/icons/undo-2'
-import { formatByteSize, t, type CollectionEntry } from '@dinkster/core'
+import { formatByteSize, keepResourceEqual, t, type CollectionEntry } from '@dinkster/core'
 import { fetchMediaBlob, type DinksterConnection } from '@dinkster/client'
 import { productGeometry, ProductDisclosure, ProductErrorBanner, ProductLoading, ProductPath, ProductToast, type ProductToastNotification } from '@dinkster/ui'
 import { safeLocalStorage } from '../collections.js'
@@ -27,6 +27,7 @@ import { activeProjectId } from '../projects.js'
 import { ProductButton } from '../ProductControls.js'
 import { ProductEmptyState } from '../ProductSurfaces.js'
 import { useAppMessage } from '../locale.js'
+import { useSignal } from '../solid-adapter.js'
 import type { AssetBrowserItem, AssetSourceAdapter } from './types.js'
 import { committableAssetRef, isBrowserPreviewable } from './helpers.js'
 import { inspectAssetMetadata, METADATA_INSPECTION_UNSUPPORTED } from './metadata.js'
@@ -343,10 +344,17 @@ export function AssetEntrySelection(props: {
   readonly backendLabel?: string | undefined
 }) {
   const message = useAppMessage()
-  const selection = createMemo(() => {
+  const principal = createMemo(() => useSignal(props.connection.principalGeneration))
+  const selection = createMemo<{ item: AssetBrowserItem; connection: typeof props.connection; backendUrl: string; project: string; principal: number } | undefined>((previous) => {
     const item = selectionItemOf(props.entry)
-    // Refreshes dispose media even when the page reuses its asset object.
-    return item === undefined ? undefined : { item }
+    if (item === undefined) return undefined
+    // Equivalent page refreshes keep the preview; a different scope retires it.
+    const scope = { connection: props.connection, backendUrl: props.backendUrl, project: activeProjectId(), principal: principal()() }
+    if (previous?.connection === scope.connection && previous.backendUrl === scope.backendUrl && previous.project === scope.project && previous.principal === scope.principal) {
+      const kept = keepResourceEqual(previous.item, item) as AssetBrowserItem
+      if (kept === previous.item) return previous
+    }
+    return { item, ...scope }
   })
   const [notification, setNotification] = createSignal<ProductToastNotification>()
   const [showError, setShowError] = createSignal(false)
