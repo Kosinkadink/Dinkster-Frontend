@@ -238,6 +238,9 @@ jobs:
       - id: browser
         run: pnpm --filter @dinkster/e2e exec playwright test --config=playwright.hosted.config.ts --project=${{ matrix.project }} --workers=1 --trace=retain-on-failure ${{ matrix.shard }} --reporter=line,json,./custom-widget-server-reporter.ts
         env:
+          # Playwright partitions by test count. Use per-file median browser timings
+          # to give the slower Assets and media ranges fewer tests.
+          PWTEST_SHARD_WEIGHTS: ${{ matrix.project == 'parallel-safe' && '13:17:17:18:16:19' || '' }}
           # Match the software Vulkan driver available on CPU-only runners.
           VK_DRIVER_FILES: /usr/share/vulkan/icd.d/lvp_icd.json
           PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ github.workspace }}/.ci/browser-results.json
