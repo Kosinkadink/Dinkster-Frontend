@@ -106,6 +106,7 @@ export function createBackendPanels(host: BackendPanelsHost) {
               onKindChange={(id) => {
                 assetsKindId = id;
               }}
+              onImported={(name) => app.showTransientStatus(message("assets.upload.success", { name }))}
               mountFocus={assetsMountFocus()}
               assetFocus={assetFocus()}
               modelsFocus={assetsModelsFocus()}
