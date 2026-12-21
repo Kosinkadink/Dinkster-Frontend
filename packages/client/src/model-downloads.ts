@@ -8,6 +8,8 @@ export interface ModelRequirement {
 
 export interface ModelDownloadRequirement extends ModelRequirement {
   readonly asset?: AssetRef
+  /** Advisory engine-provided leads, still checked by the download planner. */
+  readonly sources?: readonly string[]
 }
 
 export class ModelDownloadBusyError extends Error {

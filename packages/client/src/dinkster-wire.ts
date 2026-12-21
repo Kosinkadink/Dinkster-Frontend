@@ -34,7 +34,6 @@ import {
   decodeModelDownloadJobs,
   decodeModelPresence,
   ModelDownloadBusyError,
-  type ModelRequirement,
   type ModelDownloadRequirement,
   type ModelDownloadPlan,
   type ModelDownloadJob,
@@ -2277,7 +2276,7 @@ export interface AssetsMissingRejection {
   readonly error: "assets-missing";
   readonly assets: readonly MissingAsset[];
   /** Source names are requirements, not unverified asset identities. */
-  readonly models?: readonly ModelRequirement[];
+  readonly models?: readonly ModelDownloadRequirement[];
 }
 
 export type DinksterSubmitResult =
@@ -2302,7 +2301,7 @@ export function parseAssetsMissingRejection(
   if (body["error"] !== "assets-missing" || !Array.isArray(body["assets"]))
     return undefined;
   const assets: MissingAsset[] = [];
-  const models: ModelRequirement[] = [];
+  const models: ModelDownloadRequirement[] = [];
   for (const raw of body["assets"]) {
     if (typeof raw !== "object" || raw === null) return undefined;
     const asset = raw as Record<string, unknown>;
@@ -2317,13 +2316,26 @@ export function parseAssetsMissingRejection(
       /^model\/[a-z][a-z0-9-]*$/.test(asset["kind"]) &&
       asset["status"] === "missing"
     ) {
+      const sources = asset["sources"];
+      if (
+        sources !== undefined &&
+        (!Array.isArray(sources) ||
+          !sources.every((source) => typeof source === "string"))
+      )
+        return undefined;
       if (
         !models.some(
           (entry) =>
             entry.name === asset["name"] && entry.kind === asset["kind"],
         )
       )
-        models.push({ name: asset["name"], kind: asset["kind"] });
+        models.push({
+          name: asset["name"],
+          kind: asset["kind"],
+          ...(Array.isArray(sources) && sources.length
+            ? { sources: sources as string[] }
+            : {}),
+        });
       continue;
     }
     if (
