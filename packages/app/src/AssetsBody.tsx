@@ -3,6 +3,7 @@ import Upload from 'lucide-solid/icons/upload'
 import { uploadAdmission } from '@dinkster/client'
 import { importAssetFile } from './asset-browser/import-file.js'
 import { mediaKindForAccept } from './asset-browser/helpers.js'
+import { classifyDroppedFile } from './file-drop.js'
 import type { PanelDescriptor } from './panels.js'
 import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from 'solid-js'
 import type { DinksterConnection, ModelDownloadJob, MountSettings } from '@dinkster/client'
@@ -118,17 +119,26 @@ export function AssetsBody(props: {
   createEffect(() => { props.assetFocus; setImportedFocus(undefined) })
   const upload = async (file: File, destination: { mount?: string; folder?: string }) => {
     if (uploading() || !uploads() || status() !== 'connected') return
-    const kind = mediaKindForAccept([file.type])
-    if (!kind) { setUploadError(message('assets.upload.mediaOnly')); return }
     const abort = new AbortController()
     uploadAbort = abort
     const current = () => !abort.signal.aborted && activeProjectId() === project
     setUploading(true)
     setUploadError(undefined)
     try {
+      let mediaType = file.type
+      let kind = mediaKindForAccept([mediaType])
+      if (!kind) {
+        const classified = await classifyDroppedFile(file)
+        if (!current()) return
+        if (classified.kind === 'image' || classified.kind === 'audio' || classified.kind === 'video') {
+          mediaType = classified.mediaType
+          kind = `media/${classified.kind}`
+        }
+      }
+      if (!kind) { setUploadError(message('assets.upload.mediaOnly')); return }
       const result = await importAssetFile(file, {
         baseUrl: props.baseUrl ?? '', connection: props.connection,
-        accept: ['image/*', 'audio/*', 'video/*'], kind, destination, current, signal: abort.signal,
+        accept: ['image/*', 'audio/*', 'video/*'], kind, mediaType, destination, current, signal: abort.signal,
       })
       if (!result || !current()) return
       dataChanged(props.connection, 'mount-entries', 'asset-selections', 'asset-folders')

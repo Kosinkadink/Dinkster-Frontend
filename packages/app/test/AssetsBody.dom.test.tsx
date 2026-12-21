@@ -93,9 +93,9 @@ describe('Assets dock body', () => {
     const root = document.createElement('div'); document.body.append(root)
     const onImported = vi.fn()
     const dispose = render(() => <AssetsBody connection={connection} backendId="native" onImported={onImported} />, root)
-    const pick = (name: string, type: string) => {
+    const pick = (name: string, type: string, content = 'content') => {
       const input = root.querySelector<HTMLInputElement>('input[type="file"]')!
-      Object.defineProperty(input, 'files', { configurable: true, value: [new File(['content'], name, { type })] })
+      Object.defineProperty(input, 'files', { configurable: true, value: [new File([content], name, { type })] })
       input.dispatchEvent(new Event('change', { bubbles: true }))
     }
     try {
@@ -105,9 +105,10 @@ describe('Assets dock body', () => {
       pick('weights.safetensors', '')
       await vi.waitFor(() => expect(root.querySelector('[role="alert"]')?.textContent).toContain('Model weights'))
       expect(uploadMediaAsset).not.toHaveBeenCalled()
-      pick('clip.gif', 'image/gif')
+      pick('clip.gif', '', 'GIF89a content')
       await vi.waitFor(() => expect(root.querySelector('[data-testid="collection-entry"]')?.textContent).toContain('clip.gif'))
-      expect(uploadMediaAsset).toHaveBeenCalledWith(expect.any(File), expect.objectContaining({ kind: 'media/image', mount: 'pictures' }))
+      expect(uploadMediaAsset).toHaveBeenCalledWith(expect.objectContaining({ name: 'clip.gif', type: '' }),
+        expect.objectContaining({ kind: 'media/image', mediaType: 'image/gif', mount: 'pictures' }))
       expect(onImported).toHaveBeenCalledWith('clip.gif')
       expect(root.querySelector('[role="alert"]')).toBeNull()
       limits.set(false)
@@ -117,8 +118,8 @@ describe('Assets dock body', () => {
       limits.set(undefined)
       permitted = false
       principal.set(1)
-      await vi.waitFor(() => expect(root.querySelector<HTMLButtonElement>('[data-testid="assets-upload"]')?.disabled).toBe(true))
-      expect(root.querySelector('[data-testid="assets-upload"]')?.getAttribute('data-tooltip-label')).toBe('You do not have access.')
+      await vi.waitFor(() => expect(root.querySelector('[data-testid="assets-upload"]')?.getAttribute('data-tooltip-label')).toBe('You do not have access.'))
+      expect(root.querySelector<HTMLButtonElement>('[data-testid="assets-upload"]')?.disabled).toBe(true)
       pick('forbidden.png', 'image/png')
       expect(uploadMediaAsset).toHaveBeenCalledTimes(1)
     } finally { dispose() }
