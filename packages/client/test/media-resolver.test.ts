@@ -83,6 +83,22 @@ describe('MediaResolver', () => {
     } finally { abort.abort(); vi.unstubAllGlobals() }
   })
 
+  it('keeps the edit and authorization scope when switching to native playback', async () => {
+    vi.stubGlobal('MediaSource', class {})
+    const playback = `indexed-${'a'.repeat(64)}`
+    const url = 'https://engine/api/assets/movie/video?scope=mine&edits=x'
+    const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(new Response(null, {
+      status: 204, headers: { 'X-Dinkster-Playback': playback },
+    }))
+    try {
+      const source = await resolveFragmentedVideoSource(url)
+      expect(new Headers(fetch.mock.calls[0]?.[1]?.headers).get('Prefer')).toBe('indexed-video')
+      expect(source.nativeSeek).toBe(true)
+      expect(source.src).toBe(`${url}&playback=${playback}`)
+      source.dispose()
+    } finally { vi.unstubAllGlobals(); vi.restoreAllMocks() }
+  })
+
   it('plays a completed fragmented MP4 incrementally', async () => {
     let ended!: (reason?: EndOfStreamError) => void
     let sourceBufferCodec: string | undefined

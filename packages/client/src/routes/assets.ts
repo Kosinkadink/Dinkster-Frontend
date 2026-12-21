@@ -96,7 +96,7 @@ function assetLocation(url: string):
 export function assetRenditionUrl(
   source: string,
   rendition: Exclude<AssetRendition, 'bytes'>,
-  query: { readonly edits?: string; readonly frame?: string } = {},
+  query: { readonly edits?: string; readonly frame?: string; readonly playback?: string } = {},
 ): string {
   const location = assetLocation(source)
   if (location === undefined) {
