@@ -731,8 +731,7 @@ export function deriveNodePreviewSurface(args: {
     ? { ...preview, state: 'cached' as const }
     : preview
   return {
-    preview: retainedPreview.state === 'cached' && (exec?.status === 'queued' || exec?.status === 'running')
-      ? { ...retainedPreview, dimmed: true } : retainedPreview,
+    preview: retainedPreview,
     source,
     ...(refusal === undefined ? {} : { refusal }),
     ...(executedOutput === undefined ? {} : { executedOutput }),

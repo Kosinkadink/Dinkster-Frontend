@@ -948,11 +948,7 @@ export function CanvasHost(props: {
         : previewPresentationForPaint(node, item.output?.refusal === undefined);
     return {
       ...item,
-      opacity:
-        paint.opacity *
-        (item.media?.dimmed === true
-          ? canvasPaintTokens.widget.inactiveOpacity
-          : 1),
+      opacity: paint.opacity,
       paintScale: paint.scale,
       ...(node === undefined
         ? {}
@@ -11094,7 +11090,6 @@ export function CanvasHost(props: {
           ...content,
           ...decoded,
           state: "cached",
-          dimmed: true,
         };
         previewSources[node.id] = last.source;
       }
