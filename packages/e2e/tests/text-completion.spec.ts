@@ -288,12 +288,15 @@ test('only the active multiline editor takes the wheel from canvas navigation', 
   await expect.poll(async () => (await viewport()).scale).toBeGreaterThan(beforeDrag.scale)
   for (const button of ['middle', 'left'] as const) {
     const point = await textRow(page)
+    // Chromium rounds fractional pointer coordinates independently at each end of a drag.
+    const x = Math.round(point.x)
+    const y = Math.round(point.y)
     const before = await viewport()
     await page.getByTestId('graph-canvas').focus()
     if (button === 'left') await page.keyboard.down('Space')
-    await page.mouse.move(point.x, point.y)
+    await page.mouse.move(x, y)
     await page.mouse.down({ button })
-    await page.mouse.move(point.x + 31, point.y + 17, { steps: 3 })
+    await page.mouse.move(x + 31, y + 17, { steps: 3 })
     await page.mouse.up({ button })
     if (button === 'left') await page.keyboard.up('Space')
     const after = await viewport()
