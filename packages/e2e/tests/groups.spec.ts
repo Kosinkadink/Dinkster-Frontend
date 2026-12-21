@@ -594,7 +594,10 @@ test('Group belongs to one drawn surface and covers selected frame descendants',
   await expect.poll(async () => (await activeDoc(page)).graphs.body!.nodes.nested).toBeUndefined()
   const nestedFlattened = await activeDoc(page)
   expect(nestedFlattened.graphs.root).toEqual(outerUndone.graphs.root)
-  expect(nestedFlattened.graphs.leaf).toEqual(outerUndone.graphs.leaf)
+  // Both frames share one body. Flattening its only leaf collects that definition.
+  expect(nestedFlattened.graphs.leaf).toBeUndefined()
+  expect(nestedFlattened.view.graphs.leaf).toBeUndefined()
+  expect(nestedFlattened.graphs.atom).toEqual(outerUndone.graphs.atom)
   const nestedSpliced = Object.keys(nestedFlattened.graphs.body!.nodes)
   expect(nestedSpliced).toHaveLength(2)
   expect(await page.evaluate((ids) => window.__dinksterTest!.renderer!.getScene().nodes
