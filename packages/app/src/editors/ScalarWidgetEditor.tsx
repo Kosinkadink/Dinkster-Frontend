@@ -183,9 +183,9 @@ const ScalarImplementation: Component<WidgetEditorImplementationProps> = (props)
       const ratio = window.devicePixelRatio || 1
       return rowPlacement({ rect: ed.rect, look: 'original', nodeTop: ed.rect.y, nodeBottom: ed.rect.y + ed.rect.height },
         { ...viewport, x: Math.round(viewport.x * ratio) / ratio, y: Math.round(viewport.y * ratio) / ratio },
-        bounds(), { width: 0, height: 0 }).screen
+        bounds(), { width: 0, height: 0 }, true).screen
     }
-    const scale = () => Math.max(1, host.viewport().scale)
+    const scale = () => host.viewport().scale
     const [snap, setSnap] = createSignal({ x: 0, y: 0 })
     const [lift, setLift] = createSignal({ label: 0, text: 0 })
     const box = defaultTokens.multilineText
@@ -193,7 +193,7 @@ const ScalarImplementation: Component<WidgetEditorImplementationProps> = (props)
     let root: HTMLDivElement | undefined
     let label!: HTMLSpanElement
     let field!: HTMLTextAreaElement
-    // Match the canvas baseline while keeping zoomed-out text readable.
+    // Keep the painted baseline and wrapping unchanged when editing begins.
     const align = () => {
       if (root === undefined) return
       setSnap(devicePixelSnap(root))
