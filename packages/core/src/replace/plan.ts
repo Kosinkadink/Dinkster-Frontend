@@ -74,8 +74,14 @@ import {
   keyPosition,
   memberKeyAt,
   memberLimitOf,
-  memberRowsOf,
 } from "../schema/body.js";
+import {
+  familyInputPath,
+  inputFamilyOf,
+  outputFamilyOf,
+  type InputFamily,
+  type SourceFamily,
+} from "./families.js";
 import {
   canonicalTypeIdOf,
   inputsOf,
@@ -714,46 +720,6 @@ const staticTargetInput = (schema: NodeSchema, id: string) =>
 const staticTargetOutput = (schema: NodeSchema, id: string) =>
   outputsOf(schema).find((o) => o.id === id);
 
-const topGroupOf = (schema: NodeSchema, id: string): GroupSpec | undefined =>
-  scopeRowsOf(schema.body).find(
-    (row): row is GroupSpec => row.kind === "group" && row.id === id,
-  );
-
-/**
- * A group of the node's top scope read as an input family: the inputs of
- * one member are its template. A group of values flattens a member to
- * `<group>.<key>`, a group of records to `<group>.<key>.<row>`. A group of
- * records with one row is not read, since the rule language reads a
- * one-row template as a group of values.
- */
-interface InputFamily {
-  readonly id: string;
-  readonly group: GroupSpec;
-  readonly template: readonly InputSpec[];
-}
-
-const inputFamilyOf = (
-  schema: NodeSchema,
-  id: string,
-): InputFamily | undefined => {
-  const group = topGroupOf(schema, id);
-  if (group === undefined || group.value?.kind === "output") return undefined;
-  const rows = scopeRowsOf(memberRowsOf(group));
-  if (rows.length === 0 || rows.some((row) => row.kind !== "input"))
-    return undefined;
-  if (group.value === undefined && rows.length === 1) return undefined;
-  return { id, group, template: rows as readonly InputSpec[] };
-};
-
-const familyInputPath = (
-  family: InputFamily,
-  suffix: string,
-  input: string,
-): string => {
-  const member = `${family.id}.${suffix}`;
-  return family.template.length === 1 ? member : `${member}.${input}`;
-};
-
 const familyMembersAreAdmitted = (
   family: InputFamily,
   members: readonly string[],
@@ -785,7 +751,6 @@ const familyDynamicState = (
   return { members, ...(seq > 0 ? { seq } : {}) };
 };
 
-/** A group of output values on the node's top scope. */
 /** The member keys of a top-level group, in order, as an elaboration made them; undefined with none. */
 const groupMembersOf = (
   elaborated: ElaboratedInterface,
@@ -802,14 +767,6 @@ const groupMembersOf = (
     if (!keys.includes(origin.member)) keys.push(origin.member as string);
   }
   return keys.length > 0 ? keys : undefined;
-};
-
-const outputFamilyOf = (
-  schema: NodeSchema,
-  id: string,
-): GroupSpec | undefined => {
-  const group = topGroupOf(schema, id);
-  return group?.value?.kind === "output" ? group : undefined;
 };
 
 /** The field a widget tap reads, wherever it sits: top level, in a member, under an option. */
@@ -839,7 +796,7 @@ interface TargetAddress {
 }
 
 interface TargetOutputAddress extends TargetAddress {
-  /** A member of a target group of outputs, named by a members mapping. */
+  /** An output on a member explicitly created by this case. */
   readonly member?: true;
 }
 
@@ -1730,6 +1687,7 @@ function planReplacementForCase(
     const address = targetAddress(internal.to);
     if (address !== undefined) markTargetConnected(address);
   }
+  const explicitRecords = new Set<string>();
   const preparedInputFamilies = new Map<
     string,
     {
@@ -1737,10 +1695,7 @@ function planReplacementForCase(
       targetFamily: InputFamily;
       members: readonly string[];
       sourceMembers?: readonly string[];
-      sourceFamily?: {
-        readonly id: string;
-        readonly inputs: readonly string[];
-      };
+      sourceFamily?: SourceFamily;
       spread?: { readonly items: readonly Json[]; readonly input: string };
     }
   >();
@@ -1764,9 +1719,7 @@ function planReplacementForCase(
     }
 
     let members: readonly string[];
-    let sourceFamily:
-      | { readonly id: string; readonly inputs: readonly string[] }
-      | undefined;
+    let sourceFamily: SourceFamily | undefined;
     let sourceFamilyState: DynamicPortState | undefined;
     let spread:
       | { readonly items: readonly Json[]; readonly input: string }
@@ -1796,14 +1749,19 @@ function planReplacementForCase(
         continue;
       }
       sourceFamily =
-        historical !== undefined
-          ? { id: mapping.sourceFamily, ...historical }
-          : declaredFamily === undefined
+        declaredFamily === undefined
+          ? historical === undefined
             ? undefined
             : {
-                id: declaredFamily.id,
-                inputs: declaredFamily.template.map((input) => input.id),
-              };
+                id: mapping.sourceFamily,
+                ...historical,
+                records: historical.inputs.length > 1,
+              }
+          : {
+              id: declaredFamily.id,
+              inputs: declaredFamily.template.map((input) => input.id),
+              records: declaredFamily.group.value === undefined,
+            };
       if (sourceFamily === undefined) {
         errors.push(
           diag(
@@ -1820,7 +1778,7 @@ function planReplacementForCase(
         sourceFamilyState?.members ??
         [];
     } else if (mapping.kind === "spread") {
-      const records = targetFamily.template.length > 1;
+      const records = targetFamily.group.value === undefined;
       const takes = records
         ? targetFamily.template.find((input) => input.id === mapping.member)
         : mapping.member === undefined
@@ -1876,6 +1834,9 @@ function planReplacementForCase(
       members = expandInputFamilyMembers(mapping).map(
         (member) => member.suffix,
       );
+      if (targetFamily.group.value === undefined)
+        for (const member of members)
+          explicitRecords.add(`${targetFamilyId}.${member}`);
     }
 
     const sourceMembers = members;
@@ -1946,6 +1907,7 @@ function planReplacementForCase(
   const activeInputs = new Map<string, ReadonlyMap<string, ElaboratedInput>>();
   const dormantCopies = new Map<string, ReadonlyMap<string, ElaboratedInput>>();
   const activeOutputs = new Map<string, ReadonlySet<string>>();
+  const recordOutputs = new Set<string>();
   const targetKey = (localId: string | undefined): string => localId ?? "";
   const choicesByTarget = new Map<string, typeof choices>();
   for (const choice of choices) {
@@ -2094,17 +2056,18 @@ function planReplacementForCase(
         ),
       );
     }
-    activeOutputs.set(
-      key,
-      new Set(
-        elabOutputsOf(elaborated)
-          .filter(
-            (output) =>
-              output.wireable !== false && (output.ancestry?.length ?? 0) === 0,
-          )
-          .map((output) => output.address.port),
-      ),
-    );
+    const outputs = new Set<string>();
+    for (const output of elabOutputsOf(elaborated)) {
+      if (output.wireable === false) continue;
+      const port = output.address.port;
+      if (!output.ancestry?.length) outputs.add(port);
+      else {
+        const address = localId === undefined ? port : `${localId}:${port}`;
+        if (explicitRecords.has(address.slice(0, address.lastIndexOf("."))))
+          recordOutputs.add(address);
+      }
+    }
+    activeOutputs.set(key, outputs);
   }
 
   const activeTargetOutput = (address: TargetAddress): boolean =>
@@ -2619,9 +2582,9 @@ function planReplacementForCase(
           (source) => {
             if (sourceFamily!.inputs.includes(source.input)) {
               const memberPath = `${sourceFamily!.id}.${sourceMember}`;
-              return sourceFamily!.inputs.length === 1
-                ? memberPath
-                : `${memberPath}.${source.input}`;
+              return sourceFamily!.records
+                ? `${memberPath}.${source.input}`
+                : memberPath;
             }
             errors.push(
               diag(
@@ -2636,10 +2599,9 @@ function planReplacementForCase(
         if (copied.memberIds === "targetPositions") {
           for (const input of sourceFamily!.inputs) {
             const memberPath = `${sourceFamily!.id}.${sourceMember}`;
-            const sourceInput =
-              sourceFamily!.inputs.length === 1
-                ? memberPath
-                : `${memberPath}.${input}`;
+            const sourceInput = sourceFamily!.records
+              ? `${memberPath}.${input}`
+              : memberPath;
             const destination = connectionMoves.get(sourceInput);
             if (destination === undefined) continue;
             const from: PortRef = {
@@ -2812,20 +2774,22 @@ function planReplacementForCase(
       );
       continue;
     }
+    const record = recordOutputs.has(targetOutput);
+    const available = activeTargetOutput(address) || record;
     if (
-      !activeTargetOutput(address) &&
+      !available &&
       (address.port.includes(".") || address.port.includes("#"))
     ) {
       errors.push(
         diag(
           "error",
           "replace.target.dynamicPath",
-          `replace: target output '${targetOutput}' is a dynamic member path; rules map static outputs only`,
+          `replace: target output '${targetOutput}' is not an active output of an explicitly mapped member`,
         ),
       );
       continue;
     }
-    if (!activeTargetOutput(address)) {
+    if (!available) {
       errors.push(
         diag(
           "error",
@@ -2845,7 +2809,10 @@ function planReplacementForCase(
       );
       continue;
     }
-    sourceToTarget.set(sourceOutput, address);
+    sourceToTarget.set(
+      sourceOutput,
+      record ? { ...address, member: true } : address,
+    );
   }
 
   const sourceFamilyToTarget = new Map<

@@ -1080,6 +1080,38 @@ describe('input family replacement', () => {
   }
   const familyResolve = (type: string): NodeSchema | undefined => familySchemas[type]
 
+  it('rewires only declared outputs of explicitly created records', () => {
+    const target = schemaOf('Mixed', [{
+      kind: 'group', id: 'branches', grows: 'button', minMembers: 1,
+      keys: { kind: 'numbered', prefix: '', start: 1, pad: 0 },
+      member: [input('value'), output('result')],
+    }])
+    const source = schemaOf('Legacy', [input('a'), output('out')])
+    const resolver = (type: string) => type === target.type ? target : source
+    const original = doc({ g0: graph({ id: 'g0', nodes: {
+      src: node('src', 'Legacy'), old: node('old', 'Legacy'), sink: node('sink', 'Legacy'),
+    }, links: {
+      incoming: link('incoming', port('src', 'out'), port('old', 'a')),
+      outgoing: link('outgoing', port('old', 'out'), port('sink', 'a')),
+    } }) })
+    const plan = (path: string, explicit = true) => planReplacement(original, 'g0', 'old', {
+      from: source.type, cases: [{ to: target.type, outputs: { [path]: 'out' },
+        inputFamilies: explicit ? { branches: { kind: 'members', members: [
+          { suffix: '7', inputs: { value: { kind: 'copy', input: 'a' } } },
+        ] } } : {},
+      }],
+    }, resolver)
+    const planned = plan('branches.7.result')
+    expect(planned.diagnostics).toEqual([])
+    expect(planned.plan?.inputRewires).toEqual([{ link: 'incoming', port: 'branches.7.value' }])
+    expect(planned.plan?.outputRewires).toEqual([{ link: 'outgoing', port: 'branches.7.result', fromPort: 'out' }])
+    for (const invalid of [plan('branches.7.value'), plan('branches.7.missing'),
+      plan('branches.1.result'), plan('branches.1.result', false)]) {
+      expect(invalid.plan).toBeUndefined()
+      expect(invalid.diagnostics.some(d => d.code === 'replace.target.dynamicPath')).toBe(true)
+    }
+  })
+
   it('keeps an internally wired family member without a source mapping', () => {
     const target = schemaOf('InternalFamily', [{
       ...familyInput('values', ['a']), value: input('value'),
