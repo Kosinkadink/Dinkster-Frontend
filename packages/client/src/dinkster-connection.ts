@@ -28,6 +28,7 @@ import {
   type CollabCredentials,
 } from "./credentials.js";
 import { requestWithDeadline } from "./request-deadline.js";
+import { PendingReads } from "./pending-reads.js";
 import { engineApi, type EngineApi } from "./routes/index.js";
 import { AssetsRoutes, assetUrl } from "./routes/assets.js";
 import { routeFailure, routeLabel } from "./http-endpoint.js";
@@ -495,6 +496,15 @@ export class DinksterConnection {
   readonly secretRevision: ReadonlySignal<number> = this.secretChanges;
   private principalRevision: string | undefined;
   private principalRequests = new AbortController();
+  private assetRequests = new AbortController();
+  private readonly availability = new PendingReads<readonly AssetAvailability[]>();
+  private readonly locations = new PendingReads<readonly AssetLocation[]>();
+  private readonly locationBatches = new PendingReads<ReadonlyMap<string, readonly AssetLocation[]>>();
+  private readonly assetBlobs = new PendingReads<Blob | undefined>();
+
+  get assetLifetime(): AbortSignal {
+    return this.assetRequests.signal;
+  }
   private readonly mountErrors = createSignal<string | undefined>(undefined);
   readonly mountError: ReadonlySignal<string | undefined> = this.mountErrors;
   private readonly folderReads = new Map<
@@ -699,8 +709,15 @@ export class DinksterConnection {
     return () => this.mountWriteListeners.delete(listener);
   }
 
-  /** Events refresh pending reads after they settle; writes and authority changes abort them. */
+  private retireAssetReads(): void {
+    const previous = this.assetRequests;
+    this.assetRequests = new AbortController();
+    previous.abort();
+  }
+
+  /** Folder events can refresh after settlement; asset permissions must be checked anew. */
   invalidateMountSettings(pending: "abort" | "refresh" = "abort"): void {
+    this.retireAssetReads();
     this.folderReadRevision++;
     if (pending === "abort") {
       for (const read of this.folderReads.values()) read.controller.abort();
@@ -2078,12 +2095,15 @@ export class DinksterConnection {
   ): Promise<readonly AssetAvailability[]> {
     const requested = [...new Set(digests)];
     if (requested.length === 0) return [];
-    const endpoint = routeLabel("assets", "availability");
-    const res = await this.api.assets.availability(
-      requested,
-      options.scope,
-      options.signal,
+    return this.availability.join(
+      JSON.stringify([options.scope, requested]), this.assetLifetime, options.signal,
+      (signal) => this.readAvailability(requested, options.scope, signal),
     );
+  }
+
+  private async readAvailability(requested: string[], scope: string, signal: AbortSignal) {
+    const endpoint = routeLabel("assets", "availability");
+    const res = await this.api.assets.availability(requested, scope, signal);
     if (!res.ok) throw await requestFailure(res);
     const payload = (await res.json()) as { assets?: unknown } | null;
     if (!payload || !Array.isArray(payload.assets))
@@ -2620,18 +2640,20 @@ export class DinksterConnection {
   }
 
   /** Keep encoded previews in browser-owned storage rather than a whole-file JS buffer. */
-  async fetchAssetBlob(
+  fetchAssetBlob(
     digest: string,
     signal?: AbortSignal,
+    rendition: "bytes" | "thumbnail" = "bytes",
   ): Promise<Blob | undefined> {
-    // Large binary previews must not depend on the browser's HTTP cache capacity.
-    const res = await this.api.assets.bytes(digest, {
-      cache: "no-store",
-      ...(signal ? { signal } : {}),
+    return this.assetBlobs.join(`${rendition}:${digest}`, this.assetLifetime, signal, async (shared) => {
+      // Large binary previews must not depend on the browser's HTTP cache capacity.
+      const res = rendition === "bytes"
+        ? await this.api.assets.bytes(digest, { cache: "no-store", signal: shared })
+        : await this.api.assets.thumbnail(digest, { signal: shared, expectedStatuses: [404, 410] });
+      if (res.status === 404 || res.status === 410) return undefined;
+      if (!res.ok) throw await requestFailure(res);
+      return res.blob();
     });
-    if (res.status === 404 || res.status === 410) return undefined;
-    if (!res.ok) throw await requestFailure(res);
-    return res.blob();
   }
 
   /** Fetch opaque asset bytes for consumers that parse the contents. */
@@ -2929,20 +2951,19 @@ export class DinksterConnection {
     );
   }
 
-  async fetchAssetLocationDetails(
+  fetchAssetLocationDetails(
     digest: string,
     signal?: AbortSignal,
   ): Promise<readonly AssetLocation[]> {
-    const res = await this.api.mounts.locations({
-      digest, ...(signal === undefined ? {} : { signal }),
-    });
-    const payload = (await res.json()) as { locations?: unknown };
-    if (!Array.isArray(payload.locations))
-      throw new Error("GET asset locations: malformed response");
-    return payload.locations.map(
-      (value: unknown): AssetLocation =>
+    return this.locations.join(digest, this.assetLifetime, signal, async (shared) => {
+      const res = await this.api.mounts.locations({ digest, signal: shared });
+      const payload = (await res.json()) as { locations?: unknown };
+      if (!Array.isArray(payload.locations))
+        throw new Error("GET asset locations: malformed response");
+      return payload.locations.map((value: unknown) =>
         this.decodeAssetLocation(value, "GET asset locations"),
-    );
+      );
+    });
   }
 
   async fetchAssetLocationsBatch(
@@ -2950,6 +2971,11 @@ export class DinksterConnection {
     signal?: AbortSignal,
   ): Promise<ReadonlyMap<string, readonly AssetLocation[]>> {
     const unique = [...new Set(digests)];
+    return this.locationBatches.join(JSON.stringify(unique), this.assetLifetime, signal,
+      (shared) => this.readLocationBatch(unique, shared));
+  }
+
+  private async readLocationBatch(unique: string[], signal: AbortSignal) {
     const result = new Map<string, readonly AssetLocation[]>();
     if (unique.length === 0) return result;
     for (let offset = 0; offset < unique.length; offset += 500) {
@@ -3885,6 +3911,8 @@ export class DinksterConnection {
   }
 
   disconnect(): void {
+    // A host can issue HTTP reads without ever opening the event stream.
+    if (this.status.get() === "disconnected") this.retireAssetReads();
     this.valuesClient = undefined;
     this.localUpload.onDisconnected();
     this.socket.disconnect();

@@ -7,7 +7,8 @@
  */
 import { describe, expect, it, vi } from 'vitest'
 import type { NodePreview } from '@dinkster/canvas'
-import { DinksterValuesClient, type ExecutionState, type FetchLike } from '@dinkster/client'
+import { DinksterConnection, DinksterValuesClient, type ExecutionState, type FetchLike } from '@dinkster/client'
+import { imageScope } from '../src/input-image.js'
 import { asConnectionId, asPromptId, elaborateInterface, hasPreviewSurface, type NodeSchema } from '@dinkster/core'
 import { createPreviewLoader, deriveNodePreviewSurface, type PreviewLoader, type PreviewSource } from '../src/node-previews.js'
 import '../src/locale.js'
@@ -54,6 +55,58 @@ const outputImage = (name: string) => ({
 })
 
 describe('input preview recovery', () => {
+  it.each(['audio', 'video'] as const)('isolates same-URL %s and rejects obsolete completions', async (kind) => {
+    let principalRevision = 'alice'
+    const connect = (id: string, project: string) => new DinksterConnection({
+      id: asConnectionId(id), baseUrl: 'http://backend', clientId: 'test', project,
+      fetchFn: async () => Response.json({ principalRevision, available: true, canStartSignIn: true,
+        signInUnavailableReason: null, signedIn: true, profile: null, signIn: { state: 'idle' } }),
+    })
+    let connection = connect('first', 'one')
+    await connection.api.identity.account()
+    const digest = `blake3:${'a'.repeat(64)}`
+    const mime = kind === 'audio' ? 'audio/wav' : 'video/mp4'
+    const saved = exec({ artifacts: [{ nodeId: 'save', digest, mediaType: mime, name: 'same', size: 1, virtualPath: 'same' }] })
+    const onDecoded = vi.fn()
+    const l = createPreviewLoader({
+      assetUrlForInput: () => connection.assetUrl(digest), assetUrlForExecution: () => connection.assetUrl(digest),
+      executionConnection: () => connection,
+      inputImage: () => ({ scope: imageScope(connection), load: async () => new Blob([imageScope(connection)]) }),
+      inputVideoAvailable: async () => true, fetchRecordedOutput: async () => new Response(imageScope(connection)), onDecoded,
+    })
+    const source = () => l.inputAssetSource!(digest, mime, kind)!
+    try {
+      for (const change of ['user', 'project', 'backend', 'permission', 'dispose']) {
+        const before = source()
+        const recorded = l.sourceFor(saved, ['save'], false)!
+        l.resolve(before)
+        await flush()
+        const ready = l.resolve(before)
+        expect(ready?.kind).toBe(kind)
+        if (kind === 'audio') expect(await (await fetch(ready!.src!)).text()).toBe(imageScope(connection))
+        let finish!: (preview: NodePreview) => void
+        l.resolve({ ...before, key: before.key + ':late', load: () => new Promise(resolve => { finish = resolve }) })
+        onDecoded.mockClear()
+        if (change === 'user') { principalRevision = 'bob'; await connection.api.identity.account() }
+        if (change === 'project') connection = connect('first', 'two')
+        if (change === 'backend') connection = connect('second', 'two')
+        if (change === 'permission') connection.ingest({ type: 'library_changed', kinds: ['revoke'] })
+        if (change === 'dispose') l.dispose()
+        const src = URL.createObjectURL(new Blob(['obsolete']))
+        finish({ src, kind, mime })
+        await flush()
+        expect(onDecoded, change).not.toHaveBeenCalled()
+        await expect(fetch(src)).rejects.toThrow()
+        expect(l.resolve(before), change).toBeUndefined()
+        await expect(recorded.download!.load!(new AbortController().signal)).rejects.toMatchObject({ name: 'AbortError' })
+        if (change === 'dispose') break
+        expect(source().key, change).not.toBe(before.key)
+        expect(l.sourceFor(saved, ['save'], false)!.key, change).not.toBe(recorded.key)
+        expect(l.resolve(source()), change).toBeUndefined()
+      }
+    } finally { l.dispose() }
+  })
+
   it.each([
     ['network', false], ['server', false], ['network', true], ['server', true],
   ])('retries a temporary %s failure on the next availability event (edited: %s)', async (failure, edited) => {
@@ -1051,6 +1104,46 @@ describe('peekSource negative cache', () => {
       create.mockRestore()
       vi.unstubAllGlobals()
     }
+  })
+
+  it('keeps audio and video reads settled when a large video comparison enters view', async () => {
+    const reads: string[] = []
+    const client = new DinksterValuesClient({ baseUrl: 'http://backend', clientId: 'client', fetchFn: async url => {
+      const query = new URL(url).searchParams
+      const output = query.get('outputId')!
+      reads.push(output)
+      if (query.has('rendition')) return new Response(bytesOfMedia('video/mp4').buffer as ArrayBuffer, {
+        headers: { 'Content-Type': 'video/mp4', 'X-Dinkster-Fingerprint': output, 'X-Dinkster-Rendition': 'preview' },
+      })
+      return Response.json(output === 'sound'
+        ? { available: true, descriptor: { typeId: 'AUDIO', fingerprint: output }, renditions: [{ kind: 'wav', mime: 'audio/wav' }] }
+        : { available: true, descriptor: { typeId: 'VIDEO', fingerprint: output,
+            meta: { effective: { width: 7680, height: 4320, frame_count: 24 } } },
+          renditions: [{ kind: 'preview', mime: 'video/mp4', default: true }] })
+    } })
+    let visible = false
+    const l = createPreviewLoader({
+      assetUrlForExecution: () => '', assetUrlForInput: () => undefined, onDecoded: () => {},
+      deferPeek: id => id === 'compare' && !visible,
+    })
+    try {
+      const sources = ['sound', 'video', 'result', 'image_a'].map(output =>
+        l.peekSource(client, exec({}), [{ node: 'n1', output }], output === 'image_a' ? 'compare' : output)!)
+      const refresh = () => sources.map(source => l.resolve(source)?.kind)
+      refresh()
+      await flush()
+      expect(reads).not.toContain('image_a')
+      visible = true
+      refresh()
+      await flush()
+      const settled = reads.length
+      for (let pass = 0; pass < 3; pass++) {
+        expect(refresh()).toEqual(['audio', 'video', 'video', 'video'])
+        await flush()
+      }
+      expect(reads.filter(output => output === 'sound')).toHaveLength(1)
+      expect(reads).toHaveLength(settled)
+    } finally { l.dispose() }
   })
 
   it.each([

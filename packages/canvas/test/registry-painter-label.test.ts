@@ -899,8 +899,8 @@ describe('registry painter label/value split', () => {
 
   it.each([
     [76, 3, 3],
-    [88, 3, 3],
-    [100, 4, 4],
+    [88, 4, 4],
+    [100, 5, 5],
     [120, 5, 5],
   ] as const)('clips multiline text and rect operations to a %ipx allocation', (height, textRows, rectRows) => {
     for (const width of [121, 320]) {
@@ -911,7 +911,7 @@ describe('registry painter label/value split', () => {
       expect(painted.textCalls.slice(1).every((call) => call.x >= 0 && call.x <= width)).toBe(true)
       expect(painted.clips.every((clip) => clip.y >= 0 && clip.y + clip.height <= height)).toBe(true)
       if (height === 88) {
-        expect(painted.clips.some((clip) => clip.y === 65 && clip.height === 16)).toBe(true)
+        expect(painted.clips.some((clip) => clip.y === 73 && clip.height === 8)).toBe(true)
       }
     }
   })
@@ -924,7 +924,7 @@ describe('registry painter label/value split', () => {
     expect(painted.texts).toContain('epsilon')
     expect(painted.texts).toContain('second canonical')
     const values = painted.textCalls.filter((call) => call.text.includes('alpha') || call.text.includes('epsilon') || call.text === 'second canonical')
-    expect(values.map((call) => call.y)).toEqual([35, 55, 75])
+    expect(values.map((call) => call.y)).toEqual([33, 49, 65])
     const label = painted.textCalls.find((call) => call.text === 'text')!
     const valueClip = painted.clips.find((clip) => clip.y === 25 && clip.x === 0)!
     expect(valueClip).toMatchObject({ x: 0, width: 152 })
@@ -950,8 +950,8 @@ describe('registry painter label/value split', () => {
     const painted = paintMultilineDetails(76, 160, `alpha${' '.repeat(30)}\nsecond canonical`)
     const values = painted.textCalls.filter((call) => call.text.trimEnd() === 'alpha' || call.text === 'second canonical')
     expect(values.map((call) => ({ text: call.text.trimEnd(), y: call.y }))).toEqual([
-      { text: 'alpha', y: 35 },
-      { text: 'second canonical', y: 55 },
+      { text: 'alpha', y: 33 },
+      { text: 'second canonical', y: 49 },
     ])
   })
 })

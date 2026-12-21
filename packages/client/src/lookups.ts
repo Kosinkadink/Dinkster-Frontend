@@ -108,6 +108,8 @@ export interface LookupClient {
   answerRecorded(call: Pick<LookupCall, 'function' | 'args' | 'typedArgs'>, value: unknown): void
   /** A different backend, catalog or user: drop every answer and call. */
   setPartition(partition: LookupPartition): void
+  /** Stop dispatch until the host publishes its current catalog. */
+  setCatalogPending(pending: boolean): void
   dispose(): void
 }
 
@@ -185,6 +187,7 @@ export function createLookupClient(config: LookupClientConfig): LookupClient {
   const fetchFn = config.fetchFn ?? fetchRequest
   const routes = new PackExtensionsRoutes({ baseUrl: config.baseUrl, fetchFn })
   let partition: LookupPartition = { backend: config.baseUrl, epoch: undefined, principal: 0 }
+  let catalogPending = false
   let kept = new Map<string, Kept>()
   const nodeQueues = new Map<string, Promise<unknown>>()
   const listeners = new Set<() => void>()
@@ -259,8 +262,8 @@ export function createLookupClient(config: LookupClientConfig): LookupClient {
         }
         // The host moved to a newer catalog: wait, without asking again, for
         // the editor to fetch it, which starts a new partition.
-        if (error instanceof Superseded) return settle(entry, { state: 'loading' })
         entry.old = false
+        if (error instanceof Superseded) return settle(entry, { state: 'loading' })
         const reason = error instanceof LookupFault ? error.reason : 'failed'
         return settle(
           entry,
@@ -336,6 +339,7 @@ export function createLookupClient(config: LookupClientConfig): LookupClient {
   }
 
   const request = (call: LookupCall, options: LookupRequestOptions = {}): Promise<LookupEntry> => {
+    if (catalogPending) return Promise.resolve({ state: 'loading' })
     const key = keyOf(call)
     let entry = kept.get(key)
     // A failed or paused answer stays until a trigger: Try again, other
@@ -350,6 +354,13 @@ export function createLookupClient(config: LookupClientConfig): LookupClient {
   }
 
   const snapshotEntries = (): ReadonlyMap<string, LookupEntry> => new Map([...kept].map(([key, entry]) => [key, entry.state]))
+
+  const reset = (): void => {
+    const dropped = kept
+    kept = new Map()
+    for (const entry of dropped.values()) entry.inflight?.controller.abort()
+    notify()
+  }
 
   return {
     request,
@@ -404,10 +415,13 @@ export function createLookupClient(config: LookupClientConfig): LookupClient {
         return
       }
       partition = next
-      const dropped = kept
-      kept = new Map()
-      for (const entry of dropped.values()) entry.inflight?.controller.abort()
-      notify()
+      reset()
+    },
+    setCatalogPending(pending) {
+      if (catalogPending === pending) return
+      catalogPending = pending
+      if (pending) reset()
+      else notify()
     },
     dispose() {
       for (const entry of kept.values()) entry.inflight?.controller.abort()

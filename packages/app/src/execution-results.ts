@@ -7,6 +7,7 @@ import { workspaceRecord, LIBRARY_SCOPE } from "./app-state-workspace-events.js"
 import { type Backend } from "./app-state-persistence.js"
 import type { AppState } from "./app-state.js";
 import { AppStatePiece } from "./app-state-piece.js";
+import { previewTrace } from "./preview-trace.js";
 
 type ExecutionResultsHost = Pick<
   AppState,
@@ -312,7 +313,7 @@ export class ExecutionResults extends AppStatePiece<ExecutionResultsHost> {
     schemasCurrent: () => boolean,
   ): Promise<void> {
     const identity = this.executionResultIdentity(backend, registry);
-    if (identity === undefined || !schemasCurrent()) return;
+    if (identity === undefined || !schemasCurrent()) return previewTrace("restore", "not-ready");
     const scope = executionResultsKey();
     let connectionChanged = false;
     const unsubscribe = backend.connection.status.subscribe(() => {
@@ -332,9 +333,14 @@ export class ExecutionResults extends AppStatePiece<ExecutionResultsHost> {
     };
     this.pendingResultRestorations += 1;
     try {
-      for (const result of loadExecutionResults(identity)) {
-        if (!current()) return;
-        if (!this.app.store.canRestoreCompleted(result.ref)) continue;
+      const results = loadExecutionResults(identity);
+      if (!results.length) previewTrace("restore", "empty");
+      for (const result of results) {
+        if (!current()) return previewTrace("restore", "obsolete");
+        if (!this.app.store.canRestoreCompleted(result.ref)) {
+          previewTrace("restore", "occupied");
+          continue;
+        }
         let held = this.app.store.get(result.ref);
         const resultCurrent = (): boolean =>
           current() && this.app.store.get(result.ref) === held;
@@ -342,8 +348,9 @@ export class ExecutionResults extends AppStatePiece<ExecutionResultsHost> {
           const source = await backend.connection.fetchAssetText(
             result.sourceDocument,
           );
-          if (!current()) return;
+          if (!current()) return previewTrace("restore", "obsolete");
           if (source === undefined) {
+            previewTrace("restore", "missing-source");
             removeExecutionResult(result);
             continue;
           }
@@ -351,11 +358,13 @@ export class ExecutionResults extends AppStatePiece<ExecutionResultsHost> {
           try {
             const loaded = loadDocument(JSON.parse(source) as unknown).document;
             if (loaded === undefined) {
+              previewTrace("restore", "invalid-source");
               removeExecutionResult(result);
               continue;
             }
             document = loaded;
           } catch {
+            previewTrace("restore", "invalid-source");
             removeExecutionResult(result);
             continue;
           }
@@ -366,20 +375,27 @@ export class ExecutionResults extends AppStatePiece<ExecutionResultsHost> {
             resultCurrent,
             document,
           );
-          if (restored === null || !resultCurrent()) continue;
-          if (restored === undefined) removeExecutionResult(result);
-          else if (this.app.store.canRestoreCompleted(restored.ref)) {
+          if (restored === null || !resultCurrent()) {
+            previewTrace("restore", restored === null ? "deferred" : "obsolete");
+            continue;
+          }
+          if (restored === undefined) {
+            previewTrace("restore", "unproven");
+            removeExecutionResult(result);
+          } else if (this.app.store.canRestoreCompleted(restored.ref)) {
             this.app.retainedRegistries.set(restored.artifact, registry);
             this.app.store.restoreCompleted(restored);
+            previewTrace("restore", "restored");
             held = this.app.store.get(restored.ref);
             // Hydrated results do not enter reconnect reconciliation; recover
             // their coded warnings from the optional durable journal here.
             void backend.connection
               .backfillRunLog(restored.jobRef, LIBRARY_SCOPE)
               .catch(() => {});
-          }
+          } else previewTrace("restore", "occupied");
         } catch {
           // A transport failure proves nothing; retry the persisted result on a later reload.
+          previewTrace("restore", "retry");
         }
       }
     } finally {

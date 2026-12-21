@@ -11,7 +11,7 @@ import { AssetCard, AssetRow } from '../src/asset-browser/asset-tiles.js'
 import { AssetPlaceMenu, AssetViewSwitch, assetSort, setAssetSort } from '../src/asset-browser/control-bar.js'
 import { assetEntryOf } from '../src/asset-browser/collection-adapter.js'
 import { ASSET_DRAG_TYPE, readAssetDrag } from '../src/asset-browser/drag.js'
-import { invalidateOnLibraryChanged, invalidateOnMountsChanged } from '../src/data-invalidation.js'
+import { invalidateOnConnectionLifecycle, invalidateOnLibraryChanged, invalidateOnMountsChanged } from '../src/data-invalidation.js'
 import type { DinksterDesktopBridge } from '../src/desktop-bridge.js'
 import '../src/locale.js'
 
@@ -71,6 +71,72 @@ const folderRows = (root: Element) => [...root.querySelectorAll<HTMLButtonElemen
 const folderRow = (root: Element, name: string) => folderRows(root).find((row) => row.querySelector('.asset-folder-name')?.textContent === name)
 
 describe('Assets dock body', () => {
+  it.each([false, true])('keeps scan requests bounded after reconnect with selection %s', async (selected) => {
+    vi.useFakeTimers()
+    const requests: string[] = []
+    let scanning = false
+    let finished = false
+    const digest = `blake3:${'a'.repeat(64)}`
+    const entry = (name: string) => ({ virtualPath: `mounts/input/${name}`, name, digest, size: 7, mediaType: 'image/png', kind: 'media/image' })
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:scan-preview')
+    vi.stubGlobal('fetch', async () => new Response(new Uint8Array([1]), { headers: { 'content-type': 'image/png' } }))
+    const connection = new DinksterConnection({
+      id: asConnectionId('native'), baseUrl: 'http://scan.test', clientId: 'test',
+      fetchFn: async (url) => {
+        const path = new URL(url).pathname
+        requests.push(path)
+        const payload = path === '/api/mounts' ? {
+          mounts: [{ id: 'input', mode: 'read', state: scanning ? 'scanning' : 'ready', entryCount: finished ? 2 : 1,
+            ...(scanning ? { scanProgress: { filesDone: 1, filesTotal: 2, bytesDone: 7, bytesTotal: 14, elapsedSeconds: 1 } } : {}) }],
+          outputMount: 'input', mountChangesAllowed: false,
+        } : path.endsWith('/entries') ? { entries: [entry('kept.png'), ...(finished ? [entry('discovered.png')] : [])] }
+          : path === '/api/mounts/locations' ? { locations: [] }
+          : path === '/api/models/settings' ? { locations: [], settings: { version: 1, locations: [], downloadLocation: null }, revision: '1', project: 'default', changesAllowed: false, restartRequired: false, pendingRemovals: [] }
+          : path === '/api/assets/availability' ? { assets: [] }
+          : { principalId: 'local', local: true, grants: { local: ['assets:write'] }, sessionId: null }
+        return new Response(JSON.stringify(payload))
+      },
+    })
+    const root = document.createElement('div'); document.body.append(root)
+    const dispose = render(() => <AssetsBody connection={connection} backendId="native" />, root)
+    try {
+      await vi.advanceTimersByTimeAsync(0)
+      await vi.waitFor(() => expect(root.querySelector('[data-entry]')).not.toBeNull())
+      if (selected) {
+        root.querySelector<HTMLElement>('[data-entry]')!.click()
+        await vi.advanceTimersByTimeAsync(0)
+        expect(root.querySelector('.asset-preview')).not.toBeNull()
+      }
+      const preview = root.querySelector('.asset-preview')
+      requests.length = 0
+      scanning = true
+      connection.invalidateMountSettings()
+      invalidateOnConnectionLifecycle(connection, 'reconnect')
+      await vi.advanceTimersByTimeAsync(0)
+      for (let tick = 0; tick < 100; tick++) {
+        invalidateOnMountsChanged(connection, true)
+        await vi.advanceTimersByTimeAsync(100)
+        if (selected) expect(root.querySelector('.asset-preview')).toBe(preview)
+      }
+      const count = (path: string) => requests.filter((request) => request === path).length
+      expect(count('/api/mounts')).toBe(11)
+      expect(count('/api/mounts/input/entries')).toBe(1)
+      expect(count('/api/mounts/locations')).toBe(selected ? 1 : 0)
+      expect(count('/api/models/settings')).toBe(0)
+      expect(count('/api/assets/availability')).toBe(0)
+      scanning = false; finished = true
+      connection.invalidateMountSettings('refresh')
+      invalidateOnMountsChanged(connection)
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(root.textContent).toContain('discovered.png')
+      if (selected) expect(root.querySelector('.asset-preview')).toBe(preview)
+      expect(count('/api/mounts/locations')).toBe(selected ? 2 : 0)
+      const settled = requests.length
+      await vi.advanceTimersByTimeAsync(5000)
+      expect(requests).toHaveLength(settled)
+    } finally { dispose() }
+  })
+
   it('imports media into the browsed folder, reveals it and refuses model weights and denied uploads', async () => {
     const limits = createCoreSignal<false | undefined>(undefined)
     const principal = createCoreSignal(0)
