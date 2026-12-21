@@ -182,13 +182,27 @@ test('temporary wire inspection and comparison leave the saved workflow byte-ide
     ).toBe(runCount)
   }
   await openWire('a')
-  if (process.env['VITE_WIRE_VIEWERS'] !== '1') {
-    await expect(
-      page.getByRole('button', { name: 'Preview last-run value' }),
-    ).toHaveCount(0)
-    expect(await saved()).toBe(before)
-    return
-  }
+  await expect(
+    page.getByRole('button', { name: 'Preview last-run value' }),
+  ).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await page.getByTestId('settings-button').click()
+  const settings = page.getByRole('region', { name: 'Settings', exact: true })
+  await settings
+    .getByRole('link', { name: 'Experimental', exact: true })
+    .click()
+  const toggle = settings.getByRole('switch', {
+    name: 'Temporary wire viewers (preview)',
+    exact: true,
+  })
+  await expect(toggle).not.toBeChecked()
+  await toggle.check()
+  await expect(toggle).toBeChecked()
+  await capture('settings-enabled')
+  await page
+    .getByRole('button', { name: 'Close Settings', exact: true })
+    .click()
+  await openWire('a')
   await page.getByRole('button', { name: 'Preview last-run value' }).click()
   await expect(picture).toHaveAttribute('data-images', '1')
   await expect(dialog).toHaveRole('region')
@@ -225,10 +239,7 @@ test('temporary wire inspection and comparison leave the saved workflow byte-ide
     await expect(dialog.locator('pre')).toHaveText(expected!)
     await capture(`${id}-wire`)
     if (id === 'text') {
-      await page.mouse.click(
-        canvas!.x + canvas!.width - 60,
-        canvas!.y + 200,
-      )
+      await page.mouse.click(canvas!.x + canvas!.width - 60, canvas!.y + 200)
     } else await page.keyboard.press('Escape')
     await expect(dialog).not.toBeVisible()
   }
@@ -322,4 +333,16 @@ test('temporary wire inspection and comparison leave the saved workflow byte-ide
   })
   await expect(dialog).not.toBeVisible()
   expect(await saved()).not.toBe(before)
+  await page.getByTestId('settings-button').click()
+  await settings
+    .getByRole('link', { name: 'Experimental', exact: true })
+    .click()
+  await toggle.uncheck()
+  await page
+    .getByRole('button', { name: 'Close Settings', exact: true })
+    .click()
+  await openWire('number')
+  await expect(
+    page.getByRole('button', { name: 'Preview last-run value' }),
+  ).toHaveCount(0)
 })

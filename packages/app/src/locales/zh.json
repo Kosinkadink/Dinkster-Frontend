@@ -1,4 +1,5 @@
 {
+  "settings.features.wireViewers": "临时连线查看器（预览）",
   "wireViewer.title": "临时连线查看器",
   "wireViewer.compareTitle": "临时连线对比",
   "wireViewer.open": "预览上次运行的值",

@@ -2250,7 +2250,7 @@ export function CanvasHost(props: {
    */
   let linkMenuOpenedAt = 0;
   const LINK_MENU_DISMISS_GRACE_MS = 350;
-  const wireViewersEnabled = import.meta.env.DEV && import.meta.env['VITE_WIRE_VIEWERS'] === '1';
+  const wireViewersEnabled = () => (settingsTick(), props.app.settings.get<boolean>('features.wireViewers.enabled'));
   const [wireComparisonA, setWireComparisonA] = createSolidSignal<TemporaryWireTarget>();
   const [wireViewer, setWireViewer] = createSolidSignal<{ a: TemporaryWireTarget; b?: TemporaryWireTarget }>();
   const wireTarget = (menu: NonNullable<ReturnType<typeof linkDoubleClickMenu>>): TemporaryWireTarget | undefined => {
@@ -2291,8 +2291,11 @@ export function CanvasHost(props: {
     setWireViewer(undefined);
     setWireComparisonA(undefined);
   };
-  onMount(() => {
-    if (!wireViewersEnabled) return;
+  createEffect(() => {
+    if (!wireViewersEnabled()) {
+      dismissWireViewer();
+      return;
+    }
     const outside = (event: PointerEvent) => {
       if (!(event.target instanceof Element) || event.target.closest('.temporary-wire-viewer, .temporary-wire-marker, .link-double-click-menu')) return;
       setWireViewer(undefined);
@@ -17360,7 +17363,7 @@ export function CanvasHost(props: {
                   (registry() ?? keptRegistry())?.typeDisplayNames,
                 )}
               </div>
-              <Show when={wireViewersEnabled && wireTarget(linkMenu)} keyed>
+              <Show when={wireViewersEnabled() && wireTarget(linkMenu)} keyed>
                 {_target => <>
                   <ProductButton variant="ghost" size="compact" onClick={() => {
                     const target = wireTarget(linkMenu);
