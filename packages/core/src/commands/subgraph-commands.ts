@@ -2351,58 +2351,63 @@ const subgraphFlatten: CommandDefinition = {
   },
 }
 
-function localizedOccurrenceRelation(
+function localizedDefinitionIds(doc: WorkflowDocument, root: string): Map<string, string> {
+  const ids = new Map<string, string>()
+  let ordinal = 0
+  const allocate = (id: string) => {
+    while (Object.hasOwn(doc.graphs, `g${ordinal}`)) ordinal++
+    ids.set(id, `g${ordinal++}`)
+  }
+  allocate(root)
+  // Map iteration visits newly discovered definitions. Repeated edges use
+  // the same clone even when another placement also uses the original.
+  for (const parent of ids.keys()) {
+    for (const node of Object.values(doc.graphs[parent]!.nodes)) {
+      const id = subgraphDefIdOf(node.type)
+      if (id !== undefined && !ids.has(id) && Object.hasOwn(doc.graphs, id)) allocate(id)
+    }
+  }
+  return ids
+}
+
+function isLocalizedOccurrence(
   doc: WorkflowDocument,
   owner: OccurrenceRef,
   graphId: string,
   nodeId: string,
-): { readonly affected: boolean; readonly direct: boolean } {
+): boolean {
   let graph = doc.graphs[doc.root]
-  const hops = [...owner.instancePath, owner.node]
-  for (const [index, hop] of hops.entries()) {
-    if (graph?.id === graphId && hop === nodeId) return { affected: true, direct: index === hops.length - 1 }
+  for (const hop of [...owner.instancePath, owner.node]) {
+    if (graph?.id === graphId && hop === nodeId) return true
     const node = graph?.nodes[hop]
     const childId = node === undefined ? undefined : subgraphDefIdOf(node.type)
     graph = childId === undefined ? undefined : doc.graphs[childId]
   }
-  return { affected: false, direct: false }
-}
-
-const remapRoute = (route: readonly BoundaryRouteLeg[], sourceId: string, freshId: string): BoundaryRouteLeg[] =>
-  route.map((leg) => leg.graph === sourceId ? { ...leg, graph: asGraphDefId(freshId) } : leg)
-
-function remapSuppression(delivery: SuppressedDelivery, sourceId: string, freshId: string): SuppressedDelivery {
-  if (delivery.kind !== 'projectedLeg') return delivery
-  return {
-    ...delivery,
-    delivery: delivery.delivery.graph === sourceId
-      ? { ...delivery.delivery, graph: asGraphDefId(freshId) }
-      : delivery.delivery,
-    route: remapRoute(delivery.route, sourceId, freshId),
-  }
+  return false
 }
 
 function remapLocalizedTopology(
   topology: OccurrenceTopology,
-  sourceId: string,
-  freshId: string,
-  direct: boolean,
+  ids: ReadonlyMap<string, string>,
 ): OccurrenceTopology {
+  const mapped = (id: string) => asGraphDefId(ids.get(id) ?? id)
+  const route = (legs: readonly BoundaryRouteLeg[]) => legs.map(leg => ({ ...leg, graph: mapped(leg.graph) }))
   return {
     ...topology,
-    ...(direct ? { bodyGraph: asGraphDefId(freshId) } : {}),
+    bodyGraph: mapped(topology.bodyGraph),
     links: Object.fromEntries(Object.entries(topology.links).map(([key, link]) => [key, {
       ...link,
       from: link.from.kind === 'boundary'
-        ? { ...link.from, route: remapRoute(link.from.route, sourceId, freshId) }
+        ? { ...link.from, route: route(link.from.route) }
         : link.from,
       to: link.to.kind === 'boundary'
-        ? { ...link.to, route: remapRoute(link.to.route, sourceId, freshId) }
+        ? { ...link.to, route: route(link.to.route) }
         : link.to,
     }])),
     ...(topology.suppressedDeliveries === undefined ? {} : {
-      suppressedDeliveries: topology.suppressedDeliveries.map((delivery) =>
-        remapSuppression(delivery, sourceId, freshId)),
+      suppressedDeliveries: topology.suppressedDeliveries.map(item => item.kind !== 'projectedLeg' ? item : {
+        ...item, delivery: { ...item.delivery, graph: mapped(item.delivery.graph) }, route: route(item.route),
+      }),
     }),
   }
 }
@@ -2522,76 +2527,57 @@ const occurrenceLocalize: CommandDefinition = {
     if (linkedCount < 2) {
       return [err('subgraph.localize.notShared', 'occurrence.localize: definition has fewer than two occurrences')]
     }
-    const freshId = freshDefinitionId(doc)
-    tx.set(['graphs', freshId], {
-      ...structuredClone(source),
-      id: asGraphDefId(freshId),
-      name: `${source.name} (Unique)`,
-    } as unknown as Json)
-    tx.set(['view', 'graphs', freshId], structuredClone(doc.view.graphs[sourceId] ?? { nodes: {} }) as unknown as Json)
-    tx.set(['graphs', params.graphId, 'nodes', params.nodeId, 'type'], `#${freshId}`)
-    // The clone keeps parity with its source: exposed parameters targeting
-    // the source definition are duplicated onto the clone so the unique
-    // occurrence keeps its app-view controls. Originals stay for the
-    // occurrences still sharing the source; malformed entries pass through.
-    const rawExposed = doc.ext?.[EXPOSED_EXT_KEY]
-    if (Array.isArray(rawExposed)) {
-      const next: Json[] = []
-      let copied = false
-      for (const raw of rawExposed) {
-        next.push(raw)
-        if (isObj(raw) && parseExposedEntry(raw)?.graphId === sourceId) {
-          next.push({ ...raw, graphId: freshId })
-          copied = true
-        }
-      }
-      if (copied) tx.set(['ext', EXPOSED_EXT_KEY], next)
+    const ids = localizedDefinitionIds(doc, sourceId)
+    for (const [id, fresh] of ids) {
+      const graph = doc.graphs[id]!
+      const nodes = Object.fromEntries(Object.entries(graph.nodes).map(([key, node]) => {
+        const child = subgraphDefIdOf(node.type)
+        const mapped = child === undefined ? undefined : ids.get(child)
+        return [key, mapped === undefined ? node : { ...node, type: `#${mapped}` }]
+      }))
+      tx.set(['graphs', fresh], { ...graph, nodes, id: fresh, name: id === sourceId ? `${graph.name} (Unique)` : graph.name } as unknown as Json)
+      tx.set(['view', 'graphs', fresh], (doc.view.graphs[id] ?? { nodes: {} }) as unknown as Json)
     }
-    const rawExposedPreviews = doc.ext?.[EXPOSED_PREVIEWS_EXT_KEY]
-    if (Array.isArray(rawExposedPreviews)) {
-      const next: Json[] = []
-      let copied = false
-      for (const raw of rawExposedPreviews) {
-        next.push(raw)
-        if (isObj(raw) && parseExposedPreviewEntry(raw)?.graphId === sourceId) {
-          next.push({ ...raw, graphId: freshId })
-          copied = true
-        }
-      }
-      if (copied) tx.set(['ext', EXPOSED_PREVIEWS_EXT_KEY], next)
-    }
-    const rawCloneNetViews = doc.ext?.[NET_VIEWS_EXT_KEY]
-    if (Array.isArray(rawCloneNetViews)) {
-      const next: Json[] = []
-      let copied = false
-      for (const raw of rawCloneNetViews) {
-        next.push(raw)
-        if (isObj(raw) && parseNetViewPosition(raw)?.graphId === sourceId) {
-          next.push({ ...raw, graphId: freshId })
-          copied = true
-        }
-      }
-      if (copied) tx.set(['ext', NET_VIEWS_EXT_KEY], next)
-    }
-    const localizedLayout = localizeAppLayoutJson(doc.ext?.[APP_LAYOUT_EXT_KEY], sourceId, freshId)
-    if (localizedLayout !== undefined) tx.set(['ext', APP_LAYOUT_EXT_KEY], localizedLayout)
-    const topologies = Object.fromEntries(Object.entries(doc.occurrenceTopologies ?? {}).map(([key, topology]) => {
-      const relation = localizedOccurrenceRelation(doc, topology.owner, params.graphId as string, params.nodeId as string)
-      return [key, relation.affected
-        ? remapLocalizedTopology(topology, sourceId, freshId, relation.direct)
-        : topology]
-    }))
-    if (Object.values(topologies).some((topology, index) => topology !== Object.values(doc.occurrenceTopologies ?? {})[index])) {
-      tx.set(['occurrenceTopologies'], topologies as unknown as Json)
+    localizeSupportState(tx, ids)
+    tx.set(['graphs', params.graphId, 'nodes', params.nodeId, 'type'], `#${ids.get(sourceId)!}`)
+    for (const [key, topology] of Object.entries(doc.occurrenceTopologies ?? {})) {
+      if (!isLocalizedOccurrence(doc, topology.owner, params.graphId, params.nodeId)) continue
+      tx.set(['occurrenceTopologies', key], remapLocalizedTopology(topology, ids) as unknown as Json)
     }
     for (const [key, state] of Object.entries(doc.occurrenceListCounts ?? {})) {
-      if (state.graphId === sourceId &&
-          localizedOccurrenceRelation(doc, state.owner, params.graphId as string, params.nodeId as string).affected) {
-        tx.set(['occurrenceListCounts', key, 'graphId'], freshId)
+      const fresh = ids.get(state.graphId)
+      if (fresh && isLocalizedOccurrence(doc, state.owner, params.graphId, params.nodeId)) {
+        tx.set(['occurrenceListCounts', key, 'graphId'], fresh)
       }
     }
     return []
   },
+}
+
+function localizeSupportState(tx: TransactionBuilder, ids: ReadonlyMap<string, string>): void {
+  const ext = tx.current.ext
+  if (!ext) return
+  for (const [key, parse] of [
+    [EXPOSED_EXT_KEY, parseExposedEntry],
+    [EXPOSED_PREVIEWS_EXT_KEY, parseExposedPreviewEntry],
+    [NET_VIEWS_EXT_KEY, parseNetViewPosition],
+  ] as const) {
+    const entries = ext[key]
+    if (!Array.isArray(entries)) continue
+    const next: Json[] = []
+    for (const raw of entries) {
+      next.push(raw)
+      if (!isObj(raw)) continue
+      const entry = parse(raw)
+      const graphId = entry && ids.get(entry.graphId)
+      if (graphId) next.push({ ...raw, graphId })
+    }
+    if (next.length !== entries.length) tx.set(['ext', key], next)
+  }
+  let layout = ext[APP_LAYOUT_EXT_KEY]
+  if (layout === undefined) return
+  for (const [id, fresh] of ids) layout = localizeAppLayoutJson(layout, id, fresh) ?? layout
+  if (layout !== ext[APP_LAYOUT_EXT_KEY]) tx.set(['ext', APP_LAYOUT_EXT_KEY], layout)
 }
 
 /** Run once after the complete command, including every member of a batch. */
