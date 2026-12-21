@@ -271,6 +271,7 @@ test('the notice dismisses to a status bar count that brings it back, clears on 
   // Each workflow tab has its own notice and count.
   await expect(count).toHaveCount(0)
   let uploaded = ''
+  await page.route('/api/library?*', (route) => route.fulfill({ json: { records: [], cursor: null } }))
   await page.route('**/api/assets', async (route) => {
     uploaded = route.request().postData() ?? ''
     await route.fulfill({ json: { digest: 'blake3:' + '1'.repeat(64) } })
