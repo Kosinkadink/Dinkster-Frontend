@@ -3931,11 +3931,62 @@ describe("local asset catalog and availability", () => {
       ["digest", digest],
       ["digest", other],
     ]);
-    expect(requests[0]!.init).toEqual({ method: "GET", signal });
+    expect(requests[0]!.init).toEqual({ method: "GET", signal: expect.any(AbortSignal) });
+    expect(requests[0]!.init!.signal).not.toBe(signal);
     expect(await conn.checkAssetAvailability([], { scope: "local" })).toEqual(
       [],
     );
     expect(requests).toHaveLength(1);
+  });
+
+  it("joins only pending reads of the same operation, permission and rendition", async () => {
+    const { conn, requests, reply } = harness();
+    const row = { digest, status: "available" };
+    reply({ assets: [row], locations: [], locationsByDigest: {} });
+    const reader = new AbortController();
+    const local = (signal: AbortSignal) => conn.checkAssetAvailability([digest], { scope: "local", signal });
+    const cancelled = local(reader.signal);
+    const readers = Array.from({ length: 20 }, () => Promise.all([
+      local(new AbortController().signal),
+      conn.fetchAssetLocationDetails(digest),
+      conn.fetchAssetLocationsBatch([digest]),
+      conn.fetchAssetBlob(digest),
+      conn.fetchAssetBlob(digest, undefined, "thumbnail"),
+    ]));
+    reply({ assets: [{ digest, status: "missing" }] });
+    const library = conn.checkAssetAvailability([digest], { scope: "library" });
+    reader.abort();
+    await expect(cancelled).rejects.toMatchObject({ name: "AbortError" });
+    expect(requests[0]!.init?.signal?.aborted).toBe(false);
+    for (const [presence, paths, batch, bytes, thumbnail] of await Promise.all(readers)) {
+      expect(presence).toEqual([row]);
+      expect(paths).toEqual([]);
+      expect(batch.get(digest)).toEqual([]);
+      expect(bytes).toBeInstanceOf(Blob);
+      expect(thumbnail).not.toBe(bytes);
+    }
+    expect(await library).toEqual([{ digest, status: "missing" }]);
+    expect(requests).toHaveLength(6);
+    expect(await local(new AbortController().signal)).toEqual([{ digest, status: "missing" }]);
+    expect(requests).toHaveLength(7);
+  });
+
+  it("abandons the last reader immediately and rejects retired bodies even if transport ignores abort", async () => {
+    const calls: { signal: AbortSignal; finish(response: Response): void }[] = [];
+    const conn = new DinksterConnection({ id: C0, baseUrl: "http://native", clientId: "test",
+      fetchFn: (_, init) => new Promise(resolve => calls.push({ signal: init!.signal!, finish: resolve })),
+    });
+    const controller = new AbortController();
+    const first = conn.fetchAssetBlob(digest, controller.signal);
+    controller.abort();
+    const second = conn.fetchAssetBlob(digest);
+    expect(calls[0]!.signal.aborted).toBe(true);
+    conn.ingest({ type: "library_changed", kinds: ["revoke"] });
+    const third = conn.fetchAssetBlob(digest);
+    expect(calls).toHaveLength(3);
+    for (const [index, call] of calls.entries()) call.finish(new Response(String(index)));
+    await Promise.all([first, second].map(read => expect(read).rejects.toMatchObject({ name: "AbortError" })));
+    expect(await (await third)?.text()).toBe("2");
   });
 
   it("keeps absent, duplicate, foreign and invalid availability replies distinct from missing bytes", async () => {

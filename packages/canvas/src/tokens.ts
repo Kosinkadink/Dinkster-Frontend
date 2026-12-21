@@ -1095,7 +1095,7 @@ export const defaultTokens: DesignTokens = {
   cornerRadius: 6,
   fontFamily: canvasSemanticTokens.type.fontFamily,
   fontMono: canvasSemanticTokens.type.fontMono,
-  fontSize: 12,
+  fontSize: semanticDesignTokens.type.canvas.fontSize,
   titleFontSize: 13,
   widgetRowLook: 'raised-editors',
   memberRemoveCross: true,
@@ -1119,12 +1119,10 @@ export const defaultTokens: DesignTokens = {
   },
   badgeTab: canvasPaintTokens.badge.tab,
   titleOverflow: 'ellipsis',
-  // Comfy-style prompt fields use 14px type with readable 20px leading and
-  // 6px inset. Their 18px label band reduces dead space without changing
-  // the independent 12px/24px compact-row rhythm.
+  // Painted values and their DOM editors share the standard canvas typography.
   multilineText: {
-    fontSize: 14,
-    lineHeight: 20,
+    fontSize: semanticDesignTokens.type.canvas.fontSize,
+    lineHeight: semanticDesignTokens.type.canvas.lineHeight,
     padding: 6,
     textInset: 6,
     labelHeight: 18,
