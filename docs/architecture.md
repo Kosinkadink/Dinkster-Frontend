@@ -279,8 +279,12 @@ nested source state fail explicitly.
 Explicit `copy` mappings retain stored static and family-member literals even
 when the target input has no widget or the replacement changes node type.
 Widget presentation does not determine whether a native input can store a value;
-controller modes still require a controller-capable target widget. TypeChoice
-predicates match the selected variant, while copies move only stored literals
+controller modes still require a controller-capable target widget. Choice and
+TypeChoice branch fields can remain dormant when explicitly copied, retaining stored values,
+controllers, and connections without selecting that branch. Other mappings and
+internal links still require active target inputs. Executable graphs omit dormant
+fields and their seed policies. TypeChoice predicates match the selected variant,
+while copies move only stored literals
 and connections, never the variant name. Generic destinations retain the source
 runtime type with a typed literal; an unrecoverable type refuses replacement
 and leaves the original node unchanged. Saved-workflow execution reports the
