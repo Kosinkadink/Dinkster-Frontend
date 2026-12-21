@@ -76,7 +76,7 @@ test.beforeEach(async ({ page, request }) => {
 
 test('schema default and user switch persist as view state without changing the value', async ({ page }) => {
   const initial = await textRow(page)
-  expect(initial.representationId).toBe('single_line')
+  expect(initial.representationId).toBe('multiline')
 
   await page.mouse.click(initial.x, initial.y, { button: 'right' })
   const representation = page.locator('[data-item-id="core.widget.representation"]')
@@ -84,15 +84,15 @@ test('schema default and user switch persist as view state without changing the 
   await representation.hover()
   const singleLine = page.locator('[data-item-id="core.widget.representation.single_line"]')
   const multiline = page.locator('[data-item-id="core.widget.representation.multiline"]')
-  await expect(multiline).toBeVisible()
-  await expect(singleLine).toHaveAttribute('data-checked', '')
-  await multiline.click()
+  await expect(singleLine).toBeVisible()
+  await expect(multiline).toHaveAttribute('data-checked', '')
+  await singleLine.click()
 
-  await expect.poll(() => textRow(page).then((row) => row.representationId)).toBe('multiline')
-  const multilinePoint = await textRow(page)
-  await page.mouse.click(multilinePoint.x, multilinePoint.y)
-  await expect(page.getByTestId('widget-editor').locator('textarea')).toBeVisible()
-  await expect(page.getByTestId('widget-editor').locator('input')).toHaveCount(0)
+  await expect.poll(() => textRow(page).then((row) => row.representationId)).toBe('single_line')
+  const singlePoint = await textRow(page)
+  await page.mouse.click(singlePoint.x, singlePoint.y)
+  await expect(page.getByTestId('widget-editor').locator('input')).toBeVisible()
+  await expect(page.getByTestId('widget-editor').locator('textarea')).toHaveCount(0)
   await page.keyboard.press('Escape')
   let state = await page.evaluate(() => {
     const tab = window.__dinksterTest!.app.activeTab()!
@@ -102,17 +102,17 @@ test('schema default and user switch persist as view state without changing the 
       views: view.views,
     }
   })
-  expect(state).toEqual({ value: 'canonical text', views: { value: 'multiline' } })
+  expect(state).toEqual({ value: 'canonical text', views: { value: 'single_line' } })
 
   await page.keyboard.press('Control+z')
-  await expect.poll(() => textRow(page).then((row) => row.representationId)).toBe('single_line')
-  const singlePoint = await textRow(page)
-  await page.mouse.click(singlePoint.x, singlePoint.y)
-  await expect(page.getByTestId('widget-editor').locator('input')).toBeVisible()
-  await expect(page.getByTestId('widget-editor').locator('textarea')).toHaveCount(0)
+  await expect.poll(() => textRow(page).then((row) => row.representationId)).toBe('multiline')
+  const multilinePoint = await textRow(page)
+  await page.mouse.click(multilinePoint.x, multilinePoint.y)
+  await expect(page.getByTestId('widget-editor').locator('textarea')).toBeVisible()
+  await expect(page.getByTestId('widget-editor').locator('input')).toHaveCount(0)
   await page.keyboard.press('Escape')
   await page.keyboard.press('Control+y')
-  await expect.poll(() => textRow(page).then((row) => row.representationId)).toBe('multiline')
+  await expect.poll(() => textRow(page).then((row) => row.representationId)).toBe('single_line')
 
   await page.evaluate(async () => {
     const current = structuredClone(window.__dinksterTest!.app.activeTab()!.store.doc)
@@ -121,7 +121,7 @@ test('schema default and user switch persist as view state without changing the 
   await expect.poll(() => page.evaluate(() =>
     window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.id === 'clip')
       ?.layout.rows.find((row) => row.kind === 'widget' && row.inputId === 'value')?.representationId,
-  )).toBe('multiline')
+  )).toBe('single_line')
   state = await page.evaluate(() => {
     const tab = window.__dinksterTest!.app.activeTab()!
     const view = tab.store.doc.view.graphs.g0!.nodes.clip as { views?: Record<string, string> }
@@ -130,7 +130,13 @@ test('schema default and user switch persist as view state without changing the 
       views: view.views,
     }
   })
-  expect(state).toEqual({ value: 'canonical text', views: { value: 'multiline' } })
+  expect(state).toEqual({ value: 'canonical text', views: { value: 'single_line' } })
+
+  const reopened = await textRow(page)
+  await page.mouse.click(reopened.x, reopened.y, { button: 'right' })
+  await representation.hover()
+  await multiline.click()
+  await expect.poll(() => textRow(page).then((row) => row.representationId)).toBe('multiline')
 
   await page.evaluate(() => {
     const app = window.__dinksterTest!.app
