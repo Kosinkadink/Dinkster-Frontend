@@ -562,8 +562,7 @@ test('run outputs distinguish lifecycle, errors, and unavailable owners', async 
       : kind === 'disconnected-owner' ? page.getByRole('list', { name: 'Configured disconnected owner', exact: true }).getByTestId('execution-row')
       : kind === 'removed-owner' ? page.getByRole('list', { name: /removed machine executions/ }).getByTestId('execution-row')
       : page.getByTestId('runs-finished').getByTestId('execution-row').first()
-    // A row shows its outputs once its name is pressed.
-    if (await row.locator('.runs-output-thumbnails').count() === 0) await row.locator('.run-row-name').click()
+    if (await row.locator('.runs-output-thumbnails').count() === 0) await row.locator('.run-row-toggle').click()
     state = row.locator('.runs-output-thumbnails > [data-state]')
   }
   let state = row.locator('.runs-output-thumbnails > [data-state]')
