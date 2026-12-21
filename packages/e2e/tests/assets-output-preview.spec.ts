@@ -247,6 +247,74 @@ test('a chosen finished run shows four thumbnails in one row and pages the remai
   await expect(all).toBeFocused()
 })
 
+test('playback stays centered and bounded across screens and app zoom while its tab fills the workspace', async ({ page }, info) => {
+  const portraits = await page.evaluate(() => {
+    const canvas = document.createElement('canvas')
+    canvas.width = 480; canvas.height = 960
+    const context = canvas.getContext('2d')!
+    context.fillStyle = '#a855f7'; context.fillRect(0, 0, 480, 960)
+    context.strokeStyle = 'white'; context.lineWidth = 12; context.strokeRect(6, 6, 468, 948)
+    return canvas.toDataURL('image/png').split(',')[1]!
+  })
+  await page.route(`**/api/assets/*${'b'.repeat(64)}*`, (route) => route.fulfill({ contentType: 'image/png', body: Buffer.from(portraits, 'base64') }))
+  for (const [width, height, zoom] of [[1440, 900, 1], [2560, 1440, 1], [390, 844, 1], [1366, 768, 1.25], [1366, 768, 1.5], [1366, 768, 2]] as const) {
+    await page.setViewportSize({ width, height })
+    await page.evaluate((zoom) => { document.documentElement.style.zoom = String(zoom) }, zoom)
+    await page.locator('.output-thumbnail').first().click()
+    const viewer = page.getByTestId('output-viewer')
+    await expect(viewer).toBeVisible()
+    const box = (await viewer.boundingBox())!
+    expect(box.x).toBeGreaterThanOrEqual(15)
+    expect(box.y).toBeGreaterThanOrEqual(15)
+    expect(box.x * 2 + box.width).toBeCloseTo(width, 0)
+    expect(box.y * 2 + box.height).toBeCloseTo(height, 0)
+    if (width > 700) {
+      expect(box.width).toBeLessThanOrEqual(Math.min(1100 * zoom, width * 0.8) + 2)
+      expect(box.height).toBeLessThanOrEqual(Math.min(760 * zoom, height * 0.8) + 2)
+    }
+    const strip = viewer.getByRole('list', { name: 'Results' })
+    for (const item of [0, 1]) {
+      await strip.getByRole('button').nth(item).click()
+      const image = viewer.getByTestId('output-viewer-image').locator('img')
+      await expect(image).toBeVisible()
+      expect(await image.evaluate((image: HTMLImageElement) => {
+        const stage = image.closest('.viewer-stage')!.getBoundingClientRect()
+        const box = image.getBoundingClientRect()
+        return image.naturalWidth > 0 && box.left >= stage.left && box.top >= stage.top && box.right <= stage.right && box.bottom <= stage.bottom
+      })).toBe(true)
+      await expect(strip.getByRole('button').nth(item)).toBeInViewport({ ratio: 1 })
+      await page.screenshot({ path: info.outputPath(`bounded-${width}-${zoom}-${item === 0 ? 'landscape' : 'portrait'}.png`) })
+    }
+    await viewer.getByRole('button', { name: 'Details', exact: true }).click()
+    await expect(viewer.locator('.viewer-details')).toBeInViewport({ ratio: 1 })
+    await page.screenshot({ path: info.outputPath(`details-${width}-${zoom}.png`) })
+    await viewer.getByRole('button', { name: 'Details', exact: true }).click()
+    await viewer.getByRole('button', { name: 'Compare', exact: true }).click()
+    await strip.getByRole('button').first().click()
+    await expect(viewer.getByRole('slider', { name: 'Split line' })).toBeVisible()
+    await viewer.getByRole('button', { name: 'Side by side', exact: true }).click()
+    await expect(viewer.locator('.viewer-side img')).toHaveCount(2)
+    expect(await viewer.evaluate((element) => {
+      const title = element.querySelector('.viewer-title')!.getBoundingClientRect()
+      const actions = element.querySelector('.viewer-actions')!.getBoundingClientRect()
+      return title.right <= actions.left || title.bottom <= actions.top
+    })).toBe(true)
+    for (const image of await strip.locator('img').all()) await expect(image).toBeInViewport({ ratio: 1 })
+    expect(await viewer.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true)
+    await page.screenshot({ path: info.outputPath(`comparison-${width}-${zoom}.png`) })
+    await page.keyboard.press('Escape')
+  }
+  await page.evaluate(() => { document.documentElement.style.zoom = '' })
+  await page.setViewportSize({ width: 1920, height: 1080 })
+  await page.locator('.output-thumbnail').first().click()
+  await page.getByTestId('output-viewer').getByRole('button', { name: 'Open as tab', exact: true }).click()
+  await expect(page.getByTestId('output-viewer')).toHaveCount(0)
+  const tabViewer = page.getByTestId('viewer')
+  await expect(tabViewer).toBeVisible()
+  expect((await tabViewer.boundingBox())!.width).toBeGreaterThan(1100)
+  await page.screenshot({ path: info.outputPath('full-workspace-tab.png') })
+})
+
 test('rail viewer and canvas paging remain ordered, accessible, ephemeral, and responsive', async ({ page }) => {
   await expect.poll(() => page.evaluate(() =>
     typeof window.__dinksterTest!.app.activeTab()!.store.doc.view.graphs['g0']?.nodes['save']?.previewHeight,
@@ -305,7 +373,7 @@ test('rail viewer and canvas paging remain ordered, accessible, ephemeral, and r
   })).toBe(true)
   await page.screenshot({ path: `${proofDir}/04c-viewer-css-zoom-200.png`, animations: 'disabled' })
   await page.getByTestId('output-viewer').getByRole('button', { name: 'Details' }).click()
-  await page.locator('.viewer-details').evaluate((element) => { element.scrollTop = element.scrollHeight })
+  await page.locator('.viewer-details').getByText('PNG image', { exact: true }).scrollIntoViewIfNeeded()
   await expect(page.locator('.viewer-details').getByText('PNG image', { exact: true })).toBeInViewport()
   await page.screenshot({ path: `${proofDir}/04c2-viewer-css-zoom-200-tail.png`, animations: 'disabled' })
   await page.keyboard.press('Escape')
