@@ -22,9 +22,13 @@ export interface TemplatesRequest {
 export class CatalogRoutes implements RouteMethods<'catalog'> {
   constructor(private readonly transport: RouteTransport) {}
 
-  blueprint(packId: string, blueprintId: string): Promise<Response> {
+  blueprint(packId: string, blueprintId: string, digest?: string): Promise<Response> {
     return callRoute(this.transport, 'catalog', 'blueprint', {
       params: { packId, blueprintId },
+      // Separate pack revisions and revalidate on cache misses in the app:
+      // an engine mid-upgrade can still return old bytes for a new digest.
+      ...(digest === undefined ? {} : { query: { digest } }),
+      cache: 'no-cache',
       ignoreFailure: true,
     })
   }

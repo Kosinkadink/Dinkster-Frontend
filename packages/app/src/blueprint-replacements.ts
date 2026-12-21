@@ -1,6 +1,6 @@
 import { boundaryItems, inputsOf, materializeBlueprint, outputsOf,
   type CommandInvocation, type Diagnostic, type Json, type PackBlueprintDescriptor, type WorkflowDocument } from '@dinkster/core'
-import type { DinksterConnection, SchemaRegistry } from '@dinkster/client'
+import type { BlueprintFailure, DinksterConnection, SchemaRegistry } from '@dinkster/client'
 import { BlueprintBodyCache, blueprintFailureDiagnostic } from './blueprints.js'
 
 export function blueprintReplacements(registry: SchemaRegistry) {
@@ -30,7 +30,8 @@ export async function planBlueprintReplacements(document: WorkflowDocument, regi
       const rule = rules.get(node.type)
       if (!rule || node.virtual || (onlyNodes && !onlyNodes.has(JSON.stringify([graph.id, node.id])))) continue
       const { descriptor, packId } = rule
-      const body = await bodies.load(connection, packId, descriptor.id, descriptor.digest)
+      let cause: BlueprintFailure | undefined
+      const body = await bodies.load(connection, packId, descriptor.id, descriptor.digest, reason => { cause = reason })
       const copy = body && materializeBlueprint({ ...document, graphs }, body)
       const boundary = body?.graphs[body.root]?.boundary
       const schema = registry.schemas.get(node.type)!
@@ -39,7 +40,7 @@ export async function planBlueprintReplacements(document: WorkflowDocument, regi
         return ids.size === ports.length && ports.every(port => ids.has(port.id))
       }
       if (!copy?.ok || !matches('inputs', inputsOf(schema)) || !matches('outputs', outputsOf(schema))) {
-        diagnostics.push(blueprintFailureDiagnostic(body ? 'materialize-failed' : 'no-body', descriptor.name, packId)!)
+        diagnostics.push(blueprintFailureDiagnostic(body ? 'materialize-failed' : 'no-body', descriptor.name, packId, cause)!)
         continue
       }
       Object.assign(graphs, copy.graphs)

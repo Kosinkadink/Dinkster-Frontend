@@ -399,9 +399,12 @@ import {
   listHistoryApi,
   listLibraryApi,
   patchLibraryRecordApi,
+  type BlueprintFailure,
   type LibraryRecordPatch,
   type DinksterLibraryContext,
 } from "./dinkster-library-api.js";
+
+export type { BlueprintFailure };
 
 export class DinksterConnection {
   readonly id: ConnectionId;
@@ -3382,12 +3385,14 @@ export class DinksterConnection {
     packId: string,
     blueprintId: string,
     expectedDigest?: string,
+    onFailure?: (cause: BlueprintFailure) => void,
   ): Promise<WorkflowDocument | undefined> {
     return fetchBlueprintBodyApi(
       this.libraryContext(),
       packId,
       blueprintId,
       expectedDigest,
+      onFailure,
     );
   }
 

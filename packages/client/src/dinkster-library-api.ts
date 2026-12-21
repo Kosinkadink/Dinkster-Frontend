@@ -51,25 +51,42 @@ export async function listLibraryApi(
   };
 }
 
+export type BlueprintFailure = number | "digest" | "json" | "document" | "transport";
+
 export async function fetchBlueprintBodyApi(
   ctx: DinksterLibraryContext,
   packId: string,
   blueprintId: string,
   expectedDigest?: string,
+  onFailure?: (cause: BlueprintFailure) => void,
 ): Promise<WorkflowDocument | undefined> {
-  const res = await new CatalogRoutes(ctx).blueprint(packId, blueprintId);
-  if (!res.ok) return undefined;
-  try {
-    const text = await res.text();
-    if (
-      expectedDigest !== undefined &&
-      `sha256:${sha256Hex(new TextEncoder().encode(text))}` !== expectedDigest
-    )
-      return undefined;
-    return loadDocument(JSON.parse(text) as unknown).document;
-  } catch {
+  const res = await new CatalogRoutes(ctx).blueprint(
+    packId,
+    blueprintId,
+    expectedDigest,
+  );
+  if (!res.ok) {
+    onFailure?.(res.status);
     return undefined;
   }
+  const text = await res.text();
+  if (
+    expectedDigest !== undefined &&
+    `sha256:${sha256Hex(new TextEncoder().encode(text))}` !== expectedDigest
+  ) {
+    onFailure?.("digest");
+    return undefined;
+  }
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    onFailure?.("json");
+    return undefined;
+  }
+  const { document } = loadDocument(raw);
+  if (!document) onFailure?.("document");
+  return document;
 }
 
 export async function fetchTemplateBodyApi(
