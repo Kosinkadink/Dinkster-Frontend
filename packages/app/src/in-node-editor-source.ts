@@ -16,6 +16,7 @@ import { liveExactnessFor } from "./companion-display.js";
 import { editableRegions } from "./edited-regions.js";
 import type { MediaPictureSource } from "./InNodeMediaSpaces.js";
 import { coversVideoTimeline, videoTiming, type VideoInspection } from "./video-preview.js";
+import { sameExecutionDocument } from "./workflow-view-worker.js";
 
 /** An editor's input on one node, in the occurrence of its graph the node is drawn in. */
 export type EditorInputAddress = OccurrencePlace & {
@@ -75,10 +76,10 @@ export function producerValue(
   )
     return undefined;
   const values = backend.connection.values();
-  const revision = tab.store.revision;
+  const document = tab.store.doc;
   const current = () =>
     signal?.aborted !== true &&
-    tab.store.revision === revision &&
+    sameExecutionDocument(tab.store.doc, document) &&
     app.backendForTab(tab).connection === backend.connection &&
     backend.connection.values() === values &&
     app.executionForTab(tab)?.key === execution.key &&

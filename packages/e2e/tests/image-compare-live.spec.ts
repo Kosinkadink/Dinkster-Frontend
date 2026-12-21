@@ -454,6 +454,56 @@ for (const kind of ['images', 'masks', 'overlay', 'videos', 'reference', 'audio'
           })
         await expect.poll(colors).toEqual([[255, 0, 0], kind === 'videos' ? [0, 255, 0] : [237, 170, 66]])
         await capture('time')
+        if (kind === 'videos') {
+          await choose('View', 'Side by side')
+          const requests: string[] = []
+          const requested = (request: import('@playwright/test').Request) => {
+            if (/\/api\/(values|assets)\b/.test(request.url())) requests.push(request.url())
+          }
+          page.on('request', requested)
+          for (const resize of ['node', 'picture']) {
+            const observed = await page.evaluateHandle(() => {
+              const frames: number[][][] = []
+              let stopped = false
+              const sample = () => {
+                if (stopped) return
+                const canvas = document.querySelector<HTMLCanvasElement>('canvas.node-image-compare')!
+                frames.push([0.25, 0.75].map(x => [...canvas.getContext('2d')!
+                  .getImageData(canvas.width * x, canvas.height / 2, 1, 1).data]))
+                requestAnimationFrame(sample)
+              }
+              requestAnimationFrame(sample)
+              return { frames, stop: () => { stopped = true } }
+            })
+            const start = resize === 'picture'
+              ? await editor.getByRole('separator').boundingBox()
+              : await page.evaluate(() => {
+                const renderer = window.__dinksterTest!.renderer!
+                const node = renderer.getScene().nodes.find(node => node.id === 'compare')!
+                const viewport = renderer.getViewport()
+                const rect = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
+                return { x: rect.left + (node.x + node.layout.width) * viewport.scale + viewport.x - 2,
+                  y: rect.top + (node.y + node.layout.height) * viewport.scale + viewport.y - 2, width: 0, height: 0 }
+              })
+            await page.mouse.move(start!.x + start!.width / 2, start!.y + start!.height / 2)
+            await page.mouse.down()
+            await page.mouse.move(start!.x + start!.width / 2 + (resize === 'node' ? 80 : 0),
+              start!.y + start!.height / 2 + 30, { steps: 4 })
+            await page.mouse.up()
+            await page.evaluate(async () => {
+              await window.__dinksterTest!.app.settleWorkflow(window.__dinksterTest!.app.activeTab()!)
+              for (let frame = 0; frame < 12; frame++) await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+            })
+            const frames = await observed.evaluate(({ frames, stop }) => { stop(); return frames })
+            await observed.dispose()
+            expect(frames.length).toBeGreaterThan(0)
+            expect(frames.every(frame => JSON.stringify(frame) === JSON.stringify([[255, 0, 0, 255], [0, 255, 0, 255]]))).toBe(true)
+            await expect(editor.getByRole('button', { name: /^Time/ })).toContainText('0.53')
+            await capture(`side-by-side-${resize}-resize`)
+          }
+          page.off('request', requested)
+          expect(requests).toEqual([])
+        }
         // Moving the node changes the document revision, not the incoming videos.
         await page.evaluate(async () => {
           const app = window.__dinksterTest!.app
