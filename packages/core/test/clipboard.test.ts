@@ -223,7 +223,13 @@ describe('Dinkster clipboard', () => {
       expect(mixedStore.dispatch(mixedPlan.invocation).ok).toBe(true)
       const inserted = mixedPlan.nodeIds.map((id) => mixedStore.doc.graphs.g0!.nodes[id]!)
       expect(inserted.find((node) => node.type === 'Pass')!.values.count).toBe(3)
-      const shells = inserted.filter((node) => node.type === '#outer')
+      const shells = inserted.filter((node) => node.type.startsWith('#'))
+      for (const shell of shells) {
+        const outer = mixedStore.doc.graphs[shell.type.slice(1)]!
+        expect(outer.name).toBe('Outer')
+        expect(mixedStore.doc.graphs[outer.nodes.nested!.type.slice(1)]!.name).toBe('Inner')
+        expect(shell.type).toBe(shells[0]!.type)
+      }
       expect(shells.map((node) => occurrenceDynamicView(mixedStore.doc, () => undefined, [node.id, 'nested']).values.get('pass')?.count))
         .toEqual(rootNodes.filter((id) => id !== 'plain').map((id) => id === 'instance' ? 3 : 0))
       if (rootNodes.includes('plain')) expect(inserted.find((node) => node.type === 'Plain')!.values.seed).toBe(17)
@@ -239,6 +245,7 @@ describe('Dinkster clipboard', () => {
     const plan = planClipboardPaste(source, 'outer', subtree, undefined, undefined, false, undefined, ['second'])!
     const store = new DocumentStore(source, coreCommandRegistry())
     expect(store.dispatch(plan.invocation).ok).toBe(true)
+    expect(store.doc.graphs.outer!.nodes[plan.nodeIds[0]!]!.type).toBe('#inner')
     expect(occurrenceDynamicView(store.doc, () => undefined, ['second', plan.nodeIds[0]!]).values.get('pass')?.count).toBe(3)
     const first = envelope.occurrenceListCounts![0]
     for (const raw of [
