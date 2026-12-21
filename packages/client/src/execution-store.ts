@@ -126,6 +126,8 @@ export interface ExecutionState {
   /** Present when this client compiled + submitted it; foreign runs have none. */
   readonly artifact?: CompileArtifact
   readonly status: ExecutionStatus
+  /** A revalidated historical projection, not a new terminal event. */
+  readonly restored?: true
   /** runtime node id -> latest progress. */
   readonly nodes: Readonly<Record<string, NodeProgress>>
   /** Round completion times observed on the live stream, keyed by iteration path. */
@@ -525,6 +527,7 @@ export class ExecutionStore {
       key,
       artifact: state.artifact,
       status: 'completed',
+      restored: true,
       nodes: state.nodes,
       blockedNodes: {},
       expandedNodes: {},

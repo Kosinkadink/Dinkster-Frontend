@@ -3,7 +3,7 @@ import { createEffect, createMemo, createSignal, onCleanup } from 'solid-js'
 import { imageScope, inputImage } from './input-image.js'
 import { useSignal } from './solid-adapter.js'
 import type { PreviewData } from '@dinkster/client'
-import { occurrencesForView, occurrenceWalker, parseTypedLiteralWire, type OccurrencePlace, type WidgetParts } from '@dinkster/core'
+import { occurrencesForView, occurrenceWalker, parseTypedLiteralWire, type OccurrencePlace, type WidgetParts, type WorkflowDocument } from '@dinkster/core'
 import { applyMediaEdits, editedMediaUrl, mediaBeforeRun, type MediaBeforeRun, type MediaEdit } from './media-before-run.js'
 import { fileVideoInspection } from './video-preview.js'
 import { viewInstancePath, type AppState, type Tab } from './app-state.js'
@@ -12,6 +12,7 @@ import { editorInputSource, editorVideoInspection, openEditorPicture, type Edito
 import { audioPreview } from './audio-preview.js'
 import type { MediaPictureSource } from './InNodeMediaSpaces.js'
 import { decodeRgbImage } from './rgb-image.js'
+import { sameExecutionDocument } from './workflow-view-worker.js'
 
 export const IMAGE_COMPARE_SIDES = ['image_a', 'image_b'] as const
 export type ImageCompareSide = typeof IMAGE_COMPARE_SIDES[number]
@@ -49,13 +50,20 @@ async function fileVideo(app: AppState, tab: Tab, file: MediaBeforeRun, signal: 
   return { src, video: true, media, duration, count, sourceFps: media.fps, inspection }
 }
 
-/** Keep each visible input until its own source changes. A pending read still
- * belongs to its document revision, even when the edit was on the other side. */
+/** Keep each visible input until its source changes. Layout edits neither
+ * replace a loaded picture nor invalidate a pending read of the same content. */
 export function createImageCompareFrames(app: AppState, target: () => {
   tab: Tab; at: EditorInputAddress; parts: WidgetParts | undefined; fromInputs: boolean
 } | undefined) {
   const [frames, setFrames] = createSignal<Readonly<Record<ImageCompareSide, readonly CompareFrame[]>>>({ image_a: [], image_b: [] })
   const address = createMemo(target)
+  const content = createMemo((previous: { tab: Tab; document: WorkflowDocument; revision: number } | undefined) => {
+    const tab = address()?.tab
+    if (!tab) return
+    const document = tab.store.doc
+    return previous?.tab === tab && sameExecutionDocument(previous.document, document)
+      ? previous : { tab, document, revision: tab.store.revision }
+  })
   const connection = createMemo(() => {
     const context = address()
     return context && app.backendForTab(context.tab).connection
@@ -81,16 +89,17 @@ export function createImageCompareFrames(app: AppState, target: () => {
       const inputId = context?.fromInputs ? context.parts?.reads[side] ?? context.parts?.writes[side] : undefined
       const at = context && inputId !== undefined ? { ...context.at, inputId } : undefined
       const tab = context?.tab
+      const revision = content()?.revision
       const execution = tab && !covered ? app.executionForTab(tab) : undefined
       const fallback = tab && at && !covered ? representedInput(app, tab, at) : undefined
       const source = tab && at && execution?.status === 'completed'
         ? editorInputSource(app, tab, at, undefined, () => app.compilePreviews.previewComparisonCompile(tab)) : undefined
       const inputKey = tab && at && JSON.stringify([tab.id, tab.store.doc.lineage, viewInstancePath(tab),
-        at.graphId, at.instancePath, at.nodeId, inputId, imageScope(connection()!), fallback ?? tab.store.revision])
+        at.graphId, at.instancePath, at.nodeId, inputId, imageScope(connection()!), fallback ?? revision])
       if (fileVideoKey !== undefined && inputKey === fileVideoKey) return
       const key = source?.kind === 'producer' && tab
-        ? JSON.stringify([inputKey, execution?.key, source.query, tab.store.revision]) : inputKey
-      if (previous === key && (pendingRevision === undefined || pendingRevision === tab?.store.revision)) return
+        ? JSON.stringify([inputKey, execution?.key, source.query, revision]) : inputKey
+      if (previous === key && (pendingRevision === undefined || pendingRevision === revision)) return
       // An exact stream already supplies this side. Never read underneath it.
       if (covered && previous === undefined) return
       previous = covered ? undefined : key
@@ -102,7 +111,7 @@ export function createImageCompareFrames(app: AppState, target: () => {
       if (!tab || !at || covered) return
       controller = new AbortController()
       const { signal } = controller
-      pendingRevision = tab.store.revision
+      pendingRevision = revision
       void readImageCompareInput(app, tab, at, signal, fallback).then(value => {
         if (signal.aborted) return
         pendingRevision = undefined
@@ -170,13 +179,13 @@ export async function readImageCompareInput(app: AppState, tab: Tab, at: EditorI
   const { asset, edits } = file
   const input = inputImage(app, tab, asset.digest)
   if (!asset.mediaType.startsWith('image/') || !input) return []
-  const revision = tab.store.revision
+  const document = tab.store.doc
   const bytes = await input.load(signal).catch(() => undefined)
-  if (signal.aborted || tab.store.revision !== revision || !input.current() || !bytes || bytes.size > 64 * 1024 * 1024) return []
+  if (signal.aborted || !sameExecutionDocument(tab.store.doc, document) || !input.current() || !bytes || bytes.size > 64 * 1024 * 1024) return []
   const payload = bytes.slice(0, bytes.size, asset.mediaType)
   if (file.rendition !== 'decoded-image-rgb') return [{ channel: at.inputId, payload, timestamp: 0, edits }]
   const image = await decodeRgbImage(payload, signal)
-  if (!image || signal.aborted || tab.store.revision !== revision || !input.current()) return []
+  if (!image || signal.aborted || !sameExecutionDocument(tab.store.doc, document) || !input.current()) return []
   return [{ channel: at.inputId, payload: { image }, timestamp: 0, edits }]
 }
 
