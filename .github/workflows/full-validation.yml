@@ -244,6 +244,7 @@ jobs:
           # Match the software Vulkan driver available on CPU-only runners.
           VK_DRIVER_FILES: /usr/share/vulkan/icd.d/lvp_icd.json
           PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ github.workspace }}/.ci/browser-results.json
+          DINKSTER_E2E_PROTOCOL_DIAGNOSTICS: "1"
           DINKSTER_E2E_DINKSTER_ROOT: ${{ github.workspace }}/.ci/Dinkster
           DINKSTER_E2E_PORT: "15410"
           DINKSTER_E2E_NATIVE_PORT: "15412"
