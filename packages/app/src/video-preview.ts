@@ -781,9 +781,10 @@ const positive = (value: unknown): number | undefined =>
 
 /** Keep a still for canvas and picker; resolving the original can consume the entire file. */
 export async function originalVideoPreview(url: string, mime: string, facts: Parameters<typeof fileVideoInspection>[0],
-  fetchFn?: FetchLike, signal = new AbortController().signal): Promise<VideoNodePreview & { image?: ImageBitmap }> {
+  fetchFn?: FetchLike, signal = new AbortController().signal,
+  poster?: (signal: AbortSignal) => Promise<Blob>): Promise<VideoNodePreview & { image?: ImageBitmap }> {
   signal.throwIfAborted()
-  const videoSource = { ...fileVideoSource(url, mime, fetchFn), deferred: true }
+  const videoSource = { ...fileVideoSource(url, mime, fetchFn), ...(poster && { poster }), deferred: true }
   const videoInspection = fileVideoInspection(facts, { url: assetRenditionUrl(url, 'video'), ...(fetchFn && { fetch: fetchFn }) })!
   let image: ImageBitmap | undefined
   try {

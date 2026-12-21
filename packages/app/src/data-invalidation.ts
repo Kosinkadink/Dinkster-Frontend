@@ -10,6 +10,7 @@ import {
   type DinksterConnection,
 } from "@dinkster/client";
 import { createSignal, defaultResourceStore, type ReadonlySignal, type Signal } from "@dinkster/core";
+import { previewTrace } from "./preview-trace.js";
 import {
   invalidatePageReads,
   invalidateStoreKeys,
@@ -274,6 +275,7 @@ export function dataRevision(
 
 /** Make old every held answer the table says this event reaches. */
 function applyDataEvent(target: StoreTarget | string, event: DataEvent): void {
+  previewTrace("invalidate", event);
   const owner = dataStoreOwner(target);
   const progress = event === "mounts-progress";
   if (progress) refreshMountProgress(owner);
@@ -678,6 +680,7 @@ export function watchData(
 
 /** Principal change: evicts held answers and ETags so data never crosses principal boundaries. */
 export function evictOnPrincipalChanged(connection: DinksterConnection): void {
+  previewTrace("invalidate", "principal");
   resetMountProgress(dataStoreOwner(connection));
   invalidateStoreKeys(dataStoreOwner(connection), undefined, {
     dropValues: true,
@@ -887,6 +890,7 @@ export function attachConnectionInvalidation(
     invalidateOnMountsChanged(connection, progressOnly === true);
   });
   const stopMountWrites = connection.onMountWriteInvalidated(() => {
+    previewTrace("invalidate", "mount-settings");
     invalidateStoreDomains(
       connection,
       ["mounts", "mount-locations", "model-settings"],

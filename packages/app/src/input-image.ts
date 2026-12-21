@@ -8,12 +8,13 @@ interface Read {
 }
 
 const pending = new WeakMap<Tab, Map<string, Read>>()
-const ids = new WeakMap<DinksterConnection, number>()
+const ids = new WeakMap<object, number>()
 let nextId = 0
 
 export function imageScope(connection: DinksterConnection): string {
-  if (!ids.has(connection)) ids.set(connection, ++nextId)
-  return `${ids.get(connection)}:${connection.principalGeneration.get()}`
+  const lifetime = connection.assetLifetime ?? connection
+  if (!ids.has(lifetime)) ids.set(lifetime, ++nextId)
+  return `${ids.get(lifetime)}:${connection.principalGeneration.get()}`
 }
 
 /** A connection owns one project. Only concurrent consumers of this revision
@@ -63,5 +64,12 @@ export function inputImage(app: AppState, tab: Tab | undefined, digest: string) 
       })
     }
   }
-  return { scope, current, load }
+  const thumbnail = async (signal: AbortSignal) => {
+    if (!current()) throw new DOMException('Obsolete thumbnail', 'AbortError')
+    const blob = await connection.fetchAssetBlob(digest, signal, 'thumbnail')
+    if (!current()) throw new DOMException('Obsolete thumbnail', 'AbortError')
+    if (!blob) throw new RequestFailure('GET', connection.assetUrl(digest), 404)
+    return blob
+  }
+  return { scope, current, load, thumbnail }
 }

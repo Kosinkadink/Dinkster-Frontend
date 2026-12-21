@@ -473,6 +473,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
       await backend.fileFacts.ensure(digest)
       return backend.fileFacts.displayRead(digest)
     },
+    executionConnection: (ref) => props.app.executionConnection(ref),
     assetUrlForExecution: (ref, digest) => props.app.assetUrlForExecution(ref, digest),
     assetUrlForInput: (digest) => {
       const tab = activeTab()
