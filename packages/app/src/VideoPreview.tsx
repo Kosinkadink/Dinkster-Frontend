@@ -99,7 +99,9 @@ export function VideoPreview(props: {
   const [duration, setDuration] = createSignal(0)
   const [playing, setPlaying] = createSignal(false)
   const edited = () => (props.media as VideoNodePreview).videoSource?.edited === true
+  // A decoded poster already paints paused saved output; resolve video for Play or seeking.
   const onDemand = () => edited() || (props.media as VideoNodePreview).videoSource?.deferred === true
+    || ((props.media as VideoNodePreview).videoSource !== undefined && props.media.image !== undefined)
   const [buffering, setBuffering] = createSignal(false)
   const [inspecting, setInspecting] = createSignal(false)
   const [display, setDisplay] = createSignal<number>()
@@ -479,6 +481,10 @@ export function VideoPreview(props: {
       if (video && !edited()) video.currentTime = Number.isFinite(video.duration) ? Math.min(time, video.duration) : time
       const fps = localFps()
       if (fps !== undefined) setShownFrame(frameAt(time, fps))
+      if (!edited() && !video && onDemand()) {
+        setBuffering(true)
+        if (!sourceRequest) loadVideo()
+      }
     }
     const source = inspection()
     if (!source?.canSelectFrame) {
