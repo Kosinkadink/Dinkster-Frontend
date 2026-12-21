@@ -273,15 +273,19 @@ test('canvas: executed image survives an input change and the next run before it
   await page.screenshot({ path: testInfo.outputPath('after-input-edit.png') })
 
   await startWholeB(page)
-  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getNodePreviews()['widgets']?.dimmed)).toBe(true)
+  await expect.poll(() => page.evaluate(() => {
+    const renderer = window.__dinksterTest!.renderer!
+    const node = renderer.getScene().nodes.find((node) => node.id === 'widgets')!
+    const preview = node.layout.preview!
+    const viewport = renderer.getViewport()
+    const canvas = document.querySelector<HTMLCanvasElement>('[data-testid="graph-canvas"]')!
+    const ratio = canvas.width / canvas.clientWidth
+    return [...canvas.getContext('2d')!.getImageData(
+      Math.round(((node.x + preview.x + preview.width / 2) * viewport.scale + viewport.x) * ratio),
+      Math.round(((node.y + preview.y + preview.height / 2) * viewport.scale + viewport.y) * ratio), 1, 1,
+    ).data]
+  }), { message: 'the retained picture should paint at full brightness while its replacement is pending' }).toEqual([15, 118, 110, 255])
   await page.screenshot({ path: testInfo.outputPath('next-run-in-flight.png') })
-  expect(await page.evaluate(() => {
-    const preview = window.__dinksterTest!.renderer!.getNodePreviews()['widgets']
-    const canvas = new OffscreenCanvas(1, 1)
-    const context = canvas.getContext('2d')!
-    if (preview?.image !== undefined) context.drawImage(preview.image, 0, 0, 1, 1)
-    return [...context.getImageData(0, 0, 1, 1).data]
-  }), 'the completed teal picture should remain visible while its replacement is pending').toEqual([15, 118, 110, 255])
 })
 
 test('history: entry admitted from mid-run chatter is labeled unconfirmed', async ({ page }) => {
