@@ -2436,12 +2436,14 @@ export function parseDinksterSchema(nodeType: string, wire: DinksterWireSchema, 
         const preset = wireObject(item, 'presets')
         if (typeof preset['from'] !== 'string' || !preset['from'] ||
           typeof preset['name'] !== 'string' || !preset['name'] ||
+          (preset['searchable'] !== undefined && typeof preset['searchable'] !== 'boolean') ||
           (preset['category'] !== undefined && typeof preset['category'] !== 'string') ||
           (preset['searchTerms'] !== undefined && (!Array.isArray(preset['searchTerms']) ||
             !preset['searchTerms'].every((term: unknown) => typeof term === 'string' && term.length > 0)))) {
           throw new Error('preset requires from, name and optional category and searchTerms')
         }
         presets.push({ from: preset['from'], name: preset['name'],
+          ...(preset['searchable'] === false ? { searchable: false } : {}),
           ...(typeof preset['category'] === 'string' ? { category: preset['category'] } : {}),
           ...(Array.isArray(preset['searchTerms']) ? { searchTerms: preset['searchTerms'] as string[] } : {}),
         })

@@ -140,13 +140,17 @@ test('model defaults fill untouched fields once and preserve a searched preset',
         { family: 'Flux', input: 'model', sourceTypes: ['Flux'], filenames: [], defaults: { steps: 20, cfg: 1 } },
         { family: 'SD3', input: 'model', sourceTypes: ['SD3'], filenames: [], defaults: { steps: 28, cfg: 4.5 } },
       ],
-      presets: [{ from: 'QuickSample', name: 'Quick sample' }],
+      presets: [{ from: 'QuickSample', name: 'Quick sample' }, { from: 'FineSample', name: 'Fine sample', searchable: false }],
       replacements: [{ from: 'QuickSample', preset: { name: 'Quick sample' }, sourceBody: [],
-        cases: [{ to: 'ProfileSampler', inputs: { steps: { kind: 'constant', value: 20 } } }] }],
+        cases: [{ to: 'ProfileSampler', inputs: { steps: { kind: 'constant', value: 20 } } }] },
+      { from: 'FineSample', preset: { name: 'Fine sample', searchable: false }, sourceBody: [],
+        cases: [{ to: 'ProfileSampler', inputs: { cfg: { kind: 'constant', value: 3 } } }] }],
     }, ...['Flux', 'SD3'].map(type => ({ ...base, type, displayName: type,
       body: [{ kind: 'output' as const, id: 'model', type: model }] }))])
   })
   await openPalette(page)
+  await page.getByTestId('palette-search').fill('Fine sample')
+  await expect(page.locator('[data-key="entry:preset:ProfileSampler/FineSample"]')).toHaveCount(0)
   await page.getByTestId('palette-search').fill('Quick sample')
   await expect(page.locator('[data-key="entry:preset:ProfileSampler/QuickSample"]')).toBeVisible()
   await page.getByTestId('palette-search').press('Enter')
@@ -171,19 +175,41 @@ test('model defaults fill untouched fields once and preserve a searched preset',
   await connect('SD3')
   await expect.poll(values).toEqual({ steps: 20, cfg: 4.5 })
   await connect('Flux')
-  const dialog = page.getByTestId('model-profile-offer')
-  await expect(dialog).toContainText('Use Flux defaults?')
+  const offer = page.getByTestId('model-profile-offer')
+  const toggle = offer.getByRole('button', { name: 'Flux defaults' })
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
   await settleWorkflow(page)
-  await capture(page, 'profile-offer')
-  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  await capture(page, 'profile-label')
+  await offer.getByRole('button', { name: 'Close' }).click()
+  await expect(offer).toBeHidden()
   expect(await values()).toEqual({ steps: 20, cfg: 4.5 })
   await connect('SD3')
   await connect('Flux')
-  await dialog.getByRole('button', { name: 'Use defaults' }).click()
+  await toggle.click()
+  await expect(offer).toContainText('cfg')
+  await capture(page, 'profile-offer')
+  await offer.getByRole('button', { name: 'Use defaults' }).click()
   await expect.poll(values).toEqual({ steps: 20, cfg: 1 })
-  await expect(dialog).toBeHidden()
+  await expect(offer).toBeHidden()
   await settleWorkflow(page)
   await capture(page, 'profile-settled')
+  const point = await page.evaluate(() => {
+    const renderer = window.__dinksterTest!.renderer!
+    const node = renderer.getScene().nodes.find(item => item.node.type === 'ProfileSampler')!
+    const view = renderer.getViewport()
+    return { x: view.x + (node.x + 30) * view.scale, y: view.y + (node.y + 12) * view.scale }
+  })
+  await page.getByTestId('graph-canvas').click({ position: point, button: 'right' })
+  await page.locator('[data-item-id="core.node.presets"]').hover()
+  const fine = page.locator('[data-item-id="core.node.preset.FineSample"]')
+  await expect(fine).toBeVisible()
+  await capture(page, 'profile-menu')
+  await fine.click()
+  await expect.poll(values).toEqual({ steps: 20, cfg: 3 })
+  await connect('SD3')
+  await expect(offer).toBeHidden()
+  expect(await values()).toEqual({ steps: 20, cfg: 3 })
 })
 
 test('previews and places a preset as one configured operation', async ({ page }) => {

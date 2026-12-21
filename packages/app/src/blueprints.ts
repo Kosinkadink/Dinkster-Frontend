@@ -195,7 +195,8 @@ export const insertBlueprintIntoTab = async (p: {
   const values = schema ? (initialValuesOf(schema) as Record<string, Json>) : {}
   const replaced = p.packBlueprint?.descriptor.replaces
   const declaration = replaced && resolveType?.(replaced)
-  const profileType = declaration && declaration.pack === p.packBlueprint?.packId && declaration.modelProfiles?.length
+  const profileType = declaration && declaration.pack === p.packBlueprint?.packId &&
+    (declaration.modelProfiles?.length || declaration.presets?.length)
     ? replaced : undefined
   const connect = p.connect(expectedId, schema)
   if (connect === undefined) return 'rejected'

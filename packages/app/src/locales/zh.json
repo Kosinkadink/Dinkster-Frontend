@@ -1,7 +1,7 @@
 {
   "brand.name": "Dinkster",
-  "modelProfile.title": "使用 {family} 的默认值？",
-  "modelProfile.description": "仅更改以下设置。取消即可保留当前值。",
+  "modelProfile.title": "{family} 默认值",
+  "modelProfile.presets": "预设",
   "modelProfile.apply": "使用默认值",
   "settings.canvas.wireStyle.name": "连线样式",
   "settings.canvas.wireStyle.curves": "曲线",

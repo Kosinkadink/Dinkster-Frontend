@@ -2,7 +2,8 @@ import { batch, createEffect, createMemo, createSignal as createSolidSignal, map
 import { productGeometry } from '@dinkster/ui'
 import { currentViewMenuItem, type MenuContext, type NodeViewState } from "@dinkster/core"
 import { planPresetInsertion } from "@dinkster/core"
-import { ModelProfileDialog } from "./ModelProfileDialog.js"
+import { ModelProfileSuggestions } from "./ModelProfileSuggestions.js"
+import { applyNodePreset, presetMenu } from "./node-presets.js"
 import { editorUnfoldedByDefault, type WireStyle } from "@dinkster/canvas"
 import { assetRenditionUrl, classifyLibraryChange, fetchMediaBlob, type ExecutionLogEntry, type ExecutionState, type LookupClient, type PresenceChannel, type PresenceLinkDrag } from "@dinkster/client"
 import { sceneNodeTarget, sceneValueTarget, slotSpecialization, buildScene, groupItemGeometry, GROUP_HEADER_HEIGHT, boundarySceneId, CanvasRenderer, canvasColorsForTheme, canvasTypePaintForTheme, canvasPaintTokens, createRegistryPainter, widgetValueText, defaultTokens, presentedType, sceneEndId, netNameRect, hitTest, hoveredNodeAt, InteractionController, commandForScene, linkDropDestination, placementDestination, frameInsertionGrowthCommands, frameShellInsertionCommand, boundaryFieldNode, nodesInGroup, partialExecutionButtons, splitPreviewRect, previewCaptionParts, toolboxButton, toolboxSeparator, updateSceneNodePositions, retainFrameSceneInput, memberAt, memberRemovalAt, rowSideEdges, IN_NODE_EDITORS, type Hit, type GhostLink, type PlacementGhost, type LinkDoubleClickContext, type LinkDropContext, type WireDropPin, type CompanionMap, type EditorSummaryMap, type PresenceActor, type StoredValueRow, type LayoutRow, type ReplacementSocket, type Scene, type SceneLinkEnd, type SceneNode, type ScopeHighlight, type ToolboxRow, type WheelNavigationMode, type WidgetMeasure, type NodePreview, type NodeValueContent, type OccurrenceMutationPlanner, type ButtonPaint, type ButtonPaintMap, type NodeBadge, BUTTON_CANCEL_ZONE, outputRowKey, problemBoxPlacement } from "@dinkster/canvas"
@@ -2356,6 +2357,7 @@ export function CanvasHost(props: {
       const replacements = blueprintReplacements(reg);
       for (const s of reg.schemas.values()) {
         for (const preset of s.presets ?? []) {
+          if (preset.searchable === false || replacements.has(s.type)) continue;
           entries.push({
             type: `preset:${s.type}/${preset.from}`,
             name: preset.name,
@@ -4005,6 +4007,9 @@ export function CanvasHost(props: {
         ),
         // Keep the node's own buttons above its standard actions.
         ...nodeMenuButtonGroups(tab, target, targetSchema),
+        ...(targetNode && !isReadOnlyTab(tab) ? presetMenu(
+          menuResolve?.(targetNode.modelProfile?.source ?? targetNode.type), targetNode.id, message("modelProfile.presets"),
+        ) : []),
         ...resolveNodeMenuGroups(
           props.app.menuRegistry,
           ctx,
@@ -6925,6 +6930,12 @@ export function CanvasHost(props: {
           typeof member === "string"
         )
           removeMember(m.tab, m.editGraphId, nodeId, construct, member);
+      },
+      applyNodePreset: (params, m) => {
+        if (!params || typeof params !== "object" || Array.isArray(params)) return;
+        const { nodeId, from } = params as JsonObject;
+        if (typeof nodeId === "string" && typeof from === "string" && m.tab === activeTab())
+          void applyNodePreset(props.app, m.tab, m.editGraphId, nodeId, from);
       },
       pressNodeMenuButton: (params, m) => {
         if (refuseFrozenEdit()) return;
@@ -16853,7 +16864,7 @@ export function CanvasHost(props: {
         </div>
       </Show>
       <CanvasPreviewA11y targets={previewA11yTargets()} />
-      <ModelProfileDialog app={props.app} tab={activeTab()} />
+      <ModelProfileSuggestions app={props.app} tab={activeTab()} revision={docTick()} painted={id => paintedNodeOrder().includes(id) ? paintedNodeFor(id) : undefined} viewport={editorViewport()} />
       <Show when={ancestorPromotion()} keyed>
         {(promotion) => (
           <ProductConfirmationDialog

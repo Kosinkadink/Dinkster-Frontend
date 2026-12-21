@@ -203,7 +203,7 @@ const nodeAdd: CommandDefinition = {
     tx.set(['graphs', graphId, 'nodes', id], {
       id,
       type: params.type,
-      ...(eligible?.length ? { modelProfile: { eligible, ...(source ? { source } : {}) } } : {}),
+      ...(eligible?.length || source ? { modelProfile: { eligible: eligible ?? [], ...(source ? { source } : {}) } } : {}),
       values: isObj(params.values) ? params.values : {},
       ...(isObj(params.dynamic) && Object.keys(params.dynamic).length > 0 ? { dynamic: params.dynamic } : {}),
       ...(region !== undefined ? { region } : {}),
@@ -1373,6 +1373,11 @@ function nodeSetValuesOf(resolve?: SchemaResolver): CommandDefinition {
       const unset = params.unset ?? []
       if (!Array.isArray(unset) || !unset.every((key) => typeof key === 'string' && !Object.hasOwn(params.values as JsonObject, key)))
         return [err('params.invalid', 'node.setValues: unset must list keys that values does not set')]
+      if (params.preset === true && node.modelProfile) {
+        const eligible = node.modelProfile.eligible.filter(key => !Object.hasOwn(params.values as JsonObject, key))
+        if (eligible.length !== node.modelProfile.eligible.length)
+          tx.set(['graphs', params.graphId as string, 'nodes', params.nodeId, 'modelProfile', 'eligible'], eligible)
+      }
       for (const [key, value] of entries) {
         const current = node.values[key]
         if (current !== undefined && canonicalJson(current) === canonicalJson(value)) continue

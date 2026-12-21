@@ -229,6 +229,7 @@ export interface ReplacementRule {
   /** Offer this one-operation mapping as an ordinary node insertion. */
   readonly preset?: {
     readonly name: string
+    readonly searchable?: boolean
     readonly category?: string
     readonly searchTerms?: readonly string[]
   }
@@ -747,6 +748,7 @@ export const isReplacementRule = (v: unknown): v is ReplacementRule => {
   if (v.sourceBody !== undefined && (!Array.isArray(v.sourceBody) || !ownJson(v.sourceBody).ok)) return false
   if (v.preset !== undefined) {
     if (!isObj(v.preset) || typeof v.preset.name !== 'string' || !v.preset.name ||
+      (v.preset.searchable !== undefined && typeof v.preset.searchable !== 'boolean') ||
       (v.preset.category !== undefined && typeof v.preset.category !== 'string') ||
       (v.preset.searchTerms !== undefined && (!Array.isArray(v.preset.searchTerms) ||
         !v.preset.searchTerms.every((term) => typeof term === 'string' && term.length > 0))) ||
