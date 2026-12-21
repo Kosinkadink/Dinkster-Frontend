@@ -133,6 +133,16 @@ test('open-time lossy upgrades show one notice on the canvas that navigates and 
     return Math.abs(line.left - content.left - 12) < 1 && Math.abs(content.bottom - line.bottom - 12) < 1
   })).toBe(true)
   await page.screenshot({ path: testInfo.outputPath('fixes-notice-line.png') })
+  await expect.poll(() => notice.evaluate((element) => {
+    const line = element.querySelector('.dinkster-fixes-line')!.getBoundingClientRect()
+    const controlsRight = Math.max(...Array.from(element.querySelectorAll('.dinkster-fixes-actions > button'),
+      (button) => button.getBoundingClientRect().right))
+    const beside = document.elementFromPoint(controlsRight + 40, line.top + line.height / 2)
+    return {
+      trailingSpace: Math.round(line.right - controlsRight),
+      canvasBeside: beside?.matches('[data-testid=graph-canvas]') ?? false,
+    }
+  })).toEqual({ trailingSpace: 3, canvasBeside: true })
   await openRailPanel(page, 'Problems')
   await expect(page.getByTestId('problems-panel')).not.toContainText('Workflow upgraded')
   await expect(page.getByTestId('problems-panel')).not.toContainText('Upgraded on open')
