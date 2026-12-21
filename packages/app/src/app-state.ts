@@ -24,7 +24,7 @@ import { prepareWorkflow, queueCaptureTargets, virtualResolver } from "./workflo
 import { VideoPlaybackMemory } from "./video-preview.js"
 import { DINKSTER_GRAPH_FEATURE_PLACEMENT, DinksterConnection, EngineNotReadyError, SchemaVersionMismatchError, ExecutionStore, createScopedClient, createLookupClient, discoverBackend, noEngineOpen, reconcileDinksterExecutions, restartSupervisorEngine, subscribeRequestFailures, type ConnectionStatus, type ModelDownloadRequirement, type ExecutionState, type ExecutionSubmitter, type ExecutionStatus, type LibraryRecord, type BackendDiscovery, type DinksterSubmitResult, type DinksterValuesClient, type PreviewMode, type PrepareExecutionHydration, type CompatSkip, type PackInferenceUnavailable, type RefreshableScopedClient, type ReplacementProblem, type SchemaRegistry, type SupervisorProgress, type SupervisorStatus } from "@dinkster/client"
 import { createTextWidgetEditorExtensionRegistry, createWidgetRegistry, registerCoreWidgets, SchemaTextCompletionProvider, webcamKind, type TextWidgetEditorExtension } from "@dinkster/widgets"
-import { BYPASSED_BADGE, buildScene, canvasGridLayer, CanvasRenderer, defaultTokens, MAX_SCALE, MIN_SCALE, MUTED_BADGE, type Model3dCameraState, type Model3dTransform, type Viewport } from "@dinkster/canvas"
+import { BYPASSED_BADGE, buildScene, canvasGridLayer, CanvasRenderer, defaultTokens, MAX_SCALE, MIN_SCALE, MUTED_BADGE, structuralEqual, type Model3dCameraState, type Model3dTransform, type Viewport } from "@dinkster/canvas"
 import { canvasMeasures } from "./canvas-measures.js"
 import { batch, createComponent } from "solid-js"
 import { layoutGroups, moveTabToGroup, repairEditorLayout } from "./editor-layout.js"
@@ -6476,38 +6476,28 @@ export class AppState {
         missing.set(node.type, (missing.get(node.type) ?? 0) + 1);
       }
     const backend = this.backendForTab(tab);
-    batch(() => {
-      this.problems.update((problems) => [
-        ...problems.filter(
-          (entry) =>
-            entry.owner !== tab.id ||
-            !(
-              (entry.origin === "schema" &&
-                ["schema.unresolvedType", "schema.unreadableNode"].includes(
-                  entry.code,
-                )) ||
-              ([
-                "import.schema.missing",
-                "import.registry.unreachable",
-                "import.translation.ambiguous",
-              ].includes(entry.code) &&
-                entry.refs?.some((ref) =>
-                  converted.has(JSON.stringify([ref.graphId, ref.nodeId])),
-                )) ||
-              (entry.code === "import.translation.ambiguous" &&
-                entry.refs?.some((ref) =>
-                  unambiguous.has(JSON.stringify([ref.graphId, ref.nodeId])),
-                ))
-            ),
-        ),
-        ...[...unreadable, ...unconverted].map((entry) => ({
-          ...entry,
-          owner: tab.id,
-        })),
-      ]);
-      this.problems.report(
-        tab.id,
-        [...missing].map(([type, count]) =>
+    // The log treats a fresh object as a new warning. Match per-node reports
+    // by anchor and aggregate reports by type, even when a sibling disappears.
+    const key = (entry: Diagnostic) => JSON.stringify(entry.refs ?? entry.data?.["nodeType"]);
+    const prior = new Map<string, OwnedDiagnostic>();
+    this.problems.update((problems) => {
+      const kept = problems.filter((entry) => {
+        if (entry.owner !== tab.id) return true;
+        if (entry.origin === "schema" &&
+            ["schema.unresolvedType", "schema.unreadableNode"].includes(entry.code)) {
+          prior.set(key(entry), entry);
+          return false;
+        }
+        if (!["import.schema.missing", "import.registry.unreachable", "import.translation.ambiguous"].includes(entry.code))
+          return true;
+        return !entry.refs?.some((ref) => {
+          const anchor = JSON.stringify([ref.graphId, ref.nodeId]);
+          return converted.has(anchor) || (entry.code === "import.translation.ambiguous" && unambiguous.has(anchor));
+        });
+      });
+      const current = [...unreadable, ...unconverted];
+      for (const [type, count] of missing)
+        current.push(
           appDiagnostic(
             "warning",
             "schema",
@@ -6515,8 +6505,13 @@ export class AppState {
             "diagnostic.nodeTypeMissing", { type, count, machine: backend.label },
             { data: { nodeType: type } },
           ),
-        ),
-      );
+        );
+      for (const diagnostic of current) {
+        const entry = { ...diagnostic, owner: tab.id };
+        const previous = prior.get(key(entry));
+        kept.push(previous && structuralEqual(previous, entry) ? previous : entry);
+      }
+      return kept.length === problems.length && kept.every((entry, i) => entry === problems[i]) ? problems : kept;
     });
   }
 

@@ -752,6 +752,15 @@ describe('authored workflows on a native backend', () => {
     for (const type of types.slice(1, 4)) expect(app.problems.get()).toContainEqual(expect.objectContaining({
       code: 'schema.unresolvedType', data: expect.objectContaining({ nodeType: type, nodeName: type }),
     }))
+    const warnings = () => app.logs.get().filter(entry => entry.message.includes('schema.unresolvedType')).length
+    const before = warnings()
+    expect((await app.dispatchEditTo(tab, {
+      command: 'graph.deleteItems', params: { graphId: 'g0', nodeIds: ['n3'], rerouteIds: [] },
+    })).ok).toBe(true)
+    expect(app.problems.get().filter(entry => entry.code === 'schema.unresolvedType').map(entry => entry.refs?.[0]?.nodeId)).toEqual(['n2', 'n4'])
+    expect(warnings()).toBe(before)
+    expect(tab.store.undo()).toBe(true)
+    expect(warnings()).toBe(before + 1)
   })
 
   it('preserves native document output identities instead of repairing them from a schema', async () => {
