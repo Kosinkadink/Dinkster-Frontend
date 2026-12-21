@@ -112,6 +112,7 @@ export * from "./commands/store.js";
 export * from "./commands/session.js";
 export * from "./commands/shared-session.js";
 export * from "./commands/core-commands.js";
+export { modelProfileOffer } from "./commands/model-profiles.js";
 export * from "./extensions/commands/registry.js";
 export * from "./extensions/commands/schema-role.js";
 export * from "./commands/text-splice.js";

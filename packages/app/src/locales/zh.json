@@ -1,5 +1,8 @@
 {
   "brand.name": "Dinkster",
+  "modelProfile.title": "{family} 默认值",
+  "modelProfile.presets": "预设",
+  "modelProfile.apply": "使用默认值",
   "settings.canvas.wireStyle.name": "连线样式",
   "settings.canvas.wireStyle.curves": "曲线",
   "settings.canvas.wireStyle.straight": "直角折线",
