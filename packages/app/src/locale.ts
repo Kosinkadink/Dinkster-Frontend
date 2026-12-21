@@ -12,13 +12,6 @@ registerCatalog('zh', chinese satisfies MessageCatalog)
 export type AppMessageKey = keyof typeof english
 type MessageGroupKey<Prefix extends string> = Extract<AppMessageKey, `${Prefix}.${string}`> extends `${Prefix}.${infer Key}` ? Key : never
 
-/** The same rejected edit needs the same remedy in a menu or a field. */
-export function editRefusalMessage(diagnostic: Diagnostic): string {
-  const port = diagnostic.refs?.find((ref) => ref.direction === 'input' && ref.portId !== undefined)?.portId
-  return diagnostic.code === 'doc.region.inputMissing' && port !== undefined
-    ? t('canvas.repeat.startingValueMissing', { input: port }) : diagnostic.message
-}
-
 /** Retain the locale key across workers so a kept problem follows the displayed language. */
 export function appDiagnostic(
   severity: Diagnostic['severity'], origin: Diagnostic['origin'], code: string,

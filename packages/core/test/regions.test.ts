@@ -1710,6 +1710,46 @@ describe('region commands and atomic composition', () => {
     expect(store.doc.graphs.root!.nodes.n0!.region).toBeUndefined()
   })
 
+  it('saves an unwired carry pair, blocks its execution, and keeps the pair through wiring and history', () => {
+    const original = structuredClone(documentWith({ kind: 'repeat', countPort: '$times' }))
+    delete (original.graphs.root!.nodes.n0!.values as Record<string, Json>).state
+    const store = new DocumentStore(original, coreCommandRegistry())
+    const outcome = store.dispatch({ command: 'region.setCarriedPair', params: {
+      graphId: 'root', nodeId: 'n0', inputId: 'state', outputId: 'result', carried: true,
+    } })
+    expect(outcome.ok, JSON.stringify(outcome.diagnostics)).toBe(true)
+    const paired = store.doc
+    const compilePair = (document: WorkflowDocument, optional = false) => compile({
+      document, revision: 1, resolve: (type) => type === 'Body' && optional
+        ? { ...bodySchema, body: bodySchema.body.map((item) => rowId(item) === 'in_state' ? { ...item, optional: true } : item) }
+        : resolve(type),
+      scope: { kind: 'full' }, connection: asConnectionId('test'), schemaHash: 'test', graphFeatures: ['regions'],
+    })
+    for (const optional of [false, true]) {
+      const blocked = compilePair(paired, optional)
+      expect(blocked.ok).toBe(false)
+      if (blocked.ok) throw new Error('An unwired carry must not compile')
+      expect(blocked.diagnostics).toContainEqual(expect.objectContaining({
+        code: 'compile.input.missing', blocksExecution: true,
+        data: { carriedStart: true },
+        anchor: { occurrence: { instancePath: [], node: 'n0' }, port: { node: 'n0', port: 'state' } },
+      }))
+    }
+    const reopened = loadDocument(JSON.parse(JSON.stringify(paired)))
+    expect(reopened.document?.graphs.root!.nodes.n0!.region).toEqual(paired.graphs.root!.nodes.n0!.region)
+    expect(reopened.diagnostics).toEqual([])
+    expect(store.undo()).toBe(true)
+    expect(store.doc).toEqual(original)
+    expect(store.redo()).toBe(true)
+    expect(store.doc).toEqual(paired)
+    expect(store.dispatch({ command: 'node.setValue', params: { graphId: 'root', nodeId: 'n0', inputId: 'state', value: 7 } }).ok).toBe(true)
+    expect(compilePair(store.doc).ok).toBe(true)
+    expect(store.undo()).toBe(true)
+    expect(store.doc).toEqual(paired)
+    expect(store.redo()).toBe(true)
+    expect(store.doc.graphs.root!.nodes.n0!.region).toEqual(paired.graphs.root!.nodes.n0!.region)
+  })
+
   it('pairs and unpairs Repeat pins in one undo step without changing other pairs or wires', () => {
     const original = documentWith({ kind: 'repeat', countPort: '$times', statePorts: ['state'],
       outputRoles: { result: { kind: 'state', statePort: 'state' } } })

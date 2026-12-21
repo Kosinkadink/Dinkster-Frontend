@@ -46,7 +46,7 @@ import { ProductNotice } from './ProductForm.js'
 import { placeFloatingSurface } from '@dinkster/core/floating-surface'
 import { HostUiProviderHost } from './host-ui.js'
 import type { RowRepresentation } from './editors/RowFocusOverlay.js'
-import { editRefusalMessage, useAppMessage } from './locale.js'
+import { useAppMessage } from './locale.js'
 import { widgetInputValueCommand } from './widget-editor-command.js'
 import { resolveTextCommit } from './widget-commit.js'
 import {
@@ -436,7 +436,7 @@ export function WidgetEditorController(props: WidgetEditorControllerProps) {
       if (!outcome.ok) {
         if (outcome.diagnostics.length === 0) return false
         const failure = outcome.diagnostics[0]!
-        const refusal = failure.code === 'command.edit.refused' ? refused() : editRefusalMessage(failure)
+        const refusal = failure.code === 'command.edit.refused' ? refused() : failure.message
         if (live && ed.tab.store === store) setCommitError(refusal)
         else props.app.editFailure.set({ tabId: ed.tab.id, message: refusal })
         return false

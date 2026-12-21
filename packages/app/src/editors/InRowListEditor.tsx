@@ -262,7 +262,9 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps 
       label: option.label,
       ...(repeatPin === undefined ? {} : {
         labelContent: <ProductRepeatChoiceLabel value={String(option.value)} label={option.label} color={repeatColor!}
-          shape={option.value === 'last' || option.value === 'element' ? 'circle' : 'diamond'} />,
+          shape={option.value === 'element' ||
+            (option.value === 'last' || String(option.value).startsWith('state:')) && repeatPin.type?.kind !== 'list'
+            ? 'circle' : 'diamond'} />,
       }),
       ...(mount && option.info !== undefined ? { suffix: option.info } : {}),
       ...(parts.length > 0 ? { detail: parts.join(' / ') } : {}),

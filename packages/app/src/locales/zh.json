@@ -77,7 +77,6 @@
   "canvas.menu.showOnSubgraphNode": "在子图节点上显示",
   "canvas.menu.display": "显示",
   "canvas.menu.carryToNextRound": "传递到下一轮",
-  "canvas.repeat.startingValueMissing": "请先将初始值连接到 {input}。",
   "canvas.repeat.carryToInput": "传递到下一轮：{input}",
   "canvas.menu.disconnect": "断开连接",
   "canvas.menu.hideHistogramInput": "隐藏直方图输入",
