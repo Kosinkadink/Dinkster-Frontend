@@ -621,7 +621,9 @@ export function deriveNodePreviewSurface(args: {
     executedOutput = undefined
   }
   const representedOutputId = selected?.outputId
-  if (selected !== undefined && (source === undefined || (representedOutputId !== undefined && retainedSource))) {
+  const unavailableVideo = selected?.mediaKind === 'video' &&
+    !args.frozen && !args.running && source !== undefined && args.loader.unavailable?.(source) === true
+  if (selected !== undefined && (source === undefined || (representedOutputId !== undefined && retainedSource) || unavailableVideo)) {
     const inputSource = args.loader.inputAssetSource?.(selected.digest, selected.mediaType, selected.mediaKind, selected.edits, selected.rendition, args.folded)
     if (inputSource !== undefined) {
       selectedAsset = selected
@@ -1725,7 +1727,8 @@ export function createPreviewLoader(deps: {
     },
     unavailable(source) {
       const key = source.failureKey ?? source.key
-      return source.refusal !== undefined || ((source.declaredIntent === true || source.imageBatch !== undefined) && peekMisses.has(key)) || imageMisses.has(key)
+      return source.refusal !== undefined || cache.get(source.key)?.status === 'unavailable' ||
+        ((source.declaredIntent === true || source.imageBatch !== undefined) && peekMisses.has(key)) || imageMisses.has(key)
     },
     dispose() {
       disposed = true

@@ -1357,6 +1357,32 @@ describe('represented asset source precedence', () => {
     expect(surface.source).toBe(currentSource)
   })
 
+  it('recovers selected videos from a failed recorded preview without retrying that output', async () => {
+    const l = createPreviewLoader({
+      assetUrlForExecution: () => '', assetUrlForInput: (digest) => `http://backend/${digest}`,
+      inputVideoAvailable: async () => true,
+      onDecoded: () => {},
+    })
+    const failed = vi.fn(async (): Promise<NodePreview> => ({ kind: 'video', status: 'unavailable' }))
+    const source = { ...currentSource, key: 'peek:failed-video', load: failed }
+    l.sourceFor = () => source
+    const { outputId: _, ...asset } = representedAsset
+    const selectedAsset = { ...asset, digest: 'video-a', mediaType: 'video/webm', mediaKind: 'video' as const }
+    const surface = (digest = 'video-a', frozen = false, running = false) => deriveNodePreviewSurface({
+      ...args(['current']), loader: l, frozen, running, selectedAsset: { ...selectedAsset, digest },
+    })
+    try {
+      surface()
+      await flush()
+      for (const digest of ['video-a', 'video-b', 'video-a', 'video-b', 'video-a']) {
+        await vi.waitFor(() => expect(surface(digest).preview).toMatchObject({ kind: 'video', src: `http://backend/${digest}` }))
+      }
+      expect(surface('video-a', true).preview).toMatchObject({ kind: 'video', status: 'unavailable' })
+      expect(surface('video-a', false, true).preview).toMatchObject({ kind: 'video', status: 'unavailable' })
+      expect(failed).toHaveBeenCalledTimes(1)
+    } finally { l.dispose() }
+  })
+
   it('the current representation replaces retained cached imagery', () => {
     const surface = deriveNodePreviewSurface(args(['retained'], new Set(['retained'])))
     expect(surface.preview).toEqual({ ...decoded, count: 1, state: 'estimate' })
