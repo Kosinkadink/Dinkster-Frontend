@@ -233,6 +233,7 @@ const mimeFamilyOfKind = (mediaKind: SelectedPreviewAsset['mediaKind']): string 
 export function previewAssetOf(
   stored: Json | undefined,
   previewRendererFor: WidgetRegistry['previewRendererFor'],
+  asVideo = false,
 ): SelectedPreviewAsset | undefined {
   const first = Array.isArray(stored) ? stored[0] : stored
   if (typeof first !== 'object' || first === null || Array.isArray(first)) return undefined
@@ -248,19 +249,19 @@ export function previewAssetOf(
     name: asset.name,
     count: Array.isArray(stored) ? stored.length : 1,
     mediaType: asset.mediaType,
-    mediaKind,
+    mediaKind: asVideo && asset.mediaType === 'image/gif' ? 'video' : mediaKind,
   }
 }
 
 /** The first previewable file stored in a row whose kind holds files. */
 export function selectedPreviewAssetForRows(
   values: Readonly<Record<string, Json>>,
-  rows: readonly { readonly widgetType: string; readonly valueKey: string }[],
+  rows: readonly { readonly widgetType: string; readonly valueKey: string; readonly asVideo?: boolean }[],
   previewRendererFor: WidgetRegistry['previewRendererFor'],
 ): SelectedPreviewAsset | undefined {
   for (const row of rows) {
     if (widgetValueOf(row) !== 'file') continue
-    const selected = previewAssetOf(values[row.valueKey], previewRendererFor)
+    const selected = previewAssetOf(values[row.valueKey], previewRendererFor, row.asVideo)
     if (selected !== undefined) return selected
   }
   return undefined
@@ -718,7 +719,8 @@ export function deriveNodePreviewSurface(args: {
   const animatedPreview = animation === undefined ? base : { ...base, animation }
   if (selectedAsset && !selectedAsset.edits?.length && decoded?.src &&
       (selectedAsset.mediaKind === 'image' || selectedAsset.mediaKind === 'video')) {
-    savingDownload = { src: decoded.src, name: selectedAsset.name, digest: selectedAsset.digest }
+    const original = selectedAsset.mediaKind === 'video' && selectedAsset.mediaType === 'image/gif' ? source.inputAsset?.url : undefined
+    savingDownload = { src: original ?? decoded.src, name: selectedAsset.name, digest: selectedAsset.digest }
   }
   const downloadedPreview = savingDownload === undefined ? animatedPreview : { ...animatedPreview, download: savingDownload }
   const preview = representedOutput || (selectedAsset?.edits?.length ?? 0) > 0
