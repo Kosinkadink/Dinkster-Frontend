@@ -1114,6 +1114,7 @@ export class CanvasRenderer {
   private readonly previewPixels = new Map<string, { readonly nodeId: string; readonly image: CanvasImageSource; readonly pixels: OffscreenCanvas; readonly left: number; readonly top: number }>()
   private previewPixelCount = 0
   private readonly graphTiles = new Map<string, ImageBitmap | null>()
+  private panIdle: number | undefined
   /**
    * Tiles whose picture is right except inside the `dirty` areas (graph
    * units). The next paint of such a tile starts from this picture and paints
@@ -2791,8 +2792,10 @@ export class CanvasRenderer {
     if (nodes === this.inactiveNodes) return
     const changed = new Set([...nodes ?? [], ...this.inactiveNodes ?? []]
       .filter(id => (nodes?.has(id) === true) !== (this.inactiveNodes?.has(id) === true)))
-    // Even an empty set disables overview wire batching, so preserve that transition.
-    const batchingChanged = (nodes === undefined) !== (this.inactiveNodes === undefined)
+    // An empty set disables overview wire batching. At other detail levels
+    // a pending scope answer must not discard every visible preview tile.
+    const batchingChanged = this.getDetailLevel() === 'overview' && this.scene.links.length >= 256 &&
+      (nodes === undefined) !== (this.inactiveNodes === undefined)
     this.invalidateNodeTiles(changed)
     this.inactiveNodes = nodes
     this.invalidateNodeTiles(changed)
@@ -2935,6 +2938,8 @@ export class CanvasRenderer {
   }
 
   private clearGraphTiles(): void {
+    if (this.panIdle !== undefined) cancelIdleCallback(this.panIdle)
+    this.panIdle = undefined
     this.clearDragPaint()
     this.zoomSurface.clear()
     for (const tile of this.graphTiles.values()) tile?.close()
@@ -3074,6 +3079,7 @@ export class CanvasRenderer {
       // An empty tile has no picture to start from; it is painted whole.
       if (tile !== null) this.staleGraphTiles.set(key, { tile, dirty: [bounds] })
       this.graphTiles.delete(key)
+      this.graphTileBins.delete(key)
     }
   }
 
@@ -3462,6 +3468,8 @@ export class CanvasRenderer {
   }
 
   private render(): void {
+    if (this.panIdle !== undefined) cancelIdleCallback(this.panIdle)
+    this.panIdle = undefined
     this.updatePresentation()
     const ctx = this.canvas.getContext('2d')
     if (!ctx) return
@@ -3641,6 +3649,7 @@ export class CanvasRenderer {
     densityY: number,
     dynamicIds: ReadonlySet<string>,
     zoom: number,
+    warm?: { column: number; row: number },
   ): void {
     const cache = canvasPaintTokens.graphCache
     const { tilePixels: size, bleedPixels: bleed } = cache
@@ -3648,10 +3657,10 @@ export class CanvasRenderer {
     const detailLevel = this.getDetailLevel()
     const pixelX = Math.round(x * densityX * zoom) / zoom
     const pixelY = Math.round(y * densityY * zoom) / zoom
-    const firstColumn = Math.floor(-pixelX / size)
-    const lastColumn = Math.ceil((pixelWidth - pixelX) / size) - 1
-    const firstRow = Math.floor(-pixelY / size)
-    const lastRow = Math.ceil((pixelHeight - pixelY) / size) - 1
+    const firstColumn = warm?.column ?? Math.floor(-pixelX / size)
+    const lastColumn = warm?.column ?? Math.ceil((pixelWidth - pixelX) / size) - 1
+    const firstRow = warm?.row ?? Math.floor(-pixelY / size)
+    const lastRow = warm?.row ?? Math.ceil((pixelHeight - pixelY) / size) - 1
     const fullTileSize = size + bleed * 2
     const sameDynamic = this.paintedTileDynamicIds.size === dynamicIds.size &&
       [...dynamicIds].every(id => this.paintedTileDynamicIds.has(id))
@@ -3826,6 +3835,8 @@ export class CanvasRenderer {
       }
     }
 
+    if (warm) return
+
     // Bin dynamic moving items onto the visible tile grid without creating ImageBitmaps.
     type DynBin = { nodes: SceneNode[]; links: Scene['links'][number][]; bounds: ReturnType<typeof linkBounds>[] }
     let dynBins: Map<string, DynBin> | undefined
@@ -3972,6 +3983,32 @@ export class CanvasRenderer {
       }
     }
 
+    // A first draw can synchronously decode a large picture even for a tiny
+    // thumbnail. Prepare one adjacent static tile per idle turn, never a player.
+    if (scale < 1 && !this.isScaleChanging() && !dynamicIds.size && typeof requestIdleCallback === 'function' && Object.keys(this.previews).length) {
+      const pending: { column: number; row: number }[] = []
+      const neighbor = (column: number, row: number) => {
+        const key = `${column}/${row}`
+        if (this.graphTiles.has(key)) used.add(key)
+        else pending.push({ column, row })
+      }
+      for (let c = firstColumn; c <= lastColumn; c++) {
+        neighbor(c, firstRow - 1)
+        neighbor(c, lastRow + 1)
+      }
+      for (let r = firstRow; r <= lastRow; r++) {
+        neighbor(firstColumn - 1, r)
+        neighbor(lastColumn + 1, r)
+      }
+      const prepare = () => {
+        this.panIdle = undefined
+        if (this.dirty || this.viewportGesture || this.viewportAnimation || this.isScaleChanging()) return
+        const next = pending.shift()
+        if (next) this.drawGraphTiles(ctx, pixelWidth, pixelHeight, densityX, densityY, dynamicIds, zoom, next)
+        if (pending.length) this.panIdle = requestIdleCallback(prepare)
+      }
+      if (pending.length) this.panIdle = requestIdleCallback(prepare)
+    }
     // Keep departed tiles during zoom reversals, bounded by the physical viewport
     // and the 2x raster-scale limit rather than graph size or camera travel.
     const limit = this.isScaleChanging()

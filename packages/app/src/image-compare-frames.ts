@@ -83,7 +83,8 @@ export function createImageCompareFrames(app: AppState, target: () => {
       const tab = context?.tab
       const execution = tab && !covered ? app.executionForTab(tab) : undefined
       const fallback = tab && at && !covered ? representedInput(app, tab, at) : undefined
-      const source = tab && at && execution?.status === 'completed' ? editorInputSource(app, tab, at) : undefined
+      const source = tab && at && execution?.status === 'completed'
+        ? editorInputSource(app, tab, at, undefined, () => app.compilePreviews.previewComparisonCompile(tab)) : undefined
       const inputKey = tab && at && JSON.stringify([tab.id, tab.store.doc.lineage, viewInstancePath(tab),
         at.graphId, at.instancePath, at.nodeId, inputId, imageScope(connection()!), fallback ?? tab.store.revision])
       if (fileVideoKey !== undefined && inputKey === fileVideoKey) return
@@ -127,7 +128,7 @@ export async function readImageCompareInput(app: AppState, tab: Tab, at: EditorI
     const video = await fileVideo(app, tab, file, signal)
     if (video) return [{ channel: at.inputId, timestamp: 0, payload: {}, video, edits: file.edits }]
   }
-  const source = editorInputSource(app, tab, at, signal)
+  const source = editorInputSource(app, tab, at, signal, () => app.compilePreviews.previewComparisonCompile(tab))
   if (source?.kind === 'producer') {
     const { values, query, current } = source
     const peek = await values.peek(query, { signal })
@@ -190,16 +191,18 @@ export function imageCompareFrames(app: AppState, tab: Tab, at: OccurrencePlace 
 }): Readonly<Record<ImageCompareSide, readonly PreviewData[]>> {
   const none = { image_a: [], image_b: [] }
   const execution = app.executionForTab(tab)
-  const compiled = app.compilePreviews.compileTabCached(tab)
+  if (!execution?.artifact || viewInstancePath(tab) === undefined) return none
   const backend = app.backendForTab(tab)
-  if (!execution?.artifact || !compiled?.ok || viewInstancePath(tab) === undefined
-    || execution.ref.connection !== backend.id || compiled.artifact.connection !== backend.id
+  if (execution.ref.connection !== backend.id
     || execution.artifact.snapshot.lineage !== tab.store.doc.lineage) return none
   const ids = occurrencesForView({ instancePath: at.instancePath,
     runtimeIds: new Set([...Object.keys(execution.nodes), ...Object.keys(execution.previews)]),
     toSource: execution.artifact.provenance.toSource }).own.get(at.nodeId) ?? []
   const runtimeId = ids.length === 1 ? ids[0] : undefined
-  if (!runtimeId || liveExactnessFor(compiled.artifact, execution.artifact)?.(runtimeId) !== true) return none
+  if (!runtimeId || (!execution.previews[runtimeId] && !execution.previewRings?.[runtimeId])) return none
+  const compiled = app.compilePreviews.previewComparisonCompile(tab)
+  if (!compiled?.ok || compiled.artifact.connection !== backend.id
+    || liveExactnessFor(compiled.artifact, execution.artifact)?.(runtimeId) !== true) return none
   const framesOf = (side: ImageCompareSide): readonly PreviewData[] => {
     const parts = at.parts
     const row = parts === undefined ? undefined

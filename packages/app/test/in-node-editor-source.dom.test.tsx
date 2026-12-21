@@ -3,7 +3,7 @@ import { asLinkId, asNodeId, asPortId, coreCommandRegistry, DocumentStore, impor
 import type { ValuePeekResult } from '@dinkster/client'
 import type { AppState, Tab } from '../src/app-state.js'
 import { openEditorPicture, readEditorCurve } from '../src/in-node-editor-source.js'
-import { frameBitmap, readImageCompareInput } from '../src/image-compare-frames.js'
+import { frameBitmap, imageCompareFrames, readImageCompareInput } from '../src/image-compare-frames.js'
 
 const carriedCurve = { interpolation: 'linear', points: [{ position: 0, value: 0.12 }, { position: 0.3, value: 0.83 }, { position: 1, value: 0.44 }] }
 const dormantCurve = { interpolation: 'linear', points: [{ position: 0, value: 0.9 }, { position: 1, value: 0.2 }] }
@@ -48,7 +48,7 @@ function fixture(value: Json, tap = false, peeked?: ValuePeekResult) {
     backendForTab: () => ({ id: 'owner', protocol: 'dinkster', connection }),
     executionForTab: () => ({ key: 'owner:job', ref: { connection: 'owner', prompt: 'job' }, status: 'completed',
       artifact, nodes: { runtime: { state: 'completed' } }, outputs: {} }),
-    compilePreviews: { compileTabCached: () => ({ ok: true, artifact: live }) },
+    compilePreviews: { compileTabCached: () => ({ ok: true, artifact: live }), previewComparisonCompile: () => ({ ok: true, artifact: live }) },
     compileTab: () => ({ ok: true, artifact: live }),
   } as unknown as AppState
   const tab = { store, graphStack: { get: () => ['g0'] }, instancePath: { get: () => [] } } as unknown as Tab
@@ -56,6 +56,17 @@ function fixture(value: Json, tap = false, peeked?: ValuePeekResult) {
     stale: () => { live = { ...artifact, prompt: { runtime: { class_type: schema.type, inputs: { input: 99 } } } } },
     pause: () => { pause = new Promise<void>((resolve) => { finish = resolve }) }, finish: () => finish!() }
 }
+
+it('reveals a wired comparison before the first run without compiling the workflow', async () => {
+  const { app, tab, at } = fixture(null)
+  vi.spyOn(app, 'executionForTab').mockReturnValue(undefined)
+  const compile = vi.spyOn(app.compilePreviews, 'compileTabCached')
+  const compare = vi.spyOn(app.compilePreviews, 'previewComparisonCompile')
+  expect(imageCompareFrames(app, tab, { ...at, parts: undefined })).toEqual({ image_a: [], image_b: [] })
+  expect(await readImageCompareInput(app, tab, at, new AbortController().signal)).toEqual([])
+  expect(compile).not.toHaveBeenCalled()
+  expect(compare).not.toHaveBeenCalled()
+})
 
 it('reads the exact run curve rendition, but never a stale run or dormant value', async () => {
   const { app, tab, at, stale } = fixture(carriedCurve)

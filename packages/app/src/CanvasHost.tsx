@@ -15994,12 +15994,11 @@ export function CanvasHost(props: {
             // A field with nothing stored holds what its row shows: an automatic
             // field's value in use, else its widget's default, in the scope the
             // node's choices make active.
-            const inputs =
-              schema && node
-                ? elabInputsOf(elaborateInterface(schema, node))
-                : [];
             const shown = (key: string): Json | undefined => {
-              const input = inputs.find((item) => valueKeyOf(item) === key);
+              if (!schema || !node) return undefined;
+              const input = elabInputsOf(elaborateInterface(schema, node)).find(
+                (item) => valueKeyOf(item) === key,
+              );
               // A field with no widget, such as Points, holds its declared default.
               return (input?.derivedValue ??
                 input?.automatic?.value ??
