@@ -61,6 +61,11 @@ function isFileFactMissing(entry: StoreEntrySnapshot): boolean {
   return value === undefined || value.status !== "available";
 }
 
+function needsDiscovery(entry: StoreEntrySnapshot, present = "available"): boolean {
+  const rows = entry.value as readonly { readonly status: string }[] | undefined;
+  return rows?.some((row) => row.status !== present) !== false;
+}
+
 /**
  * Every kind of held data and the events that make it old. A new kind of
  * read adds a row here; a read that fits an existing row reuses it.
@@ -73,16 +78,19 @@ const DATA_DOMAINS = {
   "remote-choices": { on: [] },
   "workflow-search": { on: ["reconnect", "library-authority", "library-view", "library-additions"] },
   "collab-sessions": { on: ["reconnect"] },
-  "model-presence": { on: ["reconnect", "mounts", "mounts-progress", "library-authority", "library-additions"] },
+  "model-presence": {
+    on: ["reconnect", "mounts", "mounts-progress", "library-authority", "library-additions"],
+    only: (event, entry) => event !== "mounts-progress" || needsDiscovery(entry, "local"),
+  },
   "asset-presence": {
     on: ["reconnect", "mounts", "mounts-progress", "library-authority", "library-additions"],
     only: (event, entry) =>
       (event !== "mounts-progress" && event !== "library-additions") ||
-      (entry.value as readonly { readonly status: string }[] | undefined)?.some((row) => row.status !== "available") !== false,
+      needsDiscovery(entry),
   },
   "asset-locations": { on: ["reconnect", "mounts", "library-authority", "library-additions"] },
   "asset-reveal": { on: [] },
-  "model-inventory": { on: ["reconnect", "home-restart", "mounts", "mounts-progress", "library-authority", "library-additions"] },
+  "model-inventory": { on: ["reconnect", "home-restart", "mounts", "library-authority", "library-additions"] },
   templates: { on: ["reconnect", "library-view", "library-additions"] },
   "project-records": { on: ["reconnect", "home-restart", "library-authority", "library-view", "library-additions"] },
   installations: { on: ["home-restart", "engine-ready"] },
@@ -108,6 +116,7 @@ const DATA_DOMAINS = {
   },
   "project-availability": {
     on: ["reconnect", "home-restart", "engine-ready", "mounts", "mounts-progress", "library-authority", "library-additions"],
+    only: (event, entry) => event !== "mounts-progress" || needsDiscovery(entry),
   },
   // Added files change what each folder holds, not who may read it.
   mounts: {
@@ -135,7 +144,7 @@ const DATA_DOMAINS = {
   },
   /** Which folders can supply one kind of asset. */
   "asset-sources": {
-    on: ["reconnect", "mounts", "library-authority", "library-additions"],
+    on: ["reconnect", "home-restart", "mounts", "library-authority", "library-additions"],
   },
   /** The folders the Assets panel browses. */
   "asset-folders": {
@@ -203,17 +212,49 @@ function domainRule(key: string): DomainRule | undefined {
 const domainRevisions = new WeakMap<object, Map<StoreDomain, Signal<number>>>();
 const mountProgressReads = new WeakMap<object, {
   last: number;
+  discovery: boolean;
+  readonly ticks: Signal<number>;
   timer?: ReturnType<typeof setTimeout> | undefined;
 }>();
 
-/** Events and fallback polls share one progress cadence; authority never waits. */
-function refreshMountProgress(owner: object): void {
+function mountProgress(owner: object) {
   let state = mountProgressReads.get(owner);
-  if (state === undefined) mountProgressReads.set(owner, state = { last: -Infinity });
+  if (state === undefined) {
+    state = { last: -Infinity, discovery: false, ticks: createSignal(0) };
+    mountProgressReads.set(owner, state);
+  }
+  return state;
+}
+
+/** Mounted editors need real changes immediately; only missing previews need scan ticks. */
+export function watchMountChanges(
+  connection: DinksterConnection,
+  changed: () => void,
+  retryMissing?: () => void,
+): () => void {
+  const stop = connection.onMountsChanged((progressOnly) => {
+    if (!progressOnly) changed();
+  });
+  if (!retryMissing) return stop;
+  ensureStoreInvalidation(connection);
+  const stopProgress = mountProgress(dataStoreOwner(connection)).ticks.subscribe(retryMissing);
+  return () => { stop(); stopProgress(); };
+}
+
+/** A fallback poll alone only refreshes counters. A scan event also retries misses. */
+function refreshMountProgress(owner: object, discovery: boolean): void {
+  const state = mountProgress(owner);
+  state.discovery ||= discovery;
   if (state.timer !== undefined) return;
   const refresh = (): void => {
     state.timer = undefined;
     state.last = Date.now();
+    if (state.discovery) {
+      state.discovery = false;
+      invalidateEventDomains(owner, "mounts-progress");
+      state.ticks.update((tick) => tick + 1);
+      return;
+    }
     bumpDomains(owner, (domain) => domain === "mounts");
     invalidateStoreKeys(owner, (key) => parseStoreDomain(key) === "mounts", EVENT_OPTIONS["mounts-progress"]);
   };
@@ -223,9 +264,11 @@ function refreshMountProgress(owner: object): void {
 }
 
 function resetMountProgress(owner: object): void {
-  const state = mountProgressReads.get(owner);
-  if (state?.timer !== undefined) clearTimeout(state.timer);
-  mountProgressReads.set(owner, { last: Date.now() });
+  const state = mountProgress(owner);
+  clearTimeout(state.timer);
+  state.timer = undefined;
+  state.discovery = false;
+  state.last = Date.now();
 }
 
 function domainRevision(owner: object, domain: StoreDomain): Signal<number> {
@@ -275,21 +318,21 @@ export function dataRevision(
 
 /** Make old every held answer the table says this event reaches. */
 function applyDataEvent(target: StoreTarget | string, event: DataEvent): void {
-  previewTrace("invalidate", event);
   const owner = dataStoreOwner(target);
-  const progress = event === "mounts-progress";
-  if (progress) refreshMountProgress(owner);
-  else if ((DATA_DOMAINS.mounts.on as readonly DataEvent[]).includes(event)) resetMountProgress(owner);
-  bumpDomains(dataStoreOwner(target), (domain) =>
-    !(progress && domain === "mounts") && (DATA_DOMAINS[domain].on as readonly DataEvent[]).includes(event),
-  );
+  if (event === "mounts-progress") return refreshMountProgress(owner, true);
+  if ((DATA_DOMAINS.mounts.on as readonly DataEvent[]).includes(event)) resetMountProgress(owner);
+  invalidateEventDomains(owner, event);
+}
+
+function invalidateEventDomains(owner: object, event: DataEvent): void {
+  previewTrace("invalidate", event);
+  bumpDomains(owner, (domain) => (DATA_DOMAINS[domain].on as readonly DataEvent[]).includes(event));
   invalidateStoreKeys(
-    dataStoreOwner(target),
+    owner,
     (key, entry) => {
       const rule = domainRule(key);
       return (
         rule !== undefined &&
-        !(progress && parseStoreDomain(key) === "mounts") &&
         rule.on.includes(event) &&
         (rule.only?.(event, entry) ?? true)
       );
@@ -485,7 +528,7 @@ export function invalidateMountsStore(
   options?: { readonly notify?: boolean; readonly progressOnly?: boolean },
 ): void {
   if (options?.progressOnly) {
-    refreshMountProgress(dataStoreOwner(target));
+    refreshMountProgress(dataStoreOwner(target), false);
     return;
   }
   resetMountProgress(dataStoreOwner(target));

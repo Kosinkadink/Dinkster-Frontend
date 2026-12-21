@@ -62,6 +62,7 @@ import { HostUiProviderHost } from "./host-ui.js";
 import { ImageCompareSpace } from "./InNodeImageCompareSpace.js";
 import { createImageCompareFrames } from "./image-compare-frames.js";
 import { savePlacesRead } from "./storage-places.js";
+import { watchMountChanges } from "./data-invalidation.js";
 import { secretNamesRead } from "./secret-names.js";
 
 export const exposedInlineEditor = (kind: string | undefined): boolean =>
@@ -737,7 +738,7 @@ function ExposedEditorSpace(props: {
   const [mountRevision, setMountRevision] = createSignal(0);
   if (native !== undefined)
     onCleanup(
-      native.onMountsChanged(() => setMountRevision((version) => version + 1)),
+      watchMountChanges(native, () => setMountRevision((version) => version + 1)),
     );
   if (native !== undefined)
     onCleanup(

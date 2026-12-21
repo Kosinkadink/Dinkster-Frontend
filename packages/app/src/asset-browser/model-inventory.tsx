@@ -47,6 +47,7 @@ import {
   invalidateModelSettingsStore,
   invalidateMountsStore,
   dataRead,
+  dataRevision,
   watchData,
   retainStoreInvalidation,
 } from "../data-invalidation.js";
@@ -305,16 +306,15 @@ export function createModelInventory(options: ModelInventoryOptions) {
   const message = useAppMessage();
   type InventorySnapshot = {
     settings: ModelSettingsState;
-    mounts: readonly MountDescriptor[];
     models: readonly LogicalModel[];
     observed: readonly AssetBrowserItem[];
     partialError: PageLoadError | undefined;
   };
   const page = createPageLoad<InventorySnapshot>();
   const [progressive, setProgressive] = createSignal<InventorySnapshot>();
+  const [mounts, setMounts] = createSignal<readonly MountDescriptor[]>([]);
   const active = () => page.value() ?? progressive();
   const settings = () => active()?.settings;
-  const mounts = () => active()?.mounts ?? [];
   const models = () => active()?.models ?? [];
   const [jobs, setJobs] = createSignal<readonly ModelDownloadJob[]>([], {
     equals: (previous, next) =>
@@ -325,6 +325,13 @@ export function createModelInventory(options: ModelInventoryOptions) {
   const partialError = () => active()?.partialError;
   const loadFailed = () => page.error() as PageLoadError | undefined;
   let controller: AbortController | undefined;
+
+  const readMounts = async (connection: DinksterConnection, signal: AbortSignal) => {
+    const next = await engineMountsListRead(connection)();
+    signal.throwIfAborted();
+    setMounts(next);
+    return next;
+  };
 
   createEffect(() => {
     const inventory = options.downloadJobs?.();
@@ -344,7 +351,7 @@ export function createModelInventory(options: ModelInventoryOptions) {
     try {
       const [nextSettings, discovered] = await Promise.all([
         engineModelSettingsRead(connection)(),
-        engineMountsListRead(connection)(),
+        readMounts(connection, abort.signal),
       ]);
       abort.signal.throwIfAborted();
       const { items, models, failedSources, sourceCount } =
@@ -358,7 +365,6 @@ export function createModelInventory(options: ModelInventoryOptions) {
             if (abort.signal.aborted || page.value() !== undefined) return;
             setProgressive({
               settings: nextSettings,
-              mounts: discovered,
               observed: partial.items,
               models: partial.models,
               partialError: undefined,
@@ -387,7 +393,6 @@ export function createModelInventory(options: ModelInventoryOptions) {
           : undefined;
       return {
         settings: nextSettings,
-        mounts: discovered,
         observed: items,
         models,
         partialError,
@@ -424,9 +429,21 @@ export function createModelInventory(options: ModelInventoryOptions) {
     useSignal(connection.principalGeneration)();
     options.kind?.();
     setProgressive(undefined);
+    setMounts([]);
     untrack(() => options.onReset?.());
     onCleanup(retainStoreInvalidation(connection));
-    onCleanup(watchData(engineMountsListRead(connection), () => { void load(connection); }));
+    const list = engineMountsListRead(connection);
+    const inventory = dataRevision(connection, "model-inventory");
+    let revision = inventory.get();
+    onCleanup(watchData(list, () => {
+      if (revision !== inventory.get()) {
+        revision = inventory.get();
+        void load(connection);
+        return;
+      }
+      // Progress changes the counters, not the inventory or its pending pages.
+      if (controller) void readMounts(connection, controller.signal).catch(() => {});
+    }));
     onCleanup(() => controller?.abort());
     untrack(() => {
       invalidateModelSettingsStore(connection, { notify: false });

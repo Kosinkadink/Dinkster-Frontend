@@ -94,9 +94,9 @@ import {
   createPreviewLoader,
   deriveNodePreviewSurface,
   validateBrowserMediaRendition,
-  watchInputPreviewAvailability,
   type NodePreviewSurface,
 } from './node-previews.js'
+import { watchInputPreviewAvailability } from './input-preview-availability.js'
 import { parseAppViewText } from './app-view-text.js'
 import { LookupDemand, lookupAnswersOf } from './lookup-demand.js'
 import { useAppMessage } from './locale.js'
