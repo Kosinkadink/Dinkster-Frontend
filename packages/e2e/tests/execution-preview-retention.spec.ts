@@ -155,6 +155,43 @@ test.beforeEach(async ({ page }) => {
   await openDoc(page)
 })
 
+test('preview activation survives native Escape close retirement', async ({ page }) => {
+  const image = readFileSync(new URL('../fixtures/media-overlay/with_metadata.png', import.meta.url))
+  await page.route('**/api/assets/*', (route) => route.fulfill({ contentType: 'image/png', body: image }))
+  await completeRunA(page, true)
+  const open = page.locator('[data-testid="node-output-pager"] .node-output-open').first()
+  const viewer = page.getByTestId('output-viewer')
+  await page.getByTestId('graph-canvas').hover({ position: { x: 200, y: 200 } })
+  await open.click()
+  await expect(viewer).toBeVisible()
+  for (let cycle = 0; cycle < 5; cycle++) {
+    for (const activation of ['click', 'Space', 'Enter']) {
+      const closing = await viewer.elementHandle()
+      expect(closing).not.toBeNull()
+      // Hold the asynchronous close callback until after a real activation.
+      // Escape still performs the browser's default close and restores focus.
+      await closing!.evaluate((dialog) => {
+        dialog.addEventListener('close', (event) => {
+          event.stopImmediatePropagation()
+          dialog.setAttribute('data-close-captured', '')
+        }, { capture: true, once: true })
+      })
+      await page.keyboard.press('Escape')
+      await expect.poll(() => closing!.evaluate((dialog) => dialog.hasAttribute('data-close-captured'))).toBe(true)
+      await expect(open).toBeFocused()
+      if (activation === 'click') await open.click()
+      else await page.keyboard.press(activation)
+      await closing!.evaluate((dialog) => dialog.dispatchEvent(new Event('close')))
+      await expect(viewer).toBeVisible()
+      await expect(viewer).toHaveCount(1)
+      await closing!.dispose()
+    }
+  }
+  await page.keyboard.press('Escape')
+  await expect(viewer).toHaveCount(0)
+  await expect(open).toBeFocused()
+})
+
 test('hand panning starts over an image preview control without opening its viewer', async ({ page }, testInfo) => {
   const image = readFileSync(new URL('../fixtures/media-overlay/with_metadata.png', import.meta.url))
   await page.route('**/api/assets/*', (route) => route.fulfill({ contentType: 'image/png', body: image }))
