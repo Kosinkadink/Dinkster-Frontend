@@ -1,5 +1,5 @@
 import {
-  diag, t,
+  diag, storedToggleReplacements, t,
   coreCommandRegistry, createReplacementRegistry, createTransactionBuilder, documentNeedsReplacementRules, registerSchemaRules, replacementInvocation, scanReplacements,
   type CommandInvocation, type Diagnostic, type Json, type NodeReplacePlan, type NodeSchema, type ReplacementRule,
   type SchemaResolver, type WorkflowDocument,
@@ -47,6 +47,10 @@ export function workflowReplacements(input: WorkflowReplacementsInput): Workflow
     .filter((key) => input.onlyNodes === undefined || input.onlyNodes.has(key)))
   const items: WorkflowReplacements['items'][number][] = []
   const invocations: CommandInvocation[] = []
+  for (const params of storedToggleReplacements(input.document, input.schemas)) {
+    if (!pending.has(JSON.stringify([params.graphId, params.nodeId]))) continue
+    invocations.push({ command: 'node.setValue', params })
+  }
   const commands = coreCommandRegistry()
   let document = input.document
   // A join may need its producer or consumer to migrate first. Retry only

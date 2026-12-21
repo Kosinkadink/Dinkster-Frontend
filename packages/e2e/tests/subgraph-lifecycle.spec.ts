@@ -1,5 +1,136 @@
 
+import { materializeBlueprint, type WorkflowDocument } from '@dinkster/core'
 import { expect, nativeTest, openRailPanel, settleWorkflow, test, waitForWorkspaceReady, subgraphMarkPoint, type Page } from './fixtures.js'
+
+nativeTest('title controls open repeated and nested subgraphs in place without selecting or entering them', async ({ page }, testInfo) => {
+  await page.route(/\/api\/(?!library\/retention(?:s\/|-clients(?:\?|$))).*/, (route) => route.fulfill({ status: 503, json: {} }))
+  await page.route('**/api/nodes*', (route) => route.fulfill({ json: {
+    schemaVersion: 1, epoch: 1, dinkster: { version: 'title-control-fixture', schemaWire: 2 }, nodes: {},
+  } }))
+  await page.routeWebSocket('**/api/events?*', () => {})
+  await ready(page)
+  expect(await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    app.registerSchemas([{ type: 'Value', displayName: 'Value', category: 'test', source: 'v3', isOutputNode: false,
+      body: [{ kind: 'output', id: 'value', type: { kind: 'concrete', name: 'INT' } }] }])
+    return app.openDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'title-controls', root: 'root',
+      graphs: {
+        root: { id: 'root', name: 'Root', nextOrdinal: 3, links: {}, nets: {}, reroutes: {}, nodes: {
+          first: { id: 'first', type: '#body', values: {} },
+          second: { id: 'second', type: '#body', values: {} },
+        } },
+        body: { id: 'body', name: 'A long shared subgraph title that must leave room for both controls', nextOrdinal: 2, links: {}, nets: {}, reroutes: {}, boundary: { body: [] }, nodes: {
+          nested: { id: 'nested', type: '#leaf', values: {} },
+        } },
+        leaf: { id: 'leaf', name: 'Nested values', nextOrdinal: 2, links: {}, nets: {}, reroutes: {}, boundary: { body: [] }, nodes: {
+          value: { id: 'value', type: 'Value', values: {} },
+        } },
+      }, view: { graphs: {
+        root: { nodes: { first: { position: { x: 120, y: 140 }, size: { width: 320, height: 80 } }, second: { position: { x: 120, y: 500 }, size: { width: 320, height: 80 } } } },
+        body: { nodes: { nested: { position: { x: 80, y: 100 } } } },
+        leaf: { nodes: { value: { position: { x: 60, y: 80 } } } },
+      } } }, 'Title controls')
+  })).toEqual([])
+  const sourceDocument = await page.evaluate(() => {
+    const app = window.__dinksterTest!.app
+    return app.exportDocument(app.activeTab()!.id)
+  }) as WorkflowDocument
+  const blueprint = materializeBlueprint(sourceDocument, { ...sourceDocument, root: sourceDocument.graphs.leaf!.id })
+  expect(blueprint.ok).toBe(true)
+  if (!blueprint.ok) throw new Error('Blueprint materialization failed')
+  expect(await page.evaluate(async (blueprint) => {
+    const app = window.__dinksterTest!.app, tab = app.activeTab()!
+    return app.dispatchTo(tab, { command: 'batch', params: { invocations: [
+      { command: 'subgraph.import', params: { graphs: blueprint.graphs, view: blueprint.view } },
+      { command: 'node.add', params: { graphId: 'root', type: `#${blueprint.rootId}`, position: { x: 700, y: 500 }, values: {} } },
+    ] } })
+  }, JSON.parse(JSON.stringify(blueprint)))).toMatchObject({ ok: true })
+  const blueprintNodeId = await page.evaluate(() => Object.keys(window.__dinksterTest!.app.activeTab()!.store.doc.graphs.root!.nodes)
+    .find((id) => id !== 'first' && id !== 'second')!)
+  await settleWorkflow(page)
+  await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 60, y: 70, scale: 1 }))
+  await page.screenshot({ path: testInfo.outputPath('title-controls-closed.png') })
+  const control = async (nodeId: string, badgeId: string, edge = false) => {
+    await expect.poll(() => page.evaluate(({ nodeId, badgeId }) => {
+      const r = window.__dinksterTest!.renderer!
+      const node = r.getScene().nodes.find((node) => node.id === nodeId)
+      return node && r.getNodeBadgeLayout(node).some((entry) => entry.badge.id === badgeId)
+    }, { nodeId, badgeId })).toBe(true)
+    return page.evaluate(({ nodeId, badgeId, edge }) => {
+      const r = window.__dinksterTest!.renderer!, v = r.getViewport()
+      const node = r.getScene().nodes.find((node) => node.id === nodeId)!
+      const entry = r.getNodeBadgeLayout(node).find((entry) => entry.badge.id === badgeId)!
+      const rect = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
+      const point = { x: rect.left + v.x + (entry.x + (edge ? entry.width - 1 : entry.width / 2)) * v.scale,
+        y: rect.top + v.y + (entry.y + entry.height / 2) * v.scale }
+      if (document.elementFromPoint(point.x, point.y)?.getAttribute('data-testid') !== 'graph-canvas')
+        throw new Error(`${nodeId} ${badgeId} is outside the canvas or covered`)
+      return point
+    }, { nodeId, badgeId, edge })
+  }
+  const clickControl = async (nodeId: string, open: boolean, edge = false) => {
+    const point = await control(nodeId, open ? 'core.openSubgraphFrame' : 'core.closeSubgraphFrame', edge)
+    await page.mouse.click(point.x, point.y)
+    await settleWorkflow(page)
+    await expect.poll(() => page.evaluate(({ nodeId, open }) => {
+      const r = window.__dinksterTest!.renderer!
+      return (r.getScene().nodes.find((node) => node.id === nodeId)?.frame !== undefined) === open
+    }, { nodeId, open })).toBe(true)
+    await expect.poll(() => page.evaluate(() => {
+      const r = window.__dinksterTest!.renderer!
+      return r.getScene().nodes.every((node) => {
+        const paint = r.nodePresentationForPaint(node.id)
+        return paint.opacity === 1 && paint.scale === 1
+      })
+    })).toBe(true)
+  }
+  expect(await page.evaluate(() => {
+    const r = window.__dinksterTest!.renderer!
+    const node = r.getScene().nodes.find((node) => node.id === 'first')!
+    const entries = r.getNodeBadgeLayout(node)
+    const open = entries.find((entry) => entry.badge.id === 'core.openSubgraphFrame')!
+    const badge = entries.find((entry) => entry.badge.id === 'core.subgraph')!
+    const title = r.getNodeTitleRect(node)
+    return { count: badge.badge.count, separate: open.x + open.width < badge.x, spaced: title.x + title.width < open.x }
+  })).toEqual({ count: 2, separate: true, spaced: true })
+  for (const scale of [1, 0.35]) {
+    await page.evaluate((scale) => window.__dinksterTest!.renderer!.setViewport({ x: 60, y: 70, scale }), scale)
+    for (const id of ['first', 'second', blueprintNodeId]) {
+      await clickControl(id, true, true)
+      expect(await page.evaluate(() => window.__dinksterTest!.renderer!.getScene().graphId)).toBe('root')
+      expect(await page.evaluate(() => [...window.__dinksterTest!.controller!.getSelection()])).toEqual([])
+      if (id === 'first' && scale === 1) {
+        await page.screenshot({ path: testInfo.outputPath('title-controls-open.png') })
+        const nested = await page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.source?.nodeId === 'nested')!.id)
+        await clickControl(nested, true)
+        await page.screenshot({ path: testInfo.outputPath('title-controls-nested.png') })
+        await clickControl(nested, false)
+      }
+      await clickControl(id, false)
+    }
+    const badge = await control('first', 'core.subgraph')
+    await page.mouse.click(badge.x, badge.y)
+    await expect(page.getByTestId('badge-popover')).toBeVisible()
+    expect(await page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.id === 'first')?.frame)).toBeUndefined()
+    await page.getByTestId('graph-canvas').click({ position: { x: 20, y: 500 } })
+    await expect(page.getByTestId('badge-popover')).toBeHidden()
+    const corner = await page.evaluate(() => {
+      const r = window.__dinksterTest!.renderer!, v = r.getViewport()
+      const node = r.getScene().nodes.find((node) => node.id === 'first')!
+      const rect = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
+      return { x: rect.left + v.x + (node.x + node.layout.width - 16) * v.scale,
+        y: rect.top + v.y + (node.y + node.layout.headerHeight + 12) * v.scale }
+    })
+    await page.mouse.click(corner.x, corner.y)
+    expect(await page.evaluate(() => [...window.__dinksterTest!.controller!.getSelection()])).toEqual(['first'])
+    expect(await page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.id === 'first')?.frame)).toBeUndefined()
+    await page.evaluate(() => window.__dinksterTest!.controller!.setSelection([]))
+  }
+  await page.screenshot({ path: testInfo.outputPath('title-controls-low-zoom.png') })
+  const badge = await control('first', 'core.subgraph')
+  await page.mouse.dblclick(badge.x, badge.y)
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().graphId)).toBe('body')
+})
 
 nativeTest('typed drop refusals leave real workflow Problems unchanged', async ({ page }) => {
   await page.route(/\/api\/(?!library\/retention(?:s\/|-clients(?:\?|$))).*/, (route) => route.fulfill({ status: 503, json: {} }))

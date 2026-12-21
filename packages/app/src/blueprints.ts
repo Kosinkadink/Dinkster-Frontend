@@ -25,6 +25,7 @@ import {
   type Diagnostic,
   type Json,
   type NodeSchema,
+  type PackBlueprintDescriptor,
   type WorkflowDocument,
 } from '@dinkster/core'
 import type { DinksterConnection, LibraryRecord } from '@dinkster/client'
@@ -130,6 +131,7 @@ export type BlueprintInsertOutcome =
  * materializeBlueprint's contract.
  */
 export const insertBlueprintIntoTab = async (p: {
+  readonly packBlueprint?: { packId: string; descriptor: PackBlueprintDescriptor }
   /** The body fetch (digest-cached) - the await ownership must survive. */
   readonly loadBody: () => Promise<WorkflowDocument | undefined>
   /** Graph the gesture happened in, captured BEFORE the fetch. */
@@ -191,6 +193,11 @@ export const insertBlueprintIntoTab = async (p: {
   const resolve = resolveType ? documentResolver(body, resolveType) : () => undefined
   const schema = resolve(`#${body.root}`)
   const values = schema ? (initialValuesOf(schema) as Record<string, Json>) : {}
+  const replaced = p.packBlueprint?.descriptor.replaces
+  const declaration = replaced && resolveType?.(replaced)
+  const profileType = declaration && declaration.pack === p.packBlueprint?.packId &&
+    (declaration.modelProfiles?.length || declaration.presets?.length)
+    ? replaced : undefined
   const connect = p.connect(expectedId, schema)
   if (connect === undefined) return 'rejected'
   const ok = await p.dispatch({
@@ -206,6 +213,7 @@ export const insertBlueprintIntoTab = async (p: {
           params: {
             graphId: p.graphId,
             type: `#${m.rootId}`,
+            ...(profileType ? { profileType } : {}),
             position: { x: p.position.x, y: p.position.y },
             values,
           },

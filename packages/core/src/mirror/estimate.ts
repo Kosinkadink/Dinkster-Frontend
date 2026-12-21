@@ -73,6 +73,48 @@ export const supportsExpressionMirror = (schema: NodeSchema): boolean =>
 export const supportsFormulaMirror = (schema: NodeSchema): boolean =>
   allRowsOf(schema.body).some((row) => row.kind === 'output' && row.mirror !== undefined)
 
+function activeMirrorInput(item: ElaboratedInput, node: ElaboratedInterface): boolean {
+  return item.apiName !== undefined && item.kept === undefined &&
+    (item.ancestry ?? []).every((ancestor) => node.mirrorMembers?.[ancestor.construct]?.includes(ancestor.member))
+}
+
+function declaredPath(item: ElaboratedInput): string {
+  let path = item.address.port
+  for (const ancestor of [...(item.ancestry ?? [])].reverse()) {
+    path = path.replace(`${ancestor.construct}.${ancestor.member}`, ancestor.construct)
+  }
+  return path
+}
+
+function localMirrorInput(matching: readonly ElaboratedInput[], output: ElaboratedOutput): ElaboratedInput | undefined {
+  const local = matching.filter((input) => (input.ancestry ?? []).every((ancestor) =>
+    output.ancestry?.some((own) => own.construct === ancestor.construct && own.member === ancestor.member)))
+  return local.length === 1 ? local[0] : undefined
+}
+
+/** An identity mirror can carry a picture without evaluating it as a scalar. */
+export function mirroredInput(schema: NodeSchema, node: ElaboratedInterface, output: ElaboratedOutput): string | undefined {
+  const context = output.mirrorContext
+  const bindings = schema.mirrorBindings
+  if (!bindings || !context || context.ghost || !output.spec.mirror) return undefined
+  const mirrorNames = new Map(Object.entries(bindings).map(([alias, binding]) => [alias, binding.shape]))
+  const input = (node: Formula['node']) => {
+    const binding = node.type === 'name' ? bindings[node.name] : undefined
+    return binding?.members ? undefined : binding?.input
+  }
+  try {
+    const tree = Formula.parse(output.spec.mirror.formula, { ...context.scope, mirrorNames }).node
+    // A scalar/list fallback is still an identity only if both aliases read the same input.
+    const path = input(tree.type === 'if' ? tree.body : tree)
+    if (path === undefined || tree.type === 'if' && input(tree.orelse) !== path) return undefined
+    const matching = elabInputsOf(node).filter(item => activeMirrorInput(item, node) && declaredPath(item) === path)
+    return localMirrorInput(matching, output)?.address.port
+  } catch (error) {
+    if (!(error instanceof FormulaRefused)) throw error
+    return undefined
+  }
+}
+
 /** The widget port an expression mirror reads its expression text from. */
 const EXPRESSION_MIRROR_INPUT_ID = 'expression'
 
@@ -228,15 +270,7 @@ function deriveGraphMirrorEstimates(
 
     if (supportsFormulaMirror(schema)) {
       const elaboratedNode = interfaceOfNode(nodeId)!
-      const active = inputs.filter((item) => item.apiName !== undefined && item.kept === undefined &&
-        (item.ancestry ?? []).every((ancestor) => elaboratedNode.mirrorMembers?.[ancestor.construct]?.includes(ancestor.member)))
-      const declaredPath = (item: ElaboratedInput): string => {
-        let path = item.address.port
-        for (const ancestor of [...(item.ancestry ?? [])].reverse()) {
-          path = path.replace(`${ancestor.construct}.${ancestor.member}`, ancestor.construct)
-        }
-        return path
-      }
+      const active = inputs.filter((item) => activeMirrorInput(item, elaboratedNode))
       const readInput = (item: ElaboratedInput): FormulaValue | Unknown => {
         const wire = arriving(node.id, item.address.port)
         let value: Json | undefined
@@ -313,9 +347,8 @@ function deriveGraphMirrorEstimates(
             }
             return values
           }
-          const local = matching.filter((input) => (input.ancestry ?? []).every((ancestor) =>
-            output.ancestry?.some((own) => own.construct === ancestor.construct && own.member === ancestor.member)))
-          return local.length === 1 ? readInput(local[0]!) : UNKNOWN
+          const local = localMirrorInput(matching, output)
+          return local === undefined ? UNKNOWN : readInput(local)
         }
         try {
           const result = Formula.parse(output.spec.mirror.formula, { ...context.scope, mirrorNames }).evaluate({ ...context.values, read })

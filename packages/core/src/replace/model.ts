@@ -58,7 +58,7 @@ export type ReplacementPredicate =
 
 export type ValueTransform =
   /** Enum option rename; a source value missing from the map is an ERROR. */
-  | { readonly kind: 'enumRename'; readonly map: Readonly<Record<string, string>> }
+  | { readonly kind: 'enumRename'; readonly map: Readonly<Record<string, string | boolean>> }
   /** Numeric `value * factor + offset`; a non-number source is an ERROR. */
   | { readonly kind: 'scale'; readonly factor: number; readonly offset?: number }
   /** The member at `path` inside a stored object; a missing path leaves the target at its default. */
@@ -229,6 +229,7 @@ export interface ReplacementRule {
   /** Offer this one-operation mapping as an ordinary node insertion. */
   readonly preset?: {
     readonly name: string
+    readonly searchable?: boolean
     readonly category?: string
     readonly searchTerms?: readonly string[]
   }
@@ -320,7 +321,7 @@ const isTransform = (v: unknown): v is ValueTransform => {
   if (!isObj(v)) return false
   if (v.kind === 'prefix') return typeof v.text === 'string'
   if (v.kind === 'enumRename')
-    return isObj(v.map) && Object.values(v.map).every((x) => typeof x === 'string')
+    return isObj(v.map) && Object.values(v.map).every((x) => typeof x === 'string' || typeof x === 'boolean')
   if (v.kind === 'scale')
     return typeof v.factor === 'number' && (v.offset === undefined || typeof v.offset === 'number')
   if (v.kind === 'field')
@@ -747,6 +748,7 @@ export const isReplacementRule = (v: unknown): v is ReplacementRule => {
   if (v.sourceBody !== undefined && (!Array.isArray(v.sourceBody) || !ownJson(v.sourceBody).ok)) return false
   if (v.preset !== undefined) {
     if (!isObj(v.preset) || typeof v.preset.name !== 'string' || !v.preset.name ||
+      (v.preset.searchable !== undefined && typeof v.preset.searchable !== 'boolean') ||
       (v.preset.category !== undefined && typeof v.preset.category !== 'string') ||
       (v.preset.searchTerms !== undefined && (!Array.isArray(v.preset.searchTerms) ||
         !v.preset.searchTerms.every((term) => typeof term === 'string' && term.length > 0))) ||

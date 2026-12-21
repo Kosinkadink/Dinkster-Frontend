@@ -64,15 +64,18 @@ test('compares selected files without a run and clears only the side whose input
         crop: { id: 'crop', type: 'dinkster.image.crop', values: {
           'set_by.unit': 'pixels', 'set_by.left': 0, 'set_by.top': 0, 'set_by.right': 32, 'set_by.bottom': 18, multiple_of: 1,
         }, dynamic: { input: { selected: 'image' }, set_by: { selected: 'edges' } } },
+        preview: { id: 'preview', type: 'dinkster.utilities.preview', values: {} },
         compare: { id: 'compare', type: 'dinkster.image.image_compare', values: {} },
       }, links: {
         wire_a: { id: 'wire_a', from: { node: 'a', port: 'images' }, to: { node: 'compare', port: 'image_a' } },
         feed: { id: 'feed', from: { node: 'b', port: 'images' }, to: { node: 'crop', port: 'input' } },
-        wire_b: { id: 'wire_b', from: { node: 'crop', port: 'result_kind.result' }, to: { node: 'compare', port: 'image_b' } },
-      }, nets: {}, reroutes: {}, nextOrdinal: 5 } },
+        cropped: { id: 'cropped', from: { node: 'crop', port: 'result_kind.result' }, to: { node: 'preview', port: 'input' } },
+        wire_b: { id: 'wire_b', from: { node: 'preview', port: 'output' }, to: { node: 'compare', port: 'image_b' } },
+      }, nets: {}, reroutes: {}, nextOrdinal: 6 } },
       view: { graphs: { g0: { nodes: {
         a: { position: { x: -1000, y: 100 } }, b: { position: { x: -1000, y: 400 } },
         crop: { position: { x: -1500, y: 400 } },
+        preview: { position: { x: -2000, y: 400 } },
         compare: { position: { x: 100, y: 100 } },
       } } } },
     } as never, 'Compare selected files')

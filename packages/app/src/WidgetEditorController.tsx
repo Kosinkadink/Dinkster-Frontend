@@ -46,7 +46,7 @@ import { ProductNotice } from './ProductForm.js'
 import { placeFloatingSurface } from '@dinkster/core/floating-surface'
 import { HostUiProviderHost } from './host-ui.js'
 import type { RowRepresentation } from './editors/RowFocusOverlay.js'
-import { useAppMessage } from './locale.js'
+import { editRefusalMessage, useAppMessage } from './locale.js'
 import { widgetInputValueCommand } from './widget-editor-command.js'
 import { resolveTextCommit } from './widget-commit.js'
 import {
@@ -64,7 +64,17 @@ export type EditorTarget =
       /** node.values key (layout row's valueKey), NOT the elab view key. */
       readonly valueKey: string
       /** A Repeat frame pin's choice; `type` is one round's value type. */
-      readonly repeatPin?: { readonly side: 'in' | 'out'; readonly port: string; readonly type?: TypeExpr }
+      readonly repeatPin?: {
+        readonly side: 'in' | 'out'
+        readonly port: string
+        readonly type?: TypeExpr
+        readonly carryChoices?: readonly {
+          readonly value: string
+          readonly label: string
+          readonly selected: boolean
+          readonly invocation: CommandInvocation
+        }[]
+      }
       readonly repeatBinding?: true
       /** Ghost/min-fill widget: batch dynamic.materialize with the write. */
       readonly materialize?: readonly MaterializeFrame[]
@@ -426,7 +436,7 @@ export function WidgetEditorController(props: WidgetEditorControllerProps) {
       if (!outcome.ok) {
         if (outcome.diagnostics.length === 0) return false
         const failure = outcome.diagnostics[0]!
-        const refusal = failure.code === 'command.edit.refused' ? refused() : failure.message
+        const refusal = failure.code === 'command.edit.refused' ? refused() : editRefusalMessage(failure)
         if (live && ed.tab.store === store) setCommitError(refusal)
         else props.app.editFailure.set({ tabId: ed.tab.id, message: refusal })
         return false
