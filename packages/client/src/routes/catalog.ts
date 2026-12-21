@@ -25,8 +25,10 @@ export class CatalogRoutes implements RouteMethods<'catalog'> {
   blueprint(packId: string, blueprintId: string, digest?: string): Promise<Response> {
     return callRoute(this.transport, 'catalog', 'blueprint', {
       params: { packId, blueprintId },
-      // Pack upgrades can change the bytes behind an otherwise immutable URL.
-      ...(digest === undefined ? { cache: 'no-cache' } : { query: { digest } }),
+      // Separate pack revisions and revalidate on cache misses in the app:
+      // an engine mid-upgrade can still return old bytes for a new digest.
+      ...(digest === undefined ? {} : { query: { digest } }),
+      cache: 'no-cache',
       ignoreFailure: true,
     })
   }

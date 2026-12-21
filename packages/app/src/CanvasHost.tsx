@@ -5,7 +5,7 @@ import { planPresetInsertion } from "@dinkster/core"
 import { ModelProfileSuggestions } from "./ModelProfileSuggestions.js"
 import { applyNodePreset, presetMenu } from "./node-presets.js"
 import { editorUnfoldedByDefault, memberSpans, type WireStyle } from "@dinkster/canvas"
-import { assetRenditionUrl, classifyLibraryChange, fetchMediaBlob, type ExecutionLogEntry, type ExecutionState, type LookupClient, type PresenceChannel, type PresenceLinkDrag } from "@dinkster/client"
+import { assetRenditionUrl, classifyLibraryChange, fetchMediaBlob, type BlueprintFailure, type ExecutionLogEntry, type ExecutionState, type LookupClient, type PresenceChannel, type PresenceLinkDrag } from "@dinkster/client"
 import { sceneNodeTarget, sceneValueTarget, slotSpecialization, buildScene, groupItemGeometry, GROUP_HEADER_HEIGHT, boundarySceneId, CanvasRenderer, canvasColorsForTheme, canvasTypePaintForTheme, canvasPaintTokens, createRegistryPainter, widgetValueText, defaultTokens, presentedType, sceneEndId, netNameRect, hitTest, hoveredNodeAt, InteractionController, commandForScene, linkDropDestination, placementDestination, frameInsertionGrowthCommands, frameShellInsertionCommand, boundaryFieldNode, nodesInGroup, partialExecutionButtons, splitPreviewRect, previewCaptionParts, toolboxButton, toolboxSeparator, updateSceneNodePositions, retainFrameSceneInput, memberAt, memberRemovalAt, rowSideEdges, IN_NODE_EDITORS, type Hit, type GhostLink, type PlacementGhost, type LinkDoubleClickContext, type LinkDropContext, type WireDropPin, type CompanionMap, type EditorSummaryMap, type PresenceActor, type StoredValueRow, type LayoutRow, type ReplacementSocket, type Scene, type SceneLinkEnd, type SceneNode, type ScopeHighlight, type ToolboxRow, type WheelNavigationMode, type WidgetMeasure, type NodePreview, type NodeValueContent, type OccurrenceMutationPlanner, type ButtonPaint, type ButtonPaintMap, type NodeBadge, BUTTON_CANCEL_ZONE, outputRowKey, problemBoxPlacement } from "@dinkster/canvas"
 import { resultBadge } from "./data-lens.js"
 import { executionAtIterations } from "./region-iteration.js"
@@ -7399,6 +7399,7 @@ export function CanvasHost(props: {
           graphRetired = true;
       });
       try {
+        let cause: BlueprintFailure | undefined;
         const outcome = await insertBlueprintIntoTab({
           ...("packId" in bp ? { packBlueprint: bp } : {}),
           loadBody: () =>
@@ -7408,12 +7409,10 @@ export function CanvasHost(props: {
                   bp.packId,
                   bp.descriptor.id,
                   bp.descriptor.digest,
+                  (reason) => { cause = reason; },
                 )
               : blueprintBodies.loadWith(bp.descriptor.digest, () =>
-                  fetchSavedBlueprintBody(
-                    backend.connection,
-                    bp.descriptor.digest,
-                  ),
+                  fetchSavedBlueprintBody(backend.connection, bp.descriptor.digest),
                 ),
           graphId,
           navigationGraphId,
@@ -7463,12 +7462,10 @@ export function CanvasHost(props: {
             );
           },
         });
-        // A live gesture that failed on payload is surfaced; stale-* refusals
-        // (tab closed / navigated away during the fetch) stay silent.
+        const scope = JSON.stringify([tab.id, bp.descriptor.digest]);
+        if (outcome === "inserted") props.app.problems.clearAction("blueprint.loadFailed", scope);
         const failure = blueprintFailureDiagnostic(
-          outcome,
-          bp.descriptor.name,
-          "packId" in bp ? bp.packId : undefined,
+          outcome, bp.descriptor.name, "packId" in bp ? bp.packId : undefined, cause, scope,
         );
         if (failure) props.app.problems.report(tab.id, [failure]);
       } finally {

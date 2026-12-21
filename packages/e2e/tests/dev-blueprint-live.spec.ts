@@ -9,7 +9,7 @@ test('updated sampler blueprints load even when the browser retained their previ
   await page.goto('/')
   await waitForWorkspaceReady(page)
   const canvas = page.getByTestId('graph-canvas')
-  for (const [id, name, x] of [['k-sampler', 'KSampler', 300], ['k-sampler-advanced', 'KSampler Advanced', 720]] as const) {
+  for (const [id, name, x, count] of [['k-sampler', 'KSampler', 300, 1], ['k-sampler-advanced', 'KSampler Advanced', 720, 2]] as const) {
     const position = { x, y: 310 }
     await canvas.dblclick({ position })
     await page.getByTestId('palette-search').fill(name)
@@ -17,8 +17,8 @@ test('updated sampler blueprints load even when the browser retained their previ
     await canvas.click({ position })
     await expect.poll(() => page.evaluate(() => {
       const doc = window.__dinksterTest!.app.activeTab()!.store.doc
-      return Object.values(doc.graphs[doc.root]!.nodes).map(node => doc.graphs[node.type.slice(1)]?.name)
-    })).toContain(name)
+      return Object.values(doc.graphs[doc.root]!.nodes).filter(node => node.type.startsWith('#') && doc.graphs[node.type.slice(1)]?.boundary).length
+    })).toBe(count)
   }
 })
 
