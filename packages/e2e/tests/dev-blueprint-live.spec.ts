@@ -1,4 +1,26 @@
-import { chooseLibrarySource, expect, nativeTest as test } from './fixtures.js'
+import { chooseLibrarySource, expect, nativeTest as test, waitForWorkspaceReady } from './fixtures.js'
+
+test('updated sampler blueprints load even when the browser retained their previous bytes', async ({ page }) => {
+  // Routing disables the browser cache. Only the old, unversioned URLs have stale bytes.
+  await page.route(/\/api\/packs\/dinkster-sampling\/blueprints\/k-sampler(-advanced)?$/, async route => {
+    const response = await route.fetch()
+    await route.fulfill({ response, body: await response.text() + '\n' })
+  })
+  await page.goto('/')
+  await waitForWorkspaceReady(page)
+  const canvas = page.getByTestId('graph-canvas')
+  for (const [id, name, x] of [['k-sampler', 'KSampler', 300], ['k-sampler-advanced', 'KSampler Advanced', 720]] as const) {
+    const position = { x, y: 310 }
+    await canvas.dblclick({ position })
+    await page.getByTestId('palette-search').fill(name)
+    await page.locator(`[data-key="entry:blueprint:dinkster-sampling/${id}"]`).click()
+    await canvas.click({ position })
+    await expect.poll(() => page.evaluate(() => {
+      const doc = window.__dinksterTest!.app.activeTab()!.store.doc
+      return Object.values(doc.graphs[doc.root]!.nodes).map(node => doc.graphs[node.type.slice(1)]?.name)
+    })).toContain(name)
+  }
+})
 
 test('saves an inner subgraph as a detached blueprint from its frame menu', async ({ page }, testInfo) => {
   await page.goto('/')

@@ -57,7 +57,11 @@ export async function fetchBlueprintBodyApi(
   blueprintId: string,
   expectedDigest?: string,
 ): Promise<WorkflowDocument | undefined> {
-  const res = await new CatalogRoutes(ctx).blueprint(packId, blueprintId);
+  const res = await new CatalogRoutes(ctx).blueprint(
+    packId,
+    blueprintId,
+    expectedDigest,
+  );
   if (!res.ok) return undefined;
   try {
     const text = await res.text();
