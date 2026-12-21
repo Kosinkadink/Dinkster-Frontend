@@ -1336,7 +1336,7 @@ export function createPreviewLoader(deps: {
             try {
               preview = mediaKind === 'audio'
                 ? { kind: mediaKind, mime: mediaType, src } as const
-                : mediaKind === 'model3d' ? await model3dPreview(src, mediaType) : { ...await decodeUrl(src), src }
+                : mediaKind === 'model3d' ? await model3dPreview(src, mediaType) : { ...await decodeUrl(src), src, mime: mediaType }
               signal?.throwIfAborted()
               return preview
             } catch (error) {

@@ -15,7 +15,7 @@ import { inspectMediaMetadata } from "./media-metadata.js"
 import { fileVideoInspection } from "./video-preview.js"
 import { placeFloatingSurface } from "@dinkster/core/floating-surface"
 import { isCurveValue, isProjectDefaultTarget, isSaveTarget, saveTargetDraft, type CurveValue } from "@dinkster/widgets"
-import { copyText, CanvasEditorNote, CanvasEditorSpace, CanvasFileCopy, createProductMenuPresence, retainedPageValue, retainPageValue, ProductConfirmationDialog, ProductLoading, ProductPointerChoice, ProductRefusal, ProductSecretDialog, ProductTooltip, type CanvasCropBox } from "@dinkster/ui"
+import { copyText, CanvasEditorNote, CanvasEditorSpace, CanvasFileCopy, createProductMenuPresence, retainedPageValue, retainPageValue, ProductConfirmationDialog, ProductImage, ProductLoading, ProductPointerChoice, ProductRefusal, ProductSecretDialog, ProductTooltip, type CanvasCropBox } from "@dinkster/ui"
 import { secretNamesRead } from "./secret-names.js"
 import { failureMessage } from "./request-failure.js"
 import { activeLocale, coreCommandRegistry, createTransactionBuilder, executeCommand, defaultValuesOf, initialValuesOf, formatByteProgress, typeProblemWords, cardinalityOf, normalizedComboOptions, initialGroupMembership, remapGroupMembership, buildRerouteIndex, portRefKey, initialDynamicStateOf, ruleProblemRefs, documentResolver, documentNodeResolver, elaborateInterface, primitiveForField, primitiveOf, valueKeyOf, elabOutputsOf, effectiveWidgetDefault, elabInputsOf, lookupAnswerFits, lookupSitesOf, formatReadOnlyWidgetValue, flattenShellRefusalDiagnostic, scopeClosure, parseOccurrenceKey, asPortId, asNodeId, subgraphDefIdOf, graphAtInstancePath, diag, occurrenceDynamicView, occurrencesForView, autoConnectTarget, canonicalJson, semanticDesignTokens, occurrenceKey, jsonSameValue, canonicalTypeIdOf, nodeSearchFields, searchVisibilityOf, isComboWidgetInput, sameEndpoint, serializeSelection, serializeSurfaceSelections, exposedParameters, exposedKey, exposedPreviews, exposedPreviewKey, type AssetRef, type CommandInvocation, type CommandOutcome, type ControllerMode, type AutomaticState, type Diagnostic, type ExternalIncomingStub, type ExecutionScope, type Json, type JsonObject, type MenuActionItem, type MenuTarget, type ResolvedMenuGroup, type NodeSchema, type NodeData, type CompanionSourceMap, type ViewBookmark, type WorkflowDocument, type TypeExpr, widgetLooksOf, widgetRepresentationChoices } from "@dinkster/core"
@@ -2694,7 +2694,7 @@ export function CanvasHost(props: {
           }),
           ...visibleMediaPreviewIds().flatMap((id) => {
             const item = mediaPreviewById().get(id);
-            return item?.media.kind === "model3d" || item?.loading === true
+            return item?.media.kind === "model3d" || item?.media.mime === "image/gif" || item?.loading === true
               ? []
               : [[id, true as const]];
           }),
@@ -11412,7 +11412,7 @@ export function CanvasHost(props: {
           return media !== undefined &&
             (loading ||
               ((media.src !== undefined || media.kind === "audio") &&
-                (media.kind === "video" ||
+                (media.mime === "image/gif" || media.kind === "video" ||
                   media.kind === "audio" ||
                   media.kind === "model3d"))) &&
             mediaRect !== undefined
@@ -14701,7 +14701,7 @@ export function CanvasHost(props: {
               ? undefined
               : mediaScreenRect(
                   current.node,
-                  current.preview,
+                  current.media.mime === "image/gif" ? containRect(current.preview, current.media) : current.preview,
                   editorViewport(),
                   canvasClientRect(),
                   current.paintScale,
@@ -14713,12 +14713,12 @@ export function CanvasHost(props: {
           return (
             <Show when={item() !== undefined && projected() !== undefined}>
               <Show
-                when={!currentItem().loading}
+                when={!currentItem().loading && currentItem().media.mime !== "image/gif"}
                 fallback={
                   <NodeOverlayRoot
                     class="node-media-overlay"
                     ownerId={id}
-                    kind={{}}
+                    kind={currentItem().loading ? {} : { media: "image" }}
                     rect={projected()!}
                     canvas={canvasEl}
                     opacity={currentItem().opacity}
@@ -14728,12 +14728,11 @@ export function CanvasHost(props: {
                       rect={projected()!}
                       scale={editorViewport().scale * currentItem().paintScale}
                     >
-                      <ProductLoading
-                        label={
-                          currentItem().media.statusMessage ??
-                          message("preview.loading")
-                        }
-                      />
+                      <Show when={currentItem().loading} fallback={
+                        <ProductImage src={currentItem().media.src} checker alt={message("preview.image")} />
+                      }>
+                        <ProductLoading label={currentItem().media.statusMessage ?? message("preview.loading")} />
+                      </Show>
                     </NodeMediaWorld>
                   </NodeOverlayRoot>
                 }

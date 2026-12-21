@@ -1074,8 +1074,7 @@ export function ExecutedImageViewer(props: ViewerResults & {
       modalId="execution-images"
       testId="output-viewer"
       ref={(element) => {
-        element.style.width = `calc(100vw / ${pageZoom} - 16px)`
-        element.style.height = `calc(100vh / ${pageZoom} - 16px)`
+        element.style.setProperty('--viewer-page-zoom', String(pageZoom))
       }}
       onRequestClose={props.onRequestClose}
     >
