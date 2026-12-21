@@ -463,6 +463,12 @@ const regionSetOutputRole: CommandDefinition = {
       outputRoles = { ...outputRoles, [params.outputId]: { kind: params.role } }
     }
     const next = { ...region } as Record<string, unknown>
+    const previous = region.outputRoles?.[params.outputId]
+    if (previous?.kind === 'state' && params.role !== 'state') {
+      const states = (region.statePorts ?? []).filter((port) => port !== previous.statePort)
+      if (states.length > 0) next.statePorts = states
+      else delete next.statePorts
+    }
     if (Object.keys(outputRoles).length > 0) next.outputRoles = outputRoles
     else delete next.outputRoles
     tx.set(['graphs', graphId, 'nodes', nodeId, 'region'], next as Json)
