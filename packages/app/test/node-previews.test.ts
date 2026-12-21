@@ -1053,6 +1053,46 @@ describe('peekSource negative cache', () => {
     }
   })
 
+  it('keeps audio and video reads settled when a large video comparison enters view', async () => {
+    const reads: string[] = []
+    const client = new DinksterValuesClient({ baseUrl: 'http://backend', clientId: 'client', fetchFn: async url => {
+      const query = new URL(url).searchParams
+      const output = query.get('outputId')!
+      reads.push(output)
+      if (query.has('rendition')) return new Response(bytesOfMedia('video/mp4').buffer as ArrayBuffer, {
+        headers: { 'Content-Type': 'video/mp4', 'X-Dinkster-Fingerprint': output, 'X-Dinkster-Rendition': 'preview' },
+      })
+      return Response.json(output === 'sound'
+        ? { available: true, descriptor: { typeId: 'AUDIO', fingerprint: output }, renditions: [{ kind: 'wav', mime: 'audio/wav' }] }
+        : { available: true, descriptor: { typeId: 'VIDEO', fingerprint: output,
+            meta: { effective: { width: 7680, height: 4320, frame_count: 24 } } },
+          renditions: [{ kind: 'preview', mime: 'video/mp4', default: true }] })
+    } })
+    let visible = false
+    const l = createPreviewLoader({
+      assetUrlForExecution: () => '', assetUrlForInput: () => undefined, onDecoded: () => {},
+      deferPeek: id => id === 'compare' && !visible,
+    })
+    try {
+      const sources = ['sound', 'video', 'result', 'image_a'].map(output =>
+        l.peekSource(client, exec({}), [{ node: 'n1', output }], output === 'image_a' ? 'compare' : output)!)
+      const refresh = () => sources.map(source => l.resolve(source)?.kind)
+      refresh()
+      await flush()
+      expect(reads).not.toContain('image_a')
+      visible = true
+      refresh()
+      await flush()
+      const settled = reads.length
+      for (let pass = 0; pass < 3; pass++) {
+        expect(refresh()).toEqual(['audio', 'video', 'video', 'video'])
+        await flush()
+      }
+      expect(reads.filter(output => output === 'sound')).toHaveLength(1)
+      expect(reads).toHaveLength(settled)
+    } finally { l.dispose() }
+  })
+
   it.each([
     ['video/mp4', 'video'],
     ['video/webm', 'video'],

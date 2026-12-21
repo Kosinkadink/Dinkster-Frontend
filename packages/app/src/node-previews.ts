@@ -846,6 +846,8 @@ export function createPreviewLoader(deps: {
   }
 
   const weightOf = (preview: NodePreview): number => {
+    // A playback URL describes the source resolution but retains no decoded frame.
+    if (preview.kind === 'video' && !preview.image && !preview.animation) return 1
     const pixels = typeof ImageBitmap !== 'undefined' && preview.image instanceof ImageBitmap ? preview.image : preview
     return (1 + (preview.animation?.frames.length ?? 0)) * Math.max(1, Math.ceil((pixels.width ?? 1) * (pixels.height ?? 1) / (256 * 1024)))
   }
