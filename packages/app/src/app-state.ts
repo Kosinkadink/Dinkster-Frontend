@@ -38,6 +38,7 @@ import { WORKFLOW_PRIORITY_DISPLAYED_SCENE, WORKFLOW_PRIORITY_READERS, WorkflowT
 import { sameExecutionDocument, WorkflowViewWorker, type ViewRead } from "./workflow-view-worker.js"
 import { usedSchemasForDocument } from "./workflow-worker-snapshot.js"
 import { workflowReplacements, type WorkflowReplacementsInput, type WorkflowReplacements } from "./workflow-replacements.js"
+import { storedToggleReplacements } from "@dinkster/core"
 import { workflowScenes, type WorkflowScenes, type WorkflowScenesInput } from "./workflow-scenes.js"
 import { receiveWorkflowScenes } from "./workflow-scene-transfer.js"
 import { lastRunListCountChoices, lastRunListCounts } from "./companion-display.js"
@@ -6554,8 +6555,15 @@ export class AppState {
   private async migrateStoredValues(tab: Tab): Promise<void> {
     const registry = this.registryForTab(tab);
     if (!registry) return;
+    // Pack mappings take precedence over the widget's generic legacy tokens.
+    if (registry.replacements && documentNeedsReplacementRules(tab.store.doc, registry.replacements.sources, registry.schemas)) {
+      await this.ensureRegistryReplacements(this.backendForTab(tab), registry);
+      if (!this.tabs.get().includes(tab) || this.registryForTab(tab) !== registry) return;
+    }
+    const changes = storedToggleReplacements(tab.store.doc, this.schemasWithReplacements(registry));
+    const mappedFields = new Set(changes.map(({ graphId, nodeId, inputId }) => JSON.stringify([graphId, nodeId, inputId])));
     const widgets = this.widgetRegistryForTab(tab);
-    const invocations: CommandInvocation[] = [];
+    const invocations: CommandInvocation[] = changes.map(params => ({ command: "node.setValue", params }));
     for (const [graphId, graph] of Object.entries(tab.store.doc.graphs))
       for (const node of Object.values(graph.nodes)) {
         const schema = registry.resolve(node.type);
@@ -6563,6 +6571,7 @@ export class AppState {
         for (const item of inputsOf(schema)) {
           const value = node.values[item.id];
           if (item.widget === undefined || value === undefined) continue;
+          if (mappedFields.size && mappedFields.has(JSON.stringify([graphId, node.id, item.id]))) continue;
           const valueSchema = widgets.kind(item.widget.widgetType)
             ?.valueSchema;
           if (

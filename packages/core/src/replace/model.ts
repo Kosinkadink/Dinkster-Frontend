@@ -58,7 +58,7 @@ export type ReplacementPredicate =
 
 export type ValueTransform =
   /** Enum option rename; a source value missing from the map is an ERROR. */
-  | { readonly kind: 'enumRename'; readonly map: Readonly<Record<string, string>> }
+  | { readonly kind: 'enumRename'; readonly map: Readonly<Record<string, string | boolean>> }
   /** Numeric `value * factor + offset`; a non-number source is an ERROR. */
   | { readonly kind: 'scale'; readonly factor: number; readonly offset?: number }
   /** The member at `path` inside a stored object; a missing path leaves the target at its default. */
@@ -321,7 +321,7 @@ const isTransform = (v: unknown): v is ValueTransform => {
   if (!isObj(v)) return false
   if (v.kind === 'prefix') return typeof v.text === 'string'
   if (v.kind === 'enumRename')
-    return isObj(v.map) && Object.values(v.map).every((x) => typeof x === 'string')
+    return isObj(v.map) && Object.values(v.map).every((x) => typeof x === 'string' || typeof x === 'boolean')
   if (v.kind === 'scale')
     return typeof v.factor === 'number' && (v.offset === undefined || typeof v.offset === 'number')
   if (v.kind === 'field')

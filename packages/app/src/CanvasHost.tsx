@@ -4304,7 +4304,15 @@ export function CanvasHost(props: {
               .flatMap((group) => group.items)
               .find((item) => item.id === submenuId);
       const groups =
-        submenuId === undefined
+        submenuId === "core.flatten"
+          ? [{ group: "toolbox-core.flatten", items: resolvedGroups.flatMap((group) => group.items)
+              .filter((item) => item.id === "core.subgraph.flatten" || item.id === "core.subgraph.flattenIntoGroup")
+              .map((item) => ({ ...item,
+                label: message(item.id === "core.subgraph.flatten" ? "canvas.hover.toolbox.intoNodes" : "canvas.hover.toolbox.intoGroup"),
+                disabled: isReadOnlyTab(tab) || (flattenRefusal !== undefined && flattenRefusal.code !== "subgraph.flatten.repeatUnsupported"),
+                ...(flattenRefusal ? { disabledReason: flattenRefusal.message } : {}),
+              })) }]
+          : submenuId === undefined
           ? resolvedGroups
           : submenu?.children !== undefined
             ? [{ group: `toolbox-${submenuId}`, items: submenu.children }]
@@ -5067,13 +5075,14 @@ export function CanvasHost(props: {
               void dispatchGesture(tab, repeatInvocation(node));
             return;
           }
-          if (badge.id === "core.closeSubgraphFrame") {
-            tab.store.dispatch({
+          if (badge.id === "core.openSubgraphFrame" || badge.id === "core.closeSubgraphFrame") {
+            const target = sceneNodeTarget(renderer.getScene(), node);
+            void props.app.dispatchTo(tab, {
               command: "view.setSubgraphFrame",
               params: {
-                graphId: sceneNodeTarget(renderer.getScene(), node).graphId,
-                nodeId: sceneNodeTarget(renderer.getScene(), node).nodeId,
-                open: false,
+                graphId: target.graphId,
+                nodeId: target.nodeId,
+                open: badge.id === "core.openSubgraphFrame",
               },
             });
             return;
@@ -5150,10 +5159,6 @@ export function CanvasHost(props: {
             return void beginExtractSubgraph();
           if (b.id === "core.repeatSelection")
             return void beginExtractSubgraph(true);
-          if (b.id === "core.flattenSubgraph")
-            return void flattenSelectedSubgraph();
-          if (b.id === "core.flattenIntoGroup")
-            return void flattenSelectedSubgraph(true);
           const scene = renderer.getScene();
           const selected = scene.nodes.filter((node) =>
             controller.getSelection().has(node.id),
@@ -5171,6 +5176,10 @@ export function CanvasHost(props: {
             controller.getGroupSelection().values().next().value,
           );
           if (menuRequest) {
+            if (menuRequest.submenuId !== undefined && menu()?.groups.some(group => group.group === `toolbox-${menuRequest.submenuId}`)) {
+              setMenu(undefined);
+              return;
+            }
             openCanvasMenu(
               menuRequest.target,
               menuRequest.worldX,
@@ -5445,6 +5454,8 @@ export function CanvasHost(props: {
             };
           } else if (badgeId === "core.machine") {
             tooltip = { title: message("machines.subgraph"), summary: target.hit.badge.glyph, detail: [] };
+          } else if (badgeId === "core.openSubgraphFrame" || badgeId === "core.closeSubgraphFrame") {
+            tooltip = { summary: target.hit.badge.glyph, detail: [] };
           } else if (badgeId === "core.subgraph") {
             const info = subgraphInfoFor(nodeId);
             if (info)
@@ -10910,24 +10921,20 @@ export function CanvasHost(props: {
             .filter(
               (node) =>
                 node.isSubgraph &&
-                (node.frame !== undefined || node.regionKind !== undefined),
+                tab.store.doc.graphs[subgraphDefIdOf(node.node.type) ?? ""] !== undefined,
             )
             .map((node) => [
               node.id,
               [
                 ...(decorations.badges[node.id] ?? []),
-                ...(node.frame !== undefined
-                  ? [
-                      {
-                        id: "core.closeSubgraphFrame",
-                        glyph: message("common.close"),
-                        icon: "panel-top-close" as const,
-                        placement: "title" as const,
-                        color: defaultTokens.colors.label,
-                      },
-                    ]
-                  : []),
                 {
+                  id: node.frame !== undefined ? "core.closeSubgraphFrame" : "core.openSubgraphFrame",
+                  glyph: message(node.frame !== undefined ? "common.close" : "canvas.menu.openInPlace"),
+                  icon: node.frame !== undefined ? "panel-top-close" as const : "panel-top-open" as const,
+                  placement: "title" as const,
+                  color: defaultTokens.colors.label,
+                },
+                ...(node.frame !== undefined || node.regionKind !== undefined ? [{
                   id: "core.repeat",
                   glyph: message("canvas.hover.region.repeatTitle"),
                   icon: "repeat" as const,
@@ -10936,7 +10943,7 @@ export function CanvasHost(props: {
                   ...(node.frame !== undefined
                     ? { pressed: node.regionKind !== undefined }
                     : { interactive: false as const }),
-                },
+                }] : []),
               ],
             ]),
         ),
@@ -11640,10 +11647,10 @@ export function CanvasHost(props: {
         return;
       }
       const arrange = toolboxButton({ id: "core.arrange", icon: "columns-2", label: message("arrange.selection") });
+      const arrangeButtons = graphId === currentGraphId(tab) && layoutFor(tab).count >= 2 ? [arrange] : [];
       const group = selectedToolbarGroup();
       if (sel.length === 0 && group === undefined) {
-        const hasGroup = scene.groups.some(group => !group.source && controller.getGroupSelection().has(group.id));
-        renderer.setToolbox(hasGroup ? [[arrange]] : []);
+        renderer.setToolbox(arrangeButtons.length ? [arrangeButtons] : []);
         return;
       }
       const selectedColors = sel.map(
@@ -11660,7 +11667,7 @@ export function CanvasHost(props: {
           icon: "sliders-horizontal",
           label: message("canvas.hover.toolbox.mode"),
         }),
-        ...(graphId === currentGraphId(tab) ? [arrange] : []),
+        ...arrangeButtons,
       ];
       const rows: ToolboxRow[] = [];
       const executionNodeIds = toolbarGroupNodeIds() ?? sel;
@@ -11698,7 +11705,7 @@ export function CanvasHost(props: {
       }
       if (group !== undefined) {
         rows.push([
-          arrange,
+          ...arrangeButtons,
           toolboxButton({
             id: "core.extractSubgraph",
             icon: "subgraph",
@@ -11765,11 +11772,11 @@ export function CanvasHost(props: {
       }
       if (canFlattenSubgraph()) {
         const flattenRefusal = flattenRefusalOfSelection(tab);
-        for (const intoGroup of [false, true]) modifications.push(
+        modifications.push(
           toolboxButton({
-            id: intoGroup ? "core.flattenIntoGroup" : "core.flattenSubgraph",
-            icon: intoGroup ? "group" : "ungroup",
-            label: message(intoGroup ? "canvas.hover.toolbox.flattenIntoGroup" : "canvas.hover.toolbox.flatten"),
+            id: "core.flatten",
+            icon: "ungroup",
+            label: message("canvas.hover.toolbox.flattenMenu"),
             ...(flattenRefusal !== undefined
               ? {
                   disabled:

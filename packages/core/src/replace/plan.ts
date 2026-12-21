@@ -61,6 +61,7 @@ import {
   elabOutputsOf,
   elaborateInterface,
   EMPTY_CONNECTIVITY,
+  switchChoiceKey,
   valueKeyOf,
   type Connectivity,
   type ElaboratedInput,
@@ -674,11 +675,17 @@ const sourceDynamicSelectionProblem = (
   };
   for (const input of elabInputsOf(census)) {
     if (input.origin.kind === "selector" && input.spec.widget !== undefined) {
+      // On/off choices render as switches without combo options.
+      const switchKeys =
+        typeof input.derivedValue === "boolean"
+          ? [switchChoiceKey(false), switchChoiceKey(true)]
+          : undefined;
       declare(
         input.origin.construct,
-        normalizedComboOptions(input.spec.widget).map((option) =>
-          String(option.value),
-        ),
+        switchKeys ??
+          normalizedComboOptions(input.spec.widget).map((option) =>
+            String(option.value),
+          ),
       );
     } else if (
       input.origin.kind === "slot" &&
