@@ -71,6 +71,21 @@ test.beforeAll(async () => {
   script = chunk.code
 })
 
+test('repeated node folds erase old wires across retained tiles', async ({ page }) => {
+  await page.goto('/#canvas')
+  await expect(page.getByTestId('canvas-anatomy-0')).toHaveAttribute('data-ready', 'anatomy-dark')
+  await page.addScriptTag({ content: script })
+  for (const known of [false, true]) {
+    for (const bypassed of [true, false]) {
+      const frames = await page.evaluate(({ known, bypassed }) =>
+        window.canvasFrameEquivalence.compareFoldFrames(known, bypassed), { known, bypassed })
+      expect(frames, `known=${known}, bypassed=${bypassed}`).toEqual(
+        [0, 1, 2].flatMap((cycle) => [true, false].map((collapsed) => ({ cycle, collapsed, differences: 0 }))),
+      )
+    }
+  }
+})
+
 for (const dpr of [1, 1.25, 2]) {
   test.describe(`Whole-frame equivalence at DPR ${dpr}`, () => {
     // Cases share this DPR's page; independent DPR groups can use separate workers.

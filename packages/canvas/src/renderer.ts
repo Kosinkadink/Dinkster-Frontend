@@ -3125,9 +3125,11 @@ export class CanvasRenderer {
     fallbackY: number,
     frameId?: string,
   ): { readonly x: number; readonly y: number } {
+    // Folded nodes and their wires animate on the dynamic surface. Damage to
+    // retained tiles must cover their committed endpoints, not the moving pins.
     if ((end.kind !== 'port' && end.kind !== 'widgetTap') ||
         (end.node !== this.overlay.textBoxLines?.nodeId &&
-          end.node !== this.overlay.pictureHeight?.nodeId && !this.folds.has(end.node) && !this.placements.has(end.node))) {
+          end.node !== this.overlay.pictureHeight?.nodeId && !this.placements.has(end.node))) {
       return { x: fallbackX, y: fallbackY }
     }
     return this.linkEndForPaint(end, direction, fallbackX, fallbackY, frameId)
