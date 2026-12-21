@@ -382,7 +382,7 @@ async function openLongText(page: Page): Promise<void> {
   }, value)
 }
 
-test('the first thumb drag and wheel scroll the closed text box before editing', async ({ page }) => {
+test('the first thumb drag scrolls the closed text box without editing', async ({ page }) => {
   await openLongText(page)
   const scale = 1.25
   const viewport = { x: 20, y: 15, scale }
@@ -401,13 +401,11 @@ test('the first thumb drag and wheel scroll the closed text box before editing',
   await page.mouse.up()
   const editor = page.getByTestId('widget-editor')
   await expect(editor).toHaveCount(0)
-  await page.mouse.move(point.x, point.y)
-  await page.mouse.wheel(0, -50)
   await page.mouse.click(point.x, point.y)
   const field = editor.locator('textarea')
   await expect(field).toBeFocused()
-  // Dragging beyond the track reaches the last two lines. Wheel back two lines.
-  expect(await field.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop)).toBe(50)
+  // Dragging beyond the track reaches the last two lines.
+  expect(await field.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop)).toBe(0)
   expect(await page.evaluate(() => window.__dinksterTest!.renderer!.getViewport())).toEqual(viewport)
 })
 

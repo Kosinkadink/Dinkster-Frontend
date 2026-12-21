@@ -1605,14 +1605,6 @@ export class CanvasRenderer {
 
   private readonly textScrolls = new Map<string, Map<string, TextBoxScroll>>()
 
-  /** Avoid a graph-wide hit test for wheel navigation away from the painted text. */
-  hasTextScrollAt(x: number, y: number): boolean {
-    for (const fields of this.textScrolls.values()) {
-      for (const scroll of fields.values()) if (scroll.contains(x, y)) return true
-    }
-    return false
-  }
-
   textBoxScroll(nodeId: string, valueKey: string): TextBoxScroll | undefined {
     return this.textScrolls.get(nodeId)?.get(valueKey)
   }

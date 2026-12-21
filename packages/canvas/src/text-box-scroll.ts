@@ -1,4 +1,4 @@
-import { canvasPaintTokens, type DesignTokens } from './tokens.js'
+import { canvasPaintTokens } from './tokens.js'
 
 /** World units. Reuse the painter's wrapped height rather than measuring text on pointer moves. */
 export class TextBoxScroll {
@@ -53,10 +53,5 @@ export class TextBoxScroll {
     if (y < this.thumbTop || y > this.thumbTop + this.thumbHeight) this.set((y - this.thumbHeight / 2) * ratio)
     const start = this.top
     return (worldY) => this.set(start + (worldY - startY) * ratio)
-  }
-
-  wheel(event: WheelEvent, tokens: DesignTokens, scale: number): void {
-    const unit = event.deltaMode === 1 ? tokens.multilineText.lineHeight : event.deltaMode === 2 ? this.track : 1 / scale
-    this.set(this.top + event.deltaY * unit)
   }
 }
