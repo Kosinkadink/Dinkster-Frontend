@@ -1,6 +1,6 @@
 import { mkdir, readFile } from 'node:fs/promises'
 import type { ExecutionState } from '@dinkster/client'
-import { expect, test } from '../visual.js'
+import { expect, test, type WebSocketRoute } from '../visual.js'
 
 const SOURCE_DIGEST = `blake3:${'d'.repeat(64)}`
 const CLIENT_ID = 'issue-347-client:local'
@@ -44,6 +44,9 @@ const catalog = {
 
 const workflow = {
   format: 'dinkster-workflow', formatVersion: 1, lineage: 'issue-347-persistence', root: 'g0',
+  environment: { packs: {}, nodes: Object.fromEntries(
+    Object.entries(catalog.nodes).map(([type, node]) => [type, { signature: node.signature }]),
+  ) },
   graphs: { g0: {
     id: 'g0', name: 'root',
     nodes: {
@@ -93,7 +96,8 @@ test('runtime scalar and coded warnings survive an unrelated branch and browser 
   await page.route('/api/composition', (route) => route.fulfill({ json: { packs: {} } }))
   await page.route('/api/diagnostics*', (route) => route.fulfill({ json: { diagnostics: [] } }))
   await page.route('/memory/status', (route) => route.fulfill({ status: 404, json: { error: 'not used by persistence proof' } }))
-  await page.routeWebSocket('**/api/events?*', () => {})
+  let events: WebSocketRoute
+  await page.routeWebSocket('**/api/events?*', (socket) => { events = socket })
   await page.route('/supervisor/status', (route) => route.fulfill({ status: 502, body: 'no supervisor' }))
   await page.route('/system_stats', (route) => route.fulfill({ json: { system: {}, devices: [] } }))
   await page.route('/api/nodes*', (route) => route.fulfill({ json: servedCatalog }))
@@ -285,6 +289,19 @@ test('runtime scalar and coded warnings survive an unrelated branch and browser 
     window.__dinksterTest!.renderer!.getNodePreviews()['producer']?.image !== undefined)).toBe(true)
   await page.screenshot({ path: `${PROOF_DIR}/03-restart-retains-saved-preview.png`, animations: 'disabled' })
 
+  // A replacement installation can change pack provenance without changing
+  // any node interface. Reconnect first, then refresh without reseeding storage.
+  servedCatalog = { ...catalog, packs: { core: { displayName: 'Core', source: 'local:new-install' } } }
+  const previousSocket = events!
+  await previousSocket.close()
+  await expect.poll(() => events !== previousSocket).toBe(true)
+  await page.reload()
+  await expect.poll(() => page.evaluate(() =>
+    window.__dinksterTest?.renderer?.getNodePreviews()['producer']?.image !== undefined)).toBe(true)
+  await expect.poll(() => page.evaluate(() => [...window.__dinksterTest!.app.store.executions.get().values()]
+    .map((run) => run.ref.prompt))).toEqual(['job-a'])
+
+  servedCatalog = catalog
   servedPrincipalId = 'different-user'
   await reloadSavedResults()
   await expect.poll(() => page.evaluate(() => window.__dinksterTest?.app.store.executions.get().size)).toBe(0)
