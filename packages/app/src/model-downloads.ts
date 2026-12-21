@@ -235,7 +235,9 @@ export class ModelDownloadsController {
         if (job) this.update(pending, { ...base, job })
         else {
           if (this.row(requirement) !== pending) return
-          const plan = await this.connection.api.models.planDownload(requirement, this.observation.signal, row.source || undefined, location)
+          let plan = await this.connection.api.models.planDownload(requirement, this.observation.signal, row.source || undefined, location)
+          if (plan.status === 'picker-required' && requirement.sources?.length)
+            plan = { ...plan, sources: [...new Set([...plan.sources, ...requirement.sources])] }
           if (plan.status === 'consent-required' && !this.matches(plan, requirement))
             throw new Error('Model plan does not match the captured project and requirement')
           const completed = plan.status === 'local' ? [...jobs].reverse().find((job) => this.matches(job, requirement) && job.status === 'completed') : undefined

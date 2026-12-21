@@ -57,6 +57,9 @@ export interface MediaPassThrough {
 }
 
 const passThroughs = new Map<string, MediaPassThrough>()
+// A walker belongs to one immutable document and resolver. Share the source
+// and edits between remounts, never the player, pixels or permissions.
+let pictures = new WeakMap<OccurrenceWalker, Map<string, MediaBeforeRun | undefined>>()
 
 /** The declared editor's existing media transform, shared by pictures and facts. */
 export const mediaPassThroughOf = (widgetType: string): MediaPassThrough | undefined => passThroughs.get(widgetType)
@@ -64,7 +67,12 @@ export const mediaPassThroughOf = (widgetType: string): MediaPassThrough | undef
 /** Lets a node whose editor has this widget type pass the picture of a chosen file through itself. */
 export function registerMediaPassThrough(widgetType: string, through: MediaPassThrough): () => void {
   passThroughs.set(widgetType, through)
-  return () => { if (passThroughs.get(widgetType) === through) passThroughs.delete(widgetType) }
+  pictures = new WeakMap()
+  return () => {
+    if (passThroughs.get(widgetType) !== through) return
+    passThroughs.delete(widgetType)
+    pictures = new WeakMap()
+  }
 }
 
 const number = (value: Json | undefined): number | undefined => typeof value === 'number' && Number.isFinite(value) ? value : undefined
@@ -116,6 +124,14 @@ function mediaInterface(walker: OccurrenceWalker, place: OccurrencePlace, { grap
  * subgraph is open in place, open in its own tab, or closed.
  */
 export function mediaBeforeRun(walker: OccurrenceWalker, at: MediaPlace): MediaBeforeRun | undefined {
+  let known = pictures.get(walker)
+  if (!known) pictures.set(walker, known = new Map())
+  const key = JSON.stringify([at.graphId, at.instancePath, at.nodeId, 'inputId' in at ? ['input', at.inputId] : ['output', at.outputId]])
+  if (!known.has(key)) known.set(key, tracePicture(walker, at))
+  return known.get(key)
+}
+
+function tracePicture(walker: OccurrenceWalker, at: MediaPlace): MediaBeforeRun | undefined {
   const literal = (place: OccurrencePlace, nodeId: string, tap: string): Json | undefined => {
     const source = walker.sourceOf({ ...place, endpoint: { node: asNodeId(nodeId), tap: asPortId(tap) } })
     return source?.kind === 'literal' ? (parseTypedLiteralWire(source.value)?.value ?? source.value) as Json : undefined

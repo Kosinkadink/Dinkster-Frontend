@@ -2000,6 +2000,8 @@ export function layoutNode(
     const key = chainKey(output.boxes)
     outputsByBox.set(key, [...(outputsByBox.get(key) ?? []), output])
   }
+  const optionByConstruct = new Map([...decls.values()]
+    .filter((decl) => decl.kind === 'option').map((decl) => [decl.construct, decl]))
   for (const [key, list] of outputsByBox) {
     let next = 0
     for (const row of pending) {
@@ -2017,17 +2019,21 @@ export function layoutNode(
       // A node's own outputs beyond its pin rows get rows of their own after
       // every row, but before the boxes ending the node that hold only outputs.
       const outputsOnly = (row: PendingRow): boolean => {
-        const top = row.boxes[0] ?? (row.header !== undefined ? row.header.id : undefined)
+        // An output-only option starts at its dropdown, not its first pin row.
+        const top = row.boxes[0] ?? row.header?.id ??
+          (row.widget?.selector === undefined ? undefined : optionByConstruct.get(row.widget.selector.construct)?.id)
         return top !== undefined && !holdsMoreThanOutputs.has(top)
       }
       let at = pending.length
       while (at > 0 && outputsOnly(pending[at - 1]!)) at -= 1
       pending.splice(at, 0, ...extra)
     } else {
-      // Inside a box: after the last row the box holds.
+      // Inside a box: after its last row, or its dropdown if it only holds outputs.
+      const decl = decls.get(chain.at(-1)!)!
       let at = -1
       for (const [index, row] of pending.entries()) {
-        if (row.header?.id === chain.at(-1) || chainKey(row.boxes.slice(0, chain.length)) === key) at = index
+        if (row.header?.id === decl.id || chainKey(row.boxes.slice(0, chain.length)) === key ||
+          decl.kind === 'option' && row.widget?.selector?.construct === decl.construct) at = index
       }
       pending.splice(at < 0 ? pending.length : at + 1, 0, ...extra)
     }
