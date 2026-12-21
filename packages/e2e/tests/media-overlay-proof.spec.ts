@@ -452,11 +452,15 @@ test('refused video renditions show plain wording with or without a poster while
     const originalViewer = page.getByTestId('output-viewer')
     for (const surface of [preview, originalViewer]) {
       if (surface === originalViewer) await preview.getByRole('button', { name: 'Open video', exact: true }).click()
+      if (poster) {
+        await expect(surface.locator('.video-preview[data-poster="true"]')).toBeVisible()
+        await expect(surface.locator('video')).toHaveCount(0)
+        await surface.getByRole('button', { name: 'Play video', exact: true }).click()
+      }
       if (playable) {
         const video = surface.locator('video')
         await expect(video).toHaveJSProperty('videoWidth', 320)
         await expect(video).toHaveJSProperty('duration', 2)
-        await surface.getByRole('button', { name: 'Play video', exact: true }).click()
         await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.currentTime)).toBeGreaterThan(0.1)
         await surface.getByRole('button', { name: 'Pause video', exact: true }).click()
         savedPoster = Buffer.from(await video.evaluate((element: HTMLVideoElement) => {
@@ -928,10 +932,13 @@ test('saved execution videos play their owning files with shared host controls',
   const savedOverlay = page.locator('.node-media-overlay[data-node-id="saved"]')
   const savedVideo = savedOverlay.locator('video')
   const savedControls = savedOverlay.getByRole('group', { name: 'Video preview controls' })
+  await expect(savedControls.getByRole('button', { name: 'Play video' })).toBeVisible()
+  await expect(savedVideo).toHaveCount(0)
+  await savedControls.getByRole('button', { name: 'Play video' }).click()
   await expect(savedVideo).toHaveCount(1)
   await expect(savedVideo).toHaveAttribute('src', /^blob:/)
   await expect(savedVideo).toHaveAttribute('preload', 'metadata')
-  await expect(savedControls.getByRole('button', { name: 'Play video' })).toBeVisible()
+  await expect(savedVideo).toHaveJSProperty('paused', false)
   await savedOverlay.hover()
   await expect(savedOverlay.locator('.node-output-heading-download')).toHaveAttribute('download', 'saved-result.mp4')
   await expect(savedControls.getByRole('button', { name: 'Next video' })).toHaveCount(0)
@@ -961,6 +968,7 @@ test('real media, controls, zoom transitions, forwarding, clipping, and cleanup'
   const videos = page.locator('.node-media-overlay[data-media-kind="video"] video')
   const videoControls = page.locator('.node-media-overlay[data-media-kind="video"]').getByRole('group', { name: 'Video preview controls' })
   const audioElement = page.locator('.node-media-overlay[data-media-kind="audio"] audio')
+  await page.locator('.node-media-overlay[data-node-id="saved"]').getByRole('button', { name: 'Play video' }).click()
   await expect(videos).toHaveCount(4)
   await expect(audioElement).toHaveCount(1)
   await expect.poll(() => page.evaluate(() => {
