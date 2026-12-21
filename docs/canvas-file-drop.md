@@ -14,7 +14,8 @@ latent parser but are never trusted as file authority. Browser MIME claims,
 URLs, and local paths remain untrusted. The data-only handlers are:
 
 - UTF-8 JSON, opened through the existing workflow-file import pipeline.
-- PNG, JPEG, and WebP signatures.
+- PNG, JPEG, GIF, and WebP signatures. A GIF opens in Load Image. The original
+  file drives preview timing and looping; Run returns ordered frames and masks.
 - An uncompressed `workflow` tEXt or iTXt entry in a PNG, subject to chunk,
   count, UTF-8, and JSON limits.
 - `.latent` and `.safetensors` safetensors headers, subject to unsigned 64-bit
