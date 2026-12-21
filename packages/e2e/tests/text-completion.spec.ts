@@ -194,6 +194,69 @@ test.beforeEach(async ({ page }) => {
   expect(diagnostics).toEqual([])
 })
 
+test('multiline values keep standard field typography when focused and zoomed', async ({ page }, info) => {
+  await declareCompletions(page, [])
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    const doc = structuredClone(app.activeTab()!.store.doc)
+    doc.graphs.g0!.nodes.clip!.values.text = 'Hello there\nSecond line'
+    doc.graphs.g0!.nodes.standard = { id: 'standard', type: 'dinkster.string', values: { text: 'minimax' } }
+    doc.view.graphs.g0!.nodes.standard = { position: { x: 460, y: 100 } }
+    await app.openDocument(doc, 'Field typography')
+  })
+  await page.waitForFunction(() => window.__dinksterTest!.renderer!.getScene().nodes.length === 2)
+  const samples = []
+  for (const scale of [0.75, 1.5]) {
+    await page.evaluate((scale) => window.__dinksterTest!.renderer!.setViewport({ x: 40, y: 40, scale }), scale)
+    const painted = await page.evaluate(() => {
+      const renderer = window.__dinksterTest!.renderer!
+      const calls: { text: string; font: string; x: number; y: number }[] = []
+      const prototypes: Pick<CanvasRenderingContext2D, 'fillText' | 'font'>[] = [CanvasRenderingContext2D.prototype]
+      if (typeof OffscreenCanvasRenderingContext2D !== 'undefined') prototypes.push(OffscreenCanvasRenderingContext2D.prototype)
+      const resets = prototypes.map((prototype) => {
+        const original = prototype.fillText
+        prototype.fillText = function (text, x, y, maxWidth) {
+          if (['Hello there', 'Second line', 'minimax'].includes(text)) calls.push({ text, font: this.font, x, y })
+          return original.call(this, text, x, y, maxWidth!)
+        }
+        return () => { prototype.fillText = original }
+      })
+      try {
+        const paint = renderer as unknown as { invalidate(): void; renderNow(): void }
+        paint.invalidate()
+        paint.renderNow()
+      } finally {
+        for (const reset of resets) reset()
+      }
+      return calls
+    })
+    await page.screenshot({ path: info.outputPath(`typography-${scale}-unfocused.png`) })
+    const point = await textRow(page)
+    await page.mouse.click(point.x, point.y)
+    const field = page.getByTestId('widget-editor').locator('textarea')
+    await expect(field).toBeFocused()
+    await page.screenshot({ path: info.outputPath(`typography-${scale}-focused.png`) })
+    const focused = await field.evaluate((element) => {
+      const style = getComputedStyle(element)
+      return { fontSize: parseFloat(style.fontSize), lineHeight: parseFloat(style.lineHeight) }
+    })
+    await page.getByTestId('graph-canvas').focus()
+    await expect(field).toHaveCount(0)
+    await page.screenshot({ path: info.outputPath(`typography-${scale}-blurred.png`) })
+    samples.push({ scale, painted, focused })
+  }
+  await info.attach('typography-metrics', { body: JSON.stringify(samples, null, 2), contentType: 'application/json' })
+  for (const { scale, painted, focused } of samples) {
+    const first = painted.find((call) => call.text === 'Hello there')!
+    const second = painted.find((call) => call.text === 'Second line')!
+    const standard = painted.find((call) => call.text === 'minimax')!
+    expect(first.font).toBe(standard.font)
+    expect(second.y - first.y).toBe(16)
+    expect(focused.fontSize).toBeCloseTo(parseFloat(standard.font) * scale)
+    expect(focused.lineHeight).toBeCloseTo((second.y - first.y) * scale)
+  }
+})
+
 test('only the active multiline editor takes the wheel from canvas navigation', async ({ page }, info) => {
   await declareCompletions(page, [])
   const value = Array.from({ length: 40 }, (_, index) => `Long prompt line ${index + 1}: a quiet forest in the morning light.`).join('\n')
@@ -287,7 +350,8 @@ test('only the active multiline editor takes the wheel from canvas navigation', 
   await page.keyboard.up('Control')
   await expect.poll(async () => (await viewport()).scale).toBeGreaterThan(beforeDrag.scale)
   for (const button of ['middle', 'left'] as const) {
-    const point = await textRow(page)
+    const row = await textRow(page)
+    const point = { x: Math.round(row.x), y: Math.round(row.y) }
     const before = await viewport()
     await page.getByTestId('graph-canvas').focus()
     if (button === 'left') await page.keyboard.down('Space')
