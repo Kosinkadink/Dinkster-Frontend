@@ -1944,6 +1944,7 @@ function planReplacementForCase(
     return { diagnostics: errors };
 
   const activeInputs = new Map<string, ReadonlyMap<string, ElaboratedInput>>();
+  const dormantCopies = new Map<string, ReadonlyMap<string, ElaboratedInput>>();
   const activeOutputs = new Map<string, ReadonlySet<string>>();
   const targetKey = (localId: string | undefined): string => localId ?? "";
   const choicesByTarget = new Map<string, typeof choices>();
@@ -2059,6 +2060,40 @@ function planReplacementForCase(
     for (const choice of automaticChoices)
       delete targetDynamic[choice.address.port];
     activeInputs.set(key, inputs);
+    const copiedPaths = new Set(
+      Object.entries(matched.inputs ?? {}).flatMap(([path, mapping]) => {
+        const address = targetAddress(path);
+        return mapping.kind === "copy" &&
+          address !== undefined &&
+          targetKey(address.localId) === key &&
+          !inputs.has(address.port)
+          ? [address.port]
+          : [];
+      }),
+    );
+    if (copiedPaths.size > 0) {
+      const census = elaborateInterface(
+        schema,
+        { values: targetValues, dynamic: targetDynamic },
+        connectivity,
+        { promoteGhosts: false, includeDormant: true },
+      );
+      dormantCopies.set(
+        key,
+        new Map(
+          elabInputsOf(census)
+            .filter(
+              (input) =>
+                input.inactiveOption &&
+                (input.ancestry?.length ?? 0) === 0 &&
+                (input.origin.kind === "branch" ||
+                  input.origin.kind === "dependent") &&
+                copiedPaths.has(input.address.port),
+            )
+            .map((input) => [input.address.port, input]),
+        ),
+      );
+    }
     activeOutputs.set(
       key,
       new Set(
@@ -2091,8 +2126,16 @@ function planReplacementForCase(
           ),
         ),
     );
-  const activeTargetInput = (address: TargetAddress): InputSpec | undefined => {
-    const elaborated = activeTargetElaboratedInput(address);
+  const activeTargetInput = (
+    address: TargetAddress,
+    allowDormantCopy = false,
+  ): InputSpec | undefined => {
+    // Explicit copies may retain an inactive field without selecting its branch.
+    const elaborated =
+      activeTargetElaboratedInput(address) ??
+      (allowDormantCopy
+        ? dormantCopies.get(targetKey(address.localId))?.get(address.port)
+        : undefined);
     if (elaborated !== undefined)
       return elaborated.origin.kind === "selector"
         ? undefined
@@ -2178,7 +2221,7 @@ function planReplacementForCase(
     sourceInput = mapping.input,
     copyController: boolean,
   ): void => {
-    const spec = activeTargetInput(address);
+    const spec = activeTargetInput(address, mapping.kind === "copy");
     const socketLiteral =
       mapping.kind === "copy" &&
       spec !== undefined &&
@@ -2193,7 +2236,7 @@ function planReplacementForCase(
       ? state.node.controllers?.[sourceInput]
       : undefined;
     if (raw === undefined) {
-      if (rule.migration !== undefined && ctrl !== undefined) {
+      if (ctrl !== undefined) {
         const targetControllers =
           address.localId === undefined
             ? controllers
@@ -2390,7 +2433,7 @@ function planReplacementForCase(
       );
       continue;
     }
-    const spec = activeTargetInput(address);
+    const spec = activeTargetInput(address, mapping.kind === "copy");
     if (!spec || familyOwnsTargetInput(address)) {
       errors.push(
         diag(
@@ -3152,7 +3195,7 @@ function planReplacementForCase(
       // A Switch pick also accepts stored boundary values without a widget.
       if (
         to !== undefined &&
-        activeTargetInput(to)?.widget === undefined &&
+        activeTargetInput(to, true)?.widget === undefined &&
         to.schema.selector?.input !== to.port
       )
         errors.push(
@@ -3293,7 +3336,10 @@ function planReplacementForCase(
     for (const linkId of linkIds) tapGuards.push({ link: linkId, tap });
     if (migrationHistoricalInputs.has(tap)) {
       const to = connectionMoves.get(tap);
-      if (to !== undefined && activeTargetInput(to)?.widget !== undefined) {
+      if (
+        to !== undefined &&
+        activeTargetInput(to, true)?.widget !== undefined
+      ) {
         const targetTap = targetValueKey(to);
         if (to.nodeId !== nodeId || targetTap !== tap) {
           for (const linkId of linkIds) {
@@ -3324,7 +3370,9 @@ function planReplacementForCase(
     const mappedTarget =
       mappedTargets.length === 1 ? mappedTargets[0] : undefined;
     const mappedTargetSpec =
-      mappedTarget === undefined ? undefined : activeTargetInput(mappedTarget);
+      mappedTarget === undefined
+        ? undefined
+        : activeTargetInput(mappedTarget, true);
     const targetInput =
       mappedTargets.length === 0
         ? widgetTapInput(target, { values }, tap)
@@ -3441,7 +3489,7 @@ function planReplacementForCase(
   for (const input of historicalViewInputs) {
     const moves = widgetMoves.get(input) ?? [];
     const to = moves.length === 1 ? moves[0] : undefined;
-    if (to !== undefined && activeTargetInput(to)?.widget !== undefined) {
+    if (to !== undefined && activeTargetInput(to, true)?.widget !== undefined) {
       if (to.nodeId !== nodeId) continue;
       const inputKey = targetValueKey(to);
       if (inputKey !== input && Object.hasOwn(historicalViews, inputKey)) {
