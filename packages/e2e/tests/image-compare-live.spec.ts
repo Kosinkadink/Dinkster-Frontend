@@ -455,6 +455,49 @@ for (const kind of ['images', 'masks', 'overlay', 'videos', 'reference', 'audio'
         await expect.poll(colors).toEqual([[255, 0, 0], kind === 'videos' ? [0, 255, 0] : [237, 170, 66]])
         await capture('time')
         if (kind === 'videos') {
+          // Reverse arrival order with real decoded PNGs, not transport state assertions.
+          const decoded = await page.evaluateHandle(() => {
+            const original = HTMLImageElement.prototype.decode
+            const state = { count: 0, restore: () => { HTMLImageElement.prototype.decode = original } }
+            HTMLImageElement.prototype.decode = async function () {
+              await original.call(this)
+              state.count++
+            }
+            return state
+          })
+          let release!: () => void
+          const held = new Promise<void>((resolve) => { release = resolve })
+          const hold = async (route: import('@playwright/test').Route) => {
+            const response = await route.fetch()
+            if (new URL(route.request().url()).searchParams.get('nodeId') === 'av') await held
+            await route.fulfill({ response })
+          }
+          await page.route(/\/api\/values\?.*rendition=frame/, hold)
+          try {
+            await editor.getByRole('button', { name: /^Time/ }).click()
+            await page.keyboard.press('ControlOrMeta+A')
+            await page.keyboard.type('0.1')
+            await page.keyboard.press('Enter')
+            await expect.poll(() => decoded.evaluate((state) => state.count)).toBeGreaterThan(0)
+            await expect.poll(colors).toEqual([[255, 0, 0], [0, 255, 0]])
+            await expect(editor.locator('canvas.node-image-compare')).toHaveAttribute('aria-busy', 'true')
+            await capture('pending-pair')
+            release()
+            await expect.poll(colors).toEqual([[39, 122, 207], [237, 170, 66]])
+            await expect(editor.locator('canvas.node-image-compare')).toHaveAttribute('aria-busy', 'false')
+            await editor.getByRole('slider').press('End')
+            await expect.poll(colors).toEqual([[255, 0, 0], [0, 255, 0]])
+          } finally {
+            release()
+            await page.unroute(/\/api\/values\?.*rendition=frame/, hold)
+            await decoded.evaluate((state) => state.restore())
+            await decoded.dispose()
+          }
+          await editor.getByRole('button', { name: /^Time/ }).click()
+          await page.keyboard.press('ControlOrMeta+A')
+          await page.keyboard.type('0.53')
+          await page.keyboard.press('Enter')
+          await expect.poll(colors).toEqual([[255, 0, 0], [0, 255, 0]])
           await choose('View', 'Side by side')
           const requests: string[] = []
           const requested = (request: import('@playwright/test').Request) => {

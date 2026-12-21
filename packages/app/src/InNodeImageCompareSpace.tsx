@@ -9,7 +9,7 @@ import {
   CanvasEditorPicture,
   ProductSlider,
 } from '@dinkster/ui'
-import { createEffect, createMemo, createSignal, onCleanup, Show } from 'solid-js'
+import { batch, createEffect, createMemo, createSignal, onCleanup, Show, untrack } from 'solid-js'
 import {
   drawImageCompare,
   frameBitmap,
@@ -97,15 +97,78 @@ function ComparePictures(props: CompareProps) {
   }
   const players = { image_a: video('image_a'), image_b: video('image_b') }
   const videoError = () => IMAGE_COMPARE_SIDES.some((side) => shown(side)?.video && players[side].transport.error())
-  const seek = (value: number) => {
-    setPosition(value)
+  const [ending, setEnding] = createSignal<ImageCompareSide>()
+  const [requested, setRequested] = createSignal<Partial<Record<ImageCompareSide, {
+    source: CompareFrame
+    picture: ReturnType<typeof players.image_a.transport.picture>
+  }>>>({})
+  const videoPending = () => ending() !== undefined || IMAGE_COMPARE_SIDES.some((side) =>
+    shown(side)?.video && (players[side].transport.pending() || !players[side].transport.picture()
+      || requested()[side]?.source === shown(side) && requested()[side]?.picture === players[side].transport.picture()))
+  const request = (side: ImageCompareSide, value: number, index: boolean) => {
+    const player = players[side].transport
+    setRequested((previous) => ({ ...previous, [side]: { source: shown(side)!, picture: player.picture() } }))
+    if (index) player.seek(value)
+    else player.seekTime(value)
+  }
+  // A decoded side is only a candidate until the entire latest seek has settled.
+  const pair = createMemo((previous: {
+    sources: readonly (CompareFrame | undefined)[]
+    images: Partial<Record<ImageCompareSide, HTMLCanvasElement>>
+  } | undefined) => {
+    const sources = IMAGE_COMPARE_SIDES.map(shown)
+    const same = previous?.sources.every((source, index) => source === sources[index])
+    if (videoPending() || videoError()) return same ? previous : { sources, images: {} }
+    const images: Partial<Record<ImageCompareSide, HTMLCanvasElement>> = {}
     for (const side of IMAGE_COMPARE_SIDES) {
       if (!shown(side)?.video) continue
-      const player = players[side].transport
-      if (locked()) player.seek(value)
-      else player.seekTime(value)
+      const image = players[side].frame()
+      if (!image) return same ? previous : { sources, images: {} }
+      images[side] = image
     }
-  }
+    return { sources, images }
+  })
+  const seek = (value: number) => batch(() => {
+    setEnding(undefined)
+    // The slider rounds fractional maxima. Restore the exact endpoint before selecting it.
+    const last = value >= Number(limit().toFixed(12))
+    value = Math.max(0, Math.min(last ? limit() : value, limit()))
+    setPosition(value)
+    if (!locked() && last) {
+      const side = IMAGE_COMPARE_SIDES.find((side) => {
+        const source = shown(side)?.video
+        return source && Math.max(0, source.duration! - 1 / source.sourceFps!) === limit()
+      })
+      if (side !== undefined) {
+        const source = shown(side)!.video!
+        const count = source.inspection?.frameCountKind === 'exact' ? source.count : undefined
+        setEnding(side)
+        request(side, count === undefined ? source.duration! : count - 1, count !== undefined)
+        return
+      }
+    }
+    for (const side of IMAGE_COMPARE_SIDES) {
+      if (!shown(side)?.video) continue
+      request(side, value, locked())
+    }
+  })
+  createEffect(() => {
+    const side = ending()
+    if (side === undefined) return
+    const player = players[side].transport
+    if (player.pending() || player.error() || !player.picture() || player.picture() === requested()[side]?.picture) return
+    // Variable-rate media's final timestamp need not be duration minus a nominal frame.
+    untrack(() => batch(() => {
+      for (const other of IMAGE_COMPARE_SIDES) {
+        if (other !== side && shown(other)?.video) request(other, player.position(), false)
+      }
+      setEnding(undefined)
+    }))
+  })
+  createEffect(() => {
+    shown('image_a'); shown('image_b')
+    setEnding(undefined)
+  })
   createEffect(() => {
     if (position() > limit()) seek(limit())
   })
@@ -144,7 +207,7 @@ function ComparePictures(props: CompareProps) {
     else
       for (const side of IMAGE_COMPARE_SIDES) {
         if (mode() === 'blink' && alternate() !== (side === 'image_b')) continue
-        const image = shown(side)?.video ? players[side].frame() : still(side)
+        const image = shown(side)?.video ? pair()?.images[side] : still(side)
         if (image) images[side] = image
       }
     drawImageCompare(
@@ -206,6 +269,7 @@ function ComparePictures(props: CompareProps) {
     <>
       <CanvasEditorPicture
         resizeLabel={message('inNodeEditor.pictureHeight')}
+        loading={!videoError() && videoPending()}
         ref={(element) => {
           picture = element
           if (props.pictureHeight !== undefined) return
@@ -224,6 +288,7 @@ function ComparePictures(props: CompareProps) {
         <canvas
           class="node-image-compare"
           classList={{ 'dinkster-transparency-checker': count() > 0 }}
+          aria-busy={!videoError() && videoPending()}
           data-images={count()}
           data-pan={zoom() > 100}
           role="img"
