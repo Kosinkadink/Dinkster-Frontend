@@ -31,7 +31,7 @@ export interface ProvisionalNodesEntry {
 }
 
 /** A control asks about its owning backend, never another principal's configured switches. */
-export function backendAuthority(backend: Backend, capability: string) {
+export function backendAuthority(backend: Pick<Backend, 'connection'>, capability: string) {
   const connection = backend.connection;
   const principal = connection.principalGeneration.get();
   return dataRead(connection, "authority", [principal, capability], async () => {

@@ -976,10 +976,16 @@ export interface DesignTokens {
     readonly boxCount: string
     /** The dot on a closed box that holds a value that is not its default. */
     readonly boxChanged: string
-    /** Enabled buttons use the shared neutral fill on their node surface. */
+    /** Ordinary node actions use the shared neutral fill. */
     readonly buttonFill: string
     readonly buttonFillHover: string
     readonly buttonFillPressed: string
+    /** Shared member creation uses the add role's dim fill and label. */
+    readonly addButtonFill: string
+    readonly addButtonFillHover: string
+    readonly addButtonFillPressed: string
+    readonly addButtonText: string
+    readonly memberRemove: string
     /** The existing disabled button face. */
     readonly buttonFace: string
     /** The lit top edge of a button that is not pressed. */
@@ -1228,6 +1234,11 @@ export function canvasColorsForTheme(theme: 'dark' | 'light'): DesignTokens['col
     buttonFill: tokens.action.neutralBg,
     buttonFillHover: tokens.action.neutralHover,
     buttonFillPressed: tokens.action.neutralPressed,
+    addButtonFill: tokens.meaning.accent.buttonFill,
+    addButtonFillHover: tokens.meaning.accent.wash,
+    addButtonFillPressed: tokens.meaning.accent.washPressed,
+    addButtonText: tokens.meaning.accent.foreground,
+    memberRemove: tokens.meaning.danger.foreground,
     buttonFace: tokens.button.face,
     buttonLitEdge: tokens.button.litEdge,
     buttonShade: tokens.button.shade,
