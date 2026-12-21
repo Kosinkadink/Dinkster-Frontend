@@ -1,5 +1,5 @@
 
-import { canonicalJson, regionOutputMetadataOf, automaticValuesOfJob, compile, loadDocument, nodeStatesFromDinksterJob, type NodeOutputSummary, type NodeProgress, type WorkflowDocument } from "@dinkster/core"
+import { canonicalJson, regionOutputMetadataOf, automaticValuesOfJob, compile, loadDocument, nodeStatesFromDinksterJob, subgraphDefIdOf, type NodeOutputSummary, type NodeProgress, type WorkflowDocument } from "@dinkster/core"
 import { hydrateDinksterTerminalExecution, type ExecutionStore, type ExecutionState, type PrepareExecutionHydration, type SchemaRegistry } from "@dinkster/client"
 import { activeProjectId } from "./projects.js"
 import { executionResultsKey, loadExecutionResults, persistedCompileProof, removeExecutionResult, type ExecutionResultBackendIdentity, type PersistedExecutionResult } from "./execution-result-persistence.js"
@@ -57,6 +57,20 @@ export class ExecutionResults extends AppStatePiece<ExecutionResultsHost> {
       result.proof.connection !== backend.id
     )
       return undefined;
+    // The catalog hash includes installation metadata. Across a catalog
+    // change, require the original source to attest every used interface.
+    const changedCatalog = result.proof.schemaHash !== registry.hash;
+    if (changedCatalog) {
+      for (const graph of Object.values(document.graphs)) {
+        for (const node of Object.values(graph.nodes)) {
+          if (subgraphDefIdOf(node.type) !== undefined) continue;
+          const stamp = document.environment?.nodes[node.type];
+          const schema = registry.resolve(node.type);
+          if (!stamp || stamp.signature !== schema?.signature || stamp.pack !== schema.pack)
+            return null;
+        }
+      }
+    }
     const history = await backend.connection.getHistoryRun(
       result.jobRef,
       LIBRARY_SCOPE,
@@ -73,7 +87,7 @@ export class ExecutionResults extends AppStatePiece<ExecutionResultsHost> {
     )
       return undefined;
     if (!stillCurrent()) return null;
-    const job = await backend.connection.fetchJob(result.ref.prompt);
+    const job = changedCatalog ? undefined : await backend.connection.fetchJob(result.ref.prompt);
     if (
       job !== undefined &&
       (job.state !== "completed" ||
@@ -109,13 +123,14 @@ export class ExecutionResults extends AppStatePiece<ExecutionResultsHost> {
         ? {}
         : { graphFeatures: registry.graphFeatures }),
     });
-    if (
-      !compiled.ok ||
-      canonicalJson(persistedCompileProof(compiled.artifact)) !==
-        canonicalJson(result.proof)
-    ) {
-      return undefined;
-    }
+    if (!compiled.ok) return changedCatalog ? null : undefined;
+    // Compare the entire lowered recipe under the recorded hash, but install
+    // only the freshly compiled artifact. Never carry live values across drift.
+    const proof = persistedCompileProof(changedCatalog
+      ? { ...compiled.artifact, schemaHash: result.proof.schemaHash }
+      : compiled.artifact);
+    if (canonicalJson(proof) !== canonicalJson(result.proof))
+      return changedCatalog ? null : undefined;
 
     // A restart drops live job values, but sealed saved files remain server-owned.
     // Never use browser descriptors or terminal output roots to revive intermediates.
@@ -132,7 +147,7 @@ export class ExecutionResults extends AppStatePiece<ExecutionResultsHost> {
       job === undefined &&
       (terminal === undefined || terminal.state !== "completed")
     )
-      return terminal === undefined ? undefined : null;
+      return terminal === undefined && !changedCatalog ? undefined : null;
     // Aggregate completeness also covers unrelated outputs; each saved file
     // carries its own authority for the original and associated preview.
     const artifacts =
@@ -227,7 +242,7 @@ export class ExecutionResults extends AppStatePiece<ExecutionResultsHost> {
       }
     }
     if (retry && artifacts.length === 0 && !Object.values(nodes).some(node => node.outputs)) return null;
-    if (Object.keys(nodes).length === 0) return undefined;
+    if (Object.keys(nodes).length === 0) return changedCatalog ? null : undefined;
     return {
       ref: result.ref,
       artifact: compiled.artifact,
@@ -322,11 +337,6 @@ export class ExecutionResults extends AppStatePiece<ExecutionResultsHost> {
       if (!results.length) previewTrace("restore", "empty");
       for (const result of results) {
         if (!current()) return previewTrace("restore", "obsolete");
-        // A composing catalog can be replaced before startup settles.
-        if (result.proof.schemaHash !== registry.hash) {
-          previewTrace("restore", "schema");
-          continue;
-        }
         if (!this.app.store.canRestoreCompleted(result.ref)) {
           previewTrace("restore", "occupied");
           continue;
