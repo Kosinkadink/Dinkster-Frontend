@@ -5061,13 +5061,14 @@ export function CanvasHost(props: {
               void dispatchGesture(tab, repeatInvocation(node));
             return;
           }
-          if (badge.id === "core.closeSubgraphFrame") {
-            tab.store.dispatch({
+          if (badge.id === "core.openSubgraphFrame" || badge.id === "core.closeSubgraphFrame") {
+            const target = sceneNodeTarget(renderer.getScene(), node);
+            void props.app.dispatchTo(tab, {
               command: "view.setSubgraphFrame",
               params: {
-                graphId: sceneNodeTarget(renderer.getScene(), node).graphId,
-                nodeId: sceneNodeTarget(renderer.getScene(), node).nodeId,
-                open: false,
+                graphId: target.graphId,
+                nodeId: target.nodeId,
+                open: badge.id === "core.openSubgraphFrame",
               },
             });
             return;
@@ -5439,6 +5440,8 @@ export function CanvasHost(props: {
             };
           } else if (badgeId === "core.machine") {
             tooltip = { title: message("machines.subgraph"), summary: target.hit.badge.glyph, detail: [] };
+          } else if (badgeId === "core.openSubgraphFrame" || badgeId === "core.closeSubgraphFrame") {
+            tooltip = { summary: target.hit.badge.glyph, detail: [] };
           } else if (badgeId === "core.subgraph") {
             const info = subgraphInfoFor(nodeId);
             if (info)
@@ -10893,24 +10896,20 @@ export function CanvasHost(props: {
             .filter(
               (node) =>
                 node.isSubgraph &&
-                (node.frame !== undefined || node.regionKind !== undefined),
+                tab.store.doc.graphs[subgraphDefIdOf(node.node.type) ?? ""] !== undefined,
             )
             .map((node) => [
               node.id,
               [
                 ...(decorations.badges[node.id] ?? []),
-                ...(node.frame !== undefined
-                  ? [
-                      {
-                        id: "core.closeSubgraphFrame",
-                        glyph: message("common.close"),
-                        icon: "panel-top-close" as const,
-                        placement: "title" as const,
-                        color: defaultTokens.colors.label,
-                      },
-                    ]
-                  : []),
                 {
+                  id: node.frame !== undefined ? "core.closeSubgraphFrame" : "core.openSubgraphFrame",
+                  glyph: message(node.frame !== undefined ? "common.close" : "canvas.menu.openInPlace"),
+                  icon: node.frame !== undefined ? "panel-top-close" as const : "panel-top-open" as const,
+                  placement: "title" as const,
+                  color: defaultTokens.colors.label,
+                },
+                ...(node.frame !== undefined || node.regionKind !== undefined ? [{
                   id: "core.repeat",
                   glyph: message("canvas.hover.region.repeatTitle"),
                   icon: "repeat" as const,
@@ -10919,7 +10918,7 @@ export function CanvasHost(props: {
                   ...(node.frame !== undefined
                     ? { pressed: node.regionKind !== undefined }
                     : { interactive: false as const }),
-                },
+                }] : []),
               ],
             ]),
         ),
