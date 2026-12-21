@@ -14394,7 +14394,7 @@ export class AppState {
     const machines = (allHere && selected) || (!selected && pending)
       ? { worker: selected?.worker ?? "local", overrides: new Map() }
       : selected;
-    const prepared = typeof Worker === "undefined"
+    const prepared: { result: CompileResult | undefined; models?: readonly ModelDownloadRequirement[] } | undefined = typeof Worker === "undefined"
       ? { result: this.compileTab(tab, scope, undefined, undefined, machines) }
       : await this.compilePreviews.queuedCompile(tab, scope, machines);
     let result = prepared?.result;
