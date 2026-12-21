@@ -1,6 +1,4 @@
 import { expect, test, type Page } from '../../e2e/shared-class-test.js'
-import { build } from 'vite'
-import solid from 'vite-plugin-solid'
 import { fileURLToPath } from 'node:url'
 import { readFile } from 'node:fs/promises'
 import { chooseOption } from '../../e2e/choices.js'
@@ -137,31 +135,20 @@ test('warning messages keep their icons beside the first line with and without a
 })
 
 test('video editors draw and seek the browser rendition when the original cannot play', async ({ page }) => {
-  const bundle = await build({
-    configFile: false,
-    logLevel: 'error',
-    plugins: [solid()],
-    build: { write: false, lib: {
-      entry: fileURLToPath(new URL('./fixtures/media-picture.tsx', import.meta.url)),
-      name: 'mediaPictureFixture', formats: ['iife'],
-    } },
-  })
-  const output = Array.isArray(bundle) ? bundle[0] : bundle
-  if (!output || !('output' in output)) throw new Error('Missing media fixture bundle')
-  const script = output.output.find((item) => item.type === 'chunk')
-  if (!script) throw new Error('Missing media fixture script')
   await page.route('**/original.mkv', (route) => route.fulfill({ contentType: 'video/x-matroska', body: 'unplayable video' }))
   await page.route('**/browser-video', (route) => route.fulfill({
     contentType: 'video/mp4', path: fileURLToPath(new URL('./fixtures/media-picture.mp4', import.meta.url)),
   }))
   await openPage(page, 'row-states')
-  await page.addScriptTag({ content: script.code })
-  await page.evaluate(() => {
+  await page.evaluate(async () => {
+    const fixtureUrl = '/media-picture.js'
+    const fixture = await import(fixtureUrl) as typeof import('./fixtures/media-picture.js')
     const browser = window as typeof window & {
       mediaPictureFixture: typeof import('./fixtures/media-picture.js')
       mediaPictureState?: ReturnType<typeof import('./fixtures/media-picture.js').mount>
     }
-    browser.mediaPictureState = browser.mediaPictureFixture.mount('/original.mkv', '/browser-video')
+    browser.mediaPictureFixture = fixture
+    browser.mediaPictureState = fixture.mount('/original.mkv', '/browser-video')
   })
   const pixel = () => page.locator('.dinkster-media-picture canvas').evaluate((element) => {
     const canvas = element as HTMLCanvasElement
@@ -279,27 +266,14 @@ test('Field names use the unused room before their drawn values', async ({ page 
 })
 
 test('import wording follows phase changes without resizing the node', async ({ page }) => {
-  const bundle = await build({
-    configFile: false,
-    logLevel: 'error',
-    plugins: [solid()],
-    build: { write: false, lib: {
-      entry: fileURLToPath(new URL('./fixtures/file-copy.tsx', import.meta.url)),
-      name: 'fileCopyFixture', formats: ['iife'],
-    } },
-  })
-  const output = Array.isArray(bundle) ? bundle[0] : bundle
-  if (!output || !('output' in output)) throw new Error('Missing file-copy fixture bundle')
-  const script = output.output.find((item) => item.type === 'chunk')
-  if (!script) throw new Error('Missing file-copy fixture script')
   await openPage(page, 'row-file-previews')
-  await page.addScriptTag({ content: script.code })
-  await page.evaluate(() => {
+  await page.evaluate(async () => {
+    const fixtureUrl = '/file-copy.js'
+    const fixture = await import(fixtureUrl) as typeof import('./fixtures/file-copy.js')
     const browser = window as typeof window & {
-      fileCopyFixture: { mount: typeof import('./fixtures/file-copy.js').mount }
       fileCopyState?: ReturnType<typeof import('./fixtures/file-copy.js').mount>
     }
-    browser.fileCopyState = browser.fileCopyFixture.mount()
+    browser.fileCopyState = fixture.mount()
   })
   const state = (phase: 'waiting' | 'checking') => page.evaluate((phase) => {
     (window as typeof window & { fileCopyState: ReturnType<typeof import('./fixtures/file-copy.js').mount> }).fileCopyState.setPhase(phase)

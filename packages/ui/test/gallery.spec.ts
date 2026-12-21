@@ -7,9 +7,6 @@ import {
 } from "../../e2e/visual.js";
 import { chooseOption } from "../../e2e/choices.js";
 import axe from "axe-core";
-import { build } from "vite";
-import solid from "vite-plugin-solid";
-import { fileURLToPath } from "node:url";
 import { readFile } from "node:fs/promises";
 
 declare global {
@@ -33,25 +30,6 @@ const expectNoAxeViolations = async (page: Page) => {
 test("button dropdowns prefer five measured rows below and keep the parent search clear", async ({
   page,
 }, testInfo) => {
-  const bundle = await build({
-    configFile: false,
-    plugins: [solid()],
-    build: {
-      write: false,
-      lib: {
-        entry: fileURLToPath(
-          new URL("./fixtures/button-dropdown.tsx", import.meta.url),
-        ),
-        name: "buttonDropdown",
-        formats: ["iife"],
-      },
-    },
-  });
-  const output = Array.isArray(bundle) ? bundle[0] : bundle;
-  if (!output || !("output" in output))
-    throw new Error("Missing dropdown bundle");
-  const script = output.output.find((item) => item.type === "chunk");
-  if (!script) throw new Error("Missing dropdown script");
   await page.setViewportSize({ width: 1440, height: 950 });
   for (const kind of ["menu", "select"] as const) {
     for (const [count, detailed] of [
@@ -61,14 +39,13 @@ test("button dropdowns prefer five measured rows below and keep the parent searc
     ] as const) {
       await page.goto("/#controls");
       await waitForProductFonts(page);
-      await page.addScriptTag({ content: script.code });
       await page.evaluate(
-        ({ kind, count, detailed }) => {
-          (
-            window as typeof window & {
-              buttonDropdown: typeof import("./fixtures/button-dropdown.js");
-            }
-          ).buttonDropdown.mount(kind, count, detailed);
+        async ({ kind, count, detailed }) => {
+          const fixtureUrl = "/button-dropdown.js";
+          const fixture = (await import(
+            fixtureUrl
+          )) as typeof import("./fixtures/button-dropdown.js");
+          fixture.mount(kind, count, detailed);
           const anchor = document.querySelector<HTMLElement>(
             '[data-testid="dropdown-trigger"]',
           )!;
@@ -215,33 +192,15 @@ for (const control of [
   }) => {
     await page.goto(`/${control.route}`);
     if (control.name === "section tab") {
-      const result = await build({
-        configFile: false,
-        plugins: [solid()],
-        build: {
-          write: false,
-          lib: {
-            entry: fileURLToPath(
-              new URL("./fixtures/control-focus.tsx", import.meta.url),
-            ),
-            name: "controlFocus",
-            formats: ["iife"],
-          },
-        },
-      });
-      const output = Array.isArray(result) ? result[0] : result;
-      if (!output || !("output" in output))
-        throw new Error("Missing control focus bundle");
-      const script = output.output.find((item) => item.type === "chunk");
-      if (!script) throw new Error("Missing control focus script");
       await page.evaluate(() =>
         document.documentElement.setAttribute("data-dinkster-app", ""),
       );
-      await page.addScriptTag({ content: script.code });
-      await page.evaluate(() => {
-        (
-          window as typeof window & { controlFocus: { mount: () => void } }
-        ).controlFocus.mount();
+      await page.evaluate(async () => {
+        const fixtureUrl = "/control-focus.js";
+        const fixture = (await import(
+          fixtureUrl
+        )) as typeof import("./fixtures/control-focus.js");
+        fixture.mount();
       });
     }
     const target = page.locator(control.selector).first();
@@ -1859,32 +1818,15 @@ test("a filtered menu retains its keyboard choice and manual scroll when catalog
   page,
 }) => {
   await page.goto("/?theme=dark#menu-filter");
-  const result = await build({
-    configFile: false,
-    plugins: [solid()],
-    build: {
-      write: false,
-      lib: {
-        entry: fileURLToPath(
-          new URL("./fixtures/menu-refresh.tsx", import.meta.url),
-        ),
-        name: "menuRefresh",
-        formats: ["iife"],
-      },
-    },
-  });
-  const output = Array.isArray(result) ? result[0] : result;
-  if (!output || !("output" in output))
-    throw new Error("Missing menu refresh bundle");
-  const script = output.output.find((item) => item.type === "chunk");
-  if (!script) throw new Error("Missing menu refresh script");
-  await page.addScriptTag({ content: script.code });
-  await page.evaluate(() => {
-    const fixture = window as typeof window & {
-      menuRefresh: { mount: () => { refresh: () => void } };
+  await page.evaluate(async () => {
+    const fixtureUrl = "/menu-refresh.js";
+    const fixture = (await import(
+      fixtureUrl
+    )) as typeof import("./fixtures/menu-refresh.js");
+    const browser = window as typeof window & {
       refreshMenu: () => void;
     };
-    fixture.refreshMenu = fixture.menuRefresh.mount().refresh;
+    browser.refreshMenu = fixture.mount().refresh;
   });
   const trigger = page.getByRole("button", {
     name: "Choose a source",
@@ -2868,28 +2810,7 @@ test("editable dropdown chooses existing names or retains a new typed name", asy
 test("secret dialog keeps its title and Close fixed without revealing the combined answer early", async ({
   page,
 }) => {
-  const bundle = await build({
-    configFile: false,
-    logLevel: "error",
-    plugins: [solid()],
-    build: {
-      write: false,
-      lib: {
-        entry: fileURLToPath(
-          new URL("./fixtures/secret-dialog.tsx", import.meta.url),
-        ),
-        name: "secretDialogFixture",
-        formats: ["iife"],
-      },
-    },
-  });
-  const output = Array.isArray(bundle) ? bundle[0] : bundle;
-  if (!output || !("output" in output))
-    throw new Error("Missing secret dialog bundle");
-  const script = output.output.find((item) => item.type === "chunk");
-  if (!script) throw new Error("Missing secret dialog script");
   type FixtureWindow = typeof window & {
-    secretDialogFixture: typeof import("./fixtures/secret-dialog.js");
     secretDialogState: ReturnType<
       typeof import("./fixtures/secret-dialog.js").mount
     >;
@@ -2899,10 +2820,13 @@ test("secret dialog keeps its title and Close fixed without revealing the combin
       for (const namesFirst of [false, true]) {
         await page.setViewportSize({ width, height: 900 });
         await page.goto("/#secrets");
-        await page.addScriptTag({ content: script.code });
-        await page.evaluate(() => {
+        await page.evaluate(async () => {
+          const fixtureUrl = "/secret-dialog.js";
+          const fixture = (await import(
+            fixtureUrl
+          )) as typeof import("./fixtures/secret-dialog.js");
           const host = window as FixtureWindow;
-          host.secretDialogState = host.secretDialogFixture.mount();
+          host.secretDialogState = fixture.mount();
         });
         const dialog = page.getByRole("dialog", {
           name: "Set secret",
