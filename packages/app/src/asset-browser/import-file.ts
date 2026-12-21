@@ -36,7 +36,8 @@ export async function importAssetFile(
   signal.throwIfAborted()
   const mediaType = options.mediaType ?? file.type
   const effectiveType = model3dMimeFor(file.name, mediaType) ?? mediaType
-  const media = kind === 'media/image' || kind === 'media/audio' || kind === 'media/video' || kind === 'media/model3d' ? kind : undefined
+  const media = kind === 'media/video' && effectiveType === 'image/gif' ? 'media/image'
+    : kind === 'media/image' || kind === 'media/audio' || kind === 'media/video' || kind === 'media/model3d' ? kind : undefined
   const latent = kind === 'data/latent'
   const existing = await resolveDroppedAsset(options.baseUrl, file, current)
   signal.throwIfAborted()

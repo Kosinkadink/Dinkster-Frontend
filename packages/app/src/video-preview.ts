@@ -768,9 +768,10 @@ export function editedVideoSource(url: string, fetchFn?: FetchLike): NonNullable
 }
 
 export function fileVideoSource(url: string, mime: string, fetchFn?: FetchLike): NonNullable<VideoNodePreview['videoSource']> {
+  const playback = (signal: AbortSignal) => resolveVideoSource(assetRenditionUrl(url, 'video'), 'video/mp4', { fetchFn, signal })
   return {
-    load: (signal) => resolveVideoSource(url, mime, { fetchFn, signal }),
-    fallback: (signal) => resolveVideoSource(assetRenditionUrl(url, 'video'), 'video/mp4', { fetchFn, signal }),
+    load: mime === 'image/gif' ? playback : (signal) => resolveVideoSource(url, mime, { fetchFn, signal }),
+    fallback: playback,
     poster: async (signal) => (await fetchMediaBlob(assetRenditionUrl(url, 'thumbnail'), { fetchFn, signal })).blob,
   }
 }
@@ -794,7 +795,8 @@ export async function originalVideoPreview(url: string, mime: string, facts: Par
     if (frame?.available) image = await createImageBitmap(new Blob([frame.bytes], { type: frame.mime })).catch(() => undefined)
   }
   if (signal.aborted) { image?.close(); signal.throwIfAborted() }
-  return { kind: 'video', src: url, mime, videoSource, videoInspection,
+  const playback = mime === 'image/gif' ? { src: assetRenditionUrl(url, 'video'), mime: 'video/mp4' } : { src: url, mime }
+  return { kind: 'video', ...playback, videoSource, videoInspection,
     ...(image && { image, width: facts?.width ?? image.width, height: facts?.height ?? image.height }) }
 }
 

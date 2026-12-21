@@ -36,6 +36,12 @@ export function assetKindMatches(actual: string, requested: string): boolean {
   return requested.endsWith('/*') ? actual.startsWith(requested.slice(0, -1)) : canonical(actual) === canonical(requested)
 }
 
+/** Mixed media pickers narrow the catalog by MIME before sorting and paging. */
+export function pickerScope(kind: string | undefined, accept: readonly string[]) {
+  if (kind === 'media/video' && accept.includes('image/gif')) return { kind: 'media/*', accept }
+  return kind === undefined ? {} : { kind }
+}
+
 export function isCompatible(item: AssetBrowserItem, accept: readonly string[], kind?: string): boolean {
   if (item.folder || !item.digest || !item.mediaType) return false
   if (accept.length > 0 && !mediaAcceptsFile(accept, item.mediaType, item.name)) return false
@@ -48,6 +54,7 @@ export function isCompatible(item: AssetBrowserItem, accept: readonly string[], 
     const effectiveKind = item.kind ?? (
       ['image', 'audio', 'video'].includes(mediaFamily) ? `media/${mediaFamily}` : undefined
     )
+    if (kind === 'media/video' && item.mediaType === 'image/gif' && accept.includes('image/gif')) return effectiveKind === 'media/image'
     if (!effectiveKind || !assetKindMatches(effectiveKind, kind)) return false
   }
   return true

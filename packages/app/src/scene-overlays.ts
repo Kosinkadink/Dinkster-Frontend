@@ -653,7 +653,7 @@ export function selectedPreviewAssetForNode(
   return selectedPreviewAssetForRows(
     values,
     node.layout.rows.flatMap((row) => row.kind === 'widget'
-      ? [{ widgetType: row.spec.widgetType, valueKey: row.valueKey }]
+      ? [{ widgetType: row.spec.widgetType, valueKey: row.valueKey, asVideo: row.spec.kind === 'media/video' }]
       : []),
     previewRendererFor,
   )
@@ -677,11 +677,11 @@ export function representedPreviewAssetForNode(
       if (output.spec.preview !== true) continue
       const media = mediaOutputs.get(output.address.port)
       if (media === undefined) continue
+      const selected = previewAssetOf(media.asset as unknown as Json, previewRendererFor, media.rendition === 'video')
       // Minimized nodes have no file row to read. An unchanged video still
       // shows the selected input, just as it does with the row visible.
-      if (media.edits.length === 0 && media.rendition === 'video') return previewAssetOf(media.asset as unknown as Json, previewRendererFor)
+      if (media.edits.length === 0 && media.rendition === 'video') return selected
       if (media.edits.length === 0 && !supportsOutputRepresentation(output.spec.represents)) continue
-      const selected = previewAssetOf(media.asset as unknown as Json, previewRendererFor)
       if (selected !== undefined) return { ...selected, edits: media.edits, rendition: media.rendition, outputId: output.address.port }
     }
   }
@@ -721,7 +721,7 @@ export function chosenUpstreamAsset(
 ): SelectedPreviewAsset | undefined {
   const media = knownMedia === undefined ? mediaBeforeRun(walker, at) : knownMedia.input
   if (media !== undefined) {
-    const selected = previewAssetOf(media.asset as unknown as Json, previewRendererFor)
+    const selected = previewAssetOf(media.asset as unknown as Json, previewRendererFor, media.rendition === 'video')
     if (selected !== undefined) return { ...selected, rendition: media.rendition, ...(media.edits.length === 0 ? {} : { edits: media.edits }) }
   }
   const arriving = walker.sourceOf({ ...at, endpoint: { node: asNodeId(at.nodeId), tap: asPortId(at.inputId) } })

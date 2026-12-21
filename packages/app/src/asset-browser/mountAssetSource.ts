@@ -2,7 +2,7 @@ import type { DinksterConnection, MountDescriptor, MountEntry } from '@dinkster/
 import type { CollectionPageRequest } from '@dinkster/core'
 import { dataRevision } from '../data-invalidation.js'
 import type { AssetBrowserItem, AssetSourceAdapter } from './types.js'
-import { assetKindMatches, committableAssetRef, isCompatible } from './helpers.js'
+import { assetKindMatches, committableAssetRef, isCompatible, pickerScope } from './helpers.js'
 
 export function normalizeMountEntry(adapterId: string, label: string, entry: MountEntry): AssetBrowserItem {
   return {
@@ -42,6 +42,7 @@ export function mountAssetSource(connection: DinksterConnection, mount: string |
         ...(req.cursor ? { cursor: req.cursor } : {}),
         limit: req.limit,
         ...(req.kind ? { kind: req.kind } : {}),
+        ...(req.accept ? { accept: req.accept } : {}),
         ...(opts.excludeModels === true ? { excludeModels: true } : {}),
         ...(opts.folders === true ? { folders: true } : {}),
         ...(req.signal !== undefined ? { signal: req.signal } : {}),
@@ -104,13 +105,14 @@ export async function mountAssetSources(
 /** The first pickable file in the field's all-places quick list order. */
 export async function firstAssetFile(connection: DinksterConnection, accept: readonly string[],
   kind: string | undefined, sort: CollectionPageRequest['sort']) {
-  const sources = await mountAssetSources(connection, kind)
+  const scope = pickerScope(kind, accept)
+  const sources = await mountAssetSources(connection, scope.kind)
   if (sources.length === 0) return undefined
   const all = mountAssetSource(connection, sources.map((source) => source.id.slice('mount:'.length)))
   let cursor: string | undefined
   do {
     const page = await all.page({ query: '', recursive: true, limit: 24,
-      ...(kind === undefined ? {} : { kind }), ...(sort === undefined ? {} : { sort }),
+      ...scope, ...(sort === undefined ? {} : { sort }),
       ...(cursor === undefined ? {} : { cursor }) })
     for (const item of page.items) {
       if (!isCompatible(item, accept, kind)) continue

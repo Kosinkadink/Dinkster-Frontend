@@ -274,6 +274,9 @@ it('defers the original when Frames keeps the whole clip and keeps a changed win
     expect(requests).toHaveLength(3)
     expect(requests[2]!.searchParams.get('frame')).toBe('0')
     expect(JSON.parse(requests[2]!.searchParams.get('edits')!)).toMatchObject([{ trim: { start_time: 1 } }])
+    const gif = l.inputAssetSource!('clip', 'image/gif', 'video')!
+    expect(gif.inputAsset?.url).toBe('http://backend/api/assets/clip')
+    expect(await gif.load()).toMatchObject({ kind: 'video', mime: 'video/mp4', src: 'http://backend/api/assets/clip/video' })
   } finally { l.dispose(); vi.unstubAllGlobals() }
 })
 

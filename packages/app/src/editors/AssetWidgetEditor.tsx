@@ -17,7 +17,7 @@ import RotateCw from 'lucide-solid/icons/rotate-cw'
 import Upload from 'lucide-solid/icons/upload'
 import X from 'lucide-solid/icons/x'
 import { assetCollectionSource, assetEntryOf, assetEntryPickable, assetItemOf } from '../asset-browser/collection-adapter.js'
-import { assetSourcesStatus, committableAssetRef, mediaKindForAccept, VIEW_PREFERENCE_KEY } from '../asset-browser/helpers.js'
+import { assetSourcesStatus, committableAssetRef, mediaKindForAccept, pickerScope, VIEW_PREFERENCE_KEY } from '../asset-browser/helpers.js'
 import { importAssetFile } from '../asset-browser/import-file.js'
 import { mountAssetSource, normalizeMountEntry } from '../asset-browser/mountAssetSource.js'
 import { createAssetSourceDiscovery, createDiscoveryWaiter } from '../asset-browser/asset-source-discovery.js'
@@ -412,7 +412,8 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
     ...(props.downloadJobs === undefined ? {} : { downloadJobs: props.downloadJobs }),
   }) : undefined
 
-  const discovery = createAssetSourceDiscovery(() => props.backend().connection, assetBrowseKind,
+  const scope = createMemo(() => pickerScope(assetBrowseKind(), assetAccept()))
+  const discovery = createAssetSourceDiscovery(() => props.backend().connection, () => scope().kind,
     () => connected() && ed.spec !== undefined && props.backend().protocol === 'dinkster' && !usesLogicalModelSource())
   const assetSources = discovery.sources
   const mounts = discovery.mounts
@@ -632,7 +633,8 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
         return assetEntryPickable(assetAccept(), fixedKind)(entry) ? [entry] : []
       }))).catch(() => [])
     return [mountAssetSource(connection, ids, { names }), ...ids.map((id) => mountAssetSource(connection, id, { folders: true, names }))].map((adapter) => {
-      const source = assetCollectionSource(adapter, { assetUrl, ...(fixedKind !== undefined ? { fixedKind } : {}) })
+      const { kind, accept } = scope()
+      const source = assetCollectionSource(adapter, { assetUrl, ...(kind && { fixedKind: kind }), ...(accept && { accept }) })
       return {
         ...source,
         label: placeLabel(adapter.id),
