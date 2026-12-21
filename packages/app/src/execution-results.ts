@@ -3,7 +3,7 @@ import { canonicalJson, regionOutputMetadataOf, automaticValuesOfJob, compile, l
 import { hydrateDinksterTerminalExecution, type ExecutionStore, type ExecutionState, type PrepareExecutionHydration, type SchemaRegistry } from "@dinkster/client"
 import { activeProjectId } from "./projects.js"
 import { executionResultsKey, loadExecutionResults, persistedCompileProof, removeExecutionResult, type ExecutionResultBackendIdentity, type PersistedExecutionResult } from "./execution-result-persistence.js"
-import { LIBRARY_SCOPE } from "./app-state-workspace-events.js"
+import { workspaceRecord, LIBRARY_SCOPE } from "./app-state-workspace-events.js"
 import { type Backend } from "./app-state-persistence.js"
 import type { AppState } from "./app-state.js";
 import { AppStatePiece } from "./app-state-piece.js";
@@ -140,11 +140,13 @@ export class ExecutionResults extends AppStatePiece<ExecutionResultsHost> {
         offer.artifact === undefined || !offer.complete ? [] : [offer.artifact],
       ) ?? [];
     const jobNodes = job === undefined ? {} : nodeStatesFromDinksterJob(job);
+    const targets = workspaceRecord(job?.outputs) ? job.outputs : {};
     const nodes: Record<string, NodeProgress> = {};
     const outputs: Record<string, Record<string, unknown>> = {};
     let retry = false;
     for (const [nodeId, progress] of Object.entries(jobNodes)) {
-      if (progress?.state !== "done" && progress?.state !== "cached") continue;
+      if (progress.state !== "done" && progress.state !== "cached") continue;
+      const descriptors = targets[nodeId];
       const hints = result.nodes[nodeId]?.outputs;
       const outputIds = new Set([...Object.keys(hints ?? {}), ...Object.keys(progress.outputs ?? {})]);
       if (progress.unmadeOutputs?.length)
@@ -167,6 +169,9 @@ export class ExecutionResults extends AppStatePiece<ExecutionResultsHost> {
             ...progress,
             outputs: { ...nodes[nodeId]?.outputs, [outputId]: target ?? { typeId } },
           };
+          // The Runs panel also needs the live target's descriptor for its thumbnail.
+          if (target && workspaceRecord(descriptors))
+            outputs[nodeId] = { ...outputs[nodeId], [outputId]: descriptors[outputId] };
           continue;
         }
         // Inline companions require an authoritative value. A service failure
