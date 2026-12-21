@@ -4299,7 +4299,7 @@ export function CanvasHost(props: {
               .find((item) => item.id === submenuId);
       const groups =
         submenuId === "core.flatten"
-          ? [{ group: "toolbox-flatten", items: resolvedGroups.flatMap((group) => group.items)
+          ? [{ group: "toolbox-core.flatten", items: resolvedGroups.flatMap((group) => group.items)
               .filter((item) => item.id === "core.subgraph.flatten" || item.id === "core.subgraph.flattenIntoGroup")
               .map((item) => ({ ...item,
                 label: message(item.id === "core.subgraph.flatten" ? "canvas.hover.toolbox.intoNodes" : "canvas.hover.toolbox.intoGroup"),
@@ -5169,6 +5169,10 @@ export function CanvasHost(props: {
             controller.getGroupSelection().values().next().value,
           );
           if (menuRequest) {
+            if (menuRequest.submenuId !== undefined && menu()?.groups.some(group => group.group === `toolbox-${menuRequest.submenuId}`)) {
+              setMenu(undefined);
+              return;
+            }
             openCanvasMenu(
               menuRequest.target,
               menuRequest.worldX,
