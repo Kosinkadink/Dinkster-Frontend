@@ -4695,6 +4695,7 @@ export function CanvasHost(props: {
       canvasEl,
       renderer,
       {
+        navigationSurface: canvasEl.parentElement!,
         dispatch: (invocation, pin) => {
           const tab = activeTab();
           if (!tab) return { ok: false };
