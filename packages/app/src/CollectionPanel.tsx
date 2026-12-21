@@ -130,7 +130,7 @@ export function CollectionPanel(props: {
   readonly populatedTitle?: string
   /** Replace row contents while retaining selection, paging, keyboard navigation and guarded actions. */
   readonly entryContent?: (entry: () => CollectionEntry, selected: () => boolean,
-    scope: { readonly sourceId: () => string; readonly folder: () => string; readonly mode: () => CollectionViewMode }) => JSX.Element
+    scope: { readonly sourceId: () => string; readonly folder: () => string; readonly mode: () => CollectionViewMode; readonly activate: () => void }) => JSX.Element
   /**
    * localStorage key persisting the grid/list mode. Scope is the host's
    * decision: a shared key makes the same surface feel the same across
@@ -843,7 +843,7 @@ export function CollectionPanel(props: {
         </Show>
       </div>
       </>}>
-        {(render) => render()(() => p.entry, () => p.entry.id === selectedId(), { sourceId, folder, mode })}
+        {(render) => render()(() => p.entry, () => p.entry.id === selectedId(), { sourceId, folder, mode, activate: () => activate(p.entry) })}
       </Show>
       <Show when={(p.entry.children ?? []).length > 0}>
         <ProductButton size="compact"
