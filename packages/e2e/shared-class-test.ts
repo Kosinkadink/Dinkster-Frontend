@@ -1,3 +1,4 @@
+import { writeFile } from 'node:fs/promises'
 import {
   test as base,
   expect,
@@ -5,6 +6,7 @@ import {
   type Page,
 } from '@playwright/test'
 import { sharedClasses, watchSharedClasses } from './shared-classes.js'
+import { captureProtocolDiagnostics } from './protocol-diagnostics.js'
 
 export * from '@playwright/test'
 declare global {
@@ -15,7 +17,41 @@ declare global {
 
 export const test = base.extend<{
   sharedClassMonitor: (context: BrowserContext) => Promise<void>
+  protocolDiagnostics: void
 }>({
+  protocolDiagnostics: [
+    async ({ browser }, use, testInfo) => {
+      const stop =
+        process.env.DINKSTER_E2E_PROTOCOL_DIAGNOSTICS === '1'
+          ? captureProtocolDiagnostics(browser)
+          : undefined
+      try {
+        await use()
+      } finally {
+        const diagnostics = stop?.()
+        if (
+          diagnostics &&
+          testInfo.status !== 'passed' &&
+          testInfo.status !== 'skipped' &&
+          testInfo.status !== testInfo.expectedStatus
+        ) {
+          try {
+            const path = testInfo.outputPath(
+              'browser-protocol-diagnostics.json',
+            )
+            await writeFile(path, JSON.stringify(diagnostics, null, 2))
+            await testInfo.attach('browser-protocol-diagnostics', {
+              path,
+              contentType: 'application/json',
+            })
+          } catch {
+            // An attachment failure must not replace the original test failure.
+          }
+        }
+      }
+    },
+    { auto: true },
+  ],
   sharedClassMonitor: [
     async ({ browser }, use) => {
       const violations = new Set<string>()
