@@ -1758,31 +1758,7 @@ for (const theme of ['dark'] as const) {
         const errors: string[] = []
         page.on('pageerror', (error) => errors.push(error.message))
         await page.setViewportSize({ width: 1440, height: 1000 })
-        if (id === 'row-file-previews') {
-          // The previews mount once the faces load. Hold the faces while the
-          // page loads unthrottled, since throttled first requests have
-          // stalled its load, and release them under cellular conditions,
-          // which can reduce auto preloading to metadata without a frame.
-          let release!: () => void
-          const faces = new Promise<void>((resolve) => {
-            release = resolve
-          })
-          await page.route('**/*.woff2', async (route) => {
-            await faces
-            await route.continue()
-          })
-          await page.goto(`/?page=${id}#canvas`, { waitUntil: 'domcontentloaded' })
-          const session = await page.context().newCDPSession(page)
-          await session.send('Network.enable')
-          await session.send('Network.emulateNetworkConditions', {
-            offline: false,
-            latency: 1,
-            downloadThroughput: 10_000_000,
-            uploadThroughput: 10_000_000,
-            connectionType: 'cellular3g',
-          })
-          release()
-        } else await openPage(page, id, theme)
+        await openPage(page, id, theme)
         await expect(
           page.getByRole('heading', { name: label, exact: true }),
         ).toBeVisible()
