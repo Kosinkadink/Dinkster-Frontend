@@ -15,6 +15,7 @@ import { DinksterConnection } from '@dinkster/client'
 import { asConnectionId, boundaryOf } from '@dinkster/core'
 import {
   coreCommandRegistry,
+  createLocalSession,
   DocumentStore,
   loadDocument,
   type CommandInvocation,
@@ -186,6 +187,31 @@ const invocationsOf = (inv: CommandInvocation): readonly CommandInvocation[] =>
   (inv.params as unknown as { invocations: readonly CommandInvocation[] }).invocations
 
 describe('insertBlueprintIntoTab', () => {
+  it('fills only promoted settings on a new pack instance in the link-drop batch', async () => {
+    const body = loadDocument({ ...validBody, graphs: { g0: { ...validBody.graphs.g0, boundary: { body: [
+      { kind: 'input', id: 'model', binds: { kind: 'port', node: 'n0', port: 'model' } },
+      { kind: 'input', id: 'steps', promoted: true, binds: { kind: 'port', node: 'n0', port: 'steps' } },
+    ] } } } }).document!
+    const resolve = (type: string) => type === 'Sampler' ? {
+      type, displayName: type, category: 'test', source: 'v3' as const, pack: 'sample', isOutputNode: false, body: [],
+      modelProfiles: [{ family: 'A', input: 'model', defaults: { steps: 28, cfg: 4 }, sourceTypes: ['Loader'], filenames: [] }],
+    } : undefined
+    const store = createLocalSession(target, coreCommandRegistry(), { schemaResolverFor: () => resolve })
+    const graphId = 'g0'
+    const source = store.predictedNodeId(graphId)!
+    store.dispatch({ command: 'node.add', params: { graphId, type: 'Loader', position: { x: 0, y: 0 } } })
+    const id = store.predictedNodeId(graphId)!
+    const { deps } = makeDeps({
+      packBlueprint: { packId: 'sample', descriptor: { id: 'sample', name: 'Sample', digest: DIGEST, replaces: 'Sampler' } },
+      loadBody: async () => body, doc: () => store.doc, predictedNodeId: () => id, resolveType: () => resolve,
+      connect: node => [{ command: 'link.connect', params: { graphId, from: { node: source, port: 'out' }, to: { node, port: 'model' } } }],
+      dispatch: invocation => store.dispatch(invocation).ok,
+    })
+    expect(await insertBlueprintIntoTab(deps)).toBe('inserted')
+    expect(store.doc.graphs.g0!.nodes[id]!.type).toMatch(/^#/)
+    expect(store.doc.graphs.g0!.nodes[id]!.values).toEqual({ steps: 28 })
+  })
+
   it('commits ONE batch against the captured graph and reports the allocated node id', async () => {
     const { deps, dispatched, inserted } = makeDeps()
     expect(await insertBlueprintIntoTab(deps)).toBe<BlueprintInsertOutcome>('inserted')

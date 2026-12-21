@@ -1,5 +1,5 @@
 import { assetRenditionUrl } from '@dinkster/client'
-import { allRowsOf, asNodeId, asPortId, buildGraphConnectivity, elaborateInterface, elabInputsOf, elabOutputsOf, isAssetRefValue, parseTypedLiteralWire, type AssetRef, type CompanionSource, type ElaboratedEditor, type Json, type OccurrenceNode, type OccurrencePlace, type OccurrenceWalker, type OutputRepresents, valueKeyOf } from '@dinkster/core'
+import { allRowsOf, asNodeId, asPortId, buildGraphConnectivity, elaborateInterface, elabInputsOf, elabOutputsOf, isAssetRefValue, mirroredInput, parseTypedLiteralWire, type AssetRef, type CompanionSource, type ElaboratedEditor, type Json, type OccurrenceNode, type OccurrencePlace, type OccurrenceWalker, type OutputRepresents, valueKeyOf } from '@dinkster/core'
 
 /**
  * The picture of a file chosen upstream, before any run: a node whose output
@@ -135,7 +135,7 @@ export function mediaBeforeRun(walker: OccurrenceWalker, at: MediaPlace): MediaB
     }
     if (source?.kind !== 'producer') return undefined
     const at = { graphId: source.graphId ?? place.graphId, instancePath: source.instancePath ?? place.instancePath }
-    const key = JSON.stringify([at.graphId, at.instancePath, source.node])
+    const key = JSON.stringify([at.graphId, at.instancePath, source.node, source.output])
     if (visited.has(key)) return undefined
     visited.add(key)
     const found = walker.nodeOf({ ...at, nodeId: source.node })
@@ -144,10 +144,19 @@ export function mediaBeforeRun(walker: OccurrenceWalker, at: MediaPlace): MediaB
     const rows = allRowsOf(schema.body)
     const passesMedia = rows.some(row => row.kind === 'editor' && passThroughs.has(row.widget.widgetType))
     // A generated picture has no chosen file to trace, regardless of its active rows.
-    if (!passesMedia && !rows.some(row => row.kind === 'output' && row.represents !== undefined)) return undefined
+    if (!passesMedia && !rows.some(row => row.kind === 'output' && (row.represents !== undefined || row.mirror !== undefined))) return undefined
     const elaborated = mediaInterface(walker, at, found)
-    const output = elabOutputsOf(elaborated).find((output) => output.address.port === source.output && output.kept === undefined && output.wireable !== false)?.spec
-    if (output === undefined || output.type.kind === 'concrete' && !['IMAGE', 'MASK', 'VIDEO'].includes(output.type.name)) return undefined
+    const port = elabOutputsOf(elaborated).find((output) => output.address.port === source.output && output.kept === undefined && output.wireable !== false)
+    if (!port) return undefined
+    const output = port.spec
+    if (output.mirror !== undefined) {
+      const inputId = mirroredInput(schema, elaborated, port)
+      if (inputId === undefined) return undefined
+      place = at
+      current = { nodeId: producer.id, inputId }
+      continue
+    }
+    if (output.type.kind === 'concrete' && !['IMAGE', 'MASK', 'VIDEO'].includes(output.type.name)) return undefined
     const choice = (id: string): string | undefined => producer.dynamic?.[id]?.selected
     // The editor in the options the node's choices are set to; its parts are
     // the flattened ids of the rows it names in its own scope.

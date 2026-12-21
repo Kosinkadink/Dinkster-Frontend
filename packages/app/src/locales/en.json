@@ -1,5 +1,8 @@
 {
   "brand.name": "Dinkster",
+  "modelProfile.title": "{family} defaults",
+  "modelProfile.presets": "Presets",
+  "modelProfile.apply": "Use defaults",
   "settings.canvas.wireStyle.name": "Wire style",
   "settings.canvas.wireStyle.curves": "Curves",
   "settings.canvas.wireStyle.straight": "Straight",
