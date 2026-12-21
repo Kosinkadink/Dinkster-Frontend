@@ -625,6 +625,32 @@ describe('pairing', () => {
 })
 
 describe('declared order', () => {
+  it('keeps unconditional outputs outside a choice without separating its dropdown from its outputs', () => {
+    for (const selected of ['list', 'batch']) for (const folded of [true, false]) for (const withField of [false, true]) for (const tail of [false, true]) {
+      const layout = layoutNode(schemaOf([
+        { kind: 'section', id: 'folder', displayName: 'Folder', collapsedByDefault: true, rows: [widget('sort')] },
+        { kind: 'choice', id: 'mode', required: true, shared: [], options: ['list', 'batch'].map(key => ({
+          key, rows: [...(withField ? [widget('amount')] : []), output('images'), output('masks')],
+        })) },
+        ...(tail ? [widget('tail')] : []),
+        output('file_names'),
+      ]), { ...nodeData, dynamic: { mode: { selected } } }, defaultTokens, measure, widgetMeasure,
+      { sectionOverrides: { folder: folded } })
+      const selector = layout.rows.find(row => row.kind === 'widget' && row.inputId === 'mode')!
+      const choice = layout.boxes.find(box => box.kind === 'option')!
+      const images = layout.pins.find(pin => pin.direction === 'out' && pin.portId === 'mode.images')!
+      const masks = layout.pins.find(pin => pin.direction === 'out' && pin.portId === 'mode.masks')!
+      const names = layout.pins.find(pin => pin.portId === 'file_names')!
+      expect(choice.y).toBeLessThan(selector.y + selector.height)
+      expect(choice.y + choice.height).toBeGreaterThan(masks.y)
+      expect(images.y).toBeGreaterThan(choice.y)
+      expect(names.y < choice.y || names.y > choice.y + choice.height).toBe(true)
+      expect(layout.rows.slice(layout.rows.indexOf(selector) + 1, choice.last + 1).some(row =>
+        row.kind === 'ports' && row.output?.portId === 'file_names')).toBe(false)
+      if (tail) expect(choice.y + choice.height).toBeLessThan(layout.rows.find(row => row.kind === 'widget' && row.inputId === 'tail')!.y)
+    }
+  })
+
   it('interface order is preserved: widgets may precede inputs', () => {
     const l = doLayout([widget('w1'), input('a'), widget('w2')])
     expect(l.rows.map((r) => (r.kind === 'widget' ? r.inputId : (r as { input?: { portId: string } }).input?.portId))).toEqual([
