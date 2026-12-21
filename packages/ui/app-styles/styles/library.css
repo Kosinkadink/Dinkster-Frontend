@@ -788,7 +788,7 @@
 .asset-place .asset-place-name[data-open] { display: block; }
 .asset-control-row .asset-view-switch { margin-left: auto; }
 
-.asset-kinds { display: flex; min-width: 0; align-items: center; gap: var(--dinkster-space-4); margin-bottom: var(--dinkster-space-8); }
+.asset-kinds { display: flex; flex-wrap: wrap; min-width: 0; align-items: center; gap: var(--dinkster-space-4); margin-bottom: var(--dinkster-space-8); }
 .asset-kinds .asset-kind { flex: none; width: var(--dinkster-control-compact-height); padding-inline: 0; }
 .asset-kinds .asset-kind[aria-checked='true'] { background: var(--dinkster-surface-selected); color: var(--dinkster-text-primary); }
 .asset-kinds .asset-kind[aria-checked='false'] { color: var(--dinkster-text-secondary); }

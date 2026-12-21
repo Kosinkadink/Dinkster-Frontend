@@ -54,13 +54,16 @@ export function AssetSelectionEditor(props: {
     }))
   }
   createEffect(() => { void refresh() })
-  const sources = createMemo(() => [{ ...localCollectionSource({
-    id: 'source-selections', label: message('assetSelection.sourceOptions'),
-    corpus: () => (options() ?? []).map((option) => ({
+  const sources = createMemo(() => {
+    const entries = (options() ?? []).map((option) => ({
       id: option.name, title: option.name,
       badges: [message(option.shape === 'literal' ? 'assetSelection.noFile' : option.shape === 'pair' ? 'assetSelection.filePair' : option.shape === 'directory' ? 'assetSelection.directory' : 'assetSelection.file')],
-    })),
-  }), readIdentity: () => ({ owner: props.connection, key: JSON.stringify(['source-selection-rows', props.kind, props.project, props.authority?.()]) }) }])
+    }))
+    return [{ ...localCollectionSource({
+      id: 'source-selections', label: message('assetSelection.sourceOptions'),
+      corpus: () => entries,
+    }), readIdentity: () => ({ owner: props.connection, key: JSON.stringify(['source-selection-rows', props.kind, props.project, props.authority?.()]) }) }]
+  })
   const displayed = () => options()?.find((option) => option.name === selected())
   const current = () => !page.pending() && !error() && page.value()?.authority === props.authority?.()
     ? displayed() : undefined
