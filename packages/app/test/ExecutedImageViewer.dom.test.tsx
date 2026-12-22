@@ -2,7 +2,7 @@ import { createSignal } from 'solid-js'
 import { render } from 'solid-js/web'
 import { createSignal as createCoreSignal } from '@dinkster/core'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { ExecutedImageViewer, ViewerImage, executionOutputProvenance, openViewerTab, restoreViewerTabs } from '../src/ExecutedImageViewer.js'
+import { ExecutedImageViewer, ViewerBody, executionOutputProvenance, openViewerTab, restoreViewerTabs } from '../src/ExecutedImageViewer.js'
 import { type ExecutedImage } from '../src/executed-image-inventory.js'
 import { createPageTabHost, isPageTab, type PageTab, type PageTabDescriptor } from '../src/page-tabs.js'
 import type { WorkflowTabItem } from '../src/WorkflowTabs.js'
@@ -468,14 +468,16 @@ describe('openViewerTab', () => {
   })
 })
 
-describe('ViewerImage', () => {
+describe('ViewerBody', () => {
   it('keeps a loaded picture when its owner hands it a fresh copy of the same item', () => {
     const root = document.createElement('div'); document.body.append(root)
     const [item, setItem] = createSignal(images[0]!)
-    const dispose = render(() => <ViewerImage image={item()} alt="" onError={() => {}} />, root)
-    root.querySelector('img')!.dispatchEvent(new Event('load'))
+    const dispose = render(() => <ViewerBody images={[item()]} provenance={provenance} initialIndex={0} />, root)
+    const picture = root.querySelector('img')!
+    picture.dispatchEvent(new Event('load'))
     expect(root.querySelector('.output-image-pending')).toBeNull()
     setItem({ ...images[0]! })
+    expect(root.querySelector('img')).toBe(picture)
     expect(root.querySelector('.output-image-pending')).toBeNull()
     dispose()
   })

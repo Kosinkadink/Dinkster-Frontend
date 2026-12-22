@@ -4329,12 +4329,7 @@ export function App(props: {
                                 <Show when={!runIsPending(entry)}>
                                   <ExecutionSquare
                                     execution={entry}
-                                    assetUrl={(digest) =>
-                                      app.assetUrlForExecution(
-                                        entry.ref,
-                                        digest,
-                                      )
-                                    }
+                                    connection={app.executionConnection(entry.ref)}
                                     values={
                                       (backendsTick(),
                                       app.valuesForExecution(entry.ref))

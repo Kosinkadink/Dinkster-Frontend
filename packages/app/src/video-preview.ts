@@ -767,12 +767,13 @@ export function editedVideoSource(url: string, fetchFn?: FetchLike): NonNullable
   }
 }
 
-export function fileVideoSource(url: string, mime: string, fetchFn?: FetchLike): NonNullable<VideoNodePreview['videoSource']> {
-  const playback = (signal: AbortSignal) => resolveVideoSource(assetRenditionUrl(url, 'video'), 'video/mp4', { fetchFn, signal })
+export function fileVideoSource(url: string, mime: string, fetchFn?: FetchLike, accessSignal?: AbortSignal): NonNullable<VideoNodePreview['videoSource']> {
+  const lifetime = (signal: AbortSignal) => accessSignal ? AbortSignal.any([signal, accessSignal]) : signal
+  const playback = (signal: AbortSignal) => resolveVideoSource(assetRenditionUrl(url, 'video'), 'video/mp4', { fetchFn, signal: lifetime(signal) })
   return {
-    load: mime === 'image/gif' ? playback : (signal, _, __, smallPreview = false) => resolveVideoSource(url, mime, { fetchFn, signal, smallPreview }),
+    load: mime === 'image/gif' ? playback : (signal, _, __, smallPreview = false) => resolveVideoSource(url, mime, { fetchFn, signal: lifetime(signal), smallPreview }),
     fallback: playback,
-    poster: async (signal) => (await fetchMediaBlob(assetRenditionUrl(url, 'thumbnail'), { fetchFn, signal })).blob,
+    poster: async (signal) => (await fetchMediaBlob(assetRenditionUrl(url, 'thumbnail'), { fetchFn, signal: lifetime(signal) })).blob,
   }
 }
 
@@ -805,6 +806,7 @@ export async function originalVideoPreview(url: string, mime: string, facts: Par
 export function fileVideoInspection(
   facts: Partial<Record<'width' | 'height' | 'frames' | 'fps' | 'duration', number>> | undefined,
   source?: { readonly url: string; readonly fetch?: (url: string, options?: RequestInit) => Promise<Response>;
+    readonly signal?: AbortSignal;
     readonly onRefresh?: (listener: () => void) => () => void },
 ): VideoInspection | undefined {
   const fps = facts?.fps !== undefined && facts.fps > 0 ? facts.fps : undefined
@@ -821,7 +823,7 @@ export function fileVideoInspection(
         available: false, status: 406, reason: 'unadvertised-rendition', error: 'This saved-file rendition is not available',
       }
       return fetchVideoFrameRendition(source.url, options.frame ?? 0, {
-        signal: options.signal,
+        signal: source.signal ? AbortSignal.any([...(options.signal ? [options.signal] : []), source.signal]) : options.signal,
         fetchFn: source.fetch,
       })
     },

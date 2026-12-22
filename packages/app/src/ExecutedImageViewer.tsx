@@ -83,6 +83,8 @@ const clamp = (value: number, count: number): number => Math.max(0, Math.min(Mat
 /** Each mounted tile owns its request and URL; unmounting cancels and releases both. */
 export function ViewerImage(props: {
   readonly image: ExecutedImage
+  readonly place?: 'run' | 'collection'
+  readonly rendition?: 'bytes' | 'thumbnail'
   readonly alt: string
   readonly fit?: boolean
   /** Draws the transparency checker behind the picture. */
@@ -93,13 +95,13 @@ export function ViewerImage(props: {
   readonly onError: (message?: string) => void
 }) {
   const message = useAppMessage()
-  const [url, setUrl] = createSolidSignal(props.image.load === undefined ? props.image.url : '')
+  const [url, setUrl] = createSolidSignal(props.image.load === undefined && props.image.asset === undefined ? props.image.url : '')
   const [color, setColor] = createSolidSignal<string>()
   const [ready, setReady] = createSolidSignal(false)
   createEffect(() => {
     const image = props.image
     // A fresh copy of the same item keeps its loaded picture: the img stays and fires no second load.
-    if (image.load === undefined) {
+    if (image.load === undefined && image.asset === undefined) {
       if (image.url !== untrack(url)) { setReady(false); setUrl(image.url) }
       return
     }
@@ -108,9 +110,19 @@ export function ViewerImage(props: {
     let ownedUrl: string | undefined
     setUrl('')
     setColor(undefined)
+    const revoke = () => {
+      controller.abort(); setUrl(''); setReady(false)
+      if (ownedUrl !== undefined) { URL.revokeObjectURL(ownedUrl); ownedUrl = undefined }
+    }
+    image.asset?.signal.addEventListener('abort', revoke, { once: true })
+    if (image.asset?.signal.aborted) revoke()
     const load = async () => {
       if (controller.signal.aborted) return
-      const result = image.load === undefined
+      const result = image.asset !== undefined
+        ? await image.asset.blob(controller.signal, props.rendition ?? (image.mediaType.startsWith('video/') ? 'thumbnail' : 'bytes')).then(async (blob) => blob
+          ? { available: true as const, bytes: await blob.arrayBuffer(), mime: blob.type || image.mediaType }
+          : { available: false as const, reason: 'unavailable', error: 'Asset unavailable.' })
+        : image.load === undefined
         ? await fetchMediaBytes(image.url, {
             signal: controller.signal,
             errorMessage: (status) => `Image unavailable: ${status}`,
@@ -120,7 +132,7 @@ export function ViewerImage(props: {
             mime: contentType ?? image.mediaType,
           }))
         : await image.load(controller.signal)
-      if (controller.signal.aborted) return
+      if (controller.signal.aborted || image.asset?.current() === false) return
       if (!result.available) { props.onError(`${result.reason}: ${result.error}`); return }
       if (!result.mime.startsWith('image/') || result.bytes.byteLength > 64 * 1024 * 1024) {
         props.onError('Image rendition exceeds the preview budget or is not an image.')
@@ -135,13 +147,14 @@ export function ViewerImage(props: {
     })
     onCleanup(() => {
       controller.abort()
+      image.asset?.signal.removeEventListener('abort', revoke)
       if (ownedUrl !== undefined) URL.revokeObjectURL(ownedUrl)
     })
   })
   return <>
     <Show when={!ready()}><span class="output-image-pending" aria-hidden="true" /></Show>
     <Show when={url()}>
-      <ProductImage place="viewer" src={url()} alt={props.alt} fit={props.fit} checker={props.checker} placement={props.placement}
+      <ProductImage place={props.place ?? 'viewer'} src={url()} alt={props.alt} fit={props.fit} checker={props.checker} placement={props.placement}
         loading="eager" draggable fallback={<></>}
         onLoad={(event) => { setReady(true); props.onLoad?.(event.currentTarget) }} onError={() => props.onError()} />
     </Show>
@@ -180,6 +193,12 @@ function ViewerMedia(props: {
     setMedia(undefined)
     const controller = new AbortController()
     let ownedUrl: string | undefined
+    const revoke = () => {
+      controller.abort(); setMedia(undefined)
+      if (ownedUrl !== undefined) { URL.revokeObjectURL(ownedUrl); ownedUrl = undefined }
+    }
+    item.asset?.signal.addEventListener('abort', revoke, { once: true })
+    if (item.asset?.signal.aborted) revoke()
     // Facts describe the file; frame pictures carry its exact decoded positions.
     const facts = kind() === 'video' && item.digest !== undefined && props.videoFacts !== undefined
       ? props.videoFacts(item.digest).catch(() => undefined)
@@ -187,23 +206,27 @@ function ViewerMedia(props: {
     void (async () => {
       const known = await facts
       const videoInspection = fileVideoInspection(known,
-        kind() === 'video' && item.digest !== undefined ? { url: assetRenditionUrl(item.url, 'video') } : undefined)
+        kind() === 'video' && item.digest !== undefined ? {
+          url: assetRenditionUrl(item.url, 'video'),
+          ...(item.asset?.transport && { fetch: item.asset.transport }),
+          ...(item.asset && { signal: item.asset.signal }),
+        } : undefined)
       if (controller.signal.aborted) return
       if (known?.fps !== undefined) props.onFrameRate(known.fps)
       if (kind() === 'video' && item.digest !== undefined) {
         const current: VideoNodePreview = { kind: 'video', mime: item.mediaType, src: item.url,
-          videoSource: fileVideoSource(item.url, item.mediaType),
+          videoSource: fileVideoSource(item.url, item.mediaType, item.asset?.transport, item.asset?.signal),
           download: { src: item.url, name: item.name ?? item.digest,
-            load: async (signal) => (await fetchMediaBlob(item.url, { signal, mediaType: item.mediaType })).blob },
+            load: (signal) => pictureBlob(item, signal) },
           ...(videoInspection === undefined ? {} : { videoInspection }) }
         setMedia(current)
         return
       }
-      const { blob } = await fetchMediaBlob(item.url, {
+      const blob = item.asset !== undefined ? await item.asset.blob(controller.signal) : (await fetchMediaBlob(item.url, {
         signal: controller.signal, mediaType: item.mediaType,
         errorMessage: (status) => `Media unavailable: ${status}`,
-      })
-      if (controller.signal.aborted) return
+      })).blob
+      if (controller.signal.aborted || item.asset?.current() === false || !blob) return
       ownedUrl = URL.createObjectURL(blob)
       setMedia({ kind: kind(), mime: item.mediaType, src: ownedUrl, ...(videoInspection === undefined ? {} : { videoInspection }) } as VideoNodePreview)
     })().catch((error: unknown) => {
@@ -211,6 +234,7 @@ function ViewerMedia(props: {
     })
     onCleanup(() => {
       controller.abort()
+      item.asset?.signal.removeEventListener('abort', revoke)
       if (ownedUrl !== undefined) URL.revokeObjectURL(ownedUrl)
     })
   })
@@ -412,6 +436,11 @@ export async function restoreViewerTabs(host: ViewerTabHost, videoFactsFor: (bac
 }
 
 async function pictureBlob(image: ExecutedImage, signal?: AbortSignal): Promise<Blob> {
+  if (image.asset !== undefined) {
+    const blob = await image.asset.blob(signal)
+    if (!blob || !image.asset.current()) throw new Error('Asset unavailable.')
+    return blob
+  }
   if (image.load !== undefined) {
     const result = await image.load(signal ?? new AbortController().signal)
     if (!result.available) throw new Error(result.error)
@@ -536,17 +565,19 @@ function PicturePane(props: {
   }
   return (
     <div class="viewer-pane" ref={element} use:productGeometry={paneStyle()}>
-      <For each={props.layers}>{(layer) => (
-        <div class="viewer-layer" data-clipped={layer.clipped ? '' : undefined}>
-          <Show when={props.failure(layer.image)} fallback={
-            <ViewerImage image={layer.image} alt={layer.alt} checker fit={placement(layer.image) === undefined} placement={placement(layer.image)}
-              onLoad={(image) => props.onLoad(layer.image, image)} onError={(reason) => props.onError(layer.image, reason)} />
+      <For each={props.layers.map((layer) => layer.image.key)}>{(key) => {
+        const layer = createMemo<(typeof props.layers)[number]>((previous) => props.layers.find((layer) => layer.image.key === key) ?? previous!)
+        const image = createMemo(() => layer().image, undefined, { equals: (a, b) => a?.key === b.key })
+        return <div class="viewer-layer" data-clipped={layer().clipped ? '' : undefined}>
+          <Show when={props.failure(image())} fallback={
+            <ViewerImage image={image()} alt={layer().alt} checker fit={placement(image()) === undefined} placement={placement(image())}
+              onLoad={(element) => props.onLoad(image(), element)} onError={(reason) => props.onError(image(), reason)} />
           }>{(reason) => (
-            <div class="output-viewer-unavailable" role="alert"><strong>{reason()}</strong><Show when={layer.image.name}><span>{layer.image.name}</span></Show></div>
+            <div class="output-viewer-unavailable" role="alert"><strong>{reason()}</strong><Show when={image().name}><span>{image().name}</span></Show></div>
           )}</Show>
-          <Show when={layer.mark}>{(mark) => <span class="viewer-mark" data-side={mark()}>{mark()}</span>}</Show>
+          <Show when={layer().mark}>{(mark) => <span class="viewer-mark" data-side={mark()}>{mark()}</span>}</Show>
         </div>
-      )}</For>
+      }}</For>
       <Show when={props.split !== undefined}>{(_) => {
         const split = () => props.split ?? 50
         return (
@@ -667,7 +698,7 @@ export function ResultStrip(props: {
         use:productGeometry={{ width: `${props.count * pitch - gap}px`, 'padding-left': `${(indexes()[0] ?? 0) * pitch}px` }}>
         <For each={indexes()}>{(index) => {
           const image = createMemo(() => props.imageAt(index), undefined, {
-            equals: (a, b) => a?.key === b?.key && a?.url === b?.url,
+            equals: (a, b) => a?.key === b?.key && (a?.asset !== undefined || a?.url === b?.url),
           })
           const [fallback, setFallback] = createSolidSignal<string>()
           const tile = createMemo<ExecutedImage>(() => {
@@ -843,7 +874,7 @@ export function ViewerBody(props: ViewerResults & {
     const name = image.name ?? `${props.provenance.nodeTitle(image.runtimeId) ?? message('viewer.unnamedOutput')}.${(image.mediaType.split('/').at(-1) ?? 'png').replace(/^x-/, '')}`
     const media = image.media?.download
     if (media !== undefined) return media
-    if (image.load !== undefined) return { src: image.url || '#', name, load: (signal) => pictureBlob(image, signal) }
+    if (image.load !== undefined || image.asset !== undefined) return { src: '#', name, load: (signal) => pictureBlob(image, signal) }
     return image.url ? { src: image.url, name } : undefined
   }
 

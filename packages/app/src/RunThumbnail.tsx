@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, Show } from 'solid-js'
-import { assetRenditionUrl, type ExecutionState, type ExecutionStatus } from '@dinkster/client'
+import { assetRenditionUrl, type DinksterConnection, type ExecutionState, type ExecutionStatus } from '@dinkster/client'
 import { parseAssetTypeId } from '@dinkster/core'
 import type { LucideIcon } from 'lucide-solid'
 import AudioLines from 'lucide-solid/icons/audio-lines'
@@ -16,8 +16,10 @@ import { ViewerImage } from './ExecutedImageViewer.js'
 import { executedFiles, executedImageInventory, executionThumbnail, type ExecutedImage } from './executed-image-inventory.js'
 import { isFile3dType } from './file3d-preview.js'
 import type { PeekValues } from './peek-preview.js'
+import { useAsset } from './asset-view.js'
+import { assetThumbnail, runAssetImages } from './run-asset-images.js'
 
-/** A paused video frame or image in a run row. */
+/** A pure image renderer for the component gallery. Engine displays use access-bound images. */
 export function RunThumbnail(props: { readonly url: string; readonly mediaType: string }) {
   return <ProductImage place="run" src={props.mediaType.startsWith('video/') ? assetRenditionUrl(props.url, 'thumbnail') : props.url}
     sourceKey={props.mediaType} alt="" draggable fallback={<span class="run-thumbnail"><ProductImageUnavailable /></span>} />
@@ -83,7 +85,7 @@ export const runStatusIcon = (status: ExecutionStatus): LucideIcon =>
  * outputs after it, or an icon for the kind of output when it made no picture.
  */
 export function RunSquare(props: {
-  readonly picture?: ExecutedImage | { readonly url: string; readonly mediaType: string } | undefined
+  readonly picture?: ExecutedImage | undefined
   readonly more?: number | undefined
   readonly icon: LucideIcon
   readonly status: ExecutionStatus
@@ -93,13 +95,11 @@ export function RunSquare(props: {
   return <>
     <Show when={props.picture} keyed fallback={
       <span class="run-row-thumbnail-icon" data-status={props.status}><ProductIcon icon={props.icon} /></span>
-    }>{(image) => {
-      return 'load' in image && image.load !== undefined
-        ? <Show when={!failed()} fallback={<ProductImageUnavailable />}>
-            <ViewerImage image={image} alt="" onError={() => setFailed(true)} />
-          </Show>
-        : <RunThumbnail url={image.url} mediaType={image.mediaType} />
-    }}</Show>
+    }>{(image) => (
+      <Show when={!failed()} fallback={<ProductImageUnavailable />}>
+        <ViewerImage image={image} place="run" alt="" onError={() => setFailed(true)} />
+      </Show>
+    )}</Show>
     <Show when={(props.more ?? 0) > 0}>
       <span class="run-row-thumbnail-count" data-testid="run-thumbnail-count">+{props.more}</span>
     </Show>
@@ -108,14 +108,14 @@ export function RunSquare(props: {
 
 /** Keep mounted batch tiles through job hydration and unrelated library updates.
  * The same execution under a different principal must use the new values client. */
-export function runPictures(read: () => { execution: ExecutionState; values: PeekValues | undefined; assetUrl: (digest: string) => string }) {
+export function runPictures(read: () => { execution: ExecutionState; values: PeekValues | undefined; connection: DinksterConnection | undefined }) {
   const inventory = createMemo(() => {
-    const { execution, values, assetUrl } = read()
-    const images = executedImageInventory(execution, { assetUrlForExecution: (_ref, digest) => assetUrl(digest), values })
+    const { execution, values, connection } = read()
+    const images = runAssetImages(executedImageInventory(execution, { assetUrlForExecution: () => '', values }), connection)
     return { images, values }
   }, undefined, {
     equals: (a, b) => a?.values === b.values && a?.images.length === b.images.length &&
-      b.images.every((image, index) => image.kind === 'rendition' && image.key === a.images[index]?.key),
+      b.images.every((image, index) => image.key === a.images[index]?.key),
   })
   return () => inventory().images
 }
@@ -123,15 +123,16 @@ export function runPictures(read: () => { execution: ExecutionState; values: Pee
 /** A finished run's square from what it made, counted the way its opened row lists pictures and files. */
 export function ExecutionSquare(props: {
   readonly execution: ExecutionState
-  readonly assetUrl: (digest: string) => string
+  readonly connection: DinksterConnection | undefined
   readonly values: PeekValues | undefined
 }) {
   const images = runPictures(() => props)
   const total = () => images().length + executedFiles(props.execution).length
   const picture = createMemo(() => {
     const saved = executionThumbnail(props.execution)
-    return saved === undefined ? images()[0] : { url: props.assetUrl(saved.digest), mediaType: saved.mediaType }
-  })
+    const asset = saved && props.connection && useAsset(props.connection, saved.digest)
+    return saved === undefined ? images()[0] : asset ? assetThumbnail(asset, saved.mediaType) : undefined
+  }, undefined, { equals: (a, b) => a?.asset !== undefined ? a.key === b?.key : a === b })
   // A failed run keeps its alert unless it still made a picture.
   const icon = createMemo(() => {
     const kind = props.execution.status === 'error' ? undefined : runOutputKind(props.execution)

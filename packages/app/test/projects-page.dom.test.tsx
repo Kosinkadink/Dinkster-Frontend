@@ -2680,6 +2680,13 @@ it("keeps outputs hidden for one project only, across page loads", async () => {
   const [image] = await base.listOutputs("p-valley", 1);
   const data: ProjectsSource = {
     ...base,
+    asset: (digest) => ({
+      key: digest, url: '', transport: undefined,
+      signal: new AbortController().signal,
+      current: () => true,
+      blob: async () => new Blob(['picture'], { type: 'image/png' }),
+      bytes: async () => undefined,
+    }),
     listOutputs: async (id) =>
       id === "p-valley"
         ? [image!]
@@ -2711,7 +2718,7 @@ it("keeps outputs hidden for one project only, across page loads", async () => {
   const picture = document.querySelector<HTMLImageElement>(
     '[aria-label="valley.png"] img',
   )!;
-  expect(picture.getAttribute("src")).toBe("/api/assets/blake3%3A1/preview");
+  expect(picture.getAttribute("src")).toMatch(/^blob:/);
   picture.dispatchEvent(new Event("error"));
   expect(document.querySelector('[aria-label="valley.png"] img')).toBeNull();
   expect(
@@ -2740,15 +2747,12 @@ it("keeps outputs hidden for one project only, across page loads", async () => {
     await settle();
   };
   const previews = () =>
-    [...document.querySelectorAll('img[src$="/preview"], video')].map((node) =>
+    [...document.querySelectorAll('img[src^="blob:"], video')].map((node) =>
       node.getAttribute("src"),
     );
   expect(previews()).toEqual([]);
   await switchTo("Film");
-  expect(previews()).toEqual([
-    "/api/assets/blake3%3A2/preview",
-    "/api/assets/blake3%3A3/preview",
-  ]);
+  expect(previews()).toHaveLength(2);
   expect(
     document.querySelector('[aria-label="notes.txt"]')?.textContent,
   ).toContain("notes.txt");
@@ -2756,7 +2760,7 @@ it("keeps outputs hidden for one project only, across page loads", async () => {
   expect(previews()).toEqual([]);
   button("Show")!.click();
   await settle();
-  expect(previews()).toEqual(["/api/assets/blake3%3A1/preview"]);
+  expect(previews()).toHaveLength(1);
 });
 
 const button = (label: string) =>

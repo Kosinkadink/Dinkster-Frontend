@@ -1,7 +1,33 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { render } from 'solid-js/web'
-import { PreviewDownload } from '../src/PreviewDownload.js'
+import { openSavedFile, PreviewDownload } from '../src/PreviewDownload.js'
 import { RequestFailure } from '@dinkster/client'
+
+it('closes a saved-file tab on access revocation and never navigates a late revoked read', async () => {
+  const tab = () => ({ closed: false, opener: null, location: { href: '' }, close() { this.closed = true } })
+  const shown = tab()
+  const pending = tab()
+  vi.spyOn(window, 'open').mockReturnValueOnce(shown as unknown as Window).mockReturnValueOnce(pending as unknown as Window)
+  const create = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:saved')
+  const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+  const access = new AbortController()
+  try {
+    await openSavedFile('#', 'text/plain', async () => new Blob(['saved']), access.signal)
+    expect(shown.location.href).toBe('blob:saved')
+    access.abort()
+    expect(shown.closed).toBe(true)
+    expect(revoke).toHaveBeenCalledWith('blob:saved')
+    let finish!: (blob: Blob) => void
+    const next = new AbortController()
+    const read = openSavedFile('#', 'text/plain', () => new Promise(resolve => { finish = resolve }), next.signal)
+    next.abort()
+    finish(new Blob(['stale']))
+    await read
+    expect(pending.closed).toBe(true)
+    expect(pending.location.href).toBe('')
+    expect(create).toHaveBeenCalledTimes(1)
+  } finally { access.abort(); vi.restoreAllMocks() }
+})
 
 describe('explicit recorded download', () => {
   let root: HTMLDivElement
