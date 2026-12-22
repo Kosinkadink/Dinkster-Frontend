@@ -10,8 +10,10 @@ import { editorInputSource } from './in-node-editor-source.js'
 import { applyMediaEdits, mediaBeforeRun, type MediaEdit } from './media-before-run.js'
 import { videoTiming } from './video-preview.js'
 import { useAppMessage } from './locale.js'
+import { assetView } from './asset-view.js'
 
 interface FramePicture {
+  readonly signal?: AbortSignal
   readonly count: number
   readonly width: number
   readonly height: number
@@ -30,6 +32,9 @@ export async function openVideoFramesPicture(app: AppState, tab: Tab, at: Occurr
   const literal = input?.kind === 'literal' ? parseTypedLiteralWire(input.value)?.value ?? input.value : undefined
   const chosen = isAssetRefValue(literal) ? { asset: literal, edits: [] } : mediaBeforeRun(occurrenceWalker(tab.store.doc, resolve), { ...at, inputId })
   if (chosen) {
+    const asset = assetView(backend.connection, chosen.asset.digest)
+    if (!asset) return undefined
+    signal = AbortSignal.any([signal, asset.signal])
     await backend.fileFacts.ensure(chosen.asset.digest)
     if (signal.aborted) return undefined
     const facts = backend.fileFacts.read(chosen.asset.digest)
@@ -59,33 +64,37 @@ export async function openVideoFramesPicture(app: AppState, tab: Tab, at: Occurr
       else start()
     }), undefined, signal)
     try {
-      await wait('loadeddata', () => { video.src = backend.connection.assetUrl(chosen.asset.digest) })
+      await wait('loadeddata', () => { video.src = asset.url })
       // A supported audio track can load while the browser cannot decode the video track.
       if (video.videoWidth === 0 || video.videoHeight === 0) throw new Error('The video frame could not be read')
     } catch (error) {
       if (signal.aborted) throw error
       video.removeAttribute('src'); video.load()
-      return { count: media.frames.length, width: media.width, height: media.height, frame: async (index) => {
+      return { signal, count: media.frames.length, width: media.width, height: media.height, frame: async (index) => {
         const { blob } = await fetchMediaBlob(
-          assetRenditionUrl(backend.connection.assetUrl(chosen.asset.digest), 'video', { frame: String(media.frames![index]!) }),
-          { signal, withDeadline: true, errorMessage: 'The video frame could not be read' },
+          assetRenditionUrl(asset.url, 'video', { frame: String(media.frames![index]!) }),
+          { signal, fetchFn: asset.transport, withDeadline: true, errorMessage: 'The video frame could not be read' },
         )
         const image = await createImageBitmap(blob)
         try {
           if (signal.aborted) return undefined
           const scaleX = image.width / facts.width!, scaleY = image.height / facts.height!
-          return await createImageBitmap(image, Math.round(media.box.x * scaleX), Math.round(media.box.y * scaleY),
+          const cropped = await createImageBitmap(image, Math.round(media.box.x * scaleX), Math.round(media.box.y * scaleY),
             Math.max(1, Math.round(media.box.width * scaleX)), Math.max(1, Math.round(media.box.height * scaleY)))
+          if (signal.aborted) { cropped.close(); return undefined }
+          return cropped
         } finally { image.close() }
       } }
     }
-    return { count: media.frames.length, width: media.width, height: media.height, frame: async (index) => {
+    return { signal, count: media.frames.length, width: media.width, height: media.height, frame: async (index) => {
       if (signal.aborted) return undefined
       // Seek inside the frame, not on a rounded container timestamp boundary.
       const time = (media.frames![index]! + 0.5) / facts.fps!
       if (Math.abs(video.currentTime - time) > 1e-7) await wait('seeked', () => { video.currentTime = time })
       if (signal.aborted) return undefined
-      return createImageBitmap(video, media.box.x, media.box.y, media.box.width, media.box.height)
+      const image = await createImageBitmap(video, media.box.x, media.box.y, media.box.width, media.box.height)
+      if (signal.aborted) { image.close(); return undefined }
+      return image
     } }
   }
   if (input?.kind !== 'producer') return undefined
@@ -102,7 +111,9 @@ export async function openVideoFramesPicture(app: AppState, tab: Tab, at: Occurr
     const result = await values.rendition(query, info.kind, { signal, descriptor: peek.descriptor,
       frame: media.frames![index]!, ...(info.version === undefined ? {} : { rendererVersion: info.version }) })
     if (!current() || !result.available || result.mime !== info.mime || result.fingerprint !== peek.descriptor.fingerprint) return undefined
-    return createImageBitmap(new Blob([result.bytes], { type: result.mime }))
+    const image = await createImageBitmap(new Blob([result.bytes], { type: result.mime }))
+    if (!current()) { image.close(); return undefined }
+    return image
   } }
 }
 
@@ -122,6 +133,15 @@ export function VideoFramesSpace(props: {
     const picture = props.picture, selected = index(), generation = ++request
     canvas.getContext('2d')?.clearRect(0, 0, canvas.width, canvas.height)
     if (!picture || typeof picture === 'string') { setLoading(false); return }
+    const revoked = () => {
+      request++
+      canvas.getContext('2d')?.clearRect(0, 0, canvas.width, canvas.height)
+      setLoading(false)
+      setFailed(true)
+    }
+    picture.signal?.addEventListener('abort', revoked, { once: true })
+    onCleanup(() => picture.signal?.removeEventListener('abort', revoked))
+    if (picture.signal?.aborted) { revoked(); return }
     setLoading(true)
     void picture.frame(selected).then((image) => {
       if (generation !== request) { image?.close(); return }

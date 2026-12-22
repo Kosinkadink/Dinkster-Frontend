@@ -3,6 +3,7 @@ import { viewInstancePath, type AppState, type Backend, type Tab } from './app-s
 import { liveExactnessFor } from './companion-display.js'
 import { validFile3dAsset as validAsset, file3dFormatFromBytes as formatFromBytes, isGaussianPly } from './file3d-preview.js'
 import type { Model3dLoadOptions } from './model3d-viewer.js'
+import { assetView } from './asset-view.js'
 
 /**
  * Why a Load 3D viewport has no model to show: the backend has no 3D
@@ -20,6 +21,7 @@ export class Load3dSourceError extends Error {
 
 /** A Load 3D viewport's model, read and ready to mount. */
 export interface Load3dSource {
+  readonly signal?: AbortSignal
   readonly src: string
   readonly mime: string
   readonly options: Model3dLoadOptions
@@ -82,7 +84,14 @@ export async function openLoad3dSource(app: AppState, owner: Tab | {
     return typed === undefined ? value : typed.value
   }
   const urls: string[] = []
-  const release = (): void => { urls.splice(0).forEach((url) => URL.revokeObjectURL(url)) }
+  const lifetime = new AbortController()
+  const cleanups: (() => void)[] = []
+  const release = (): void => {
+    cleanups.splice(0).forEach((cleanup) => cleanup())
+    urls.splice(0).forEach((url) => URL.revokeObjectURL(url))
+  }
+  cleanups.push(backend.connection.principalGeneration.subscribe(() => { lifetime.abort(); release() }))
+  signal = AbortSignal.any([signal, lifetime.signal])
   const backendCurrent = (): boolean => 'store' in owner
     ? app.backendForTab(owner).connection === backend.connection : owner.current()
   let current = (): boolean => !signal.aborted && backendCurrent()
@@ -207,11 +216,19 @@ export async function openLoad3dSource(app: AppState, owner: Tab | {
       if (ref.verification === 'unverified' && (typeof ref.localBinding !== 'string' || !ref.localBinding || 'digest' in ref)) throw unavailable()
       if (ref.verification !== 'unverified' && typeof ref.digest !== 'string') throw new Load3dSourceError('noModel')
       if (!current()) throw unavailable()
+      const asset = ref.verification === 'unverified' ? undefined : assetView(backend.connection, ref.digest as string)
+      if (ref.verification !== 'unverified' && !asset) throw unavailable()
+      if (asset) {
+        const revoked = () => { lifetime.abort(); release() }
+        asset.signal.addEventListener('abort', revoked, { once: true })
+        cleanups.push(() => asset.signal.removeEventListener('abort', revoked))
+        if (!asset.current()) { revoked(); throw unavailable() }
+      }
       const bytes = modelExecution !== undefined
         ? await app.readFile3dAssetForExecution(modelExecution, ref, signal)
         : ref.verification === 'unverified'
           ? await backend.connection.fetchLocalAssetBytes(ref.localBinding as string, signal)
-          : await backend.connection.fetchAssetBytes(ref.digest as string, signal)
+          : await asset!.bytes(signal)
       if (!current() || !bytes) throw unavailable()
       const url = URL.createObjectURL(new Blob([bytes], { type: String(ref.mediaType ?? 'application/octet-stream') }))
       urls.push(url)
@@ -231,7 +248,7 @@ export async function openLoad3dSource(app: AppState, owner: Tab | {
       input.id === rowOf('model_3d') && (input.type.kind === 'concrete' ? input.type.name === 'FILE_3D_POINT_CLOUD_ANY'
         : input.type.kind === 'union' && input.type.names.includes('FILE_3D_POINT_CLOUD_ANY')))
     if (!current()) throw unavailable()
-    return { src: primary.url, mime, options: { resources, ...(format ? { format } : {}), pointCloud }, inputValue, modelWired: modelExecution !== undefined, current, release }
+    return { signal, src: primary.url, mime, options: { resources, ...(format ? { format } : {}), pointCloud }, inputValue, modelWired: modelExecution !== undefined, current, release }
   } catch (reason) {
     release()
     throw reason
