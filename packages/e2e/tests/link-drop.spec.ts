@@ -163,6 +163,8 @@ nativeTest('record type refusals use display words and preserve the existing wir
 test('node-body hover snaps the noodle and release connects the ranked input', async ({ page }) => {
   // First free the fixture input, then make a fresh output drag to its body.
   await drag(page, await pinPoint(page, 'n1', 'in', 'input'), EMPTY)
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().links.length))
+    .toBe(0)
   const from = await pinPoint(page, 'n0', 'out', 'IMAGE')
   const body = await nodeBodyPoint(page, 'n1')
   await page.mouse.move(from.x, from.y)

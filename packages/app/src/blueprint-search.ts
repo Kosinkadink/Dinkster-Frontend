@@ -120,11 +120,11 @@ export function workflowEntries(doc: WorkflowDocument, registry: SchemaRegistry 
     const source = graph.ext?.[originKey]
     if (typeof source !== 'string' || graph.id === doc.root) continue
     const baseline = sources.get(source)?.()
-    if (!baseline || overlays.has(graph.id)) continue
+    if (!baseline) continue
     const current = blueprintSignature(doc, graph.id)
     if (!current) continue
     if (current !== baseline) modified.add(graph.id)
-    else grouped.add(graph.id)
+    else if (!overlays.has(graph.id)) grouped.add(graph.id)
   }
   // A private child is represented by its blueprint. A separate use outside
   // that family still needs its own workflow entry.

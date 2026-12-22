@@ -168,6 +168,11 @@ it('groups only verified revisions across reload, preserving nested sharing and 
     expect(unknown.map(row => row.category)).toEqual(['Workflow', 'Workflow'])
   }
   const inner = doc.graphs.g2!
+  const withCounts = { ...doc, occurrenceListCounts: { 'outer.a.n0': {
+    owner: { instancePath: [asNodeId('outer'), asNodeId('a')], node: asNodeId('n0') },
+    graphId: inner.id, counts: { count: 3 },
+  } } }
+  expect(entries(withCounts).find(row => row.type === '#g1')?.category).toBe('Workflow')
   for (const change of [{ values: { gain: 2 } }, { type: 'Other' }]) {
     const edited = { ...doc, graphs: { ...doc.graphs, g2: { ...inner, nodes: { n0: { ...inner.nodes.n0!, ...change } } } } }
     const row = entries(edited).find(item => item.type === '#g1')!
@@ -179,7 +184,7 @@ it('groups only verified revisions across reload, preserving nested sharing and 
     } })
   }
   const boundary = boundaryOf([], [{ id: 'out', binds: { kind: 'port', node: asNodeId('a'), port: asPortId('image') } }])
-  const altered = { ...doc, graphs: { ...doc.graphs, g1: { ...doc.graphs.g1!, boundary } } }
+  const altered = { ...withCounts, graphs: { ...doc.graphs, g1: { ...doc.graphs.g1!, boundary } } }
   expect(entries(altered).find(row => row.type === '#g1')?.category).toBe('Modified copy')
 })
 
