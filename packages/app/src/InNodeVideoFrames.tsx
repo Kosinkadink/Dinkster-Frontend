@@ -4,13 +4,14 @@ import { isAssetRefValue, occurrenceWalker, parseTypedLiteralWire, type Occurren
 import { CanvasEditorButtons, CanvasEditorControls, CanvasEditorLine, CanvasEditorNote, CanvasEditorPicture } from '@dinkster/ui'
 import ChevronLeft from 'lucide-solid/icons/chevron-left'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
-import { createEffect, createSignal, onCleanup } from 'solid-js'
+import { createEffect, createMemo, createSignal, onCleanup } from 'solid-js'
 import type { AppState, Tab } from './app-state.js'
 import { editorInputSource } from './in-node-editor-source.js'
 import { applyMediaEdits, mediaBeforeRun, type MediaEdit } from './media-before-run.js'
 import { videoTiming } from './video-preview.js'
 import { useAppMessage } from './locale.js'
-import { assetView } from './asset-view.js'
+import { assetView, useAsset } from './asset-view.js'
+import { useSignal } from './solid-adapter.js'
 
 interface FramePicture {
   readonly signal?: AbortSignal
@@ -20,10 +21,11 @@ interface FramePicture {
   readonly frame: (index: number) => Promise<ImageBitmap | undefined>
 }
 
-/** File pictures use the same upstream edits and frame indices as execution. */
-export async function openVideoFramesPicture(app: AppState, tab: Tab, at: OccurrencePlace & {
+type FrameAddress = OccurrencePlace & {
   nodeId: string; parts: WidgetParts; edit: Extract<MediaEdit, { kind: 'frames' }>
-}, signal: AbortSignal): Promise<FramePicture | string | undefined> {
+}
+
+function frameSource(app: AppState, tab: Tab, at: FrameAddress, signal?: AbortSignal) {
   const inputId = at.parts.reads['video']
   const resolve = app.registryForTab(tab)?.resolve
   const backend = app.backendForTab(tab)
@@ -31,6 +33,46 @@ export async function openVideoFramesPicture(app: AppState, tab: Tab, at: Occurr
   const input = editorInputSource(app, tab, { ...at, inputId }, signal)
   const literal = input?.kind === 'literal' ? parseTypedLiteralWire(input.value)?.value ?? input.value : undefined
   const chosen = isAssetRefValue(literal) ? { asset: literal, edits: [] } : mediaBeforeRun(occurrenceWalker(tab.store.doc, resolve), { ...at, inputId })
+  return { chosen, input, backend }
+}
+
+function frameIdentity(app: AppState, tab: Tab, at: FrameAddress) {
+  const source = frameSource(app, tab, at)
+  if (!source) return
+  const { chosen, input, backend } = source
+  if (chosen) {
+    const asset = useAsset(backend.connection, chosen.asset.digest)
+    return asset && JSON.stringify([asset.key, chosen.edits, at.edit])
+  }
+  if (input?.kind === 'producer') return JSON.stringify([backend.id, useSignal(backend.connection.principalGeneration)(),
+    app.executionForTab(tab)?.key, input.query, at.edit])
+}
+
+export function createFramesPicture(app: AppState, target: () => { tab: Tab; address: FrameAddress } | undefined) {
+  const [picture, setPicture] = createSignal<FramePicture | string>()
+  const request = createMemo(() => {
+    const at = target()
+    const key = at && frameIdentity(app, at.tab, at.address)
+    return at && key ? { key, ...at } : undefined
+  }, undefined, { equals: (a, b) => a?.key === b?.key && a?.tab === b?.tab })
+  createEffect(() => {
+    const at = request()
+    setPicture(undefined)
+    if (!at) return
+    const controller = new AbortController()
+    onCleanup(() => controller.abort())
+    void openVideoFramesPicture(app, at.tab, at.address, controller.signal).then(result => {
+      if (!controller.signal.aborted) setPicture(result)
+    }).catch(() => { /* Unknown or expired sources leave the picture unavailable. */ })
+  })
+  return picture
+}
+
+/** File pictures use the same upstream edits and frame indices as execution. */
+export async function openVideoFramesPicture(app: AppState, tab: Tab, at: FrameAddress, signal: AbortSignal): Promise<FramePicture | string | undefined> {
+  const source = frameSource(app, tab, at, signal)
+  if (!source) return undefined
+  const { chosen, input, backend } = source
   if (chosen) {
     const asset = assetView(backend.connection, chosen.asset.digest)
     if (!asset) return undefined

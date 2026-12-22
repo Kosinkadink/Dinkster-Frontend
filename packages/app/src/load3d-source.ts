@@ -57,6 +57,7 @@ export async function openLoad3dSource(app: AppState, owner: Tab | {
 }, at: OccurrencePlace & {
   readonly nodeId: string
   readonly parts: WidgetParts | undefined
+  readonly observe?: (connection: import('@dinkster/client').DinksterConnection, digest: string) => void
 }, signal: AbortSignal): Promise<Load3dSource> {
   const tab = 'store' in owner ? owner : undefined
   const backend = 'store' in owner ? app.backendForTab(owner) : owner.backend
@@ -216,6 +217,7 @@ export async function openLoad3dSource(app: AppState, owner: Tab | {
       if (ref.verification === 'unverified' && (typeof ref.localBinding !== 'string' || !ref.localBinding || 'digest' in ref)) throw unavailable()
       if (ref.verification !== 'unverified' && typeof ref.digest !== 'string') throw new Load3dSourceError('noModel')
       if (!current()) throw unavailable()
+      if (modelExecution && typeof ref.digest === 'string') at.observe?.(backend.connection, ref.digest)
       const asset = ref.verification === 'unverified' ? undefined : assetView(backend.connection, ref.digest as string)
       if (ref.verification !== 'unverified' && !asset) throw unavailable()
       if (asset) {

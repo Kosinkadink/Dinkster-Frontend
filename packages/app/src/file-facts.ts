@@ -4,7 +4,8 @@ import {
   type ElaborateOptions,
 } from "@dinkster/core";
 import { fileFactAnswer } from "./file-fact-answer.js";
-import { requestWithDeadline } from "@dinkster/client";
+import { requestWithDeadline, type DinksterConnection } from "@dinkster/client";
+import { assetView } from "./asset-content.js";
 import {
   retainedPageValue,
   type PageReadKey,
@@ -14,7 +15,6 @@ import {
   dataRead,
   dataStoreOwner,
   storeKey,
-  type StoreTarget,
 } from "./data-invalidation.js";
 import {
   appFailure,
@@ -54,10 +54,10 @@ export class FileFacts {
       digest: string,
       signal: AbortSignal,
     ) => Promise<unknown>,
-    storeTarget?: StoreTarget,
+    private readonly connection?: DinksterConnection,
   ) {
     this.storeOwner =
-      storeTarget === undefined ? this : dataStoreOwner(storeTarget);
+      connection === undefined ? this : dataStoreOwner(connection);
   }
 
   private keyFor(digest: string): PageReadKey {
@@ -65,6 +65,7 @@ export class FileFacts {
   }
 
   private stored(digest: string): FactsAnswer | undefined {
+    if (this.connection && !assetView(this.connection, digest)) return undefined;
     return retainedPageValue<FactsAnswer>({ retained: this.keyFor(digest) });
   }
 
@@ -130,6 +131,16 @@ export class FileFacts {
     const previous = this.entries.get(digest);
     if (previous !== undefined) return previous.completion;
     const controller = new AbortController();
+    const view = this.connection && assetView(this.connection, digest);
+    view?.signal.addEventListener("abort", () => {
+      controller.abort();
+      this.entries.delete(digest);
+      this.confirmedAvailable.delete(digest);
+      dataChanged(this.storeOwner, ["file-facts"], {
+        params: [digest], dropValues: true, notify: false,
+      });
+      this.generation.update(value => value + 1);
+    }, { once: true, signal: controller.signal });
     // Publish the entry before the transport can complete or another consumer asks.
     const entry: Entry = {
       controller,

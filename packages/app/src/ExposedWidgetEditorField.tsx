@@ -12,7 +12,6 @@ import {
   buildGraphConnectivity,
   defaultValuesOf,
   effectiveWidgetDefault,
-  isAssetRefValue,
   elaborateInterface,
   elabInputsOf,
   valueKeyOf,
@@ -65,7 +64,7 @@ import { createImageCompareFrames } from "./image-compare-frames.js";
 import { savePlacesRead } from "./storage-places.js";
 import { watchMountChanges } from "./data-invalidation.js";
 import { secretNamesRead } from "./secret-names.js";
-import { assetView, useAsset } from "./asset-view.js";
+import { assetView, captureValue, createModelIdentity } from "./asset-view.js";
 
 export const exposedInlineEditor = (kind: string | undefined): boolean =>
   kind === "AUDIO_RECORD" ||
@@ -498,16 +497,6 @@ function ExposedCaptureField(props: {
           return captureUpload(props.backend, kind);
         };
         const current = () => !props.disabled && session.current();
-        const displayed = () => {
-          const value = props.row.value;
-          if (
-            native &&
-            isAssetRefValue(value) &&
-            !useAsset(native, value.digest)
-          )
-            return undefined;
-          return value;
-        };
         const commit = (value: Json) => {
           if (!current()) return;
           const invocation = parameterValueCommand(props.row, value);
@@ -527,18 +516,7 @@ function ExposedCaptureField(props: {
           commit,
         });
         const recorder = new AudioRecordController(untrack(recorderPorts));
-        createEffect(() => {
-          const value = props.row.value;
-          const asset =
-            native && isAssetRefValue(value)
-              ? useAsset(native, value.digest)
-              : undefined;
-          if (native && isAssetRefValue(value) && !asset)
-            recorder.stopPlaying();
-          const stop = () => recorder.stopPlaying();
-          asset?.signal.addEventListener("abort", stop, { once: true });
-          onCleanup(() => asset?.signal.removeEventListener("abort", stop));
-        });
+        const displayed = () => captureValue(native, props.row.value, () => recorder.stopPlaying());
         // The record control follows the engine's live upload admission.
         createEffect(() => recorder.setPorts(recorderPorts()));
         onCleanup(() => recorder.dispose());
@@ -681,6 +659,7 @@ function ExposedEditorSpace(props: {
   const document = useSignal(props.owner.tab.store.document);
   const executions = useSignal(props.app.store.executions);
   const [sections, setSections] = createSignal<readonly string[]>([]);
+  const model = createModelIdentity();
   const node = () =>
     document().graphs[props.row.entry.graphId]!.nodes[props.row.entry.nodeId]!;
   const connectivity = () =>
@@ -937,7 +916,7 @@ function ExposedEditorSpace(props: {
               captures={props.row.item.parts?.writes["state"] === undefined}
               cameraWired={partWired("camera_info")}
               placementWired={partWired("model_3d_info")}
-              sourceKey={JSON.stringify(
+              sourceKey={model.key(native,
                 [
                   backend.id,
                   ["model_file", "model_3d"].map((part) => {
@@ -954,12 +933,6 @@ function ExposedEditorSpace(props: {
                       : null;
                   })(),
                 ],
-                (_key, value: unknown) =>
-                  isAssetRefValue(value)
-                    ? native
-                      ? (useAsset(native, value.digest)?.key ?? null)
-                      : null
-                    : value,
               )}
               openSections={sections()}
               ports={{
@@ -969,6 +942,7 @@ function ExposedEditorSpace(props: {
                     props.owner.tab,
                     {
                       ...props.row.entry,
+                      observe: model.observe(),
                       instancePath:
                         firstOccurrencePaths(document()).get(
                           props.row.entry.graphId,

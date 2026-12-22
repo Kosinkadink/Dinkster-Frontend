@@ -612,6 +612,7 @@ describe('workflow asset presence', () => {
 
   it('reports missing files once while preserving present-file read failures in either response order', async () => {
     const { backend } = await nativeSetup()
+    vi.spyOn(backend.connection.api.assets, 'access').mockResolvedValue(new Set([first.digest, other.digest]))
     vi.spyOn(backend.connection.status, 'get').mockReturnValue('connected')
     backend.fileFacts.reset(true)
     const check = vi.spyOn(backend.connection, 'checkAssetAvailability')
@@ -678,6 +679,7 @@ describe('workflow asset presence', () => {
 
   it('retires missing-file warnings after scan answers without rereading known metadata', async () => {
     const { backend } = await nativeSetup()
+    vi.spyOn(backend.connection.api.assets, 'access').mockResolvedValue(new Set([first.digest, other.digest]))
     vi.spyOn(backend.connection.status, 'get').mockReturnValue('connected')
     backend.fileFacts.reset(true)
     const presence = vi.spyOn(backend.connection, 'checkAssetAvailability').mockResolvedValue([
