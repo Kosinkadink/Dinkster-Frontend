@@ -145,6 +145,21 @@ export function requestAssetUrl(
 export class AssetsRoutes implements RouteMethods<'assets'> {
   constructor(private readonly transport: RouteTransport) {}
 
+  async access(digests: readonly string[], signal: AbortSignal): Promise<Set<string>> {
+    const response = await callRoute(this.transport, 'assets', 'access', {
+      body: { scope: 'local', digests }, signal,
+    })
+    const payload = await response.json() as { assets?: unknown }
+    const remaining = new Set(digests)
+    const allowed = new Set<string>()
+    if (!Array.isArray(payload.assets)) throw new Error('Missing asset access results')
+    for (const row of payload.assets) {
+      if (!remaining.delete(row?.digest)) throw new Error('Unexpected asset access result')
+      if (['available', 'pending', 'scanning', 'unavailable'].includes(row.status)) allowed.add(row.digest)
+    }
+    return allowed
+  }
+
   availability(
     digests: readonly string[],
     scope: string,

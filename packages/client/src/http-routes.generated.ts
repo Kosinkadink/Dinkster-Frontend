@@ -6,6 +6,7 @@ export const ENGINE_ROUTES = {
     guess: { method: 'POST', path: '/api/assets/guess' },
   },
   assets: {
+    access: { method: 'POST', path: '/api/assets/access' },
     availability: { method: 'GET', path: '/api/assets/availability' },
     bytes: { method: 'GET', path: '/api/assets/{digest}' },
     catalog: { method: 'GET', path: '/api/assets/catalog' },

@@ -8,7 +8,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { NodePreview } from '@dinkster/canvas'
 import { DinksterConnection, DinksterValuesClient, type ExecutionState, type FetchLike } from '@dinkster/client'
-import { imageScope } from '../src/input-image.js'
+import { assetView } from '../src/asset-content.js'
 import { asConnectionId, asPromptId, elaborateInterface, hasPreviewSurface, type NodeSchema } from '@dinkster/core'
 import { createPreviewLoader, deriveNodePreviewSurface, type PreviewLoader, type PreviewSource } from '../src/node-previews.js'
 import '../src/locale.js'
@@ -97,10 +97,19 @@ const outputImage = (name: string) => ({
 describe('input preview recovery', () => {
   it.each(['audio', 'video'] as const)('isolates same-URL %s and rejects obsolete completions', async (kind) => {
     let principalRevision = 'alice'
+    let access = 'available'
+    const checks: string[][] = []
     const connect = (id: string, project: string) => new DinksterConnection({
       id: asConnectionId(id), baseUrl: 'http://backend', clientId: 'test', project,
-      fetchFn: async () => Response.json({ principalRevision, available: true, canStartSignIn: true,
-        signInUnavailableReason: null, signedIn: true, profile: null, signIn: { state: 'idle' } }),
+      fetchFn: async (url, init) => {
+        if (url.endsWith('/assets/access')) {
+          const digests: string[] = JSON.parse(String(init?.body)).digests
+          checks.push(digests)
+          return Response.json({ assets: digests.map(d => ({ digest: d, status: d === digest ? access : 'available' })) })
+        }
+        return Response.json({ principalRevision, available: true, canStartSignIn: true,
+          signInUnavailableReason: null, signedIn: true, profile: null, signIn: { state: 'idle' } })
+      },
     })
     let connection = connect('first', 'one')
     await connection.api.identity.account()
@@ -108,11 +117,12 @@ describe('input preview recovery', () => {
     const mime = kind === 'audio' ? 'audio/wav' : 'video/mp4'
     const saved = exec({ artifacts: [{ nodeId: 'save', digest, mediaType: mime, name: 'same', size: 1, virtualPath: 'same' }] })
     const onDecoded = vi.fn()
+    const view = () => assetView(connection, digest)
     const l = createPreviewLoader({
-      assetUrlForInput: () => connection.assetUrl(digest), assetUrlForExecution: () => connection.assetUrl(digest),
+      assetUrlForInput: () => view()?.url, assetUrlForExecution: () => view()?.url ?? '',
       executionConnection: () => connection,
-      inputImage: () => ({ scope: imageScope(connection), load: async () => new Blob([imageScope(connection)]) }),
-      inputVideoAvailable: async () => true, fetchRecordedOutput: async () => new Response(imageScope(connection)), onDecoded,
+      inputImage: () => ({ scope: view()!.key, authority: view()!.signal, load: async () => new Blob([view()!.key]) }),
+      inputVideoAvailable: async () => true, fetchRecordedOutput: async () => new Response(view()!.key), onDecoded,
     })
     const source = () => l.inputAssetSource!(digest, mime, kind)!
     try {
@@ -123,14 +133,32 @@ describe('input preview recovery', () => {
         await flush()
         const ready = l.resolve(before)
         expect(ready?.kind).toBe(kind)
-        if (kind === 'audio') expect(await (await fetch(ready!.src!)).text()).toBe(imageScope(connection))
+        if (kind === 'audio') expect(await (await fetch(ready!.src!)).text()).toBe(view()!.key)
         let finish!: (preview: NodePreview) => void
         l.resolve({ ...before, key: before.key + ':late', load: () => new Promise(resolve => { finish = resolve }) })
         onDecoded.mockClear()
+        if (change === 'permission') {
+          const other = `blake3:${'b'.repeat(64)}`
+          const retained = assetView(connection, other)!
+          for (let i = 0; i < 160; i++) connection.ingest({ type: 'mounts_changed', catalogOnly: true })
+          await flush()
+          expect(checks).toHaveLength(0)
+          for (access of ['pending', 'scanning', 'unavailable', 'available']) {
+            connection.ingest({ type: 'mounts_changed' })
+            await flush()
+            expect(checks.at(-1)).toEqual([digest, other])
+            expect(l.resolve(source())).toBe(ready)
+            expect(l.sourceFor(saved, ['save'], false)!.key).toBe(recorded.key)
+          }
+          access = 'denied'
+          connection.ingest({ type: 'library_changed', kinds: ['revoke'] })
+          await flush()
+          expect(view()).toBeUndefined()
+          expect(retained.current()).toBe(true)
+        }
         if (change === 'user') { principalRevision = 'bob'; await connection.api.identity.account() }
         if (change === 'project') connection = connect('first', 'two')
         if (change === 'backend') connection = connect('second', 'two')
-        if (change === 'permission') connection.ingest({ type: 'library_changed', kinds: ['revoke'] })
         if (change === 'dispose') l.dispose()
         const src = URL.createObjectURL(new Blob(['obsolete']))
         finish({ src, kind, mime })
@@ -140,6 +168,11 @@ describe('input preview recovery', () => {
         expect(l.resolve(before), change).toBeUndefined()
         await expect(recorded.download!.load!(new AbortController().signal)).rejects.toMatchObject({ name: 'AbortError' })
         if (change === 'dispose') break
+        if (change === 'permission') {
+          access = 'available'
+          connection.ingest({ type: 'mounts_changed' })
+          await flush()
+        }
         expect(source().key, change).not.toBe(before.key)
         expect(l.sourceFor(saved, ['save'], false)!.key, change).not.toBe(recorded.key)
         expect(l.resolve(source()), change).toBeUndefined()

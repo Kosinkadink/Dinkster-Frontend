@@ -1,6 +1,7 @@
 import { expect, it, vi } from 'vitest'
 import { asLinkId, asNodeId, asPortId, coreCommandRegistry, DocumentStore, importLitegraph, parseDinksterSchema, type CompileArtifact, type Json } from '@dinkster/core'
-import type { ValuePeekResult } from '@dinkster/client'
+import { asConnectionId } from '@dinkster/core'
+import { DinksterConnection, type ValuePeekResult } from '@dinkster/client'
 import type { AppState, Tab } from '../src/app-state.js'
 import { openEditorPicture, readEditorCurve } from '../src/in-node-editor-source.js'
 import { frameBitmap, imageCompareFrames, readImageCompareInput } from '../src/image-compare-frames.js'
@@ -40,10 +41,13 @@ function fixture(value: Json, tap = false, peeked?: ValuePeekResult) {
         fingerprint: peeked?.available ? peeked.descriptor.fingerprint : 'curve', bytes: new TextEncoder().encode(JSON.stringify(value)).buffer }
     },
   }
-  const connection = { values: () => values, principalGeneration: { get: () => 0 }, fetchAssetBlob: async () => {
-    await pause
-    return new Blob([new Uint8Array([2, 4, 6])])
-  } }
+  const connection = Object.assign(new DinksterConnection({
+    id: asConnectionId('owner'), baseUrl: 'http://backend', clientId: 'test',
+    fetchFn: async () => {
+      await pause
+      return new Response(new Uint8Array([2, 4, 6]))
+    },
+  }), { values: () => values })
   const app = { registryForTab: () => ({ resolve: () => schema }),
     backendForTab: () => ({ id: 'owner', protocol: 'dinkster', connection }),
     executionForTab: () => ({ key: 'owner:job', ref: { connection: 'owner', prompt: 'job' }, status: 'completed',
