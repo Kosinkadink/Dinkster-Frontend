@@ -256,6 +256,29 @@ export function editedMediaUrl(url: string, media: EditedMedia): string {
   return media.videoEdits === undefined ? url : assetRenditionUrl(url, 'video', { edits: JSON.stringify(media.videoEdits) })
 }
 
+export interface LocalVideoWindow {
+  readonly offset: number
+  readonly duration: number
+  readonly sourceDuration: number
+  readonly width: number
+  readonly height: number
+  readonly box: EditedMedia['box']
+}
+
+/** A native audio clock can only follow one contiguous, unretimed source interval. */
+export function localVideoWindow(facts: Partial<Record<'nativeClock' | 'frames' | 'duration' | 'fps' | 'width' | 'height', number>>,
+  media: EditedMedia, edits: readonly MediaEdit[]): LocalVideoWindow | undefined {
+  const { fps, frames, duration, width, height } = facts
+  if (facts.nativeClock !== 1 || !fps || !frames || !duration || !width || !height || fps !== media.fps) return
+  const aligned = (seconds: number) => Math.abs(seconds * fps - Math.round(seconds * fps)) < 1e-6
+  if (edits.some(edit => edit.kind === 'frames'
+    ? edit.pick.kind !== 'every-nth' || edit.pick.nth !== 1 || edit.fps !== 0 && edit.fps !== fps
+    : edit.kind === 'trim' && edit.unit === 'time' && (!aligned(edit.start) || !aligned(edit.length)))) return
+  const first = media.frames?.[0] ?? 0, count = media.frames?.length ?? frames
+  if (!count || first < 0 || first + count > frames || media.frames?.some((at, i) => at !== first + i)) return
+  return { offset: first / fps, duration: count / fps, sourceDuration: duration, width, height, box: media.box }
+}
+
 /** Whole pixels round halves up, the same way Crop does in a run. */
 export const roundHalfUp = (value: number): number => Math.floor(value + 0.5)
 

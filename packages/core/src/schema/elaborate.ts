@@ -825,7 +825,7 @@ export const DEFAULT_ELAB_BUDGET: ElabBudget = {
  * frames sit off even spacing, which a picture before a run needs to keep the
  * frames a run keeps.
  */
-export type FileFactName = 'width' | 'height' | 'frames' | 'fps' | 'duration' | 'tickRate' | 'startTime' | 'unevenFrames'
+export type FileFactName = 'width' | 'height' | 'frames' | 'fps' | 'duration' | 'tickRate' | 'startTime' | 'unevenFrames' | 'nativeClock'
 
 export interface ElaborateOptions {
   readonly budget?: Partial<ElabBudget>

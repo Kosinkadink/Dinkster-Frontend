@@ -5,6 +5,7 @@ import type { NodeViewState } from '@dinkster/core'
 import { createEffect, createMemo, createSignal, on, onCleanup, type Accessor } from 'solid-js'
 import { fetchPeekRendition, type PeekCandidate } from './peek-preview.js'
 import { createFrameSteps, type FrameTarget } from './frame-steps.js'
+import type { LocalVideoWindow } from './media-before-run.js'
 
 export type VideoPreferences = NonNullable<NodeViewState['video']>
 export const DEFAULT_VIDEO_PREFERENCES: VideoPreferences = { loop: true, muted: true, autoplay: false }
@@ -117,6 +118,7 @@ export class VideoPlaybackMemory {
 
 export interface VideoTransportSource {
   readonly src: string
+  readonly local?: LocalVideoWindow | undefined
   readonly fallbackSrc?: string
   readonly sourceBox: { readonly x: number; readonly y: number; readonly width: number; readonly height: number }
   readonly sourceFps: number
@@ -157,6 +159,7 @@ export interface VideoTransport {
   readonly error: Accessor<unknown>
   play(): Promise<void>
   pause(): void
+  setRate(rate: number): void
   seek(frame: number): void
   seekTime(time: number): void
   /** Native preview while dragging; seekTime resolves the exact picture on release. */
@@ -193,6 +196,7 @@ export function createVideoTransport(options: {
   const [volume, setVolume] = createSignal(1), [muted, setMuted] = createSignal(true), [loop, setLoop] = createSignal(true)
   const [ready, setReady] = createSignal(false), [error, setError] = createSignal<unknown>()
   let video: HTMLVideoElement | undefined
+  let currentTime = () => position()
   const [display, setDisplay] = createSignal<number>()
   let controls: { volume(value: number): void; muted(value: boolean): void; loop(value: boolean): void } | undefined
   let remember = () => {}, pause = () => {}, applyRange = () => {}
@@ -216,6 +220,11 @@ export function createVideoTransport(options: {
     let level = saved?.level ?? 1, wanted = saved?.playing ?? options.autoplay?.() ?? false, intent = 0
     setVolume(level); setMuted(preferences.muted); setLoop(preferences.loop)
     let playable: VideoPlayableSource | undefined, resolving: Promise<void> | undefined
+    let local = initialSelector === undefined ? source.local : undefined
+    const offset = () => local?.offset ?? 0
+    const clock = () => element.currentTime - offset()
+    currentTime = clock
+    const mapped = () => source.frames !== undefined && !playable && !local
     let inspected: { index: number; time: number; image: HTMLImageElement } | undefined
     let inspectionRequest: AbortController | undefined, inspectionUrl: string | undefined
     let scrubRequest: `${number}s` | undefined, queuedScrub: `${number}s` | undefined
@@ -248,7 +257,7 @@ export function createVideoTransport(options: {
       const progress = end > first ? Math.max(0, Math.min(1, (time - first) / (end - first))) : 0
       return range.start + progress * (range.end - range.start)
     }
-    watchVideoDisplay(() => playing() ? element : undefined, (time) => setDisplay(time === undefined ? undefined : project(time)))
+    watchVideoDisplay(() => playing() ? element : undefined, (time) => setDisplay(time === undefined ? undefined : project(time - offset())))
     const bounds = () => {
       if (timedRange) return { start: timedRange.firstIndex, end: timedRange.lastIndex + 1 }
       const inspection = source.inspection
@@ -265,7 +274,7 @@ export function createVideoTransport(options: {
       return Math.max(start, Math.min(Math.max(start, end - 1), Math.floor(value)))
     }
     // A rounded-down boundary can decode the previous frame; seek inside its span.
-    const time = (at: number) => inspected?.index === at ? inspected.time
+    const time = (at: number) => local ? at / source.fps : inspected?.index === at ? inspected.time
       : timedRange && at === bounds().start ? timedRange.start
       : timedRange && at === bounds().end - 1 ? timedRange.last
       : ((playable === undefined ? source.frames?.[at] ?? at : at) + 0.5) / rate()
@@ -289,7 +298,7 @@ export function createVideoTransport(options: {
       setFrame(at)
       setAtFirst(at <= bounds().start); setAtLast(at >= bounds().end - 1)
       setPosition(source.inspection?.canSelectFrame ? time(at) : at / source.fps)
-      if (element.readyState >= 1) element.currentTime = target ?? time(at)
+      if (element.readyState >= 1) element.currentTime = offset() + (target ?? time(at))
       remember()
     }
     pause = () => { intent++; wanted = false; clearBoundary(); element.pause(); setPlaying(false); remember() }
@@ -354,7 +363,7 @@ export function createVideoTransport(options: {
         inspectionUrl = url; url = undefined
         retryInspection = undefined
         setError(undefined)
-        setReady(!loading && (source.frames === undefined || playable !== undefined))
+        setReady(!loading && !mapped())
         // Show completed samples without rolling the requested ruler backward.
         if (queuedScrub === undefined && !scrubbing) seek(result.frameIndex)
         paint()
@@ -379,8 +388,8 @@ export function createVideoTransport(options: {
     }
     step = (delta) => {
       if (steps.target() || (inspectionRequest && timedRange && !loading)) { steps.move(delta); return }
-      if (source.inspection?.canSelectFrame && inspected === undefined && (playable !== undefined || source.frames === undefined)) {
-        void inspect(`${element.currentTime}s`, delta)
+      if (source.inspection?.canSelectFrame && inspected === undefined && !mapped()) {
+        void inspect(`${Math.max(0, clock())}s`, delta)
       } else void inspect(clamp(frame() + delta))
     }
     // The ruler stops one nominal frame before the cut. The last decoded timestamp
@@ -434,7 +443,7 @@ export function createVideoTransport(options: {
       inspected = undefined
       const { start: lower, last: upper } = nativeBounds()
       const at = Math.max(lower, Math.min(upper, rulerTime(value)))
-      if (element.readyState >= 1) element.currentTime = at
+      if (element.readyState >= 1) element.currentTime = offset() + at
       setFrame(options.previewRange?.() ? Math.floor(at * source.fps) : clamp(at * source.fps))
       setPosition(at)
       setAtFirst(at <= lower); setAtLast(at >= upper)
@@ -460,7 +469,7 @@ export function createVideoTransport(options: {
       const key = `${seconds}:${start}:${end}:${duration}`
       if (key === boundsKey) return
       const changed = boundsKey !== '', at = inspected?.index
-      const position = element.currentTime
+      const position = clock()
       if (changed) {
         pause(); cancelInspection()
         inspected = undefined; setPicture(undefined); setPending(true)
@@ -470,6 +479,18 @@ export function createVideoTransport(options: {
       rangeFailed = false
       timedRange = undefined
       setRangeFrameCount(undefined)
+      if (local && count !== undefined) {
+        const firstIndex = seconds ? Math.ceil(start * source.fps - 1e-6) : start
+        const lastIndex = (seconds ? Math.ceil(end * source.fps - 1e-6) : end) - 1
+        if (lastIndex >= firstIndex) {
+          timedRange = { start: firstIndex / source.fps, last: lastIndex / source.fps,
+            end: seconds ? end : end / source.fps, firstIndex, lastIndex }
+          setRangeFrameCount(lastIndex - firstIndex + 1)
+          setPending(false)
+          if (!loading) seek(at ?? frame())
+          return
+        }
+      }
       const frameTime = (selector: number | `${number}s`): Promise<{ index: number; time: number }> => {
         let time = frameTimes.get(selector)
         if (!time) {
@@ -508,7 +529,7 @@ export function createVideoTransport(options: {
         }
       })
     }
-    const sync = (timestamp = element.currentTime) => {
+    const sync = (timestamp = clock()) => {
       if (closed || loading || element.seeking || inspected !== undefined || source.inspection?.canSelectFrame && timedRange === undefined) return
       if (options.previewRange?.()) {
         const { start, last } = nativeBounds()
@@ -518,7 +539,7 @@ export function createVideoTransport(options: {
         remember()
         return
       }
-      if (playable !== undefined || source.frames === undefined) {
+      if (!mapped()) {
         // Media timestamps round to microseconds; a frame boundary must not seek back to itself.
         const at = Math.floor((timestamp + 1e-6) * rate()), { start, end } = bounds()
         if ((timedRange ? timestamp >= timedRange.end - 1e-6 : at >= end) || element.ended) {
@@ -551,13 +572,14 @@ export function createVideoTransport(options: {
         boundaryTimer = undefined
         sync()
         scheduleBoundary()
-      }, Math.max(1, (end - element.currentTime) / element.playbackRate * 1000))
+      }, Math.max(1, (end - clock()) / element.playbackRate * 1000))
     }
     const present: VideoFrameRequestCallback = (_now, metadata) => {
       // An excluded picture can arrive early or survive a seek. Never paint it or let it restart a loop.
-      const outside = wanted && preferences.loop && (metadata.mediaTime < (timedRange?.start ?? bounds().start / rate()) - 1e-6
-        || metadata.mediaTime >= loopEnd() - 1e-6)
-      sync(outside ? element.currentTime : metadata.mediaTime)
+      const timestamp = metadata.mediaTime - offset()
+      const outside = !options.previewRange?.() && (local || wanted && preferences.loop) &&
+        (timestamp < (timedRange?.start ?? bounds().start / rate()) - 1e-6 || timestamp >= loopEnd() - 1e-6)
+      sync(outside ? clock() : timestamp)
       if (!outside && !element.seeking) paint()
       if (!closed) request = element.requestVideoFrameCallback?.(present)
     }
@@ -587,7 +609,7 @@ export function createVideoTransport(options: {
       intent++
       wanted = true
       cancelInspection()
-      if (source.frames !== undefined && playable === undefined) {
+      if (mapped()) {
         if (options.resolvePlayback === undefined) {
           const cause = new Error('Mapped video needs a playable rendition with matching audio')
           failed(cause); throw cause
@@ -607,7 +629,7 @@ export function createVideoTransport(options: {
       await boundsReady
       if (closed || !wanted || error() !== undefined) return
       if (inspected !== undefined) {
-        element.currentTime = Math.max(timedRange?.start ?? 0, inspected.time)
+        element.currentTime = offset() + Math.max(timedRange?.start ?? 0, inspected.time)
         inspected = undefined
         paint()
       }
@@ -615,6 +637,11 @@ export function createVideoTransport(options: {
     }
     element.crossOrigin = 'anonymous'; element.preload = 'auto'; configure()
     element.onloadedmetadata = () => {
+      if (local && (!coversVideoTimeline(element.duration, local.sourceDuration, source.fps)
+        || element.videoWidth !== local.width || element.videoHeight !== local.height)) {
+        if (!source.fallbackSrc) { failed(new Error('Source does not match the preview clock')); return }
+        local = undefined; boundsKey = ''; timedRange = undefined
+      }
       if (playable !== undefined) {
         const count = source.frames?.length
         const box = playable.sourceBox
@@ -631,7 +658,8 @@ export function createVideoTransport(options: {
       loading = false; seek(frame())
       if (!inspectionRequest) setPending(false)
       applyRange()
-      setReady(source.frames === undefined || playable !== undefined)
+      setReady(!mapped())
+      if (local) initialized = true
       if (!initialized && source.inspection?.canSelectFrame) {
         initialized = true
         const resume = wanted
@@ -648,6 +676,7 @@ export function createVideoTransport(options: {
       scheduleBoundary()
     }
     element.onplay = () => { setPlaying(true); remember(); scheduleBoundary() }
+    element.onratechange = scheduleBoundary
     element.onpause = () => {
       // A queued pause from the previous end can arrive after the loop has restarted.
       if (!element.paused) return
@@ -655,6 +684,7 @@ export function createVideoTransport(options: {
     }
     element.onended = () => sync()
     element.onerror = () => {
+      local = undefined; boundsKey = ''; timedRange = undefined
       if (source.fallbackSrc === undefined || fallback !== undefined || playable !== undefined) { failed(element.error); return }
       fallback = ''
       void fetchMediaBlob(source.fallbackSrc, {
@@ -673,7 +703,7 @@ export function createVideoTransport(options: {
       element.src = source.src
       // Crop's first boundary includes the edited picture. Decode it while the native timeline loads;
       // a trimmed interval or a restored playhead may need a different frame.
-      if (!wanted && !options.range && (saved?.frame ?? saved?.position ?? 0) === 0 && source.inspection?.canSelectFrame
+      if (!local && !wanted && !options.range && (saved?.frame ?? saved?.position ?? 0) === 0 && source.inspection?.canSelectFrame
         && source.inspection.frameCountKind === 'exact' && Number.isFinite(source.inspection.duration)) {
         initialized = true
         openingFrame = readFrame({ frame: 0, signal: controller.signal })
@@ -701,11 +731,12 @@ export function createVideoTransport(options: {
       setStepping(undefined)
       if (inspectionUrl) URL.revokeObjectURL(inspectionUrl)
       if (request !== undefined) element.cancelVideoFrameCallback?.(request)
-      element.onloadedmetadata = null; element.onloadeddata = null; element.onseeked = null
+      element.onloadedmetadata = null; element.onloadeddata = null; element.onseeked = null; element.onratechange = null
       element.ontimeupdate = null; element.onplay = null; element.onpause = null; element.onended = null; element.onerror = null
       element.pause(); element.removeAttribute('src'); element.load()
       if (fallback) URL.revokeObjectURL(fallback)
       video = undefined
+      currentTime = () => position()
       pause = () => {}; applyRange = () => {}; remember = () => {}
       inspect = async () => {}; step = () => {}; seekTime = () => {}; scrubTime = () => {}
       controls = undefined
@@ -715,7 +746,8 @@ export function createVideoTransport(options: {
   return { picture, frame, position, display, playing, volume, muted, loop, ready, pending, target, rangeFrameCount, error,
     atFirst: () => stepping()?.atBoundary(-1) ?? atFirst(), atLast: () => stepping()?.atBoundary(1) ?? atLast(),
     play: () => video === undefined ? Promise.reject(new Error('No video source')) : play(),
-    pause: () => { if (playing() && source()?.inspection?.canSelectFrame) seekTime(video?.currentTime ?? position()); else pause() },
+    pause: () => { if (playing() && source()?.inspection?.canSelectFrame) seekTime(Math.max(0, currentTime())); else pause() },
+    setRate: rate => { if (video) video.playbackRate = rate },
     seek: (frame) => { void inspect(frame) }, seekTime: (time) => seekTime(time), scrubTime: (time) => scrubTime(time), step: (delta) => step(delta), setVolume: (level) => controls?.volume(level),
     setMuted: (muted) => controls?.muted(muted), setLoop: (loop) => controls?.loop(loop) }
 }
@@ -751,6 +783,7 @@ export type VideoNodePreview = NodePreview & {
   readonly videoSource?: {
     readonly deferred?: boolean
     readonly edited?: boolean
+    readonly local?: { window: LocalVideoWindow; original: NonNullable<VideoNodePreview['videoSource']> }
     load(signal: AbortSignal, onProgress: () => void, onFailure: () => void, smallPreview?: boolean): ReturnType<typeof resolveVideoSource>
     fallback(signal: AbortSignal): ReturnType<typeof resolveVideoSource>
     poster?(signal: AbortSignal): Promise<Blob>

@@ -1,7 +1,7 @@
 import type { Json } from '@dinkster/core'
 import { CANVAS_EDITOR_INSET, CanvasCropOverlay, CanvasEditorControls, CanvasEditorPicture, CanvasMediaPicture, CanvasMediaSummary, CanvasTrimStrip, fitCanvasEditorBox, formatMediaClock, type CanvasCropBox } from '@dinkster/ui'
 import { Show, createEffect, createMemo, createSignal, onCleanup } from 'solid-js'
-import { cropBox, roundHalfUp, type EditedMedia, type MediaEdit } from './media-before-run.js'
+import { cropBox, roundHalfUp, type EditedMedia, type LocalVideoWindow, type MediaEdit } from './media-before-run.js'
 import { useAppMessage } from './locale.js'
 import { ProductSlider, type CanvasThumbnailCache } from '@dinkster/ui'
 import { VideoControls } from './VideoControls.js'
@@ -15,6 +15,7 @@ export interface MediaPictureSource {
   /** A video frame rendition is an image, but retains video crop rounding. */
   readonly still?: boolean
   readonly media: EditedMedia
+  readonly local?: LocalVideoWindow | undefined
   readonly sourceFps?: number | undefined
   readonly duration?: number | undefined
   readonly count?: number | undefined
@@ -45,6 +46,7 @@ export function createEditorVideo(props: Pick<MediaSpaceProps, 'source' | 'playb
     const incoming = props.source
     if (!incoming?.video || incoming.still || !incoming.sourceFps || !incoming.media.fps) return undefined
     return { src: incoming.src, sourceBox: incoming.media.box, sourceFps: incoming.sourceFps, fps: incoming.media.fps,
+      local: incoming.local,
       ...(incoming.inspection === undefined ? {} : { inspection: incoming.inspection }),
       ...(incoming.fallbackSrc === undefined ? {} : { fallbackSrc: incoming.fallbackSrc }),
       ...(incoming.media.frames === undefined ? {} : { frames: incoming.media.frames }) }
@@ -250,7 +252,8 @@ export function TrimSpace(props: MediaSpaceProps & { thumbnailCache?: CanvasThum
         fallbackSrc={source().fallbackSrc}
         picture={video.source() ? video.transport.picture : undefined}
         thumbnailCache={props.thumbnailCache} thumbnailSource={source().thumbnailSource}
-        frames={source().media.frames} sourceFps={source().sourceFps} fps={fps()} onThumbnails={setThumbnails}
+        frames={source().media.frames} sourceFps={source().sourceFps} fps={fps()}
+        {...((!source().local || video.transport.ready()) && !video.transport.playing() && { onThumbnails: setThumbnails })}
         onError={() => setFailed(true)} />}</Show>
     </CanvasEditorPicture>
     <CanvasEditorControls measured={props.measured}><Show when={props.source}>

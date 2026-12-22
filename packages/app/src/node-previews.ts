@@ -38,7 +38,7 @@ import { audioPreview } from './audio-preview.js'
 import { anyKindPreviewOutput, drawnAsMedia, loadValuePreview, nestedListFacts, valueViewOf } from './value-preview.js'
 import { file3dViewOptions, loadFile3dPreview } from './file3d-preview.js'
 import type { Model3dLoadOptions } from './model3d-viewer.js'
-import { applyMediaEdits, editedMediaUrl, type MediaEdit } from './media-before-run.js'
+import { applyMediaEdits, editedMediaUrl, localVideoWindow, type MediaEdit } from './media-before-run.js'
 import { decodeRgbImage } from './rgb-image.js'
 import type { AppFailure } from './request-failure.js'
 
@@ -1409,17 +1409,19 @@ export function createPreviewLoader(deps: {
           if (mediaKind === 'video') {
             const count = media.frames?.length ?? facts.frames
             const duration = media.frames && media.fps ? media.frames.length / media.fps : facts.duration
+            const window = duration && duration <= 120 ? localVideoWindow(facts, media, edits) : undefined
             const videoInspection = fileVideoInspection({ width: media.width, height: media.height,
               ...(media.fps === undefined ? {} : { fps: media.fps }),
               ...(duration === undefined ? {} : { duration: Math.min(duration, 120) }),
               ...(count === undefined ? {} : { frames: count }) },
-            { url: renditionUrl, ...(videoFetch === undefined ? {} : { fetch: videoFetch }) })!
+            { url: renditionUrl, ...(imageInput?.authority && { signal: imageInput.authority }), ...(videoFetch === undefined ? {} : { fetch: videoFetch }) })!
             const frame = poster ? await videoInspection.request('frame', { frame: 0, ...(signal && { signal }) }) : undefined
             if (frame && !frame.available) return { kind: 'video', status: 'unavailable' }
             return { kind: 'video', mime: 'video/mp4', src: renditionUrl,
               ...(frame && await decodeFrame(frame.bytes)),
               width: media.width, height: media.height,
-              videoSource: editedVideoSource(renditionUrl, videoFetch),
+              videoSource: { ...editedVideoSource(renditionUrl, videoFetch),
+                ...(window && { local: { window, original: fileVideoSource(url, mediaType, videoFetch, imageInput?.authority) } }) },
               videoInspection }
           }
           const bytes = renditionUrl === url ? await originalBytes(signal) : await readInputBytes(renditionUrl, signal)
