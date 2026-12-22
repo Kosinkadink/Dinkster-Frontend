@@ -1319,7 +1319,7 @@ test("every element that scrolls on any gallery page draws the shared scrollbar"
   expect(missing).toEqual([]);
 });
 
-test("run activity distinguishes concurrent running jobs from queued jobs and respects reduced motion", async ({
+test("run activity distinguishes concurrent running jobs from queued jobs without animation", async ({
   page,
 }) => {
   await page.goto("/#controls");
@@ -1338,25 +1338,12 @@ test("run activity distinguishes concurrent running jobs from queued jobs and re
   const ring = one.locator("svg");
   const clock = queued.locator("svg");
   await page.emulateMedia({ reducedMotion: "no-preference" });
-  await expect
-    .poll(() =>
-      ring.evaluate((element) => getComputedStyle(element).animationName),
-    )
-    .toBe("dinkster-spin");
-  expect(
-    await clock.evaluate((element) => getComputedStyle(element).animationName),
-  ).toBe("none");
+  expect(await mixed.evaluate((element) => element.getAnimations({ subtree: true }).length)).toBe(0);
   expect(
     await ring.evaluate((element) => getComputedStyle(element).color),
   ).not.toBe(
     await clock.evaluate((element) => getComputedStyle(element).color),
   );
-  await page.emulateMedia({ reducedMotion: "reduce" });
-  await expect
-    .poll(() =>
-      ring.evaluate((element) => getComputedStyle(element).animationName),
-    )
-    .toBe("none");
 });
 
 const background = (locator: Locator) =>

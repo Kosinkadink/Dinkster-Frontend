@@ -378,17 +378,15 @@ section.dinkster-stack > .dinkster-page-load > .dinkster-page-load-loading { jus
 .dinkster-icon { width: var(--dinkster-icon-size); height: var(--dinkster-icon-size); flex: none; }
 .dinkster-run-activity { display: inline-flex; align-items: center; gap: var(--dinkster-space-8); }
 .dinkster-run-activity-running, .dinkster-run-activity-waiting { display: inline-flex; align-items: center; gap: var(--dinkster-space-4); font-variant-numeric: tabular-nums; }
+/* Independent looping animations on run indicators queue extra compositor
+   frames ahead of camera moves. The meters show live progress instead. */
 .dinkster-run-activity-running { color: var(--dinkster-accent-foreground); }
-.dinkster-run-activity-running > .dinkster-icon { animation: dinkster-spin calc(var(--dinkster-motion-standard) * 4) linear infinite; }
 .dinkster-run-activity-waiting { color: var(--dinkster-text-secondary); }
-@media (prefers-reduced-motion: reduce) { .dinkster-run-activity-running > .dinkster-icon { animation: none !important; } }
 .dinkster-run-icon { position: relative; display: inline-flex; flex: none; }
 .dinkster-run-icon:is([data-running], [data-queued]) { color: var(--dinkster-accent-foreground); }
-.dinkster-run-icon[data-running] > .dinkster-icon { animation: dinkster-breathe 2.4s ease-in-out infinite; }
+.dinkster-run-icon[data-running]::after { content: ''; position: absolute; right: -2px; bottom: -2px; width: 6px; height: 8px; background: currentColor; clip-path: polygon(0 0, 100% 50%, 0 100%); }
 .dinkster-run-icon[data-result]::after { content: ''; position: absolute; right: -2px; bottom: -2px; width: 6px; height: 6px; border-radius: var(--dinkster-radius-capsule); background: var(--dinkster-accent-foreground); box-shadow: 0 0 0 2px var(--dinkster-surface-panel); }
 .dinkster-run-icon[data-result='failed']::after { background: var(--dinkster-danger-foreground); }
-@keyframes dinkster-breathe { 0%, 100% { opacity: 1; } 50% { opacity: 0.3; } }
-@media (prefers-reduced-motion: reduce) { .dinkster-run-icon[data-running] > .dinkster-icon { animation: none !important; } }
 .dinkster-button { display: inline-flex; align-items: center; justify-content: center; gap: var(--dinkster-space-8); min-height: var(--dinkster-control-compact-height); padding: var(--dinkster-space-4) var(--dinkster-space-12); border: var(--dinkster-border-width) solid transparent; border-radius: var(--dinkster-radius-control); background: var(--dinkster-action-neutral-bg); color: var(--dinkster-text-primary); font: inherit; white-space: nowrap; text-decoration: none; cursor: pointer; transition: background var(--dinkster-motion-fast) var(--dinkster-motion-easing); }
 .dinkster-button[data-role='add'] { color: var(--dinkster-accent-foreground); background: var(--dinkster-accent-button-fill); }
 .dinkster-button[data-role='remove'] { color: var(--dinkster-danger-foreground); background: var(--dinkster-danger-button-fill); }
@@ -2586,8 +2584,6 @@ button.dinkster-row-main { cursor: pointer; }
 .run-row-mark { display: inline-flex; flex: none; color: var(--dinkster-text-secondary); }
 .run-row-mark[data-status='running'] { color: var(--dinkster-accent-rest-border); }
 .run-row .run-progress > .dinkster-product-progress > svg { fill: var(--dinkster-accent-rest-border); }
-.run-row-mark[data-status='running'] > svg { animation: dinkster-spin calc(var(--dinkster-motion-standard) * 4) linear infinite; }
-@media (prefers-reduced-motion: reduce) { .run-row-mark[data-status='running'] > svg { animation: none !important; } }
 .run-row-mark > svg { width: var(--dinkster-space-16); height: var(--dinkster-space-16); }
 /* A finished run's square: its first picture with "+N" for the outputs after it, or an icon for what it made. */
 .run-thumbnail { width: var(--dinkster-space-32); height: var(--dinkster-space-32); flex: none; border-radius: var(--dinkster-radius-small); }
