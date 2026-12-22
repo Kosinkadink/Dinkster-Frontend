@@ -482,7 +482,7 @@ test('Project default stores no mount, an empty target shows its default name, a
   }
   await prefix(page).focus()
   await page.evaluate(() => document.addEventListener('contextmenu', (event) => {
-    document.querySelector<HTMLInputElement>('.dinkster-canvas-target-input')!.dataset['contextMenuPrevented'] = String(event.defaultPrevented)
+    document.querySelector<HTMLInputElement>('[data-save-target-part="name"] input')!.dataset['contextMenuPrevented'] = String(event.defaultPrevented)
   }, { once: true }))
   await prefix(page).click({ button: 'right' })
   await expect(prefix(page)).toHaveAttribute('data-context-menu-prevented', 'false')
@@ -557,8 +557,15 @@ test('the keyboard walks place and name, and Escape closes the list before reset
   await openTargets(page)
   await openRow(page, 'gallery')
   await expect(prefix(page)).toBeFocused()
+  const side = box(page).locator('.dinkster-canvas-field-side')
+  await expect(side).toContainText('A number and .png are added to the name.')
+  await expect.poll(() => side.evaluate((element) => {
+    const rect = element.getBoundingClientRect()
+    return element.contains(document.elementFromPoint(rect.right - 5, rect.bottom - 5))
+  })).toBe(true)
   await page.keyboard.press('Alt+ArrowDown')
   await expect(mount(page)).toBeFocused()
+  await expect(side).toHaveCount(0)
   await page.keyboard.press('Alt+ArrowDown')
   await expect(prefix(page)).toBeFocused()
   await page.keyboard.press('Alt+ArrowUp')

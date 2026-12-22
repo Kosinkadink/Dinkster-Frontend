@@ -23,6 +23,7 @@ import { createEffect, createMemo, createSignal, on, onCleanup, Show, untrack, t
 import type { ExecutionState } from '@dinkster/client'
 import { placeLabel, type SavePlaceSettings } from './storage-places.js'
 import { matchesCommandKey, type CommandRegistry, type KeybindingRegistry } from './settings.js'
+import { fieldKeys } from './editors/field-keys.js'
 import { useAppMessage } from './locale.js'
 import { failureMessage } from './request-failure.js'
 import { frameFromVideo, type WebcamDimensions } from './webcam.js'
@@ -457,11 +458,28 @@ export function SaveTargetSpace(props: {
       finally { setPending(false) }
     }
     const value = draft().store
-    if (value === undefined) return true
+    if (value === undefined) return prefix() === sourcePrefix() && mount() === sourceMount()
     setPending(true)
     try { return await props.commit(value) }
     finally { setPending(false) }
   }
+  // Leaving by key already resolved the draft. Do not resubmit it on blur
+  // while the new value is still on its way back from the workflow worker.
+  let leaving = false
+  const leaveName = () => {
+    leaving = true
+    prefixInput?.blur()
+    leaving = false
+  }
+  const nameKey = fieldKeys(props.app, {
+    commit: async () => {
+      if (!await store()) return false
+      leaveName()
+      return true
+    },
+    cancel: () => { reset(); leaveName() },
+    queue: () => props.queue(),
+  })
   const pick = (index: number) => {
     const entry = options()[index]
     if (entry === undefined || 'unavailable' in entry || mountBlocked()) return
@@ -488,9 +506,10 @@ export function SaveTargetSpace(props: {
     observer.observe(element)
     onCleanup(() => observer.disconnect())
   }} onFocusOut={(event) => {
-    if (!event.currentTarget.contains(event.relatedTarget as Node | null)) { setListOpen(false); void store() }
+    if (!leaving && !event.currentTarget.contains(event.relatedTarget as Node | null)) { setListOpen(false); void store() }
   }} onKeyDown={(event) => {
     if (event.isComposing) return
+    if (event.target === prefixInput && nameKey(event)) { event.stopPropagation(); return }
     if (matchesCommandKey(props.app, event, 'workflow.queue', true)) {
       event.preventDefault(); event.stopPropagation()
       setListOpen(false)
@@ -515,13 +534,13 @@ export function SaveTargetSpace(props: {
       }
     } else if (event.key === 'Enter' && event.target === mountButton && !listOpen()) {
       event.preventDefault(); event.stopPropagation(); openList()
-    } else if (event.key === 'Enter' && (event.target === prefixInput || event.target === mountButton)) {
+    } else if (event.key === 'Enter' && event.target === mountButton) {
       event.preventDefault(); event.stopPropagation()
-      if (listOpen()) pick(highlight() ?? 0)
-      else void store()
+      pick(highlight() ?? 0)
     }
   }}>
-    <CanvasTargetBox inNode frozen={props.wired || blocked() || pending()} help={props.help}
+    <CanvasTargetBox inNode frozen={props.wired || blocked() || pending()} help={props.help ?? message('saveTargetWidget.naming')}
+      prefixSummary={message('widgetSummary.lines', { count: 1 })}
       mountWired={props.parts?.mount.wired === true} prefixWired={props.parts?.name.wired === true}
       mountReadOnly={props.parts?.mount.readOnly === true} prefixReadOnly={props.parts?.name.readOnly === true}
       mountDisabled={props.parts?.mount.disabled === true} prefixDisabled={props.parts?.name.disabled === true}

@@ -9,7 +9,7 @@ import RotateCcw from 'lucide-solid/icons/rotate-ccw'
 import Square from 'lucide-solid/icons/square'
 import Trash2 from 'lucide-solid/icons/trash-2'
 import TriangleAlert from 'lucide-solid/icons/triangle-alert'
-import { CanvasClosedRow, CanvasRowField, CanvasSideLink, CanvasSidePart } from './canvas-field.js'
+import { CanvasClosedRow, CanvasRowField, CanvasSideLink, CanvasSidePart, canvasSideLayout, type CanvasSideSize } from './canvas-field.js'
 import { CanvasRowList, canvasListBox, canvasListLayout } from './canvas-list.js'
 import { ProductButton, ProductFieldError, ProductIcon, ProductIconButton, ProductSpinner } from './controls.js'
 import { ProductProgress } from './messages.js'
@@ -519,6 +519,99 @@ export function CanvasEditorNumber(props: {
   )
 }
 
+function editorBounds(anchor: HTMLElement) {
+  let boundary = anchor.closest<HTMLElement>('.dinkster-canvas-example-stage')
+  for (let parent = anchor.parentElement; boundary === null && parent; parent = parent.parentElement)
+    boundary = parent.querySelector<HTMLElement>('canvas.graph-canvas')
+  const box = boundary?.getBoundingClientRect()
+  const view = window.visualViewport
+  const left = Math.max(box?.left ?? 0, view?.offsetLeft ?? 0)
+  const top = Math.max(box?.top ?? 0, view?.offsetTop ?? 0)
+  const right = Math.min(box?.right ?? window.innerWidth, (view?.offsetLeft ?? 0) + (view?.width ?? window.innerWidth))
+  const bottom = Math.min(box?.bottom ?? window.innerHeight, (view?.offsetTop ?? 0) + (view?.height ?? window.innerHeight))
+  return { x: left, y: top, width: right - left, height: bottom - top }
+}
+
+/** Lift the same input above the foldout clip without losing selection, tab order or the host's event handlers. */
+export function CanvasEditorString(props: {
+  label: string
+  value: string
+  readOnly: boolean
+  problemId?: string | undefined
+  side: JSX.Element
+  inputRef: (input: HTMLInputElement) => void
+  onInput: (text: string) => void
+}) {
+  let slot!: HTMLDivElement
+  let field!: HTMLDivElement
+  let input!: HTMLInputElement
+  const [focused, setFocused] = createSignal(false)
+  const [size, setSize] = createSignal<CanvasSideSize>({ width: 0, height: 0 })
+  const [width, setWidth] = createSignal(0)
+  const [scale, setScale] = createSignal(1)
+  const [layout, setLayout] = createSignal<ReturnType<typeof canvasSideLayout>>()
+  const editing = () => focused() && !props.readOnly
+  createEffect(() => {
+    input.readOnly = props.readOnly
+    input.tabIndex = props.readOnly ? -1 : 0
+  })
+  createEffect(() => {
+    const open = editing()
+    const place = () => {
+      if (!open || !slot.offsetWidth) { setWidth(slot.offsetWidth); return }
+      const anchor = slot.getBoundingClientRect()
+      const bounds = editorBounds(slot)
+      const zoom = Math.max(1, anchor.width / slot.offsetWidth)
+      const width = Math.min(bounds.width, slot.offsetWidth * zoom)
+      const height = slot.offsetHeight * zoom
+      const x = Math.max(bounds.x, Math.min(anchor.x, bounds.x + bounds.width - width))
+      const y = Math.max(bounds.y, Math.min(anchor.y, bounds.y + bounds.height - height))
+      field.style.left = `${x}px`
+      field.style.top = `${y}px`
+      setWidth(width)
+      setScale(zoom)
+      setLayout(canvasSideLayout({ x, y, width, height }, bounds, size(), 1))
+    }
+    const observer = new ResizeObserver(place)
+    observer.observe(slot)
+    onCleanup(() => observer.disconnect())
+    if (!open) { place(); return }
+    field.popover = 'manual'
+    field.showPopover()
+    createEffect(() => { size(); place() })
+    const movement = new MutationObserver(place)
+    for (let parent = slot.parentElement; parent; parent = parent.parentElement)
+      movement.observe(parent, { attributeFilter: ['style'] })
+    window.addEventListener('scroll', place, true)
+    window.addEventListener('resize', place)
+    onCleanup(() => {
+      movement.disconnect()
+      window.removeEventListener('scroll', place, true)
+      window.removeEventListener('resize', place)
+      field.removeAttribute('popover')
+      field.style.left = field.style.top = ''
+      setScale(1)
+      setLayout(undefined)
+    })
+  })
+  return <div class="dinkster-canvas-editor-string" ref={slot}
+    onFocusIn={() => setFocused(true)} onFocusOut={() => setFocused(false)}
+    onMouseDown={(event) => {
+      if (event.button !== 0 || event.target === input) return
+      event.preventDefault()
+      input.focus()
+    }}>
+    <CanvasRowField ref={(element) => { field = element }} look="flat-title" rowWidth={width()} rowScale={scale()} zoomed={scale() > 1}
+      label={props.label} inputLabel={props.label} value={props.value}
+      inputRef={(element) => { input = element; props.inputRef(element) }}
+      inputInvalid={props.problemId !== undefined} inputDescribedBy={props.problemId}
+      onInput={props.onInput} place={layout()?.place ?? 'right'} sideTop={layout()?.sideTop ?? 0}
+      {...(layout()?.sideLeft === undefined ? {} : { sideLeft: layout()!.sideLeft! })}
+      {...(layout()?.sideMaxHeight === undefined ? {} : { sideMaxHeight: layout()!.sideMaxHeight! })}
+      onSideSize={setSize} side={editing() ? props.side : undefined} />
+  </div>
+}
+
 /** A choice list shared by editor rows, outside their clipped editor space. */
 export function CanvasEditorChoiceList(props: Omit<ComponentProps<typeof CanvasRowList>, 'rowWidth' | 'place' | 'listPlace' | 'listMaxHeight' | 'onListSize'> & {
   anchor: HTMLElement
@@ -540,22 +633,13 @@ export function CanvasEditorChoiceList(props: Omit<ComponentProps<typeof CanvasR
     const boxOnScreen = anchor.getBoundingClientRect()
     const rowScale = Math.max(1, boxOnScreen.width / anchor.offsetWidth)
     const row = { x: boxOnScreen.x, y: boxOnScreen.y, width: anchor.offsetWidth * rowScale, height: anchor.offsetHeight * rowScale }
-    let boundary = anchor.closest<HTMLElement>('.dinkster-canvas-example-stage')
-    for (let parent = anchor.parentElement; boundary === null && parent; parent = parent.parentElement)
-      boundary = parent.querySelector<HTMLElement>('canvas.graph-canvas')
-    const box = boundary?.getBoundingClientRect()
-    const view = window.visualViewport
-    const left = Math.max(box?.left ?? 0, view?.offsetLeft ?? 0)
-    const top = Math.max(box?.top ?? 0, view?.offsetTop ?? 0)
-    const right = Math.min(box?.right ?? window.innerWidth, (view?.offsetLeft ?? 0) + (view?.width ?? window.innerWidth))
-    const bottom = Math.min(box?.bottom ?? window.innerHeight, (view?.offsetTop ?? 0) + (view?.height ?? window.innerHeight))
-    const bounds = { x: left, y: top, width: right - left, height: bottom - top }
+    const bounds = editorBounds(anchor)
     const menu = canvasListBox(row, bounds, { ...headingSize(), height: 0 }, rowScale)
     const width = menu.width
     const filterHeight = (popup?.querySelector<HTMLElement>('.dinkster-canvas-field-row')?.offsetHeight ?? anchor.offsetHeight) * rowScale
-    const y = Math.max(top, Math.min(row.y, bottom - filterHeight))
+    const y = Math.max(bounds.y, Math.min(row.y, bounds.y + bounds.height - filterHeight))
     const layout = canvasListLayout({ x: row.x, y, width, height: filterHeight },
-      { x: left, y: top, width: right - left, height: bottom - top }, height(), { width: 0, height: 0 }, 1)
+      bounds, height(), { width: 0, height: 0 }, 1)
     const next = { x: menu.x, y: layout.rowTop, width, rowScale,
       listPlace: layout.listPlace, listMaxHeight: layout.listMaxHeight ?? height() }
     setPosition((previous) => Object.keys(next).every((key) => previous[key as keyof typeof next] === next[key as keyof typeof next]) ? previous : next)
