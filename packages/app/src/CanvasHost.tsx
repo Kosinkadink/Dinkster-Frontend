@@ -12,7 +12,7 @@ import { executionAtIterations } from "./region-iteration.js"
 import { buttonKey, type ButtonPlace, type ButtonState } from "./button-presses.js"
 import { canvasMeasures } from "./canvas-measures.js"
 import { inspectMediaMetadata } from "./media-metadata.js"
-import { fileVideoInspection } from "./video-preview.js"
+import { fileVideoInspection, fileVideoSource } from "./video-preview.js"
 import { placeFloatingSurface } from "@dinkster/core/floating-surface"
 import { isCurveValue, isProjectDefaultTarget, isSaveTarget, saveTargetDraft, type CurveValue } from "@dinkster/widgets"
 import { copyText, CanvasEditorNote, CanvasEditorSpace, CanvasFileCopy, createProductMenuPresence, retainedPageValue, retainPageValue, ProductConfirmationDialog, ProductImage, ProductLoading, ProductPointerChoice, ProductRefusal, ProductSecretDialog, ProductTooltip, type CanvasCropBox } from "@dinkster/ui"
@@ -15992,6 +15992,7 @@ export function CanvasHost(props: {
                   ? {
                       fallbackSrc: assetRenditionUrl(url, "video"),
                       local: localVideoWindow(facts, media, source.edits),
+                      file: fileVideoSource(url, source.asset.mediaType, file.transport, file.signal),
                       inspection: fileVideoInspection(
                         {
                           ...facts,
@@ -16005,6 +16006,8 @@ export function CanvasHost(props: {
                         },
                         {
                           url: renditionUrl,
+                          signal: file.signal,
+                          ...(file.transport && { fetch: file.transport }),
                           onRefresh: (listener) => {
                             const principal =
                               backend.connection.principalGeneration.get();

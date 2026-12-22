@@ -123,7 +123,7 @@ function protectedReader(grant: AbortSignal, fetchFn: FetchLike): FetchLike {
     signal.throwIfAborted()
     const response = await fetchFn(url, { ...init, signal })
     signal.throwIfAborted()
-    if (!response.body || !response.ok || response.redirected) return response
+    if (response.status === 204 || !response.body || !response.ok || response.redirected) return response
     // Custom transports may ignore cancellation after delivering headers.
     const body = response.body.pipeThrough(new TransformStream(), { signal })
     return new Response(body, response)

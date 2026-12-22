@@ -8,8 +8,31 @@ import {
   resolveVideoSource,
 } from '../src/media-resolver.js'
 import { subscribeRequestFailures } from '../src/request-failure.js'
+import { bindAsset } from '../src/routes/assets.js'
 
 describe('MediaResolver', () => {
+  it('accepts a scoped smaller-file offer even when the browser exposes an empty stream on a 204', async () => {
+    const grant = new AbortController()
+    const playback = `preview-${'a'.repeat(64)}`
+    const canonical = `https://engine/api/assets/blake3%3A${'b'.repeat(64)}`
+    const { url } = bindAsset(canonical, 'asset:test', grant.signal)
+    const offer = new Response(null, { status: 204, headers: { 'X-Dinkster-Playback': playback } })
+    Object.defineProperty(offer, 'body', { value: new ReadableStream({ start(controller) { controller.close() } }) })
+    const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(offer).mockResolvedValueOnce(
+      new Response('x', { status: 206, headers: { 'Content-Range': 'bytes 0-0/99' } }))
+    try {
+      const source = await resolveVideoSource(url, 'video/mp4', { smallPreview: true })
+      expect(source.src).toBe(`${canonical}/video?playback=${playback}#asset:test`)
+      expect(fetch.mock.calls.map(([target]) => target)).toEqual([
+        `${canonical}/video?playback=smaller`, `${canonical}/video?playback=${playback}`,
+      ])
+      source.dispose()
+      grant.abort()
+      await expect(resolveVideoSource(url, 'video/mp4', { smallPreview: true })).rejects.toThrow()
+      expect(fetch).toHaveBeenCalledTimes(2)
+    } finally { grant.abort(); fetch.mockRestore() }
+  })
+
   it('uses a complete blob without a credential bridge or native range support', async () => {
     const url = 'https://engine/api/assets/saved?scope=local'
     const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})

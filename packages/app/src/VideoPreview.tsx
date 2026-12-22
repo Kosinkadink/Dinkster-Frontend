@@ -367,12 +367,8 @@ export function VideoPreview(props: {
     const clip = allowLocal && saved.local, known = inspection()
     if (clip && known?.fps) {
       const fps = known.fps
-      void clip.original.load(controller.signal, settle, failPlayback).then(resolved => {
-        if (controller.signal.aborted) { resolved.dispose(); return }
-        sourceDispose = resolved.dispose
-        setMotion({ src: resolved.src, local: clip.window, sourceBox: clip.window.box, fps, sourceFps: fps,
-          inspection: { ...known, canSelectFrame: false } })
-      }).catch(() => { if (!controller.signal.aborted) loadVideo(false) })
+      setMotion({ src: props.media.src!, file: clip.original, local: clip.window, sourceBox: clip.window.box,
+        fps, sourceFps: fps, inspection: { ...known, canSelectFrame: false } })
       return
     }
     const bounds = props.nodeMenu && pictureArea?.getBoundingClientRect()

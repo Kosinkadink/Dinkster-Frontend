@@ -16,6 +16,7 @@ export interface MediaPictureSource {
   readonly still?: boolean
   readonly media: EditedMedia
   readonly local?: LocalVideoWindow | undefined
+  readonly file?: VideoTransportSource['file']
   readonly sourceFps?: number | undefined
   readonly duration?: number | undefined
   readonly count?: number | undefined
@@ -46,7 +47,7 @@ export function createEditorVideo(props: Pick<MediaSpaceProps, 'source' | 'playb
     const incoming = props.source
     if (!incoming?.video || incoming.still || !incoming.sourceFps || !incoming.media.fps) return undefined
     return { src: incoming.src, sourceBox: incoming.media.box, sourceFps: incoming.sourceFps, fps: incoming.media.fps,
-      local: incoming.local,
+      local: incoming.local, file: incoming.file,
       ...(incoming.inspection === undefined ? {} : { inspection: incoming.inspection }),
       ...(incoming.fallbackSrc === undefined ? {} : { fallbackSrc: incoming.fallbackSrc }),
       ...(incoming.media.frames === undefined ? {} : { frames: incoming.media.frames }) }
@@ -248,7 +249,8 @@ export function TrimSpace(props: MediaSpaceProps & { thumbnailCache?: CanvasThum
   return <>
     <CanvasEditorPicture resizeLabel={message('inNodeEditor.pictureHeight')}
       {...(!props.source || failed() ? { message: message(failed() ? 'inNodeMedia.unavailable' : 'inNodeMedia.noPicture') } : {})}>
-      <Show when={props.source}>{(source) => <CanvasMediaPicture src={source().src} video={source().video && !source().still} sourceBox={source().media.box}
+      <Show when={props.source}>{(source) => <CanvasMediaPicture src={video.transport.sampling()?.src ?? source().src}
+        video={source().video && !source().still} sourceBox={video.transport.sampling()?.sourceBox ?? source().media.box}
         fallbackSrc={source().fallbackSrc}
         picture={video.source() ? video.transport.picture : undefined}
         thumbnailCache={props.thumbnailCache} thumbnailSource={source().thumbnailSource}
