@@ -456,6 +456,7 @@ describe('openViewerTab', () => {
     closing.host.dispose()
     expect(saved().map((tab) => [tab.pageId, tab.index, tab.results.map((result) => result.key)]))
       .toEqual([['viewer:b', 0, ['a', 'b']], ['viewer:c', 0, ['c']]])
+    expect(saved()[0]!.results[0]).not.toHaveProperty('url')
 
     const connection = new DinksterConnection({ id: asConnectionId('viewer'), baseUrl: 'http://viewer.test', clientId: 'viewer' })
     const check = vi.spyOn(connection.api.assets, 'access').mockResolvedValue(new Set([a, images[1]!.digest!]))

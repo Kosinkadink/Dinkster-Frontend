@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, Show } from 'solid-js'
-import { assetRenditionUrl, type DinksterConnection, type ExecutionState, type ExecutionStatus } from '@dinkster/client'
+import type { DinksterConnection, ExecutionState, ExecutionStatus } from '@dinkster/client'
 import { parseAssetTypeId } from '@dinkster/core'
 import type { LucideIcon } from 'lucide-solid'
 import AudioLines from 'lucide-solid/icons/audio-lines'
@@ -11,19 +11,13 @@ import FileIcon from 'lucide-solid/icons/file'
 import FileText from 'lucide-solid/icons/file-text'
 import Film from 'lucide-solid/icons/film'
 import ImageIcon from 'lucide-solid/icons/image'
-import { ProductIcon, ProductImage, ProductImageUnavailable } from '@dinkster/ui'
+import { ProductIcon, ProductImageUnavailable } from '@dinkster/ui'
 import { ViewerImage } from './ExecutedImageViewer.js'
 import { executedFiles, executedImageInventory, executionThumbnail, type ExecutedImage } from './executed-image-inventory.js'
 import { isFile3dType } from './file3d-preview.js'
 import type { PeekValues } from './peek-preview.js'
 import { useAsset } from './asset-view.js'
 import { assetThumbnail, runAssetImages } from './run-asset-images.js'
-
-/** A pure image renderer for the component gallery. Engine displays use access-bound images. */
-export function RunThumbnail(props: { readonly url: string; readonly mediaType: string }) {
-  return <ProductImage place="run" src={props.mediaType.startsWith('video/') ? assetRenditionUrl(props.url, 'thumbnail') : props.url}
-    sourceKey={props.mediaType} alt="" draggable fallback={<span class="run-thumbnail"><ProductImageUnavailable /></span>} />
-}
 
 type OutputKind = 'video' | 'audio' | 'model' | 'image' | 'text' | 'file'
 

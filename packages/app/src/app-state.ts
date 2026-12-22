@@ -4666,16 +4666,6 @@ export class AppState {
     return (this.backendFor(ref.connection) ?? this.retiredBackends.get(ref.connection))?.connection;
   }
 
-  /** Read historical asset bytes through the execution's original backend. */
-  async readAssetForExecution(
-    ref: ExecutionRef,
-    digest: string,
-    signal?: AbortSignal,
-  ): Promise<ArrayBuffer | undefined> {
-    const owner = this.executionConnection(ref);
-    return owner && assetView(owner, digest)?.bytes(signal);
-  }
-
   /** Read historical native values through their original owner, without reconnecting it. */
   valuesForExecution(ref: ExecutionRef): DinksterValuesClient | undefined {
     const artifact = this.store.get(ref)?.artifact;

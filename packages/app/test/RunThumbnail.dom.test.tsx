@@ -3,7 +3,8 @@ import { render } from 'solid-js/web'
 import { expect, it, vi } from 'vitest'
 import type { DinksterConnection, ExecutionState } from '@dinkster/client'
 import { createSignal as coreSignal } from '@dinkster/core'
-import { ExecutionSquare, RunThumbnail } from '../src/RunThumbnail.js'
+import { ProductImage } from '@dinkster/ui'
+import { ExecutionSquare } from '../src/RunThumbnail.js'
 import { assetAccess } from './fixtures/asset-access.js'
 
 it('holds a saved thumbnail across access refreshes and rejects a revoked late load', async () => {
@@ -69,7 +70,7 @@ it('keeps a pending batch picture across run updates but releases it on a values
 it('keeps an unavailable picture accessible without tile text and loads a replacement source', async () => {
   const root = document.createElement('div')
   const [url, setUrl] = createSignal('/missing.png')
-  const dispose = render(() => <RunThumbnail url={url()} mediaType="image/png" />, root)
+  const dispose = render(() => <ProductImage place="run" src={url()} alt="" />, root)
   try {
     root.querySelector('img')!.dispatchEvent(new Event('error'))
     const unavailable = root.querySelector('[role="img"]')!

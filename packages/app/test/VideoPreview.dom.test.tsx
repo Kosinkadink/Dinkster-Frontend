@@ -1,7 +1,8 @@
 import { Show, createSignal } from 'solid-js'
 import { render } from 'solid-js/web'
 import { afterEach, expect, it, vi } from 'vitest'
-import { DinksterValuesClient, type RenditionResult } from '@dinkster/client'
+import { assetRenditionUrl, DinksterValuesClient, type RenditionResult } from '@dinkster/client'
+import { assetAccess } from './fixtures/asset-access.js'
 import { VideoPreview } from '../src/VideoPreview.js'
 import { PreviewDownload } from '../src/PreviewDownload.js'
 import { AppPreviewSurface } from '../src/AppPreviewSurface.js'
@@ -520,8 +521,11 @@ it('steps saved files with decoded positions instead of their average frame rate
   let lastFrame: Promise<void> | undefined
   let delayedTime: string | undefined, timeResponse: Promise<void> | undefined, otherTimeResponse: Promise<void> | undefined
   let timeSignal: AbortSignal | null | undefined
+  const connection = assetAccess()
+  disposers.push(() => connection.assetAuthority.reset())
+  const source = connection.assetAuthority.observe('source').get()!.bind(connection.assetUrl('source'))
   const inspection = fileVideoInspection({ fps: 25, frames: 5, duration: 0.96 }, {
-    url: '/api/assets/source/video?edits=%5B%5D',
+    url: assetRenditionUrl(source.url, 'video', { edits: '[]' }),
     fetch: async (url, options) => {
       const selector = new URL(url, 'http://engine').searchParams.get('frame')!
       selectors.push(selector)

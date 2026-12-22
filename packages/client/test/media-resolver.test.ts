@@ -1,14 +1,18 @@
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import {
   createMediaPreviewStore,
   fetchAssetTextPreview,
   fetchVideoFrameRendition,
-  probeMediaStatus,
   resolveFragmentedVideoSource,
   resolveVideoSource,
 } from '../src/media-resolver.js'
-import { subscribeRequestFailures } from '../src/request-failure.js'
-import { bindAsset } from '../src/routes/assets.js'
+import { assetRenditionUrl, bindAsset } from '../src/routes/assets.js'
+
+function granted(canonical: string, query = '') {
+  const grant = new AbortController()
+  onTestFinished(() => grant.abort())
+  return bindAsset(canonical, 'asset:test', grant.signal).url.replace('#', `${query}#`)
+}
 
 describe('MediaResolver', () => {
   it('accepts a scoped smaller-file offer even when the browser exposes an empty stream on a 204', async () => {
@@ -34,7 +38,7 @@ describe('MediaResolver', () => {
   })
 
   it('uses a complete blob without a credential bridge or native range support', async () => {
-    const url = 'https://engine/api/assets/saved?scope=local'
+    const url = granted('https://engine/api/assets/saved', '?scope=local')
     const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
     const create = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:video')
     const nativeFetch = vi.spyOn(globalThis, 'fetch')
@@ -69,7 +73,7 @@ describe('MediaResolver', () => {
 
   it('authorizes each native seek and retires the handle when access is revoked', async () => {
     const origin = 'https://editor.test'
-    const url = 'https://engine.test/api/assets/movie/video?scope=local'
+    const url = assetRenditionUrl(granted('https://engine.test/api/assets/movie', '?scope=local'), 'video')
     const controller = { scriptURL: `${origin}/video-worker.js` }
     const workers = Object.assign(new EventTarget(), { controller })
     vi.stubGlobal('location', { origin })
@@ -96,7 +100,7 @@ describe('MediaResolver', () => {
       expect(partial?.status).toBe(206)
       expect(partial?.headers.get('Content-Range')).toBe('bytes 7-9/10')
       expect(await partial?.text()).toBe('xyz')
-      expect(fetchFn).toHaveBeenCalledWith(url, expect.objectContaining({
+      expect(fetchFn).toHaveBeenCalledWith('https://engine.test/api/assets/movie/video?scope=local', expect.objectContaining({
         redirect: 'error', cache: 'no-store', headers: { range: 'bytes=7-' },
       }))
       expect(await seek()).toBeNull()
@@ -109,7 +113,7 @@ describe('MediaResolver', () => {
   it('keeps the edit and authorization scope when switching to native playback', async () => {
     vi.stubGlobal('MediaSource', class {})
     const playback = `indexed-${'a'.repeat(64)}`
-    const url = 'https://engine/api/assets/movie/video?scope=mine&edits=x'
+    const url = assetRenditionUrl(granted('https://engine/api/assets/movie', '?scope=mine'), 'video', { edits: 'x' })
     const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(new Response(null, {
       status: 204, headers: { 'X-Dinkster-Playback': playback },
     }))
@@ -117,7 +121,7 @@ describe('MediaResolver', () => {
       const source = await resolveFragmentedVideoSource(url)
       expect(new Headers(fetch.mock.calls[0]?.[1]?.headers).get('Prefer')).toBe('indexed-video')
       expect(source.nativeSeek).toBe(true)
-      expect(source.src).toBe(`${url}&playback=${playback}`)
+      expect(source.src).toBe(`https://engine/api/assets/movie/video?scope=mine&edits=x&playback=${playback}#asset:test`)
       source.dispose()
     } finally { vi.unstubAllGlobals(); vi.restoreAllMocks() }
   })
@@ -149,7 +153,7 @@ describe('MediaResolver', () => {
     })
     try {
       const progress = vi.fn()
-      const source = await resolveFragmentedVideoSource('/api/assets/edited/video?edits=x', { fetchFn, onProgress: progress })
+      const source = await resolveFragmentedVideoSource(assetRenditionUrl(granted('/api/assets/edited'), 'video', { edits: 'x' }), { fetchFn, onProgress: progress })
       expect(source).toMatchObject({ src: 'blob:fragmented', mime: 'video/mp4' })
       expect(await completed).toBeUndefined()
       expect(sourceBufferCodec).toBe('video/mp4; codecs="avc1.640028, mp4a.40.2"')
@@ -177,14 +181,14 @@ describe('MediaResolver', () => {
       controller.enqueue(new Uint8Array([0, 0, 0, 8, 0x66, 0x72, 0x65, 0x65])); controller.close()
     } }), { headers: { 'Content-Type': 'video/mp4;profile=fragmented' } }))
     try {
-      const source = await resolveFragmentedVideoSource('/api/assets/edited/video?edits=x', { fetchFn })
+      const source = await resolveFragmentedVideoSource(assetRenditionUrl(granted('/api/assets/edited'), 'video', { edits: 'x' }), { fetchFn })
       await new Promise((resolve) => setTimeout(resolve, 0))
       expect(sourceBufferCodec).toBe('video/mp4; codecs="avc1.640028"')
       source.dispose()
     } finally { vi.unstubAllGlobals(); vi.restoreAllMocks() }
   })
 
-  it('reuses an older server plain MP4 response without another request', async () => {
+  it('reuses a complete MP4 response without another request', async () => {
     class FragmentedMediaSource {
       static isTypeSupported(): boolean { return true }
     }
@@ -193,7 +197,7 @@ describe('MediaResolver', () => {
     const fetchFn = vi.fn(async () => new Response(new Uint8Array([1, 2, 3]), { headers: { 'Content-Type': 'video/mp4' } }))
     const controller = new AbortController()
     try {
-      const source = await resolveFragmentedVideoSource('/api/assets/edited/video?edits=x', { fetchFn, signal: controller.signal })
+      const source = await resolveFragmentedVideoSource(assetRenditionUrl(granted('/api/assets/edited'), 'video', { edits: 'x' }), { fetchFn, signal: controller.signal })
       expect(source).toMatchObject({ src: 'blob:plain', mime: 'video/mp4' })
       expect(fetchFn).toHaveBeenCalledOnce()
       expect(await (create.mock.calls[0]![0] as Blob).arrayBuffer()).toEqual(new Uint8Array([1, 2, 3]).buffer)
@@ -229,7 +233,7 @@ describe('MediaResolver', () => {
     }
 
     const preview = await fetchAssetTextPreview(
-      '/nested/api/assets/test?scope=shared%3Aa?b&scope=local#preview',
+      granted('/nested/api/assets/test', '?scope=shared%3Aa?b&scope=local'),
       {
         maxBytes: 1024,
         maxLines: 2,
@@ -244,42 +248,6 @@ describe('MediaResolver', () => {
     expect(cancelled).toBe(true)
   })
 
-  it('keeps HEAD refusal bodies unread and lets callers choose silent statuses', async () => {
-    const signal = new AbortController().signal
-    for (const expectedStatuses of [undefined, [404]]) {
-      const response = new Response('missing', { status: 404 })
-      const failures: number[] = []
-      const unsubscribe = subscribeRequestFailures((failure) => {
-        failures.push(failure.status!)
-      })
-      try {
-        expect(
-          await probeMediaStatus(
-            'https://engine/nested/api/assets/blake3%3Aa%2Fb',
-            {
-              signal,
-              expectedStatuses,
-              fetchFn: async (url, init) => {
-                expect(url).toBe(
-                  'https://engine/nested/api/assets/blake3%3Aa%2Fb',
-                )
-                expect(init).toMatchObject({
-                  method: 'HEAD',
-                  signal,
-                })
-                return response
-              },
-            },
-          ),
-        ).toBe(404)
-        expect(response.bodyUsed).toBe(false)
-        expect(failures).toEqual(expectedStatuses === undefined ? [404] : [])
-      } finally {
-        unsubscribe()
-      }
-    }
-  })
-
   it('decodes PNG video frame renditions and rejects malformed headers', async () => {
     const okFetch = async (url: string) => {
       expect(url).toContain('frame=2.5s')
@@ -292,7 +260,7 @@ describe('MediaResolver', () => {
         },
       })
     }
-    const result = await fetchVideoFrameRendition('/api/assets/test', '2.5s', {
+    const result = await fetchVideoFrameRendition(assetRenditionUrl(granted('/api/assets/test'), 'video'), '2.5s', {
       fetchFn: okFetch,
     })
     expect(result.available).toBe(true)

@@ -55,6 +55,7 @@ it('binds generic rendition reads through body completion to just their issuing 
   const fetchFn = vi.fn(async () => new Response('ok'))
   await expect(fetchMediaBlob(url, { fetchFn })).rejects.toMatchObject({ name: 'AbortError' })
   await expect(fetchMediaBlob(first.assetUrl(digest), { fetchFn })).rejects.toMatchObject({ name: 'AbortError' })
+  await expect(fetchMediaBlob(assetRenditionUrl(first.assetUrl('clip'), 'thumbnail'), { fetchFn })).rejects.toMatchObject({ name: 'AbortError' })
   expect(fetchFn).not.toHaveBeenCalled()
   expect(await (await fetchMediaBlob(mediaUrl(digest), { fetchFn })).blob.text()).toBe('ok')
 })
@@ -386,7 +387,7 @@ it('defers the original when Frames keeps the whole clip and keeps a changed win
   const picture = { width: 160, height: 90 }
   vi.stubGlobal('createImageBitmap', async () => picture)
   const l = createPreviewLoader({
-    assetUrlForExecution: () => '', assetUrlForInput: () => 'http://backend/api/assets/clip',
+    assetUrlForExecution: () => '', assetUrlForInput: mediaUrl,
     inputVideoAvailable: async () => true,
     inputFileFacts: async () => ({ width: 320, height: 180, frames: 48, fps: 24, duration: 2 }),
     fetchRecordedOutput: async (url) => {
@@ -403,7 +404,7 @@ it('defers the original when Frames keeps the whole clip and keeps a changed win
       const source = l.inputAssetSource!('clip', 'video/mp4', 'video', [
         { kind: 'frames', start, count: 48, fps: 24, pick: { kind: 'every-nth', nth: 1 }, width: 0, height: 0 },
       ])!
-      if (start === 0) await expect(source.load()).resolves.toMatchObject({ kind: 'video', src: 'http://backend/api/assets/clip' })
+      if (start === 0) await expect(source.load()).resolves.toMatchObject({ kind: 'video', src: mediaUrl('clip') })
       else expect(await source.load()).toMatchObject({ kind: 'video', mime: 'video/mp4', width: 320, height: 180, videoSource: expect.anything() })
     }
     expect(requests.map((url) => url.pathname)).toEqual(['/api/assets/clip/thumbnail', '/api/assets/clip/video'])
@@ -424,8 +425,8 @@ it('defers the original when Frames keeps the whole clip and keeps a changed win
     expect(requests[2]!.searchParams.get('frame')).toBe('0')
     expect(JSON.parse(requests[2]!.searchParams.get('edits')!)).toMatchObject([{ trim: { start_time: 1 } }])
     const gif = l.inputAssetSource!('clip', 'image/gif', 'video')!
-    expect(gif.inputAsset?.url).toBe('http://backend/api/assets/clip')
-    expect(await gif.load()).toMatchObject({ kind: 'video', mime: 'video/mp4', src: 'http://backend/api/assets/clip/video' })
+    expect(gif.inputAsset?.url).toBe(mediaUrl('clip'))
+    expect(await gif.load()).toMatchObject({ kind: 'video', mime: 'video/mp4', src: assetRenditionUrl(mediaUrl('clip'), 'video') })
   } finally { l.dispose(); vi.unstubAllGlobals() }
 })
 
