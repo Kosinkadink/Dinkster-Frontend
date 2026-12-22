@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, createUniqueId, onCleanup, onMount, type Component, type JSX } from 'solid-js'
-import { matchesCommandKey } from '../settings.js'
+import { fieldKeys } from './field-keys.js'
 import { effectiveWidgetDefault, formatWidgetValue, jsonSameValue, numberWidgetUnit, numericStepConstraints, randomNumericValue, type IntegerWidgetValue, type Json } from '@dinkster/core'
 import { canvasPaintTokens } from '@dinkster/canvas'
 import { floatKind, intKind, numberFieldFacts } from '@dinkster/widgets'
@@ -185,31 +185,25 @@ export const InRowFieldImplementation: Component<WidgetEditorImplementationProps
   // Tab and Shift+Tab store the field and open the next or previous row of
   // the same node; Queue stores it and then runs the workflow. Both
   // wait for the store, so the next row opens on the updated document.
-  const onKeyDown = (event: KeyboardEvent): void => {
-    if (event.isComposing) return
-    if (matchesCommandKey(host.app, event, 'workflow.queue', true)) {
-      event.preventDefault()
+  const handleFieldKey = fieldKeys(host.app, {
+    commit,
+    cancel: props.close,
+    queue: () => {
       const queue = host.app.commands.get('workflow.queue')
-      void commit().then((closed) => { if (closed && queue?.enabled?.() !== false) queue?.run() })
-      return
-    }
-    if (completions?.open() === true && completions.completionKeyDown(event as KeyboardEvent & { currentTarget: TextControl })) return
+      if (queue?.enabled?.() !== false) queue?.run()
+    },
+    complete: (event) => completions?.open() === true && completions.completionKeyDown(event as KeyboardEvent & { currentTarget: TextControl }),
+    move: (direction) => {
+      const target = ed.target
+      if (target.kind === 'input') host.moveRow?.({ nodeId: target.nodeId, valueKey: target.valueKey }, direction)
+    },
+  })
+  const onKeyDown = (event: KeyboardEvent): void => {
+    if (event.isComposing || handleFieldKey(event)) return
     if (numeric && (event.key === 'ArrowUp' || event.key === 'ArrowDown') && !event.ctrlKey && !event.metaKey && !event.altKey) {
       // Up and Down step what is typed, as the minus and plus do; Shift is ten steps.
       event.preventDefault()
       setDraft(stepTypedNumber(draft(), spec, base(), event.key === 'ArrowUp' ? 1 : -1, event.shiftKey))
-    } else if (event.key === 'Enter') {
-      event.preventDefault()
-      void commit()
-    }
-    else if (event.key === 'Escape') { event.preventDefault(); props.close() }
-    else if (event.key === 'Tab') {
-      event.preventDefault()
-      const direction = event.shiftKey ? -1 : 1
-      const target = ed.target
-      void commit().then((closed) => {
-        if (closed && target.kind === 'input') host.moveRow?.({ nodeId: target.nodeId, valueKey: target.valueKey }, direction)
-      })
     }
   }
 

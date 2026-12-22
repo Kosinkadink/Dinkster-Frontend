@@ -1,6 +1,6 @@
 import { Show, createEffect, createSignal, createUniqueId, on, type JSX } from 'solid-js'
 import ChevronDown from 'lucide-solid/icons/chevron-down'
-import { CanvasEditorChoiceList } from './canvas-editor.js'
+import { CanvasEditorChoiceList, CanvasEditorString } from './canvas-editor.js'
 import { ProductFieldError, ProductIcon } from './controls.js'
 import {
   CanvasSideLink,
@@ -103,6 +103,7 @@ export function CanvasTargetBox(props: {
   onPrefix?: (text: string) => void
   /** Naming help shown on the Name row. */
   help?: string | undefined
+  prefixSummary?: string
   /** Why the prefix cannot be used, under the field. */
   prefixProblem?: string
   mountProblem?: JSX.Element
@@ -114,7 +115,6 @@ export function CanvasTargetBox(props: {
   /** A store is in flight: nothing can be changed. */
   frozen?: boolean
 }) {
-  const prefixId = createUniqueId()
   const problemId = createUniqueId()
   const [listboxId, setListboxId] = createSignal<string>()
   const [query, setQuery] = createSignal('')
@@ -210,25 +210,14 @@ export function CanvasTargetBox(props: {
         {props.mountProblem}
       </Show>
       <div class="dinkster-canvas-target-name" data-save-target-part="name" data-wired={props.prefixWired === true} data-disabled={props.prefixDisabled === true} data-tooltip-label={props.help}>
-        <label class="dinkster-canvas-target-caption" for={prefixId}>
-          {props.words.prefix}
-        </label>
-        <input
-          ref={props.prefixRef}
-          id={prefixId}
-          class="dinkster-canvas-target-input"
-          type="text"
-          value={props.prefix}
-          data-focused={props.focused === 'prefix'}
-          aria-invalid={props.prefixProblem !== undefined}
-          aria-errormessage={props.prefixProblem === undefined ? undefined : problemId}
-          readOnly={prefixBlocked()}
-          autocomplete="off"
-          spellcheck={false}
-          tabindex={props.inNode && !prefixBlocked() ? 0 : -1}
-          onFocus={() => props.onFocusStop?.('prefix')}
-          onInput={(event) => { if (!prefixBlocked()) props.onPrefix?.(event.currentTarget.value) }}
-        />
+        <CanvasEditorString label={props.words.prefix} value={props.prefix} readOnly={prefixBlocked()}
+          inputRef={(element) => {
+            props.prefixRef?.(element)
+            element.onfocus = () => props.onFocusStop?.('prefix')
+          }}
+          problemId={props.prefixProblem === undefined ? undefined : problemId}
+          side={props.help ? <CanvasSidePart result={props.prefixSummary} help={props.help} /> : undefined}
+          onInput={(value) => { if (!prefixBlocked()) props.onPrefix?.(value) }} />
       </div>
       <Show when={props.prefixProblem}>
         <ProductFieldError id={problemId}>

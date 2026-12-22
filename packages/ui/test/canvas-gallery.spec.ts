@@ -490,7 +490,7 @@ test('Controls inside an open row use ordinary borders and a secondary-text keyb
   await openPage(page, 'save-target-box')
   const card = page.getByTestId('save-target-box-foldout-typing').locator('..')
   const mount = card.locator('.dinkster-canvas-target-choice')
-  const prefix = card.locator('.dinkster-canvas-target-input')
+  const prefix = card.getByRole('textbox', { name: 'Name' })
   await expect(mount).toBeVisible()
   await expect(mount).toHaveCSS(
     'border-color',
@@ -499,27 +499,25 @@ test('Controls inside an open row use ordinary borders and a secondary-text keyb
   const resting = page
     .getByTestId('save-target-box-foldout-rest')
     .locator('..')
-    .locator('.dinkster-canvas-target-input')
+    .locator('.dinkster-canvas-field-outline-path')
   await expect(resting).toHaveCSS(
-    'border-color',
+    'stroke',
     await tokenColor('--dinkster-border-subtle'),
   )
   await prefix.focus()
   await expect(prefix).toBeFocused()
-  await expect(prefix).toHaveCSS(
-    'border-color',
-    await tokenColor('--dinkster-text-secondary'),
+  await expect(card.locator('.dinkster-canvas-field-outline-path').first()).toHaveCSS(
+    'stroke',
+    await tokenColor('--dinkster-accent-rest-border'),
   )
-  await expect(prefix).toHaveCSS('border-width', '1px')
   await expect(prefix).toHaveCSS('outline-style', 'none')
   await expect(card).toHaveScreenshot('side-controls-prefix-focused-dark.png')
   const invalid = page
     .getByTestId('save-target-box-foldout-invalid')
     .locator('..')
-    .locator('.dinkster-canvas-target-input')
-  await invalid.focus()
-  await expect(invalid).toHaveCSS(
-    'outline-color',
+  await invalid.getByRole('textbox', { name: 'Name' }).focus()
+  await expect(invalid.locator('.dinkster-canvas-field-outline-path').first()).toHaveCSS(
+    'stroke',
     await tokenColor('--dinkster-danger-foreground'),
   )
   for (const [id, token] of [
@@ -626,7 +624,7 @@ test('Save target shared fold-out distinguishes rest, typing and a reopened wire
         .locator('..')
       const stage = (id: string) =>
         page.getByTestId(`save-target-box-foldout-${id}`).locator('..')
-      const typing = stage('typing').locator('.dinkster-canvas-target-input')
+      const typing = stage('typing').getByRole('textbox', { name: 'Name' })
       await expect(
         stage('folded').locator('.dinkster-canvas-editor'),
       ).toHaveCount(0)
@@ -646,10 +644,14 @@ test('Save target shared fold-out distinguishes rest, typing and a reopened wire
       ).toBeVisible()
       const labels = await stage('rest')
         .locator(
-          '.dinkster-canvas-target-label, .dinkster-canvas-target-caption',
+          '.dinkster-canvas-target-label, .dinkster-canvas-field-label',
         )
         .evaluateAll((elements) =>
-          elements.map((element) => element.getBoundingClientRect().left),
+          elements.map((element) => {
+            const text = document.createRange()
+            text.selectNodeContents(element)
+            return text.getBoundingClientRect().left
+          }),
         )
       expect(labels[0]).toBe(labels[1])
       const restPadding = await stage('rest')
@@ -673,22 +675,10 @@ test('Save target shared fold-out distinguishes rest, typing and a reopened wire
             ),
         )
         .toBe(restPadding)
-      const restInput = stage('rest').locator('.dinkster-canvas-target-input')
-      const ordinary = await restInput.evaluate(
-        (element) => getComputedStyle(element).borderColor,
-      )
       await typing.focus()
       await expect(typing).toBeFocused()
-      await expect(typing).toHaveCSS('border-width', '1px')
-      await expect(typing).toHaveCSS('outline-style', 'none')
-      await expect(typing).toHaveCSS(
-        'border-color',
-        theme === 'dark' ? 'rgb(164, 181, 183)' : 'rgb(88, 99, 109)',
-      )
-      expect(ordinary).toBe(
-        theme === 'dark' ? 'rgb(50, 65, 67)' : 'rgb(211, 217, 222)',
-      )
-      await expect(restInput).toHaveCSS('border-color', ordinary)
+      await expect(stage('typing').locator('.dinkster-canvas-field-side')).toContainText('.png')
+      await expect(stage('rest').locator('.dinkster-canvas-field-side')).toHaveCount(0)
       const chrome = await page.addStyleTag({
         content: '.dinkster-topbar { visibility: hidden; }',
       })
