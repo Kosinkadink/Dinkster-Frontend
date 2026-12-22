@@ -11,7 +11,7 @@
  */
 
 import { nodeStatesForGraph, sceneNodeTarget, type Scene } from '@dinkster/canvas'
-import type { ExecutionLogEntry } from '@dinkster/client'
+import type { ExecutionLogEntry, ExecutionState } from '@dinkster/client'
 import {
   occurrencesForView,
   parseDinksterRuntimePath,
@@ -19,6 +19,48 @@ import {
   type RegionProgress,
 } from '@dinkster/core'
 import { selectedRegionIteration } from './region-iteration.js'
+
+// Only a continuing attempt's meter may bypass overlay derivation. Compare both
+// directions so a removed output, preview or future field also invalidates it.
+function unchangedExcept<T extends object>(a: T, b: T, except: readonly (keyof T)[]): boolean {
+  for (const key in a) if (a[key] !== b[key] && !except.includes(key)) return false
+  for (const key in b) if (a[key] !== b[key] && !except.includes(key)) return false
+  return true
+}
+
+function progressOnly(before: ExecutionState, after: ExecutionState): boolean {
+  if (before.status !== 'running' || !unchangedExcept(before, after, ['nodes', 'progressReports'])) return false
+  if (Object.keys(before.nodes).length !== Object.keys(after.nodes).length) return false
+  for (const id in after.nodes) {
+    const a = before.nodes[id]
+    const b = after.nodes[id]!
+    if (a === b) continue
+    if (a?.state !== 'running' || b.state !== 'running' || !unchangedExcept(a, b, ['value', 'max', 'report'])) return false
+  }
+  return true
+}
+
+type Runs = ReadonlyMap<string, ExecutionState>
+
+/** Keep the full pass's filtering, but project running meters through the same
+ * occurrence mapping (including expanded children and collapsed subgraphs).
+ * Another run can supply retained previews, so its changes require a full pass. */
+export function runningOverlayUpdates(
+  run: ExecutionState, previous: Runs, scene: Scene, instancePath: readonly string[] | undefined,
+  shown: Readonly<Record<string, NodeProgress>>,
+) {
+  return (current: Runs): Readonly<Record<string, NodeProgress>> | undefined => {
+    const next = current.get(run.key)
+    if (!next || current.size !== previous.size || !progressOnly(run, next)) return undefined
+    for (const [key, other] of current) if (key !== run.key && other !== previous.get(key)) return undefined
+    const projected = projectExecutionNodeStates({
+      states: next.nodes, logs: next.logs, scene, instancePath, toSource: next.artifact?.provenance.toSource,
+    })
+    const states = { ...shown }
+    for (const id in states) if (states[id]?.state === 'running') states[id] = projected[id]!
+    return states
+  }
+}
 
 export function projectExecutionNodeStates(args: {
   readonly states: Readonly<Record<string, NodeProgress>>
