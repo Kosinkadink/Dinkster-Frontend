@@ -10,7 +10,7 @@ test('pending pictures keep a neutral place through rendition and byte loading w
   const bytes = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="120" height="80"><rect width="120" height="80" fill="teal"/></svg>')
   let releaseBytes!: () => void
   const byteGate = new Promise<void>((resolve) => { releaseBytes = resolve })
-  await page.route('**/pending-picture.svg', async (route) => {
+  await page.route(/\/(pending-picture\.svg|api\/assets\/blake3%3A[0-9a-f]{64})$/, async (route) => {
     await byteGate
     await route.fulfill({ contentType: 'image/svg+xml', body: bytes })
   })
@@ -23,6 +23,9 @@ test('pending pictures keep a neutral place through rendition and byte loading w
     const stringsModule = '/src/product-strings.tsx'
     const { CollectionPanel } = await import(collectionModule)
     const { AssetEntryContent } = await import(presentationModule)
+    const contentModule = '/src/asset-content.ts'
+    const { assetView } = await import(contentModule)
+    const connection = window.__dinksterTest!.app.backends.get()[0]!.connection
     const { ViewerImage } = await import(viewerModule)
     const { AppProductStringsProvider } = await import(stringsModule)
     const host = document.createElement('section')
@@ -31,16 +34,19 @@ test('pending pictures keep a neutral place through rendition and byte loading w
     document.body.append(host)
     const entries = Array.from({ length: 12 }, (_, index) => ({
       id: String(index), title: `Picture ${index}.svg`, badges: ['4 KB'],
-      ...(index === 2 ? {} : index % 2 === 0 ? { thumbUrl: '/pending-picture.svg' } : {
-        thumbRender: () => new Promise<string>((resolve) => host.addEventListener('release-pictures', () => resolve('/pending-picture.svg'), { once: true })),
-      }),
+      ...(index === 2 ? {} : { ref: {
+        id: String(index), name: `Picture ${index}.svg`, source: 'mount', mediaType: 'image/svg+xml',
+        digest: `blake3:${index.toString(16).repeat(64)}`,
+      } }),
     }))
     for (const mode of ['grid', 'list'] as const) {
       const section = document.createElement('section')
       section.dataset.mode = mode
       host.append(section)
       render(() => AppProductStringsProvider({ get children() { return CollectionPanel({ sources: [{ id: mode, label: mode, page: async () => ({ items: entries }) }],
-        defaultMode: mode, entryContent: (entry: () => CollectionEntry) => AssetEntryContent({ get entry() { return entry() } }),
+        defaultMode: mode, entryContent: (entry: () => CollectionEntry) => AssetEntryContent({
+          get entry() { return entry() }, assetAccess: (digest: string) => assetView(connection, digest),
+        }),
       }) } }), section)
     }
     const runs = document.createElement('div')
@@ -98,6 +104,7 @@ test('pending pictures keep a neutral place through rendition and byte loading w
   await expect(host.locator('.output-image-pending')).toBeVisible()
   releaseBytes()
   await host.dispatchEvent('release-pictures')
+  await expect(targets.locator('img')).toHaveCount(5)
   for (const image of await targets.locator('img').all()) {
     await expect.poll(() => image.evaluate((element: HTMLImageElement) => element.complete && element.naturalWidth)).toBe(120)
   }

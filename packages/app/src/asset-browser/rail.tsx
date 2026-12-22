@@ -233,7 +233,8 @@ function AssetEntrySelectionContent(props: {
         setVideo(preview)
       } else {
         const blob = await selected.asset.blob(signal)
-        if (signal.aborted || !selected.asset.current() || blob === undefined) return
+        if (signal.aborted || !selected.asset.current()) return
+        if (blob === undefined) { setPreviewFailed(true); return }
         audioUrl = URL.createObjectURL(blob)
         setAudio(audioUrl)
       }

@@ -26,7 +26,8 @@ export async function openSavedFile(url: string, mediaType?: string, load?: (sig
     const signal = accessSignal ?? new AbortController().signal
     const blob = load ? await load(signal) : (await fetchMediaBlob(url, { ...(mediaType ? { mediaType } : {}), signal })).blob
     if (tab.closed || accessSignal?.aborted) { release(); return }
-    objectUrl = URL.createObjectURL(blob)
+    const text = mediaType?.split(';')[0] === 'text/plain'
+    objectUrl = URL.createObjectURL(text ? blob.slice(0, blob.size, 'text/plain;charset=utf-8') : blob)
     tab.location.href = objectUrl
     watch = setInterval(() => {
       if (!tab.closed) return

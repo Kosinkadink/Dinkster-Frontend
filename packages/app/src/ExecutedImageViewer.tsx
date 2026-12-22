@@ -122,7 +122,7 @@ export function ViewerImage(props: {
       const result = image.asset !== undefined
         ? await image.asset.blob(controller.signal, props.rendition ?? (image.mediaType.startsWith('video/') ? 'thumbnail' : 'bytes')).then(async (blob) => blob
           ? { available: true as const, bytes: await blob.arrayBuffer(), mime: blob.type || image.mediaType }
-          : { available: false as const, reason: 'unavailable', error: 'Asset unavailable.' })
+          : undefined)
         : image.load === undefined
         ? await fetchMediaBytes(image.url, {
             signal: controller.signal,
@@ -134,6 +134,7 @@ export function ViewerImage(props: {
           }))
         : await image.load(controller.signal)
       if (controller.signal.aborted || image.asset?.current() === false) return
+      if (result === undefined) { props.onError(); return }
       if (!result.available) { props.onError(`${result.reason}: ${result.error}`); return }
       if (!result.mime.startsWith('image/') || result.bytes.byteLength > 64 * 1024 * 1024) {
         props.onError('Image rendition exceeds the preview budget or is not an image.')
