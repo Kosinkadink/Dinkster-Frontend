@@ -2322,6 +2322,19 @@ describe('graph image reuse', () => {
           expect(liveBeforeResize.every((image) => image.close.mock.calls.length === 0)).toBe(true)
           expect(images.length).toBeGreaterThan(countBeforeResize)
           expect(images.length - countBeforeResize).toBeLessThanOrEqual(6)
+
+          // The running node shares the rightmost tile but is beyond the viewport.
+          const beforeRun = images.length
+          resizeRenderer.setNodeStates({ 'cached-5': { state: 'running', value: 0.4 } })
+          output.calls.length = 0
+          resizeRenderer.renderNow()
+          expect(output.calls.some(call => call.method === 'drawImage')).toBe(true)
+          expect(output.calls.some(call => call.method === 'fillText')).toBe(false)
+          expect(images.length).toBe(beforeRun)
+          resizeRenderer.setViewport({ x: -1500, y: 50, scale: 1 })
+          output.calls.length = 0
+          resizeRenderer.renderNow()
+          expect(output.calls.some(call => call.method === 'fill' && call.shadowColor === defaultTokens.stateColors.running)).toBe(true)
         } finally {
           resizeRenderer.dispose()
         }
