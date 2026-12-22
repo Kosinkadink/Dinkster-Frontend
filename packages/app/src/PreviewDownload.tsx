@@ -39,6 +39,8 @@ export async function openSavedFile(url: string, mediaType?: string, load?: (sig
 }
 
 export async function savePreview(download: NonNullable<NodePreview['download']>, signal: AbortSignal) {
+  if (download.authority) signal = AbortSignal.any([signal, download.authority])
+  if (signal.aborted) return
   const native = desktopSaveBridge()
   const blob = download.load
     ? await download.load(signal)

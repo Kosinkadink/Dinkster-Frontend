@@ -844,12 +844,17 @@ export function App(props: {
   const shellTabs = useSignal(app.pages.changed);
   onMount(() => {
     if (managedContext().kind === "primary") app.pages.restoreDocuments();
-    void restoreViewerTabs(app.pages, (backendUrl) => async (digest) => {
+    void restoreViewerTabs(app.pages, (id, backendUrl) => {
       const backend = app.backends
         .get()
-        .find((candidate) => candidate.baseUrl === backendUrl);
-      await backend?.fileFacts.ensure(digest);
-      return backend?.fileFacts.read(digest);
+        .find((candidate) => candidate.id === id && candidate.baseUrl === backendUrl);
+      return backend && {
+        connection: backend.connection,
+        videoFacts: async (digest) => {
+          await backend.fileFacts.ensure(digest);
+          return backend.fileFacts.read(digest);
+        },
+      };
     });
   });
   const settingsRequest = useSignal(app.settingsOpenRequest);

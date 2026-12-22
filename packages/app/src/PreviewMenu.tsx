@@ -59,6 +59,10 @@ export function createPreviewMenu(showAsset: ShowAsset | undefined) {
   const menu = () => <>
     <failure.Notice />
     <Show when={target()} keyed>{(item) => {
+      const authority = item.download.authority
+      if (authority?.aborted) return null
+      authority?.addEventListener('abort', close, { once: true })
+      onCleanup(() => authority?.removeEventListener('abort', close))
       // Freeze pixels before another video presentation or frame seek can replace them.
       const canvas = document.createElement('canvas')
       canvas.width = item.width
@@ -70,7 +74,10 @@ export function createPreviewMenu(showAsset: ShowAsset | undefined) {
           : !item.video && item.download.mediaType === 'image/png' && item.src.startsWith('blob:')
           ? fetchMediaBlob(item.src).then(result => result.blob)
           : new Promise<Blob>((resolve, reject) => canvas.toBlob((blob) => blob ? resolve(blob) : reject(), 'image/png'))
-        await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })])
+        await navigator.clipboard.write([new ClipboardItem({ 'image/png': png.then(blob => {
+          authority?.throwIfAborted()
+          return blob
+        }) })])
       }
       const outside = (event: PointerEvent) => {
         if (!(event.target instanceof Element && event.target.closest('.context-menu-cascade'))) close()
@@ -100,7 +107,7 @@ export function createPreviewMenu(showAsset: ShowAsset | undefined) {
           close()
           item.focus.focus({ preventScroll: true })
           switch (id) {
-            case 'open': void openSavedFile(item.src, item.download.mediaType, item.download.load); break
+            case 'open': void openSavedFile(item.src, item.download.mediaType, item.download.load, item.download.authority); break
             case 'download': void savePreview(item.download, new AbortController().signal)
               .catch(() => failure.show(item.focus, message('request.downloadFailed'))); break
             case 'copy': void copy().catch(() => failure.show(item.focus, message('viewer.copyFailed'))); break

@@ -2631,10 +2631,14 @@ export class DinksterConnection {
 
   /** Fetch asset bytes as text; undefined when not held (or no library). */
   async fetchAssetText(digest: string): Promise<string | undefined> {
-    const res = await this.api.assets.bytes(digest);
+    const signal = this.assetAuthority.observe(digest).get()?.controller.signal;
+    if (!signal || signal.aborted) return undefined;
+    const res = await this.api.assets.bytes(digest, { signal });
     if (res.status === 404 || res.status === 410) return undefined;
     if (!res.ok) throw await requestFailure(res);
-    return res.text();
+    const text = await res.text();
+    signal.throwIfAborted();
+    return text;
   }
 
   /** Probe the selected asset without caching or losing the caller's cancellation. */

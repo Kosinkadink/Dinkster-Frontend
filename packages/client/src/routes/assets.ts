@@ -146,6 +146,8 @@ export class AssetsRoutes implements RouteMethods<'assets'> {
   constructor(private readonly transport: RouteTransport) {}
 
   async access(digests: readonly string[], signal: AbortSignal): Promise<Set<string>> {
+    digests = digests.filter(d => /^blake3:[0-9a-f]{64}$/.test(d))
+    if (!digests.length) return new Set()
     const response = await callRoute(this.transport, 'assets', 'access', {
       body: { scope: 'local', digests }, signal,
     })
@@ -156,7 +158,9 @@ export class AssetsRoutes implements RouteMethods<'assets'> {
     for (const row of payload.assets) {
       if (!remaining.delete(row?.digest)) throw new Error('Unexpected asset access result')
       if (['available', 'pending', 'scanning', 'unavailable'].includes(row.status)) allowed.add(row.digest)
+      else if (row.status !== 'denied') throw new Error('Unknown asset access status')
     }
+    if (remaining.size) throw new Error('Incomplete asset access results')
     return allowed
   }
 

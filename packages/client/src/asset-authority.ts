@@ -21,6 +21,9 @@ export class AssetAuthority {
   private readonly changes = createSignal(0)
   readonly revision: ReadonlySignal<number> = this.changes
   private check: AbortController | undefined
+  private owner = new AbortController()
+
+  get principalSignal() { return this.owner.signal }
 
   constructor(private readonly routes: AssetsRoutes) {}
 
@@ -35,6 +38,8 @@ export class AssetAuthority {
 
   reset() {
     this.suspend()
+    this.owner.abort()
+    this.owner = new AbortController()
     const old = [...this.entries.values()]
     this.entries.clear()
     for (const value of old) {
@@ -47,6 +52,18 @@ export class AssetAuthority {
   suspend() {
     this.check?.abort()
     this.check = undefined
+  }
+
+  async checkSaved(digests: readonly string[]) {
+    const signal = this.principalSignal
+    const allowed = new Set<string>()
+    for (let i = 0; i < digests.length; i += 256) {
+      const batch = digests.slice(i, i + 256)
+      const result = await requestWithDeadline(s => this.routes.access(batch, s), undefined, signal)
+      for (const digest of result) allowed.add(digest)
+    }
+    signal.throwIfAborted()
+    return allowed
   }
 
   refresh(onlyDenied = false) {

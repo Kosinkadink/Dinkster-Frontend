@@ -547,14 +547,15 @@ describe('sourceFor', () => {
       outputs: { n1: { images: { typeId: 'list<ASSET>', elements: ['first.png', 'second.png', 'third.png'].map(outputImage) } } },
     })
     const source = loader().sourceFor(e, ['n1'], false, 1)
-    expect(source?.key).toContain('second.png')
+    expect(source?.download?.name).toBe('second.png')
+    expect(source?.key).toBe(loader().sourceFor(e, ['n1'], false, 0)?.key)
     expect(source?.output).toEqual({ index: 1, count: 3 })
   })
 
   it('clamps a stale finished output page when the inventory shrinks', () => {
     const e = exec({ outputs: { n1: { images: outputImage('only.png') } } })
     const source = loader().sourceFor(e, ['n1'], false, 7)
-    expect(source?.key).toContain('only.png')
+    expect(source?.download?.name).toBe('only.png')
     expect(source?.output).toEqual({ index: 0, count: 1 })
   })
 
@@ -575,7 +576,7 @@ describe('sourceFor', () => {
     const l = loader()
     const image = l.sourceFor(exec({ artifacts: [artifact('image', 'd', 'image/png', 'result.png')] }), ['image'], false)!
     expect(image).toMatchObject({
-      key: `recorded:asset:blake3:${'d'.repeat(64)}:media:image/png:url:http://backend/api/assets/blake3:${'d'.repeat(64)}:name:result.png`,
+      download: { name: 'result.png' },
       runtimeId: 'image',
       mediaKind: 'image',
     })
@@ -599,7 +600,7 @@ describe('sourceFor', () => {
 
     const audio = l.sourceFor(exec({ artifacts: [artifact('audio', 'a', 'audio/wav', 'result.wav')] }), ['audio'], false)!
     expect(audio).toMatchObject({
-      key: `recorded:asset:blake3:${'a'.repeat(64)}:media:audio/wav:url:http://backend/api/assets/blake3:${'a'.repeat(64)}:name:result.wav`,
+      download: { name: 'result.wav' },
       mediaKind: 'audio',
     })
     const loadedAudio = await audio.load()
@@ -633,17 +634,23 @@ describe('sourceFor', () => {
       }))
       const source = l.sourceFor(exec({ artifacts }), ['save'], false, 64)!
       expect(source.output).toEqual({ index: 64, count: 65 })
-      const loaded = await source.load()
+      l.resolve(source)
+      await vi.waitFor(() => expect(l.resolve(source)?.image).toBeInstanceOf(FakeImage))
+      const loaded = l.resolve(source)!
       expect(loaded.image).toBeInstanceOf(FakeImage)
       expect(loaded).toMatchObject({ width: 12, height: 8 })
-      expect(fetchRecordedOutput).toHaveBeenCalledExactlyOnceWith(`http://backend/api/assets/${encodeURIComponent(previewDigest)}`, { method: 'GET', expectedStatuses: [] })
+      expect(fetchRecordedOutput).toHaveBeenCalledExactlyOnceWith(`http://backend/api/assets/${encodeURIComponent(previewDigest)}`, { method: 'GET', expectedStatuses: [], signal: expect.any(AbortSignal) })
       expect(loaded.download).toMatchObject({ src: `http://backend/api/assets/${originalDigest}`, name: 'frame-64.exr' })
       expect(loaded.download?.previewOnly).toBeUndefined()
       const signal = new AbortController().signal
       const blob = await loaded.download!.load!(signal)
       expect(fetchRecordedOutput).toHaveBeenLastCalledWith(`http://backend/api/assets/${encodeURIComponent(originalDigest)}`, { method: 'GET', signal, expectedStatuses: [] })
       expect(blob.type).toBe('image/x-exr')
-      expect(source.key).not.toBe(l.sourceFor(exec({ artifacts }), ['save'], false, 63)!.key)
+      const alias = l.resolve(l.sourceFor(exec({ artifacts }), ['save'], false, 63)!)
+      expect(alias?.image).toBe(loaded.image)
+      expect(alias?.download?.name).toBe('frame-63.exr')
+      expect(fetchRecordedOutput).toHaveBeenCalledTimes(2)
+      l.dispose()
     } finally {
       vi.unstubAllGlobals()
     }
@@ -760,7 +767,7 @@ describe('sourceFor', () => {
       virtualPath: 'output/mesh.glb',
     }] }), ['save'], false)!
     expect(s).toMatchObject({
-      key: `recorded:asset:${digest}:media:model/gltf-binary:url:${url}:name:mesh.glb`,
+      download: { name: 'mesh.glb' },
       failureKey: `asset-url:${url}`,
       runtimeId: 'save',
       mediaKind: 'model3d',
@@ -790,7 +797,7 @@ describe('sourceFor', () => {
       virtualPath: 'output/splat.ply',
     }] }), ['save'], false)!
     expect(s).toMatchObject({
-      key: `recorded:asset:${digest}:media:model/ply:url:${url}:name:splat.ply`,
+      download: { name: 'splat.ply' },
       failureKey: `asset-url:${url}`,
       runtimeId: 'save',
       mediaKind: 'model3d',

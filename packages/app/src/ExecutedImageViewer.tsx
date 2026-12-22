@@ -1,6 +1,7 @@
 import { batch, createEffect, createMemo, createSignal as createSolidSignal, For, onCleanup, onMount, Show, untrack, type JSX } from 'solid-js'
 import { productGeometry } from '@dinkster/ui'
-import { assetRenditionUrl, fetchMediaBlob, fetchMediaBytes, probeMediaStatus, type ConnectionStatus, type ExecutionState, type SchemaRegistry } from '@dinkster/client'
+import { assetRenditionUrl, fetchMediaBlob, fetchMediaBytes, type ConnectionStatus, type DinksterConnection, type ExecutionState, type SchemaRegistry } from '@dinkster/client'
+import { savedAssetViews } from './asset-content.js'
 import { documentIdentityOf, documentResolver, t } from '@dinkster/core'
 import { COMPARISON_A, COMPARISON_B } from '@dinkster/core/display-tokens'
 import AudioLines from 'lucide-solid/icons/audio-lines'
@@ -216,7 +217,7 @@ function ViewerMedia(props: {
       if (kind() === 'video' && item.digest !== undefined) {
         const current: VideoNodePreview = { kind: 'video', mime: item.mediaType, src: item.url,
           videoSource: fileVideoSource(item.url, item.mediaType, item.asset?.transport, item.asset?.signal),
-          download: { src: item.url, name: item.name ?? item.digest,
+          download: { src: item.url, name: item.name ?? item.digest, authority: item.asset?.signal,
             load: (signal) => pictureBlob(item, signal) },
           ...(videoInspection === undefined ? {} : { videoInspection }) }
         setMedia(current)
@@ -413,24 +414,40 @@ export function openViewerTab(host: ViewerTabHost, results: ViewerResults, index
  * whose shown file is gone is forgotten; one the engine cannot answer for yet
  * stays saved for the next start.
  */
-export async function restoreViewerTabs(host: ViewerTabHost, videoFactsFor: (backendUrl: string | undefined) => ViewerVideoFacts): Promise<void> {
-  await Promise.all(readSavedViewerTabs().map(async (saved) => {
+export async function restoreViewerTabs(host: ViewerTabHost, backendFor: (id: string, url: string | undefined) =>
+  { connection: DinksterConnection; videoFacts: ViewerVideoFacts } | undefined): Promise<void> {
+  const tabs = readSavedViewerTabs()
+  const checks = new Map<DinksterConnection, ReturnType<typeof savedAssetViews>>()
+  await Promise.all(tabs.map(async (saved) => {
     const shown = saved.results[saved.index]
-    if (shown === undefined || host.descriptor(saved.pageId) !== undefined) return
-    const status = await probeMediaStatus(shown.url, { expectedStatuses: [404, 410] })
-    if (status === 404 || status === 410) {
+    const backend = backendFor(saved.backendId, saved.backendUrl)
+    if (!backend || !shown?.digest || host.descriptor(saved.pageId) !== undefined) return
+    const { connection, videoFacts } = backend
+    if (!checks.has(connection)) {
+      const digests = tabs.filter(tab => backendFor(tab.backendId, tab.backendUrl)?.connection === connection)
+        .flatMap(tab => tab.results.flatMap(image => image?.digest ? [image.digest] : []))
+      checks.set(connection, savedAssetViews(connection, digests))
+    }
+    const views = await checks.get(connection)
+    if (!views || backendFor(saved.backendId, saved.backendUrl)?.connection !== connection || host.descriptor(saved.pageId) !== undefined) return
+    if (!views.has(shown.digest)) {
       writeSavedViewerTabs((tabs) => tabs.filter((tab) => tab.pageId !== saved.pageId))
       return
     }
-    if (status === undefined || status >= 400 || host.descriptor(saved.pageId) !== undefined) return
+    const images = saved.results.flatMap(image => {
+      const asset = image?.digest && views.get(image.digest)
+      return asset && asset.current() ? [{ ...image, asset, url: asset.url }] : []
+    })
+    const index = images.findIndex(image => image.key === shown.key)
+    if (index < 0) return
     registerViewerTab(host, saved.pageId, {
-      images: saved.results,
+      images,
       provenance: {
         backendId: saved.backendId, backendLabel: saved.backendLabel, backendAvailable: true, showBackend: saved.showBackend,
         workflowName: saved.workflowName, nodeTitle: (runtimeId) => saved.titles[runtimeId],
       },
-      backendUrl: saved.backendUrl, videoFacts: videoFactsFor(saved.backendUrl),
-    }, saved.index, true)
+      backendUrl: saved.backendUrl, videoFacts,
+    }, index, true)
     host.open(saved.pageId, undefined, false)
   }))
 }
@@ -698,7 +715,7 @@ export function ResultStrip(props: {
         use:productGeometry={{ width: `${props.count * pitch - gap}px`, 'padding-left': `${(indexes()[0] ?? 0) * pitch}px` }}>
         <For each={indexes()}>{(index) => {
           const image = createMemo(() => props.imageAt(index), undefined, {
-            equals: (a, b) => a?.key === b?.key && (a?.asset !== undefined || a?.url === b?.url),
+            equals: (a, b) => a?.key === b?.key && a?.asset === b?.asset && (a?.asset !== undefined || a?.url === b?.url),
           })
           const [fallback, setFallback] = createSolidSignal<string>()
           const tile = createMemo<ExecutedImage>(() => {
@@ -724,7 +741,7 @@ export function ResultStrip(props: {
                 onClick={() => props.onChoose(index)}>
                 <Show when={kindOf(item().mediaType) === 'picture'} fallback={<ProductIcon icon={kindIcon(kindOf(item().mediaType))} />}>
                   <Show when={!props.failure?.(item())} fallback={<ProductImageUnavailable />}>
-                    <ViewerImage image={tile()} alt="" checker onLoad={(element) => {
+                    <ViewerImage image={tile()} rendition={props.compact && tile() !== item() ? 'thumbnail' : 'bytes'} alt="" checker onLoad={(element) => {
                       if (props.compact && tile().load) rememberStripThumbnail(props.imageAt, item().key, element)
                       props.onLoad?.(item(), element)
                     }} onError={(reason) => {
@@ -874,7 +891,7 @@ export function ViewerBody(props: ViewerResults & {
     const name = image.name ?? `${props.provenance.nodeTitle(image.runtimeId) ?? message('viewer.unnamedOutput')}.${(image.mediaType.split('/').at(-1) ?? 'png').replace(/^x-/, '')}`
     const media = image.media?.download
     if (media !== undefined) return media
-    if (image.load !== undefined || image.asset !== undefined) return { src: '#', name, load: (signal) => pictureBlob(image, signal) }
+    if (image.load !== undefined || image.asset !== undefined) return { src: '#', name, authority: image.asset?.signal, load: (signal) => pictureBlob(image, signal) }
     return image.url ? { src: image.url, name } : undefined
   }
 

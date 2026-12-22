@@ -12,6 +12,14 @@ export interface AssetView {
 
 const views = new WeakMap<AbortSignal, AssetView>()
 
+export async function savedAssetViews(connection: DinksterConnection, digests: readonly string[]) {
+  const signal = connection.assetAuthority.principalSignal
+  const candidates = new Map(digests.map(digest => [digest, assetView(connection, digest)]))
+  const allowed = await connection.assetAuthority.checkSaved([...candidates.keys()]).catch(() => undefined)
+  if (!allowed || signal.aborted) return
+  return new Map([...allowed].map(digest => [digest, candidates.get(digest)]))
+}
+
 /** Media-specific keys add only edits and rendition to this content identity. */
 export function assetView(connection: DinksterConnection, digest: string): AssetView | undefined {
   if (!digest) return
