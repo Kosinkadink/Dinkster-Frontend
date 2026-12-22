@@ -2998,6 +2998,8 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-search-row-status { flex: none; margin-inline-end: var(--dinkster-space-8); color: var(--dinkster-text-secondary); white-space: nowrap; }
 .dinkster-search-row-detail { display: inline-flex; min-width: 0; align-items: center; gap: var(--dinkster-space-4); color: var(--dinkster-text-secondary); white-space: nowrap; }
 .dinkster-search-row-status ~ .dinkster-search-row-detail { flex: 1 1 0; max-width: max-content; color: var(--dinkster-text-muted); }
+.dinkster-search-row-detail:has(.dinkster-search-row-detail-note) { display: grid; gap: 0; text-align: end; font-size: var(--dinkster-type-metadata-size); line-height: var(--dinkster-type-metadata-line); }
+.dinkster-search-row-detail-note { color: var(--dinkster-text-primary); }
 .dinkster-search-row-detail > span { overflow: hidden; text-overflow: ellipsis; }
 .dinkster-search-row-keys { display: inline-flex; gap: var(--dinkster-space-4); }
 .dinkster-search-row-control { display: inline-flex; flex-direction: column; align-items: start; gap: var(--dinkster-space-4); flex: 0 1 auto; min-width: 0; }

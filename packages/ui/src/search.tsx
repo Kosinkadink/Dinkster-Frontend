@@ -52,6 +52,8 @@ export interface ProductSearchRow {
   readonly note?: string
   /** Where the thing lives, at the right. */
   readonly detail?: string
+  /** A qualifier above the location, within the same fixed-height row. */
+  readonly detailNote?: string
   readonly detailIcon?: LucideIcon
   /** Quiet result status before its location, such as wires a replacement loses. */
   readonly status?: string
@@ -490,6 +492,7 @@ export function ProductSearch(props: {
               {(detail) => (
                 <span class="dinkster-search-row-detail">
                   <Show when={row.detailIcon}>{(icon) => <ProductIcon icon={icon()} />}</Show>
+                  <Show when={row.detailNote}>{(note) => <span class="dinkster-search-row-detail-note">{note()}</span>}</Show>
                   <span>
                     <ProductSearchText text={detail()} query={props.markQuery ?? props.query} />
                   </span>

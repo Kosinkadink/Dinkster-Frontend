@@ -142,6 +142,7 @@ export function workflowEntries(doc: WorkflowDocument, registry: SchemaRegistry 
     const schema = resolve?.(type)
     entries.push({ type, name: graph.name, kind: 'subgraph', definition: graph,
       category: t(modified.has(graph.id) ? 'palette.category.modified' : 'palette.category.subgraph'),
+      ...(overlays.has(graph.id) ? { placementLabel: t('palette.baseDefinition') } : {}),
       ...(schema ? { schema } : {}),
       fields: [{ text: graph.name, weight: 3 }, { text: type, weight: 2 }, { text: 'subgraph', weight: 1 }],
     })

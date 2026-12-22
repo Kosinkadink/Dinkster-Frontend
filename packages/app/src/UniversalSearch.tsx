@@ -60,7 +60,7 @@ const KIND_ICONS: Readonly<Record<string, LucideIcon>> = {
 type RowRef = {
   readonly kind: "result";
   readonly group: SearchGroup;
-  readonly item: SearchResult;
+  readonly item: SearchResult & { readonly placementLabel?: string };
 };
 
 const keyOf = (
@@ -372,6 +372,9 @@ export function UniversalSearch(props: { app: AppState }) {
       key: ref.key,
       title: item.title,
       fuzzyTitle: group.id === "core.nodes",
+      ...(group.id === "core.blueprints" && item.placementLabel !== undefined
+        ? { detailNote: item.placementLabel }
+        : {}),
       ...(icon === undefined ? {} : { icon }),
     };
     if (group.id === "core.commands")

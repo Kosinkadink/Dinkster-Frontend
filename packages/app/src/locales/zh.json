@@ -2442,6 +2442,7 @@
   "palette.category.notes": "笔记",
   "palette.category.subgraph": "工作流",
   "palette.category.modified": "已修改的副本",
+  "palette.baseDefinition": "基础定义",
   "palette.category.thisProject": "此项目",
   "palette.dialog.addCompatibleNode": "添加一个兼容节点",
   "palette.replace.action": "替换",

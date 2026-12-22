@@ -50,6 +50,7 @@ export interface PaletteEntry {
   readonly pack?: string
   readonly kind: 'node' | 'subgraph' | 'blueprint' | 'utility'
   readonly definition?: GraphDef
+  readonly placementLabel?: string
   readonly schema?: NodeSchema
   readonly preset?: { readonly target: string; readonly from: string }
   /** Wire capabilities for frontend utilities that have no node schema. */
@@ -245,12 +246,13 @@ export function NodePalette(props: {
     const drop = props.anchor.linkDrop
     const losses = props.replacement?.losses(entry)
     const target = drop !== undefined && entry.schema !== undefined ? autoConnectTarget(entry.schema, drop.anchorType, drop.seeking) : undefined
-    const identity = paletteEntryIdentity(entry, duplicates()).visible
+    const identity = paletteEntryIdentity(entry, duplicates()).visible ?? (entry.placementLabel ? entry.category : undefined)
     const detail = entry.install !== undefined ? message('search.notInstalled') :
       target !== undefined ? [identity, message(drop!.seeking === 'in' ? 'palette.connection.into' : 'palette.connection.from', { port: target.label })].filter(Boolean).join(' - ') :
         identity ?? searchPlace(entry.category)
     return {
       key: `entry:${entry.type}`, title: entry.name, fuzzyTitle: true, detail,
+      ...(entry.placementLabel === undefined ? {} : { detailNote: entry.placementLabel }),
       ...(losses === undefined || losses.wires.length + losses.rows.length === 0 ? {} : {
         status: message(losses.rows.length === 0 ? 'palette.replace.lossCount' : losses.wires.length === 0 ? 'palette.replace.rowLossCount' : 'palette.replace.mixedLossCount',
           { count: losses.wires.length, rows: losses.rows.length }),

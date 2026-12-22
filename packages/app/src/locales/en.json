@@ -2433,6 +2433,7 @@
   "palette.category.notes": "Notes",
   "palette.category.subgraph": "Workflow",
   "palette.category.modified": "Modified copy",
+  "palette.baseDefinition": "Base definition",
   "palette.category.thisProject": "This project",
   "palette.dialog.addCompatibleNode": "Add a compatible node",
   "palette.replace.action": "Replace",
