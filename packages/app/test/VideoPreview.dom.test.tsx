@@ -103,6 +103,45 @@ it('shows the exact opening Crop picture before the native seek and last-frame r
   expect(selectors).toEqual(['0', '4'])
 })
 
+it('plays a contiguous crop without boundary pictures and inspects in the edited clock', async () => {
+  let native!: HTMLVideoElement, presented!: VideoFrameRequestCallback
+  vi.spyOn(HTMLVideoElement.prototype, 'requestVideoFrameCallback').mockImplementation(callback => { presented = callback; return 0 })
+  vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(function (this: HTMLVideoElement) {
+    if (!this.getAttribute('src')) return
+    native = this
+    Object.defineProperties(this, { duration: { value: 10 }, readyState: { value: 2 },
+      videoWidth: { value: 1280 }, videoHeight: { value: 720 } })
+    this.dispatchEvent(new Event('loadedmetadata'))
+    this.dispatchEvent(new Event('loadeddata'))
+  })
+  const request = vi.fn(async () => new Response(null, { status: 410 }))
+  const inspection = fileVideoInspection({ frames: 100, fps: 25, duration: 4 }, { url: '/edited.mp4', fetch: request })!
+  const box = { x: 100, y: 0, width: 1080, height: 720 }
+  const source = { src: '/source.mp4', sourceBox: box, fps: 25, sourceFps: 25, inspection,
+    frames: Array.from({ length: 100 }, (_, i) => 50 + i),
+    local: { offset: 2, duration: 4, sourceDuration: 10, width: 1280, height: 720, box } }
+  let transport!: VideoTransport
+  disposers.push(render(() => {
+    transport = createVideoTransport({ source: () => source, playback: () => undefined, range: () => ({ start: 25, end: 50 }) })
+    return null
+  }, document.createElement('div')))
+  expect(native.currentTime).toBe(3)
+  expect(transport.rangeFrameCount()).toBe(25)
+  expect(transport.picture()?.sourceBox).toEqual(box)
+  await transport.play()
+  const initial = transport.picture()
+  presented(0, { mediaTime: 0 } as VideoFrameCallbackMetadata)
+  expect(transport.picture()).toBe(initial)
+  native.currentTime = 4
+  presented(0, { mediaTime: 4 } as VideoFrameCallbackMetadata)
+  expect(native.currentTime).toBe(3)
+  expect(request).not.toHaveBeenCalled()
+  native.currentTime = 3.25
+  transport.step(1)
+  await vi.waitFor(() => expect(request).toHaveBeenCalled())
+  expect(request).toHaveBeenCalledWith(expect.stringContaining('frame=1.25s'), expect.anything())
+})
+
 it('maps original frame inspection to one native playable timeline and retains sound and position across remounts', async () => {
   let presented!: VideoFrameRequestCallback
   vi.spyOn(HTMLVideoElement.prototype, 'requestVideoFrameCallback').mockImplementation((callback) => { presented = callback; return 0 })

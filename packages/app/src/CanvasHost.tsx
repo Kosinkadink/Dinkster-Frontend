@@ -112,7 +112,7 @@ import { assetView, captureValue, createModelIdentity, useAsset } from "./asset-
 import { CropSpace, TrimSpace, type MediaPictureSource } from "./InNodeMediaSpaces.js"
 import { ShapeSpace } from "./InNodeShapeSpace.js"
 import { RegionsSpace } from "./InNodeRegionsSpace.js"
-import { mediaBeforeRun, applyMediaEdits, editedMediaUrl, pointsBeforeRun, type PointsBeforeRun } from "./media-before-run.js"
+import { mediaBeforeRun, applyMediaEdits, editedMediaUrl, localVideoWindow, pointsBeforeRun, type PointsBeforeRun } from "./media-before-run.js"
 import { openEditorPicture, producerValue, readEditorCurve, readEditorRegions } from "./in-node-editor-source.js"
 import { openLoad3dSource } from "./load3d-source.js"
 import { boundedVisibleOverlayKeys, mediaScreenRect, retainActiveOverlayKeys, type EditorWorldRect } from "./widget-editor-position.js"
@@ -15991,6 +15991,7 @@ export function CanvasHost(props: {
                 ...(source.rendition === "video"
                   ? {
                       fallbackSrc: assetRenditionUrl(url, "video"),
+                      local: localVideoWindow(facts, media, source.edits),
                       inspection: fileVideoInspection(
                         {
                           ...facts,

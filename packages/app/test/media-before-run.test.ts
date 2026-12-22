@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { asNodeId, asPortId, asPromptId, buildGraphConnectivity, countWork, elaborateInterface, elabInputsOf, loadDocument, occurrenceWalker, parseDinksterNodes, type GraphDef, type NodeSchema, type WorkflowDocument } from '@dinkster/core'
 import { buildDinksterRegistry } from '@dinkster/client'
-import { applyMediaEdits, mediaBeforeRun, pickFrames, registerMediaPassThrough } from '../src/media-before-run.js'
+import { applyMediaEdits, localVideoWindow, mediaBeforeRun, pickFrames, registerMediaPassThrough, type MediaEdit } from '../src/media-before-run.js'
 import { pictureDescriptorFacts, videoFramesEdit, videoInputFacts } from '../src/video-frames.js'
 import { createWorkflowApp } from './fixtures/workflow-app.js'
 import { workflowScenes, type WorkflowSceneKeeps } from '../src/workflow-scenes.js'
@@ -12,6 +12,23 @@ const walkerOf = (graph: GraphDef, resolve: (type: string) => NodeSchema | undef
 const root = { graphId: 'g0', instancePath: [] }
 
 describe('media before a run', () => {
+  it('uses a native clock only for proven contiguous pictures with the same audio timing', () => {
+    const facts = { width: 1280, height: 720, frames: 240, fps: 24, duration: 10, nativeClock: 1 }
+    const fit = { kind: 'frames', start: 12, count: 120, pick: { kind: 'every-nth', nth: 1 }, fps: 0, width: 576, height: 384 } as const
+    const window = (edits: MediaEdit[], nativeClock = 1) => {
+      const media = applyMediaEdits(facts, edits)
+      if (typeof media === 'string') throw new Error(media)
+      return localVideoWindow({ ...facts, nativeClock }, media, edits)
+    }
+    expect(window([fit, { kind: 'trim', unit: 'time', start: 2, length: 2 }])).toMatchObject({
+      offset: 2.5, duration: 2, box: { x: 100, y: 0, width: 1080, height: 720 },
+    })
+    expect(window([fit], 0)).toBeUndefined()
+    expect(window([{ ...fit, fps: 12 }])).toBeUndefined()
+    expect(window([{ ...fit, pick: { kind: 'every-nth', nth: 2 } }])).toBeUndefined()
+    expect(window([{ kind: 'trim', unit: 'time', start: 0.05, length: 2 }])).toBeUndefined()
+  })
+
   it('selects the rendition from the effective input and never guesses a computed wire', () => {
     const text = { kind: 'concrete', types: ['STRING'] }
     const { schemas, diagnostics } = parseDinksterNodes({ dinkster: { version: 'test', schemaWire: 3 }, nodes: {
