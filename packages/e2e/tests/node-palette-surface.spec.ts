@@ -410,28 +410,25 @@ test('paste, palette placement and double click use the innermost frame body', a
       }, surface)
       const box = (await page.getByTestId('graph-canvas').boundingBox())!
       if (action !== 'paste') {
+        const palette = page.getByTestId('node-palette')
+        const checkDefinition = async (id: string, name: string, available: boolean) => {
+          await page.getByTestId('palette-search').fill(name)
+          const entry = palette.locator(`[data-key="entry:#${id}"]`)
+          await expect(entry).toHaveCount(available ? 1 : 0)
+          if (available) await expect(entry.and(palette.getByRole('option', { name: `${name} Workflow`, exact: true }))).toBeVisible()
+        }
         if (action === 'double-click') {
           await page.mouse.dblclick(box.x + target.point.x * 0.8, box.y + target.point.y * 0.8)
-          await expect(page.getByTestId('node-palette')).toBeVisible()
-          const palette = page.getByTestId('node-palette')
-          await page.getByTestId('palette-search').fill('Body')
-          await expect(palette.getByRole('option', { name: 'Body subgraph', exact: true })).toHaveCount(0)
-          await page.getByTestId('palette-search').fill('Other ancestor')
-          await expect(palette.getByRole('option', { name: 'Other ancestor subgraph', exact: true })).toHaveCount(0)
-          await page.getByTestId('palette-search').fill('Leaf')
-          await expect(palette.getByRole('option', { name: 'Leaf subgraph', exact: true })).toHaveCount(target.nested ? 0 : 1)
-          await page.getByTestId('palette-search').fill('Unrelated')
-          await expect(palette.getByRole('option', { name: 'Unrelated subgraph', exact: true })).toHaveCount(1)
-          await page.screenshot({ path: testInfo.outputPath(`${action}-${surface}-search.png`), animations: 'disabled' })
+          await expect(palette).toBeVisible()
         } else {
           await openPalette(page)
-          const palette = page.getByTestId('node-palette')
-          await page.getByTestId('palette-search').fill('Body')
-          await expect(palette.getByRole('option', { name: 'Body subgraph', exact: true })).toHaveCount(1)
-          await page.getByTestId('palette-search').fill('Other ancestor')
-          await expect(palette.getByRole('option', { name: 'Other ancestor subgraph', exact: true })).toHaveCount(1)
-          await page.getByTestId('palette-search').fill('Leaf')
-          await expect(palette.getByRole('option', { name: 'Leaf subgraph', exact: true })).toHaveCount(1)
+        }
+        await checkDefinition('body', 'Body', action === 'palette')
+        await checkDefinition('container', 'Other ancestor', action === 'palette')
+        await checkDefinition('leaf', 'Leaf', action === 'palette' || !target.nested)
+        if (action === 'double-click') {
+          await checkDefinition('unrelated', 'Unrelated', true)
+          await page.screenshot({ path: testInfo.outputPath(`${action}-${surface}-search.png`), animations: 'disabled' })
         }
         await page.getByTestId('palette-search').fill('Amount')
         await page.getByTestId('palette-search').press('Enter')
