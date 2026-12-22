@@ -1277,6 +1277,37 @@ describe('deriveNodePreviewSurface frame-ring animation', () => {
     outputKey: 'n1',
   })
 
+  it('keeps only the current warm video input while its own result loads', async () => {
+    let offscreen = true
+    const l = createPreviewLoader({
+      assetUrlForExecution: () => '', assetUrlForInput: digest => `http://backend/${digest}`,
+      deferPeek: () => offscreen,
+      inputVideoAvailable: async () => true, onDecoded: () => {},
+    })
+    const selectedAsset = { digest: 'clip', name: 'clip.webm', mediaKind: 'video' as const, mediaType: 'video/webm', count: 1 }
+    const e = { ...exec({}), nodes: { n1: { state: 'done' as const, outputs: { video: { typeId: 'VIDEO' } } } } }
+    const args = { ...surfaceArgs(e, l, false), selectedAsset, exactProducer: () => true, runtimeIdsOf: () => ['n1'], values: {} as DinksterValuesClient }
+    let finish!: (result: NodePreview) => void
+    const load = vi.fn(() => new Promise<NodePreview>(resolve => { finish = resolve }))
+    l.peekSource = () => ({ key: 'result', peekNodeId: 'n1', mediaKind: 'video', load })
+    try {
+      const input = { ...args, values: undefined }
+      await vi.waitFor(() => expect(deriveNodePreviewSurface(input).preview?.src).toBe('http://backend/clip'))
+      expect(deriveNodePreviewSurface(args).preview?.status).toBe('loading')
+      expect(load).not.toHaveBeenCalled()
+      offscreen = false
+      expect(deriveNodePreviewSurface(args)).toMatchObject({
+        preview: { state: 'estimate', src: 'http://backend/clip' }, source: { inputAsset: { digest: 'clip' } },
+      })
+      for (const change of [{ frozen: true }, { exactProducer: () => false }, { selectedAsset: { ...selectedAsset, digest: 'other' } }]) {
+        expect(deriveNodePreviewSurface({ ...args, ...change }).preview?.status).toBe('loading')
+      }
+      finish({ kind: 'video', src: 'blob:result' })
+      await vi.waitFor(() => expect(deriveNodePreviewSurface(args).preview).toEqual({ kind: 'video', src: 'blob:result' }))
+      expect(load).toHaveBeenCalledTimes(1)
+    } finally { l.dispose() }
+  })
+
   it('keeps the selected output kind while its picture loads after another output is unavailable', async () => {
     let start!: () => void
     let release!: () => void

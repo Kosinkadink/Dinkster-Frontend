@@ -201,6 +201,8 @@ export interface PreviewLoader {
    * failures stay retryable.
    */
   resolve(source: PreviewSource, nodeId?: string): NodePreview | undefined
+  /** Keep a warm input only while its replacement is actually loading. */
+  keepDecoded?(source: PreviewSource, replacement: PreviewSource): NodePreview | undefined
   /**
    * Cached decode of one ring-addressed live animation frame; kicks the
    * decode (and later onDecoded) when absent. Shares the bounded
@@ -539,6 +541,7 @@ export function deriveNodePreviewSurface(args: {
   let selectedAsset: SelectedPreviewAsset | undefined
   let representedOutput = false
   let retainedSource = false
+  let waitingForOwnVideo = false
   let source: PreviewSource | undefined
   let executedOutput: NodePreviewExecutionOutput | undefined
   let itemSource: ((index: number | undefined) => PreviewSource | undefined) | undefined
@@ -624,7 +627,13 @@ export function deriveNodePreviewSurface(args: {
         const values = args.values
         const owned = candidates.filter(candidate => owner(candidate.node) === run)
         itemSource = (index) => args.loader.peekSource(values, run, owned, args.nodeId, index, args.folded)
-        source = itemSource(args.outputIndex?.(args.outputKey)) ?? source
+        const peek = itemSource(args.outputIndex?.(args.outputKey))
+        source = peek ?? source
+        const first = owned[0]
+        waitingForOwnVideo = peek?.mediaKind === 'video' && run === exec && first !== undefined &&
+          ownIds.includes(first.node) && args.selectedAsset?.mediaKind === 'video' && !args.isSubgraph &&
+          !args.frozen && !args.folded && !args.running && !exec.restored && args.exactProducer?.(first.node) === true &&
+          (args.selectedAsset.outputId === undefined || args.selectedAsset.outputId === first.output)
       }
     }
   }
@@ -656,6 +665,15 @@ export function deriveNodePreviewSurface(args: {
     return text === null ? {} : { text }
   }
   const decoded = args.loader.resolve(source.thumbnailAt ? { ...source, cancellationKey: args.outputKey } : source, args.nodeId)
+  // Keep requesting the result above. Only the current selection, including
+  // edits and access scope, can bridge the wait; it is never an executed value.
+  if (waitingForOwnVideo && selected && !selectedAsset && !decoded && !args.loader.unavailable?.(source) && source.current?.() !== false) {
+    const input = args.loader.inputAssetSource?.(selected.digest, selected.mediaType, selected.mediaKind, selected.edits, selected.rendition, args.folded)
+    const player = input && args.loader.keepDecoded?.(input, source)
+    if (input && player?.kind === 'video' && player.src && player.status === undefined) {
+      return { source: input, preview: { ...player, count: selected.count, state: 'estimate' } }
+    }
+  }
   const batch = source.imageBatch
   const refusal = source.refusal
   const batchDescriptor = batch?.imageAt(Math.max(0, Math.min(args.outputIndex?.(args.outputKey) ?? 0, batch.count - 1))).descriptor
@@ -1515,9 +1533,10 @@ export function createPreviewLoader(deps: {
             batchIndex, posterOnly, ...(signal === undefined ? {} : { signal }),
             onType: (typeId) => {
               if (!recorded.current() || signal?.aborted || peekTypes.get(key) === typeId) return
+              const shownType = peekTypes.get(key) ?? initialType
               if (peekTypes.size >= PREVIEW_CACHE_MAX) peekTypes.delete(peekTypes.keys().next().value!)
               peekTypes.set(key, typeId)
-              deps.onDecoded()
+              if (typeId !== shownType) deps.onDecoded()
             },
           }).catch((error: unknown) => {
             const notKept = error instanceof Error && 'notKept' in error && error.notKept === true &&
@@ -1743,6 +1762,11 @@ export function createPreviewLoader(deps: {
           if (availabilityRequested) void this.retryAvailableInputs(check, signal)
         }
       }
+    },
+    keepDecoded(source, replacement) {
+      if (!pending.has(replacement.key) || (replacement.peekNodeId !== undefined && deps.deferPeek?.(replacement.peekNodeId))) return undefined
+      if (!current(source) || !cache.has(source.key) || !requestPicture(source.key)) return undefined
+      return cache.get(source.key)
     },
     resolve(source, nodeId) {
       if (!current(source)) return undefined

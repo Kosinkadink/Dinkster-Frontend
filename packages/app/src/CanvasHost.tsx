@@ -11506,7 +11506,7 @@ export function CanvasHost(props: {
                   },
                   preview: mediaRect,
                   media,
-                  sourceKey: previewSources[node.id]?.key,
+                  sourceKey: previewSources[node.id]?.playbackKey ?? previewSources[node.id]?.key,
                   loading,
                 },
               ]
@@ -14779,6 +14779,9 @@ export function CanvasHost(props: {
       <For each={visibleMediaPreviewIds()}>
         {(id) => {
           const item = () => mediaPreviewById().get(id);
+          const playbackScope = () => JSON.stringify([
+            "node", activeTabId(), activeTab() && currentGraphId(activeTab()!), id,
+          ]);
           let retainedItem = item()!;
           const currentItem = () => {
             const current = item();
@@ -14844,13 +14847,8 @@ export function CanvasHost(props: {
                       canvas={canvasEl}
                       covers={covers()}
                       videoPlayback={props.app.videoPlayback.for(
-                        JSON.stringify([
-                          "node",
-                          activeTabId(),
-                          activeTab() && currentGraphId(activeTab()!),
-                          id,
-                          currentItem().sourceKey,
-                        ]),
+                        JSON.stringify([playbackScope(), currentItem().sourceKey]),
+                        playbackScope(),
                       )}
                       videoPreferences={(() => {
                         docTick();
