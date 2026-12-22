@@ -201,8 +201,8 @@ export interface PreviewLoader {
    * failures stay retryable.
    */
   resolve(source: PreviewSource, nodeId?: string): NodePreview | undefined
-  /** Keep an already decoded source in demand without starting another read. */
-  keepDecoded?(source: PreviewSource): NodePreview | undefined
+  /** Keep a warm input only while its replacement is actually loading. */
+  keepDecoded?(source: PreviewSource, replacement: PreviewSource): NodePreview | undefined
   /**
    * Cached decode of one ring-addressed live animation frame; kicks the
    * decode (and later onDecoded) when absent. Shares the bounded
@@ -669,7 +669,7 @@ export function deriveNodePreviewSurface(args: {
   // edits and access scope, can bridge the wait; it is never an executed value.
   if (waitingForOwnVideo && selected && !selectedAsset && !decoded && !args.loader.unavailable?.(source) && source.current?.() !== false) {
     const input = args.loader.inputAssetSource?.(selected.digest, selected.mediaType, selected.mediaKind, selected.edits, selected.rendition, args.folded)
-    const player = input && args.loader.keepDecoded?.(input)
+    const player = input && args.loader.keepDecoded?.(input, source)
     if (input && player?.kind === 'video' && player.src && player.status === undefined) {
       return { source: input, preview: { ...player, count: selected.count, state: 'estimate' } }
     }
@@ -1763,7 +1763,8 @@ export function createPreviewLoader(deps: {
         }
       }
     },
-    keepDecoded(source) {
+    keepDecoded(source, replacement) {
+      if (!pending.has(replacement.key) || (replacement.peekNodeId !== undefined && deps.deferPeek?.(replacement.peekNodeId))) return undefined
       if (!current(source) || !cache.has(source.key) || !requestPicture(source.key)) return undefined
       return cache.get(source.key)
     },

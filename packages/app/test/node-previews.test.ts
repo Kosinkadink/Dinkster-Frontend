@@ -1278,8 +1278,10 @@ describe('deriveNodePreviewSurface frame-ring animation', () => {
   })
 
   it('keeps only the current warm video input while its own result loads', async () => {
+    let offscreen = true
     const l = createPreviewLoader({
       assetUrlForExecution: () => '', assetUrlForInput: digest => `http://backend/${digest}`,
+      deferPeek: () => offscreen,
       inputVideoAvailable: async () => true, onDecoded: () => {},
     })
     const selectedAsset = { digest: 'clip', name: 'clip.webm', mediaKind: 'video' as const, mediaType: 'video/webm', count: 1 }
@@ -1287,10 +1289,13 @@ describe('deriveNodePreviewSurface frame-ring animation', () => {
     const args = { ...surfaceArgs(e, l, false), selectedAsset, exactProducer: () => true, runtimeIdsOf: () => ['n1'], values: {} as DinksterValuesClient }
     let finish!: (result: NodePreview) => void
     const load = vi.fn(() => new Promise<NodePreview>(resolve => { finish = resolve }))
-    l.peekSource = () => ({ key: 'result', mediaKind: 'video', load })
+    l.peekSource = () => ({ key: 'result', peekNodeId: 'n1', mediaKind: 'video', load })
     try {
       const input = { ...args, values: undefined }
       await vi.waitFor(() => expect(deriveNodePreviewSurface(input).preview?.src).toBe('http://backend/clip'))
+      expect(deriveNodePreviewSurface(args).preview?.status).toBe('loading')
+      expect(load).not.toHaveBeenCalled()
+      offscreen = false
       expect(deriveNodePreviewSurface(args)).toMatchObject({
         preview: { state: 'estimate', src: 'http://backend/clip' }, source: { inputAsset: { digest: 'clip' } },
       })
