@@ -19,7 +19,7 @@ import { workspaceRecord } from "./app-state-workspace-events.js"
 import { type ComparisonCompileEntry, type Tab } from "./app-state-navigation.js"
 import type { Backend } from "./app-state-persistence.js"
 import type { AppState } from "./app-state.js";
-import { sameExecutionDocument } from "./workflow-view-worker.js";
+import { sameExcept, sameExecutionDocument } from "./workflow-view-worker.js";
 import { AppStatePiece, type TabLifecycle } from "./app-state-piece.js";
 
 // The prompt omits Repeat bodies and their seed bindings. Leave changed
@@ -1166,18 +1166,6 @@ function workflowNodeTitlesOnlyChanged(
   current: WorkflowDocument,
   candidate: WorkflowDocument,
 ): boolean {
-  const sameExcept = (left: object, right: object, key: string): boolean => {
-    const before = Object.entries(left).filter(([name]) => name !== key);
-    const after = Object.entries(right).filter(([name]) => name !== key);
-    return (
-      before.length === after.length &&
-      after.every(
-        ([name, value]) =>
-          Object.hasOwn(left, name) &&
-          value === (left as Record<string, unknown>)[name],
-      )
-    );
-  };
   if (!sameExcept(current, candidate, "graphs")) return false;
   if (
     Object.keys(current.graphs).length !== Object.keys(candidate.graphs).length
