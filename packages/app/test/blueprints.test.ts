@@ -172,11 +172,14 @@ it('groups only verified revisions across reload, preserving nested sharing and 
     owner: { instancePath: [asNodeId('outer'), asNodeId('a')], node: asNodeId('n0') },
     graphId: inner.id, counts: { count: 3 },
   } } }
-  expect(entries(withCounts).find(row => row.type === '#g1')?.category).toBe('Workflow')
+  expect(entries(withCounts).find(row => row.type === '#g1')).toMatchObject({
+    category: 'Workflow', placementLabel: 'Base definition',
+  })
   for (const change of [{ values: { gain: 2 } }, { type: 'Other' }]) {
     const edited = { ...doc, graphs: { ...doc.graphs, g2: { ...inner, nodes: { n0: { ...inner.nodes.n0!, ...change } } } } }
     const row = entries(edited).find(item => item.type === '#g1')!
     expect(row.category).toBe('Modified copy')
+    expect(row.placementLabel).toBeUndefined()
     const copy = workflowPlacement(edited, row)!
     expect(copy.type).toBe('#g3')
     expect(copy.imports[0]!.params).toMatchObject({ graphs: {
@@ -185,7 +188,9 @@ it('groups only verified revisions across reload, preserving nested sharing and 
   }
   const boundary = boundaryOf([], [{ id: 'out', binds: { kind: 'port', node: asNodeId('a'), port: asPortId('image') } }])
   const altered = { ...withCounts, graphs: { ...doc.graphs, g1: { ...doc.graphs.g1!, boundary } } }
-  expect(entries(altered).find(row => row.type === '#g1')?.category).toBe('Modified copy')
+  expect(entries(altered).find(row => row.type === '#g1')).toMatchObject({
+    category: 'Modified copy', placementLabel: 'Base definition',
+  })
 })
 
 it('never groups a saved copy with a different project or record of the same name and digest', () => {

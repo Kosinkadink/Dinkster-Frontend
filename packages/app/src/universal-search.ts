@@ -144,12 +144,15 @@ export function registerCoreSearchProviders(app: AppState): readonly (() => void
         const match = result(q, entry.type, entry.name, label, {
           kind: 'host', action: 'blueprint.armPlacement', params: { type: placementKey(entry), backendId },
         }, entry.fields.map((field) => field.text))
-        return match === undefined ? [] : [{ ...match, preview: {
-          version: 1 as const,
-          title: entry.name,
-          ...(entry.description === undefined ? {} : { description: entry.description }),
-          fields: [{ label: 'Where', value: label }],
-        } }]
+        return match === undefined ? [] : [{ ...match,
+          ...(entry.placementLabel === undefined ? {} : { placementLabel: entry.placementLabel }),
+          preview: {
+            version: 1 as const,
+            title: entry.name,
+            ...(entry.description === undefined ? {} : { description: entry.description }),
+            fields: [{ label: 'Where', value: label }],
+          },
+        }]
       })
     } },
     { id: 'core.workflows', get label() { return t('search.providers.workflows') }, priority: 20, async: true,
