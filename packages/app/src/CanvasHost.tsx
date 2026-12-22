@@ -56,6 +56,7 @@ import { problemBoxLines, problemBoxRows, runtimeProblemBoxLines, type ProblemBo
 import { NodeProblemBox } from "./NodeProblemBox.js"
 import { wireDescription } from "./wire-description.js"
 import { BlueprintBodyCache, blueprintFailureDiagnostic, fetchSavedBlueprintBody, insertBlueprintIntoTab, listSavedBlueprints, type SavedBlueprint } from "./blueprints.js"
+import { blueprintSignature, placementKey, savedSource, workflowEntries, workflowPlacement } from "./blueprint-search.js"
 import { blueprintReplacements } from "./blueprint-replacements.js"
 import { pasteClipboardIntoTab } from "./clipboard-paste.js"
 import { pastedImageName, readClipboardImage } from "./clipboard-image.js"
@@ -2021,9 +2022,10 @@ export function CanvasHost(props: {
   });
 
   // -- pack blueprint bodies (GET /api/packs/{packId}/blueprints/{id}) --------
-  // Digest-keyed validate-once cache; descriptors are searchable without a
-  // body fetch, so this loads only on insertion.
+  // Reopened copies stay visible until their exact source can be verified.
   const blueprintBodies = new BlueprintBodyCache();
+  const signatures = new WeakMap<object, string | null>();
+  const [signatureRevision, refreshSignatures] = createSolidSignal(0);
 
   // -- saved blueprints (library records labelled 'blueprint' in this project)
   // Listed when the library backend or the saved set changes, so search
@@ -2491,50 +2493,21 @@ export function CanvasHost(props: {
     if (tab) {
       const here = currentGraphId(tab);
       const destination = palette()?.destinationGraphId;
-      const excluded = new Set<string>(
-        destination === undefined ? [] : [destination],
-      );
-      // Every containing definition would recurse, including other uses
-      // outside the visible occurrence path.
-      if (destination !== undefined) {
-        let previousSize = -1;
-        while (previousSize !== excluded.size) {
-          previousSize = excluded.size;
-          for (const def of Object.values(tab.store.doc.graphs)) {
-            if (
-              Object.values(def.nodes).some((node) =>
-                excluded.has(subgraphDefIdOf(node.type) ?? ""),
-              )
-            )
-              excluded.add(def.id);
+      signatureRevision();
+      entries.push(...workflowEntries(tab.store.doc, reg, savedBlueprints(), activeProjectId(), here, destination,
+        (packId, descriptor) => {
+          if (!signatures.has(descriptor)) {
+            signatures.set(descriptor, null);
+            void blueprintBodies.load(props.app.backendForTab(tab).connection, packId, descriptor.id, descriptor.digest).then(body => {
+              if (!body) return;
+              signatures.set(descriptor, blueprintSignature(body, body.root));
+              refreshSignatures(n => n + 1);
+            });
           }
-        }
-      }
-      // Boundary-derived schemas make subgraphs port-filterable exactly
-      // like backend nodes - "anything that works on a node works on a
-      // subgraph" extends to in:/out: search.
-      const resolve = reg
-        ? documentResolver(tab.store.doc, reg.resolve)
-        : () => undefined;
-      for (const def of Object.values(tab.store.doc.graphs)) {
-        if (!def.boundary || def.id === here || excluded.has(def.id)) continue;
-        const derived = resolve(`#${def.id}`);
-        entries.push({
-          type: `#${def.id}`,
-          name: def.name,
-          category: message("palette.category.subgraph"),
-          kind: "subgraph",
-          ...(derived !== undefined ? { schema: derived } : {}),
-          fields: [
-            { text: def.name, weight: 3 },
-            { text: `#${def.id}`, weight: 2 },
-            { text: "subgraph", weight: 1 },
-          ],
-        });
-      }
+          return signatures.get(descriptor) ?? undefined;
+        }));
     }
-    // Pack-shipped blueprints: descriptors are inline on the packs table,
-    // so search costs zero fetches - the body rides only on insertion.
+    // Unreferenced packs need only the inline search descriptors.
     if (reg?.packs) {
       for (const [packId, info] of reg.packs) {
         for (const bp of info.blueprints ?? []) {
@@ -7461,7 +7434,7 @@ export function CanvasHost(props: {
       try {
         let cause: BlueprintFailure | undefined;
         const outcome = await insertBlueprintIntoTab({
-          ...("packId" in bp ? { packBlueprint: bp } : {}),
+          ...("packId" in bp ? { packBlueprint: bp } : { savedSource: savedSource(activeProjectId(), bp.recordId, bp.descriptor.digest) }),
           loadBody: () =>
             "packId" in bp
               ? blueprintBodies.load(
@@ -7470,7 +7443,10 @@ export function CanvasHost(props: {
                   bp.descriptor.id,
                   bp.descriptor.digest,
                   (reason) => { cause = reason; },
-                )
+                ).then(body => {
+                  if (body) signatures.set(bp.descriptor, blueprintSignature(body, body.root));
+                  return body;
+                })
               : blueprintBodies.loadWith(bp.descriptor.digest, () =>
                   fetchSavedBlueprintBody(backend.connection, bp.descriptor.digest),
                 ),
@@ -7705,11 +7681,13 @@ export function CanvasHost(props: {
         fileFields.length === 0
           ? undefined
           : { id: `first-files:${graphId}:${expectedId}` };
+      const placement = workflowPlacement(tab.store.doc, entry);
+      if (!placement) return;
       const addInvocation = {
         command: "node.add",
         params: {
           graphId,
-          type: preset?.plan?.to ?? entry.type,
+          type: preset?.plan?.to ?? placement.type,
           ...(preset?.plan || startValues ? { explicitValues: [
             ...Object.keys(startValues ?? {}),
             ...Object.keys(presetRule?.cases[preset?.plan?.caseIndex ?? 0]?.inputs ?? {}),
@@ -7750,12 +7728,15 @@ export function CanvasHost(props: {
         renderer.setPlacementWire(placedId, wire, ghost);
       try {
         const insertion: CommandInvocation =
-          connect.length === 0
+          placement.imports.length === 0 && connect.length === 0
             ? addInvocation
             : {
                 command: "batch",
                 params: {
-                  invocations: [addInvocation, ...connect],
+                  invocations: [
+                    ...placement.imports,
+                    addInvocation, ...connect,
+                  ],
                 } as unknown as Json,
               };
         const outcome = await dispatchInsertion(
@@ -7950,13 +7931,16 @@ export function CanvasHost(props: {
       const graph = tab.store.doc.graphs[graphId]!;
       const nodeId = tab.store.predictedNodeId(graphId);
       if (nodeId === undefined) return;
+      const placement = workflowPlacement(tab.store.doc, entry);
+      if (!placement) return;
       const invocation = replacementSelectionInvocation(
         graph,
         nodeIds,
-        schema,
+        { ...schema, type: placement.type },
         nodeId,
         { x: owner.anchor.worldX, y: owner.anchor.worldY },
         plan,
+        placement.imports,
       );
       if (invocation === undefined) {
         showGestureRefusal([
@@ -13308,6 +13292,7 @@ export function CanvasHost(props: {
       return paletteEntries().some(
         (entry) =>
           entry.type === placement.entry.type &&
+          entry.definition === placement.entry.definition &&
           entry.kind === placement.entry.kind &&
           entrySchemaKey(entry) === placement.schemaKey,
       );
@@ -14075,12 +14060,12 @@ export function CanvasHost(props: {
       presetEntries: () => paletteEntries().filter((entry) => entry.preset !== undefined),
       presetPreview,
       blueprintEntries: () =>
-        paletteEntries().filter((entry) => entry.kind === "blueprint"),
+        paletteEntries().filter((entry) => entry.kind === "blueprint" || entry.kind === "subgraph"),
       armBlueprintPlacement: (type, backendId) => {
         const tab = activeTab();
         const entry = paletteEntries().find(
           (candidate) =>
-            candidate.kind === "blueprint" && candidate.type === type,
+            (candidate.kind === "blueprint" || candidate.kind === "subgraph") && placementKey(candidate) === type,
         );
         if (!entry || !tab || props.app.backendForTab(tab).id !== backendId) {
           clearArmedPlacement();

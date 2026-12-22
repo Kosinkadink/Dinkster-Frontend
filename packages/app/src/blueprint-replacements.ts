@@ -1,4 +1,5 @@
-import { boundaryItems, inputsOf, materializeBlueprint, outputsOf,
+import { packSource, placeBlueprint } from './blueprint-search.js'
+import { boundaryItems, inputsOf, outputsOf,
   type CommandInvocation, type Diagnostic, type Json, type PackBlueprintDescriptor, type WorkflowDocument } from '@dinkster/core'
 import type { BlueprintFailure, DinksterConnection, SchemaRegistry } from '@dinkster/client'
 import { BlueprintBodyCache, blueprintFailureDiagnostic } from './blueprints.js'
@@ -32,7 +33,7 @@ export async function planBlueprintReplacements(document: WorkflowDocument, regi
       const { descriptor, packId } = rule
       let cause: BlueprintFailure | undefined
       const body = await bodies.load(connection, packId, descriptor.id, descriptor.digest, reason => { cause = reason })
-      const copy = body && materializeBlueprint({ ...document, graphs }, body)
+      const copy = body && placeBlueprint({ ...document, graphs }, body, packSource(packId, descriptor))
       const boundary = body?.graphs[body.root]?.boundary
       const schema = registry.schemas.get(node.type)!
       const matches = (side: 'inputs' | 'outputs', ports: readonly { id: string }[]) => {

@@ -69,16 +69,15 @@ describe('palette row identity', () => {
       blueprint: { packId: 'helpers', descriptor: { id: 'image', name: 'Image helpers', digest: 'sha256:pack' } },
     }
     const duplicates = duplicatePaletteNames([saved, other, pack])
-    for (const entry of [saved, other]) {
+    for (const [index, entry] of [saved, other].entries()) {
       expect(paletteEntryIdentity(entry, duplicates)).toEqual({
-        visible: 'This project - Blueprint', accessible: 'Image helpers, This project, Blueprint',
+        visible: `${index + 1}. This project`, accessible: `Image helpers, ${index + 1}. This project`,
       })
     }
     expect(paletteEntryIdentity(pack, duplicates)).toEqual({
-      visible: 'Image pack - Images - blueprint:helpers/image',
-      accessible: 'Image helpers, Image pack, Images, blueprint:helpers/image',
+      visible: 'Image pack', accessible: 'Image helpers, Image pack',
     })
-    expect(paletteEntryIdentity(saved, new Set())).toEqual({ accessible: 'Image helpers' })
+    expect(paletteEntryIdentity(saved, new Map())).toEqual({ accessible: 'Image helpers' })
     expect([saved.type, other.type]).toEqual(['blueprint:saved/record-one', 'blueprint:saved/record-two'])
   })
 

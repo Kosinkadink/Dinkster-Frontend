@@ -1,5 +1,6 @@
 import { createEffect, createMemo, createResource, createSignal, on, Show, type JSX } from 'solid-js'
 import { Portal } from 'solid-js/web'
+import { blueprintLabels } from './blueprint-search.js'
 import Download from 'lucide-solid/icons/download'
 import PanelTop from 'lucide-solid/icons/panel-top'
 import Wrench from 'lucide-solid/icons/wrench'
@@ -13,7 +14,7 @@ import {
   hintsMatchPortFilters, isDeprecated, parseSearchFilters, typeProblemWords,
   createNodeSearch, schemaForEditorRole, schemaInputTypes, schemaMatchesLinkDrop,
   schemaMatchesPortFilters, schemaOutputTypes, semanticDesignTokens, parseAssetTypeId, parseListTypeId, parseStreamTypeId, typeExprFromTypeId, typeIdOwner, typeListOwners,
-  type Json, type NodeData, type NodeSchema, type PackBlueprintDescriptor, type SearchAction, type TypeExpr, type TypeDisplayNames, type WidgetRegistry,
+  type GraphDef, type Json, type NodeData, type NodeSchema, type PackBlueprintDescriptor, type SearchAction, type TypeExpr, type TypeDisplayNames, type WidgetRegistry,
 } from '@dinkster/core'
 import { placeFloatingSurface } from '@dinkster/core/floating-surface'
 import {
@@ -48,6 +49,7 @@ export interface PaletteEntry {
   readonly description?: string
   readonly pack?: string
   readonly kind: 'node' | 'subgraph' | 'blueprint' | 'utility'
+  readonly definition?: GraphDef
   readonly schema?: NodeSchema
   readonly preset?: { readonly target: string; readonly from: string }
   /** Wire capabilities for frontend utilities that have no node schema. */
@@ -65,16 +67,15 @@ export interface PaletteEntry {
 /** Duplicate names retain canonical context without changing selection identity. */
 export function paletteEntryIdentity(
   entry: PaletteEntry,
-  duplicateNames: ReadonlySet<string>,
+  duplicateNames: ReadonlyMap<string, string>,
 ): { readonly visible?: string; readonly accessible: string } {
-  if (!duplicateNames.has(entry.name)) return { accessible: entry.name }
-  const context = entry.blueprint !== undefined && 'recordId' in entry.blueprint
-    ? [entry.category, 'Blueprint']
-    : [...(entry.pack === undefined ? [] : [entry.pack]), entry.category, entry.type]
+  const label = duplicateNames.get(entry.type)
+  if (label === undefined) return { accessible: entry.name }
+  const context = label ? [label] : [...(entry.pack === undefined ? [] : [entry.pack]), entry.category, entry.type]
   return { visible: context.join(' - '), accessible: [entry.name, ...context].join(', ') }
 }
 
-export function duplicatePaletteNames(entries: readonly PaletteEntry[]): ReadonlySet<string> {
+export function duplicatePaletteNames(entries: readonly PaletteEntry[]): ReadonlyMap<string, string> {
   const owner = new Map<string, string>()
   const duplicates = new Set<string>()
   for (const entry of entries) {
@@ -82,7 +83,8 @@ export function duplicatePaletteNames(entries: readonly PaletteEntry[]): Readonl
     if (prior !== undefined && prior !== entry.type) duplicates.add(entry.name)
     else if (prior === undefined) owner.set(entry.name, entry.type)
   }
-  return duplicates
+  const labels = blueprintLabels(entries)
+  return new Map(entries.filter(entry => duplicates.has(entry.name)).map(entry => [entry.type, labels.get(entry.type) ?? '']))
 }
 
 export function recentFirst<T>(entries: readonly T[], typeOf: (entry: T) => string, recent: readonly string[], limit: number): T[] {
@@ -243,9 +245,10 @@ export function NodePalette(props: {
     const drop = props.anchor.linkDrop
     const losses = props.replacement?.losses(entry)
     const target = drop !== undefined && entry.schema !== undefined ? autoConnectTarget(entry.schema, drop.anchorType, drop.seeking) : undefined
+    const identity = paletteEntryIdentity(entry, duplicates()).visible
     const detail = entry.install !== undefined ? message('search.notInstalled') :
-      target !== undefined ? message(drop!.seeking === 'in' ? 'palette.connection.into' : 'palette.connection.from', { port: target.label }) :
-        paletteEntryIdentity(entry, duplicates()).visible ?? searchPlace(entry.category)
+      target !== undefined ? [identity, message(drop!.seeking === 'in' ? 'palette.connection.into' : 'palette.connection.from', { port: target.label })].filter(Boolean).join(' - ') :
+        identity ?? searchPlace(entry.category)
     return {
       key: `entry:${entry.type}`, title: entry.name, fuzzyTitle: true, detail,
       ...(losses === undefined || losses.wires.length + losses.rows.length === 0 ? {} : {

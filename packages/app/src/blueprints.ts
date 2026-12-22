@@ -19,7 +19,6 @@ import {
   initialValuesOf,
   documentResolver,
   loadDocument,
-  materializeBlueprint,
   type CommandInvocation,
   type Diagnostic,
   type Json,
@@ -29,6 +28,7 @@ import {
 } from '@dinkster/core'
 import type { BlueprintFailure, DinksterConnection, LibraryRecord } from '@dinkster/client'
 import { appDiagnostic } from './locale.js'
+import { packSource, placeBlueprint } from './blueprint-search.js'
 
 /** Decoded documents are small; 64 cached bodies is plenty for a session. */
 const BODY_CACHE_MAX = 64
@@ -118,6 +118,7 @@ export type BlueprintInsertOutcome =
  */
 export const insertBlueprintIntoTab = async (p: {
   readonly packBlueprint?: { packId: string; descriptor: PackBlueprintDescriptor }
+  readonly savedSource?: string
   /** The body fetch (digest-cached) - the await ownership must survive. */
   readonly loadBody: () => Promise<WorkflowDocument | undefined>
   /** Graph the gesture happened in, captured BEFORE the fetch. */
@@ -172,7 +173,8 @@ export const insertBlueprintIntoTab = async (p: {
   if (expectedId === undefined) return 'graph-missing'
   // Materialize against the document AS OF NOW (it may have changed during
   // the fetch); fresh definition ids allocate against this exact revision.
-  const m = materializeBlueprint(doc, body)
+  const m = placeBlueprint(doc, body, p.packBlueprint
+    ? packSource(p.packBlueprint.packId, p.packBlueprint.descriptor) : p.savedSource)
   if (!m.ok) return 'materialize-failed'
   // Resolve in the blueprint's namespace before importing its fresh definitions.
   const resolveType = p.resolveType()
