@@ -128,7 +128,41 @@ function ComparePictures(props: CompareProps) {
     }
     return { sources, images }
   })
-  const seek = (value: number) => batch(() => {
+  const [inspecting, setInspecting] = createSignal(false)
+  const [detail, setDetail] = createSignal<Partial<Record<ImageCompareSide, ImageBitmap>>>()
+  createEffect(() => {
+    setDetail(undefined)
+    if (!inspecting() || videoPending() || videoError()) return
+    const selected = pair()
+    const controller = new AbortController()
+    const { signal } = controller
+    const images: Partial<Record<ImageCompareSide, ImageBitmap>> = {}
+    const close = () => {
+      controller.abort()
+      for (const image of Object.values(images)) image.close()
+    }
+    onCleanup(close)
+    // Resolve by the actual indexes of the settled pair, including variable-rate endpoints.
+    const reads = IMAGE_COMPARE_SIDES.map(async (side) => {
+      const video = shown(side)?.video, preview = selected?.images[side]
+      if (!video?.inspection || !preview) return
+      const { width, height } = video.media
+      if (width === preview.width && height === preview.height) return
+      const frame = players[side].transport.frame()
+      const result = await video.inspection.request('frame', { frame, signal }, true)
+      if (signal.aborted) return
+      if (!result.available || result.frameIndex !== frame || result.mime !== 'image/png') throw new Error('Frame unavailable')
+      const image = await createImageBitmap(new Blob([result.bytes], { type: result.mime }))
+      if (signal.aborted || image.width !== width || image.height !== height) {
+        image.close()
+        throw new Error('Frame size changed')
+      }
+      images[side] = image
+    })
+    void Promise.all(reads).then(() => { if (!signal.aborted) setDetail(images) }, close)
+  })
+  const seek = (value: number, inspect = true) => batch(() => {
+    setInspecting(inspect)
     setEnding(undefined)
     // The slider rounds fractional maxima. Restore the exact endpoint before selecting it.
     const last = value >= Number(limit().toFixed(12))
@@ -207,7 +241,7 @@ function ComparePictures(props: CompareProps) {
     else
       for (const side of IMAGE_COMPARE_SIDES) {
         if (mode() === 'blink' && alternate() !== (side === 'image_b')) continue
-        const image = shown(side)?.video ? pair()?.images[side] : still(side)
+        const image = shown(side)?.video ? detail()?.[side] ?? pair()?.images[side] : still(side)
         if (image) images[side] = image
       }
     drawImageCompare(
@@ -323,6 +357,7 @@ function ComparePictures(props: CompareProps) {
               step={25}
               onChange={(value) => {
                 setZoom(value)
+                setInspecting(value > 100)
                 if (value === 100) setPan({ x: 0, y: 0 })
               }}
             />
@@ -360,8 +395,8 @@ function ComparePictures(props: CompareProps) {
             max={limit()}
             step={locked() ? 1 : 0.01}
             value={position()}
-            onInput={seek}
-            onCommit={seek}
+            onInput={(value) => seek(value, false)}
+            onCommit={(value) => seek(value)}
           />
         </Show>
         <Show when={count() === 2 && mode() === 'wipe'}>

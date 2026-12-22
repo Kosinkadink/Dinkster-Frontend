@@ -398,11 +398,13 @@ export async function fetchVideoFrameRendition(
   baseUrl: string,
   frame: number | string,
   options?: {
+    readonly sourceQuality?: boolean
     readonly signal?: AbortSignal | undefined
     readonly fetchFn?: FetchLike | undefined
   },
 ): Promise<VideoFrameRenditionOutcome> {
-  const url = baseUrl.replace(/(?=#|$)/u, `${baseUrl.includes('?') ? '&' : '?'}frame=${encodeURIComponent(frame)}`)
+  const quality = options?.sourceQuality ? '&quality=source' : ''
+  const url = baseUrl.replace(/(?=#|$)/u, `${baseUrl.includes('?') ? '&' : '?'}frame=${encodeURIComponent(frame)}${quality}`)
   const transport = resolveTransport(options?.fetchFn)
   const response = await transport(
     url,

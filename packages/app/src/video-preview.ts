@@ -803,7 +803,7 @@ export interface VideoInspection {
   readonly onRefresh?: (listener: () => void) => () => void
   /** Saved originals are independent of whether an item's browser rendition plays. */
   download?(index: number): NodePreview['download']
-  request(kind: 'frame' | 'thumbs', options: RenditionOptions): Promise<RenditionResult>
+  request(kind: 'frame' | 'thumbs', options: RenditionOptions, sourceQuality?: boolean): Promise<RenditionResult>
   select(index: number, signal?: AbortSignal): Promise<PeekMedia & { readonly inspection: VideoInspection }>
   /** The first frame of video `index` as a still picture, for a strip of the videos in a list. */
   poster?(index: number, signal?: AbortSignal): Promise<RenditionResult>
@@ -883,11 +883,12 @@ export function fileVideoInspection(
     ...(facts?.frames === undefined ? {} : { frameCount: facts.frames, frameCountKind: 'exact' }),
     index: 0, count: 1, canSelectFrame: source !== undefined,
     ...(source?.onRefresh === undefined ? {} : { onRefresh: source.onRefresh }),
-    request: async (kind, options) => {
+    request: async (kind, options, sourceQuality = false) => {
       if (kind !== 'frame' || source === undefined) return {
         available: false, status: 406, reason: 'unadvertised-rendition', error: 'This saved-file rendition is not available',
       }
       return fetchVideoFrameRendition(source.url, options.frame ?? 0, {
+        sourceQuality,
         signal: source.signal ? AbortSignal.any([...(options.signal ? [options.signal] : []), source.signal]) : options.signal,
         fetchFn: source.fetch,
       })
