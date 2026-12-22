@@ -6,6 +6,7 @@ import type { AppState, Tab } from '../src/app-state.js'
 import { WidgetEditor } from '../src/WidgetEditor.js'
 import { createWorkflowApp } from './fixtures/workflow-app.js'
 import type { ExecutionState, UploadLimits } from '@dinkster/client'
+import { assetAccess } from './fixtures/asset-access.js'
 
 afterEach(() => { document.body.replaceChildren(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
@@ -92,7 +93,7 @@ it.each(['live', 'refused', 'closed', 'edited', 'paint-edited', 'disconnected', 
   },
 )
 
-it.each(['apply', 'local', 'failure', 'cancel', 'uploads-off', 'retarget', 'closed'] as const)('keeps Painter edits undoable and authority-bound on %s', async (outcome) => {
+it.each(['apply', 'local', 'failure', 'cancel', 'uploads-off', 'retarget', 'principal', 'closed'] as const)('keeps Painter edits undoable and authority-bound on %s', async (outcome) => {
   const schema = parseDinksterSchema('Painter', { body: [
     maskRow, painterRow,
   ] }).schema!
@@ -113,6 +114,7 @@ it.each(['apply', 'local', 'failure', 'cancel', 'uploads-off', 'retarget', 'clos
   const pending = new Promise<void>((resolve) => { finish = resolve })
   let requested = false
   const connection = {
+    ...assetAccess(),
     principalGeneration: createSignal(0),
     uploadLimits: createSignal<UploadLimits>(undefined),
     fetchMountSettings: async () => ({ mounts: [] }),
@@ -163,6 +165,7 @@ it.each(['apply', 'local', 'failure', 'cancel', 'uploads-off', 'retarget', 'clos
     await vi.waitFor(() => expect(requested).toBe(true))
     expect(store.doc.graphs.g0!.nodes.n1!.values.mask).toEqual(initial)
     if (outcome === 'retarget') backend = { ...backend, connection: { ...connection } }
+    if (outcome === 'principal') connection.principalGeneration.set(1)
     if (outcome === 'closed') dispose()
     finish()
     if (outcome === 'apply' || outcome === 'local') {
@@ -178,7 +181,7 @@ it.each(['apply', 'local', 'failure', 'cancel', 'uploads-off', 'retarget', 'clos
   expect(store.doc.graphs.g0!.nodes.n1!.values.mask).toEqual(initial)
 })
 
-it.each(['live', 'closed-decode', 'edited', 'disconnected'] as const)(
+it.each(['live', 'closed-decode', 'edited', 'alias', 'disconnected', 'connection-loss', 'denied', 'held-denied'] as const)(
   'loads a saved Painter mask and discards stale bitmap decodes: %s', async (scenario) => {
     const schema = parseDinksterSchema('Painter', { body: [
       maskRow, painterRow,
@@ -209,17 +212,39 @@ it.each(['live', 'closed-decode', 'edited', 'disconnected'] as const)(
       if (scenario === 'edited') expect((await app.dispatchTo(tab, { command: 'node.setValue', params: {
         graphId: 'g0', nodeId: 'n1', inputId: 'mask', value: { ...initial, digest: `blake3:${'b'.repeat(64)}` },
       } })).ok).toBe(true)
+      if (scenario === 'alias') expect((await app.dispatchTo(tab, { command: 'node.setValue', params: {
+        graphId: 'g0', nodeId: 'n1', inputId: 'mask', value: { ...initial, name: 'renamed.png', virtualPath: 'other/renamed.png' },
+      } })).ok).toBe(true)
       if (scenario === 'disconnected') {
         vi.stubGlobal('WebSocket', class { close() {} })
         app.connection.connect(); app.connection.disconnect()
       }
+      if (scenario === 'connection-loss') {
+        vi.stubGlobal('WebSocket', class {
+          onclose?: (event: { code: number }) => void
+          close() { this.onclose?.({ code: 1006 }) }
+        })
+        app.connection.connect(); app.connection.simulateConnectionLoss()
+      }
+      const deny = async () => {
+        vi.spyOn(app.connection.api.assets, 'access').mockResolvedValue(new Set())
+        app.connection.assetAuthority.refresh()
+        await vi.waitFor(() => expect(document.querySelector('[role="alert"]')?.textContent).toContain('machine changed'))
+      }
+      if (scenario === 'denied') await deny()
       finish()
       await vi.waitFor(() => expect(bitmap.close).toHaveBeenCalledOnce())
-      const visible = scenario === 'live' || scenario === 'disconnected'
+      const visible = scenario === 'live' || scenario === 'alias' || scenario === 'connection-loss' || scenario === 'held-denied'
       expect(context.drawImage).toHaveBeenCalledTimes(visible ? 1 : 0)
       if (visible) {
         expect(context.drawImage).toHaveBeenCalledWith(bitmap, 0, 0, 512, 512)
         await vi.waitFor(() => expect(Array.from(root.querySelectorAll('button')).find((button) => button.textContent === 'Apply')?.disabled).toBe(false))
+      }
+      if (scenario === 'held-denied') {
+        const cleared = context.clearRect.mock.calls.length
+        await deny()
+        expect(context.clearRect.mock.calls.length).toBeGreaterThan(cleared)
+        expect(fetch).toHaveBeenCalledOnce()
       }
     } finally { finish?.(); dispose(); app.dispose() }
   },

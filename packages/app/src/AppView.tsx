@@ -86,6 +86,7 @@ import { ExposedWidgetEditorField, exposedEditorField, exposedInlineEditor } fro
 import { AppPreviewSurface } from './AppPreviewSurface.js'
 import { ExecutedImageViewer, executionOutputProvenance, type ExecutionOutputProvenance } from './ExecutedImageViewer.js'
 import { inputImage } from './input-image.js'
+import { assetView } from './asset-content.js'
 import type { NodePreviewExecutionOutput } from './node-previews.js'
 import type { NodePreview } from '@dinkster/canvas'
 import { liveExactnessFor } from './companion-display.js'
@@ -464,7 +465,10 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
   createEffect(() => { activeTabId(); setOutputPages(new Map()) })
   const previewLoader = createPreviewLoader({
     inputImage: (digest) => inputImage(props.app, activeTab(), digest),
-    inputVideoTransport: () => previewConnection()?.assetTransport,
+    inputVideoTransport: digest => {
+      const connection = previewConnection()
+      return connection && assetView(connection, digest)?.transport
+    },
     inputFileFacts: async (digest) => {
       const tab = activeTab()
       if (!tab) return
@@ -479,7 +483,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
       const tab = activeTab()
       if (tab === undefined) return undefined
       const backend = props.app.backendForTab(tab)
-      return backend.protocol === 'dinkster' ? backend.connection.assetUrl(digest) : undefined
+      return backend.protocol === 'dinkster' ? assetView(backend.connection, digest)?.url : undefined
     },
     inputVideoAvailable: async (digest, signal) => {
       const tab = activeTab()
@@ -503,7 +507,10 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
   })
   createEffect(() => {
     const connection = previewConnection()
-    if (connection !== undefined) onCleanup(watchInputPreviewAvailability(previewLoader, connection))
+    if (connection !== undefined) {
+      onCleanup(watchInputPreviewAvailability(previewLoader, connection))
+      onCleanup(connection.assetAuthority.revision.subscribe(() => setPreviewTick(n => n + 1)))
+    }
   })
 
   const readOnly = (): boolean => isReadOnlyTab(activeTab())

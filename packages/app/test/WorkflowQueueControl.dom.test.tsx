@@ -351,7 +351,7 @@ describe('WorkflowQueueControl', () => {
     const unmount = render(() => (
       <WorkflowQueueControl owner={pictures} executions={[finished]} canQueue onQueue={() => undefined}
         onOpenExecution={() => undefined}
-        thumbnail={(entry) => <ExecutionSquare execution={entry} assetUrl={(digest) => `/assets/${digest}`} values={values} />} />
+        thumbnail={(entry) => <ExecutionSquare execution={entry} connection={undefined} values={values} />} />
     ), root)
     root.querySelector<HTMLButtonElement>('[data-testid="workflow-queue-toggle"]')!.click()
     const square = root.querySelector('[data-testid="workflow-queue-entry"] .run-row-thumbnail')!

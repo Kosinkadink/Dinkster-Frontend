@@ -10,12 +10,14 @@ import { focusOnArrival, ProductModalSurface as ModalSurface } from '@dinkster/u
 import { WidgetEditor, type WidgetEditorState } from '../src/WidgetEditor.js'
 import { createAssetFieldImports } from '../src/asset-field-imports.js'
 import { createWorkflowApp, shortcutApp } from './fixtures/workflow-app.js'
+import { assetAccess } from './fixtures/asset-access.js'
 import { importLitegraph } from '@dinkster/core'
 
 /** No model downloads, for the fake apps below. */
 const noDownloads = () => ({ get: () => [], subscribe: () => () => {} })
 
 const assetLocationMethods = {
+  get assetAuthority() { return assetAccess().assetAuthority },
   principalGeneration: createCoreSignal(0),
   uploadLimits: createCoreSignal<UploadLimits>(undefined),
   assetUrl: (digest: string) => `/api/assets/${encodeURIComponent(digest)}`,

@@ -6,7 +6,8 @@
 
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, type JSX } from 'solid-js'
 import type { LucideIcon } from 'lucide-solid'
-import { formatByteSize, type CollectionEntry, type ReadonlySignal } from '@dinkster/core'
+import { formatByteSize, type CollectionEntry } from '@dinkster/core'
+import type { AssetView } from '../asset-view.js'
 import { defaultTokens } from '@dinkster/canvas'
 import { ProductDisclosure, ProductPanel, ProductResizeHandle, ProductScrollbar } from '@dinkster/ui'
 import Folder from 'lucide-solid/icons/folder'
@@ -257,8 +258,7 @@ export function pickedFacts(entry: CollectionEntry, preview: AssetPreview | unde
  */
 export function PickedFile(props: {
   readonly entry: CollectionEntry
-  readonly assetUrl: (digest: string) => string
-  readonly principal?: ReadonlySignal<number> | undefined
+  readonly assetAccess: (digest: string) => AssetView | undefined
   /** The picture or player; absent draws the shared picture (first lines, or the kind's icon). */
   readonly picture?: JSX.Element
   readonly measured?: { readonly width: number; readonly height: number } | undefined
@@ -271,7 +271,7 @@ export function PickedFile(props: {
   const typeLabel = useModelKindLabel('singular')
   const [element, setElement] = createSignal<Element>()
   // The selected video player already owns the authorized poster and file facts.
-  const preview = createAssetPreview(() => props.entry, props.assetUrl, () => assetFamilyOf(props.entry) === 'video' ? undefined : element(), () => props.principal)
+  const preview = createAssetPreview(() => props.entry, (digest) => props.assetAccess(digest), () => assetFamilyOf(props.entry) === 'video' ? undefined : element())
   const facts = () => pickedFacts(props.entry, preview(), props.measured, typeLabel, (count) => message('assets.fact.lines', { count }))
   const name = () => <h3 class="asset-chooser-name"><FileName value={props.entry.title} /></h3>
   return <div ref={setElement} class="asset-chooser-picked-file" data-testid="asset-picked-file" data-family={assetFamilyOf(props.entry)}>
@@ -295,8 +295,7 @@ export function PickedFile(props: {
  */
 export function PickedList(props: {
   readonly entries: readonly CollectionEntry[]
-  readonly assetUrl: (digest: string) => string
-  readonly principal?: ReadonlySignal<number> | undefined
+  readonly assetAccess: (digest: string) => AssetView | undefined
   readonly onMove: (from: number, to: number) => void
   readonly onRemove: (index: number) => void
 }) {
@@ -310,7 +309,7 @@ export function PickedList(props: {
     <ol ref={list} class="asset-chooser-order" aria-label={message('assets.chooser.order')}>
       <For each={props.entries}>{(entry, index) => {
         const [element, setElement] = createSignal<Element>()
-        const preview = createAssetPreview(() => entry, props.assetUrl, element, () => props.principal)
+        const preview = createAssetPreview(() => entry, (digest) => props.assetAccess(digest), element)
         return <li ref={setElement} class="asset-chooser-order-row" data-testid="asset-chip"
           data-dragging={dragged() === index() ? '' : undefined} data-over={over() === index() && dragged() !== index() ? '' : undefined}
           onDragOver={(event) => { if (dragged() === undefined) return; event.preventDefault(); setOver(index()) }}

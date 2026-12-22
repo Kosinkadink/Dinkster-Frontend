@@ -10,11 +10,8 @@
  */
 
 import { formatByteSize, t, type CollectionEntry, type CollectionSource } from '@dinkster/core'
-import { fetchMediaBlob } from '@dinkster/client'
 import type { AssetBrowserItem, AssetSourceAdapter } from './types.js'
-import { committableAssetRef, isBrowserPreviewable, isCompatible } from './helpers.js'
-import { isModel3dMime } from '../model3d-mime.js'
-import { activeProjectId } from '../projects.js'
+import { committableAssetRef, isCompatible } from './helpers.js'
 
 const EXTENSION_KINDS: Readonly<Record<string, string>> = {
   png: 'image', jpg: 'image', jpeg: 'image', webp: 'image', gif: 'image', bmp: 'image',
@@ -41,8 +38,7 @@ export function assetKindOf(item: Pick<AssetBrowserItem, 'kind' | 'name'>): stri
 }
 
 /** One asset row (or folder row) in the common display vocabulary. */
-export function assetEntryOf(item: AssetBrowserItem, assetUrl?: (digest: string) => string): CollectionEntry {
-  const project = activeProjectId()
+export function assetEntryOf(item: AssetBrowserItem): CollectionEntry {
   if (item.folder === true) {
     return {
       id: item.id,
@@ -58,45 +54,6 @@ export function assetEntryOf(item: AssetBrowserItem, assetUrl?: (digest: string)
     title: item.name,
     badges: [...(item.size !== undefined ? [formatByteSize(item.size)] : []), ...(item.availability === 'missing' ? [t('assets.badge.missing')] : [])],
     ...(item.details !== undefined ? { details: item.details } : {}),
-    // Conservative preview policy: digest bytes render as a thumbnail only
-    // for browser-previewable media entries; everything else stays
-    // text-first (initials), never a broken-image box. GLB and splat PLY
-    // entries have no direct pixels, so they get a lazy poster render
-    // instead of a URL.
-    ...(assetUrl !== undefined && item.digest !== undefined && isBrowserPreviewable(item)
-      ? { thumbKey: JSON.stringify([project, assetUrl(item.digest), item.mediaType]), thumbRender: async (signal?: AbortSignal) => {
-          const { blob } = await fetchMediaBlob(assetUrl(item.digest!), {
-            cache: 'no-store',
-            ...(signal === undefined ? {} : { signal }),
-            mediaType: item.mediaType!,
-            errorMessage: (status) => `Asset preview request failed (${status})`,
-          })
-          if (signal?.aborted || activeProjectId() !== project) throw new Error('Asset preview changed during load')
-          const url = URL.createObjectURL(blob)
-          signal?.addEventListener('abort', () => URL.revokeObjectURL(url), { once: true })
-          return url
-        } }
-      : assetUrl !== undefined && item.digest !== undefined && (item.availability === undefined || item.availability === 'available') && isModel3dMime(item.mediaType)
-        ? {
-            thumbKey: JSON.stringify([project, assetUrl(item.digest), item.mediaType]),
-            thumbRender: async (signal?: AbortSignal) => {
-              signal?.throwIfAborted()
-              const viewer = await import('../model3d-viewer.js')
-              signal?.throwIfAborted()
-              const { blob } = await fetchMediaBlob(assetUrl(item.digest!), {
-                cache: 'no-store',
-                ...(signal === undefined ? {} : { signal }),
-                mediaType: item.mediaType!,
-                errorMessage: (status) => `Asset preview request failed (${status})`,
-              })
-              const url = URL.createObjectURL(blob)
-              try {
-                if (signal?.aborted || activeProjectId() !== project) throw new Error('Asset preview changed during load')
-                return await viewer.renderModel3dPosterUrl(url, item.mediaType!)
-              } finally { URL.revokeObjectURL(url) }
-            },
-          }
-        : {}),
     ref: item,
   }
 }
@@ -139,7 +96,7 @@ export function assetEntryPickable(accept: readonly string[], kind?: string): (e
  */
 export function assetCollectionSource(
   adapter: AssetSourceAdapter,
-  opts: { readonly assetUrl?: (digest: string) => string; readonly fixedKind?: string; readonly accept?: readonly string[] } = {},
+  opts: { readonly fixedKind?: string; readonly accept?: readonly string[] } = {},
 ): CollectionSource {
   const seenKinds = new Set<string>()
   return {
@@ -188,8 +145,8 @@ export function assetCollectionSource(
       }
       return {
         items: [
-          ...(page.folders ?? nav.folders).map((f) => assetEntryOf(f, opts.assetUrl)),
-          ...page.items.map((i) => assetEntryOf(i, opts.assetUrl)),
+          ...(page.folders ?? nav.folders).map((f) => assetEntryOf(f)),
+          ...page.items.map((i) => assetEntryOf(i)),
         ],
         ...(page.cursor !== undefined ? { cursor: page.cursor } : {}),
         ...(page.total !== undefined ? { total: page.total } : {}),

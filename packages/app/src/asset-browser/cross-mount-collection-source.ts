@@ -62,7 +62,6 @@ const decodeCursor = (cursor: string, signature: string): CrossMountCursor => {
 export function allAssetsCollectionSource(
   adapters: readonly AssetSourceAdapter[],
   unavailable: readonly Pick<MountDescriptor, 'id' | 'state'>[] = [],
-  assetUrl?: (digest: string) => string,
   options: {
     readonly id?: string
     readonly label?: string
@@ -72,7 +71,6 @@ export function allAssetsCollectionSource(
   } = {},
 ): CollectionSource {
   const sources = adapters.map((adapter) => assetCollectionSource(adapter, {
-      ...(assetUrl ? { assetUrl } : {}),
       ...(options.fixedKind ? { fixedKind: options.fixedKind } : {}),
     }))
   let generation = 0
@@ -159,7 +157,7 @@ export function allAssetsCollectionSource(
           { label: t('assets.fact.location'), text: t('assets.fact.sourceLocation', { source: item.source.label, path: item.virtualPath ?? '' }) },
         ]
         const details = [...new Map(facts.map((fact) => [JSON.stringify(fact), fact])).values()]
-        const merged = assetEntryOf({ ...chosen, id: `all-assets:${item.digest}`, details }, assetUrl)
+        const merged = assetEntryOf({ ...chosen, id: `all-assets:${item.digest}`, details })
         assetGroups.set(item.digest, merged)
         grouped.set(merged.id, merged)
       }

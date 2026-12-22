@@ -105,9 +105,10 @@ import { Load3dSpace } from "./InNodeLoad3dSpace.js"
 import { ImageCompareSpace } from "./InNodeImageCompareSpace.js"
 import { TemporaryWireViewer, type TemporaryWireTarget } from "./TemporaryWireViewer.js"
 import { videoFramesEdit } from "./video-frames.js"
-import { openVideoFramesPicture, VideoFramesSpace } from "./InNodeVideoFrames.js"
+import { createFramesPicture, VideoFramesSpace } from "./InNodeVideoFrames.js"
 import { createImageCompareFrames, type CompareFrame } from "./image-compare-frames.js"
 import { inputImage } from "./input-image.js"
+import { assetView, captureValue, createModelIdentity, useAsset } from "./asset-view.js"
 import { CropSpace, TrimSpace, type MediaPictureSource } from "./InNodeMediaSpaces.js"
 import { ShapeSpace } from "./InNodeShapeSpace.js"
 import { RegionsSpace } from "./InNodeRegionsSpace.js"
@@ -1954,7 +1955,10 @@ export function CanvasHost(props: {
   });
   const previewLoader = createPreviewLoader({
     inputImage: (digest) => inputImage(props.app, activeTab(), digest),
-    inputVideoTransport: () => previewConnection()?.assetTransport,
+    inputVideoTransport: digest => {
+      const connection = previewConnection();
+      return connection && assetView(connection, digest)?.transport;
+    },
     executionConnection: (ref) => props.app.executionConnection(ref),
     assetUrlForExecution: (ref, digest) =>
       props.app.assetUrlForExecution(ref, digest),
@@ -1965,7 +1969,7 @@ export function CanvasHost(props: {
       if (tab === undefined) return undefined;
       const backend = props.app.backendForTab(tab);
       return backend.protocol === "dinkster"
-        ? backend.connection.assetUrl(digest)
+        ? assetView(backend.connection, digest)?.url
         : undefined;
     },
     inputVideoAvailable: async (digest, signal) => {
@@ -2012,8 +2016,10 @@ export function CanvasHost(props: {
   });
   createEffect(() => {
     const connection = previewConnection();
-    if (connection !== undefined)
+    if (connection !== undefined) {
       onCleanup(watchInputPreviewAvailability(previewLoader, connection));
+      onCleanup(connection.assetAuthority.revision.subscribe(() => refreshPreviews()));
+    }
   });
 
   // GPU image estimates for schema-declared glsl mirrors: one lazy WebGL2
@@ -15260,8 +15266,8 @@ export function CanvasHost(props: {
                 fetchBytes:
                   native === undefined
                     ? undefined
-                    : (clip, signal) =>
-                        native.fetchAssetBytes(clip.digest, signal),
+                    : async (clip, signal) =>
+                        assetView(native, clip.digest)?.bytes(signal),
                 commit: at.commit,
               },
             );
@@ -15464,8 +15470,8 @@ export function CanvasHost(props: {
               fetchBytes:
                 native === undefined
                   ? undefined
-                  : (frame: AssetRef, signal: AbortSignal) =>
-                      native.fetchAssetBytes(frame.digest, signal),
+                  : async (frame: AssetRef, signal: AbortSignal) =>
+                      assetView(native, frame.digest)?.bytes(signal),
               size: () => ({
                 width: dimension("width"),
                 height: dimension("height"),
@@ -15473,6 +15479,13 @@ export function CanvasHost(props: {
               commit: (value: Json) => at.commit(value),
             };
           };
+          const capture = (stop?: () => void) => {
+            const at = valueTarget();
+            if (!at) return;
+            const backend = props.app.backendForTab(at.tab);
+            return captureValue(backend.protocol === "dinkster" ? backend.connection : undefined, item()?.value, stop);
+          };
+          const model = createModelIdentity();
           const load3d = () => {
             backendsTick();
             const at = valueTarget();
@@ -15494,7 +15507,7 @@ export function CanvasHost(props: {
                   : parts.reads[part];
             executions();
             // The model is read again when its file changes, or when a wire's run brings another one.
-            const sourceKey = JSON.stringify([
+            const sourceKey = model.key(native, [
               backend.id,
               ["model_file", "model_3d"].map((part) => {
                 const at = row(part);
@@ -15517,6 +15530,7 @@ export function CanvasHost(props: {
                     props.app,
                     at.tab,
                     {
+                      observe: model.observe(),
                       graphId: at.target.graphId,
                       instancePath: at.target.instancePath,
                       nodeId: at.target.nodeId,
@@ -15539,15 +15553,10 @@ export function CanvasHost(props: {
               },
             };
           };
-          const [framesPicture, setFramesPicture] =
-            createSolidSignal<
-              Awaited<ReturnType<typeof openVideoFramesPicture>>
-            >();
-          createEffect(() => {
+          const framesPicture = createFramesPicture(props.app, () => {
             docTick();
             executions();
             const at = valueTarget();
-            setFramesPicture(undefined);
             if (
               !at ||
               at.current.row.viewId !== "core.videoFrames" ||
@@ -15595,26 +15604,8 @@ export function CanvasHost(props: {
               choice: (id) => node?.dynamic?.[id]?.selected,
             });
             if (!edit) return;
-            const controller = new AbortController();
-            onCleanup(() => controller.abort());
-            void openVideoFramesPicture(
-              props.app,
-              at.tab,
-              {
-                graphId: at.target.graphId,
-                instancePath: at.target.instancePath,
-                nodeId: at.target.nodeId,
-                parts,
-                edit,
-              },
-              controller.signal,
-            )
-              .then((picture) => {
-                if (!controller.signal.aborted) setFramesPicture(picture);
-              })
-              .catch(() => {
-                /* Unknown or expired sources leave the picture unavailable. */
-              });
+            const address = { graphId: at.target.graphId, instancePath: at.target.instancePath, nodeId: at.target.nodeId, parts, edit };
+            return { tab: at.tab, address };
           });
           const compare = () => {
             const at = valueTarget();
@@ -15920,10 +15911,11 @@ export function CanvasHost(props: {
               { ...at.target, inputId },
             );
             const owner = pictureOwner()!;
+            const file = source && useAsset(backend.connection, source.asset.digest);
             const principal = backend.connection.principalGeneration.get();
             const project = activeProjectId();
             const thumbnailSource = (content: string) => JSON.stringify([
-              owner, backend.id, principal, project, content,
+              owner, backend.id, principal, project, file?.key, content,
             ]);
             const runtime = !source
               ? props.app.executionForTab(at.tab)
@@ -15933,7 +15925,7 @@ export function CanvasHost(props: {
               backend.id,
               principal,
               project,
-              source,
+              source && [file?.key, source.rendition, source.edits],
               runtime?.key,
               runtime?.status,
               runtime ? at.tab.store.revision : undefined,
@@ -15965,8 +15957,9 @@ export function CanvasHost(props: {
                 });
               return;
             }
+            if (!file) return;
             void backend.fileFacts.ensure(source.asset.digest).then(() => {
-              if (request !== pictureRequest) return;
+              if (request !== pictureRequest || !file.current()) return;
               const facts = backend.fileFacts.read(source.asset.digest);
               if (!facts?.width || !facts.height) return;
               const media = applyMediaEdits(
@@ -15987,7 +15980,7 @@ export function CanvasHost(props: {
                 media.frames !== undefined && media.fps
                   ? media.frames.length / media.fps
                   : facts.duration;
-              const url = backend.connection.assetUrl(source.asset.digest);
+              const url = file.url;
               const renditionUrl = editedMediaUrl(url, media);
               const picture: MediaPictureSource & { owner: string } = {
                 owner,
@@ -16482,7 +16475,7 @@ export function CanvasHost(props: {
                         {(controller) => (
                           <AudioRecordSpace
                             controller={controller()}
-                            value={item()?.value}
+                            value={capture(() => controller().stopPlaying())}
                             wired={item()?.wired === true}
                             readOnly={readOnly()}
                           />
@@ -16491,7 +16484,7 @@ export function CanvasHost(props: {
                       <Show when={webcam()}>
                         {(ports) => (
                           <WebcamSpace
-                            value={item()?.value}
+                            value={capture()}
                             ports={ports()}
                             measured={(height) => {
                               const current = item();

@@ -29,6 +29,7 @@ import {
 } from "./credentials.js";
 import { requestWithDeadline } from "./request-deadline.js";
 import { PendingReads } from "./pending-reads.js";
+import { AssetAuthority } from "./asset-authority.js";
 import { engineApi, type EngineApi } from "./routes/index.js";
 import { AssetsRoutes, assetUrl } from "./routes/assets.js";
 import { routeFailure, routeLabel } from "./http-endpoint.js";
@@ -418,6 +419,7 @@ export class DinksterConnection {
   private readonly fetchFn: FetchLike;
   /** Declared engine routes, one client per area. */
   readonly api: EngineApi;
+  readonly assetAuthority: AssetAuthority;
   private readonly browserUploadProgress: boolean;
   private readonly registryFetchFn: FetchLike;
   private readonly registryStaticUrl: () => string;
@@ -562,6 +564,7 @@ export class DinksterConnection {
       () => this.secretChanges.update((revision) => revision + 1),
       () => this.modelsContext(),
     );
+    this.assetAuthority = new AssetAuthority(this.api.assets);
     this.localUpload = new LocalUploadCapabilityController(
       this.baseUrl,
       this.fetchFn,
@@ -607,7 +610,8 @@ export class DinksterConnection {
     this.status = this.socket.status;
     this.status.subscribe((status) => {
       this.valuesClient = undefined;
-      this.invalidateMountSettings();
+      this.assetAuthority.suspend();
+      this.invalidateMountSettings("abort", status === "connected");
       if (status === "connected") {
         this.localUpload.onConnected();
       }
@@ -716,7 +720,8 @@ export class DinksterConnection {
   }
 
   /** Folder events can refresh after settlement; asset permissions must be checked anew. */
-  invalidateMountSettings(pending: "abort" | "refresh" = "abort"): void {
+  invalidateMountSettings(pending: "abort" | "refresh" = "abort", recheck = true): void {
+    if (recheck) this.assetAuthority.refresh();
     this.retireAssetReads();
     this.folderReadRevision++;
     if (pending === "abort") {
@@ -790,7 +795,11 @@ export class DinksterConnection {
     ) {
       if (raw.type === "mounts_changed") {
         const progressOnly = raw["progressOnly"] === true;
-        if (!progressOnly) this.invalidateMountSettings("refresh");
+        if (!progressOnly) {
+          const catalogOnly = raw["catalogOnly"] === true;
+          this.invalidateMountSettings("refresh", !catalogOnly);
+          if (catalogOnly) this.assetAuthority.refresh(true);
+        }
         for (const listener of [...this.mountListeners]) listener(progressOnly);
       } else {
         const kinds = raw["kinds"];
@@ -803,7 +812,7 @@ export class DinksterConnection {
         if (classifyLibraryChange(checked) === "authority") {
           this.invalidateMountSettings();
           for (const listener of [...this.mountListeners]) listener(false);
-        }
+        } else this.assetAuthority.refresh(true);
         for (const listener of [...this.libraryListeners]) listener(checked);
       }
       return;
@@ -2622,10 +2631,14 @@ export class DinksterConnection {
 
   /** Fetch asset bytes as text; undefined when not held (or no library). */
   async fetchAssetText(digest: string): Promise<string | undefined> {
-    const res = await this.api.assets.bytes(digest);
+    const signal = this.assetAuthority.observe(digest).get()?.controller.signal;
+    if (!signal || signal.aborted) return undefined;
+    const res = await this.api.assets.bytes(digest, { signal });
     if (res.status === 404 || res.status === 410) return undefined;
     if (!res.ok) throw await requestFailure(res);
-    return res.text();
+    const text = await res.text();
+    signal.throwIfAborted();
+    return text;
   }
 
   /** Probe the selected asset without caching or losing the caller's cancellation. */
@@ -3697,6 +3710,7 @@ export class DinksterConnection {
       this.lastMountSettingsEtag = undefined;
       this.lastMountLocationsEtag = undefined;
       this.lastModelSettingsEtag = undefined;
+      this.assetAuthority.reset();
       this.invalidateMountSettings();
       this.principalChanges.update((value) => value + 1);
       this.socket.disconnect();
@@ -3913,6 +3927,7 @@ export class DinksterConnection {
   }
 
   disconnect(): void {
+    this.assetAuthority.reset();
     // A host can issue HTTP reads without ever opening the event stream.
     if (this.status.get() === "disconnected") this.retireAssetReads();
     this.valuesClient = undefined;

@@ -3,11 +3,15 @@
 import { createSignal } from 'solid-js'
 import { render } from 'solid-js/web'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { DinksterConnection, RequestFailure } from '@dinkster/client'
+import { DinksterConnection, RequestFailure, fetchMediaBlob, type FetchLike } from '@dinkster/client'
+import type { AssetView } from '../src/asset-view.js'
+import { assetAccess } from './fixtures/asset-access.js'
+import { assetView } from '../src/asset-content.js'
 import { asConnectionId, createSignal as createCoreSignal, setLocale } from '@dinkster/core'
 import { AssetsBody } from '../src/AssetsBody.js'
 import { AssetEntrySelection } from '../src/asset-browser/rail.js'
 import { AssetCard, AssetRow } from '../src/asset-browser/asset-tiles.js'
+import { AssetImage } from '../src/asset-browser/asset-picture.js'
 import { AssetPlaceMenu, AssetViewSwitch, assetSort, setAssetSort } from '../src/asset-browser/control-bar.js'
 import { assetEntryOf } from '../src/asset-browser/collection-adapter.js'
 import { ASSET_DRAG_TYPE, readAssetDrag } from '../src/asset-browser/drag.js'
@@ -39,6 +43,10 @@ afterEach(() => {
 
 const stubConnection = <T extends object>(members: T): DinksterConnection => ({
   id: 'native',
+  assetAuthority: assetAccess().assetAuthority,
+  fetchAssetBlob(this: DinksterConnection, digest: string, signal: AbortSignal) {
+    return fetchMediaBlob(assetView(this, digest)!.url, { signal }).then(result => result.blob)
+  },
   uploadLimits: createCoreSignal(undefined),
   status: createCoreSignal('connected'),
   principalGeneration: { get: () => 0, subscribe: () => () => undefined },
@@ -46,6 +54,7 @@ const stubConnection = <T extends object>(members: T): DinksterConnection => ({
   onEvent: () => () => undefined,
   onMountsChanged: () => () => undefined,
   onLibraryChanged: () => () => undefined,
+  assetUrl: (digest: string) => `/assets/${digest}`,
   fetchAssetBytes: async () => new Uint8Array([1, 7, 3]).buffer,
   fetchAssetLocationDetails: async () => [],
   fetchMountSettings: async () => ({
@@ -93,6 +102,7 @@ describe('Assets dock body', () => {
           : path === '/api/mounts/locations' ? { locations: [] }
           : path === '/api/models/settings' ? { locations: [], settings: { version: 1, locations: [], downloadLocation: null }, revision: '1', project: 'default', changesAllowed: false, restartRequired: false, pendingRemovals: [] }
           : path === '/api/assets/availability' ? { assets: [] }
+          : path === '/api/assets/access' ? { assets: [{ digest, status: 'available' }] }
           : { principalId: 'local', local: true, grants: { local: ['assets:write'] }, sessionId: null }
         return new Response(JSON.stringify(payload))
       },
@@ -394,10 +404,10 @@ describe('Assets dock body', () => {
   it('shows the size in pixels under each picture and the age on a row', async () => {
     vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:preview')
     vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined)
-    const sizes: Record<string, string> = { '/image/a/thumbnail': '1024x256', '/image/b/thumbnail': '320x800' }
+    const sizes: Record<string, string> = { '/api/assets/blake3%3Aa/thumbnail': '1024x256', '/api/assets/blake3%3Ab/thumbnail': '320x800' }
     vi.stubGlobal('fetch', async (url: string) => new Response(new Uint8Array([1]), { headers: { 'content-type': 'image/webp', 'X-Dinkster-Source-Size': sizes[url]! } }))
     const connection = stubConnection({
-      assetUrl: (digest: string) => `/image/${digest.slice('blake3:'.length)}`,
+      assetUrl: (digest: string) => `/api/assets/${encodeURIComponent(digest)}`,
       listMounts: async () => [{ id: 'input', mode: 'read', state: 'ready' }],
       listMountEntries: async () => ({ entries: [
         { virtualPath: 'mounts/input/landscape/picture.png', name: 'picture.png', digest: 'blake3:a', size: 7, mediaType: 'image/png', modifiedAt: 1700000000 },
@@ -551,7 +561,7 @@ describe('Assets dock body', () => {
       vi.stubGlobal('fetch', fetchAsset)
       const connection = stubConnection({
         // Each scenario is its own engine, so none reuses another's cached card picture.
-        assetUrl: (digest: string) => `http://${scenario}.test/api/assets/${digest}`,
+        assetUrl: (digest: string) => `http://${scenario}.test/api/assets/${encodeURIComponent(digest)}`,
         listMounts: async () => [{ id: 'input', mode: 'read', state: 'ready' }],
         listMountEntries: async () => ({ entries: [{ virtualPath: 'mounts/input/a.png', name: 'a.png', digest, size: 3, mediaType: 'image/png', kind: 'media/image' }] }),
       })
@@ -838,7 +848,7 @@ describe('Shared asset selection', () => {
     const [entry, setEntry] = createSignal(item('first.safetensors'))
     const changed = vi.fn()
     const root = document.createElement('div'); document.body.append(root)
-    const dispose = render(() => <AssetEntrySelection entry={entry()} adapters={[]} backendId="native" connection={connection()} visibilityConnection={connection()} backendUrl="" onVisibilityChanged={changed} />, root)
+    const dispose = render(() => <AssetEntrySelection entry={entry()} adapters={[]} backendId="native" connection={connection() as unknown as DinksterConnection} visibilityConnection={connection()} backendUrl="" onVisibilityChanged={changed} />, root)
     try {
       const button = () => [...root.querySelectorAll<HTMLButtonElement>('[data-testid="model-visibility-action"] button')].find((row) => row.textContent === 'Hide in this project')!
       button().click()
@@ -903,45 +913,57 @@ describe('Shared asset selection', () => {
 })
 
 describe('Options of the shared card, row and control bar', () => {
+  let nextPreview = 0
+  const access = (url: string, authority = new AbortController(), transport?: FetchLike): AssetView => ({
+    key: `preview:${nextPreview++}:${url}`, url, transport, signal: authority.signal,
+    current: () => !authority.signal.aborted,
+    blob: async (signal) => (await fetchMediaBlob(url, { signal, fetchFn: transport })).blob,
+    bytes: async () => new ArrayBuffer(0),
+  })
   const picture = (name: string, kind: string, size: number, modifiedAt = 1700000000) => assetEntryOf({ id: name, name, kind, size, modifiedAt, digest: `blake3:${'b'.repeat(64)}`,
     virtualPath: `mounts/output/${name}`, rawRef: { digest: `blake3:${'b'.repeat(64)}`, virtualPath: `mounts/output/${name}` }, source: { id: 'mount:output', label: 'output' } })
 
-  it('shares content previews across file aliases and retires them when principal authority or connection changes', async () => {
+  it('keeps shared pixels through aliases and catalog changes, drops revoked access, and rejects late results', async () => {
     vi.useFakeTimers()
-    let permitted = true
-    const fetch = vi.fn(async () => permitted
-      ? new Response(new Uint8Array([1]), { headers: { 'content-type': 'image/png' } })
-      : new Response('', { status: 403 }))
-    vi.stubGlobal('fetch', fetch)
+    let finish!: (response: Response) => void
+    const fetch = vi.fn(async () => new Response(new Uint8Array([1]), { headers: { 'content-type': 'image/png' } }))
+    vi.stubGlobal('fetch', () => { throw new Error('Asset transport was bypassed') })
     vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:authorized')
-    const principal = createCoreSignal(0)
-    const [authority, setAuthority] = createSignal(principal)
-    const entry = picture('protected.png', 'media/image', 10)
+    const authority = new AbortController()
+    const initial = access('/protected', authority, fetch)
+    const [view, setView] = createSignal<AssetView | undefined>(initial)
+    const [entry, setEntry] = createSignal(picture('protected.png', 'media/image', 10))
     const alias = picture('copy.png', 'media/image', 10, 1700000001)
     const root = document.createElement('div'); document.body.append(root)
     const dispose = render(() => <>
-      <AssetCard entry={entry} assetUrl={() => '/protected'} principal={authority()} />
-      <AssetRow entry={alias} assetUrl={() => '/protected'} principal={authority()} />
+      <AssetCard entry={entry()} assetAccess={view} />
+      <AssetRow entry={alias} assetAccess={view} />
+      <AssetImage entry={entry()} assetAccess={view} place="preview" alt="Selected" loading="eager" fallback={<span>Denied</span>} />
     </>, root)
     try {
       await vi.advanceTimersByTimeAsync(0)
-      expect(fetch).toHaveBeenCalledTimes(1)
-      expect(root.querySelectorAll('.asset-picture img')).toHaveLength(2)
-      permitted = false
-      principal.set(1)
-      expect(root.querySelectorAll('.asset-picture img')).toHaveLength(0)
+      expect(fetch).toHaveBeenCalledTimes(2)
+      expect(root.querySelectorAll('img')).toHaveLength(3)
+      const image = root.querySelector('.asset-picture img')
+      setEntry(assetEntryOf({ ...(alias.ref as object), id: 'renamed', name: 'renamed.png', size: 999, availability: 'missing' } as Parameters<typeof assetEntryOf>[0]))
+      setView({ ...initial })
       await vi.advanceTimersByTimeAsync(0)
       expect(fetch).toHaveBeenCalledTimes(2)
-      permitted = true
-      principal.set(2)
-      await vi.advanceTimersByTimeAsync(0)
-      expect(fetch).toHaveBeenCalledTimes(3)
-      expect(root.querySelectorAll('.asset-picture img')).toHaveLength(2)
-      permitted = false
-      setAuthority(createCoreSignal(0))
+      expect(root.querySelector('.asset-picture img')).toBe(image)
+      authority.abort()
+      expect(root.querySelectorAll('img')).toHaveLength(0)
+      setView(undefined)
+      expect(root.querySelectorAll('.asset-picture img')).toHaveLength(0)
+      const delayed = new Promise<Response>((resolve) => { finish = resolve })
+      fetch.mockImplementationOnce(() => delayed).mockImplementationOnce(() => delayed)
+      const replacement = new AbortController()
+      setView(access('/new-principal', replacement, fetch))
+      replacement.abort()
+      setView(undefined)
+      finish(new Response(new Uint8Array([2])))
       await vi.advanceTimersByTimeAsync(0)
       expect(fetch).toHaveBeenCalledTimes(4)
-      expect(root.querySelectorAll('.asset-picture img')).toHaveLength(0)
+      expect(root.querySelectorAll('img')).toHaveLength(0)
     } finally { dispose() }
   })
 
@@ -957,12 +979,13 @@ describe('Options of the shared card, row and control bar', () => {
     })
     vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:recovered')
     const entry = picture('retry.png', 'media/image', 10)
+    const transient = access('/transient'), valid = access('/valid'), missing = access('/missing')
     const root = document.createElement('div'); document.body.append(root)
     const dispose = render(() => <>
-      <AssetCard entry={entry} assetUrl={() => '/transient'} />
-      <AssetRow entry={entry} assetUrl={() => '/transient'} />
-      <AssetCard entry={entry} assetUrl={() => '/valid'} />
-      <AssetCard entry={entry} assetUrl={() => '/missing'} />
+      <AssetCard entry={entry} assetAccess={() => transient} />
+      <AssetRow entry={entry} assetAccess={() => transient} />
+      <AssetCard entry={entry} assetAccess={() => valid} />
+      <AssetCard entry={entry} assetAccess={() => missing} />
     </>, root)
     const count = (name: string) => requests.filter((url) => url.includes(name)).length
     let disposed = false
@@ -988,8 +1011,9 @@ describe('Options of the shared card, row and control bar', () => {
     vi.stubGlobal('fetch', () => new Promise<Response>((resolve) => { finish = resolve }))
     vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:thumbnail-return')
     const entry = picture('return.png', 'media/image', 10)
+    const view = access('/thumbnail-return')
     const root = document.createElement('div'); document.body.append(root)
-    const mount = () => render(() => <AssetCard entry={entry} assetUrl={() => '/thumbnail-return'} />, root)
+    const mount = () => render(() => <AssetCard entry={entry} assetAccess={() => view} />, root)
     let dispose = mount()
     try {
       expect(root.querySelector('.asset-picture svg')).toBeNull()
@@ -1011,8 +1035,8 @@ describe('Options of the shared card, row and control bar', () => {
     const root = document.createElement('div'); document.body.append(root)
     const entry = picture('board.bin', 'application/octet-stream', 2048)
     const dispose = render(() => <>
-      <AssetRow entry={entry} assetUrl={(digest) => `/api/assets/${digest}`} picture={<span data-testid="item-icon">W</span>} facts="Modified today, 9:59 AM" />
-      <AssetRow entry={entry} assetUrl={(digest) => `/api/assets/${digest}`} />
+      <AssetRow entry={entry} picture={<span data-testid="item-icon">W</span>} facts="Modified today, 9:59 AM" />
+      <AssetRow entry={entry} />
     </>, root)
     try {
       const [given, plain] = [...root.querySelectorAll('.asset-row')]
@@ -1027,8 +1051,8 @@ describe('Options of the shared card, row and control bar', () => {
     const root = document.createElement('div'); document.body.append(root)
     const entry = picture('portrait.png', 'media/image', 10)
     const dispose = render(() => <>
-      <AssetCard entry={entry} assetUrl={() => ''} picked pictureOnly />
-      <AssetCard entry={entry} assetUrl={() => ''} picked />
+      <AssetCard entry={entry} picked pictureOnly />
+      <AssetCard entry={entry} picked />
     </>, root)
     try {
       const [bare, full] = [...root.querySelectorAll('.asset-card')]

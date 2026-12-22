@@ -8,13 +8,14 @@ import File from 'lucide-solid/icons/file'
 import Film from 'lucide-solid/icons/film'
 import Folder from 'lucide-solid/icons/folder'
 import ImageIcon from 'lucide-solid/icons/image'
-import { CollectionImage } from '../CollectionImage.js'
 import { FileName } from '../FileName.js'
 import { FolderPath } from '../FolderPath.js'
 import { formatCollectionDate } from '../collections.js'
 import { Icon } from '../Icon.js'
 import { assetEntryKindOf, assetItemOf } from './collection-adapter.js'
 import { logicalModelPickDetailOf } from './logical-model-collection-source.js'
+import { AssetImage } from './asset-picture.js'
+import type { AssetView } from '../asset-view.js'
 
 /** A file's age in words: "12 min. ago", "yesterday", or its date. */
 export function assetAgeLabel(value: number): string {
@@ -33,11 +34,11 @@ export function AssetModifiedTime(props: { readonly value: number }) {
     data-tooltip-label={formatCollectionDate(props.value * 1000)} data-tooltip-visible-label>{assetAgeLabel(props.value)}</time>
 }
 
-export function AssetEntryContent(props: { readonly entry: CollectionEntry; readonly folder?: string | undefined }) {
+export function AssetEntryContent(props: { readonly entry: CollectionEntry; readonly folder?: string | undefined; readonly assetAccess: (digest: string) => AssetView | undefined }) {
   const [dimensions, setDimensions] = createSignal<string>()
   const image = () => assetEntryKindOf(props.entry) === 'image' || assetEntryKindOf(props.entry)?.startsWith('media/image') === true
   return <>
-    <CollectionImage entry={props.entry} class="collection-thumb" alt="" fallback={<AssetEntryFallback entry={props.entry} />}
+    <AssetImage entry={props.entry} assetAccess={(digest) => props.assetAccess(digest)} place="collection" alt="" fallback={<AssetEntryFallback entry={props.entry} />}
       onError={() => setDimensions(undefined)} onLoad={(event) => {
         const image = event.currentTarget
         if (image.naturalWidth > 0 && image.naturalHeight > 0) setDimensions(`${image.naturalWidth} ${DIMENSION_SEPARATOR} ${image.naturalHeight}`)

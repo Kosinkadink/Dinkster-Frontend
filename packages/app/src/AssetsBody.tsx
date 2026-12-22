@@ -17,6 +17,7 @@ import Funnel from 'lucide-solid/icons/funnel'
 import type { LucideIcon } from 'lucide-solid'
 import { CollectionPanel, type CollectionPanelState } from './CollectionPanel.js'
 import { assetCollectionSource, assetItemOf } from './asset-browser/collection-adapter.js'
+import { useAsset } from './asset-view.js'
 import { mountAssetSource } from './asset-browser/mountAssetSource.js'
 import { ASSET_FAMILY_ICONS, AssetCard, AssetRow } from './asset-browser/asset-tiles.js'
 import { AssetFolderRows, AssetOptionsMenu, AssetPlaceMenu, AssetViewSwitch, assetPlaceLabel, assetSort, setAssetSort } from './asset-browser/control-bar.js'
@@ -224,7 +225,7 @@ export function AssetsBody(props: {
   createEffect(() => { if (props.modelsFocus !== undefined) setKindId('models') })
   createEffect(() => { if (props.assetFocus) { setKindId('all'); setRecursive(true) } })
   const placeLabel = (id: string) => assetPlaceLabel(id, message, mounts().find((mount) => mount.id === id)?.name)
-  const assetUrl = (digest: string) => props.connection.assetUrl(digest)
+  const assetAccess = (digest: string) => useAsset(props.connection, digest)
 
   // Scan progress changes the status display, not the collection's source.
   const places = createMemo(() => mounts().map((mount) => ({ id: mount.id, label: placeLabel(mount.id) })), undefined, {
@@ -248,7 +249,7 @@ export function AssetsBody(props: {
   const sources = createMemo((): readonly CollectionSource[] => {
     const owner = props.baseUrl ?? ''
     return adapters().map((adapter) => {
-      const source = assetCollectionSource(adapter, { assetUrl })
+      const source = assetCollectionSource(adapter)
       return {
         ...source,
         get ready() { return discoveryGate },
@@ -365,8 +366,8 @@ export function AssetsBody(props: {
         renderState={(state) => (loading() && state.kind !== 'loading') || (discoveryError() && mounts().length === 0)
           ? <></> : assetState(state, message, widenSearch(), widerLabel())}
         entryContent={(entry, selected, scope) => <Show when={scope.mode() === 'grid'}
-          fallback={<AssetRow entry={entry()} assetUrl={assetUrl} principal={props.connection.principalGeneration} />}>
-          <AssetCard entry={entry()} assetUrl={assetUrl} principal={props.connection.principalGeneration} picked={selected() ? true : undefined} />
+          fallback={<AssetRow entry={entry()} assetAccess={assetAccess} />}>
+          <AssetCard entry={entry()} assetAccess={assetAccess} picked={selected() ? true : undefined} />
         </Show>}
         detailRail={(entry) => <Show when={entry() !== undefined}><AssetSelectionArea>
           <AssetEntrySelection entry={entry()} adapters={adapters()}

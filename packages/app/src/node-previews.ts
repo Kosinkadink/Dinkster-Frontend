@@ -10,7 +10,7 @@
 
 import { canvasPaintTokens, type EditorSummary, type NodePreview, type NodePreviewAnimation } from '@dinkster/canvas'
 import type { DinksterConnection, DinksterValuesClient, ExecutionState, PreviewData, PreviewRing } from '@dinkster/client'
-import { imageScope } from './input-image.js'
+import { assetView, mediaOwner } from './asset-content.js'
 import { assetRenditionUrl, fetchMediaResponse, requestWithDeadline } from '@dinkster/client'
 import {
   parseListTypeId,
@@ -60,8 +60,8 @@ let nextFramePayloadId = 1
 const directMediaKey = (digest: string, mediaType: string, url: string): string =>
   `asset:${digest}:media:${mediaType}:url:${url}`
 
-const recordedMediaKey = (digest: string, mediaType: string, url: string, name: string): string =>
-  `recorded:${directMediaKey(digest, mediaType, url)}:name:${encodeURIComponent(name)}`
+const recordedMediaKey = (digest: string, mediaType: string, url: string): string =>
+  `recorded:${directMediaKey(digest, mediaType, url)}`
 
 const isUrlBackedSourceKey = (key: string): boolean =>
   key.startsWith('asset:') || key.startsWith('img:') || key.startsWith('recorded:')
@@ -158,7 +158,8 @@ export interface PreviewSource {
   readonly refusal?: string | undefined
   readonly cancellationKey?: string
   readonly current?: () => boolean
-  readonly inputAsset?: { readonly digest: string; readonly url: string; readonly scope?: string | undefined }
+  readonly authority?: AbortSignal | undefined
+  readonly inputAsset?: { readonly digest: string; readonly url: string; readonly scope?: string | undefined; readonly authority?: AbortSignal | undefined }
   load(signal?: AbortSignal): Promise<NodePreview>
 }
 
@@ -752,7 +753,7 @@ export function deriveNodePreviewSurface(args: {
   if (selectedAsset && !selectedAsset.edits?.length && decoded?.src &&
       (selectedAsset.mediaKind === 'image' || selectedAsset.mediaKind === 'video')) {
     const original = selectedAsset.mediaKind === 'video' && selectedAsset.mediaType === 'image/gif' ? source.inputAsset?.url : undefined
-    savingDownload = { src: original ?? decoded.src, name: selectedAsset.name, digest: selectedAsset.digest }
+    savingDownload = { src: original ?? decoded.src, name: selectedAsset.name, digest: selectedAsset.digest, authority: source.inputAsset?.authority }
   }
   const downloadedPreview = savingDownload === undefined ? animatedPreview : { ...animatedPreview, download: savingDownload }
   const preview = representedOutput || (selectedAsset?.edits?.length ?? 0) > 0
@@ -781,8 +782,8 @@ export function createPreviewLoader(deps: {
   executionConnection?: (ref: ExecutionState['ref']) => DinksterConnection | undefined
   /** Current editable tab's native asset URL; undefined on non-native tabs. */
   assetUrlForInput: (digest: string) => string | undefined
-  inputVideoTransport?: () => DinksterConnection['assetTransport']
-  inputImage?: (digest: string) => { scope: string; load(signal?: AbortSignal): Promise<Blob>; thumbnail?(signal: AbortSignal): Promise<Blob> } | undefined
+  inputVideoTransport?: (digest: string) => DinksterConnection['assetTransport']
+  inputImage?: (digest: string) => { scope: string; authority?: AbortSignal; load(signal?: AbortSignal): Promise<Blob>; thumbnail?(signal: AbortSignal): Promise<Blob> } | undefined
   /** Check local video presence before loading bytes; without a check, video inputs stay unavailable. */
   inputVideoAvailable?: (digest: string, signal?: AbortSignal) => Promise<boolean>
   inputFileFacts?: (digest: string) => Promise<ReturnType<NonNullable<ElaborateOptions['fileFacts']>>>
@@ -836,18 +837,21 @@ export function createPreviewLoader(deps: {
   const current = (source: PreviewSource) => !disposed && (source.inputAsset === undefined || currentInput(source.inputAsset)) &&
     source.current?.() !== false
 
-  const executionScope = (ref: ExecutionState['ref']) => {
+  const executionScope = (ref: ExecutionState['ref'], digests: readonly string[]) => {
     const owner = deps.executionConnection?.(ref)
-    const scope = owner ? `:${imageScope(owner)}` : ''
-    const current = () => !disposed && (!deps.executionConnection || (owner !== undefined &&
-      deps.executionConnection(ref) === owner && `:${imageScope(owner)}` === scope))
+    const principal = owner && mediaOwner(owner)
+    const views = owner ? digests.map(digest => assetView(owner, digest)) : []
+    const authority = views.length ? AbortSignal.any(views.map(view => view?.signal ?? AbortSignal.abort())) : owner?.assetAuthority.principalSignal
+    const scope = owner ? `:${principal}:${views.map(view => view?.key).join(':')}` : ''
+    const current = () => !disposed && !authority?.aborted && (!deps.executionConnection || (owner !== undefined &&
+      deps.executionConnection(ref) === owner && mediaOwner(owner) === principal))
     const download = async (digest: string, type: string, signal: AbortSignal) => {
       if (!current()) throw new DOMException('Obsolete download', 'AbortError')
       const blob = await recordedAssetBytes(ref, digest, signal)
       if (!current()) throw new DOMException('Obsolete download', 'AbortError')
       return new Blob([blob], { type })
     }
-    return { owner, scope, current, download }
+    return { owner, scope, current, download, authority }
   }
 
   const rememberFailedInput = (source: PreviewSource, retryable = false): void => {
@@ -918,7 +922,10 @@ export function createPreviewLoader(deps: {
     return !deferred.has(key)
   }
 
+  const subscriptions = new Map<string, () => void>()
   const evict = (key: string): void => {
+    subscriptions.get(key)?.()
+    subscriptions.delete(key)
     const old = cache.get(key)
     if (old === undefined) return
     cache.delete(key)
@@ -1102,7 +1109,8 @@ export function createPreviewLoader(deps: {
 
   const recordedAssetBytes = async (ref: ExecutionState['ref'], digest: string, signal?: AbortSignal): Promise<Blob> => {
     if (deps.executionConnection) {
-      const blob = await deps.executionConnection(ref)?.fetchAssetBlob(digest, signal)
+      const owner = deps.executionConnection(ref)
+      const blob = owner && await assetView(owner, digest)?.blob(signal)
       if (!blob) throw new Error('Recorded output unavailable')
       return blob
     }
@@ -1171,11 +1179,19 @@ export function createPreviewLoader(deps: {
     }
   }
 
-  const inventoryFor = (exec: ExecutionState, runtimeIds: readonly string[]): readonly ExecutedImage[] =>
-    executedImageInventory(exec, {
+  const inventoryFor = (exec: ExecutionState, runtimeIds: readonly string[]): readonly ExecutedImage[] => {
+    const owner = deps.executionConnection?.(exec.ref)
+    const images = executedImageInventory(exec, {
       runtimeIds,
       assetUrlForExecution: deps.assetUrlForExecution,
     })
+    if (!owner) return images
+    return images.flatMap(image => {
+      if (!image.digest) return [image]
+      const asset = assetView(owner, image.digest)
+      return asset ? [{ ...image, asset, key: `${image.key}:${asset.key}` }] : []
+    })
+  }
 
   return {
     inventoryFor,
@@ -1204,8 +1220,6 @@ export function createPreviewLoader(deps: {
       }
 
       const inventory = inventoryFor(exec, runtimeIds)
-      const recorded = executionScope(exec.ref)
-      const { owner, scope } = recorded
       const selectedIndex = Math.max(0, Math.min(Math.trunc(outputIndex), Math.max(0, inventory.length - 1)))
       const selected = inventory[selectedIndex]
       const imageName = selected === undefined
@@ -1214,7 +1228,7 @@ export function createPreviewLoader(deps: {
       const image = selected === undefined || imageName === undefined
         ? undefined
         : {
-            key: recordedMediaKey(selected.digest as string, selected.mediaType, selected.url, imageName),
+            key: recordedMediaKey(selected.digest as string, selected.mediaType, selected.url),
             runtimeId: selected.runtimeId,
             url: selected.url,
             name: imageName,
@@ -1254,6 +1268,8 @@ export function createPreviewLoader(deps: {
           typeof value === 'object' && value !== null && 'typeId' in value &&
           typeof value.typeId === 'string' && /(?:^|\.)audio$/i.test(value.typeId))
       if (artifact !== undefined && artifactKind !== undefined && !audioHasValue) {
+        const recorded = executionScope(exec.ref, associatedPreview ? [artifact.digest, associatedPreview.digest] : [artifact.digest])
+        const { owner, scope } = recorded
         const artifactUrl = deps.assetUrlForExecution(exec.ref, artifact.digest)
         const downloadName = safeDownloadName(
           artifact.name,
@@ -1263,12 +1279,14 @@ export function createPreviewLoader(deps: {
           : deps.assetUrlForExecution(exec.ref, associatedPreview.digest)
         const download = {
           src: artifactUrl, name: downloadName,
+          authority: recorded.authority,
           ...(artifactKind === 'image' || artifactKind === 'video' ? { digest: artifact.digest } : {}),
           load: (signal: AbortSignal) => recorded.download(artifact.digest, artifact.mediaType, signal),
         }
         artifactSource = {
           current: recorded.current,
-          key: recordedMediaKey(artifact.digest, artifact.mediaType, artifactUrl, downloadName) + scope +
+          authority: recorded.authority,
+          key: recordedMediaKey(artifact.digest, artifact.mediaType, artifactUrl) + scope +
             (associatedPreview === undefined ? '' : `:preview:${associatedPreview.digest}:${associatedPreview.mediaType}:${previewUrl}`),
           failureKey: `asset-url:${previewUrl ?? artifactUrl}${scope}`,
           runtimeId: artifact.nodeId,
@@ -1280,7 +1298,9 @@ export function createPreviewLoader(deps: {
               const file = artifacts[index]
               if (!file) return undefined
               const tile = file.preview?.mediaType.startsWith('image/') ? file.preview : file
-              return { key: tile.digest, runtimeId: file.nodeId, outputId: 'saved file', descriptorIndex: index,
+              const asset = owner && assetView(owner, tile.digest)
+              if (owner && !asset) return undefined
+              return { key: asset?.key ?? tile.digest, ...(asset && { asset }), runtimeId: file.nodeId, outputId: 'saved file', descriptorIndex: index,
                 url: deps.assetUrlForExecution(exec.ref, tile.digest), kind: 'artifact', mediaType: tile.mediaType,
                 ...(tile === file ? { digest: file.digest } : {}) }
             },
@@ -1288,7 +1308,7 @@ export function createPreviewLoader(deps: {
           load: async (signal) => {
             if (artifactKind === 'video') {
               const renditionUrl = assetRenditionUrl(artifactUrl, 'video')
-              const fetchFn = owner?.assetTransport ?? deps.fetchRecordedOutput
+              const fetchFn = (owner && assetView(owner, artifact.digest)?.transport) ?? deps.fetchRecordedOutput
               const videoSource = fileVideoSource(artifactUrl, artifact.mediaType, fetchFn)
               const videoInspection = fileVideoInspection(undefined, { url: renditionUrl,
                 ...(fetchFn && { fetch: fetchFn }) })
@@ -1297,7 +1317,7 @@ export function createPreviewLoader(deps: {
               let poster: NodePreview = {}
               try {
                 if (owner) {
-                  const blob = await owner.fetchAssetBlob(associatedPreview?.digest ?? artifact.digest, signal, associatedPreview ? 'bytes' : 'thumbnail')
+                  const blob = await assetView(owner, associatedPreview?.digest ?? artifact.digest)?.blob(signal, associatedPreview ? 'bytes' : 'thumbnail')
                   if (blob) poster = await decodeFrame(blob)
                 } else {
                   const response = await fetchMediaResponse(posterUrl, { fetchFn, signal })
@@ -1328,9 +1348,14 @@ export function createPreviewLoader(deps: {
       if (artifactSource && !imageMisses.has(artifactSource.failureKey ?? artifactSource.key)) return artifactSource
       if (image) {
         const i = image
+        const recorded = executionScope(exec.ref, selected?.digest ? [selected.digest] : [])
+        const { scope } = recorded
         return {
           current: recorded.current,
+          authority: recorded.authority,
           key: i.key + scope,
+          download: { src: i.url, name: i.name, authority: recorded.authority,
+            load: signal => recorded.download(selected!.digest as string, i.mediaType, signal) },
           failureKey: `image-url:${i.url}${scope}`,
           runtimeId: i.runtimeId,
           output: i.output,
@@ -1348,7 +1373,7 @@ export function createPreviewLoader(deps: {
       if (url === undefined) return undefined
       const rgb = rendition === 'decoded-image-rgb'
       const imageInput = deps.inputImage?.(digest)
-      const inputAsset = { digest, url, scope: imageInput?.scope }
+      const inputAsset = { digest, url, scope: imageInput?.scope, authority: imageInput?.authority }
       const scope = imageInput ? `:${imageInput.scope}` : ''
       const originalBytes = (signal?: AbortSignal) => imageInput ? imageInput.load(signal) : readInputBytes(url, signal)
       if (rgb && !edits?.length) return {
@@ -1413,7 +1438,7 @@ export function createPreviewLoader(deps: {
         },
       } : undefined
       const key = mediaKind !== 'image' ? directMediaKey(digest, mediaType, url) + scope : `asset:${digest}${scope}`
-      const videoFetch = mediaKind === 'video' ? deps.inputVideoTransport?.() ?? deps.fetchRecordedOutput : undefined
+      const videoFetch = mediaKind === 'video' ? deps.inputVideoTransport?.(digest) ?? deps.fetchRecordedOutput : undefined
       const original: PreviewSource = {
         key,
         failureKey: `asset-url:${url}${scope}`,
@@ -1452,7 +1477,7 @@ export function createPreviewLoader(deps: {
     peekSource(values, exec, candidates, sceneNodeId, batchIndex = 0, folded = false) {
       const originals = exec.artifacts.filter((artifact) => artifact.mediaType.startsWith('video/') &&
         candidates.some((candidate) => candidate.node === artifact.nodeId))
-      const recorded = executionScope(exec.ref)
+      const recorded = executionScope(exec.ref, originals.map(file => file.digest))
       const baseKey = `peek:${JSON.stringify([exec.key, sceneNodeId, candidates.map((c) => [c.node, c.output, c.model3d]), originals])}${recorded.scope}`
       const types = candidates.map((candidate) => {
         const descriptor = exec.nodes?.[candidate.node]?.outputs?.[candidate.output] ?? exec.outputs?.[candidate.node]?.[candidate.output]
@@ -1469,6 +1494,7 @@ export function createPreviewLoader(deps: {
         const file = files[0]!
         return {
           src: deps.assetUrlForExecution(exec.ref, file.digest), digest: file.digest,
+          authority: recorded.authority,
           name: safeDownloadName(file.name, downloadNameForRendition(nodeId, file.mediaType)),
           mediaType: file.mediaType,
           load: (signal) => recorded.download(file.digest, file.mediaType, signal),
@@ -1485,6 +1511,7 @@ export function createPreviewLoader(deps: {
         key,
         failureKey,
         current: recorded.current,
+        authority: recorded.authority,
         peekNodeId: sceneNodeId,
         cancellationKey: baseKey,
         get runtimeId() {
@@ -1563,12 +1590,21 @@ export function createPreviewLoader(deps: {
             const read = deps.readFile3dAsset
             if (!read) throw new Error('3D preview has no execution asset reader')
             const view = file3dViewOptions(result.file3d.camera, result.file3d.models)
-            const model = await loadFile3dPreview(result.file3d.manifest, (ref) => read(exec.ref, ref, signal), {
+            const dependencies = recorded.authority ? [recorded.authority] : []
+            const model = await loadFile3dPreview(result.file3d.manifest, (ref) => {
+              if (recorded.owner && typeof ref.digest === 'string') {
+                const view = assetView(recorded.owner, ref.digest)
+                if (!view) throw new Error('3D asset unavailable')
+                dependencies.push(view.signal)
+              }
+              return read(exec.ref, ref, signal)
+            }, {
               pointCloud: result.file3d.typeId === 'FILE_3D_POINT_CLOUD_ANY', ...(signal === undefined ? {} : { signal }),
             })
             try {
               const preview = { ...await model3dPreview(model.src, model.mime, { ...model.options, ...view }),
-                download: { src: model.src, name: safeDownloadName(model.name, result.output) } }
+                download: { src: model.src, name: safeDownloadName(model.name, result.output),
+                  authority: dependencies.length ? AbortSignal.any(dependencies) : undefined } }
               file3dResources.set(preview, model.release)
               if (signal?.aborted) { release(preview); signal.throwIfAborted() }
               return preview
@@ -1782,6 +1818,9 @@ export function createPreviewLoader(deps: {
       const offscreen = target !== undefined && deps.deferPeek?.(target)
       if (!offscreen && !requestPicture(source.key)) return undefined
       const decoded = cache.get(source.key)
+      if (decoded?.download && source.download && decoded.download.name !== source.download.name) {
+        return { ...decoded, download: { ...decoded.download, name: source.download.name } }
+      }
       if (decoded) return decoded
       if (peekMisses.has(source.failureKey ?? source.key)) return undefined
       if (imageMisses.has(source.failureKey ?? source.key)) return undefined
@@ -1810,12 +1849,20 @@ export function createPreviewLoader(deps: {
       })
       Promise.race([loaded, cancelled])
         .then((p) => {
-          if (!current(source) || controller.signal.aborted) {
+          const authority = p.download?.authority ?? source.authority ?? source.inputAsset?.authority
+          if (!current(source) || controller.signal.aborted || authority?.aborted) {
             release(p)
             return
           }
           retryableFailures.delete(source.key)
+          if (authority && p.download) Object.assign(p.download, { authority })
           put(source.key, p)
+          if (authority && cache.has(source.key)) {
+            const key = source.key
+            const revoke = () => evict(key)
+            authority.addEventListener('abort', revoke, { once: true })
+            subscriptions.set(key, () => authority.removeEventListener('abort', revoke))
+          }
           if (p.status === 'unavailable') rememberFailedInput(source)
           deps.onDecoded(pending.size > 1)
         })
@@ -1882,8 +1929,7 @@ export function createPreviewLoader(deps: {
       listShapes.clear()
       imageRefusals.clear()
       peekTypes.clear()
-      for (const old of cache.values()) release(old)
-      cache.clear()
+      for (const key of cache.keys()) evict(key)
       demand.clear()
       deferred.clear()
       retryableFailures.clear()

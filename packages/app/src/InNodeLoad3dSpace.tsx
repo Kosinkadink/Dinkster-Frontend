@@ -137,30 +137,41 @@ export function Load3dSpace(props: {
   createEffect(on(reading, () => {
     const live = untrack(() => props.live)
     const abort = new AbortController()
+    let invalidated: (() => void) | undefined
+    let sourceSignal: AbortSignal | undefined
     setState('loading')
     setSourceError(undefined)
     onCleanup(() => {
+      if (invalidated) sourceSignal?.removeEventListener('abort', invalidated)
       setPoster((image) => { image?.close(); return undefined })
       abort.abort()
       release()
     })
     void (async () => {
       const read = await props.ports.open(abort.signal)
-      if (abort.signal.aborted) { read.release(); return }
+      if (abort.signal.aborted || !read.current()) { read.release(); return }
       source = read
+      sourceSignal = read.signal
+      invalidated = () => {
+        abort.abort()
+        setPoster((image) => { image?.close(); return undefined })
+        release()
+        setState('unavailable')
+      }
+      sourceSignal?.addEventListener('abort', invalidated, { once: true })
       const view = { ...(storedCamera() === undefined ? {} : { camera: storedCamera()! }), ...(storedTransform() === undefined ? {} : { transform: storedTransform()! }) }
       const { mountModel3dViewer, renderModel3dPoster } = await import('./model3d-viewer.js')
-      if (abort.signal.aborted) return
+      if (abort.signal.aborted || !read.current()) return
       if (!live) {
         const still = await renderModel3dPoster(read.src, read.mime, { ...read.options, ...view })
-        if (abort.signal.aborted) { still.image.close(); return }
+        if (abort.signal.aborted || !read.current()) { still.image.close(); return }
         setPoster(still.image)
         setState('ready')
         return
       }
       if (container === undefined) return
       const mounted = await mountModel3dViewer(container, read.src, read.mime, { ...read.options, ...view })
-      if (abort.signal.aborted) { mounted.dispose(); return }
+      if (abort.signal.aborted || !read.current()) { mounted.dispose(); return }
       viewer = mounted
       written = JSON.stringify(props.value ?? null)
       setCamera(mounted.cameraState())

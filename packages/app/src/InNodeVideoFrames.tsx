@@ -4,24 +4,28 @@ import { isAssetRefValue, occurrenceWalker, parseTypedLiteralWire, type Occurren
 import { CanvasEditorButtons, CanvasEditorControls, CanvasEditorLine, CanvasEditorNote, CanvasEditorPicture } from '@dinkster/ui'
 import ChevronLeft from 'lucide-solid/icons/chevron-left'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
-import { createEffect, createSignal, onCleanup } from 'solid-js'
+import { createEffect, createMemo, createSignal, onCleanup } from 'solid-js'
 import type { AppState, Tab } from './app-state.js'
 import { editorInputSource } from './in-node-editor-source.js'
 import { applyMediaEdits, mediaBeforeRun, type MediaEdit } from './media-before-run.js'
 import { videoTiming } from './video-preview.js'
 import { useAppMessage } from './locale.js'
+import { assetView, useAsset } from './asset-view.js'
+import { useSignal } from './solid-adapter.js'
 
 interface FramePicture {
+  readonly signal?: AbortSignal
   readonly count: number
   readonly width: number
   readonly height: number
   readonly frame: (index: number) => Promise<ImageBitmap | undefined>
 }
 
-/** File pictures use the same upstream edits and frame indices as execution. */
-export async function openVideoFramesPicture(app: AppState, tab: Tab, at: OccurrencePlace & {
+type FrameAddress = OccurrencePlace & {
   nodeId: string; parts: WidgetParts; edit: Extract<MediaEdit, { kind: 'frames' }>
-}, signal: AbortSignal): Promise<FramePicture | string | undefined> {
+}
+
+function frameSource(app: AppState, tab: Tab, at: FrameAddress, signal?: AbortSignal) {
   const inputId = at.parts.reads['video']
   const resolve = app.registryForTab(tab)?.resolve
   const backend = app.backendForTab(tab)
@@ -29,7 +33,50 @@ export async function openVideoFramesPicture(app: AppState, tab: Tab, at: Occurr
   const input = editorInputSource(app, tab, { ...at, inputId }, signal)
   const literal = input?.kind === 'literal' ? parseTypedLiteralWire(input.value)?.value ?? input.value : undefined
   const chosen = isAssetRefValue(literal) ? { asset: literal, edits: [] } : mediaBeforeRun(occurrenceWalker(tab.store.doc, resolve), { ...at, inputId })
+  return { chosen, input, backend }
+}
+
+function frameIdentity(app: AppState, tab: Tab, at: FrameAddress) {
+  const source = frameSource(app, tab, at)
+  if (!source) return
+  const { chosen, input, backend } = source
   if (chosen) {
+    const asset = useAsset(backend.connection, chosen.asset.digest)
+    return asset && JSON.stringify([asset.key, chosen.edits, at.edit])
+  }
+  if (input?.kind === 'producer') return JSON.stringify([backend.id, useSignal(backend.connection.principalGeneration)(),
+    app.executionForTab(tab)?.key, input.query, at.edit])
+}
+
+export function createFramesPicture(app: AppState, target: () => { tab: Tab; address: FrameAddress } | undefined) {
+  const [picture, setPicture] = createSignal<FramePicture | string>()
+  const request = createMemo(() => {
+    const at = target()
+    const key = at && frameIdentity(app, at.tab, at.address)
+    return at && key ? { key, ...at } : undefined
+  }, undefined, { equals: (a, b) => a?.key === b?.key && a?.tab === b?.tab })
+  createEffect(() => {
+    const at = request()
+    setPicture(undefined)
+    if (!at) return
+    const controller = new AbortController()
+    onCleanup(() => controller.abort())
+    void openVideoFramesPicture(app, at.tab, at.address, controller.signal).then(result => {
+      if (!controller.signal.aborted) setPicture(result)
+    }).catch(() => { /* Unknown or expired sources leave the picture unavailable. */ })
+  })
+  return picture
+}
+
+/** File pictures use the same upstream edits and frame indices as execution. */
+export async function openVideoFramesPicture(app: AppState, tab: Tab, at: FrameAddress, signal: AbortSignal): Promise<FramePicture | string | undefined> {
+  const source = frameSource(app, tab, at, signal)
+  if (!source) return undefined
+  const { chosen, input, backend } = source
+  if (chosen) {
+    const asset = assetView(backend.connection, chosen.asset.digest)
+    if (!asset) return undefined
+    signal = AbortSignal.any([signal, asset.signal])
     await backend.fileFacts.ensure(chosen.asset.digest)
     if (signal.aborted) return undefined
     const facts = backend.fileFacts.read(chosen.asset.digest)
@@ -59,33 +106,37 @@ export async function openVideoFramesPicture(app: AppState, tab: Tab, at: Occurr
       else start()
     }), undefined, signal)
     try {
-      await wait('loadeddata', () => { video.src = backend.connection.assetUrl(chosen.asset.digest) })
+      await wait('loadeddata', () => { video.src = asset.url })
       // A supported audio track can load while the browser cannot decode the video track.
       if (video.videoWidth === 0 || video.videoHeight === 0) throw new Error('The video frame could not be read')
     } catch (error) {
       if (signal.aborted) throw error
       video.removeAttribute('src'); video.load()
-      return { count: media.frames.length, width: media.width, height: media.height, frame: async (index) => {
+      return { signal, count: media.frames.length, width: media.width, height: media.height, frame: async (index) => {
         const { blob } = await fetchMediaBlob(
-          assetRenditionUrl(backend.connection.assetUrl(chosen.asset.digest), 'video', { frame: String(media.frames![index]!) }),
-          { signal, withDeadline: true, errorMessage: 'The video frame could not be read' },
+          assetRenditionUrl(asset.url, 'video', { frame: String(media.frames![index]!) }),
+          { signal, fetchFn: asset.transport, withDeadline: true, errorMessage: 'The video frame could not be read' },
         )
         const image = await createImageBitmap(blob)
         try {
           if (signal.aborted) return undefined
           const scaleX = image.width / facts.width!, scaleY = image.height / facts.height!
-          return await createImageBitmap(image, Math.round(media.box.x * scaleX), Math.round(media.box.y * scaleY),
+          const cropped = await createImageBitmap(image, Math.round(media.box.x * scaleX), Math.round(media.box.y * scaleY),
             Math.max(1, Math.round(media.box.width * scaleX)), Math.max(1, Math.round(media.box.height * scaleY)))
+          if (signal.aborted) { cropped.close(); return undefined }
+          return cropped
         } finally { image.close() }
       } }
     }
-    return { count: media.frames.length, width: media.width, height: media.height, frame: async (index) => {
+    return { signal, count: media.frames.length, width: media.width, height: media.height, frame: async (index) => {
       if (signal.aborted) return undefined
       // Seek inside the frame, not on a rounded container timestamp boundary.
       const time = (media.frames![index]! + 0.5) / facts.fps!
       if (Math.abs(video.currentTime - time) > 1e-7) await wait('seeked', () => { video.currentTime = time })
       if (signal.aborted) return undefined
-      return createImageBitmap(video, media.box.x, media.box.y, media.box.width, media.box.height)
+      const image = await createImageBitmap(video, media.box.x, media.box.y, media.box.width, media.box.height)
+      if (signal.aborted) { image.close(); return undefined }
+      return image
     } }
   }
   if (input?.kind !== 'producer') return undefined
@@ -102,7 +153,9 @@ export async function openVideoFramesPicture(app: AppState, tab: Tab, at: Occurr
     const result = await values.rendition(query, info.kind, { signal, descriptor: peek.descriptor,
       frame: media.frames![index]!, ...(info.version === undefined ? {} : { rendererVersion: info.version }) })
     if (!current() || !result.available || result.mime !== info.mime || result.fingerprint !== peek.descriptor.fingerprint) return undefined
-    return createImageBitmap(new Blob([result.bytes], { type: result.mime }))
+    const image = await createImageBitmap(new Blob([result.bytes], { type: result.mime }))
+    if (!current()) { image.close(); return undefined }
+    return image
   } }
 }
 
@@ -122,6 +175,15 @@ export function VideoFramesSpace(props: {
     const picture = props.picture, selected = index(), generation = ++request
     canvas.getContext('2d')?.clearRect(0, 0, canvas.width, canvas.height)
     if (!picture || typeof picture === 'string') { setLoading(false); return }
+    const revoked = () => {
+      request++
+      canvas.getContext('2d')?.clearRect(0, 0, canvas.width, canvas.height)
+      setLoading(false)
+      setFailed(true)
+    }
+    picture.signal?.addEventListener('abort', revoked, { once: true })
+    onCleanup(() => picture.signal?.removeEventListener('abort', revoked))
+    if (picture.signal?.aborted) { revoked(); return }
     setLoading(true)
     void picture.frame(selected).then((image) => {
       if (generation !== request) { image?.close(); return }

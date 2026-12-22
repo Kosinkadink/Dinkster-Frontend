@@ -2,6 +2,7 @@ import { defaultRenditionOf, type ExecutionState, type RenditionResult, type Val
 import { parseAssetTypeId } from '@dinkster/core'
 import type { NodePreview } from '@dinkster/canvas'
 import { imageBatchCount, type ListNesting, type PeekValues } from './peek-preview.js'
+import type { AssetView } from './asset-view.js'
 
 export interface ExecutedImageBatch {
   readonly count: number
@@ -13,6 +14,7 @@ export interface ExecutedImageBatch {
 }
 
 export interface ExecutedImage {
+  readonly asset?: AssetView
   readonly key: string
   readonly runtimeId: string
   readonly outputId: string

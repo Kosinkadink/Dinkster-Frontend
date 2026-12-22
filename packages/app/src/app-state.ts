@@ -1,7 +1,8 @@
 import { importTranslations } from "./import-translations.js"
 import { blueprintReplacements, planBlueprintReplacements } from "./blueprint-replacements.js"
 import { BlueprintIcon } from "@dinkster/ui"
-import { assetUrl, classifyLibraryChange, PresenceChannel, RequestFailure, routeLabel } from "@dinkster/client"
+import { classifyLibraryChange, PresenceChannel, RequestFailure, routeLabel } from "@dinkster/client"
+import { assetView } from "./asset-content.js"
 import { desktopSaveBridge } from "./desktop-bridge.js"
 import { pathsOverlap } from "./adjustment-replay.js"
 import { answerListCountValueEdits } from "./list-count-offers.js"
@@ -4348,8 +4349,6 @@ export class AppState {
       });
       const disposeLibraryChanges = connection.onLibraryChanged((kinds) => {
         if (classifyLibraryChange(kinds) === "additions") invalidateFiles(true);
-        else if (classifyLibraryChange(kinds) === "authority")
-          fileFacts.reset(undefined, true);
       });
       let catalogPrefix = this.settings.get<string>("search.registryUrl");
       const disposeCatalogSetting = this.settings.changed.subscribe(() => {
@@ -4659,11 +4658,8 @@ export class AppState {
    * A removed backend's historical outputs stay resolvable.
    */
   assetUrlForExecution(ref: ExecutionRef, digest: string): string {
-    const backend =
-      this.backendFor(ref.connection) ??
-      this.retiredBackends.get(ref.connection) ??
-      this.backends.get()[0]!;
-    return assetUrl(backend.baseUrl, digest);
+    const owner = this.executionConnection(ref);
+    return (owner && assetView(owner, digest)?.url) ?? "";
   }
 
   executionConnection(ref: ExecutionRef): DinksterConnection | undefined {
@@ -4676,7 +4672,8 @@ export class AppState {
     digest: string,
     signal?: AbortSignal,
   ): Promise<ArrayBuffer | undefined> {
-    return this.executionConnection(ref)?.fetchAssetBytes(digest, signal);
+    const owner = this.executionConnection(ref);
+    return owner && assetView(owner, digest)?.bytes(signal);
   }
 
   /** Read historical native values through their original owner, without reconnecting it. */
@@ -4741,10 +4738,7 @@ export class AppState {
       );
     };
     if (!current()) return undefined;
-    const bytes = await backend.connection.fetchAssetBytes(
-      asset.digest as string,
-      signal,
-    );
+    const bytes = await assetView(backend.connection, asset.digest as string)?.bytes(signal);
     signal?.throwIfAborted();
     return current() ? bytes : undefined;
   }

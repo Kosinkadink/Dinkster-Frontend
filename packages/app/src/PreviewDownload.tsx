@@ -8,26 +8,39 @@ import type { LucideIcon } from 'lucide-solid'
 import { useAppMessage } from './locale.js'
 
 // Open during the click. Give the tab its own typed URL so paging the preview cannot revoke it.
-export async function openSavedFile(url: string, mediaType?: string, load?: (signal: AbortSignal) => Promise<Blob>) {
+export async function openSavedFile(url: string, mediaType?: string, load?: (signal: AbortSignal) => Promise<Blob>, accessSignal?: AbortSignal) {
   const tab = window.open('', '_blank')
   if (!tab) return
   tab.opener = null
+  let objectUrl: string | undefined
+  let watch: ReturnType<typeof setInterval> | undefined
+  const release = () => {
+    if (objectUrl !== undefined) URL.revokeObjectURL(objectUrl)
+    clearInterval(watch)
+    accessSignal?.removeEventListener('abort', revoke)
+  }
+  const revoke = () => { release(); tab.close() }
+  accessSignal?.addEventListener('abort', revoke, { once: true })
   try {
-    const blob = load ? await load(new AbortController().signal) : (await fetchMediaBlob(url, mediaType ? { mediaType } : {})).blob
-    if (tab.closed) return
-    const objectUrl = URL.createObjectURL(blob)
+    accessSignal?.throwIfAborted()
+    const signal = accessSignal ?? new AbortController().signal
+    const blob = load ? await load(signal) : (await fetchMediaBlob(url, { ...(mediaType ? { mediaType } : {}), signal })).blob
+    if (tab.closed || accessSignal?.aborted) { release(); return }
+    objectUrl = URL.createObjectURL(blob)
     tab.location.href = objectUrl
-    const watch = setInterval(() => {
+    watch = setInterval(() => {
       if (!tab.closed) return
-      clearInterval(watch)
-      URL.revokeObjectURL(objectUrl)
+      release()
     }, 5000)
   } catch {
+    if (accessSignal) { revoke(); return }
     if (!tab.closed) tab.location.href = url
   }
 }
 
 export async function savePreview(download: NonNullable<NodePreview['download']>, signal: AbortSignal) {
+  if (download.authority) signal = AbortSignal.any([signal, download.authority])
+  if (signal.aborted) return
   const native = desktopSaveBridge()
   const blob = download.load
     ? await download.load(signal)

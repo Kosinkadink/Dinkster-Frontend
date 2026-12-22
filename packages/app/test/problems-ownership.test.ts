@@ -612,6 +612,7 @@ describe('workflow asset presence', () => {
 
   it('reports missing files once while preserving present-file read failures in either response order', async () => {
     const { backend } = await nativeSetup()
+    vi.spyOn(backend.connection.api.assets, 'access').mockResolvedValue(new Set([first.digest, other.digest]))
     vi.spyOn(backend.connection.status, 'get').mockReturnValue('connected')
     backend.fileFacts.reset(true)
     const check = vi.spyOn(backend.connection, 'checkAssetAvailability')
@@ -678,6 +679,7 @@ describe('workflow asset presence', () => {
 
   it('retires missing-file warnings after scan answers without rereading known metadata', async () => {
     const { backend } = await nativeSetup()
+    vi.spyOn(backend.connection.api.assets, 'access').mockResolvedValue(new Set([first.digest, other.digest]))
     vi.spyOn(backend.connection.status, 'get').mockReturnValue('connected')
     backend.fileFacts.reset(true)
     const presence = vi.spyOn(backend.connection, 'checkAssetAvailability').mockResolvedValue([
@@ -768,10 +770,16 @@ describe('workflow asset presence', () => {
     initialFacts.resolve({ digest: first.digest, metadata: { facts: { width: 13 } } })
     await pending
     await vi.waitFor(() => expect(width()).toBe(13))
+    const access = vi.spyOn(backend.connection.api.assets, 'access').mockResolvedValue(new Set([first.digest]))
+    backend.connection.ingest({ type: 'library_changed' })
+    await vi.waitFor(() => expect(width()).toBe(13))
+    expect(metadata).toHaveBeenCalledTimes(1)
+    access.mockResolvedValue(new Set())
     const denied = deferred<never>()
     metadata.mockReturnValue(denied.promise)
     backend.connection.ingest({ type: 'library_changed' })
     expect(width()).toBe(-1)
+    await vi.waitFor(() => expect(metadata).toHaveBeenCalledTimes(2))
     denied.reject(new Error('This file is no longer readable in this library.'))
     await vi.waitFor(() => expect(app.problems.get()).toContainEqual(expect.objectContaining({
       owner: tab.id, code: 'asset.facts.failed',

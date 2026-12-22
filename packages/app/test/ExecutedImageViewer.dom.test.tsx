@@ -1,8 +1,9 @@
 import { createSignal } from 'solid-js'
 import { render } from 'solid-js/web'
-import { createSignal as createCoreSignal } from '@dinkster/core'
+import { asConnectionId, createSignal as createCoreSignal } from '@dinkster/core'
+import { DinksterConnection } from '@dinkster/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { ExecutedImageViewer, ViewerImage, executionOutputProvenance, openViewerTab, restoreViewerTabs } from '../src/ExecutedImageViewer.js'
+import { ExecutedImageViewer, ViewerBody, executionOutputProvenance, openViewerTab, restoreViewerTabs } from '../src/ExecutedImageViewer.js'
 import { type ExecutedImage } from '../src/executed-image-inventory.js'
 import { createPageTabHost, isPageTab, type PageTab, type PageTabDescriptor } from '../src/page-tabs.js'
 import type { WorkflowTabItem } from '../src/WorkflowTabs.js'
@@ -441,8 +442,10 @@ describe('openViewerTab', () => {
     const inMemory: ExecutedImage = { key: 'r', runtimeId: 'node-1', outputId: 'images', descriptorIndex: 0, url: '', kind: 'rendition', mediaType: 'image/png',
       load: async () => ({ available: false, error: 'gone' }) as never }
     const closing = tabHost()
-    openViewerTab(closing.host, { images: [inMemory, images[0]!, images[1]!], provenance }, 2)
-    openViewerTab(closing.host, { images: [images[2]!], provenance }, 0)
+    const a = `blake3:${'a'.repeat(64)}`
+    const c = `blake3:${'c'.repeat(64)}`
+    openViewerTab(closing.host, { images: [inMemory, { ...images[0]!, digest: a }, images[1]!], provenance }, 2)
+    openViewerTab(closing.host, { images: [{ ...images[2]!, digest: c }], provenance }, 0)
     // Stepping back to a.png keeps its place among the saved results, which leave out the in-memory picture.
     const root = document.createElement('div'); document.body.append(root)
     const tab = closing.tabs.get().find((candidate) => candidate.id === 'page:viewer:b') as PageTab
@@ -454,11 +457,14 @@ describe('openViewerTab', () => {
     expect(saved().map((tab) => [tab.pageId, tab.index, tab.results.map((result) => result.key)]))
       .toEqual([['viewer:b', 0, ['a', 'b']], ['viewer:c', 0, ['c']]])
 
-    vi.stubGlobal('fetch', vi.fn(async (url: string) => new Response(null, { status: url === '/c.png' ? 404 : 200 })))
+    const connection = new DinksterConnection({ id: asConnectionId('viewer'), baseUrl: 'http://viewer.test', clientId: 'viewer' })
+    const check = vi.spyOn(connection.api.assets, 'access').mockResolvedValue(new Set([a, images[1]!.digest!]))
     const reopened = tabHost()
     reopened.tabs.set([{ id: 'workflow', title: 'Workflow' } as WorkflowTabItem])
     reopened.active.set('workflow')
-    await restoreViewerTabs(reopened.host, () => async () => undefined)
+    await restoreViewerTabs(reopened.host, () => ({ connection, videoFacts: async () => undefined }))
+    expect(check).toHaveBeenCalledOnce()
+    expect(check.mock.calls[0]![0]).toEqual([a, images[1]!.digest, c])
     expect(reopened.tabs.get().map((tab) => tab.title)).toEqual(['Workflow', 'b.png'])
     expect(reopened.active.get()).toBe('workflow')
     expect(saved().map((tab) => tab.pageId)).toEqual(['viewer:b'])
@@ -468,14 +474,16 @@ describe('openViewerTab', () => {
   })
 })
 
-describe('ViewerImage', () => {
+describe('ViewerBody', () => {
   it('keeps a loaded picture when its owner hands it a fresh copy of the same item', () => {
     const root = document.createElement('div'); document.body.append(root)
     const [item, setItem] = createSignal(images[0]!)
-    const dispose = render(() => <ViewerImage image={item()} alt="" onError={() => {}} />, root)
-    root.querySelector('img')!.dispatchEvent(new Event('load'))
+    const dispose = render(() => <ViewerBody images={[item()]} provenance={provenance} initialIndex={0} />, root)
+    const picture = root.querySelector('img')!
+    picture.dispatchEvent(new Event('load'))
     expect(root.querySelector('.output-image-pending')).toBeNull()
     setItem({ ...images[0]! })
+    expect(root.querySelector('img')).toBe(picture)
     expect(root.querySelector('.output-image-pending')).toBeNull()
     dispose()
   })

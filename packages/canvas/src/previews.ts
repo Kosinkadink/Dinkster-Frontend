@@ -119,6 +119,7 @@ export interface NodePreview {
   readonly download?: {
     readonly src: string
     readonly name: string
+    readonly authority?: AbortSignal | undefined
     readonly digest?: string
     readonly mediaType?: string
     readonly previewOnly?: true

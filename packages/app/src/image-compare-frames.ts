@@ -1,6 +1,7 @@
 import { canvasPaintTokens, defaultTokens } from '@dinkster/canvas'
 import { createEffect, createMemo, createSignal, onCleanup } from 'solid-js'
-import { imageScope, inputImage } from './input-image.js'
+import { inputImage } from './input-image.js'
+import { assetView, useAsset } from './asset-view.js'
 import { useSignal } from './solid-adapter.js'
 import type { PreviewData } from '@dinkster/client'
 import { occurrencesForView, occurrenceWalker, parseTypedLiteralWire, type OccurrencePlace, type WidgetParts, type WorkflowDocument } from '@dinkster/core'
@@ -33,8 +34,10 @@ async function fileVideo(app: AppState, tab: Tab, file: MediaBeforeRun, signal: 
   const backend = app.backendForTab(tab)
   if (backend.protocol !== 'dinkster') return
   const { digest } = file.asset
+  const view = assetView(backend.connection, digest)
+  if (!view) return
   await backend.fileFacts.ensure(digest)
-  if (signal.aborted) return
+  if (signal.aborted || !view.current()) return
   const facts = backend.fileFacts.displayRead(digest)
   if (!facts?.width || !facts.height || !facts.fps) return
   const media = applyMediaEdits({ ...facts, width: facts.width, height: facts.height,
@@ -43,8 +46,8 @@ async function fileVideo(app: AppState, tab: Tab, file: MediaBeforeRun, signal: 
   const count = media.frames?.length ?? facts.frames
   const duration = media.frames ? media.frames.length / media.fps : facts.duration
   if (!duration) return
-  const src = editedMediaUrl(backend.connection.assetUrl(digest), media)
-  const fetch = backend.connection.assetTransport
+  const src = editedMediaUrl(view.url, media)
+  const fetch = view.transport
   const inspection = fileVideoInspection({ width: media.width, height: media.height, fps: media.fps, duration,
     ...(count === undefined ? {} : { frames: count }) }, { url: src, ...(fetch && { fetch }) })
   return { src, video: true, media, duration, count, sourceFps: media.fps, inspection }
@@ -79,8 +82,6 @@ export function createImageCompareFrames(app: AppState, target: () => {
   })
   for (const side of IMAGE_COMPARE_SIDES) {
     let previous: string | undefined
-    let displayed: { owner: ReturnType<typeof connection>; file: string } | undefined
-    let resuming = false
     let fileVideoKey: string | undefined
     let pendingRevision: number | undefined
     let controller: AbortController | undefined
@@ -96,8 +97,10 @@ export function createImageCompareFrames(app: AppState, target: () => {
       const fallback = tab && at && !covered ? representedInput(app, tab, at) : undefined
       const source = tab && at && execution?.status === 'completed'
         ? editorInputSource(app, tab, at, undefined, () => app.compilePreviews.previewComparisonCompile(tab)) : undefined
+      const file = fallback && useAsset(connection()!, fallback.asset.digest)
       const inputKey = tab && at && JSON.stringify([tab.id, tab.store.doc.lineage, viewInstancePath(tab),
-        at.graphId, at.instancePath, at.nodeId, inputId, imageScope(connection()!), fallback ?? revision])
+        at.graphId, at.instancePath, at.nodeId, inputId, principal()?.(),
+        fallback ? [file?.key, fallback.rendition, fallback.edits] : revision])
       if (fileVideoKey !== undefined && inputKey === fileVideoKey) return
       const key = source?.kind === 'producer' && tab
         ? JSON.stringify([inputKey, execution?.key, source.query, revision]) : inputKey
@@ -109,33 +112,18 @@ export function createImageCompareFrames(app: AppState, target: () => {
       controller?.abort()
       pendingRevision = undefined
       const update = (value: readonly CompareFrame[]) => setFrames(old => ({ ...old, [side]: value }))
-      // Socket loss retires requests, not the already decoded file. Recheck on
-      // reconnect, retaining the bitmap only for the same principal and edits.
-      const owner = connection()
-      const file = fallback && source?.kind !== 'producer' && fallback.rendition !== 'video'
-        ? JSON.stringify([principal()?.(), fallback]) : undefined
-      const sameFile = displayed && displayed.owner === owner && displayed.file === file
-      const recheck = sameFile && resuming && owner?.status.get() === 'connected'
-      resuming = owner?.status.get() === 'reconnecting'
-      if (sameFile && resuming) return
-      if (!recheck) {
-        displayed = undefined
-        update([])
-      }
-      if (!tab || !at || covered) return
+      update([])
+      if (!tab || !at || covered || (fallback && !file)) return
       controller = new AbortController()
       const { signal } = controller
       pendingRevision = revision
       void readImageCompareInput(app, tab, at, signal, fallback).then(value => {
-        if (signal.aborted) return
+        if (signal.aborted || file?.current() === false) return
         pendingRevision = undefined
         if (value[0]?.video && value[0].edits) fileVideoKey = inputKey
-        displayed = file && value.length ? { owner, file } : undefined
-        if (!recheck || !displayed) update(value)
+        update(value)
       }).catch(() => {
-        if (signal.aborted || !recheck) return
-        displayed = undefined
-        update([])
+        if (!signal.aborted) pendingRevision = undefined
       })
     })
   }

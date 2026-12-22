@@ -7,8 +7,8 @@
  */
 import { describe, expect, it, vi } from 'vitest'
 import type { NodePreview } from '@dinkster/canvas'
-import { DinksterConnection, DinksterValuesClient, type ExecutionState, type FetchLike } from '@dinkster/client'
-import { imageScope } from '../src/input-image.js'
+import { assetRenditionUrl, fetchMediaBlob, DinksterConnection, DinksterValuesClient, type ExecutionState, type FetchLike } from '@dinkster/client'
+import { assetView } from '../src/asset-content.js'
 import { asConnectionId, asPromptId, elaborateInterface, hasPreviewSurface, type NodeSchema } from '@dinkster/core'
 import { createPreviewLoader, deriveNodePreviewSurface, type PreviewLoader, type PreviewSource } from '../src/node-previews.js'
 import '../src/locale.js'
@@ -36,10 +36,33 @@ const exec = (over: {
     artifacts: over.artifacts ?? [],
   }) as unknown as ExecutionState
 
+function engine(baseUrl: string) {
+  return new DinksterConnection({ id: asConnectionId(baseUrl), baseUrl, clientId: 'test' })
+}
+const backend = engine('http://backend')
+const mediaUrl = (digest: string) => assetView(backend, digest)!.url
+
+it('binds generic rendition reads through body completion to just their issuing connection', async () => {
+  const digest = `blake3:${'b'.repeat(64)}`
+  const first = engine('http://backend')
+  const url = assetView(first, digest)!.url
+  const stream = new TransformStream<Uint8Array, Uint8Array>()
+  const writer = stream.writable.getWriter()
+  const read = fetchMediaBlob(assetRenditionUrl(url, 'thumbnail'), { fetchFn: async () => new Response(stream.readable) })
+  await writer.write(new Uint8Array([1]))
+  first.assetAuthority.reset()
+  await expect(read).rejects.toMatchObject({ name: 'AbortError' })
+  const fetchFn = vi.fn(async () => new Response('ok'))
+  await expect(fetchMediaBlob(url, { fetchFn })).rejects.toMatchObject({ name: 'AbortError' })
+  await expect(fetchMediaBlob(first.assetUrl(digest), { fetchFn })).rejects.toMatchObject({ name: 'AbortError' })
+  expect(fetchFn).not.toHaveBeenCalled()
+  expect(await (await fetchMediaBlob(mediaUrl(digest), { fetchFn })).blob.text()).toBe('ok')
+})
+
 const loader = (over?: { onDecoded?: () => void; renderModel3dPoster?: (src: string) => Promise<{ image: CanvasImageSource; width: number; height: number }> }) =>
   createPreviewLoader({
-    assetUrlForExecution: (_ref, digest) => `http://backend/api/assets/${digest}`,
-    assetUrlForInput: (digest) => `http://backend/api/assets/${digest}`,
+    assetUrlForExecution: (_ref, digest) => mediaUrl(digest),
+    assetUrlForInput: mediaUrl,
     fetchRecordedOutput: async () => new Response(new Uint8Array([1, 2, 3])),
     onDecoded: over?.onDecoded ?? (() => {}),
     ...(over?.renderModel3dPoster !== undefined ? { renderModel3dPoster: over.renderModel3dPoster } : {}),
@@ -97,10 +120,19 @@ const outputImage = (name: string) => ({
 describe('input preview recovery', () => {
   it.each(['audio', 'video'] as const)('isolates same-URL %s and rejects obsolete completions', async (kind) => {
     let principalRevision = 'alice'
+    let access = 'available'
+    const checks: string[][] = []
     const connect = (id: string, project: string) => new DinksterConnection({
       id: asConnectionId(id), baseUrl: 'http://backend', clientId: 'test', project,
-      fetchFn: async () => Response.json({ principalRevision, available: true, canStartSignIn: true,
-        signInUnavailableReason: null, signedIn: true, profile: null, signIn: { state: 'idle' } }),
+      fetchFn: async (url, init) => {
+        if (url.endsWith('/assets/access')) {
+          const digests: string[] = JSON.parse(String(init?.body)).digests
+          checks.push(digests)
+          return Response.json({ assets: digests.map(d => ({ digest: d, status: d === digest ? access : 'available' })) })
+        }
+        return Response.json({ principalRevision, available: true, canStartSignIn: true,
+          signInUnavailableReason: null, signedIn: true, profile: null, signIn: { state: 'idle' } })
+      },
     })
     let connection = connect('first', 'one')
     await connection.api.identity.account()
@@ -108,11 +140,12 @@ describe('input preview recovery', () => {
     const mime = kind === 'audio' ? 'audio/wav' : 'video/mp4'
     const saved = exec({ artifacts: [{ nodeId: 'save', digest, mediaType: mime, name: 'same', size: 1, virtualPath: 'same' }] })
     const onDecoded = vi.fn()
+    const view = () => assetView(connection, digest)
     const l = createPreviewLoader({
-      assetUrlForInput: () => connection.assetUrl(digest), assetUrlForExecution: () => connection.assetUrl(digest),
+      assetUrlForInput: () => view()?.url, assetUrlForExecution: () => view()?.url ?? '',
       executionConnection: () => connection,
-      inputImage: () => ({ scope: imageScope(connection), load: async () => new Blob([imageScope(connection)]) }),
-      inputVideoAvailable: async () => true, fetchRecordedOutput: async () => new Response(imageScope(connection)), onDecoded,
+      inputImage: () => ({ scope: view()!.key, authority: view()!.signal, load: async () => new Blob([view()!.key]) }),
+      inputVideoAvailable: async () => true, fetchRecordedOutput: async () => new Response(view()!.key), onDecoded,
     })
     const source = () => l.inputAssetSource!(digest, mime, kind)!
     try {
@@ -123,14 +156,32 @@ describe('input preview recovery', () => {
         await flush()
         const ready = l.resolve(before)
         expect(ready?.kind).toBe(kind)
-        if (kind === 'audio') expect(await (await fetch(ready!.src!)).text()).toBe(imageScope(connection))
+        if (kind === 'audio') expect(await (await fetch(ready!.src!)).text()).toBe(view()!.key)
         let finish!: (preview: NodePreview) => void
         l.resolve({ ...before, key: before.key + ':late', load: () => new Promise(resolve => { finish = resolve }) })
         onDecoded.mockClear()
+        if (change === 'permission') {
+          const other = `blake3:${'b'.repeat(64)}`
+          const retained = assetView(connection, other)!
+          for (let i = 0; i < 160; i++) connection.ingest({ type: 'mounts_changed', catalogOnly: true })
+          await flush()
+          expect(checks).toHaveLength(0)
+          for (access of ['pending', 'scanning', 'unavailable', 'available']) {
+            connection.ingest({ type: 'mounts_changed' })
+            await flush()
+            expect(checks.at(-1)).toEqual([digest, other])
+            expect(l.resolve(source())).toBe(ready)
+            expect(l.sourceFor(saved, ['save'], false)!.key).toBe(recorded.key)
+          }
+          access = 'denied'
+          connection.ingest({ type: 'library_changed', kinds: ['revoke'] })
+          await flush()
+          expect(view()).toBeUndefined()
+          expect(retained.current()).toBe(true)
+        }
         if (change === 'user') { principalRevision = 'bob'; await connection.api.identity.account() }
         if (change === 'project') connection = connect('first', 'two')
         if (change === 'backend') connection = connect('second', 'two')
-        if (change === 'permission') connection.ingest({ type: 'library_changed', kinds: ['revoke'] })
         if (change === 'dispose') l.dispose()
         const src = URL.createObjectURL(new Blob(['obsolete']))
         finish({ src, kind, mime })
@@ -140,6 +191,11 @@ describe('input preview recovery', () => {
         expect(l.resolve(before), change).toBeUndefined()
         await expect(recorded.download!.load!(new AbortController().signal)).rejects.toMatchObject({ name: 'AbortError' })
         if (change === 'dispose') break
+        if (change === 'permission') {
+          access = 'available'
+          connection.ingest({ type: 'mounts_changed' })
+          await flush()
+        }
         expect(source().key, change).not.toBe(before.key)
         expect(l.sourceFor(saved, ['save'], false)!.key, change).not.toBe(recorded.key)
         expect(l.resolve(source()), change).toBeUndefined()
@@ -506,7 +562,7 @@ describe('sourceFor', () => {
       previews: { n1: { payload: new Blob(['f']), timestamp: 5 } },
       outputs: { n1: { images: outputImage('out.png') } },
     })
-    expect(loader().sourceFor(e, ['n1'], false)?.key).toContain(`http://backend/api/assets/blake3:${'d'.repeat(64)}`)
+    expect(loader().sourceFor(e, ['n1'], false)?.key).toContain(mediaUrl(`blake3:${'d'.repeat(64)}`))
   })
 
   it('selects any finished output page and carries its real index/count', () => {
@@ -514,14 +570,15 @@ describe('sourceFor', () => {
       outputs: { n1: { images: { typeId: 'list<ASSET>', elements: ['first.png', 'second.png', 'third.png'].map(outputImage) } } },
     })
     const source = loader().sourceFor(e, ['n1'], false, 1)
-    expect(source?.key).toContain('second.png')
+    expect(source?.download?.name).toBe('second.png')
+    expect(source?.key).toBe(loader().sourceFor(e, ['n1'], false, 0)?.key)
     expect(source?.output).toEqual({ index: 1, count: 3 })
   })
 
   it('clamps a stale finished output page when the inventory shrinks', () => {
     const e = exec({ outputs: { n1: { images: outputImage('only.png') } } })
     const source = loader().sourceFor(e, ['n1'], false, 7)
-    expect(source?.key).toContain('only.png')
+    expect(source?.download?.name).toBe('only.png')
     expect(source?.output).toEqual({ index: 0, count: 1 })
   })
 
@@ -542,7 +599,7 @@ describe('sourceFor', () => {
     const l = loader()
     const image = l.sourceFor(exec({ artifacts: [artifact('image', 'd', 'image/png', 'result.png')] }), ['image'], false)!
     expect(image).toMatchObject({
-      key: `recorded:asset:blake3:${'d'.repeat(64)}:media:image/png:url:http://backend/api/assets/blake3:${'d'.repeat(64)}:name:result.png`,
+      download: { name: 'result.png' },
       runtimeId: 'image',
       mediaKind: 'image',
     })
@@ -555,8 +612,8 @@ describe('sourceFor', () => {
     expect(video).toMatchObject({ mediaKind: 'video', output: { index: 1, count: 2 } })
     const loadedVideo = await video.load()
     expect(loadedVideo).toMatchObject({ kind: 'video', mime: 'video/webm',
-      src: `http://backend/api/assets/blake3:${'c'.repeat(64)}`,
-      download: { src: `http://backend/api/assets/blake3:${'c'.repeat(64)}`, name: 'second.webm' },
+      src: mediaUrl(`blake3:${'c'.repeat(64)}`),
+      download: { src: mediaUrl(`blake3:${'c'.repeat(64)}`), name: 'second.webm' },
       videoSource: { load: expect.any(Function), fallback: expect.any(Function) } })
     const firstVideo = l.sourceFor(exec({ artifacts: [
       artifact('video', 'f', 'video/mp4', 'first.mp4'),
@@ -566,20 +623,20 @@ describe('sourceFor', () => {
 
     const audio = l.sourceFor(exec({ artifacts: [artifact('audio', 'a', 'audio/wav', 'result.wav')] }), ['audio'], false)!
     expect(audio).toMatchObject({
-      key: `recorded:asset:blake3:${'a'.repeat(64)}:media:audio/wav:url:http://backend/api/assets/blake3:${'a'.repeat(64)}:name:result.wav`,
+      download: { name: 'result.wav' },
       mediaKind: 'audio',
     })
     const loadedAudio = await audio.load()
     expect(loadedAudio).toMatchObject({ kind: 'audio', mime: 'audio/wav' })
     expect(loadedAudio.src).toBe('')
-    expect(loadedAudio.download).toEqual({ src: `http://backend/api/assets/blake3:${'a'.repeat(64)}`, name: 'result.wav', load: expect.any(Function) })
+    expect(loadedAudio.download).toEqual({ src: mediaUrl(`blake3:${'a'.repeat(64)}`), name: 'result.wav', load: expect.any(Function) })
     expect(l.sourceFor(exec({ artifacts: [artifact('data', 'b', 'application/json', 'result.json')] }), ['data'], false)).toBeUndefined()
   })
 
   it('displays an associated image without fetching the original and downloads the saved file explicitly', async () => {
     const originalDigest = `blake3:${'5'.repeat(64)}`
     const previewDigest = `blake3:${'6'.repeat(64)}`
-    const fetchRecordedOutput = vi.fn(async () => new Response(new Uint8Array([7, 8, 9])))
+    const fetchRecordedOutput = vi.fn<FetchLike>(async () => new Response(new Uint8Array([7, 8, 9])))
     class FakeImage {
       src = ''
       naturalWidth = 12
@@ -590,7 +647,7 @@ describe('sourceFor', () => {
     try {
       const l = createPreviewLoader({
         assetUrlForInput: () => '', onDecoded: () => {},
-        assetUrlForExecution: (_ref, digest) => `http://backend/api/assets/${digest}`,
+        assetUrlForExecution: (_ref, digest) => mediaUrl(digest),
         fetchRecordedOutput,
       })
       const artifacts = Array.from({ length: 65 }, (_, index) => ({
@@ -600,17 +657,25 @@ describe('sourceFor', () => {
       }))
       const source = l.sourceFor(exec({ artifacts }), ['save'], false, 64)!
       expect(source.output).toEqual({ index: 64, count: 65 })
-      const loaded = await source.load()
+      l.resolve(source)
+      await vi.waitFor(() => expect(l.resolve(source)?.image).toBeInstanceOf(FakeImage))
+      const loaded = l.resolve(source)!
       expect(loaded.image).toBeInstanceOf(FakeImage)
       expect(loaded).toMatchObject({ width: 12, height: 8 })
-      expect(fetchRecordedOutput).toHaveBeenCalledExactlyOnceWith(`http://backend/api/assets/${encodeURIComponent(previewDigest)}`, { method: 'GET', expectedStatuses: [] })
-      expect(loaded.download).toMatchObject({ src: `http://backend/api/assets/${originalDigest}`, name: 'frame-64.exr' })
+      expect(fetchRecordedOutput).toHaveBeenCalledExactlyOnceWith(`http://backend/api/assets/${encodeURIComponent(previewDigest)}`, { method: 'GET', expectedStatuses: [], signal: expect.any(AbortSignal) })
+      expect(loaded.download).toMatchObject({ src: mediaUrl(originalDigest), name: 'frame-64.exr' })
       expect(loaded.download?.previewOnly).toBeUndefined()
-      const signal = new AbortController().signal
-      const blob = await loaded.download!.load!(signal)
-      expect(fetchRecordedOutput).toHaveBeenLastCalledWith(`http://backend/api/assets/${encodeURIComponent(originalDigest)}`, { method: 'GET', signal, expectedStatuses: [] })
+      const reader = new AbortController()
+      const blob = await loaded.download!.load!(reader.signal)
+      expect(fetchRecordedOutput).toHaveBeenLastCalledWith(`http://backend/api/assets/${encodeURIComponent(originalDigest)}`, { method: 'GET', signal: expect.any(AbortSignal), expectedStatuses: [] })
+      reader.abort()
+      expect(fetchRecordedOutput.mock.calls.at(-1)![1]?.signal?.aborted).toBe(true)
       expect(blob.type).toBe('image/x-exr')
-      expect(source.key).not.toBe(l.sourceFor(exec({ artifacts }), ['save'], false, 63)!.key)
+      const alias = l.resolve(l.sourceFor(exec({ artifacts }), ['save'], false, 63)!)
+      expect(alias?.image).toBe(loaded.image)
+      expect(alias?.download?.name).toBe('frame-63.exr')
+      expect(fetchRecordedOutput).toHaveBeenCalledTimes(2)
+      l.dispose()
     } finally {
       vi.unstubAllGlobals()
     }
@@ -620,7 +685,7 @@ describe('sourceFor', () => {
     const fetchRecordedOutput = vi.fn(async () => new Response('', { status: 404 }))
     const l = createPreviewLoader({
       assetUrlForInput: () => '', onDecoded: () => {},
-      assetUrlForExecution: (_ref, digest) => `http://backend/api/assets/${digest}`,
+      assetUrlForExecution: (_ref, digest) => mediaUrl(digest),
       fetchRecordedOutput,
     })
     const loaded = await l.sourceFor(exec({ artifacts: [{
@@ -628,14 +693,14 @@ describe('sourceFor', () => {
       mediaType: 'image/x-exr', virtualPath: 'mounts/output/original.exr',
       preview: { digest: `blake3:${'8'.repeat(64)}`, name: 'preview.jpg', size: 24, mediaType: 'image/jpeg', virtualPath: `previews/${'8'.repeat(64)}/preview.jpg` },
     }] }), ['save'], false)!.load()
-    expect(loaded).toMatchObject({ status: 'failed', statusMessage: 'Preview unavailable', download: { src: `http://backend/api/assets/blake3:${'7'.repeat(64)}`, name: 'original.exr' } })
-    expect(fetchRecordedOutput).toHaveBeenCalledExactlyOnceWith(`http://backend/api/assets/blake3%3A${'8'.repeat(64)}`, { method: 'GET', expectedStatuses: [] })
+    expect(loaded).toMatchObject({ status: 'failed', statusMessage: 'Preview unavailable', download: { src: mediaUrl(`blake3:${'7'.repeat(64)}`), name: 'original.exr' } })
+    expect(fetchRecordedOutput).toHaveBeenCalledExactlyOnceWith(`http://backend/api/assets/blake3%3A${'8'.repeat(64)}`, { method: 'GET', expectedStatuses: [], signal: expect.any(AbortSignal) })
   })
 
   it('fetches cross-origin recorded audio only for an explicit download and sanitizes the filename', async () => {
     const digest = `blake3:${'4'.repeat(64)}`
-    const url = `https://outputs.example/api/assets/${digest}`
-    const fetchRecordedOutput = vi.fn(async () => new Response(new Uint8Array([7, 8, 9])))
+    const url = assetView(engine('https://outputs.example'), digest)!.url
+    const fetchRecordedOutput = vi.fn<FetchLike>(async () => new Response(new Uint8Array([7, 8, 9])))
     const l = createPreviewLoader({
       assetUrlForExecution: () => url,
       assetUrlForInput: () => undefined,
@@ -654,9 +719,11 @@ describe('sourceFor', () => {
     expect(fetchRecordedOutput).not.toHaveBeenCalled()
     expect(loaded.src).toBe('')
     expect(loaded.download).toMatchObject({ src: url, name: '_unsafe_name_.webm' })
-    const signal = new AbortController().signal
-    const blob = await loaded.download!.load!(signal)
-    expect(fetchRecordedOutput).toHaveBeenCalledWith(`https://outputs.example/api/assets/${encodeURIComponent(digest)}`, { method: 'GET', signal, expectedStatuses: [] })
+    const reader = new AbortController()
+    const blob = await loaded.download!.load!(reader.signal)
+    expect(fetchRecordedOutput).toHaveBeenCalledWith(`https://outputs.example/api/assets/${encodeURIComponent(digest)}`, { method: 'GET', signal: expect.any(AbortSignal), expectedStatuses: [] })
+    reader.abort()
+    expect(fetchRecordedOutput.mock.calls[0]![1]?.signal?.aborted).toBe(true)
     expect(blob.type).toBe('audio/wav')
     expect(new Uint8Array(await blob.arrayBuffer())).toEqual(new Uint8Array([7, 8, 9]))
   })
@@ -667,9 +734,10 @@ describe('sourceFor', () => {
     const objects = vi.spyOn(URL, 'createObjectURL')
     const revoke = vi.spyOn(URL, 'revokeObjectURL')
     const fetchRecordedOutput = vi.fn(async () => new Response(bytes))
+    const selected = engine('http://selected')
     const l = createPreviewLoader({
       assetUrlForExecution: () => '',
-      assetUrlForInput: () => `http://selected/api/assets/${digest}`,
+      assetUrlForInput: () => assetView(selected, digest)!.url,
       fetchRecordedOutput,
       renderModel3dPoster: async () => ({ image: {} as CanvasImageSource, width: 12, height: 8 }),
       onDecoded: () => {},
@@ -677,9 +745,8 @@ describe('sourceFor', () => {
     try {
       const source = l.inputAssetSource!(digest, 'model/gltf-binary', 'model3d')!
       l.resolve(source)
-      await flush()
+      await vi.waitFor(() => expect(l.resolve(source)?.src).toMatch(/^blob:/))
       const loaded = l.resolve(source)
-      expect(loaded?.src).toMatch(/^blob:/)
       expect(fetchRecordedOutput).toHaveBeenCalledWith(`http://selected/api/assets/${encodeURIComponent(digest)}`, expect.objectContaining({ signal: expect.any(AbortSignal) }))
       const blob = objects.mock.calls.at(-1)![0] as Blob
       expect(blob.type).toBe('model/gltf-binary')
@@ -695,7 +762,6 @@ describe('sourceFor', () => {
 
   it('keeps selected-input and recorded-output cache identities separate', async () => {
     const digest = `blake3:${'3'.repeat(64)}`
-    const url = `http://backend/api/assets/${digest}`
     const poster = { image: {} as CanvasImageSource, width: 512, height: 384 }
     const l = loader({ renderModel3dPoster: () => Promise.resolve(poster) })
     const input = l.inputAssetSource!(digest, 'model/gltf-binary', 'model3d')!
@@ -714,7 +780,7 @@ describe('sourceFor', () => {
 
   it('routes a saved GLB artifact through a poster-rendering model3d preview', async () => {
     const digest = `blake3:${'9'.repeat(64)}`
-    const url = `http://backend/api/assets/${digest}`
+    const url = mediaUrl(digest)
     const poster = { image: {} as CanvasImageSource, width: 512, height: 384 }
     const render = vi.fn(() => Promise.resolve(poster))
     const l = loader({ renderModel3dPoster: render })
@@ -727,7 +793,7 @@ describe('sourceFor', () => {
       virtualPath: 'output/mesh.glb',
     }] }), ['save'], false)!
     expect(s).toMatchObject({
-      key: `recorded:asset:${digest}:media:model/gltf-binary:url:${url}:name:mesh.glb`,
+      download: { name: 'mesh.glb' },
       failureKey: `asset-url:${url}`,
       runtimeId: 'save',
       mediaKind: 'model3d',
@@ -744,7 +810,7 @@ describe('sourceFor', () => {
 
   it('routes a saved splat PLY artifact through a poster-rendering model3d preview', async () => {
     const digest = `blake3:${'5'.repeat(64)}`
-    const url = `http://backend/api/assets/${digest}`
+    const url = mediaUrl(digest)
     const poster = { image: {} as CanvasImageSource, width: 512, height: 384 }
     const render = vi.fn(() => Promise.resolve(poster))
     const l = loader({ renderModel3dPoster: render })
@@ -757,7 +823,7 @@ describe('sourceFor', () => {
       virtualPath: 'output/splat.ply',
     }] }), ['save'], false)!
     expect(s).toMatchObject({
-      key: `recorded:asset:${digest}:media:model/ply:url:${url}:name:splat.ply`,
+      download: { name: 'splat.ply' },
       failureKey: `asset-url:${url}`,
       runtimeId: 'save',
       mediaKind: 'model3d',
@@ -851,7 +917,7 @@ describe('sourceFor', () => {
     const l = loader()
     const source = l.sourceFor(execution, ['save'], false)!
     expect(source).toMatchObject({
-      key: expect.stringContaining(`http://backend/api/assets/blake3:${'d'.repeat(64)}`),
+      key: expect.stringContaining(mediaUrl(`blake3:${'d'.repeat(64)}`)),
       runtimeId: 'save',
     })
   })
@@ -1010,8 +1076,8 @@ describe('peekSource negative cache', () => {
     const execution = { ...exec(mode === 'held asset' ? { outputs: { image: { image: outputImage('result.png') } } } : {}), status: 'completed',
       nodes: { image: { state: 'done', outputs: { image: { typeId: 'IMAGE' } } } },
     } as unknown as ExecutionState
-    const l = createPreviewLoader({ assetUrlForExecution: (_ref, digest) => `http://backend/api/assets/${digest}`,
-      assetUrlForInput: (digest) => `http://backend/api/assets/${digest}`,
+    const l = createPreviewLoader({ assetUrlForExecution: (_ref, digest) => mediaUrl(digest),
+      assetUrlForInput: mediaUrl,
       fetchRecordedOutput: fetchFn, onDecoded: () => { shown = derive().preview } })
     const derive = () => deriveNodePreviewSurface({ nodeId: 'image', isSubgraph: false, schema, exec: execution,
       runtimeIds: ['image'], runtimeIdsOf: () => ['image'], running: false, frozen: false, exactProducer: () => true,
