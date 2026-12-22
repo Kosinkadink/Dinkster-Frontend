@@ -289,17 +289,18 @@ for (const kind of ['images', 'masks', 'overlay', 'videos', 'reference', 'audio'
       for (const id of ['a', 'b']) {
         const first = id === 'a'
         if (kind === 'videos' || kind === 'reference') {
+          const size = kind === 'videos' ? { width: 1152, height: 768 } : { width: 96, height: 64 }
           nodes[id] = {
             id,
             type: 'dinkster.image.empty_image',
-            values: { width: 96, height: 64, color: first ? 0x277acf : 0xedaa42, batch_size: 1 },
+            values: { ...size, color: first ? 0x277acf : 0xedaa42, batch_size: 1 },
           }
           if (!first && kind === 'reference') link(id, 'IMAGE', 'compare', 'image_b')
           else {
             nodes[id + 'end'] = {
               id: id + 'end',
               type: 'dinkster.image.empty_image',
-              values: { width: 96, height: 64, color: first ? 0xff0000 : 0x00ff00, batch_size: 3 },
+              values: { ...size, color: first ? 0xff0000 : 0x00ff00, batch_size: 3 },
             }
             nodes[id + 'batch'] = {
               id: id + 'batch',
@@ -447,6 +448,12 @@ for (const kind of ['images', 'masks', 'overlay', 'videos', 'reference', 'audio'
         await choose('View', 'Blink')
       }
       if (kind === 'videos' || kind === 'reference') {
+        const detail: string[] = []
+        page.on('response', (response) => {
+          const query = new URL(response.url()).searchParams
+          if (response.headers()['x-dinkster-rendition'] === 'source-frame' && response.ok())
+            detail.push(`${query.get('nodeId')}:${response.headers()['x-dinkster-frame-index']}`)
+        })
         await editor.getByRole('button', { name: /^Time/ }).click()
         await page.keyboard.press('ControlOrMeta+A')
         await page.keyboard.type('0.53')
@@ -461,6 +468,7 @@ for (const kind of ['images', 'masks', 'overlay', 'videos', 'reference', 'audio'
         await expect.poll(colors).toEqual([[255, 0, 0], kind === 'videos' ? [0, 255, 0] : [237, 170, 66]])
         await capture('time')
         if (kind === 'videos') {
+          await expect.poll(() => detail.sort()).toEqual(['av:1', 'bv:1'])
           const divider = editor.getByRole('button', { name: /^wipe divider/ })
           await divider.click()
           await page.keyboard.press('ControlOrMeta+A')

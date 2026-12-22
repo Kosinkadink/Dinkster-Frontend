@@ -49,7 +49,7 @@ async function fileVideo(app: AppState, tab: Tab, file: MediaBeforeRun, signal: 
   const src = editedMediaUrl(view.url, media)
   const fetch = view.transport
   const inspection = fileVideoInspection({ width: media.width, height: media.height, fps: media.fps, duration,
-    ...(count === undefined ? {} : { frames: count }) }, { url: src, ...(fetch && { fetch }) })
+    ...(count === undefined ? {} : { frames: count }) }, { url: src, signal: view.signal, ...(fetch && { fetch }) })
   return { src, video: true, media, duration, count, sourceFps: media.fps, inspection }
 }
 
