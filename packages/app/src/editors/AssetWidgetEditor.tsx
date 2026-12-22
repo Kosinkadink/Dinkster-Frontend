@@ -416,7 +416,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
     untrack(() => {
       const keepLocal = localPreview
       if (!keepLocal || selected.asset === undefined) clearAssetPreview()
-      if (selected.asset === undefined) return
+      if (selected.asset === undefined) { setAssetPreviewFailed(true); return }
       const asset = selected.asset
       const revoke = () => clearAssetPreview()
       asset.signal.addEventListener('abort', revoke, { once: true })

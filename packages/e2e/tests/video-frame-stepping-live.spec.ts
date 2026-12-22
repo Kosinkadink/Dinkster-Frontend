@@ -51,11 +51,12 @@ test('multiple real videos stay still across refresh and reopen until Play or ex
     await expect(control.locator('video')).toHaveJSProperty('paused', true)
     await expect(control.locator('video')).not.toHaveAttribute('data-play-calls', /.+/)
   }
-  const still = async () => {
+  const still = async (wasPoster?: boolean) => {
     await expect(controls).toHaveCount(2)
-    for (const control of await controls.all()) await expectStill(control)
+    for (const control of await controls.all()) await expectStill(control, wasPoster)
   }
-  await still()
+  // Wait for both executed videos to replace the temporary input posters.
+  await still(false)
   await page.reload()
   await waitForWorkspaceReady(page)
   await still()
