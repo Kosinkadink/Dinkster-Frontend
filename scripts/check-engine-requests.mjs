@@ -165,7 +165,22 @@ const program = ts.createProgram(sources, {
   moduleResolution: ts.ModuleResolutionKind.Bundler,
 })
 const checker = program.getTypeChecker()
+const assetRoutes = program
+  .getSourceFile(resolve(repository, 'packages/client/src/routes/assets.ts'))
+  .statements.find(
+    (node) => ts.isClassDeclaration(node) && node.name?.text === 'AssetsRoutes',
+  )
+const routeMethods = new Set(
+  assetRoutes.members
+    .filter(ts.isMethodDeclaration)
+    .map((method) => method.name.text),
+)
 const assetReads = new Set([
+  'AssetsRoutes',
+  'requestAssetUrl',
+  'ENGINE_ROUTES',
+  'callRoute',
+  'routeUrl',
   'assetUrl',
   'assetPreviewUrl',
   'assetTransport',
@@ -192,6 +207,11 @@ function memberName(node) {
 }
 
 function protectedAssetRead(node) {
+  if (ts.isNewExpression(node))
+    return (
+      checker.getTypeAtLocation(node).getSymbol()?.valueDeclaration ===
+      assetRoutes
+    )
   const assignment =
     (ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node)) &&
     ts.isBinaryExpression(node.parent.parent) &&
@@ -206,7 +226,7 @@ function protectedAssetRead(node) {
     return false
   const name = memberName(node)
   if (assetReads.has(name)) return true
-  if (name !== 'assets') return false
+  if (name !== 'assets' && !routeMethods.has(name)) return false
   // The route object exposes unchecked response bodies, including when a
   // caller extracts the entire area before choosing a rendition.
   const owner = assignment
@@ -214,9 +234,20 @@ function protectedAssetRead(node) {
     : ts.isBindingElement(node)
       ? (node.parent.parent.initializer ?? node.parent.parent)
       : node.expression
+  if (name === 'assets' && owner && memberName(owner) === 'api') return true
+  // Follow typed aliases and parameters, including Pick<AssetsRoutes, ...>.
+  if (
+    owner &&
+    checker
+      .getTypeAtLocation(owner)
+      .getProperty(name)
+      ?.declarations?.some((decl) => decl.parent === assetRoutes)
+  )
+    return true
   return (
-    (owner && memberName(owner) === 'api') ||
-    checker.getTypeAtLocation(node).getSymbol()?.name === 'AssetsRoutes'
+    name === 'assets' &&
+    checker.getTypeAtLocation(node).getSymbol()?.valueDeclaration ===
+      assetRoutes
   )
 }
 
