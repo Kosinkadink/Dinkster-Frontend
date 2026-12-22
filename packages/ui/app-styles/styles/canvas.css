@@ -501,6 +501,8 @@
   overflow: hidden;
 }
 
+.node-editor-space-overlay[data-offscreen] { visibility: hidden; }
+
 .node-editor-space-world {
   position: absolute;
   left: 0;

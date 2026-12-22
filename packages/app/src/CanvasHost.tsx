@@ -100,13 +100,13 @@ import { activeProjectId } from "./projects.js"
 import { palettePreviewLayout, placementSchemaKey } from "./palette-node-preview.js"
 import { ProductButton } from "./ProductControls.js"
 import { CanvasSemanticNavigator, buildCanvasSemanticItems, type CanvasSemanticItem, type CanvasSemanticSource, type CanvasSemanticTarget } from "./CanvasSemanticNavigator.js"
-import { AudioRecordSpace, CAMERA_ANGLE_PARTS, CameraAngleSpace, createAudioRecorders, CurveSpace, editorSpaceItems, latestCurveHistogram, NodeEditorSpaceOverlay, SaveTargetSpace, WebcamSpace, wiredEditorSummaries, type EditorSpaceItem, type EditorWires } from "./InNodeEditorSpaces.js"
+import { AudioRecordSpace, CAMERA_ANGLE_PARTS, CameraAngleSpace, createAudioRecorders, createMountedEditorKeys, CurveSpace, editorSpaceItems, latestCurveHistogram, NodeEditorSpaceOverlay, SaveTargetSpace, WebcamSpace, wiredEditorSummaries, type EditorSpaceItem, type EditorWires } from "./InNodeEditorSpaces.js"
 import { Load3dSpace } from "./InNodeLoad3dSpace.js"
 import { ImageCompareSpace } from "./InNodeImageCompareSpace.js"
 import { TemporaryWireViewer, type TemporaryWireTarget } from "./TemporaryWireViewer.js"
 import { videoFramesEdit } from "./video-frames.js"
 import { openVideoFramesPicture, VideoFramesSpace } from "./InNodeVideoFrames.js"
-import { createImageCompareFrames } from "./image-compare-frames.js"
+import { createImageCompareFrames, type CompareFrame } from "./image-compare-frames.js"
 import { inputImage } from "./input-image.js"
 import { CropSpace, TrimSpace, type MediaPictureSource } from "./InNodeMediaSpaces.js"
 import { ShapeSpace } from "./InNodeShapeSpace.js"
@@ -875,6 +875,10 @@ export function CanvasHost(props: {
     },
     [],
     { equals: sameStringKeys },
+  );
+  const detailedEditors = createMemo(() => settledEditorViewport().scale >= detailMinScale());
+  const mountedEditorKeys = createMountedEditorKeys(visibleEditorSpaceKeys, (key) =>
+    detailedEditors() && editorSpaceByKey().get(key)?.row.viewId === "core.imageCompare",
   );
   // 3D views pressed while still, most recent first: each takes a live place ahead of the views by distance.
   const [wokenModelViews, setWokenModelViews] = createSolidSignal<
@@ -15107,7 +15111,7 @@ export function CanvasHost(props: {
           );
         }}
       </For>
-      <For each={visibleEditorSpaceKeys()}>
+      <For each={mountedEditorKeys()}>
         {(key) => {
           const item = () => editorSpaceByKey().get(key);
           const readOnly = () =>
@@ -16399,11 +16403,16 @@ export function CanvasHost(props: {
               },
             };
           };
+          const keepPicture = () => {
+            if (item()?.row.viewId !== "core.imageCompare") return false;
+            const { image_a, image_b } = comparisonFrames();
+            return ![image_a, image_b].some((frames: readonly CompareFrame[]) => frames[0]?.audio);
+          };
           return (
-            <Show when={item() !== undefined && projected() !== undefined}>
+            <Show when={item() !== undefined && (projected() !== undefined || keepPicture())}>
               <NodeEditorSpaceOverlay
                 item={item()!}
-                rect={projected()!}
+                rect={projected()}
                 scale={editorViewport().scale * (item()!.paintScale ?? 1)}
                 canvas={canvasEl}
                 covers={covers()}

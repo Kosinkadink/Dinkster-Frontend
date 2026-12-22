@@ -26,7 +26,7 @@ import { matchesCommandKey, type CommandRegistry, type KeybindingRegistry } from
 import { useAppMessage } from './locale.js'
 import { failureMessage } from './request-failure.js'
 import { frameFromVideo, type WebcamDimensions } from './webcam.js'
-import { overlayClipStyle, type EditorWorldRect } from './widget-editor-position.js'
+import { CANVAS_MEDIA_DOM_LIMIT, overlayClipStyle, type EditorWorldRect } from './widget-editor-position.js'
 
 type SpaceRow = Extract<LayoutRow, { kind: 'editorSpace' }>
 type FieldRow = Extract<LayoutRow, { kind: 'widget' }>
@@ -180,6 +180,26 @@ export function wiredEditorSummaries(nodes: readonly {
   }))
 }
 
+/** Keep at most two recently panned-out comparisons within the existing DOM budget.
+ * Their live source checks still invalidate changed inputs during the grace period. */
+export function createMountedEditorKeys(visible: Accessor<readonly string[]>, offscreenCompare: (key: string) => boolean) {
+  const [expired, expire] = createSignal(0)
+  const deadlines = new Map<string, number>()
+  return createMemo((previous: readonly string[]) => {
+    const keys = visible()
+    const now = performance.now()
+    expired()
+    const retained = previous.filter(key => !keys.includes(key) && offscreenCompare(key) && (deadlines.get(key) ?? Infinity) > now)
+      .slice(0, Math.min(2, CANVAS_MEDIA_DOM_LIMIT - keys.length))
+    for (const key of deadlines.keys()) if (!retained.includes(key)) deadlines.delete(key)
+    if (!retained.length) return keys
+    for (const key of retained) if (!deadlines.has(key)) deadlines.set(key, now + 2000)
+    const timer = setTimeout(() => expire(n => n + 1), Math.ceil(Math.min(...deadlines.values()) - now))
+    onCleanup(() => clearTimeout(timer))
+    return [...keys, ...retained]
+  }, [])
+}
+
 /**
  * The controls of one unfolded editor, laid over its space at the canvas's
  * normal size and scaled with the canvas. Wheel turns go to the canvas and
@@ -188,7 +208,7 @@ export function wiredEditorSummaries(nodes: readonly {
  */
 export function NodeEditorSpaceOverlay(props: {
   readonly item: EditorSpaceItem
-  readonly rect: EditorWorldRect
+  readonly rect: EditorWorldRect | undefined
   readonly scale: number
   readonly canvas: HTMLCanvasElement
   readonly saveTargetMenu?: (event: MouseEvent, part: 'mount' | 'name' | undefined) => void
@@ -286,7 +306,7 @@ export function NodeEditorSpaceOverlay(props: {
   }
   const clip = (): EditorWorldRect | undefined => {
     const bounds = props.item.clip
-    return bounds === undefined ? undefined : {
+    return bounds === undefined || !props.rect ? undefined : {
       x: props.rect.x + (bounds.x - props.item.space.x) * props.scale,
       y: props.rect.y + (bounds.y - props.item.space.y) * props.scale,
       width: bounds.width * props.scale,
@@ -296,9 +316,10 @@ export function NodeEditorSpaceOverlay(props: {
   return (
     <div class="node-editor-space-overlay" data-node-id={props.item.nodeId} data-value-key={props.item.row.valueKey}
       data-view-id={props.item.row.viewId}
-      inert={props.item.departing === true}
-      aria-hidden={props.item.departing === true ? true : undefined}
-      use:productGeometry={{ ...overlayClipStyle({ ...props.rect, height: props.rect.height + grown() * props.scale }, props.canvas, props.covers, clip()), opacity: props.item.opacity ?? 1 }}
+      data-offscreen={!props.rect || undefined}
+      inert={!props.rect || props.item.departing === true}
+      aria-hidden={!props.rect || props.item.departing === true ? true : undefined}
+      use:productGeometry={props.rect && { ...overlayClipStyle({ ...props.rect, height: props.rect.height + grown() * props.scale }, props.canvas, props.covers, clip()), opacity: props.item.opacity ?? 1 }}
       ref={(element) => {
         element.addEventListener('wheel', forwardWheel, { capture: true, passive: false })
         element.addEventListener('pointerdown', press, { capture: true })
