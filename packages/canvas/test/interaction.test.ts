@@ -3277,6 +3277,7 @@ describe('node-body link drops', () => {
 describe('link drops on a field row', () => {
   const FLOAT = { kind: 'concrete', name: 'FLOAT' } as const
   const INT = { kind: 'concrete', name: 'INT' } as const
+  const BOOLEAN = { kind: 'concrete', name: 'BOOLEAN' } as const
   const row = (inputId: string, type: object, y: number, inset = 9.5, width?: number) => ({
     kind: 'widget', inputId, valueKey: inputId, label: inputId, type, y, height: 24, inset,
     ...(width !== undefined ? { width } : {}),
@@ -3285,10 +3286,10 @@ describe('link drops on a field row', () => {
   const pin = (portId: string, direction: 'in' | 'out', y: number, type: object, extra: object = {}) =>
     ({ portId, address: { port: portId }, direction, y, type, ...extra })
   // n2 (x 200..300, y 10..130): a plain FLOAT input declared first, then
-  // rows steps (INT), cfg (FLOAT), and one line holding seed (INT) beside
+  // rows steps, cfg (FLOAT), and one line holding seed beside
   // denoise (FLOAT). n1 offers a FLOAT output at (110, 32) and a FLOAT
   // input at (10, 48).
-  const fieldScene = (): Scene => {
+  const fieldScene = (fieldType: typeof INT | typeof BOOLEAN = INT): Scene => {
     const scene = interactionScene() as any
     scene.reroutes = []
     scene.nodes[0].layout.pins = [pin('out', 'out', 22, FLOAT), pin('in', 'in', 38, FLOAT)]
@@ -3297,18 +3298,18 @@ describe('link drops on a field row', () => {
       ...scene.nodes[1].layout,
       height: 120,
       rows: [
-        row('steps', INT, 20),
+        row('steps', fieldType, 20),
         row('cfg', FLOAT, 44),
-        row('seed', INT, 68, 9.5, 31),
+        row('seed', fieldType, 68, 9.5, 31),
         row('denoise', FLOAT, 68, 59.5, 31),
       ],
       pins: [
         pin('first', 'in', 24, FLOAT),
-        pin('steps', 'in', 32, INT, { widgetBacked: true }),
+        pin('steps', 'in', 32, fieldType, { widgetBacked: true }),
         pin('cfg', 'in', 56, FLOAT, { widgetBacked: true }),
-        pin('seed', 'in', 74, INT, { widgetBacked: true }),
+        pin('seed', 'in', 74, fieldType, { widgetBacked: true }),
         pin('denoise', 'in', 86, FLOAT, { widgetBacked: true }),
-        pin('steps', 'out', 32, INT, { widgetTap: true }),
+        pin('steps', 'out', 32, fieldType, { widgetTap: true }),
         pin('cfg', 'out', 56, FLOAT, { widgetTap: true }),
         pin('result', 'out', 110, FLOAT),
       ],
@@ -3372,18 +3373,18 @@ describe('link drops on a field row', () => {
     harness.controller.dispose()
   })
 
-  it('wires the fitting field under the pointer and outlines that row, not the node', () => {
+  it.each([['cfg', 66], ['steps', 42]] as const)('wires a Float to %s under the pointer and outlines that row, not the node', (port, y) => {
     const harness = interactionHarness(fieldScene())
     harness.fire('pointerdown', 110, 32)
-    harness.fire('pointermove', CFG_ROW.x, CFG_ROW.y)
+    harness.fire('pointermove', 250, y)
     const overlay = harness.overlays.at(-1) as any
-    expect(overlay.dropRow).toEqual({ nodeId: 'n2', valueKey: 'cfg' })
+    expect(overlay.dropRow).toEqual({ nodeId: 'n2', valueKey: port })
     expect(overlay.bodyDropNode).toBeUndefined()
-    expect([...overlay.dropTargets]).toEqual(['n2:cfg:in'])
-    expect(overlay.ghostLink).toMatchObject({ x2: 200, y2: 66 })
-    harness.fire('pointerup', CFG_ROW.x, CFG_ROW.y)
+    expect([...overlay.dropTargets]).toEqual([`n2:${port}:in`])
+    expect(overlay.ghostLink).toMatchObject({ x2: 200, y2: y })
+    harness.fire('pointerup', 250, y)
     expect(harness.dispatched.at(-1)).toMatchObject({
-      command: 'link.connect', params: { to: { node: 'n2', port: 'cfg' } },
+      command: 'link.connect', params: { to: { node: 'n2', port } },
     })
   })
 
@@ -3404,7 +3405,7 @@ describe('link drops on a field row', () => {
   })
 
   it('sends a drop on a field that does not fit to the next free input that fits', () => {
-    const harness = interactionHarness(fieldScene())
+    const harness = interactionHarness(fieldScene(BOOLEAN))
     harness.fire('pointerdown', 110, 32)
     harness.fire('pointermove', 250, 42)
     const overlay = harness.overlays.at(-1) as any
@@ -3418,11 +3419,11 @@ describe('link drops on a field row', () => {
   })
 
   it('refuses a field of a declared line that does not fit instead of wiring its compatible sibling', () => {
-    const scene = fieldScene()
+    const scene = fieldScene(BOOLEAN)
     const node = scene.nodes[1]!
     const harness = interactionHarness({ ...scene, nodes: [scene.nodes[0]!, { ...node, layout: { ...node.layout,
       lines: [{ key: 'seed', folded: true, first: 2, last: 3, fields: [
-        { portId: 'seed', label: 'Seed', type: INT }, { portId: 'denoise', label: 'Denoise', type: FLOAT },
+        { portId: 'seed', label: 'Seed', type: BOOLEAN }, { portId: 'denoise', label: 'Denoise', type: FLOAT },
       ] }],
     } }] })
     harness.fire('pointerdown', 110, 32)
