@@ -402,7 +402,7 @@ export async function fetchVideoFrameRendition(
     readonly fetchFn?: FetchLike | undefined
   },
 ): Promise<VideoFrameRenditionOutcome> {
-  const url = `${baseUrl}${baseUrl.includes('?') ? '&' : '?'}frame=${encodeURIComponent(frame)}`
+  const url = baseUrl.replace(/(?=#|$)/u, `${baseUrl.includes('?') ? '&' : '?'}frame=${encodeURIComponent(frame)}`)
   const transport = resolveTransport(options?.fetchFn)
   const response = await transport(
     url,

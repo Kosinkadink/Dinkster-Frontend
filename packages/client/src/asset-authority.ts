@@ -1,11 +1,17 @@
 import { createSignal, type ReadonlySignal } from '@dinkster/core'
 import { requestWithDeadline } from './request-deadline.js'
-import type { AssetsRoutes } from './routes/assets.js'
+import type { FetchLike } from './connection-contract.js'
+import { bindAsset, type AssetsRoutes } from './routes/assets.js'
 
 let serial = 0
 
 function grant() {
-  return { key: `asset:${++serial}`, controller: new AbortController() }
+  const key = `asset:${++serial}`
+  const controller = new AbortController()
+  return {
+    key, controller,
+    bind: (url: string, transport?: FetchLike) => bindAsset(url, key, controller.signal, transport),
+  }
 }
 
 type Grant = ReturnType<typeof grant>

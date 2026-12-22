@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DinksterConnection, RequestFailure, fetchMediaBlob, type FetchLike } from '@dinkster/client'
 import type { AssetView } from '../src/asset-view.js'
 import { assetAccess } from './fixtures/asset-access.js'
+import { assetView } from '../src/asset-content.js'
 import { asConnectionId, createSignal as createCoreSignal, setLocale } from '@dinkster/core'
 import { AssetsBody } from '../src/AssetsBody.js'
 import { AssetEntrySelection } from '../src/asset-browser/rail.js'
@@ -44,7 +45,7 @@ const stubConnection = <T extends object>(members: T): DinksterConnection => ({
   id: 'native',
   assetAuthority: assetAccess().assetAuthority,
   fetchAssetBlob(this: DinksterConnection, digest: string, signal: AbortSignal) {
-    return fetchMediaBlob(this.assetUrl(digest), { signal }).then(result => result.blob)
+    return fetchMediaBlob(assetView(this, digest)!.url, { signal }).then(result => result.blob)
   },
   uploadLimits: createCoreSignal(undefined),
   status: createCoreSignal('connected'),
@@ -403,10 +404,10 @@ describe('Assets dock body', () => {
   it('shows the size in pixels under each picture and the age on a row', async () => {
     vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:preview')
     vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined)
-    const sizes: Record<string, string> = { '/image/a/thumbnail': '1024x256', '/image/b/thumbnail': '320x800' }
+    const sizes: Record<string, string> = { '/api/assets/blake3%3Aa/thumbnail': '1024x256', '/api/assets/blake3%3Ab/thumbnail': '320x800' }
     vi.stubGlobal('fetch', async (url: string) => new Response(new Uint8Array([1]), { headers: { 'content-type': 'image/webp', 'X-Dinkster-Source-Size': sizes[url]! } }))
     const connection = stubConnection({
-      assetUrl: (digest: string) => `/image/${digest.slice('blake3:'.length)}`,
+      assetUrl: (digest: string) => `/api/assets/${encodeURIComponent(digest)}`,
       listMounts: async () => [{ id: 'input', mode: 'read', state: 'ready' }],
       listMountEntries: async () => ({ entries: [
         { virtualPath: 'mounts/input/landscape/picture.png', name: 'picture.png', digest: 'blake3:a', size: 7, mediaType: 'image/png', modifiedAt: 1700000000 },
@@ -560,7 +561,7 @@ describe('Assets dock body', () => {
       vi.stubGlobal('fetch', fetchAsset)
       const connection = stubConnection({
         // Each scenario is its own engine, so none reuses another's cached card picture.
-        assetUrl: (digest: string) => `http://${scenario}.test/api/assets/${digest}`,
+        assetUrl: (digest: string) => `http://${scenario}.test/api/assets/${encodeURIComponent(digest)}`,
         listMounts: async () => [{ id: 'input', mode: 'read', state: 'ready' }],
         listMountEntries: async () => ({ entries: [{ virtualPath: 'mounts/input/a.png', name: 'a.png', digest, size: 3, mediaType: 'image/png', kind: 'media/image' }] }),
       })

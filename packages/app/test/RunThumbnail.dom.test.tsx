@@ -4,10 +4,11 @@ import { expect, it, vi } from 'vitest'
 import type { DinksterConnection, ExecutionState } from '@dinkster/client'
 import { createSignal as coreSignal } from '@dinkster/core'
 import { ExecutionSquare, RunThumbnail } from '../src/RunThumbnail.js'
+import { assetAccess } from './fixtures/asset-access.js'
 
 it('holds a saved thumbnail across access refreshes and rejects a revoked late load', async () => {
-  const controller = new AbortController()
-  const grant = { key: 'person:asset:1', controller }
+  const digest = `blake3:${'a'.repeat(64)}`
+  const grant = assetAccess().assetAuthority.observe(digest).get()!
   const access = coreSignal<typeof grant | undefined>(grant)
   let finish!: (blob: Blob) => void
   const blob = vi.fn(() => new Promise<Blob>((resolve) => { finish = resolve }))
@@ -19,7 +20,7 @@ it('holds a saved thumbnail across access refreshes and rejects a revoked late l
   } as unknown as DinksterConnection
   const execution = {
     key: 'run', ref: { prompt: 'run' }, status: 'completed', outputs: {}, nodes: {},
-    artifacts: [{ nodeId: 'save', digest: `blake3:${'a'.repeat(64)}`, mediaType: 'image/png' }],
+    artifacts: [{ nodeId: 'save', digest, mediaType: 'image/png' }],
   } as unknown as ExecutionState
   const root = document.createElement('div')
   const dispose = render(() => <ExecutionSquare execution={execution} values={undefined} connection={connection} />, root)
@@ -31,10 +32,10 @@ it('holds a saved thumbnail across access refreshes and rejects a revoked late l
     access.set({ ...grant })
     expect(blob).toHaveBeenCalledTimes(1)
     expect(root.querySelector('img')).toBe(picture)
-    controller.abort()
+    grant.controller.abort()
     access.set(undefined)
     expect(root.querySelector('img')).toBeNull()
-    const replacement = { key: 'person:asset:2', controller: new AbortController() }
+    const replacement = assetAccess().assetAuthority.observe(digest).get()!
     access.set(replacement)
     expect(blob).toHaveBeenCalledTimes(2)
     replacement.controller.abort()

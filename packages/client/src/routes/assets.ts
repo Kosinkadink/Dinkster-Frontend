@@ -104,10 +104,47 @@ export function assetRenditionUrl(
     const search = new URLSearchParams(query).toString()
     return `${source}${suffix}${search === '' ? '' : `?${search}`}`
   }
+  const fragment = source.indexOf('#')
   return routeUrl(location.baseUrl, 'assets', rendition, {
     params: { digest: location.digest },
     query: { ...location.query, ...query },
+  }) + (fragment < 0 ? '' : source.slice(fragment))
+}
+
+// A fragment stays in the browser. Identical URLs on two connections can
+// have different credentials and independent revocation lifetimes.
+const grants = new Map<string, WeakRef<AbortSignal>>()
+const transports = new WeakMap<AbortSignal, FetchLike>()
+const retired = new FinalizationRegistry<string>(url => grants.delete(url))
+
+function protectedReader(grant: AbortSignal, fetchFn: FetchLike): FetchLike {
+  return async (url, init) => {
+    const signal = init?.signal ? AbortSignal.any([grant, init.signal]) : grant
+    signal.throwIfAborted()
+    const response = await fetchFn(url, { ...init, signal })
+    signal.throwIfAborted()
+    if (!response.body || !response.ok || response.redirected) return response
+    // Custom transports may ignore cancellation after delivering headers.
+    const body = response.body.pipeThrough(new TransformStream(), { signal })
+    return new Response(body, response)
+  }
+}
+
+export function bindAsset(canonical: string, key: string, signal: AbortSignal, fetchFn?: FetchLike) {
+  const url = `${canonical}#${key}`
+  grants.set(url, new WeakRef(signal))
+  retired.register(signal, url, signal)
+  signal.addEventListener('abort', () => {
+    grants.delete(url)
+    retired.unregister(signal)
+  }, { once: true })
+  const transport = fetchFn && protectedReader(signal, (target, init) => {
+    const location = assetLocation(target)
+    if (!location || assetUrl(location.baseUrl, location.digest) !== canonical) throw new Error('Unexpected asset')
+    return fetchFn(target, init)
   })
+  if (transport) transports.set(signal, transport)
+  return { url, transport }
 }
 
 /** Generic media readers still use the area client for declared asset resources. */
@@ -124,6 +161,12 @@ export function requestAssetUrl(
     return undefined
   const location = assetLocation(url)
   if (location === undefined) return undefined
+  const key = url.split('#')[1]
+  if (key?.startsWith('asset:') || /^blake3:[0-9a-f]{64}$/.test(location.digest)) {
+    const grant = grants.get(`${assetUrl(location.baseUrl, location.digest)}#${key}`)?.deref()
+    if (!grant) return Promise.reject(AbortSignal.abort().reason)
+    fetchFn = transports.get(grant) ?? protectedReader(grant, fetchFn)
+  }
   const headers: Record<string, string> = {}
   new Headers(init?.headers).forEach((value, key) => {
     headers[key] = value

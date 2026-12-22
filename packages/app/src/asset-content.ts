@@ -30,16 +30,10 @@ export function assetView(connection: DinksterConnection, digest: string): Asset
   const previous = views.get(signal)
   if (previous) return previous
   const lifetime = (reader?: AbortSignal | null) => reader ? AbortSignal.any([reader, signal]) : signal
-  const transport = connection.assetTransport
   const view: AssetView = {
-    key: grant.key, url: connection.assetUrl(digest), signal,
+    key: grant.key, signal,
+    ...grant.bind(connection.assetUrl(digest), connection.assetTransport),
     current: () => !signal.aborted,
-    transport: transport && (async (url, init) => {
-      signal.throwIfAborted()
-      const result = await transport(url, { ...init, signal: lifetime(init?.signal) })
-      signal.throwIfAborted()
-      return result
-    }),
     blob: (reader, rendition) => connection.fetchAssetBlob(digest, lifetime(reader), rendition),
     bytes: async reader => {
       const result = await connection.fetchAssetBytes(digest, lifetime(reader))

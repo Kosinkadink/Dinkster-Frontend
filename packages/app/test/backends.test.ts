@@ -1203,7 +1203,7 @@ describe('execution output routing', () => {
     const digest = 'blake3:' + 'ab'.repeat(32)
     const onB: ExecutionRef = { connection: b.id, prompt: asPromptId('p1') }
     expect(app.assetUrlForExecution(onB, digest)).toBe(
-      `http://other:8188/api/assets/${encodeURIComponent(digest)}`,
+      `http://other:8188/api/assets/${encodeURIComponent(digest)}#${b.connection.assetAuthority.observe(digest).get()!.key}`,
     )
     const onDefault: ExecutionRef = { connection: app.connection.id, prompt: asPromptId('p2') }
     expect(app.assetUrlForExecution(onDefault, digest)).not.toContain('http://other:8188')
@@ -1225,7 +1225,7 @@ describe('execution output routing', () => {
     await app.valuesForExecution(ref)!.peek({ jobId: ref.prompt, nodeId: 'n0', outputId: 'IMAGE' })
     app.removeBackend(b.id)
     expect(app.assetUrlForExecution(ref, 'blake3:00')).toBe(
-      'http://other:8188/api/assets/blake3%3A00',
+      `http://other:8188/api/assets/blake3%3A00#${b.connection.assetAuthority.observe('blake3:00').get()!.key}`,
     )
     expect(await app.valuesForExecution(ref)!.peek({ jobId: ref.prompt, nodeId: 'n1', outputId: 'images' })).toMatchObject({
       available: true, descriptor: { typeId: 'IMAGE', fingerprint: 'recorded-image' },
