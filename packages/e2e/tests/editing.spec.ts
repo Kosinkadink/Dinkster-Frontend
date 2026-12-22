@@ -549,9 +549,10 @@ test('Escape closes the palette without adding anything', async ({ page }) => {
   expect(countAfter).toBe(countBefore)
 })
 
-test('palette lists subgraph definitions and adds an instance', async ({ page }) => {
+test('palette places an independent subgraph in one undo step', async ({ page }) => {
   await page.getByTestId('tab-bar').locator('.tab', { hasText: 'Subgraph' }).click()
   await identityViewport(page)
+  const before = await activeDoc(page)
 
   await page.mouse.dblclick(700, 600)
   await page.getByTestId('palette-search').fill('Image source')
@@ -559,8 +560,14 @@ test('palette lists subgraph definitions and adds an instance', async ({ page })
   await page.mouse.click(700, 600)
 
   const doc = await activeDoc(page)
-  const added = Object.values(doc.graphs['g0']!.nodes).find((n) => n.type === '#g1')
-  expect(added).toBeDefined()
+  const added = Object.values(doc.graphs.g0!.nodes).find(n => !before.graphs.g0!.nodes[n.id])!
+  const id = added.type.slice(1)
+  expect(before.graphs[id]).toBeUndefined()
+  expect(doc.graphs[id]).toEqual({ ...before.graphs.g1, id })
+  await page.keyboard.press('Control+z')
+  await expect.poll(async () => Object.keys((await activeDoc(page)).graphs)).toEqual(Object.keys(before.graphs))
+  await page.keyboard.press('Control+Shift+z')
+  await expect.poll(async () => (await activeDoc(page)).graphs[id]).toEqual(doc.graphs[id])
 })
 
 const xy = (p: { x: number; y: number }): [number, number] => [p.x, p.y]

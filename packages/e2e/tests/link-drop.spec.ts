@@ -708,7 +708,8 @@ test('subgraphs participate through their boundary-derived schema', async ({ pag
   await placeHeldNode(page)
   const doc = await activeDoc(page)
   const added = await singleAddedNode(page, previousIds)
-  expect(added.type).toBe('#g1')
+  expect(added.type).not.toBe('#g1')
+  expect(doc.graphs[added.type.slice(1)]?.boundary).toEqual(doc.graphs.g1!.boundary)
   const links = Object.values(doc.graphs['g0']!.links)
   expect(links).toHaveLength(1)
   expect(

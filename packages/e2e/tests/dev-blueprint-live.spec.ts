@@ -20,6 +20,35 @@ test('updated sampler blueprints load even when the browser retained their previ
       return Object.values(doc.graphs[doc.root]!.nodes).filter(node => node.type.startsWith('#') && doc.graphs[node.type.slice(1)]?.boundary).length
     })).toBe(count)
   }
+  const openSearch = async () => {
+    await canvas.dblclick({ position: { x: 160, y: 150 } })
+    await page.getByTestId('palette-search').fill('KSampler')
+    await expect(page.getByRole('option', { name: 'KSampler dinkster-sampling', exact: true })).toBeVisible()
+  }
+  await openSearch()
+  await expect(page.locator('[data-key^="entry:#"]')).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  const source = await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    const tab = app.activeTab()!
+    const [graphId, graph] = Object.entries(tab.store.doc.graphs).find(([, item]) =>
+      Object.values(item.nodes).some(node => node.type === 'dinkster.sampling.prepare_sampling'))!
+    const node = Object.values(graph.nodes).find(item => item.type === 'dinkster.sampling.prepare_sampling')!
+    const result = await app.dispatchTo(tab, { command: 'node.setValue', params: {
+      graphId, nodeId: node.id, inputId: 'steps', value: 77,
+    } })
+    if (!result.ok) throw Error(JSON.stringify(result.diagnostics))
+    return graphId
+  })
+  await openSearch()
+  await expect(page.getByRole('option', { name: 'KSampler Modified copy', exact: true })).toHaveAttribute('aria-selected', 'true')
+  await page.getByTestId('palette-search').press('Enter')
+  await canvas.click({ position: { x: 160, y: 150 } })
+  await expect.poll(() => page.evaluate(id => {
+    const doc = window.__dinksterTest!.app.activeTab()!.store.doc
+    return Object.entries(doc.graphs).some(([key, graph]) => key !== id && key !== doc.root &&
+      Object.values(graph.nodes).some(node => node.values?.steps === 77))
+  }, source)).toBe(true)
 })
 
 test('saves an inner subgraph as a detached blueprint from its frame menu', async ({ page }, testInfo) => {
@@ -375,7 +404,9 @@ test('a saved blueprint is detached, placeable, renameable and removable without
   await search.fill('Node Feature Examples')
   await expect(blueprints.getByRole('option', { name: /Node Feature Examples/ })).toBeVisible()
   await search.fill(name)
-  const savedResult = blueprints.getByRole('option', { name: new RegExp(name) })
+  const matches = blueprints.getByRole('option', { name: new RegExp(name) })
+  await expect(matches.filter({ hasText: 'Workflow' })).toBeVisible()
+  const savedResult = matches.filter({ hasText: 'This project' })
   await expect(savedResult).toBeVisible()
   await page.screenshot({ path: testInfo.outputPath('saved-blueprint-ctrl-k.png') })
   await savedResult.click()
