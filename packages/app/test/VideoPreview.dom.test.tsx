@@ -851,12 +851,12 @@ it('holds the edited picture through a seek and applies rapid steps to the reque
   expect(root.querySelector('[role="status"]')).toBeNull()
 })
 
-it.each([false, true])('keeps the last unbuffered target until playback catches up (pause: %s)', async (pause) => {
+it.each([[false, false], [true, false], [false, true]])('seeks outside the buffer only with native ranges (pause: %s, native: %s)', async (pause, nativeSeek) => {
   vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:still')
   vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
   const play = vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined)
   vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {})
-  const load = vi.fn(async () => ({ src: 'blob:stream', mime: 'video/mp4', dispose() {} }))
+  const load = vi.fn(async () => ({ src: 'blob:stream', mime: 'video/mp4', nativeSeek, dispose() {} }))
   const request = vi.fn<VideoInspection['request']>().mockImplementation(async (_, { frame }) => ({
     available: true, bytes: new ArrayBuffer(1), mime: 'image/png', fingerprint: 'picture', kind: 'frame',
     frameIndex: frame === '0s' ? 0 : 2, frameTime: frame === '0s' ? 0 : 0.25,
@@ -872,8 +872,12 @@ it.each([false, true])('keeps the last unbuffered target until playback catches 
   const player = root.querySelector('video')!
   let end = 0.15
   let readyState = 1
+  let seeking = false
+  let currentTime = 0
   Object.defineProperties(player, {
     videoWidth: { value: 320 }, videoHeight: { value: 180 },
+    seeking: { get: () => seeking },
+    currentTime: { get: () => currentTime, set: (value: number) => { currentTime = value; seeking = true } },
     readyState: { get: () => readyState }, buffered: { value: { length: 1, start: () => 0, end: () => end } },
   })
   player.dispatchEvent(new Event('loadedmetadata'))
@@ -885,10 +889,12 @@ it.each([false, true])('keeps the last unbuffered target until playback catches 
   await vi.waitFor(() => expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toBe('frame 3'))
   expect(request.mock.calls.map(([, options]) => options.frame)).toEqual(['0s', '0.3s'])
   expect(slider.getAttribute('aria-valuenow')).toBe('0.3')
+  expect(player.currentTime).toBeCloseTo(nativeSeek ? 0.3 : 0)
   if (pause) root.querySelector<HTMLButtonElement>('[aria-label="Pause video"]')!.click()
   end = 1
   player.dispatchEvent(new Event('canplay'))
   expect(player.currentTime).toBeCloseTo(0.3)
+  seeking = false
   player.dispatchEvent(new Event('seeked'))
   expect(play).toHaveBeenCalledTimes(pause ? 1 : 2)
   expect(load).toHaveBeenCalledOnce()

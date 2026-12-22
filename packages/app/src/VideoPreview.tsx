@@ -60,6 +60,9 @@ export function VideoPreview(props: {
   let fallbackUrl: string | undefined
   let sourceRequest: AbortController | undefined
   let sourceDispose: (() => void) | undefined
+  let nativeSeek = false
+  let smaller = false
+  let pictureArea: HTMLDivElement | undefined
   let playback: VideoPlaybackState | undefined
   let pictureSource: string | undefined
   let frameImage: HTMLImageElement | undefined
@@ -178,11 +181,12 @@ export function VideoPreview(props: {
     void (async () => {
       try {
         if (saved !== undefined) {
-          const resolved = await saved.fallback(controller.signal)
+          const resolved = smaller ? await saved.load(controller.signal, settle, failPlayback) : await saved.fallback(controller.signal)
           if (controller.signal.aborted) { resolved.dispose(); return }
           sourceDispose?.()
           sourceDispose = resolved.dispose
-          setBoundedPreview(!edited())
+          setBoundedPreview(!edited() && !smaller)
+          smaller = false
           setMime(resolved.mime)
           setSrc(resolved.src)
           setDecodeFailed(false)
@@ -293,7 +297,7 @@ export function VideoPreview(props: {
     if (!buffering() || closing || !video || video.error || !video.readyState || scrubTimer !== undefined) return
     const target = position()
     const ranges = video.buffered
-    if (target > 0 && !fallbackRequest) {
+    if (target > 0 && !nativeSeek && !fallbackRequest) {
       let index = 0
       while (index < ranges.length && ranges.end(index) < target) index++
       if (index === ranges.length || ranges.start(index) > target) return
@@ -355,11 +359,15 @@ export function VideoPreview(props: {
     const saved = (props.media as VideoNodePreview).videoSource!
     const controller = new AbortController()
     sourceRequest = controller
+    const bounds = props.nodeMenu && pictureArea?.getBoundingClientRect()
+    const small = !!bounds && Math.max(bounds.width, bounds.height) * window.devicePixelRatio <= 1024
     void saved.load(controller.signal, settle, () => {
       if (!controller.signal.aborted && !fallbackRequest) useFallback()
-    }).then((resolved) => {
+    }, small).then((resolved) => {
       if (controller.signal.aborted) { resolved.dispose(); return }
       sourceDispose = resolved.dispose
+      nativeSeek = resolved.nativeSeek === true
+      smaller = resolved.smaller === true
       setMime(resolved.mime)
       setSrc(resolved.src)
     }).catch(() => {
@@ -402,6 +410,8 @@ export function VideoPreview(props: {
     selectedUrl = undefined
     sourceRequest?.abort()
     sourceRequest = undefined
+    nativeSeek = false
+    smaller = false
     sourceDispose?.()
     sourceDispose = undefined
     setBuffering(false)
@@ -709,7 +719,7 @@ export function VideoPreview(props: {
   const context = createPreviewMenu(props.showAsset)
   const showMenu = (root: HTMLElement, event: MouseEvent | KeyboardEvent) => {
     const player = video
-    const url = onDemand() ? props.media.src : src()
+    const url = onDemand() || smaller ? props.media.src : src()
     const frameImage = root.querySelector<HTMLImageElement>('.video-preview-frame img')
     const poster = root.querySelector<HTMLCanvasElement>('.video-preview-picture canvas')
     const pixels = frameImage ?? poster ?? player
@@ -725,7 +735,12 @@ export function VideoPreview(props: {
     event.stopPropagation()
     const known = inspection()
     const original = known?.download?.(known.index) ?? ((known?.count ?? 1) === 1 ? props.media.download : undefined)
+    const originalSource = (props.media as VideoNodePreview).videoSource
+    const time = presentedTime ?? player?.currentTime ?? 0
     context.open({ x, y, focus: root, video: true, src: url, pixels, width, height,
+      ...(smaller && originalSource && (pixels === player || pixels === frameImage) && { originalFrame: {
+        time, load: (signal: AbortSignal) => originalSource.load(signal, () => {}, () => {}),
+      } }),
       download: original ?? { src: url, name: mime() === 'video/webm' ? 'preview.webm' : 'preview.mp4' },
       rate: player?.playbackRate ?? playbackRate, change: (rate) => { playbackRate = rate; if (video) video.playbackRate = rate } })
   }
@@ -789,7 +804,7 @@ export function VideoPreview(props: {
           <ProductNotice tone="info">{message('videoPreview.stillFrame')}</ProductNotice>
         </Show>
       </Show>}>
-      <div class="video-preview-picture">
+      <div ref={pictureArea} class="video-preview-picture">
           <Show when={onDemand() && !edited() && !src() && !frame()}>
             <ProductImage place="viewer" src={undefined} image={props.media.image} alt={props.ariaLabel ?? message('videoPreview.preview')} />
           </Show>

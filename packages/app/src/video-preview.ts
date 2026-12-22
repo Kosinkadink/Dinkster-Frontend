@@ -751,7 +751,7 @@ export type VideoNodePreview = NodePreview & {
   readonly videoSource?: {
     readonly deferred?: boolean
     readonly edited?: boolean
-    load(signal: AbortSignal, onProgress: () => void, onFailure: () => void): ReturnType<typeof resolveVideoSource>
+    load(signal: AbortSignal, onProgress: () => void, onFailure: () => void, smallPreview?: boolean): ReturnType<typeof resolveVideoSource>
     fallback(signal: AbortSignal): ReturnType<typeof resolveVideoSource>
     poster?(signal: AbortSignal): Promise<Blob>
   }
@@ -770,7 +770,7 @@ export function editedVideoSource(url: string, fetchFn?: FetchLike): NonNullable
 export function fileVideoSource(url: string, mime: string, fetchFn?: FetchLike): NonNullable<VideoNodePreview['videoSource']> {
   const playback = (signal: AbortSignal) => resolveVideoSource(assetRenditionUrl(url, 'video'), 'video/mp4', { fetchFn, signal })
   return {
-    load: mime === 'image/gif' ? playback : (signal) => resolveVideoSource(url, mime, { fetchFn, signal }),
+    load: mime === 'image/gif' ? playback : (signal, _, __, smallPreview = false) => resolveVideoSource(url, mime, { fetchFn, signal, smallPreview }),
     fallback: playback,
     poster: async (signal) => (await fetchMediaBlob(assetRenditionUrl(url, 'thumbnail'), { fetchFn, signal })).blob,
   }

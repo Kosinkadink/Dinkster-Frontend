@@ -9,7 +9,7 @@
  */
 import type { FetchLike } from './connection-contract.js'
 import { bridgeVideo } from './video-bridge.js'
-import { requestAssetUrl } from './routes/assets.js'
+import { assetRenditionUrl, requestAssetUrl } from './routes/assets.js'
 import { requestWithDeadline } from './request-deadline.js'
 import {
   fetchRequest,
@@ -131,9 +131,26 @@ export async function fetchMediaBytes(
 export async function resolveVideoSource(
   url: string,
   mime: string,
-  options?: { readonly signal?: AbortSignal | undefined; readonly fetchFn?: FetchLike | undefined },
-): Promise<{ readonly src: string; readonly mime: string; dispose(): void }> {
+  options?: { readonly signal?: AbortSignal | undefined; readonly fetchFn?: FetchLike | undefined; readonly smallPreview?: boolean },
+): Promise<{ readonly src: string; readonly mime: string; readonly nativeSeek?: boolean; readonly smaller?: boolean; dispose(): void }> {
   const transport = resolveTransport(options?.fetchFn)
+  if (options?.smallPreview) {
+    try {
+      const probe = await transport(assetRenditionUrl(url, 'video', { playback: 'smaller' }), {
+        redirect: 'error', cache: 'no-store', ...(options.signal && { signal: options.signal }),
+      })
+      await probe.body?.cancel()
+      const playback = probe.headers.get('X-Dinkster-Playback')
+      if (probe.status === 204 && !probe.redirected && playback && /^preview-[0-9a-f]{64}$/u.test(playback)) {
+        const target = assetRenditionUrl(url, 'video', { playback })
+        const source = await resolveVideoSource(target, 'video/mp4', { ...options, smallPreview: false })
+        return { ...source, smaller: true }
+      }
+    } catch {
+      // A missing or evicted proxy must not make a playable original unavailable.
+      options.signal?.throwIfAborted()
+    }
+  }
   if (options?.fetchFn) {
     const source = await bridgeVideo(url, mime, transport, options.signal)
     if (source) return source
@@ -212,7 +229,7 @@ export async function resolveFragmentedVideoSource(
     readonly onFailure?: (() => void) | undefined
     readonly onProgress?: (() => void) | undefined
   },
-): Promise<{ readonly src: string; readonly mime: 'video/mp4'; dispose(): void }> {
+): Promise<{ readonly src: string; readonly mime: 'video/mp4'; readonly nativeSeek?: boolean; dispose(): void }> {
   if (typeof MediaSource === 'undefined') {
     throw new Error('Fragmented MP4 playback is unsupported')
   }
@@ -222,10 +239,28 @@ export async function resolveFragmentedVideoSource(
   else options?.signal?.addEventListener('abort', abort, { once: true })
   let response: Response
   try {
-    response = await resolveTransport(options?.fetchFn)(url, {
-      headers: { Accept: FRAGMENTED_MP4_MEDIA_TYPE, Range: 'bytes=0-' },
+    const transport = resolveTransport(options?.fetchFn)
+    const request = (prefer: boolean) => transport(url, {
+      headers: { Accept: FRAGMENTED_MP4_MEDIA_TYPE, Range: 'bytes=0-', ...(prefer && { Prefer: 'indexed-video' }) },
       redirect: 'error', cache: 'no-store', signal: controller.signal,
     })
+    // Plain HTTP LAN pages cannot bridge custom headers. Keep their incremental stream.
+    response = await request(!options?.fetchFn || !!globalThis.navigator?.serviceWorker)
+    if (response.status === 204 && !response.redirected) {
+      const playback = response.headers.get('X-Dinkster-Playback')
+      if (playback && /^(indexed|preview)-[0-9a-f]{64}$/u.test(playback)) {
+        const target = assetRenditionUrl(url, 'video', { playback })
+        const source = options?.fetchFn
+          ? await bridgeVideo(target, 'video/mp4', transport, options.signal)
+          : { src: target, dispose() {} }
+        if (source) {
+          options?.signal?.removeEventListener('abort', abort)
+          controller.signal.throwIfAborted()
+          return { ...source, mime: 'video/mp4', nativeSeek: true }
+        }
+      }
+      response = await request(false)
+    }
   } catch (error) {
     options?.signal?.removeEventListener('abort', abort)
     throw error

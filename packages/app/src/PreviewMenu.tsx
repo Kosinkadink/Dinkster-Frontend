@@ -20,8 +20,31 @@ interface Target {
   readonly width: number
   readonly height: number
   readonly video?: boolean
+  readonly originalFrame?: { time: number; load(signal: AbortSignal): Promise<{ src: string; dispose(): void }> }
   readonly rate?: number | undefined
   readonly change?: ((value: number) => void) | undefined
+}
+
+async function originalFramePng(frame: NonNullable<Target['originalFrame']>): Promise<Blob> {
+  const signal = AbortSignal.timeout(30000)
+  const source = await frame.load(signal)
+  const video = document.createElement('video')
+  try {
+    await new Promise<void>((resolve, reject) => {
+      signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+      video.onerror = reject
+      video.onloadedmetadata = () => { video.currentTime = frame.time }
+      video.onseeked = () => resolve()
+      video.src = source.src
+    })
+    const canvas = document.createElement('canvas')
+    canvas.width = video.videoWidth
+    canvas.height = video.videoHeight
+    canvas.getContext('2d')!.drawImage(video, 0, 0)
+    return await new Promise<Blob>((resolve, reject) => canvas.toBlob(blob => blob ? resolve(blob) : reject(), 'image/png'))
+  } finally {
+    video.removeAttribute('src'); video.load(); source.dispose()
+  }
 }
 
 export function menuKey(event: KeyboardEvent) {
@@ -43,7 +66,8 @@ export function createPreviewMenu(showAsset: ShowAsset | undefined) {
       canvas.getContext('2d')!.drawImage(item.pixels, 0, 0, item.width, item.height)
       const copy = async () => {
         // A compact canvas picture still owns its full-resolution PNG.
-        const png = !item.video && item.download.mediaType === 'image/png' && item.src.startsWith('blob:')
+        const png = item.originalFrame ? originalFramePng(item.originalFrame)
+          : !item.video && item.download.mediaType === 'image/png' && item.src.startsWith('blob:')
           ? fetchMediaBlob(item.src).then(result => result.blob)
           : new Promise<Blob>((resolve, reject) => canvas.toBlob((blob) => blob ? resolve(blob) : reject(), 'image/png'))
         await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })])
