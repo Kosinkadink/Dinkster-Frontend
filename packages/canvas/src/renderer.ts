@@ -3545,10 +3545,10 @@ export class CanvasRenderer {
         bounds.maxY >= view.y && bounds.minY <= view.y + view.h
     }))
     this.animateRunningNodes = animateNodes && !this.reducedMotion
-    const retainGraph = !dynamicFrameActive && !this.regionPaint &&
-      typeof OffscreenCanvas !== 'undefined' &&
-      typeof OffscreenCanvas.prototype.transferToImageBitmap === 'function' &&
+    const tileGraph = !this.regionPaint && typeof OffscreenCanvas !== 'undefined' &&
       !animateCarry && !animateNodes && !this.hasBusyButtons && !this.placements.size && !this.wirePlacements.size
+    const retainGraph = tileGraph && !dynamicFrameActive &&
+      typeof OffscreenCanvas.prototype.transferToImageBitmap === 'function'
     // The core grid is one pattern fill and can compose behind graph pixels.
     // Pack layers retain their source-over draw order on the direct path.
     const coldZoom = retainGraph && scaleChanging && !retainZoom && dynamicIds.size === 0 &&
@@ -3571,7 +3571,7 @@ export class CanvasRenderer {
       this.zoomSurface.paint(ctx, pixelWidth, pixelHeight, pixelWidth / w, pixelHeight / h, scale, this.getDetailLevel(), this.scene,
         () => this.drawGraph(ctx, view, scale, this.scene, 'tile-merged'))
       this.drawTopGraphOverlays(ctx, scale)
-    } else if (!scaleChanging && !this.regionPaint && typeof OffscreenCanvas !== 'undefined' && !animateCarry && !this.hasRunningNodes && !this.hasBusyButtons && !this.placements.size && !this.wirePlacements.size && !this.folds.size) {
+    } else if (tileGraph && !scaleChanging && !this.folds.size) {
       ctx.save()
       ctx.setTransform(1, 0, 0, 1, 0, 0)
       this.drawGraphUncached(ctx, pixelWidth, pixelHeight, dpr, dpr)
