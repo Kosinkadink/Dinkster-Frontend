@@ -328,13 +328,17 @@ describe('MediaResolver', () => {
       expect(loader).toHaveBeenCalledTimes(1)
 
       const b = store.acquire('b', loader)
-      const c = store.acquire('c', loader)
+      const grant = new AbortController()
+      const c = store.acquire('c', loader, grant.signal)
       await Promise.all([b.promise, c.promise])
       expect(revokeSpy).not.toHaveBeenCalled()
       b.release()
       await Promise.resolve()
       expect(revokeSpy).toHaveBeenCalledWith('blob:test/2')
       c.release()
+      grant.abort()
+      await Promise.resolve()
+      expect(revokeSpy).toHaveBeenCalledWith('blob:test/3')
 
       store.clear()
       first.release()

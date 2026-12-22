@@ -770,10 +770,16 @@ describe('workflow asset presence', () => {
     initialFacts.resolve({ digest: first.digest, metadata: { facts: { width: 13 } } })
     await pending
     await vi.waitFor(() => expect(width()).toBe(13))
+    const access = vi.spyOn(backend.connection.api.assets, 'access').mockResolvedValue(new Set([first.digest]))
+    backend.connection.ingest({ type: 'library_changed' })
+    await vi.waitFor(() => expect(width()).toBe(13))
+    expect(metadata).toHaveBeenCalledTimes(1)
+    access.mockResolvedValue(new Set())
     const denied = deferred<never>()
     metadata.mockReturnValue(denied.promise)
     backend.connection.ingest({ type: 'library_changed' })
     expect(width()).toBe(-1)
+    await vi.waitFor(() => expect(metadata).toHaveBeenCalledTimes(2))
     denied.reject(new Error('This file is no longer readable in this library.'))
     await vi.waitFor(() => expect(app.problems.get()).toContainEqual(expect.objectContaining({
       owner: tab.id, code: 'asset.facts.failed',

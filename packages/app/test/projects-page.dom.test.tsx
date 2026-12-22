@@ -2370,6 +2370,8 @@ it("loads Default details and distinguishes missing output bytes from installati
         return needs;
       }
       if (path === "/api/assets/availability") return availabilityRead();
+      if (path.endsWith("/thumbnail"))
+        return new Response(new Uint8Array([1]), { headers: { "content-type": "image/png" } });
       return Response.json(
         path === "/supervisor/status"
           ? { state: "stopped" }
@@ -2509,6 +2511,7 @@ it("loads Default details and distinguishes missing output bytes from installati
     const present = document.querySelector<HTMLButtonElement>(
       'button[aria-label="here.png"]',
     )!;
+    await vi.waitFor(() => expect(present.querySelector("img")).not.toBeNull());
     present.querySelector("img")!.dispatchEvent(new Event("error"));
     expect(present.disabled).toBe(false);
     expect(present.textContent).not.toContain("File missing");

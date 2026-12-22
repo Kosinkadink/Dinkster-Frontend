@@ -5,6 +5,7 @@ import { render } from 'solid-js/web'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DinksterConnection, RequestFailure, fetchMediaBlob, type FetchLike } from '@dinkster/client'
 import type { AssetView } from '../src/asset-view.js'
+import { assetAccess } from './fixtures/asset-access.js'
 import { asConnectionId, createSignal as createCoreSignal, setLocale } from '@dinkster/core'
 import { AssetsBody } from '../src/AssetsBody.js'
 import { AssetEntrySelection } from '../src/asset-browser/rail.js'
@@ -41,6 +42,10 @@ afterEach(() => {
 
 const stubConnection = <T extends object>(members: T): DinksterConnection => ({
   id: 'native',
+  assetAuthority: assetAccess().assetAuthority,
+  fetchAssetBlob(this: DinksterConnection, digest: string, signal: AbortSignal) {
+    return fetchMediaBlob(this.assetUrl(digest), { signal }).then(result => result.blob)
+  },
   uploadLimits: createCoreSignal(undefined),
   status: createCoreSignal('connected'),
   principalGeneration: { get: () => 0, subscribe: () => () => undefined },
@@ -96,6 +101,7 @@ describe('Assets dock body', () => {
           : path === '/api/mounts/locations' ? { locations: [] }
           : path === '/api/models/settings' ? { locations: [], settings: { version: 1, locations: [], downloadLocation: null }, revision: '1', project: 'default', changesAllowed: false, restartRequired: false, pendingRemovals: [] }
           : path === '/api/assets/availability' ? { assets: [] }
+          : path === '/api/assets/access' ? { assets: [{ digest, status: 'available' }] }
           : { principalId: 'local', local: true, grants: { local: ['assets:write'] }, sessionId: null }
         return new Response(JSON.stringify(payload))
       },
@@ -1028,8 +1034,8 @@ describe('Options of the shared card, row and control bar', () => {
     const root = document.createElement('div'); document.body.append(root)
     const entry = picture('board.bin', 'application/octet-stream', 2048)
     const dispose = render(() => <>
-      <AssetRow entry={entry} assetUrl={(digest) => `/api/assets/${digest}`} picture={<span data-testid="item-icon">W</span>} facts="Modified today, 9:59 AM" />
-      <AssetRow entry={entry} assetUrl={(digest) => `/api/assets/${digest}`} />
+      <AssetRow entry={entry} picture={<span data-testid="item-icon">W</span>} facts="Modified today, 9:59 AM" />
+      <AssetRow entry={entry} />
     </>, root)
     try {
       const [given, plain] = [...root.querySelectorAll('.asset-row')]
@@ -1044,8 +1050,8 @@ describe('Options of the shared card, row and control bar', () => {
     const root = document.createElement('div'); document.body.append(root)
     const entry = picture('portrait.png', 'media/image', 10)
     const dispose = render(() => <>
-      <AssetCard entry={entry} assetUrl={() => ''} picked pictureOnly />
-      <AssetCard entry={entry} assetUrl={() => ''} picked />
+      <AssetCard entry={entry} picked pictureOnly />
+      <AssetCard entry={entry} picked />
     </>, root)
     try {
       const [bare, full] = [...root.querySelectorAll('.asset-card')]

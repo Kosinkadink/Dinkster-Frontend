@@ -2163,9 +2163,12 @@ export function ProjectsView(props: {
                       {(digest) => {
                         const output = () => outputs()!.find((output) => output.asset.digest === digest)!;
                         const kind = () => browserMediaKind(output().asset.mediaType);
-                        const picture = createMemo(() => {
+                        const picture = createMemo<ReturnType<typeof assetThumbnail> | undefined>((previous) => {
                           const asset = source().asset?.(digest);
-                          return asset ? assetThumbnail(asset, output().asset.mediaType) : undefined;
+                          if (!asset) return;
+                          if (previous?.key === asset.key) return previous;
+                          return outputAvailability().get(digest) === "available"
+                            ? assetThumbnail(asset, output().asset.mediaType) : undefined;
                         }, undefined, { equals: (a, b) => a?.key === b?.key });
                         const [pictureFailed, setPictureFailed] = createSignal(false);
                         createEffect(() => { picture()?.key; setPictureFailed(false); });

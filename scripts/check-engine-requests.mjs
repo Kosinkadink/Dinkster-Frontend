@@ -157,6 +157,15 @@ for (const entry of await readdir(resolve(repository, 'packages'), {
   }
 }
 const counts = new Map()
+const assetReads = new Set([
+  'assetUrl',
+  'assetPreviewUrl',
+  'assetTransport',
+  'fetchAssetBytes',
+  'fetchAssetBlob',
+  'assetLifetime',
+])
+let failures = 0
 for (const path of sources) {
   const rel = relative(repository, path).replaceAll('\\', '/')
   if (rel === generatedFile) continue
@@ -169,6 +178,19 @@ for (const path of sources) {
   )
   let count = 0
   const visit = (node) => {
+    if (
+      !rel.startsWith('packages/client/') &&
+      rel !== 'packages/app/src/asset-content.ts' &&
+      ((ts.isPropertyAccessExpression(node) &&
+        assetReads.has(node.name.text)) ||
+        (ts.isImportSpecifier(node) &&
+          assetReads.has((node.propertyName ?? node.name).text)))
+    ) {
+      console.error(
+        `${rel}:${source.getLineAndCharacterOfPosition(node.getStart()).line + 1}: use assetView or useAsset for protected media`,
+      )
+      failures++
+    }
     if (isEnginePath(node) && !nonEnginePath(rel, node)) count += 1
     ts.forEachChild(node, visit)
   }
@@ -176,7 +198,6 @@ for (const path of sources) {
   if (count > 0) counts.set(rel, count)
 }
 
-let failures = 0
 for (const [name, count] of exceptionCounts) {
   if (count !== 1) {
     const exception = PATH_IDENTITIES[name]

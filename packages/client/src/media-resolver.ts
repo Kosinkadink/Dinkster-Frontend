@@ -603,6 +603,7 @@ export async function fetchAssetTextPreview(
 interface PreviewLoad<T> {
   readonly promise: Promise<T>
   readonly controller: AbortController
+  detach?: () => void
   value?: T
   failedAt?: number
   waiters: number
@@ -615,6 +616,7 @@ export interface MediaPreviewStore<
   acquire(
     key: string,
     load: (signal: AbortSignal) => Promise<T>,
+    authority?: AbortSignal,
   ): {
     readonly promise: Promise<T>
     readonly value: T | undefined
@@ -643,6 +645,7 @@ export function createMediaPreviewStore<
 
   const forget = (key: string, load: PreviewLoad<T>): void => {
     previews.delete(key)
+    load.detach?.()
     if (!load.settled) load.controller.abort()
     // Clear detaches the old authority immediately, but an existing tile
     // still owns its URL until the tile releases its last lease.
@@ -658,7 +661,8 @@ export function createMediaPreviewStore<
   }
 
   return {
-    acquire(key, load) {
+    acquire(key, load, authority) {
+      authority?.throwIfAborted()
       let current = previews.get(key)
       if (current?.failedAt !== undefined && Date.now() - current.failedAt >= failureRetryMs) {
         forget(key, current)
@@ -687,6 +691,11 @@ export function createMediaPreviewStore<
           },
         )
         previews.set(key, entry)
+        if (authority) {
+          const retire = () => forget(key, entry)
+          authority.addEventListener('abort', retire, { once: true })
+          entry.detach = () => authority.removeEventListener('abort', retire)
+        }
         current = entry
       } else {
         previews.delete(key)

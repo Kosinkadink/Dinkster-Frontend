@@ -676,7 +676,6 @@ export function LibraryPanel(props: LibraryPanelProps) {
           entryContent={(entry, _selected, scope) => (
             <AssetRow
               entry={entry()}
-              assetUrl={(digest) => digest}
               picture={
                 <LibraryRowPicture
                   sourceId={scope.sourceId()}

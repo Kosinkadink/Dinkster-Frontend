@@ -13,7 +13,6 @@ import {
   createMediaPreviewStore,
   fetchAssetTextPreview,
   fetchAssetThumbnail,
-  type MediaPreviewStore,
 } from '@dinkster/client'
 import { LOADING_DELAY_MS, ProductImage } from '@dinkster/ui'
 import AudioLines from 'lucide-solid/icons/audio-lines'
@@ -142,7 +141,7 @@ export function createAssetPreview(entry: () => CollectionEntry, assetAccess: (d
     const current = entry()
     const family = assetFamilyOf(current)
     const item = assetItemOf(current)
-    const asset = assetAccess(item?.digest ?? '')
+    const asset = seen() && family !== 'model' && family !== 'latent' && family !== 'file' ? assetAccess(item?.digest ?? '') : undefined
     // Catalog facts and aliases do not change immutable, authorized pixels.
     const key = JSON.stringify([asset?.key, family])
     return { current, family, key, asset }
@@ -150,28 +149,27 @@ export function createAssetPreview(entry: () => CollectionEntry, assetAccess: (d
   createEffect(() => {
     const { current, family, key, asset } = rendition()
     setPreview(undefined)
-    if (!seen() || asset === undefined || family === 'model' || family === 'latent' || family === 'file') return
-    const store: MediaPreviewStore<AssetPreview> = defaultPreviewStore
+    if (!asset?.current()) return
     let live = true
-    let timer: ReturnType<typeof setTimeout> | undefined
+    let retry: ReturnType<typeof setTimeout> | undefined
     let release: (() => void) | undefined
-    const acquire = (): void => {
+    const acquire = () => {
       release?.()
       if (!asset.current()) return
-      const held = store.acquire(key, (signal) => loadPreview(current, family, asset, signal))
+      const held = defaultPreviewStore.acquire(key, signal => loadPreview(current, family, asset, signal), asset.signal)
       release = held.release
       setPreview(held.value)
-      held.promise.then((value) => { if (live && asset.current()) setPreview(value) }, () => {
+      held.promise.then(value => { if (live && asset.current()) setPreview(value) }, () => {
         if (!live || !asset.current()) return
         setPreview({})
-        const retryAt = held.retryAt
-        if (retryAt !== undefined) timer = setTimeout(acquire, Math.max(0, retryAt - Date.now()))
+        // One shared retry for a transient failure, never a polling loop.
+        if (retry === undefined && held.retryAt !== undefined) retry = setTimeout(acquire, Math.max(0, held.retryAt - Date.now()))
       })
     }
-    const revoke = () => { setPreview(undefined); store.clear((stored) => stored === key); release?.() }
+    const revoke = () => { setPreview(undefined); release?.() }
     asset.signal.addEventListener('abort', revoke, { once: true })
     acquire()
-    onCleanup(() => { live = false; asset.signal.removeEventListener('abort', revoke); if (timer !== undefined) clearTimeout(timer); release?.() })
+    onCleanup(() => { live = false; asset.signal.removeEventListener('abort', revoke); clearTimeout(retry); release?.() })
   })
   return preview
 }
@@ -261,7 +259,6 @@ function PickedMark(props: { readonly picked: true | number }) {
 interface AssetTileProps {
   readonly entry: CollectionEntry
   readonly assetAccess?: ((digest: string) => AssetView | undefined) | undefined
-  readonly assetUrl?: (digest: string) => string
   /** Picked: a check, or the file's place among several picked files. */
   readonly picked?: true | number | undefined
   /** Drawn after the facts, such as a play mark or a menu. */

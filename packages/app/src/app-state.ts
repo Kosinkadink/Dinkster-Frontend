@@ -4349,8 +4349,6 @@ export class AppState {
       });
       const disposeLibraryChanges = connection.onLibraryChanged((kinds) => {
         if (classifyLibraryChange(kinds) === "additions") invalidateFiles(true);
-        else if (classifyLibraryChange(kinds) === "authority")
-          fileFacts.reset(undefined, true);
       });
       let catalogPrefix = this.settings.get<string>("search.registryUrl");
       const disposeCatalogSetting = this.settings.changed.subscribe(() => {
