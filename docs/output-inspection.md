@@ -19,9 +19,10 @@ Details even when the run produced no images. Execution updates keep the
 same run's Details open and preserve media inspection state. The separate
 Outputs panel is removed.
 
-Runs does not invent artifact authority. Every media URL is resolved through that execution's
-backend by `assetUrlForExecution` or its values API, including retained
-routes for a removed owner.
+Runs binds file pictures to the execution owner's [asset view](in-node-preview.md#reading-a-preview)
+and asks that owner's values client for tensor renditions. A removed backend
+can still own historical runs. Reopened viewer tabs check saved digests on
+their original backend before attaching fresh views.
 
 Each output card preserves inventory order and shows the backend and execution
 identity, runtime node, output ID, one-based descriptor position, content-addressed

@@ -17,7 +17,6 @@ interface AssetReadOptions {
   readonly signal?: AbortSignal
   readonly cache?: RequestCache
   readonly redirect?: RequestRedirect
-  readonly head?: true
   readonly headers?: Readonly<Record<string, string>>
   readonly ignoreFailure?: true
   readonly expectedStatuses?: readonly number[]
@@ -45,10 +44,6 @@ interface AssetUploadOptions {
 /** Browser resources use the same declared paths as signed-in reads. */
 export function assetUrl(baseUrl: string, digest: string): string {
   return routeUrl(baseUrl, 'assets', 'bytes', { params: { digest } })
-}
-
-export function assetPreviewUrl(baseUrl: string, digest: string): string {
-  return routeUrl(baseUrl, 'assets', 'preview', { params: { digest } })
 }
 
 type AssetRendition = 'bytes' | 'preview' | 'thumbnail' | 'video'
@@ -153,20 +148,12 @@ export function requestAssetUrl(
   init: Parameters<FetchLike>[1],
   fetchFn: FetchLike,
 ): Promise<Response> | undefined {
-  if (
-    init?.method !== undefined &&
-    init.method !== 'GET' &&
-    init.method !== 'HEAD'
-  )
-    return undefined
   const location = assetLocation(url)
   if (location === undefined) return undefined
   const key = url.split('#')[1]
-  if (key?.startsWith('asset:') || /^blake3:[0-9a-f]{64}$/.test(location.digest)) {
-    const grant = grants.get(`${assetUrl(location.baseUrl, location.digest)}#${key}`)?.deref()
-    if (!grant) return Promise.reject(AbortSignal.abort().reason)
-    fetchFn = transports.get(grant) ?? protectedReader(grant, fetchFn)
-  }
+  const grant = grants.get(`${assetUrl(location.baseUrl, location.digest)}#${key}`)?.deref()
+  if (!grant) return Promise.reject(AbortSignal.abort().reason)
+  fetchFn = transports.get(grant) ?? protectedReader(grant, fetchFn)
   const headers: Record<string, string> = {}
   new Headers(init?.headers).forEach((value, key) => {
     headers[key] = value
@@ -181,7 +168,6 @@ export function requestAssetUrl(
     ...(init?.cache === undefined ? {} : { cache: init.cache }),
     ...(init?.redirect === undefined ? {} : { redirect: init.redirect }),
     expectedStatuses: init?.expectedStatuses ?? [],
-    ...(init?.method === 'HEAD' ? { head: true } : {}),
   })
 }
 

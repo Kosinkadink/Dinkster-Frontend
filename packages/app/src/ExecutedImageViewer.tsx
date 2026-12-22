@@ -1,6 +1,6 @@
 import { batch, createEffect, createMemo, createSignal as createSolidSignal, For, onCleanup, onMount, Show, untrack, type JSX } from 'solid-js'
 import { productGeometry } from '@dinkster/ui'
-import { assetRenditionUrl, fetchMediaBlob, fetchMediaBytes, type ConnectionStatus, type DinksterConnection, type ExecutionState, type SchemaRegistry } from '@dinkster/client'
+import { assetRenditionUrl, fetchMediaBlob, type ConnectionStatus, type DinksterConnection, type ExecutionState, type SchemaRegistry } from '@dinkster/client'
 import { savedAssetViews } from './asset-content.js'
 import { documentIdentityOf, documentResolver, t } from '@dinkster/core'
 import { COMPARISON_A, COMPARISON_B } from '@dinkster/core/display-tokens'
@@ -123,16 +123,7 @@ export function ViewerImage(props: {
         ? await image.asset.blob(controller.signal, props.rendition ?? (image.mediaType.startsWith('video/') ? 'thumbnail' : 'bytes')).then(async (blob) => blob
           ? { available: true as const, bytes: await blob.arrayBuffer(), mime: blob.type || image.mediaType }
           : undefined)
-        : image.load === undefined
-        ? await fetchMediaBytes(image.url, {
-            signal: controller.signal,
-            errorMessage: (status) => `Image unavailable: ${status}`,
-          }).then(({ bytes, contentType }) => ({
-            available: true as const,
-            bytes,
-            mime: contentType ?? image.mediaType,
-          }))
-        : await image.load(controller.signal)
+        : await image.load?.(controller.signal)
       if (controller.signal.aborted || image.asset?.current() === false) return
       if (result === undefined) { props.onError(); return }
       if (!result.available) { props.onError(`${result.reason}: ${result.error}`); return }
@@ -298,7 +289,7 @@ export interface ViewerTabHost {
 export const isViewerTab = (tab: WorkflowTabItem): boolean => tab.id.startsWith('page:viewer:')
 
 /** Saved results keep only what a reopened tab needs to read the files again. */
-type SavedResult = Pick<ExecutedImage, 'key' | 'runtimeId' | 'outputId' | 'descriptorIndex' | 'url' | 'kind' | 'mediaType' | 'name' | 'digest' | 'virtualPath'>
+type SavedResult = Pick<ExecutedImage, 'key' | 'runtimeId' | 'outputId' | 'descriptorIndex' | 'kind' | 'mediaType' | 'name' | 'virtualPath'> & { readonly digest: string }
 
 interface SavedViewerTab {
   readonly pageId: string
@@ -337,12 +328,12 @@ function savedViewerTab(pageId: string, results: ViewerResults, index: number): 
   let shownAt: number | undefined
   for (let at = 0; at < count; at++) {
     const image = results.batch?.imageAt(at) ?? results.images[at]
-    if (image === undefined || image.load !== undefined || image.url === '') continue
+    if (!image?.digest || image.load !== undefined) continue
     if (at === index) shownAt = kept.length
-    const { key, runtimeId, outputId, descriptorIndex, url, kind, mediaType, name, digest, virtualPath } = image
+    const { key, runtimeId, outputId, descriptorIndex, kind, mediaType, name, digest, virtualPath } = image
     kept.push({
-      key, runtimeId, outputId, descriptorIndex, url, kind, mediaType,
-      ...(name === undefined ? {} : { name }), ...(digest === undefined ? {} : { digest }), ...(virtualPath === undefined ? {} : { virtualPath }),
+      key, runtimeId, outputId, descriptorIndex, digest, kind, mediaType,
+      ...(name === undefined ? {} : { name }), ...(virtualPath === undefined ? {} : { virtualPath }),
     })
   }
   if (shownAt === undefined) return undefined

@@ -1250,15 +1250,13 @@ compatibility, and the widget's semantic `kind` (a top-level field on the
 decoded widget spec, e.g. `media/image`) seeds the panel's kind filter and the
 pick predicate. Assets are not only images; the editor's labels and previews
 treat non-image assets as first-class. Selected images retain their image
-preview. A failed image decode becomes a labelled image-unavailable surface
-with a direct download link rather than broken-media chrome. Selected videos
-use the owning backend's asset URL in a host-owned
-`<video controls preload="metadata">`; a failed video decode uses the same
-semantic fallback pattern. Collection entries without previews use
+preview. The editor binds selected files through `useAsset` and uses the
+[shared video preview](in-node-preview.md#video-inspection) for posters,
+playback and frame inspection. Decode failures show unavailable feedback.
+Collection entries without previews use
 kind-specific host icons for folder, image, video, audio, model, and generic
 asset rows. Temporary image and video upload previews use object URLs that are
-revoked when replaced or when the editor closes. Audio assets retain their
-existing non-visual editor behavior. Selected canvas AssetRefs dispatch their
+revoked when replaced or when the editor closes. Selected canvas AssetRefs dispatch their
 exact MIME channel through the shared PreviewRenderer registry. Matching
 image/video renderer metadata qualifies the host-owned selected-asset
 presentation; compact drawing and `viewerUi` do not render that surface.

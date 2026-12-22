@@ -87,12 +87,12 @@ the scene it served.
 
 - `createPreviewLoader` treats `model/gltf-binary` and `model/ply`
   artifacts, renditions, and selected input assets as `model3d` sources
-  keyed like direct media (`asset:<digest>:media:<mime>:url:<url>`).
+  bound to the owning asset grant or retained value.
   Loading renders the poster eagerly; a poster failure produces a `failed`
   preview state instead of rejecting, so the caption reports "3D model
   unavailable" while the source URL remains available for download. Like
   unavailable saved media, a failed poster is cached for its source key; a
-  changed source key (new digest, MIME, or backend URL) retries naturally.
+  changed source key (new digest, MIME, or grant) retries naturally.
 - Peek renditions validate GLB bytes by magic (`glTF`, version 2) and PLY
   bytes by magic (`ply` plus an LF or CRLF newline) before accepting them,
   mirroring the video/audio signature checks.

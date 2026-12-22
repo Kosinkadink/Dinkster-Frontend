@@ -356,27 +356,6 @@ export async function resolveFragmentedVideoSource(
   return { src, mime: 'video/mp4', dispose }
 }
 
-export async function probeMediaStatus(
-  url: string,
-  options?: {
-    readonly expectedStatuses?: readonly number[] | undefined
-    readonly signal?: AbortSignal | undefined
-    readonly fetchFn?: FetchLike | undefined
-  },
-): Promise<number | undefined> {
-  const transport = resolveTransport(options?.fetchFn)
-  return transport(url, {
-    method: 'HEAD',
-    ...(options?.expectedStatuses === undefined
-      ? {}
-      : { expectedStatuses: options.expectedStatuses }),
-    ...(options?.signal === undefined ? {} : { signal: options.signal }),
-  }).then(
-    (response) => response.status,
-    () => undefined,
-  )
-}
-
 export type VideoFrameRenditionOutcome =
   | {
       readonly available: true

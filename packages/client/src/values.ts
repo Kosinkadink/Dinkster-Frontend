@@ -300,10 +300,9 @@ const CAS_DIGEST = /^blake3:[0-9a-f]{64}$/
  * Image-bearing asset references in a native output descriptor. Job-result
  * outputs and /api/values descriptors share the shape; hydrated job outputs
  * are stored as raw JSON, so this walks tolerantly. An asset value whose
- * meta carries a well-formed CAS digest and an image/* mediaType renders by
- * fetching the bytes at GET /api/assets/{digest} - the canonical CAS read
- * for content-addressed outputs. (Renditions cover values that need a
- * server-side encode, e.g. comfy.IMAGE tensors; asset bytes need none.)
+ * meta carries a well-formed CAS digest and an image/* mediaType identifies
+ * a picture. Resolve it through the execution owner's asset view. Tensor
+ * values instead need a rendition advertised by the values client.
  * Descends into list elements iteratively with a visited guard, so cyclic
  * or absurdly deep in-memory descriptors cannot hang or overflow;
  * duplicates by digest collapse to the first occurrence.
