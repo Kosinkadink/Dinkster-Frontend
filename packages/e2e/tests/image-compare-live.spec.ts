@@ -461,6 +461,23 @@ for (const kind of ['images', 'masks', 'overlay', 'videos', 'reference', 'audio'
         await expect.poll(colors).toEqual([[255, 0, 0], kind === 'videos' ? [0, 255, 0] : [237, 170, 66]])
         await capture('time')
         if (kind === 'videos') {
+          const divider = editor.getByRole('button', { name: /^wipe divider/ })
+          await divider.click()
+          await page.keyboard.press('ControlOrMeta+A')
+          await page.keyboard.type('71')
+          await page.keyboard.press('Enter')
+          const viewport = await page.evaluate(() => {
+            const renderer = window.__dinksterTest!.renderer!
+            const viewport = { ...renderer.getViewport() }
+            renderer.setViewport({ ...viewport, x: -4000 })
+            return viewport
+          })
+          await expect(editor).toBeHidden()
+          await page.evaluate(view => window.__dinksterTest!.renderer!.setViewport(view), viewport)
+          await expect(editor).toBeVisible()
+          expect(await colors()).toEqual([[255, 0, 0], [0, 255, 0]])
+          await expect(divider).toContainText('71')
+          await expect(editor.getByRole('button', { name: /^Time/ })).toContainText('0.53')
           // Reverse arrival order with real decoded PNGs, not transport state assertions.
           const decoded = await page.evaluateHandle(() => {
             const original = HTMLImageElement.prototype.decode
