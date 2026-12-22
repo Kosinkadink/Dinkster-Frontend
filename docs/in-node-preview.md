@@ -18,8 +18,8 @@ Changed sources, cancellation and disposed viewers still prevent stale publicati
 The first available source wins:
 
 1. A live frame while the node is running.
-2. An executed image output, including native image assets and negotiated
-   recorded-value renditions.
+2. The selected saved file, then an executed image output, including native
+   image assets and negotiated recorded-value renditions.
 3. The first renderable final-output rendition whose schema explicitly marks
    `preview: true`, in schema/interface order.
 4. A producer image peek for a node without recorded execution presence.
@@ -47,13 +47,18 @@ falling back to an advertised `poster` when playback is unavailable. An
 original-only VIDEO shows unavailable rather than downloading the original:
 original encoded bytes do not apply pending lazy edits. App View labels bounded
 rendition downloads **Download preview**, independently of any color conversion.
-Live frame rings and animated WebP remain unchanged. Saved VIDEO artifacts
-never become original-file playback URLs; recorded values use renditions.
+Live frame rings and animated WebP remain separate from VIDEO values.
 
-Saved files may carry an associated display image, including a browser-readable
-preview of an EXR. The preview is fetched for display; Download still fetches the
-original saved file under its original filename. An unavailable preview does not
-remove that download or fetch the original as a display fallback. File metadata
+Save Image and Save Video display the file the run wrote, even when the node
+returns its input frames. Changing the frame rate does not retime a saved file.
+Saved video starts with a poster. A small player can reuse an existing lightweight
+copy; otherwise playback reads the original with the shared browser fallback.
+Frame inspection uses the saved file, not the input batch or the smaller copy.
+
+For PNG, JPEG, WebP, GIF and AVIF up to 16 MiB, the picture uses the original
+even when an associated preview exists. Larger files and other formats such as
+EXR use the associated image when available. Download keeps the original bytes
+and filename even when the associated image fails to load. File metadata
 is not an inline payload: large saved-file sizes and multiple nodes' file lists
 remain intact, and malformed optional previews do not discard valid saved files.
 Disposing a preview loader aborts its pending recorded-file and associated-image

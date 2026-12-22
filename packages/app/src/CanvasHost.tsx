@@ -107,7 +107,7 @@ import { TemporaryWireViewer, type TemporaryWireTarget } from "./TemporaryWireVi
 import { videoFramesEdit } from "./video-frames.js"
 import { createFramesPicture, VideoFramesSpace } from "./InNodeVideoFrames.js"
 import { createImageCompareFrames, type CompareFrame } from "./image-compare-frames.js"
-import { inputImage } from "./input-image.js"
+import { inputImage, previewFileFacts } from "./input-image.js"
 import { assetView, captureValue, createModelIdentity, useAsset } from "./asset-view.js"
 import { CropSpace, TrimSpace, type MediaPictureSource } from "./InNodeMediaSpaces.js"
 import { ShapeSpace } from "./InNodeShapeSpace.js"
@@ -1986,13 +1986,7 @@ export function CanvasHost(props: {
         )[0]?.status === "available"
       );
     },
-    inputFileFacts: async (digest) => {
-      const tab = activeTab();
-      if (tab === undefined) return undefined;
-      const backend = props.app.backendForTab(tab);
-      await backend.fileFacts.ensure(digest);
-      return backend.fileFacts.displayRead(digest);
-    },
+    fileFacts: (digest, ref) => previewFileFacts(props.app, activeTab(), digest, ref),
     deferPeek: (id) => {
       if (peekVisible(id)) return false;
       deferredPeeks.add(id);
