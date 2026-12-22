@@ -5,7 +5,7 @@ import {
   type CompanionSourceMap, type ElaborateOptions, type GraphDef, type Json, type MirrorEstimateMap, type NodeId,
   type NodeSchema, type OccurrencePlace, type WorkflowDocument,
 } from '@dinkster/core'
-import { sameExecutionDocument, type ViewRead } from './workflow-view-worker.js'
+import { sameExcept, sameExecutionDocument, type ViewRead } from './workflow-view-worker.js'
 import { videoInputFacts } from './video-frames.js'
 import { mediaBeforeRun, type MediaBeforeRun } from './media-before-run.js'
 import { anyKindPreviewInput } from './value-preview.js'
@@ -62,17 +62,43 @@ const draftWiring = oncePerGraph((def) => {
 export function draftImpact(def: GraphDef, changed: ReadonlySet<string>) {
   const { drivers, forward } = draftWiring(def)
   const affected = reachable(changed, forward)
-  return (nodeId: string, inputId?: string) => {
-    if (inputId === undefined) return affected.has(nodeId)
-    const source = drivers.get(nodeId)?.get(inputId)
-    return source === undefined ? affected.has(nodeId) : affected.has(source)
+  const result = (id: string) => affected.has(id)
+  // Editing a node can invalidate its result without loading any of its inputs.
+  const incoming = (nodeId: string, inputId?: string) => {
+    if (!affected.has(nodeId)) return false
+    const inputs = drivers.get(nodeId)
+    if (inputs === undefined) return false
+    if (inputId === undefined) return [...inputs.values()].some(result)
+    const source = inputs.get(inputId)
+    return source !== undefined && affected.has(source)
   }
+  return { result, incoming }
+}
+
+function valueEditImpact(before: GraphDef, after: GraphDef) {
+  // A worker can still be on the previous value when an isolated node is
+  // added or removed. Unchanged wiring keeps those nodes independent.
+  if (before.links !== after.links || before.nets !== after.nets || before.reroutes !== after.reroutes ||
+      before.boundary !== after.boundary || before.ext !== after.ext || before.executionTarget !== after.executionTarget) return
+  const changed = new Set<string>()
+  for (const [id, node] of Object.entries(after.nodes)) {
+    const old = before.nodes[id]
+    if (old === node) continue
+    if (old && !sameExcept(old, node, 'values')) return
+    changed.add(id)
+  }
+  return draftImpact(after, changed)
 }
 
 /** A root edit reaches an inline preview through its own use, not every copy of the definition. */
-export function pendingPreviewChanges(before: WorkflowDocument, after: WorkflowDocument) {
+export function pendingPreviewChanges(before: WorkflowDocument, after: WorkflowDocument):
+  (graphId: string, nodeId: string, path: readonly string[] | undefined, inputId?: string) => boolean {
   if (!sameExecutionDocument({ ...before, graphs: after.graphs }, after)) return () => true
   if (Object.keys(before.graphs).every(id => id === after.root || before.graphs[id] === after.graphs[id])) {
+    const prior = before.graphs[before.root], root = after.graphs[after.root]
+    const impact = prior && root && valueEditImpact(prior, root)
+    if (impact) return (graphId, nodeId, path, inputId) => path?.length
+      ? impact.result(path[0]!) : graphId === after.root && (!prior?.nodes[nodeId] || impact.incoming(nodeId, inputId))
     const changes = changedAroundUses(before.graphs, after.graphs)
     return (graphId: string, nodeId: string, path: readonly string[] | undefined) =>
       changes.groupChanged(path?.length ? after.root : graphId, path?.[0] ?? nodeId)
@@ -100,8 +126,8 @@ export function pendingCompanions(previous: DisplayCompanionInput | undefined, c
     const old = before.nodes[id]
     if (!old || old.values !== node.values && JSON.stringify(old.values) !== JSON.stringify(node.values)) changed.add(id)
   }
-  const draft = changed.size > 0 && draftImpact(stored ?? def, changed)
-  return parts ? (id, input) => parts(def.id, id, current.instancePath) || (draft && draft(id, input)) : draft
+  const draft = changed.size > 0 && draftImpact(stored ?? def, changed).incoming
+  return parts ? (id, input) => parts(def.id, id, current.instancePath, input) || (draft && draft(id, input)) : draft
 }
 
 export function displayCompanionSources(input: DisplayCompanionInput, read?: (query: ViewRead) => unknown): DisplayCompanionResult {

@@ -98,6 +98,8 @@ catalogTest('file rows and previews follow two wires and source changes, and unw
       body: [
         { kind: 'input', id: 'file', type: { kind: 'concrete', name: 'ASSET' }, optional: false,
           widget: { widgetType: 'ASSET', options: { kind: 'media/image' } } },
+        { kind: 'input', id: 'name', type: { kind: 'concrete', name: 'STRING' }, optional: false,
+          widget: { widgetType: 'STRING', options: {}, default: '' } },
         { kind: 'output', id: 'pixels', type: { kind: 'concrete', name: 'ASSET' } },
         { kind: 'output', id: 'picture', type: { kind: 'concrete', name: 'IMAGE' }, preview: true,
           represents: { input: 'file', rendition: 'decoded-image-rgb' } },
@@ -154,8 +156,8 @@ catalogTest('file rows and previews follow two wires and source changes, and unw
     return source !== null && source === middle && source === target && ordinary === null
   }).toBe(true)
   const initial = (await pictures())[0]
-  // Paint even short worker waits: neither folding the source nor adding a
-  // disconnected node should flash a loading indicator on the empty preview.
+  // Paint even short worker waits. The empty sibling shares a source with
+  // the edited target, but its preview never needs to load again.
   const flashes = await page.evaluate(async () => {
     const { app, renderer } = window.__dinksterTest!
     const tab = app.activeTab()!
@@ -179,6 +181,11 @@ catalogTest('file rows and previews follow two wires and source changes, and unw
       await tab.store.dispatch({ command: 'view.setPreviewFolded', params: { graphId: 'g0', nodeId: 'source', folded } })
       await app.settleWorkflow(tab)
     }
+    const renamed = await app.dispatchEditTo(tab, { command: 'node.setValue', params: {
+      graphId: 'g0', nodeId: 'target', inputId: 'name', value: 'new filename',
+    } })
+    if (!renamed.ok) throw Error(JSON.stringify(renamed.diagnostics))
+    await app.settleWorkflow(tab)
     const added = await app.dispatchEditTo(tab, { command: 'node.add', params: {
       graphId: 'g0', type: 'FileRow', values: {}, position: { x: 5000, y: 5000 },
     } })

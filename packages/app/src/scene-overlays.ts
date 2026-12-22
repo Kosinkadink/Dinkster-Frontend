@@ -1222,7 +1222,7 @@ export function deriveSceneOverlays(args: {
   // schema declares a supported expression mirror (display only, fail-soft).
   const mirrorsOn = args.mirrorPreviews === true
   const draftAffected = args.def !== undefined && args.draftNodes !== undefined && args.draftNodes.size > 0
-    ? draftImpact(args.doc.graphs[args.def.id] ?? args.def, args.draftNodes)
+    ? draftImpact(args.doc.graphs[args.def.id] ?? args.def, args.draftNodes).result
     : () => false
   const recordedProducerArgs = {
     execNodes: exec?.nodes,
