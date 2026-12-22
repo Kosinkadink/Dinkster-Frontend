@@ -82,6 +82,7 @@ import {
 import { effectiveWidgetDefault } from './widget-defaults.js'
 import { canonicalTypeIdOf, cardinalityOf, effectiveAbsentPolicy, inputsOf, outputsOf, parseAssetTypeId, parseListTypeId, parseStreamTypeId, scopeRowsOf, typeExprFromTypeId, type InputSpec, type NodeSchema, type NodeSelectorSpec, type TypeExpr } from './model.js'
 import { fileTapOutput } from './type-relations.js'
+import { convertsNumber, numericAtom } from './numeric-conversion.js'
 
 export { typeProblemWords } from './type-presentation.js'
 
@@ -411,7 +412,7 @@ interface PreparedNode {
   readonly slots: readonly ElaboratedInput[]
   readonly inputLabels: Map<string, string>
   readonly outputLabels: Map<string, string> | undefined
-  readonly fileRows: Map<string, InputSpec> | undefined
+  readonly typedTaps: Map<string, InputSpec> | undefined
   readonly wholeListInputs: Map<string, true | string> | undefined
   readonly failInputs: Set<string> | undefined
   readonly knownOutputs: Set<string> | undefined
@@ -545,7 +546,7 @@ function prepareNode(schema: NodeSchema, node: NodeData, connectivity: Connectiv
   const slots: ElaboratedInput[] = []
   const inputLabels = new Map<string, string>()
   let outputLabels: Map<string, string> | undefined
-  let fileRows: Map<string, InputSpec> | undefined
+  let typedTaps: Map<string, InputSpec> | undefined
   let wholeListInputs: Map<string, true | string> | undefined
   let failInputs: Set<string> | undefined
   let knownOutputs: Set<string> | undefined
@@ -555,7 +556,7 @@ function prepareNode(schema: NodeSchema, node: NodeData, connectivity: Connectiv
     onWork?.('port')
     const key = item.address.port
     inputs.set(key, item.spec.type)
-    if (item.spec.fileReader !== undefined) (fileRows ??= new Map()).set(key, item.spec)
+    if (item.spec.fileReader !== undefined || numericAtom(item.spec.type)) (typedTaps ??= new Map()).set(key, item.spec)
     inputLabels.set(key, item.spec.displayName ?? item.spec.id)
     if (item.spec.acceptsList) (wholeListInputs ??= new Map()).set(key, item.spec.acceptsList)
     if (item.origin.kind === 'slot' || item.spec.sharedKind !== undefined) slots.push(item)
@@ -570,7 +571,7 @@ function prepareNode(schema: NodeSchema, node: NodeData, connectivity: Connectiv
     if (item.spec.knownValue !== undefined) (knownOutputs ??= new Set()).add(key)
     if (item.spec.optional) (optionalOutputs ??= new Set()).add(key)
   }
-  return { node, schema, mark, elaborated: e, inputs, outputs, slots, inputLabels, outputLabels, fileRows, wholeListInputs, failInputs,
+  return { node, schema, mark, elaborated: e, inputs, outputs, slots, inputLabels, outputLabels, typedTaps, wholeListInputs, failInputs,
     knownOutputs, optionalOutputs, inactiveOutputs,
     countInputs: new Map([...elabInputsOf(e)].filter(item => item.apiName !== undefined && item.kept === undefined).map(item => [item.address.port, item])),
     countOutputs: new Map([...elabOutputsOf(e)].filter(item => item.wireable !== false && item.kept === undefined).map(item => [item.address.port, item])) }
@@ -579,7 +580,7 @@ function prepareNode(schema: NodeSchema, node: NodeData, connectivity: Connectiv
 /** The members of a prepared node a kept copy must match, as plain text. */
 const preparedText = (entry: PreparedNode): string => JSON.stringify([
   [...entry.inputs], [...entry.outputs], entry.slots.map((item) => item.address.port), [...entry.inputLabels], [...entry.outputLabels ?? []],
-  [...entry.fileRows?.keys() ?? []], [...entry.wholeListInputs ?? []], [...entry.failInputs ?? []], [...entry.knownOutputs ?? []],
+  [...entry.typedTaps?.keys() ?? []], [...entry.wholeListInputs ?? []], [...entry.failInputs ?? []], [...entry.knownOutputs ?? []],
   [...entry.optionalOutputs ?? []], entry.inactiveOutputs, [...entry.countInputs.keys()], [...entry.countOutputs.keys()],
   Object.keys(entry.elaborated.countPathConditions ?? {}),
 ])
@@ -655,7 +656,7 @@ export function solveElaboratedNodeTypes(
     slots: [],
     inputLabels,
     outputLabels,
-    fileRows: undefined,
+    typedTaps: undefined,
     wholeListInputs,
     failInputs,
     knownOutputs: undefined,
@@ -1237,7 +1238,7 @@ function tablesOf(entries: readonly PreparedNode[], connectivityOf: (nodeId: Nod
   const failInputs = new Map<NodeId, Set<string>>()
   const wholeListInputs = new Map<NodeId, Map<string, true | string>>()
   const inputLabels = new Map<NodeId, Map<string, string>>()
-  const fileRows = new Map<NodeId, Map<string, InputSpec>>()
+  const typedTaps = new Map<NodeId, Map<string, InputSpec>>()
   const outputLabels = new Map<NodeId, Map<string, string>>()
   const dormantInputs = new Map<NodeId, (port: string) => boolean>()
   const schemas = new Map<NodeId, NodeSchema>()
@@ -1262,7 +1263,7 @@ function tablesOf(entries: readonly PreparedNode[], connectivityOf: (nodeId: Nod
     })
     inputLabels.set(node.id, entry.inputLabels)
     if (schema.selector !== undefined) selectors.set(node.id, schema.selector)
-    if (entry.fileRows !== undefined) fileRows.set(node.id, entry.fileRows)
+    if (entry.typedTaps !== undefined) typedTaps.set(node.id, entry.typedTaps)
     if (entry.wholeListInputs !== undefined) wholeListInputs.set(node.id, entry.wholeListInputs)
     if (entry.failInputs !== undefined) failInputs.set(node.id, entry.failInputs)
     if (entry.outputLabels !== undefined) outputLabels.set(node.id, entry.outputLabels)
@@ -1272,7 +1273,7 @@ function tablesOf(entries: readonly PreparedNode[], connectivityOf: (nodeId: Nod
     nodePorts.push({ node: node.id, inputs: entry.inputs, outputs: entry.outputs, slots: entry.slots })
   }
   return { connectivityOf, nodePorts, inactiveOutputs, optionalOutputs, failInputs, wholeListInputs,
-    inputLabels, fileRows, outputLabels, dormantInputs, schemas, countInputs, countOutputs, countPaths,
+    inputLabels, typedTaps, outputLabels, dormantInputs, schemas, countInputs, countOutputs, countPaths,
     nodeTitles, knownOutputs, selectors }
 }
 
@@ -1283,7 +1284,7 @@ function solvePreparedGraphTypes(
   prepared: ReturnType<typeof tablesOf>,
 ): SolveResult {
   const { connectivityOf, nodePorts, inactiveOutputs, optionalOutputs, failInputs, wholeListInputs,
-    inputLabels, fileRows, outputLabels, dormantInputs, schemas, countInputs, countOutputs, countPaths,
+    inputLabels, typedTaps, outputLabels, dormantInputs, schemas, countInputs, countOutputs, countPaths,
     nodeTitles, knownOutputs, selectors } = prepared
   const words = (type: TypeExpr, form?: 'value' | 'name' | 'plural' | 'one'): string => typeProblemWords(type, form, resolve.typeDisplayNames)
   const sameNameRefusal = (expected: TypeExpr, actual: TypeExpr): string | undefined => {
@@ -1542,7 +1543,7 @@ function solvePreparedGraphTypes(
       setVerdict(source, 'ok')
       return
     }
-    const fileRow = fromSide === 'input' ? fileRows.get(from.node)?.get(from.port) : undefined
+    const fileRow = fromSide === 'input' ? typedTaps.get(from.node)?.get(from.port) : undefined
     const fromType = fileRow === undefined ? typeAt(from, fromSide)
       : fileTapOutput(fileRow, typeAt(to, 'input'), resolve)?.type ?? typeAt(from, fromSide)
     const toType = admittedTypeAt(fromType, to, typeAt(to, 'input'))
@@ -1617,9 +1618,10 @@ function solvePreparedGraphTypes(
     from: PortRef,
     to: PortRef,
     source: EdgeSource,
-    allowCoercion = true,
+    coercion: 'outer' | boolean = 'outer',
     fromVariableKeys?: ReadonlyMap<string, VarKey>,
   ): void => {
+    const allowCoercion = coercion !== false
     options.onWork?.('constraint')
     const origin = typeEdges.get(sourceKey(source))?.find((edge) => edge.from.node === from.node && edge.from.port === from.port)
     const producer = source.kind === 'projectedInput' ? messageParts('the outer input') : sourceName(from, origin?.fromSide)
@@ -1631,8 +1633,8 @@ function solvePreparedGraphTypes(
         : ` in its field ${recordProblem.fields.map((field) => field.displayName || capitalized(field.name.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/[_-]+/g, ' '))).join(' in field ')}`}, but ${producer} sends ${recordProblem.actual === undefined ? 'nothing' : words(recordProblem.actual)}.`
     // Consult the whole runtime type before peeling any constructor. An
     // atom counterpart does not imply list/asset/tuple equivalence.
-    const accepted = allowCoercion && typeAcceptance !== undefined
-      ? catalogTypesCompatible(fromType, toType, typeAcceptance) : undefined
+    const accepted = convertsNumber(numericAtom(fromType), toType) ? coercion === 'outer'
+      : allowCoercion && typeAcceptance !== undefined ? catalogTypesCompatible(fromType, toType, typeAcceptance) : undefined
     if (accepted !== undefined) {
       setVerdict(source, accepted ? 'ok' : 'mismatch')
       const cf = cardinalityOf(fromType)
@@ -1864,8 +1866,8 @@ function solvePreparedGraphTypes(
 
   const rawIndex = buildRerouteIndex(def)
   const rerouteIndex = { ...rawIndex, inputDriverOf: new Map(rawIndex.inputDriverOf), netSourceOf: new Map(rawIndex.netSourceOf) }
-  // A media file tap selects a reader output even when the row has a driver.
-  for (const [node, rows] of fileRows) for (const port of rows.keys()) {
+  // Reader taps and numeric rows own their result type even when driven.
+  for (const [node, rows] of typedTaps) for (const port of rows.keys()) {
     const key = portRefKey({ node, port: asPortId(port) })
     rerouteIndex.inputDriverOf.delete(key)
     rerouteIndex.netSourceOf.delete(key)
@@ -1951,7 +1953,7 @@ function solvePreparedGraphTypes(
       ...(projected.label === undefined ? {} : { label: projected.label }),
     }
     rememberEdge({ from: externalRef, to: projected.to, fromType: projected.type, toType, fromSide: 'input', source })
-    unify(projected.type, toType, externalRef, projected.to, source, true, projectedVariableKeys)
+    unify(projected.type, toType, externalRef, projected.to, source, 'outer', projectedVariableKeys)
   }
 
   // Products and generic outputs depend on upstream bindings, not edge order.

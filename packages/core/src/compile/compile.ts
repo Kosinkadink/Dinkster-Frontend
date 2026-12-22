@@ -143,6 +143,7 @@ import { deepFreeze, recordFlattenedPlacement, resolveOccurrenceExecutionTarget 
 import { fileRowLiteralType, isUpstreamSpec } from '../schema/model.js'
 import { findUpstreamSetting } from '../upstream-settings.js'
 import { fileTapOutput } from '../schema/type-relations.js'
+import { convertNumber, convertsNumber, numericAtom, numericOperation } from '../schema/numeric-conversion.js'
 import { activeLocale } from '../i18n/index.js'
 import { noteWork, uncounted } from '../work-counts.js'
 import { documentOfParts, samePart, workflowPartsFromPrior, workflowPartsWith, type KeptWorkflowParts, type WorkflowPart } from './workflow-parts.js'
@@ -2127,6 +2128,40 @@ function compileImpl(
     }
   }
 
+  // A driven tap can outlive its node in a partial run. Preserve each conversion in order.
+  function numericBoundary(trace: BypassTrace, row: ResolvedNodeInput, sink: Diagnostic[]): BypassTrace {
+    const spec = row.input.spec
+    const target = numericAtom(spec.type)
+    if (!target || trace.kind === 'muted' || trace.kind === 'dropped') return trace
+    if (trace.kind === 'value' && !convertsNumber(trace.typeId, spec.type)) return trace
+    if (trace.kind === 'value' && !asDinksterLink(trace.value)) {
+      const value = convertNumber(trace.value, spec)
+      if (value !== undefined) return { ...trace, value, typeId: target }
+      const reason = `${spec.id}: value outside the numeric conversion range`
+      sink.push(diag('error', 'compile', 'compile.numeric.range', reason, { anchor: { occurrence: row.occ, port: { node: row.occ.node, port: asPortId(row.input.address.port) } } }))
+      return { kind: 'dropped', reason }
+    }
+    if (trace.kind === 'region-input') {
+      const region = regionOfPath(row.occ.instancePath)
+      const input = region && flat.get(region.runtimeId)?.elab.inputsByValueKey.get(trace.inputId)
+      if (!input || !convertsNumber(numericAtom(input.spec.type), spec.type)) return trace
+    }
+    if (trace.kind === 'output') {
+      const output = flat.get(trace.src.runtimeId)?.elab.outputs.filter((o) => o.wireable !== false)[trace.src.outputIndex]
+      if (output && numericAtom(output.spec.type) === target) return trace
+    }
+    const runtimeId = `${row.runtimeId}.$numeric:${row.inputId}`
+    if (!flat.has(runtimeId)) {
+      const { type, schema, limits } = numericOperation(spec)
+      const node: NodeData = { id: asNodeId(`${row.occ.node}.$numeric:${row.inputId}`), type, values: {} }
+      const elab = buildElab(runtimeId, node.id, type, schema, node, EMPTY_CONNECTIVITY, { graphId: row.graphId, nodeId: row.occ.node, runtimeId })
+      const value = trace.kind === 'output' ? [trace.src.runtimeId, trace.src.outputIndex] as const
+        : trace.kind === 'region-input' ? { $link: { node: DINKSTER_REGION_PSEUDO_NODE, output: trace.inputId } } : trace.value
+      flat.set(runtimeId, { runtimeId, node, elab, occ: { ...row.occ, node: node.id }, graphId: row.graphId, inputs: { value, limits }, linkedInputs: new Set(['value']) })
+    }
+    return { kind: 'output', src: { runtimeId, outputIndex: 0 } }
+  }
+
   function projectRoute(
     start: RouteAt,
     projection: RouteProjection,
@@ -2200,7 +2235,8 @@ function compileImpl(
               (source && driverOfInput(source.occ.instancePath, source.graphId, source.occ.node, source.input.address))
               ?? driverOfInput(at.path, at.defId, endpoint.node, { port: endpoint.tap })
             )
-            if (driver) return { steps: [{ kind: 'recurse', at: { kind: 'endpoint', ...driver } }] }
+            if (driver) return { steps: [{ kind: 'recurse', at: { kind: 'endpoint', ...driver },
+              mapTerminal: (trace) => source && selectedProjection === 'exact' ? numericBoundary(trace, source, sink) : trace }] }
             const absent = (inputs === undefined || inputs.length === 0) &&
               tapsAbsentRow(at.defId, endpoint.node, endpoint.tap)
             if (absent) return { steps: [{ kind: 'terminal', terminal: { kind: 'dropped', reason: `field '${endpoint.node}.${endpoint.tap}' is no longer part of its node`, absent: true } }] }
@@ -2248,7 +2284,11 @@ function compileImpl(
           const { path: knownPath, defId: knownDefId, node: knownNode, input } = at.known
           // A link from a muted producer passes nothing on, not the node's own value.
           const driver = driverOfInput(knownPath, knownDefId, knownNode, input.address)
-          if (driver) return { steps: [{ kind: 'recurse', at: { kind: 'endpoint', path: driver.path, defId: driver.defId, endpoint: driver.endpoint } }] }
+          if (driver) return { steps: [{ kind: 'recurse', at: { kind: 'endpoint', ...driver },
+            mapTerminal: (trace) => selectedProjection === 'exact' ? numericBoundary(trace, {
+              runtimeId: occurrenceKey({ instancePath: knownPath, node: knownNode }), occ: { instancePath: knownPath, node: knownNode },
+              graphId: asGraphDefId(knownDefId), inputId: input.spec.id, input,
+            }, sink) : trace }] }
           const tapped = tapValue(knownPath, knownDefId, knownNode, input.spec.id, sink)
           if (tapped === 'muted') return { steps: [{ kind: 'terminal', terminal: { kind: 'muted', reason: `'${knownNode}' is muted`, ...(lastMuted !== undefined ? { node: lastMuted } : {}) } }] }
           const runtimeId = occurrenceKey({ instancePath: knownPath, node: knownNode })
@@ -3151,6 +3191,11 @@ function compileImpl(
             baked = { ...baked, value: picked.slice(consumer.selector.group.length + 1) }
           }
           const dstTypeId = canonicalTypeIdOf(dst.input.spec.type)
+          if (convertsNumber(baked.typeId, dst.input.spec.type)) {
+            const converted = numericBoundary({ kind: 'value', ...baked }, dst, diags)
+            if (converted.kind !== 'value') continue
+            baked = converted
+          }
           if (isCanonicalUnsafeInteger(baked.value)) {
             if (baked.typeId === 'INT' && dstTypeId === 'INT') {
               const lowered = lowerWidgetLiteral(consumer, dst.input, baked.value)
@@ -4010,6 +4055,7 @@ function compileImpl(
   const loweredPlacement: Record<string, string> = {}
   const storedSelector = (fn: FlatNode) => fn.selector !== undefined && !Array.isArray(fn.inputs[fn.selectorInputKey!])
   const placeLeaf = (fn: FlatNode, path: string, inheritedRegionTarget?: string) => {
+    if (fn.node.type === '$toInt' || fn.node.type === '$toFloat') return
     if (options?.workerForOccurrence) {
       if (!storedSelector(fn)) loweredPlacement[path] = options.workerForOccurrence(fn.occ)
     } else recordFlattenedPlacement(loweredPlacement, path, resolveOccurrenceExecutionTarget(doc, fn.occ, fn.node), inheritedRegionTarget)

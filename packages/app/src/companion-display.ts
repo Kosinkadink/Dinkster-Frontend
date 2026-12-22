@@ -38,6 +38,7 @@ import { sameExecutionDocument } from './workflow-view-worker.js'
 import {
   combineListCountFacts,
   compile,
+  deliveredProducerValue,
   parseListTypeId,
   upstreamRecipesEqual,
   type CompileInput,
@@ -203,6 +204,10 @@ export function deriveCompanions(args: RecordedProducerDisplayArgs & {
         // the mirror estimate is the only current information.
         if (display === undefined && estimate !== undefined) {
           display = { value: estimate, state: 'estimate' }
+        }
+        if (display && source.conversions && typeof display.value === 'number') {
+          const value = deliveredProducerValue(source, display.value)
+          display = value === undefined ? undefined : { ...display, value }
         }
       }
       const pending = args.sourceSnapshot.pending
