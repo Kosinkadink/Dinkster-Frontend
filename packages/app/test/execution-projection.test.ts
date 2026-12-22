@@ -11,6 +11,7 @@ import { executionAtIterations } from '../src/region-iteration.js'
 import {
   projectExecutionNodeStates,
   projectRegionIterationLabels,
+  runningOverlayUpdates,
 } from '../src/execution-projection.js'
 
 // Projection only consumes scene node identity and subgraph-ness. Keeping the
@@ -21,6 +22,26 @@ const states = (...entries: Array<[string, NodeProgress]>): Record<string, NodeP
   Object.fromEntries(entries)
 
 describe('execution occurrence projection', () => {
+  it('keeps live subgraph meters moving but re-derives previews when an output arrives with progress', () => {
+    const store = new ExecutionStore()
+    const normalizer = new DinksterNormalizer(asConnectionId('local'))
+    const report = (step: number) => {
+      for (const event of normalizer.normalize({ type: 'node_event', jobId: 'run', nodeId: 'group.sampler',
+        event: 'progress', seq: step, data: { step, total: 10 } })) store.apply(event)
+    }
+    report(1)
+    const initial = store.executions.get()
+    const run = [...initial.values()][0]!
+    const advance = runningOverlayUpdates(run, initial, scene({ id: 'group', isSubgraph: true }), [],
+      { group: { state: 'running', value: 0.1 } })
+    report(4)
+    expect(advance(store.executions.get())?.group?.value).toBe(0.4)
+    report(7)
+    for (const event of normalizer.normalize({ type: 'node_finished', jobId: 'run', nodeId: 'preview', seq: 8,
+      detail: { outputs: { image: { typeId: 'IMAGE' } } } })) store.apply(event)
+    expect(advance(store.executions.get())).toBeUndefined()
+  })
+
   it('preserves root-graph node projection', () => {
     const projected = projectExecutionNodeStates({
       states: states(['root', { state: 'running', value: 0.25 }]),
