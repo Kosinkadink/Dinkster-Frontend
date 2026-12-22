@@ -42,6 +42,7 @@ import { inRowValueKept, tabDocumentUnchanged, widgetEditorAnchorAlive, widgetEd
 import { createAssetFieldImports } from "./asset-field-imports.js"
 import { RowFocusOverlay, type RowFocusNote, type RowFocusState, type RowRepresentation } from "./editors/RowFocusOverlay.js"
 import type { RowBox } from "./editors/row-placement.js"
+import { runningOverlayUpdates } from "./execution-projection.js"
 import type { ExecutedImagePreview, SceneOverlayModel } from "./scene-overlays.js"
 import { applyNodeDecorations, deriveSceneOverlays, lastRunAutomaticDiagnostics, retainProvenExecution, withRecordedAutomaticValues } from "./scene-overlays.js"
 import { WORKFLOW_PRIORITY_DISPLAYED_SCENE, WORKFLOW_PRIORITY_OTHER_SCENES, WORKFLOW_PRIORITY_READERS } from "./workflow-thread.js"
@@ -1916,15 +1917,8 @@ export function CanvasHost(props: {
     runErrorsByNode().get(nodeId) ?? [];
 
   // -- in-node previews -------------------------------------------------------
-  // Execution imagery and selected image assets drawn inside node bodies.
-  // Source picking, async decoding, the decode-once cache, and
-  // the peek negative cache live in createPreviewLoader (framework-free);
-  // the host re-assembles the preview map when a decode lands (previewTick).
-  // Outputs win for finished nodes; live frames win while a node runs.
-  // Native peeks (GET /api/values) render imagery the event stream never
-  // carried: a node's own recorded outputs, or - for a node that never ran
-  // (added/rewired after the run) - its producers' outputs; candidates come
-  // from peekCandidatesFor (host state: companion sources + occurrences).
+  // The loader picks and caches sources. A decode refreshes the whole preview
+  // map: a node that never ran can display a producer's recorded output.
   const [previewTick, setPreviewTick] = createSolidSignal(0);
   const refreshPreviews = () => setPreviewTick((v) => v + 1);
   const deferredPeeks = new Set<string>();
@@ -10383,10 +10377,7 @@ export function CanvasHost(props: {
           );
       return { lastRun, lastRunKey: canonicalJson(lastRun) };
     };
-    /**
-     * After the pictures of the graphs not on screen are replaced: the overlays read those pictures only for what the
-     * last run could not work out, so while that is the same and the overlays stand for this tab, they stand.
-     */
+    // Other scenes affect these overlays only through last-run diagnostics.
     const refreshOverlaysForOtherScenes = (tab: Tab): void => {
       if (
         compileReadsTab === tab &&
@@ -10396,7 +10387,9 @@ export function CanvasHost(props: {
         return;
       refreshSceneOverlays(tab);
     };
+    let refreshProgress: ReturnType<typeof runningOverlayUpdates> | undefined;
     function refreshSceneOverlays(tab: Tab | undefined): void {
+      refreshProgress = undefined;
       closureRead = liveRead = NOT_READ;
       compileReadsTab = tab;
       if (
@@ -11643,13 +11636,26 @@ export function CanvasHost(props: {
           : [];
       });
       setOutputImagePreviews(outputItems);
+      if (!frozen && lens.id === "standard" && exec?.status === "running" && executions().get(exec.key) === exec)
+        refreshProgress = runningOverlayUpdates(exec, executions(), scene, viewedPath, model.states);
       // Overlays (or the scene they anchor to) changed: refresh the overview.
       minimap.paint();
     }
 
     // The store applies each event in order. Paint its latest state once per
     // frame, leaving scene replacements and interactions synchronous.
-    createEffect(on(executions, () => renderer.scheduleBeforePaint(refreshPreviews), { defer: true }));
+    const refreshExecution = () => {
+      const states = refreshProgress?.(executions());
+      if (!states) {
+        renderer.cancelBeforePaint(refreshPreviews);
+        return refreshPreviews();
+      }
+      renderer.setNodeStates(states);
+      minimap.setStates(states);
+      minimap.paint();
+      setSemanticSource((value) => value && { ...value, source: { ...value.source, states } });
+    };
+    createEffect(on(executions, () => renderer.scheduleBeforePaint(refreshExecution), { defer: true }));
     createEffect(() => {
       machineChanges();
       backendsTick();

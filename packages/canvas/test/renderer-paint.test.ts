@@ -2322,6 +2322,17 @@ describe('graph image reuse', () => {
           expect(liveBeforeResize.every((image) => image.close.mock.calls.length === 0)).toBe(true)
           expect(images.length).toBeGreaterThan(countBeforeResize)
           expect(images.length - countBeforeResize).toBeLessThanOrEqual(6)
+
+          // A distant run reuses the visible tiles until the camera reaches its glow.
+          resizeRenderer.setNodeStates({ 'cached-10': { state: 'running', value: 0.4 } })
+          output.calls.length = 0
+          resizeRenderer.renderNow()
+          expect(output.calls.some(call => call.method === 'drawImage')).toBe(true)
+          expect(output.calls.some(call => call.method === 'fillText')).toBe(false)
+          resizeRenderer.setViewport({ x: -3100, y: 50, scale: 1 })
+          output.calls.length = 0
+          resizeRenderer.renderNow()
+          expect(output.calls.some(call => call.method === 'fill' && call.shadowColor === defaultTokens.stateColors.running)).toBe(true)
         } finally {
           resizeRenderer.dispose()
         }

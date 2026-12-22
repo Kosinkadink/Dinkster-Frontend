@@ -1099,6 +1099,7 @@ export class CanvasRenderer {
   private readonly frameListeners = new Set<(frame: CanvasFrame) => void>()
   private disposed = false
   private hasRunningNodes = false
+  private animateRunningNodes = false
   private readonly headerProgress = new HeaderProgress()
   private reducedMotion = false
   private animationTimeMs = 0
@@ -3100,7 +3101,9 @@ export class CanvasRenderer {
 
   private staticNodePaintBounds(node: SceneNode): ReturnType<typeof linkBounds> {
     const layout = node.layout
-    const pad = structureCullPad(this.viewport.scale, this.tokens.pinRadius, this.getDetailLevel())
+    const glow = canvasPaintTokens.running
+    const pad = Math.max(structureCullPad(this.viewport.scale, this.tokens.pinRadius, this.getDetailLevel()),
+      this.nodeStates[node.id]?.state === 'running' ? (glow.glowSpread + 2 * (glow.glowBlur + glow.glowPulseBlur)) / this.viewport.scale : 0)
     const badges = this.getDetailLevel() !== 'overview' ? this.badgedNodeBounds(node) : undefined
     return {
       minX: Math.min(node.x - pad, badges?.x ?? node.x),
@@ -3248,6 +3251,7 @@ export class CanvasRenderer {
     if (this.disposed) return
     this.dirty = false
     this.render()
+    if (this.animateRunningNodes) this.scheduleFrame()
   }
 
   /** Fit everything the scene paints into the canvas (used on load). */
@@ -3345,11 +3349,9 @@ export class CanvasRenderer {
         if (this.disposed) return
       }
     }
-    const animateExecution = (this.hasRunningNodes || this.hasBusyButtons || this.hasAnimatedCarryLines()) && !this.reducedMotion
-    if (animateExecution) {
-      this.animationTimeMs = timestamp
-      this.dirty = true
-    }
+    const animateControls = (this.hasBusyButtons || this.hasAnimatedCarryLines()) && !this.reducedMotion
+    if (animateControls || (this.hasRunningNodes && !this.reducedMotion)) this.animationTimeMs = timestamp
+    if (animateControls || this.animateRunningNodes) this.dirty = true
     const animateStructure = this.placements.size > 0 || this.wirePlacements.size > 0 || this.folds.size > 0 || !!this.regionFold
     if (animateStructure) this.dirty = true
     const painted = this.dirty
@@ -3360,7 +3362,7 @@ export class CanvasRenderer {
       this.paintEnded = performance.now()
       this.paintDuration = this.paintEnded - started
     }
-    if (this.dirty || animateExecution || animateStructure || this.viewportAnimation) this.scheduleFrame()
+    if (this.dirty || animateControls || this.animateRunningNodes || animateStructure || this.viewportAnimation) this.scheduleFrame()
     this.frameWork = { started, ended: performance.now() }
     if (this.frameListeners.size > 0) {
       const frame: CanvasFrame = { timestamp, work: this.frameWork, painted, continuing: this.rafId !== undefined }
@@ -3485,6 +3487,7 @@ export class CanvasRenderer {
   }
 
   private render(): void {
+    this.animateRunningNodes = false
     if (this.panIdle !== undefined) cancelIdleCallback(this.panIdle)
     this.panIdle = undefined
     this.updatePresentation()
@@ -3527,10 +3530,24 @@ export class CanvasRenderer {
     // Keep warm tiles when their detail and raster scale still suit the camera.
     const retainZoom = ratio >= 0.5 && ratio <= 2 && cachedDetail === this.getDetailLevel() &&
       Number(cachedDensityX) === dpr && Number(cachedDensityY) === dpr
+    // A distant sampler should not make the visible graph repaint its fields
+    // on every pulse. Recheck against the aligned camera on every pan.
+    const vx = Math.round(this.viewport.x * pixelWidth / w) / (pixelWidth / w)
+    const vy = Math.round(this.viewport.y * pixelHeight / h) / (pixelHeight / h)
+    const view = { x: -vx / scale, y: -vy / scale, w: w / scale, h: h / scale }
+    const animateNodes = this.hasRunningNodes && (scaleChanging || dynamicIds.size > 0 || this.scene.nodes.some(node => {
+      const preview = this.previews[node.id]
+      if (preview?.animation !== undefined || isMutablePreviewImage(preview?.image)) return true
+      if (this.nodeStates[node.id]?.state !== 'running') return false
+      const bounds = this.staticNodePaintBounds(node)
+      return bounds.maxX >= view.x && bounds.minX <= view.x + view.w &&
+        bounds.maxY >= view.y && bounds.minY <= view.y + view.h
+    }))
+    this.animateRunningNodes = animateNodes && !this.reducedMotion
     const retainGraph = !dynamicFrameActive && !this.regionPaint &&
       typeof OffscreenCanvas !== 'undefined' &&
       typeof OffscreenCanvas.prototype.transferToImageBitmap === 'function' &&
-      !animateCarry && !this.hasRunningNodes && !this.hasBusyButtons && !this.placements.size && !this.wirePlacements.size
+      !animateCarry && !animateNodes && !this.hasBusyButtons && !this.placements.size && !this.wirePlacements.size
     // The core grid is one pattern fill and can compose behind graph pixels.
     // Pack layers retain their source-over draw order on the direct path.
     const coldZoom = retainGraph && scaleChanging && !retainZoom && dynamicIds.size === 0 &&
@@ -3540,12 +3557,8 @@ export class CanvasRenderer {
     ctx.setTransform(pixelWidth / w, 0, 0, pixelHeight / h, 0, 0)
     if (coldZoom) ctx.clearRect(0, 0, w, h)
     else { ctx.fillStyle = t.colors.canvasBackground; ctx.fillRect(0, 0, w, h) }
-    // Align paint, not the logical camera, to physical pixels.
-    const vx = Math.round(this.viewport.x * pixelWidth / w) / (pixelWidth / w)
-    const vy = Math.round(this.viewport.y * pixelHeight / h) / (pixelHeight / h)
     ctx.translate(vx, vy)
     ctx.scale(scale, scale)
-    const view = { x: -vx / scale, y: -vy / scale, w: w / scale, h: h / scale }
     if (!coldZoom) this.drawCanvasLayers('background', ctx, view, scale)
     if (retainGraph && (!scaleChanging || retainZoom && dynamicIds.size === 0)) {
       ctx.save()
