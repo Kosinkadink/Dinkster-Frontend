@@ -334,8 +334,7 @@ test('clicking a widget row opens the editor; Enter commits node.setValue', asyn
   await editor.press('Enter')
 
   await expect(page.getByTestId('widget-editor')).not.toBeVisible()
-  const doc = await activeDoc(page)
-  expect(doc.graphs['g0']!.nodes['n0']!.values['width']).toBe(128)
+  await expect.poll(async () => (await activeDoc(page)).graphs['g0']!.nodes['n0']!.values['width']).toBe(128)
 
   // Escape closes without committing.
   await page.mouse.click(row.x, row.y)
