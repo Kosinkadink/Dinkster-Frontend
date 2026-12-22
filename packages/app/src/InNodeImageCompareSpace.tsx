@@ -128,9 +128,8 @@ function ComparePictures(props: CompareProps) {
     }
     return { sources, images }
   })
-  const [settled, setSettled] = createSignal<boolean>()
+  const [inspecting, setInspecting] = createSignal(false)
   const [detail, setDetail] = createSignal<Partial<Record<ImageCompareSide, ImageBitmap>>>()
-  const inspecting = createMemo(() => settled() ?? zoom() > 100)
   createEffect(() => {
     setDetail(undefined)
     if (!inspecting() || videoPending() || videoError()) return
@@ -163,7 +162,7 @@ function ComparePictures(props: CompareProps) {
     void Promise.all(reads).then(() => { if (!signal.aborted) setDetail(images) }, close)
   })
   const seek = (value: number, inspect = true) => batch(() => {
-    setSettled(inspect)
+    setInspecting(inspect)
     setEnding(undefined)
     // The slider rounds fractional maxima. Restore the exact endpoint before selecting it.
     const last = value >= Number(limit().toFixed(12))
@@ -358,6 +357,7 @@ function ComparePictures(props: CompareProps) {
               step={25}
               onChange={(value) => {
                 setZoom(value)
+                setInspecting(value > 100)
                 if (value === 100) setPan({ x: 0, y: 0 })
               }}
             />

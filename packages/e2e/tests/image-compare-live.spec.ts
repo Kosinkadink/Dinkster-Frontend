@@ -454,6 +454,29 @@ for (const kind of ['images', 'masks', 'overlay', 'videos', 'reference', 'audio'
           if (response.headers()['x-dinkster-rendition'] === 'source-frame' && response.ok())
             detail.push(`${query.get('nodeId')}:${response.headers()['x-dinkster-frame-index']}`)
         })
+        if (kind === 'videos') {
+          const slider = editor.getByRole('slider')
+          const box = (await slider.boundingBox())!
+          await page.mouse.move(box.x + box.width / 5, box.y + box.height / 2)
+          await page.mouse.down()
+          await slider.dispatchEvent('pointercancel', { pointerId: 1 })
+          await slider.evaluate((el) => el.releasePointerCapture(1))
+          await page.mouse.move(1, 1)
+          await page.mouse.up()
+          await expect(slider).not.toHaveAttribute('aria-valuenow', '0')
+          await expect(editor.locator('canvas.node-image-compare')).toHaveAttribute('aria-busy', 'false')
+          expect(detail).toEqual([])
+          const zoom = async (value: string) => {
+            await editor.getByRole('button', { name: /^Zoom/ }).click()
+            await page.keyboard.press('ControlOrMeta+A')
+            await page.keyboard.type(value)
+            await page.keyboard.press('Enter')
+          }
+          await zoom('250')
+          await expect.poll(() => detail.sort()).toEqual(['av:0', 'bv:0'])
+          await zoom('100')
+          detail.length = 0
+        }
         await editor.getByRole('button', { name: /^Time/ }).click()
         await page.keyboard.press('ControlOrMeta+A')
         await page.keyboard.type('0.53')
