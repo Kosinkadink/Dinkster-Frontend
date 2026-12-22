@@ -11529,7 +11529,7 @@ export function CanvasHost(props: {
                   },
                   preview: mediaRect,
                   media,
-                  sourceKey: previewSources[node.id]?.key,
+                  sourceKey: previewSources[node.id]?.playbackKey ?? previewSources[node.id]?.key,
                   loading,
                 },
               ]
