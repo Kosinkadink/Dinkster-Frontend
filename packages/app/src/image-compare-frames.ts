@@ -79,6 +79,8 @@ export function createImageCompareFrames(app: AppState, target: () => {
   })
   for (const side of IMAGE_COMPARE_SIDES) {
     let previous: string | undefined
+    let displayed: { owner: ReturnType<typeof connection>; file: string } | undefined
+    let resuming = false
     let fileVideoKey: string | undefined
     let pendingRevision: number | undefined
     let controller: AbortController | undefined
@@ -107,7 +109,19 @@ export function createImageCompareFrames(app: AppState, target: () => {
       controller?.abort()
       pendingRevision = undefined
       const update = (value: readonly CompareFrame[]) => setFrames(old => ({ ...old, [side]: value }))
-      update([])
+      // Socket loss retires requests, not the already decoded file. Recheck on
+      // reconnect, retaining the bitmap only for the same principal and edits.
+      const owner = connection()
+      const file = fallback && source?.kind !== 'producer' && fallback.rendition !== 'video'
+        ? JSON.stringify([principal()?.(), fallback]) : undefined
+      const sameFile = displayed && displayed.owner === owner && displayed.file === file
+      const recheck = sameFile && resuming && owner?.status.get() === 'connected'
+      resuming = owner?.status.get() === 'reconnecting'
+      if (sameFile && resuming) return
+      if (!recheck) {
+        displayed = undefined
+        update([])
+      }
       if (!tab || !at || covered) return
       controller = new AbortController()
       const { signal } = controller
@@ -116,8 +130,13 @@ export function createImageCompareFrames(app: AppState, target: () => {
         if (signal.aborted) return
         pendingRevision = undefined
         if (value[0]?.video && value[0].edits) fileVideoKey = inputKey
-        update(value)
-      }).catch(() => undefined)
+        displayed = file && value.length ? { owner, file } : undefined
+        if (!recheck || !displayed) update(value)
+      }).catch(() => {
+        if (signal.aborted || !recheck) return
+        displayed = undefined
+        update([])
+      })
     })
   }
   return () => {

@@ -100,6 +100,12 @@ test('compares selected files without a run and clears only the side whose input
   }, at)
   await expect.poll(() => pixel(0.3)).toEqual([255, 0, 0, 128])
   await expect.poll(() => pixel(0.7)).toEqual([0, 0, 255, 255])
+  await page.evaluate(() => window.__dinksterTest!.app.connection.simulateConnectionLoss())
+  const status = page.getByTestId('status-connection')
+  await expect(status).toHaveAttribute('data-state', 'reconnecting')
+  expect(await pixel(0.3)).toEqual([255, 0, 0, 128])
+  expect(await pixel(0.7)).toEqual([0, 0, 255, 255])
+  await expect(status).toHaveAttribute('data-state', 'connected')
   await page.evaluate(async () => {
     const app = window.__dinksterTest!.app
     await app.dispatchTo(app.activeTab()!, { command: 'node.setValue', params: {
