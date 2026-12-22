@@ -13,6 +13,7 @@ import { ProductButton } from '../ProductControls.js'
 import { ProductActionFooter } from '../ProductForm.js'
 import { failureMessage, pageLoadFailure } from '../request-failure.js'
 import { useAppMessage } from '../locale.js'
+import { useAsset } from '../asset-view.js'
 
 type PlaceCountState =
   | { readonly kind: 'pending'; readonly source: string; readonly folder: string }
@@ -87,7 +88,7 @@ export function ImagePlacePicker(props: {
   const collectionSources = createMemo((): readonly CollectionSource[] => {
     if (ready()) {
       return sources().map((source) => assetCollectionSource(source, {
-        fixedKind: 'media/image', assetUrl: (digest) => props.connection.assetUrl(digest),
+        fixedKind: 'media/image',
       }))
     }
     const placeholderId = initial !== null ? `mount:${initial[1]}` : 'pending-place'
@@ -166,7 +167,7 @@ export function ImagePlacePicker(props: {
               recursive={false} hideScope
               firstLoadFailed={false} />
           }}
-          entryContent={(entry) => <AssetEntryContent entry={entry()} />} />
+          entryContent={(entry) => <AssetEntryContent entry={entry()} assetAccess={(digest) => useAsset(props.connection, digest)} />} />
       </section>
     </div>
     <ProductActionFooter status={<Show when={countError()}>{(failure) =>

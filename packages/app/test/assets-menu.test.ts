@@ -110,7 +110,7 @@ describe('All assets collection source', () => {
     const source = allAssetsCollectionSource([
       adapter('good', vi.fn().mockResolvedValue({ items: [asset('good', 'ok.png')] })),
       adapter('offline', vi.fn().mockRejectedValue(new Error('index unavailable'))),
-    ], [], undefined, { onSourceFailures })
+    ], [], { onSourceFailures })
 
     const result = await source.page({ query: '', limit: 24 })
     expect(result.items.map((entry) => entry.title)).toEqual(['ok.png'])
@@ -125,7 +125,7 @@ describe('All assets collection source', () => {
       adapter('cancelled', vi.fn((request) => new Promise<never>((_, reject) => {
         request.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')))
       }))),
-    ], [], undefined, { onSourceFailures })
+    ], [], { onSourceFailures })
     const controller = new AbortController()
 
     const pending = source.page({ query: '', limit: 24, signal: controller.signal })
@@ -143,7 +143,7 @@ describe('All assets collection source', () => {
     const onSourceFailures = vi.fn()
     const source = allAssetsCollectionSource([
       adapter('unstable', page),
-    ], [], undefined, { onSourceFailures })
+    ], [], { onSourceFailures })
 
     await expect(source.page({ query: '', limit: 24 })).rejects.toThrow('index unavailable')
     const controller = new AbortController()
@@ -163,7 +163,7 @@ describe('All assets collection source', () => {
     const source = allAssetsCollectionSource([
       adapter('left', vi.fn().mockRejectedValue(failure)),
       adapter('right', vi.fn().mockRejectedValue(new Error('offline'))),
-    ], [], undefined, { failWhenAllSourcesFail: true })
+    ], [], { failWhenAllSourcesFail: true })
 
     await expect(source.page({ query: '', limit: 24 })).rejects.toBe(failure)
   })

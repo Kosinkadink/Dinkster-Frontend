@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { buildDinksterRegistry, DinksterConnection } from '@dinkster/client'
+import { buildDinksterRegistry, DinksterConnection, fetchMediaBlob } from '@dinkster/client'
+import type { AssetView } from '../src/asset-view.js'
+import { renderAssetPicture } from '../src/asset-browser/asset-picture.js'
 import { asConnectionId, DINKSTER_SCHEMA_WIRE_VERSION } from '@dinkster/core'
 import { assetSourcesStatus, committableAssetRef, isBrowserPreviewable, isCompatible, mediaKindForAccept } from '../src/asset-browser/helpers.js'
 import { importAssetFile } from '../src/asset-browser/import-file.js'
@@ -21,16 +23,22 @@ function previewFixture() {
     getItem: (key: string) => entries.get(key) ?? null, setItem: (key: string, value: string) => { entries.set(key, value) } }
   vi.stubGlobal('localStorage', storage)
   const assetUrl = (digest: string) => `http://assets.test/${digest}`
+  const authority = new AbortController()
+  const assetAccess = (digest: string): AssetView => ({
+    key: digest, url: assetUrl(digest), transport: undefined, signal: authority.signal,
+    current: () => !authority.signal.aborted,
+    blob: async (signal) => (await fetchMediaBlob(assetUrl(digest), { signal, mediaType: 'image/png' })).blob,
+    bytes: async () => new ArrayBuffer(0),
+  })
   const model = { ...item, digest: `blake3:${'a'.repeat(64)}`, name: 'model.glb', mediaType: 'model/gltf-binary' }
-  return { entries, storage, assetUrl, entry: assetEntryOf(model, assetUrl) }
+  return { entries, storage, authority, assetAccess, model }
 }
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); initializeProjectScope('default') })
 
-it.each(['accepted', 'project', 'aborted'] as const)(
+it.each(['accepted', 'revoked', 'aborted'] as const)(
   'loads image thumbnails from their backend URL and discards stale results: %s', async (scenario) => {
     const f = previewFixture()
     const digest = `blake3:${'b'.repeat(64)}`
-    const entry = assetEntryOf({ ...item, digest }, f.assetUrl)
     let admit!: () => void
     const admission = new Promise<void>((resolve) => { admit = resolve })
     const fetch = vi.fn(async () => {
@@ -41,10 +49,10 @@ it.each(['accepted', 'project', 'aborted'] as const)(
     const createUrl = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:owned-image')
     const revokeUrl = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined)
     const abort = new AbortController()
-    const pending = entry.thumbRender!(abort.signal).then((url) => url, () => 'refused')
+    const pending = renderAssetPicture(f.assetAccess(digest), 'image/png', abort.signal).then((url) => url, () => 'refused')
     await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1))
     expect(createUrl).not.toHaveBeenCalled()
-    if (scenario === 'project') initializeProjectScope('different-project')
+    if (scenario === 'revoked') f.authority.abort()
     if (scenario === 'aborted') abort.abort()
     admit()
     expect(await pending).toBe(scenario === 'accepted' ? 'blob:owned-image' : 'refused')
@@ -69,7 +77,7 @@ it('renders model thumbnails from enrolled bytes and revokes the temporary sourc
     expect(url).toMatch(/^blob:/)
     return `${mime}:${url}`
   })
-  expect(await f.entry.thumbRender!(new AbortController().signal)).toMatch(/^model\/gltf-binary:blob:/)
+  expect(await renderAssetPicture(f.assetAccess(f.model.digest), f.model.mediaType, new AbortController().signal)).toMatch(/^model\/gltf-binary:blob:/)
   expect(revoke).toHaveBeenCalledWith(createUrl.mock.results[0]!.value)
 })
 

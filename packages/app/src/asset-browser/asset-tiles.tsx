@@ -7,7 +7,7 @@
  */
 
 import { children, createEffect, createMemo, createSignal, Match, onCleanup, Show, Switch, type JSX } from 'solid-js'
-import { formatByteSize, t, type CollectionEntry, type ReadonlySignal } from '@dinkster/core'
+import { formatByteSize, t, type CollectionEntry } from '@dinkster/core'
 import {
   assetRenditionUrl,
   createMediaPreviewStore,
@@ -29,10 +29,10 @@ import type { LucideIcon } from 'lucide-solid'
 import { FileName } from '../FileName.js'
 import { Icon } from '../Icon.js'
 import { useAppMessage, useModelKindLabel } from '../locale.js'
-import { activeProjectId } from '../projects.js'
-import { useSignal } from '../solid-adapter.js'
+import type { AssetView } from '../asset-view.js'
 import { assetEntryKindOf, assetItemOf } from './collection-adapter.js'
 import { AssetModifiedTime } from './presentation.js'
+import { renderAssetPicture } from './asset-picture.js'
 
 export type AssetFamily = 'image' | 'video' | 'audio' | 'model' | 'model3d' | 'text' | 'latent' | 'file'
 
@@ -72,27 +72,14 @@ const TEXT_PREVIEW_LINES = 8
 const PREVIEW_CACHE_SIZE = 400
 
 const defaultPreviewStore = createMediaPreviewStore<AssetPreview>(PREVIEW_CACHE_SIZE)
-const previewStores = new WeakMap<object, { generation: number | undefined; store: MediaPreviewStore<AssetPreview> }>()
-
-function currentPreviewStore(principal: ReadonlySignal<number> | undefined, generation: number | undefined): MediaPreviewStore<AssetPreview> {
-  const owner = principal ?? (typeof globalThis.fetch === 'function' ? globalThis.fetch : undefined)
-  if (owner === undefined) return defaultPreviewStore
-  let current = previewStores.get(owner)
-  if (current === undefined || current.generation !== generation) {
-    current?.store.clear()
-    current = { generation, store: createMediaPreviewStore<AssetPreview>(PREVIEW_CACHE_SIZE) }
-    previewStores.set(owner, current)
-  }
-  return current.store
-}
-
-async function loadPreview(entry: CollectionEntry, family: AssetFamily, assetUrl: (digest: string) => string, signal: AbortSignal): Promise<AssetPreview> {
+async function loadPreview(entry: CollectionEntry, family: AssetFamily, asset: AssetView, signal: AbortSignal): Promise<AssetPreview> {
   const item = assetItemOf(entry)
-  const digest = item?.digest
-  if (family === 'model3d' && entry.thumbRender !== undefined) return { picture: await entry.thumbRender(signal) }
-  if (digest === undefined || (item?.availability !== undefined && item.availability !== 'available')) return {}
+  signal = AbortSignal.any([signal, asset.signal])
+  if (family === 'model3d') return { picture: await renderAssetPicture(asset, item?.mediaType ?? '', signal) }
   if (family === 'image' || family === 'video' || family === 'audio') {
-    const thumb = await fetchAssetThumbnail(assetRenditionUrl(assetUrl(digest), 'thumbnail'), family, { signal })
+    const thumb = await fetchAssetThumbnail(assetRenditionUrl(asset.url, 'thumbnail'), family, { signal, fetchFn: asset.transport })
+    signal.throwIfAborted()
+    if (!asset.current()) return {}
     if (family === 'audio') {
       return {
         ...(thumb.duration !== undefined ? { duration: thumb.duration } : {}),
@@ -109,11 +96,14 @@ async function loadPreview(entry: CollectionEntry, family: AssetFamily, assetUrl
     }
   }
   if (family === 'text') {
-    const textPreview = await fetchAssetTextPreview(assetUrl(digest), {
+    const textPreview = await fetchAssetTextPreview(asset.url, {
       maxLines: TEXT_PREVIEW_LINES,
       knownSize: item?.size,
       signal,
+      fetchFn: asset.transport,
     })
+    signal.throwIfAborted()
+    if (!asset.current()) return {}
     return {
       lines: textPreview.lines,
       ...(textPreview.lineCount !== undefined ? { lineCount: textPreview.lineCount } : {}),
@@ -145,48 +135,43 @@ function createSeen(element: () => Element | undefined): () => boolean {
 }
 
 /** Loads a file's preview once it comes into view. */
-export function createAssetPreview(entry: () => CollectionEntry, assetUrl: (digest: string) => string, element: () => Element | undefined,
-  principal?: () => ReadonlySignal<number> | undefined): () => AssetPreview | undefined {
+export function createAssetPreview(entry: () => CollectionEntry, assetAccess: (digest: string) => AssetView | undefined, element: () => Element | undefined): () => AssetPreview | undefined {
   const seen = createSeen(element)
   const [preview, setPreview] = createSignal<AssetPreview>()
-  const authority = createMemo(() => {
-    const owner = principal?.()
-    return { owner, generation: owner === undefined ? () => undefined : useSignal(owner) }
-  })
   const rendition = createMemo(() => {
     const current = entry()
     const family = assetFamilyOf(current)
     const item = assetItemOf(current)
-    const { owner, generation } = authority()
-    const revision = generation()
-    const url = family === 'model' || family === 'latent' || family === 'file' ? '' : assetUrl(item?.digest ?? '')
-    // File aliases can have different modification times for the same digest bytes.
-    const key = JSON.stringify([activeProjectId(), revision, url, item?.digest ?? current.id,
-      family, item?.mediaType, item?.availability, item?.size])
-    return { current, family, key, owner, revision }
-  }, undefined, { equals: (before, after) => before.key === after.key && before.owner === after.owner })
+    const asset = assetAccess(item?.digest ?? '')
+    // Catalog facts and aliases do not change immutable, authorized pixels.
+    const key = JSON.stringify([asset?.key, family])
+    return { current, family, key, asset }
+  }, undefined, { equals: (before, after) => before.key === after.key })
   createEffect(() => {
-    const { current, family, key, owner, revision } = rendition()
+    const { current, family, key, asset } = rendition()
     setPreview(undefined)
-    if (!seen() || family === 'model' || family === 'latent' || family === 'file') return
-    const store = currentPreviewStore(owner, revision)
+    if (!seen() || asset === undefined || family === 'model' || family === 'latent' || family === 'file') return
+    const store: MediaPreviewStore<AssetPreview> = defaultPreviewStore
     let live = true
     let timer: ReturnType<typeof setTimeout> | undefined
     let release: (() => void) | undefined
     const acquire = (): void => {
       release?.()
-      const held = store.acquire(key, (signal) => loadPreview(current, family, assetUrl, signal))
+      if (!asset.current()) return
+      const held = store.acquire(key, (signal) => loadPreview(current, family, asset, signal))
       release = held.release
       setPreview(held.value)
-      held.promise.then((value) => { if (live) setPreview(value) }, () => {
-        if (!live) return
+      held.promise.then((value) => { if (live && asset.current()) setPreview(value) }, () => {
+        if (!live || !asset.current()) return
         setPreview({})
         const retryAt = held.retryAt
         if (retryAt !== undefined) timer = setTimeout(acquire, Math.max(0, retryAt - Date.now()))
       })
     }
+    const revoke = () => { setPreview(undefined); store.clear((stored) => stored === key); release?.() }
+    asset.signal.addEventListener('abort', revoke, { once: true })
     acquire()
-    onCleanup(() => { live = false; if (timer !== undefined) clearTimeout(timer); release?.() })
+    onCleanup(() => { live = false; asset.signal.removeEventListener('abort', revoke); if (timer !== undefined) clearTimeout(timer); release?.() })
   })
   return preview
 }
@@ -275,8 +260,8 @@ function PickedMark(props: { readonly picked: true | number }) {
 
 interface AssetTileProps {
   readonly entry: CollectionEntry
-  readonly assetUrl: (digest: string) => string
-  readonly principal?: ReadonlySignal<number> | undefined
+  readonly assetAccess?: ((digest: string) => AssetView | undefined) | undefined
+  readonly assetUrl?: (digest: string) => string
   /** Picked: a check, or the file's place among several picked files. */
   readonly picked?: true | number | undefined
   /** Drawn after the facts, such as a play mark or a menu. */
@@ -296,7 +281,7 @@ function useFacts(props: AssetTileProps, preview: () => AssetPreview | undefined
  */
 export function AssetCard(props: AssetTileProps & { readonly pictureOnly?: boolean }) {
   const [element, setElement] = createSignal<Element>()
-  const preview = createAssetPreview(() => props.entry, props.assetUrl, element, () => props.principal)
+  const preview = createAssetPreview(() => props.entry, (digest) => props.assetAccess?.(digest), element)
   const facts = useFacts(props, preview, 'card')
   return <div class="asset-card" data-picked={props.picked !== undefined ? '' : undefined}>
     <span ref={setElement} class="asset-card-picture">
@@ -324,7 +309,7 @@ export function AssetRow(props: AssetTileProps & {
   readonly name?: JSX.Element
 }) {
   const [element, setElement] = createSignal<Element>()
-  const preview = createAssetPreview(() => props.entry, props.assetUrl, element, () => props.principal)
+  const preview = createAssetPreview(() => props.entry, (digest) => props.assetAccess?.(digest), element)
   const fileFacts = useFacts(props, preview, 'row')
   const facts = () => props.facts ?? fileFacts()
   // Each read of a JSX prop draws it again, so the picture and name are drawn once here.
