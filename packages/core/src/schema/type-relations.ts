@@ -5,6 +5,7 @@
  */
 
 import { canonicalTypeIdOf, cardinalityOf, listTypeId, outputsOf, parseAssetTypeId, parseListTypeId, parseStreamTypeId, typeExprFromTypeId, type Cardinality, type InputSpec, type NodeSchema, type OutputSpec, type RecordField, type TypeExpr } from './model.js'
+import { convertsNumber, numericAtom } from './numeric-conversion.js'
 
 /** A file-to-file tap stays a file; a content tap selects the ordinary reader output. */
 export function fileTapOutput(input: InputSpec, target: TypeExpr | undefined, resolve: (type: string) => NodeSchema | undefined): OutputSpec | undefined {
@@ -92,6 +93,7 @@ export function catalogTypesCompatible(from: TypeExpr, to: TypeExpr, facts: Type
 
 /** Runtime spellings after input admission, before worker-side variable binding. */
 export function catalogAdmittedTypeIds(source: string, to: TypeExpr, facts: TypeAcceptance): readonly string[] {
+  if (convertsNumber(source, to)) return [numericAtom(to)!]
   if (typesDirectlyCompatible(typeExprFromTypeId(source), to)) return [source]
   // Equivalence belongs to the runtime atom, never recursively to wrappers.
   const counterparts = (atomNamesOf(to) ?? []).filter((destination) =>
@@ -169,7 +171,7 @@ export const atomNamesOf = (t: TypeExpr): readonly string[] | undefined => {
  * is legal: see assetCoercible.
  */
 export function typesCompatible(from: TypeExpr, to: TypeExpr): boolean {
-  return typesDirectlyCompatible(from, to) || assetCoercible(from, to)
+  return convertsNumber(numericAtom(from), to) || typesDirectlyCompatible(from, to) || assetCoercible(from, to)
 }
 
 /** Direct compatibility without the engine's optional asset coercion step. */

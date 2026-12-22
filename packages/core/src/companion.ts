@@ -30,15 +30,22 @@ import { innerConstructAddress, matchBoundaryItem } from './compile/crossing.js'
 import { occurrenceGraphDepth, subgraphDefIdOf } from './invariants.js'
 import { buildRerouteIndex, type RerouteIndex } from './reroute.js'
 import { noteWork } from './work-counts.js'
-import { outputsOf, type NodeSchema } from './schema/model.js'
-import { buildGraphConnectivity, elabInputsOf, elaborateInterface, valueKeyOf } from './schema/elaborate.js'
+import { outputsOf, type InputSpec, type NodeSchema } from './schema/model.js'
+import { buildGraphConnectivity, elabInputsOf, elabOutputsOf, elaborateInterface, valueKeyOf } from './schema/elaborate.js'
 import { effectiveWidgetDefault } from './schema/widget-defaults.js'
+import { convertNumber, convertsNumber, numericAtom } from './schema/numeric-conversion.js'
 
 export type CompanionSource =
   /** Document-static literal (a stored field value) - always exact. */
   | { readonly kind: 'literal'; readonly value: Json }
   /** Runtime producer: resolve against the bound execution. */
-  | { readonly kind: 'producer'; readonly node: string; readonly output: string; readonly graphId?: string; readonly instancePath?: readonly string[] }
+  | { readonly kind: 'producer'; readonly node: string; readonly output: string; readonly graphId?: string; readonly instancePath?: readonly string[]; readonly conversions?: readonly InputSpec[] }
+
+/** Recorded and estimated outputs are still in the producer's domain. */
+export function deliveredProducerValue(source: Extract<CompanionSource, { kind: 'producer' }>, value: Json | undefined): Json | undefined {
+  if (source.conversions) for (const target of source.conversions) value = convertNumber(value, target)
+  return value
+}
 
 /** node id -> input port id (== widget row valueKey for static inputs) -> source. */
 export type CompanionSourceMap = ReadonlyMap<string, ReadonlyMap<string, CompanionSource>>
@@ -98,6 +105,7 @@ export interface OccurrenceWalker {
 /** A traced value and the place it was read: a field's own value, or a node output. */
 export interface OccurrenceTrace {
   readonly source: CompanionSource
+  readonly numericType?: 'INT' | 'FLOAT'
   readonly origin: OccurrencePlace & { readonly node: string } & ({ readonly input: string } | { readonly output: string })
 }
 
@@ -151,36 +159,45 @@ function createWalker(document: WorkflowDocument, resolveSchema: (nodeType: stri
       ? topology?.projectedParentLinks.find((link) => link.to.graphId === graph.id &&
         JSON.stringify(link.to.instancePath) === JSON.stringify(path) && sameEndpoint(link.to.endpoint, target))
       : undefined
-    if (projected !== undefined) {
-      const parent = document.graphs[projected.from.graphId]
-      return parent === undefined ? undefined : resolve(parent, projected.from.instancePath, projected.from.endpoint, tapValue, next)
+    const fromParent = () => {
+      const parent = projected && document.graphs[projected.from.graphId]
+      return !projected || !parent ? undefined : resolve(parent, projected.from.instancePath, projected.from.endpoint, tapValue, next)
     }
     if (isRerouteRef(endpoint)) {
+      if (projected) return fromParent()
       const driver = idx.driverOf.get(endpoint.reroute)
       return driver === undefined ? undefined : resolve(graph, path, driver.from, tapValue, next)
-    }
-    if (isWidgetTapRef(endpoint)) {
-      // A wired input reads its wire, whatever the node it feeds is.
-      const port = portRefKey({ node: endpoint.node, port: endpoint.tap })
-      const driver = idx.inputDriverOf.get(port)?.from ?? idx.netSourceOf.get(port)
-      if (driver !== undefined) return resolve(graph, path, driver, tapValue, next)
     }
     const node = effective.nodes[endpoint.node]
     if (node === undefined) return undefined
     const place = { graphId: graph.id, instancePath: path }
     if (isWidgetTapRef(endpoint)) {
-      const fallback = tapValue?.(place, node.id, endpoint.tap)
+      const port = portRefKey({ node: endpoint.node, port: endpoint.tap })
+      const driver = idx.inputDriverOf.get(port)?.from ?? idx.netSourceOf.get(port)
+      const incoming = projected ? fromParent() : driver && resolve(graph, path, driver, tapValue, next)
+      if ((driver || projected) && !incoming?.numericType) return incoming
       const schema = nodeOf(graph, path, endpoint.node)?.schema
       // A field of a node whose schema is unknown holds what is stored under its own name.
       const input = schema === undefined ? undefined
         : elabInputsOf(elaborateInterface(schema, node, buildGraphConnectivity(effective)(node.id), { promoteGhosts: false }))
           .find((item) => item.address.port === endpoint.tap)
-      if (schema !== undefined && input === undefined) return undefined
+      if (schema !== undefined && input === undefined) return incoming
+      const numericType = input && numericAtom(input.spec.type)
+      if (incoming) {
+        if (!input || !numericType || !convertsNumber(incoming.numericType, input.spec.type)) return incoming
+        if (incoming.source.kind === 'producer') {
+          const conversions = [...incoming.source.conversions ?? [], input.spec]
+          return { ...incoming, numericType, source: { ...incoming.source, conversions } }
+        }
+        const value = convertNumber(incoming.source.value, input.spec)
+        return value === undefined ? undefined : { ...incoming, numericType, source: { kind: 'literal', value } }
+      }
+      const fallback = tapValue?.(place, node.id, endpoint.tap)
       const stored = node.values[input === undefined ? endpoint.tap : valueKeyOf(input)]
       const value = stored !== undefined ? stored : input?.derivedValue !== undefined ? input.derivedValue : fallback !== undefined ? fallback
         : input?.automatic !== undefined ? input.automatic.value
         : input?.spec.widget === undefined ? undefined : effectiveWidgetDefault(input.spec.widget)
-      return value === undefined ? undefined : { source: { kind: 'literal', value }, origin: { ...place, node: node.id, input: endpoint.tap } }
+      return value === undefined ? undefined : { ...(numericType ? { numericType } : {}), source: { kind: 'literal', value }, origin: { ...place, node: node.id, input: endpoint.tap } }
     }
     const childId = subgraphDefIdOf(node.type)
     const child = childId === undefined ? undefined : document.graphs[childId]
@@ -201,9 +218,13 @@ function createWalker(document: WorkflowDocument, resolveSchema: (nodeType: stri
     }
     // An output of a node whose schema is unknown is still that node's own value.
     const schema = nodeOf(graph, path, endpoint.node)?.schema
-    const knownInput = schema === undefined ? undefined : outputsOf(schema).find((output) => output.id === endpoint.port)?.knownValue?.input
+    const output = schema && (outputsOf(schema).find((output) => output.id === endpoint.port)
+      ?? elabOutputsOf(elaborateInterface(schema, node, buildGraphConnectivity(effective)(node.id), { promoteGhosts: false }))
+        .find((item) => item.address.port === endpoint.port && item.wireable !== false && item.kept === undefined)?.spec)
+    const knownInput = output?.knownValue?.input
+    const numericType = output && numericAtom(output.type)
     return knownInput === undefined
-      ? { source: { kind: 'producer', node: endpoint.node, output: endpoint.port, graphId: graph.id, instancePath: path },
+      ? { ...(numericType ? { numericType } : {}), source: { kind: 'producer', node: endpoint.node, output: endpoint.port, graphId: graph.id, instancePath: path },
         origin: { ...place, node: endpoint.node, output: endpoint.port } }
       : resolve(graph, path, { node: endpoint.node, tap: asPortId(knownInput) }, tapValue, next)
   }

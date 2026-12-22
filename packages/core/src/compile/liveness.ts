@@ -21,7 +21,7 @@ export type WouldRunEdges = ReadonlyMap<string, ReadonlyMap<string, ReadonlySet<
 export type RouteProjection = 'exact' | 'would-run' | 'spec'
 
 export type RoutedStep<TAt, TTerminal> =
-  | { readonly kind: 'recurse'; readonly at: TAt }
+  | { readonly kind: 'recurse'; readonly at: TAt; readonly mapTerminal?: (terminal: TTerminal) => TTerminal }
   | { readonly kind: 'terminal'; readonly terminal: TTerminal }
 
 export interface RoutedProjectionAdapter<TAt, THop, TTerminal> {
@@ -67,7 +67,11 @@ export function traverseRoutedProjection<TAt, THop, TTerminal>(
     const nextVisited = new Set(visited).add(key)
     for (const step of routed.steps) {
       if (step.kind === 'terminal') terminals.push(step.terminal)
-      else visit(step.at, nextVisited)
+      else {
+        const start = terminals.length
+        visit(step.at, nextVisited)
+        if (step.mapTerminal) for (let i = start; i < terminals.length; i++) terminals[i] = step.mapTerminal(terminals[i]!)
+      }
     }
   }
   visit(start, new Set())
