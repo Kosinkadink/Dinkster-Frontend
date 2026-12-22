@@ -5995,11 +5995,12 @@ export class AppState {
               )))
         ) {
           const current = this.liveTabContinuing(store);
+          // Starting members may have been stored while the scan ran. Replan
+          // when the shared session adopted that newer local document too.
           if (
             current !== undefined &&
             (current.store === store ||
-              (store.doc === document &&
-                canonicalJson(current.store.doc) === canonicalJson(document)))
+              canonicalJson(current.store.doc) === canonicalJson(store.doc))
           )
             return this.upgradeOnOpen(current, yieldControl, onlyNodes);
         }
