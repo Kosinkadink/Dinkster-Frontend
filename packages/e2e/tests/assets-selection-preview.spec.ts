@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page, type TestInfo, type WebSocketRoute } from '../visual.js'
 import { mockProjectPacks, waitForWorkspaceReady } from './fixtures.js'
+import { serveSavedVideo } from './saved-video.js'
 import { readFile } from 'node:fs/promises'
 
 async function openResizedPreview(page: Page, browserName: string, testInfo: TestInfo) {
@@ -71,7 +72,7 @@ async function openResizedPreview(page: Page, browserName: string, testInfo: Tes
         digest: `blake3:${'0'.repeat(64)}`, metadata: { facts: { duration: 1, fps: 4, frames: 4, width: 1444, height: 1580 } },
       } })
       if (url.pathname.endsWith('/thumbnail')) return route.fulfill({ contentType: 'image/png', body: Buffer.from(portrait.poster, 'base64') })
-      return route.fulfill({ contentType: 'video/webm', path: new URL('../fixtures/media-overlay/portrait.webm', import.meta.url).pathname })
+      return serveSavedVideo(route, 'video/webm', await readFile(new URL('../fixtures/media-overlay/portrait.webm', import.meta.url)))
     }
     if (url.pathname.includes('e'.repeat(64))) return route.fulfill({ status: 404 })
     if (audioResponse.unavailable && url.pathname.includes('c'.repeat(64))) return route.fulfill({ status: 404 })
@@ -90,10 +91,12 @@ async function openResizedPreview(page: Page, browserName: string, testInfo: Tes
       return route.fulfill({ contentType: 'audio/wav', body: tone })
     }
     if (original && url.pathname.includes('d'.repeat(64))) return route.fulfill({ contentType: 'text/plain', body: 'Studio notes\nA second line\n' })
-    return route.fulfill({
-      contentType: original && video ? browserName === 'firefox' ? 'video/webm' : 'video/mp4' : 'image/png',
-      path: new URL(`../fixtures/media-overlay/${original && video ? browserName === 'firefox' ? 'visible-2s.webm' : 'supported-audio-video.mp4' : 'visible-2s.png'}`, import.meta.url).pathname,
-    })
+    if (original && video) {
+      const file = browserName === 'firefox' ? 'visible-2s.webm' : 'supported-audio-video.mp4'
+      return serveSavedVideo(route, browserName === 'firefox' ? 'video/webm' : 'video/mp4',
+        await readFile(new URL(`../fixtures/media-overlay/${file}`, import.meta.url)))
+    }
+    return route.fulfill({ contentType: 'image/png', path: new URL('../fixtures/media-overlay/visible-2s.png', import.meta.url).pathname })
   })
   await page.goto('/?dinksterTheme=dark')
   await waitForWorkspaceReady(page, 0)
@@ -342,14 +345,14 @@ test('Open video keeps playback controls inside the enlarged viewport at app zoo
 test('asset viewing keeps explicit audio choices across items and reopened surfaces', async ({ page, browserName }, testInfo) => {
   test.setTimeout(120_000)
   const { panel, summary, refreshLibrary } = await openResizedPreview(page, browserName, testInfo)
-  await page.route(/\/api\/assets\//, (route) => {
+  await page.route(/\/api\/assets\//, async (route) => {
     const path = decodeURIComponent(new URL(route.request().url()).pathname)
     if (!['b', '0'].some((digit) => path.includes(digit.repeat(64)))) return route.fallback()
     if (path.endsWith('/metadata')) return route.fulfill({ json: {
       metadata: { facts: { duration: 2, fps: 24, frames: 48, width: 96, height: 64 } },
     } })
-    if (!path.endsWith('/thumbnail') && !path.endsWith('/video')) return route.fulfill({ contentType: 'video/mp4',
-      path: new URL('../fixtures/media-overlay/audible-tone.mp4', import.meta.url).pathname })
+    if (!path.endsWith('/thumbnail') && !path.endsWith('/video')) return serveSavedVideo(route, 'video/mp4',
+      await readFile(new URL('../fixtures/media-overlay/audible-tone.mp4', import.meta.url)))
     return route.fallback()
   })
   await page.route('/api/history*', (route) => route.fulfill({ json: { records: [] } }))

@@ -9,7 +9,7 @@
  */
 import type { FetchLike } from './connection-contract.js'
 import { bridgeVideo } from './video-bridge.js'
-import { assetRenditionUrl, requestAssetUrl } from './routes/assets.js'
+import { assetReadContext, assetRenditionUrl, requestAssetUrl } from './routes/assets.js'
 import { requestWithDeadline } from './request-deadline.js'
 import {
   fetchRequest,
@@ -133,12 +133,23 @@ export async function resolveVideoSource(
   mime: string,
   options?: { readonly signal?: AbortSignal | undefined; readonly fetchFn?: FetchLike | undefined; readonly smallPreview?: boolean; readonly native?: boolean; readonly streamOnly?: boolean },
 ): Promise<{ readonly src: string; readonly mime: string; readonly nativeSeek?: boolean; readonly smaller?: boolean; dispose(): void }> {
+  const asset = assetReadContext(url)
+  if (asset && !asset.grant) throw AbortSignal.abort().reason
+  const signal = asset?.grant && options?.signal
+    ? AbortSignal.any([asset.grant, options.signal]) : asset?.grant ?? options?.signal
+  signal?.throwIfAborted()
   const transport = resolveTransport(options?.fetchFn)
-  const native = options?.native ?? options?.fetchFn === undefined
+  const native = asset
+    ? !asset.transport && !options?.fetchFn && options?.native !== false
+    : options?.native ?? options?.fetchFn === undefined
+  // Buffer only a bounded rendition. Keep original files and indexed playback on streaming transports.
+  const streamOnly = asset
+    ? asset.location.rendition !== 'video' || !!asset.location.query.playback || options?.streamOnly
+    : options?.streamOnly ?? true
   if (options?.smallPreview) {
     try {
       const probe = await transport(assetRenditionUrl(url, 'video', { playback: 'smaller' }), {
-        redirect: 'error', cache: 'no-store', ...(options.signal && { signal: options.signal }),
+        redirect: 'error', cache: 'no-store', ...(signal && { signal }),
       })
       await probe.body?.cancel()
       const playback = probe.headers.get('X-Dinkster-Playback')
@@ -149,17 +160,17 @@ export async function resolveVideoSource(
       }
     } catch {
       // A missing or evicted proxy must not make a playable original unavailable.
-      options.signal?.throwIfAborted()
+      signal?.throwIfAborted()
     }
   }
   if (!native) {
-    const source = await bridgeVideo(url, mime, transport, options?.signal)
+    const source = await bridgeVideo(url, mime, transport, signal)
     if (source) return source
-    if (options?.streamOnly) throw new Error('Video streaming transport is unavailable')
+    if (streamOnly) throw new Error('Video streaming transport is unavailable')
   }
   const response = await transport(url, {
     redirect: 'error', cache: 'no-store',
-    ...(options?.signal === undefined ? {} : { signal: options.signal }),
+    ...(signal && { signal }),
     ...(native ? { headers: { Range: 'bytes=0-0' } } : {}),
   })
   if (!response.ok || response.redirected) {
@@ -169,20 +180,20 @@ export async function resolveVideoSource(
   if (native && response.status === 206 &&
       /^bytes 0-0\/[1-9]\d*$/u.test(response.headers.get('Content-Range') ?? '')) {
     await response.body?.cancel()
-    options?.signal?.throwIfAborted()
+    signal?.throwIfAborted()
     return { src: url, mime: options?.streamOnly ? response.headers.get('Content-Type') ?? mime : mime, dispose() {} }
   }
-  if (options?.streamOnly) {
+  if (streamOnly) {
     await response.body?.cancel()
     throw new Error('Video streaming requires a byte-range response')
   }
-  // A server ignoring Range already sent the full body. Reuse it rather than requesting a copy.
+  // Reuse the bounded rendition when its server ignores Range.
   if (response.status !== 200) {
     await response.body?.cancel()
     throw new Error('Video source returned an incomplete body')
   }
   const blob = await response.blob()
-  options?.signal?.throwIfAborted()
+  signal?.throwIfAborted()
   const src = URL.createObjectURL(new Blob([blob], { type: mime }))
   return { src, mime, dispose: () => URL.revokeObjectURL(src) }
 }

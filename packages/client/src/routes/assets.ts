@@ -143,18 +143,25 @@ export function bindAsset(canonical: string, key: string, signal: AbortSignal, f
   return { url, transport }
 }
 
+export function assetReadContext(url: string) {
+  const location = assetLocation(url)
+  if (!location) return undefined
+  const key = url.split('#')[1]
+  const grant = grants.get(`${assetUrl(location.baseUrl, location.digest)}#${key}`)?.deref()
+  return { location, grant, transport: grant && transports.get(grant) }
+}
+
 /** Generic media readers still use the area client for declared asset resources. */
 export function requestAssetUrl(
   url: string,
   init: Parameters<FetchLike>[1],
   fetchFn: FetchLike,
 ): Promise<Response> | undefined {
-  const location = assetLocation(url)
-  if (location === undefined) return undefined
-  const key = url.split('#')[1]
-  const grant = grants.get(`${assetUrl(location.baseUrl, location.digest)}#${key}`)?.deref()
+  const context = assetReadContext(url)
+  if (!context) return undefined
+  const { location, grant, transport } = context
   if (!grant) return Promise.reject(AbortSignal.abort().reason)
-  fetchFn = transports.get(grant) ?? protectedReader(grant, fetchFn)
+  fetchFn = transport ?? protectedReader(grant, fetchFn)
   const headers: Record<string, string> = {}
   new Headers(init?.headers).forEach((value, key) => {
     headers[key] = value
