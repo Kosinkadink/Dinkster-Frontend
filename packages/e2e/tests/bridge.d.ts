@@ -6,6 +6,7 @@
 interface DinksterBridgeSceneNode {
   id: string;
   regionKind?: "repeat";
+  minimizedPreviewOpen?: true;
   x: number;
   y: number;
   node: {
@@ -850,6 +851,7 @@ interface DinksterTestBridge {
   };
   renderer?: {
     fitToScene(margin?: number): void;
+    nodeForPaint(node: DinksterBridgeSceneNode): DinksterBridgeSceneNode;
     setNodeStates(states: DinksterBridgeNodeStatesEvent["nodes"]): void;
     getDetailLevel(): "overview" | "content" | "controls";
     getViewport(): { x: number; y: number; scale: number };

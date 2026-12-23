@@ -200,6 +200,15 @@ export const ENGINE_ROUTES = {
     policy: { method: 'PUT', path: '/api/library/storage/policy' },
     status: { method: 'GET', path: '/api/library/storage' },
   },
+  trash: {
+    deleteOutput: { method: 'POST', path: '/api/trash/delete' },
+    inspectOutput: { method: 'POST', path: '/api/trash/inspect' },
+    moveOutput: { method: 'POST', path: '/api/trash/move' },
+    purgeTrash: { method: 'POST', path: '/api/trash/purge' },
+    restoreOutput: { method: 'POST', path: '/api/trash/restore' },
+    trash: { method: 'GET', path: '/api/trash' },
+    trashRetention: { method: 'POST', path: '/api/trash/retention' },
+  },
 } as const
 
 export const SUPERVISOR_ROUTES = {
@@ -301,6 +310,9 @@ export const PERMISSION_CATEGORIES = {
   execute: ['jobs:cancel', 'jobs:submit', 'secrets:use'],
   read: ['assets:read', 'cache:read', 'history:read', 'jobs:read', 'memory:read', 'sessions:read', 'settings:read', 'training:read'],
   assets: ['assets:write'],
+  assetDelete: ['assets:delete'],
+  assetRestore: ['assets:restore'],
+  assetPurge: ['assets:purge'],
   settings: ['settings:write'],
   queue: ['queue:control'],
   operate: [],

@@ -196,7 +196,7 @@ export function assetFacts(entry: CollectionEntry, preview: AssetPreview | undef
   const pixels = preview?.width !== undefined && preview.height !== undefined ? t('assets.selection.dimensions', { width: String(preview.width), height: String(preview.height) }) : undefined
   const length = preview?.duration !== undefined ? formatAssetLength(preview.duration) : undefined
   const facts = family === 'image' ? [pixels]
-    : family === 'video' ? [pixels, length]
+    : family === 'video' ? place === 'card' ? [pixels] : [pixels, length]
       : family === 'audio' ? place === 'card' ? [length] : [length, size]
         : family === 'model' ? [modelType(assetEntryKindOf(entry), typeLabel, modelLabel), size]
           : family === 'text' ? [preview?.lineCount !== undefined ? lineLabel(preview.lineCount) : size]
@@ -285,6 +285,9 @@ export function AssetCard(props: AssetTileProps & { readonly pictureOnly?: boole
       <AssetPicture entry={props.entry} preview={preview()} place="card" />
       <Show when={props.picked}>{(picked) => <PickedMark picked={picked()} />}</Show>
     </span>
+    <Show when={assetFamilyOf(props.entry) === 'video' && preview()?.duration !== undefined}>
+      <span class="dinkster-visually-hidden">{formatAssetLength(preview()!.duration!)}</span>
+    </Show>
     <Show when={props.pictureOnly !== true}>
       <span class="asset-card-name" data-tooltip-label={props.entry.title} data-tooltip-visible-label>{props.entry.title}</span>
       <span class="asset-card-fact">{facts()}</span>

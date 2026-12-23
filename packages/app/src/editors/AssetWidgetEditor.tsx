@@ -20,6 +20,7 @@ import X from 'lucide-solid/icons/x'
 import { assetCollectionSource, assetEntryOf, assetEntryPickable, assetItemOf } from '../asset-browser/collection-adapter.js'
 import { assetSourcesStatus, committableAssetRef, mediaKindForAccept, pickerScope, VIEW_PREFERENCE_KEY } from '../asset-browser/helpers.js'
 import { importAssetFile } from '../asset-browser/import-file.js'
+import { pickerAccept, transportCandidate } from '../file-drop.js'
 import { mountAssetSource, normalizeMountEntry } from '../asset-browser/mountAssetSource.js'
 import { createAssetSourceDiscovery, createDiscoveryWaiter } from '../asset-browser/asset-source-discovery.js'
 import type { LogicalModel, LogicalModelVariant } from '../asset-browser/logical-model.js'
@@ -494,7 +495,8 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
     }
     if (!props.current()) return false
     setAssetError(undefined)
-    publishLocalAssetPreview(file)
+    if (transportCandidate(file)) clearAssetPreview()
+    else publishLocalAssetPreview(file)
     const current = (): boolean => live && !signal.aborted &&
       props.backend() === backend && activeProjectId() === project
     try {
@@ -1159,7 +1161,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
         </div>
       </Show>}>
         <ProductFileInput ref={(element) => { assetUploadInput = element }} multiple={assetMulti}
-          accept={assetAccept().join(',')}
+          accept={pickerAccept(assetAccept())}
           disabled={assetUploading() || !connected() || !uploads() || usesLogicalModelSource()}
           onCancel={restoreAssetUploadFocus}
           onChange={(event) => {

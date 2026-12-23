@@ -38,6 +38,7 @@ import {
   type OutputTextMap,
   type ProblemKind,
   type RowProblemMap,
+  previewFoldedOf,
   sceneNodeTarget,
   type Scene,
 } from '@dinkster/canvas'
@@ -1508,7 +1509,7 @@ export function deriveSceneOverlays(args: {
       : undefined
     const surface = deriveNodePreviewSurface({
       nodeId: n.id,
-      folded: n.layout.minimized === true || n.previewFolded === true,
+      folded: previewFoldedOf(n),
       isSubgraph: n.isSubgraph,
       schema,
       ...(n.elaborated === undefined ? {} : { elaborated: n.elaborated }),
