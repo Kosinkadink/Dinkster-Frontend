@@ -311,20 +311,31 @@ export function maskOverlay(a: ImageBitmap, b: ImageBitmap, mode: CompareMode, f
   return canvas
 }
 
+export function compareSize(image: ComparePicture, pane: number, height: number, zoom: number) {
+  const scale = Math.min(pane / image.width, height / image.height) * zoom
+  return { width: image.width * scale, height: image.height * scale }
+}
+
+export function compareOffset(offset: number, size: number, visible: number) {
+  const limit = Math.max(0, (size - visible) / 2)
+  return Math.max(-limit, Math.min(limit, offset))
+}
+
 export function drawImageCompare(canvas: HTMLCanvasElement, images: Partial<Record<ImageCompareSide, ComparePicture>>, split: number, divider: { readonly color: string; readonly width: number },
-  view = { pair: false, zoom: 1, x: 0, y: 0 }): void {
+  view: { pair: boolean; zoom: number; x: number; y: number }): void {
   const context = canvas.getContext('2d')
   if (!context) return
   context.clearRect(0, 0, canvas.width, canvas.height)
   const pane = view.pair ? canvas.width / 2 : canvas.width
   const draw = (image: ComparePicture, start: number): void => {
-    const scale = Math.min(pane / image.width, canvas.height / image.height) * view.zoom
-    const width = image.width * scale; const height = image.height * scale
+    const { width, height } = compareSize(image, pane, canvas.height, view.zoom)
+    const x = compareOffset(view.x, width, pane)
+    const y = compareOffset(view.y, height, canvas.height)
     context.save()
     context.beginPath()
     context.rect(start, 0, pane, canvas.height)
     context.clip()
-    context.drawImage(image, start + (pane - width) / 2 + view.x * pane, (canvas.height - height) / 2 + view.y * canvas.height, width, height)
+    context.drawImage(image, start + (pane - width) / 2 + x, (canvas.height - height) / 2 + y, width, height)
     context.restore()
   }
   if (images.image_b) draw(images.image_b, canvas.width - pane)

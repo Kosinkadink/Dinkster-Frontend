@@ -4,9 +4,9 @@ import {
   CanvasEditorChoice,
   CanvasEditorControls,
   CanvasEditorLine,
-  CanvasEditorNumber,
   CanvasEditorPicture,
 } from '@dinkster/ui'
+import { CompareNumber } from './CompareNumber.js'
 import { createEffect, createMemo, createSignal, on, onCleanup } from 'solid-js'
 import type { CompareFrame } from './image-compare-frames.js'
 import { useAppMessage } from './locale.js'
@@ -160,7 +160,8 @@ export function CompareAudio(props: {
           />
         </CanvasEditorLine>
         <CanvasEditorLine>
-          <CanvasEditorNumber
+          <CompareNumber
+            initial={0}
             label={message('inNodeCompare.window')}
             min={0}
             max={Math.max(0, duration() - 0.001)}

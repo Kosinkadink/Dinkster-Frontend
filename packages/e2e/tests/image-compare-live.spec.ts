@@ -354,6 +354,10 @@ for (const kind of ['images', 'masks', 'overlay', 'videos', 'reference', 'audio'
           ctx.beginPath()
           ctx.arc(first ? 120 : 200, 110, 98, 0, 2 * Math.PI)
           ctx.fill()
+          if (kind === 'images') {
+            ctx.fillStyle = '#000000'
+            ctx.fillRect(first ? 136 : 176, 106, 8, 8)
+          }
           body = await new Promise<Blob>((resolve) => canvas.toBlob((blob) => resolve(blob!)))
         }
         const query = new URLSearchParams({
@@ -432,19 +436,52 @@ for (const kind of ['images', 'masks', 'overlay', 'videos', 'reference', 'audio'
       if (kind === 'masks') for (const label of ['Overlap', 'A only', 'B only']) await choose('View', label)
       if (kind === 'overlay') await choose('View', 'Mask over image')
       if (kind === 'images') {
+        const canvas = editor.locator('canvas.node-image-compare')
+        const zoom = editor.getByRole('button', { name: /^Zoom/ })
+        const divider = editor.getByRole('button', { name: /^wipe divider/ })
+        const drag = async (where: Locator, from: number, dx: number) => {
+          const box = (await where.boundingBox())!
+          const x = Math.round(box.x + box.width * from), y = Math.round(box.y + box.height / 2)
+          await page.mouse.move(x, y)
+          await page.mouse.down()
+          await page.mouse.move(x + dx, y, { steps: 4 })
+          await page.mouse.up()
+        }
+        await drag(zoom, 0.5, 16)
+        await expect(zoom).toContainText('200')
+        await drag(canvas, 0.5, 25)
+        await expect(divider).toContainText('60')
+        await drag(canvas, 0.2, 500)
+        await expect(divider).toContainText('60')
+        // Even at the far edge the left circle is still in the pane.
+        expect(await canvas.evaluate((element) => {
+          const c = element as HTMLCanvasElement
+          return c.getContext('2d')!.getImageData(c.width / 3, c.height / 2, 1, 1).data[3]
+        })).toBe(255)
+        await canvas.dblclick()
+        await expect(zoom).toContainText('100')
         await choose('View', 'Side by side')
-        await editor.getByRole('button', { name: /^Zoom/ }).click()
+        await zoom.click()
         await page.keyboard.press('ControlOrMeta+A')
         await page.keyboard.type('200')
         await page.keyboard.press('Enter')
-        const canvas = editor.locator('canvas.node-image-compare')
-        const before = await canvas.evaluate((el) => (el as HTMLCanvasElement).toDataURL())
-        await canvas.hover()
-        await page.mouse.down()
-        await page.mouse.move((await canvas.boundingBox())!.x + 55, (await canvas.boundingBox())!.y + 60, { steps: 4 })
-        await page.mouse.up()
-        expect(await canvas.evaluate((el) => (el as HTMLCanvasElement).toDataURL())).not.toBe(before)
+        const marks = () => canvas.evaluate((element) => {
+          const c = element as HTMLCanvasElement
+          const row = c.getContext('2d')!.getImageData(0, c.height / 2, c.width, 1).data
+          return [0, c.width / 2].map((start) => {
+            for (let x = start; x < start + c.width / 2; x++) {
+              if (row[x * 4] === 0 && row[x * 4 + 3] === 255) return x * c.getBoundingClientRect().width / c.width
+            }
+            throw Error('Missing picture marker')
+          })
+        })
+        const before = await marks()
+        await drag(canvas, 0.25, 20)
+        expect(await marks()).toEqual(before.map((x) => x + 20))
         await capture('pan')
+        await zoom.click()
+        await editor.locator('.dinkster-canvas-side-link').click()
+        await expect(zoom).toContainText('100')
         await choose('View', 'Blink')
       }
       if (kind === 'videos' || kind === 'reference') {
