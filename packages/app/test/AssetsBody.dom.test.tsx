@@ -401,33 +401,41 @@ describe('Assets dock body', () => {
     } finally { dispose() }
   })
 
-  it('shows the size in pixels under each picture and the age on a row', async () => {
+  it('shows source pixels, video duration only on the grid picture, and duration and age on rows', async () => {
     vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:preview')
     vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined)
-    const sizes: Record<string, string> = { '/api/assets/blake3%3Aa/thumbnail': '1024x256', '/api/assets/blake3%3Ab/thumbnail': '320x800' }
-    vi.stubGlobal('fetch', async (url: string) => new Response(new Uint8Array([1]), { headers: { 'content-type': 'image/webp', 'X-Dinkster-Source-Size': sizes[url]! } }))
+    const sizes: Record<string, string> = { '/api/assets/blake3%3Aa/thumbnail': '1024x256', '/api/assets/blake3%3Ab/thumbnail': '320x800', '/api/assets/blake3%3Ac/thumbnail': '1920x1080' }
+    vi.stubGlobal('fetch', async (url: string) => new Response(new Uint8Array([1]), { headers: {
+      'content-type': 'image/webp', 'X-Dinkster-Source-Size': sizes[url]!,
+      ...(url.includes('3Ac') ? { Duration: '72' } : {}),
+    } }))
     const connection = stubConnection({
       assetUrl: (digest: string) => `/api/assets/${encodeURIComponent(digest)}`,
       listMounts: async () => [{ id: 'input', mode: 'read', state: 'ready' }],
       listMountEntries: async () => ({ entries: [
         { virtualPath: 'mounts/input/landscape/picture.png', name: 'picture.png', digest: 'blake3:a', size: 7, mediaType: 'image/png', modifiedAt: 1700000000 },
         { virtualPath: 'mounts/input/portrait/picture.png', name: 'picture.png', digest: 'blake3:b', size: 9, mediaType: 'image/png', modifiedAt: 0 },
+        { virtualPath: 'mounts/input/motion.mp4', name: 'motion.mp4', digest: 'blake3:c', size: 42, mediaType: 'video/mp4' },
       ] }),
     })
     const root = document.createElement('div'); document.body.append(root)
     const dispose = render(() => <AssetsBody connection={connection} backendId="native" />, root)
     const facts = (selector: string) => [...root.querySelectorAll(selector)].map((node) => node.textContent)
     try {
-      await vi.waitFor(() => expect(facts('.asset-card-fact')).toEqual(['1024 x 256', '320 x 800']))
-      expect(root.querySelectorAll('.asset-card img')).toHaveLength(2)
+      await vi.waitFor(() => expect(facts('.asset-card-fact')).toEqual(['1024 x 256', '320 x 800', '1920 x 1080']))
+      expect(facts('.asset-picture-length')).toEqual(['1:12'])
+      const duration = root.querySelector('.asset-card .dinkster-visually-hidden')!
+      expect(duration.textContent).toBe('1:12')
+      expect(duration.closest('[aria-hidden="true"]')).toBeNull()
+      expect(root.querySelectorAll('.asset-card img')).toHaveLength(3)
       expect(root.querySelector('[data-testid="asset-selection-summary"]')).toBeNull()
       root.querySelector<HTMLInputElement>('input[type="radio"][value="list"]')!.click()
-      await vi.waitFor(() => expect(facts('.asset-row-facts')).toEqual(['1024 x 256', '320 x 800']))
+      await vi.waitFor(() => expect(facts('.asset-row-facts')).toEqual(['1024 x 256', '320 x 800', '1920 x 1080, 1:12']))
       const times = [...root.querySelectorAll<HTMLTimeElement>('.asset-row time')].map((node) => node.dateTime)
       expect(times).toEqual(['2023-11-14T22:13:20.000Z', '1970-01-01T00:00:00.000Z'])
       root.querySelector('.asset-row img')!.dispatchEvent(new Event('error'))
-      await vi.waitFor(() => expect(root.querySelectorAll('.asset-row img')).toHaveLength(1))
-      expect(facts('.asset-row-facts')).toEqual(['1024 x 256', '320 x 800'])
+      await vi.waitFor(() => expect(root.querySelectorAll('.asset-row img')).toHaveLength(2))
+      expect(facts('.asset-row-facts')).toEqual(['1024 x 256', '320 x 800', '1920 x 1080, 1:12'])
     } finally { dispose() }
   })
 

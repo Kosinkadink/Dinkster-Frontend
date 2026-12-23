@@ -260,6 +260,41 @@ test('Assets video heading actions use the selected original, including after a 
   await expect(viewer).toHaveCount(0)
 })
 
+test('Assets preview shows only shared original dimensions before Play without waiting for facts to show its poster', async ({ page, browserName }, testInfo) => {
+  const { panel, summary, refreshLibrary } = await openResizedPreview(page, browserName, testInfo)
+  let release!: () => void
+  const gate = new Promise<void>(resolve => { release = resolve })
+  const metadataRequests: string[] = []
+  await page.route(/\/api\/assets\/.*\/metadata/, async route => {
+    metadataRequests.push(route.request().headers()['prefer'] ?? '')
+    await gate
+    await route.fulfill({ json: { digest: `blake3:${'1'.repeat(64)}`, metadata: {
+      previewOnly: true, facts: { width: 1920, height: 1080 },
+    } } })
+  })
+  await refreshLibrary('video')
+  await expect.poll(() => metadataRequests.length).toBe(1)
+  expect(metadataRequests).toEqual(['video-preview'])
+  await expect(summary.getByRole('button', { name: 'Play video', exact: true })).toBeVisible()
+  await expect(summary.locator('video')).toHaveCount(0)
+  await expect(summary.locator('.asset-selection-quiet-facts')).toHaveText('41 KB')
+  release()
+  await expect(summary.locator('.asset-selection-quiet-facts')).toHaveText('1,920 x 1,080, 41 KB')
+  await summary.getByRole('button', { name: 'Play video', exact: true }).click()
+  await expect.poll(() => summary.locator('video').evaluate((video: HTMLVideoElement) => video.videoWidth)).toBe(96)
+  await expect(summary.locator('.asset-selection-quiet-facts')).toHaveText('1,920 x 1,080, 41 KB')
+  // Missing original height must never use the portrait poster or decoded video dimensions.
+  await page.route(/\/api\/assets\/.*\/metadata/, route => route.fulfill({ json: {
+    digest: `blake3:${'0'.repeat(64)}`, metadata: { previewOnly: true, facts: { width: 1444 } },
+  } }))
+  await panel.getByRole('option', { name: 'portrait.webm', exact: true }).click()
+  await expect(summary.getByRole('button', { name: 'Play video', exact: true })).toBeVisible()
+  await expect(summary.locator('.asset-selection-quiet-facts')).toHaveText('41 KB')
+  await summary.getByRole('button', { name: 'Play video', exact: true }).click()
+  await expect.poll(() => summary.locator('video').evaluate((video: HTMLVideoElement) => video.videoWidth)).toBeGreaterThan(0)
+  await expect(summary.locator('.asset-selection-quiet-facts')).toHaveText('41 KB')
+})
+
 test('Assets preview keeps its resized height across media, pending requests and failures without autoplay', async ({ page, browserName }, testInfo) => {
   const { panel, summary, area, chosenHeight, expectHeight, checkMediaBounds,
     audioResponse, audioRequested, releaseAudio, refreshLibrary } = await openResizedPreview(page, browserName, testInfo)
