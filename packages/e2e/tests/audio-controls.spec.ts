@@ -143,7 +143,19 @@ test('waveform, window scrub, batch, local loop/gain and App playback', async ({
   await transport.getByRole('button', { name: 'Loop', exact: true }).click()
   await expect(transport.getByRole('button', { name: 'Loop', exact: true })).toHaveAttribute('aria-pressed', 'true')
   await transport.getByRole('button', { name: 'Volume', exact: true }).click()
-  await transport.getByRole('slider', { name: 'Volume', exact: true }).press('Home')
+  const volume = transport.getByRole('slider', { name: 'Volume', exact: true })
+  for (const key of ['End', 'Home']) {
+    await volume.press(key)
+    await expect(volume).toHaveCSS('outline-style', 'solid')
+    const clearance = await volume.evaluate((el) => {
+      const control = el.getBoundingClientRect()
+      const thumb = el.querySelector('.product-slider-thumb')!.getBoundingClientRect()
+      const offset = parseFloat(getComputedStyle(el).outlineOffset)
+      return Math.min(thumb.left - control.left + offset, control.right - thumb.right + offset,
+        thumb.top - control.top + offset, control.bottom - thumb.bottom + offset)
+    })
+    expect(clearance).toBeGreaterThan(0)
+  }
   expect(await transport.locator('audio').evaluate((el) => (el as HTMLAudioElement).volume)).toBe(0)
   await transport.getByRole('button', { name: 'Next audio batch' }).click()
   await expect(transport).toContainText('2 of 3')
