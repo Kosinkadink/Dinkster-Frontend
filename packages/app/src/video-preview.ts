@@ -867,10 +867,12 @@ export async function originalVideoPreview(url: string, mime: string, facts: Vid
     const frame = await currentInspection().request('frame', { frame: '0s', signal }).catch(() => undefined)
     if (frame?.available) image = await createImageBitmap(new Blob([frame.bytes], { type: frame.mime })).catch(() => undefined)
   }
+  // GIF framing facts distinguish a still from an animation without pixel decoding.
+  const gifFacts = mime === 'image/gif' ? await Promise.resolve(facts).catch(() => undefined) : undefined
   if (signal.aborted) { image?.close(); signal.throwIfAborted() }
-  if (mime === 'image/gif' && facts?.frames === 1) return {
-    kind: 'image', mime: 'image/png', src: assetRenditionUrl(url, 'thumbnail'),
-    ...(image && { image, width: facts.width ?? image.width, height: facts.height ?? image.height }),
+  if (gifFacts?.frames === 1) return {
+    kind: 'image', src: assetRenditionUrl(url, 'thumbnail'),
+    ...(image && { image, width: gifFacts.width ?? image.width, height: gifFacts.height ?? image.height }),
   }
   const playback = mime === 'image/gif' ? { src: assetRenditionUrl(url, 'video'), mime: 'video/mp4' } : { src: url, mime }
   const videoInspection = currentInspection()

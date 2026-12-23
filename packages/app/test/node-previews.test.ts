@@ -433,7 +433,7 @@ it('defers the original when Frames keeps the whole clip and keeps a changed win
     const imageGif = await l.inputAssetSource!('clip', 'image/gif', 'image')!.load()
     expect(imageGif).toMatchObject({ kind: 'video', mime: 'video/mp4', src: assetRenditionUrl(mediaUrl('clip'), 'video') })
     const still = await l.inputAssetSource!('still', 'image/gif', 'image')!.load()
-    expect(still).toMatchObject({ kind: 'image', mime: 'image/png' })
+    expect(still).toMatchObject({ kind: 'image', src: assetRenditionUrl(mediaUrl('still'), 'thumbnail') })
     expect(still).not.toHaveProperty('videoSource')
     expect(requests.every(url => url.pathname.endsWith('/thumbnail') || url.pathname.endsWith('/video'))).toBe(true)
   } finally { l.dispose(); vi.unstubAllGlobals() }
