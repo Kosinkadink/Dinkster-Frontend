@@ -131,9 +131,10 @@ export async function fetchMediaBytes(
 export async function resolveVideoSource(
   url: string,
   mime: string,
-  options?: { readonly signal?: AbortSignal | undefined; readonly fetchFn?: FetchLike | undefined; readonly smallPreview?: boolean },
+  options?: { readonly signal?: AbortSignal | undefined; readonly fetchFn?: FetchLike | undefined; readonly smallPreview?: boolean; readonly native?: boolean; readonly streamOnly?: boolean },
 ): Promise<{ readonly src: string; readonly mime: string; readonly nativeSeek?: boolean; readonly smaller?: boolean; dispose(): void }> {
   const transport = resolveTransport(options?.fetchFn)
+  const native = options?.native ?? options?.fetchFn === undefined
   if (options?.smallPreview) {
     try {
       const probe = await transport(assetRenditionUrl(url, 'video', { playback: 'smaller' }), {
@@ -151,24 +152,29 @@ export async function resolveVideoSource(
       options.signal?.throwIfAborted()
     }
   }
-  if (options?.fetchFn) {
-    const source = await bridgeVideo(url, mime, transport, options.signal)
+  if (!native) {
+    const source = await bridgeVideo(url, mime, transport, options?.signal)
     if (source) return source
+    if (options?.streamOnly) throw new Error('Video streaming transport is unavailable')
   }
   const response = await transport(url, {
     redirect: 'error', cache: 'no-store',
     ...(options?.signal === undefined ? {} : { signal: options.signal }),
-    ...(options?.fetchFn === undefined ? { headers: { Range: 'bytes=0-0' } } : {}),
+    ...(native ? { headers: { Range: 'bytes=0-0' } } : {}),
   })
   if (!response.ok || response.redirected) {
     await response.body?.cancel()
     return failMediaResponse(response, undefined)
   }
-  if (options?.fetchFn === undefined && response.status === 206 &&
+  if (native && response.status === 206 &&
       /^bytes 0-0\/[1-9]\d*$/u.test(response.headers.get('Content-Range') ?? '')) {
     await response.body?.cancel()
     options?.signal?.throwIfAborted()
-    return { src: url, mime, dispose() {} }
+    return { src: url, mime: options?.streamOnly ? response.headers.get('Content-Type') ?? mime : mime, dispose() {} }
+  }
+  if (options?.streamOnly) {
+    await response.body?.cancel()
+    throw new Error('Video streaming requires a byte-range response')
   }
   // A server ignoring Range already sent the full body. Reuse it rather than requesting a copy.
   if (response.status !== 200) {
