@@ -11452,7 +11452,6 @@ export function CanvasHost(props: {
       );
       setMediaPreviews(
         paintedPreviewNodes.flatMap((node) => {
-          if (node.layout.minimized) return [];
           const content = previews[node.id];
           const media =
             node.audioPreview === true &&
