@@ -121,7 +121,7 @@ export function ViewerImage(props: {
       if (controller.signal.aborted) return
       const result = image.asset !== undefined
         ? await image.asset.blob(controller.signal, props.rendition ?? (image.mediaType.startsWith('video/') ? 'thumbnail' : 'bytes')).then(async (blob) => blob
-          ? { available: true as const, bytes: await blob.arrayBuffer(), mime: blob.type || image.mediaType }
+          ? { available: true as const, bytes: await blob.arrayBuffer(), mime: !blob.type || blob.type === 'application/octet-stream' ? image.mediaType : blob.type }
           : undefined)
         : await image.load?.(controller.signal)
       if (controller.signal.aborted || image.asset?.current() === false) return

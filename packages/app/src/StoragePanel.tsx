@@ -2,6 +2,7 @@ import type { ComponentProps } from "solid-js";
 import FolderOpen from "lucide-solid/icons/folder-open";
 import type { PanelDescriptor, SurfaceContext } from "./panels.js";
 import {
+  batch,
   createEffect,
   createMemo,
   createSignal,
@@ -507,8 +508,10 @@ export function StorageFolders(props: {
     fromModels() && (editing() === "model" || editing() === "add-model");
   const close = (page: NonNullable<ReturnType<typeof editing>>) => {
     const back = nested();
-    setFromModels(false);
-    setEditing(back ? "models" : undefined);
+    batch(() => {
+      setFromModels(false);
+      setEditing(back ? "models" : undefined);
+    });
     if (page !== "order") {
       dataChanged(props.connection, folderData, { notify: false });
       void load();
