@@ -71,6 +71,76 @@ async function open(
   await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
 }
 
+test('the only sign-in method keeps Unlink disabled and aligned with Link', async ({
+  page,
+}) => {
+  const model = structuredClone(profile)
+  model.screen.id = 'account.security'
+  model.screen.blocks = [
+    { t: 'h1', text: 'Security' },
+    {
+      t: 'section',
+      text: 'Sign-in methods',
+      blocks: [
+        {
+          t: 'panel',
+          blocks: [
+            {
+              t: 'rows',
+              items: [
+                {
+                  label: 'Password',
+                  detail: 'Not set',
+                  actions: [{ text: 'Set by email' }],
+                },
+                {
+                  label: 'Google',
+                  detail: 'Linked',
+                  actions: [
+                    {
+                      text: 'Unlink',
+                      role: 'remove',
+                      providerName: 'google',
+                      disabled: 'Your only sign-in method',
+                    },
+                  ],
+                },
+                {
+                  label: 'GitHub',
+                  detail: 'Not linked',
+                  actions: [
+                    { text: 'Link', role: 'add', providerName: 'github' },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    },
+  ]
+  await open(page, model)
+  const unlink = page.getByRole('button', { name: 'Unlink' })
+  const link = page.getByRole('button', { name: 'Link', exact: true })
+  await expect(unlink).toBeDisabled()
+  await expect(link).toBeEnabled()
+  await expect(page.getByText('Only method')).toBeVisible()
+  await page.evaluate(() => document.fonts.ready)
+  for (const width of [1280, 390, 320]) {
+    await page.setViewportSize({ width, height: 720 })
+    await page
+      .locator('.dinkster-panel')
+      .first()
+      .screenshot({ path: `test-results/captures/methods-${width}.png` })
+    const right = (element: Element) => element.getBoundingClientRect().right
+    expect(await unlink.evaluate(right)).toBe(await link.evaluate(right))
+    const heights = await page
+      .locator('[data-account-row]')
+      .evaluateAll((rows) => rows.map((row) => row.clientHeight))
+    expect(Math.max(...heights) - Math.min(...heights)).toBeLessThanOrEqual(2)
+  }
+})
+
 test('administration waits for answers and retains controls while refreshing', async ({ page }, testInfo) => {
   await page.clock.install()
   await page.clock.pauseAt(new Date())
