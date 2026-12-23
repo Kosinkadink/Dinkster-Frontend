@@ -274,7 +274,7 @@ export function TrimSpace(props: MediaSpaceProps & { thumbnailCache?: CanvasThum
           const places = frames() ? 0 : 2
           setDraft({ start: Number((roundHalfUp(from / step) * step).toFixed(places)),
             end: Number((roundHalfUp(to / step) * step).toFixed(places)) })
-          scrub(preview)
+          video.transport.scrubTime(frames() ? preview / fps()! : preview, preview === from ? 'first' : 'last')
         }} onEnd={(cancelled) => {
           const moved = draft()
           if (!moved || cancelled || fixed()) {
