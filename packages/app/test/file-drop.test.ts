@@ -44,6 +44,22 @@ const latent = (metadata: Record<string, string> = {}, body = Uint8Array.from([1
 const hint = (entries: Record<string, unknown>): string => JSON.stringify(Object.fromEntries(Object.entries(entries).sort(([left], [right]) => left.localeCompare(right))))
 
 describe('safe file-drop classification', () => {
+  it('requires transport framing and video payloads even for camera filenames', async () => {
+    for (const size of [188, 192]) {
+      const bytes = new Uint8Array(size * 4)
+      for (let i = size - 188; i < bytes.length; i += size) bytes.set([0x47, 0x41, 0, 0x10], i)
+      const name = size === 188 ? 'recording.ts' : 'camera.M2TS'
+      const payload = 2 * size - 184
+      bytes.set([0, 0, 1, 0xc0, 0, 0, 0x80, 0, 0], payload)
+      expect((await classifyDroppedFile(file(bytes, name))).kind).toBe('rejected')
+      bytes[payload + 3] = 0xe0
+      expect(await classifyDroppedFile(file(bytes, name))).toEqual({ kind: 'video', mediaType: 'video/mp2t' })
+      bytes[size - 188] = 0
+      expect((await classifyDroppedFile(file(bytes, name))).kind).toBe('rejected')
+    }
+    expect((await classifyDroppedFile(file(new TextEncoder().encode('export const x = 1'), 'source.ts'))).kind).toBe('rejected')
+  })
+
   it('recognizes workflow JSON by UTF-8 bytes, not its filename or MIME metadata', async () => {
     await expect(classifyDroppedFile(file(new TextEncoder().encode(' {"version":1}')))).resolves.toEqual({ kind: 'workflow', document: { version: 1 } })
     await expect(classifyDroppedFile(file(new TextEncoder().encode(`${' '.repeat(64 * 1024)}{"version":2}`)))).resolves.toEqual({ kind: 'workflow', document: { version: 2 } })

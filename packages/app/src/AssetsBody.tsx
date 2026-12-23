@@ -3,7 +3,7 @@ import Upload from 'lucide-solid/icons/upload'
 import { uploadAdmission } from '@dinkster/client'
 import { importAssetFile } from './asset-browser/import-file.js'
 import { mediaKindForAccept } from './asset-browser/helpers.js'
-import { classifyDroppedFile } from './file-drop.js'
+import { classifyDroppedFile, pickerAccept, transportCandidate } from './file-drop.js'
 import type { PanelDescriptor } from './panels.js'
 import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from 'solid-js'
 import type { DinksterConnection, ModelDownloadJob, MountSettings } from '@dinkster/client'
@@ -133,7 +133,7 @@ export function AssetsBody(props: {
     setUploading(true)
     setUploadError(undefined)
     try {
-      let mediaType = file.type
+      let mediaType = transportCandidate(file) ? '' : file.type
       let kind = mediaKindForAccept([mediaType])
       if (!kind) {
         const classified = await classifyDroppedFile(file)
@@ -346,7 +346,7 @@ export function AssetsBody(props: {
                   : !allowed('assets:write') ? message('request.reason.access') : status() !== 'connected' ? message('request.reason.unanswered')
                   : !uploads() ? message('assets.import.uploadsUnavailable') : readOnly() ? message('storagePanel.readOnly') : message('assets.upload.mediaOnly')}
                 onClick={() => input?.click()}>{message(uploading() ? 'assets.upload.busy' : 'assets.upload.action')}</ProductButton>
-              <ProductFileInput ref={(element) => { input = element }} accept="image/*,audio/*,video/*"
+              <ProductFileInput ref={(element) => { input = element }} accept={pickerAccept(['image/*', 'audio/*', 'video/*'])}
                 disabled={uploading() || !uploads() || readOnly() || status() !== 'connected'}
                 onChange={(event) => {
                   const file = event.currentTarget.files?.[0]

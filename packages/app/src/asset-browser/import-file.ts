@@ -1,6 +1,7 @@
 import { RequestFailure, UploadRefusal, type AssetUploadDestination, type AssetUploadProgress, type DinksterConnection, type MediaAssetRef } from '@dinkster/client'
 import { FileImportError, importNativeAsset, resolveDroppedAsset, type DesktopFileImportProgress } from '../desktop-bridge.js'
 import { model3dMimeFor } from '../model3d-mime.js'
+import { classifyDroppedFile, transportCandidate } from '../file-drop.js'
 import { assetUploadFailure, mediaAcceptsFile } from './helpers.js'
 
 /** Native totals mark staging; only native progress reports the publication boundary. */
@@ -34,7 +35,11 @@ export async function importAssetFile(
 ): Promise<{ readonly asset: MediaAssetRef; readonly existing: boolean } | undefined> {
   const { accept, kind, current, signal, connection } = options
   signal.throwIfAborted()
-  const mediaType = options.mediaType ?? file.type
+  let mediaType = options.mediaType ?? file.type
+  if (!options.mediaType && transportCandidate(file) && accept.includes('video/*')) {
+    const result = await classifyDroppedFile(file)
+    mediaType = result.kind === 'video' ? result.mediaType : ''
+  }
   const effectiveType = model3dMimeFor(file.name, mediaType) ?? mediaType
   const media = kind === 'media/video' && effectiveType === 'image/gif' ? 'media/image'
     : kind === 'media/image' || kind === 'media/audio' || kind === 'media/video' || kind === 'media/model3d' ? kind : undefined

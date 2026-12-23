@@ -11,7 +11,7 @@
 import { canvasPaintTokens, type EditorSummary, type NodePreview, type NodePreviewAnimation } from '@dinkster/canvas'
 import type { DinksterConnection, DinksterValuesClient, ExecutionState, PreviewData, PreviewRing } from '@dinkster/client'
 import { assetView, mediaOwner } from './asset-content.js'
-import { fetchMediaResponse, requestWithDeadline } from '@dinkster/client'
+import { assetRenditionUrl, fetchMediaResponse, requestWithDeadline } from '@dinkster/client'
 import {
   parseListTypeId,
   typeExprFromTypeId,
@@ -748,7 +748,7 @@ export function deriveNodePreviewSurface(args: {
   const animatedPreview = animation === undefined ? base : { ...base, animation }
   if (selectedAsset && !selectedAsset.edits?.length && decoded?.src &&
       (selectedAsset.mediaKind === 'image' || selectedAsset.mediaKind === 'video')) {
-    const original = selectedAsset.mediaKind === 'video' && selectedAsset.mediaType === 'image/gif' ? source.inputAsset?.url : undefined
+    const original = selectedAsset.mediaType === 'image/gif' ? source.inputAsset?.url : undefined
     savingDownload = { src: original ?? decoded.src, name: selectedAsset.name, digest: selectedAsset.digest, authority: source.inputAsset?.authority }
   }
   const downloadedPreview = savingDownload === undefined ? animatedPreview : { ...animatedPreview, download: savingDownload }
@@ -1125,6 +1125,15 @@ export function createPreviewLoader(deps: {
     kind: 'image' | 'video' | 'audio' | 'model3d',
     signal?: AbortSignal,
   ): Promise<NodePreview> => {
+    if (mime === 'image/gif') {
+      const owner = deps.executionConnection?.(ref)
+      const view = owner && assetView(owner, digest)
+      const url = view?.url ?? deps.assetUrlForExecution(ref, digest)
+      const preview = await originalVideoPreview(url, mime, await deps.fileFacts?.(digest, ref),
+        view?.transport ?? deps.fetchRecordedOutput, signal)
+      return { ...preview, download: { src: url, name, digest,
+        load: (reader: AbortSignal) => recordedAssetBytes(ref, digest, reader) } }
+    }
     const blob = new Blob([await recordedAssetBytes(ref, digest, signal)], { type: mime })
     const src = URL.createObjectURL(blob)
     const download = { src, name }
@@ -1357,11 +1366,13 @@ export function createPreviewLoader(deps: {
       const inputAsset = { digest, url, scope: imageInput?.scope, authority: imageInput?.authority }
       const scope = imageInput ? `:${imageInput.scope}` : ''
       const originalBytes = (signal?: AbortSignal) => imageInput ? imageInput.load(signal) : readInputBytes(url, signal)
+      const imageBytes = (signal?: AbortSignal) => mediaType === 'image/gif'
+        ? readInputBytes(assetRenditionUrl(url, 'video', { frame: '0' }), signal) : originalBytes(signal)
       if (rgb && !edits?.length) return {
         key: `asset:${digest}:rgb${scope}`,
         inputAsset,
         load: async (signal) => {
-          const pixels = await decodeRgbImage(await originalBytes(signal), signal)
+          const pixels = await decodeRgbImage(await imageBytes(signal), signal)
           if (!pixels) return { kind: 'image' }
           return { image: await createImageBitmap(pixels), width: pixels.width, height: pixels.height }
         },
@@ -1405,7 +1416,7 @@ export function createPreviewLoader(deps: {
                 ...(window && { local: { window, original: fileVideoSource(url, mediaType, videoFetch, imageInput?.authority) } }) },
               videoInspection }
           }
-          const bytes = renditionUrl === url ? await originalBytes(signal) : await readInputBytes(renditionUrl, signal)
+          const bytes = renditionUrl === url ? await imageBytes(signal) : await readInputBytes(renditionUrl, signal)
           const pixels = rgb ? await decodeRgbImage(bytes, signal) : bytes
           if (!pixels) return { kind: 'image' }
           const image = await createImageBitmap(pixels)
@@ -1421,7 +1432,7 @@ export function createPreviewLoader(deps: {
         },
       } : undefined
       const key = mediaKind !== 'image' ? directMediaKey(digest, mediaType, url) + scope : `asset:${digest}${scope}`
-      const videoFetch = mediaKind === 'video' ? deps.inputVideoTransport?.(digest) ?? deps.fetchRecordedOutput : undefined
+      const videoFetch = mediaKind === 'video' || mediaType === 'image/gif' ? deps.inputVideoTransport?.(digest) ?? deps.fetchRecordedOutput : undefined
       const original: PreviewSource = {
         key,
         failureKey: `asset-url:${url}${scope}`,
@@ -1433,7 +1444,7 @@ export function createPreviewLoader(deps: {
             if (mediaKind === 'video' && !await deps.inputVideoAvailable?.(digest, signal)) {
               return { kind: 'video', status: 'unavailable' }
             }
-            if (mediaKind === 'video') return originalVideoPreview(url, mediaType, deps.fileFacts?.(digest, undefined, 'preview'), videoFetch, signal, imageInput?.thumbnail)
+            if (mediaKind === 'video' || mediaType === 'image/gif') return originalVideoPreview(url, mediaType, deps.fileFacts?.(digest, undefined, 'preview'), videoFetch, signal, imageInput?.thumbnail)
             signal?.throwIfAborted()
             const bytes = await originalBytes(signal)
             signal?.throwIfAborted()
