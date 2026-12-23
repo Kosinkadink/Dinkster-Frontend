@@ -55,6 +55,7 @@ export function VideoPreview(props: {
   let selectionRequest: AbortController | undefined
   let selection = 0
   let selectedUrl: string | undefined
+  let selectedDispose: (() => void) | undefined
   let fallbackTime: number | undefined
   let fallbackRequest: AbortController | undefined
   let fallbackUrl: string | undefined
@@ -74,6 +75,7 @@ export function VideoPreview(props: {
   const [localPreferences, setLocalPreferences] = createSignal(DEFAULT_VIDEO_PREFERENCES)
   const preferences = () => props.preferences ?? localPreferences()
   const [inspection, setInspection] = createSignal<VideoInspection>()
+  const playbackSource = () => inspection()?.playback ?? (props.media as VideoNodePreview).videoSource
   createEffect(() => props.onIndexChange?.(inspection()?.index ?? 0))
   createEffect(() => props.onInspectionChange?.(inspection()))
   // The first frame of each video in a list, loaded once per list; stepping keeps them.
@@ -165,7 +167,7 @@ export function VideoPreview(props: {
   const unavailable = () => decodeFailed() || (!canPlay() && !busy())
   const useFallback = (): boolean => {
     const fallback = props.fallbackSrc
-    const saved = (props.media as VideoNodePreview).videoSource
+    const saved = playbackSource()
     if ((fallback === undefined && saved === undefined) || fallbackRequest !== undefined) return false
     const controller = new AbortController()
     fallbackRequest = controller
@@ -216,7 +218,7 @@ export function VideoPreview(props: {
   const source = createMemo(() => props.media.src)
   createEffect(on([decodeFailed, source], ([failed]) => {
     setSavedPoster(undefined)
-    const saved = (props.media as VideoNodePreview).videoSource
+    const saved = playbackSource()
     if (!failed || props.media.image !== undefined || saved?.poster === undefined) return
     const controller = new AbortController()
     let url: string | undefined
@@ -363,7 +365,7 @@ export function VideoPreview(props: {
     playback?.rememberPicture?.(pictureSource ?? '', { image, sourceBox: { x: 0, y: 0, width, height }, revision: 0 })
   }
   const loadVideo = (allowLocal = true): void => {
-    const saved = (props.media as VideoNodePreview).videoSource!
+    const saved = playbackSource()!
     const controller = new AbortController()
     sourceRequest = controller
     const clip = allowLocal && saved.local, known = inspection()
@@ -450,10 +452,12 @@ export function VideoPreview(props: {
     releaseFrame()
     releaseThumbs()
     if (selectedUrl) URL.revokeObjectURL(selectedUrl)
+    selectedDispose?.()
+    selectedDispose = undefined
     selectedUrl = undefined
     sourceRequest?.abort()
     sourceRequest = undefined
-    nativeSeek = false
+    nativeSeek = videoInspectionOf(props.media)?.playback !== undefined
     smaller = false
     sourceDispose?.()
     sourceDispose = undefined
@@ -727,10 +731,13 @@ export function VideoPreview(props: {
     setError(undefined)
     try {
       const result = await source.select(index, controller.signal)
-      if (request !== selection) return
+      if (request !== selection) { result.playback?.dispose(); return }
       releaseThumbs()
       if (selectedUrl) URL.revokeObjectURL(selectedUrl)
-      selectedUrl = URL.createObjectURL(new Blob([result.bytes], { type: result.mime }))
+      selectedDispose?.()
+      selectedDispose = result.playback?.dispose
+      selectedUrl = result.playback?.src ?? URL.createObjectURL(new Blob([result.bytes], { type: result.mime }))
+      nativeSeek = result.playback?.nativeSeek === true
       setInspection(result.inspection)
       setDecodeFailed(false)
       setMime(result.mime)
@@ -745,6 +752,8 @@ export function VideoPreview(props: {
       if (request !== selection) return
       if (error instanceof Error && 'videoNotice' in error && typeof error.videoNotice === 'string') {
         if (selectedUrl) URL.revokeObjectURL(selectedUrl)
+        selectedDispose?.()
+        selectedDispose = undefined
         selectedUrl = undefined
         setSrc(undefined)
         setMime(undefined)
@@ -777,6 +786,7 @@ export function VideoPreview(props: {
     releaseFrame()
     releaseThumbs()
     if (selectedUrl) URL.revokeObjectURL(selectedUrl)
+    selectedDispose?.()
     queueMicrotask(() => props.onActiveChange?.(false))
   })
   const context = createPreviewMenu(props.showAsset)
@@ -828,7 +838,7 @@ export function VideoPreview(props: {
         }
       }}>
       {context.menu()}
-      <Show when={!unavailable()} fallback={<Show when={(props.media as VideoNodePreview).videoSource !== undefined} fallback={<>
+      <Show when={!unavailable()} fallback={<Show when={playbackSource() !== undefined} fallback={<>
         <Show when={mime()?.startsWith('image/') === true && src()} fallback={
           <Show when={inspection()?.notice !== undefined} fallback={
             <ProductNotice tone="error">{message('videoPreview.cannotPlay')}</ProductNotice>

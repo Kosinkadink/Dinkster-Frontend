@@ -812,7 +812,7 @@ export function createPreviewLoader(deps: {
   const peekTypes = new Map<string, string>()
   const peekAttribution = new WeakMap<NodePreview, { readonly runtimeId: string; readonly outputId: string; readonly playbackKey?: string }>()
   const requests = new Map<string, { readonly key: string; readonly controller: AbortController }>()
-  const file3dResources = new WeakMap<NodePreview, () => void>()
+  const previewResources = new WeakMap<NodePreview, () => void>()
   const failedInputs = new Map<string, {
     readonly asset: NonNullable<PreviewSource['inputAsset']>
     readonly key: string
@@ -875,7 +875,7 @@ export function createPreviewLoader(deps: {
   }
 
   const release = (preview: NodePreview): void => {
-    file3dResources.get(preview)?.()
+    previewResources.get(preview)?.()
     // A Set dedupes the still against animation frame 0 (the same bitmap);
     // closing twice is an error in some engines.
     const resources = new Set([preview.image, ...(preview.animation?.frames ?? [])])
@@ -1152,6 +1152,7 @@ export function createPreviewLoader(deps: {
   }
 
   const decodeRendition = async (result: Awaited<ReturnType<typeof fetchPeekRendition>>): Promise<NodePreview> => {
+    if (result.playback) return { kind: 'video', mime: result.mime, src: result.playback.src }
     const blob = new Blob([result.bytes], { type: result.mime })
     const src = URL.createObjectURL(blob)
     const download = {
@@ -1605,7 +1606,7 @@ export function createPreviewLoader(deps: {
               const preview = { ...await model3dPreview(model.src, model.mime, { ...model.options, ...view }),
                 download: { src: model.src, name: safeDownloadName(model.name, result.output),
                   authority: dependencies.length ? AbortSignal.any(dependencies) : undefined } }
-              file3dResources.set(preview, model.release)
+              previewResources.set(preview, model.release)
               if (signal?.aborted) { release(preview); signal.throwIfAborted() }
               return preview
             } catch (error) { model.release(); throw error }
@@ -1667,7 +1668,11 @@ export function createPreviewLoader(deps: {
               },
             })
           }
-          const videoInspection = await videoInspectionFor(result, values, candidates, deps.validateMediaRendition, signal, downloadFor)
+          const videoInspection = await videoInspectionFor(result, values, candidates, deps.validateMediaRendition, signal, downloadFor).catch(error => {
+            result.playback?.dispose()
+            throw error
+          })
+          if (signal?.aborted) result.playback?.dispose()
           signal?.throwIfAborted()
           const typeId = peekTypes.get(key)
           const download = videoInspection?.download?.(videoInspection.index)
@@ -1683,6 +1688,7 @@ export function createPreviewLoader(deps: {
               width: videoInspection.width, height: videoInspection.height,
             }),
           }
+          if (result.playback) previewResources.set(decoded, result.playback.dispose)
           peekAttribution.set(decoded, { runtimeId: result.node, outputId: result.output,
             // A list's indexes belong to its candidate order; only a single value can cross that change.
             ...(videoInspection?.count !== 1 || result.video === undefined ? {} : {

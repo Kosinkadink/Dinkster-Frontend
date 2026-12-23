@@ -807,6 +807,7 @@ export interface VideoInspection {
   readonly canSelectFrame: boolean
   readonly thumbnailCount?: number
   readonly notice?: string
+  readonly playback?: VideoNodePreview['videoSource']
   /** A healthy connection or changed file availability can answer a failed read. */
   readonly onRefresh?: (listener: () => void) => () => void
   /** Saved originals are independent of whether an item's browser rendition plays. */
@@ -987,6 +988,12 @@ export async function videoInspectionFor(
     return undefined
   }
   const make = (result: PeekMedia, index: number): VideoInspection => {
+    const playback = async (signal: AbortSignal, boundedOnly = false) => {
+      const video = result.video!
+      const source = await values.playback(video.query, video.descriptor, { signal, boundedOnly })
+      if (!source) throw new Error('Video playback is unavailable')
+      return source
+    }
     const capability = (kind: 'frame' | 'thumbs') => result.video?.renditions.find(
       (rendition) => rendition.kind === kind && rendition.parameters?.includes(kind) === true,
     )
@@ -999,6 +1006,16 @@ export async function videoInspectionFor(
       ...videoTiming(result.video?.descriptor.meta),
       ...(typeof result.video?.descriptor.meta?.container === 'string' ? { container: result.video.descriptor.meta.container } : {}),
       index, count,
+      ...(result.playback ? { playback: {
+        load: (signal: AbortSignal) => playback(signal),
+        fallback: (signal: AbortSignal) => playback(signal, true),
+        poster: async (signal: AbortSignal) => {
+          const video = result.video!
+          const poster = await values.rendition(video.query, 'poster', { descriptor: video.descriptor, signal })
+          if (!poster.available) throw new Error(poster.error)
+          return new Blob([poster.bytes], { type: poster.mime })
+        },
+      } } : {}),
       download: (selected) => {
         const place = placeOf(selected)
         return place?.element.length === 0 ? downloadFor?.(place.candidate.node) : undefined
