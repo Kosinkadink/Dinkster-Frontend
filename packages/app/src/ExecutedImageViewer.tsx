@@ -776,8 +776,19 @@ export function ViewerBody(props: ViewerResults & {
   const imageAt = (index: number): ExecutedImage | undefined => props.batch?.imageAt(index) ?? props.images[index]
   const [index, setIndex] = createSolidSignal(clamp(props.initialIndex, count()))
   // Owners hand over fresh copies of the same results; the shown one stays mounted while its key holds.
-  const sameItem = (a: ExecutedImage | undefined, b: ExecutedImage | undefined) => a?.key === b?.key
-  const current = createMemo(() => imageAt(clamp(index(), count())), undefined, { equals: sameItem })
+  const sameItem = (a: ExecutedImage | undefined, b: ExecutedImage | undefined) => a?.key === b?.key && a?.asset?.signal === b?.asset?.signal
+  const authorized = (read: () => ExecutedImage | undefined) => createMemo(() => {
+    const item = read()
+    const signal = item?.asset?.signal
+    if (!signal) return () => item
+    const [visible, setVisible] = createSolidSignal(!signal.aborted)
+    const revoke = () => setVisible(false)
+    signal.addEventListener('abort', revoke, { once: true })
+    onCleanup(() => signal.removeEventListener('abort', revoke))
+    return () => visible() ? item : undefined
+  })
+  const shown = authorized(() => imageAt(clamp(index(), count())))
+  const current = createMemo(() => shown()(), undefined, { equals: sameItem })
   const kind = () => kindOf(current()?.mediaType ?? '')
   const [videoDownload, setVideoDownload] = createSolidSignal<NodePreview['download']>()
   // Comparing lines up two pictures, so it is offered while a picture is shown and
@@ -809,7 +820,8 @@ export function ViewerBody(props: ViewerResults & {
   const recordSize = (image: ExecutedImage, element: HTMLImageElement) => {
     if (element.naturalWidth > 0 && element.naturalHeight > 0) remember(setSizes, image.key, { width: element.naturalWidth, height: element.naturalHeight })
   }
-  const pictureB = createMemo(() => { const state = compare(); return state === undefined ? undefined : imageAt(clamp(state.b, count())) }, undefined, { equals: sameItem })
+  const compared = authorized(() => { const state = compare(); return state === undefined ? undefined : imageAt(clamp(state.b, count())) })
+  const pictureB = createMemo(() => compared()(), undefined, { equals: sameItem })
   createEffect(() => { if (index() >= count()) setIndex(Math.max(0, count() - 1)) })
   createEffect(() => props.onIndexChange?.(index()))
 
@@ -1015,7 +1027,7 @@ export function ViewerBody(props: ViewerResults & {
           <Show when={current()}>
             <ProductIconButton fill="outline" icon={Info} label={message('viewer.details')} aria-pressed={details()} onClick={() => setDetails(!details())} />
           </Show>
-          <Show when={props.onOpenAsTab}>{(open) => (
+          <Show when={current() && props.onOpenAsTab}>{(open) => (
             <ProductIconButton fill="outline" icon={PanelTop} label={message('settingsDialog.openAsTab')} onClick={() => open()(index())} />
           )}</Show>
           <Show when={props.onClose}>{(close) => (

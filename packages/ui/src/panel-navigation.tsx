@@ -11,6 +11,7 @@ export function ProductPanelNavigation(props: {
   let origin: HTMLElement | undefined
   const [direction, setDirection] = createSignal<'forward' | 'back'>()
   createEffect(on(() => props.forward, forward => {
+    if (forward) parent.querySelectorAll('video, audio').forEach(element => (element as HTMLMediaElement).pause())
     if (forward && document.activeElement instanceof HTMLElement && parent.contains(document.activeElement)) {
       origin = document.activeElement
     }

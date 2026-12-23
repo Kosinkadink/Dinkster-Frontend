@@ -1,5 +1,6 @@
 import { createMemo, createSignal, onCleanup, Show } from 'solid-js'
 import Download from 'lucide-solid/icons/download'
+import Ellipsis from 'lucide-solid/icons/ellipsis'
 import Maximize2 from 'lucide-solid/icons/maximize-2'
 import type { CollectionEntry } from '@dinkster/core'
 import { createActionFailure, ProductIconButton } from '@dinkster/ui'
@@ -10,8 +11,8 @@ import { useAppMessage } from '../locale.js'
 import { PreviewDownload, savePreview } from '../PreviewDownload.js'
 import { MediaMenu, previewAction } from '../PreviewMenu.js'
 import { activeProjectId } from '../projects.js'
-import { draggableMediaAsset } from './drag.js'
-import type { CanonicalAssetRef } from './helpers.js'
+import { assetItemOf } from './collection-adapter.js'
+import { displayAssetRef, type CanonicalAssetRef } from './helpers.js'
 
 export function createAssetMediaActions(props: Parameters<typeof AssetsBody>[0], project: string) {
   const message = useAppMessage()
@@ -39,42 +40,54 @@ export function createAssetMediaActions(props: Parameters<typeof AssetsBody>[0],
       current,
     }
   }
-  const [menu, setMenu] = createSignal<ReturnType<typeof actions> & { x: number; y: number; focus: HTMLElement }>()
+  const [menu, setMenu] = createSignal<NonNullable<ReturnType<typeof forEntry>> & { x: number; y: number; focus: HTMLElement }>()
   const forEntry = (entry: CollectionEntry, owner?: string) => {
     if (owner !== (props.baseUrl ?? '') || activeProjectId() !== project) return
-    const ref = draggableMediaAsset(entry)
+    const item = assetItemOf(entry)
+    const ref = item && displayAssetRef(item)
     const asset = ref && assetView(props.connection, ref.digest)
-    return ref && asset && actions(ref, asset)
+    return ref && asset && { ...actions(ref, asset), trash: item?.trash, viewable: /^(image|video|audio)\//.test(ref.mediaType) }
   }
   const contextMenu = (entry: CollectionEntry, event: MouseEvent | KeyboardEvent, focus: HTMLElement, owner?: string) => {
     const target = forEntry(entry, owner)
-    if (!target) return
+    if (!target || (!target.viewable && !target.trash)) return
     event.preventDefault()
     event.stopPropagation()
     const box = focus.getBoundingClientRect()
-    setMenu({ ...target, focus, x: event instanceof MouseEvent ? event.clientX : box.left + box.width / 2,
-      y: event instanceof MouseEvent ? event.clientY : box.top + box.height / 2 })
+    const pointer = event instanceof MouseEvent && event.type === 'contextmenu'
+    setMenu({ ...target, focus, x: pointer ? event.clientX : box.left + box.width / 2,
+      y: pointer ? event.clientY : box.bottom })
   }
   const Heading = (p: { entry: CollectionEntry }) => {
     const video = createMemo(() => {
-      const ref = draggableMediaAsset(p.entry)
+      const item = assetItemOf(p.entry)
+      const ref = item && displayAssetRef(item)
       if (!ref?.mediaType.startsWith('video/')) return
       const asset = useAsset(props.connection, ref.digest)
       return asset && actions(ref, asset)
     })
-    return <Show when={video()}>{item => <span class="asset-selection-video-actions">
+    return <span class="asset-selection-video-actions"><Show when={video()}>{item => <>
       <PreviewDownload download={item().download} label={message('viewer.download')} icon={Download} />
       <ProductIconButton fill="outline" icon={Maximize2} label={message('mediaPlayer.openVideo')} onClick={() => item().open()} />
-    </span>}</Show>
+    </>}</Show>
+      <Show when={forEntry(p.entry, props.baseUrl ?? '')?.viewable || assetItemOf(p.entry)?.trash}>
+        <ProductIconButton icon={Ellipsis} label={message('canvas.hover.toolbox.more')}
+          onClick={event => contextMenu(p.entry, event, event.currentTarget, props.baseUrl ?? '')} />
+      </Show>
+    </span>
   }
   const Surfaces = () => <>
     <failure.Notice />
     <Show when={menu()} keyed>{target => <MediaMenu target={target} close={() => setMenu()} rows={[
-      previewAction('open', message('common.open')),
-      ...(target.tab ? [previewAction('tab', message('settingsDialog.openAsTab'))] : []),
-      previewAction('download', message('viewer.download')),
+      ...(target.viewable ? [previewAction('open', message('common.open')),
+        ...(target.tab ? [previewAction('tab', message('settingsDialog.openAsTab'))] : []),
+        previewAction('download', message('viewer.download'))] : []),
+      ...(target.trash?.restore ? [previewAction('restore', message('trash.restore'))] : []),
+      ...(target.trash?.purge ? [previewAction('purge', message('trash.delete'))] : []),
     ]} invoke={id => {
       if (!target.current()) return
+      if (id === 'restore') target.trash?.restore?.()
+      if (id === 'purge') target.trash?.purge?.()
       if (id === 'open') target.open()
       if (id === 'tab') target.tab?.()
       if (id === 'download') void savePreview(target.download, lifetime.signal).catch(() => {

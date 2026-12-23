@@ -169,7 +169,7 @@ function AssetFacts(props: {
         </Show>
         <Show when={props.item.virtualPath}>{(path) => <><dt>{message('assets.fact.virtualPath')}</dt><dd><ProductPath plain value={path()} /></dd></>}</Show>
         {props.locationFacts}
-        <Show when={props.item.digest}>{(digest) => <><dt>{message('assets.fact.digest')}</dt><dd><ProductPath plain value={digest()} /></dd></>}</Show>
+        <Show when={!props.item.trash && props.item.digest}>{(digest) => <><dt>{message('assets.fact.digest')}</dt><dd><ProductPath plain value={digest()} /></dd></>}</Show>
         <For each={props.additionalFacts}>{(fact) => <><dt>{fact.label}</dt><dd>{fact.text}</dd></>}</For>
       </dl>
       <Show when={likelyModel(props.item) && props.inspect !== undefined}>
@@ -206,7 +206,7 @@ function AssetEntrySelectionContent(props: {
   const [previewFailed, setPreviewFailed] = createSignal(false)
   const media = createMemo(() => {
     const item = props.item
-    const kind = item.mediaType?.startsWith('video/') ? 'video' : item.mediaType?.startsWith('audio/') ? 'audio' : undefined
+    const kind = item.mediaType === 'image/gif' || item.mediaType?.startsWith('video/') ? 'video' : item.mediaType?.startsWith('audio/') ? 'audio' : undefined
     if (kind === undefined || item.kind !== undefined && !item.kind.startsWith('media/')) return undefined
     const asset = useAsset(props.connection, item.digest ?? '')
     return asset === undefined ? undefined : { kind, digest: item.digest!, asset, mime: item.mediaType! }
@@ -282,7 +282,7 @@ function AssetEntrySelectionContent(props: {
           {(src) => <AudioTransport media={{ src, kind: 'audio' }} decodeWaveform />}
         </Show>
       </Show>
-      <Show when={props.preview}>
+      <Show when={props.item.mediaType !== 'image/gif' && props.preview}>
         {(entry) => <AssetImage entry={entry()} assetAccess={(digest) => useAsset(props.connection, digest)} place="preview" loading="eager"
           alt={message('assets.preview.alt', { name: props.item.name })}
           fallback={<Show when={previewFailed()}><div class="asset-preview asset-preview-fallback" data-testid="asset-image-fallback" role="status">{message('assets.preview.unavailable')}</div></Show>}
@@ -417,7 +417,7 @@ export function AssetEntrySelection(props: {
                 })
               }}
               isCurrent={() => props.connection === connection && props.backendUrl === backendUrl && activeProjectId() === project} />}</Show>
-            <Show when={selected().digest} fallback={<AssetEntrySelectionContent item={selected()} connection={props.connection} fileFacts={props.fileFacts} preview={isBrowserPreviewable({ ...selected(), availability: 'available' }) ? props.entry : undefined} adapters={props.adapters} backendId={props.backendId} backendUrl={props.backendUrl} additionalFacts={selectionDetailsOf(props.entry)} actions={undefined} />}>
+            <Show when={!selected().trash && selected().digest} fallback={<AssetEntrySelectionContent item={selected()} connection={props.connection} fileFacts={props.fileFacts} preview={isBrowserPreviewable({ ...selected(), availability: 'available' }) ? props.entry : undefined} adapters={props.adapters} backendId={props.backendId} backendUrl={props.backendUrl} additionalFacts={selectionDetailsOf(props.entry)} headingActions={props.headingActions} actions={<Show when={selected().trash}>{copy => <div class="asset-selection-quiet-facts"><ProductPath plain value={selected().virtualPath!} />{copy().expiry}</div>}</Show>} />}>
               {(ref) => <AssetFileLocation compact
               connection={connection} backendUrl={backendUrl} backendLabel={props.backendLabel}
               digest={ref()} name={selected().name} project={project}

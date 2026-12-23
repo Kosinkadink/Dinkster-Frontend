@@ -1,18 +1,18 @@
-import { createEffect, createSignal, For, onCleanup, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, type JSX, onCleanup, Show } from 'solid-js'
 import ArrowLeft from 'lucide-solid/icons/arrow-left'
 import Trash2 from 'lucide-solid/icons/trash-2'
 import Undo2 from 'lucide-solid/icons/undo-2'
 import Save from 'lucide-solid/icons/save'
 import { RequestFailure, type DinksterConnection } from '@dinkster/client'
-import { formatByteSize } from '@dinkster/core'
+import { mediaKindForAccept } from './helpers.js'
 import { createPageLoad, ProductButton, ProductConfirmationDialog, ProductErrorBanner, ProductField, ProductFullPath,
-  ProductIconButton, ProductList, ProductListRow, ProductLoading, ProductSelect, ProductToast, type ProductToastNotification } from '@dinkster/ui'
+  ProductIconButton, ProductDisclosure, ProductLoading, ProductSelect, ProductToast, type ProductToastNotification } from '@dinkster/ui'
 import type { AppState } from '../app-state.js'
 import { dataRead, invalidateOnMountsChanged, watchData } from '../data-invalidation.js'
 import { useAppMessage } from '../locale.js'
 import { activeProjectId } from '../projects.js'
 import { useSignal } from '../solid-adapter.js'
-import type { AssetBrowserItem } from './types.js'
+import type { AssetBrowserItem, AssetSourceAdapter } from './types.js'
 
 type Actions = DinksterConnection['api']['trash']
 type Listing = Awaited<ReturnType<Actions['trash']>>
@@ -48,6 +48,7 @@ export function createAssetTrash(connection: DinksterConnection, project: string
     } finally {
       if (current === lifetime) {
         setBusy(false)
+        connection.assetAuthority.refresh()
         invalidateOnMountsChanged(connection)
         refresh()
       }
@@ -98,7 +99,7 @@ export function createAssetTrash(connection: DinksterConnection, project: string
     if (app) {
       const id = 'assets.deletePermanently'
       onCleanup(app.commands.register({ id, label: message('trash.delete'), repeat: false,
-        enabled: () => !!inspection.value()?.purge && !!inspection.value()?.item && !busy() && !confirm() &&
+        enabled: () => !open() && !!inspection.value()?.purge && !!inspection.value()?.item && !busy() && !confirm() &&
           !!actions?.closest('.assets-panel')?.contains(document.activeElement), run: () => choose(true) }))
       onCleanup(app.keybindings.register({ command: id, combo: 'Shift+Delete' }))
     }
@@ -111,12 +112,12 @@ export function createAssetTrash(connection: DinksterConnection, project: string
     </div>
   }
 
-  const ListingView = () => {
+  const ListingView = (props: { browse: (source: AssetSourceAdapter, revision: () => number) => JSX.Element }) => {
     const listing = createPageLoad<Listing>()
     const controller = new AbortController()
     const read = dataRead(connection, 'mount-entries', ['trash', project, generation()], () => api.trash(project, controller.signal),
       { live: false, retainOnFailure: false })
-    const load = () => void listing.load(read, { retainValue: false })
+    const load = () => void listing.load(read)
     load()
     onCleanup(watchData(read, load))
     onCleanup(() => controller.abort())
@@ -132,16 +133,54 @@ export function createAssetTrash(connection: DinksterConnection, project: string
           return { message: message('trash.deleted') }
         }) })
     }
-    return <section class="dinkster-stack asset-trash">
+    const rows = createMemo(() => {
+      const data = listing.value()
+      return data?.items.map(item => ({
+        id: item.id, name: item.location.split('/').at(-1)!, size: item.size,
+        digest: `trash:${project}:${item.id}`, virtualPath: item.location, mediaType: item.mediaType,
+        source: { id: 'trash', label: message('trash.title') },
+        removed: item.removed ?? 0,
+        kind: mediaKindForAccept([item.mediaType]) ?? (item.mediaType.startsWith('text/') ? 'document/text' : 'other'),
+        trash: {
+          expiry: item.expires === null ? message('trash.noExpiry') : message('trash.expiry', { date: new Date(item.expires * 1000).toLocaleString() }),
+          ...(data.restore ? { restore: () => restore(item.id) } : {}),
+          ...(data.purge ? { purge: () => purge([item], false) } : {}),
+        },
+      })) ?? []
+    })
+    const revision = createMemo<number>(previous => { rows(); return previous + 1 }, 0)
+    const source: AssetSourceAdapter = {
+      id: 'trash', label: message('trash.title'), sourceLabel: message('trash.title'),
+      capabilities: { folders: false, query: true, kindFilter: false, thumbnails: true, actions: true },
+      loadMetadata: async item => item.digest ? connection.fetchAssetMetadata(item.digest, { scope: 'local' }) : undefined,
+      page: async ({ query, kind, cursor, limit, sort }) => {
+        const needle = query.toLocaleLowerCase()
+        const matches = rows().filter(row => (!kind || row.kind === kind) && row.virtualPath.toLocaleLowerCase().includes(needle))
+        if (sort === 'path') matches.sort((a, b) => a.virtualPath.localeCompare(b.virtualPath))
+        if (sort === 'name') matches.sort((a, b) => a.name.localeCompare(b.name))
+        if (sort === 'newest') matches.sort((a, b) => b.removed - a.removed)
+        const start = Number(cursor ?? 0)
+        const end = start + limit
+        return { items: matches.slice(start, end), total: matches.length,
+          ...(end < matches.length ? { cursor: String(end) } : {}) }
+      },
+    }
+    return <section class="asset-trash">
       <div class="asset-control-row"><ProductIconButton label={message('trash.back')} icon={ArrowLeft} onClick={() => setOpen(false)} />
         <h3>{message('trash.title')}</h3>
         <Show when={listing.value()?.purge}><ProductButton intent="remove" fill="outline" density="panel" icon={Trash2}
           disabled={busy() || !listing.value()?.items.length} onClick={() => purge(listing.value()!.items, true)}>{message('trash.empty')}</ProductButton></Show>
       </div>
-      <Show when={listing.pending()}><ProductLoading label={message('trash.title')} /></Show>
+      <Show when={listing.pending() && !listing.value()}><ProductLoading label={message('trash.title')} /></Show>
       <Show when={listing.error()}><ProductErrorBanner onDismiss={load}>{message('trash.failure')}</ProductErrorBanner></Show>
+      <Show when={listing.value() && !listing.error()}>
+        <Show when={rows().length} fallback={<p>{message('trash.none')}</p>}>
+          {props.browse(source, revision)}
+        </Show>
+      </Show>
       <Show when={listing.value()} keyed>{data => <>
         <Show when={data.configure}>
+          <ProductDisclosure title={message('trash.retention', { duration: data.seconds === null ? message('trash.never') : data.seconds === 86400 ? message('trash.day') : message('trash.days', { days: data.seconds / 86400 }) })}>
           <ProductField label={message('trash.kept')}>{attributes => <ProductSelect {...attributes}
             value={String(draft() === undefined ? data.seconds : draft())} disabled={busy()}
             options={[1, 7, 30].map(days => ({ value: String(days * 86400), label: message(days === 1 ? 'trash.day' : 'trash.days', { days }) }))
@@ -153,15 +192,7 @@ export function createAssetTrash(connection: DinksterConnection, project: string
               setDraft(undefined)
               return { message: message('trash.saved') }
             })}>{message('trash.save')}</ProductButton>
-        </Show>
-        <Show when={data.items.length} fallback={<p>{message('trash.none')}</p>}>
-          <ProductList label={message('trash.title')}><For each={data.items}>{item => <ProductListRow title={item.location.split('/').at(-1)}
-            description={<span class="dinkster-stack"><ProductFullPath value={item.location} />
-              <span>{formatByteSize(item.size)} / {item.expires === null ? message('trash.noExpiry') : message('trash.expiry', { date: new Date(item.expires * 1000).toLocaleString() })}</span></span>}
-            status={<div class="asset-control-row">
-              <Show when={data.restore}><ProductButton density="panel" icon={Undo2} disabled={busy()} onClick={() => restore(item.id)}>{message('trash.restore')}</ProductButton></Show>
-              <Show when={data.purge}><ProductButton density="panel" intent="remove" fill="outline" disabled={busy()} onClick={() => purge([item], false)}>{message('trash.delete')}</ProductButton></Show>
-            </div>} />}</For></ProductList>
+          </ProductDisclosure>
         </Show>
       </>}</Show>
     </section>

@@ -3700,7 +3700,8 @@ button.dinkster-row-main { cursor: pointer; }
   min-height: 0;
   min-width: 0;
 }
-.product-panel-navigation { overflow: hidden; }
+.assets-panel .product-panel-navigation { overflow: hidden; }
+.storage-folders .product-panel-navigation > div:not([hidden]) { display: grid; gap: var(--dinkster-space-8); }
 @media (prefers-reduced-motion: no-preference) {
   .product-panel-navigation[data-direction='forward'] > div:last-child { animation: panel-forward 150ms ease-out; }
   .product-panel-navigation[data-direction='back'] > div:first-child { animation: panel-back 150ms ease-out; }

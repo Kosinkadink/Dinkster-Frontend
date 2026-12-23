@@ -176,6 +176,7 @@ test('Storage keeps plain folder problems and logs the detail until retry succee
 })
 
 test('Storage shows engine file and byte reading progress on model folders and mounts', async ({ page }, testInfo) => {
+  await page.route('/supervisor/folders/places', route => route.fulfill({ json: { places: [] } }))
   await page.goto('/')
   await waitForWorkspaceReady(page)
   await page.evaluate(() => {

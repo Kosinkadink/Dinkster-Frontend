@@ -3,7 +3,7 @@ import { callRoute, type RouteMethods, type RouteTransport } from '../http-endpo
 interface OutputLocation { project: string; location: string; digest: string }
 interface SelectedOutput extends OutputLocation { id: string; confirmed: boolean }
 interface TrashRights { delete: boolean; restore: boolean; purge: boolean }
-interface TrashItem { id: string; location: string; size: number; removed: number | null; expires: number | null }
+interface TrashItem { id: string; location: string; mediaType: string; size: number; removed: number | null; expires: number | null }
 
 export class TrashRoutes implements RouteMethods<'trash'> {
   constructor(private readonly transport: RouteTransport) {}
