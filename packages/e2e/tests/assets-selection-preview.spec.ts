@@ -209,6 +209,7 @@ test('Asset menus and strip drops open the targeted original and reuse its viewe
   await video.dragTo(strip)
   await expect(page.locator('.viewer-name')).toHaveText('motion.mp4')
   const player = page.getByTestId('viewer')
+  await player.locator('.video-preview-picture').hover()
   await player.getByRole('button', { name: 'Play video', exact: true }).click()
   await expect.poll(() => player.locator('video').evaluate((video: HTMLVideoElement) => video.currentTime > 0)).toBe(true)
   await page.screenshot({ path: testInfo.outputPath('video-tab.png') })
@@ -231,6 +232,8 @@ test('Open video keeps playback controls inside the enlarged viewport at app zoo
     await summary.getByRole('button', { name: 'Open video' }).click()
     await page.setViewportSize({ width, height })
     await expect(viewer.getByRole('slider', { name: 'Video position', exact: true })).toBeVisible()
+    await viewer.locator('.video-preview-picture').hover()
+    await expect(viewer.locator('.video-preview-controls')).toHaveCSS('opacity', '1')
     const box = (await viewer.boundingBox())!
     expect(box.width).toBeCloseTo(width * 0.9, 0)
     expect(box.height).toBeCloseTo(height * 0.9, 0)
