@@ -3,6 +3,51 @@ import { expect, nativeAppViewTest as test, waitForWorkspaceReady } from './fixt
 
 test.use({ video: { mode: 'on', size: { width: 1440, height: 900 } } })
 
+test('a dropped video shows its poster before facts and a second drop repairs a transient warning', async ({ page }) => {
+  await page.goto('/')
+  await waitForWorkspaceReady(page)
+  let release!: () => void
+  const pending = new Promise<void>(resolve => { release = resolve })
+  const reads: (string | undefined)[] = []
+  await page.route('**/assets/*/metadata?*', async route => {
+    reads.push(route.request().headers()['prefer'])
+    if (reads.length > 1) return route.continue()
+    await pending
+    await route.fulfill({ status: 503, body: 'Unavailable' })
+  })
+  const canvas = page.getByTestId('graph-canvas')
+  const clip = readFileSync(new URL('../fixtures/media-overlay/portrait.webm', import.meta.url))
+  await canvas.evaluate((element, bytes) => {
+    const transfer = new DataTransfer()
+    transfer.items.add(new File([Uint8Array.from(bytes)], 'drop-recovery.webm', { type: 'video/webm' }))
+    element.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, clientX: 350, clientY: 230, dataTransfer: transfer }))
+  }, [...clip])
+  const warnings = () => page.evaluate(() => window.__dinksterTest!.app.problems.get().filter(p => p.code === 'asset.facts.failed').length)
+  try {
+    await expect(page.locator('.video-preview[data-poster=true]')).toBeVisible()
+    await expect.poll(() => reads).toEqual(['video-preview'])
+    expect(await warnings()).toBe(0)
+  } finally { release() }
+  await expect.poll(warnings).toBe(1)
+  await page.getByTestId('assets-toggle').click()
+  const item = page.getByTestId('assets-overlay').getByRole('option').filter({ hasText: 'drop-recovery.webm' })
+  await item.dragTo(canvas, { targetPosition: { x: 470, y: 160 } })
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.length)).toBe(2)
+  await expect.poll(warnings).toBe(0)
+  expect(reads).toEqual(['video-preview', 'video-preview'])
+  // Restored Auto needs one decoded count even without a downstream editor.
+  await page.getByTestId('assets-toggle').click()
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    const doc = app.activeTab()!.store.doc
+    const graph = doc.graphs[doc.root]!
+    const nodes = Object.fromEntries(Object.entries(graph.nodes).map(([id, node]) =>
+      [id, { ...node, dynamic: { frames: { selected: 'on' } } }]))
+    await app.openDocument({ ...doc, lineage: 'restored-video-auto', graphs: { [doc.root]: { ...graph, nodes } } }, 'Auto')
+  })
+  await expect.poll(() => reads).toEqual(['video-preview', 'video-preview', undefined])
+})
+
 test('multiple real videos stay still across refresh and reopen until Play or explicit autoplay opt-in', async ({ page }, info) => {
   await page.addInitScript(() => {
     const play = HTMLMediaElement.prototype.play
