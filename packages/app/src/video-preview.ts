@@ -524,8 +524,8 @@ export function createVideoTransport(options: {
       }
       const upper = seconds ? end : duration
       const first = seconds ? frameTime(`${start}s`).then((first) => first.time < start ? frameTime(`${first.time}s`, 1) : first) : frameTime(start)
-      const last = seconds ? frameTime(`${Math.max(start, upper - 1e-6)}s`) : frameTime(Math.max(start, end - 1))
-      const finish = seconds || end === count ? Promise.resolve(upper)
+      const last = seconds || !Number.isFinite(end) ? frameTime(`${Math.max(seconds ? start : 0, upper - 1e-6)}s`) : frameTime(Math.max(start, end - 1))
+      const finish = seconds || !Number.isFinite(end) || end === count ? Promise.resolve(upper)
         : last.then((last) => frameTime(`${last.time}s`, 1).then((next) => next.time > last.time ? next.time : duration))
       boundsReady = Promise.all([first, last, finish]).then(([lower, last, upper]) => {
         if (closed || key !== boundsKey) return

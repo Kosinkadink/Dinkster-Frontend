@@ -270,10 +270,20 @@ test('real video frame stepping follows playback, seeking and editor switches an
   await controls.screenshot({ path: info.outputPath('real-video-first-frame.png') })
   await slider.focus()
   await page.keyboard.press('End')
-  await expect(readout).toContainText('frame 60 of')
-  // This container's count is estimated, so indexed stepping stays available beyond it.
-  await next.click()
-  await expect(readout).toContainText('frame 60 of')
+  // A timestamp seek confirms the last PTS without proving its absolute ordinal.
+  await expect(readout).toHaveText('0:01.967000 / 0:02.0')
+  await expect(slider).toHaveAttribute('aria-valuenow', '1.967')
+  // The estimated count is not a bound; a relative step clamps at the decoded end.
+  const [lastFrame] = await Promise.all([
+    page.waitForResponse((response) => {
+      const url = new URL(response.url())
+      return url.pathname === '/api/values' && url.searchParams.get('offset') === '1'
+    }),
+    next.click(),
+  ])
+  expect(lastFrame.ok()).toBe(true)
+  await expect(readout).toHaveText('0:01.967000 / 0:02.0')
+  await expect(slider).toHaveAttribute('aria-valuenow', '1.967')
   await expect(next).toBeEnabled()
   await controls.screenshot({ path: info.outputPath('real-video-last-frame.png') })
   await controls.getByRole('button', { name: 'Play video', exact: true }).click()

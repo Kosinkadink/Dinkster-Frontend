@@ -71,19 +71,20 @@ it('restores the last paused picture before a returning editor reloads, without 
   expect(transport.picture()).toBeUndefined()
 })
 
-it('shows the exact opening Crop picture before the native seek and last-frame read finish', async () => {
+it.each(['exact', 'header', undefined] as const)('shows the Crop picture and decoded boundaries with %s frame counts', async (frameCountKind) => {
   const last = deferred<void>(), selectors: string[] = []
-  const inspection = fileVideoInspection({ fps: 25, frames: 5, duration: 0.2 }, {
+  const inspection: VideoInspection = { ...fileVideoInspection({ fps: 25, duration: 0.2 }, {
     url: '/edited.mp4',
     fetch: async (url) => {
       const selector = new URL(url, 'http://engine').searchParams.get('frame')!
       selectors.push(selector)
-      if (selector === '4') await last.promise
+      const index = selector.endsWith('s') ? Math.min(4, Math.floor(Number(selector.slice(0, -1)) * 25)) : Number(selector)
+      if (index === 4) await last.promise
       return new Response(new Uint8Array([1]), { headers: {
-        'Content-Type': 'image/png', 'X-Dinkster-Frame-Index': selector, 'X-Dinkster-Frame-Time': String(Number(selector) / 25),
+        'Content-Type': 'image/png', 'X-Dinkster-Frame-Index': String(index), 'X-Dinkster-Frame-Time': String(index / 25),
       } })
     },
-  })!
+  })!, frameCount: frameCountKind === 'exact' ? 5 : 2, ...(frameCountKind === undefined ? {} : { frameCountKind }) }
   let native!: HTMLVideoElement
   vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(function (this: HTMLVideoElement) { native = this })
   vi.spyOn(HTMLImageElement.prototype, 'decode').mockResolvedValue(undefined)
@@ -93,15 +94,19 @@ it('shows the exact opening Crop picture before the native seek and last-frame r
       sourceBox: { x: 20, y: 10, width: 60, height: 40 } }), playback: () => undefined })
     return null
   }, document.createElement('div')))
-  await vi.waitFor(() => expect(transport.picture()?.image).toBeInstanceOf(HTMLImageElement))
+  if (frameCountKind === 'exact') await vi.waitFor(() => expect(transport.picture()?.image).toBeInstanceOf(HTMLImageElement))
+  else native.dispatchEvent(new Event('loadedmetadata'))
   expect(transport.pending()).toBe(true)
   expect(transport.playing()).toBe(false)
   last.resolve()
   await vi.waitFor(() => expect(transport.rangeFrameCount()).toBe(5))
-  expect(transport.pending()).toBe(true)
-  native.dispatchEvent(new Event('loadedmetadata'))
+  await vi.waitFor(() => expect(transport.picture()?.image).toBeInstanceOf(HTMLImageElement))
+  if (frameCountKind === 'exact') {
+    expect(transport.pending()).toBe(true)
+    native.dispatchEvent(new Event('loadedmetadata'))
+  }
   expect(transport.pending()).toBe(false)
-  expect(selectors).toEqual(['0', '4'])
+  expect(selectors).toEqual(frameCountKind === 'exact' ? ['0', '4'] : ['0', '0.199999s', '0s'])
 })
 
 it('plays a contiguous crop without boundary pictures and inspects in the edited clock', async () => {
