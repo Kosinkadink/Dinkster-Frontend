@@ -41,16 +41,19 @@ export function createAssetMediaActions(props: Parameters<typeof AssetsBody>[0],
     }
   }
   const [menu, setMenu] = createSignal<NonNullable<ReturnType<typeof forEntry>> & { x: number; y: number; focus: HTMLElement }>()
-  const forEntry = (entry: CollectionEntry, owner?: string) => {
+  const forEntry = (entry: CollectionEntry, owner?: string, read = assetView) => {
     if (owner !== (props.baseUrl ?? '') || activeProjectId() !== project) return
     const item = assetItemOf(entry)
     const ref = item && displayAssetRef(item)
-    const asset = ref && assetView(props.connection, ref.digest)
-    return ref && asset && { ...actions(ref, asset), trash: item?.trash, viewable: /^(image|video|audio)\//.test(ref.mediaType) }
+    if (!ref) return
+    const viewable = /^(image|video|audio)\//.test(ref.mediaType)
+    if (!viewable && !item?.trash?.restore && !item?.trash?.purge) return
+    const asset = read(props.connection, ref.digest)
+    return asset && { ...actions(ref, asset), trash: item?.trash, viewable, video: ref.mediaType.startsWith('video/') }
   }
   const contextMenu = (entry: CollectionEntry, event: MouseEvent | KeyboardEvent, focus: HTMLElement, owner?: string) => {
     const target = forEntry(entry, owner)
-    if (!target || (!target.viewable && !target.trash)) return
+    if (!target) return
     event.preventDefault()
     event.stopPropagation()
     const box = focus.getBoundingClientRect()
@@ -59,22 +62,15 @@ export function createAssetMediaActions(props: Parameters<typeof AssetsBody>[0],
       y: pointer ? event.clientY : box.bottom })
   }
   const Heading = (p: { entry: CollectionEntry }) => {
-    const video = createMemo(() => {
-      const item = assetItemOf(p.entry)
-      const ref = item && displayAssetRef(item)
-      if (!ref?.mediaType.startsWith('video/')) return
-      const asset = useAsset(props.connection, ref.digest)
-      return asset && actions(ref, asset)
-    })
-    return <span class="asset-selection-video-actions"><Show when={video()}>{item => <>
-      <PreviewDownload download={item().download} label={message('viewer.download')} icon={Download} />
-      <ProductIconButton fill="outline" icon={Maximize2} label={message('mediaPlayer.openVideo')} onClick={() => item().open()} />
-    </>}</Show>
-      <Show when={forEntry(p.entry, props.baseUrl ?? '')?.viewable || assetItemOf(p.entry)?.trash}>
-        <ProductIconButton icon={Ellipsis} label={message('canvas.hover.toolbox.more')}
-          onClick={event => contextMenu(p.entry, event, event.currentTarget, props.baseUrl ?? '')} />
+    const selected = createMemo(() => forEntry(p.entry, props.baseUrl ?? '', useAsset))
+    return <Show when={selected()}>{item => <span class="asset-heading-actions">
+      <Show when={item().video}>
+        <PreviewDownload download={item().download} label={message('viewer.download')} icon={Download} />
+        <ProductIconButton fill="outline" icon={Maximize2} label={message('mediaPlayer.openVideo')} onClick={() => item().open()} />
       </Show>
-    </span>
+      <ProductIconButton icon={Ellipsis} label={message('canvas.hover.toolbox.more')}
+        onClick={event => contextMenu(p.entry, event, event.currentTarget, props.baseUrl ?? '')} />
+    </span>}</Show>
   }
   const Surfaces = () => <>
     <failure.Notice />

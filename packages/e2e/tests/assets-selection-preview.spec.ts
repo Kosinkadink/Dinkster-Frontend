@@ -243,7 +243,7 @@ test('Open video keeps playback controls inside the enlarged viewport at app zoo
 
 test('Assets video heading actions use the selected original, including after a frame seek and a selection change', async ({ page, browserName }, testInfo) => {
   const { panel, summary, refreshLibrary, recheckAccess } = await openResizedPreview(page, browserName, testInfo)
-  const actions = summary.locator('.asset-selection-video-actions')
+  const actions = summary.locator('.asset-heading-actions')
   const viewer = page.getByTestId('output-viewer')
   const original = (name: string) => readFile(new URL(`../fixtures/media-overlay/${name}`, import.meta.url))
   for (const [name, file] of [
@@ -316,7 +316,9 @@ test('Assets video heading actions use the selected original, including after a 
   await requested
   const canceled = page.waitForEvent('requestfailed', request => /1{64}$/.test(request.url()))
   await panel.getByRole('option', { name: 'landscape.png', exact: true }).click()
-  await expect(actions).toHaveCount(0)
+  await expect(actions.getByRole('link', { name: 'Download' })).toHaveCount(0)
+  await expect(actions.getByRole('button', { name: 'Open video' })).toHaveCount(0)
+  await expect(actions.getByRole('button', { name: 'More actions' })).toBeVisible()
   await canceled
   release()
   await expect(summary.locator('img.asset-preview')).toBeVisible()
