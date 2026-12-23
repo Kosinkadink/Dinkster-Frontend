@@ -97,6 +97,7 @@ import {
   ProductProjectMenu,
   ProductPage,
   ProductPanel,
+  ProductPanelNavigation,
   ProductPath,
   ProductPathInput,
   ProductRadio,
@@ -312,6 +313,7 @@ function SegmentedStates() {
 }
 
 function Gallery() {
+  const [detail, setDetail] = createSignal(false)
   const [route, setRoute] = createSignal(window.location.hash || '#controls')
   const [replacement, setReplacement] = createSignal('1.9')
   const [growing, setGrowing] = createSignal(false)
@@ -729,6 +731,15 @@ function Gallery() {
                     ]}
                   />
                 </div>
+              </Section>
+              <Section title="Panel navigation" components="ProductPanelNavigation">
+                <ProductPanel fill="quiet">
+                  <strong>Files</strong>
+                  <ProductPanelNavigation forward={detail()} detail={() =>
+                    <ProductButton onClick={() => setDetail(false)}>Back to files</ProductButton>}>
+                    <ProductButton onClick={() => setDetail(true)}>Open Trash</ProductButton>
+                  </ProductPanelNavigation>
+                </ProductPanel>
               </Section>
               <Section
                 title="Quiet pack rows"
