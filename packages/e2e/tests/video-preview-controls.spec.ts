@@ -28,7 +28,8 @@ async function install(
     requests.push(url)
     const kind = url.searchParams.get('rendition')
     const selector = url.searchParams.get('frame') ?? '0'
-    const frameIndex = selector.endsWith('s') ? Math.min(23, Math.floor(Number(selector.slice(0, -1)) * 24)) : Number(selector)
+    const base = selector.endsWith('s') ? Math.min(23, Math.floor(Number(selector.slice(0, -1)) * 24)) : Number(selector)
+    const frameIndex = Math.max(0, Math.min(23, base + Number(url.searchParams.get('offset') ?? 0)))
     if (kind !== null) await beforeRendition?.(url)
     if (kind !== null && (refusal === 'all' || (kind === 'frame' && refusal === 'frame'))) return route.fulfill({ status: 406, json: {
       available: false, reason: 'unavailable-rendition', error: `${kind} decoder unavailable`,
@@ -381,8 +382,9 @@ for (const appView of [false, true]) for (const unknown of [false, true]) test(`
     await expect(readout).toHaveText('frame 3 of about 1')
     await expect(readout).not.toContainText('unknown')
   }
-  expect(requests.map((url) => url.searchParams.get('frame')).filter((frame) => frame !== null && !frame.endsWith('s')))
-    .toEqual(unknown ? ['1'] : ['1', '2'])
+  expect(requests.filter((url) => url.searchParams.has('offset')).map((url) => [
+    url.searchParams.get('frame'), url.searchParams.get('offset'),
+  ])).toEqual(unknown ? [['0', '1']] : [['0', '1'], ['1', '1']])
   await expect(controls).not.toContainText('Frame stepping starts at 0 after playback or time seek.')
   if (appView) {
     const thumb = (await controls.locator('.product-slider-thumb').boundingBox())!
