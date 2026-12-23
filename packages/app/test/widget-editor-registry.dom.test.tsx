@@ -560,7 +560,7 @@ it("opens Storage for a missing target until the project output is writable, the
   }
 });
 
-it("selects the save name on opening and queues the atomically stored target only after commit succeeds", async () => {
+it("queues the atomically stored save target only after commit succeeds", async () => {
   const root = document.createElement("div");
   document.body.append(root);
   let saved: Json = { mount: "output", prefix: "before" };
@@ -598,8 +598,6 @@ it("selects the save name on opening and queues the atomically stored target onl
   try {
     const name = root.querySelector("input")!;
     const mount = root.querySelector("button")!;
-    await vi.waitFor(() => expect(document.activeElement).toBe(name));
-    expect([name.selectionStart, name.selectionEnd]).toEqual([0, 6]);
     await vi.waitFor(() => expect(mount.textContent).toContain("Outputs"));
     mount.focus();
     mount.dispatchEvent(

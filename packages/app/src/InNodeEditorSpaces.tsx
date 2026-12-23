@@ -554,10 +554,7 @@ export function SaveTargetSpace(props: {
       mountProblem={mountNote}
       {...(mountTone() === undefined ? {} : { tone: mountTone()! })}
       mountRef={(element) => { mountButton = element }}
-      prefixRef={(element) => {
-        prefixInput = element
-        if (!prefixBlocked()) queueMicrotask(() => { if (!prefixBlocked()) { element.focus(); element.select() } })
-      }}
+      prefixRef={(element) => { prefixInput = element }}
       {...(!prefixUnknown() && draft().prefixInvalid ? { prefixProblem: message('saveTargetWidget.invalid') } : {})} />
   </div>
 }
