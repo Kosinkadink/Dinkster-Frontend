@@ -469,7 +469,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
       const connection = previewConnection()
       return connection && assetView(connection, digest)?.transport
     },
-    fileFacts: (digest, ref) => previewFileFacts(props.app, activeTab(), digest, ref),
+    fileFacts: (digest, ref, mode) => previewFileFacts(props.app, activeTab(), digest, ref, mode),
     executionConnection: (ref) => props.app.executionConnection(ref),
     assetUrlForExecution: (ref, digest) => props.app.assetUrlForExecution(ref, digest),
     assetUrlForInput: (digest) => {
