@@ -3,11 +3,12 @@ import { createSignal } from 'solid-js'
 export type FrameTarget = { index: number } | { offset: number }
 
 /** Keep one destination, independently of the picture the player can currently show. */
-export function createFrameSteps(clamp: (index: number) => number, cancel: () => void, read: (base: number, offset: number) => void) {
+export function createFrameSteps(clamp: (index: number) => number, cancel: () => void, read: (base: number | `${number}s`, offset: number) => void) {
   const [target, setTarget] = createSignal<FrameTarget>()
   let timer: ReturnType<typeof setTimeout> | undefined
   let sample: number | undefined
   let confirmed: number | undefined
+  let confirmedTime: number | undefined
   let pendingOffset = 0
   let direction = 0, sampleAt = 0
   let lower = -Infinity, upper = Infinity
@@ -15,6 +16,7 @@ export function createFrameSteps(clamp: (index: number) => number, cancel: () =>
     clearTimeout(timer)
     sample = undefined
     confirmed = undefined
+    confirmedTime = undefined
     pendingOffset = 0
     direction = 0
     lower = -Infinity; upper = Infinity
@@ -22,10 +24,12 @@ export function createFrameSteps(clamp: (index: number) => number, cancel: () =>
   }
   const sampleLatest = (index: number) => {
     sample = index
-    read(confirmed ?? index, index - (confirmed ?? index))
+    if (confirmed === undefined && confirmedTime !== undefined) read(`${confirmedTime}s`, index)
+    else read(confirmed ?? index, index - (confirmed ?? index))
   }
   const nextSample = () => {
     const current = target()
+    if (confirmed === undefined && confirmedTime !== undefined && pendingOffset) return pendingOffset
     if (sample !== undefined && current && 'index' in current && current.index !== sample) return current.index
     return undefined
   }
@@ -77,8 +81,14 @@ export function createFrameSteps(clamp: (index: number) => number, cancel: () =>
     lower = -Infinity; upper = Infinity
     return offset
   }
-  const resolve = (base: number) => {
+  const resolve = (base: number | undefined, time?: number) => {
     confirmed = base
+    confirmedTime = time
+    if (base === undefined) {
+      sample = 0
+      if (target() || pendingOffset) setTarget({ offset: pendingOffset })
+      return undefined
+    }
     sample = base
     if (!target() && !pendingOffset) return base
     const index = clamp(Math.max(lower, Math.min(upper, base + pendingOffset)))

@@ -145,6 +145,7 @@ export interface VideoTransport {
   readonly picture: Accessor<VideoTransportPicture | undefined>
   readonly sampling: Accessor<VideoPlayableSource | undefined>
   readonly frame: Accessor<number>
+  readonly confirmedFrame: Accessor<number | undefined>
   readonly position: Accessor<number>
   /** Moving ruler in the editor's units, absent while paused. */
   readonly display: Accessor<number | undefined>
@@ -189,6 +190,7 @@ export function createVideoTransport(options: {
   const source = createMemo(options.source), playback = createMemo(options.playback)
   const [picture, setPicture] = createSignal<VideoTransportPicture>()
   const [frame, setFrame] = createSignal(0), [playing, setPlaying] = createSignal(false)
+  const [confirmedFrame, setConfirmedFrame] = createSignal<number>()
   const [position, setPosition] = createSignal(0)
   const [pending, setPending] = createSignal(false)
   const [stepping, setStepping] = createSignal<ReturnType<typeof createFrameSteps>>()
@@ -207,7 +209,7 @@ export function createVideoTransport(options: {
   let step = (_delta: number) => {}, seekTime = (_time: number) => {}, scrubTime = (_time: number) => {}
   let play: () => Promise<void> = async () => { throw new Error('No video source') }
   createEffect(on([source, playback], ([source, playback]) => {
-    setPicture(undefined); setReady(false); setPending(false); setError(undefined); setPlaying(false)
+    setPicture(undefined); setReady(false); setPending(false); setError(undefined); setPlaying(false); setConfirmedFrame(undefined)
     setRangeFrameCount(undefined)
     if (source === undefined) return
     const initialSelector = source.inspection?.canSelectFrame ? options.inspectAt?.() : undefined
@@ -230,15 +232,15 @@ export function createVideoTransport(options: {
     const clock = () => element.currentTime - offset()
     currentTime = clock
     const mapped = () => source.frames !== undefined && !playable && !local
-    let inspected: { index: number; time: number; image: HTMLImageElement } | undefined
+    let inspected: { index: number | undefined; time: number; image: HTMLImageElement } | undefined
     let inspectionRequest: AbortController | undefined, inspectionUrl: string | undefined
     let scrubRequest: `${number}s` | undefined, queuedScrub: `${number}s` | undefined
     let scrubTimer: ReturnType<typeof setTimeout> | undefined, scrubAt = 0, scrubbing = false
-    let timedRange: { start: number; last: number; end: number; firstIndex: number; lastIndex: number } | undefined
+    let timedRange: { start: number; last: number; end: number; firstIndex: number | undefined; lastIndex: number | undefined } | undefined
     let boundsKey = '', boundsReady: Promise<void> | undefined
     let rangeFailed = false
     let retryInspection: (() => void) | undefined
-    const frameTimes = new Map<number | `${number}s`, Promise<{ index: number; time: number }>>()
+    const frameTimes = new Map<string, Promise<{ index: number | undefined; time: number }>>()
     let loading = true, closed = false, initialized = false, revision = 0, request: number | undefined, fallback: string | undefined
     let boundaryTimer: ReturnType<typeof setTimeout> | undefined
     const clearBoundary = () => { clearTimeout(boundaryTimer); boundaryTimer = undefined }
@@ -264,7 +266,7 @@ export function createVideoTransport(options: {
     }
     watchVideoDisplay(() => playing() ? element : undefined, (time) => setDisplay(time === undefined ? undefined : project(time - offset())))
     const bounds = () => {
-      if (timedRange) return { start: timedRange.firstIndex, end: timedRange.lastIndex + 1 }
+      if (timedRange?.firstIndex !== undefined && timedRange.lastIndex !== undefined) return { start: timedRange.firstIndex, end: timedRange.lastIndex + 1 }
       const inspection = source.inspection
       const count = (inspection?.frameCountKind === 'exact' ? inspection.frameCount : undefined) ?? source.frames?.length
         ?? (inspection?.canSelectFrame ? Infinity : Number.isFinite(element.duration) ? Math.floor(element.duration * rate())
@@ -285,7 +287,7 @@ export function createVideoTransport(options: {
       : ((playable === undefined ? source.frames?.[at] ?? at : at) + 0.5) / rate()
     remember = () => {
       if (playback !== undefined) playback.current = { index: saved?.index ?? 0, position: position(),
-        ...(source.inspection?.canSelectFrame && inspected === undefined
+        ...(source.inspection?.canSelectFrame && inspected?.index === undefined
           ? loading && position() === saved?.position && saved.frame !== undefined ? { frame: saved.frame } : {}
           : { frame: frame() }),
         playing: wanted, level, preferences: { ...preferences } }
@@ -348,11 +350,11 @@ export function createVideoTransport(options: {
         if (pending.signal.aborted || closed || rangeFailed) return
         const result = await (opening ?? readFrame({ frame: selector, ...(delta ? { offset: delta } : {}), signal: pending.signal }))
         if (pending.signal.aborted || closed || scrubbing || queuedScrub !== undefined && steps.target()) return
-        if (queuedScrub === undefined && !scrubbing && result.available && result.frameIndex !== undefined) {
-          steps.resolve(result.frameIndex)
+        if (queuedScrub === undefined && !scrubbing && result.available && result.frameTime !== undefined) {
+          steps.resolve(result.frameIndex, result.frameTime)
         }
         if (pending.signal.aborted || closed) return
-        if (!result.available || result.mime !== 'image/png' || result.frameIndex === undefined || result.frameTime === undefined) {
+        if (!result.available || result.mime !== 'image/png' || result.frameTime === undefined) {
           throw new Error('Video frame timing unavailable')
         }
         url = URL.createObjectURL(new Blob([result.bytes], { type: result.mime }))
@@ -361,13 +363,22 @@ export function createVideoTransport(options: {
         await image.decode()
         if (pending.signal.aborted || closed || rangeFailed || scrubbing || (opening && error() !== undefined)) return
         inspected = { index: result.frameIndex, time: result.frameTime, image }
+        setConfirmedFrame(result.frameIndex)
         if (inspectionUrl) URL.revokeObjectURL(inspectionUrl)
         inspectionUrl = url; url = undefined
         retryInspection = undefined
         setError(undefined)
         setReady(!loading && !mapped())
         // Show completed samples without rolling the requested ruler backward.
-        if (queuedScrub === undefined && !scrubbing) seek(result.frameIndex)
+        if (queuedScrub === undefined && !scrubbing) {
+          if (result.frameIndex !== undefined) seek(result.frameIndex)
+          else {
+            setPosition(result.frameTime)
+            setAtFirst(result.frameTime <= (timedRange?.start ?? 0))
+            setAtLast(timedRange !== undefined && result.frameTime >= timedRange.last)
+            remember()
+          }
+        }
         paint()
         if (opening) { steps.reset(); await boundsReady }
       } catch (cause) {
@@ -392,7 +403,7 @@ export function createVideoTransport(options: {
       if (steps.target() || (inspectionRequest && timedRange && !loading)) { steps.move(delta); return }
       if (source.inspection?.canSelectFrame && inspected === undefined && !mapped()) {
         void inspect(`${Math.max(0, clock())}s`, delta)
-      } else if (source.inspection?.canSelectFrame) void inspect(frame(), delta)
+      } else if (source.inspection?.canSelectFrame) void inspect(inspected?.index ?? `${inspected?.time ?? position()}s`, delta)
       else void inspect(clamp(frame() + delta))
     }
     // The ruler stops one nominal frame before the cut. The last decoded timestamp
@@ -444,6 +455,7 @@ export function createVideoTransport(options: {
       else cancelInspection()
       scrubbing = true
       inspected = undefined
+      setConfirmedFrame(undefined)
       const { start: lower, last: upper } = nativeBounds()
       const at = Math.max(lower, Math.min(upper, rulerTime(value)))
       if (element.readyState >= 1) element.currentTime = offset() + at
@@ -494,35 +506,32 @@ export function createVideoTransport(options: {
           return
         }
       }
-      const frameTime = (selector: number | `${number}s`): Promise<{ index: number; time: number }> => {
-        let time = frameTimes.get(selector)
+      const frameTime = (selector: number | `${number}s`, offset = 0): Promise<{ index: number | undefined; time: number }> => {
+        const key = `${selector}:${offset}`
+        let time = frameTimes.get(key)
         if (!time) {
-          const request = selector === 0 && openingFrame ? openingFrame : readFrame({ frame: selector, signal: controller.signal })
+          const request = selector === 0 && !offset && openingFrame ? openingFrame : readFrame({ frame: selector, offset, signal: controller.signal })
           time = request.then((result) => {
-            if (!result.available || result.frameTime === undefined || result.frameIndex === undefined) throw new Error('Video range timing unavailable')
+            if (!result.available || result.frameTime === undefined) throw new Error('Video range timing unavailable')
             return { index: result.frameIndex, time: result.frameTime }
           }).catch((cause) => {
-            frameTimes.delete(selector)
+            frameTimes.delete(key)
             throw cause
           })
-          frameTimes.set(selector, time)
+          frameTimes.set(key, time)
         }
         return time
       }
       const upper = seconds ? end : duration
-      const decodedLast = count === undefined ? frameTime(`${Math.max(0, duration - 1e-6)}s`) : undefined
-      const first = seconds ? frameTime(`${start}s`).then((first) => first.time < start ? frameTime(first.index + 1) : first) : decodedLast
-        ? decodedLast.then((last) => frameTime(Math.min(start, last.index))) : frameTime(start)
-      const last = seconds ? frameTime(`${Math.max(start, upper - 1e-6)}s`) : decodedLast
-        ? decodedLast.then((last) => frameTime(Math.min(Math.max(start, end - 1), last.index))) : frameTime(Math.max(start, end - 1))
-      const finish = seconds || end === count ? Promise.resolve(upper) : decodedLast
-        ? decodedLast.then((last) => end > last.index ? duration : frameTime(end).then((frame) => frame.time))
-        : frameTime(end).then((frame) => frame.time)
+      const first = seconds ? frameTime(`${start}s`).then((first) => first.time < start ? frameTime(`${first.time}s`, 1) : first) : frameTime(start)
+      const last = seconds ? frameTime(`${Math.max(start, upper - 1e-6)}s`) : frameTime(Math.max(start, end - 1))
+      const finish = seconds || end === count ? Promise.resolve(upper)
+        : last.then((last) => frameTime(`${last.time}s`, 1).then((next) => next.time > last.time ? next.time : duration))
       boundsReady = Promise.all([first, last, finish]).then(([lower, last, upper]) => {
         if (closed || key !== boundsKey) return
-        if (lower.time >= upper || lower.index > last.index) throw new Error('Video range contains no frames')
+        if (lower.time >= upper || lower.time > last.time) throw new Error('Video range contains no frames')
         timedRange = { start: lower.time, last: last.time, end: upper, firstIndex: lower.index, lastIndex: last.index }
-        setRangeFrameCount(last.index - lower.index + 1)
+        setRangeFrameCount(last.index !== undefined && lower.index !== undefined ? last.index - lower.index + 1 : undefined)
         if (changed && rangeIntent === intent) void inspect(at === undefined ? `${position}s` : at)
       }).catch((cause) => {
         if (!closed && key === boundsKey) {
@@ -634,6 +643,7 @@ export function createVideoTransport(options: {
       if (inspected !== undefined) {
         element.currentTime = offset() + Math.max(timedRange?.start ?? 0, inspected.time)
         inspected = undefined
+        setConfirmedFrame(undefined)
         paint()
       }
       await start()
@@ -773,7 +783,7 @@ export function createVideoTransport(options: {
     })
   }))
   createEffect(on(() => options.range?.(), () => applyRange()))
-  return { picture, sampling, frame, position, display, playing, volume, muted, loop, ready, pending, target, rangeFrameCount, error,
+  return { picture, sampling, frame, confirmedFrame, position, display, playing, volume, muted, loop, ready, pending, target, rangeFrameCount, error,
     atFirst: () => stepping()?.atBoundary(-1) ?? atFirst(), atLast: () => stepping()?.atBoundary(1) ?? atLast(),
     play: () => video === undefined ? Promise.reject(new Error('No video source')) : play(),
     pause: () => { if (playing() && source()?.inspection?.canSelectFrame) seekTime(Math.max(0, currentTime())); else pause() },

@@ -887,7 +887,7 @@ it('holds the edited picture through a seek and applies rapid steps to the reque
   root.querySelector('[aria-label="Video position"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageUp', bubbles: true }))
   const next = root.querySelector<HTMLButtonElement>('[aria-label="Next frame"]')!
   next.click(); next.click()
-  expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toBe('0:00.2 / 0:02.0')
+  expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toBe('0:00.200000 / 0:02.0')
   expect(root.textContent).toContain('Stepping...')
   expect(shown()).toBe('blob:first')
   expect(root.querySelector('[role="status"]')?.textContent).toBe('Stepping...')
@@ -895,6 +895,34 @@ it('holds the edited picture through a seek and applies rapid steps to the reque
   await vi.waitFor(() => expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toBe('frame 9'))
   expect(shown()).toBe('blob:next')
   expect(root.querySelector('[role="status"]')).toBeNull()
+})
+
+it('continues from the confirmed engine time when a browser presentation callback rounds it', async () => {
+  let presented!: VideoFrameRequestCallback
+  vi.spyOn(HTMLVideoElement.prototype, 'requestVideoFrameCallback').mockImplementation(callback => { presented = callback; return 0 })
+  vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {})
+  vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:frame')
+  vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+  const times = [300 + 1 / 30, 300 + 2 / 30]
+  const request = vi.fn<VideoInspection['request']>().mockImplementation(async () => ({
+    available: true, bytes: new ArrayBuffer(1), mime: 'image/png', fingerprint: 'picture', kind: 'frame',
+    frameTime: times[request.mock.calls.length - 1]!,
+  }))
+  const { root } = mount({ index: 0, count: 1, duration: 1500, canSelectFrame: true, request,
+    select: async () => { throw new Error('No second video') } })
+  const player = root.querySelector('video')!
+  player.currentTime = 300
+  player.dispatchEvent(new Event('loadedmetadata'))
+  presented(0, { mediaTime: 300 } as VideoFrameCallbackMetadata)
+  const next = root.querySelector<HTMLButtonElement>('[aria-label="Next frame"]')!
+  next.click()
+  await vi.waitFor(() => expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toBe('5:00.033333 / 25:00'))
+  presented(0, { mediaTime: 300.033333 } as VideoFrameCallbackMetadata)
+  next.click()
+  await vi.waitFor(() => expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toBe('5:00.066667 / 25:00'))
+  expect(request.mock.calls.map(([, options]) => [options.frame, options.offset])).toEqual([
+    ['300s', 1], [`${times[0]}s`, 1],
+  ])
 })
 
 it.each([[false, false], [true, false], [false, true]])('seeks outside the buffer only with native ranges (pause: %s, native: %s)', async (pause, nativeSeek) => {
@@ -1200,11 +1228,11 @@ it('advances a held target past a blocked read, clamps and reverses without fetc
   try {
     button('Next frame').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }))
     await vi.advanceTimersByTimeAsync(0)
-    expect(timing()).toBe('0:00.0 / 0:02.0')
+    expect(timing()).toBe('0:00.000000 / 0:02.0')
     expect(root.textContent).toContain('Stepping...')
     await vi.advanceTimersByTimeAsync(640)
     document.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0 }))
-    expect(timing()).toBe('0:00.0 / 0:02.0')
+    expect(timing()).toBe('0:00.000000 / 0:02.0')
     expect(request).toHaveBeenCalledOnce()
     expect(request.mock.calls[0]![1].signal?.aborted).toBe(false)
     button('Previous frame').click()

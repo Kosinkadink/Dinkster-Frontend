@@ -1,7 +1,7 @@
 import { For, Show, createEffect, createMemo, createSignal, on, onCleanup } from 'solid-js'
 import { containRect, type NodePreview } from '@dinkster/canvas'
 import { fetchMediaBlob } from '@dinkster/client'
-import { CanvasItemStrip, formatMediaClock, ProductFieldError, ProductIconButton, ProductImage, ProductNotice } from '@dinkster/ui'
+import { CanvasItemStrip, formatMediaClock, formatMediaTimestamp, ProductFieldError, ProductIconButton, ProductImage, ProductNotice } from '@dinkster/ui'
 import ChevronLeft from 'lucide-solid/icons/chevron-left'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
 import { ProductSlider } from '@dinkster/ui'
@@ -157,6 +157,7 @@ export function VideoPreview(props: {
     const frame = steppedFrame()
     if (frame !== undefined && frame >= lastFrame()) return true
     if (indexedFrame() !== undefined) return false
+    if (inspection()?.canSelectFrame) return total() > 0 && position() >= total()
     const fps = inspection()?.fps
     return total() > 0 && position() + (fps ? 1 / fps : 0) >= total() - 1e-6
   }
@@ -279,7 +280,8 @@ export function VideoPreview(props: {
   const trackPresentation = (): void => {
     if (!video?.requestVideoFrameCallback) return
     presentationRequest = video.requestVideoFrameCallback((_now, metadata) => {
-      presentedTime = metadata.mediaTime
+      // The still owns its exact engine PTS; browser seeks round to microseconds.
+      if (!inspecting()) presentedTime = metadata.mediaTime
       if (!video?.seeking && Math.abs(metadata.mediaTime - position()) <= 1 / (inspection()?.fps ?? 25)) setRetainedPicture(undefined)
       trackPresentation()
     })
@@ -606,10 +608,10 @@ export function VideoPreview(props: {
     try {
       const result = await source.request('frame', { frame: selector, ...(offset ? { offset } : {}), signal: controller.signal })
       if (obsolete()) return
-      if (steps.target() && result.available && result.frameIndex !== undefined) {
-        steps.resolve(result.frameIndex)
+      if (steps.target() && result.available && result.frameTime !== undefined) {
+        steps.resolve(result.frameIndex, result.frameTime)
       }
-      if (!result.available || result.mime !== 'image/png' || result.frameIndex === undefined || result.frameTime === undefined) {
+      if (!result.available || result.mime !== 'image/png' || result.frameTime === undefined) {
         if (!queuedScrub && steps.nextSample() === undefined) setError('frame')
         return
       }
@@ -621,7 +623,8 @@ export function VideoPreview(props: {
         setShownFrame(result.frameIndex)
         const time = Math.max(0, result.frameTime)
         presentedTime = time
-        if (!edited() || typeof selector === 'number') setPosition(time)
+        // A buffering playback seek retains its destination until native decode settles.
+        if (!buffering() || !edited() || typeof selector === 'number') setPosition(time)
         if (video && !edited()) video.currentTime = time
       }
       if (edited()) settle()
@@ -910,7 +913,7 @@ export function VideoPreview(props: {
             onError={failPlayback} />
         <Show when={retainedPicture()}>{(picture) => <ProductImage place="viewer" src={undefined} image={picture().image}
           sourceBox={picture().sourceBox} alt={props.ariaLabel ?? message('videoPreview.preview')} />}</Show>
-        <Show when={frame()}>{(url) => <span class="video-preview-frame"><ProductImage place="viewer" loading="eager" draggable src={url()} alt={message('videoPreview.frameImage', { frame: indexedFrame() ?? 0 })}
+        <Show when={frame()}>{(url) => <span class="video-preview-frame"><ProductImage place="viewer" loading="eager" draggable src={url()} alt={indexedFrame() === undefined ? message('videoPreview.preview') : message('videoPreview.frameImage', { frame: indexedFrame()! })}
           onLoad={(event) => { frameImage = event.currentTarget; setRetainedPicture(undefined) }} onError={() => { releaseFrame(); setError('frame') }} /></span>}</Show>
         <Show when={!steps.target() && (buffering() || framePending())}><span class="video-preview-buffering" role="status">{message('videoPreview.loading')}</span></Show>
         <Show when={hovering() && thumbs()}>{(url) => <div class="video-preview-thumbs"><ProductImage place="viewer" loading="eager" draggable src={url()} alt={message('videoPreview.thumbnails', { count: inspection()?.thumbnailCount ?? 0 })} onError={releaseThumbs} /><Show when={thumbColor()}>{(label) => <span>{message('videoPreview.thumbnailColor', { transform: label() })}</span>}</Show></div>}</Show>
@@ -919,7 +922,7 @@ export function VideoPreview(props: {
         <ProductSlider ariaLabel={message('videoPreview.position')} min={0} max={total()} step={0.01} repeatBoundaryInput
           value={local.display() ?? display() ?? position()} disabled={busy() || total() <= 0} onInput={(value) => seek(`${value}s`)} />
         <VideoControls playing={playing()} disabled={!canPlay() || busy()} target={steps.target()}
-          time={inspecting() && shownFrame() !== undefined ? frameReadout(shownFrame()!) : `${formatMediaClock(position(), total())} / ${formatMediaClock(total(), total())}`}
+          time={inspecting() && shownFrame() !== undefined ? frameReadout(shownFrame()!) : `${inspecting() ? formatMediaTimestamp(position()) : formatMediaClock(position(), total())} / ${formatMediaClock(total(), total())}`}
           onPlayPause={() => {
             if (playback?.intent) playback.intent.paused = playing()
             if (playing()) pause(); else void play()

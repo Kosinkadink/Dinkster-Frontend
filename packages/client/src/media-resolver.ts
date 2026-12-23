@@ -363,7 +363,7 @@ export type VideoFrameRenditionOutcome =
       readonly mime: 'image/png'
       readonly kind: 'frame'
       readonly fingerprint: string
-      readonly frameIndex: number
+      readonly frameIndex?: number
       readonly frameTime: number
     }
   | {
@@ -403,12 +403,9 @@ export async function fetchVideoFrameRendition(
   const time = response.headers.get('X-Dinkster-Frame-Time')
   if (
     response.headers.get('Content-Type')?.split(';')[0] !== 'image/png' ||
-    index === null ||
     time === null ||
-    index.trim() === '' ||
     time.trim() === '' ||
-    !Number.isSafeInteger(Number(index)) ||
-    Number(index) < 0 ||
+    (index !== null && (index.trim() === '' || !Number.isSafeInteger(Number(index)) || Number(index) < 0)) ||
     !Number.isFinite(Number(time)) ||
     Number(time) < 0
   ) {
@@ -425,7 +422,7 @@ export async function fetchVideoFrameRendition(
     mime: 'image/png',
     kind: 'frame',
     fingerprint: response.headers.get('ETag') ?? '',
-    frameIndex: Number(index),
+    ...(index === null ? {} : { frameIndex: Number(index) }),
     frameTime: Number(time),
   }
 }
