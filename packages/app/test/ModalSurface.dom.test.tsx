@@ -1783,7 +1783,7 @@ describe('ASSET widget modal integration', () => {
     const unmount = render(() => <WidgetEditor app={prepareAssetEditorApp(app, ed)} ed={ed} viewport={() => ({ x: 0, y: 0, scale: 1 })} onClose={close} />, root)
     await new Promise<void>((resolve) => queueMicrotask(resolve))
     const input = root.querySelector<HTMLInputElement>('input[type="file"]')!
-    expect(input.accept).toBe('video/*')
+    expect(input.accept).toBe('video/*,.ts,.mts,.m2ts')
 
     const image = new File(['image'], 'wrong.png', { type: 'image/png' })
     Object.defineProperty(input, 'files', { configurable: true, value: [image] })
