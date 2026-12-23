@@ -150,7 +150,9 @@ export async function readImageCompareInput(app: AppState, tab: Tab, at: EditorI
     if (!current()) return []
     const frame = { channel: at.inputId, timestamp: 0, payload: {} }
     if (peek.available && peek.descriptor.typeId === 'AUDIO') {
-      return [{ ...frame, audio: audioPreview(values, query, peek.descriptor, peek.renditions) }]
+      // Compare draws both tracks from decoded samples. Don't wait for separate waveform images.
+      const windows = peek.renditions.filter((entry) => entry.kind === 'window')
+      return [{ ...frame, audio: audioPreview(values, query, peek.descriptor, windows) }]
     }
     if (peek.available && peek.descriptor.typeId === 'VIDEO') {
       const inspection = editorVideoInspection(source, peek)
