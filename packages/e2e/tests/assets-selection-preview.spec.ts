@@ -285,6 +285,26 @@ test('GIFs play bounded motion only on demand and report the original resolution
   await expect(summary.locator('canvas')).toBeVisible()
   await expect(summary.locator('video, .video-preview-controls')).toHaveCount(0)
   await expect(summary.locator('.asset-selection-quiet-facts')).toContainText('480 x 270')
+  const checkStill = async (selector: string, capture: string) => {
+    const well = page.locator(selector)
+    const still = well.locator('canvas')
+    await expect(still).toBeVisible()
+    const bounds = (await well.boundingBox())!
+    const picture = (await still.boundingBox())!
+    await page.screenshot({ path: testInfo.outputPath(`still-${capture}.png`), animations: 'disabled' })
+    expect(picture.x + picture.width / 2).toBeCloseTo(bounds.x + bounds.width / 2, 0)
+    expect(picture.y + picture.height / 2).toBeCloseTo(bounds.y + bounds.height / 2, 0)
+    expect(picture.width).toBeGreaterThan(bounds.width / 2)
+    await expect(still).toHaveCSS('object-fit', 'contain')
+  }
+  await checkStill('.asset-selection-media .asset-video-preview', 'sidebar')
+  await more.click()
+  await page.getByRole('menuitem', { name: 'Open', exact: true }).click()
+  await checkStill('[data-testid="output-viewer"] .viewer-stage', 'modal')
+  await viewer.getByRole('button', { name: 'More', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Open as tab' }).click()
+  await expect(page.locator('.viewer-name')).toHaveText('still.gif')
+  await checkStill('.viewer-stage', 'tab')
   expect(reads.filter(path => !/\/(thumbnail|metadata|video|locations)$/.test(path))).toEqual([])
   expect(reads.some(path => path.includes('3'.repeat(64)) && path.endsWith('/video'))).toBe(false)
 })
