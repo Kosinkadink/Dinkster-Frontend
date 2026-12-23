@@ -231,7 +231,13 @@ function AssetEntrySelectionContent(props: {
     let audioUrl: string | undefined
     void (async () => {
       if (selected.kind === 'video') {
-        const preview = await originalVideoPreview(selected.asset.url, selected.mime, facts?.videoPreview(selected.digest), selected.asset.transport, signal)
+        const originalFacts = facts?.videoPreview(selected.digest)
+        void originalFacts?.then((known) => {
+          if (!signal.aborted && selected.asset.current() && known?.width !== undefined && known.height !== undefined) {
+            setDimensions({ width: known.width, height: known.height })
+          }
+        }, () => { /* Optional facts leave the original resolution unknown. */ })
+        const preview = await originalVideoPreview(selected.asset.url, selected.mime, originalFacts, selected.asset.transport, signal)
         if (signal.aborted || !selected.asset.current()) { preview.image?.close(); return }
         picture = preview.image
         setVideo(preview)
@@ -243,7 +249,7 @@ function AssetEntrySelectionContent(props: {
         setAudio(audioUrl)
       }
     })().catch(() => { if (!signal.aborted && selected.asset.current()) setPreviewFailed(true) })
-    const revoke = () => { setVideo(undefined); setAudio(undefined); picture?.close(); if (audioUrl) URL.revokeObjectURL(audioUrl) }
+    const revoke = () => { setVideo(undefined); setAudio(undefined); setDimensions(undefined); picture?.close(); if (audioUrl) URL.revokeObjectURL(audioUrl) }
     selected.asset.signal.addEventListener('abort', revoke, { once: true })
     onCleanup(() => { selected.asset.signal.removeEventListener('abort', revoke); request.abort(); picture?.close(); if (audioUrl) URL.revokeObjectURL(audioUrl) })
   })
@@ -301,7 +307,7 @@ function AssetEntrySelectionContent(props: {
           <Show when={video()} keyed fallback={<Show when={previewFailed()} fallback={<ProductLoading label={message('preview.loading.video')} />}>
             <div role="status">{message('preview.unavailable.video')}</div>
           </Show>}>
-            {(preview) => <VideoPreview media={preview} autoplay={false} onDimensions={setDimensions} />}
+            {(preview) => <VideoPreview media={preview} autoplay={false} />}
           </Show>
         </div>
       </Show>
