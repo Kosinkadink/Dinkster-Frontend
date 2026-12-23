@@ -64,7 +64,8 @@ for (const locale of ['en', 'zh'] as const) test(`Storage uses folder codes, nev
       locations: [{ ...location, enabled: true, active: true, mounts: ['model-grant'], ...(rootFailed ? { readError: 'ENOTDIR private root diagnostic', readErrorCode: 'permission-denied' } : {}) }],
       revision: 'one', project: 'default', changesAllowed: true, restartRequired: false, pendingRemovals: [] } })
     : route.fulfill({ status: 400, json: { error: 'invalid-request', folderErrorCode: 'permission-denied', message: 'ENOTDIR private model diagnostic' } }))
-  await page.route('**/api/models/inspect*', (route) => route.fulfill({ json: { path: '/new-models', knownKinds: [], children: { status: 'available', entries: [] } } }))
+  await page.route('**/api/models/inspect*', (route) => route.fulfill({ json: { path: '/new-models', knownKinds: ['model/checkpoint'],
+    children: { status: 'available', entries: [{ name: 'checkpoints', kinds: ['model/checkpoint'], state: 'available' }] } } }))
   await page.route('**/api/mounts/*/retry', (route) => {
     const id = route.request().url().split('/').at(-2)!
     mounts = mounts.map((row) => row.id === id ? { id: row.id, mode: row.mode, state: 'ready' } : row)
@@ -128,6 +129,7 @@ for (const locale of ['en', 'zh'] as const) test(`Storage uses folder codes, nev
   await panel.getByRole('button', { name: text['storagePanel.add'], exact: true }).click()
   await page.getByRole('menuitem', { name: text['storagePanel.addModelFolder'], exact: true }).click()
   await panel.getByRole('textbox', { name: text['storagePanel.mountFolder'], exact: true }).fill('/new-models')
+  await expect(panel).toContainText(text['storagePanel.foundInside'].replace('{names}', 'checkpoints'))
   await panel.getByRole('button', { name: text['storagePanel.addFolder'], exact: true }).click()
   await expect(panel.getByRole('alert')).toContainText(denied)
   await panel.screenshot({ path: testInfo.outputPath(`folder-model-${locale}.png`) })
