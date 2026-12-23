@@ -862,6 +862,10 @@ export async function originalVideoPreview(url: string, mime: string, facts: Par
     if (frame?.available) image = await createImageBitmap(new Blob([frame.bytes], { type: frame.mime })).catch(() => undefined)
   }
   if (signal.aborted) { image?.close(); signal.throwIfAborted() }
+  if (mime === 'image/gif' && facts?.frames === 1) return {
+    kind: 'image', mime: 'image/png', src: assetRenditionUrl(url, 'thumbnail'),
+    ...(image && { image, width: facts.width ?? image.width, height: facts.height ?? image.height }),
+  }
   const playback = mime === 'image/gif' ? { src: assetRenditionUrl(url, 'video'), mime: 'video/mp4' } : { src: url, mime }
   return { kind: 'video', ...playback, videoSource, videoInspection,
     ...(image && { image, width: facts?.width ?? image.width, height: facts?.height ?? image.height }) }
