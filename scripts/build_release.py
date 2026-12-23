@@ -14,7 +14,7 @@ import zipfile
 from pathlib import Path
 
 
-def release_version(root: Path, tag: str | None, dev: bool) -> str:
+def release_version(root: Path, tag: str | None, dev: bool, *, revision: int | None = None) -> str:
     version = json.loads((root / "package.json").read_text(encoding="utf-8"))["version"]
     if (
         not isinstance(version, str)
@@ -22,7 +22,7 @@ def release_version(root: Path, tag: str | None, dev: bool) -> str:
     ):
         raise ValueError("frontend release version must be X.Y.Z")
     if dev:
-        revision = int(
+        revision = revision or int(
             subprocess.check_output(
                 ["git", "rev-list", "--count", "HEAD"], cwd=root, text=True
             ).strip()
@@ -41,8 +41,9 @@ def build(
     tag: str | None = None,
     dev: bool = False,
     site: Path | None = None,
+    revision: int | None = None,
 ) -> Path:
-    version = release_version(root, tag, dev)
+    version = release_version(root, tag, dev, revision=revision)
     api = json.loads((root / "frontend-release.json").read_text(encoding="utf-8"))[
         "engineApi"
     ]
