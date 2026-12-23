@@ -1,10 +1,11 @@
 name: Attest private workflow runtime
 on:
   push:
-    branches: [dev-distribution]
+    branches: [feature/node-declaration, main]
     paths:
       - .github/workflows/stage-runtime.yml
       - .nvmrc
+      - scripts/build_workflow.py
       - scripts/workflow-runtime.cjs
       - scripts/build_workflow_parts.py
 permissions:

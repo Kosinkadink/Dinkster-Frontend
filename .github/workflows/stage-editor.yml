@@ -1,7 +1,7 @@
 name: Attest development editor and compiler
 on:
   push:
-    branches: [dev-transition, main]
+    branches: [main]
     tags: ['node-declaration-preview-*']
 permissions:
   contents: read
@@ -29,10 +29,12 @@ jobs:
           PYTHONPATH=scripts python - <<'PY'
           import os, build_release, build_workflow_parts
           from pathlib import Path
-          revision = int(os.environ['GITHUB_RUN_ID'])
+          version = build_release.release_version(Path.cwd(), None, True)
+          if os.environ['GITHUB_REF_TYPE'] == 'tag' and os.environ['GITHUB_REF_NAME'] != 'node-declaration-preview-' + version:
+              raise ValueError('Preview tag differs from landed source version')
           build_release.build(Path.cwd(), Path('packages/app/dist'), Path('dist'),
-                              dev=True, site=Path('packages/site/dist'), revision=revision)
-          build_workflow_parts.build(Path('dist'), False, True, revision=revision)
+                              dev=True, site=Path('packages/site/dist'))
+          build_workflow_parts.build(Path('dist'), False, True)
           PY
       - uses: actions/upload-artifact@v4
         with:
