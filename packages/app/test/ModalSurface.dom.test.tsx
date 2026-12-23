@@ -1624,7 +1624,7 @@ describe('ASSET widget modal integration', () => {
     const position = root.querySelector<HTMLElement>('[role="slider"][aria-label="Video position"]')!
     position.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageUp', bubbles: true }))
     expect(video.currentTime).toBeCloseTo(0.1)
-    root.querySelector<HTMLButtonElement>('[aria-label="Play video"]')!.click()
+    expect(play).toHaveBeenCalledOnce()
     await vi.waitFor(() => expect(root.querySelector('[aria-label="Pause video"]')).not.toBeNull())
     expect(root.querySelector('video')).toBe(video)
     expect(video.currentTime).toBeCloseTo(0.1)
