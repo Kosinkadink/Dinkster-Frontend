@@ -134,7 +134,7 @@ export function VideoPreview(props: {
   const steps = createFrameSteps((index) => Math.max(0, Math.min(index, lastFrame())), () => {
     frameRequest?.abort()
     frameRequest = undefined
-  }, (index) => void requestFrame(inspection()!, index))
+  }, (base, offset) => void requestFrame(inspection()!, base, offset))
   const approximateCount = () => !['exact', 'header', 'decoded'].includes(inspection()?.frameCountKind ?? '')
   // While stepping the time reads as the frame, counted from one: "frame 13 of 48".
   const frameReadout = (frame: number) => {
@@ -588,9 +588,9 @@ export function VideoPreview(props: {
         scrubQuietTimer = undefined
         if (queuedScrub) void requestFrame(queuedScrub.source, queuedScrub.selector)
       }, 110)
-    } else void requestFrame(source, selector)
+    } else void requestFrame(source, selector, delta)
   }
-  const requestFrame = async (source: VideoInspection, selector: number | `${number}s`): Promise<void> => {
+  const requestFrame = async (source: VideoInspection, selector: number | `${number}s`, offset = 0): Promise<void> => {
     queuedScrub = undefined
     clearTimeout(scrubTimer)
     scrubTimer = undefined
@@ -600,17 +600,14 @@ export function VideoPreview(props: {
     const controller = new AbortController()
     frameRequest = controller
     frameSelector = selector
+    offset = steps.dispatched(typeof selector === 'number' ? offset : undefined)
     // Relative steps belong to the queued timestamp, not to an earlier sample.
     const obsolete = () => controller.signal.aborted || frameRequest !== controller || (queuedScrub !== undefined && steps.target() !== undefined)
     try {
-      let result = await source.request('frame', { frame: selector, signal: controller.signal })
+      const result = await source.request('frame', { frame: selector, ...(offset ? { offset } : {}), signal: controller.signal })
       if (obsolete()) return
       if (steps.target() && result.available && result.frameIndex !== undefined) {
-        selector = steps.resolve(result.frameIndex)
-        if (selector !== result.frameIndex) {
-          result = await source.request('frame', { frame: selector, signal: controller.signal })
-          if (obsolete()) return
-        }
+        steps.resolve(result.frameIndex)
       }
       if (!result.available || result.mime !== 'image/png' || result.frameIndex === undefined || result.frameTime === undefined) {
         if (!queuedScrub && steps.nextSample() === undefined) setError('frame')
@@ -668,11 +665,10 @@ export function VideoPreview(props: {
       const time = presentedTime ?? video?.currentTime ?? position()
       if (delta < 0 ? time <= 0 : total() > 0 && time >= total()) return
       pause(true)
-      if (time === 0 && onDemand()) seek(Math.min(1, lastFrame()))
-      else seek(`${time}s`, delta)
+      seek(`${time}s`, delta)
     } else {
       const index = Math.max(0, Math.min(current + delta, lastFrame()))
-      if (index !== current) { pause(true); seek(index) }
+      if (index !== current) { pause(true); seek(current, delta) }
     }
   }
   createEffect(() => { if (total() > 0) props.onDuration?.(total()) })
@@ -916,7 +912,7 @@ export function VideoPreview(props: {
           sourceBox={picture().sourceBox} alt={props.ariaLabel ?? message('videoPreview.preview')} />}</Show>
         <Show when={frame()}>{(url) => <span class="video-preview-frame"><ProductImage place="viewer" loading="eager" draggable src={url()} alt={message('videoPreview.frameImage', { frame: indexedFrame() ?? 0 })}
           onLoad={(event) => { frameImage = event.currentTarget; setRetainedPicture(undefined) }} onError={() => { releaseFrame(); setError('frame') }} /></span>}</Show>
-        <Show when={buffering() || framePending()}><span class="video-preview-buffering" role="status">{message('videoPreview.loading')}</span></Show>
+        <Show when={!steps.target() && (buffering() || framePending())}><span class="video-preview-buffering" role="status">{message('videoPreview.loading')}</span></Show>
         <Show when={hovering() && thumbs()}>{(url) => <div class="video-preview-thumbs"><ProductImage place="viewer" loading="eager" draggable src={url()} alt={message('videoPreview.thumbnails', { count: inspection()?.thumbnailCount ?? 0 })} onError={releaseThumbs} /><Show when={thumbColor()}>{(label) => <span>{message('videoPreview.thumbnailColor', { transform: label() })}</span>}</Show></div>}</Show>
       </div>
       <div class="video-preview-controls">

@@ -4031,6 +4031,7 @@
   "videoPreview.nextVideo": "下一个视频",
   "videoPreview.video": "视频 {index}",
   "videoPreview.loading": "正在加载视频...",
+  "videoPreview.stepping": "正在逐帧...",
   "typeProblem.group.value": "{count, plural, other {# 个值组成的一组}}",
   "typeProblem.group.name": "{count, plural, other {# 个值组成的组}}",
   "typeProblem.group.plural": "{count, plural, other {每组 # 个值的多个组}}",

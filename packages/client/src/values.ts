@@ -54,6 +54,8 @@ export interface RenditionOptions {
   readonly rendererVersion?: string
   /** A zero-based frame index, or a timestamp such as "1.25s". */
   readonly frame?: number | `${number}s`
+  /** Relative decoded pictures, clamped after resolving the explicit frame base. */
+  readonly offset?: number
   readonly thumbs?: number
   readonly waveform?: { readonly width: number; readonly height: number }
   readonly window?: { readonly start: number; readonly duration: number }
@@ -354,6 +356,7 @@ const RENDITION_CACHE_BYTES = 64 * 1024 * 1024
 interface NormalizedRenditionOptions {
   readonly batch?: string
   readonly frame?: string
+  readonly offset?: string
   readonly thumbs?: string
   readonly waveform?: string
   readonly window?: string
@@ -430,6 +433,14 @@ export class DinksterValuesClient {
       frame = `${seconds}s`
     }
 
+    let offset: string | undefined
+    if (options.offset !== undefined) {
+      if (frame === undefined || !Number.isInteger(options.offset) || options.offset < -(2 ** 31) || options.offset >= 2 ** 31) {
+        return localRefusal('invalid-rendition', 'offset requires a frame and a signed 32-bit integer')
+      }
+      if (options.offset !== 0) offset = String(options.offset)
+    }
+
     let thumbs: string | undefined
     if (options.thumbs !== undefined) {
       if (!Number.isSafeInteger(options.thumbs) || options.thumbs <= 0) {
@@ -459,6 +470,7 @@ export class DinksterValuesClient {
     return {
       ...(batch !== undefined ? { batch } : {}),
       ...(frame !== undefined ? { frame } : {}),
+      ...(offset !== undefined ? { offset } : {}),
       ...(thumbs !== undefined ? { thumbs } : {}),
       ...(waveform !== undefined ? { waveform } : {}),
       ...(window !== undefined ? { window } : {}),
@@ -476,6 +488,7 @@ export class DinksterValuesClient {
     if (rendition !== undefined) params.set('rendition', rendition)
     if (options.batch !== undefined) params.set('batch', options.batch)
     if (options.frame !== undefined) params.set('frame', options.frame)
+    if (options.offset !== undefined) params.set('offset', options.offset)
     if (options.thumbs !== undefined) params.set('thumbs', options.thumbs)
     if (options.waveform !== undefined) params.set('waveform', options.waveform)
     if (options.window !== undefined) params.set('window', options.window)

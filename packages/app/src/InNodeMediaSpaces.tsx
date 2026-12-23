@@ -71,7 +71,7 @@ function EditorVideoControls(props: { transport: VideoTransport; timingKnown: bo
     <Show when={props.scrub}><ProductSlider ariaLabel={message('videoPreview.position')} min={0} max={props.duration}
       step={0.01} value={video.display() ?? video.position()} disabled={!available()} onInput={video.scrubTime} onCommit={video.seekTime} /></Show>
     <VideoControls playing={video.playing()} disabled={!available()} target={video.target()}
-      time={video.pending() ? <span role="status">{message('videoPreview.loading')}</span>
+      time={video.pending() && !video.target() ? <span role="status">{message('videoPreview.loading')}</span>
         : `${formatMediaClock(video.position(), props.duration)} / ${formatMediaClock(props.duration, props.duration)}`}
       onPlayPause={() => { if (video.playing()) video.pause(); else void video.play().catch(() => {}) }}
       step={{ timingKnown: props.timingKnown, previousDisabled: !available() || video.atFirst(),

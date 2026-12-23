@@ -305,7 +305,7 @@ it.each(['Pause video', 'native step', 'indexed step'])('keeps each clip time, p
     fps: 4, duration: 40, frameCount: 160, frameCountKind: 'exact', index: 0, count: 1,
     canSelectFrame: action === 'indexed step',
     request: async (_kind, options) => {
-      const index = typeof options?.frame === 'number' ? options.frame : 5
+      const index = (typeof options?.frame === 'number' ? options.frame : 5) + (options.offset ?? 0)
       return { available: true, bytes: new ArrayBuffer(1), mime: 'image/png', fingerprint: 'frame', kind: 'frame',
         frameIndex: index, frameTime: index / 4 }
     },
@@ -527,11 +527,13 @@ it('steps saved files with decoded positions instead of their average frame rate
   const inspection = fileVideoInspection({ fps: 25, frames: 5, duration: 0.96 }, {
     url: assetRenditionUrl(source.url, 'video', { edits: '[]' }),
     fetch: async (url, options) => {
-      const selector = new URL(url, 'http://engine').searchParams.get('frame')!
-      selectors.push(selector)
+      const params = new URL(url, 'http://engine').searchParams
+      const selector = params.get('frame')!
+      const base = selector.endsWith('s') ? times.filter((time) => time <= Number(selector.slice(0, -1))).length - 1 : Number(selector)
+      const index = Math.max(0, Math.min(times.length - 1, base + Number(params.get('offset') ?? 0)))
+      selectors.push(params.has('offset') ? String(index) : selector)
       if (selector === delayedTime) { timeSignal = options?.signal; await timeResponse }
       else if (selector.endsWith('s')) await otherTimeResponse
-      const index = selector.endsWith('s') ? times.filter((time) => time <= Number(selector.slice(0, -1))).length - 1 : Number(selector)
       if (index === 4) await lastFrame
       return new Response(new Uint8Array([index]), { headers: {
         'Content-Type': 'image/png', 'X-Dinkster-Frame-Index': String(index), 'X-Dinkster-Frame-Time': String(times[index]),
@@ -872,7 +874,7 @@ it('holds the edited picture through a seek and applies rapid steps to the reque
     available: true, bytes: new ArrayBuffer(1), mime: 'image/png', fingerprint: 'picture', kind: 'frame', frameIndex, frameTime: frameIndex / 30,
   })
   const request = vi.fn<VideoInspection['request']>().mockResolvedValueOnce(picture(0)).mockReturnValueOnce(seek.promise)
-    .mockImplementation(async (_, { frame = 0 }) => picture(typeof frame === 'number' ? frame : Math.floor(Number.parseFloat(frame) * 30)))
+    .mockImplementation(async (_, { frame = 0, offset = 0 }) => picture((typeof frame === 'number' ? frame : Math.floor(Number.parseFloat(frame) * 30)) + offset))
   const inspection = { index: 0, count: 1, duration: 2, canSelectFrame: true, request,
     select: async () => { throw new Error('No second video') } }
   const { root, setMedia } = mount(inspection)
@@ -885,9 +887,10 @@ it('holds the edited picture through a seek and applies rapid steps to the reque
   root.querySelector('[aria-label="Video position"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageUp', bubbles: true }))
   const next = root.querySelector<HTMLButtonElement>('[aria-label="Next frame"]')!
   next.click(); next.click()
-  expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toBe('frame +2...')
+  expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toBe('0:00.2 / 0:02.0')
+  expect(root.textContent).toContain('Stepping...')
   expect(shown()).toBe('blob:first')
-  expect(root.querySelector('[role="status"]')?.textContent).toBe('Loading video...')
+  expect(root.querySelector('[role="status"]')?.textContent).toBe('Stepping...')
   seek.resolve(picture(3))
   await vi.waitFor(() => expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toBe('frame 9'))
   expect(shown()).toBe('blob:next')
@@ -1183,7 +1186,7 @@ it('advances a held target past a blocked read, clamps and reverses without fetc
   vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {})
   const slow = deferred<void>()
   const request = vi.fn<VideoInspection['request']>(async (_kind, options) => {
-    const index = typeof options.frame === 'number' ? options.frame : 0
+    const index = Math.max(0, Math.min(4, (typeof options.frame === 'number' ? options.frame : 0) + (options.offset ?? 0)))
     if (index === 1) await slow.promise
     return { available: true, bytes: new ArrayBuffer(1), mime: 'image/png', fingerprint: 'frame', kind: 'frame', frameIndex: index, frameTime: index / 24 }
   })
@@ -1197,20 +1200,18 @@ it('advances a held target past a blocked read, clamps and reverses without fetc
   try {
     button('Next frame').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }))
     await vi.advanceTimersByTimeAsync(0)
-    expect(timing()).toBe('frame 2...')
+    expect(timing()).toBe('0:00.0 / 0:02.0')
+    expect(root.textContent).toContain('Stepping...')
     await vi.advanceTimersByTimeAsync(640)
     document.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0 }))
-    expect(timing()).toBe('frame 5...')
-    expect(button('Next frame').disabled).toBe(true)
-    expect(request.mock.calls[1]![1].signal?.aborted).toBe(true)
+    expect(timing()).toBe('0:00.0 / 0:02.0')
+    expect(request).toHaveBeenCalledOnce()
+    expect(request.mock.calls[0]![1].signal?.aborted).toBe(false)
     button('Previous frame').click()
-    expect(timing()).toBe('frame 4...')
-    await vi.advanceTimersByTimeAsync(300)
-    expect(timing()).toBe('frame 4 of 5')
     slow.resolve()
     await vi.advanceTimersByTimeAsync(300)
     expect(timing()).toBe('frame 4 of 5')
-    expect(request.mock.calls.map(([, options]) => options.frame)).toEqual(['0s', 1, 3])
+    expect(request.mock.calls.map(([, options]) => [options.frame, options.offset])).toEqual([['0s', 1], [1, 2]])
   } finally { vi.useRealTimers() }
 })
 
@@ -1220,9 +1221,9 @@ it('paints slow samples during a sustained hold and settles on the reversed targ
   const painted: number[] = []
   let decoded = 0
   vi.spyOn(URL, 'createObjectURL').mockImplementation(() => { painted.push(decoded); return `blob:${decoded}` })
-  const request = vi.fn<VideoInspection['request']>(async (_, { frame }) => {
-    if (typeof frame === 'number') await new Promise((resolve) => setTimeout(resolve, 900))
-    decoded = typeof frame === 'number' ? frame : 0
+  const request = vi.fn<VideoInspection['request']>(async (_, { frame, offset = 0 }) => {
+    await new Promise((resolve) => setTimeout(resolve, 900))
+    decoded = Math.max(0, Math.min(215, (typeof frame === 'number' ? frame : 0) + offset))
     return { available: true, bytes: new ArrayBuffer(1), mime: 'image/png', fingerprint: 'frame', kind: 'frame', frameIndex: decoded, frameTime: decoded / 24 }
   })
   const { root } = mount({ index: 0, count: 1, canSelectFrame: true, frameCount: 216, frameCountKind: 'exact', duration: 9, request,
@@ -1236,20 +1237,21 @@ it('paints slow samples during a sustained hold and settles on the reversed targ
     await vi.advanceTimersByTimeAsync(4000)
     release()
     expect(painted.length).toBeGreaterThanOrEqual(3)
-    const forward = Number(timing().match(/frame (\d+)\.\.\./)![1])
-    expect(forward).toBeGreaterThan(painted.at(-1)! + 1)
+    const forward = painted.at(-1)!
+    expect(timing()).toBe(`frame ${forward + 1} of 216`)
+    expect(root.textContent).toContain('Stepping...')
     const beforeReverse = painted.length
     await vi.advanceTimersByTimeAsync(130)
     press('Previous frame')
-    expect(timing()).toBe(`frame ${forward - 1}...`)
+    expect(timing()).toBe(`frame ${forward + 1} of 216`)
     await vi.advanceTimersByTimeAsync(2500)
     release()
     expect(painted.length - beforeReverse).toBeGreaterThanOrEqual(2)
     expect(painted.at(-1)!).toBeLessThan(painted.at(-2)!)
-    const final = Number(timing().match(/frame (\d+)\.\.\./)![1])
-    await vi.advanceTimersByTimeAsync(1100)
-    expect(timing()).toBe(`frame ${final} of 216`)
-    expect(painted.at(-1)).toBe(final - 1)
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(timing()).toBe(`frame ${painted.at(-1)! + 1} of 216`)
+    expect(painted.at(-1)!).toBeLessThan(forward)
+    expect(root.textContent).not.toContain('Stepping...')
     expect(request.mock.calls.length).toBeLessThanOrEqual(12)
   } finally { vi.useRealTimers() }
 })

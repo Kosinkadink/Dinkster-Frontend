@@ -321,7 +321,7 @@ export function createVideoTransport(options: {
       scrubRequest = selector
       void requestFrame(selector)
     }
-    const steps = createFrameSteps(clamp, cancelRead, (index) => void requestFrame(index))
+    const steps = createFrameSteps(clamp, cancelRead, (base, offset) => void requestFrame(base, offset))
     setStepping(steps)
     const cancelInspection = () => { steps.reset(); cancelRead(); setPending(false) }
     inspect = async (selector, delta = 0) => {
@@ -339,20 +339,17 @@ export function createVideoTransport(options: {
       const pending = new AbortController()
       inspectionRequest = pending
       setPending(true)
+      delta = steps.dispatched(typeof selector === 'number' ? delta : undefined)
       let url: string | undefined
       try {
         const opening = openingFrame
         openingFrame = undefined
         if (!opening) await boundsReady
         if (pending.signal.aborted || closed || rangeFailed) return
-        let result = await (opening ?? readFrame({ frame: selector, signal: pending.signal }))
+        const result = await (opening ?? readFrame({ frame: selector, ...(delta ? { offset: delta } : {}), signal: pending.signal }))
         if (pending.signal.aborted || closed || scrubbing || queuedScrub !== undefined && steps.target()) return
         if (queuedScrub === undefined && !scrubbing && result.available && result.frameIndex !== undefined) {
-          const at = steps.resolve(result.frameIndex)
-          if (at !== result.frameIndex) {
-            selector = at; delta = 0
-            result = await readFrame({ frame: at, signal: pending.signal })
-          }
+          steps.resolve(result.frameIndex)
         }
         if (pending.signal.aborted || closed) return
         if (!result.available || result.mime !== 'image/png' || result.frameIndex === undefined || result.frameTime === undefined) {
@@ -395,7 +392,8 @@ export function createVideoTransport(options: {
       if (steps.target() || (inspectionRequest && timedRange && !loading)) { steps.move(delta); return }
       if (source.inspection?.canSelectFrame && inspected === undefined && !mapped()) {
         void inspect(`${Math.max(0, clock())}s`, delta)
-      } else void inspect(clamp(frame() + delta))
+      } else if (source.inspection?.canSelectFrame) void inspect(frame(), delta)
+      else void inspect(clamp(frame() + delta))
     }
     // The ruler stops one nominal frame before the cut. The last decoded timestamp
     // can be later (even 30 fps rounded to milliseconds), or earlier on sparse media.
@@ -902,6 +900,7 @@ export function fileVideoInspection(
       }
       return fetchVideoFrameRendition(source.url, options.frame ?? 0, {
         sourceQuality,
+        offset: options.offset,
         signal: source.signal ? AbortSignal.any([...(options.signal ? [options.signal] : []), source.signal]) : options.signal,
         fetchFn: source.fetch,
       })
