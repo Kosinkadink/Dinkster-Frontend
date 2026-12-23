@@ -135,5 +135,5 @@ export function createPreviewMenu(showAsset: ShowAsset | undefined) {
         }} />
     }}</Show>
   </>
-  return { open: setTarget, menu }
+  return { open: setTarget, isOpen: () => target() !== undefined, menu }
 }

@@ -544,13 +544,14 @@
 }
 
 /* The comparison's divider is dragged across its picture once both images are there. */
-.node-image-compare[data-images='2'] {
+.node-image-compare[data-images='2'][data-wipe='true'][data-pan='false'] {
   cursor: ew-resize;
   touch-action: none;
 }
 
-.node-image-compare[data-pan='true'] {
+.node-image-compare[data-images='2'][data-pan='true'] {
   cursor: grab;
+  touch-action: none;
 }
 
 .node-video-frames {

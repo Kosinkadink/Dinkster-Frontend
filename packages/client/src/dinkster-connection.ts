@@ -3906,6 +3906,7 @@ export class DinksterConnection {
       baseUrl: this.baseUrl,
       clientId: this.clientId,
       fetchFn: this.fetchFn,
+      sharedTransport: this.usesSharedTransport,
       lifetime: this.principalRequests.signal,
     });
     return this.valuesClient;
@@ -3917,6 +3918,7 @@ export class DinksterConnection {
       baseUrl: this.baseUrl,
       clientId: run.clientId,
       fetchFn: this.fetchFn,
+      sharedTransport: this.usesSharedTransport,
       lifetime: this.principalRequests.signal,
     });
   }

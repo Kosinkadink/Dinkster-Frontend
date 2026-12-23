@@ -1,10 +1,10 @@
 import { CanvasRegions } from '@dinkster/ui'
-import { createSignal } from 'solid-js'
+import { createRoot, createSignal } from 'solid-js'
 import { render } from 'solid-js/web'
 import { afterEach, expect, it, vi } from 'vitest'
 import { CropSpace, TrimSpace, type MediaPictureSource } from '../src/InNodeMediaSpaces.js'
 import { ShapeSpace } from '../src/InNodeShapeSpace.js'
-import { fileVideoInspection } from '../src/video-preview.js'
+import { createVideoTransport, fileVideoInspection } from '../src/video-preview.js'
 
 let dispose: (() => void) | undefined
 afterEach(() => { dispose?.(); document.body.replaceChildren(); vi.restoreAllMocks() })
@@ -224,6 +224,47 @@ it('keeps the released trim range until acceptance, including a cancelled follow
   expect(start()).toBe(2)
   setValues({ start_time: 0, duration: 0 })
   expect(start()).toBe(0)
+})
+
+it('shows the kept frame before the far cut resolves and ignores a superseded cut', async () => {
+  vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(function (this: HTMLMediaElement) {
+    if (this.getAttribute('src')) this.dispatchEvent(new Event('loadedmetadata'))
+  })
+  vi.spyOn(HTMLImageElement.prototype, 'decode').mockResolvedValue(undefined)
+  let release!: () => void, started = false
+  const held = new Promise<void>(resolve => { release = resolve })
+  const inspection = fileVideoInspection({ fps: 24, frames: 144, duration: 6 }, {
+    url: '/source/video', signal: new AbortController().signal, fetch: async (url) => {
+      const params = new URL(url, 'http://engine').searchParams
+      const frame = params.get('frame')!
+      const index = (frame.endsWith('s') ? Math.round(parseFloat(frame) * 24) : Number(frame)) + Number(params.get('offset'))
+      if (index === 49) { started = true; await held }
+      return new Response(new Uint8Array([index]), { headers: {
+        'Content-Type': 'image/png', 'X-Dinkster-Frame-Index': String(index), 'X-Dinkster-Frame-Time': String(index / 24),
+      } })
+    },
+  })!
+  const [range, setRange] = createSignal({ start: 0, end: 144 })
+  const transport = createRoot((stop) => {
+    dispose = stop
+    return createVideoTransport({ source: () => ({ src: '/source.mp4', sourceBox: source.media.box, fps: 24, sourceFps: 24, inspection }),
+      playback: () => undefined, range })
+  })
+  await vi.waitFor(() => expect(transport.confirmedFrame()).toBe(0))
+  setRange({ start: 17, end: 49 })
+  try {
+    await vi.waitFor(() => expect(started).toBe(true))
+    await vi.waitFor(() => expect(transport.confirmedFrame()).toBe(17))
+    const picture = transport.picture()
+    expect(picture).toBeDefined()
+    setRange({ start: 17, end: 41 })
+    expect(transport.picture()).toBe(picture)
+    await vi.waitFor(() => expect(transport.rangeFrameCount()).toBe(24))
+    expect(transport.picture()?.image).toBe(picture!.image)
+  } finally { release() }
+  setRange({ start: 23, end: 41 })
+  await vi.waitFor(() => expect(transport.confirmedFrame()).toBe(23))
+  expect(transport.rangeFrameCount()).toBe(18)
 })
 
 it('counts decoded kept frames at both trim edges instead of multiplying seconds by average fps', async () => {
