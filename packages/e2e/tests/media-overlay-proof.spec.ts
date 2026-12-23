@@ -1,5 +1,6 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { serveSavedVideo } from './saved-video.js'
 import { expect, nativeTest as test, waitForWorkspaceReady, type Page, type Route } from './fixtures.js'
 
 const proofDir = process.env.DINKSTER_MEDIA_PROOF_DIR ?? '/tmp/dinkster-media-proof'
@@ -52,11 +53,9 @@ async function mockBackend(page: Page): Promise<void> {
     dinkster: { uploadLimits: null, version: '31658bf8-proof', schemaWire: 2 },
     nodes: {},
   } }))
-  await page.route('/api/assets/**', (route) => route.fulfill({
-    status: 200,
-    contentType: new URL(route.request().url()).pathname.endsWith('/thumbnail') ? 'image/png' : 'video/mp4',
-    body: new URL(route.request().url()).pathname.endsWith('/thumbnail') ? png : mp4,
-  }))
+  await page.route('/api/assets/**', (route) => new URL(route.request().url()).pathname.endsWith('/thumbnail')
+    ? route.fulfill({ contentType: 'image/png', body: png })
+    : serveSavedVideo(route, 'video/mp4', mp4))
   await page.route(/\/view(?:\?|$)/, (route) => route.fulfill({
     status: 200,
     contentType: 'image/png',
@@ -382,7 +381,7 @@ test('chosen video has no duplicate picture outside its fitted player at fractio
       await route.fulfill({ json: { digest, metadata: { facts: { width: 1444, height: 1580, fps: 4 } } } })
     } else if (new URL(route.request().url()).pathname.endsWith('/thumbnail')) {
       await route.fulfill({ contentType: 'image/png', body: png })
-    } else await route.fulfill({ contentType: 'video/webm', body: portrait })
+    } else await serveSavedVideo(route, 'video/webm', portrait)
   })
   await page.evaluate(async ({ digest, size }) => {
     const app = window.__dinksterTest!.app
@@ -573,7 +572,7 @@ test('refused video renditions show plain wording with or without a poster while
       if (path.endsWith('/thumbnail')) return poster
         ? route.fulfill({ contentType: 'image/png', body: savedPoster })
         : route.fulfill({ status: 404, body: 'No poster' })
-      return route.fulfill({ contentType: 'video/webm', body: bytes })
+      return serveSavedVideo(route, 'video/webm', bytes)
     })
     await page.evaluate(({ digest, name, size }) => {
       const store = window.__dinksterTest!.app.store as unknown as Pick<import('@dinkster/client').ExecutionStore, 'executions' | 'hydrateArtifacts'>
@@ -1012,7 +1011,7 @@ test(`saved files retain original downloads with ${previewAvailable ? 'available
 
 for (const source of ['node', 'Runs']) test(`${source} video keeps playing in its tab after canvas teardown`, async ({ page }, testInfo) => {
   await page.evaluate(() => window.__dinksterTest!.app.settings.set('execution.videoAutoplay', false))
-  await page.route('**/api/assets/**', route => route.fulfill({ contentType: 'video/webm', body: webm }))
+  await page.route('**/api/assets/**', route => serveSavedVideo(route, 'video/webm', webm))
   await installGraph(page)
   const overlay = page.locator('.node-media-overlay[data-node-id="webm"]')
   if (source === 'node') {
@@ -1046,9 +1045,9 @@ for (const source of ['node', 'Runs']) test(`${source} video keeps playing in it
 test('Open on a node video or sound and a Runs press on a saved video or sound open the viewer', async ({ page }, testInfo) => {
   await page.evaluate(() => window.__dinksterTest!.app.settings.set('execution.videoAutoplay', false))
   // Saved files arrive untyped, as the engine serves them.
-  await page.route('**/api/assets/**', (route) => route.fulfill({
-    contentType: 'application/octet-stream', body: route.request().url().includes('c'.repeat(64)) ? audio : webm,
-  }))
+  await page.route('**/api/assets/**', (route) => route.request().url().includes('c'.repeat(64))
+    ? route.fulfill({ contentType: 'application/octet-stream', body: audio })
+    : serveSavedVideo(route, 'application/octet-stream', webm))
   const popups: string[] = []
   page.on('popup', (popup) => popups.push(popup.url()))
   await installGraph(page, false, undefined, true)
@@ -1116,7 +1115,7 @@ test('saved execution videos play their owning files with shared host controls',
   await savedControls.locator('.video-preview-picture').hover()
   await savedControls.getByRole('button', { name: 'Play video' }).click()
   await expect(savedVideo).toHaveCount(1)
-  await expect(savedVideo).toHaveAttribute('src', /^blob:/)
+  await expect(savedVideo).toHaveAttribute('src', /\/api\/assets\/[^/?#]+(?:[?#]|$)/)
   await expect(savedVideo).toHaveAttribute('preload', 'metadata')
   await expect(savedVideo).toHaveJSProperty('paused', false)
   await savedOverlay.hover()

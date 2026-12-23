@@ -1558,9 +1558,9 @@ describe('ASSET widget modal integration', () => {
       this.dispatchEvent(new Event('pause'))
     })
     const digest = `blake3:${'e'.repeat(64)}`
-    const createObjectUrl = vi.spyOn(URL, 'createObjectURL').mockReturnValueOnce('blob:video-preview').mockReturnValue('blob:video-rendition')
+    const createObjectUrl = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:video-rendition')
     const fetch = globalThis.fetch
-    const original = vi.fn(() => new Response(new Uint8Array([0, 1, 2, 3])))
+    const original = vi.fn(() => new Response(new Uint8Array([0]), { status: 206, headers: { 'Content-Range': 'bytes 0-0/4043' } }))
     vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
       const url = new URL(String(input), 'http://localhost')
       if (url.pathname === assetLocationMethods.assetUrl(digest)) return Promise.resolve(original())
@@ -1613,8 +1613,8 @@ describe('ASSET widget modal integration', () => {
     expect(video).not.toBeNull()
     expect(video.controls).toBe(false)
     expect(video.preload).toBe('metadata')
-    expect(video.getAttribute('src')).toBe('blob:video-preview')
-    expect(createObjectUrl).toHaveBeenCalledOnce()
+    expect(video.getAttribute('src')?.split('#')[0]).toBe(assetLocationMethods.assetUrl(digest))
+    expect(createObjectUrl).not.toHaveBeenCalled()
     expect(video.autoplay).toBe(false)
     expect(play).not.toHaveBeenCalled()
     Object.defineProperties(video, { videoWidth: { configurable: true, value: 317 }, videoHeight: { configurable: true, value: 181 } })
@@ -1659,7 +1659,6 @@ describe('ASSET widget modal integration', () => {
     expect(root.querySelector('[data-testid="asset-video-preview"]')?.textContent).toContain('The preview cannot play this video.')
     expect(root.querySelector('.video-preview-controls, video')).toBeNull()
     unmount()
-    expect(revokeObjectUrl).toHaveBeenCalledWith('blob:video-preview')
     expect(revokeObjectUrl).toHaveBeenCalledWith('blob:video-rendition')
   })
 
