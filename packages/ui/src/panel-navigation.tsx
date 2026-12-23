@@ -1,4 +1,4 @@
-import { createEffect, createSignal, on, Show, type JSX } from 'solid-js'
+import { createEffect, createMemo, createSignal, on, Show, type JSX } from 'solid-js'
 
 /** Keep the parent mounted so its virtual window and search survive Back. */
 export function ProductPanelNavigation(props: {
@@ -10,7 +10,9 @@ export function ProductPanelNavigation(props: {
   let detail!: HTMLDivElement
   let origin: HTMLElement | undefined
   const [direction, setDirection] = createSignal<'forward' | 'back'>()
-  createEffect(on(() => props.forward, forward => {
+  // Navigating inside the detail must not refocus the outer page.
+  const showingDetail = createMemo(() => props.forward)
+  createEffect(on(showingDetail, forward => {
     if (forward) parent.querySelectorAll('video, audio').forEach(element => (element as HTMLMediaElement).pause())
     if (forward && document.activeElement instanceof HTMLElement && parent.contains(document.activeElement)) {
       origin = document.activeElement

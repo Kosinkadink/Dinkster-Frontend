@@ -169,7 +169,12 @@ test('groups model versions and stages exact assets before applying', async ({ p
   expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.revision)).toBe(revision)
   expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes.model!.values.model)).toBeNull()
 
-  await modelEditor.getByRole('button', { name: 'Options', exact: true }).click()
+  await modelEditor.getByRole('button', { name: 'Sort and options', exact: true }).click()
+  await expect(page.getByRole('menu').getByText('Sort by', { exact: true })).toBeVisible()
+  await expect(page.getByRole('menuitemradio', { name: 'Newest first' })).toBeFocused()
+  await page.keyboard.press('ArrowDown')
+  await expect(page.getByRole('menuitemradio', { name: 'Name', exact: true })).toBeFocused()
+  await page.screenshot({ path: test.info().outputPath('model-sort.png') })
   await page.getByRole('menuitem', { name: 'Refresh', exact: true }).click()
   await expect(alpha).toBeVisible()
   await expect(shared).toContainText('2 versions')

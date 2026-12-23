@@ -66,6 +66,38 @@ export async function savePreview(download: NonNullable<NodePreview['download']>
   signal.addEventListener('abort', release, { once: true })
 }
 
+export function createPreviewDownload(file: () => NodePreview['download']) {
+  const message = useAppMessage()
+  let request: AbortController | undefined
+  const [busy, setBusy] = createSignal(false)
+  const failure = createActionFailure()
+  const release = () => {
+    request?.abort()
+  }
+  createEffect(on(file, () => { release(); setBusy(false); failure.clear() }))
+  onCleanup(release)
+  const save = async (anchor: HTMLElement) => {
+    const download = file()
+    if (!download || busy()) return
+    failure.clear()
+    release()
+    const controller = new AbortController()
+    request = controller
+    setBusy(true)
+    try {
+      await savePreview(download, controller.signal)
+    } catch (cause) {
+      if (!controller.signal.aborted && !download.authority?.aborted) {
+        const reason = failureMessage(cause, message('request.downloadFailed'))
+        failure.show(anchor, reason)
+      }
+    } finally {
+      if (!controller.signal.aborted) setBusy(false)
+    }
+  }
+  return { busy, failure, save }
+}
+
 export function PreviewDownload(props: {
   readonly download: NonNullable<NodePreview['download']>
   readonly class?: string
@@ -75,36 +107,11 @@ export function PreviewDownload(props: {
   readonly icon?: LucideIcon
 }) {
   const message = useAppMessage()
-  let request: AbortController | undefined
-  const [busy, setBusy] = createSignal(false)
-  const failure = createActionFailure()
-  const release = () => {
-    request?.abort()
-  }
-  createEffect(on(() => props.download, () => { release(); setBusy(false); failure.clear() }))
-  onCleanup(release)
-  const save = async (event: MouseEvent) => {
-    const download = props.download
-    const native = desktopSaveBridge()
-    if (!download.load && !native) return
+  const { busy, failure, save } = createPreviewDownload(() => props.download)
+  const click = (event: MouseEvent) => {
+    if (!props.download.load && !desktopSaveBridge()) return
     event.preventDefault()
-    if (busy()) return
-    const anchor = event.currentTarget as HTMLAnchorElement
-    failure.clear()
-    release()
-    const controller = new AbortController()
-    request = controller
-    setBusy(true)
-    try {
-      await savePreview(download, controller.signal)
-    } catch (cause) {
-      if (!controller.signal.aborted) {
-        const reason = failureMessage(cause, message('request.downloadFailed'))
-        failure.show(anchor, reason)
-      }
-    } finally {
-      if (!controller.signal.aborted) setBusy(false)
-    }
+    void save(event.currentTarget as HTMLAnchorElement)
   }
   const link = () => <a class={`dinkster-button${props.class ? ` ${props.class}` : ''}`} data-fill="outline" data-role="neutral" data-testid={props.testId} href={props.download.src} download={props.download.name}
       data-download-error={failure.visible() ? '' : undefined}
@@ -112,7 +119,7 @@ export function PreviewDownload(props: {
       aria-label={props.icon === undefined ? undefined : busy() ? message('preview.downloading') : props.label}
       data-tooltip-label={props.icon === undefined || failure.visible() ? undefined : props.label}
       aria-busy={busy() ? 'true' : undefined}
-      aria-disabled={busy()} onClick={(event) => void save(event)}>
+      aria-disabled={busy()} onClick={click}>
       <Show when={props.icon} fallback={busy() ? message('preview.downloading') : props.label}>{(icon) => <ProductIcon icon={icon()} />}</Show>
     </a>
   return <>

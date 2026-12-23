@@ -1,7 +1,7 @@
 import { expect, test } from '../visual.js'
 import { mockProjectPacks, waitForWorkspaceReady } from './fixtures.js'
 
-test('Trash acts on the selected output and restores without replacing another file', async ({ page }) => {
+test('Trash acts on the selected output and restores without replacing another file', async ({ page }, testInfo) => {
   const digest = `blake3:${'a'.repeat(64)}`
   const location = 'mounts/output/Shots/take_04.png'
   const item = { id: 'b'.repeat(32), mediaType: 'image/png', location, size: 42000, removed: 1798000000, expires: 1798604800 }
@@ -55,13 +55,18 @@ test('Trash acts on the selected output and restores without replacing another f
   const selected = panel.getByRole('option', { name: 'take_04.png', exact: true })
   await selected.click()
   await expect(panel.getByTestId('asset-selection-summary')).toBeVisible()
-  const move = panel.getByRole('button', { name: 'Move to Trash' })
+  const more = panel.getByTestId('asset-selection-summary').getByRole('button', { name: 'More' })
+  const move = page.getByRole('menuitem', { name: 'Move to Trash' })
+  await more.click()
   await expect(move).toBeEnabled()
-  await move.focus()
+  await page.screenshot({ path: testInfo.outputPath('trash-more.png'), animations: 'disabled' })
+  await page.keyboard.press('Escape')
+  await more.focus()
   await page.keyboard.press('Shift+Delete')
   const dialog = page.getByRole('dialog')
   await expect(dialog.getByText('Permanently delete this file?')).toBeVisible()
   await dialog.getByRole('button', { name: 'Cancel' }).click()
+  await more.click()
   await move.click()
   await expect(dialog.getByText(/No other copy/)).toBeVisible()
   await expect(dialog.getByText('take_04.png')).toBeVisible()
@@ -71,10 +76,13 @@ test('Trash acts on the selected output and restores without replacing another f
   await panel.getByRole('button', { name: 'Undo', exact: true }).click()
   await expect(selected).toBeVisible()
   await panel.getByRole('option', { name: 'keep.png' }).click()
+  await more.click()
   await expect(move).toBeDisabled()
-  await expect(move).toHaveAttribute('data-tooltip-label', /cannot verify/)
+  await expect(move).toHaveAccessibleDescription(/cannot verify/)
+  await page.keyboard.press('Escape')
   retained = true
   await selected.click()
+  await more.click()
   await move.click()
   await expect(selected).toHaveCount(0)
   await panel.getByRole('button', { name: 'Dismiss notification' }).click()
@@ -112,18 +120,18 @@ test('Trash acts on the selected output and restores without replacing another f
   await expect(dialog.getByText(/cannot undo/)).toBeVisible()
   await dialog.getByRole('button', { name: 'Cancel' }).click()
   conflict = true
-  const more = copy.getByRole('button', { name: 'More actions' })
-  await more.click()
+  const trashMore = copy.getByRole('button', { name: 'More', exact: true })
+  await trashMore.click()
   await expect(restore).toBeVisible()
   await restore.click()
   await expect(panel.getByRole('alert')).toContainText('Another file occupies')
   conflict = false
-  await more.click()
+  await trashMore.click()
   await page.getByRole('menuitem', { name: 'Open as tab' }).click()
   await expect(page.locator('.viewer-name')).toHaveText('take_04.png')
   await expect(page.getByTestId('output-viewer-image').locator('img').first()).toBeVisible()
   expect(removed).toBe(true)
-  await more.click()
+  await trashMore.click()
   await restore.click()
   await expect(panel.getByText('Trash is empty')).toBeVisible()
   await expect(page.locator('.viewer-name')).toBeHidden()

@@ -161,12 +161,15 @@ export function ProductPointerChoice(props: Omit<JSX.HTMLAttributes<HTMLDivEleme
         const visible = visibleAnchor(local.anchor!)
         if (!visible) { local.onDismiss(); return }
         const anchor = visible.rect
+        const zoom = element.currentCSSZoom || 1
+        element.style.maxWidth = `min(var(--dinkster-canvas-attached-max-width), ${window.innerWidth / zoom - 24}px)`
+        element.style.maxHeight = `${window.innerHeight / zoom - 24}px`
         const box = element.getBoundingClientRect()
         const above = window.innerHeight - anchor.bottom < box.height + 20 && anchor.top > window.innerHeight - anchor.bottom
         const left = Math.max(12, Math.min(anchor.left, window.innerWidth - box.width - 12))
-        element.style.left = `${left}px`
-        element.style.top = `${Math.max(12, Math.min(above ? anchor.top - box.height - 8 : anchor.bottom + 8, window.innerHeight - box.height - 12))}px`
-        element.style.setProperty('--dinkster-refusal-anchor-x', `${Math.max(12, Math.min(anchor.left + anchor.width / 2 - left, box.width - 12))}px`)
+        element.style.left = `${left / zoom}px`
+        element.style.top = `${Math.max(12, Math.min(above ? anchor.top - box.height - 8 : anchor.bottom + 8, window.innerHeight - box.height - 12)) / zoom}px`
+        element.style.setProperty('--dinkster-refusal-anchor-x', `${Math.max(12, Math.min(anchor.left + anchor.width / 2 - left, box.width - 12)) / zoom}px`)
         element.dataset['above'] = String(above)
       }
       position()
@@ -185,8 +188,9 @@ export function ProductPointerChoice(props: Omit<JSX.HTMLAttributes<HTMLDivEleme
       if (!element.contains(event.target as Node) && !local.anchor?.contains(event.target as Node)) local.onDismiss()
     }
     const key = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return
+      if (event.key !== 'Escape' || element.querySelector('.dinkster-pointer-choice')) return
       event.preventDefault()
+      event.stopPropagation()
       local.onDismiss()
     }
     document.addEventListener('pointerdown', press, true)

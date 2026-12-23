@@ -255,14 +255,16 @@ function Menu(props: {
       // Measure in the top layer so dock stacking and clipping cannot hide actions.
       menu.showPopover()
       const place = () => {
+        // Placement uses viewport rectangles; CSS offsets are in the popover's own pixels.
+        const zoom = menu.currentCSSZoom || 1
         const anchor = contextPoint ?? trigger.getBoundingClientRect()
         const container = (props.fitTo ?? props.bounds)?.()?.getBoundingClientRect()
         if (container && props.fitTo) {
-          menu.style.width = `${container.width}px`
+          menu.style.width = `${container.width / zoom}px`
         } else if (container) {
-          menu.style.maxWidth = `${container.width}px`
+          menu.style.maxWidth = `${container.width / zoom}px`
         }
-        const surface = { width: menu.offsetWidth, height: menu.offsetHeight }
+        const surface = { width: menu.offsetWidth * zoom, height: menu.offsetHeight * zoom }
         const margin = container ? 0 : tokens.space[8]
         const bounds = {
           left: container?.left ?? 0,
@@ -280,9 +282,9 @@ function Menu(props: {
             margin,
             gap: tokens.space[4],
           })
-          menu.style.left = `${placement.left}px`
-          menu.style.top = `${placement.top}px`
-          menu.style.maxHeight = `${placement.maxHeight}px`
+          menu.style.left = `${placement.left / zoom}px`
+          menu.style.top = `${placement.top / zoom}px`
+          menu.style.maxHeight = `${placement.maxHeight / zoom}px`
           return
         }
         // Explicit end alignment and triggers near the window's right edge
@@ -308,9 +310,9 @@ function Menu(props: {
           gap: tokens.space[4],
         })
         // Coordinates are measured geometry; all visual styling stays in the stylesheet.
-        menu.style.left = `${placement.left}px`
-        menu.style.top = `${placement.top}px`
-        menu.style.maxHeight = `${placement.maxHeight}px`
+        menu.style.left = `${placement.left / zoom}px`
+        menu.style.top = `${placement.top / zoom}px`
+        menu.style.maxHeight = `${placement.maxHeight / zoom}px`
       }
       place()
       // A newly visible scrollbar lane can change the menu's intrinsic width.

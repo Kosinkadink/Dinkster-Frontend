@@ -360,6 +360,11 @@ interface DinksterTestBridge {
       | undefined,
   ): void;
   app: {
+    modelDownloads: {
+      storageOpenRequest: {
+        set(request: { id: string; hiddenModels: boolean }): void;
+      };
+    };
     shell: {
       activityBarVisible: { set(visible: boolean): void };
       rightWidth: { set(width: number): void };

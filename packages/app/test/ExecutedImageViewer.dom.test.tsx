@@ -112,7 +112,7 @@ describe('ExecutedImageViewer', () => {
     expect(viewer.root.querySelector('.viewer-details')).toBeNull()
     viewer.button('Details')!.click()
     expect(viewer.button('Details')!.getAttribute('aria-pressed')).toBe('true')
-    expect(viewer.root.querySelector('.viewer-details')?.textContent).toBe('Namea.pngKindPNG imageSaved inOutputs / rendersMade bySave imageWorkflowPicture')
+    expect(viewer.root.querySelector('.viewer-details')?.textContent).toBe('Namea.pngFile typePNG imageSaved inOutputs / rendersMade bySave imageWorkflowPicture')
     viewer.key('ArrowRight')
     expect(viewer.root.querySelector('.viewer-details')?.textContent).toContain('Nameb.png')
     expect(viewer.root.querySelector('.viewer-details')?.textContent).toContain('Saved inOutputs')
@@ -127,7 +127,7 @@ describe('ExecutedImageViewer', () => {
     const dispose = render(() => <ExecutedImageViewer images={images} initialIndex={0} onRequestClose={() => {}}
       provenance={{ ...provenance, workflowName: undefined, nodeTitle: () => undefined }} />, root)
     root.querySelector<HTMLButtonElement>('button[aria-label="Details"]')!.click()
-    expect(root.querySelector('.viewer-details')?.textContent).toBe('Namea.pngKindPNG imageSaved inOutputs / renders')
+    expect(root.querySelector('.viewer-details')?.textContent).toBe('Namea.pngFile typePNG imageSaved inOutputs / renders')
     dispose()
   })
 
@@ -350,7 +350,11 @@ describe('ExecutedImageViewer', () => {
     expect(viewer.named('Compare')).toBeUndefined()
     expect(viewer.button('Zoom')).toBeNull()
     expect(viewer.button('Copy')).toBeNull()
-    expect(viewer.root.querySelector('a[aria-label="Download"]')?.getAttribute('href')).toBe('/clip.mp4')
+    viewer.button('More')!.click()
+    const download = [...document.querySelectorAll<HTMLElement>('[role=menuitem]')].find(item => item.textContent === 'Download')!
+    vi.mocked(fetch).mockClear()
+    download.click()
+    await vi.waitFor(() => expect(vi.mocked(fetch).mock.calls[0]?.[0]).toBe('/clip.mp4'))
     // An arrow pressed on the player, as after Play or Pause, still steps through the results.
     const play = stage().querySelector<HTMLButtonElement>('[aria-label="Play video"]')!
     play.focus()

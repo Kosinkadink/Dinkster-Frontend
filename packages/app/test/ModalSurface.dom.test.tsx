@@ -38,7 +38,7 @@ const modelSettings = (mounts: readonly string[]) => async () => ({
 
 /** Opens the chooser's Options menu and returns its item with this label. */
 function optionItem(root: Element, label: string): HTMLButtonElement {
-  root.querySelector<HTMLButtonElement>('button[aria-label="Options"]')!.click()
+  root.querySelector<HTMLButtonElement>('button[aria-label="Sort and options"]')!.click()
   return [...document.querySelectorAll<HTMLButtonElement>('.dinkster-menu-item')].find((item) => item.textContent?.trim() === label)!
 }
 const chooserPlaces = (root: Element) => [...root.querySelectorAll<HTMLButtonElement>('[data-testid="asset-chooser-place"]')]
@@ -1110,7 +1110,7 @@ describe('ASSET widget modal integration', () => {
 
     const refresh = () => optionItem(mounted.root, 'Refresh')
     expect(refresh().disabled).toBe(false)
-    mounted.root.querySelector<HTMLButtonElement>('button[aria-label="Options"]')!.click()
+    mounted.root.querySelector<HTMLButtonElement>('button[aria-label="Sort and options"]')!.click()
     expect(document.querySelector('.dinkster-menu-item')).toBeNull()
     expect(mounted.root.textContent).not.toContain('No model folders')
     const search = mounted.root.querySelector<HTMLInputElement>('input[type="search"]')!

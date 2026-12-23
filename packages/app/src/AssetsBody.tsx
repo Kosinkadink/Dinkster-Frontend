@@ -300,12 +300,12 @@ export function AssetsBody(props: {
       <AssetCard entry={entry()} assetAccess={assetAccess} picked={selected() ? true : undefined} />
     </Show>}
     detailRail={(entry) => <Show when={entry() !== undefined}><AssetSelectionArea>
-      <AssetEntrySelection entry={entry()} adapters={p.deletedSource ? [p.deletedSource] : adapters()} headingActions={<media.Heading entry={entry()!} />}
+      <AssetEntrySelection entry={entry()} adapters={p.deletedSource ? [p.deletedSource] : adapters()} headingActions={
+        <Show when={!p.deletedSource && trash.enabled() && assetItemOf(entry())} keyed fallback={<media.Heading entry={entry()!} />}>{item =>
+          <trash.Selection item={item}>{items => <media.Heading entry={entry()!} destructive={items} />}</trash.Selection>
+        }</Show>}
         backendId={props.backendId} connection={props.connection} fileFacts={props.fileFacts} backendUrl={props.baseUrl ?? ''} backendLabel={props.backendLabel} />
     </AssetSelectionArea>
-      <Show when={trash.enabled() && assetItemOf(entry())} keyed>{item => <Show when={!item.trash && item.digest && item.virtualPath}>
-        <trash.Selection item={item} />
-      </Show>}</Show>
     </Show>}
   />
   const Deleted = () => <trash.ListingView browse={(adapter, revision) => {

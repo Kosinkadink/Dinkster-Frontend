@@ -6,7 +6,7 @@ import Save from 'lucide-solid/icons/save'
 import { RequestFailure, type DinksterConnection } from '@dinkster/client'
 import { mediaKindForAccept } from './helpers.js'
 import { createPageLoad, ProductButton, ProductConfirmationDialog, ProductErrorBanner, ProductField, ProductFullPath,
-  ProductIconButton, ProductDisclosure, ProductLoading, ProductSelect, ProductToast, type ProductToastNotification } from '@dinkster/ui'
+  ProductIconButton, ProductDisclosure, ProductLoading, ProductSelect, ProductToast, type ProductMenuItem, type ProductToastNotification } from '@dinkster/ui'
 import type { AppState } from '../app-state.js'
 import { dataRead, invalidateOnMountsChanged, watchData } from '../data-invalidation.js'
 import { useAppMessage } from '../locale.js'
@@ -59,7 +59,7 @@ export function createAssetTrash(connection: DinksterConnection, project: string
     return { message: message('trash.restored') }
   })
 
-  const Selection = (props: { item: AssetBrowserItem }) => {
+  const Selection = (props: { item: AssetBrowserItem; children: (items: readonly ProductMenuItem[]) => JSX.Element }) => {
     const inspection = createPageLoad<Inspection>()
     createEffect(() => {
       const { digest, virtualPath: location } = props.item
@@ -95,7 +95,7 @@ export function createAssetTrash(connection: DinksterConnection, project: string
         notice: [!checked.retained && message('trash.last'), permanent && message('trash.permanent')].filter(Boolean).join(' '),
         accept: () => apply(true) })
     }
-    let actions!: HTMLDivElement
+    let actions!: HTMLSpanElement
     if (app) {
       const id = 'assets.deletePermanently'
       onCleanup(app.commands.register({ id, label: message('trash.delete'), repeat: false,
@@ -103,13 +103,16 @@ export function createAssetTrash(connection: DinksterConnection, project: string
           !!actions?.closest('.assets-panel')?.contains(document.activeElement), run: () => choose(true) }))
       onCleanup(app.keybindings.register({ command: id, combo: 'Shift+Delete' }))
     }
-    const reason = () => inspection.value()?.item ? undefined : message('trash.unverified')
-    return <div ref={actions} class="asset-control-row">
-      <Show when={inspection.value()?.delete}><ProductButton intent="remove" fill="outline" icon={Trash2} density="panel"
-        disabled={busy() || !inspection.value()?.item} data-tooltip-label={reason()} onClick={() => choose(false)}>{message('trash.move')}</ProductButton></Show>
-      <Show when={inspection.value()?.purge}><ProductButton intent="remove" fill="outline" density="panel"
-        disabled={busy() || !inspection.value()?.item} data-tooltip-label={reason()} onClick={() => choose(true)}>{message('trash.delete')}</ProductButton></Show>
-    </div>
+    const entry = (permanent: boolean): ProductMenuItem => ({
+      label: message(permanent ? 'trash.delete' : 'trash.move'), intent: 'remove',
+      disabled: busy() || !inspection.value()?.item, showWhenDisabled: true,
+      ...(!inspection.value()?.item && { disabledReason: message('trash.unverified') }),
+      onSelect: () => choose(permanent),
+    })
+    return <span ref={actions}>{props.children([
+      ...(inspection.value()?.delete ? [entry(false)] : []),
+      ...(inspection.value()?.purge ? [entry(true)] : []),
+    ])}</span>
   }
 
   const ListingView = (props: { browse: (source: AssetSourceAdapter, revision: () => number) => JSX.Element }) => {

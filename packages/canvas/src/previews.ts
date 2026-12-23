@@ -89,6 +89,8 @@ export interface NodePreview {
   readonly animation?: NodePreviewAnimation
   /** Host-owned DOM media source. Canvas only paints its region/status. */
   readonly src?: string
+  /** A transient playback URL can outlive its preview cache entry in a viewer. */
+  readonly sourceLease?: { readonly retain: () => () => void; readonly release: () => void; readonly authority: AbortSignal | undefined }
   readonly mime?: string
   /** Original model format and host-owned, explicitly granted sidecar URLs. */
   readonly model3d?: {

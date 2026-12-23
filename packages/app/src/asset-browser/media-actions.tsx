@@ -1,14 +1,12 @@
 import { createMemo, createSignal, onCleanup, Show } from 'solid-js'
-import Download from 'lucide-solid/icons/download'
-import Ellipsis from 'lucide-solid/icons/ellipsis'
-import Maximize2 from 'lucide-solid/icons/maximize-2'
+import { MediaMore } from '../MediaMore.js'
 import type { CollectionEntry } from '@dinkster/core'
-import { createActionFailure, ProductIconButton } from '@dinkster/ui'
+import { createActionFailure, type ProductMenuItem } from '@dinkster/ui'
 import { assetView, useAsset, type AssetView } from '../asset-view.js'
 import type { AssetsBody } from '../AssetsBody.js'
 import { ExecutedImageViewer, openViewerTab, viewerFileDownload, type ViewerResults } from '../ExecutedImageViewer.js'
 import { useAppMessage } from '../locale.js'
-import { PreviewDownload, savePreview } from '../PreviewDownload.js'
+import { savePreview } from '../PreviewDownload.js'
 import { MediaMenu, previewAction } from '../PreviewMenu.js'
 import { activeProjectId } from '../projects.js'
 import { assetItemOf } from './collection-adapter.js'
@@ -26,7 +24,7 @@ export function createAssetMediaActions(props: Parameters<typeof AssetsBody>[0],
     const { digest, name, mediaType, virtualPath } = ref
     const results: ViewerResults = {
       images: [{ key: JSON.stringify([project, backendId, backendUrl, digest]), asset, url: asset.url,
-        digest, name, mediaType, virtualPath, kind: 'asset', runtimeId: '', outputId: '', descriptorIndex: 0 }],
+        digest, name, mediaType, virtualPath, size: ref.size, kind: 'asset', runtimeId: '', outputId: '', descriptorIndex: 0 }],
       backendUrl, videoFacts: fileFacts && (digest => fileFacts.videoPreview(digest)),
       provenance: { backendId, backendLabel: backendLabel ?? '', backendAvailable: true,
         showBackend: false, workflowName: undefined, nodeTitle: () => undefined },
@@ -49,7 +47,7 @@ export function createAssetMediaActions(props: Parameters<typeof AssetsBody>[0],
     const viewable = /^(image|video|audio)\//.test(ref.mediaType)
     if (!viewable && !item?.trash?.restore && !item?.trash?.purge) return
     const asset = read(props.connection, ref.digest)
-    return asset && { ...actions(ref, asset), trash: item?.trash, viewable, video: ref.mediaType.startsWith('video/') }
+    return asset && { ...actions(ref, asset), trash: item?.trash, viewable }
   }
   const contextMenu = (entry: CollectionEntry, event: MouseEvent | KeyboardEvent, focus: HTMLElement, owner?: string) => {
     const target = forEntry(entry, owner)
@@ -61,16 +59,18 @@ export function createAssetMediaActions(props: Parameters<typeof AssetsBody>[0],
     setMenu({ ...target, focus, x: pointer ? event.clientX : box.left + box.width / 2,
       y: pointer ? event.clientY : box.bottom })
   }
-  const Heading = (p: { entry: CollectionEntry }) => {
-    const selected = createMemo(() => forEntry(p.entry, props.baseUrl ?? '', useAsset))
-    return <Show when={selected()}>{item => <span class="asset-heading-actions">
-      <Show when={item().video}>
-        <PreviewDownload download={item().download} label={message('viewer.download')} icon={Download} />
-        <ProductIconButton fill="outline" icon={Maximize2} label={message('mediaPlayer.openVideo')} onClick={() => item().open()} />
-      </Show>
-      <ProductIconButton icon={Ellipsis} label={message('canvas.hover.toolbox.more')}
-        onClick={event => contextMenu(p.entry, event, event.currentTarget, props.baseUrl ?? '')} />
-    </span>}</Show>
+  const Heading = (p: { entry: CollectionEntry; destructive?: readonly ProductMenuItem[] }) => {
+    const target = createMemo(() => forEntry(p.entry, props.baseUrl ?? '', useAsset))
+    const media = () => target()?.viewable ? target() : undefined
+    const destructive = createMemo((): readonly ProductMenuItem[] | undefined => {
+      const item = target()
+      if (!item?.trash) return p.destructive
+      return [
+        ...(item.trash.restore ? [{ label: message('trash.restore'), onSelect: () => { if (item.current()) item.trash?.restore?.() } }] : []),
+        ...(item.trash.purge ? [{ label: message('trash.delete'), intent: 'remove' as const, onSelect: () => { if (item.current()) item.trash?.purge?.() } }] : []),
+      ]
+    })
+    return <MediaMore open={media()?.open} tab={media()?.tab} download={media()?.download} destructive={destructive()} />
   }
   const Surfaces = () => <>
     <failure.Notice />

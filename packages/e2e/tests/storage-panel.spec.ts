@@ -329,6 +329,18 @@ test('Storage shows engine file and byte reading progress on model folders and m
   await panel.screenshot({ path: testInfo.outputPath('storage-mount-read-only-dark.png') })
   await panel.getByRole('button', { name: 'Cancel', exact: true }).click()
   await expect(panel.locator('.storage-places-heading')).toBeVisible()
+  await page.evaluate(() => {
+    const app = window.__dinksterTest!.app
+    const backend = app.backends.get().find(row => row.protocol === 'dinkster')!
+    app.modelDownloads.storageOpenRequest.set({ id: backend.id, hiddenModels: true })
+  })
+  const addModel = panel.getByRole('button', { name: 'Add a model folder', exact: true })
+  await addModel.click()
+  const back = panel.getByRole('button', { name: 'Back to Model management' })
+  await expect(back).toBeFocused()
+  await back.click()
+  await expect(addModel).toBeFocused()
+  await panel.getByRole('button', { name: 'Back to Storage' }).click()
   await panel.getByRole('button', { name: 'Add', exact: true }).click()
   await page.getByRole('menuitem', { name: 'Add a model folder', exact: true }).click()
   await expect(panel.getByRole('heading', { name: 'Add a model folder', exact: true })).toBeVisible()
