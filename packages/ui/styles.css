@@ -496,6 +496,12 @@ section.dinkster-stack > .dinkster-page-load > .dinkster-page-load-loading { jus
 .product-slider-rail { position: relative; display: block; width: 100%; height: calc(var(--dinkster-space-4) + 2px); border-radius: var(--dinkster-radius-small); background: var(--dinkster-border-strong); }
 .product-slider-fill { position: absolute; inset: 0 auto 0 0; border-radius: inherit; background: var(--dinkster-accent-foreground); }
 .product-slider-thumb { position: absolute; top: 50%; width: var(--dinkster-space-16); height: var(--dinkster-space-16); border: var(--dinkster-indicator-width) solid var(--dinkster-border-focus); border-radius: var(--dinkster-radius-capsule); background: var(--dinkster-surface-selected); transform: translate(-50%, -50%); }
+/* Keep keyboard focus inside clipped media controls, clear of the endpoint playheads. */
+.product-slider[data-variant='media'] { min-height: calc(var(--dinkster-space-16) + var(--dinkster-space-4) * 2); }
+.product-slider[data-variant='media']:focus-visible { outline-offset: calc(-1 * var(--dinkster-focus-ring-width)); }
+.product-slider[data-variant='media'] .product-slider-rail { margin-inline: calc(var(--dinkster-space-16) / 2 + var(--dinkster-space-4)); }
+.product-slider[data-variant='media'] .product-slider-thumb,
+.media-volume .product-slider-thumb { border-color: var(--dinkster-accent-foreground); background: var(--dinkster-accent-foreground); }
 .dinkster-color-input { display: inline-flex; flex: none; align-items: center; gap: var(--dinkster-space-8); width: calc(7ch + var(--dinkster-space-24) + var(--dinkster-space-8) + var(--dinkster-space-12) * 2 + var(--dinkster-border-width) * 2); font-family: var(--dinkster-font-mono); cursor: pointer; white-space: nowrap; }
 .dinkster-color-input:disabled { color: var(--dinkster-text-disabled); cursor: default; }
 .dinkster-color-input:disabled > svg { opacity: .5; }
@@ -3106,7 +3112,9 @@ button.dinkster-row-main { cursor: pointer; }
 .media-volume { position: relative; flex: none; display: flex; }
 .media-volume-popup { position: absolute; right: 0; bottom: calc(100% + var(--dinkster-space-4)); z-index: 2; display: flex; align-items: center; gap: var(--dinkster-space-8); box-sizing: border-box; width: calc(var(--dinkster-space-32) * 5); min-height: var(--dinkster-space-32); padding: var(--dinkster-space-4) var(--dinkster-space-8); border: var(--dinkster-border-width) solid var(--dinkster-border-subtle); border-radius: var(--dinkster-radius-control); background: var(--dinkster-surface-raised); box-shadow: var(--dinkster-elevation-high); }
 .media-volume-popup[popover] { position: fixed; inset: auto; margin: 0; color: inherit; transform-origin: top left; }
-.media-volume-popup .product-slider { flex: 1; min-width: 0; }
+.media-volume-popup .product-slider { flex: 1; min-width: 0; min-height: var(--dinkster-space-16); }
+/* Keep endpoint thumbs inside the volume control's keyboard focus outline. */
+.media-volume-popup .product-slider-rail { margin-inline: calc(var(--dinkster-space-16) / 2); }
 .audio-batch-stepper { display: flex; align-items: center; gap: var(--dinkster-space-4); flex: none; white-space: nowrap; font-size: var(--dinkster-type-metadata-size); font-variant-numeric: tabular-nums; }
 .dinkster-dialog:has(.dinkster-model-downloads) { box-sizing: border-box; max-height: calc(100dvh - var(--dinkster-space-32)); overflow: hidden; }
 .dinkster-dialog:has(.dinkster-model-downloads) > .dinkster-stack { min-height: 0; max-height: calc(100dvh - var(--dinkster-space-32) - var(--dinkster-space-24) * 2 - var(--dinkster-border-width) * 2); grid-template-rows: auto minmax(0, 1fr); }

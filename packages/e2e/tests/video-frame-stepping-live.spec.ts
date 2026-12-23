@@ -17,14 +17,27 @@ test('a dropped video shows its poster before facts and a second drop repairs a 
   })
   const canvas = page.getByTestId('graph-canvas')
   const clip = readFileSync(new URL('../fixtures/media-overlay/portrait.webm', import.meta.url))
-  await canvas.evaluate((element, bytes) => {
+  const upload = page.waitForResponse('**/assets/media?*')
+  const grant = await canvas.evaluateHandle((element, bytes) => {
+    const change = { seen: false }
+    const stop = window.__dinksterTest!.app.connection.onLibraryChanged(kinds => {
+      if (!kinds?.includes('grant')) return
+      change.seen = true
+      stop()
+    })
     const transfer = new DataTransfer()
     transfer.items.add(new File([Uint8Array.from(bytes)], 'drop-recovery.webm', { type: 'video/webm' }))
     element.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, clientX: 350, clientY: 230, dataTransfer: transfer }))
+    return change
   }, [...clip])
   const warnings = () => page.evaluate(() => window.__dinksterTest!.app.problems.get().filter(p => p.code === 'asset.facts.failed').length)
   try {
     await expect(page.locator('.video-preview[data-poster=true]')).toBeVisible()
+    // A new upload triggers an availability retry. Consume it while facts are
+    // pending; a reused upload (200) publishes no new grant.
+    if ((await upload).status() === 201) {
+      await expect.poll(() => grant.evaluate(change => change.seen)).toBe(true)
+    }
     await expect.poll(() => reads).toEqual(['video-preview'])
     expect(await warnings()).toBe(0)
   } finally { release() }
