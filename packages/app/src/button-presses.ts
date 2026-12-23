@@ -148,7 +148,7 @@ export function createActionHost(app: AppState, surfaces: ButtonSurfaces | undef
     const resolve = resolverOf(tab)
     const backend = app.backendForTab(tab)
     const preparePicked = async (value: Json | undefined, signal: AbortSignal): Promise<Json | undefined> => {
-      if (isAssetRef(value)) await requestWithDeadline(() => backend.fileFacts.ensure(value.digest), undefined, signal)
+      if (isAssetRef(value)) await requestWithDeadline(() => backend.fileFacts.ensure(value.digest, value.mediaType.startsWith('video/') ? 'preview' : 'file'), undefined, signal)
       signal.throwIfAborted()
       return value
     }

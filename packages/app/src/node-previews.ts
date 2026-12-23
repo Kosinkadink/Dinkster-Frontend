@@ -36,9 +36,10 @@ import { audioPreview } from './audio-preview.js'
 import { anyKindPreviewOutput, drawnAsMedia, loadValuePreview, nestedListFacts, valueViewOf } from './value-preview.js'
 import { file3dViewOptions, loadFile3dPreview } from './file3d-preview.js'
 import type { Model3dLoadOptions } from './model3d-viewer.js'
-import { applyMediaEdits, editedMediaUrl, localVideoWindow, type MediaEdit } from './media-before-run.js'
+import { applyMediaEdits, editedMediaUrl, localVideoWindow, pictureFactsMode, type MediaEdit } from './media-before-run.js'
 import { decodeRgbImage } from './rgb-image.js'
 import type { AppFailure } from './request-failure.js'
+import type { FileFactsMode } from './file-facts.js'
 
 // Sized for animated live previews: one video node's frame ring can hold
 // ~20 decoded slots alongside the ordinary per-node stills and thumbnails.
@@ -781,7 +782,7 @@ export function createPreviewLoader(deps: {
   inputImage?: (digest: string) => { scope: string; authority?: AbortSignal; load(signal?: AbortSignal): Promise<Blob>; thumbnail?(signal: AbortSignal): Promise<Blob> } | undefined
   /** Check local video presence before loading bytes; without a check, video inputs stay unavailable. */
   inputVideoAvailable?: (digest: string, signal?: AbortSignal) => Promise<boolean>
-  fileFacts?: (digest: string, ref?: ExecutionState['ref']) => Promise<ReturnType<NonNullable<ElaborateOptions['fileFacts']>>>
+  fileFacts?: (digest: string, ref?: ExecutionState['ref'], mode?: FileFactsMode) => Promise<ReturnType<NonNullable<ElaborateOptions['fileFacts']>>>
   readFile3dAsset?: (execution: ExecutionState['ref'], asset: Readonly<Record<string, Json>>, signal?: AbortSignal) => Promise<ArrayBuffer | undefined>
   /** A finished async decode: re-assemble the preview map. */
   onDecoded: (morePending?: boolean) => void
@@ -1303,7 +1304,7 @@ export function createPreviewLoader(deps: {
           load: async (signal) => {
             if (artifactKind === 'video') {
               const fetchFn = (owner && assetView(owner, artifact.digest)?.transport) ?? deps.fetchRecordedOutput
-              const facts = await deps.fileFacts?.(artifact.digest, exec.ref).catch(() => undefined)
+              const facts = deps.fileFacts?.(artifact.digest, exec.ref, 'preview').catch(() => undefined)
               if (!recorded.current()) throw new DOMException('Obsolete video', 'AbortError')
               const preview = await originalVideoPreview(artifactUrl, artifact.mediaType, facts, fetchFn, signal,
                 associatedPreview && (reader => recordedAssetBytes(exec.ref, associatedPreview.digest, reader)))
@@ -1371,7 +1372,7 @@ export function createPreviewLoader(deps: {
         inputAsset,
         mediaKind: mediaKind === 'video' ? 'video' : 'image',
         load: async (signal) => {
-          const facts = await deps.fileFacts?.(digest)
+          const facts = await deps.fileFacts?.(digest, undefined, pictureFactsMode(mediaKind, edits))
           signal?.throwIfAborted()
           if (!facts?.width || !facts.height) {
             if (mediaKind === 'video' && await deps.inputVideoAvailable?.(digest, signal) === false) {
@@ -1432,7 +1433,7 @@ export function createPreviewLoader(deps: {
             if (mediaKind === 'video' && !await deps.inputVideoAvailable?.(digest, signal)) {
               return { kind: 'video', status: 'unavailable' }
             }
-            if (mediaKind === 'video') return originalVideoPreview(url, mediaType, await deps.fileFacts?.(digest), videoFetch, signal, imageInput?.thumbnail)
+            if (mediaKind === 'video') return originalVideoPreview(url, mediaType, deps.fileFacts?.(digest, undefined, 'preview'), videoFetch, signal, imageInput?.thumbnail)
             signal?.throwIfAborted()
             const bytes = await originalBytes(signal)
             signal?.throwIfAborted()
@@ -1453,6 +1454,12 @@ export function createPreviewLoader(deps: {
           return decode()
         },
       }
+      // An untouched window can play the source while Auto works out the count.
+      if (mediaKind === 'video' && edits?.every(edit => edit.kind === 'trim'
+        ? edit.start === 0 && edit.length === 0
+        : edit.kind === 'frames' && edit.start === 0 && edit.count === 0 && edit.fps === 0 && !edit.fit
+          && (edit.width === 'source' || edit.width === 0) && (edit.height === 'source' || edit.height === 0)
+          && edit.pick.kind === 'every-nth' && edit.pick.nth === 1)) return original
       return edited ?? original
     },
 

@@ -1592,7 +1592,7 @@ describe('ASSET widget modal integration', () => {
         ...assetLocationMethods,
         fetchAssetBlob: vi.fn().mockResolvedValue(new Blob([new Uint8Array([0, 1, 2, 3])])),
         listMounts: vi.fn().mockResolvedValue([]),
-      }, fileFacts: { ensure: vi.fn().mockResolvedValue(undefined), read: () => ({ fps: 24, frames: 48, duration: 2 }) } }
+      }, fileFacts: { videoPreview: async () => ({ fps: 24, frames: 48, duration: 2 }) } }
     const app = {
       modelDownloads: { modelDownloadJobsFor: noDownloads }, backendForTab: () => backend,
       retainPickerAssets: vi.fn().mockResolvedValue({ key: 'fixture', current: () => true, read: async <T,>(consume: () => Promise<T>) => consume() }),
@@ -1624,7 +1624,7 @@ describe('ASSET widget modal integration', () => {
     const position = root.querySelector<HTMLElement>('[role="slider"][aria-label="Video position"]')!
     position.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageUp', bubbles: true }))
     expect(video.currentTime).toBeCloseTo(0.1)
-    root.querySelector<HTMLButtonElement>('[aria-label="Play video"]')!.click()
+    expect(play).toHaveBeenCalledOnce()
     await vi.waitFor(() => expect(root.querySelector('[aria-label="Pause video"]')).not.toBeNull())
     expect(root.querySelector('video')).toBe(video)
     expect(video.currentTime).toBeCloseTo(0.1)

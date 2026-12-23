@@ -112,7 +112,7 @@ import { assetView, captureValue, createModelIdentity, useAsset } from "./asset-
 import { CropSpace, TrimSpace, type MediaPictureSource } from "./InNodeMediaSpaces.js"
 import { ShapeSpace } from "./InNodeShapeSpace.js"
 import { RegionsSpace } from "./InNodeRegionsSpace.js"
-import { mediaBeforeRun, applyMediaEdits, editedMediaUrl, localVideoWindow, pointsBeforeRun, type PointsBeforeRun } from "./media-before-run.js"
+import { mediaBeforeRun, applyMediaEdits, editedMediaUrl, localVideoWindow, pictureFactsMode, pointsBeforeRun, type PointsBeforeRun } from "./media-before-run.js"
 import { openEditorPicture, producerValue, readEditorCurve, readEditorRegions } from "./in-node-editor-source.js"
 import { openLoad3dSource } from "./load3d-source.js"
 import { boundedVisibleOverlayKeys, mediaScreenRect, retainActiveOverlayKeys, type EditorWorldRect } from "./widget-editor-position.js"
@@ -1986,7 +1986,7 @@ export function CanvasHost(props: {
         )[0]?.status === "available"
       );
     },
-    fileFacts: (digest, ref) => previewFileFacts(props.app, activeTab(), digest, ref),
+    fileFacts: (digest, ref, mode) => previewFileFacts(props.app, activeTab(), digest, ref, mode),
     deferPeek: (id) => {
       if (peekVisible(id)) return false;
       deferredPeeks.add(id);
@@ -15948,9 +15948,8 @@ export function CanvasHost(props: {
               return;
             }
             if (!file) return;
-            void backend.fileFacts.ensure(source.asset.digest).then(() => {
+            void backend.fileFacts.picture(source.asset.digest, pictureFactsMode(source.rendition, source.edits)).then((facts) => {
               if (request !== pictureRequest || !file.current()) return;
-              const facts = backend.fileFacts.read(source.asset.digest);
               if (!facts?.width || !facts.height) return;
               const media = applyMediaEdits(
                 {
