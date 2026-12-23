@@ -452,11 +452,10 @@ test('refused video renditions show plain wording with or without a poster while
     const originalViewer = page.getByTestId('output-viewer')
     for (const surface of [preview, originalViewer]) {
       if (surface === originalViewer) await preview.getByRole('button', { name: 'Open video', exact: true }).click()
-      if (poster) {
-        await expect(surface.locator('.video-preview[data-poster="true"]')).toBeVisible()
-        await expect(surface.locator('video')).toHaveCount(0)
-        await surface.getByRole('button', { name: 'Play video', exact: true }).click()
-      }
+      await expect(surface.locator(`a[download="${name}"]`)).toHaveCount(1)
+      await expect(surface.locator(`.video-preview[data-poster="${poster}"]`)).toBeVisible()
+      await expect(surface.locator('video')).toHaveCount(0)
+      await surface.getByRole('button', { name: 'Play video', exact: true }).click()
       if (playable) {
         const video = surface.locator('video')
         await expect(video).toHaveJSProperty('videoWidth', 320)
