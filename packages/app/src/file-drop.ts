@@ -13,7 +13,7 @@ const PNG_SIGNATURE = [137, 80, 78, 71, 13, 10, 26, 10] as const
 export type FileDropClassification =
   | { readonly kind: 'workflow'; readonly document: unknown }
   | { readonly kind: 'image'; readonly mediaType: 'image/png' | 'image/jpeg' | 'image/webp' | 'image/gif'; readonly embeddedWorkflow?: unknown; readonly embeddedPrompt?: JsonObject }
-  | { readonly kind: 'video'; readonly mediaType: 'video/mp4' | 'video/webm'; readonly embeddedWorkflow?: unknown; readonly embeddedPrompt?: JsonObject }
+  | { readonly kind: 'video'; readonly mediaType: 'video/mp4' | 'video/webm' | 'video/mp2t'; readonly embeddedWorkflow?: unknown; readonly embeddedPrompt?: JsonObject }
   | { readonly kind: 'audio'; readonly mediaType: 'audio/wav' | 'audio/flac' | 'audio/mpeg' | 'audio/ogg' | 'audio/mp4' }
   | { readonly kind: 'latent'; readonly metadata: LatentMetadata }
   | { readonly kind: 'rejected'; readonly code: string; readonly failure: AppFailure }
@@ -187,8 +187,30 @@ interface Classifier {
   readonly classify: (bytes: Uint8Array, file: Pick<File, 'size' | 'slice'>) => FileDropClassification | undefined | Promise<FileDropClassification | undefined>
 }
 
+const transportExtensions = ['.ts', '.mts', '.m2ts']
+export const transportCandidate = (file: File) => file.type === 'video/mp2t' || transportExtensions.some((ext) => file.name.toLowerCase().endsWith(ext))
+export const pickerAccept = (types: readonly string[]) => (types.includes('video/*') ? [...types, ...transportExtensions] : types).join(',')
+
+// Match the engine's bounded TS/M2TS framing and video PES check. The four
+// arrival-time bytes in M2TS can themselves look like another file signature.
+function transportVideo(bytes: Uint8Array, size: number): boolean {
+  if (bytes.length < size * 3) return false
+  let video = false
+  for (let end = size; end <= bytes.length; end += size) {
+    const start = end - 188
+    const control = bytes[start + 3]! & 0x30
+    if (bytes[start] !== 0x47 || !control) return false
+    if (!(bytes[start + 1]! & 0x40) || !(control & 0x10)) continue
+    const payload = start + 4 + (control & 0x20 ? 1 + bytes[start + 4]! : 0)
+    if (payload + 9 <= end && startsWith(bytes.subarray(payload), [0, 0, 1]) &&
+      (bytes[payload + 3]! & 0xf0) === 0xe0 && (bytes[payload + 6]! & 0xc0) === 0x80) video = true
+  }
+  return video
+}
+
 /** Ordered, data-only ingress registry. Entries classify bytes and never dispatch plugin code. */
 const CLASSIFIERS: readonly Classifier[] = [
+  { classify: (bytes) => transportVideo(bytes, 188) || transportVideo(bytes, 192) ? { kind: 'video', mediaType: 'video/mp2t' } : undefined },
   {
     classify: async (bytes, file) => {
       let first = 0
@@ -239,7 +261,7 @@ export async function classifyDroppedFile(file: Pick<File, 'name' | 'size' | 'sl
     for (const classifier of CLASSIFIERS) {
       const result = await classifier.classify(bytes, file)
       if (result === undefined) continue
-      if ((result.kind === 'image' || result.kind === 'video') && result.mediaType !== 'image/png' && result.mediaType !== 'image/gif') {
+      if ((result.kind === 'image' || result.kind === 'video') && result.mediaType !== 'image/png' && result.mediaType !== 'image/gif' && result.mediaType !== 'video/mp2t') {
         const embedded = await readEmbeddedWorkflow(file, result.mediaType)
         if (embedded?.workflow !== undefined) {
           return { ...result, embeddedWorkflow: embedded.workflow, ...(embedded.prompt !== undefined ? { embeddedPrompt: embedded.prompt } : {}) }
