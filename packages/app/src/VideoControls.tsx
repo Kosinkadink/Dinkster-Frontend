@@ -39,13 +39,8 @@ export function VideoControls(props: {
   }}>
     <ProductIconButton fill="outline" disabled={props.disabled} icon={props.playing ? Pause : Play}
       label={message(props.playing ? 'videoPreview.pauseLabel' : 'videoPreview.playLabel')} onClick={props.onPlayPause} />
-    <span class="media-player-time" data-testid="video-timing">
-      <Show keyed when={props.target} fallback={props.time}>{(target) =>
-        <span aria-busy="true">{message('videoPreview.frame', {
-          frame: 'index' in target ? target.index + 1 : `${target.offset >= 0 ? '+' : ''}${target.offset}`,
-        })}...</span>}
-      </Show>
-    </span>
+    <span class="media-player-time" data-testid="video-timing">{props.time}</span>
+    <Show when={props.target}><span role="status" aria-busy="true">{message('videoPreview.stepping')}</span></Show>
     <span class="media-player-gap" />
     <Show when={props.step}>
       <ProductIconButton fill="outline" data-frame-step="" label={message('videoPreview.previousFrame')} icon={SkipBack}

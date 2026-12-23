@@ -1567,9 +1567,11 @@ describe('ASSET widget modal integration', () => {
       if (url.pathname.endsWith('/thumbnail')) return Promise.resolve(new Response(null, { status: 404 }))
       if (!url.pathname.endsWith('/video')) return fetch(input, init)
       const selector = url.searchParams.get('frame')
-      if (selector === '0') return Promise.resolve(new Response(null, { status: 404 }))
+      const offset = Number(url.searchParams.get('offset') ?? 0)
+      if (selector === '0' && offset === 0) return Promise.resolve(new Response(null, { status: 404 }))
       if (selector !== null) {
-        const index = selector.endsWith('s') ? Math.floor(Number(selector.slice(0, -1)) * 24) : Number(selector)
+        const base = selector.endsWith('s') ? Math.floor(Number(selector.slice(0, -1)) * 24) : Number(selector)
+        const index = Math.max(0, Math.min(47, base + offset))
         return Promise.resolve(new Response(new Uint8Array([4, 5, 6]), { headers: {
           'Content-Type': 'image/png', 'X-Dinkster-Frame-Index': String(index), 'X-Dinkster-Frame-Time': String(index / 24),
         } }))

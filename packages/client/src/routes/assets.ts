@@ -24,6 +24,7 @@ interface AssetReadOptions {
     readonly scope?: string | readonly string[]
     readonly edits?: string | readonly string[]
     readonly frame?: string | readonly string[]
+    readonly offset?: string | readonly string[]
     readonly size?: string | readonly string[]
   }
 }
@@ -91,7 +92,7 @@ function assetLocation(url: string):
 export function assetRenditionUrl(
   source: string,
   rendition: Exclude<AssetRendition, 'bytes'>,
-  query: { readonly edits?: string; readonly frame?: string; readonly playback?: string } = {},
+  query: { readonly edits?: string; readonly frame?: string; readonly offset?: string; readonly playback?: string } = {},
 ): string {
   const location = assetLocation(source)
   if (location === undefined) {

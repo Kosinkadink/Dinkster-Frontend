@@ -1,5 +1,5 @@
 import type { Json } from '@dinkster/core'
-import { CANVAS_EDITOR_INSET, CanvasCropOverlay, CanvasEditorControls, CanvasEditorPicture, CanvasMediaPicture, CanvasMediaSummary, CanvasTrimStrip, fitCanvasEditorBox, formatMediaClock, type CanvasCropBox } from '@dinkster/ui'
+import { CANVAS_EDITOR_INSET, CanvasCropOverlay, CanvasEditorControls, CanvasEditorPicture, CanvasMediaPicture, CanvasMediaSummary, CanvasTrimStrip, fitCanvasEditorBox, formatMediaClock, formatMediaTimestamp, type CanvasCropBox } from '@dinkster/ui'
 import { Show, createEffect, createMemo, createSignal, onCleanup } from 'solid-js'
 import { cropBox, roundHalfUp, type EditedMedia, type LocalVideoWindow, type MediaEdit } from './media-before-run.js'
 import { useAppMessage } from './locale.js'
@@ -71,8 +71,9 @@ function EditorVideoControls(props: { transport: VideoTransport; timingKnown: bo
     <Show when={props.scrub}><ProductSlider variant="media" ariaLabel={message('videoPreview.position')} min={0} max={props.duration}
       step={0.01} value={video.display() ?? video.position()} disabled={!available()} onInput={video.scrubTime} onCommit={video.seekTime} /></Show>
     <VideoControls playing={video.playing()} disabled={!available()} target={video.target()}
-      time={video.pending() ? <span role="status">{message('videoPreview.loading')}</span>
-        : `${formatMediaClock(video.position(), props.duration)} / ${formatMediaClock(props.duration, props.duration)}`}
+      time={video.pending() && !video.target() ? <span role="status">{message('videoPreview.loading')}</span>
+        : video.confirmedFrame() !== undefined ? message('videoPreview.frame', { frame: video.confirmedFrame()! + 1 })
+        : `${video.playing() ? formatMediaClock(video.position(), props.duration) : formatMediaTimestamp(video.position())} / ${formatMediaClock(props.duration, props.duration)}`}
       onPlayPause={() => { if (video.playing()) video.pause(); else void video.play().catch(() => {}) }}
       step={{ timingKnown: props.timingKnown, previousDisabled: !available() || video.atFirst(),
         nextDisabled: !available() || video.atLast(), onStep: video.step }}

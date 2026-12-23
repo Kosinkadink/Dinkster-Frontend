@@ -4065,6 +4065,7 @@
   "videoPreview.nextVideo": "Next video",
   "videoPreview.video": "Video {index}",
   "videoPreview.loading": "Loading video...",
+  "videoPreview.stepping": "Stepping...",
   "typeProblem.group.value": "a group of {count, plural, one {# value} other {# values}}",
   "typeProblem.group.name": "group of {count, plural, one {# value} other {# values}}",
   "typeProblem.group.plural": "groups of {count, plural, one {# value} other {# values}}",

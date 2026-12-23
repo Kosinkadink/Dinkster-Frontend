@@ -248,24 +248,26 @@ describe('MediaResolver', () => {
     expect(cancelled).toBe(true)
   })
 
-  it('decodes PNG video frame renditions and rejects malformed headers', async () => {
+  it.each([true, false])('decodes PNG with confirmed time and optional proven ordinal (%s)', async (ordinal) => {
     const okFetch = async (url: string) => {
       expect(url).toContain('frame=2.5s')
+      expect(url).toContain('offset=-1')
       return new Response(new Uint8Array([1, 2, 3, 4]), {
         status: 200,
         headers: {
           'Content-Type': 'image/png',
-          'X-Dinkster-Frame-Index': '60',
+          ...(ordinal ? { 'X-Dinkster-Frame-Index': '60' } : {}),
           'X-Dinkster-Frame-Time': '2.5',
         },
       })
     }
     const result = await fetchVideoFrameRendition(assetRenditionUrl(granted('/api/assets/test'), 'video'), '2.5s', {
       fetchFn: okFetch,
+      offset: -1,
     })
     expect(result.available).toBe(true)
     if (result.available) {
-      expect(result.frameIndex).toBe(60)
+      expect(result.frameIndex).toBe(ordinal ? 60 : undefined)
       expect(result.frameTime).toBe(2.5)
       expect(result.bytes.byteLength).toBe(4)
     }

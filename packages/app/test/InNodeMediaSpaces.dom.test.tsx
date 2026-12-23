@@ -52,8 +52,9 @@ it('retains derived pictures across unanswered frame reads and clears a genuine 
     url: '/source/video?edits=[]',
     onRefresh: (listener) => { refreshes.add(listener); return () => { refreshes.delete(listener) } },
     fetch: async (url) => {
-      const frame = new URL(url, 'http://engine').searchParams.get('frame')!
-      const index = frame.endsWith('s') ? Math.floor(Number(frame.slice(0, -1)) * 24) : Number(frame)
+      const params = new URL(url, 'http://engine').searchParams
+      const frame = params.get('frame')!
+      const index = Math.max(0, Math.min(143, (frame.endsWith('s') ? Math.floor(Number(frame.slice(0, -1)) * 24) : Number(frame)) + Number(params.get('offset') ?? 0)))
       const response = status === 200 ? new Response(new Uint8Array([1]), { headers: {
         'Content-Type': 'image/png', 'X-Dinkster-Frame-Index': String(index), 'X-Dinkster-Frame-Time': String(index / 24),
       } }) : new Response(JSON.stringify({ error: status === 502 ? 'engine-unreachable' : 'asset-not-found' }), { status })
@@ -82,7 +83,7 @@ it('retains derived pictures across unanswered frame reads and clears a genuine 
     .toEqual({ disabled: false, unavailable: false }))
   status = 200
   for (const refresh of refreshes) refresh()
-  await vi.waitFor(() => expect(element.textContent).toContain('0:05.9 / 0:06.0'))
+  await vi.waitFor(() => expect(element.textContent).toContain('frame 144'))
   expect(element.textContent).not.toContain('Picture unavailable')
   status = 404
   setStart(2)
@@ -166,8 +167,9 @@ it('previews both outward trim edges natively and restores committed bounds on c
   const inspection = fileVideoInspection({ fps: 24, frames: 48, duration: 2 }, {
     url: '/source/video', fetch: async (url) => {
       reads++
-      const selector = new URL(url, 'http://engine').searchParams.get('frame')!
-      const index = Math.max(0, Math.min(47, selector.endsWith('s') ? Math.floor(parseFloat(selector) * 24) : Number(selector)))
+      const params = new URL(url, 'http://engine').searchParams
+      const selector = params.get('frame')!
+      const index = Math.max(0, Math.min(47, (selector.endsWith('s') ? Math.floor(parseFloat(selector) * 24) : Number(selector)) + Number(params.get('offset') ?? 0)))
       return new Response(new Uint8Array([index]), { headers: {
         'Content-Type': 'image/png', 'X-Dinkster-Frame-Index': String(index), 'X-Dinkster-Frame-Time': String(index / 24),
       } })
@@ -236,8 +238,10 @@ it('counts decoded kept frames at both trim edges instead of multiplying seconds
   vi.spyOn(HTMLImageElement.prototype, 'decode').mockResolvedValue(undefined)
   const inspection = fileVideoInspection({ fps: 12 / 2.1, frames: 12, duration: 2.1 }, {
     url: '/source/video', fetch: async (url) => {
-      const selector = new URL(url, 'http://engine').searchParams.get('frame')!
-      const index = selector.endsWith('s') ? times.filter((time) => time <= Number(selector.slice(0, -1))).length - 1 : Number(selector)
+      const params = new URL(url, 'http://engine').searchParams
+      const selector = params.get('frame')!
+      const base = selector.endsWith('s') ? times.filter((time) => time <= Number(selector.slice(0, -1))).length - 1 : Number(selector)
+      const index = Math.max(0, Math.min(times.length - 1, base + Number(params.get('offset') ?? 0)))
       return new Response(new Uint8Array([index]), { headers: {
         'Content-Type': 'image/png', 'X-Dinkster-Frame-Index': String(index), 'X-Dinkster-Frame-Time': String(times[index]),
       } })

@@ -269,15 +269,19 @@ describe('rendition: bytes and immutable cache', () => {
     const element = await client.rendition({ ...Q, element: [1] }, 'preview')
     const frame = await client.rendition(Q, 'preview', { frame: 1 })
     const window = await client.rendition(Q, 'preview', { window: { start: 1, duration: 2 } })
+    const shifted = await client.rendition(Q, 'preview', { frame: 1, offset: -1 })
     const elementAgain = await client.rendition({ ...Q, element: [1] }, 'preview')
-    const frameAgain = await client.rendition(Q, 'preview', { frame: 1 })
+    const frameAgain = await client.rendition(Q, 'preview', { frame: 1, offset: 0 })
     const windowAgain = await client.rendition(Q, 'preview', { window: { start: 1, duration: 2 } })
+    const shiftedAgain = await client.rendition(Q, 'preview', { frame: 1, offset: -1 })
 
-    expect(urls).toHaveLength(3)
+    expect(urls).toHaveLength(4)
     const byte = (result: Awaited<ReturnType<DinksterValuesClient['rendition']>>): number | undefined =>
       result.available ? new Uint8Array(result.bytes)[0] : undefined
-    expect([element, frame, window].map(byte)).toEqual([1, 2, 3])
-    expect([elementAgain, frameAgain, windowAgain].map(byte)).toEqual([1, 2, 3])
+    expect([element, frame, window, shifted].map(byte)).toEqual([1, 2, 3, 4])
+    expect([elementAgain, frameAgain, windowAgain, shiftedAgain].map(byte)).toEqual([1, 2, 3, 4])
+    expect(await client.rendition(Q, 'frame', { offset: 1 })).toMatchObject({ available: false, reason: 'invalid-rendition' })
+    expect(await client.rendition(Q, 'frame', { frame: 1, offset: 0.5 })).toMatchObject({ available: false, reason: 'invalid-rendition' })
   })
 
   it('does not alias distinct jobs or outputs', async () => {
