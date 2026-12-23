@@ -679,7 +679,9 @@ test('Save target shared fold-out distinguishes rest, typing and a reopened wire
       // fixed Name popover. Fit the whole section before opening it.
       await page.setViewportSize({
         width: viewport!.width,
-        height: await section.evaluate((element) => element.offsetHeight),
+        height: await section.evaluate((element) =>
+          Math.ceil(element.getBoundingClientRect().height),
+        ),
       })
       await section.scrollIntoViewIfNeeded()
       await typing.focus()
