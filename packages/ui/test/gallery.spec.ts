@@ -37,6 +37,10 @@ test("media slider keeps its playhead whole at both ends without changing ordina
   });
   const amount = page.getByRole("slider", { name: "Amount", exact: true });
   await media.scrollIntoViewIfNeeded();
+  await media.focus();
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("Tab");
+  await expect(media).toBeFocused();
   for (const key of ["Home", "End"]) {
     await media.press(key);
     await expect(media).toHaveAttribute(
@@ -45,8 +49,20 @@ test("media slider keeps its playhead whole at both ends without changing ordina
     );
     const box = (await media.boundingBox())!;
     const thumb = (await media.locator(".product-slider-thumb").boundingBox())!;
-    expect(thumb.x).toBeGreaterThanOrEqual(box.x);
-    expect(thumb.x + thumb.width).toBeLessThanOrEqual(box.x + box.width);
+    const ring = await media.evaluate((el) => {
+      const css = getComputedStyle(el);
+      return {
+        width: parseFloat(css.outlineWidth),
+        offset: parseFloat(css.outlineOffset),
+      };
+    });
+    await expect(media).toHaveCSS("outline-style", "solid");
+    expect(ring.width).toBeGreaterThan(0);
+    expect(ring.offset + ring.width).toBeLessThanOrEqual(0);
+    expect(thumb.x).toBeGreaterThan(box.x + ring.width);
+    expect(thumb.x + thumb.width).toBeLessThan(box.x + box.width - ring.width);
+    expect(thumb.y).toBeGreaterThan(box.y + ring.width);
+    expect(thumb.y + thumb.height).toBeLessThan(box.y + box.height - ring.width);
   }
   const rail = (await media.locator(".product-slider-rail").boundingBox())!;
   await page.mouse.move(rail.x, rail.y + rail.height / 2);
@@ -54,8 +70,10 @@ test("media slider keeps its playhead whole at both ends without changing ordina
   await page.mouse.move(rail.x + rail.width * 0.37, rail.y + rail.height / 2);
   await page.mouse.up();
   await expect(media).toHaveAttribute("aria-valuenow", "0.37");
+  await expect(media).toHaveCSS("outline-style", "none");
   await media.press("ArrowRight");
   await expect(media).toBeFocused();
+  await expect(media).toHaveCSS("outline-style", "solid");
   await expect(media).toHaveAttribute("aria-valuenow", "0.38");
   const colors = await media.evaluate((el) => ({
     thumb: getComputedStyle(el.querySelector(".product-slider-thumb")!)
