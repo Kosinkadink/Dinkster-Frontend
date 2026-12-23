@@ -300,6 +300,7 @@ test('minimized previews keep the existing media controls after opening and reop
       renderer.setViewport({ x: 200 - node.x, y: 100 - node.y, scale: 1 })
     }, id)
     const transport = async () => {
+      if (kind === 'video') await overlay.locator('.video-preview-picture').hover()
       const firstRequest = requests.length
       await play.click()
       await expect.poll(() => media.evaluate((node: HTMLMediaElement) => !node.paused && node.currentTime > 0)).toBe(true)
@@ -404,6 +405,7 @@ test('chosen video has no duplicate picture outside its fitted player at fractio
     } as never, 'Portrait edge proof')
   }, { digest, size: portrait.length })
   const preview = page.locator('.node-media-overlay[data-node-id="webm"]')
+  await preview.locator('.video-preview-picture').hover()
   await preview.getByRole('button', { name: 'Play video', exact: true }).click()
   await expect.poll(() => preview.locator('video').evaluate((video: HTMLVideoElement) => video.videoWidth)).toBe(1444)
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getNodePreviews()['webm']?.image !== undefined)).toBe(true)
@@ -469,6 +471,7 @@ test('chosen video has no duplicate picture outside its fitted player at fractio
   await expect(page.locator('.node-media-overlay')).toHaveCount(24)
   await expect(page.locator('.node-media-overlay[data-node-id="chosen-29"]')).toHaveCount(0)
   for (const overlay of await page.locator('.node-media-overlay').all()) {
+    await overlay.locator('.video-preview-picture').hover()
     await overlay.getByRole('button', { name: 'Play video', exact: true }).click()
     await expect.poll(() => overlay.locator('video').evaluate((video: HTMLVideoElement) =>
       video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA,
@@ -585,6 +588,7 @@ test('refused video renditions show plain wording with or without a poster while
       await expect(surface.locator(`a[download="${name}"]`)).toHaveCount(1)
       await expect(surface.locator(`.video-preview[data-poster="${poster}"]`)).toBeVisible()
       await expect(surface.locator('video')).toHaveCount(0)
+      await surface.locator('.video-preview-picture').hover()
       await surface.getByRole('button', { name: 'Play video', exact: true }).click()
       if (playable) {
         const video = surface.locator('video')
@@ -628,12 +632,14 @@ test('refused video renditions show plain wording with or without a poster while
   await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: -700, y: 0, scale: 1 }))
   const supported = page.locator('.node-media-overlay[data-node-id="webm"]')
   await expect.poll(() => supported.locator('video').evaluate((video: HTMLVideoElement) => video.videoWidth)).toBeGreaterThan(0)
+  await supported.locator('.video-preview-picture').hover()
   await supported.getByRole('button', { name: 'Loop video', exact: true }).click()
   await supported.getByRole('button', { name: 'Play video', exact: true }).click()
   await expect.poll(() => supported.locator('video').evaluate((video: HTMLVideoElement) => video.ended)).toBe(true)
   await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: -700, y: -390, scale: 1 }))
   const list = page.locator('.node-media-overlay[data-node-id="list"]')
   await expect.poll(() => list.locator('video').evaluate((video: HTMLVideoElement) => video.videoWidth)).toBeGreaterThan(0)
+  await list.locator('.video-preview-picture').hover()
   await list.getByRole('button', { name: 'Loop video', exact: true }).click()
   await list.getByRole('button', { name: 'Play video', exact: true }).click()
   await expect.poll(() => list.locator('video').evaluate((video: HTMLVideoElement) => video.ended)).toBe(true)
@@ -753,6 +759,7 @@ test('node playback survives a discarded preview cache when returning from App v
   await page.keyboard.press('Home')
   for (let index = 0; index < 73; index++) await page.keyboard.press('ArrowRight')
   await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.currentTime)).toBeCloseTo(0.73, 2)
+  await preview.locator('.video-preview-picture').hover()
   await preview.getByRole('button', { name: 'Loop video', exact: true }).click()
   await page.evaluate(() => {
     const app = window.__dinksterTest!.app
@@ -1063,6 +1070,7 @@ test('saved execution videos play their owning files with shared host controls',
   const savedControls = savedOverlay.getByRole('group', { name: 'Video preview controls' })
   await expect(savedControls.getByRole('button', { name: 'Play video' })).toBeVisible()
   await expect(savedVideo).toHaveCount(0)
+  await savedControls.locator('.video-preview-picture').hover()
   await savedControls.getByRole('button', { name: 'Play video' }).click()
   await expect(savedVideo).toHaveCount(1)
   await expect(savedVideo).toHaveAttribute('src', /^blob:/)
@@ -1097,7 +1105,9 @@ test('real media, controls, zoom transitions, forwarding, clipping, and cleanup'
   const videos = page.locator('.node-media-overlay[data-media-kind="video"] video')
   const videoControls = page.locator('.node-media-overlay[data-media-kind="video"]').getByRole('group', { name: 'Video preview controls' })
   const audioElement = page.locator('.node-media-overlay[data-media-kind="audio"] audio')
-  await page.locator('.node-media-overlay[data-node-id="saved"]').getByRole('button', { name: 'Play video' }).click()
+  const saved = page.locator('.node-media-overlay[data-node-id="saved"]')
+  await saved.locator('.video-preview-picture').hover()
+  await saved.getByRole('button', { name: 'Play video' }).click()
   await expect(videos).toHaveCount(4)
   await expect(audioElement).toHaveCount(1)
   await expect.poll(() => page.evaluate(() => {
@@ -1195,6 +1205,7 @@ test('real media, controls, zoom transitions, forwarding, clipping, and cleanup'
   await videoControls.first().focus()
   await expect(videoControls.first()).toBeFocused()
   await videos.first().evaluate((video: HTMLVideoElement) => video.pause())
+  await videoControls.first().hover()
   await videoControls.first().getByRole('button', { name: 'Play video', exact: true }).click()
   await expect(videos.first()).toHaveJSProperty('paused', false)
   await page.screenshot({ path: `${proofDir}/02-keyboard-transport.png`, animations: 'disabled' })
@@ -1548,6 +1559,7 @@ test('editors and media stay usable until the configured node details cutoff', a
     await seek.press('ArrowRight')
     await expect(seek).not.toHaveAttribute('aria-valuenow', before!)
     const video = page.locator('.node-media-overlay[data-node-id="mp4"]')
+    await video.locator('.video-preview-picture').hover()
     await video.getByRole('button', { name: 'Volume', exact: true }).click()
     await video.getByRole('slider', { name: 'Volume', exact: true }).press('Home')
     await expect(video.locator('video')).toHaveJSProperty('muted', true)
