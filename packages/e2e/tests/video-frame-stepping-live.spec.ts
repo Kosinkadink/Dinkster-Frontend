@@ -3,10 +3,56 @@ import { expect, nativeAppViewTest as test, waitForWorkspaceReady } from './fixt
 
 test.use({ video: { mode: 'on', size: { width: 1440, height: 900 } } })
 
+test('a dropped video shows its poster before facts and a second drop repairs a transient warning', async ({ page }) => {
+  await page.goto('/')
+  await waitForWorkspaceReady(page)
+  let release!: () => void
+  const pending = new Promise<void>(resolve => { release = resolve })
+  const reads: (string | undefined)[] = []
+  await page.route('**/assets/*/metadata?*', async route => {
+    reads.push(route.request().headers()['prefer'])
+    if (reads.length > 1) return route.continue()
+    await pending
+    await route.fulfill({ status: 503, body: 'Unavailable' })
+  })
+  const canvas = page.getByTestId('graph-canvas')
+  const clip = readFileSync(new URL('../fixtures/media-overlay/portrait.webm', import.meta.url))
+  await canvas.evaluate((element, bytes) => {
+    const transfer = new DataTransfer()
+    transfer.items.add(new File([Uint8Array.from(bytes)], 'drop-recovery.webm', { type: 'video/webm' }))
+    element.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, clientX: 350, clientY: 230, dataTransfer: transfer }))
+  }, [...clip])
+  const warnings = () => page.evaluate(() => window.__dinksterTest!.app.problems.get().filter(p => p.code === 'asset.facts.failed').length)
+  try {
+    await expect(page.locator('.video-preview[data-poster=true]')).toBeVisible()
+    await expect.poll(() => reads).toEqual(['video-preview'])
+    expect(await warnings()).toBe(0)
+  } finally { release() }
+  await expect.poll(warnings).toBe(1)
+  await page.getByTestId('assets-toggle').click()
+  const item = page.getByTestId('assets-overlay').getByRole('option').filter({ hasText: 'drop-recovery.webm' })
+  await item.dragTo(canvas, { targetPosition: { x: 470, y: 160 } })
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.length)).toBe(2)
+  await expect.poll(warnings).toBe(0)
+  expect(reads).toEqual(['video-preview', 'video-preview'])
+  // Restored Auto needs one decoded count even without a downstream editor.
+  await page.getByTestId('assets-toggle').click()
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    const doc = app.activeTab()!.store.doc
+    const graph = doc.graphs[doc.root]!
+    const nodes = Object.fromEntries(Object.entries(graph.nodes).map(([id, node]) =>
+      [id, { ...node, dynamic: { frames: { selected: 'on' } } }]))
+    await app.openDocument({ ...doc, lineage: 'restored-video-auto', graphs: { [doc.root]: { ...graph, nodes } } }, 'Auto')
+  })
+  await expect.poll(() => reads).toEqual(['video-preview', 'video-preview', undefined])
+})
+
 test('multiple real videos stay still across refresh and reopen until Play or explicit autoplay opt-in', async ({ page }, info) => {
   await page.addInitScript(() => {
     const play = HTMLMediaElement.prototype.play
     HTMLMediaElement.prototype.play = function () {
+      document.documentElement.dataset['played'] = 'true'
       this.dataset['playCalls'] = String(Number(this.dataset['playCalls'] ?? 0) + 1)
       return play.call(this)
     }
@@ -41,12 +87,10 @@ test('multiple real videos stay still across refresh and reopen until Play or ex
   const controls = page.getByRole('group', { name: 'Video preview controls', exact: true })
   const expectStill = async (control: typeof controls, wasPoster?: boolean) => {
     await expect(control.getByRole('button', { name: 'Play video', exact: true })).toBeEnabled()
-    const poster = control.locator('.video-preview-picture canvas')
-    if (wasPoster ?? await poster.isVisible()) {
-      await expect(poster).toBeVisible()
-      await expect(control.locator('video')).toHaveCount(0)
-      return
-    }
+    // A retained canvas can overlap a mounting player. Inspect both in one DOM snapshot.
+    const posterOnly = control.filter({ hasNot: page.locator('video') }).locator('.video-preview-picture canvas')
+    if (wasPoster === true) return expect(posterOnly).toBeVisible()
+    if (wasPoster === undefined && await posterOnly.isVisible()) return
     await expect(control.locator('video')).toHaveJSProperty('videoWidth', 320)
     await expect(control.locator('video')).toHaveJSProperty('paused', true)
     await expect(control.locator('video')).not.toHaveAttribute('data-play-calls', /.+/)
@@ -57,6 +101,7 @@ test('multiple real videos stay still across refresh and reopen until Play or ex
   }
   // Wait for both executed videos to replace the temporary input posters.
   await still(false)
+  await expect(page.locator('html')).not.toHaveAttribute('data-played', 'true')
   await page.reload()
   await waitForWorkspaceReady(page)
   await still()
@@ -84,6 +129,7 @@ test('multiple real videos stay still across refresh and reopen until Play or ex
     if (view === 'App') await page.setViewportSize({ width: 1440, height: 1400 })
     await still()
     if (view === 'App') await page.screenshot({ path: info.outputPath('paused-multiple-app.png') })
+    if (view === 'Graph') await expect(page.locator('html')).not.toHaveAttribute('data-played', 'true')
     await controls.first().getByRole('button', { name: 'Play video', exact: true }).click()
     await expect.poll(() => controls.first().locator('video').evaluate((v) => (v as HTMLVideoElement).currentTime)).toBeGreaterThan(0.1)
     await expectStill(controls.nth(1))
