@@ -52,6 +52,7 @@ test('multiple real videos stay still across refresh and reopen until Play or ex
   await page.addInitScript(() => {
     const play = HTMLMediaElement.prototype.play
     HTMLMediaElement.prototype.play = function () {
+      document.documentElement.dataset['played'] = 'true'
       this.dataset['playCalls'] = String(Number(this.dataset['playCalls'] ?? 0) + 1)
       return play.call(this)
     }
@@ -86,12 +87,10 @@ test('multiple real videos stay still across refresh and reopen until Play or ex
   const controls = page.getByRole('group', { name: 'Video preview controls', exact: true })
   const expectStill = async (control: typeof controls, wasPoster?: boolean) => {
     await expect(control.getByRole('button', { name: 'Play video', exact: true })).toBeEnabled()
-    const poster = control.locator('.video-preview-picture canvas')
-    if (wasPoster ?? await poster.isVisible()) {
-      await expect(poster).toBeVisible()
-      await expect(control.locator('video')).toHaveCount(0)
-      return
-    }
+    // A retained canvas can overlap a mounting player. Inspect both in one DOM snapshot.
+    const posterOnly = control.filter({ hasNot: page.locator('video') }).locator('.video-preview-picture canvas')
+    if (wasPoster === true) return expect(posterOnly).toBeVisible()
+    if (wasPoster === undefined && await posterOnly.isVisible()) return
     await expect(control.locator('video')).toHaveJSProperty('videoWidth', 320)
     await expect(control.locator('video')).toHaveJSProperty('paused', true)
     await expect(control.locator('video')).not.toHaveAttribute('data-play-calls', /.+/)
@@ -102,6 +101,7 @@ test('multiple real videos stay still across refresh and reopen until Play or ex
   }
   // Wait for both executed videos to replace the temporary input posters.
   await still(false)
+  await expect(page.locator('html')).not.toHaveAttribute('data-played', 'true')
   await page.reload()
   await waitForWorkspaceReady(page)
   await still()
@@ -129,6 +129,7 @@ test('multiple real videos stay still across refresh and reopen until Play or ex
     if (view === 'App') await page.setViewportSize({ width: 1440, height: 1400 })
     await still()
     if (view === 'App') await page.screenshot({ path: info.outputPath('paused-multiple-app.png') })
+    if (view === 'Graph') await expect(page.locator('html')).not.toHaveAttribute('data-played', 'true')
     await controls.first().getByRole('button', { name: 'Play video', exact: true }).click()
     await expect.poll(() => controls.first().locator('video').evaluate((v) => (v as HTMLVideoElement).currentTime)).toBeGreaterThan(0.1)
     await expectStill(controls.nth(1))
