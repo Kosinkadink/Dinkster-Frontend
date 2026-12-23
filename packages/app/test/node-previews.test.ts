@@ -211,7 +211,7 @@ describe('input preview recovery', () => {
     if (edited) vi.stubGlobal('createImageBitmap', async () => ({ width: 8, height: 6, close() {} }))
     const l = createPreviewLoader({
       assetUrlForExecution: () => '', assetUrlForInput: () => 'http://backend/temporary', onDecoded: () => {},
-      inputFileFacts: async () => ({ width: 8, height: 6 }),
+      fileFacts: async () => ({ width: 8, height: 6 }),
       fetchRecordedOutput: async () => {
         reads += 1
         if (reads < 3) {
@@ -245,7 +245,7 @@ describe('input preview recovery', () => {
     vi.stubGlobal('createImageBitmap', async () => ({ width: 8, height: 6, close() {} }))
     const l = createPreviewLoader({
       assetUrlForExecution: () => '', assetUrlForInput: () => 'http://backend/edited', onDecoded: () => {},
-      inputFileFacts: async () => facts,
+      fileFacts: async () => facts,
       fetchRecordedOutput: async () => new Response(new Uint8Array([1])),
     })
     const source = l.inputAssetSource!('edited', 'image/png', 'image', [{ kind: 'trim', unit: 'time', start: 0, length: 0 }])!
@@ -389,7 +389,7 @@ it('defers the original when Frames keeps the whole clip and keeps a changed win
   const l = createPreviewLoader({
     assetUrlForExecution: () => '', assetUrlForInput: mediaUrl,
     inputVideoAvailable: async () => true,
-    inputFileFacts: async () => ({ width: 320, height: 180, frames: 48, fps: 24, duration: 2 }),
+    fileFacts: async () => ({ width: 320, height: 180, frames: 48, fps: 24, duration: 2 }),
     fetchRecordedOutput: async (url) => {
       requests.push(new URL(String(url)))
       if (requests.at(-1)!.searchParams.has('edits')) return new Response('frame', { headers: {
@@ -434,7 +434,7 @@ it('leaves an uncomputable before-run trim empty instead of marking its source u
   const l = createPreviewLoader({
     assetUrlForExecution: () => '/asset',
     assetUrlForInput: () => '/asset',
-    inputFileFacts: async () => ({ width: 320, height: 180, frames: 12, fps: 40 / 7, duration: 2.1, unevenFrames: 11 }),
+    fileFacts: async () => ({ width: 320, height: 180, frames: 12, fps: 40 / 7, duration: 2.1, unevenFrames: 11 }),
     onDecoded: () => {},
   })
   try {
@@ -634,7 +634,7 @@ describe('sourceFor', () => {
     expect(l.sourceFor(exec({ artifacts: [artifact('data', 'b', 'application/json', 'result.json')] }), ['data'], false)).toBeUndefined()
   })
 
-  it('displays an associated image without fetching the original and downloads the saved file explicitly', async () => {
+  it('displays the saved JPEG within budget and keeps large JPEG and EXR downloads separate from display', async () => {
     const originalDigest = `blake3:${'5'.repeat(64)}`
     const previewDigest = `blake3:${'6'.repeat(64)}`
     const fetchRecordedOutput = vi.fn<FetchLike>(async () => new Response(new Uint8Array([7, 8, 9])))
@@ -656,6 +656,15 @@ describe('sourceFor', () => {
         mediaType: 'image/x-exr', virtualPath: `mounts/output/frame-${index}.exr`,
         preview: { digest: previewDigest, name: 'preview.webp', size: 32, mediaType: 'image/webp', virtualPath: `previews/${'6'.repeat(64)}/preview.webp` },
       }))
+      for (const size of [16 * 1024 * 1024, 16 * 1024 * 1024 + 1]) {
+        const jpeg = { ...artifacts[0]!, name: 'saved.jpeg', mediaType: 'image/jpeg', size }
+        const picture = await l.sourceFor(exec({ artifacts: [jpeg] }), ['save'], false)!.load()
+        expect(picture.download).toMatchObject({ name: jpeg.name, digest: originalDigest })
+        const expected = size === 16777216 ? originalDigest : previewDigest
+        expect(fetchRecordedOutput.mock.calls.map(([url]) => decodeURIComponent(url))).toEqual([`http://backend/api/assets/${expected}`])
+        URL.revokeObjectURL(picture.src!)
+        fetchRecordedOutput.mockClear()
+      }
       const source = l.sourceFor(exec({ artifacts }), ['save'], false, 64)!
       expect(source.output).toEqual({ index: 64, count: 65 })
       l.resolve(source)
@@ -902,7 +911,7 @@ describe('sourceFor', () => {
     expect(l.sourceFor(execution('backend-b'), ['save'], false)?.key).toBe(backendB.key)
   })
 
-  it('uses a pass-through image instead of downloading a saved original WebM', async () => {
+  it('opens the saved WebM on demand instead of the pass-through image', async () => {
     const digest = `blake3:${'9'.repeat(64)}`
     const execution = exec({
       outputs: { save: { images: outputImage('pass-through.png') } },
@@ -915,12 +924,18 @@ describe('sourceFor', () => {
         virtualPath: 'output/saved.webm',
       }],
     })
-    const l = loader()
+    const fetchRecordedOutput = vi.fn<FetchLike>(async () => new Response('', { status: 404 }))
+    const fileFacts = vi.fn(async () => ({ width: 1280, height: 720, frames: 48, fps: 24, duration: 2 }))
+    const l = createPreviewLoader({ assetUrlForInput: () => '', onDecoded: () => {}, fileFacts, fetchRecordedOutput,
+      assetUrlForExecution: (_ref, value) => mediaUrl(value) })
     const source = l.sourceFor(execution, ['save'], false)!
-    expect(source).toMatchObject({
-      key: expect.stringContaining(mediaUrl(`blake3:${'d'.repeat(64)}`)),
-      runtimeId: 'save',
-    })
+    expect(await source.load()).toMatchObject({ kind: 'video', src: mediaUrl(digest),
+      videoSource: { deferred: true }, videoInspection: { frameCount: 48, duration: 2 }, download: { name: 'saved.webm', digest } })
+    expect(fileFacts).toHaveBeenCalledWith(digest, execution.ref)
+    expect(fetchRecordedOutput.mock.calls.map(([url]) => decodeURIComponent(url))).toEqual([
+      `http://backend/api/assets/${digest}/thumbnail`, `http://backend/api/assets/${digest}/video?frame=0`,
+    ])
+    l.dispose()
   })
 
   it('FR12 a same-timestamp replacement frame gets a new cache identity', () => {

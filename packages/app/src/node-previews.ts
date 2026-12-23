@@ -11,7 +11,7 @@
 import { canvasPaintTokens, type EditorSummary, type NodePreview, type NodePreviewAnimation } from '@dinkster/canvas'
 import type { DinksterConnection, DinksterValuesClient, ExecutionState, PreviewData, PreviewRing } from '@dinkster/client'
 import { assetView, mediaOwner } from './asset-content.js'
-import { assetRenditionUrl, fetchMediaResponse, requestWithDeadline } from '@dinkster/client'
+import { fetchMediaResponse, requestWithDeadline } from '@dinkster/client'
 import {
   parseListTypeId,
   typeExprFromTypeId,
@@ -23,9 +23,7 @@ import {
   type TypeDisplayNames,
   type WidgetRegistry,
   elaborateInterface,
-  elabInputsOf,
   elabOutputsOf,
-  valueKeyOf,
   widgetValueOf,
   t,
 } from '@dinkster/core'
@@ -51,6 +49,8 @@ const PREVIEW_CACHE_MAX = 160
  * Animation frames share this budget with stills and IMAGE batch pages.
  */
 const PREVIEW_CACHE_WEIGHT_MAX = 256
+// Prefer the saved pixels unless a large transfer or unsupported format warrants the companion image.
+const SAVED_IMAGE_INLINE_LIMIT = 16 * 1024 * 1024
 const PEEK_MISS_MAX = 512
 const IMAGE_MISS_MAX = 512
 const PREVIEW_PREPARATION_BUDGET_MS = 60_000
@@ -576,14 +576,9 @@ export function deriveNodePreviewSurface(args: {
       }
       retainedSource = source !== undefined
     }
-    const savingFrames = args.schema?.isOutputNode === true && elaborated !== undefined &&
-      elabInputsOf(elaborated).some((input) => valueKeyOf(input).split('.').at(-1) === 'fps')
-    if (savingFrames) savingDownload = source?.download
-    // Saving previews play their returned frames so editing fps can retime them without a run.
     // Finished native outputs outrank late frames just like recorded assets.
     // Retained frames belong to an older job, not this execution's value API.
-    if (args.values !== undefined && (source === undefined || (!args.running && !retainedSource &&
-        (source.key.startsWith('frame:') || (savingFrames && source.mediaKind === 'image'))))) {
+    if (args.values !== undefined && (source === undefined || (!args.running && !retainedSource && source.key.startsWith('frame:')))) {
       const outputOrder = outputs.map((item) => item.id)
       const aliases = exec.artifact?.provenance.outputAliases
       // A missing node event can mean the consumer is still waiting. Only
@@ -786,7 +781,7 @@ export function createPreviewLoader(deps: {
   inputImage?: (digest: string) => { scope: string; authority?: AbortSignal; load(signal?: AbortSignal): Promise<Blob>; thumbnail?(signal: AbortSignal): Promise<Blob> } | undefined
   /** Check local video presence before loading bytes; without a check, video inputs stay unavailable. */
   inputVideoAvailable?: (digest: string, signal?: AbortSignal) => Promise<boolean>
-  inputFileFacts?: (digest: string) => Promise<ReturnType<NonNullable<ElaborateOptions['fileFacts']>>>
+  fileFacts?: (digest: string, ref?: ExecutionState['ref']) => Promise<ReturnType<NonNullable<ElaborateOptions['fileFacts']>>>
   readFile3dAsset?: (execution: ExecutionState['ref'], asset: Readonly<Record<string, Json>>, signal?: AbortSignal) => Promise<ArrayBuffer | undefined>
   /** A finished async decode: re-assemble the preview map. */
   onDecoded: (morePending?: boolean) => void
@@ -986,7 +981,7 @@ export function createPreviewLoader(deps: {
       height: bitmap.height,
     }))
 
-  // An animated image container (an encoded-animation live preview) decodes
+  // An animated image container (saved or live) decodes
   // every frame through WebCodecs so the canvas can cycle them; a missing
   // ImageDecoder, a single-frame container, or any decode failure degrades
   // to the ordinary first-frame still.
@@ -1007,6 +1002,8 @@ export function createPreviewLoader(deps: {
         const { image } = await decoder.decode({ frameIndex: index })
         totalUs += image.duration ?? 0
         try {
+          if (index === 0 && image.displayWidth * image.displayHeight * frameCount > PREVIEW_CACHE_WEIGHT_MAX * 256 * 1024)
+            return await decodeFrame(payload)
           frames.push(await createImageBitmap(image))
         }
         finally {
@@ -1127,10 +1124,15 @@ export function createPreviewLoader(deps: {
     kind: 'image' | 'video' | 'audio' | 'model3d',
     signal?: AbortSignal,
   ): Promise<NodePreview> => {
-    const src = URL.createObjectURL(new Blob([await recordedAssetBytes(ref, digest, signal)], { type: mime }))
+    const blob = new Blob([await recordedAssetBytes(ref, digest, signal)], { type: mime })
+    const src = URL.createObjectURL(blob)
     const download = { src, name }
     try {
-      if (kind === 'image') return { ...await decodeUrl(src), src, download: { ...download, digest } }
+      if (kind === 'image') {
+        const picture = (ANIMATED_IMAGE_MIMES.has(mime) || mime === 'image/avif') && typeof ImageDecoder !== 'undefined'
+          ? await decodeAnimatedImage(blob, mime) : await decodeUrl(src)
+        return { ...picture, src, download: { ...download, digest } }
+      }
       if (kind === 'model3d') return { ...await model3dPreview(src, mime), download }
       return { kind, mime, src, download }
     } catch (error) {
@@ -1238,20 +1240,13 @@ export function createPreviewLoader(deps: {
           }
       const artifacts = exec.artifacts.filter((artifact) => {
         if (!matches(artifact.nodeId)) return false
-        if (artifact.mediaType.startsWith('video/')) {
-          return !inventory.some((item) => item.runtimeId === artifact.nodeId) &&
-            !Object.values({ ...exec.outputs[artifact.nodeId], ...exec.nodes?.[artifact.nodeId]?.outputs }).some((value) => {
-              if (typeof value !== 'object' || value === null || !('typeId' in value) || typeof value.typeId !== 'string') return false
-              const kind = mediaKindOfType(typeExprFromTypeId(value.typeId))
-              return kind !== undefined && kind !== 'video'
-            })
-        }
-        return artifact.preview?.mediaType.startsWith('image/') === true ||
+        return artifact.mediaType.startsWith('video/') || artifact.preview?.mediaType.startsWith('image/') === true ||
           artifact.mediaType.startsWith('image/') || artifact.mediaType.startsWith('audio/') || isModel3dMime(artifact.mediaType)
       })
       const artifactIndex = Math.max(0, Math.min(Math.trunc(outputIndex), Math.max(0, artifacts.length - 1)))
       const artifact = artifacts[artifactIndex]
-      const associatedPreview = artifact?.preview?.mediaType.startsWith('image/') === true
+      const associatedPreview = artifact?.preview?.mediaType.startsWith('image/') === true &&
+        (artifact.size > SAVED_IMAGE_INLINE_LIMIT || !/^image\/(png|jpeg|webp|gif|avif)$/.test(artifact.mediaType))
         ? artifact.preview : undefined
       const artifactKind = artifact?.mediaType.startsWith('video/') === true
         ? 'video'
@@ -1307,34 +1302,20 @@ export function createPreviewLoader(deps: {
           }),
           load: async (signal) => {
             if (artifactKind === 'video') {
-              const renditionUrl = assetRenditionUrl(artifactUrl, 'video')
               const fetchFn = (owner && assetView(owner, artifact.digest)?.transport) ?? deps.fetchRecordedOutput
-              const videoSource = fileVideoSource(artifactUrl, artifact.mediaType, fetchFn)
-              const videoInspection = fileVideoInspection(undefined, { url: renditionUrl,
-                ...(fetchFn && { fetch: fetchFn }) })
-              // A cached thumbnail is enough for the canvas. It never downloads the video to paint a distant node.
-              const posterUrl = previewUrl ?? assetRenditionUrl(artifactUrl, 'thumbnail')
-              let poster: NodePreview = {}
-              try {
-                if (owner) {
-                  const blob = await assetView(owner, associatedPreview?.digest ?? artifact.digest)?.blob(signal, associatedPreview ? 'bytes' : 'thumbnail')
-                  if (blob) poster = await decodeFrame(blob)
-                } else {
-                  const response = await fetchMediaResponse(posterUrl, { fetchFn, signal })
-                  if (response.ok) poster = await decodeFrame(await response.blob())
-                }
-              } catch (error) { if (signal?.aborted) throw error }
-              const preview: VideoNodePreview = { ...poster, kind: 'video', mime: artifact.mediaType, src: artifactUrl, download,
-                videoSource, ...(videoInspection === undefined ? {} : { videoInspection }) }
-              return preview
+              const facts = await deps.fileFacts?.(artifact.digest, exec.ref).catch(() => undefined)
+              if (!recorded.current()) throw new DOMException('Obsolete video', 'AbortError')
+              const preview = await originalVideoPreview(artifactUrl, artifact.mediaType, facts, fetchFn, signal,
+                associatedPreview && (reader => recordedAssetBytes(exec.ref, associatedPreview.digest, reader)))
+              return { ...preview, download }
             }
-            if (associatedPreview !== undefined && previewUrl !== undefined) {
+            if (artifactKind === 'image') {
+              const display = associatedPreview ?? artifact
               try {
-                return {
-                  ...await recordedOutputPreview(exec.ref, associatedPreview.digest, associatedPreview.name, associatedPreview.mediaType, 'image', signal),
-                  download,
-                }
-              } catch {
+                const picture = await recordedOutputPreview(exec.ref, display.digest, downloadName, display.mediaType, 'image', signal)
+                return associatedPreview ? { ...picture, download } : picture
+              } catch (error) {
+                if (signal?.aborted || !recorded.current()) throw error
                 return { kind: 'image', status: 'failed', statusMessage: 'Preview unavailable', download }
               }
             }
@@ -1345,7 +1326,7 @@ export function createPreviewLoader(deps: {
       }
 
       if (running && frame) return liveFrameSource(frame)
-      if (artifactSource && !imageMisses.has(artifactSource.failureKey ?? artifactSource.key)) return artifactSource
+      if (artifactSource) return artifactSource
       if (image) {
         const i = image
         const recorded = executionScope(exec.ref, selected?.digest ? [selected.digest] : [])
@@ -1363,7 +1344,6 @@ export function createPreviewLoader(deps: {
           load: (signal) => recordedOutputPreview(exec.ref, selected!.digest as string, i.name, i.mediaType, 'image', signal),
         }
       }
-      if (artifactSource) return artifactSource
       if (frame) return liveFrameSource(frame)
       return undefined
     },
@@ -1391,7 +1371,7 @@ export function createPreviewLoader(deps: {
         inputAsset,
         mediaKind: mediaKind === 'video' ? 'video' : 'image',
         load: async (signal) => {
-          const facts = await deps.inputFileFacts?.(digest)
+          const facts = await deps.fileFacts?.(digest)
           signal?.throwIfAborted()
           if (!facts?.width || !facts.height) {
             if (mediaKind === 'video' && await deps.inputVideoAvailable?.(digest, signal) === false) {
@@ -1452,7 +1432,7 @@ export function createPreviewLoader(deps: {
             if (mediaKind === 'video' && !await deps.inputVideoAvailable?.(digest, signal)) {
               return { kind: 'video', status: 'unavailable' }
             }
-            if (mediaKind === 'video') return originalVideoPreview(url, mediaType, await deps.inputFileFacts?.(digest), videoFetch, signal, imageInput?.thumbnail)
+            if (mediaKind === 'video') return originalVideoPreview(url, mediaType, await deps.fileFacts?.(digest), videoFetch, signal, imageInput?.thumbnail)
             signal?.throwIfAborted()
             const bytes = await originalBytes(signal)
             signal?.throwIfAborted()

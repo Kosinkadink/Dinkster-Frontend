@@ -85,7 +85,7 @@ import { createComboChoices } from './editors/ComboEditorImplementation.js'
 import { ExposedWidgetEditorField, exposedEditorField, exposedInlineEditor } from './ExposedWidgetEditorField.js'
 import { AppPreviewSurface } from './AppPreviewSurface.js'
 import { ExecutedImageViewer, executionOutputProvenance, type ExecutionOutputProvenance } from './ExecutedImageViewer.js'
-import { inputImage } from './input-image.js'
+import { inputImage, previewFileFacts } from './input-image.js'
 import { assetView } from './asset-content.js'
 import type { NodePreviewExecutionOutput } from './node-previews.js'
 import type { NodePreview } from '@dinkster/canvas'
@@ -469,14 +469,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
       const connection = previewConnection()
       return connection && assetView(connection, digest)?.transport
     },
-    inputFileFacts: async (digest) => {
-      const tab = activeTab()
-      if (!tab) return
-      const backend = props.app.backendForTab(tab)
-      if (backend.protocol !== 'dinkster') return
-      await backend.fileFacts.ensure(digest)
-      return backend.fileFacts.displayRead(digest)
-    },
+    fileFacts: (digest, ref) => previewFileFacts(props.app, activeTab(), digest, ref),
     executionConnection: (ref) => props.app.executionConnection(ref),
     assetUrlForExecution: (ref, digest) => props.app.assetUrlForExecution(ref, digest),
     assetUrlForInput: (digest) => {
