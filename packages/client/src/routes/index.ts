@@ -8,6 +8,7 @@ import type {
 } from '../http-endpoint.js'
 import { MemoryRoutes } from './memory.js'
 import { AssetsRoutes } from './assets.js'
+import { TrashRoutes } from './trash.js'
 import { AssetGuessRoutes } from './asset-guess.js'
 import { LibraryRecordsRoutes } from './library-records.js'
 import { LocalUploadsRoutes } from './local-uploads.js'
@@ -66,6 +67,7 @@ export {
 /** One client per area of the engine's frontend-audience routes. */
 export interface EngineApi {
   readonly assets: AssetsRoutes
+  readonly trash: TrashRoutes
   readonly assetGuess: AssetGuessRoutes
   readonly libraryRecords: LibraryRecordsRoutes
   readonly localUploads: LocalUploadsRoutes
@@ -95,6 +97,7 @@ export function engineApi(
 ): EngineApi {
   return {
     assets: new AssetsRoutes(transport),
+    trash: new TrashRoutes(transport),
     assetGuess: new AssetGuessRoutes(transport),
     libraryRecords: new LibraryRecordsRoutes(transport),
     localUploads: new LocalUploadsRoutes(transport),
