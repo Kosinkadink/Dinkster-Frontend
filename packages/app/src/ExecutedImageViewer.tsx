@@ -209,8 +209,7 @@ function ViewerMedia(props: {
       if (kind() === 'video' && item.digest !== undefined) {
         const current: VideoNodePreview = { kind: 'video', mime: item.mediaType, src: item.url,
           videoSource: fileVideoSource(item.url, item.mediaType, item.asset?.transport, item.asset?.signal),
-          download: { src: item.url, name: item.name ?? item.digest, authority: item.asset?.signal,
-            load: (signal) => pictureBlob(item, signal) },
+          download: viewerFileDownload(item, item.name ?? item.digest),
           ...(videoInspection === undefined ? {} : { videoInspection }) }
         setMedia(current)
         return
@@ -391,7 +390,7 @@ export function openViewerTab(host: ViewerTabHost, results: ViewerResults, index
   const count = results.batch?.count ?? results.images.length
   const shownIndex = clamp(index, count)
   const shown = results.batch?.imageAt(shownIndex) ?? results.images[shownIndex]
-  if (shown === undefined) return
+  if (shown === undefined || shown.asset?.current() === false) return
   const pageId = `viewer:${shown.key}`
   if (host.descriptor(pageId) === undefined) {
     const saved = savedViewerTab(pageId, results, shownIndex)
@@ -442,6 +441,10 @@ export async function restoreViewerTabs(host: ViewerTabHost, backendFor: (id: st
     }, index, true)
     host.open(saved.pageId, undefined, false)
   }))
+}
+
+export function viewerFileDownload(image: ExecutedImage, name: string): NonNullable<NodePreview['download']> {
+  return { src: image.load ? '#' : image.url, name, authority: image.asset?.signal, load: (signal) => pictureBlob(image, signal) }
 }
 
 async function pictureBlob(image: ExecutedImage, signal?: AbortSignal): Promise<Blob> {
@@ -883,7 +886,7 @@ export function ViewerBody(props: ViewerResults & {
     const name = image.name ?? `${props.provenance.nodeTitle(image.runtimeId) ?? message('viewer.unnamedOutput')}.${(image.mediaType.split('/').at(-1) ?? 'png').replace(/^x-/, '')}`
     const media = image.media?.download
     if (media !== undefined) return media
-    if (image.load !== undefined || image.asset !== undefined) return { src: '#', name, authority: image.asset?.signal, load: (signal) => pictureBlob(image, signal) }
+    if (image.load !== undefined || image.asset !== undefined) return viewerFileDownload(image, name)
     return image.url ? { src: image.url, name } : undefined
   }
 

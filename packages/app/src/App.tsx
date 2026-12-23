@@ -277,6 +277,7 @@ import {
   workflowTabDomId,
   workflowTabIcon,
 } from "./WorkflowTabs.js";
+import { handleAssetTabDrag } from "./asset-browser/drag.js";
 import { isPageTab, PageTabPanel } from "./page-tabs.js";
 import type { AppTab } from "./app-page-tabs.js";
 import { WorkflowQueueControl } from "./WorkflowQueueControl.js";
@@ -3770,6 +3771,8 @@ export function App(props: {
       if (!paneFocused())
         updateSplitLayout((layout) => focusGroup(layout, p.groupId));
     };
+    const assetTabDrag = (event: DragEvent) => handleAssetTabDrag(event, activeProjectId(),
+      (paneActiveTab() ? app.backendForTab(paneActiveTab()!) : activeBackend()).baseUrl, focusPane);
     onMount(() => {
       // Minimap gestures stop propagation; focus before any control handles them.
       sectionElement.addEventListener("pointerdown", focusPane, true);
@@ -3794,7 +3797,7 @@ export function App(props: {
         onFocusIn={focusPane}
         ref={sectionElement}
       >
-        <div class="tab-strip">
+        <div class="tab-strip" onDragOver={assetTabDrag} onDrop={assetTabDrag}>
           <WorkflowTabs
             tabs={groupTabs()}
             {...(shellTabs().some(isPageTab)

@@ -11,12 +11,10 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, type JSX } from 'solid-js'
 import EyeOff from 'lucide-solid/icons/eye-off'
 import Undo2 from 'lucide-solid/icons/undo-2'
-import Download from 'lucide-solid/icons/download'
-import Maximize2 from 'lucide-solid/icons/maximize-2'
 import { formatByteSize, t, type CollectionEntry } from '@dinkster/core'
 import type { DinksterConnection } from '@dinkster/client'
 import { useAsset } from '../asset-view.js'
-import { productGeometry, ProductDisclosure, ProductErrorBanner, ProductIconButton, ProductLoading, ProductPath, ProductToast, type ProductToastNotification } from '@dinkster/ui'
+import { productGeometry, ProductDisclosure, ProductErrorBanner, ProductLoading, ProductPath, ProductToast, type ProductToastNotification } from '@dinkster/ui'
 import { safeLocalStorage } from '../collections.js'
 import { ShellResizeHandle } from '../ShellChrome.js'
 import { AssetFileLocation } from '../AssetFileLocation.js'
@@ -26,9 +24,6 @@ import { FileName } from '../FileName.js'
 import type { FileFacts } from '../file-facts.js'
 import { VideoPreview } from '../VideoPreview.js'
 import { originalVideoPreview } from '../video-preview.js'
-import { PreviewDownload } from '../PreviewDownload.js'
-import { ExecutedImageViewer } from '../ExecutedImageViewer.js'
-import type { ExecutedImage } from '../executed-image-inventory.js'
 import { activeProjectId } from '../projects.js'
 import { ProductButton } from '../ProductControls.js'
 import { ProductEmptyState } from '../ProductSurfaces.js'
@@ -203,6 +198,7 @@ function AssetEntrySelectionContent(props: {
   readonly backendUrl: string
   readonly additionalFacts: NonNullable<CollectionEntry['details']>
   readonly actions: JSX.Element
+  readonly headingActions?: JSX.Element
   readonly locationFacts?: JSX.Element
 }) {
   const message = useAppMessage()
@@ -257,39 +253,7 @@ function AssetEntrySelectionContent(props: {
     <>
       <header class="asset-section-heading">
         <h3><FileName value={props.item.name} /></h3>
-        <Show when={media()?.kind === 'video' ? media() : undefined} keyed>{(selected) => {
-          const [open, setOpen] = createSignal(false)
-          const item = (): ExecutedImage => ({
-            key: selected.asset.key, asset: selected.asset, url: selected.asset.url,
-            digest: selected.digest, name: props.item.name, mediaType: selected.mime,
-            kind: 'asset', runtimeId: '', outputId: '', descriptorIndex: 0,
-          })
-          const download = createMemo(() => ({
-            src: selected.asset.url, name: props.item.name, mediaType: selected.mime,
-            digest: selected.digest, authority: selected.asset.signal,
-            load: async (signal: AbortSignal) => {
-              const blob = await selected.asset.blob(signal)
-              if (!blob || !selected.asset.current()) throw new Error('Asset unavailable.')
-              return blob
-            },
-          }))
-          return <>
-            <span class="asset-selection-video-actions">
-              <PreviewDownload download={download()} label={message('appView.images.download')} icon={Download} />
-              <ProductIconButton fill="outline" icon={Maximize2} label={message('mediaPlayer.openVideo')}
-                onClick={() => setOpen(true)} />
-            </span>
-            <Show when={open()}>
-              <ExecutedImageViewer images={[item()]} initialIndex={0} backendUrl={props.backendUrl} onRequestClose={() => setOpen(false)}
-                videoFacts={props.fileFacts === undefined ? undefined : async (digest) => {
-                  await props.fileFacts!.ensure(digest)
-                  return props.fileFacts!.read(digest)
-                }}
-                provenance={{ backendId: props.backendId, backendLabel: '', backendAvailable: true,
-                  showBackend: false, workflowName: undefined, nodeTitle: () => undefined }} />
-            </Show>
-          </>
-        }}</Show>
+        {props.headingActions}
       </header>
       <dl class="asset-selection-facts">
         <Show when={dimensions()}>{(value) => <><dt>{message('assets.selection.picture')}</dt><dd data-testid="asset-preview-caption">{message('assets.selection.dimensions', { width: value().width, height: value().height })}</dd></>}</Show>
@@ -382,6 +346,7 @@ function ModelVisibilityAction(props: {
 /** Bind an Assets-panel selection to the same summary and disclosure used by the picker. */
 export function AssetEntrySelection(props: {
   readonly entry: CollectionEntry | undefined
+  readonly headingActions?: JSX.Element
   readonly adapters: readonly AssetSourceAdapter[]
   readonly backendId: string
   readonly connection: DinksterConnection
@@ -457,7 +422,7 @@ export function AssetEntrySelection(props: {
               connection={connection} backendUrl={backendUrl} backendLabel={props.backendLabel}
               digest={ref()} name={selected().name} project={project}
               isCurrent={() => props.connection === connection && props.backendUrl === backendUrl && activeProjectId() === project}>
-                {(paths, actions) => <AssetEntrySelectionContent item={selected()} connection={props.connection} fileFacts={props.fileFacts} preview={isBrowserPreviewable({ ...selected(), availability: 'available' }) ? props.entry : undefined} adapters={props.adapters} backendId={props.backendId} backendUrl={props.backendUrl} additionalFacts={selectionDetailsOf(props.entry)} actions={actions} locationFacts={paths} />}
+                {(paths, actions) => <AssetEntrySelectionContent item={selected()} connection={props.connection} fileFacts={props.fileFacts} preview={isBrowserPreviewable({ ...selected(), availability: 'available' }) ? props.entry : undefined} adapters={props.adapters} backendId={props.backendId} backendUrl={props.backendUrl} additionalFacts={selectionDetailsOf(props.entry)} actions={actions} headingActions={props.headingActions} locationFacts={paths} />}
               </AssetFileLocation>}
             </Show>
           </>

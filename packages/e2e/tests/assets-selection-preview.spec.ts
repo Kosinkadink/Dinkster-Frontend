@@ -171,6 +171,78 @@ async function openResizedPreview(page: Page, browserName: string, testInfo: Tes
     recheckAccess: () => events!.send(JSON.stringify({ type: 'mounts_changed' })) }
 }
 
+test('Asset menus and strip drops open the targeted original and reuse its viewer tab', async ({ page, browserName }, testInfo) => {
+  const { panel, summary } = await openResizedPreview(page, browserName, testInfo)
+  await page.route('/api/history*', route => route.fulfill({ json: { records: [] } }))
+  const uploads: string[] = []
+  page.on('request', request => {
+    if (request.method() === 'POST' && /\/assets(?:\?|$|\/media|\/upload)/.test(request.url())) uploads.push(request.url())
+  })
+  const image = panel.getByRole('option', { name: /landscape\.png/ })
+  const video = panel.getByRole('option', { name: /motion\.mp4/ })
+  const item = (name: string) => page.getByRole('menuitem', { name, exact: true })
+  const modal = page.getByTestId('output-viewer')
+  const strip = page.locator('.editor-group > .tab-strip').first()
+  await image.click({ button: 'right' })
+  await expect(item('Open')).toBeVisible()
+  await summary.locator('h3').click()
+  await expect(item('Open')).toHaveCount(0)
+  await image.click({ button: 'right' })
+  await expect(item('Open')).toBeVisible()
+  await page.screenshot({ path: testInfo.outputPath('grid-menu.png') })
+  await item('Open').click()
+  await expect(modal.locator('.viewer-name')).toHaveText('landscape.png')
+  await modal.getByRole('button', { name: 'Open as tab' }).click()
+  await expect(modal).toHaveCount(0)
+  await expect(strip.getByRole('tab', { name: /landscape.png/ })).toHaveCount(1)
+  await panel.getByRole('radio', { name: 'List', exact: true }).press('Space')
+  const sound = panel.getByRole('option', { name: /sound.wav/ })
+  await sound.press('Shift+F10')
+  await expect(item('Download')).toBeVisible()
+  await page.screenshot({ path: testInfo.outputPath('list-menu.png') })
+  await page.keyboard.press('Escape')
+  await expect(sound).toBeFocused()
+  await sound.press('ContextMenu')
+  const download = page.waitForEvent('download')
+  await item('Download').click()
+  expect((await download).suggestedFilename()).toBe('sound.wav')
+  await video.dragTo(strip)
+  await expect(page.locator('.viewer-name')).toHaveText('motion.mp4')
+  const player = page.getByTestId('viewer')
+  await player.getByRole('button', { name: 'Play video', exact: true }).click()
+  await expect.poll(() => player.locator('video').evaluate((video: HTMLVideoElement) => video.currentTime > 0)).toBe(true)
+  await page.screenshot({ path: testInfo.outputPath('video-tab.png') })
+  await image.dragTo(strip)
+  await expect(page.locator('.viewer-name')).toHaveText('landscape.png')
+  await expect(strip.getByRole('tab', { name: /landscape.png/ })).toHaveCount(1)
+  await video.click({ button: 'right' })
+  await item('Open as tab').click()
+  await expect(strip.getByRole('tab', { name: /motion.mp4/ })).toHaveCount(1)
+  await expect(page.locator('.viewer-name')).toHaveText('motion.mp4')
+  await expect(summary).toContainText('motion.mp4')
+  expect(uploads).toEqual([])
+})
+
+test('Open video keeps playback controls inside the enlarged viewport at app zoom', async ({ page, browserName }, testInfo) => {
+  const { summary } = await openResizedPreview(page, browserName, testInfo)
+  const viewer = page.getByTestId('output-viewer')
+  for (const [width, height, zoom] of [[2560, 1080, 1], [390, 844, 1], [1366, 768, 2]] as const) {
+    await page.evaluate(z => { document.documentElement.style.zoom = String(z) }, zoom)
+    await summary.getByRole('button', { name: 'Open video' }).click()
+    await page.setViewportSize({ width, height })
+    await expect(viewer.getByRole('slider', { name: 'Video position', exact: true })).toBeVisible()
+    const box = (await viewer.boundingBox())!
+    expect(box.width).toBeCloseTo(width * 0.9, 0)
+    expect(box.height).toBeCloseTo(height * 0.9, 0)
+    for (const control of await viewer.locator('.video-preview-controls button:visible, [role=slider]:visible').all()) {
+      await expect(control).toBeInViewport({ ratio: 1 })
+    }
+    await page.screenshot({ path: testInfo.outputPath(`video-${width}.png`) })
+    await page.keyboard.press('Escape')
+    await page.setViewportSize({ width: 1440, height: 900 })
+  }
+})
+
 test('Assets video heading actions use the selected original, including after a frame seek and a selection change', async ({ page, browserName }, testInfo) => {
   const { panel, summary, refreshLibrary, recheckAccess } = await openResizedPreview(page, browserName, testInfo)
   const actions = summary.locator('.asset-selection-video-actions')
