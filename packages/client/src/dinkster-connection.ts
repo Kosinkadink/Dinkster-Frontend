@@ -3374,7 +3374,7 @@ export class DinksterConnection {
 
   async fetchAssetMetadata(
     digest: string,
-    options?: { readonly scope: string; readonly signal?: AbortSignal },
+    options?: { readonly scope: string; readonly signal?: AbortSignal; readonly videoPreview?: boolean },
   ): Promise<unknown | undefined> {
     options?.signal?.throwIfAborted();
     const res = await this.api.assets.metadata(
@@ -3384,6 +3384,7 @@ export class DinksterConnection {
         : {
             query: { scope: options.scope },
             cache: "no-store",
+            ...(options.videoPreview ? { headers: { Prefer: "video-preview" } } : {}),
             ...(options.signal === undefined ? {} : { signal: options.signal }),
           },
     );

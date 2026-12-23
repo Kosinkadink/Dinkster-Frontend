@@ -988,10 +988,9 @@ export class WorkflowChecks
         .map((problem) => problem.data?.["digest"]),
     );
     if (backend.connection.status.get() === "connected") {
-      for (const digest of new Set(
-        occurrences.map(({ asset }) => asset.digest),
-      ))
-        void provider.ensure(digest);
+      for (const { asset, exactFrames } of occurrences)
+        void provider.ensure(asset.digest, asset.mediaType.startsWith("video/")
+          ? exactFrames ? "video" : "preview" : "file");
     }
     const diagnostics = occurrences.flatMap(
       ({ graph, node, input, asset, instancePath }) => {

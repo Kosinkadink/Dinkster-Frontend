@@ -1,5 +1,6 @@
 import { expect, test, type Page, type TestInfo, type WebSocketRoute } from '../visual.js'
 import { mockProjectPacks, waitForWorkspaceReady } from './fixtures.js'
+import { readFile } from 'node:fs/promises'
 
 async function openResizedPreview(page: Page, browserName: string, testInfo: TestInfo) {
   await page.emulateMedia({ reducedMotion: 'reduce' })
@@ -164,8 +165,100 @@ async function openResizedPreview(page: Page, browserName: string, testInfo: Tes
     events!.send(JSON.stringify({ type: 'library_changed', kinds: ['observation'] }))
   }
   return { panel, summary, area, splitter, chosenHeight, expectHeight, checkMediaBounds,
-    audioResponse, audioRequested, releaseAudio, refreshLibrary }
+    audioResponse, audioRequested, releaseAudio, refreshLibrary,
+    recheckAccess: () => events!.send(JSON.stringify({ type: 'mounts_changed' })) }
 }
+
+test('Assets video heading actions use the selected original, including after a frame seek and a selection change', async ({ page, browserName }, testInfo) => {
+  const { panel, summary, refreshLibrary, recheckAccess } = await openResizedPreview(page, browserName, testInfo)
+  const actions = summary.locator('.asset-selection-video-actions')
+  const viewer = page.getByTestId('output-viewer')
+  const original = (name: string) => readFile(new URL(`../fixtures/media-overlay/${name}`, import.meta.url))
+  for (const [name, file] of [
+    ['motion.mp4', browserName === 'firefox' ? 'visible-2s.webm' : 'supported-audio-video.mp4'],
+    ['portrait.webm', 'portrait.webm'],
+  ] as const) {
+    const option = panel.getByRole('option', { name, exact: true })
+    if (await option.getAttribute('aria-selected') !== 'true') await option.click()
+    await expect(summary.locator('.video-preview-picture canvas')).toBeVisible()
+    if (name === 'motion.mp4') {
+      const position = summary.getByRole('slider', { name: 'Video position', exact: true })
+      await position.focus()
+      await page.keyboard.press('Home')
+      await page.keyboard.press('ArrowRight')
+      await expect(summary).toContainText('frame 7 of 12')
+    }
+    const expected = await original(file)
+    const downloading = page.waitForEvent('download')
+    await actions.getByRole('link', { name: 'Download', exact: true }).click()
+    const download = await downloading
+    expect(download.suggestedFilename()).toBe(name)
+    expect(await readFile((await download.path())!)).toEqual(expected)
+    await actions.getByRole('button', { name: 'Open video', exact: true }).click()
+    await expect(viewer).toBeVisible()
+    await expect(viewer.locator('.viewer-name')).toHaveText(name)
+    await expect.poll(() => viewer.locator('video').evaluate((video: HTMLVideoElement) => video.readyState >= 1)).toBe(true)
+    const bytes = await viewer.locator('video').evaluate(async (video: HTMLVideoElement) =>
+      Array.from(new Uint8Array(await (await fetch(video.currentSrc)).arrayBuffer())))
+    expect(Buffer.from(bytes)).toEqual(expected)
+    await page.screenshot({ path: testInfo.outputPath(`${name}-viewer-dark.png`) })
+    await page.keyboard.press('Escape')
+    await expect(viewer).toHaveCount(0)
+    await expect(actions.getByRole('button', { name: 'Open video', exact: true })).toBeFocused()
+  }
+  await page.setViewportSize({ width: 900, height: 650 })
+  const grip = (await page.getByTestId('dock-resize').boundingBox())!
+  await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(grip.x + grip.width / 2 - 120, grip.y + grip.height / 2, { steps: 5 })
+  await page.mouse.up()
+  await expect.poll(async () => (await panel.boundingBox())!.width).toBeLessThan(320)
+  await expect(actions).toBeVisible()
+  const heading = summary.locator('.asset-section-heading')
+  const bounds = await heading.boundingBox()
+  const nameBox = (await heading.getByRole('heading').boundingBox())!
+  expect(nameBox.x + nameBox.width).toBeLessThanOrEqual((await actions.boundingBox())!.x)
+  for (const action of await actions.locator('a, button').all()) {
+    const box = (await action.boundingBox())!
+    expect(box.x).toBeGreaterThanOrEqual(bounds!.x)
+    expect(box.x + box.width).toBeLessThanOrEqual(bounds!.x + bounds!.width)
+    expect(box.y).toBe(bounds!.y + (bounds!.height - box.height) / 2)
+  }
+  await page.screenshot({ path: testInfo.outputPath('actions-narrow-dark.png') })
+  // A slow original read must not finish a download after its selection retires.
+  let started!: () => void
+  let release!: () => void
+  const requested = new Promise<void>(resolve => { started = resolve })
+  const gate = new Promise<void>(resolve => { release = resolve })
+  await page.route(/\/api\/assets\/blake3(?:%3A|:)1{64}$/, async route => {
+    started()
+    await gate
+    await route.fulfill({ contentType: 'video/mp4', body: await original('supported-audio-video.mp4') }).catch(() => {})
+  })
+  await refreshLibrary('video')
+  await panel.getByRole('option', { name: 'motion.mp4', exact: true }).click()
+  await expect(actions.getByRole('link', { name: 'Download', exact: true })).toHaveAttribute('href', /1{64}(?:#|$)/)
+  const downloads: string[] = []
+  page.on('download', download => downloads.push(download.suggestedFilename()))
+  await actions.getByRole('link', { name: 'Download', exact: true }).click()
+  await requested
+  const canceled = page.waitForEvent('requestfailed', request => /1{64}$/.test(request.url()))
+  await panel.getByRole('option', { name: 'landscape.png', exact: true }).click()
+  await expect(actions).toHaveCount(0)
+  await canceled
+  release()
+  await expect(summary.locator('img.asset-preview')).toBeVisible()
+  expect(downloads).toEqual([])
+  await panel.getByRole('option', { name: 'portrait.webm', exact: true }).click()
+  await actions.getByRole('button', { name: 'Open video', exact: true }).click()
+  await expect(viewer).toBeVisible()
+  await page.route('**/api/assets/access', route => route.fulfill({ json: {
+    assets: (route.request().postDataJSON().digests as string[]).map(digest => ({ digest, status: 'denied' })),
+  } }))
+  recheckAccess()
+  await expect(actions).toHaveCount(0)
+  await expect(viewer).toHaveCount(0)
+})
 
 test('Assets preview keeps its resized height across media, pending requests and failures without autoplay', async ({ page, browserName }, testInfo) => {
   const { panel, summary, area, chosenHeight, expectHeight, checkMediaBounds,

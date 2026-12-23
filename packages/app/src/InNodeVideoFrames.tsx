@@ -77,7 +77,7 @@ export async function openVideoFramesPicture(app: AppState, tab: Tab, at: FrameA
     const asset = assetView(backend.connection, chosen.asset.digest)
     if (!asset) return undefined
     signal = AbortSignal.any([signal, asset.signal])
-    await backend.fileFacts.ensure(chosen.asset.digest)
+    await backend.fileFacts.ensure(chosen.asset.digest, 'video')
     if (signal.aborted) return undefined
     const facts = backend.fileFacts.read(chosen.asset.digest)
     if (!facts?.width || !facts.height || !facts.fps) return undefined

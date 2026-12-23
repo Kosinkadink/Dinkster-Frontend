@@ -381,9 +381,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
     try {
       if (kind === 'video') {
         const url = asset.url
-        await backend.fileFacts.ensure(ref.digest)
-        signal.throwIfAborted()
-        const remoteVideo = await originalVideoPreview(url, ref.mediaType, backend.fileFacts.read(ref.digest),
+        const remoteVideo = await originalVideoPreview(url, ref.mediaType, backend.fileFacts.videoPreview(ref.digest),
           asset.transport, signal)
         if (!live || request !== assetPreviewRequest || signal.aborted || !asset.current() ||
           props.backend() !== backend || activeProjectId() !== project) { remoteVideo.image?.close(); return }

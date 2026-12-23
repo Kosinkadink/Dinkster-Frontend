@@ -850,10 +850,7 @@ export function App(props: {
         .find((candidate) => candidate.id === id && candidate.baseUrl === backendUrl);
       return backend && {
         connection: backend.connection,
-        videoFacts: async (digest) => {
-          await backend.fileFacts.ensure(digest);
-          return backend.fileFacts.read(digest);
-        },
+        videoFacts: (digest) => backend.fileFacts.videoPreview(digest),
       };
     });
   });
