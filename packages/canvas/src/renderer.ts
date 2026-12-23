@@ -1396,7 +1396,7 @@ export class CanvasRenderer {
     const paint = this.nodePresentationForPaint(node.id)
     const fold = this.foldPaint.get(node.id)
     const region = node.layout.preview ?? node.layout.textOutput
-    const visible = !node.layout.minimized && region !== undefined && (!body || !region.folded && !('compact' in region && region.compact))
+    const visible = (!node.layout.minimized || !previewFoldedOf(node)) && region !== undefined && (!body || !region.folded && !('compact' in region && region.compact))
     return { ...paint, opacity: paint.opacity * (fold?.regionOpacity.get(body ? 'body' : 'surface') ?? Number(visible)) }
   }
 
@@ -2542,8 +2542,10 @@ export class CanvasRenderer {
           : baseTokens
       if (node.layout.minimized === true) {
         const content = minimizedStripContent(preview, outputText)
-        return content === 'picture'
-          ? { ...node, layout: folded ? withFoldedPreviewRegion(node.layout, tokens) : withPreviewRegion(node.layout, tokens) }
+        const layout = audio === undefined ? node.layout
+          : { ...node.layout, openPreviewHeight: audio.minHeight + tokens.previewCaptionHeight }
+        return content === 'media'
+          ? { ...node, layout: folded ? withFoldedPreviewRegion(layout, tokens) : withPreviewRegion(layout, tokens) }
           : content === 'text'
             ? { ...node, layout: withTextOutputRegion(node.layout, baseTokens, CanvasRenderer.outputTextLineCount(node.layout, outputText!.text, canvas, baseTokens), folded) }
             : node.previewCapable ? { ...node, layout: withCompactPreviewRegion(node.layout, tokens) } : node

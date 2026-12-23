@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { expect, nativeTest as test, waitForWorkspaceReady, type Page, type Route } from './fixtures.js'
 
@@ -65,7 +65,7 @@ async function mockBackend(page: Page): Promise<void> {
   await page.route('**/api/values*', async (route) => serveValue(route))
 }
 
-async function serveValue(route: Route, sound?: { waveform?: Buffer; failure?: boolean; batch?: boolean }): Promise<void> {
+async function serveValue(route: Route, sound?: { waveform?: Buffer; failure?: boolean; batch?: boolean; poster?: boolean }): Promise<void> {
   const url = new URL(route.request().url())
   const output = url.searchParams.get('outputId') ?? ''
   if (output === 'failed') {
@@ -80,10 +80,11 @@ async function serveValue(route: Route, sound?: { waveform?: Buffer; failure?: b
   const rendition = url.searchParams.get('rendition')
   if (rendition !== null) {
     const waveform = output === 'audio' && rendition === 'waveform'
-    const body = waveform ? sound?.waveform ?? png : output === 'image' ? png : output === 'webm' ? webm : output === 'audio' ? sound?.failure ? Buffer.from('unplayable sound') : audio : mp4
+    const poster = sound?.poster && rendition === 'poster'
+    const body = poster ? png : waveform ? sound?.waveform ?? png : output === 'image' ? png : output === 'webm' ? webm : output === 'audio' ? sound?.failure ? Buffer.from('unplayable sound') : audio : mp4
     await route.fulfill({
       status: 200,
-      contentType: waveform ? 'image/png' : spec.mime,
+      contentType: poster || waveform ? 'image/png' : spec.mime,
       headers: {
         'X-Dinkster-Fingerprint': `proof-${output}`,
         'X-Dinkster-Rendition': rendition,
@@ -113,7 +114,8 @@ async function serveValue(route: Route, sound?: { waveform?: Buffer; failure?: b
             parameters: sound?.batch ? ['window', 'batch'] : ['window'], defaults: sound?.batch ? { batch: '0' } : {},
             limits: { durationSeconds: 3, sampleValues: 24_000 },
           }]
-        : [{ kind: spec.rendition, mime: spec.mime, default: true }],
+        : [{ kind: spec.rendition, mime: spec.mime, default: true },
+          ...(sound?.poster && spec.kind === 'video' ? [{ kind: 'poster', mime: 'image/png' }] : [])],
   } })
 }
 
@@ -238,6 +240,133 @@ async function installMediaProof(page: Page): Promise<void> {
   await expect(page.locator('.node-media-overlay[data-media-kind="video"]')).toHaveCount(4, { timeout: 15_000 })
   await expect(page.locator('.node-media-overlay[data-media-kind="audio"]')).toHaveCount(1)
 }
+
+test('minimized previews keep the existing media controls after opening and reopening', async ({ page }, info) => {
+  const requests: string[] = []
+  await page.route('**/api/values*', (route) => serveValue(route, { poster: true }))
+  await page.route('**/api/assets/**', (route) => {
+    const url = new URL(route.request().url())
+    const digest = decodeURIComponent(url.pathname.split('/')[3]!)
+    if (url.pathname.endsWith('/availability')) return route.fulfill({ json: { assets: url.searchParams.getAll('digest').map((digest) => ({ digest, status: 'available' })) } })
+    if (url.pathname.endsWith('/metadata')) return route.fulfill({ json: { digest, metadata: { facts: { width: 96, height: 64, fps: 24, duration: 0.5 } } } })
+    const frame = url.searchParams.get('frame')
+    const time = frame?.endsWith('s') ? Number(frame.slice(0, -1)) : Number(frame) / 24
+    const picture = frame !== null || url.pathname.endsWith('/thumbnail')
+    return route.fulfill({ contentType: picture ? 'image/png' : 'video/mp4', body: picture ? png : mp4,
+      headers: frame === null ? {} : { 'X-Dinkster-Frame-Index': String(Math.round(time * 24)), 'X-Dinkster-Frame-Time': String(time) },
+    })
+  })
+  page.on('request', (request) => {
+    const url = new URL(request.url())
+    if (url.pathname === '/api/values' && ['preview', 'poster', 'window'].includes(url.searchParams.get('rendition') ?? '') ||
+        /^\/api\/assets\/[^/]+$/.test(url.pathname)) requests.push(url.href)
+  })
+  await page.evaluate(() => window.__dinksterTest!.app.settings.set('execution.videoAutoplay', false))
+  await installMediaProof(page)
+  for (const id of ['mp4', 'webm', 'audio', 'saved', 'list', 'input']) {
+    if (id === 'input') {
+      const digest = `blake3:${'c'.repeat(64)}`
+      await page.evaluate(async ({ digest, size }) => {
+        const app = window.__dinksterTest!.app
+        app.registerSchemas([{
+          type: 'ChosenVideo', displayName: 'Load video', category: 'proof', source: 'v3', isOutputNode: false,
+          body: [
+            { kind: 'input', id: 'file', type: { kind: 'concrete', name: 'ASSET' }, optional: false,
+              widget: { widgetType: 'ASSET', options: { accept: ['video/*'] } } },
+            { kind: 'output', id: 'video', type: { kind: 'concrete', name: 'VIDEO' }, preview: true,
+              represents: { input: 'file', rendition: 'video' } },
+          ],
+        }])
+        await app.openDocument({
+          format: 'dinkster-workflow', formatVersion: 1, lineage: 'minimized-file-video', root: 'g0',
+          graphs: { g0: { id: 'g0', name: 'root', nodes: { input: { id: 'input', type: 'ChosenVideo', values: {
+            file: { digest, name: 'chosen.mp4', size, mediaType: 'video/mp4', virtualPath: 'chosen.mp4' },
+          } } }, links: {}, nets: {}, reroutes: {}, nextOrdinal: 2 } },
+          view: { graphs: { g0: { nodes: { input: { position: { x: 80, y: 80 }, size: { width: 360, height: 320 } } } } } },
+        }, 'Chosen video')
+        window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
+      }, { digest, size: mp4.length })
+      await expect(page.locator('.node-media-overlay[data-node-id="input"]')).toBeVisible()
+    }
+    const kind = id === 'audio' ? 'audio' : 'video'
+    const overlay = page.locator(`.node-media-overlay[data-node-id="${id}"]`)
+    const media = overlay.locator(kind)
+    const play = overlay.getByRole('button', { name: `Play ${kind}`, exact: true })
+    const pause = overlay.getByRole('button', { name: `Pause ${kind}`, exact: true })
+    const seek = overlay.getByRole('slider', { name: `${kind === 'audio' ? 'Audio' : 'Video'} position`, exact: true })
+    await page.evaluate((id) => {
+      const renderer = window.__dinksterTest!.renderer!
+      const node = renderer.getScene().nodes.find((node) => node.id === id)!
+      renderer.setViewport({ x: 200 - node.x, y: 100 - node.y, scale: 1 })
+    }, id)
+    const transport = async () => {
+      const firstRequest = requests.length
+      await play.click()
+      await expect.poll(() => media.evaluate((node: HTMLMediaElement) => !node.paused && node.currentTime > 0)).toBe(true)
+      await pause.click()
+      await expect(media).toHaveJSProperty('paused', true)
+      await seek.focus()
+      await seek.press('Home')
+      for (let index = 0; index < 20; index++) await seek.press('ArrowRight')
+      if (kind === 'audio') await expect.poll(async () => Number(await seek.getAttribute('aria-valuenow'))).toBeCloseTo(0.2, 2)
+      else await expect.poll(() => media.evaluate((node: HTMLMediaElement) => node.currentTime)).toBeCloseTo(0.2, 2)
+      await expect(overlay.getByText('Loading video...', { exact: true })).toHaveCount(0)
+      const requested = requests.slice(firstRequest)
+      expect(new Set(requested).size).toBe(requested.length)
+    }
+    await transport()
+    const ordinaryHeight = (await overlay.boundingBox())!.height
+    await page.screenshot({ path: info.outputPath(`${id}-ordinary.png`) })
+    await page.evaluate((id) => window.__dinksterTest!.app.activeTab()!.store.dispatch({
+      command: 'view.setNodeCollapsed', params: { graphId: 'g0', nodeIds: [id], collapsed: true },
+    }), id)
+    await expect(overlay).toHaveCount(0)
+    for (const state of ['opened', 'reopened']) {
+      const caption = await page.evaluate((id) => {
+        const renderer = window.__dinksterTest!.renderer!
+        const node = renderer.getScene().nodes.find((node) => node.id === id)!
+        const preview = node.layout.preview!
+        const viewport = renderer.getViewport()
+        const canvas = document.querySelector('[data-testid="graph-canvas"]')!.getBoundingClientRect()
+        return { x: canvas.x + viewport.x + (node.x + preview.x + 10) * viewport.scale,
+          y: canvas.y + viewport.y + (node.y + preview.y + 11) * viewport.scale }
+      }, id)
+      await page.mouse.click(caption.x, caption.y)
+      await expect.poll(() => page.evaluate((id) => {
+        const renderer = window.__dinksterTest!.renderer!
+        const node = renderer.getScene().nodes.find((node) => node.id === id)!
+        return node.minimizedPreviewOpen === true && renderer.nodeForPaint(node).layout.height === node.layout.height
+      }, id)).toBe(true)
+      await expect(play).toBeVisible()
+      await transport()
+      if (kind === 'audio') expect((await overlay.boundingBox())!.height).toBe(ordinaryHeight)
+      await page.screenshot({ path: info.outputPath(`${id}-minimized-${state}.png`) })
+      await page.mouse.click(caption.x, caption.y)
+      await expect(overlay).toHaveCount(0)
+    }
+    await page.evaluate((id) => window.__dinksterTest!.app.activeTab()!.store.dispatch({
+      command: 'view.setNodeCollapsed', params: { graphId: 'g0', nodeIds: [id], collapsed: false },
+    }), id)
+    await expect(play).toBeVisible()
+    for (const folded of [true, false]) {
+      await page.evaluate(({ id, folded }) => window.__dinksterTest!.app.activeTab()!.store.dispatch({
+        command: 'view.setPreviewFolded', params: { graphId: 'g0', nodeId: id, folded },
+      }), { id, folded })
+      if (folded) await expect(overlay).toHaveCount(0)
+      else await expect(play).toBeVisible()
+    }
+  }
+  writeFileSync(info.outputPath('media-requests.json'), JSON.stringify(requests, null, 2))
+  await info.attach('media-requests', { path: info.outputPath('media-requests.json'), contentType: 'application/json' })
+  // Output renditions are shared across mounts. Saved originals and audio
+  // windows are loaded on demand, once per playback/seek action above.
+  const videos = requests.filter((value) => {
+    const url = new URL(value)
+    return url.pathname === '/api/values' && url.searchParams.get('rendition') !== 'window'
+  })
+  expect(videos.length).toBeGreaterThan(0)
+  expect(new Set(videos).size).toBe(videos.length)
+})
 
 test('chosen video has no duplicate picture outside its fitted player at fractional zoom', async ({ page }, testInfo) => {
   // Asymmetric red/green/blue VP8 picture, 1444 x 1580, with no sound.

@@ -176,15 +176,15 @@ export interface NodeOutputText {
 export type OutputTextMap = Readonly<Record<string, NodeOutputText>>
 
 /**
- * A decoded picture, including a video poster, takes priority over text
- * such as the frame rate. Players stay hidden while minimized.
+ * Ready media takes priority over text such as the frame rate in a
+ * minimized node's independently opened preview.
  */
 export function minimizedStripContent(
   preview: NodePreview | undefined,
   text: NodeOutputText | undefined,
-): 'picture' | 'text' | undefined {
-  if (preview?.image !== undefined && preview.status === undefined &&
-      !(preview.src !== undefined && preview.kind === 'audio')) return 'picture'
+): 'media' | 'text' | undefined {
+  if (preview?.status === undefined &&
+      (preview?.image !== undefined || preview?.src !== undefined || preview?.audio !== undefined)) return 'media'
   return text === undefined ? undefined : 'text'
 }
 
