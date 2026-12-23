@@ -225,9 +225,7 @@ function AssetEntrySelectionContent(props: {
     let audioUrl: string | undefined
     void (async () => {
       if (selected.kind === 'video') {
-        await facts?.ensure(selected.digest)
-        signal.throwIfAborted()
-        const preview = await originalVideoPreview(selected.asset.url, selected.mime, facts?.read(selected.digest), selected.asset.transport, signal)
+        const preview = await originalVideoPreview(selected.asset.url, selected.mime, facts?.videoPreview(selected.digest), selected.asset.transport, signal)
         if (signal.aborted || !selected.asset.current()) { preview.image?.close(); return }
         picture = preview.image
         setVideo(preview)

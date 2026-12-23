@@ -7,6 +7,30 @@ registerCatalog('en', english)
 
 const digest = `blake3:${'a'.repeat(64)}`
 
+it('shares exact video demand without blocking the picture or giving execution a header count', async () => {
+  const modes: boolean[] = []
+  let finish!: (answer: unknown) => void
+  const provider = new FileFacts(async (digest, _signal, preview) => {
+    modes.push(preview)
+    if (preview) return { digest, metadata: { previewOnly: true, facts: { width: 1920, fps: 30, duration: 1500 } } }
+    return new Promise(resolve => { finish = resolve })
+  })
+  provider.setActive(true)
+  const first = provider.ensure(digest, 'video')
+  const second = provider.ensure(digest, 'video')
+  await provider.videoPreview(digest)
+  await expect(provider.videoPreview(digest)).resolves.toMatchObject({ width: 1920 })
+  expect(provider.snapshot()(digest)).toBeUndefined()
+  expect(provider.isReading(digest)).toBe(true)
+  expect(provider.failure(digest)).toBeUndefined()
+  expect(modes).toEqual([true, false])
+  finish({ digest, metadata: { facts: { width: 1920, frames: 44997 } } })
+  await Promise.all([first, second])
+  expect(provider.snapshot()(digest)?.frames).toBe(44997)
+  expect((await provider.videoPreview(digest))?.frames).toBe(44997)
+  expect(modes).toEqual([true, false])
+})
+
 it('keeps display facts through unanswered checks without restoring superseded execution permission', async () => {
   let reads = 0
   const provider = new FileFacts(async (digest) => {

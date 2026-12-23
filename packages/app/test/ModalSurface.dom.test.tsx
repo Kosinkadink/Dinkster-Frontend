@@ -1592,7 +1592,7 @@ describe('ASSET widget modal integration', () => {
         ...assetLocationMethods,
         fetchAssetBlob: vi.fn().mockResolvedValue(new Blob([new Uint8Array([0, 1, 2, 3])])),
         listMounts: vi.fn().mockResolvedValue([]),
-      }, fileFacts: { ensure: vi.fn().mockResolvedValue(undefined), read: () => ({ fps: 24, frames: 48, duration: 2 }) } }
+      }, fileFacts: { videoPreview: async () => ({ fps: 24, frames: 48, duration: 2 }) } }
     const app = {
       modelDownloads: { modelDownloadJobsFor: noDownloads }, backendForTab: () => backend,
       retainPickerAssets: vi.fn().mockResolvedValue({ key: 'fixture', current: () => true, read: async <T,>(consume: () => Promise<T>) => consume() }),
