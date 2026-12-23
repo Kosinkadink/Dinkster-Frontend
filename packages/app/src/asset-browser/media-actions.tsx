@@ -1,13 +1,12 @@
 import { createMemo, createSignal, onCleanup, Show } from 'solid-js'
-import Download from 'lucide-solid/icons/download'
-import Maximize2 from 'lucide-solid/icons/maximize-2'
+import { MediaMore } from '../MediaMore.js'
 import type { CollectionEntry } from '@dinkster/core'
-import { createActionFailure, ProductIconButton } from '@dinkster/ui'
+import { createActionFailure, type ProductMenuItem } from '@dinkster/ui'
 import { assetView, useAsset, type AssetView } from '../asset-view.js'
 import type { AssetsBody } from '../AssetsBody.js'
 import { ExecutedImageViewer, openViewerTab, viewerFileDownload, type ViewerResults } from '../ExecutedImageViewer.js'
 import { useAppMessage } from '../locale.js'
-import { PreviewDownload, savePreview } from '../PreviewDownload.js'
+import { savePreview } from '../PreviewDownload.js'
 import { MediaMenu, previewAction } from '../PreviewMenu.js'
 import { activeProjectId } from '../projects.js'
 import { draggableMediaAsset } from './drag.js'
@@ -25,7 +24,7 @@ export function createAssetMediaActions(props: Parameters<typeof AssetsBody>[0],
     const { digest, name, mediaType, virtualPath } = ref
     const results: ViewerResults = {
       images: [{ key: JSON.stringify([project, backendId, backendUrl, digest]), asset, url: asset.url,
-        digest, name, mediaType, virtualPath, kind: 'asset', runtimeId: '', outputId: '', descriptorIndex: 0 }],
+        digest, name, mediaType, virtualPath, size: ref.size, kind: 'asset', runtimeId: '', outputId: '', descriptorIndex: 0 }],
       backendUrl, videoFacts: fileFacts && (digest => fileFacts.videoPreview(digest)),
       provenance: { backendId, backendLabel: backendLabel ?? '', backendAvailable: true,
         showBackend: false, workflowName: undefined, nodeTitle: () => undefined },
@@ -55,17 +54,14 @@ export function createAssetMediaActions(props: Parameters<typeof AssetsBody>[0],
     setMenu({ ...target, focus, x: event instanceof MouseEvent ? event.clientX : box.left + box.width / 2,
       y: event instanceof MouseEvent ? event.clientY : box.top + box.height / 2 })
   }
-  const Heading = (p: { entry: CollectionEntry }) => {
-    const video = createMemo(() => {
+  const Heading = (p: { entry: CollectionEntry; destructive?: readonly ProductMenuItem[] }) => {
+    const target = createMemo(() => {
       const ref = draggableMediaAsset(p.entry)
-      if (!ref?.mediaType.startsWith('video/')) return
+      if (!ref) return
       const asset = useAsset(props.connection, ref.digest)
       return asset && actions(ref, asset)
     })
-    return <Show when={video()}>{item => <span class="asset-selection-video-actions">
-      <PreviewDownload download={item().download} label={message('viewer.download')} icon={Download} />
-      <ProductIconButton fill="outline" icon={Maximize2} label={message('mediaPlayer.openVideo')} onClick={() => item().open()} />
-    </span>}</Show>
+    return <MediaMore open={target()?.open} tab={target()?.tab} download={target()?.download} destructive={p.destructive} />
   }
   const Surfaces = () => <>
     <failure.Notice />

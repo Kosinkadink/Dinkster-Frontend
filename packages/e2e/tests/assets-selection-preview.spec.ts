@@ -45,6 +45,8 @@ async function openResizedPreview(page: Page, browserName: string, testInfo: Tes
     { name: 'missing.png', mediaType: 'image/png' },
     { name: 'portrait.png', mediaType: 'image/png' },
     { name: 'portrait.webm', mediaType: 'video/webm' },
+    { name: 'moving.gif', mediaType: 'image/gif', digest: '2'.repeat(64) },
+    { name: 'still.gif', mediaType: 'image/gif', digest: '3'.repeat(64) },
   ].map((item, index) => ({ ...item, virtualPath: `mounts/input/${item.name}`,
     digest: `blake3:${item.digest ?? 'abcdef0'[index]!.repeat(64)}`, size: 42000 })) } }))
   const audioResponse = { unavailable: false, hold: false }
@@ -54,6 +56,15 @@ async function openResizedPreview(page: Page, browserName: string, testInfo: Tes
   const audioGate = new Promise<void>((resolve) => { releaseAudio = resolve })
   await page.route(/\/api\/assets\//, async (route) => {
     const url = new URL(route.request().url())
+    const gif = url.pathname.match(/(2{64}|3{64})/u)?.[0]
+    if (gif) {
+      if (url.pathname.endsWith('/metadata')) return route.fulfill({ json: {
+        digest: `blake3:${gif}`, metadata: { facts: { frames: gif.startsWith('2') ? 12 : 1, width: 480, height: 270, fps: 10, duration: 1.2 } },
+      } })
+      if (url.pathname.endsWith('/thumbnail')) return route.fulfill({ contentType: 'image/png', path: new URL('../fixtures/media-overlay/gif-poster.png', import.meta.url).pathname })
+      if (url.pathname.endsWith('/video')) return route.fulfill({ contentType: 'video/mp4', path: new URL('../fixtures/media-overlay/gif-rendition.mp4', import.meta.url).pathname })
+      return route.fulfill({ status: 403 })
+    }
     if (url.pathname.includes('f'.repeat(64))) return route.fulfill({ contentType: 'image/png', body: Buffer.from(portrait.image, 'base64') })
     if (url.pathname.includes('0'.repeat(64))) {
       if (url.pathname.endsWith('/metadata')) return route.fulfill({ json: {
@@ -192,7 +203,8 @@ test('Asset menus and strip drops open the targeted original and reuse its viewe
   await page.screenshot({ path: testInfo.outputPath('grid-menu.png') })
   await item('Open').click()
   await expect(modal.locator('.viewer-name')).toHaveText('landscape.png')
-  await modal.getByRole('button', { name: 'Open as tab' }).click()
+  await modal.getByRole('button', { name: 'More', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Open as tab' }).click()
   await expect(modal).toHaveCount(0)
   await expect(strip.getByRole('tab', { name: /landscape.png/ })).toHaveCount(1)
   await panel.getByRole('radio', { name: 'List', exact: true }).press('Space')
@@ -224,12 +236,93 @@ test('Asset menus and strip drops open the targeted original and reuse its viewe
   expect(uploads).toEqual([])
 })
 
+test('GIFs play bounded motion only on demand and report the original resolution across surfaces', async ({ page, browserName }, testInfo) => {
+  const reads: string[] = []
+  page.on('request', request => { if (/(2{64}|3{64})/.test(request.url())) reads.push(new URL(request.url()).pathname) })
+  const { panel, summary } = await openResizedPreview(page, browserName, testInfo)
+  await panel.getByRole('option', { name: 'moving.gif' }).click()
+  const info = summary.getByRole('button', { name: 'Info', exact: true })
+  const more = summary.getByRole('button', { name: 'More', exact: true })
+  await expect(summary.locator('.asset-selection-actions button')).toHaveCount(2)
+  await expect(summary.getByRole('button', { name: 'Play video' })).toBeVisible()
+  expect(reads.every(path => /\/(thumbnail|metadata|locations)$/.test(path)), reads.join(",")).toBe(true)
+  await info.click()
+  const popup = summary.getByRole('dialog', { name: 'Info' })
+  await expect(popup).toContainText('480 x 270')
+  await expect(popup).toContainText('41 KB')
+  await page.screenshot({ path: testInfo.outputPath('gif-info.png') })
+  await page.keyboard.press('Escape')
+  await expect(info).toBeFocused()
+  const previous = reads.slice()
+  await info.click()
+  await expect(popup).toBeInViewport({ ratio: 1 })
+  await summary.locator('h3').click()
+  await expect(popup).toHaveCount(0)
+  expect(reads).toEqual(previous)
+  await summary.locator('.video-preview-picture').hover()
+  await summary.getByRole('button', { name: 'Play video' }).click()
+  const player = summary.locator('video')
+  await expect(player).toBeVisible()
+  const frame = () => player.evaluate((video: HTMLVideoElement) => {
+    const canvas = document.createElement('canvas')
+    const context = canvas.getContext('2d')!
+    context.drawImage(video, 0, 0, 300, 150)
+    return canvas.toDataURL()
+  })
+  await expect.poll(() => player.evaluate((v: HTMLVideoElement) => v.currentTime)).toBeGreaterThan(0)
+  const first = await frame()
+  await expect.poll(frame).not.toBe(first)
+  await page.screenshot({ path: testInfo.outputPath('gif-playing.png') })
+  await more.click()
+  await page.screenshot({ path: testInfo.outputPath('gif-more.png') })
+  await page.getByRole('menuitem', { name: 'Open', exact: true }).click()
+  const viewer = page.getByTestId('output-viewer')
+  await expect(viewer.getByRole('button', { name: 'Play video' })).toBeVisible()
+  await viewer.getByRole('button', { name: 'Details', exact: true }).click()
+  await expect(viewer.locator('.viewer-details')).toContainText('480 x 270')
+  await page.screenshot({ path: testInfo.outputPath('gif-viewer.png') })
+  await viewer.getByRole('button', { name: 'More', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Open as tab' }).click()
+  await expect(page.locator('.viewer-name')).toHaveText('moving.gif')
+  await panel.getByRole('option', { name: 'still.gif' }).click()
+  await expect(summary.locator('canvas')).toBeVisible()
+  await expect(summary.locator('video, .video-preview-controls')).toHaveCount(0)
+  await expect(summary.locator('.asset-selection-quiet-facts')).toContainText('480 x 270')
+  const checkStill = async (selector: string, capture: string) => {
+    const well = page.locator(selector)
+    const still = well.locator('canvas')
+    await expect(still).toBeVisible()
+    const bounds = (await well.boundingBox())!
+    const picture = (await still.boundingBox())!
+    await page.screenshot({ path: testInfo.outputPath(`still-${capture}.png`), animations: 'disabled' })
+    expect(picture.x + picture.width / 2).toBeCloseTo(bounds.x + bounds.width / 2, 0)
+    expect(picture.y + picture.height / 2).toBeCloseTo(bounds.y + bounds.height / 2, 0)
+    expect(picture.width).toBeGreaterThan(bounds.width / 2)
+    await expect(still).toHaveCSS('object-fit', 'contain')
+  }
+  await checkStill('.asset-selection-media .asset-video-preview', 'sidebar')
+  await more.click()
+  await page.getByRole('menuitem', { name: 'Open', exact: true }).click()
+  await checkStill('[data-testid="output-viewer"] .viewer-stage', 'modal')
+  await viewer.getByRole('button', { name: 'More', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Open as tab' }).click()
+  await expect(page.locator('.viewer-name')).toHaveText('still.gif')
+  await checkStill('.viewer-stage', 'tab')
+  expect(reads.filter(path => !/\/(thumbnail|metadata|video|locations)$/.test(path))).toEqual([])
+  expect(reads.some(path => path.includes('3'.repeat(64)) && path.endsWith('/video'))).toBe(false)
+})
+
 test('Open video keeps playback controls inside the enlarged viewport at app zoom', async ({ page, browserName }, testInfo) => {
   const { summary } = await openResizedPreview(page, browserName, testInfo)
   const viewer = page.getByTestId('output-viewer')
   for (const [width, height, zoom] of [[2560, 1080, 1], [390, 844, 1], [1366, 768, 2]] as const) {
     await page.evaluate(z => { document.documentElement.style.zoom = String(z) }, zoom)
-    await summary.getByRole('button', { name: 'Open video' }).click()
+    await summary.getByRole('button', { name: 'Info', exact: true }).click()
+    await expect(summary.getByRole('dialog')).toBeInViewport({ ratio: 1 })
+    if (zoom === 2) await page.screenshot({ path: testInfo.outputPath('info-zoom.png') })
+    await page.keyboard.press('Escape')
+    await summary.getByRole('button', { name: 'More', exact: true }).click()
+    await page.getByRole('menuitem', { name: 'Open', exact: true }).click()
     await page.setViewportSize({ width, height })
     await expect(viewer.getByRole('slider', { name: 'Video position', exact: true })).toBeVisible()
     await viewer.locator('.video-preview-picture').hover()
@@ -297,7 +390,8 @@ test('asset viewing keeps explicit audio choices across items and reopened surfa
   await expect(summary.getByRole('slider', { name: 'Volume', exact: true })).toHaveAttribute('aria-valuenow', '0')
   await page.screenshot({ path: testInfo.outputPath('session-audio-sidebar-dark.png') })
   await summary.locator('h3').click()
-  await summary.getByRole('button', { name: 'Open video', exact: true }).click()
+  await summary.getByRole('button', { name: 'More', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Open', exact: true }).click()
   const modal = page.getByTestId('output-viewer')
   await play(modal)
   await audioState(modal, true)
@@ -311,10 +405,12 @@ test('asset viewing keeps explicit audio choices across items and reopened surfa
   await expect(panel.getByRole('option', { name: /^updated\.txt/ })).toBeVisible()
   await play(summary)
   await audioState(summary, true)
-  await summary.getByRole('button', { name: 'Open video', exact: true }).click()
+  await summary.getByRole('button', { name: 'More', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Open', exact: true }).click()
   await play(modal)
   await audioState(modal, false)
-  await modal.getByRole('button', { name: 'Open as tab', exact: true }).click()
+  await modal.getByRole('button', { name: 'More', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Open as tab' }).click()
   const tab = page.getByTestId('viewer')
   await expect(tab).toBeVisible()
   await audioState(tab, false)
@@ -385,7 +481,7 @@ test('asset viewing keeps explicit audio choices across items and reopened surfa
 
 test('Assets video heading actions use the selected original, including after a frame seek and a selection change', async ({ page, browserName }, testInfo) => {
   const { panel, summary, refreshLibrary, recheckAccess } = await openResizedPreview(page, browserName, testInfo)
-  const actions = summary.locator('.asset-selection-video-actions')
+  const actions = summary.locator('.asset-selection-actions')
   const viewer = page.getByTestId('output-viewer')
   const original = (name: string) => readFile(new URL(`../fixtures/media-overlay/${name}`, import.meta.url))
   for (const [name, file] of [
@@ -404,11 +500,13 @@ test('Assets video heading actions use the selected original, including after a 
     }
     const expected = await original(file)
     const downloading = page.waitForEvent('download')
-    await actions.getByRole('link', { name: 'Download', exact: true }).click()
+    await actions.getByRole('button', { name: 'More' }).click()
+    await page.getByRole('menuitem', { name: 'Download', exact: true }).click()
     const download = await downloading
     expect(download.suggestedFilename()).toBe(name)
     expect(await readFile((await download.path())!)).toEqual(expected)
-    await actions.getByRole('button', { name: 'Open video', exact: true }).click()
+    await actions.getByRole('button', { name: 'More' }).click()
+    await page.getByRole('menuitem', { name: 'Open', exact: true }).click()
     await expect(viewer).toBeVisible()
     await expect(viewer.locator('.viewer-name')).toHaveText(name)
     await expect.poll(() => viewer.locator('video').evaluate((video: HTMLVideoElement) => video.readyState >= 1)).toBe(true)
@@ -418,7 +516,7 @@ test('Assets video heading actions use the selected original, including after a 
     await page.screenshot({ path: testInfo.outputPath(`${name}-viewer-dark.png`) })
     await page.keyboard.press('Escape')
     await expect(viewer).toHaveCount(0)
-    await expect(actions.getByRole('button', { name: 'Open video', exact: true })).toBeFocused()
+    await expect(actions.getByRole('button', { name: 'More', exact: true })).toBeFocused()
   }
   await page.setViewportSize({ width: 900, height: 650 })
   const grip = (await page.getByTestId('dock-resize').boundingBox())!
@@ -451,26 +549,28 @@ test('Assets video heading actions use the selected original, including after a 
   })
   await refreshLibrary('video')
   await panel.getByRole('option', { name: 'motion.mp4', exact: true }).click()
-  await expect(actions.getByRole('link', { name: 'Download', exact: true })).toHaveAttribute('href', /1{64}(?:#|$)/)
+  await expect(summary.getByRole('heading')).toHaveText('motion.mp4')
   const downloads: string[] = []
   page.on('download', download => downloads.push(download.suggestedFilename()))
-  await actions.getByRole('link', { name: 'Download', exact: true }).click()
+  await actions.getByRole('button', { name: 'More' }).click()
+  await page.getByRole('menuitem', { name: 'Download', exact: true }).click()
   await requested
   const canceled = page.waitForEvent('requestfailed', request => /1{64}$/.test(request.url()))
   await panel.getByRole('option', { name: 'landscape.png', exact: true }).click()
-  await expect(actions).toHaveCount(0)
+  await expect(summary.getByRole('heading')).toHaveText('landscape.png')
   await canceled
   release()
   await expect(summary.locator('img.asset-preview')).toBeVisible()
   expect(downloads).toEqual([])
   await panel.getByRole('option', { name: 'portrait.webm', exact: true }).click()
-  await actions.getByRole('button', { name: 'Open video', exact: true }).click()
+  await actions.getByRole('button', { name: 'More' }).click()
+  await page.getByRole('menuitem', { name: 'Open', exact: true }).click()
   await expect(viewer).toBeVisible()
   await page.route('**/api/assets/access', route => route.fulfill({ json: {
     assets: (route.request().postDataJSON().digests as string[]).map(digest => ({ digest, status: 'denied' })),
   } }))
   recheckAccess()
-  await expect(actions).toHaveCount(0)
+  await expect(actions.getByRole('button', { name: 'More' })).toHaveCount(0)
   await expect(viewer).toHaveCount(0)
 })
 
@@ -624,12 +724,12 @@ test('Assets preview fits short panels and restores resized and minimum heights 
   expect(controls!.x + controls!.width).toBeLessThanOrEqual(bounds!.x + bounds!.width)
   expect(controls!.y + controls!.height).toBeLessThanOrEqual(summaryBounds!.y + summaryBounds!.height)
   await expect(summary.getByRole('heading', { name: 'motion.mp4', exact: true })).toBeVisible()
-  await summary.locator('summary').scrollIntoViewIfNeeded()
-  await summary.locator('summary').click()
-  await expect(summary.locator('details')).toHaveAttribute('open', '')
-  await expect(summary.locator('details')).toContainText('MP4 video')
-  await expect(summary.locator('details')).toContainText('mounts/input/motion.mp4')
+  await summary.getByRole('button', { name: 'Info', exact: true }).click()
+  await expect(summary.getByRole('dialog')).toBeVisible()
+  await expect(summary.getByRole('dialog')).toContainText('MP4 video')
+  await expect(summary.getByRole('dialog')).toContainText('mounts/input/motion.mp4')
   await page.screenshot({ path: testInfo.outputPath('details-dark.png') })
+  await page.keyboard.press('Escape')
   audioResponse.unavailable = true
   await panel.getByRole('option', { name: /sound\.wav/ }).click()
   await expect(summary.getByText('Audio unavailable', { exact: true })).toBeVisible()
@@ -670,7 +770,7 @@ test('Assets preview fits short panels and restores resized and minimum heights 
   await expect.poll(async () => (await area.boundingBox())!.height).toBe(180)
   const checkDetailsFits = async (name: string, capture: string) => {
     await checkMediaBounds(name, capture)
-    const details = summary.locator('summary')
+    const details = summary.getByRole('button', { name: 'Info', exact: true })
     await expect.poll(() => details.evaluate((element) => {
       const parent = element.closest('.asset-selection-summary')!
       return element.getBoundingClientRect().bottom - (parent.getBoundingClientRect().bottom - parseFloat(getComputedStyle(parent).paddingBottom))
@@ -678,14 +778,13 @@ test('Assets preview fits short panels and restores resized and minimum heights 
     expect(await summary.evaluate((element) => element.scrollHeight - element.clientHeight)).toBe(0)
     await page.screenshot({ path: testInfo.outputPath(`${capture}-dark.png`) })
     await details.click()
-    const lastFact = summary.locator('details dd').last()
+    const lastFact = summary.locator('[role=dialog] dd').last()
     await lastFact.scrollIntoViewIfNeeded()
     const fact = (await lastFact.boundingBox())!
-    const card = (await summary.boundingBox())!
-    expect(fact.y + fact.height).toBeLessThanOrEqual(card.y + card.height)
+    expect(fact.y + fact.height).toBeLessThanOrEqual(page.viewportSize()!.height)
     await details.scrollIntoViewIfNeeded()
     await details.click()
-    await expect(summary.locator('details')).not.toHaveAttribute('open', '')
+    await expect(summary.getByRole('dialog')).toHaveCount(0)
   }
   for (const name of ['portrait.png', 'landscape.png', 'portrait.webm', 'motion.mp4']) await checkDetailsFits(name, `minimum-${name}`)
   await page.reload()

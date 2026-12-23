@@ -8,13 +8,11 @@ import AudioLines from 'lucide-solid/icons/audio-lines'
 import ChevronLeft from 'lucide-solid/icons/chevron-left'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
 import Columns2 from 'lucide-solid/icons/columns-2'
-import Download from 'lucide-solid/icons/download'
 import Film from 'lucide-solid/icons/film'
 import FolderOpen from 'lucide-solid/icons/folder-open'
 import GitCompare from 'lucide-solid/icons/git-compare'
 import ImageIcon from 'lucide-solid/icons/image'
 import Info from 'lucide-solid/icons/info'
-import PanelTop from 'lucide-solid/icons/panel-top'
 import SquareSplitHorizontal from 'lucide-solid/icons/square-split-horizontal'
 import X from 'lucide-solid/icons/x'
 import type { LucideIcon } from 'lucide-solid'
@@ -29,7 +27,8 @@ import { VideoPlaybackMemory, fileVideoInspection, fileVideoSource, type VideoIn
 import { useAppMessage } from './locale.js'
 import { ProductButton } from './ProductControls.js'
 import { ProductNotice } from './ProductForm.js'
-import { PreviewDownload } from './PreviewDownload.js'
+import { AssetMotion, MediaFacts, mediaClock, mediaFormat } from './AssetMedia.js'
+import { MediaMore } from './MediaMore.js'
 import { assetPlaceLabel } from './asset-browser/control-bar.js'
 import { ProductButton as SharedProductButton, ProductCopyButton, ProductIcon, ProductIconButton, ProductImage, ProductImageUnavailable, ProductMenu, ProductScrollbar } from '@dinkster/ui'
 import { desktopFileBridge } from './desktop-bridge.js'
@@ -79,6 +78,10 @@ export function executionOutputProvenance(
 
 /** The engine's facts for a saved file, by digest: size, frame count, frame rate and length. */
 export type ViewerVideoFacts = (digest: string) => Promise<Partial<Record<'width' | 'height' | 'frames' | 'fps' | 'duration', number>> | undefined>
+
+export function viewerVideoFacts(source: { videoPreview: ViewerVideoFacts } | undefined): ViewerVideoFacts | undefined {
+  return source?.videoPreview.bind(source)
+}
 
 const clamp = (value: number, count: number): number => Math.max(0, Math.min(Math.trunc(value), Math.max(0, count - 1)))
 
@@ -180,6 +183,14 @@ function ViewerMedia(props: {
   createEffect(() => {
     const item = props.item
     if (item.media !== undefined) {
+      const lease = item.media.sourceLease
+      if (lease) {
+        const revoke = () => props.onError()
+        if (lease.authority?.aborted) { revoke(); return }
+        onCleanup(lease.retain())
+        lease.authority?.addEventListener('abort', revoke, { once: true })
+        onCleanup(() => lease.authority?.removeEventListener('abort', revoke))
+      }
       const fps = (item.media as VideoNodePreview).videoInspection?.fps
       if (fps !== undefined) props.onFrameRate(fps)
       setMedia(item.media)
@@ -239,34 +250,23 @@ function ViewerMedia(props: {
   </Show>
 }
 
-const clock = (seconds: number): string => {
-  const whole = Math.max(0, Math.floor(seconds))
-  return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}`
-}
-
 /** Fitted to the window, or a scale of the picture's own pixels. */
 type Zoom = 'fit' | number
 const ZOOM_STEPS = [0.25, 0.5, 1, 2, 4] as const
 /** Strip tile pitch: a 64px tile and an 8px gap, as `.viewer-strip-tile` draws them. */
 const TILE = 72
 type Kind = 'picture' | 'video' | 'sound'
-const kindOf = (mediaType: string): Kind => mediaType.startsWith('video/') ? 'video' : mediaType.startsWith('audio/') ? 'sound' : 'picture'
+const kindOf = (mediaType: string): Kind => mediaType.startsWith('video/') || mediaType === 'image/gif' ? 'video' : mediaType.startsWith('audio/') ? 'sound' : 'picture'
 const kindIcon = (kind: Kind): LucideIcon => kind === 'video' ? Film : kind === 'sound' ? AudioLines : ImageIcon
 const originalVideoDownload = (image: ExecutedImage, inspection = (image.media as VideoNodePreview | undefined)?.videoInspection): NodePreview['download'] =>
   inspection?.download !== undefined ? inspection.download(inspection.index)
     : image.media?.download?.previewOnly === true ? undefined : image.media?.download
 const format = (image: ExecutedImage, inspection = (image.media as VideoNodePreview | undefined)?.videoInspection): string => {
-  if (!image.mediaType.startsWith('video/')) return image.mediaType.split('/').at(-1)?.toUpperCase() ?? ''
+  if (!image.mediaType.startsWith('video/')) return mediaFormat(image.mediaType)
   const original = originalVideoDownload(image, inspection)
   const container = image.media === undefined ? image.mediaType : original !== undefined
     ? original.mediaType : inspection?.container
-  switch (container?.toLowerCase()) {
-    case 'mkv': case 'matroska': case 'video/x-matroska': return 'MKV'
-    case 'mp4': case 'video/mp4': return 'MP4'
-    case 'webm': case 'video/webm': return 'WebM'
-    case 'mov': case 'video/quicktime': return 'MOV'
-    default: return ''
-  }
+  return mediaFormat(container)
 }
 
 /** What a viewer shows: the results it was opened with and where they came from. */
@@ -290,7 +290,7 @@ export interface ViewerTabHost {
 export const isViewerTab = (tab: WorkflowTabItem): boolean => tab.id.startsWith('page:viewer:')
 
 /** Saved results keep only what a reopened tab needs to read the files again. */
-type SavedResult = Pick<ExecutedImage, 'key' | 'runtimeId' | 'outputId' | 'descriptorIndex' | 'kind' | 'mediaType' | 'name' | 'virtualPath'> & { readonly digest: string }
+type SavedResult = Pick<ExecutedImage, 'key' | 'runtimeId' | 'outputId' | 'descriptorIndex' | 'kind' | 'mediaType' | 'name' | 'virtualPath' | 'size'> & { readonly digest: string }
 
 interface SavedViewerTab {
   readonly pageId: string
@@ -334,6 +334,7 @@ function savedViewerTab(pageId: string, results: ViewerResults, index: number): 
     const { key, runtimeId, outputId, descriptorIndex, kind, mediaType, name, digest, virtualPath } = image
     kept.push({
       key, runtimeId, outputId, descriptorIndex, digest, kind, mediaType,
+      ...(image.size === undefined ? {} : { size: image.size }),
       ...(name === undefined ? {} : { name }), ...(virtualPath === undefined ? {} : { virtualPath }),
     })
   }
@@ -356,6 +357,8 @@ function registerViewerTab(host: ViewerTabHost, pageId: string, results: ViewerR
   // The tab is named after the result it was opened on, which its page id carries.
   const opened = pageId.slice('viewer:'.length)
   const shown = results.images.find((image) => image.key === opened) ?? imageAt(shownIndex)!
+  // Register before activation tears down the canvas. A background tab still owns its source.
+  const release = shown.media?.sourceLease?.retain()
   const unregister = host.register({
     id: pageId,
     title: shown.name ?? results.provenance.nodeTitle(shown.runtimeId) ?? t('viewer.unnamedOutput'),
@@ -377,6 +380,7 @@ function registerViewerTab(host: ViewerTabHost, pageId: string, results: ViewerR
     // A closing window unregisters its pages before their tabs leave; only a
     // tab the user closed is forgotten.
     if (saved && host.descriptor(pageId) !== undefined) writeSavedViewerTabs((tabs) => tabs.filter((tab) => tab.pageId !== pageId))
+    release?.()
     unsubscribe()
     unregister()
   })
@@ -392,7 +396,7 @@ export function openViewerTab(host: ViewerTabHost, results: ViewerResults, index
   const count = results.batch?.count ?? results.images.length
   const shownIndex = clamp(index, count)
   const shown = results.batch?.imageAt(shownIndex) ?? results.images[shownIndex]
-  if (shown === undefined || shown.asset?.current() === false) return
+  if (shown === undefined || shown.asset?.current() === false || shown.media?.sourceLease?.authority?.aborted) return
   const pageId = `viewer:${shown.key}`
   if (host.descriptor(pageId) === undefined) {
     const saved = savedViewerTab(pageId, results, shownIndex)
@@ -780,7 +784,7 @@ export function ViewerBody(props: ViewerResults & {
   // Owners hand over fresh copies of the same results; the shown one stays mounted while its key holds.
   const sameItem = (a: ExecutedImage | undefined, b: ExecutedImage | undefined) => a?.key === b?.key
   const current = createMemo(() => imageAt(clamp(index(), count())), undefined, { equals: sameItem })
-  const kind = () => kindOf(current()?.mediaType ?? '')
+  const kind = () => current()?.mediaType === "image/gif" && !current()?.asset ? "picture" : kindOf(current()?.mediaType ?? '')
   const [videoDownload, setVideoDownload] = createSolidSignal<NodePreview['download']>()
   // Comparing lines up two pictures, so it is offered while a picture is shown and
   // another picture is among the results; videos and sounds are never A or B.
@@ -897,16 +901,20 @@ export function ViewerBody(props: ViewerResults & {
       ? originalVideoDownload(image, inspections().get(image.key))?.name : image.name
     return name ?? props.provenance.nodeTitle(image.runtimeId) ?? message('viewer.unnamedOutput')
   }
+  const originalSize = (image: ExecutedImage) => {
+    const { width, height } = inspections().get(image.key) ?? {}
+    return width && height ? { width, height } : sizes().get(image.key)
+  }
   const facts = createMemo(() => {
     const image = current()
     if (image === undefined) return []
-    const size = sizes().get(image.key)
+    const size = originalSize(image)
     const length = lengths().get(image.key)
     const rate = rates().get(image.key)
     return [
-      kind() === 'sound' || size === undefined ? undefined : `${size.width} x ${size.height}`,
+      kind() === 'sound' || size === undefined ? undefined : message('assets.selection.dimensions', { width: size.width, height: size.height }),
       format(image, inspections().get(image.key)),
-      kind() !== 'picture' && (length ?? 0) > 0 ? clock(length!) : undefined,
+      kind() !== 'picture' && (length ?? 0) > 0 ? mediaClock(length!) : undefined,
       kind() === 'video' && rate !== undefined ? message('videoPreview.fps', { rate: Number(rate.toFixed(3)) }) : undefined,
       count() > 1 && compare() === undefined ? message('outputs.image.position', { index: index() + 1, count: count() }) : undefined,
     ].filter((fact): fact is string => fact !== undefined && fact !== '')
@@ -1011,15 +1019,10 @@ export function ViewerBody(props: ViewerResults & {
             <ProductCopyButton fill="outline" iconOnly label={message('viewer.copy')}
               copy={() => copy(image())} />
           )}</Show>
-          <Show when={current() === undefined ? undefined : download(current()!)} keyed>{(file) => (
-            <PreviewDownload download={file} label={message('viewer.download')} icon={Download} />
-          )}</Show>
           <Show when={current()}>
-            <ProductIconButton fill="outline" icon={Info} label={message('viewer.details')} aria-pressed={details()} onClick={() => setDetails(!details())} />
+            <ProductIconButton icon={Info} label={message('viewer.details')} aria-pressed={details()} onClick={() => setDetails(!details())} />
+            <MediaMore download={download(current()!)} tab={props.onOpenAsTab && (() => props.onOpenAsTab!(index()))} />
           </Show>
-          <Show when={props.onOpenAsTab}>{(open) => (
-            <ProductIconButton fill="outline" icon={PanelTop} label={message('settingsDialog.openAsTab')} onClick={() => open()(index())} />
-          )}</Show>
           <Show when={props.onClose}>{(close) => (
             <ProductIconButton fill="outline" icon={X} label={message('viewer.close')} data-testid="modal-close" onClick={() => close()()} />
           )}</Show>
@@ -1033,6 +1036,7 @@ export function ViewerBody(props: ViewerResults & {
             onWheel={onWheel} onPointerDown={onPointerDown}>
             <Show when={kind() === 'picture'} fallback={
               <Show when={!failure(image)} fallback={<div class="output-viewer-unavailable" role="alert"><strong>{failure(image)}</strong><Show when={image.name}><span>{image.name}</span></Show></div>}>
+                <Show when={image.mediaType === 'image/gif' && !!image.digest && image.asset} keyed fallback={
                 <ViewerMedia item={image} videoPlayback={videoPlayback} initialIndex={props.initialVideoIndex}
                   onDownload={setVideoDownload}
                   onInspectionChange={(inspection) => remember(setInspections, image.key, inspection)}
@@ -1040,6 +1044,12 @@ export function ViewerBody(props: ViewerResults & {
                   onDuration={(seconds) => remember(setLengths, image.key, seconds)}
                   onFrameRate={(fps) => remember(setRates, image.key, fps)}
                   onError={(reason) => markFailed(image, reason)} videoFacts={props.videoFacts} />
+                }>{asset => <AssetMotion mime={image.mediaType} asset={asset} digest={image.digest!} name={title(image)} facts={props.videoFacts}
+                  playback={videoPlayback.for(image.key)} onFacts={({ width, height, duration, fps }) => {
+                    if (width && height) remember(setSizes, image.key, { width, height })
+                    if (duration) remember(setLengths, image.key, duration)
+                    if (fps) remember(setRates, image.key, fps)
+                  }} />}</Show>
               </Show>
             }>
               <Show when={compare()} fallback={
@@ -1075,11 +1085,8 @@ export function ViewerBody(props: ViewerResults & {
           <aside class="viewer-details" aria-label={message('viewer.details')}>
             <dl class="output-facts">
               <div><dt>{message('viewer.fact.name')}</dt><dd>{title(image())}</dd></div>
-              <div><dt>{message('viewer.fact.kind')}</dt><dd>{kindOf(image().mediaType) === 'video' && format(image(), inspections().get(image().key)) === ''
-                ? message('assets.kind.video')
-                : message(`viewer.kind.${kindOf(image().mediaType)}`, { format: format(image(), inspections().get(image().key)) }).trim()}</dd></div>
-              <Show when={kindOf(image().mediaType) === 'sound' ? undefined : sizes().get(image().key)}>{(size) => <div><dt>{message('assets.fact.size')}</dt><dd>{message('preview.dimensions', { width: size().width, height: size().height })}</dd></div>}</Show>
-              <Show when={kindOf(image().mediaType) !== 'picture' && (lengths().get(image().key) ?? 0) > 0}><div><dt>{message('outputs.media.length')}</dt><dd>{clock(lengths().get(image().key)!)}</dd></div></Show>
+              <MediaFacts mediaType={image().mediaType} format={format(image(), inspections().get(image().key))} size={image().size}
+                dimensions={originalSize(image())} duration={lengths().get(image().key)} fps={rates().get(image().key)} />
               <Show when={image().virtualPath ? savedIn(image().virtualPath!, message) : ''}>{(place) => <div><dt>{message('viewer.fact.savedIn')}</dt><dd>{place()}</dd></div>}</Show>
               <Show when={props.provenance.nodeTitle(image().runtimeId)}>{(node) => <div><dt>{message('viewer.fact.madeBy')}</dt><dd>{node()}</dd></div>}</Show>
               <Show when={props.provenance.workflowName}>{(workflow) => <div><dt>{message('viewer.fact.workflow')}</dt><dd>{workflow()}</dd></div>}</Show>
