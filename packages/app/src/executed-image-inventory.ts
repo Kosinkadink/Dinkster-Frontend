@@ -15,6 +15,7 @@ export interface ExecutedImageBatch {
 
 export interface ExecutedImage {
   readonly asset?: AssetView
+  readonly size?: number
   readonly key: string
   readonly runtimeId: string
   readonly outputId: string
@@ -35,6 +36,7 @@ export interface ExecutedImage {
 
 interface MediaAssetRef {
   readonly digest: string
+  readonly size?: number
   readonly mediaType: string
   readonly name?: string
   readonly virtualPath?: string
@@ -64,7 +66,9 @@ function mediaAssetRefsInOrder(descriptor: unknown): readonly MediaAssetRef[] {
     ) {
       const name = typeof meta?.['name'] === 'string' ? meta['name'] : undefined
       const virtualPath = typeof meta?.['virtualPath'] === 'string' ? meta['virtualPath'] : undefined
-      refs.push({ digest, mediaType, ...(name === undefined ? {} : { name }), ...(virtualPath === undefined ? {} : { virtualPath }) })
+      const size = meta?.['size']
+      refs.push({ digest, mediaType, ...(typeof size === 'number' && size >= 0 && Number.isSafeInteger(size) && { size }),
+        ...(name === undefined ? {} : { name }), ...(virtualPath === undefined ? {} : { virtualPath }) })
     }
     const elements = item['elements']
     if (Array.isArray(elements)) {
@@ -158,10 +162,7 @@ export function executedImageInventory(
           descriptorIndex,
           url: options.assetUrlForExecution(execution.ref, ref.digest),
           kind: 'asset',
-          mediaType: ref.mediaType,
-          digest: ref.digest,
-          ...(ref.name === undefined ? {} : { name: ref.name }),
-          ...(ref.virtualPath === undefined ? {} : { virtualPath: ref.virtualPath }),
+          ...ref,
         })
       }
     }
@@ -175,7 +176,7 @@ export function executedImageInventory(
       runtimeId: artifact.nodeId, outputId: 'saved file', descriptorIndex: index,
       url: options.assetUrlForExecution(execution.ref, artifact.digest),
       kind: 'artifact', mediaType: artifact.mediaType, digest: artifact.digest,
-      name: artifact.name, virtualPath: artifact.virtualPath,
+      name: artifact.name, virtualPath: artifact.virtualPath, size: artifact.size,
     })
   }
   return images
@@ -194,7 +195,7 @@ export function executedMediaItems(
     runtimeId: file.nodeId, outputId: 'saved file', descriptorIndex: index,
     url: assetUrlForExecution(execution.ref, file.digest),
     kind: 'artifact', mediaType: file.mediaType, digest: file.digest,
-    name: file.name, virtualPath: file.virtualPath,
+    name: file.name, virtualPath: file.virtualPath, size: file.size,
   }))
 }
 

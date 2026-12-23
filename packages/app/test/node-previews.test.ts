@@ -1394,7 +1394,9 @@ describe('deriveNodePreviewSurface frame-ring animation', () => {
         expect(deriveNodePreviewSurface({ ...args, ...change }).preview?.status).toBe('loading')
       }
       finish({ kind: 'video', src: 'blob:result' })
-      await vi.waitFor(() => expect(deriveNodePreviewSurface(args).preview).toEqual({ kind: 'video', src: 'blob:result' }))
+      await vi.waitFor(() => expect(deriveNodePreviewSurface(args).preview).toEqual({
+        kind: 'video', src: 'blob:result', sourceLease: expect.objectContaining({ retain: expect.any(Function), release: expect.any(Function) }),
+      }))
       expect(load).toHaveBeenCalledTimes(1)
     } finally { l.dispose() }
   })

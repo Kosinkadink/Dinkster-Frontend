@@ -582,7 +582,7 @@ test('refused video renditions show plain wording with or without a poster while
     const originalViewer = page.getByTestId('output-viewer')
     for (const surface of [preview, originalViewer]) {
       if (surface === originalViewer) await preview.getByRole('button', { name: 'Open video', exact: true }).click()
-      await expect(surface.locator(`a[download="${name}"]`)).toHaveCount(1)
+      if (surface === preview) await expect(surface.locator(`a[download="${name}"]`)).toHaveCount(1)
       await expect(surface.locator(`.video-preview[data-poster="${poster}"]`)).toBeVisible()
       await expect(surface.locator('video')).toHaveCount(0)
       await surface.getByRole('button', { name: 'Play video', exact: true }).click()
@@ -608,7 +608,11 @@ test('refused video renditions show plain wording with or without a poster while
       }
       await surface.hover()
       const originalDownload = page.waitForEvent('download')
-      await surface.locator(`a[download="${name}"]`).click()
+      if (surface === preview) await surface.locator(`a[download="${name}"]`).click()
+      else {
+        await surface.getByRole('button', { name: 'More', exact: true }).click()
+        await page.getByRole('menuitem', { name: 'Download', exact: true }).click()
+      }
       const savedOriginal = await originalDownload
       expect(savedOriginal.suggestedFilename()).toBe(name)
       expect(readFileSync((await savedOriginal.path())!)).toEqual(bytes)
@@ -995,6 +999,39 @@ test(`saved files retain original downloads with ${previewAvailable ? 'available
 })
 }
 
+for (const source of ['node', 'Runs']) test(`${source} video keeps playing in its tab after canvas teardown`, async ({ page }, testInfo) => {
+  await page.evaluate(() => window.__dinksterTest!.app.settings.set('execution.videoAutoplay', false))
+  await page.route('**/api/assets/**', route => route.fulfill({ contentType: 'video/webm', body: webm }))
+  await installGraph(page)
+  const overlay = page.locator('.node-media-overlay[data-node-id="webm"]')
+  if (source === 'node') {
+    await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: -700, y: 0, scale: 1 }))
+    await overlay.hover()
+    await overlay.getByRole('button', { name: 'Open video', exact: true }).click()
+  } else await page.getByTestId('execution-row').first().locator('.output-file-tile').first().click()
+  const modal = page.getByTestId('output-viewer')
+  await expect.poll(() => modal.locator('video').evaluate((v: HTMLVideoElement) => v.readyState)).toBeGreaterThan(1)
+  const original = await modal.locator('video').evaluate((v: HTMLVideoElement) => v.currentSrc)
+  await modal.getByRole('button', { name: 'More', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Open as tab' }).click()
+  await expect(modal).toHaveCount(0)
+  await expect(overlay).toHaveCount(0)
+  const player = page.locator('.viewer-stage .video-preview')
+  await expect.poll(() => player.locator('video').evaluateAll(nodes => nodes.some(v => (v as HTMLVideoElement).readyState > 1))).toBe(true)
+  await player.hover()
+  await player.getByRole('button', { name: 'Play video', exact: true }).click()
+  await expect.poll(() => player.locator('video').evaluate((v: HTMLVideoElement) => v.currentTime)).toBeGreaterThan(0.1)
+  await page.screenshot({ path: testInfo.outputPath(`${source}-playing-tab.png`) })
+  const tab = page.getByTestId('tab-bar').locator('.tab.active')
+  await tab.hover()
+  await tab.getByTestId('tab-close').click()
+  await expect(player).toHaveCount(0)
+  if (source === 'node') {
+    expect(original).toMatch(/^blob:/)
+    await expect.poll(() => page.evaluate(url => fetch(url).then(() => true, () => false), original)).toBe(false)
+  }
+})
+
 test('Open on a node video or sound and a Runs press on a saved video or sound open the viewer', async ({ page }, testInfo) => {
   await page.evaluate(() => window.__dinksterTest!.app.settings.set('execution.videoAutoplay', false))
   // Saved files arrive untyped, as the engine serves them.
@@ -1039,11 +1076,13 @@ test('Open on a node video or sound and a Runs press on a saved video or sound o
   await page.evaluate(() => {
     Object.assign(window, { dinksterDesktop: { saveFile: async () => { throw new Error('The download could not be completed.') } } })
   })
-  await viewer.getByRole('link', { name: 'Download', exact: true }).click()
+  const more = viewer.getByRole('button', { name: 'More', exact: true })
+  await more.click()
+  await page.getByRole('menuitem', { name: 'Download', exact: true }).click()
   const refusal = viewer.getByRole('alert')
   await expect(refusal).toHaveText('The download could not be completed.')
   await expect(refusal).toBeVisible()
-  await viewer.getByRole('link', { name: 'Download', exact: true }).focus()
+  await expect(more).toBeFocused()
   await expect(page.getByRole('tooltip')).toHaveCount(0)
   await refusal.getByRole('button', { name: 'Dismiss refusal message' }).click()
   await expect(refusal).toHaveCount(0)

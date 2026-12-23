@@ -1,7 +1,5 @@
 /**
- * Asset detail surfaces: the Assets panel and picker both show a compact
- * selection summary with a "Details" disclosure. The disclosure contains
- * the asset's facts and opt-in safetensors metadata inspection.
+ * The Assets Info popup and picker disclosure share facts and opt-in inspection.
  *
  * Each caller keys the disclosure on the selected content and scope, so cleanup prevents
  * a slow inspection from attaching one asset's metadata or failure to the
@@ -10,6 +8,7 @@
 
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, type JSX } from 'solid-js'
 import EyeOff from 'lucide-solid/icons/eye-off'
+import Info from 'lucide-solid/icons/info'
 import Undo2 from 'lucide-solid/icons/undo-2'
 import { formatByteSize, t, type CollectionEntry } from '@dinkster/core'
 import type { DinksterConnection } from '@dinkster/client'
@@ -22,8 +21,8 @@ import { AudioTransport } from '../AudioTransport.js'
 import { AssetImage } from './asset-picture.js'
 import { FileName } from '../FileName.js'
 import type { FileFacts } from '../file-facts.js'
-import { VideoPreview } from '../VideoPreview.js'
-import { originalVideoPreview } from '../video-preview.js'
+import { ProductIconButton, ProductPointerChoice } from '@dinkster/ui'
+import { AssetMotion, MediaFacts, mediaFormat, type OriginalFacts } from '../AssetMedia.js'
 import { activeProjectId } from '../projects.js'
 import { ProductButton } from '../ProductControls.js'
 import { ProductEmptyState } from '../ProductSurfaces.js'
@@ -135,7 +134,7 @@ const selectionDetailsOf = (entry: CollectionEntry | undefined): NonNullable<Col
     return [{ ...fact, label: fact.label === 'Source' ? t('assets.fact.providerSource') : fact.label }]
   })
 
-interface AssetDimensions {
+interface AssetDimensions extends OriginalFacts {
   readonly width: number
   readonly height: number
 }
@@ -155,10 +154,8 @@ function AssetFacts(props: {
     <>
       <dl>
         <Show when={!mountedFile()} fallback={<>
-          <dt>{message('assets.fact.fileType')}</dt><dd>{message('assets.fileType', {
-            format: props.item.name.includes('.') ? props.item.name.split('.').at(-1)!.toUpperCase() : '',
-            kind: message(`assets.fileType.${/^(image|video|audio|text)\//.exec(props.item.mediaType ?? '')?.[1] ?? 'file'}`),
-          })}</dd>
+          <MediaFacts mediaType={props.item.mediaType ?? ''} format={mediaFormat(props.item.mediaType) || (props.item.name.includes('.') ? props.item.name.split('.').at(-1)!.toUpperCase() : '')}
+            dimensions={props.dimensions} duration={props.dimensions?.duration} fps={props.dimensions?.fps} size={props.item.size} />
         </>}>
         <dt>{message('assets.fact.kind')}</dt><dd><Show when={assetKindOf(props.item)} fallback={message('assets.value.unknown')}>{(kind) => assetKindLabel(kind())}</Show></dd>
         <dt>{message('assets.fact.mediaType')}</dt><dd>{props.item.mediaType ?? message('assets.value.unknown')}</dd>
@@ -206,54 +203,40 @@ function AssetEntrySelectionContent(props: {
   const [previewFailed, setPreviewFailed] = createSignal(false)
   const media = createMemo(() => {
     const item = props.item
-    const kind = item.mediaType?.startsWith('video/') ? 'video' : item.mediaType?.startsWith('audio/') ? 'audio' : undefined
+    const kind = item.mediaType?.startsWith('video/') || item.mediaType === 'image/gif' ? 'video' : item.mediaType?.startsWith('audio/') ? 'audio' : undefined
     if (kind === undefined || item.kind !== undefined && !item.kind.startsWith('media/')) return undefined
     const asset = useAsset(props.connection, item.digest ?? '')
     return asset === undefined ? undefined : { kind, digest: item.digest!, asset, mime: item.mediaType! }
   }, undefined, { equals: (before, after) => before?.asset.key === after?.asset.key && before?.kind === after?.kind })
-  const [video, setVideo] = createSignal<Awaited<ReturnType<typeof originalVideoPreview>>>()
   const [audio, setAudio] = createSignal<string>()
   createEffect(() => {
     const selected = media()
-    const facts = props.fileFacts
-    setVideo(undefined)
     setAudio(undefined)
     setDimensions(undefined)
     setPreviewFailed(false)
-    if (selected === undefined) return
+    if (selected?.kind !== 'audio') return
     const request = new AbortController()
     const signal = AbortSignal.any([request.signal, selected.asset.signal])
-    let picture: ImageBitmap | undefined
     let audioUrl: string | undefined
     void (async () => {
-      if (selected.kind === 'video') {
-        const originalFacts = facts?.videoPreview(selected.digest)
-        void originalFacts?.then((known) => {
-          if (!signal.aborted && selected.asset.current() && known?.width !== undefined && known.height !== undefined) {
-            setDimensions({ width: known.width, height: known.height })
-          }
-        }, () => { /* Optional facts leave the original resolution unknown. */ })
-        const preview = await originalVideoPreview(selected.asset.url, selected.mime, originalFacts, selected.asset.transport, signal)
-        if (signal.aborted || !selected.asset.current()) { preview.image?.close(); return }
-        picture = preview.image
-        setVideo(preview)
-      } else {
         const blob = await selected.asset.blob(signal)
         if (signal.aborted || !selected.asset.current()) return
         if (blob === undefined) { setPreviewFailed(true); return }
         audioUrl = URL.createObjectURL(blob)
         setAudio(audioUrl)
-      }
     })().catch(() => { if (!signal.aborted && selected.asset.current()) setPreviewFailed(true) })
-    const revoke = () => { setVideo(undefined); setAudio(undefined); setDimensions(undefined); picture?.close(); if (audioUrl) URL.revokeObjectURL(audioUrl) }
+    const revoke = () => { setAudio(undefined); if (audioUrl) URL.revokeObjectURL(audioUrl) }
     selected.asset.signal.addEventListener('abort', revoke, { once: true })
-    onCleanup(() => { selected.asset.signal.removeEventListener('abort', revoke); request.abort(); picture?.close(); if (audioUrl) URL.revokeObjectURL(audioUrl) })
+    onCleanup(() => { selected.asset.signal.removeEventListener('abort', revoke); request.abort(); revoke() })
   })
   return (
     <>
       <header class="asset-section-heading">
         <h3><FileName value={props.item.name} /></h3>
-        {props.headingActions}
+        <span class="asset-selection-actions">
+          <AssetSelectionDetails popup item={props.item} dimensions={dimensions()} adapters={props.adapters} backendId={props.backendId} additionalFacts={props.additionalFacts} locationFacts={props.locationFacts} />
+          {props.headingActions}
+        </span>
       </header>
       <dl class="asset-selection-facts">
         <Show when={dimensions()}>{(value) => <><dt>{message('assets.selection.picture')}</dt><dd data-testid="asset-preview-caption">{message('assets.selection.dimensions', { width: value().width, height: value().height })}</dd></>}</Show>
@@ -266,14 +249,13 @@ function AssetEntrySelectionContent(props: {
         {props.item.size === undefined ? message('assets.value.unknown') : formatByteSize(props.item.size)}<Show when={props.item.modifiedAt !== undefined}>, <AssetModifiedTime value={props.item.modifiedAt!} /></Show>
       </div>
       <div class="asset-selection-media">
-      <Show when={media()?.kind === 'video'}>
+      <Show when={media()?.kind === 'video' && media()} keyed>{selected =>
         <div class="asset-video-preview" data-testid="asset-selection-video">
-          <Show when={video()} keyed fallback={<Show when={previewFailed()} fallback={<ProductLoading label={message('preview.loading.video')} />}>
-            <div role="status">{message('preview.unavailable.video')}</div>
-          </Show>}>
-            {(preview) => <VideoPreview media={preview} autoplay={false} />}
-          </Show>
-        </div>
+          <AssetMotion asset={selected.asset} digest={selected.digest} name={props.item.name} mime={selected.mime}
+            facts={props.fileFacts && (digest => props.fileFacts!.videoPreview(digest))} onFacts={facts => {
+              if (facts.width && facts.height) setDimensions({ ...facts, width: facts.width, height: facts.height })
+            }} />
+        </div>}
       </Show>
       <Show when={media()?.kind === 'audio'}>
         <Show when={audio()} keyed fallback={<Show when={previewFailed()} fallback={<ProductLoading label={message('preview.loading.audio')} />}>
@@ -282,7 +264,7 @@ function AssetEntrySelectionContent(props: {
           {(src) => <AudioTransport media={{ src, kind: 'audio' }} decodeWaveform />}
         </Show>
       </Show>
-      <Show when={props.preview}>
+      <Show when={props.item.mediaType !== 'image/gif' && props.preview}>
         {(entry) => <AssetImage entry={entry()} assetAccess={(digest) => useAsset(props.connection, digest)} place="preview" loading="eager"
           alt={message('assets.preview.alt', { name: props.item.name })}
           fallback={<Show when={previewFailed()}><div class="asset-preview asset-preview-fallback" data-testid="asset-image-fallback" role="status">{message('assets.preview.unavailable')}</div></Show>}
@@ -294,7 +276,6 @@ function AssetEntrySelectionContent(props: {
       </Show>
       </div>
       {props.actions}
-      <AssetSelectionDetails item={props.item} dimensions={dimensions()} adapters={props.adapters} backendId={props.backendId} additionalFacts={props.additionalFacts} locationFacts={props.locationFacts} />
     </>
   )
 }
@@ -439,6 +420,7 @@ export function AssetEntrySelection(props: {
  * inspection lifecycle can never mix assets.
  */
 export function AssetSelectionDetails(props: {
+  readonly popup?: boolean
   readonly item: AssetBrowserItem
   readonly dimensions?: AssetDimensions | undefined
   readonly adapters: readonly AssetSourceAdapter[]
@@ -469,11 +451,16 @@ export function AssetSelectionDetails(props: {
     })
   }
   const canInspect = (): boolean => props.adapters.some((adapter) => adapter.id === props.item.source.id)
-  return (
-    <div class="asset-rail-details" data-testid="asset-rail-details">
-      <ProductDisclosure title={message('assets.details.title')}>
-      <AssetFacts item={props.item} dimensions={props.dimensions} metadata={metadata()} metadataState={metadataState()} inspect={canInspect() ? inspect : undefined} additionalFacts={props.additionalFacts} locationFacts={props.locationFacts} />
-      </ProductDisclosure>
-    </div>
-  )
+  const facts = () => <AssetFacts item={props.item} dimensions={props.dimensions} metadata={metadata()} metadataState={metadataState()} inspect={canInspect() ? inspect : undefined} additionalFacts={props.additionalFacts} locationFacts={props.locationFacts} />
+  const [anchor, setAnchor] = createSignal<HTMLElement>()
+  if (props.popup) return <>
+    <ProductIconButton icon={Info} label={message('assets.info')} aria-expanded={!!anchor()} aria-haspopup="dialog"
+      onClick={event => setAnchor(anchor() ? undefined : event.currentTarget)} />
+    <Show when={anchor()} keyed>{button => <ProductPointerChoice anchor={button} aria-label={message('assets.info')}
+      message={<div class="asset-rail-details" data-testid="asset-rail-details">{facts()}</div>}
+      onDismiss={() => { setAnchor(); button.focus() }} />}</Show>
+  </>
+  return <div class="asset-rail-details" data-testid="asset-rail-details">
+    <ProductDisclosure title={message('assets.details.title')}>{facts()}</ProductDisclosure>
+  </div>
 }

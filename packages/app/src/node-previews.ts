@@ -11,7 +11,7 @@
 import { canvasPaintTokens, type EditorSummary, type NodePreview, type NodePreviewAnimation } from '@dinkster/canvas'
 import type { DinksterConnection, DinksterValuesClient, ExecutionState, PreviewData, PreviewRing } from '@dinkster/client'
 import { assetView, mediaOwner } from './asset-content.js'
-import { assetRenditionUrl, fetchMediaResponse, requestWithDeadline } from '@dinkster/client'
+import { assetRenditionUrl, createMediaPreviewStore, fetchMediaResponse, requestWithDeadline } from '@dinkster/client'
 import {
   parseListTypeId,
   typeExprFromTypeId,
@@ -44,6 +44,18 @@ import type { FileFactsMode } from './file-facts.js'
 // Sized for animated live previews: one video node's frame ring can hold
 // ~20 decoded slots alongside the ordinary per-node stills and thumbnails.
 const PREVIEW_CACHE_MAX = 160
+
+// A tab can outlive the canvas cache. Keep no unobserved object URLs, and
+// retire every reader immediately when the engine withdraws access.
+const playbackUrls = createMediaPreviewStore(0)
+function playbackLease(src: string, authority: AbortSignal | undefined) {
+  const retain = () => {
+    const { release } = playbackUrls.acquire(src, async () => ({ picture: src }))
+    authority?.addEventListener('abort', release, { once: true })
+    return () => { authority?.removeEventListener('abort', release); release() }
+  }
+  return { retain, release: retain(), authority }
+}
 
 /**
  * Each bitmap costs one unit per MiB of RGBA pixels, rounded up to at least one.
@@ -882,7 +894,8 @@ export function createPreviewLoader(deps: {
     for (const resource of resources) {
       if (typeof ImageBitmap !== 'undefined' && resource instanceof ImageBitmap) resource.close()
     }
-    if (preview.src !== undefined) URL.revokeObjectURL(preview.src)
+    if (preview.sourceLease) preview.sourceLease.release()
+    else if (preview.src !== undefined) URL.revokeObjectURL(preview.src)
   }
 
   const weightOf = (preview: NodePreview): number => {
@@ -1856,6 +1869,10 @@ export function createPreviewLoader(deps: {
           }
           retryableFailures.delete(source.key)
           if (authority && p.download) Object.assign(p.download, { authority })
+          const src = p.src
+          if (src?.startsWith('blob:') && (p.kind === 'video' || p.kind === 'audio')) {
+            Object.assign(p, { sourceLease: playbackLease(src, authority) })
+          }
           put(source.key, p)
           if (authority && cache.has(source.key)) {
             const key = source.key

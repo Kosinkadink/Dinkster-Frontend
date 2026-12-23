@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal as createSolidSignal, Show, type Accessor } from "solid-js"
 import { type NodePreview } from "@dinkster/canvas"
-import { ExecutedImageViewer, executionOutputProvenance, type ExecutionOutputProvenance } from "./ExecutedImageViewer.js"
+import { ExecutedImageViewer, executionOutputProvenance, viewerVideoFacts, type ExecutionOutputProvenance } from "./ExecutedImageViewer.js"
 import type { ExecutedImage } from "./executed-image-inventory.js"
 import { type AppState, type Tab } from "./app-state.js"
 import type { ExecutedImagePreview } from "./scene-overlays.js"
@@ -183,6 +183,7 @@ export function createCanvasOutputViewers(host: CanvasOutputViewersHost) {
                 batch={viewer().preview.output.batch}
                 initialIndex={viewer().preview.output.index}
                 provenance={viewer().provenance}
+                videoFacts={viewerVideoFacts(props.app.backends.get().find(backend => backend.id === viewer().provenance.backendId)?.fileFacts)}
                 tabs={props.app.pages}
                 backendUrl={
                   props.app.backends
