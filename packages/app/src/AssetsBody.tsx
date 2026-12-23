@@ -23,6 +23,8 @@ import { ASSET_FAMILY_ICONS, AssetCard, AssetRow } from './asset-browser/asset-t
 import { AssetFolderRows, AssetOptionsMenu, AssetPlaceMenu, AssetViewSwitch, assetPlaceLabel, assetSort, setAssetSort } from './asset-browser/control-bar.js'
 import { AssetEntrySelection, AssetSelectionArea } from './asset-browser/rail.js'
 import { AssetModels } from './asset-browser/asset-models.js'
+import { createAssetTrash } from './asset-browser/trash.js'
+import type { AppState } from './app-state.js'
 import { Icon } from './Icon.js'
 import { ProductButton, ProductFileInput } from './ProductControls.js'
 import { useAppMessage } from './locale.js'
@@ -32,7 +34,7 @@ import { failureMessage, pageLoadFailure } from './request-failure.js'
 import { activeProjectId } from './projects.js'
 import { useSignal } from './solid-adapter.js'
 import { dataChanged, dataRead, invalidateMountsStore, watchData } from './data-invalidation.js'
-import { backendAuthority, engineMountSettingsRead } from './engine-reads.js'
+import { libraryAuthority, engineMountSettingsRead } from './engine-reads.js'
 import { draggableMediaAsset, endAssetDrag, startAssetDrag, type AssetDrag } from './asset-browser/drag.js'
 import { ProductRetryButton } from '@dinkster/ui'
 import Search from 'lucide-solid/icons/search'
@@ -72,6 +74,7 @@ function assetState(state: CollectionPanelState, message: AssetMessage, widen?: 
 }
 
 export function AssetsBody(props: {
+  readonly app?: AppState
   readonly connection: DinksterConnection; readonly backendId: string; readonly baseUrl?: string; readonly backendLabel?: string
   readonly fileFacts?: FileFacts | undefined
   readonly onOpenStorage?: () => void; readonly mountFocus?: { readonly mountId: string } | undefined
@@ -99,19 +102,23 @@ export function AssetsBody(props: {
   const [kindId, setKindId] = createSignal(props.initialKindId ?? 'all')
   const uploadLimits = useSignal(props.connection.uploadLimits)
   const status = useSignal(props.connection.status)
-  const authority = createPageLoad<boolean>()
+  const authority = createPageLoad<readonly string[]>()
+  const allowed = (key: string) => authority.value()?.includes(key) === true && !authority.pending()
+  const canTrash = createMemo(() => status() === 'connected' && allowed('assets:read') &&
+    ['assets:delete', 'assets:restore', 'assets:purge', 'settings:write'].some(allowed))
+  const trash = createAssetTrash(props.connection, project, props.app, canTrash, () => setRefreshTick(tick => tick + 1))
   const [uploading, setUploading] = createSignal(false)
   const [uploadError, setUploadError] = createSignal<string>()
   const [importedFocus, setImportedFocus] = createSignal<{ digest: string; name: string }>()
   const focus = () => importedFocus() ?? props.assetFocus
-  const uploads = () => authority.value() === true && !authority.pending() && uploadAdmission(uploadLimits(), undefined).uploads
+  const uploads = () => allowed('assets:write') && uploadAdmission(uploadLimits(), undefined).uploads
   const principal = useSignal(props.connection.principalGeneration)
   let uploadAbort: AbortController | undefined
   onCleanup(() => uploadAbort?.abort())
   createEffect(() => {
     principal()
     status()
-    const read = backendAuthority({ connection: props.connection }, 'assets:write')
+    const read = libraryAuthority({ connection: props.connection })
     const load = () => { void authority.load(read, { retainValue: false }) }
     load()
     onCleanup(watchData(read, load))
@@ -281,6 +288,8 @@ export function AssetsBody(props: {
   </>
 
   return <div class="assets-panel" data-testid="assets-overlay" onDragEnd={endAssetDrag}>
+    <trash.Feedback />
+    <Show when={!trash.open()} fallback={<trash.ListingView />}>
     <Show when={kindId() !== 'models'} fallback={<AssetModels connection={props.connection} kinds={<KindRow />} onOpenStorage={props.onOpenStorage}
       onAddModelFolder={props.onAddModelFolder} downloadJobs={props.modelDownloads} onDownload={props.onModelDownload} focus={props.modelsFocus} />}>
       <CollectionPanel sources={sources()} pageSize={60} pagination="scroll" virtualize recursive={recursive()} sort={assetSort()}
@@ -298,8 +307,8 @@ export function AssetsBody(props: {
         refreshTick={refreshTick} modeKey={VIEW_KEY} defaultMode="grid" searchPriority="primary"
         searchLabel={searchLabel()} searchPlaceholder={searchLabel()}
         errorMessage={message('panel.assetsLoadFailed')}
-        toolbarActions={(sourceId) => <AssetOptionsMenu sort={assetSort()} onSort={setAssetSort}
-          subfolders={sourceId === 'all-mounts' ? undefined : recursive()} onSubfolders={setRecursive} />}
+        toolbarActions={(sourceId) => <><AssetOptionsMenu sort={assetSort()} onSort={setAssetSort}
+          subfolders={sourceId === 'all-mounts' ? undefined : recursive()} onSubfolders={setRecursive} /><trash.Open /></>}
         navigation={({ selectedId, select, folder, folders, navigate, mode, setMode }) => {
           let input: HTMLInputElement | undefined
           const readOnly = () => mounts().find((mount) => `mount:${mount.id}` === selectedId())?.mode === 'read'
@@ -334,7 +343,7 @@ export function AssetsBody(props: {
                 onSelect={(id) => { if (id === selectedId()) navigate(''); else { setRecursive(true); select(id) } }} />
               <ProductButton icon={Upload} size="compact" data-testid="assets-upload" disabled={uploading() || !uploads() || readOnly() || status() !== 'connected'}
                 data-tooltip-label={authority.pending() ? message('assets.upload.checking') : authority.error() ? message('assets.upload.unavailable')
-                  : authority.value() !== true ? message('request.reason.access') : status() !== 'connected' ? message('request.reason.unanswered')
+                  : !allowed('assets:write') ? message('request.reason.access') : status() !== 'connected' ? message('request.reason.unanswered')
                   : !uploads() ? message('assets.import.uploadsUnavailable') : readOnly() ? message('storagePanel.readOnly') : message('assets.upload.mediaOnly')}
                 onClick={() => input?.click()}>{message(uploading() ? 'assets.upload.busy' : 'assets.upload.action')}</ProductButton>
               <ProductFileInput ref={(element) => { input = element }} accept="image/*,audio/*,video/*"
@@ -372,8 +381,13 @@ export function AssetsBody(props: {
         detailRail={(entry) => <Show when={entry() !== undefined}><AssetSelectionArea>
           <AssetEntrySelection entry={entry()} adapters={adapters()}
             backendId={props.backendId} connection={props.connection} fileFacts={props.fileFacts} backendUrl={props.baseUrl ?? ''} backendLabel={props.backendLabel} />
-        </AssetSelectionArea></Show>}
+        </AssetSelectionArea>
+          <Show when={trash.enabled() && assetItemOf(entry())} keyed>{item => <Show when={item.digest && item.virtualPath}>
+            <trash.Selection item={item} />
+          </Show>}</Show>
+        </Show>}
       />
+    </Show>
     </Show>
   </div>
 }
