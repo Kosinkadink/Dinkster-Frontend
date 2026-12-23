@@ -21,6 +21,12 @@ export type MediaEdit =
    */
   | { readonly kind: 'frames'; readonly start: number; readonly count: number; readonly pick: FramePick; readonly fps: number; readonly width: number | 'source'; readonly height: number | 'source'; readonly fit?: readonly [number, number, number] }
 
+export function pictureFactsMode(rendition: string, edits: readonly MediaEdit[]) {
+  if (rendition !== 'video') return 'file'
+  return edits.some(edit => edit.kind === 'frames' || (edit.kind === 'trim' && (edit.start !== 0 || edit.length !== 0)))
+    ? 'video' : 'preview'
+}
+
 /** Which frames of a window are kept. */
 export type FramePick =
   | { readonly kind: 'every-nth'; readonly nth: number }

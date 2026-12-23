@@ -27,10 +27,13 @@ type NumericFacts = NonNullable<
 >;
 interface FactsAnswer {
   readonly status: "available";
+  readonly previewOnly: boolean;
   readonly facts: NumericFacts;
   readonly failure?: AppFailure;
 }
+export type FileFactsMode = "file" | "preview" | "video";
 interface Entry {
+  readonly mode: FileFactsMode;
   readonly controller: AbortController;
   readonly completion: Promise<void>;
   reading: boolean;
@@ -53,6 +56,7 @@ export class FileFacts {
     private readonly fetchMetadata: (
       digest: string,
       signal: AbortSignal,
+      videoPreview: boolean,
     ) => Promise<unknown>,
     private readonly connection?: DinksterConnection,
   ) {
@@ -72,24 +76,38 @@ export class FileFacts {
   /** Elaboration only reads; the host schedules requests separately. */
   readonly read: NonNullable<ElaborateOptions["fileFacts"]> = (digest) => {
     const entry = this.entries.get(digest);
-    return this.active && entry?.available && entry.hasFacts
-      ? this.stored(digest)?.facts
-      : undefined;
+    if (!this.active || !entry?.available || !entry.hasFacts) return;
+    const answer = this.stored(digest);
+    return answer?.previewOnly ? undefined : answer?.facts;
   };
 
   /** Display may keep immutable content facts; execution uses read and snapshot. */
-  readonly displayRead: NonNullable<ElaborateOptions["fileFacts"]> = (digest) =>
-    this.read(digest) ?? this.stored(digest)?.facts;
+  readonly displayRead: NonNullable<ElaborateOptions["fileFacts"]> = (digest) => {
+    const answer = this.stored(digest);
+    if (!answer?.previewOnly) return answer?.facts;
+    // Never let a display formula infer a decoded count from duration * fps.
+    const { duration: _duration, frames: _frames, ...picture } = answer.facts;
+    return this.isReading(digest) ? { ...picture, pending: ["frames"] } : picture;
+  };
+
+  async picture(digest: string, mode: FileFactsMode): Promise<NumericFacts | undefined> {
+    if (mode !== "preview") {
+      await this.ensure(digest, mode);
+      return this.read(digest);
+    }
+    return this.videoPreview(digest);
+  }
+
+  async videoPreview(digest: string): Promise<NumericFacts | undefined> {
+    const entry = this.entries.get(digest);
+    if (!entry || entry.mode === "preview") await this.ensure(digest, "preview");
+    return this.active ? this.stored(digest)?.facts : undefined;
+  }
 
   snapshot(): NonNullable<ElaborateOptions["fileFacts"]> {
     const facts = new Map(
       this.active
-        ? [...this.entries].map(([digest, entry]) => [
-            digest,
-            entry.available && entry.hasFacts
-              ? this.stored(digest)?.facts
-              : undefined,
-          ])
+        ? [...this.entries.keys()].map((digest) => [digest, this.read(digest)])
         : [],
     );
     return (digest) => facts.get(digest);
@@ -115,21 +133,30 @@ export class FileFacts {
   /** Retry only this file; concurrent requests still share the same read. */
   retry(digest: string): Promise<void> {
     const previous = this.entries.get(digest);
-    if (previous === undefined || !previous.reading) {
-      previous?.controller.abort();
-      this.entries.delete(digest);
-      dataChanged(this.storeOwner, ["file-facts"], {
-        params: [digest],
-        notify: false,
-      });
-    }
-    return this.ensure(digest);
+    if (previous && !previous.reading) this.invalidate(digest, previous);
+    return this.ensure(digest, previous?.mode);
   }
 
-  ensure(digest: string): Promise<void> {
+  private invalidate(digest: string, previous: Entry): void {
+    previous.controller.abort();
+    this.entries.delete(digest);
+    dataChanged(this.storeOwner, ["file-facts"], { params: [digest], notify: false });
+  }
+
+  ensure(digest: string, mode: FileFactsMode = "file"): Promise<void> {
     if (!this.active) return Promise.resolve();
+    // Keep a cheap picture available even if an exact consumer mounts first.
+    if (mode === "video" && !this.entries.has(digest)) void this.ensure(digest, "preview");
     const previous = this.entries.get(digest);
-    if (previous !== undefined) return previous.completion;
+    if (previous?.mode === "preview" && mode !== "preview") {
+      if (previous.reading) return previous.completion.then(() => {
+        if (this.entries.get(digest) === previous) return this.ensure(digest, mode);
+        return this.entries.get(digest)?.completion;
+      });
+      if (this.failure(digest)?.retryable === false) return previous.completion;
+      this.invalidate(digest, previous);
+      mode = "video";
+    } else if (previous !== undefined) return previous.completion;
     const controller = new AbortController();
     const view = this.connection && assetView(this.connection, digest);
     view?.signal.addEventListener("abort", () => {
@@ -143,6 +170,7 @@ export class FileFacts {
     }, { once: true, signal: controller.signal });
     // Publish the entry before the transport can complete or another consumer asks.
     const entry: Entry = {
+      mode,
       controller,
       reading: true,
       available: true,
@@ -154,13 +182,19 @@ export class FileFacts {
             "file-facts",
             [digest],
             async () => {
-              const payload = await requestWithDeadline(
-                (signal) => this.fetchMetadata(digest, signal),
-                undefined,
-                controller.signal,
-              );
+              // Only a demanded exact count can require decoding the entire movie.
+              const payload = mode === "video"
+                ? await this.fetchMetadata(digest, AbortSignal.any([
+                    controller.signal, AbortSignal.timeout(30 * 60_000),
+                  ]), false)
+                : await requestWithDeadline(
+                    (signal) => this.fetchMetadata(digest, signal, mode === "preview"),
+                    undefined,
+                    controller.signal,
+                  );
               controller.signal.throwIfAborted();
               const { source, facts } = fileFactAnswer(digest, payload);
+              if (mode !== "preview" && source["previewOnly"]) throw new Error("Expected exact file facts");
               retainFailureDetail(source["factsError"]);
               const params = source["factsErrorParams"];
               const degrees =
@@ -180,6 +214,7 @@ export class FileFacts {
                     : undefined;
               return {
                 status: "available",
+                previewOnly: mode === "preview",
                 facts: Object.freeze(facts),
                 ...(failure === undefined ? {} : { failure }),
               };

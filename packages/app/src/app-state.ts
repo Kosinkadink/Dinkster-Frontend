@@ -3863,10 +3863,11 @@ export class AppState {
       invalidateOnConnectionLifecycle(connection, "connect");
       const disposeDataInvalidation = attachConnectionInvalidation(connection);
       const fileFacts = new FileFacts(
-        (digest, signal) =>
+        (digest, signal, videoPreview) =>
           connection.fetchAssetMetadata(digest, {
             scope: LIBRARY_SCOPE,
             signal,
+            videoPreview,
           }),
         connection,
       );

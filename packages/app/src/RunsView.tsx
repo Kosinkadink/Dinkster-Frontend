@@ -1533,8 +1533,7 @@ function Outputs(props: {
             const backend = props.app.backendFor(
               props.execution.ref.connection,
             );
-            await backend?.fileFacts.ensure(digest);
-            return backend?.fileFacts.read(digest);
+            return backend?.fileFacts.videoPreview(digest);
           }}
           onRequestClose={() => setViewerIndex(undefined)}
         />
