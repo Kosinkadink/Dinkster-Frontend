@@ -3,42 +3,57 @@
 import argparse
 import json
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
 from build_release import release_version, write_wheel
 
 
-def build(output: Path, dev: bool) -> Path:
-    root = Path(__file__).resolve().parents[1]
-    version = release_version(root, None, dev)
+def node_distribution(root: Path) -> tuple[str, str, str, Path]:
     node, runtime, target = json.loads(subprocess.check_output([
         "node", "-p", "JSON.stringify([process.execPath,process.versions.node,process.platform+'-'+process.arch])"
     ]))
-    if not (runtime + ".").startswith((root / ".nvmrc").read_text().strip() + "."):
+    if runtime != (root / ".nvmrc").read_text().strip():
         raise ValueError("Use the Node version in .nvmrc")
     platform = {"linux-x64": "manylinux_2_28_x86_64", "win32-x64": "win_amd64",
                 "darwin-arm64": "macosx_13_0_arm64"}[target]
-    tag = f"py3-none-{platform}"
-    wheel = output / f"dinkster_workflow-{version}-{tag}.whl"
-    metadata = f"dinkster_workflow-{version}.dist-info"
     name = "workflow.exe" if target == "win32-x64" else "workflow"
     license_dir = Path(node).parent if target == "win32-x64" else Path(node).parent.parent
     license_file = license_dir / "LICENSE"
     if not license_file.exists() and target == "win32-x64":
         license_file = license_dir / "LICENSE.txt"
+    return node, platform, name, license_file
+
+
+def bundle(root: Path, node: str, main: Path) -> None:
+    subprocess.run([node, "-e", "require('esbuild').buildSync(JSON.parse(process.argv[1]))",
+                    json.dumps({"entryPoints": ["packages/app/src/workflow-cli.ts"], "bundle": True,
+                                "platform": "node", "minify": True, "outfile": str(main)})], cwd=root, check=True)
+
+
+def sea(node: str, main: Path, binary: Path) -> None:
+    config = binary.parent / "sea.json"
+    config.write_text(json.dumps({"main": str(main), "output": str(binary),
+                                  "execArgvExtension": "none", "disableExperimentalSEAWarning": True}))
+    subprocess.run([node, "--build-sea", str(config)], check=True)
+    if sys.platform == "darwin":
+        subprocess.run(["codesign", "--force", "--sign", "-", str(binary)], check=True)
+        subprocess.run(["codesign", "--verify", "--strict", str(binary)], check=True)
+
+
+def build(output: Path, dev: bool) -> Path:
+    root = Path(__file__).resolve().parents[1]
+    version = release_version(root, None, dev)
+    node, platform, name, license_file = node_distribution(root)
+    tag = f"py3-none-{platform}"
+    wheel = output / f"dinkster_workflow-{version}-{tag}.whl"
+    metadata = f"dinkster_workflow-{version}.dist-info"
     with tempfile.TemporaryDirectory() as scratch:
         main = Path(scratch) / "workflow.cjs"
         binary = Path(scratch) / name
-        subprocess.run([node, "-e", "require('esbuild').buildSync(JSON.parse(process.argv[1]))",
-                        json.dumps({"entryPoints": ["packages/app/src/workflow-cli.ts"], "bundle": True,
-                                    "platform": "node", "minify": True, "outfile": str(main)})], cwd=root, check=True)
-        config = Path(scratch) / "sea.json"
-        config.write_text(json.dumps({"main": str(main), "output": str(binary),
-                                      "execArgvExtension": "none", "disableExperimentalSEAWarning": True}))
-        subprocess.run([node, "--build-sea", str(config)], check=True)
-        if target == "darwin-arm64":
-            subprocess.run(["codesign", "--force", "--sign", "-", str(binary)], check=True)
+        bundle(root, node, main)
+        sea(node, main, binary)
         executable = f"dinkster_workflow/{name}"
         write_wheel(wheel, metadata, {
             executable: binary.read_bytes(),
