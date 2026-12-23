@@ -675,6 +675,13 @@ test('Save target shared fold-out distinguishes rest, typing and a reopened wire
             ),
         )
         .toBe(restPadding)
+      // Capturing beyond the viewport can reflow the gallery underneath the
+      // fixed Name popover. Fit the whole section before opening it.
+      await page.setViewportSize({
+        width: viewport!.width,
+        height: await section.evaluate((element) => element.offsetHeight),
+      })
+      await section.scrollIntoViewIfNeeded()
       await typing.focus()
       await expect(typing).toBeFocused()
       await expect(stage('typing').locator('.dinkster-canvas-field-side')).toContainText('.png')
@@ -683,6 +690,7 @@ test('Save target shared fold-out distinguishes rest, typing and a reopened wire
         content: '.dinkster-topbar { visibility: hidden; }',
       })
       await expect(section).toHaveScreenshot(`save-target-foldout-${theme}.png`)
+      await page.setViewportSize(viewport!)
       const missing = stage('missing')
       await expect(missing.locator('.dinkster-canvas-editor-note')).toHaveText(
         '"usb1" not found.Details',
