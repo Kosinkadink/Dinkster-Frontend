@@ -150,6 +150,8 @@
   flex-direction: column;
   overflow: hidden;
 }
+.asset-trash { min-height: 0; overflow-y: auto; padding: var(--dinkster-space-12); }
+.asset-trash h3 { flex: 1; margin: 0; }
 .dock-zone-tabs .product-tabpanel:not([hidden]):has(> .assets-panel) {
   display: flex;
   overflow: hidden;
