@@ -8,8 +8,8 @@ from build_release import release_version, write_wheel
 from build_workflow import bundle, node_distribution, sea
 
 ROOT = Path(__file__).resolve().parents[1]
-# Bump the post release when the fixed entry changes without a Node update.
-RUNTIME_VERSION = "26.15.1.post1"
+# A different set of native wheels needs a new immutable version record.
+RUNTIME_VERSION = "26.15.1.post2"
 
 
 def build(output: Path, runtime: bool, dev: bool) -> Path:
