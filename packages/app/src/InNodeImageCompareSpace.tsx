@@ -5,12 +5,13 @@ import {
   CanvasEditorControls,
   CanvasEditorLine,
   CanvasEditorNote,
-  CanvasEditorNumber,
   CanvasEditorPicture,
   ProductSlider,
 } from '@dinkster/ui'
 import { batch, createEffect, createMemo, createSignal, onCleanup, Show, untrack } from 'solid-js'
 import {
+  compareOffset,
+  compareSize,
   drawImageCompare,
   frameBitmap,
   IMAGE_COMPARE_SIDES,
@@ -22,6 +23,7 @@ import {
 } from './image-compare-frames.js'
 import { createEditorVideo } from './InNodeMediaSpaces.js'
 import { CompareAudio } from './CompareAudio.js'
+import { CompareNumber } from './CompareNumber.js'
 import { useAppMessage } from './locale.js'
 
 interface CompareProps {
@@ -53,7 +55,13 @@ function ComparePictures(props: CompareProps) {
   const count = () => IMAGE_COMPARE_SIDES.filter((side) => props.frames[side].length > 0).length
   const [choice, setChoice] = createSignal<CompareMode>('wipe')
   const [zoom, setZoom] = createSignal(100)
+  // Store the inspection point in picture fractions, independent of pane size and zoom.
   const [pan, setPan] = createSignal({ x: 0, y: 0 })
+  const changeZoom = (value: number) => batch(() => {
+    setZoom(value)
+    setInspecting(value > 100)
+    if (value === 100) setPan({ x: 0, y: 0 })
+  })
   const [alternate, setAlternate] = createSignal(false)
   const [locked, setLocked] = createSignal(false)
   const [position, setPosition] = createSignal(0)
@@ -229,6 +237,19 @@ function ComparePictures(props: CompareProps) {
     if (a && b && !mismatch() && ['overlap', 'aOnly', 'bOnly', 'overlay'].includes(mode()))
       return maskOverlay(a, b, mode(), !!mask('image_a'))
   })
+  const imageFor = (side: ImageCompareSide) => shown(side)?.video ? detail()?.[side] ?? pair()?.images[side] : still(side)
+  const extent = (target: HTMLCanvasElement) => {
+    const pane = mode() === 'pair' ? target.width / 2 : target.width
+    let width = 0, height = 0
+    for (const side of IMAGE_COMPARE_SIDES) {
+      const image = imageFor(side)
+      if (!image) continue
+      const size = compareSize(image, pane, target.height, zoom() / 100)
+      width = Math.max(width, size.width)
+      height = Math.max(height, size.height)
+    }
+    return { pane, width, height }
+  }
   const redraw = (): void => {
     if (canvas === undefined) return
     // Drawn at twice the picture's size, so it stays sharp when the canvas is zoomed in.
@@ -241,9 +262,10 @@ function ComparePictures(props: CompareProps) {
     else
       for (const side of IMAGE_COMPARE_SIDES) {
         if (mode() === 'blink' && alternate() !== (side === 'image_b')) continue
-        const image = shown(side)?.video ? detail()?.[side] ?? pair()?.images[side] : still(side)
+        const image = imageFor(side)
         if (image) images[side] = image
       }
+    const { width, height } = extent(canvas)
     drawImageCompare(
       canvas,
       images,
@@ -252,7 +274,7 @@ function ComparePictures(props: CompareProps) {
         color: canvasPaintTokens.editor.imageCompare.dividerColor,
         width: canvasPaintTokens.editor.imageCompare.dividerWidth * 2,
       },
-      { pair: mode() === 'pair', zoom: zoom() / 100, ...pan() },
+      { pair: mode() === 'pair', zoom: zoom() / 100, x: pan().x * width, y: pan().y * height },
     )
   }
   createEffect(() => {
@@ -286,16 +308,40 @@ function ComparePictures(props: CompareProps) {
       loaded[side]?.image.close()
     }
   })
-  // The divider follows the pointer while it is held on the picture.
-  const drag = (event: PointerEvent): void => {
-    if (canvas === undefined || count() < 2 || (event.type === 'pointermove' && event.buttons === 0)) return
+  let drag: { id: number; divider: boolean; x: number; y: number; offset: number } | undefined
+  const [overDivider, setOverDivider] = createSignal(false)
+  const pointer = (event: PointerEvent): void => {
+    if (!canvas || count() < 2 || (drag && drag.id !== event.pointerId)) return
     const box = canvas.getBoundingClientRect()
-    if (box.width <= 0) return
-    if (zoom() > 100 && !event.shiftKey) {
-      if (event.type === 'pointermove')
-        setPan((old) => ({ x: old.x + event.movementX / box.width, y: old.y + event.movementY / box.height }))
-    } else if (mode() === 'wipe')
-      setSplit(Math.round(Math.max(0, Math.min(1, (event.clientX - box.left) / box.width)) * 100))
+    if (!box.width || !box.height) return
+    const x = event.clientX - box.left
+    const offset = x - box.width * split() / 100
+    const near = Math.abs(offset) <= canvasPaintTokens.editor.imageCompare.dividerHitRadius
+    const divider = mode() === 'wipe' && (zoom() === 100 || near || event.shiftKey)
+    setOverDivider(drag?.divider ?? divider)
+    if (event.type === 'pointerdown') {
+      if (event.button !== 0 || drag || (!divider && zoom() === 100)) return
+      canvas.setPointerCapture(event.pointerId)
+      drag = { id: event.pointerId, divider, x: event.clientX, y: event.clientY, offset: near ? offset : 0 }
+      if (!divider) return
+    }
+    if (!drag) return
+    if (drag.divider) {
+      setSplit(Math.round(Math.max(0, Math.min(1, (x - drag.offset) / box.width)) * 100))
+      return
+    }
+    const { pane, width, height } = extent(canvas)
+    if (!width || !height) return
+    const dx = (event.clientX - drag.x) * canvas.width / box.width
+    const dy = (event.clientY - drag.y) * canvas.height / box.height
+    drag.x = event.clientX
+    drag.y = event.clientY
+    // Start from the visible edge even if a mode change clipped the inspection point.
+    const move = (fraction: number, delta: number, size: number, visible: number) => {
+      const current = compareOffset(fraction * size, size, visible)
+      return compareOffset(current + delta, size, visible) / size
+    }
+    setPan({ x: move(pan().x, dx, width, pane), y: move(pan().y, dy, height, canvas.height) })
   }
   const frameLabel = (frame: PreviewData) =>
     message('inNodeCompare.frame', { index: (frame.frameIndex ?? 0) + 1, count: frame.frameCount ?? 1 })
@@ -306,7 +352,6 @@ function ComparePictures(props: CompareProps) {
         loading={!videoError() && videoPending()}
         ref={(element) => {
           picture = element
-          if (props.pictureHeight !== undefined) return
           const observer = new ResizeObserver(redraw)
           observer.observe(element)
           onCleanup(() => observer.disconnect())
@@ -324,18 +369,17 @@ function ComparePictures(props: CompareProps) {
           classList={{ 'dinkster-transparency-checker': count() > 0 }}
           aria-busy={!videoError() && videoPending()}
           data-images={count()}
-          data-pan={zoom() > 100}
+          data-pan={zoom() > 100 && !(mode() === 'wipe' && overDivider())}
+          data-wipe={mode() === 'wipe'}
           role="img"
           aria-label={message('imageCompareWidget.preview')}
           ref={(element) => {
             canvas = element
           }}
-          onPointerDown={(event) => {
-            if (count() < 2) return
-            event.currentTarget.setPointerCapture(event.pointerId)
-            drag(event)
-          }}
-          onPointerMove={drag}
+          onPointerDown={pointer}
+          onPointerMove={pointer}
+          onLostPointerCapture={(event) => { if (drag?.id === event.pointerId) drag = undefined }}
+          onDblClick={() => changeZoom(100)}
         />
       </CanvasEditorPicture>
       <CanvasEditorControls measured={props.measured}>
@@ -349,17 +393,14 @@ function ComparePictures(props: CompareProps) {
             />
           </CanvasEditorLine>
           <CanvasEditorLine>
-            <CanvasEditorNumber
+            <CompareNumber
+              initial={100}
               label={message('inNodeCompare.zoom')}
               value={zoom()}
               min={100}
               max={1600}
               step={25}
-              onChange={(value) => {
-                setZoom(value)
-                setInspecting(value > 100)
-                if (value === 100) setPan({ x: 0, y: 0 })
-              }}
+              onChange={changeZoom}
             />
           </CanvasEditorLine>
           <Show when={mismatch() || (videos().length === 2 && videos()[0]!.sourceFps !== videos()[1]!.sourceFps)}>
@@ -379,7 +420,8 @@ function ComparePictures(props: CompareProps) {
             />
           </CanvasEditorLine>
           <CanvasEditorLine>
-            <CanvasEditorNumber
+            <CompareNumber
+              initial={0}
               label={message(locked() ? 'inNodeCompare.index' : 'inNodeCompare.time')}
               value={position()}
               min={0}
@@ -402,7 +444,8 @@ function ComparePictures(props: CompareProps) {
         </Show>
         <Show when={count() === 2 && mode() === 'wipe'}>
           <CanvasEditorLine>
-            <CanvasEditorNumber
+            <CompareNumber
+              initial={canvasPaintTokens.editor.imageCompare.initialSplit}
               label={message('inNodeCompare.divider')}
               value={split()}
               min={0}
