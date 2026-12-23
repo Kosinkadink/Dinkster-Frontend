@@ -584,6 +584,8 @@ export function createCanvasFileDrop(host: CanvasFileDropHost) {
         });
         if (result === undefined || own.signal.aborted || !drop.live())
           return;
+        if (drop.backend.fileFacts.failure(result.asset.digest)?.retryable)
+          void drop.backend.fileFacts.retry(result.asset.digest);
         assets.push(result.asset as AssetRef);
       }
       const value: Json =
@@ -903,6 +905,8 @@ export function createCanvasFileDrop(host: CanvasFileDropHost) {
           return;
         }
         const asset = data.asset as unknown as Json;
+        if (backend.fileFacts.failure(data.asset.digest)?.retryable)
+          void backend.fileFacts.retry(data.asset.digest);
         const field = fileDropFieldAt(
           event,
           data.asset.mediaType,

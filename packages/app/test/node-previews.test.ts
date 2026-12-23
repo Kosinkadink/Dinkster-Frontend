@@ -410,7 +410,7 @@ it('defers the original when Frames keeps the whole clip and keeps a changed win
       else expect(await source.load()).toMatchObject({ kind: 'video', mime: 'video/mp4', width: 320, height: 180, videoSource: expect.anything() })
     }
     expect(requests.map((url) => url.pathname)).toEqual(['/api/assets/clip/thumbnail', '/api/assets/clip/video'])
-    expect(requests[1]!.searchParams.get('frame')).toBe('0')
+    expect(requests[1]!.searchParams.get('frame')).toBe('0s')
     const changed = await l.inputAssetSource!('clip', 'video/mp4', 'video', [
       { kind: 'frames', start: 1, count: 48, fps: 24, pick: { kind: 'every-nth', nth: 1 }, width: 0, height: 0 },
     ])!.load()
@@ -940,9 +940,9 @@ describe('sourceFor', () => {
     const source = l.sourceFor(execution, ['save'], false)!
     expect(await source.load()).toMatchObject({ kind: 'video', src: mediaUrl(digest),
       videoSource: { deferred: true }, videoInspection: { frameCount: 48, duration: 2 }, download: { name: 'saved.webm', digest } })
-    expect(fileFacts).toHaveBeenCalledWith(digest, execution.ref)
+    expect(fileFacts).toHaveBeenCalledWith(digest, execution.ref, 'preview')
     expect(fetchRecordedOutput.mock.calls.map(([url]) => decodeURIComponent(url))).toEqual([
-      `http://backend/api/assets/${digest}/thumbnail`, `http://backend/api/assets/${digest}/video?frame=0`,
+      `http://backend/api/assets/${digest}/thumbnail`, `http://backend/api/assets/${digest}/video?frame=0s`,
     ])
     l.dispose()
   })

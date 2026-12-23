@@ -1,12 +1,12 @@
 import { RequestFailure, requestWithDeadline, type ExecutionState } from '@dinkster/client'
 import type { AppState, Tab } from './app-state.js'
 import { assetView } from './asset-content.js'
+import type { FileFactsMode } from './file-facts.js'
 
-export async function previewFileFacts(app: AppState, tab: Tab | undefined, digest: string, ref?: ExecutionState['ref']) {
+export async function previewFileFacts(app: AppState, tab: Tab | undefined, digest: string, ref?: ExecutionState['ref'], mode: FileFactsMode = 'file') {
   const backend = ref ? app.backendFor(ref.connection) : tab && app.backendForTab(tab)
   if (backend?.protocol !== 'dinkster' || (ref && backend.connection !== app.executionConnection(ref))) return
-  await backend.fileFacts.ensure(digest)
-  return backend.fileFacts.displayRead(digest)
+  return backend.fileFacts.picture(digest, mode)
 }
 
 /** The connection shares concurrent bodies. A tab can change its target while decoding. */

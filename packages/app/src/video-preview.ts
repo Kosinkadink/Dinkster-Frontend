@@ -811,6 +811,7 @@ export interface VideoInspection {
 
 export type VideoNodePreview = NodePreview & {
   readonly videoInspection?: VideoInspection
+  readonly currentInspection?: Accessor<VideoInspection>
   /** Resolve only while a player is mounted; distant canvas nodes need just their poster. */
   readonly videoSource?: {
     readonly deferred?: boolean
@@ -822,7 +823,7 @@ export type VideoNodePreview = NodePreview & {
   }
 }
 export const videoInspectionOf = (preview: NodePreview): VideoInspection | undefined =>
-  (preview as VideoNodePreview).videoInspection
+  (preview as VideoNodePreview).currentInspection?.() ?? (preview as VideoNodePreview).videoInspection
 
 export function editedVideoSource(url: string, fetchFn?: FetchLike): NonNullable<VideoNodePreview['videoSource']> {
   return {
@@ -845,20 +846,25 @@ export function fileVideoSource(url: string, mime: string, fetchFn?: FetchLike, 
 const positive = (value: unknown): number | undefined =>
   typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : undefined
 
+type VideoFacts = Parameters<typeof fileVideoInspection>[0]
 /** Keep a still for canvas and picker; resolving the original can consume the entire file. */
-export async function originalVideoPreview(url: string, mime: string, facts: Parameters<typeof fileVideoInspection>[0],
+export async function originalVideoPreview(url: string, mime: string, facts: VideoFacts | Promise<VideoFacts>,
   fetchFn?: FetchLike, signal = new AbortController().signal,
   poster?: (signal: AbortSignal) => Promise<Blob>): Promise<VideoNodePreview & { image?: ImageBitmap }> {
   signal.throwIfAborted()
   const videoSource = { ...fileVideoSource(url, mime, fetchFn), ...(poster && { poster }), deferred: true }
-  const videoInspection = fileVideoInspection(facts, { url: assetRenditionUrl(url, 'video'), ...(fetchFn && { fetch: fetchFn }) })!
+  const source = { url: assetRenditionUrl(url, 'video'), ...(fetchFn && { fetch: fetchFn }) }
+  const [currentInspection, setInspection] = createSignal(fileVideoInspection(undefined, source)!)
+  void Promise.resolve(facts).then(known => {
+    if (known && !signal.aborted) setInspection(fileVideoInspection(known, source)!)
+  }, () => { /* Optional inspection never gates playback. */ })
   let image: ImageBitmap | undefined
   try {
     const poster = await videoSource.poster!(signal)
     image = await createImageBitmap(poster)
   } catch {
     signal.throwIfAborted()
-    const frame = await videoInspection.request('frame', { frame: 0, signal }).catch(() => undefined)
+    const frame = await currentInspection().request('frame', { frame: '0s', signal }).catch(() => undefined)
     if (frame?.available) image = await createImageBitmap(new Blob([frame.bytes], { type: frame.mime })).catch(() => undefined)
   }
   if (signal.aborted) { image?.close(); signal.throwIfAborted() }
@@ -867,8 +873,9 @@ export async function originalVideoPreview(url: string, mime: string, facts: Par
     ...(image && { image, width: facts.width ?? image.width, height: facts.height ?? image.height }),
   }
   const playback = mime === 'image/gif' ? { src: assetRenditionUrl(url, 'video'), mime: 'video/mp4' } : { src: url, mime }
-  return { kind: 'video', ...playback, videoSource, videoInspection,
-    ...(image && { image, width: facts?.width ?? image.width, height: facts?.height ?? image.height }) }
+  const videoInspection = currentInspection()
+  return { kind: 'video', ...playback, videoSource, videoInspection, currentInspection,
+    ...(image && { image, width: videoInspection.width ?? image.width, height: videoInspection.height ?? image.height }) }
 }
 
 /** Saved-file inspection uses the engine's decoded frame positions when available. */
