@@ -366,6 +366,7 @@ interface DinksterTestBridge {
     };
     store: {
       executions: {
+        subscribe(listener: () => void): () => void;
         get(): Map<
           string,
           {
@@ -416,6 +417,7 @@ interface DinksterTestBridge {
     connection: {
       readonly id: import("@dinkster/core").ConnectionId;
       status: { get(): string };
+      onLibraryChanged: import("@dinkster/client").DinksterConnection["onLibraryChanged"];
       simulateConnectionLoss(): void;
     };
     registry: { set(value: import("@dinkster/client").SchemaRegistry): void };
