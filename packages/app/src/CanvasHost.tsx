@@ -9664,19 +9664,6 @@ export function CanvasHost(props: {
         else if (openController.tab !== tab)
           setControllerMenu({ ...openController, tab });
       }
-      const placement = armedPlacement;
-      if (
-        placement !== undefined &&
-        placement.tab !== tab &&
-        continuesAs(placement.tab, tab)
-      ) {
-        placement.unsubscribe();
-        armedPlacement = {
-          ...placement,
-          tab,
-          ...watchPlacementGraph(tab, placement.graphId),
-        };
-      }
       for (const follow of firstFileFollowers) follow(tab);
 
       if (key !== sceneKey) {
@@ -13460,8 +13447,17 @@ export function CanvasHost(props: {
       const entry = tab !== undefined ? collabTabs().get(tab.id) : undefined;
       const channel = entry?.presence;
       const graph = tab !== undefined ? currentGraphId(tab) : undefined;
-      if (armedPlacement && !armedPlacementIsCurrent(armedPlacement)) {
+      const placement = armedPlacement;
+      if (placement && !armedPlacementIsCurrent(placement)) {
         clearArmedPlacement();
+      } else if (placement && tab && placement.tab !== tab) {
+        // A click can arrive after session promotion but before its scene.
+        placement.unsubscribe();
+        armedPlacement = {
+          ...placement,
+          tab,
+          ...watchPlacementGraph(tab, placement.graphId),
+        };
       }
       if (boundChannel !== undefined && boundChannel !== channel)
         boundChannel.blur();

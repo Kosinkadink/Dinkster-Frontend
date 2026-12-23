@@ -5,7 +5,7 @@
  * fall-through to panning, graph-definition scoping, and the invariant that
  * group operations never touch semantic state.
  */
-import { expect, test, waitForWorkspaceReady, subgraphMarkPoint, type Page } from './fixtures.js'
+import { expect, test, settleWorkflow, waitForWorkspaceReady, subgraphMarkPoint, type Page } from './fixtures.js'
 
 const xy = (p: { x: number; y: number }): [number, number] => [p.x, p.y]
 
@@ -74,7 +74,10 @@ async function drag(page: Page, from: { x: number; y: number }, to: { x: number;
   await page.mouse.up()
 }
 
-const activeDoc = (page: Page) => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc)
+const activeDoc = async (page: Page) => {
+  await settleWorkflow(page)
+  return page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc)
+}
 const revision = (page: Page) => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.revision)
 const groupsInDoc = async (page: Page, graphId = 'g0') =>
   (await activeDoc(page)).view.graphs[graphId]?.groups ?? {}
