@@ -425,7 +425,22 @@ for (const kind of ['images', 'masks', 'overlay', 'videos', 'reference', 'audio'
       await capture(text)
     }
     if (kind === 'audio') {
-      await editor.getByRole('button', { name: 'Play audio' }).click()
+      const play = editor.getByRole('button', { name: 'Play audio' })
+      await expect(play).toBeEnabled()
+      const start = editor.getByRole('button', { name: /^Start/ })
+      const row = (await start.boundingBox())!
+      await start.hover()
+      await page.mouse.down()
+      await page.mouse.move(row.x + row.width / 2 + 20, row.y + row.height / 2)
+      await page.mouse.up()
+      await expect(start).toContainText('0.05')
+      await expect(play).toBeEnabled()
+      // Reopening the original window must still be able to decode both cached sides.
+      await start.click()
+      await editor.locator('.dinkster-canvas-side-link').click()
+      await expect(start).toContainText('0.00')
+      await expect(play).toBeEnabled()
+      await play.click()
       await capture('A')
       await choose('Listen', 'B')
       await choose('Listen', 'A minus B')
