@@ -1,4 +1,4 @@
-import { expect, test, type Page, type TestInfo, type WebSocketRoute } from '../visual.js'
+import { expect, test, type Locator, type Page, type TestInfo, type WebSocketRoute } from '../visual.js'
 import { mockProjectPacks, waitForWorkspaceReady } from './fixtures.js'
 import { readFile } from 'node:fs/promises'
 
@@ -244,6 +244,143 @@ test('Open video keeps playback controls inside the enlarged viewport at app zoo
     await page.keyboard.press('Escape')
     await page.setViewportSize({ width: 1440, height: 900 })
   }
+})
+
+test('asset viewing keeps explicit audio choices across items and reopened surfaces', async ({ page, browserName }, testInfo) => {
+  test.setTimeout(120_000)
+  const { panel, summary, refreshLibrary } = await openResizedPreview(page, browserName, testInfo)
+  await page.route(/\/api\/assets\//, (route) => {
+    const path = decodeURIComponent(new URL(route.request().url()).pathname)
+    if (!['b', '0'].some((digit) => path.includes(digit.repeat(64)))) return route.fallback()
+    if (path.endsWith('/metadata')) return route.fulfill({ json: {
+      metadata: { facts: { duration: 2, fps: 24, frames: 48, width: 96, height: 64 } },
+    } })
+    if (!path.endsWith('/thumbnail') && !path.endsWith('/video')) return route.fulfill({ contentType: 'video/mp4',
+      path: new URL('../fixtures/media-overlay/audible-tone.mp4', import.meta.url).pathname })
+    return route.fallback()
+  })
+  await page.route('/api/history*', (route) => route.fulfill({ json: { records: [] } }))
+  page.setDefaultTimeout(10_000)
+  const play = async (surface: Locator) => {
+    await surface.locator('.video-preview-picture').hover()
+    const start = surface.getByRole('button', { name: 'Play video', exact: true })
+    if (await start.count()) await start.click()
+    await expect.poll(() => surface.locator('video').evaluate((video: HTMLVideoElement) => !video.paused && video.currentTime > 0)).toBe(true)
+  }
+  const audioState = async (surface: Locator, muted: boolean) => {
+    await expect.poll(() => surface.locator('video, audio').evaluate((media: HTMLMediaElement) => ({ muted: media.muted, level: media.volume }))).toEqual({ muted, level: 0.37 })
+  }
+  const openVolume = async (surface: Locator) => {
+    if (await surface.locator('.video-preview-picture').count()) await surface.locator('.video-preview-picture').hover()
+    await surface.getByRole('button', { name: 'Volume', exact: true }).click()
+  }
+  await play(summary)
+  await summary.getByRole('button', { name: 'Volume', exact: true }).click()
+  const volume = summary.getByRole('slider', { name: 'Volume', exact: true })
+  await volume.focus()
+  await page.keyboard.press('Home')
+  for (let index = 0; index < 37; index++) await page.keyboard.press('ArrowRight')
+  await audioState(summary, false)
+  await panel.getByRole('option', { name: 'portrait.webm', exact: true }).click()
+  await play(summary)
+  await audioState(summary, false)
+  await openVolume(summary)
+  await summary.getByRole('button', { name: 'Mute', exact: true }).click()
+  await page.screenshot({ path: testInfo.outputPath('session-audio-selected-dark.png') })
+  for (const name of ['landscape.png', 'motion.mp4']) {
+    await panel.getByRole('option', { name, exact: true }).click()
+    if (name.endsWith('.png')) continue
+    await play(summary)
+    await audioState(summary, true)
+  }
+  await openVolume(summary)
+  await expect(summary.getByRole('slider', { name: 'Volume', exact: true })).toHaveAttribute('aria-valuenow', '0')
+  await page.screenshot({ path: testInfo.outputPath('session-audio-sidebar-dark.png') })
+  await summary.locator('h3').click()
+  await summary.getByRole('button', { name: 'Open video', exact: true }).click()
+  const modal = page.getByTestId('output-viewer')
+  await play(modal)
+  await audioState(modal, true)
+  await openVolume(modal)
+  await modal.getByRole('button', { name: 'Unmute', exact: true }).click()
+  await audioState(modal, false)
+  await page.screenshot({ path: testInfo.outputPath('session-audio-modal-dark.png') })
+  await audioState(summary, true)
+  await modal.getByRole('button', { name: 'Close', exact: true }).click()
+  await refreshLibrary('notes')
+  await expect(panel.getByRole('option', { name: /^updated\.txt/ })).toBeVisible()
+  await play(summary)
+  await audioState(summary, true)
+  await summary.getByRole('button', { name: 'Open video', exact: true }).click()
+  await play(modal)
+  await audioState(modal, false)
+  await modal.getByRole('button', { name: 'Open as tab', exact: true }).click()
+  const tab = page.getByTestId('viewer')
+  await expect(tab).toBeVisible()
+  await audioState(tab, false)
+  await openVolume(tab)
+  await tab.getByRole('button', { name: 'Mute', exact: true }).click()
+  await audioState(tab, true)
+  await page.screenshot({ path: testInfo.outputPath('session-audio-tab-dark.png') })
+  await page.getByRole('button', { name: 'Close motion.mp4', exact: true }).click()
+  await panel.getByRole('option', { name: 'sound.wav', exact: true }).click()
+  await expect.poll(() => summary.locator('audio').evaluate((media: HTMLAudioElement) => media.readyState >= 1)).toBe(true)
+  await audioState(summary, true)
+  await openVolume(summary)
+  await summary.getByRole('button', { name: 'Unmute', exact: true }).click()
+  await audioState(summary, false)
+  await panel.getByRole('option', { name: 'motion.mp4', exact: true }).click()
+  await play(summary)
+  await audioState(summary, false)
+  await page.getByTestId('assets-toggle').click()
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    app.registerSchemas([{ type: 'AssetAudioTest', displayName: 'Asset audio', category: 'test', source: 'v3',
+      body: [{ kind: 'input', id: 'file', type: { kind: 'concrete', name: 'ASSET' },
+        widget: { widgetType: 'ASSET', options: { accept: ['video/*', 'image/*', 'audio/*'] }, default: null } }] }])
+    await app.openDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'asset-audio', root: 'g0',
+      graphs: { g0: { id: 'g0', name: 'Audio viewing', nodes: { file: { id: 'file', type: 'AssetAudioTest', values: { file: null } } },
+        links: {}, nets: {}, reroutes: {}, nextOrdinal: 1 } },
+      view: { graphs: { g0: { nodes: { file: { position: { x: 100, y: 100 } } } } } },
+    }, 'Audio viewing')
+    app.dock.setOpen('right', false)
+    window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
+  })
+  const openPicker = async () => {
+    const point = await page.waitForFunction(() => {
+      const node = window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.id === 'file')
+      const row = node?.layout.rows.find((row) => row.kind === 'widget')
+      if (!node || !row) return undefined
+      const canvas = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
+      return { x: canvas.left + node.x + node.layout.width / 2, y: canvas.top + node.y + row.y + row.height / 2 }
+    })
+    const { x, y } = (await point.jsonValue())!
+    await page.mouse.click(x, y)
+    const browse = page.getByRole('button', { name: 'Browse', exact: true })
+    if (await browse.isVisible()) await browse.click()
+    await expect(page.getByTestId('asset-editor')).toBeVisible()
+  }
+  await openPicker()
+  const picker = page.getByTestId('asset-editor')
+  for (const name of ['motion.mp4', 'portrait.webm', 'landscape.png', 'motion.mp4']) {
+    await picker.getByRole('option', { name, exact: true }).click()
+    if (name.endsWith('.png')) continue
+    await play(picker)
+    await audioState(picker, false)
+  }
+  await openVolume(picker)
+  await picker.getByRole('button', { name: 'Mute', exact: true }).click()
+  await page.screenshot({ path: testInfo.outputPath('session-audio-picker-dark.png') })
+  await page.getByTestId('asset-cancel').click()
+  await openPicker()
+  await picker.getByRole('option', { name: 'motion.mp4', exact: true }).click()
+  await play(picker)
+  await audioState(picker, true)
+  await openVolume(picker)
+  await picker.getByRole('button', { name: 'Unmute', exact: true }).click()
+  await audioState(picker, false)
+  await page.getByTestId('asset-cancel').click()
+  expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes.file!.values.file)).toBeNull()
 })
 
 test('Assets video heading actions use the selected original, including after a frame seek and a selection change', async ({ page, browserName }, testInfo) => {

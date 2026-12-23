@@ -24,6 +24,7 @@ import { FileName } from '../FileName.js'
 import type { FileFacts } from '../file-facts.js'
 import { VideoPreview } from '../VideoPreview.js'
 import { originalVideoPreview } from '../video-preview.js'
+import { createAssetAudioPreferences } from '../media-audio-preferences.js'
 import { activeProjectId } from '../projects.js'
 import { ProductButton } from '../ProductControls.js'
 import { ProductEmptyState } from '../ProductSurfaces.js'
@@ -202,6 +203,7 @@ function AssetEntrySelectionContent(props: {
   readonly locationFacts?: JSX.Element
 }) {
   const message = useAppMessage()
+  const audioPreferences = createAssetAudioPreferences()
   const [dimensions, setDimensions] = createSignal<AssetDimensions>()
   const [previewFailed, setPreviewFailed] = createSignal(false)
   const media = createMemo(() => {
@@ -271,7 +273,7 @@ function AssetEntrySelectionContent(props: {
           <Show when={video()} keyed fallback={<Show when={previewFailed()} fallback={<ProductLoading label={message('preview.loading.video')} />}>
             <div role="status">{message('preview.unavailable.video')}</div>
           </Show>}>
-            {(preview) => <VideoPreview media={preview} autoplay={false} />}
+            {(preview) => <VideoPreview media={preview} audioPreferences={audioPreferences} autoplay={false} />}
           </Show>
         </div>
       </Show>
@@ -279,7 +281,7 @@ function AssetEntrySelectionContent(props: {
         <Show when={audio()} keyed fallback={<Show when={previewFailed()} fallback={<ProductLoading label={message('preview.loading.audio')} />}>
           <div role="status">{message('preview.unavailable.audio')}</div>
         </Show>}>
-          {(src) => <AudioTransport media={{ src, kind: 'audio' }} decodeWaveform />}
+          {(src) => <AudioTransport media={{ src, kind: 'audio' }} audioPreferences={audioPreferences} decodeWaveform />}
         </Show>
       </Show>
       <Show when={props.preview}>
