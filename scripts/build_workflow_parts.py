@@ -12,12 +12,12 @@ ROOT = Path(__file__).resolve().parents[1]
 RUNTIME_VERSION = "26.15.1.post1"
 
 
-def build(output: Path, runtime: bool, dev: bool) -> Path:
+def build(output: Path, runtime: bool, dev: bool, *, revision: int | None = None) -> Path:
     node, platform, name, license_file = node_distribution(ROOT)
     if RUNTIME_VERSION.partition(".post")[0] != (ROOT / ".nvmrc").read_text().strip():
         raise ValueError("The private runtime pin must match the exact Node build")
     project = "dinkster_workflow_runtime" if runtime else "dinkster_workflow"
-    version = RUNTIME_VERSION if runtime else release_version(ROOT, None, dev)
+    version = RUNTIME_VERSION if runtime else release_version(ROOT, None, dev, revision=revision)
     tag = f"py3-none-{platform if runtime else 'any'}"
     wheel = output / f"{project}-{version}-{tag}.whl"
     metadata = f"{project}-{version}.dist-info"

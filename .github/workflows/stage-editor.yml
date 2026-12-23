@@ -1,0 +1,51 @@
+name: Attest development editor and compiler
+on:
+  push:
+    branches: [dev-distribution]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.28.8
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @dinkster/app build && pnpm --filter @dinkster/site build
+      - run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import os, build_release, build_workflow_parts
+          from pathlib import Path
+          revision = int(os.environ['GITHUB_RUN_ID'])
+          build_release.build(Path.cwd(), Path('packages/app/dist'), Path('dist'),
+                              dev=True, site=Path('packages/site/dist'), revision=revision)
+          build_workflow_parts.build(Path('dist'), False, True, revision=revision)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: editor
+          path: dist/*.whl
+          if-no-files-found: error
+  attest:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: editor
+          path: dist
+      - uses: actions/attest-build-provenance@v3
+        with:
+          subject-path: dist/*.whl
