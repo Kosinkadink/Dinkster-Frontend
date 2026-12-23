@@ -244,6 +244,16 @@ test('Open video keeps playback controls inside the enlarged viewport at app zoo
 test('asset viewing keeps explicit audio choices across items and reopened surfaces', async ({ page, browserName }, testInfo) => {
   test.setTimeout(120_000)
   const { panel, summary, refreshLibrary } = await openResizedPreview(page, browserName, testInfo)
+  await page.route(/\/api\/assets\//, (route) => {
+    const path = decodeURIComponent(new URL(route.request().url()).pathname)
+    if (!['b', '0'].some((digit) => path.includes(digit.repeat(64)))) return route.fallback()
+    if (path.endsWith('/metadata')) return route.fulfill({ json: {
+      metadata: { facts: { duration: 2, fps: 24, frames: 48, width: 96, height: 64 } },
+    } })
+    if (!path.endsWith('/thumbnail') && !path.endsWith('/video')) return route.fulfill({ contentType: 'video/mp4',
+      path: new URL('../fixtures/media-overlay/audible-tone.mp4', import.meta.url).pathname })
+    return route.fallback()
+  })
   await page.route('/api/history*', (route) => route.fulfill({ json: { records: [] } }))
   page.setDefaultTimeout(10_000)
   const play = async (surface: Locator) => {
