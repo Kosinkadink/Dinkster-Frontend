@@ -3,8 +3,8 @@ import { ProductIconButton } from '@dinkster/ui'
 import Pause from 'lucide-solid/icons/pause'
 import Play from 'lucide-solid/icons/play'
 import Repeat from 'lucide-solid/icons/repeat'
-import StepBack from 'lucide-solid/icons/step-back'
-import StepForward from 'lucide-solid/icons/step-forward'
+import SkipBack from 'lucide-solid/icons/skip-back'
+import SkipForward from 'lucide-solid/icons/skip-forward'
 import { MediaVolume, holdToRepeat } from './MediaVolume.js'
 import { useAppMessage } from './locale.js'
 import type { FrameTarget } from './frame-steps.js'
@@ -48,11 +48,11 @@ export function VideoControls(props: {
     </span>
     <span class="media-player-gap" />
     <Show when={props.step}>
-      <ProductIconButton fill="outline" data-frame-step="" label={message('videoPreview.previousFrame')} icon={StepBack}
+      <ProductIconButton fill="outline" data-frame-step="" label={message('videoPreview.previousFrame')} icon={SkipBack}
         data-tooltip-label={message(props.step?.timingKnown === false ? 'videoPreview.noFrameSteps' : 'videoPreview.previousFrame')}
         data-tooltip-shortcut={props.step?.timingKnown ? ',' : undefined}
         disabled={props.step?.previousDisabled} onPointerDown={previous.onPointerDown} onClick={previous.onClick} />
-      <ProductIconButton fill="outline" data-frame-step="" label={message('videoPreview.nextFrame')} icon={StepForward}
+      <ProductIconButton fill="outline" data-frame-step="" label={message('videoPreview.nextFrame')} icon={SkipForward}
         data-tooltip-label={message(props.step?.timingKnown === false ? 'videoPreview.noFrameSteps' : 'videoPreview.nextFrame')}
         data-tooltip-shortcut={props.step?.timingKnown ? '.' : undefined}
         disabled={props.step?.nextDisabled} onPointerDown={next.onPointerDown} onClick={next.onClick} />

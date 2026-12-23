@@ -496,6 +496,12 @@ section.dinkster-stack > .dinkster-page-load > .dinkster-page-load-loading { jus
 .product-slider-rail { position: relative; display: block; width: 100%; height: calc(var(--dinkster-space-4) + 2px); border-radius: var(--dinkster-radius-small); background: var(--dinkster-border-strong); }
 .product-slider-fill { position: absolute; inset: 0 auto 0 0; border-radius: inherit; background: var(--dinkster-accent-foreground); }
 .product-slider-thumb { position: absolute; top: 50%; width: var(--dinkster-space-16); height: var(--dinkster-space-16); border: var(--dinkster-indicator-width) solid var(--dinkster-border-focus); border-radius: var(--dinkster-radius-capsule); background: var(--dinkster-surface-selected); transform: translate(-50%, -50%); }
+/* Keep keyboard focus inside clipped media controls, clear of the endpoint playheads. */
+.product-slider[data-variant='media'] { min-height: calc(var(--dinkster-space-16) + var(--dinkster-space-4) * 2); }
+.product-slider[data-variant='media']:focus-visible { outline-offset: calc(-1 * var(--dinkster-focus-ring-width)); }
+.product-slider[data-variant='media'] .product-slider-rail { margin-inline: calc(var(--dinkster-space-16) / 2 + var(--dinkster-space-4)); }
+.product-slider[data-variant='media'] .product-slider-thumb,
+.media-volume .product-slider-thumb { border-color: var(--dinkster-accent-foreground); background: var(--dinkster-accent-foreground); }
 .dinkster-color-input { display: inline-flex; flex: none; align-items: center; gap: var(--dinkster-space-8); width: calc(7ch + var(--dinkster-space-24) + var(--dinkster-space-8) + var(--dinkster-space-12) * 2 + var(--dinkster-border-width) * 2); font-family: var(--dinkster-font-mono); cursor: pointer; white-space: nowrap; }
 .dinkster-color-input:disabled { color: var(--dinkster-text-disabled); cursor: default; }
 .dinkster-color-input:disabled > svg { opacity: .5; }

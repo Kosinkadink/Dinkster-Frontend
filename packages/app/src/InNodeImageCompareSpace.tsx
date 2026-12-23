@@ -390,6 +390,7 @@ function ComparePictures(props: CompareProps) {
             />
           </CanvasEditorLine>
           <ProductSlider
+            variant="media"
             ariaLabel={message('videoPreview.position')}
             min={0}
             max={limit()}

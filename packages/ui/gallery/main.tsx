@@ -2025,6 +2025,20 @@ function Gallery() {
                 />
               </Section>
               <Section title="Sliders" components="ProductSlider">
+                <ProductField label="Media position">
+                  {(attributes) => (
+                    <ProductSlider
+                      id={attributes.id}
+                      ariaLabel="Media position"
+                      variant="media"
+                      value={sliderValue()}
+                      min={0}
+                      max={1}
+                      step={0.01}
+                      onInput={setSliderValue}
+                    />
+                  )}
+                </ProductField>
                 <ProductField
                   label="Amount"
                   description="The arrow keys move one step; Home and End select the ends."
