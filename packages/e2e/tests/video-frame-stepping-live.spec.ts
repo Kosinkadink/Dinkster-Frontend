@@ -143,6 +143,7 @@ test('multiple real videos stay still across refresh and reopen until Play or ex
     await still()
     if (view === 'App') await page.screenshot({ path: info.outputPath('paused-multiple-app.png') })
     if (view === 'Graph') await expect(page.locator('html')).not.toHaveAttribute('data-played', 'true')
+    await controls.first().hover()
     await controls.first().getByRole('button', { name: 'Play video', exact: true }).click()
     await expect.poll(() => controls.first().locator('video').evaluate((v) => (v as HTMLVideoElement).currentTime)).toBeGreaterThan(0.1)
     await expectStill(controls.nth(1))
@@ -219,6 +220,7 @@ test('real video frame stepping follows playback, seeking and editor switches an
   const readout = controls.getByTestId('video-timing')
   const next = controls.getByRole('button', { name: 'Next frame', exact: true })
   const previous = controls.getByRole('button', { name: 'Previous frame', exact: true })
+  await controls.hover()
   await controls.getByRole('button', { name: 'Play video', exact: true }).click()
   await expect(video).toHaveJSProperty('videoWidth', 320)
   await expect.poll(() => video.evaluate((v) => (v as HTMLVideoElement).currentTime)).toBeGreaterThan(0.3)
@@ -342,6 +344,7 @@ test('real video frame stepping follows playback, seeking and editor switches an
     expect(picture.time).toBeCloseTo(time, 5)
     expect(Math.max(...picture.pixel.map((value, index) => Math.abs(value - color[index]!)))).toBeLessThanOrEqual(10)
   }
+  await controls.hover()
   await previous.click()
   await expect(readout).toContainText('frame 1 of')
   await expect(slider).toHaveAttribute('aria-valuenow', '0.12')

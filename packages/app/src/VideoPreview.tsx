@@ -780,6 +780,17 @@ export function VideoPreview(props: {
     queueMicrotask(() => props.onActiveChange?.(false))
   })
   const context = createPreviewMenu(props.showAsset)
+  const [touch, setTouch] = createSignal(globalThis.matchMedia?.('(hover: none)').matches === true)
+  const [captured, setCaptured] = createSignal(false)
+  const [idle, setIdle] = createSignal(false)
+  let hideTimer: ReturnType<typeof setTimeout> | undefined
+  const reveal = () => {
+    setIdle(false)
+    clearTimeout(hideTimer)
+    if (playing()) hideTimer = setTimeout(() => setIdle(true), 1800)
+  }
+  createEffect(on(playing, reveal))
+  onCleanup(() => clearTimeout(hideTimer))
   const showMenu = (root: HTMLElement, event: MouseEvent | KeyboardEvent) => {
     const player = video
     const url = onDemand() || smaller ? props.media.src : src()
@@ -810,7 +821,10 @@ export function VideoPreview(props: {
   return (
     <div class="video-preview" data-unavailable={unavailable()} data-poster={mime()?.startsWith('image/') === true || props.media.image !== undefined || savedPoster() !== undefined} data-refused={inspection()?.notice !== undefined} role="group" aria-label={message('videoPreview.controls')} aria-live="off" tabindex="0"
       onContextMenu={(event) => showMenu(event.currentTarget, event)}
-      onPointerEnter={() => void showThumbs()} onPointerLeave={() => setHovering(false)}
+      data-controls={context.isOpen() || captured() ? 'shown' : idle() ? 'idle' : touch() ? 'shown' : 'hover'}
+      onPointerEnter={(event) => { setTouch(event.pointerType === 'touch'); reveal(); void showThumbs() }}
+      onPointerMove={reveal} onPointerDown={reveal}
+      onPointerLeave={() => setHovering(false)}
       onFocusIn={() => { focused = true; void showThumbs(); props.onActiveChange?.(true) }}
       onFocusOut={(event) => {
         if (event.currentTarget.contains(event.relatedTarget as Node | null)) return
@@ -917,23 +931,24 @@ export function VideoPreview(props: {
           onLoad={(event) => { frameImage = event.currentTarget; setRetainedPicture(undefined) }} onError={() => { releaseFrame(); setError('frame') }} /></span>}</Show>
         <Show when={!steps.target() && (buffering() || framePending())}><span class="video-preview-buffering" role="status">{message('videoPreview.loading')}</span></Show>
         <Show when={hovering() && thumbs()}>{(url) => <div class="video-preview-thumbs"><ProductImage place="viewer" loading="eager" draggable src={url()} alt={message('videoPreview.thumbnails', { count: inspection()?.thumbnailCount ?? 0 })} onError={releaseThumbs} /><Show when={thumbColor()}>{(label) => <span>{message('videoPreview.thumbnailColor', { transform: label() })}</span>}</Show></div>}</Show>
-      </div>
-      <div class="video-preview-controls">
-        <ProductSlider variant="media" ariaLabel={message('videoPreview.position')} min={0} max={total()} step={0.01} repeatBoundaryInput
-          value={local.display() ?? display() ?? position()} disabled={busy() || total() <= 0} onInput={(value) => seek(`${value}s`)} />
-        <VideoControls playing={playing()} disabled={!canPlay() || busy()} target={steps.target()}
-          time={inspecting() && shownFrame() !== undefined ? frameReadout(shownFrame()!) : `${inspecting() ? formatMediaTimestamp(position()) : formatMediaClock(position(), total())} / ${formatMediaClock(total(), total())}`}
-          onPlayPause={() => {
-            if (playback?.intent) playback.intent.paused = playing()
-            if (playing()) pause(); else void play()
-          }}
-          step={{
-            timingKnown: inspection()?.canSelectFrame === true || inspection()?.fps !== undefined ? true : rendered() === undefined ? undefined : false,
-            previousDisabled: !stepAvailable() || atFirstFrame(), nextDisabled: !stepAvailable() || atLastFrame(), onStep: step,
-          }}
-          loop={preferences().loop} onLoop={() => changePreference('loop', !preferences().loop)}
-          volume={muted() ? 0 : level()} unmutedVolume={level()} onVolumeInput={props.overview !== true ? changeVolume : undefined} />
-        <Show when={color()}>{(label) => <span class="video-preview-readout" data-testid="video-color-transform">{message('videoPreview.color', { transform: label() })}</span>}</Show>
+        <div class="video-preview-controls" on:gotpointercapture={() => setCaptured(true)}
+          on:lostpointercapture={() => { setCaptured(false); reveal() }}>
+          <ProductSlider variant="media" ariaLabel={message('videoPreview.position')} min={0} max={total()} step={0.01} repeatBoundaryInput
+            value={local.display() ?? display() ?? position()} disabled={busy() || total() <= 0} onInput={(value) => seek(`${value}s`)} />
+          <VideoControls playing={playing()} disabled={!canPlay() || busy()} target={steps.target()}
+            time={inspecting() && shownFrame() !== undefined ? frameReadout(shownFrame()!) : `${inspecting() ? formatMediaTimestamp(position()) : formatMediaClock(position(), total())} / ${formatMediaClock(total(), total())}`}
+            onPlayPause={() => {
+              if (playback?.intent) playback.intent.paused = playing()
+              if (playing()) pause(); else void play()
+            }}
+            step={{
+              timingKnown: inspection()?.canSelectFrame === true || inspection()?.fps !== undefined ? true : rendered() === undefined ? undefined : false,
+              previousDisabled: !stepAvailable() || atFirstFrame(), nextDisabled: !stepAvailable() || atLastFrame(), onStep: step,
+            }}
+            loop={preferences().loop} onLoop={() => changePreference('loop', !preferences().loop)}
+            volume={muted() ? 0 : level()} unmutedVolume={level()} onVolumeInput={props.overview !== true ? changeVolume : undefined} />
+          <Show when={color()}>{(label) => <span class="video-preview-readout" data-testid="video-color-transform">{message('videoPreview.color', { transform: label() })}</span>}</Show>
+        </div>
       </div>
       <Show when={boundedPreview() && !inspecting()}><ProductNotice tone="info">{message('videoPreview.savedFilePreview')}</ProductNotice></Show>
       </Show>
