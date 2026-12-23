@@ -256,6 +256,7 @@ test('GIFs play bounded motion only on demand and report the original resolution
   await summary.locator('h3').click()
   await expect(popup).toHaveCount(0)
   expect(reads).toEqual(previous)
+  await summary.locator('.video-preview-picture').hover()
   await summary.getByRole('button', { name: 'Play video' }).click()
   const player = summary.locator('video')
   await expect(player).toBeVisible()
