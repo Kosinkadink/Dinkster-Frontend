@@ -142,6 +142,10 @@
   max-width: calc(100vw / var(--viewer-page-zoom, 1) - var(--dinkster-space-32));
   max-height: calc(100dvh / var(--viewer-page-zoom, 1) - var(--dinkster-space-32));
 }
+.modal-surface[data-modal='execution-images']:has(.viewer-stage[data-media='video']) {
+  width: calc(90vw / var(--viewer-page-zoom, 1));
+  height: calc(90dvh / var(--viewer-page-zoom, 1));
+}
 .modal-surface[data-modal='execution-images'] > .modal-content { display: flex; padding: 0; }
 
 @media (max-width: 700px) {
@@ -149,6 +153,7 @@
 }
 
 @container (max-width: 700px) {
+  .viewer-stage[data-media='video']:not(:has(.viewer-arrow)) { padding-inline: var(--dinkster-space-8); }
   .viewer-top { flex-wrap: wrap; }
   .viewer-title { flex-basis: 100%; }
   .viewer-actions { flex: 1 1 auto; flex-wrap: wrap; justify-content: flex-end; min-width: 0; }
