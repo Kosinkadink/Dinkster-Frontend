@@ -32,6 +32,7 @@ import { createModelInventory } from '../asset-browser/model-inventory.js'
 import { PreviewDownload } from '../PreviewDownload.js'
 import { VideoPreview } from '../VideoPreview.js'
 import { VideoPlaybackMemory, fileVideoInspection, originalVideoPreview, type VideoNodePreview, type VideoPlaybackState } from '../video-preview.js'
+import { createAssetAudioPreferences, type MediaAudioPreferences } from '../media-audio-preferences.js'
 import { AudioRecorder } from '../AudioRecorder.js'
 import { AudioTransport } from '../AudioTransport.js'
 import { ProductActionFooter, ProductNotice } from '../ProductForm.js'
@@ -74,9 +75,10 @@ interface AssetPreview {
 function AssetVideoPreview(props: {
   readonly preview: AssetPreview
   readonly playback: VideoPlaybackState
+  readonly audioPreferences: MediaAudioPreferences
   readonly onDimensions: (dimensions: { width: number; height: number }) => void
 }) {
-  const [preferences, setPreferences] = createSolidSignal({ autoplay: false, muted: false, loop: false })
+  const [preferences, setPreferences] = createSolidSignal({ autoplay: false, muted: props.audioPreferences.muted, loop: false })
   const media = (): VideoNodePreview => {
     if (props.preview.remoteVideo) return props.preview.remoteVideo
     const videoInspection = fileVideoInspection(undefined,
@@ -88,7 +90,7 @@ function AssetVideoPreview(props: {
   }
   return <div class="asset-video-preview" data-testid="asset-video-preview">
     <VideoPreview media={media()} playback={props.playback} fallbackSrc={props.preview.fallbackSrc}
-      preferences={preferences()} onPreferences={setPreferences}
+      preferences={preferences()} onPreferences={setPreferences} audioPreferences={props.audioPreferences}
       onDimensions={(dimensions) => {
         if (dimensions.width > 0 && dimensions.height > 0) props.onDimensions(dimensions)
       }} />
@@ -314,6 +316,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
   let assetPreviewRequest = 0
   let assetPreviewAbort: AbortController | undefined
   const [previewRef, setPreviewRef] = createSolidSignal<AssetRef>()
+  const previewAudio = createMemo(on(() => previewRef()?.digest ?? assetPreview()?.src, () => createAssetAudioPreferences()))
   const replaceAssetPreview = (preview: AssetPreview, ownedUrl?: string): void => {
     assetPreview()?.remoteVideo?.image?.close()
     if (ownedAssetUrl !== undefined && ownedAssetUrl !== ownedUrl) URL.revokeObjectURL(ownedAssetUrl)
@@ -940,10 +943,10 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
               }} />
           </Show>
         }>
-          <AssetVideoPreview preview={preview()} playback={videoPlayback.for(JSON.stringify(['asset', preview().fallbackSrc ?? preview().src]))} onDimensions={setAssetPreviewDims} />
+          <AssetVideoPreview preview={preview()} playback={videoPlayback.for(JSON.stringify(['asset', preview().fallbackSrc ?? preview().src]))} audioPreferences={previewAudio()} onDimensions={setAssetPreviewDims} />
         </Show>
         }>
-          {(audio) => <Show when={props.visible !== false}><AudioTransport media={{ kind: 'audio', src: audio.src }} decodeWaveform /></Show>}
+          {(audio) => <Show when={props.visible !== false}><AudioTransport media={{ kind: 'audio', src: audio.src }} audioPreferences={previewAudio()} decodeWaveform /></Show>}
         </Show>
       )}
     </Show>

@@ -22,6 +22,7 @@ import { ProductModalSurface as ModalSurface } from '@dinkster/ui'
 import { executedImageLabel, isPlayableMedia, type ExecutedImage, type ExecutedImageBatch } from './executed-image-inventory.js'
 import { VideoPreview } from './VideoPreview.js'
 import { AudioTransport } from './AudioTransport.js'
+import { createAssetAudioPreferences } from './media-audio-preferences.js'
 import { VideoPlaybackMemory, fileVideoInspection, fileVideoSource, type VideoInspection, type VideoNodePreview } from './video-preview.js'
 import { useAppMessage } from './locale.js'
 import { ProductButton } from './ProductControls.js'
@@ -177,6 +178,7 @@ function ViewerMedia(props: {
 }) {
   const message = useAppMessage()
   const kind = () => props.item.mediaType.startsWith('video/') ? 'video' as const : 'audio' as const
+  const audioPreferences = createAssetAudioPreferences()
   const [media, setMedia] = createSolidSignal<NodePreview>()
   createEffect(() => {
     const item = props.item
@@ -242,8 +244,8 @@ function ViewerMedia(props: {
     })
   })
   return <Show when={media()} keyed fallback={<span class="output-image-pending" aria-hidden="true" />}>
-    {(current) => <Show when={kind() === 'video'} fallback={<AudioTransport media={current} interactive decodeWaveform={current.audio === undefined} onDuration={props.onDuration} />}>
-      <VideoPreview media={current} playback={props.videoPlayback.for(props.item.key)} initialIndex={props.initialIndex} autoplay={false} onDimensions={props.onDimensions} onDuration={props.onDuration} onDownload={props.onDownload} onInspectionChange={props.onInspectionChange} />
+    {(current) => <Show when={kind() === 'video'} fallback={<AudioTransport media={current} audioPreferences={audioPreferences} interactive decodeWaveform={current.audio === undefined} onDuration={props.onDuration} />}>
+      <VideoPreview media={current} audioPreferences={audioPreferences} playback={props.videoPlayback.for(props.item.key)} initialIndex={props.initialIndex} autoplay={false} onDimensions={props.onDimensions} onDuration={props.onDuration} onDownload={props.onDownload} onInspectionChange={props.onInspectionChange} />
     </Show>}
   </Show>
 }

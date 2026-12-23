@@ -59,6 +59,7 @@ test('timeline seeks retain play or pause intent through dragging and delayed vi
     await expect(pause).toBeVisible()
   }
   await expect(video).toHaveJSProperty('readyState', 4)
+  await host.hover()
   await play.click()
   await advancing()
   await clickAt(0.5)
@@ -88,6 +89,7 @@ test('timeline seeks retain play or pause intent through dragging and delayed vi
   await expect(host.getByTestId('video-timing')).toHaveText(/^frame \d+ of 48$/)
   for (const explicitPause of [false, true]) {
     await host.dispatchEvent('mount-player')
+    await host.hover()
     await play.click()
     await expect(host.getByRole('status')).toBeVisible()
     await clickAt(0.15)

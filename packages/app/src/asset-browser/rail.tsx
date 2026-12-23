@@ -23,6 +23,7 @@ import { FileName } from '../FileName.js'
 import type { FileFacts } from '../file-facts.js'
 import { ProductIconButton, ProductPointerChoice } from '@dinkster/ui'
 import { AssetMotion, MediaFacts, mediaFormat, type OriginalFacts } from '../AssetMedia.js'
+import { createAssetAudioPreferences } from '../media-audio-preferences.js'
 import { activeProjectId } from '../projects.js'
 import { ProductButton } from '../ProductControls.js'
 import { ProductEmptyState } from '../ProductSurfaces.js'
@@ -199,6 +200,7 @@ function AssetEntrySelectionContent(props: {
   readonly locationFacts?: JSX.Element
 }) {
   const message = useAppMessage()
+  const audioPreferences = createAssetAudioPreferences()
   const [dimensions, setDimensions] = createSignal<AssetDimensions>()
   const [previewFailed, setPreviewFailed] = createSignal(false)
   const media = createMemo(() => {
@@ -251,7 +253,7 @@ function AssetEntrySelectionContent(props: {
       <div class="asset-selection-media">
       <Show when={media()?.kind === 'video' && media()} keyed>{selected =>
         <div class="asset-video-preview" data-testid="asset-selection-video">
-          <AssetMotion asset={selected.asset} digest={selected.digest} name={props.item.name} mime={selected.mime}
+          <AssetMotion asset={selected.asset} digest={selected.digest} name={props.item.name} mime={selected.mime} audioPreferences={audioPreferences}
             facts={props.fileFacts && (digest => props.fileFacts!.videoPreview(digest))} onFacts={facts => {
               if (facts.width && facts.height) setDimensions({ ...facts, width: facts.width, height: facts.height })
             }} />
@@ -261,7 +263,7 @@ function AssetEntrySelectionContent(props: {
         <Show when={audio()} keyed fallback={<Show when={previewFailed()} fallback={<ProductLoading label={message('preview.loading.audio')} />}>
           <div role="status">{message('preview.unavailable.audio')}</div>
         </Show>}>
-          {(src) => <AudioTransport media={{ src, kind: 'audio' }} decodeWaveform />}
+          {(src) => <AudioTransport media={{ src, kind: 'audio' }} audioPreferences={audioPreferences} decodeWaveform />}
         </Show>
       </Show>
       <Show when={props.item.mediaType !== 'image/gif' && props.preview}>

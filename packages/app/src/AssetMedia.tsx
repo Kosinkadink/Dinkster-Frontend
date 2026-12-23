@@ -2,6 +2,7 @@ import { createEffect, createSignal, For, onCleanup, Show } from 'solid-js'
 import { formatByteSize } from '@dinkster/core'
 import { formatMediaClock, ProductImage, ProductLoading } from '@dinkster/ui'
 import type { AssetView } from './asset-view.js'
+import type { MediaAudioPreferences } from './media-audio-preferences.js'
 import type { ViewerVideoFacts } from './ExecutedImageViewer.js'
 import { useAppMessage } from './locale.js'
 import { originalVideoPreview, type VideoPlaybackMemory } from './video-preview.js'
@@ -15,6 +16,7 @@ export function AssetMotion(props: {
   digest: string
   name: string
   facts?: ViewerVideoFacts | undefined
+  audioPreferences?: MediaAudioPreferences
   playback?: ReturnType<VideoPlaybackMemory['for']>
   onFacts: (facts: OriginalFacts) => void
 }) {
@@ -46,7 +48,7 @@ export function AssetMotion(props: {
     <span role="status">{message('preview.unavailable.video')}</span>
   </Show>}>{media => <Show when={media.kind === 'video'} fallback={
     <ProductImage src={undefined} image={media.image} place="preview" alt={message('assets.preview.alt', { name: props.name })} />
-  }><VideoPreview media={media} autoplay={false} playback={props.playback} /></Show>}</Show>
+  }><VideoPreview media={media} audioPreferences={props.audioPreferences} autoplay={false} playback={props.playback} /></Show>}</Show>
 }
 
 export const mediaClock = (seconds: number): string => formatMediaClock(seconds, seconds)
