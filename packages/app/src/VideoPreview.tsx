@@ -518,6 +518,21 @@ export function VideoPreview(props: {
       local.scrubTime(time)
       if (resume) { void local.play().catch(() => {}); return }
     }
+    // A playing timeline seek stays in playback; only paused seeks inspect still frames.
+    if (!edited() && playing() && typeof selector === 'string' && !delta) {
+      setInspecting(false)
+      setShownFrame(undefined)
+      releaseFrame()
+      setColor(playbackColor())
+      const time = Number(selector.slice(0, -1))
+      setPosition(time)
+      if (video) video.currentTime = Number.isFinite(video.duration) ? Math.min(time, video.duration) : time
+      else if (onDemand()) {
+        setBuffering(true)
+        if (!sourceRequest) loadVideo()
+      }
+      return
+    }
     if (buffering() && !edited()) pause()
     if (edited()) {
       if (typeof selector !== 'string' || delta) setPlaying(false)
