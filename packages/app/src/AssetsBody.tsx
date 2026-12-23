@@ -24,6 +24,7 @@ import { AssetFolderRows, AssetOptionsMenu, AssetPlaceMenu, AssetViewSwitch, ass
 import { AssetEntrySelection, AssetSelectionArea } from './asset-browser/rail.js'
 import { AssetModels } from './asset-browser/asset-models.js'
 import { createAssetTrash } from './asset-browser/trash.js'
+import { createAssetMediaActions } from './asset-browser/media-actions.js'
 import type { AppState } from './app-state.js'
 import { Icon } from './Icon.js'
 import { ProductButton, ProductFileInput } from './ProductControls.js'
@@ -90,6 +91,8 @@ export function AssetsBody(props: {
 }) {
   const message = useAppMessage()
   const project = activeProjectId()
+  const media = createAssetMediaActions(props, project)
+  onCleanup(endAssetDrag)
   const discovery = createPageLoad<MountSettings>()
   const mounts = createMemo(() => discovery.value()?.mounts.filter((mount) => !mount.kind?.startsWith('model/')
     && (mount.state === 'ready' || mount.state === 'scanning')) ?? [])
@@ -289,19 +292,21 @@ export function AssetsBody(props: {
 
   return <div class="assets-panel" data-testid="assets-overlay" onDragEnd={endAssetDrag}>
     <trash.Feedback />
+    <media.Surfaces />
     <Show when={!trash.open()} fallback={<trash.ListingView />}>
     <Show when={kindId() !== 'models'} fallback={<AssetModels connection={props.connection} kinds={<KindRow />} onOpenStorage={props.onOpenStorage}
       onAddModelFolder={props.onAddModelFolder} downloadJobs={props.modelDownloads} onDownload={props.onModelDownload} focus={props.modelsFocus} />}>
       <CollectionPanel sources={sources()} pageSize={60} pagination="scroll" virtualize recursive={recursive()} sort={assetSort()}
         reveal={focus() && { query: focus()!.name, matches: (entry) => assetItemOf(entry)?.digest === focus()?.digest }}
         hostFolders hideCount keepControlsOnError afterItems={DiscoveryStatus} hostFilters={kind().kind === undefined ? {} : { kind: kind().kind! }}
+        contextMenu={media.contextMenu}
         drag={{
           enabled: (entry, owner) => owner === (props.baseUrl ?? '') && activeProjectId() === project && draggableMediaAsset(entry) !== undefined,
           start: (entry, event, owner) => {
             const asset = draggableMediaAsset(entry)
             if (!asset || !event.dataTransfer || owner !== (props.baseUrl ?? '') || activeProjectId() !== project) { event.preventDefault(); return }
             const data: AssetDrag = { project, baseUrl: owner, asset }
-            startAssetDrag(event.dataTransfer, data)
+            startAssetDrag(event.dataTransfer, data, media.forEntry(entry, owner)?.tab)
           },
         }}
         refreshTick={refreshTick} modeKey={VIEW_KEY} defaultMode="grid" searchPriority="primary"
@@ -379,7 +384,7 @@ export function AssetsBody(props: {
           <AssetCard entry={entry()} assetAccess={assetAccess} picked={selected() ? true : undefined} />
         </Show>}
         detailRail={(entry) => <Show when={entry() !== undefined}><AssetSelectionArea>
-          <AssetEntrySelection entry={entry()} adapters={adapters()}
+          <AssetEntrySelection entry={entry()} adapters={adapters()} headingActions={<media.Heading entry={entry()!} />}
             backendId={props.backendId} connection={props.connection} fileFacts={props.fileFacts} backendUrl={props.baseUrl ?? ''} backendLabel={props.backendLabel} />
         </AssetSelectionArea>
           <Show when={trash.enabled() && assetItemOf(entry())} keyed>{item => <Show when={item.digest && item.virtualPath}>

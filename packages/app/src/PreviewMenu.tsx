@@ -51,6 +51,37 @@ export function menuKey(event: KeyboardEvent) {
   return event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')
 }
 
+export const previewAction = (id: string, label: string, disabled = false): MenuActionItem => ({
+  id, label, disabled, action: { kind: 'host', action: id },
+})
+
+export function MediaMenu(props: {
+  target: Pick<Target, 'x' | 'y' | 'focus' | 'download'>
+  rows: MenuItem[]
+  close: () => void
+  invoke: (id: string) => void
+}) {
+  const { target, close } = props
+  const authority = target.download.authority
+  if (authority?.aborted) return null
+  const outside = (event: PointerEvent) => {
+    if (!(event.target instanceof Element && event.target.closest('.context-menu-cascade'))) close()
+  }
+  authority?.addEventListener('abort', close, { once: true })
+  document.addEventListener('pointerdown', outside, true)
+  onCleanup(() => {
+    authority?.removeEventListener('abort', close)
+    document.removeEventListener('pointerdown', outside, true)
+  })
+  return <Portal><ProductCascadingMenu anchor={target} entries={props.rows.map((item) => ({ item, sep: item.id === 'speed' }))}
+    onClose={(reason) => { close(); if (reason === 'escape') target.focus.focus({ preventScroll: true }) }}
+    onInvoke={({ id }) => {
+      close()
+      target.focus.focus({ preventScroll: true })
+      if (!authority?.aborted) props.invoke(id)
+    }} /></Portal>
+}
+
 export function createPreviewMenu(showAsset: ShowAsset | undefined) {
   const message = useAppMessage()
   const failure = createActionFailure()
@@ -61,8 +92,6 @@ export function createPreviewMenu(showAsset: ShowAsset | undefined) {
     <Show when={target()} keyed>{(item) => {
       const authority = item.download.authority
       if (authority?.aborted) return null
-      authority?.addEventListener('abort', close, { once: true })
-      onCleanup(() => authority?.removeEventListener('abort', close))
       // Freeze pixels before another video presentation or frame seek can replace them.
       const canvas = document.createElement('canvas')
       canvas.width = item.width
@@ -79,14 +108,7 @@ export function createPreviewMenu(showAsset: ShowAsset | undefined) {
           return blob
         }) })])
       }
-      const outside = (event: PointerEvent) => {
-        if (!(event.target instanceof Element && event.target.closest('.context-menu-cascade'))) close()
-      }
-      document.addEventListener('pointerdown', outside, true)
-      onCleanup(() => document.removeEventListener('pointerdown', outside, true))
-      const action = (id: string, label: string, disabled = false): MenuActionItem => ({
-        id, label, disabled, action: { kind: 'host', action: id },
-      })
+      const action = previewAction
       const rateLabel = (rate: number) => item.video ? message('preview.multiplier', { rate }) : message('preview.perSecond', { rate })
       const rows: MenuItem[] = [
         action('open', message('preview.openTab')),
@@ -101,11 +123,7 @@ export function createPreviewMenu(showAsset: ShowAsset | undefined) {
         rows.push({ id: 'speed', label: message('preview.playSpeed'), hint: rateLabel(item.rate), disabled: !item.change,
           children: rates.sort((a, b) => a - b).map((rate) => ({ ...action(String(rate), rateLabel(rate)), checked: rate === item.rate })) })
       }
-      return <Portal><ProductCascadingMenu anchor={item} entries={rows.map((row) => ({ item: row, sep: row.id === 'speed' }))}
-        onClose={(reason) => { close(); if (reason === 'escape') item.focus.focus({ preventScroll: true }) }}
-        onInvoke={({ id }) => {
-          close()
-          item.focus.focus({ preventScroll: true })
+      return <MediaMenu target={item} rows={rows} close={close} invoke={(id) => {
           switch (id) {
             case 'open': void openSavedFile(item.src, item.download.mediaType, item.download.load, item.download.authority); break
             case 'download': void savePreview(item.download, new AbortController().signal)
@@ -114,7 +132,7 @@ export function createPreviewMenu(showAsset: ShowAsset | undefined) {
             case 'assets': showAsset?.(item.download.digest!, item.download.name); break
             default: item.change?.(Number(id))
           }
-        }} /></Portal>
+        }} />
     }}</Show>
   </>
   return { open: setTarget, menu }
