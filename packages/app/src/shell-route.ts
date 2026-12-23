@@ -87,7 +87,11 @@ export type ShellView =
       readonly newProject: boolean;
       readonly installationRoot?: string;
     }
-  | { readonly kind: "editor"; readonly projectId: string };
+  | {
+      readonly kind: "editor";
+      readonly projectId: string;
+      readonly workflowId?: string;
+    };
 
 export interface InstallationFrontend {
   /** The schema wire version the installation's engine speaks; null when unknown. */
@@ -515,8 +519,13 @@ export async function readSupervisorStatusRecord(
 
 export function viewFromUrl(url: URL): ShellView {
   const project = url.searchParams.get(PROJECT_URL_PARAM);
+  const workflowId = url.searchParams.get("dinksterWorkflow");
   if (project !== null && validProjectId(project))
-    return { kind: "editor", projectId: project };
+    return {
+      kind: "editor",
+      projectId: project,
+      ...(workflowId ? { workflowId } : {}),
+    };
   const installationRoot = url.searchParams.get(INSTALLATION_PARAM);
   return {
     kind: "projects",
@@ -529,11 +538,13 @@ export function viewFromUrl(url: URL): ShellView {
 export function urlForView(current: URL, view: ShellView): URL {
   const url = new URL(current.href);
   url.searchParams.delete(PROJECT_URL_PARAM);
+  url.searchParams.delete("dinksterWorkflow");
   url.searchParams.delete(NEW_PROJECT_PARAM);
   url.searchParams.delete(INSTALLATION_PARAM);
-  if (view.kind === "editor")
+  if (view.kind === "editor") {
     url.searchParams.set(PROJECT_URL_PARAM, view.projectId);
-  else if (view.installationRoot)
+    if (view.workflowId) url.searchParams.set("dinksterWorkflow", view.workflowId);
+  } else if (view.installationRoot)
     url.searchParams.set(INSTALLATION_PARAM, view.installationRoot);
   else if (view.newProject) url.searchParams.set(NEW_PROJECT_PARAM, "");
   return url;

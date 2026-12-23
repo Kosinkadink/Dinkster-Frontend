@@ -212,7 +212,7 @@ import {
   createAreaNavigation,
   type NavigationDirection,
 } from "./navigation-history.js";
-import { urlForView } from "./shell-route.js";
+import { urlForView, viewFromUrl } from "./shell-route.js";
 import {
   activeProjectId,
   clearProjectBrowserState,
@@ -666,7 +666,7 @@ export function App(props: {
     ShellNavigation,
     "openProject" | "showProjects" | "setEditorProjectName" | "recovery"
   > &
-    Partial<Pick<ShellNavigation, "projectDeleted">>;
+    Partial<Pick<ShellNavigation, "projectDeleted" | "view">>;
 }) {
   useFieldFocus();
   const app = props.app;
@@ -703,11 +703,14 @@ export function App(props: {
   // targets the same-origin default through the library backend. Links
   // never auto-connect servers: an unconnected backend is a named problem,
   // not a network request.
-  const openDeepLink = async (link: {
-    readonly projectId: string;
-    readonly workflowId: string;
-    readonly backendUrl?: string;
-  }): Promise<void> => {
+  const openDeepLink = async (
+    link: {
+      readonly projectId: string;
+      readonly workflowId: string;
+      readonly backendUrl?: string;
+    },
+    contextCurrent: () => boolean = () => true,
+  ): Promise<void> => {
     if (link.projectId !== activeProjectId()) return; // routed by the shell; a mismatch means a stale queue entry
     const owner =
       link.backendUrl !== undefined
@@ -719,7 +722,10 @@ export function App(props: {
       ]);
       return;
     }
-    const opened = await app.openFromLibrary(link.workflowId, owner);
+    const opened = await app.openFromLibrary(
+      link.workflowId, owner, contextCurrent,
+    );
+    if (!contextCurrent()) return;
     if (!opened) {
       app.problems.report(GLOBAL_PROBLEMS_OWNER, [
         failureDiagnostic({ key: "action.linkOpen", retryable: true }, "deepLink.openFailed", JSON.stringify([link.backendUrl, link.workflowId])),
@@ -729,6 +735,25 @@ export function App(props: {
       app.problems.clearAction("deepLink.openFailed", JSON.stringify([link.backendUrl, link.workflowId]));
     }
   };
+  const workflowView = () =>
+    props.shell?.view?.() ?? viewFromUrl(new URL(location.href));
+  const requestedWorkflow = createMemo(() => {
+    const view = workflowView();
+    return !props.projectOpening && view.kind === "editor" &&
+      view.projectId === activeProjectId()
+      ? view.workflowId
+      : undefined;
+  });
+  createEffect(() => {
+    const workflowId = requestedWorkflow();
+    if (!workflowId) return;
+    const projectId = activeProjectId();
+    void openDeepLink({ projectId, workflowId, backendUrl: "" }, () => {
+      const view = workflowView();
+      return view.kind === "editor" && view.projectId === projectId &&
+        view.workflowId === workflowId;
+    });
+  });
   onMount(() => {
     const desktop = desktopBridge();
     if (!desktop) return;

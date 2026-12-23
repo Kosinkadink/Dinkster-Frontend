@@ -311,6 +311,128 @@ test("Projects counts only this browser and person recoverable unsaved workflows
   await expect(row("Mountain lanterns")).not.toContainText("unsaved");
 });
 
+test("saved workflow tiles open the clicked record in a cold or existing editor", async ({
+  page,
+}, testInfo) => {
+  let homeAvailable = true;
+  const records = ["Blue study", "Coral study"].map((name, index) => ({
+    id: `study-${index}`,
+    name,
+    digest: `study-asset-${index}`,
+    scope: "local",
+    project: "bookshop",
+    revision: 1,
+    mediaType: "application/x-dinkster-workflow+json",
+    labels: [],
+    created: 1,
+    modified: 1,
+  }));
+  await page.routeWebSocket("**/api/events?*", () => {});
+  await page.route("**/supervisor/**", (route) => {
+    const path = new URL(route.request().url()).pathname;
+    return route.fulfill({
+      json: path.endsWith("/installation")
+        ? { root: "/installs/test", project: projects[0] }
+        : path.endsWith("/installations")
+          ? {
+              installations: [
+                {
+                  root: "/installs/test",
+                  frontend: { wire: 2, selected: null, available: true },
+                },
+              ],
+            }
+          : path.includes("/setup")
+            ? { activeJob: null }
+            : {
+                protocol: 1,
+                ...(homeAvailable ? { role: "home" } : {}),
+                state: "ready",
+                installations: 1,
+                open: { root: "/installs/test", engine: "main" },
+              },
+    });
+  });
+  await page.route("**/api/**", (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/api/principals")
+      return route.fulfill({
+        json: [
+          { principalId: "alice", kind: "person", categories: {}, self: true },
+        ],
+      });
+    if (path === "/api/projects")
+      return route.fulfill({ json: { items: projects, cursor: null } });
+    if (path === "/api/projects/bookshop")
+      return route.fulfill({ json: { project: projects[0] } });
+    if (path.endsWith("/needs"))
+      return route.fulfill({ json: { packs: [], extra: [], unknown: [] } });
+    if (path.endsWith("/outputs"))
+      return route.fulfill({ json: { assets: [], cursor: null } });
+    if (path === "/api/nodes")
+      return route.fulfill({
+        json: {
+          schemaVersion: 1,
+          epoch: 1,
+          dinkster: { version: "workflow-tile-test", schemaWire: 2 },
+          nodes: {
+            "std.math.add_ints": {
+              schemaVersion: 2,
+              displayName: "Add integers",
+              pack: "test",
+              signature: "add",
+              body: [],
+            },
+          },
+        },
+      });
+    if (path === "/api/library")
+      return route.fulfill({ json: { records, cursor: null } });
+    const record = records.find((item) => path === `/api/library/${item.id}`);
+    if (record) return route.fulfill({ json: record });
+    const asset = records.find((item) => path === `/api/assets/${item.digest}`);
+    if (asset) return route.fulfill({ json: document(asset.id, asset.name) });
+    return route.fulfill({ status: 404, json: { error: "not-found" } });
+  });
+  const assertOpened = async (name: string) => {
+    await expect(page.getByTestId("graph-canvas")).toBeVisible();
+    await expect(page.locator(".tab.active")).toContainText(name);
+    await expect
+      .poll(() =>
+        page.evaluate(
+          () =>
+            (
+              window.__dinksterTest!.app.activeTab()!.store
+                .doc as unknown as WorkflowDocument
+            ).meta?.description,
+        ),
+      )
+      .toBe(name);
+  };
+  await page.goto("/");
+  await page.getByRole("option").filter({ hasText: projects[0]!.name }).click();
+  await page.getByRole("button", { name: /^Blue study/ }).click();
+  await assertOpened("Blue study");
+  await page.screenshot({ path: testInfo.outputPath("clicked-blue.png") });
+  await home(page);
+  await page.getByRole("button", { name: /^Coral study/ }).click();
+  await assertOpened("Coral study");
+  await page.screenshot({ path: testInfo.outputPath("clicked-coral.png") });
+  await home(page);
+  await page.getByRole("button", { name: /^Blue study/ }).click();
+  await assertOpened("Blue study");
+  // Ordinary project Open still restores its selected workflow.
+  await home(page);
+  await page.getByTestId("projects-open").click();
+  await assertOpened("Blue study");
+  await page.reload();
+  await assertOpened("Blue study");
+  // An installation's own frontend must retain the explicit selection too.
+  homeAvailable = false;
+  await page.goto("/?dinksterProject=bookshop&dinksterWorkflow=study-1");
+  await assertOpened("Coral study");
+});
+
 for (const scenario of [
   "navigation layout",
   "deleted saved selection",
