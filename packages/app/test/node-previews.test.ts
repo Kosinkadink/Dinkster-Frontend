@@ -389,7 +389,9 @@ it('defers the original when Frames keeps the whole clip and keeps a changed win
   const l = createPreviewLoader({
     assetUrlForExecution: () => '', assetUrlForInput: mediaUrl,
     inputVideoAvailable: async () => true,
-    fileFacts: async () => ({ width: 320, height: 180, frames: 48, fps: 24, duration: 2 }),
+    fileFacts: async (digest) => digest === 'still'
+      ? { width: 320, height: 180, frames: 1 }
+      : { width: 320, height: 180, frames: 48, fps: 24, duration: 2 },
     fetchRecordedOutput: async (url) => {
       requests.push(new URL(String(url)))
       if (requests.at(-1)!.searchParams.has('edits')) return new Response('frame', { headers: {
@@ -427,6 +429,13 @@ it('defers the original when Frames keeps the whole clip and keeps a changed win
     const gif = l.inputAssetSource!('clip', 'image/gif', 'video')!
     expect(gif.inputAsset?.url).toBe(mediaUrl('clip'))
     expect(await gif.load()).toMatchObject({ kind: 'video', mime: 'video/mp4', src: assetRenditionUrl(mediaUrl('clip'), 'video') })
+    requests.length = 0
+    const imageGif = await l.inputAssetSource!('clip', 'image/gif', 'image')!.load()
+    expect(imageGif).toMatchObject({ kind: 'video', mime: 'video/mp4', src: assetRenditionUrl(mediaUrl('clip'), 'video') })
+    const still = await l.inputAssetSource!('still', 'image/gif', 'image')!.load()
+    expect(still).toMatchObject({ kind: 'image', src: assetRenditionUrl(mediaUrl('still'), 'thumbnail') })
+    expect(still).not.toHaveProperty('videoSource')
+    expect(requests.every(url => url.pathname.endsWith('/thumbnail') || url.pathname.endsWith('/video'))).toBe(true)
   } finally { l.dispose(); vi.unstubAllGlobals() }
 })
 
