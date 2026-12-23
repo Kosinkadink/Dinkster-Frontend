@@ -27,6 +27,54 @@ const expectNoAxeViolations = async (page: Page) => {
   ).toEqual([]);
 };
 
+test("media slider keeps its playhead whole at both ends without changing ordinary sliders", async ({
+  page,
+}) => {
+  await page.goto("/#controls");
+  const media = page.getByRole("slider", {
+    name: "Media position",
+    exact: true,
+  });
+  const amount = page.getByRole("slider", { name: "Amount", exact: true });
+  await media.scrollIntoViewIfNeeded();
+  for (const key of ["Home", "End"]) {
+    await media.press(key);
+    await expect(media).toHaveAttribute(
+      "aria-valuenow",
+      key === "Home" ? "0" : "1",
+    );
+    const box = (await media.boundingBox())!;
+    const thumb = (await media.locator(".product-slider-thumb").boundingBox())!;
+    expect(thumb.x).toBeGreaterThanOrEqual(box.x);
+    expect(thumb.x + thumb.width).toBeLessThanOrEqual(box.x + box.width);
+  }
+  const rail = (await media.locator(".product-slider-rail").boundingBox())!;
+  await page.mouse.move(rail.x, rail.y + rail.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(rail.x + rail.width * 0.37, rail.y + rail.height / 2);
+  await page.mouse.up();
+  await expect(media).toHaveAttribute("aria-valuenow", "0.37");
+  await media.press("ArrowRight");
+  await expect(media).toBeFocused();
+  await expect(media).toHaveAttribute("aria-valuenow", "0.38");
+  const colors = await media.evaluate((el) => ({
+    thumb: getComputedStyle(el.querySelector(".product-slider-thumb")!)
+      .backgroundColor,
+    fill: getComputedStyle(el.querySelector(".product-slider-fill")!)
+      .backgroundColor,
+  }));
+  expect(colors.thumb).toBe(colors.fill);
+  await amount.press("Home");
+  await amount.press("ArrowRight");
+  await expect(amount).toHaveAttribute("aria-valuenow", "0.01");
+  const ordinary = (await amount.boundingBox())!;
+  const ordinaryRail = (await amount
+    .locator(".product-slider-rail")
+    .boundingBox())!;
+  expect(ordinaryRail.x).toBe(ordinary.x);
+  expect(ordinaryRail.width).toBe(ordinary.width);
+});
+
 test("button dropdowns prefer five measured rows below and keep the parent search clear", async ({
   page,
 }, testInfo) => {

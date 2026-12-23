@@ -920,7 +920,7 @@ export function VideoPreview(props: {
         <Show when={hovering() && thumbs()}>{(url) => <div class="video-preview-thumbs"><ProductImage place="viewer" loading="eager" draggable src={url()} alt={message('videoPreview.thumbnails', { count: inspection()?.thumbnailCount ?? 0 })} onError={releaseThumbs} /><Show when={thumbColor()}>{(label) => <span>{message('videoPreview.thumbnailColor', { transform: label() })}</span>}</Show></div>}</Show>
       </div>
       <div class="video-preview-controls">
-        <ProductSlider ariaLabel={message('videoPreview.position')} min={0} max={total()} step={0.01} repeatBoundaryInput
+        <ProductSlider variant="media" ariaLabel={message('videoPreview.position')} min={0} max={total()} step={0.01} repeatBoundaryInput
           value={local.display() ?? display() ?? position()} disabled={busy() || total() <= 0} onInput={(value) => seek(`${value}s`)} />
         <VideoControls playing={playing()} disabled={!canPlay() || busy()} target={steps.target()}
           time={inspecting() && shownFrame() !== undefined ? frameReadout(shownFrame()!) : `${formatMediaClock(position(), total())} / ${formatMediaClock(total(), total())}`}
