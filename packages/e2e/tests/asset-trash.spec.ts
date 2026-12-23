@@ -4,7 +4,7 @@ import { mockProjectPacks, waitForWorkspaceReady } from './fixtures.js'
 test('Trash acts on the selected output and restores without replacing another file', async ({ page }, testInfo) => {
   const digest = `blake3:${'a'.repeat(64)}`
   const location = 'mounts/output/Shots/take_04.png'
-  const item = { id: 'selected', location, size: 42000, removed: 1798000000, expires: 1798604800 }
+  const item = { id: 'b'.repeat(32), mediaType: 'image/png', location, size: 42000, removed: 1798000000, expires: 1798604800 }
   const rights = { delete: true, restore: true, purge: true, configure: true }
   let removed = false
   let conflict = false
@@ -27,8 +27,10 @@ test('Trash acts on the selected output and restores without replacing another f
     entries: (removed ? ['keep.png'] : ['take_04.png', 'keep.png']).map(name => ({ name, digest, size: item.size,
       mediaType: 'image/png', virtualPath: `mounts/output/Shots/${name}` })),
   } }))
-  await page.route('/api/assets/**', route => route.fulfill({ contentType: 'image/png',
-    path: new URL('../fixtures/media-overlay/with_metadata.png', import.meta.url).pathname }))
+  await page.route('/api/assets/**', route => route.fulfill({ contentType: route.request().url().includes('/thumbnail') ? 'image/png' : 'application/octet-stream',
+    path: new URL('../fixtures/media-overlay/visible-2s.png', import.meta.url).pathname }))
+  await page.route('/api/assets/access', route => route.fulfill({ json: { assets: route.request().postDataJSON().digests.map((key: string) =>
+    ({ digest: key, status: key === digest || removed ? 'available' : 'denied' })) } }))
   await page.route(/\/api\/trash\?/, route => route.fulfill({ json: { ...rights, seconds, items: removed ? [item] : [] } }))
   await page.route('/api/trash/retention', route => {
     seconds = route.request().postDataJSON().seconds
@@ -83,22 +85,55 @@ test('Trash acts on the selected output and restores without replacing another f
   await more.click()
   await move.click()
   await expect(selected).toHaveCount(0)
-  await panel.getByRole('button', { name: 'Trash', exact: true }).click()
-  const restore = panel.getByRole('button', { name: 'Restore', exact: true })
+  await panel.getByRole('button', { name: 'Dismiss notification' }).click()
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await panel.evaluate(node => node.addEventListener('animationstart', event => {
+    if (event instanceof AnimationEvent && event.animationName.startsWith('panel-')) node.setAttribute('data-motion', event.animationName)
+  }))
+  const open = panel.getByRole('button', { name: 'Trash', exact: true })
+  await open.click()
+  const back = panel.getByRole('button', { name: 'Back to assets' })
+  await expect(back).toBeFocused()
+  await expect(panel).toHaveAttribute('data-motion', 'panel-forward')
+  await back.click()
+  await expect(open).toBeFocused()
+  await expect(panel).toHaveAttribute('data-motion', 'panel-back')
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await open.click()
+  await selected.click()
+  const copy = panel.locator('.asset-trash')
+  await expect(copy.getByTestId('asset-selection-summary').getByText('320 x 180, 41 KB')).toBeVisible()
+  await expect(panel).toHaveAttribute('data-motion', 'panel-back')
+  await expect(copy).toContainText('Expires')
+  await selected.click({ button: 'right' })
+  const restore = page.getByRole('menuitem', { name: 'Restore', exact: true })
   await expect(restore).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(restore).toBeHidden()
+  await panel.getByText('Trash retention: 7 days').click()
   await panel.getByRole('combobox', { name: 'Keep new Trash items for' }).click()
   await page.getByRole('option', { name: 'Never delete automatically' }).click()
   await panel.getByRole('button', { name: 'Save', exact: true }).click()
   await expect.poll(() => seconds).toBeNull()
-  await expect(panel.getByRole('listitem')).toContainText('41 KB / Expires')
+  await expect(copy).toContainText('41 KB')
   await panel.getByRole('button', { name: 'Empty Trash' }).click()
   await expect(dialog.getByText(/cannot undo/)).toBeVisible()
   await dialog.getByRole('button', { name: 'Cancel' }).click()
   conflict = true
+  const trashMore = copy.getByRole('button', { name: 'More', exact: true })
+  await trashMore.click()
+  await expect(restore).toBeVisible()
   await restore.click()
   await expect(panel.getByRole('alert')).toContainText('Another file occupies')
   conflict = false
+  await trashMore.click()
+  await page.getByRole('menuitem', { name: 'Open as tab' }).click()
+  await expect(page.locator('.viewer-name')).toHaveText('take_04.png')
+  await expect(page.getByTestId('output-viewer-image').locator('img').first()).toBeVisible()
+  expect(removed).toBe(true)
+  await trashMore.click()
   await restore.click()
   await expect(panel.getByText('Trash is empty')).toBeVisible()
+  await expect(page.locator('.viewer-name')).toBeHidden()
   await expect(panel.getByRole('button', { name: 'Empty Trash' })).toBeDisabled()
 })

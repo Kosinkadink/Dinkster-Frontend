@@ -167,7 +167,7 @@ function AssetFacts(props: {
         </Show>
         <Show when={props.item.virtualPath}>{(path) => <><dt>{message('assets.fact.virtualPath')}</dt><dd><ProductPath plain value={path()} /></dd></>}</Show>
         {props.locationFacts}
-        <Show when={props.item.digest}>{(digest) => <><dt>{message('assets.fact.digest')}</dt><dd><ProductPath plain value={digest()} /></dd></>}</Show>
+        <Show when={!props.item.trash && props.item.digest}>{(digest) => <><dt>{message('assets.fact.digest')}</dt><dd><ProductPath plain value={digest()} /></dd></>}</Show>
         <For each={props.additionalFacts}>{(fact) => <><dt>{fact.label}</dt><dd>{fact.text}</dd></>}</For>
       </dl>
       <Show when={likelyModel(props.item) && props.inspect !== undefined}>
@@ -400,7 +400,7 @@ export function AssetEntrySelection(props: {
                 })
               }}
               isCurrent={() => props.connection === connection && props.backendUrl === backendUrl && activeProjectId() === project} />}</Show>
-            <Show when={selected().digest} fallback={<AssetEntrySelectionContent item={selected()} connection={props.connection} fileFacts={props.fileFacts} preview={isBrowserPreviewable({ ...selected(), availability: 'available' }) ? props.entry : undefined} adapters={props.adapters} backendId={props.backendId} backendUrl={props.backendUrl} additionalFacts={selectionDetailsOf(props.entry)} actions={undefined} />}>
+            <Show when={!selected().trash && selected().digest} fallback={<AssetEntrySelectionContent item={selected()} connection={props.connection} fileFacts={props.fileFacts} preview={isBrowserPreviewable({ ...selected(), availability: 'available' }) ? props.entry : undefined} adapters={props.adapters} backendId={props.backendId} backendUrl={props.backendUrl} additionalFacts={selectionDetailsOf(props.entry)} headingActions={props.headingActions} actions={<Show when={selected().trash}>{copy => <div class="asset-selection-quiet-facts"><ProductPath plain value={selected().virtualPath!} />{copy().expiry}</div>}</Show>} />}>
               {(ref) => <AssetFileLocation compact
               connection={connection} backendUrl={backendUrl} backendLabel={props.backendLabel}
               digest={ref()} name={selected().name} project={project}

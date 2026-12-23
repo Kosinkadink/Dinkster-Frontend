@@ -125,7 +125,7 @@ export function ViewerImage(props: {
       if (controller.signal.aborted) return
       const result = image.asset !== undefined
         ? await image.asset.blob(controller.signal, props.rendition ?? (image.mediaType.startsWith('video/') ? 'thumbnail' : 'bytes')).then(async (blob) => blob
-          ? { available: true as const, bytes: await blob.arrayBuffer(), mime: blob.type || image.mediaType }
+          ? { available: true as const, bytes: await blob.arrayBuffer(), mime: !blob.type || blob.type === 'application/octet-stream' ? image.mediaType : blob.type }
           : undefined)
         : await image.load?.(controller.signal)
       if (controller.signal.aborted || image.asset?.current() === false) return
@@ -782,8 +782,19 @@ export function ViewerBody(props: ViewerResults & {
   const imageAt = (index: number): ExecutedImage | undefined => props.batch?.imageAt(index) ?? props.images[index]
   const [index, setIndex] = createSolidSignal(clamp(props.initialIndex, count()))
   // Owners hand over fresh copies of the same results; the shown one stays mounted while its key holds.
-  const sameItem = (a: ExecutedImage | undefined, b: ExecutedImage | undefined) => a?.key === b?.key
-  const current = createMemo(() => imageAt(clamp(index(), count())), undefined, { equals: sameItem })
+  const sameItem = (a: ExecutedImage | undefined, b: ExecutedImage | undefined) => a?.key === b?.key && a?.asset?.signal === b?.asset?.signal
+  const authorized = (read: () => ExecutedImage | undefined) => createMemo(() => {
+    const item = read()
+    const signal = item?.asset?.signal
+    if (!signal) return () => item
+    const [visible, setVisible] = createSolidSignal(!signal.aborted)
+    const revoke = () => setVisible(false)
+    signal.addEventListener('abort', revoke, { once: true })
+    onCleanup(() => signal.removeEventListener('abort', revoke))
+    return () => visible() ? item : undefined
+  })
+  const shown = authorized(() => imageAt(clamp(index(), count())))
+  const current = createMemo(() => shown()(), undefined, { equals: sameItem })
   const kind = () => current()?.mediaType === "image/gif" && !current()?.asset ? "picture" : kindOf(current()?.mediaType ?? '')
   const [videoDownload, setVideoDownload] = createSolidSignal<NodePreview['download']>()
   // Comparing lines up two pictures, so it is offered while a picture is shown and
@@ -815,7 +826,8 @@ export function ViewerBody(props: ViewerResults & {
   const recordSize = (image: ExecutedImage, element: HTMLImageElement) => {
     if (element.naturalWidth > 0 && element.naturalHeight > 0) remember(setSizes, image.key, { width: element.naturalWidth, height: element.naturalHeight })
   }
-  const pictureB = createMemo(() => { const state = compare(); return state === undefined ? undefined : imageAt(clamp(state.b, count())) }, undefined, { equals: sameItem })
+  const compared = authorized(() => { const state = compare(); return state === undefined ? undefined : imageAt(clamp(state.b, count())) })
+  const pictureB = createMemo(() => compared()(), undefined, { equals: sameItem })
   createEffect(() => { if (index() >= count()) setIndex(Math.max(0, count() - 1)) })
   createEffect(() => props.onIndexChange?.(index()))
 

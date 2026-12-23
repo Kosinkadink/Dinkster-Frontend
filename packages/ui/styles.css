@@ -3693,3 +3693,19 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-dock-tabs-example .product-tabpanel { padding: var(--dinkster-space-12); color: var(--dinkster-text-secondary); }
 .dinkster-dock-tabs-example-title { margin: 0; font-size: var(--dinkster-type-body-size); font-weight: var(--dinkster-weight-bold); }
 .dinkster-virtual-spacer[data-grid-span='all'] { grid-column: 1 / -1; }
+
+.product-panel-navigation, .product-panel-navigation > div:not([hidden]) {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+.assets-panel .product-panel-navigation { overflow: hidden; }
+.storage-folders .product-panel-navigation > div:not([hidden]) { display: grid; gap: var(--dinkster-space-8); }
+@media (prefers-reduced-motion: no-preference) {
+  .product-panel-navigation[data-direction='forward'] > div:last-child { animation: panel-forward 150ms ease-out; }
+  .product-panel-navigation[data-direction='back'] > div:first-child { animation: panel-back 150ms ease-out; }
+}
+@keyframes panel-forward { from { opacity: 0; transform: translateX(var(--dinkster-space-12)); } }
+@keyframes panel-back { from { opacity: 0; transform: translateX(calc(-1 * var(--dinkster-space-12))); } }

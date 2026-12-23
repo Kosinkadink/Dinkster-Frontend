@@ -150,7 +150,10 @@
   flex-direction: column;
   overflow: hidden;
 }
-.asset-trash { min-height: 0; overflow-y: auto; padding: var(--dinkster-space-12); }
+.asset-trash { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow-y: auto; gap: var(--dinkster-space-8); padding-block: var(--dinkster-space-8); }
+.asset-trash > :not(.collection-panel) { margin-inline: var(--dinkster-space-12); }
+.assets-panel .collection-items { background: var(--dinkster-surface-inset); border-radius: var(--dinkster-radius-control); }
+.assets-panel .asset-selection-quiet-facts > .product-path { display: block; }
 .asset-trash h3 { flex: 1; margin: 0; }
 .dock-zone-tabs .product-tabpanel:not([hidden]):has(> .assets-panel) {
   display: flex;

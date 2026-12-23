@@ -37,7 +37,7 @@ import { useSignal } from './solid-adapter.js'
 import { dataChanged, dataRead, invalidateMountsStore, watchData } from './data-invalidation.js'
 import { libraryAuthority, engineMountSettingsRead } from './engine-reads.js'
 import { draggableMediaAsset, endAssetDrag, startAssetDrag, type AssetDrag } from './asset-browser/drag.js'
-import { ProductRetryButton } from '@dinkster/ui'
+import { ProductPanelNavigation, ProductRetryButton } from '@dinkster/ui'
 import Search from 'lucide-solid/icons/search'
 
 type AssetMessage = (key: string, params?: MessageParams) => string
@@ -249,11 +249,12 @@ export function AssetsBody(props: {
       ...places().map((place) => mountAssetSource(props.connection, place.id, { folders: true, names, excludeModels: kindId() === 'non-models' })),
     ]
   })
-  const KindRow = () => <div class="asset-kinds" role="radiogroup" aria-label={message('assets.kind.label')}>
-    <For each={kinds()}>{(choice) => <ProductButton class="asset-kind" variant="ghost" size="compact" role="radio"
-      aria-checked={choice.id === kindId()} aria-label={message(`assets.kind.${choice.id}`)}
+  const [trashKind, setTrashKind] = createSignal('all')
+  const KindRow = (p: { deleted?: boolean }) => <div class="asset-kinds" role="radiogroup" aria-label={message('assets.kind.label')}>
+    <For each={p.deleted ? KINDS.filter(k => ['all', 'images', 'video', 'audio', 'text'].includes(k.id)) : kinds()}>{(choice) => <ProductButton class="asset-kind" variant="ghost" size="compact" role="radio"
+      aria-checked={choice.id === (p.deleted ? trashKind() : kindId())} aria-label={message(`assets.kind.${choice.id}`)}
       data-tooltip-label={message(`assets.kind.${choice.id}`)}
-      data-testid="asset-kind" data-kind={choice.id} icon={choice.icon} onClick={() => setKindId(choice.id)} />}</For>
+      data-testid="asset-kind" data-kind={choice.id} icon={choice.icon} onClick={() => p.deleted ? setTrashKind(choice.id) : setKindId(choice.id)} />}</For>
   </div>
 
   const sources = createMemo((): readonly CollectionSource[] => {
@@ -290,16 +291,41 @@ export function AssetsBody(props: {
     }}</For>
   </>
 
+  type BrowserProps = Parameters<typeof CollectionPanel>[0] & { deletedSource?: ReturnType<typeof mountAssetSource> }
+  const Browser = (p: BrowserProps) => <CollectionPanel {...p} pageSize={60} pagination="scroll" virtualize
+    sort={assetSort()} hostFolders hideCount keepControlsOnError contextMenu={media.contextMenu}
+    modeKey={VIEW_KEY} defaultMode="grid" searchPriority="primary" errorMessage={message('panel.assetsLoadFailed')}
+    entryContent={(entry, selected, scope) => <Show when={scope.mode() === 'grid'}
+      fallback={<AssetRow entry={entry()} assetAccess={assetAccess} />}>
+      <AssetCard entry={entry()} assetAccess={assetAccess} picked={selected() ? true : undefined} />
+    </Show>}
+    detailRail={(entry) => <Show when={entry() !== undefined}><AssetSelectionArea>
+      <AssetEntrySelection entry={entry()} adapters={p.deletedSource ? [p.deletedSource] : adapters()} headingActions={
+        <Show when={!p.deletedSource && trash.enabled() && assetItemOf(entry())} keyed fallback={<media.Heading entry={entry()!} />}>{item =>
+          <trash.Selection item={item}>{items => <media.Heading entry={entry()!} destructive={items} />}</trash.Selection>
+        }</Show>}
+        backendId={props.backendId} connection={props.connection} fileFacts={props.fileFacts} backendUrl={props.baseUrl ?? ''} backendLabel={props.backendLabel} />
+    </AssetSelectionArea>
+    </Show>}
+  />
+  const Deleted = () => <trash.ListingView browse={(adapter, revision) => {
+    const source = assetCollectionSource(adapter)
+    const owned: CollectionSource = { ...source, page: async request => ({ ...await source.page(request), owner: props.baseUrl ?? '' }) }
+    return <Browser deletedSource={adapter} sources={[owned]} refreshTick={revision} searchLabel={message('assets.search')} searchPlaceholder={message('assets.search')}
+      hostFilters={{ kind: KINDS.find(k => k.id === trashKind())?.kind ?? '' }}
+      toolbarActions={() => <AssetOptionsMenu sort={assetSort()} onSort={setAssetSort} />}
+      navigation={({ mode, setMode }) => <div class="asset-control-row"><KindRow deleted /><AssetViewSwitch mode={mode()} onMode={setMode} /></div>}
+      renderState={state => assetState(state, message)} />
+  }} />
   return <div class="assets-panel" data-testid="assets-overlay" onDragEnd={endAssetDrag}>
     <trash.Feedback />
     <media.Surfaces />
-    <Show when={!trash.open()} fallback={<trash.ListingView />}>
+    <ProductPanelNavigation forward={trash.open()} detail={Deleted}>
     <Show when={kindId() !== 'models'} fallback={<AssetModels connection={props.connection} kinds={<KindRow />} onOpenStorage={props.onOpenStorage}
       onAddModelFolder={props.onAddModelFolder} downloadJobs={props.modelDownloads} onDownload={props.onModelDownload} focus={props.modelsFocus} />}>
-      <CollectionPanel sources={sources()} pageSize={60} pagination="scroll" virtualize recursive={recursive()} sort={assetSort()}
+      <Browser sources={sources()} recursive={recursive()}
         reveal={focus() && { query: focus()!.name, matches: (entry) => assetItemOf(entry)?.digest === focus()?.digest }}
-        hostFolders hideCount keepControlsOnError afterItems={DiscoveryStatus} hostFilters={kind().kind === undefined ? {} : { kind: kind().kind! }}
-        contextMenu={media.contextMenu}
+        afterItems={DiscoveryStatus} hostFilters={kind().kind === undefined ? {} : { kind: kind().kind! }}
         drag={{
           enabled: (entry, owner) => owner === (props.baseUrl ?? '') && activeProjectId() === project && draggableMediaAsset(entry) !== undefined,
           start: (entry, event, owner) => {
@@ -309,9 +335,8 @@ export function AssetsBody(props: {
             startAssetDrag(event.dataTransfer, data, media.forEntry(entry, owner)?.tab)
           },
         }}
-        refreshTick={refreshTick} modeKey={VIEW_KEY} defaultMode="grid" searchPriority="primary"
+        refreshTick={refreshTick}
         searchLabel={searchLabel()} searchPlaceholder={searchLabel()}
-        errorMessage={message('panel.assetsLoadFailed')}
         toolbarActions={(sourceId) => <><AssetOptionsMenu sort={assetSort()} onSort={setAssetSort}
           subfolders={sourceId === 'all-mounts' ? undefined : recursive()} onSubfolders={setRecursive} /><trash.Open /></>}
         navigation={({ selectedId, select, folder, folders, navigate, mode, setMode }) => {
@@ -379,21 +404,9 @@ export function AssetsBody(props: {
         }}
         renderState={(state) => (loading() && state.kind !== 'loading') || (discoveryError() && mounts().length === 0)
           ? <></> : assetState(state, message, widenSearch(), widerLabel())}
-        entryContent={(entry, selected, scope) => <Show when={scope.mode() === 'grid'}
-          fallback={<AssetRow entry={entry()} assetAccess={assetAccess} />}>
-          <AssetCard entry={entry()} assetAccess={assetAccess} picked={selected() ? true : undefined} />
-        </Show>}
-        detailRail={(entry) => <Show when={entry() !== undefined}><AssetSelectionArea>
-          <AssetEntrySelection entry={entry()} adapters={adapters()} headingActions={
-            <Show when={trash.enabled() && assetItemOf(entry())} keyed fallback={<media.Heading entry={entry()!} />}>{item =>
-              <trash.Selection item={item}>{items => <media.Heading entry={entry()!} destructive={items} />}</trash.Selection>
-            }</Show>}
-            backendId={props.backendId} connection={props.connection} fileFacts={props.fileFacts} backendUrl={props.baseUrl ?? ''} backendLabel={props.backendLabel} />
-        </AssetSelectionArea>
-        </Show>}
       />
     </Show>
-    </Show>
+    </ProductPanelNavigation>
   </div>
 }
 

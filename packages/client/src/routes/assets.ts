@@ -183,7 +183,7 @@ export class AssetsRoutes implements RouteMethods<'assets'> {
   constructor(private readonly transport: RouteTransport) {}
 
   async access(digests: readonly string[], signal: AbortSignal): Promise<Set<string>> {
-    digests = digests.filter(d => /^blake3:[0-9a-f]{64}$/.test(d))
+    digests = digests.filter(d => /^(?:blake3:[0-9a-f]{64}|trash:[a-z0-9][a-z0-9-]{0,63}:[0-9a-f]{32})$/.test(d))
     if (!digests.length) return new Set()
     const response = await callRoute(this.transport, 'assets', 'access', {
       body: { scope: 'local', digests }, signal,
