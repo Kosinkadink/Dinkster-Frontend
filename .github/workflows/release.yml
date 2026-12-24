@@ -2,7 +2,7 @@ name: Versioned frontend release
 
 on:
   push:
-    tags: ['v*.*.*']
+    tags: ["v*.*.*"]
   pull_request:
     paths:
       - .github/workflows/release.yml
@@ -44,7 +44,7 @@ jobs:
           node-version-file: .nvmrc
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.12'
+          python-version: "3.12"
       - run: pnpm install --frozen-lockfile
       - name: Build and exercise the installed workflow runtime without Node on PATH
         shell: bash
@@ -93,7 +93,7 @@ jobs:
           cache: pnpm
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.12'
+          python-version: "3.12"
       - run: pnpm install --frozen-lockfile
       - run: node --test scripts/test-release-provenance.mjs
       - run: python -m unittest scripts/test_build_release.py
@@ -260,4 +260,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ github.ref_name }}
-        run: gh release create "$RELEASE_TAG" dist/* --verify-tag --title "Frontend $RELEASE_TAG" --generate-notes
+        run: gh release create "$RELEASE_TAG" dist/* --verify-tag --title "Frontend $RELEASE_TAG" --notes "Dinkster editor and native workflow compiler $RELEASE_TAG. See SHA256SUMS for artifact checksums."
