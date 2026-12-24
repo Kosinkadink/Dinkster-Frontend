@@ -333,7 +333,12 @@ it.each(['Pause video', 'native step', 'indexed step'])('keeps each clip time, p
   const click = (label: string) => root.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!.click()
   let video = loaded()
   expect(video.paused).toBe(true)
-  click('Play video')
+  const clickPicture = () => {
+    video.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }))
+    video.click()
+  }
+  clickPicture()
+  expect(video.paused).toBe(false)
   setProjection(1)
   // The last fraction of a loop and the wrap can both fall between timeupdate events.
   video.dispatchEvent(new Event('playing'))
@@ -345,7 +350,8 @@ it.each(['Pause video', 'native step', 'indexed step'])('keeps each clip time, p
   }
   video.currentTime = 18.5
   video.dispatchEvent(new Event('timeupdate'))
-  click('Pause video')
+  clickPicture()
+  expect(video.paused).toBe(true)
   click('Loop video')
   click('Volume')
   const volume = root.querySelector<HTMLElement>('[role="slider"][aria-label="Volume"]')!
@@ -381,7 +387,7 @@ it.each(['Pause video', 'native step', 'indexed step'])('keeps each clip time, p
   video.currentTime = 1.25
   video.dispatchEvent(new Event('timeupdate'))
   click(action === 'Pause video' ? action : 'Next frame')
-  if (action !== 'Pause video') await vi.waitFor(() => expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toBe('frame 7 of 160'))
+  if (action !== 'Pause video') await vi.waitFor(() => expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toBe('Frame 7 / 160'))
   expect(video.paused).toBe(true)
   setVisible(false)
   setClip('first')
@@ -553,7 +559,7 @@ it('steps saved files with decoded positions instead of their average frame rate
   video.dispatchEvent(new Event('timeupdate'))
   const click = (label: string) => root.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!.click()
   click('Next frame')
-  await vi.waitFor(() => expect(root.querySelector('[data-testid="video-timing"]')!.textContent).toBe('frame 3 of 5'))
+  await vi.waitFor(() => expect(root.querySelector('[data-testid="video-timing"]')!.textContent).toBe('Frame 3 / 5'))
   expect(video.currentTime).toBe(0.31)
   expect(video.paused).toBe(true)
   click('Next frame')
@@ -799,15 +805,15 @@ it('selects the first frame with Home when playback is already at zero', async (
   expect(timing.textContent).toBe('0:00.0 / 0:00.0')
   slider.focus()
   slider.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true, cancelable: true }))
-  await vi.waitFor(() => expect(timing.textContent).toBe('frame 1'))
+  await vi.waitFor(() => expect(timing.textContent).toBe('Frame 1'))
   expect(root.querySelector('.video-preview-frame')).not.toBeNull()
 })
 
 it.each([
-  ['exact', 24, 24, 'frame 13 of 24', '1280 x 720, 24 fps'],
-  ['header', 24, 23.976, 'frame 13 of 24', '1280 x 720, 23.976 fps'],
-  ['estimated', 1, 24, 'frame 13 of about 1', '1280 x 720, 24 fps'],
-  [undefined, 24, 24, 'frame 13 of about 24', '1280 x 720, 24 fps'],
+  ['exact', 24, 24, 'Frame 13 / 24', '1280 x 720, 24 fps'],
+  ['header', 24, 23.976, 'Frame 13 / 24', '1280 x 720, 23.976 fps'],
+  ['estimated', 1, 24, 'Frame 13 / \u22481', '1280 x 720, 24 fps'],
+  [undefined, 24, 24, 'Frame 13 / \u224824', '1280 x 720, 24 fps'],
 ] as const)('reads the time, then the frame while stepping, for %s counts', async (frameCountKind, frameCount, fps, frameText, factsText) => {
   vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:frame')
   vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
@@ -865,7 +871,7 @@ it('replaces a superseded scrub without waiting for its obsolete picture', async
     expect(root.querySelector('video')!.currentTime).toBeCloseTo(0.3)
     last.resolve({ available: true, bytes: new ArrayBuffer(1), mime: 'image/png', fingerprint: 'last', kind: 'frame', frameIndex: 7, frameTime: 0.28 })
     await vi.advanceTimersByTimeAsync(0)
-    expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toBe('frame 8')
+    expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toBe('Frame 8')
     expect(URL.createObjectURL).toHaveBeenCalledOnce()
     expect(root.querySelector('video')!.currentTime).toBe(0.28)
   } finally { vi.useRealTimers() }
@@ -897,7 +903,7 @@ it('holds the edited picture through a seek and applies rapid steps to the reque
   expect(shown()).toBe('blob:first')
   expect(root.querySelector('[role="status"]')?.textContent).toBe('Stepping...')
   seek.resolve(picture(3))
-  await vi.waitFor(() => expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toBe('frame 9'))
+  await vi.waitFor(() => expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toBe('Frame 9'))
   expect(shown()).toBe('blob:next')
   expect(root.querySelector('[role="status"]')).toBeNull()
 })
@@ -922,7 +928,7 @@ it('continues from the confirmed engine time when a browser presentation callbac
   const next = root.querySelector<HTMLButtonElement>('[aria-label="Next frame"]')!
   next.click()
   await vi.waitFor(() => expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toBe('5:00.033 / 25:00'))
-  expect(root.textContent).toContain('About frame 9,002 of 45,000')
+  expect(root.textContent).toContain('Frame \u22489,002 / 45,000')
   presented(0, { mediaTime: 300.033333 } as VideoFrameCallbackMetadata)
   next.click()
   await vi.waitFor(() => expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toBe('5:00.067 / 25:00'))
@@ -966,7 +972,7 @@ it.each([[false, false], [true, false], [false, true]])('seeks outside the buffe
   player.dispatchEvent(new Event('canplay'))
   const slider = root.querySelector<HTMLElement>('[aria-label="Video position"]')!
   for (let i = 0; i < 3; i++) slider.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageUp', bubbles: true }))
-  await vi.waitFor(() => expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toBe('frame 3'))
+  await vi.waitFor(() => expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toBe('Frame 3'))
   expect(request.mock.calls.map(([, options]) => options.frame)).toEqual(['0s', '0.3s'])
   expect(slider.getAttribute('aria-valuenow')).toBe('0.3')
   expect(player.currentTime).toBeCloseTo(nativeSeek ? 0.3 : 0)
@@ -996,12 +1002,12 @@ it('steps a picked file by its frame rate when the engine offers no frame pictur
   expect(timing.textContent).toBe('0:00.0 / 0:02.0')
   step('Next frame')!.click()
   step('Next frame')!.click()
-  expect(timing.textContent).toBe('frame 3 of 48')
+  expect(timing.textContent).toBe('Frame 3 / 48')
   expect(step('Previous frame')!.disabled).toBe(false)
   expect(video.currentTime).toBeCloseTo(2.5 / 24, 6)
   video.currentTime = 47.5 / 24
   root.querySelector<HTMLElement>('[role="slider"][aria-label="Video position"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }))
-  expect(timing.textContent).toBe('frame 48 of 48')
+  expect(timing.textContent).toBe('Frame 48 / 48')
   expect(step('Next frame')!.disabled).toBe(true)
   expect(step('Previous frame')!.disabled).toBe(false)
   expect(request).not.toHaveBeenCalled()
@@ -1029,17 +1035,17 @@ it('preserves pending and displayed indexed frames across equivalent media and a
   setMedia({ ...media() })
   setPreferences({ ...preferences() })
   frame.resolve({ available: true, bytes: new ArrayBuffer(1), mime: 'image/png', fingerprint: 'frame', kind: 'frame', frameIndex: 0, frameTime: 0 })
-  await vi.waitFor(() => expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toBe('frame 1 of 24'))
+  await vi.waitFor(() => expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toBe('Frame 1 / 24'))
   setMedia({ ...media() })
   setPreferences({ ...preferences() })
-  expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toBe('frame 1 of 24')
+  expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toBe('Frame 1 / 24')
   expect(root.querySelector('.video-preview-frame')).not.toBeNull()
   setPreferences({ ...preferences(), autoplay: false })
   setPreferences({ ...preferences(), autoplay: true })
   expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toBe('0:00 / 0:00')
   expect(root.querySelector('.video-preview-frame')).toBeNull()
   next.click()
-  await vi.waitFor(() => expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toBe('frame 1 of 24'))
+  await vi.waitFor(() => expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toBe('Frame 1 / 24'))
   setMedia({ ...media(), src: 'blob:replacement' })
   expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toBe('0:00 / 0:00')
   expect(root.querySelector('.video-preview-frame')).toBeNull()
@@ -1244,7 +1250,7 @@ it('advances a held target past a blocked read, clamps and reverses without fetc
     button('Previous frame').click()
     slow.resolve()
     await vi.advanceTimersByTimeAsync(300)
-    expect(timing()).toBe('frame 4 of 5')
+    expect(timing()).toBe('Frame 4 / 5')
     expect(request.mock.calls.map(([, options]) => [options.frame, options.offset])).toEqual([['0s', 1], [1, 2]])
   } finally { vi.useRealTimers() }
 })
@@ -1272,18 +1278,18 @@ it('paints slow samples during a sustained hold and settles on the reversed targ
     release()
     expect(painted.length).toBeGreaterThanOrEqual(3)
     const forward = painted.at(-1)!
-    expect(timing()).toBe(`frame ${forward + 1} of 216`)
+    expect(timing()).toBe(`Frame ${forward + 1} / 216`)
     expect(root.textContent).toContain('Stepping...')
     const beforeReverse = painted.length
     await vi.advanceTimersByTimeAsync(130)
     press('Previous frame')
-    expect(timing()).toBe(`frame ${forward + 1} of 216`)
+    expect(timing()).toBe(`Frame ${forward + 1} / 216`)
     await vi.advanceTimersByTimeAsync(2500)
     release()
     expect(painted.length - beforeReverse).toBeGreaterThanOrEqual(2)
     expect(painted.at(-1)!).toBeLessThan(painted.at(-2)!)
     await vi.advanceTimersByTimeAsync(2000)
-    expect(timing()).toBe(`frame ${painted.at(-1)! + 1} of 216`)
+    expect(timing()).toBe(`Frame ${painted.at(-1)! + 1} / 216`)
     expect(painted.at(-1)!).toBeLessThan(forward)
     expect(root.textContent).not.toContain('Stepping...')
     expect(request.mock.calls.length).toBeLessThanOrEqual(12)

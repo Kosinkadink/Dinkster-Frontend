@@ -226,14 +226,14 @@ test('real video frame stepping follows playback, seeking and editor switches an
   await expect.poll(() => video.evaluate((v) => (v as HTMLVideoElement).currentTime)).toBeGreaterThan(0.3)
   await controls.getByRole('button', { name: 'Pause video', exact: true }).click()
   await next.click()
-  await expect(readout).toContainText(/frame \d+/)
+  await expect(readout).toContainText(/Frame \d+/)
   await controls.screenshot({ path: info.outputPath('after-playback-selection.png') })
-  const first = Number((await readout.innerText()).match(/frame (\d+)/)![1])
+  const first = Number((await readout.innerText()).match(/Frame (\d+)/)![1])
   expect.soft(first).toBeGreaterThan(1)
   await next.click()
-  await expect(readout).toContainText(`frame ${first + 1} of`)
+  await expect(readout).toContainText(`Frame ${first + 1} /`)
   await previous.click()
-  await expect(readout).toContainText(`frame ${first} of`)
+  await expect(readout).toContainText(`Frame ${first} /`)
 
   // This fixture has 60 frames at 30 fps, with millisecond container PTS.
   const box = (await slider.boundingBox())!
@@ -241,7 +241,7 @@ test('real video frame stepping follows playback, seeking and editor switches an
   await page.mouse.down()
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 6 })
   await page.mouse.up()
-  await expect.soft(readout).toContainText('frame 31 of')
+  await expect.soft(readout).toContainText('Frame 31 /')
   await expect(slider).toHaveAttribute('aria-valuenow', '1')
   await video.evaluate((element) => {
     const observe: VideoFrameRequestCallback = (_now, metadata) => {
@@ -252,7 +252,7 @@ test('real video frame stepping follows playback, seeking and editor switches an
   })
   await next.click()
   await controls.screenshot({ path: info.outputPath('real-video-selected-frame.png') })
-  await expect(readout).toContainText('frame 32 of')
+  await expect(readout).toContainText('Frame 32 /')
   await expect(slider).toHaveAttribute('aria-valuenow', '1.033')
   expect(await video.evaluate((v) => (v as HTMLVideoElement).currentTime)).toBeCloseTo(1.033, 5)
   await expect(controls.locator('.video-preview-frame')).toBeVisible()
@@ -263,11 +263,11 @@ test('real video frame stepping follows playback, seeking and editor switches an
 
   await slider.focus()
   await page.keyboard.press('Home')
-  await expect(readout).toContainText('frame 1 of')
+  await expect(readout).toContainText('Frame 1 /')
   await expect(previous).toBeDisabled()
   await controls.focus()
   await page.keyboard.press(',')
-  await expect(readout).toContainText('frame 1 of')
+  await expect(readout).toContainText('Frame 1 /')
   await expect(slider).toHaveAttribute('aria-valuenow', '0')
   await controls.screenshot({ path: info.outputPath('real-video-first-frame.png') })
   await slider.focus()
@@ -346,10 +346,10 @@ test('real video frame stepping follows playback, seeking and editor switches an
   }
   await controls.hover()
   await previous.click()
-  await expect(readout).toContainText('frame 1 of')
+  await expect(readout).toContainText('Frame 1 /')
   await expect(slider).toHaveAttribute('aria-valuenow', '0.12')
   await next.click()
-  await expect(readout).toContainText('frame 2 of')
+  await expect(readout).toContainText('Frame 2 /')
   await expect(slider).toHaveAttribute('aria-valuenow', '0.46')
   await expect(video).toHaveJSProperty('currentTime', 0.46)
   await controls.screenshot({ path: info.outputPath('trimmed-video-selected-frame.png') })

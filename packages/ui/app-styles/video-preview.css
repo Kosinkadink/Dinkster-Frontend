@@ -5,6 +5,15 @@
 .video-preview-picture > .collection-image > video, .video-preview-picture > .collection-image > img, .video-preview-frame img, .video-preview-picture > canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
 .video-preview-picture > .collection-image > canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
 .video-preview-frame { display: contents; }
+.video-preview-feedback {
+  position: absolute; inset: 0; margin: auto; display: grid; place-items: center; pointer-events: none;
+  width: calc(var(--dinkster-space-24) * 2); aspect-ratio: 1; border-radius: 50%;
+  color: var(--dinkster-text-primary); background: color-mix(in srgb, var(--dinkster-surface-canvas) 85%, transparent);
+  animation: video-feedback calc(var(--dinkster-motion-fast) * 2) ease-out forwards;
+}
+.video-preview-feedback .dinkster-icon { width: var(--dinkster-space-24); height: var(--dinkster-space-24); fill: currentColor; }
+@keyframes video-feedback { from { transform: scale(0.85); } 40% { opacity: 1; } to { transform: scale(1.1); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .video-preview-feedback { display: none; } }
 .video-preview-picture:fullscreen { background: var(--dinkster-surface-canvas); }
 .video-preview-picture:fullscreen > .collection-image > video,
 .video-preview-picture:fullscreen img { object-fit: contain; }

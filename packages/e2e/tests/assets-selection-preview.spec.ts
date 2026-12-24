@@ -499,7 +499,7 @@ test('Assets video heading actions use the selected original, including after a 
       await position.focus()
       await page.keyboard.press('Home')
       await page.keyboard.press('ArrowRight')
-      await expect(summary).toContainText('frame 7 of 12')
+      await expect(summary).toContainText('Frame 7 / 12')
     }
     const expected = await original(file)
     const downloading = page.waitForEvent('download')
@@ -637,7 +637,7 @@ test('Assets preview keeps its resized height across media, pending requests and
   await page.keyboard.press('Home')
   await page.keyboard.press('ArrowRight')
   await expect(position).toHaveAttribute('aria-valuenow', '0.25')
-  await expect(summary).toContainText('frame 7 of 12')
+  await expect(summary).toContainText('Frame 7 / 12')
   await expect(summary.locator('video')).toHaveJSProperty('currentTime', 0.25)
   await expect(summary.locator('video')).toHaveJSProperty('paused', true)
   await summary.getByRole('button', { name: 'Play video', exact: true }).click()
