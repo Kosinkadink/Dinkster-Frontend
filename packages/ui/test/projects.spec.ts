@@ -526,7 +526,13 @@ test("each fact's action ends at the right edge of the box that holds the fact",
 test('latest outputs hide and show per project', async ({ page }) => {
   await page.goto('/#projects')
   const outputs = page.getByRole('region', { name: 'Latest outputs' })
-  await expect(outputs.getByRole('button', { name: /Output 1/ })).toBeVisible()
+  const picture = outputs.getByRole('button', { name: /Output 1/ }).locator('img')
+  await expect(picture).toBeVisible()
+  await expect(picture).toHaveCSS('object-fit', 'contain')
+  expect(await picture.evaluate((image) => {
+    const tile = image.closest('button')!
+    return [tile.clientWidth - image.clientWidth, tile.clientHeight - image.clientHeight]
+  })).toEqual([0, 0])
   await outputs.getByRole('button', { name: 'Hide', exact: true }).click()
   await expect(outputs.getByRole('button', { name: 'Show', exact: true })).toBeVisible()
   await expect(outputs.getByRole('button', { name: /Output 1/ })).toHaveCount(0)

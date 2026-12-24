@@ -57,6 +57,7 @@ import {
   ProductField,
   ProductIcon,
   ProductIconButton,
+  ProductImage,
   ProductInlineProblem,
   ProductMenu,
   ProductPage,
@@ -733,7 +734,7 @@ export function ProjectsGallery() {
                     label={output.name}
                     picture={
                       output.kind === "image" ? (
-                        <img src={picture(output, index())} alt="" />
+                        <ProductImage place="collection" src={picture(output, index())} alt="" />
                       ) : undefined
                     }
                     empty={
