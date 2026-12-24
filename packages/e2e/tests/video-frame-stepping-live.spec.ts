@@ -273,7 +273,7 @@ test('real video frame stepping follows playback, seeking and editor switches an
   await slider.focus()
   await page.keyboard.press('End')
   // A timestamp seek confirms the last PTS without proving its absolute ordinal.
-  await expect(readout).toHaveText('0:01.967000 / 0:02.0')
+  await expect(readout).toHaveText('0:01.967 / 0:02.0')
   await expect(slider).toHaveAttribute('aria-valuenow', '1.967')
   // The estimated count is not a bound; a relative step clamps at the decoded end.
   const [lastFrame] = await Promise.all([
@@ -284,7 +284,7 @@ test('real video frame stepping follows playback, seeking and editor switches an
     next.click(),
   ])
   expect(lastFrame.ok()).toBe(true)
-  await expect(readout).toHaveText('0:01.967000 / 0:02.0')
+  await expect(readout).toHaveText('0:01.967 / 0:02.0')
   await expect(slider).toHaveAttribute('aria-valuenow', '1.967')
   await expect(next).toBeEnabled()
   await controls.screenshot({ path: info.outputPath('real-video-last-frame.png') })

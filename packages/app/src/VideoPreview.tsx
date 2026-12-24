@@ -151,6 +151,18 @@ export function VideoPreview(props: {
   // Without frame pictures from the engine, a known frame rate steps the video element itself.
   const localFps = () => inspection()?.canSelectFrame === true ? undefined : inspection()?.fps
   const frameAt = (time: number, fps: number) => Math.max(0, Math.min(Math.floor(time * fps + 1e-6), lastFrame()))
+  const pausedDetail = () => {
+    if (playing() || boundedPreview() || buffering() || steps.target()) return
+    if (inspecting() && shownFrame() !== undefined) return formatMediaTimestamp(position())
+    const fps = inspection()?.fps
+    if (!fps) return
+    // A nominal rate cannot identify an exact frame on a variable-rate timeline.
+    const count = inspection()?.frameCount
+    const frame = frameAt(position(), fps) + 1
+    if (!count) return message('videoPreview.estimatedFrame', { frame })
+    if (approximateCount()) return message('videoPreview.estimatedPair', { frame, count })
+    return message('videoPreview.estimatedFrameOf', { frame: Math.min(frame, count), count })
+  }
   const stepAvailable = () => canSelectFrame() || (localFps() !== undefined && !busy())
   // The frame on show while stepping; otherwise the playback time decides the ends.
   const steppedFrame = () => inspecting() ? indexedFrame() ?? shownFrame() : undefined
@@ -805,6 +817,17 @@ export function VideoPreview(props: {
     if (playing()) hideTimer = setTimeout(() => setIdle(true), 1800)
   }
   createEffect(on(playing, reveal))
+  const [fullscreen, setFullscreen] = createSignal(false)
+  const [fullscreenFailed, setFullscreenFailed] = createSignal(false)
+  const toggleFullscreen = async () => {
+    if (!pictureArea) return
+    try {
+      if (document.fullscreenElement === pictureArea) await document.exitFullscreen()
+      else await pictureArea.requestFullscreen()
+    } catch {
+      setFullscreenFailed(true)
+    }
+  }
   onCleanup(() => clearTimeout(hideTimer))
   const showMenu = (root: HTMLElement, event: MouseEvent | KeyboardEvent) => {
     const player = video
@@ -836,7 +859,7 @@ export function VideoPreview(props: {
   return (
     <div class="video-preview" data-unavailable={unavailable()} data-poster={mime()?.startsWith('image/') === true || props.media.image !== undefined || savedPoster() !== undefined} data-refused={inspection()?.notice !== undefined} role="group" aria-label={message('videoPreview.controls')} aria-live="off" tabindex="0"
       onContextMenu={(event) => showMenu(event.currentTarget, event)}
-      data-controls={context.isOpen() || captured() ? 'shown' : idle() ? 'idle' : touch() ? 'shown' : 'hover'}
+      data-controls={context.isOpen() || captured() ? 'shown' : idle() ? 'idle' : touch() || fullscreen() ? 'shown' : 'hover'}
       onPointerEnter={(event) => { setTouch(event.pointerType === 'touch'); reveal(); void showThumbs() }}
       onPointerMove={reveal} onPointerDown={reveal}
       onPointerLeave={() => setHovering(false)}
@@ -896,7 +919,11 @@ export function VideoPreview(props: {
           <ProductNotice tone="info">{message('videoPreview.stillFrame')}</ProductNotice>
         </Show>
       </Show>}>
-      <div ref={pictureArea} class="video-preview-picture">
+      <div ref={pictureArea} class="video-preview-picture" on:fullscreenchange={() => {
+        setFullscreen(document.fullscreenElement === pictureArea)
+        setFullscreenFailed(false)
+        reveal()
+      }}>
           <Show when={local.picture()}>{picture => <ProductImage place="viewer" src={undefined} image={picture().image}
             frame={picture().revision} sourceBox={picture().sourceBox} width={inspection()?.width} height={inspection()?.height}
             alt={props.ariaLabel ?? message('videoPreview.preview')} />}</Show>
@@ -948,9 +975,12 @@ export function VideoPreview(props: {
         <Show when={hovering() && thumbs()}>{(url) => <div class="video-preview-thumbs"><ProductImage place="viewer" loading="eager" draggable src={url()} alt={message('videoPreview.thumbnails', { count: inspection()?.thumbnailCount ?? 0 })} onError={releaseThumbs} /><Show when={thumbColor()}>{(label) => <span>{message('videoPreview.thumbnailColor', { transform: label() })}</span>}</Show></div>}</Show>
         <div class="video-preview-controls" on:gotpointercapture={() => setCaptured(true)}
           on:lostpointercapture={() => { setCaptured(false); reveal() }}>
+          <Show when={fullscreenFailed()}><ProductFieldError>{message('videoPreview.fullscreenFailed')}</ProductFieldError></Show>
           <ProductSlider variant="media" ariaLabel={message('videoPreview.position')} min={0} max={total()} step={0.01} repeatBoundaryInput
             value={local.display() ?? display() ?? position()} disabled={busy() || total() <= 0} onInput={(value) => seek(`${value}s`)} />
           <VideoControls playing={playing()} disabled={!canPlay() || busy()} target={steps.target()}
+            fullscreen={fullscreen()} onFullscreen={document.fullscreenEnabled ? toggleFullscreen : undefined}
+            detail={pausedDetail()}
             time={inspecting() && shownFrame() !== undefined ? frameReadout(shownFrame()!) : `${inspecting() ? formatMediaTimestamp(position()) : formatMediaClock(position(), total())} / ${formatMediaClock(total(), total())}`}
             onPlayPause={() => {
               if (playback?.intent) playback.intent.paused = playing()

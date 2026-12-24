@@ -892,7 +892,7 @@ it('holds the edited picture through a seek and applies rapid steps to the reque
   root.querySelector('[aria-label="Video position"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageUp', bubbles: true }))
   const next = root.querySelector<HTMLButtonElement>('[aria-label="Next frame"]')!
   next.click(); next.click()
-  expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toBe('0:00.200000 / 0:02.0')
+  expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toBe('0:00.200 / 0:02.0')
   expect(root.textContent).toContain('Stepping...')
   expect(shown()).toBe('blob:first')
   expect(root.querySelector('[role="status"]')?.textContent).toBe('Stepping...')
@@ -913,7 +913,7 @@ it('continues from the confirmed engine time when a browser presentation callbac
     available: true, bytes: new ArrayBuffer(1), mime: 'image/png', fingerprint: 'picture', kind: 'frame',
     frameTime: times[request.mock.calls.length - 1]!,
   }))
-  const { root } = mount({ index: 0, count: 1, duration: 1500, canSelectFrame: true, request,
+  const { root } = mount({ index: 0, count: 1, duration: 1500, fps: 30, frameCount: 45000, frameCountKind: 'header', canSelectFrame: true, request,
     select: async () => { throw new Error('No second video') } })
   const player = root.querySelector('video')!
   player.currentTime = 300
@@ -921,10 +921,11 @@ it('continues from the confirmed engine time when a browser presentation callbac
   presented(0, { mediaTime: 300 } as VideoFrameCallbackMetadata)
   const next = root.querySelector<HTMLButtonElement>('[aria-label="Next frame"]')!
   next.click()
-  await vi.waitFor(() => expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toBe('5:00.033333 / 25:00'))
+  await vi.waitFor(() => expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toBe('5:00.033 / 25:00'))
+  expect(root.textContent).toContain('About frame 9,002 of 45,000')
   presented(0, { mediaTime: 300.033333 } as VideoFrameCallbackMetadata)
   next.click()
-  await vi.waitFor(() => expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toBe('5:00.066667 / 25:00'))
+  await vi.waitFor(() => expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toBe('5:00.067 / 25:00'))
   expect(request.mock.calls.map(([, options]) => [options.frame, options.offset])).toEqual([
     ['300s', 1], [`${times[0]}s`, 1],
   ])
@@ -1233,11 +1234,11 @@ it('advances a held target past a blocked read, clamps and reverses without fetc
   try {
     button('Next frame').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }))
     await vi.advanceTimersByTimeAsync(0)
-    expect(timing()).toBe('0:00.000000 / 0:02.0')
+    expect(timing()).toBe('0:00.000 / 0:02.0')
     expect(root.textContent).toContain('Stepping...')
     await vi.advanceTimersByTimeAsync(640)
     document.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0 }))
-    expect(timing()).toBe('0:00.000000 / 0:02.0')
+    expect(timing()).toBe('0:00.000 / 0:02.0')
     expect(request).toHaveBeenCalledOnce()
     expect(request.mock.calls[0]![1].signal?.aborted).toBe(false)
     button('Previous frame').click()
