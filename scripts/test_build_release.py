@@ -6,6 +6,7 @@ import base64
 import hashlib
 import io
 import json
+import re
 import subprocess
 import tempfile
 import unittest
@@ -206,7 +207,17 @@ class BuildReleaseTest(unittest.TestCase):
         revision = subprocess.check_output(
             ["git", "rev-list", "--count", "HEAD"], cwd=ROOT, text=True
         ).strip()
-        major, minor, patch = (int(part) for part in base_version.split("."))
+        tags = subprocess.check_output(
+            ["git", "tag", "--merged", "HEAD", "--sort=-version:refname"],
+            cwd=ROOT,
+            text=True,
+        ).splitlines()
+        latest = next(
+            (t[1:] for t in tags if re.fullmatch(r"v\d+\.\d+\.\d+", t)), "0.0.0"
+        )
+        major, minor, patch = max(
+            list(map(int, base_version.split("."))), list(map(int, latest.split(".")))
+        )
         version = f"{major}.{minor}.{patch + 1}.dev{revision}"
 
         wheel_name, wheel_bytes, manifest = self.build("--dev")

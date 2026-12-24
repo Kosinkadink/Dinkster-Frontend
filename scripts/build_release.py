@@ -27,7 +27,16 @@ def release_version(root: Path, tag: str | None, dev: bool) -> str:
                 ["git", "rev-list", "--count", "HEAD"], cwd=root, text=True
             ).strip()
         )
-        major, minor, patch = (int(part) for part in version.split("."))
+        # Stable stamps a disposable checkout. The landed package may still
+        # contain an older version after its annotated release tag is issued.
+        tags = subprocess.check_output(
+            ["git", "tag", "--merged", "HEAD", "--list", "v*"], cwd=root, text=True
+        ).splitlines()
+        versions = [
+            version,
+            *(tag[1:] for tag in tags if re.fullmatch(r"v\d+\.\d+\.\d+", tag)),
+        ]
+        major, minor, patch = max(tuple(map(int, v.split("."))) for v in versions)
         return f"{major}.{minor}.{patch + 1}.dev{revision}"
     if tag is not None and tag != f"v{version}":
         raise ValueError("release tag must match the frontend package version")
