@@ -5,7 +5,7 @@ import { assetView, useAsset } from './asset-view.js'
 import { useSignal } from './solid-adapter.js'
 import type { PreviewData } from '@dinkster/client'
 import { occurrencesForView, occurrenceWalker, parseTypedLiteralWire, type OccurrencePlace, type WidgetParts, type WorkflowDocument } from '@dinkster/core'
-import { applyMediaEdits, editedMediaUrl, mediaBeforeRun, pictureFactsMode, type MediaBeforeRun, type MediaEdit } from './media-before-run.js'
+import { applyMediaEdits, editedMediaUrl, mediaBeforeRun, pictureFactsMode, videoSampleKey, type MediaBeforeRun, type MediaEdit } from './media-before-run.js'
 import { fileVideoInspection } from './video-preview.js'
 import { viewInstancePath, type AppState, type Tab } from './app-state.js'
 import { liveExactnessFor } from './companion-display.js'
@@ -48,7 +48,8 @@ async function fileVideo(app: AppState, tab: Tab, file: MediaBeforeRun, signal: 
   const src = editedMediaUrl(view.url, media)
   const fetch = view.transport
   const inspection = fileVideoInspection({ width: media.width, height: media.height, fps: media.fps, duration,
-    ...(count === undefined ? {} : { frames: count }) }, { url: src, signal: view.signal, ...(fetch && { fetch }) })
+    ...(count === undefined ? {} : { frames: count }) }, { url: src, signal: view.signal,
+      sampleKey: videoSampleKey(view.url, facts, media, file.edits), ...(fetch && { fetch }) })
   return { src, video: true, media, duration, count, sourceFps: media.fps, inspection }
 }
 
