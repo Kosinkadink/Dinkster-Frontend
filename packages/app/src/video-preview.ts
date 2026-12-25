@@ -348,7 +348,7 @@ export function createVideoTransport(options: {
       // The first included sample can be later than the cut. Anchor only that
       // picture, not a nominal frame's worth of nearby timestamps.
       if (firstPicture(presented ?? time)) return range.start
-      // During a wrap the clock can reset before the last picture is replaced.
+      // A picture callback can arrive before the media clock catches up.
       if (presented !== undefined) time = Math.max(presented, time)
       if (range.unit === 'seconds') return Math.max(range.start, Math.min(range.end, time))
       // Use the decoded interval, including the last frame's entire span, even for sparse video.
@@ -357,7 +357,10 @@ export function createVideoTransport(options: {
       const progress = end > first ? Math.max(0, Math.min(1, (time - first) / (end - first))) : 0
       return range.start + progress * (range.end - range.start)
     }
-    watchVideoDisplay(() => playing() ? element : undefined, (time) => setMoving(time === undefined ? undefined : project(time - offset())))
+    watchVideoDisplay(() => playing() ? element : undefined, (time) => {
+      if (time === undefined) setMoving(undefined)
+      else if (!element.seeking) setMoving(project(time - offset()))
+    })
     const bounds = () => {
       if (timedRange?.firstIndex !== undefined && timedRange.lastIndex !== undefined) return { start: timedRange.firstIndex, end: timedRange.lastIndex + 1 }
       const inspection = source.inspection
@@ -390,6 +393,7 @@ export function createVideoTransport(options: {
     const paint = () => {
       if (closed || (inspected === undefined && (loading || element.seeking || element.readyState < 2 || inspectionRequest !== undefined
         || source.inspection?.canSelectFrame && timedRange === undefined))) return
+      if (playing() && options.range?.()) setMoving(project(clock()))
       shownKey = pictureKey(); shownPosition = inspected?.time ?? position(); shownFrame = inspected?.index ?? frame()
       setPicture(inspected === undefined
         ? { image: element, sourceBox: playable?.sourceBox ?? sourceBox, revision: ++revision }
@@ -698,6 +702,8 @@ export function createVideoTransport(options: {
           if (preferences.loop && wanted && end > start) {
             // Loop to the boundary, not the midpoint used to inspect a single frame.
             seek(start, timedRange?.start ?? start / rate())
+            // seeked can paint before the next frame callback replaces the old timestamp.
+            if (presented !== undefined) presented = timedRange?.start
             if (element.paused) void play().catch(() => {})
           }
           else { seek(Math.max(start, end - 1)); pause() }
@@ -736,10 +742,7 @@ export function createVideoTransport(options: {
         (timestamp < (timedRange?.start ?? bounds().start / rate()) - 1e-6 || timestamp >= loopEnd() - 1e-6)
       sync(outside ? clock() : timestamp)
       if (!outside && !element.seeking) {
-        if (playing() && options.range?.()) {
-          presented = timestamp
-          setMoving(project(clock()))
-        }
+        if (playing() && options.range?.()) presented = timestamp
         paint()
       }
       if (!closed) request = element.requestVideoFrameCallback?.(present)

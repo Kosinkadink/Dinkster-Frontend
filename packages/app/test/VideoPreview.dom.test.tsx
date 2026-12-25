@@ -630,6 +630,8 @@ it('steps saved files with decoded positions instead of their average frame rate
   expect(video.currentTime).toBe(0.31)
   expect(video.paused).toBe(false)
   let native!: HTMLVideoElement
+  let presented!: VideoFrameRequestCallback
+  vi.spyOn(HTMLVideoElement.prototype, 'requestVideoFrameCallback').mockImplementation(callback => { presented = callback; return 0 })
   vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(function (this: HTMLVideoElement) {
     native = this
     Object.defineProperties(this, {
@@ -838,6 +840,8 @@ it('steps saved files with decoded positions instead of their average frame rate
     expect(native.paused).toBe(true)
     transport.setLoop(true)
     await transport.play()
+    presented(0, { mediaTime: 0.31 } as VideoFrameCallbackMetadata)
+    expect(transport.display()).toBe(0.31)
     native.currentTime = 0.36
     await vi.advanceTimersByTimeAsync(51)
     expect(native.currentTime).toBe(0.08)
@@ -849,6 +853,7 @@ it('steps saved files with decoded positions instead of their average frame rate
     native.dispatchEvent(new Event('seeked'))
     expect(native.currentTime).toBe(0.079)
     expect(transport.position()).toBe(0.08)
+    expect(transport.display()).toBe(0.08)
     native.currentTime = 0.14
     native.dispatchEvent(new Event('timeupdate'))
     expect(transport.position()).toBe(0.14)
