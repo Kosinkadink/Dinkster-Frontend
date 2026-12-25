@@ -3,7 +3,7 @@ import { mockProjectPacks, waitForWorkspaceReady } from './fixtures.js'
 import { serveSavedVideo } from './saved-video.js'
 import { readFile } from 'node:fs/promises'
 
-async function openResizedPreview(page: Page, browserName: string, testInfo: TestInfo) {
+async function mockPreviewAssets(page: Page, browserName: string) {
   await page.emulateMedia({ reducedMotion: 'reduce' })
   const portrait = await page.evaluate(() => {
     const canvas = document.createElement('canvas')
@@ -98,6 +98,18 @@ async function openResizedPreview(page: Page, browserName: string, testInfo: Tes
     }
     return route.fulfill({ contentType: 'image/png', path: new URL('../fixtures/media-overlay/visible-2s.png', import.meta.url).pathname })
   })
+  const refreshLibrary = async (change: 'notes' | 'video') => {
+    await expect.poll(() => events !== undefined).toBe(true)
+    if (change === 'notes') notesName = 'updated.txt'
+    else videoDigest = '1'.repeat(64)
+    events!.send(JSON.stringify({ type: 'library_changed', kinds: ['observation'] }))
+  }
+  return { audioResponse, audioRequested, releaseAudio, refreshLibrary,
+    recheckAccess: () => events!.send(JSON.stringify({ type: 'mounts_changed' })) }
+}
+
+async function openResizedPreview(page: Page, browserName: string, testInfo: TestInfo) {
+  const assets = await mockPreviewAssets(page, browserName)
   await page.goto('/?dinksterTheme=dark')
   await waitForWorkspaceReady(page, 0)
   await page.getByTestId('assets-toggle').click()
@@ -174,16 +186,57 @@ async function openResizedPreview(page: Page, browserName: string, testInfo: Tes
   const chosenHeight = initialHeight + 177
   const expectHeight = () => expect.poll(async () => (await area.boundingBox())!.height).toBe(chosenHeight)
   await expectHeight()
-  const refreshLibrary = async (change: 'notes' | 'video') => {
-    await expect.poll(() => events !== undefined).toBe(true)
-    if (change === 'notes') notesName = 'updated.txt'
-    else videoDigest = '1'.repeat(64)
-    events!.send(JSON.stringify({ type: 'library_changed', kinds: ['observation'] }))
-  }
-  return { panel, summary, area, splitter, chosenHeight, expectHeight, checkMediaBounds,
-    audioResponse, audioRequested, releaseAudio, refreshLibrary,
-    recheckAccess: () => events!.send(JSON.stringify({ type: 'mounts_changed' })) }
+  return { panel, summary, area, splitter, chosenHeight, expectHeight, checkMediaBounds, ...assets }
 }
+
+test('A viewer split takes body drops, survives reload and stays closed on the next blank workflow', async ({ page, browserName }) => {
+  await mockPreviewAssets(page, browserName)
+  await page.route('/api/library?*', route => route.fulfill({ json: { records: [] } }))
+  await page.route('/api/assets/access', route => route.fulfill({ json: {
+    assets: (route.request().postDataJSON().digests as string[]).map(digest => ({ digest, status: 'available' })),
+  } }))
+  await page.goto('/')
+  await waitForWorkspaceReady(page, 0)
+  await page.getByTestId('assets-toggle').click()
+  const asset = (name: string) => page.getByTestId('assets-overlay').getByRole('option', { name, exact: true })
+  const groups = page.getByTestId('editor-group')
+  const left = groups.first()
+  const right = groups.nth(1)
+  await asset('landscape.png').dragTo(left.locator('.tab-strip'))
+  const stage = left.getByRole('tabpanel')
+  const box = (await stage.boundingBox())!
+  await left.getByRole('tab', { name: 'landscape.png' }).dragTo(stage, {
+    targetPosition: { x: box.width - 12, y: box.height / 2 },
+  })
+  await expect(right.locator('.viewer-name')).toHaveText('landscape.png')
+  await left.getByRole('tab').click()
+  await asset('portrait.png').dragTo(right.locator('.viewer-stage'))
+  await expect(right.locator('.viewer-name')).toHaveText('portrait.png')
+  await expect(right).toHaveAttribute('data-focused', 'true')
+
+  await page.reload()
+  await expect(right.locator('.tab-select')).toHaveText(['landscape.png', 'portrait.png'])
+  await expect(right.locator('.viewer-name')).toHaveText('portrait.png')
+  await expect(left).toHaveAttribute('data-focused', 'true')
+  await right.getByRole('tab', { name: 'portrait.png' }).click({ button: 'middle' })
+  await right.getByRole('tab', { name: 'landscape.png' }).click({ button: 'middle' })
+  await expect(groups).toHaveCount(1)
+  await left.getByTestId('new-tab').click()
+  await page.getByRole('menuitem', { name: 'Blank workflow', exact: true }).click()
+  await expect(left.locator('.tab-select')).toHaveText(['Untitled', 'Untitled 2'])
+  await expect(groups).toHaveCount(1)
+
+  await left.getByRole('tab', { name: 'Untitled 2' }).click({ button: 'right' })
+  await page.locator('[data-item-id="workflow.splitRight"]').click()
+  await expect(groups).toHaveCount(2)
+  if (!await page.getByTestId('assets-overlay').isVisible()) await page.getByTestId('assets-toggle').click()
+  await asset('landscape.png').dragTo(left.locator('.tab-strip'))
+  await expect(left.locator('.viewer-name')).toHaveText('landscape.png')
+  await page.reload()
+  await expect(left.locator('.tab-select')).toHaveText(['Untitled', 'landscape.png'])
+  await expect(left.locator('.viewer-name')).toHaveText('landscape.png')
+  await expect(right.locator('.tab-select')).toHaveText(['Untitled 2'])
+})
 
 test('Asset menus and strip drops open the targeted original and reuse its viewer tab', async ({ page, browserName }, testInfo) => {
   const { panel, summary } = await openResizedPreview(page, browserName, testInfo)
@@ -199,7 +252,7 @@ test('Asset menus and strip drops open the targeted original and reuse its viewe
   const strip = page.locator('.editor-group > .tab-strip').first()
   await image.click({ button: 'right' })
   await expect(item('Open in viewer')).toBeVisible()
-  await page.locator('.editor-group > .tab-strip').first().click({ position: { x: 2, y: 2 } })
+  await strip.click()
   await expect(item('Open in viewer')).toHaveCount(0)
   await image.click({ button: 'right' })
   await expect(item('Open in viewer')).toBeVisible()

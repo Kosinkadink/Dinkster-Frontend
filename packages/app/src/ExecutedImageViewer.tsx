@@ -284,6 +284,7 @@ export interface ViewerResults {
 export interface ViewerTabHost {
   register(page: PageTabDescriptor<never>): () => void
   open(pageId: string, parameters?: unknown, activate?: boolean): unknown
+  activeId(): string
   descriptor(pageId: string): unknown
   readonly changed: { subscribe(listener: (tabs: readonly WorkflowTabItem[]) => void): () => void }
 }
@@ -364,7 +365,8 @@ function registerViewerTab(host: ViewerTabHost, pageId: string, results: ViewerR
     id: pageId,
     get title() { return title() },
     icon: kindIcon(kindOf(shown.mediaType)),
-    component: () => <ViewerBody images={results.images} batch={results.batch} provenance={results.provenance}
+    component: ({ tab }) => <ViewerBody images={results.images} batch={results.batch} provenance={results.provenance}
+      autoFocus={host.activeId() === tab.id}
       backendUrl={results.backendUrl} videoFacts={results.videoFacts} videoPlayback={videoPlayback}
       initialVideoIndex={videoIndex} onTitle={(name, selected) => { setTitle(name); videoIndex = selected }}
       initialIndex={shownIndex} onIndexChange={(next) => {
@@ -759,6 +761,7 @@ export function ResultStrip(props: {
  */
 export function ViewerBody(props: ViewerResults & {
   readonly initialIndex: number
+  readonly autoFocus?: boolean
   readonly initialVideoIndex?: number | undefined
   /** Opens comparing the first two pictures side by side. */
   readonly initialSideBySide?: boolean
@@ -978,8 +981,10 @@ export function ViewerBody(props: ViewerResults & {
   }
 
   let viewer!: HTMLDivElement
-  // Autofocus applies only in a dialog; a viewer opened as a tab takes focus itself.
-  onMount(() => { if (document.activeElement === document.body) viewer.focus({ preventScroll: true }) })
+  // Focusing a background pane would commit a partial layout during restore.
+  onMount(() => {
+    if (props.autoFocus !== false && document.activeElement === document.body) viewer.focus({ preventScroll: true })
+  })
   const onKeyDown = (event: KeyboardEvent) => {
     if (!event.defaultPrevented && menuKey(event) && current()) { actions.trigger(event, viewer); return }
     if (event.defaultPrevented || (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight')) return
@@ -1000,7 +1005,7 @@ export function ViewerBody(props: ViewerResults & {
   }
 
   return (
-    <div class="viewer" data-testid="viewer" ref={viewer} tabIndex={-1} autofocus onKeyDown={onKeyDown}>
+    <div class="viewer" data-testid="viewer" ref={viewer} tabIndex={-1} autofocus={props.autoFocus !== false} onKeyDown={onKeyDown}>
       <div class="viewer-top">
         <div class="viewer-title">
           <Show when={current()}>{(image) => <span class="viewer-name">{title(image())}</span>}</Show>

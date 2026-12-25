@@ -113,7 +113,7 @@ import { assetView, captureValue, createModelIdentity, useAsset } from "./asset-
 import { CropSpace, TrimSpace, type MediaPictureSource } from "./InNodeMediaSpaces.js"
 import { ShapeSpace } from "./InNodeShapeSpace.js"
 import { RegionsSpace } from "./InNodeRegionsSpace.js"
-import { mediaBeforeRun, applyMediaEdits, editedMediaUrl, localVideoWindow, pictureFactsMode, pointsBeforeRun, type PointsBeforeRun } from "./media-before-run.js"
+import { mediaBeforeRun, applyMediaEdits, editedMediaUrl, localVideoWindow, pictureFactsMode, videoSampleKey, pointsBeforeRun, type PointsBeforeRun } from "./media-before-run.js"
 import { openEditorPicture, producerValue, readEditorCurve, readEditorRegions } from "./in-node-editor-source.js"
 import { openLoad3dSource } from "./load3d-source.js"
 import { boundedVisibleOverlayKeys, mediaScreenRect, retainActiveOverlayKeys, type EditorWorldRect } from "./widget-editor-position.js"
@@ -15647,6 +15647,7 @@ export function CanvasHost(props: {
                 pictureSource()?.src,
                 pictureSource()?.media,
               ]),
+              JSON.stringify(["editor", pictureOwner()]),
             );
           let pictureKey: string | undefined;
           let pictureIdentity: string | undefined;
@@ -16006,6 +16007,7 @@ export function CanvasHost(props: {
                         {
                           url: renditionUrl,
                           signal: file.signal,
+                          sampleKey: videoSampleKey(url, facts, media, source.edits),
                           ...(file.transport && { fetch: file.transport }),
                           onRefresh: (listener) => {
                             const principal =
