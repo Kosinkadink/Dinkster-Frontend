@@ -24,7 +24,8 @@ import { AssetFolderRows, AssetOptionsMenu, AssetPlaceMenu, AssetViewSwitch, ass
 import { AssetEntrySelection, AssetSelectionArea } from './asset-browser/rail.js'
 import { AssetModels } from './asset-browser/asset-models.js'
 import { createAssetTrash } from './asset-browser/trash.js'
-import { createAssetMediaActions } from './asset-browser/media-actions.js'
+import { assetViewerKey, createAssetMediaActions } from './asset-browser/media-actions.js'
+import { PlayerMenu } from './PreviewMenu.js'
 import type { AppState } from './app-state.js'
 import { Icon } from './Icon.js'
 import { ProductButton, ProductFileInput } from './ProductControls.js'
@@ -91,7 +92,6 @@ export function AssetsBody(props: {
 }) {
   const message = useAppMessage()
   const project = activeProjectId()
-  const media = createAssetMediaActions(props, project)
   onCleanup(endAssetDrag)
   const discovery = createPageLoad<MountSettings>()
   const mounts = createMemo(() => discovery.value()?.mounts.filter((mount) => !mount.kind?.startsWith('model/')
@@ -109,7 +109,12 @@ export function AssetsBody(props: {
   const allowed = (key: string) => authority.value()?.includes(key) === true && !authority.pending()
   const canTrash = createMemo(() => status() === 'connected' && allowed('assets:read') &&
     ['assets:delete', 'assets:restore', 'assets:purge', 'settings:write'].some(allowed))
-  const trash = createAssetTrash(props.connection, project, props.app, canTrash, () => setRefreshTick(tick => tick + 1))
+  const trash = createAssetTrash(props.connection, project, props.app, canTrash, () => setRefreshTick(tick => tick + 1),
+    (digest, location) => {
+      const tab = props.app?.pages.opened(`viewer:${assetViewerKey(props, project, digest, location)}`)
+      if (tab) props.app?.pages.close(tab.id)
+    })
+  const media = createAssetMediaActions(props, project, trash)
   const [uploading, setUploading] = createSignal(false)
   const [uploadError, setUploadError] = createSignal<string>()
   const [importedFocus, setImportedFocus] = createSignal<{ digest: string; name: string }>()
@@ -299,13 +304,13 @@ export function AssetsBody(props: {
       fallback={<AssetRow entry={entry()} assetAccess={assetAccess} />}>
       <AssetCard entry={entry()} assetAccess={assetAccess} picked={selected() ? true : undefined} />
     </Show>}
-    detailRail={(entry) => <Show when={entry() !== undefined}><AssetSelectionArea>
+    detailRail={(entry) => <Show when={entry() !== undefined}><PlayerMenu.Provider value={media.menu}><AssetSelectionArea>
       <AssetEntrySelection entry={entry()} adapters={p.deletedSource ? [p.deletedSource] : adapters()} headingActions={
         <Show when={!p.deletedSource && trash.enabled() && assetItemOf(entry())} keyed fallback={<media.Heading entry={entry()!} />}>{item =>
           <trash.Selection item={item}>{items => <media.Heading entry={entry()!} destructive={items} />}</trash.Selection>
         }</Show>}
         backendId={props.backendId} connection={props.connection} fileFacts={props.fileFacts} backendUrl={props.baseUrl ?? ''} backendLabel={props.backendLabel} />
-    </AssetSelectionArea>
+    </AssetSelectionArea></PlayerMenu.Provider>
     </Show>}
   />
   const Deleted = () => <trash.ListingView browse={(adapter, revision) => {
@@ -317,7 +322,7 @@ export function AssetsBody(props: {
       navigation={({ mode, setMode }) => <div class="asset-control-row"><KindRow deleted /><AssetViewSwitch mode={mode()} onMode={setMode} /></div>}
       renderState={state => assetState(state, message)} />
   }} />
-  return <div class="assets-panel" data-testid="assets-overlay" onDragEnd={endAssetDrag}>
+  return <div class="assets-panel" data-testid="assets-overlay" onDragEnd={endAssetDrag} onKeyDown={trash.onKeyDown}>
     <trash.Feedback />
     <media.Surfaces />
     <ProductPanelNavigation forward={trash.open()} detail={Deleted}>

@@ -86,7 +86,17 @@ test('timeline seeks retain play or pause intent through dragging and delayed vi
   await advancing()
   await host.getByRole('button', { name: 'Next frame', exact: true }).click()
   await expect(video).toHaveJSProperty('paused', true)
-  await expect(host.getByTestId('video-timing')).toHaveText(/^frame \d+ of 48$/)
+  await expect(host.getByTestId('video-timing')).toHaveText(/^Frame \u2248\d+ \/ 48$/)
+  const clock = host.getByText(/^0:0\d\.\d{3} \/ 0:02\.0$/)
+  for (const width of [210, 380]) {
+    await host.evaluate((element, width) => { element.style.width = `${width}px` }, width)
+    await expect.poll(async () => {
+      const [button, time, frame] = await Promise.all([play.boundingBox(), clock.boundingBox(), host.getByTestId('video-timing').boundingBox()])
+      if (!button || !time || !frame) return
+      return [time, frame].map(label => label.y + label.height <= button.y ? 'above' : 'inline')
+    }).toEqual(width === 210 ? ['above', 'above'] : ['inline', 'inline'])
+  }
+  await host.evaluate(element => element.style.removeProperty('width'))
   for (const explicitPause of [false, true]) {
     await host.dispatchEvent('mount-player')
     await host.hover()

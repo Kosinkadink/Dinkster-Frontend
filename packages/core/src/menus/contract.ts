@@ -184,6 +184,7 @@ interface MenuItemBase {
   readonly disabled?: boolean
   /** Why a disabled row is off, shown as its tooltip. */
   readonly disabledReason?: string
+  readonly intent?: 'remove'
   /** Draw this row dimmed while disabled instead of leaving it out, for a row that will work later, such as Undo. */
   readonly keepWhenDisabled?: boolean
 }

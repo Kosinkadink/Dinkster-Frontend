@@ -12,8 +12,12 @@ export class TrashRoutes implements RouteMethods<'trash'> {
     return (await callRoute(this.transport, 'trash', 'trash', { query: { project, scope: 'local' }, signal })).json()
   }
 
-  async inspectOutput(target: OutputLocation, signal: AbortSignal): Promise<TrashRights & { item: TrashItem | null; retained: boolean }> {
+  async inspectOutput(target: OutputLocation, signal: AbortSignal): Promise<TrashRights & { item: TrashItem | null; retained: boolean; removeOnly: boolean; configureFolder: boolean }> {
     return (await callRoute(this.transport, 'trash', 'inspectOutput', { body: { ...target, scope: 'local' }, signal })).json()
+  }
+
+  async trashFolder(target: OutputLocation & { id: string; physical: boolean }): Promise<void> {
+    await callRoute(this.transport, 'trash', 'trashFolder', { body: { ...target, scope: 'local' } })
   }
 
   async moveOutput(target: SelectedOutput): Promise<{ item: TrashItem }> {

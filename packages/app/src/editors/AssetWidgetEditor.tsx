@@ -914,6 +914,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
             </Show>
           }>
             {(ref) => <PickedFile entry={pickedEntry(ref())} assetAccess={assetAccess} measured={assetPreviewDims()} place={pickedPlace(ref())} path={pickedPath(ref())}
+              video={assetPreview()?.remoteVideo?.videoInspection}
               {...(assetPreview() !== undefined || assetPreviewFailed() ? { picture: <PickedPicture /> } : {})} />}
           </Show>
         </Show>

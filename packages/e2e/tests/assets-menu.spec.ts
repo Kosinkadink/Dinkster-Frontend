@@ -1,6 +1,6 @@
 import { mkdir } from 'node:fs/promises'
 import { expect, test } from '../visual.js'
-import { waitForWorkspaceReady } from './fixtures.js'
+import { openFileDetails, waitForWorkspaceReady } from './fixtures.js'
 
 const digest = (character: string): string => `blake3:${character.repeat(64)}`
 const ZETA_DIGEST = `blake3:${'0123456789abcdef'.repeat(4)}`
@@ -252,8 +252,8 @@ test('global Assets browse surface is aggregated, persistent, and read-only', as
   await page.mouse.move(1000, 700)
   await page.waitForTimeout(400)
   await page.screenshot({ path: `${PROOF}/06-selection-panel.png`, fullPage: true })
-  await selection.getByRole('button', { name: 'Info', exact: true }).click()
-  await selection.getByRole('button', { name: /^blake3:/ }).click()
+  const modelInfo = await openFileDetails(selection)
+  await modelInfo.getByRole('button', { name: ZETA_DIGEST, exact: true }).click()
   const checksum = page.getByRole('dialog', { name: ZETA_DIGEST, exact: true })
   await expect(checksum).toContainText(ZETA_DIGEST)
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
@@ -267,7 +267,7 @@ test('global Assets browse surface is aggregated, persistent, and read-only', as
   await page.getByRole('option', { name: /amber\.png/ }).click()
   await expect(selection.getByRole('heading', { name: 'amber.png' })).toBeVisible()
   await expect(selection.getByRole('img', { name: 'Preview of amber.png' })).toBeVisible()
-  await expect(selection.getByTestId('asset-preview-caption')).toHaveText('64 x 64')
+  await expect(selection.getByTestId('asset-preview-caption')).toHaveText('64\u00d764')
   await page.waitForTimeout(400)
   await expect(selection.locator('pre')).toHaveCount(0)
   await selection.getByRole('button', { name: 'Info', exact: true }).focus()
@@ -292,9 +292,8 @@ test('global Assets browse surface is aggregated, persistent, and read-only', as
     if (view === 'List') {
       expect((await selectedRow.boundingBox())!.height).toBe((await assetsPanel.getByRole('option', { name: /blue\.png/ }).boundingBox())!.height)
     }
-    await selection.getByRole('button', { name: 'Info', exact: true }).click()
-    await expect(selection.getByRole('dialog')).toBeVisible()
-    await expect(selection.getByRole('dialog')).toContainText('mounts/alpha/images/amber.png')
+    const imageInfo = await openFileDetails(selection)
+    await expect(imageInfo.getByRole('button', { name: 'mounts/alpha/images/amber.png', exact: true })).toBeVisible()
     await page.screenshot({ path: `${PROOF}/selected-${view.toLowerCase()}-dark.png` })
     await selection.getByRole('button', { name: 'Info', exact: true }).click()
   }

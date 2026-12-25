@@ -1,16 +1,17 @@
-import { createEffect, createMemo, createSignal, type JSX, onCleanup, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, type JSX, onCleanup, Show } from 'solid-js'
 import ArrowLeft from 'lucide-solid/icons/arrow-left'
 import Trash2 from 'lucide-solid/icons/trash-2'
 import Undo2 from 'lucide-solid/icons/undo-2'
 import Save from 'lucide-solid/icons/save'
 import { RequestFailure, type DinksterConnection } from '@dinkster/client'
 import { mediaKindForAccept } from './helpers.js'
-import { createPageLoad, ProductButton, ProductConfirmationDialog, ProductErrorBanner, ProductField, ProductFullPath,
+import { createPageLoad, ProductButton, ProductConfirmationDialog, ProductDialog, ProductErrorBanner, ProductField, ProductFullPath,
   ProductIconButton, ProductDisclosure, ProductLoading, ProductSelect, ProductToast, type ProductMenuItem, type ProductToastNotification } from '@dinkster/ui'
 import type { AppState } from '../app-state.js'
 import { dataRead, invalidateOnMountsChanged, watchData } from '../data-invalidation.js'
 import { useAppMessage } from '../locale.js'
 import { activeProjectId } from '../projects.js'
+import { comboFromEvent, shortcutSuppressed } from '../settings.js'
 import { useSignal } from '../solid-adapter.js'
 import type { AssetBrowserItem, AssetSourceAdapter } from './types.js'
 
@@ -19,7 +20,8 @@ type Listing = Awaited<ReturnType<Actions['trash']>>
 type Inspection = Awaited<ReturnType<Actions['inspectOutput']>>
 type Confirmation = { title: string; label: string; path?: string; notice: string; accept: () => void }
 
-export function createAssetTrash(connection: DinksterConnection, project: string, app: AppState | undefined, enabled: () => boolean, refresh: () => void) {
+export function createAssetTrash(connection: DinksterConnection, project: string, app: AppState | undefined, enabled: () => boolean,
+  refresh: () => void, removed: (digest: string, location: string) => void) {
   const message = useAppMessage()
   const api = connection.api.trash
   const generation = useSignal(connection.principalGeneration)
@@ -28,11 +30,12 @@ export function createAssetTrash(connection: DinksterConnection, project: string
   const [busy, setBusy] = createSignal(false)
   const [failure, setFailure] = createSignal<string>()
   const [confirm, setConfirm] = createSignal<Confirmation>()
+  const [copies, setCopies] = createSignal<{ item: AssetBrowserItem; paths: string[] }>()
   const [toast, setToast] = createSignal<ProductToastNotification>()
   let lifetime = 0
   createEffect(() => {
     generation(); status(); enabled()
-    setOpen(false); setBusy(false); setFailure(); setConfirm(); setToast()
+    setOpen(false); setBusy(false); setFailure(); setConfirm(); setToast(); setCopies()
     onCleanup(() => { lifetime++ })
   })
 
@@ -59,60 +62,100 @@ export function createAssetTrash(connection: DinksterConnection, project: string
     return { message: message('trash.restored') }
   })
 
-  const Selection = (props: { item: AssetBrowserItem; children: (items: readonly ProductMenuItem[]) => JSX.Element }) => {
+  const management = (item: AssetBrowserItem, specific = false) => {
     const inspection = createPageLoad<Inspection>()
+    const locations = createPageLoad<string[]>()
+    const { digest, virtualPath: location } = item
     createEffect(() => {
-      const { digest, virtualPath: location } = props.item
-      if (!digest || !location) return
+      if (!enabled() || !digest || !location) return
       const controller = new AbortController()
       const read = dataRead(connection, 'asset-selections', ['trash', generation(), project, location, digest],
         () => api.inspectOutput({ project, location, digest }, controller.signal), { live: false, retainOnFailure: false })
       const load = () => void inspection.load(read, { retainValue: false })
       load()
       onCleanup(watchData(read, load))
+      if (!specific) {
+        const paths = dataRead(connection, 'asset-locations', ['trash', generation(), project, digest], async () =>
+          (await connection.fetchAssetLocationDetails(digest, controller.signal)).flatMap(copy => copy.storage === 'mount' ? [copy.virtualPath] : []), { live: false })
+        const update = () => void locations.load(paths, { retainValue: false })
+        update()
+        onCleanup(watchData(paths, update))
+      }
       onCleanup(() => controller.abort())
     })
+    const paths = () => [...new Set([...(location ? [location] : []), ...locations.value() ?? []])]
+    const pick = () => setCopies({ item, paths: paths() })
     const choose = (permanent: boolean) => {
       const checked = inspection.value()
-      const location = props.item.virtualPath
-      const digest = props.item.digest
       if (!checked?.item || !location || location !== checked.item.location || !digest || busy()) return
+      if (permanent ? !checked.purge || checked.removeOnly : !checked.delete) return
+      if (!specific && item.id.startsWith('all-assets:')) { pick(); return }
+      setCopies()
       const id = checked.item.id
       const apply = (confirmed: boolean) => void mutate(async () => {
         const target = { project, location, digest, id, confirmed }
+        const current = lifetime
         if (permanent) {
           await api.deleteOutput(target)
+          if (current === lifetime) removed(digest, location)
           return { message: message('trash.deleted') }
         }
         const moved = await api.moveOutput(target)
-        return { message: message('trash.moved'), ...(checked.restore ? { action: {
+        if (current === lifetime) removed(digest, location)
+        return { message: message(checked.removeOnly ? 'trash.removed' : 'trash.moved'), ...(checked.restore ? { action: {
           icon: Undo2, label: message('trash.undo'), onSelect: () => restore(moved.item.id),
         } } : {}) }
       })
-      if (!permanent && checked.retained) { apply(false); return }
-      setConfirm({ title: message(permanent ? 'trash.deleteTitle' : 'trash.moveTitle'), path: location,
-        label: message(permanent ? 'trash.delete' : 'trash.move'),
-        notice: [!checked.retained && message('trash.last'), permanent && message('trash.permanent')].filter(Boolean).join(' '),
+      if (!permanent) { apply(false); return }
+      setConfirm({ title: message('trash.deleteTitle'), path: location,
+        label: message('trash.delete'),
+        notice: [!checked.retained && message('trash.last'), message('trash.permanent')].filter(Boolean).join(' '),
         accept: () => apply(true) })
     }
-    let actions!: HTMLSpanElement
-    if (app) {
-      const id = 'assets.deletePermanently'
-      onCleanup(app.commands.register({ id, label: message('trash.delete'), repeat: false,
-        enabled: () => !open() && !!inspection.value()?.purge && !!inspection.value()?.item && !busy() && !confirm() &&
-          !!actions?.closest('.assets-panel')?.contains(document.activeElement), run: () => choose(true) }))
-      onCleanup(app.keybindings.register({ command: id, combo: 'Shift+Delete' }))
-    }
     const entry = (permanent: boolean): ProductMenuItem => ({
-      label: message(permanent ? 'trash.delete' : 'trash.move'), intent: 'remove',
+      label: message(permanent ? 'trash.delete' : inspection.value()?.removeOnly ? 'trash.remove' : 'trash.move'), intent: 'remove',
       disabled: busy() || !inspection.value()?.item, showWhenDisabled: true,
       ...(!inspection.value()?.item && { disabledReason: message('trash.unverified') }),
       onSelect: () => choose(permanent),
     })
-    return <span ref={actions}>{props.children([
-      ...(inspection.value()?.delete ? [entry(false)] : []),
-      ...(inspection.value()?.purge ? [entry(true)] : []),
-    ])}</span>
+    const rows = createMemo((): ProductMenuItem[] => {
+      const checked = inspection.value()
+      if (!checked || !enabled() || !digest || !location) return []
+      const result: ProductMenuItem[] = []
+      if (checked.delete) result.push(entry(false))
+      if (checked.purge && !checked.removeOnly) result.push(entry(true))
+      if (!specific && paths().length > 1 && result.length) result.push({ label: message('trash.choose'), onSelect: pick })
+      if (!specific && checked.configureFolder && checked.item) {
+        const id = checked.item.id
+        const physical = checked.removeOnly
+        const label = message(physical ? 'trash.enable' : 'trash.disable')
+        result.push({ label, onSelect: () => setConfirm({ title: label, path: location.split('/').slice(0, 2).join('/'), label,
+          notice: message(physical ? 'trash.enableNotice' : 'trash.disableNotice'), accept: () => void mutate(async () => {
+            await api.trashFolder({ project, location, digest, id, physical })
+            return { message: message('trash.folderSaved') }
+          }) }) })
+      }
+      return result
+    })
+    return { rows, choose, inspection }
+  }
+
+  const Selection = (props: { item: AssetBrowserItem; children: (items: () => readonly ProductMenuItem[]) => JSX.Element }) => {
+    const { rows, choose, inspection } = management(props.item)
+    let actions!: HTMLSpanElement
+    if (app) for (const permanent of [false, true]) {
+      const id = permanent ? 'assets.deletePermanently' : 'assets.moveToTrash'
+      onCleanup(app.commands.register({ id, label: message(permanent ? 'trash.delete' : 'trash.move'), repeat: false,
+        enabled: () => {
+          const checked = inspection.value()
+          const focus = document.activeElement
+          return !!checked?.item && (permanent ? checked.purge && !checked.removeOnly : checked.delete) &&
+            !open() && !busy() && !confirm() && !copies() && !!focus && !focus.closest('input, textarea, [contenteditable=true], [role=menu]') &&
+            !!actions?.closest('.assets-panel')?.contains(focus)
+        }, run: () => choose(permanent) }))
+      onCleanup(app.keybindings.register({ command: id, combo: permanent ? 'Shift+Delete' : 'Delete' }))
+    }
+    return <span ref={actions}>{props.children(rows)}</span>
   }
 
   const ListingView = (props: { browse: (source: AssetSourceAdapter, revision: () => number) => JSX.Element }) => {
@@ -201,7 +244,37 @@ export function createAssetTrash(connection: DinksterConnection, project: string
     </section>
   }
 
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (!app || event.defaultPrevented || event.isComposing || shortcutSuppressed(event)) return
+    // The canvas also binds Delete. Consume it inside Assets even while a
+    // location is being checked, so it never falls through to graph editing.
+    const combo = comboFromEvent(event)
+    for (const id of ['assets.moveToTrash', 'assets.deletePermanently']) {
+      if (!app.keybindings.combos(id).includes(combo)) continue
+      event.preventDefault()
+      const command = app.commands.get(id)
+      if (!event.repeat && command?.enabled?.()) command.run()
+      return
+    }
+    if (app.keybindings.combos('edit.delete').includes(combo)) event.preventDefault()
+  }
+
   const Feedback = () => <>
+    <Show when={copies()} keyed>{group => {
+      const [path, setPath] = createSignal(group.item.virtualPath!)
+      return <ProductDialog title={message('trash.choose')} onDismiss={() => setCopies()}>
+        <ProductField label={message('assets.fact.location')}>{attributes => <ProductSelect {...attributes}
+          value={path()} options={group.paths.map(value => ({ value, label: value }))} onChange={setPath} />}</ProductField>
+        <Show when={path()} keyed>{virtualPath => {
+          const { rows, inspection } = management({ ...group.item, virtualPath }, true)
+          return <div class="asset-control-row">
+            <Show when={inspection.pending()}><ProductLoading label={message('trash.choose')} /></Show>
+            <Show when={inspection.error()}><ProductErrorBanner onDismiss={() => setCopies()}>{message('trash.failure')}</ProductErrorBanner></Show>
+            <For each={rows()}>{row => <ProductButton intent="remove" fill="outline" disabled={row.disabled === true} onClick={row.onSelect}>{row.label}</ProductButton>}</For>
+          </div>
+        }}</Show>
+      </ProductDialog>
+    }}</Show>
     <Show when={failure()}>{error => <ProductErrorBanner onDismiss={() => setFailure()}>{error()}</ProductErrorBanner>}</Show>
     <Show when={confirm()} keyed>{dialog => <ProductConfirmationDialog title={dialog.title} actionLabel={dialog.label} actionIcon={Trash2}
       consequence={<span class="dinkster-stack"><Show when={dialog.path}>{path => <ProductFullPath value={path()} />}</Show>{dialog.notice}</span>}
@@ -210,5 +283,5 @@ export function createAssetTrash(connection: DinksterConnection, project: string
   </>
   const Open = () => <Show when={enabled()}><ProductIconButton icon={Trash2} label={message('trash.title')}
     data-tooltip-label={message('trash.title')} onClick={() => setOpen(true)} /></Show>
-  return { open, enabled, Open, Selection, Feedback, ListingView }
+  return { open, enabled, Open, Selection, Feedback, ListingView, menuRows: (item: AssetBrowserItem) => management(item).rows, onKeyDown }
 }

@@ -47,6 +47,9 @@ export function coversVideoTimeline(actual: number, expected: number, fps: numbe
 export interface VideoPlaybackState {
   restorePicture?(key: string): VideoTransportPicture | undefined
   rememberPicture?(key: string, picture: VideoTransportPicture): void
+  restoreSample?(sample: VideoSample): VideoTransportPicture | undefined
+  rememberSample?(sample: VideoSample, picture: VideoTransportPicture, opening?: VideoSample): void
+  continueSample?(inspection: VideoInspection | undefined): number | undefined
   /** Explicit Pause cancels older playback snapshots in the same mounted view. */
   readonly intent?: { paused: boolean }
   current?: {
@@ -59,12 +62,48 @@ export interface VideoPlaybackState {
   }
 }
 
+export interface VideoSample {
+  readonly grant: AbortSignal
+  readonly transport?: FetchLike | undefined
+  readonly key: string
+}
+
+function sameVideoSample(a: VideoSample | undefined, b: VideoSample | undefined): boolean {
+  return a !== undefined && b !== undefined && !a.grant.aborted && a.grant === b.grant && a.transport === b.transport && a.key === b.key
+}
+
 /** Playback belongs to the view and source, not a temporarily mounted player. */
 export class VideoPlaybackMemory {
   private readonly states = new Map<string, VideoPlaybackState>()
-  private readonly pictures = new Map<string, VideoTransportPicture & { readonly image: HTMLCanvasElement }>()
+  private readonly pictures = new Map<string, VideoTransportPicture & { readonly image: HTMLCanvasElement; readonly cost: number }>()
   private pixels = 0
   private readonly intents = new Map<string, { paused: boolean }>()
+  private readonly held = new Map<string, { state: VideoPlaybackState; opening: VideoSample; sample: VideoSample; index: number; time: number }>()
+  private readonly grants = new WeakMap<AbortSignal, number>()
+  private readonly transports = new WeakMap<FetchLike, number>()
+  private identity = 0
+
+  private sampleKey(sample: VideoSample): string | undefined {
+    if (sample.grant.aborted) return
+    let grant = this.grants.get(sample.grant)
+    if (grant === undefined) {
+      grant = ++this.identity
+      this.grants.set(sample.grant, grant)
+      const prefix = `sample:${grant}:`
+      sample.grant.addEventListener('abort', () => {
+        for (const [key, value] of this.pictures) if (key.startsWith(prefix)) {
+          this.pictures.delete(key); this.pixels -= value.cost
+        }
+        for (const [key, value] of this.held) if (value.sample.grant === sample.grant) this.held.delete(key)
+      }, { once: true })
+    }
+    let transport = sample.transport && this.transports.get(sample.transport)
+    if (sample.transport && transport === undefined) {
+      transport = ++this.identity
+      this.transports.set(sample.transport, transport)
+    }
+    return `sample:${grant}:${transport ?? 0}:${sample.key}`
+  }
 
   for(source: string, scope?: string): VideoPlaybackState {
     let state = this.states.get(source)
@@ -81,38 +120,72 @@ export class VideoPlaybackMemory {
       const keyOf = (key: string) => JSON.stringify([source, key, state?.current?.index, state?.current?.position, state?.current?.frame])
       state = {
         ...state,
+        restoreSample: sample => {
+          const key = this.sampleKey(sample)
+          return key === undefined ? undefined : this.restore(key)
+        },
+        rememberSample: (sample, picture, opening) => {
+          const key = this.sampleKey(sample)
+          if (key === undefined) return
+          this.remember(key, picture)
+          const result = picture.rendition
+          if (scope !== undefined && opening && result?.available && result.frameIndex !== undefined && result.frameTime !== undefined) {
+            this.held.set(scope, { state: state!, opening, sample, index: result.frameIndex, time: result.frameTime })
+          }
+        },
+        continueSample: inspection => {
+          if (scope === undefined || state?.current || !inspection) return
+          const held = this.held.get(scope), saved = held?.state.current
+          if (!held || !saved || saved.playing || saved.position !== held.time
+            || !sameVideoSample(held.opening, inspection.sample?.(0))
+            || !sameVideoSample(held.sample, inspection.sample?.(held.index))) {
+            this.held.delete(scope)
+            return
+          }
+          state!.current = { ...saved, frame: held.index }
+          return held.index
+        },
         restorePicture: (key) => {
-          const id = keyOf(key), picture = this.pictures.get(id)
-          if (picture) { this.pictures.delete(id); this.pictures.set(id, picture) }
-          return picture
+          return this.restore(keyOf(key))
         },
         rememberPicture: (key, picture) => {
-          const { image, sourceBox: box } = picture
-          if (image instanceof HTMLVideoElement && (image.readyState < 2 || image.seeking)) return
-          if (image instanceof HTMLImageElement && !image.naturalWidth) return
-          const width = Math.ceil(box.width), height = Math.ceil(box.height)
-          // Retain pixels only, never an offscreen player, frame map or object URL.
-          if (width <= 0 || height <= 0 || width * height > 16 * 1024 * 1024) return
-          const canvas = document.createElement('canvas')
-          canvas.width = width; canvas.height = height
-          const context = canvas.getContext('2d')
-          if (!context) return
-          context.drawImage(image, box.x, box.y, box.width, box.height, 0, 0, width, height)
-          const id = keyOf(key), previous = this.pictures.get(id)
-          if (previous) this.pixels -= previous.image.width * previous.image.height
-          this.pictures.delete(id)
-          this.pictures.set(id, { image: canvas, sourceBox: { x: 0, y: 0, width, height }, revision: 0 })
-          this.pixels += width * height
-          while (this.pictures.size > 32 || this.pixels > 16 * 1024 * 1024) {
-            const [oldest, value] = this.pictures.entries().next().value!
-            this.pictures.delete(oldest)
-            this.pixels -= value.image.width * value.image.height
-          }
+          this.remember(keyOf(key), picture)
         },
       }
       this.states.set(source, state)
     }
     return state
+  }
+
+  private restore(id: string): VideoTransportPicture | undefined {
+    const picture = this.pictures.get(id)
+    if (picture) { this.pictures.delete(id); this.pictures.set(id, picture) }
+    return picture
+  }
+
+  private remember(id: string, picture: VideoTransportPicture): void {
+    const { image, sourceBox: box } = picture
+    if (image instanceof HTMLVideoElement && (image.readyState < 2 || image.seeking)) return
+    if (image instanceof HTMLImageElement && !image.naturalWidth) return
+    const width = Math.ceil(box.width), height = Math.ceil(box.height)
+    // Retain bounded pixels and encoded samples, never a player, frame map or object URL.
+    const cost = width * height + Math.ceil((picture.rendition?.available ? picture.rendition.bytes.byteLength : 0) / 4)
+    if (width <= 0 || height <= 0 || cost > 16 * 1024 * 1024) return
+    const canvas = document.createElement('canvas')
+    canvas.width = width; canvas.height = height
+    const context = canvas.getContext('2d')
+    if (!context) return
+    context.drawImage(image, box.x, box.y, box.width, box.height, 0, 0, width, height)
+    const previous = this.pictures.get(id)
+    if (previous) this.pixels -= previous.cost
+    this.pictures.delete(id)
+    this.pictures.set(id, { ...picture, image: canvas, sourceBox: { x: 0, y: 0, width, height }, revision: 0, cost })
+    this.pixels += cost
+    while (this.pictures.size > 32 || this.pixels > 16 * 1024 * 1024) {
+      const [oldest, value] = this.pictures.entries().next().value!
+      this.pictures.delete(oldest)
+      this.pixels -= value.cost
+    }
   }
 }
 
@@ -139,6 +212,7 @@ export interface VideoTransportPicture {
   readonly image: HTMLVideoElement | HTMLImageElement | HTMLCanvasElement
   readonly sourceBox: VideoTransportSource['sourceBox']
   readonly revision: number
+  readonly rendition?: RenditionResult
 }
 
 export interface VideoTransport {
@@ -200,7 +274,6 @@ export function createVideoTransport(options: {
   const [volume, setVolume] = createSignal(1), [muted, setMuted] = createSignal(true), [loop, setLoop] = createSignal(true)
   const [ready, setReady] = createSignal(false), [error, setError] = createSignal<unknown>()
   let video: HTMLVideoElement | undefined
-  let currentTime = () => position()
   const [sampling, setSampling] = createSignal<VideoPlayableSource>()
   const [display, setDisplay] = createSignal<number>()
   let controls: { volume(value: number): void; muted(value: boolean): void; loop(value: boolean): void } | undefined
@@ -212,7 +285,8 @@ export function createVideoTransport(options: {
     setPicture(undefined); setReady(false); setPending(false); setError(undefined); setPlaying(false); setConfirmedFrame(undefined)
     setRangeFrameCount(undefined)
     if (source === undefined) return
-    const initialSelector = source.inspection?.canSelectFrame ? options.inspectAt?.() : undefined
+    const carried = playback?.continueSample?.(source.inspection)
+    const initialSelector = source.inspection?.canSelectFrame ? carried ?? options.inspectAt?.() : undefined
     const sourceKey = JSON.stringify([source.src, source.sourceBox, source.sourceFps, source.fps, source.frames])
     const pictureKey = () => JSON.stringify([sourceKey, options.range?.()])
     let currentPictureKey = pictureKey()
@@ -230,7 +304,6 @@ export function createVideoTransport(options: {
     let sourceBox = source.sourceBox
     const offset = () => local?.offset ?? 0
     const clock = () => element.currentTime - offset()
-    currentTime = clock
     const mapped = () => source.frames !== undefined && !playable && !local
     let inspected: { index: number | undefined; time: number; image: HTMLImageElement } | undefined
     let inspectionRequest: AbortController | undefined, inspectionUrl: string | undefined
@@ -246,7 +319,9 @@ export function createVideoTransport(options: {
     let boundaryTimer: ReturnType<typeof setTimeout> | undefined
     const clearBoundary = () => { clearTimeout(boundaryTimer); boundaryTimer = undefined }
     const readFrame = async (options: RenditionOptions) => {
-      const result = await source.inspection!.request('frame', options)
+      const sample = typeof options.frame === 'number' ? source.inspection?.sample?.(options.frame + (options.offset ?? 0)) : undefined
+      const cached = sample && playback?.restoreSample?.(sample)
+      const result = cached?.rendition ?? await source.inspection!.request('frame', options)
       if (!result.available && result.reason === 'http-error')
         throw new RequestFailure('GET', source.src, result.status)
       return result
@@ -370,6 +445,9 @@ export function createVideoTransport(options: {
         await image.decode()
         if (pending.signal.aborted || closed || rangeFailed || scrubbing || (opening && error() !== undefined)) return
         inspected = { index: result.frameIndex, time: result.frameTime, image }
+        const sample = result.frameIndex === undefined ? undefined : source.inspection?.sample?.(result.frameIndex)
+        if (sample) playback?.rememberSample?.(sample, { image,
+          sourceBox: { x: 0, y: 0, width: image.naturalWidth, height: image.naturalHeight }, revision: 0, rendition: result }, source.inspection?.sample?.(0))
         setConfirmedFrame(result.frameIndex)
         if (inspectionUrl) URL.revokeObjectURL(inspectionUrl)
         inspectionUrl = url; url = undefined
@@ -645,7 +723,12 @@ export function createVideoTransport(options: {
     })
     const start = async () => {
       if (!wanted || loading || closed) return
-      try { await element.play() } catch (cause) { failed(cause); throw cause }
+      const started = intent
+      try { await element.play() } catch (cause) {
+        // A quick Pause can reject the earlier play promise after playback has resumed.
+        if (closed || started !== intent) return
+        failed(cause); throw cause
+      }
     }
     play = async () => {
       intent++
@@ -806,7 +889,6 @@ export function createVideoTransport(options: {
       element.pause(); element.removeAttribute('src'); element.load()
       if (fallback) URL.revokeObjectURL(fallback)
       video = undefined
-      currentTime = () => position()
       pause = () => {}; applyRange = () => {}; remember = () => {}
       inspect = async () => {}; step = () => {}; seekTime = () => {}; scrubTime = () => {}
       controls = undefined
@@ -816,7 +898,7 @@ export function createVideoTransport(options: {
   return { picture, sampling, frame, confirmedFrame, position, display, playing, volume, muted, loop, ready, pending, target, rangeFrameCount, error,
     atFirst: () => stepping()?.atBoundary(-1) ?? atFirst(), atLast: () => stepping()?.atBoundary(1) ?? atLast(),
     play: () => video === undefined ? Promise.reject(new Error('No video source')) : play(),
-    pause: () => { if (playing() && source()?.inspection?.canSelectFrame) seekTime(Math.max(0, currentTime())); else pause() },
+    pause: () => pause(),
     setRate: rate => { if (video) video.playbackRate = rate },
     seek: (frame) => { void inspect(frame) }, seekTime: (time) => seekTime(time), scrubTime: (time, edge) => scrubTime(time, edge), step: (delta) => step(delta), setVolume: (level) => controls?.volume(level),
     setMuted: (muted) => controls?.muted(muted), setLoop: (loop) => controls?.loop(loop) }
@@ -824,6 +906,8 @@ export function createVideoTransport(options: {
 
 type PeekMedia = Awaited<ReturnType<typeof fetchPeekRendition>>
 export interface VideoInspection {
+  /** A proven immutable source sample and presentation, never a timeline identity. */
+  sample?(index: number): VideoSample | undefined
   readonly container?: string
   readonly duration?: number
   readonly fps?: number
@@ -922,6 +1006,44 @@ export async function originalVideoPreview(url: string, mime: string, facts: Vid
 // An HTTP disconnect does not release the decoder's reader immediately. Share
 // admission across edits of the same grant, dropping obsolete work before send.
 const fileReads = new WeakMap<AbortSignal, { active: number; waiting: Set<() => void> }>()
+const pendingFrames = new WeakMap<AbortSignal, Map<FetchLike | undefined, Map<string, { controller: AbortController; readers: number; result: Promise<RenditionResult> }>>>()
+
+function joinGrantedFrame(grant: AbortSignal, transport: FetchLike | undefined, key: string, reader: AbortSignal | undefined,
+  read: () => Promise<RenditionResult>): Promise<RenditionResult> {
+  const signal = reader ? AbortSignal.any([grant, reader]) : grant
+  signal.throwIfAborted()
+  let transports = pendingFrames.get(grant)
+  if (!transports) { transports = new Map(); pendingFrames.set(grant, transports) }
+  let requests = transports.get(transport)
+  if (!requests) { requests = new Map(); transports.set(transport, requests) }
+  const pending = requests
+  let entry = pending.get(key)
+  if (!entry) {
+    const controller = new AbortController()
+    const result = readGrantedFrame(grant, controller.signal, read)
+    entry = { controller, readers: 0, result }
+    pending.set(key, entry)
+  }
+  const shared = entry
+  shared.readers++
+  return new Promise((resolve, reject) => {
+    let finished = false
+    const finish = () => {
+      if (finished) return false
+      finished = true
+      signal.removeEventListener('abort', cancel)
+      if (--shared.readers === 0) {
+        if (pending.get(key) === shared) pending.delete(key)
+        // Unsent work can leave admission; an issued HTTP read still drains.
+        shared.controller.abort()
+      }
+      return true
+    }
+    const cancel = () => { if (finish()) reject(signal.reason) }
+    signal.addEventListener('abort', cancel, { once: true })
+    shared.result.then(result => { if (finish()) resolve(result) }, cause => { if (finish()) reject(cause) })
+  })
+}
 
 async function readGrantedFrame(grant: AbortSignal, reader: AbortSignal | undefined, read: () => Promise<RenditionResult>) {
   const signal = reader ? AbortSignal.any([grant, reader]) : grant
@@ -958,29 +1080,38 @@ export function fileVideoInspection(
   facts: Partial<Record<'width' | 'height' | 'frames' | 'fps' | 'duration', number>> | undefined,
   source?: { readonly url: string; readonly fetch?: (url: string, options?: RequestInit) => Promise<Response>;
     readonly signal?: AbortSignal;
+    readonly sampleKey?: ((index: number) => string | undefined) | undefined;
     readonly onRefresh?: (listener: () => void) => () => void },
 ): VideoInspection | undefined {
   const fps = facts?.fps !== undefined && facts.fps > 0 ? facts.fps : undefined
   if (fps === undefined && source === undefined) return undefined
+  const request: VideoInspection['request'] = async (kind, options, sourceQuality = false) => {
+    if (kind !== 'frame' || source === undefined) return {
+      available: false, status: 406, reason: 'unadvertised-rendition', error: 'This saved-file rendition is not available',
+    }
+    const read = () => fetchVideoFrameRendition(source.url, options.frame ?? 0, {
+      sourceQuality,
+      offset: options.offset,
+      signal: source.signal ?? options.signal,
+      fetchFn: source.fetch,
+    })
+    return source.signal
+      ? joinGrantedFrame(source.signal, source.fetch, JSON.stringify([source.url, options.frame ?? 0, options.offset ?? 0, sourceQuality]), options.signal, read)
+      : read()
+  }
   return {
+    sample: index => {
+      const key = source?.sampleKey?.(index)
+      return key === undefined || !source?.signal ? undefined : { grant: source.signal, transport: source.fetch, key }
+    },
     ...(fps === undefined ? {} : { fps }),
     ...(facts?.duration === undefined ? {} : { duration: facts.duration }),
     ...(facts?.width === undefined || facts.height === undefined ? {} : { width: facts.width, height: facts.height }),
     ...(facts?.frames === undefined ? {} : { frameCount: facts.frames, frameCountKind: 'exact' }),
     index: 0, count: 1, canSelectFrame: source !== undefined,
     ...(source?.onRefresh === undefined ? {} : { onRefresh: source.onRefresh }),
-    request: async (kind, options, sourceQuality = false) => {
-      if (kind !== 'frame' || source === undefined) return {
-        available: false, status: 406, reason: 'unadvertised-rendition', error: 'This saved-file rendition is not available',
-      }
-      const read = () => fetchVideoFrameRendition(source.url, options.frame ?? 0, {
-        sourceQuality,
-        offset: options.offset,
-        signal: source.signal ?? options.signal,
-        fetchFn: source.fetch,
-      })
-      return source.signal ? readGrantedFrame(source.signal, options.signal, read) : read()
-    },
+    request,
+    poster: (_, signal) => request('frame', { frame: 0, ...(signal && { signal }) }),
     select: async () => { throw new Error('A saved file is one video') },
   }
 }

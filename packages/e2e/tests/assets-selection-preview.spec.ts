@@ -3,7 +3,7 @@ import { mockProjectPacks, waitForWorkspaceReady } from './fixtures.js'
 import { serveSavedVideo } from './saved-video.js'
 import { readFile } from 'node:fs/promises'
 
-async function openResizedPreview(page: Page, browserName: string, testInfo: TestInfo) {
+async function mockPreviewAssets(page: Page, browserName: string) {
   await page.emulateMedia({ reducedMotion: 'reduce' })
   const portrait = await page.evaluate(() => {
     const canvas = document.createElement('canvas')
@@ -98,6 +98,18 @@ async function openResizedPreview(page: Page, browserName: string, testInfo: Tes
     }
     return route.fulfill({ contentType: 'image/png', path: new URL('../fixtures/media-overlay/visible-2s.png', import.meta.url).pathname })
   })
+  const refreshLibrary = async (change: 'notes' | 'video') => {
+    await expect.poll(() => events !== undefined).toBe(true)
+    if (change === 'notes') notesName = 'updated.txt'
+    else videoDigest = '1'.repeat(64)
+    events!.send(JSON.stringify({ type: 'library_changed', kinds: ['observation'] }))
+  }
+  return { audioResponse, audioRequested, releaseAudio, refreshLibrary,
+    recheckAccess: () => events!.send(JSON.stringify({ type: 'mounts_changed' })) }
+}
+
+async function openResizedPreview(page: Page, browserName: string, testInfo: TestInfo) {
+  const assets = await mockPreviewAssets(page, browserName)
   await page.goto('/?dinksterTheme=dark')
   await waitForWorkspaceReady(page, 0)
   await page.getByTestId('assets-toggle').click()
@@ -174,16 +186,57 @@ async function openResizedPreview(page: Page, browserName: string, testInfo: Tes
   const chosenHeight = initialHeight + 177
   const expectHeight = () => expect.poll(async () => (await area.boundingBox())!.height).toBe(chosenHeight)
   await expectHeight()
-  const refreshLibrary = async (change: 'notes' | 'video') => {
-    await expect.poll(() => events !== undefined).toBe(true)
-    if (change === 'notes') notesName = 'updated.txt'
-    else videoDigest = '1'.repeat(64)
-    events!.send(JSON.stringify({ type: 'library_changed', kinds: ['observation'] }))
-  }
-  return { panel, summary, area, splitter, chosenHeight, expectHeight, checkMediaBounds,
-    audioResponse, audioRequested, releaseAudio, refreshLibrary,
-    recheckAccess: () => events!.send(JSON.stringify({ type: 'mounts_changed' })) }
+  return { panel, summary, area, splitter, chosenHeight, expectHeight, checkMediaBounds, ...assets }
 }
+
+test('A viewer split takes body drops, survives reload and stays closed on the next blank workflow', async ({ page, browserName }) => {
+  await mockPreviewAssets(page, browserName)
+  await page.route('/api/library?*', route => route.fulfill({ json: { records: [] } }))
+  await page.route('/api/assets/access', route => route.fulfill({ json: {
+    assets: (route.request().postDataJSON().digests as string[]).map(digest => ({ digest, status: 'available' })),
+  } }))
+  await page.goto('/')
+  await waitForWorkspaceReady(page, 0)
+  await page.getByTestId('assets-toggle').click()
+  const asset = (name: string) => page.getByTestId('assets-overlay').getByRole('option', { name, exact: true })
+  const groups = page.getByTestId('editor-group')
+  const left = groups.first()
+  const right = groups.nth(1)
+  await asset('landscape.png').dragTo(left.locator('.tab-strip'))
+  const stage = left.getByRole('tabpanel')
+  const box = (await stage.boundingBox())!
+  await left.getByRole('tab', { name: 'landscape.png' }).dragTo(stage, {
+    targetPosition: { x: box.width - 12, y: box.height / 2 },
+  })
+  await expect(right.locator('.viewer-name')).toHaveText('landscape.png')
+  await left.getByRole('tab').click()
+  await asset('portrait.png').dragTo(right.locator('.viewer-stage'))
+  await expect(right.locator('.viewer-name')).toHaveText('portrait.png')
+  await expect(right).toHaveAttribute('data-focused', 'true')
+
+  await page.reload()
+  await expect(right.locator('.tab-select')).toHaveText(['landscape.png', 'portrait.png'])
+  await expect(right.locator('.viewer-name')).toHaveText('portrait.png')
+  await expect(left).toHaveAttribute('data-focused', 'true')
+  await right.getByRole('tab', { name: 'portrait.png' }).click({ button: 'middle' })
+  await right.getByRole('tab', { name: 'landscape.png' }).click({ button: 'middle' })
+  await expect(groups).toHaveCount(1)
+  await left.getByTestId('new-tab').click()
+  await page.getByRole('menuitem', { name: 'Blank workflow', exact: true }).click()
+  await expect(left.locator('.tab-select')).toHaveText(['Untitled', 'Untitled 2'])
+  await expect(groups).toHaveCount(1)
+
+  await left.getByRole('tab', { name: 'Untitled 2' }).click({ button: 'right' })
+  await page.locator('[data-item-id="workflow.splitRight"]').click()
+  await expect(groups).toHaveCount(2)
+  if (!await page.getByTestId('assets-overlay').isVisible()) await page.getByTestId('assets-toggle').click()
+  await asset('landscape.png').dragTo(left.locator('.tab-strip'))
+  await expect(left.locator('.viewer-name')).toHaveText('landscape.png')
+  await page.reload()
+  await expect(left.locator('.tab-select')).toHaveText(['Untitled', 'landscape.png'])
+  await expect(left.locator('.viewer-name')).toHaveText('landscape.png')
+  await expect(right.locator('.tab-select')).toHaveText(['Untitled 2'])
+})
 
 test('Asset menus and strip drops open the targeted original and reuse its viewer tab', async ({ page, browserName }, testInfo) => {
   const { panel, summary } = await openResizedPreview(page, browserName, testInfo)
@@ -198,16 +251,16 @@ test('Asset menus and strip drops open the targeted original and reuse its viewe
   const modal = page.getByTestId('output-viewer')
   const strip = page.locator('.editor-group > .tab-strip').first()
   await image.click({ button: 'right' })
-  await expect(item('Open')).toBeVisible()
-  await summary.locator('h3').click()
-  await expect(item('Open')).toHaveCount(0)
+  await expect(item('Open in viewer')).toBeVisible()
+  await strip.click()
+  await expect(item('Open in viewer')).toHaveCount(0)
   await image.click({ button: 'right' })
-  await expect(item('Open')).toBeVisible()
+  await expect(item('Open in viewer')).toBeVisible()
   await page.screenshot({ path: testInfo.outputPath('grid-menu.png') })
-  await item('Open').click()
+  await item('Open in viewer').click()
   await expect(modal.locator('.viewer-name')).toHaveText('landscape.png')
   await modal.getByRole('button', { name: 'More', exact: true }).click()
-  await page.getByRole('menuitem', { name: 'Open as tab' }).click()
+  await page.getByRole('menuitem', { name: 'Open in Dinkster tab' }).click()
   await expect(modal).toHaveCount(0)
   await expect(strip.getByRole('tab', { name: /landscape.png/ })).toHaveCount(1)
   await panel.getByRole('radio', { name: 'List', exact: true }).press('Space')
@@ -232,7 +285,7 @@ test('Asset menus and strip drops open the targeted original and reuse its viewe
   await expect(page.locator('.viewer-name')).toHaveText('landscape.png')
   await expect(strip.getByRole('tab', { name: /landscape.png/ })).toHaveCount(1)
   await video.click({ button: 'right' })
-  await item('Open as tab').click()
+  await item('Open in Dinkster tab').click()
   await expect(strip.getByRole('tab', { name: /motion.mp4/ })).toHaveCount(1)
   await expect(page.locator('.viewer-name')).toHaveText('motion.mp4')
   await expect(summary).toContainText('motion.mp4')
@@ -251,7 +304,7 @@ test('GIFs play bounded motion only on demand and report the original resolution
   expect(reads.every(path => /\/(thumbnail|metadata|locations)$/.test(path)), reads.join(",")).toBe(true)
   await info.click()
   const popup = summary.getByRole('dialog', { name: 'Info' })
-  await expect(popup).toContainText('480 x 270')
+  await expect(popup).toContainText('480\u00d7270')
   await expect(popup).toContainText('41 KB')
   await page.screenshot({ path: testInfo.outputPath('gif-info.png') })
   await page.keyboard.press('Escape')
@@ -278,19 +331,19 @@ test('GIFs play bounded motion only on demand and report the original resolution
   await page.screenshot({ path: testInfo.outputPath('gif-playing.png') })
   await more.click()
   await page.screenshot({ path: testInfo.outputPath('gif-more.png') })
-  await page.getByRole('menuitem', { name: 'Open', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Open in viewer', exact: true }).click()
   const viewer = page.getByTestId('output-viewer')
   await expect(viewer.getByRole('button', { name: 'Play video' })).toBeVisible()
-  await viewer.getByRole('button', { name: 'Details', exact: true }).click()
-  await expect(viewer.locator('.viewer-details')).toContainText('480 x 270')
+  await viewer.getByRole('button', { name: 'Info', exact: true }).click()
+  await expect(viewer.locator('.asset-rail-details')).toContainText('480\u00d7270')
   await page.screenshot({ path: testInfo.outputPath('gif-viewer.png') })
   await viewer.getByRole('button', { name: 'More', exact: true }).click()
-  await page.getByRole('menuitem', { name: 'Open as tab' }).click()
+  await page.getByRole('menuitem', { name: 'Open in Dinkster tab' }).click()
   await expect(page.locator('.viewer-name')).toHaveText('moving.gif')
   await panel.getByRole('option', { name: 'still.gif' }).click()
   await expect(summary.locator('canvas')).toBeVisible()
   await expect(summary.locator('video, .video-preview-controls')).toHaveCount(0)
-  await expect(summary.locator('.asset-selection-quiet-facts')).toContainText('480 x 270')
+  await expect(summary.locator('.asset-selection-quiet-facts')).toContainText('480\u00d7270')
   const checkStill = async (selector: string, capture: string) => {
     const well = page.locator(selector)
     const still = well.locator('canvas')
@@ -305,10 +358,10 @@ test('GIFs play bounded motion only on demand and report the original resolution
   }
   await checkStill('.asset-selection-media .asset-video-preview', 'sidebar')
   await more.click()
-  await page.getByRole('menuitem', { name: 'Open', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Open in viewer', exact: true }).click()
   await checkStill('[data-testid="output-viewer"] .viewer-stage', 'modal')
   await viewer.getByRole('button', { name: 'More', exact: true }).click()
-  await page.getByRole('menuitem', { name: 'Open as tab' }).click()
+  await page.getByRole('menuitem', { name: 'Open in Dinkster tab' }).click()
   await expect(page.locator('.viewer-name')).toHaveText('still.gif')
   await checkStill('.viewer-stage', 'tab')
   expect(reads.filter(path => !/\/(thumbnail|metadata|video|locations)$/.test(path))).toEqual([])
@@ -325,7 +378,7 @@ test('Open video keeps playback controls inside the enlarged viewport at app zoo
     if (zoom === 2) await page.screenshot({ path: testInfo.outputPath('info-zoom.png') })
     await page.keyboard.press('Escape')
     await summary.getByRole('button', { name: 'More', exact: true }).click()
-    await page.getByRole('menuitem', { name: 'Open', exact: true }).click()
+    await page.getByRole('menuitem', { name: 'Open in viewer', exact: true }).click()
     await page.setViewportSize({ width, height })
     await expect(viewer.getByRole('slider', { name: 'Video position', exact: true })).toBeVisible()
     await viewer.locator('.video-preview-picture').hover()
@@ -394,7 +447,7 @@ test('asset viewing keeps explicit audio choices across items and reopened surfa
   await page.screenshot({ path: testInfo.outputPath('session-audio-sidebar-dark.png') })
   await summary.locator('h3').click()
   await summary.getByRole('button', { name: 'More', exact: true }).click()
-  await page.getByRole('menuitem', { name: 'Open', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Open in viewer', exact: true }).click()
   const modal = page.getByTestId('output-viewer')
   await play(modal)
   await audioState(modal, true)
@@ -409,11 +462,11 @@ test('asset viewing keeps explicit audio choices across items and reopened surfa
   await play(summary)
   await audioState(summary, true)
   await summary.getByRole('button', { name: 'More', exact: true }).click()
-  await page.getByRole('menuitem', { name: 'Open', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Open in viewer', exact: true }).click()
   await play(modal)
   await audioState(modal, false)
   await modal.getByRole('button', { name: 'More', exact: true }).click()
-  await page.getByRole('menuitem', { name: 'Open as tab' }).click()
+  await page.getByRole('menuitem', { name: 'Open in Dinkster tab' }).click()
   const tab = page.getByTestId('viewer')
   await expect(tab).toBeVisible()
   await audioState(tab, false)
@@ -499,17 +552,17 @@ test('Assets video heading actions use the selected original, including after a 
       await position.focus()
       await page.keyboard.press('Home')
       await page.keyboard.press('ArrowRight')
-      await expect(summary).toContainText('frame 7 of 12')
+      await expect(summary).toContainText('Frame 7 / 12')
     }
     const expected = await original(file)
     const downloading = page.waitForEvent('download')
     await actions.getByRole('button', { name: 'More' }).click()
-    await page.getByRole('menuitem', { name: 'Download', exact: true }).click()
+    await page.getByRole('menuitem', { name: 'Download video', exact: true }).click()
     const download = await downloading
     expect(download.suggestedFilename()).toBe(name)
     expect(await readFile((await download.path())!)).toEqual(expected)
     await actions.getByRole('button', { name: 'More' }).click()
-    await page.getByRole('menuitem', { name: 'Open', exact: true }).click()
+    await page.getByRole('menuitem', { name: 'Open in viewer', exact: true }).click()
     await expect(viewer).toBeVisible()
     await expect(viewer.locator('.viewer-name')).toHaveText(name)
     await expect.poll(() => viewer.locator('video').evaluate((video: HTMLVideoElement) => video.readyState >= 1)).toBe(true)
@@ -556,7 +609,7 @@ test('Assets video heading actions use the selected original, including after a 
   const downloads: string[] = []
   page.on('download', download => downloads.push(download.suggestedFilename()))
   await actions.getByRole('button', { name: 'More' }).click()
-  await page.getByRole('menuitem', { name: 'Download', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Download video', exact: true }).click()
   await requested
   const canceled = page.waitForEvent('requestfailed', request => /1{64}$/.test(request.url()))
   await panel.getByRole('option', { name: 'landscape.png', exact: true }).click()
@@ -567,7 +620,7 @@ test('Assets video heading actions use the selected original, including after a 
   expect(downloads).toEqual([])
   await panel.getByRole('option', { name: 'portrait.webm', exact: true }).click()
   await actions.getByRole('button', { name: 'More' }).click()
-  await page.getByRole('menuitem', { name: 'Open', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Open in viewer', exact: true }).click()
   await expect(viewer).toBeVisible()
   await page.route('**/api/assets/access', route => route.fulfill({ json: {
     assets: (route.request().postDataJSON().digests as string[]).map(digest => ({ digest, status: 'denied' })),
@@ -596,11 +649,11 @@ test('Assets preview shows only shared original dimensions before Play without w
   await expect(summary.locator('video')).toHaveCount(0)
   await expect(summary.locator('.asset-selection-quiet-facts')).toHaveText('41 KB')
   release()
-  await expect(summary.locator('.asset-selection-quiet-facts')).toHaveText('1,920 x 1,080, 41 KB')
+  await expect(summary.locator('.asset-selection-quiet-facts')).toHaveText('1920\u00d71080, 41 KB')
   await summary.locator('.video-preview-picture').hover()
   await summary.getByRole('button', { name: 'Play video', exact: true }).click()
   await expect.poll(() => summary.locator('video').evaluate((video: HTMLVideoElement) => video.videoWidth)).toBe(96)
-  await expect(summary.locator('.asset-selection-quiet-facts')).toHaveText('1,920 x 1,080, 41 KB')
+  await expect(summary.locator('.asset-selection-quiet-facts')).toHaveText('1920\u00d71080, 41 KB')
   // Missing original height must never use the portrait poster or decoded video dimensions.
   await page.route(/\/api\/assets\/.*\/metadata/, route => route.fulfill({ json: {
     digest: `blake3:${'0'.repeat(64)}`, metadata: { previewOnly: true, facts: { width: 1444 } },
@@ -637,7 +690,7 @@ test('Assets preview keeps its resized height across media, pending requests and
   await page.keyboard.press('Home')
   await page.keyboard.press('ArrowRight')
   await expect(position).toHaveAttribute('aria-valuenow', '0.25')
-  await expect(summary).toContainText('frame 7 of 12')
+  await expect(summary).toContainText('Frame 7 / 12')
   await expect(summary.locator('video')).toHaveJSProperty('currentTime', 0.25)
   await expect(summary.locator('video')).toHaveJSProperty('paused', true)
   await summary.getByRole('button', { name: 'Play video', exact: true }).click()
