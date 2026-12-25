@@ -117,7 +117,7 @@
 .sidebar-account:empty { display: none; }
 /* The Dinkster menu's account rows, shown while the left bar is hidden. */
 .menu-item.disabled[data-item-id='account.identity'] { color: var(--dinkster-text-primary); }
-.menu-item[data-item-id='account.signOut'] { color: var(--dinkster-danger-foreground); }
+.menu-item[data-item-id='account.signOut'], .menu-item[data-role='remove'] { color: var(--dinkster-danger-foreground); }
 
 .view-toggle-cluster { display: inline-flex; align-items: center; margin-right: var(--dinkster-space-4); }
 .view-toggle-button {

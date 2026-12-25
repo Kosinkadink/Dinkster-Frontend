@@ -436,6 +436,7 @@ export function ProductCascadingMenu(props: {
                         data-disabled={entry().item.disabled === true ? '' : undefined}
                         data-testid="context-menu-item"
                         data-item-id={entry().item.id}
+                        data-role={entry().item.intent}
                         id={`context-menu-item-${depth}-${index}`}
                         role="menuitem"
                         aria-disabled={entry().item.disabled === true}

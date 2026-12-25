@@ -1,4 +1,4 @@
-import { createContext, createSignal, onCleanup, Show, useContext } from 'solid-js'
+import { createContext, createMemo, createSignal, onCleanup, Show, useContext } from 'solid-js'
 import { Portal } from 'solid-js/web'
 import Ellipsis from 'lucide-solid/icons/ellipsis'
 import type { NodePreview } from '@dinkster/canvas'
@@ -21,7 +21,7 @@ export interface Target {
   inAssets?: boolean
   open?: (() => void) | undefined
   tab?: (() => void) | undefined
-  destructive?: readonly ProductMenuItem[] | undefined
+  management?: (() => () => readonly ProductMenuItem[]) | undefined
   current?: () => boolean
   frame?: {
     pixels: CanvasImageSource; width: number; height: number
@@ -71,7 +71,7 @@ export function createPreviewMenu(showAsset?: ShowAsset, selection?: () => Targe
   const trigger = (event: MouseEvent | KeyboardEvent, focus = event.currentTarget as HTMLElement, item?: Target) => {
     event.preventDefault()
     event.stopPropagation()
-    if (event.type === 'click' && target()?.focus === focus) { close(); return }
+    if (event.type === 'click' && target()?.focus === focus) { close(); focus.focus({ preventScroll: true }); return }
     const bounds = focus.getBoundingClientRect()
     const pointer = event instanceof MouseEvent && event.type === 'contextmenu'
     const selected = item ?? { ...player?.(), ...selection?.() }
@@ -80,6 +80,10 @@ export function createPreviewMenu(showAsset?: ShowAsset, selection?: () => Targe
   }
   const More = () => <ProductIconButton icon={Ellipsis} label={message('assets.more')}
     aria-haspopup="menu" aria-expanded={!!target()}
+    onPointerDown={event => {
+      // Keep focusout from dismissing the menu before the same click toggles it.
+      if (event.button === 0 && target()?.focus === event.currentTarget) event.preventDefault()
+    }}
     onClick={event => trigger(event)} onKeyDown={event => { if (menuKey(event)) trigger(event) }} />
   const menu = () => <>
     <failure.Notice />
@@ -117,10 +121,10 @@ export function createPreviewMenu(showAsset?: ShowAsset, selection?: () => Targe
       const entries: { item: MenuItem; sep: boolean }[] = []
       const actions = new Map<string, () => unknown>()
       const action = (id: string, label: string, disabled = false): MenuActionItem => ({ id, label, disabled, action: { kind: 'host', action: id } })
-      const add = (id: string, label: string, invoke: (() => unknown) | undefined, sep = false, disabled = false, disabledReason?: string) => {
+      const add = (id: string, label: string, invoke: (() => unknown) | undefined, sep = false, disabled = false) => {
         if (!invoke) return
         actions.set(id, invoke)
-        entries.push({ item: { ...action(id, label, disabled), ...(disabledReason && { disabledReason }) }, sep: sep && entries.length > 0 })
+        entries.push({ item: action(id, label, disabled), sep: sep && entries.length > 0 })
       }
       add('viewer', message('media.viewer'), item.open)
       add('tab', message('media.tab'), item.tab)
@@ -155,11 +159,17 @@ export function createPreviewMenu(showAsset?: ShowAsset, selection?: () => Targe
       }
       const reveal = showAsset ?? library?.showAsset
       if (file?.digest && reveal && !item.inAssets) add('assets', message(file.previewOnly ? 'media.original' : 'preview.showAssets'), () => reveal(file.digest!, file.name), true)
-      item.destructive?.forEach((row, index) => add(`manage${index}`, row.label, row.onSelect, index === 0, row.disabled, row.disabledReason))
+      const management = item.management?.()
+      const rows = createMemo(() => [...entries, ...(management?.() ?? []).map((row, index) => ({
+        sep: index === 0 && entries.length > 0,
+        item: { ...action(`manage${index}`, row.label, row.disabled),
+          ...(row.intent === 'remove' && { intent: 'remove' as const }),
+          ...(row.disabledReason && { disabledReason: row.disabledReason }) },
+      }))])
       const invoke = async (id: string) => {
         if (signal.aborted || item.current?.() === false) return
         try {
-          const run = actions.get(id)
+          const run = id.startsWith('manage') ? management?.()[Number(id.slice(6))]?.onSelect : actions.get(id)
           if (run) await run()
           else item.change?.(Number(id))
         } catch {
@@ -167,7 +177,7 @@ export function createPreviewMenu(showAsset?: ShowAsset, selection?: () => Targe
         }
       }
       const mount = document.fullscreenElement ?? item.focus.closest('dialog, [data-tooltip-root]') ?? document.body
-      return <Portal mount={mount}><ProductCascadingMenu anchor={item} entries={entries}
+      return <Portal mount={mount}><ProductCascadingMenu anchor={item} entries={rows()}
         onClose={reason => { close(); if (reason === 'escape') item.focus.focus({ preventScroll: true }) }}
         onInvoke={({ id }) => { close(); item.focus.focus({ preventScroll: true }); void invoke(id) }} /></Portal>
     }}</Show>
