@@ -1027,8 +1027,7 @@ describe('buildPreviewRows', () => {
       const store = new DocumentStore(source, coreCommandRegistry())
       const selected = (document = store.doc) => buildPreviewRows(document, resolveAssets, rendererFor)
         .map((row) => row.kind === 'candidate' ? row.selectedAsset : undefined)
-      const expected = (digit: string) => ({ digest: asset(digit).digest, name: `${digit}.png`, count: 1,
-        mediaType: 'image/png', mediaKind: 'image' })
+      const expected = (digit: string) => ({ ...asset(digit), count: 1, mediaKind: 'image' })
       expect(selected(), `boundary/asset-field/app-view depth ${depth}`).toEqual([expected('1'), expected('2')])
       const result = store.dispatch({ command: 'node.setValue', params: { graphId: 'root', nodeId: 'first', inputId: key, value: asset('3') } })
       expect(result.ok, JSON.stringify(result.diagnostics)).toBe(true)

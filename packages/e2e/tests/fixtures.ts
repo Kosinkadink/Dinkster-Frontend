@@ -163,6 +163,13 @@ export async function expectRunFailure(row: Locator, detail: string): Promise<vo
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toContain(detail)
 }
 
+export async function openFileDetails(selection: Locator): Promise<Locator> {
+  await selection.getByRole('button', { name: 'Info', exact: true }).click()
+  const info = selection.getByRole('dialog', { name: 'Info', exact: true })
+  await info.getByText('File details', { exact: true }).click()
+  return info
+}
+
 /** Opens a finished run's Details menu action or a pending run's Details fold. */
 export async function executionDetails(row: Locator): Promise<Locator> {
   const chosen = row.getByTestId('chosen-run')

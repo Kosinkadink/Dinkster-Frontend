@@ -22,12 +22,15 @@ function previewFixture() {
 }
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); initializeProjectScope('default') })
 
-it.each(['accepted', 'revoked', 'aborted'] as const)(
-  'loads image thumbnails from their backend URL and discards stale results: %s', async (scenario) => {
+it.each([
+  ['accepted', 'image/png'], ['revoked', 'image/png'], ['aborted', 'image/png'],
+  ['accepted', 'image/gif'], ['revoked', 'image/gif'], ['aborted', 'image/gif'],
+] as const)(
+  'loads bounded image pictures and discards stale results: %s %s', async (scenario, mime) => {
     const digest = `blake3:${'b'.repeat(64)}`
     let admit!: () => void
     const admission = new Promise<void>((resolve) => { admit = resolve })
-    const fetch = vi.fn(async () => {
+    const fetch = vi.fn(async (_input: RequestInfo | URL) => {
       await admission
       return new Response(new Uint8Array([17, 31, 7]), { headers: { 'Content-Type': 'image/png' } })
     })
@@ -36,8 +39,9 @@ it.each(['accepted', 'revoked', 'aborted'] as const)(
     const revokeUrl = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined)
     const abort = new AbortController()
     const connection = previewFixture()
-    const pending = renderAssetPicture(assetView(connection, digest)!, 'image/png', abort.signal).then((url) => url, () => 'refused')
+    const pending = renderAssetPicture(assetView(connection, digest)!, mime, abort.signal).then((url) => url, () => 'refused')
     await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1))
+    expect(decodeURIComponent(new URL(String(fetch.mock.calls[0]![0])).pathname)).toBe(`/api/assets/${digest}${mime === 'image/gif' ? '/thumbnail' : ''}`)
     expect(createUrl).not.toHaveBeenCalled()
     if (scenario === 'revoked') connection.assetAuthority.reset()
     if (scenario === 'aborted') abort.abort()

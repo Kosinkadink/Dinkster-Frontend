@@ -1,5 +1,6 @@
-import { mkdirSync, readFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { serveSavedVideo } from './saved-video.js'
 import { expect, nativeTest as test, waitForWorkspaceReady, type Page, type Route } from './fixtures.js'
 
 const proofDir = process.env.DINKSTER_MEDIA_PROOF_DIR ?? '/tmp/dinkster-media-proof'
@@ -52,11 +53,9 @@ async function mockBackend(page: Page): Promise<void> {
     dinkster: { uploadLimits: null, version: '31658bf8-proof', schemaWire: 2 },
     nodes: {},
   } }))
-  await page.route('/api/assets/**', (route) => route.fulfill({
-    status: 200,
-    contentType: new URL(route.request().url()).pathname.endsWith('/thumbnail') ? 'image/png' : 'video/mp4',
-    body: new URL(route.request().url()).pathname.endsWith('/thumbnail') ? png : mp4,
-  }))
+  await page.route('/api/assets/**', (route) => new URL(route.request().url()).pathname.endsWith('/thumbnail')
+    ? route.fulfill({ contentType: 'image/png', body: png })
+    : serveSavedVideo(route, 'video/mp4', mp4))
   await page.route(/\/view(?:\?|$)/, (route) => route.fulfill({
     status: 200,
     contentType: 'image/png',
@@ -65,7 +64,7 @@ async function mockBackend(page: Page): Promise<void> {
   await page.route('**/api/values*', async (route) => serveValue(route))
 }
 
-async function serveValue(route: Route, sound?: { waveform?: Buffer; failure?: boolean; batch?: boolean }): Promise<void> {
+async function serveValue(route: Route, sound?: { waveform?: Buffer; failure?: boolean; batch?: boolean; poster?: boolean }): Promise<void> {
   const url = new URL(route.request().url())
   const output = url.searchParams.get('outputId') ?? ''
   if (output === 'failed') {
@@ -80,10 +79,11 @@ async function serveValue(route: Route, sound?: { waveform?: Buffer; failure?: b
   const rendition = url.searchParams.get('rendition')
   if (rendition !== null) {
     const waveform = output === 'audio' && rendition === 'waveform'
-    const body = waveform ? sound?.waveform ?? png : output === 'image' ? png : output === 'webm' ? webm : output === 'audio' ? sound?.failure ? Buffer.from('unplayable sound') : audio : mp4
+    const poster = sound?.poster && rendition === 'poster'
+    const body = poster ? png : waveform ? sound?.waveform ?? png : output === 'image' ? png : output === 'webm' ? webm : output === 'audio' ? sound?.failure ? Buffer.from('unplayable sound') : audio : mp4
     await route.fulfill({
       status: 200,
-      contentType: waveform ? 'image/png' : spec.mime,
+      contentType: poster || waveform ? 'image/png' : spec.mime,
       headers: {
         'X-Dinkster-Fingerprint': `proof-${output}`,
         'X-Dinkster-Rendition': rendition,
@@ -113,7 +113,8 @@ async function serveValue(route: Route, sound?: { waveform?: Buffer; failure?: b
             parameters: sound?.batch ? ['window', 'batch'] : ['window'], defaults: sound?.batch ? { batch: '0' } : {},
             limits: { durationSeconds: 3, sampleValues: 24_000 },
           }]
-        : [{ kind: spec.rendition, mime: spec.mime, default: true }],
+        : [{ kind: spec.rendition, mime: spec.mime, default: true },
+          ...(sound?.poster && spec.kind === 'video' ? [{ kind: 'poster', mime: 'image/png' }] : [])],
   } })
 }
 
@@ -239,6 +240,135 @@ async function installMediaProof(page: Page): Promise<void> {
   await expect(page.locator('.node-media-overlay[data-media-kind="audio"]')).toHaveCount(1)
 }
 
+test('minimized previews keep the existing media controls after opening and reopening', async ({ page }, info) => {
+  const requests: string[] = []
+  await page.route('**/api/values*', (route) => serveValue(route, { poster: true }))
+  await page.route('**/api/assets/**', (route) => {
+    const url = new URL(route.request().url())
+    const digest = decodeURIComponent(url.pathname.split('/')[3]!)
+    if (url.pathname.endsWith('/availability')) return route.fulfill({ json: { assets: url.searchParams.getAll('digest').map((digest) => ({ digest, status: 'available' })) } })
+    if (url.pathname.endsWith('/metadata')) return route.fulfill({ json: { digest, metadata: { facts: { width: 96, height: 64, fps: 24, duration: 0.5 } } } })
+    const frame = url.searchParams.get('frame')
+    const time = frame?.endsWith('s') ? Number(frame.slice(0, -1)) : Number(frame) / 24
+    const picture = frame !== null || url.pathname.endsWith('/thumbnail')
+    return route.fulfill({ contentType: picture ? 'image/png' : 'video/mp4', body: picture ? png : mp4,
+      headers: frame === null ? {} : { 'X-Dinkster-Frame-Index': String(Math.round(time * 24)), 'X-Dinkster-Frame-Time': String(time) },
+    })
+  })
+  page.on('request', (request) => {
+    const url = new URL(request.url())
+    if (url.pathname === '/api/values' && ['preview', 'poster', 'window'].includes(url.searchParams.get('rendition') ?? '') ||
+        /^\/api\/assets\/[^/]+$/.test(url.pathname)) requests.push(url.href)
+  })
+  await page.evaluate(() => window.__dinksterTest!.app.settings.set('execution.videoAutoplay', false))
+  await installMediaProof(page)
+  for (const id of ['mp4', 'webm', 'audio', 'saved', 'list', 'input']) {
+    if (id === 'input') {
+      const digest = `blake3:${'c'.repeat(64)}`
+      await page.evaluate(async ({ digest, size }) => {
+        const app = window.__dinksterTest!.app
+        app.registerSchemas([{
+          type: 'ChosenVideo', displayName: 'Load video', category: 'proof', source: 'v3', isOutputNode: false,
+          body: [
+            { kind: 'input', id: 'file', type: { kind: 'concrete', name: 'ASSET' }, optional: false,
+              widget: { widgetType: 'ASSET', options: { accept: ['video/*'] } } },
+            { kind: 'output', id: 'video', type: { kind: 'concrete', name: 'VIDEO' }, preview: true,
+              represents: { input: 'file', rendition: 'video' } },
+          ],
+        }])
+        await app.openDocument({
+          format: 'dinkster-workflow', formatVersion: 1, lineage: 'minimized-file-video', root: 'g0',
+          graphs: { g0: { id: 'g0', name: 'root', nodes: { input: { id: 'input', type: 'ChosenVideo', values: {
+            file: { digest, name: 'chosen.mp4', size, mediaType: 'video/mp4', virtualPath: 'chosen.mp4' },
+          } } }, links: {}, nets: {}, reroutes: {}, nextOrdinal: 2 } },
+          view: { graphs: { g0: { nodes: { input: { position: { x: 80, y: 80 }, size: { width: 360, height: 320 } } } } } },
+        }, 'Chosen video')
+        window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
+      }, { digest, size: mp4.length })
+      await expect(page.locator('.node-media-overlay[data-node-id="input"]')).toBeVisible()
+    }
+    const kind = id === 'audio' ? 'audio' : 'video'
+    const overlay = page.locator(`.node-media-overlay[data-node-id="${id}"]`)
+    const media = overlay.locator(kind)
+    const play = overlay.getByRole('button', { name: `Play ${kind}`, exact: true })
+    const pause = overlay.getByRole('button', { name: `Pause ${kind}`, exact: true })
+    const seek = overlay.getByRole('slider', { name: `${kind === 'audio' ? 'Audio' : 'Video'} position`, exact: true })
+    await page.evaluate((id) => {
+      const renderer = window.__dinksterTest!.renderer!
+      const node = renderer.getScene().nodes.find((node) => node.id === id)!
+      renderer.setViewport({ x: 200 - node.x, y: 100 - node.y, scale: 1 })
+    }, id)
+    const transport = async () => {
+      if (kind === 'video') await overlay.locator('.video-preview-picture').hover()
+      const firstRequest = requests.length
+      await play.click()
+      await expect.poll(() => media.evaluate((node: HTMLMediaElement) => !node.paused && node.currentTime > 0)).toBe(true)
+      await pause.click()
+      await expect(media).toHaveJSProperty('paused', true)
+      await seek.focus()
+      await seek.press('Home')
+      await seek.press('PageUp')
+      await seek.press('PageUp')
+      if (kind === 'audio') await expect.poll(async () => Number(await seek.getAttribute('aria-valuenow'))).toBeCloseTo(0.2, 2)
+      else await expect.poll(() => media.evaluate((node: HTMLMediaElement) => node.currentTime)).toBeCloseTo(0.2, 2)
+      await expect(overlay.getByText('Loading video...', { exact: true })).toHaveCount(0)
+      const requested = requests.slice(firstRequest)
+      expect(new Set(requested).size).toBe(requested.length)
+    }
+    await transport()
+    const ordinaryHeight = (await overlay.boundingBox())!.height
+    await page.screenshot({ path: info.outputPath(`${id}-ordinary.png`) })
+    await page.evaluate((id) => window.__dinksterTest!.app.activeTab()!.store.dispatch({
+      command: 'view.setNodeCollapsed', params: { graphId: 'g0', nodeIds: [id], collapsed: true },
+    }), id)
+    await expect(overlay).toHaveCount(0)
+    for (const state of ['opened', 'reopened']) {
+      const caption = await page.evaluate((id) => {
+        const renderer = window.__dinksterTest!.renderer!
+        const node = renderer.getScene().nodes.find((node) => node.id === id)!
+        const preview = node.layout.preview!
+        const viewport = renderer.getViewport()
+        const canvas = document.querySelector('[data-testid="graph-canvas"]')!.getBoundingClientRect()
+        return { x: canvas.x + viewport.x + (node.x + preview.x + 10) * viewport.scale,
+          y: canvas.y + viewport.y + (node.y + preview.y + 11) * viewport.scale }
+      }, id)
+      await page.mouse.click(caption.x, caption.y)
+      await expect.poll(() => page.evaluate((id) => {
+        const renderer = window.__dinksterTest!.renderer!
+        const node = renderer.getScene().nodes.find((node) => node.id === id)!
+        return node.minimizedPreviewOpen === true && renderer.nodeForPaint(node).layout.height === node.layout.height
+      }, id)).toBe(true)
+      await expect(play).toBeVisible()
+      await transport()
+      if (kind === 'audio') expect((await overlay.boundingBox())!.height).toBe(ordinaryHeight)
+      await page.screenshot({ path: info.outputPath(`${id}-minimized-${state}.png`) })
+      await page.mouse.click(caption.x, caption.y)
+      await expect(overlay).toHaveCount(0)
+    }
+    await page.evaluate((id) => window.__dinksterTest!.app.activeTab()!.store.dispatch({
+      command: 'view.setNodeCollapsed', params: { graphId: 'g0', nodeIds: [id], collapsed: false },
+    }), id)
+    await expect(play).toBeVisible()
+    for (const folded of [true, false]) {
+      await page.evaluate(({ id, folded }) => window.__dinksterTest!.app.activeTab()!.store.dispatch({
+        command: 'view.setPreviewFolded', params: { graphId: 'g0', nodeId: id, folded },
+      }), { id, folded })
+      if (folded) await expect(overlay).toHaveCount(0)
+      else await expect(play).toBeVisible()
+    }
+  }
+  writeFileSync(info.outputPath('media-requests.json'), JSON.stringify(requests, null, 2))
+  await info.attach('media-requests', { path: info.outputPath('media-requests.json'), contentType: 'application/json' })
+  // Output renditions are shared across mounts. Saved originals and audio
+  // windows are loaded on demand, once per playback/seek action above.
+  const videos = requests.filter((value) => {
+    const url = new URL(value)
+    return url.pathname === '/api/values' && url.searchParams.get('rendition') !== 'window'
+  })
+  expect(videos.length).toBeGreaterThan(0)
+  expect(new Set(videos).size).toBe(videos.length)
+})
+
 test('chosen video has no duplicate picture outside its fitted player at fractional zoom', async ({ page }, testInfo) => {
   // Asymmetric red/green/blue VP8 picture, 1444 x 1580, with no sound.
   const portrait = readFileSync(resolve(fixtureDir, 'portrait.webm'))
@@ -251,7 +381,7 @@ test('chosen video has no duplicate picture outside its fitted player at fractio
       await route.fulfill({ json: { digest, metadata: { facts: { width: 1444, height: 1580, fps: 4 } } } })
     } else if (new URL(route.request().url()).pathname.endsWith('/thumbnail')) {
       await route.fulfill({ contentType: 'image/png', body: png })
-    } else await route.fulfill({ contentType: 'video/webm', body: portrait })
+    } else await serveSavedVideo(route, 'video/webm', portrait)
   })
   await page.evaluate(async ({ digest, size }) => {
     const app = window.__dinksterTest!.app
@@ -274,6 +404,7 @@ test('chosen video has no duplicate picture outside its fitted player at fractio
     } as never, 'Portrait edge proof')
   }, { digest, size: portrait.length })
   const preview = page.locator('.node-media-overlay[data-node-id="webm"]')
+  await preview.locator('.video-preview-picture').hover()
   await preview.getByRole('button', { name: 'Play video', exact: true }).click()
   await expect.poll(() => preview.locator('video').evaluate((video: HTMLVideoElement) => video.videoWidth)).toBe(1444)
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getNodePreviews()['webm']?.image !== undefined)).toBe(true)
@@ -339,6 +470,7 @@ test('chosen video has no duplicate picture outside its fitted player at fractio
   await expect(page.locator('.node-media-overlay')).toHaveCount(24)
   await expect(page.locator('.node-media-overlay[data-node-id="chosen-29"]')).toHaveCount(0)
   for (const overlay of await page.locator('.node-media-overlay').all()) {
+    await overlay.locator('.video-preview-picture').hover()
     await overlay.getByRole('button', { name: 'Play video', exact: true }).click()
     await expect.poll(() => overlay.locator('video').evaluate((video: HTMLVideoElement) =>
       video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA,
@@ -440,7 +572,7 @@ test('refused video renditions show plain wording with or without a poster while
       if (path.endsWith('/thumbnail')) return poster
         ? route.fulfill({ contentType: 'image/png', body: savedPoster })
         : route.fulfill({ status: 404, body: 'No poster' })
-      return route.fulfill({ contentType: 'video/webm', body: bytes })
+      return serveSavedVideo(route, 'video/webm', bytes)
     })
     await page.evaluate(({ digest, name, size }) => {
       const store = window.__dinksterTest!.app.store as unknown as Pick<import('@dinkster/client').ExecutionStore, 'executions' | 'hydrateArtifacts'>
@@ -451,10 +583,13 @@ test('refused video renditions show plain wording with or without a poster while
     }, { digest, name, size: bytes.length })
     const originalViewer = page.getByTestId('output-viewer')
     for (const surface of [preview, originalViewer]) {
-      if (surface === originalViewer) await preview.getByRole('button', { name: 'Open video', exact: true }).click()
-      await expect(surface.locator(`a[download="${name}"]`)).toHaveCount(1)
+      if (surface === originalViewer) {
+        await preview.getByRole('button', { name: 'More', exact: true }).press('Enter')
+        await page.getByRole('menuitem', { name: 'Open in viewer' }).click()
+      }
       await expect(surface.locator(`.video-preview[data-poster="${poster}"]`)).toBeVisible()
       await expect(surface.locator('video')).toHaveCount(0)
+      await surface.locator('.video-preview-picture').hover()
       await surface.getByRole('button', { name: 'Play video', exact: true }).click()
       if (playable) {
         const video = surface.locator('video')
@@ -478,7 +613,8 @@ test('refused video renditions show plain wording with or without a poster while
       }
       await surface.hover()
       const originalDownload = page.waitForEvent('download')
-      await surface.locator(`a[download="${name}"]`).click()
+      await surface.getByRole('button', { name: 'More', exact: true }).click()
+      await page.getByRole('menuitem', { name: 'Download video', exact: true }).click()
       const savedOriginal = await originalDownload
       expect(savedOriginal.suggestedFilename()).toBe(name)
       expect(readFileSync((await savedOriginal.path())!)).toEqual(bytes)
@@ -498,12 +634,14 @@ test('refused video renditions show plain wording with or without a poster while
   await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: -700, y: 0, scale: 1 }))
   const supported = page.locator('.node-media-overlay[data-node-id="webm"]')
   await expect.poll(() => supported.locator('video').evaluate((video: HTMLVideoElement) => video.videoWidth)).toBeGreaterThan(0)
+  await supported.locator('.video-preview-picture').hover()
   await supported.getByRole('button', { name: 'Loop video', exact: true }).click()
   await supported.getByRole('button', { name: 'Play video', exact: true }).click()
   await expect.poll(() => supported.locator('video').evaluate((video: HTMLVideoElement) => video.ended)).toBe(true)
   await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: -700, y: -390, scale: 1 }))
   const list = page.locator('.node-media-overlay[data-node-id="list"]')
   await expect.poll(() => list.locator('video').evaluate((video: HTMLVideoElement) => video.videoWidth)).toBeGreaterThan(0)
+  await list.locator('.video-preview-picture').hover()
   await list.getByRole('button', { name: 'Loop video', exact: true }).click()
   await list.getByRole('button', { name: 'Play video', exact: true }).click()
   await expect.poll(() => list.locator('video').evaluate((video: HTMLVideoElement) => video.ended)).toBe(true)
@@ -528,7 +666,8 @@ test('refused video renditions show plain wording with or without a poster while
   await expect(list.locator('.video-preview-picture img')).toHaveCount(0)
   await expect(list.locator('video')).toHaveCount(0)
   await page.screenshot({ path: testInfo.outputPath('refused-video-list-no-poster-dark.png'), animations: 'disabled' })
-  await list.getByRole('button', { name: 'Open video', exact: true }).click()
+  await list.getByRole('button', { name: 'More', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Open in viewer' }).click()
   const viewer = page.getByRole('dialog')
   await expect(viewer).toBeVisible()
   await expect(viewer).toContainText(notice)
@@ -537,7 +676,8 @@ test('refused video renditions show plain wording with or without a poster while
   await page.screenshot({ path: testInfo.outputPath('refused-video-viewer-dark.png'), animations: 'disabled' })
   await viewer.getByRole('button', { name: 'Close', exact: true }).click()
   await list.hover()
-  await list.getByRole('button', { name: 'Open video', exact: true }).click()
+  await list.getByRole('button', { name: 'More', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Open in viewer' }).click()
   await expect(viewer).toContainText(notice)
   await viewer.getByRole('button', { name: 'Next video', exact: true }).click()
   await expect.poll(() => viewer.locator('video').evaluate((video: HTMLVideoElement) => video.videoWidth)).toBeGreaterThan(0)
@@ -552,10 +692,11 @@ test('refused video renditions show plain wording with or without a poster while
   await expect(emptyMessage).toBeVisible()
   await list.getByRole('button', { name: 'Next video', exact: true }).click()
   await expect.poll(() => list.locator('video').evaluate((video: HTMLVideoElement) => video.videoWidth)).toBeGreaterThan(0)
-  await expect(list.getByTestId('media-heading-facts')).toContainText('96 x 64')
+  await expect(list.getByTestId('media-heading-facts')).toContainText('96\u00d764')
   await expect(emptyMessage).toHaveCount(0)
   await list.hover()
-  await list.getByRole('button', { name: 'Open video', exact: true }).click()
+  await list.getByRole('button', { name: 'More', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Open in viewer' }).click()
   await expect(viewer.getByRole('group', { name: 'Video outputs', exact: true })).toContainText(/3\s*\/\s*3/)
   await expect.poll(() => viewer.locator('video').evaluate((video: HTMLVideoElement) => video.videoWidth)).toBeGreaterThan(0)
   await page.screenshot({ path: testInfo.outputPath('supported-video-viewer-dark.png'), animations: 'disabled' })
@@ -563,7 +704,8 @@ test('refused video renditions show plain wording with or without a poster while
   await expect(viewer).toContainText(notice)
   await viewer.getByRole('button', { name: 'Close', exact: true }).click()
   await list.hover()
-  await list.getByRole('button', { name: 'Open video', exact: true }).click()
+  await list.getByRole('button', { name: 'More', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Open in viewer' }).click()
   await expect(viewer.getByRole('group', { name: 'Video outputs', exact: true })).toContainText(/3\s*\/\s*3/)
   await expect.poll(() => viewer.locator('video').evaluate((video: HTMLVideoElement) => video.videoWidth)).toBeGreaterThan(0)
   await viewer.getByRole('button', { name: 'Close', exact: true }).click()
@@ -623,6 +765,7 @@ test('node playback survives a discarded preview cache when returning from App v
   await page.keyboard.press('Home')
   for (let index = 0; index < 73; index++) await page.keyboard.press('ArrowRight')
   await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.currentTime)).toBeCloseTo(0.73, 2)
+  await preview.locator('.video-preview-picture').hover()
   await preview.getByRole('button', { name: 'Loop video', exact: true }).click()
   await page.evaluate(() => {
     const app = window.__dinksterTest!.app
@@ -718,10 +861,14 @@ test('sound controls fit the node and retain playback, seeking, looping and volu
       await preview.getByRole('button', { name: 'Volume', exact: true }).click()
       // The rail is visible; the upper hit padding is outside the compact preview.
       const volumeBounds = await volume.boundingBox()
+      const gain = await element.evaluate((audio: HTMLAudioElement) => audio.volume)
       await volume.click({ position: { x: 2, y: volumeBounds!.height / 2 } })
-      await expect.poll(() => element.evaluate((audio: HTMLAudioElement) => audio.volume)).toBeLessThan(0.5)
+      await expect(volume).toHaveAttribute('aria-valuenow', '0')
+      await expect(element).toHaveJSProperty('muted', true)
+      await expect(element).toHaveJSProperty('volume', gain)
       await page.screenshot({ path: testInfo.outputPath(`sound-volume-${state}.png`) })
       await volume.focus(); await page.keyboard.press('End'); await page.keyboard.press('ArrowLeft')
+      await expect(element).toHaveJSProperty('muted', false)
       await expect(element).toHaveJSProperty('volume', 0.99)
       await seek.click({ position: { x: 10, y: 8 } })
       await expect.poll(() => seek.getAttribute('aria-valuenow')).not.toBe('0')
@@ -831,9 +978,8 @@ test(`saved files retain original downloads with ${previewAvailable ? 'available
       : preview?.status === 'failed' && preview.statusMessage === 'Preview unavailable'
   }, previewAvailable)).toBe(true)
   expect(originalRequests).toEqual([])
-  const download = page.locator('a[download="original.exr"]')
+  const download = page.getByTestId('node-output-pager').getByRole('button', { name: 'More', exact: true })
   await expect(download).toHaveCount(1)
-  await expect(download).toHaveAttribute('href', new RegExp('a'.repeat(64)))
   const clip = await page.evaluate(() => {
     const renderer = window.__dinksterTest!.renderer!
     const node = renderer.getScene().nodes.find((candidate) => candidate.id === 'saved')!
@@ -860,17 +1006,52 @@ test(`saved files retain original downloads with ${previewAvailable ? 'available
   await page.mouse.move(preview.x + preview.width / 2, preview.y + preview.height / 2)
   const downloaded = page.waitForEvent('download')
   await download.click()
+  await page.getByRole('menuitem', { name: 'Download image' }).click()
   expect((await downloaded).suggestedFilename()).toBe('original.exr')
   expect(originalRequests).toHaveLength(1)
 })
 }
 
+for (const source of ['node', 'Runs']) test(`${source} video keeps playing in its tab after canvas teardown`, async ({ page }, testInfo) => {
+  await page.evaluate(() => window.__dinksterTest!.app.settings.set('execution.videoAutoplay', false))
+  await page.route('**/api/assets/**', route => serveSavedVideo(route, 'video/webm', webm))
+  await installGraph(page)
+  const overlay = page.locator('.node-media-overlay[data-node-id="webm"]')
+  if (source === 'node') {
+    await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: -700, y: 0, scale: 1 }))
+    await overlay.hover()
+    await overlay.getByRole('button', { name: 'More', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Open in viewer' }).click()
+  } else await page.getByTestId('execution-row').first().locator('.output-file-tile').first().click()
+  const modal = page.getByTestId('output-viewer')
+  await expect.poll(() => modal.locator('video').evaluate((v: HTMLVideoElement) => v.readyState)).toBeGreaterThan(1)
+  const original = await modal.locator('video').evaluate((v: HTMLVideoElement) => v.currentSrc)
+  await modal.getByRole('button', { name: 'More', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Open in Dinkster tab' }).click()
+  await expect(modal).toHaveCount(0)
+  await expect(overlay).toHaveCount(0)
+  const player = page.locator('.viewer-stage .video-preview')
+  await expect.poll(() => player.locator('video').evaluateAll(nodes => nodes.some(v => (v as HTMLVideoElement).readyState > 1))).toBe(true)
+  await player.hover()
+  await player.getByRole('button', { name: 'Play video', exact: true }).click()
+  await expect.poll(() => player.locator('video').evaluate((v: HTMLVideoElement) => v.currentTime)).toBeGreaterThan(0.1)
+  await page.screenshot({ path: testInfo.outputPath(`${source}-playing-tab.png`) })
+  const tab = page.getByTestId('tab-bar').locator('.tab.active')
+  await tab.hover()
+  await tab.getByTestId('tab-close').click()
+  await expect(player).toHaveCount(0)
+  if (source === 'node') {
+    expect(original).toMatch(/^blob:/)
+    await expect.poll(() => page.evaluate(url => fetch(url).then(() => true, () => false), original)).toBe(false)
+  }
+})
+
 test('Open on a node video or sound and a Runs press on a saved video or sound open the viewer', async ({ page }, testInfo) => {
   await page.evaluate(() => window.__dinksterTest!.app.settings.set('execution.videoAutoplay', false))
   // Saved files arrive untyped, as the engine serves them.
-  await page.route('**/api/assets/**', (route) => route.fulfill({
-    contentType: 'application/octet-stream', body: route.request().url().includes('c'.repeat(64)) ? audio : webm,
-  }))
+  await page.route('**/api/assets/**', (route) => route.request().url().includes('c'.repeat(64))
+    ? route.fulfill({ contentType: 'application/octet-stream', body: audio })
+    : serveSavedVideo(route, 'application/octet-stream', webm))
   const popups: string[] = []
   page.on('popup', (popup) => popups.push(popup.url()))
   await installGraph(page, false, undefined, true)
@@ -879,9 +1060,14 @@ test('Open on a node video or sound and a Runs press on a saved video or sound o
   const stage = viewer.getByTestId('output-viewer-image')
   for (const kind of ['video', 'audio'] as const) {
     const overlay = page.locator(`.node-media-overlay[data-node-id="${kind === 'video' ? 'webm' : 'audio'}"]`)
+    if (kind === 'video') await expect(overlay.locator('video')).toHaveJSProperty('videoWidth', 320)
     // Open stays keyboard reachable while it is not drawn at rest.
-    await overlay.getByRole('button', { name: kind === 'video' ? 'Open video' : 'Open sound' }).focus()
+    await overlay.getByRole('button', { name: kind === 'video' ? 'More' : 'Open sound' }).focus()
     await page.keyboard.press('Enter')
+    if (kind === 'video') {
+      await expect(page.getByRole('menuitem', { name: 'Open in viewer' })).toBeVisible()
+      await page.keyboard.press('Enter')
+    }
     await expect(stage.locator(kind === 'video' ? 'video' : '.audio-transport')).toBeVisible()
     if (kind === 'video') await expect.poll(() => stage.locator('video').evaluate((video: HTMLVideoElement) => video.readyState)).toBeGreaterThan(1)
     await page.screenshot({ path: testInfo.outputPath(`viewer-node-${kind}.png`), animations: 'disabled' })
@@ -909,11 +1095,13 @@ test('Open on a node video or sound and a Runs press on a saved video or sound o
   await page.evaluate(() => {
     Object.assign(window, { dinksterDesktop: { saveFile: async () => { throw new Error('The download could not be completed.') } } })
   })
-  await viewer.getByRole('link', { name: 'Download', exact: true }).click()
+  const more = viewer.getByRole('button', { name: 'More', exact: true })
+  await more.click()
+  await page.getByRole('menuitem', { name: 'Download video', exact: true }).click()
   const refusal = viewer.getByRole('alert')
   await expect(refusal).toHaveText('The download could not be completed.')
   await expect(refusal).toBeVisible()
-  await viewer.getByRole('link', { name: 'Download', exact: true }).focus()
+  await expect(more).toBeFocused()
   await expect(page.getByRole('tooltip')).toHaveCount(0)
   await refusal.getByRole('button', { name: 'Dismiss refusal message' }).click()
   await expect(refusal).toHaveCount(0)
@@ -933,13 +1121,16 @@ test('saved execution videos play their owning files with shared host controls',
   const savedControls = savedOverlay.getByRole('group', { name: 'Video preview controls' })
   await expect(savedControls.getByRole('button', { name: 'Play video' })).toBeVisible()
   await expect(savedVideo).toHaveCount(0)
+  await savedControls.locator('.video-preview-picture').hover()
   await savedControls.getByRole('button', { name: 'Play video' }).click()
   await expect(savedVideo).toHaveCount(1)
-  await expect(savedVideo).toHaveAttribute('src', /^blob:/)
+  await expect(savedVideo).toHaveAttribute('src', /\/api\/assets\/[^/?#]+(?:[?#]|$)/)
   await expect(savedVideo).toHaveAttribute('preload', 'metadata')
   await expect(savedVideo).toHaveJSProperty('paused', false)
   await savedOverlay.hover()
-  await expect(savedOverlay.locator('.node-output-heading-download')).toHaveAttribute('download', 'saved-result.mp4')
+  await savedOverlay.getByRole('button', { name: 'More', exact: true }).click()
+  await expect(page.getByRole('menuitem', { name: 'Download video' })).toBeVisible()
+  await page.keyboard.press('Escape')
   await expect(savedControls.getByRole('button', { name: 'Next video' })).toHaveCount(0)
   await expect.poll(() => savedVideo.evaluate((node: HTMLVideoElement) => node.duration)).toBeGreaterThan(0)
   await page.getByRole('button', { name: 'Hide minimap' }).click()
@@ -967,7 +1158,9 @@ test('real media, controls, zoom transitions, forwarding, clipping, and cleanup'
   const videos = page.locator('.node-media-overlay[data-media-kind="video"] video')
   const videoControls = page.locator('.node-media-overlay[data-media-kind="video"]').getByRole('group', { name: 'Video preview controls' })
   const audioElement = page.locator('.node-media-overlay[data-media-kind="audio"] audio')
-  await page.locator('.node-media-overlay[data-node-id="saved"]').getByRole('button', { name: 'Play video' }).click()
+  const saved = page.locator('.node-media-overlay[data-node-id="saved"]')
+  await saved.locator('.video-preview-picture').hover()
+  await saved.getByRole('button', { name: 'Play video' }).click()
   await expect(videos).toHaveCount(4)
   await expect(audioElement).toHaveCount(1)
   await expect.poll(() => page.evaluate(() => {
@@ -1065,6 +1258,7 @@ test('real media, controls, zoom transitions, forwarding, clipping, and cleanup'
   await videoControls.first().focus()
   await expect(videoControls.first()).toBeFocused()
   await videos.first().evaluate((video: HTMLVideoElement) => video.pause())
+  await videoControls.first().hover()
   await videoControls.first().getByRole('button', { name: 'Play video', exact: true }).click()
   await expect(videos.first()).toHaveJSProperty('paused', false)
   await page.screenshot({ path: `${proofDir}/02-keyboard-transport.png`, animations: 'disabled' })
@@ -1314,7 +1508,7 @@ test('output pager cap retains focused, selected, and open-viewer roots without 
   await expect(pagerFor(22)).toHaveCount(0)
 
   await retained.getByRole('button', { name: 'Next image for Pager 23' }).press('Enter')
-  await expect(retained.getByRole('button', { name: 'Open image 2 of 3 for Pager 23' })).toBeVisible()
+  await expect(retained.getByLabel('Image 2 of 3 for Pager 23')).toBeVisible()
   expect(await page.evaluate(() =>
     (window as unknown as { retainedOutputPager: Element }).retainedOutputPager ===
       Array.from(document.querySelectorAll('.node-output-pager')).find((element) =>
@@ -1331,7 +1525,8 @@ test('output pager cap retains focused, selected, and open-viewer roots without 
   await expect(retained).toHaveCount(0)
   await expect(pagerFor(22)).toHaveCount(1)
 
-  await pagerFor(29).getByRole('button', { name: 'Open image 1 of 3 for Pager 29' }).press('Enter')
+  await pagerFor(29).getByRole('button', { name: 'More', exact: true }).press('Enter')
+  await page.getByRole('menuitem', { name: 'Open in viewer' }).press('Enter')
   await expect(page.getByTestId('output-viewer')).toBeVisible()
   await page.evaluate(() => window.__dinksterTest!.controller!.setSelection([]))
   await expect(pagerFor(29)).toHaveCount(1)
@@ -1418,6 +1613,7 @@ test('editors and media stay usable until the configured node details cutoff', a
     await seek.press('ArrowRight')
     await expect(seek).not.toHaveAttribute('aria-valuenow', before!)
     const video = page.locator('.node-media-overlay[data-node-id="mp4"]')
+    await video.locator('.video-preview-picture').hover()
     await video.getByRole('button', { name: 'Volume', exact: true }).click()
     await video.getByRole('slider', { name: 'Volume', exact: true }).press('Home')
     await expect(video.locator('video')).toHaveJSProperty('muted', true)

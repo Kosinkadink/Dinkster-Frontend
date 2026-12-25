@@ -710,27 +710,28 @@ it.each([true, false])('adds a model folder from Model management with download 
   await vi.waitFor(() => expect(button('Add a model folder')).toBeDefined())
   expect(root.querySelector('h2')?.textContent).toBe('Model management')
   button('Add a model folder')!.click()
-  expect(root.querySelector('h2')?.textContent).toBe('Add a model folder')
-  expect(root.querySelector('[aria-label="Back to Model management"]')).not.toBeNull()
-  await vi.waitFor(() => expect(root.querySelector('[role="combobox"]')).not.toBeNull())
-  const folderLabel = [...root.querySelectorAll('label')].find((label) => label.textContent === 'Folder')!
-  const folder = root.querySelector<HTMLInputElement>(`#${folderLabel.htmlFor}`)!
+  const editor = root.querySelector('[aria-label="Back to Model management"]')!.closest('.panel-page')!
+  expect(editor.closest('[hidden]')).toBeNull()
+  expect(editor.querySelector('h2')?.textContent).toBe('Add a model folder')
+  await vi.waitFor(() => expect(editor.querySelector('[role="combobox"]')).not.toBeNull())
+  const folderLabel = [...editor.querySelectorAll('label')].find((label) => label.textContent === 'Folder')!
+  const folder = editor.querySelector<HTMLInputElement>(`#${folderLabel.htmlFor}`)!
   folder.value = '/archive/models'; folder.dispatchEvent(new Event('input', { bubbles: true }))
-  const usedBy = root.querySelector<HTMLButtonElement>('[role="combobox"]')!
+  const usedBy = editor.querySelector<HTMLButtonElement>('[role="combobox"]')!
   expect(usedBy.textContent).toContain('Every project')
   usedBy.click()
   const option = [...document.querySelectorAll<HTMLDivElement>('[role="option"]')].find((row) => row.textContent?.includes('Opt in - projects must enable'))!
   option.click()
-  const toggle = root.querySelector<HTMLButtonElement>('[role="switch"]')!
+  const toggle = editor.querySelector<HTMLButtonElement>('[role="switch"]')!
   expect(toggle.getAttribute('aria-checked')).toBe('false')
   if (download) toggle.click()
-  root.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
-  await vi.waitFor(() => expect(root.querySelector('[role="alert"]')?.textContent).toContain('This folder cannot be reached'))
+  editor.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+  await vi.waitFor(() => expect(editor.querySelector('[role="alert"]')?.textContent).toContain('This folder cannot be reached'))
   expect(folder.value).toBe('/archive/models')
   expect(usedBy.textContent).toContain('Opt in - projects must enable')
   expect(toggle.getAttribute('aria-checked')).toBe(String(download))
   refused = false
-  root.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+  editor.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
   await vi.waitFor(() => expect(root.querySelector('[data-model-location="models-2"]')).not.toBeNull())
   expect(root.querySelector('h2')?.textContent).toBe('Model management')
   expect(state.settings.locations).toEqual([existing, { id: 'models-2', path: '/archive/models', mode: download ? 'readwrite' : 'read', visibility: 'opt-in' }])

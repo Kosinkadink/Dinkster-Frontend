@@ -1,3 +1,4 @@
+import { formatMediaDimensions } from './media-dimensions.js'
 import type { WidgetParts } from '@dinkster/core'
 import { assetRenditionUrl, fetchMediaBlob, requestWithDeadline } from '@dinkster/client'
 import { isAssetRefValue, occurrenceWalker, parseTypedLiteralWire, type OccurrencePlace } from '@dinkster/core'
@@ -77,7 +78,7 @@ export async function openVideoFramesPicture(app: AppState, tab: Tab, at: FrameA
     const asset = assetView(backend.connection, chosen.asset.digest)
     if (!asset) return undefined
     signal = AbortSignal.any([signal, asset.signal])
-    await backend.fileFacts.ensure(chosen.asset.digest)
+    await backend.fileFacts.ensure(chosen.asset.digest, 'video')
     if (signal.aborted) return undefined
     const facts = backend.fileFacts.read(chosen.asset.digest)
     if (!facts?.width || !facts.height || !facts.fps) return undefined
@@ -206,7 +207,7 @@ export function VideoFramesSpace(props: {
         { label: message('inNodeFrames.next'), icon: ChevronRight, iconOnly: true, disabled: loading() || !props.picture || typeof props.picture === 'string' || index() >= props.picture.count - 1, onClick: () => setIndex(index() + 1) },
       ]} />
       <CanvasEditorNote>{props.picture && typeof props.picture !== 'string' ? `${index() + 1} / ${props.picture.count}` : '- / -'}</CanvasEditorNote>
-      <CanvasEditorNote>{props.picture && typeof props.picture !== 'string' ? message('assets.selection.dimensions', { width: props.picture.width, height: props.picture.height }) : ''}</CanvasEditorNote>
+      <CanvasEditorNote>{props.picture && typeof props.picture !== 'string' ? formatMediaDimensions(props.picture.width, props.picture.height) : ''}</CanvasEditorNote>
     </CanvasEditorLine></CanvasEditorControls>
   </>
 }

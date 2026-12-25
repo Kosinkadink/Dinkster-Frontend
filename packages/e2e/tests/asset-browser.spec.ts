@@ -1,4 +1,4 @@
-import { expect, selectProductOption, nativeTest as test, waitForWorkspaceReady, type Page, type Request } from './fixtures.js'
+import { expect, openFileDetails, selectProductOption, nativeTest as test, waitForWorkspaceReady, type Page, type Request } from './fixtures.js'
 import { mkdir } from 'node:fs/promises'
 
 interface AssetValue {
@@ -139,7 +139,7 @@ async function openAsset(page: Page, enterFolder = true, nodeId = 'asset'): Prom
   if (await browse.isVisible()) await browse.click()
   await expect(page.getByTestId('collection-panel')).toBeVisible()
   await page.getByTestId('asset-chooser-place').filter({ hasText: /^Inputs$/ }).click()
-  await page.getByRole('button', { name: 'Options', exact: true }).click()
+  await page.getByRole('button', { name: 'Sort and options', exact: true }).click()
   await page.getByRole('menuitemcheckbox', { name: 'Include subfolders', exact: true }).click()
   if (enterFolder) {
     await page.getByRole('button', { name: 'photos', exact: true }).click()
@@ -196,14 +196,19 @@ test.beforeEach(async ({ page }) => {
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.find((item) => item.id === 'asset')?.layout.rows.some((item) => item.kind === 'widget' && item.inputId === 'image'))).toBe(true)
 })
 
-test('lists ready and scanning sources and filters incompatible MIME types', async ({ page }) => {
+test('lists ready and scanning sources and filters incompatible MIME types', async ({ page }, testInfo) => {
   await openAsset(page)
   await expect(page.getByTestId('asset-chooser-place')).toHaveText(['All', 'Inputs', 'shared', 'indexing'])
   await expect(page.getByRole('option', { name: /sunset\.png/ })).toBeVisible()
   await expect(page.getByRole('option', { name: /style\.safetensors/ })).toBeVisible()
   await expect(page.getByRole('option', { name: /readme\.txt/ })).toHaveCount(0)
   await page.getByTestId('asset-chooser-place').filter({ hasText: /^indexing$/ }).click()
-  await page.getByRole('button', { name: 'Options', exact: true }).click()
+  await page.getByRole('button', { name: 'Sort and options', exact: true }).click()
+  await expect(page.getByRole('menu').getByText('Sort by', { exact: true })).toBeVisible()
+  await expect(page.getByRole('menuitemradio', { name: 'Newest first' })).toBeFocused()
+  await page.keyboard.press('ArrowDown')
+  await expect(page.getByRole('menuitemradio', { name: 'Name', exact: true })).toBeFocused()
+  await page.screenshot({ path: testInfo.outputPath('picker-sort.png') })
   await page.getByRole('menuitemcheckbox', { name: 'Include subfolders', exact: true }).click()
   await page.getByRole('button', { name: 'photos', exact: true }).click()
   await expect(page.getByTestId('asset-chooser-folder').filter({ hasText: /^photos$/ })).toBeVisible()
@@ -341,8 +346,10 @@ test('native picker references stage exact identity and never copy on errors or 
   for (const mode of ['not-resolvable', 'not-native-file', 'unsupported-backend']) {
     await page.evaluate((mode) => { (window as unknown as { nativePickerMode: string }).nativePickerMode = mode }, mode)
     await editor.locator('input[type=file]').setInputFiles({ name: 'selected.png', mimeType: 'image/png', buffer: WIDE_PNG })
-    await expect(editor).toContainText('imports/selected.png')
     await expect(editor.getByTestId('asset-upload-trigger')).toBeEnabled()
+    const details = await openFileDetails(editor.getByTestId('asset-picked-file'))
+    await expect(details.getByRole('button', { name: 'imports/selected.png', exact: true })).toBeVisible()
+    await page.keyboard.press('Escape')
     expect(await value(page)).toEqual(mounted)
   }
   expect(await page.evaluate(() => (window as unknown as { pickerUploads: number }).pickerUploads)).toBe(3)
@@ -359,7 +366,10 @@ test('native picker references stage exact identity and never copy on errors or 
     await openAsset(page)
     await expect(editor.getByTestId('asset-upload-trigger')).toBeEnabled()
     await expect(editor.getByTestId('asset-selection-summary')).toContainText('mounted.png')
-    await expect(editor).not.toContainText('imports/selected.png')
+    const details = await openFileDetails(editor.getByTestId('asset-picked-file'))
+    await expect(details.getByRole('button', { name: '/studio/input/nested/mounted.png', exact: true })).toBeVisible()
+    await expect(details).not.toContainText('imports/selected.png')
+    await page.keyboard.press('Escape')
     await editor.getByTestId('asset-apply').click()
     await expect(editor).not.toBeVisible()
     expect(await value(page)).toEqual(mounted)
@@ -627,7 +637,7 @@ test('navigates mount folders through places and searches within the open folder
   await expect(page.getByRole('option', { name: /coast\.png/ })).toBeVisible()
   await page.getByRole('button', { name: 'photos' }).click()
   await expect(page.getByRole('option', { name: /sunset\.png/ })).toBeVisible()
-  await page.getByRole('button', { name: 'Options', exact: true }).click()
+  await page.getByRole('button', { name: 'Sort and options', exact: true }).click()
   await page.getByRole('menuitemcheckbox', { name: 'Include subfolders', exact: true }).click()
   await page.getByTestId('collection-search').fill('coast')
   await expect(page.getByRole('option', { name: /coast\.png/ })).toBeVisible()
@@ -637,7 +647,7 @@ test('navigates mount folders through places and searches within the open folder
       && url.searchParams.get('q') === 'coast' && !url.searchParams.has('cursor')
   })).toBe(true)
   await page.getByTestId('collection-search').fill('')
-  await page.getByRole('button', { name: 'Options', exact: true }).click()
+  await page.getByRole('button', { name: 'Sort and options', exact: true }).click()
   await page.getByRole('menuitemcheckbox', { name: 'Include subfolders', exact: true }).click()
   await expect(page.getByRole('button', { name: 'trips', exact: true })).toBeVisible()
   await page.getByTestId('asset-chooser-place').filter({ hasText: /^Inputs$/ }).click()
@@ -648,14 +658,21 @@ test('changing from an image to a model clears image-only preview facts', async 
   await openAsset(page)
   await page.getByRole('option', { name: /sunset\.png/ }).click()
   const rail = page.getByTestId('asset-selection-summary')
-  await expect(rail.getByTestId('asset-picked-fact').filter({ hasText: '320 x 180' })).toHaveCount(1)
+  await expect(rail.getByTestId('asset-picked-fact').filter({ hasText: '320\u00d7180' })).toHaveCount(1)
+  const info = rail.getByRole('button', { name: 'Info', exact: true })
+  await info.click()
+  const details = page.getByTestId('asset-rail-details')
+  await expect(details).toContainText('320\u00d7180')
+  await page.keyboard.press('Escape')
+  await expect(info).toBeFocused()
 
   await page.getByRole('option', { name: /style\.safetensors/ }).click()
   await expect(rail).toContainText('style.safetensors')
-  await expect(rail).not.toContainText('320 x 180')
+  await expect(rail).not.toContainText('320\u00d7180')
   await expect(rail.getByRole('img')).toHaveCount(0)
-  await rail.getByText('Details', { exact: true }).click()
-  await expect(rail).not.toContainText('Resolution')
+  await info.click()
+  await expect(details).toContainText('style.safetensors')
+  await expect(details).not.toContainText('Resolution')
 })
 
 test('view switch preserves selection and the preference survives editor reopen', async ({ page }) => {

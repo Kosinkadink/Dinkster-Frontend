@@ -21,6 +21,12 @@ export type MediaEdit =
    */
   | { readonly kind: 'frames'; readonly start: number; readonly count: number; readonly pick: FramePick; readonly fps: number; readonly width: number | 'source'; readonly height: number | 'source'; readonly fit?: readonly [number, number, number] }
 
+export function pictureFactsMode(rendition: string, edits: readonly MediaEdit[]) {
+  if (rendition !== 'video') return 'file'
+  return edits.some(edit => edit.kind === 'frames' || (edit.kind === 'trim' && (edit.start !== 0 || edit.length !== 0)))
+    ? 'video' : 'preview'
+}
+
 /** Which frames of a window are kept. */
 export type FramePick =
   | { readonly kind: 'every-nth'; readonly nth: number }
@@ -268,8 +274,13 @@ export interface LocalVideoWindow {
 /** A native audio clock can only follow one contiguous, unretimed source interval. */
 export function localVideoWindow(facts: Partial<Record<'nativeClock' | 'frames' | 'duration' | 'fps' | 'width' | 'height', number>>,
   media: EditedMedia, edits: readonly MediaEdit[]): LocalVideoWindow | undefined {
+  if (facts.nativeClock !== 1) return
+  return contiguousVideoWindow(facts, media, edits)
+}
+
+function contiguousVideoWindow(facts: Parameters<typeof localVideoWindow>[0], media: EditedMedia, edits: readonly MediaEdit[]): LocalVideoWindow | undefined {
   const { fps, frames, duration, width, height } = facts
-  if (facts.nativeClock !== 1 || !fps || !frames || !duration || !width || !height || fps !== media.fps) return
+  if (!fps || !frames || !duration || !width || !height || fps !== media.fps) return
   const aligned = (seconds: number) => Math.abs(seconds * fps - Math.round(seconds * fps)) < 1e-6
   if (edits.some(edit => edit.kind === 'frames'
     ? edit.pick.kind !== 'every-nth' || edit.pick.nth !== 1 || edit.fps !== 0 && edit.fps !== fps
@@ -277,6 +288,20 @@ export function localVideoWindow(facts: Partial<Record<'nativeClock' | 'frames' 
   const first = media.frames?.[0] ?? 0, count = media.frames?.length ?? frames
   if (!count || first < 0 || first + count > frames || media.frames?.some((at, i) => at !== first + i)) return
   return { offset: first / fps, duration: count / fps, sourceDuration: duration, width, height, box: media.box }
+}
+
+/** Reuse a decoded sample only when both its pixels and relative timing stay identical. */
+export function videoSampleKey(url: string, facts: Parameters<typeof localVideoWindow>[0] & { readonly unevenFrames?: number }, media: EditedMedia, edits: readonly MediaEdit[]):
+  ((index: number) => string | undefined) | undefined {
+  if (facts.unevenFrames !== 0) return
+  const window = contiguousVideoWindow(facts, media, edits)
+  if (!window) return
+  const presentation = media.videoEdits?.filter(edit => typeof edit === 'object' && edit !== null && ('crop' in edit || 'scale' in edit))
+  return index => {
+    const count = media.frames?.length ?? facts.frames!
+    if (!Number.isSafeInteger(index) || index < 0 || index >= count) return
+    return JSON.stringify([url, media.frames?.[index] ?? index, index, media.fps, media.box, media.width, media.height, presentation])
+  }
 }
 
 /** Whole pixels round halves up, the same way Crop does in a run. */

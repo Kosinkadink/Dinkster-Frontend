@@ -9,7 +9,7 @@
  */
 import type { FetchLike } from './connection-contract.js'
 import { bridgeVideo } from './video-bridge.js'
-import { assetRenditionUrl, requestAssetUrl } from './routes/assets.js'
+import { assetReadContext, assetRenditionUrl, requestAssetUrl } from './routes/assets.js'
 import { requestWithDeadline } from './request-deadline.js'
 import {
   fetchRequest,
@@ -131,13 +131,25 @@ export async function fetchMediaBytes(
 export async function resolveVideoSource(
   url: string,
   mime: string,
-  options?: { readonly signal?: AbortSignal | undefined; readonly fetchFn?: FetchLike | undefined; readonly smallPreview?: boolean },
+  options?: { readonly signal?: AbortSignal | undefined; readonly fetchFn?: FetchLike | undefined; readonly smallPreview?: boolean; readonly native?: boolean; readonly streamOnly?: boolean },
 ): Promise<{ readonly src: string; readonly mime: string; readonly nativeSeek?: boolean; readonly smaller?: boolean; dispose(): void }> {
+  const asset = assetReadContext(url)
+  if (asset && !asset.grant) throw AbortSignal.abort().reason
+  const signal = asset?.grant && options?.signal
+    ? AbortSignal.any([asset.grant, options.signal]) : asset?.grant ?? options?.signal
+  signal?.throwIfAborted()
   const transport = resolveTransport(options?.fetchFn)
+  const native = asset
+    ? !asset.transport && !options?.fetchFn && options?.native !== false
+    : options?.native ?? options?.fetchFn === undefined
+  // Buffer only a bounded rendition. Keep original files and indexed playback on streaming transports.
+  const streamOnly = asset
+    ? asset.location.rendition !== 'video' || !!asset.location.query.playback || options?.streamOnly
+    : options?.streamOnly ?? true
   if (options?.smallPreview) {
     try {
       const probe = await transport(assetRenditionUrl(url, 'video', { playback: 'smaller' }), {
-        redirect: 'error', cache: 'no-store', ...(options.signal && { signal: options.signal }),
+        redirect: 'error', cache: 'no-store', ...(signal && { signal }),
       })
       await probe.body?.cancel()
       const playback = probe.headers.get('X-Dinkster-Playback')
@@ -148,35 +160,40 @@ export async function resolveVideoSource(
       }
     } catch {
       // A missing or evicted proxy must not make a playable original unavailable.
-      options.signal?.throwIfAborted()
+      signal?.throwIfAborted()
     }
   }
-  if (options?.fetchFn) {
-    const source = await bridgeVideo(url, mime, transport, options.signal)
+  if (!native) {
+    const source = await bridgeVideo(url, mime, transport, signal)
     if (source) return source
+    if (streamOnly) throw new Error('Video streaming transport is unavailable')
   }
   const response = await transport(url, {
     redirect: 'error', cache: 'no-store',
-    ...(options?.signal === undefined ? {} : { signal: options.signal }),
-    ...(options?.fetchFn === undefined ? { headers: { Range: 'bytes=0-0' } } : {}),
+    ...(signal && { signal }),
+    ...(native ? { headers: { Range: 'bytes=0-0' } } : {}),
   })
   if (!response.ok || response.redirected) {
     await response.body?.cancel()
     return failMediaResponse(response, undefined)
   }
-  if (options?.fetchFn === undefined && response.status === 206 &&
+  if (native && response.status === 206 &&
       /^bytes 0-0\/[1-9]\d*$/u.test(response.headers.get('Content-Range') ?? '')) {
     await response.body?.cancel()
-    options?.signal?.throwIfAborted()
-    return { src: url, mime, dispose() {} }
+    signal?.throwIfAborted()
+    return { src: url, mime: options?.streamOnly ? response.headers.get('Content-Type') ?? mime : mime, dispose() {} }
   }
-  // A server ignoring Range already sent the full body. Reuse it rather than requesting a copy.
+  if (streamOnly) {
+    await response.body?.cancel()
+    throw new Error('Video streaming requires a byte-range response')
+  }
+  // Reuse the bounded rendition when its server ignores Range.
   if (response.status !== 200) {
     await response.body?.cancel()
     throw new Error('Video source returned an incomplete body')
   }
   const blob = await response.blob()
-  options?.signal?.throwIfAborted()
+  signal?.throwIfAborted()
   const src = URL.createObjectURL(new Blob([blob], { type: mime }))
   return { src, mime, dispose: () => URL.revokeObjectURL(src) }
 }
@@ -363,7 +380,7 @@ export type VideoFrameRenditionOutcome =
       readonly mime: 'image/png'
       readonly kind: 'frame'
       readonly fingerprint: string
-      readonly frameIndex: number
+      readonly frameIndex?: number
       readonly frameTime: number
     }
   | {
@@ -378,12 +395,14 @@ export async function fetchVideoFrameRendition(
   frame: number | string,
   options?: {
     readonly sourceQuality?: boolean
+    readonly offset?: number | undefined
     readonly signal?: AbortSignal | undefined
     readonly fetchFn?: FetchLike | undefined
   },
 ): Promise<VideoFrameRenditionOutcome> {
   const quality = options?.sourceQuality ? '&quality=source' : ''
-  const url = baseUrl.replace(/(?=#|$)/u, `${baseUrl.includes('?') ? '&' : '?'}frame=${encodeURIComponent(frame)}${quality}`)
+  const offset = options?.offset ? `&offset=${options.offset}` : ''
+  const url = baseUrl.replace(/(?=#|$)/u, `${baseUrl.includes('?') ? '&' : '?'}frame=${encodeURIComponent(frame)}${quality}${offset}`)
   const transport = resolveTransport(options?.fetchFn)
   const response = await transport(
     url,
@@ -401,12 +420,9 @@ export async function fetchVideoFrameRendition(
   const time = response.headers.get('X-Dinkster-Frame-Time')
   if (
     response.headers.get('Content-Type')?.split(';')[0] !== 'image/png' ||
-    index === null ||
     time === null ||
-    index.trim() === '' ||
     time.trim() === '' ||
-    !Number.isSafeInteger(Number(index)) ||
-    Number(index) < 0 ||
+    (index !== null && (index.trim() === '' || !Number.isSafeInteger(Number(index)) || Number(index) < 0)) ||
     !Number.isFinite(Number(time)) ||
     Number(time) < 0
   ) {
@@ -423,7 +439,7 @@ export async function fetchVideoFrameRendition(
     mime: 'image/png',
     kind: 'frame',
     fingerprint: response.headers.get('ETag') ?? '',
-    frameIndex: Number(index),
+    ...(index === null ? {} : { frameIndex: Number(index) }),
     frameTime: Number(time),
   }
 }

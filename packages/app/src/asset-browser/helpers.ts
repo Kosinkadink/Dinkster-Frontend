@@ -71,6 +71,12 @@ export function isCompatible(item: AssetBrowserItem, accept: readonly string[], 
  */
 export function committableAssetRef(
   item: AssetBrowserItem,
+): CanonicalAssetRef | undefined {
+  return item.trash ? undefined : displayAssetRef(item)
+}
+
+export function displayAssetRef(
+  item: AssetBrowserItem,
 ): { digest: string; name: string; size: number; mediaType: string; virtualPath: string } | undefined {
   if ((item.availability !== undefined && item.availability !== 'available') || item.folder || !item.digest || !item.mediaType) return undefined
   if (typeof item.size !== 'number' || !Number.isSafeInteger(item.size) || item.size < 0) return undefined
@@ -78,7 +84,7 @@ export function committableAssetRef(
 }
 
 /** Canonical ASSET value shape derived from the existing commit gate. */
-export type CanonicalAssetRef = NonNullable<ReturnType<typeof committableAssetRef>>
+export type CanonicalAssetRef = NonNullable<ReturnType<typeof displayAssetRef>>
 
 /**
  * Host presentation of mount-source discovery. `undefined` sources mean the

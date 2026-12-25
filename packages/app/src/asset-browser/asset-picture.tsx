@@ -39,7 +39,7 @@ export function AssetImage(props: {
 /** Rendering owns its object URLs; access owns authorization and byte lifetime. */
 export async function renderAssetPicture(asset: AssetView, mediaType: string, signal?: AbortSignal): Promise<string> {
   const request = AbortSignal.any([asset.signal, ...(signal ? [signal] : [])])
-  const blob = await asset.blob(request)
+  const blob = await asset.blob(request, mediaType === 'image/gif' ? 'thumbnail' : 'bytes')
   request.throwIfAborted()
   if (blob === undefined || !asset.current()) throw new Error('Asset preview changed during load')
   const url = URL.createObjectURL(blob)

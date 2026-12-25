@@ -321,7 +321,7 @@ interface CanvasRowFrameProps {
   /** The height the side part may take before it scrolls. */
   sideMaxHeight?: number
   /** Horizontal offset for a detached side part, at normal size. */
-  sideLeft?: number
+  sideLeft?: number | undefined
   /** The visible canvas width, at normal size. */
   sideMaxWidth?: number
   /** Reserve the existing width limit when names or values can arrive later. */
@@ -812,7 +812,7 @@ export function CanvasClosedRow(props: {
   value: string
   onOpen: () => void
   onStep?: (direction: -1 | 1, fast: boolean) => void
-  onDrag?: (steps: number) => void
+  onDragStart?: () => (distance: number, fast: boolean) => void
   /**
    * Names minus and plus and makes them reachable by keyboard, for a row
    * outside a node, with optional shortcut chips in the tooltip.
@@ -824,7 +824,8 @@ export function CanvasClosedRow(props: {
   choice?: boolean
 }) {
   const strings = useProductStrings()
-  let drag: { x: number; steps: number; moved: boolean } | undefined
+  let drag: { id: number; x: number; update: (distance: number, fast: boolean) => void } | undefined
+  let moved = false
   const stepper = (direction: -1 | 1) => {
     const named = () => props.steps?.[direction < 0 ? 'decrease' : 'increase']
     return (
@@ -850,25 +851,23 @@ export function CanvasClosedRow(props: {
       <div class="dinkster-canvas-field-row dinkster-canvas-closed-row" data-steppers="true">
         {stepper(-1)}
         <button type="button" class="dinkster-canvas-closed-row-open" aria-label={props.label === '' ? props.value : formatProductString(strings.fieldLabelValue, { label: props.label, value: props.value })}
+          data-slide={!!props.onDragStart}
           onPointerDown={(event) => {
-            if (event.button !== 0 || props.onDrag === undefined) return
-            drag = { x: event.clientX, steps: 0, moved: false }
+            if (event.button !== 0 || !props.onDragStart || drag) return
+            moved = false
+            drag = { id: event.pointerId, x: event.clientX, update: props.onDragStart() }
             event.currentTarget.setPointerCapture(event.pointerId)
           }}
           onPointerMove={(event) => {
-            if (drag === undefined) return
-            const steps = Math.trunc((event.clientX - drag.x) / 4)
-            if (steps === drag.steps) return
-            drag.moved = true
-            props.onDrag?.(steps - drag.steps)
-            drag.steps = steps
+            if (drag?.id !== event.pointerId) return
+            const distance = event.clientX - drag.x
+            if (!moved && Math.abs(distance) < 4) return
+            moved = true
+            drag.update(distance, event.shiftKey)
           }}
-          onPointerUp={(event) => event.currentTarget.releasePointerCapture?.(event.pointerId)}
-          onPointerCancel={() => { drag = undefined }}
-          onClick={() => {
-            const moved = drag?.moved
-            drag = undefined
-            if (!moved) props.onOpen()
+          onLostPointerCapture={(event) => { if (drag?.id === event.pointerId) drag = undefined }}
+          onClick={(event) => {
+            if (!moved || event.detail === 0) props.onOpen()
           }}>
           <span class="dinkster-canvas-field-label" data-tooltip-label={props.label} data-tooltip-visible-label>{props.label}</span>
           <span class="dinkster-canvas-closed-row-value">{props.value}</span>

@@ -3863,10 +3863,11 @@ export class AppState {
       invalidateOnConnectionLifecycle(connection, "connect");
       const disposeDataInvalidation = attachConnectionInvalidation(connection);
       const fileFacts = new FileFacts(
-        (digest, signal) =>
+        (digest, signal, videoPreview) =>
           connection.fetchAssetMetadata(digest, {
             scope: LIBRARY_SCOPE,
             signal,
+            videoPreview,
           }),
         connection,
       );
@@ -9492,7 +9493,7 @@ export class AppState {
   }
 
   /** Create and activate a structurally valid empty workflow. */
-  async createWorkflow(): Promise<Tab> {
+  async createWorkflow(groupId?: string): Promise<Tab> {
     const project = activeProjectId();
     const backend = this.libraryBackend();
     const records =
@@ -9529,7 +9530,7 @@ export class AppState {
       unavailable: records.map((record) => record.name),
     });
     try {
-      const tab = await prepared.publish(backend);
+      const tab = await prepared.publish(backend, undefined, groupId);
       await this.workspaceOperationSubmission;
       const current = this.tabs
         .get()
@@ -10463,6 +10464,7 @@ export class AppState {
         readonly publish: (
           target?: Backend,
           replaceFrozen?: Tab,
+          groupId?: string,
         ) => Promise<Tab>;
       }
   > {
@@ -10547,7 +10549,7 @@ export class AppState {
     return {
       ok: true,
       document,
-      publish: async (target, replaceFrozen) => {
+      publish: async (target, replaceFrozen, groupId) => {
         this.problems.clearAction("workflow.openFailed", title);
         const replacesExisting = this.tabs
           .get()
@@ -10627,7 +10629,8 @@ export class AppState {
                 ids.map((id) => (id === replaceFrozen.id ? tab.id : id)),
               ),
             );
-          } else
+          } else {
+            if (groupId !== undefined) this.pages.placeNewTab(tab.id, groupId);
             this.tabs.update((tabs) =>
               replacesExisting
                 ? tabs.map((candidate) =>
@@ -10635,6 +10638,7 @@ export class AppState {
                   )
                 : [...tabs, tab],
             );
+          }
           this.activeTabId.set(tab.id);
         });
         if (legacyLoaded?.replacements?.length) {

@@ -240,6 +240,7 @@ import {
 import { NodeInstallPrompt } from "./NodeInstallPrompt.js";
 import { ProjectNeedsPrompt } from "./ProjectNeedsPrompt.js";
 import { HostUiProviderHost } from "./host-ui.js";
+import { MediaLibrary } from './PreviewMenu.js'
 import {
   activePanelIndicator,
   ActivityBarButton,
@@ -277,6 +278,7 @@ import {
   workflowTabDomId,
   workflowTabIcon,
 } from "./WorkflowTabs.js";
+import { handleAssetTabDrag } from "./asset-browser/drag.js";
 import { isPageTab, PageTabPanel } from "./page-tabs.js";
 import type { AppTab } from "./app-page-tabs.js";
 import { WorkflowQueueControl } from "./WorkflowQueueControl.js";
@@ -844,17 +846,30 @@ export function App(props: {
   const shellTabs = useSignal(app.pages.changed);
   onMount(() => {
     if (managedContext().kind === "primary") app.pages.restoreDocuments();
+    const initialLayout = app.editorSplits.layout.get();
+    const initialWorkflow = app.activeTab()?.id;
     void restoreViewerTabs(app.pages, (id, backendUrl) => {
       const backend = app.backends
         .get()
         .find((candidate) => candidate.id === id && candidate.baseUrl === backendUrl);
       return backend && {
         connection: backend.connection,
-        videoFacts: async (digest) => {
-          await backend.fileFacts.ensure(digest);
-          return backend.fileFacts.read(digest);
-        },
+        videoFacts: (digest) => backend.fileFacts.videoPreview(digest),
       };
+    }).then(() => {
+      // Workflow recovery can only select a workflow. Once viewers are
+      // available, honor the saved selection in that same pane unless the
+      // user has already chosen a tab or changed the layout.
+      if (
+        app.disposed || managedContext().kind !== "primary" ||
+        !initialWorkflow || app.activeTabId.get() !== initialWorkflow ||
+        app.editorSplits.layout.get() !== initialLayout
+      ) return;
+      const owner = layoutGroups(initialLayout.root).find((group) =>
+        group.tabIds.includes(initialWorkflow),
+      );
+      const selected = windowTabs().find((tab) => tab.id === owner?.activeTabId);
+      if (selected && isViewerTab(selected)) app.activeTabId.set(selected.id);
     });
   });
   const settingsRequest = useSignal(app.settingsOpenRequest);
@@ -3773,6 +3788,36 @@ export function App(props: {
       if (!paneFocused())
         updateSplitLayout((layout) => focusGroup(layout, p.groupId));
     };
+    const newWorkflow = () => app.createWorkflow(p.groupId);
+    const assetTabDrag = (event: DragEvent) => handleAssetTabDrag(event, activeProjectId(),
+      (paneActiveTab() ? app.backendForTab(paneActiveTab()!) : activeBackend()).baseUrl, focusPane);
+    const stageDrag = (event: DragEvent) => {
+      if (event.defaultPrevented) return;
+      const tab = paneTab();
+      if (tab) {
+        if (isViewerTab(tab)) assetTabDrag(event);
+        return;
+      }
+      const transfer = event.dataTransfer;
+      if (!transfer?.types.includes("Files")) return;
+      event.preventDefault();
+      if (event.type === "dragover") {
+        transfer.dropEffect = "copy";
+        return;
+      }
+      if (transfer.files.length !== 1) {
+        app.showTransientStatus(message("workflow.dropExactlyOne"), {
+          tone: "error", persistent: true,
+        });
+        return;
+      }
+      const file = transfer.files[0];
+      if (file)
+        void app.importWorkflowDrop(
+          file,
+          () => !paneTab() && document.querySelector('[aria-modal="true"]') === null,
+        );
+    };
     onMount(() => {
       // Minimap gestures stop propagation; focus before any control handles them.
       sectionElement.addEventListener("pointerdown", focusPane, true);
@@ -3797,7 +3842,7 @@ export function App(props: {
         onFocusIn={focusPane}
         ref={sectionElement}
       >
-        <div class="tab-strip">
+        <div class="tab-strip" onDragOver={assetTabDrag} onDrop={assetTabDrag}>
           <WorkflowTabs
             tabs={groupTabs()}
             {...(shellTabs().some(isPageTab)
@@ -3903,7 +3948,7 @@ export function App(props: {
                 : undefined
             }
             onPointerDown={(event, tab) => beginTabDrag(tab, event, p.groupId)}
-            onNew={() => app.createWorkflow()}
+            onNew={newWorkflow}
             newItems={[
               {
                 label: message("templatesEntry.blank"),
@@ -3913,7 +3958,7 @@ export function App(props: {
                   return documentKeys("workflow.new");
                 },
                 onSelect: () => {
-                  app.commands.get("workflow.new")!.run();
+                  void newWorkflow();
                 },
               },
               {
@@ -4061,32 +4106,8 @@ export function App(props: {
             paneTab() ? workflowTabDomId(paneTab()!.id) : undefined
           }
           tabindex="0"
-          onDragOver={(event) => {
-            if (paneTab() || !event.dataTransfer?.types.includes("Files"))
-              return;
-            event.preventDefault();
-            event.dataTransfer.dropEffect = "copy";
-          }}
-          onDrop={(event) => {
-            if (paneTab() || !event.dataTransfer?.types.includes("Files"))
-              return;
-            event.preventDefault();
-            if (event.dataTransfer.files.length !== 1) {
-              app.showTransientStatus(
-                message("workflow.dropExactlyOne"),
-                { tone: "error", persistent: true },
-              );
-              return;
-            }
-            const file = event.dataTransfer.files[0];
-            if (file)
-              void app.importWorkflowDrop(
-                file,
-                () =>
-                  !paneTab() &&
-                  document.querySelector('[aria-modal="true"]') === null,
-              );
-          }}
+          onDragOver={stageDrag}
+          onDrop={stageDrag}
         >
           <Show
             when={panePage()}
@@ -4503,6 +4524,7 @@ export function App(props: {
 
   return (
     <AppProductStringsProvider>
+      <MediaLibrary.Provider value={{ backend: activeBackend, showAsset }}>
       <ProductSpellcheckProvider enabled={textSpellcheck()}>
         <Show
           when={nativePanelDescriptor()}
@@ -5253,6 +5275,7 @@ export function App(props: {
           </For>
         </Show>
       </ProductSpellcheckProvider>
+      </MediaLibrary.Provider>
     </AppProductStringsProvider>
   );
 }

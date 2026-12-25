@@ -32,9 +32,17 @@ export interface ProvisionalNodesEntry {
 
 /** A control asks about its owning backend, never another principal's configured switches. */
 export function backendAuthority(backend: Pick<Backend, 'connection'>, capability: string) {
+  return readAuthority(backend, capability, caps => caps.includes(capability));
+}
+
+export function libraryAuthority(backend: Pick<Backend, 'connection'>) {
+  return readAuthority(backend, 'library', caps => caps);
+}
+
+function readAuthority<T>(backend: Pick<Backend, 'connection'>, key: string, select: (caps: readonly string[]) => T) {
   const connection = backend.connection;
   const principal = connection.principalGeneration.get();
-  return dataRead(connection, "authority", [principal, capability], async () => {
+  return dataRead(connection, "authority", [principal, key], async () => {
     const raw = await connection.api.identity.authority();
     if (typeof raw !== "object" || raw === null || Array.isArray(raw))
       throw new Error("Malformed effective authority");
@@ -46,9 +54,8 @@ export function backendAuthority(backend: Pick<Backend, 'connection'>, capabilit
       !(authority["sessionId"] === null || typeof authority["sessionId"] === "string"))
       throw new Error("Malformed effective authority");
     const scoped = grants as Record<string, readonly string[]>;
-    return principal === connection.principalGeneration.get() && authority["sessionId"] === null && (authority["local"]
-      ? Object.values(scoped).some((caps) => caps.includes(capability))
-      : scoped[LIBRARY_SCOPE]?.includes(capability) === true);
+    if (principal !== connection.principalGeneration.get() || authority["sessionId"] !== null) return select([]);
+    return select(authority["local"] ? Object.values(scoped).flat() : scoped[LIBRARY_SCOPE] ?? []);
   }, { retainOnFailure: false });
 }
 

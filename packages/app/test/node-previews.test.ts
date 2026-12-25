@@ -204,10 +204,18 @@ describe('input preview recovery', () => {
     } finally { l.dispose() }
   })
 
+  function stubPngCanvas() {
+    vi.stubGlobal('OffscreenCanvas', class {
+      getContext() { return { drawImage() {} } }
+      async convertToBlob() { return new Blob([], { type: 'image/png' }) }
+    })
+  }
+
   it.each([
     ['network', false], ['server', false], ['network', true], ['server', true],
   ])('retries a temporary %s failure on the next availability event (edited: %s)', async (failure, edited) => {
     let reads = 0
+    if (edited) stubPngCanvas()
     if (edited) vi.stubGlobal('createImageBitmap', async () => ({ width: 8, height: 6, close() {} }))
     const l = createPreviewLoader({
       assetUrlForExecution: () => '', assetUrlForInput: () => 'http://backend/temporary', onDecoded: () => {},
@@ -242,6 +250,7 @@ describe('input preview recovery', () => {
 
   it('does not cache an edited preview failure while picture facts are unanswered', async () => {
     let facts: { width: number; height: number } | undefined
+    stubPngCanvas()
     vi.stubGlobal('createImageBitmap', async () => ({ width: 8, height: 6, close() {} }))
     const l = createPreviewLoader({
       assetUrlForExecution: () => '', assetUrlForInput: () => 'http://backend/edited', onDecoded: () => {},
@@ -389,7 +398,9 @@ it('defers the original when Frames keeps the whole clip and keeps a changed win
   const l = createPreviewLoader({
     assetUrlForExecution: () => '', assetUrlForInput: mediaUrl,
     inputVideoAvailable: async () => true,
-    fileFacts: async () => ({ width: 320, height: 180, frames: 48, fps: 24, duration: 2 }),
+    fileFacts: async (digest) => digest === 'still'
+      ? { width: 320, height: 180, frames: 1 }
+      : { width: 320, height: 180, frames: 48, fps: 24, duration: 2 },
     fetchRecordedOutput: async (url) => {
       requests.push(new URL(String(url)))
       if (requests.at(-1)!.searchParams.has('edits')) return new Response('frame', { headers: {
@@ -408,7 +419,7 @@ it('defers the original when Frames keeps the whole clip and keeps a changed win
       else expect(await source.load()).toMatchObject({ kind: 'video', mime: 'video/mp4', width: 320, height: 180, videoSource: expect.anything() })
     }
     expect(requests.map((url) => url.pathname)).toEqual(['/api/assets/clip/thumbnail', '/api/assets/clip/video'])
-    expect(requests[1]!.searchParams.get('frame')).toBe('0')
+    expect(requests[1]!.searchParams.get('frame')).toBe('0s')
     const changed = await l.inputAssetSource!('clip', 'video/mp4', 'video', [
       { kind: 'frames', start: 1, count: 48, fps: 24, pick: { kind: 'every-nth', nth: 1 }, width: 0, height: 0 },
     ])!.load()
@@ -427,6 +438,13 @@ it('defers the original when Frames keeps the whole clip and keeps a changed win
     const gif = l.inputAssetSource!('clip', 'image/gif', 'video')!
     expect(gif.inputAsset?.url).toBe(mediaUrl('clip'))
     expect(await gif.load()).toMatchObject({ kind: 'video', mime: 'video/mp4', src: assetRenditionUrl(mediaUrl('clip'), 'video') })
+    requests.length = 0
+    const imageGif = await l.inputAssetSource!('clip', 'image/gif', 'image')!.load()
+    expect(imageGif).toMatchObject({ kind: 'video', mime: 'video/mp4', src: assetRenditionUrl(mediaUrl('clip'), 'video') })
+    const still = await l.inputAssetSource!('still', 'image/gif', 'image')!.load()
+    expect(still).toMatchObject({ kind: 'image', src: assetRenditionUrl(mediaUrl('still'), 'thumbnail') })
+    expect(still).not.toHaveProperty('videoSource')
+    expect(requests.every(url => url.pathname.endsWith('/thumbnail') || url.pathname.endsWith('/video'))).toBe(true)
   } finally { l.dispose(); vi.unstubAllGlobals() }
 })
 
@@ -931,9 +949,9 @@ describe('sourceFor', () => {
     const source = l.sourceFor(execution, ['save'], false)!
     expect(await source.load()).toMatchObject({ kind: 'video', src: mediaUrl(digest),
       videoSource: { deferred: true }, videoInspection: { frameCount: 48, duration: 2 }, download: { name: 'saved.webm', digest } })
-    expect(fileFacts).toHaveBeenCalledWith(digest, execution.ref)
+    expect(fileFacts).toHaveBeenCalledWith(digest, execution.ref, 'preview')
     expect(fetchRecordedOutput.mock.calls.map(([url]) => decodeURIComponent(url))).toEqual([
-      `http://backend/api/assets/${digest}/thumbnail`, `http://backend/api/assets/${digest}/video?frame=0`,
+      `http://backend/api/assets/${digest}/thumbnail`, `http://backend/api/assets/${digest}/video?frame=0s`,
     ])
     l.dispose()
   })
@@ -1385,7 +1403,9 @@ describe('deriveNodePreviewSurface frame-ring animation', () => {
         expect(deriveNodePreviewSurface({ ...args, ...change }).preview?.status).toBe('loading')
       }
       finish({ kind: 'video', src: 'blob:result' })
-      await vi.waitFor(() => expect(deriveNodePreviewSurface(args).preview).toEqual({ kind: 'video', src: 'blob:result' }))
+      await vi.waitFor(() => expect(deriveNodePreviewSurface(args).preview).toEqual({
+        kind: 'video', src: 'blob:result', sourceLease: expect.objectContaining({ retain: expect.any(Function), release: expect.any(Function) }),
+      }))
       expect(load).toHaveBeenCalledTimes(1)
     } finally { l.dispose() }
   })

@@ -84,7 +84,7 @@ import { ExposedMultiChoiceField } from './ExposedMultiChoiceField.js'
 import { createComboChoices } from './editors/ComboEditorImplementation.js'
 import { ExposedWidgetEditorField, exposedEditorField, exposedInlineEditor } from './ExposedWidgetEditorField.js'
 import { AppPreviewSurface } from './AppPreviewSurface.js'
-import { ExecutedImageViewer, executionOutputProvenance, type ExecutionOutputProvenance } from './ExecutedImageViewer.js'
+import { ExecutedImageViewer, executionOutputProvenance, viewerVideoFacts, type ExecutionOutputProvenance } from './ExecutedImageViewer.js'
 import { inputImage, previewFileFacts } from './input-image.js'
 import { assetView } from './asset-content.js'
 import type { NodePreviewExecutionOutput } from './node-previews.js'
@@ -469,7 +469,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
       const connection = previewConnection()
       return connection && assetView(connection, digest)?.transport
     },
-    fileFacts: (digest, ref) => previewFileFacts(props.app, activeTab(), digest, ref),
+    fileFacts: (digest, ref, mode) => previewFileFacts(props.app, activeTab(), digest, ref, mode),
     executionConnection: (ref) => props.app.executionConnection(ref),
     assetUrlForExecution: (ref, digest) => props.app.assetUrlForExecution(ref, digest),
     assetUrlForInput: (digest) => {
@@ -2214,6 +2214,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
         <Show when={viewer()}>{(selected) => <ExecutedImageViewer images={selected().output.images} batch={selected().output.batch}
           videoPlayback={props.app.videoPlayback}
           initialIndex={selected().output.index} provenance={selected().provenance} tabs={props.app.pages}
+          videoFacts={viewerVideoFacts(props.app.backends.get().find(backend => backend.id === selected().provenance.backendId)?.fileFacts)}
           backendUrl={props.app.backends.get().find((backend) => backend.id === selected().provenance.backendId)?.baseUrl}
           onRequestClose={() => setViewer(undefined)} />}</Show>
       </div>

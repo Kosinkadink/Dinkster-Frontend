@@ -5,6 +5,7 @@ export function ProductSlider(props: {
   readonly min: number
   readonly max: number
   readonly step?: number
+  readonly variant?: 'media'
   readonly id?: string
   readonly ariaLabel?: string
   readonly ariaLabelledBy?: string
@@ -87,6 +88,7 @@ export function ProductSlider(props: {
     <div
       ref={track}
       class="product-slider"
+      data-variant={props.variant}
       id={props.id}
       data-disabled={props.disabled === true ? '' : undefined}
       role="slider"

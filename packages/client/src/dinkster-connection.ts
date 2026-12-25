@@ -3374,7 +3374,7 @@ export class DinksterConnection {
 
   async fetchAssetMetadata(
     digest: string,
-    options?: { readonly scope: string; readonly signal?: AbortSignal },
+    options?: { readonly scope: string; readonly signal?: AbortSignal; readonly videoPreview?: boolean },
   ): Promise<unknown | undefined> {
     options?.signal?.throwIfAborted();
     const res = await this.api.assets.metadata(
@@ -3384,6 +3384,7 @@ export class DinksterConnection {
         : {
             query: { scope: options.scope },
             cache: "no-store",
+            ...(options.videoPreview ? { headers: { Prefer: "video-preview" } } : {}),
             ...(options.signal === undefined ? {} : { signal: options.signal }),
           },
     );
@@ -3905,6 +3906,7 @@ export class DinksterConnection {
       baseUrl: this.baseUrl,
       clientId: this.clientId,
       fetchFn: this.fetchFn,
+      sharedTransport: this.usesSharedTransport,
       lifetime: this.principalRequests.signal,
     });
     return this.valuesClient;
@@ -3916,6 +3918,7 @@ export class DinksterConnection {
       baseUrl: this.baseUrl,
       clientId: run.clientId,
       fetchFn: this.fetchFn,
+      sharedTransport: this.usesSharedTransport,
       lifetime: this.principalRequests.signal,
     });
   }
