@@ -452,6 +452,8 @@ export function createVideoTransport(options: {
         openingFrame = undefined
         if (!opening && !boundary) await boundsReady
         if (pending.signal.aborted || closed || rangeFailed) return
+        // A ruler click can precede the decoded bounds. Map it only once they are known.
+        if (selector === scrubRequest) selector = `${rulerTime(parseFloat(selector))}s`
         const result = await (boundary ?? opening ?? readFrame({ frame: selector, ...(delta ? { offset: delta } : {}), signal: pending.signal }))
         if (pending.signal.aborted || closed || scrubbing || queuedScrub !== undefined && steps.target()) return
         if (queuedScrub === undefined && !scrubbing && result.available && result.frameTime !== undefined) {
@@ -524,7 +526,7 @@ export function createVideoTransport(options: {
       return value >= range.end - 1 / source.fps ? timedRange.last : value
     }
     seekTime = (time) => {
-      const selector = `${rulerTime(time)}s` as const
+      const selector = `${time}s` as const
       if (!source.inspection?.canSelectFrame) { void inspect(selector); return }
       pause()
       scrubbing = false
