@@ -83,7 +83,7 @@ it('retains derived pictures across unanswered frame reads and clears a genuine 
     .toEqual({ disabled: false, unavailable: false }))
   status = 200
   for (const refresh of refreshes) refresh()
-  await vi.waitFor(() => expect(element.textContent).toContain('frame 144'))
+  await vi.waitFor(() => expect(element.textContent).toContain('Frame 144'))
   expect(element.textContent).not.toContain('Picture unavailable')
   status = 404
   setStart(2)

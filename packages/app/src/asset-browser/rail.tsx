@@ -1,19 +1,19 @@
+import { formatMediaDimensions } from '../media-dimensions.js'
 /**
- * The Assets Info popup and picker disclosure share facts and opt-in inspection.
- *
- * Each caller keys the disclosure on the selected content and scope, so cleanup prevents
+ * The Assets panel keys Info on the selected content and scope, so cleanup prevents
  * a slow inspection from attaching one asset's metadata or failure to the
  * next selection.
  */
 
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, type JSX } from 'solid-js'
 import EyeOff from 'lucide-solid/icons/eye-off'
-import Info from 'lucide-solid/icons/info'
+import { MediaInfo } from '../MediaInfo.js'
+import { menuKey, PlayerMenu } from '../PreviewMenu.js'
 import Undo2 from 'lucide-solid/icons/undo-2'
 import { formatByteSize, t, type CollectionEntry } from '@dinkster/core'
 import type { DinksterConnection } from '@dinkster/client'
 import { useAsset } from '../asset-view.js'
-import { productGeometry, ProductDisclosure, ProductErrorBanner, ProductLoading, ProductPath, ProductToast, type ProductToastNotification } from '@dinkster/ui'
+import { productGeometry, ProductErrorBanner, ProductLoading, ProductPath, ProductToast, type ProductToastNotification } from '@dinkster/ui'
 import { safeLocalStorage } from '../collections.js'
 import { ShellResizeHandle } from '../ShellChrome.js'
 import { AssetFileLocation } from '../AssetFileLocation.js'
@@ -21,7 +21,7 @@ import { AudioTransport } from '../AudioTransport.js'
 import { AssetImage } from './asset-picture.js'
 import { FileName } from '../FileName.js'
 import type { FileFacts } from '../file-facts.js'
-import { ProductIconButton, ProductPointerChoice } from '@dinkster/ui'
+import { useContext } from 'solid-js'
 import { AssetMotion, MediaFacts, mediaFormat, type OriginalFacts } from '../AssetMedia.js'
 import { createAssetAudioPreferences } from '../media-audio-preferences.js'
 import { activeProjectId } from '../projects.js'
@@ -160,7 +160,7 @@ function AssetFacts(props: {
         </>}>
         <dt>{message('assets.fact.kind')}</dt><dd><Show when={assetKindOf(props.item)} fallback={message('assets.value.unknown')}>{(kind) => assetKindLabel(kind())}</Show></dd>
         <dt>{message('assets.fact.mediaType')}</dt><dd>{props.item.mediaType ?? message('assets.value.unknown')}</dd>
-        <Show when={props.dimensions}>{(dimensions) => <><dt>{message('assets.fact.resolution')}</dt><dd>{message('assets.selection.dimensions', { width: dimensions().width, height: dimensions().height })}</dd></>}</Show>
+        <Show when={props.dimensions}>{(dimensions) => <><dt>{message('assets.fact.resolution')}</dt><dd>{formatMediaDimensions(dimensions().width, dimensions().height)}</dd></>}</Show>
         <dt>{message('assets.fact.size')}</dt><dd>{props.item.size === undefined ? message('assets.value.unknown') : formatByteSize(props.item.size)}</dd>
         <dt>{message('assets.fact.source')}</dt><dd>{props.item.source.id === 'all-assets' ? message('assets.source.all') : props.item.source.label}</dd>
         <Show when={props.item.source.id.startsWith('mount:')}><dt>{message('assets.fact.mount')}</dt><dd>{props.item.source.id.slice('mount:'.length)}</dd></Show>
@@ -201,6 +201,7 @@ function AssetEntrySelectionContent(props: {
 }) {
   const message = useAppMessage()
   const audioPreferences = createAssetAudioPreferences()
+  const actions = useContext(PlayerMenu)
   const [dimensions, setDimensions] = createSignal<AssetDimensions>()
   const [previewFailed, setPreviewFailed] = createSignal(false)
   const media = createMemo(() => {
@@ -236,21 +237,23 @@ function AssetEntrySelectionContent(props: {
       <header class="asset-section-heading">
         <h3><FileName value={props.item.name} /></h3>
         <span class="asset-selection-actions">
-          <AssetSelectionDetails popup item={props.item} dimensions={dimensions()} adapters={props.adapters} backendId={props.backendId} additionalFacts={props.additionalFacts} locationFacts={props.locationFacts} />
+          <AssetSelectionDetails item={props.item} dimensions={dimensions()} adapters={props.adapters} backendId={props.backendId} additionalFacts={props.additionalFacts} locationFacts={props.locationFacts} actions={props.item.trash ? undefined : props.actions} />
           {props.headingActions}
         </span>
       </header>
       <dl class="asset-selection-facts">
-        <Show when={dimensions()}>{(value) => <><dt>{message('assets.selection.picture')}</dt><dd data-testid="asset-preview-caption">{message('assets.selection.dimensions', { width: value().width, height: value().height })}</dd></>}</Show>
+        <Show when={dimensions()}>{(value) => <><dt>{message('assets.selection.picture')}</dt><dd data-testid="asset-preview-caption">{formatMediaDimensions(value().width, value().height)}</dd></>}</Show>
         <dt>{message('assets.fact.size')}</dt><dd>{props.item.size === undefined ? message('assets.value.unknown') : formatByteSize(props.item.size)}</dd>
         <Show when={props.item.modifiedAt !== undefined}><dt>{message('assets.selection.made')}</dt><dd><AssetModifiedTime value={props.item.modifiedAt!} /></dd></Show>
         <dt>{message('assets.selection.folder')}</dt><dd class="asset-selection-folder"><Show when={props.item.virtualPath}>{(path) => <ProductPath plain value={path().replace(/^mounts\//, '').split('/').slice(0, -1).join('/')} />}</Show></dd>
       </dl>
       <div class="asset-selection-quiet-facts">
-        <Show when={dimensions()}>{(value) => <span>{message('assets.selection.dimensions', { width: value().width, height: value().height })}, </span>}</Show>
+        <Show when={dimensions()}>{(value) => <span>{formatMediaDimensions(value().width, value().height)}, </span>}</Show>
         {props.item.size === undefined ? message('assets.value.unknown') : formatByteSize(props.item.size)}<Show when={props.item.modifiedAt !== undefined}>, <AssetModifiedTime value={props.item.modifiedAt!} /></Show>
       </div>
-      <div class="asset-selection-media">
+      <div class="asset-selection-media" tabIndex={actions && props.preview ? 0 : undefined}
+        onContextMenu={event => { if (props.preview) actions?.trigger(event) }}
+        onKeyDown={event => { if (props.preview && menuKey(event)) actions?.trigger(event) }}>
       <Show when={media()?.kind === 'video' && media()} keyed>{selected =>
         <div class="asset-video-preview" data-testid="asset-selection-video">
           <AssetMotion asset={selected.asset} digest={selected.digest} name={props.item.name} mime={selected.mime} audioPreferences={audioPreferences}
@@ -277,7 +280,7 @@ function AssetEntrySelectionContent(props: {
           }} />}
       </Show>
       </div>
-      {props.actions}
+      <Show when={props.item.trash}>{props.actions}</Show>
     </>
   )
 }
@@ -416,13 +419,8 @@ export function AssetEntrySelection(props: {
   )
 }
 
-/**
- * The picker selection panel's closed "Details" disclosure for one picked
- * asset. Callers key this on the item (identity change remounts) so the
- * inspection lifecycle can never mix assets.
- */
-export function AssetSelectionDetails(props: {
-  readonly popup?: boolean
+function AssetSelectionDetails(props: {
+  readonly actions?: JSX.Element
   readonly item: AssetBrowserItem
   readonly dimensions?: AssetDimensions | undefined
   readonly adapters: readonly AssetSourceAdapter[]
@@ -454,15 +452,16 @@ export function AssetSelectionDetails(props: {
   }
   const canInspect = (): boolean => props.adapters.some((adapter) => adapter.id === props.item.source.id)
   const facts = () => <AssetFacts item={props.item} dimensions={props.dimensions} metadata={metadata()} metadataState={metadataState()} inspect={canInspect() ? inspect : undefined} additionalFacts={props.additionalFacts} locationFacts={props.locationFacts} />
-  const [anchor, setAnchor] = createSignal<HTMLElement>()
-  if (props.popup) return <>
-    <ProductIconButton icon={Info} label={message('assets.info')} aria-expanded={!!anchor()} aria-haspopup="dialog"
-      onClick={event => setAnchor(anchor() ? undefined : event.currentTarget)} />
-    <Show when={anchor()} keyed>{button => <ProductPointerChoice anchor={button} aria-label={message('assets.info')}
-      message={<div class="asset-rail-details" data-testid="asset-rail-details">{facts()}</div>}
-      onDismiss={() => { setAnchor(); button.focus() }} />}</Show>
-  </>
-  return <div class="asset-rail-details" data-testid="asset-rail-details">
-    <ProductDisclosure title={message('assets.details.title')}>{facts()}</ProductDisclosure>
-  </div>
+  return <MediaInfo name={props.item.name} mediaType={props.item.mediaType ?? ''}
+    dimensions={props.dimensions} size={props.item.size} duration={props.dimensions?.duration} fps={props.dimensions?.fps}
+    path={props.item.virtualPath} digest={props.item.trash ? undefined : props.item.digest}>
+    <dl>
+      {props.locationFacts}
+      <dt>{message('assets.fact.source')}</dt><dd>{props.item.source.label}</dd>
+      <Show when={props.item.modifiedAt !== undefined}><dt>{message('assets.selection.made')}</dt><dd><AssetModifiedTime value={props.item.modifiedAt!} /></dd></Show>
+      <For each={props.additionalFacts}>{fact => <><dt>{fact.label}</dt><dd>{fact.text}</dd></>}</For>
+    </dl>
+    <Show when={likelyModel(props.item)}>{facts()}</Show>
+    {props.actions}
+  </MediaInfo>
 }

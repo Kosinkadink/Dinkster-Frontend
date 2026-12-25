@@ -8,6 +8,7 @@
  * active connection with watchInputPreviewAvailability.
  */
 
+import { formatMediaDimensions } from './media-dimensions.js'
 import { canvasPaintTokens, type EditorSummary, type NodePreview, type NodePreviewAnimation } from '@dinkster/canvas'
 import type { DinksterConnection, DinksterValuesClient, ExecutionState, PreviewData, PreviewRing } from '@dinkster/client'
 import { assetView, mediaOwner } from './asset-content.js'
@@ -234,6 +235,8 @@ export interface PreviewLoader {
 }
 
 export interface SelectedPreviewAsset {
+  readonly size?: number
+  readonly virtualPath?: string
   readonly digest: string
   readonly name: string
   readonly count: number
@@ -267,6 +270,8 @@ export function previewAssetOf(
   return {
     digest: asset.digest,
     name: asset.name,
+    size: asset.size,
+    virtualPath: asset.virtualPath,
     count: Array.isArray(stored) ? stored.length : 1,
     mediaType: asset.mediaType,
     mediaKind: asVideo && asset.mediaType === 'image/gif' ? 'video' : mediaKind,
@@ -733,11 +738,11 @@ export function deriveNodePreviewSurface(args: {
       valueViewOf({ typeId: recorded.summary.typeId, length: executedOutput.count }, args.typeDisplayNames).caption
     : undefined
   const shown = decoded !== undefined && listFacts !== undefined && decoded.caption === undefined && decoded.width !== undefined && decoded.height !== undefined
-    ? { ...decoded, caption: `${listFacts}, ${decoded.width} x ${decoded.height}` }
+    ? { ...decoded, caption: `${listFacts}, ${formatMediaDimensions(decoded.width, decoded.height)}` }
     : decoded
   const base = shown !== undefined
     ? selectedAsset !== undefined
-      ? { ...shown, count: selectedAsset.count }
+      ? { ...shown, count: selectedAsset.count, ...(shown.src && { file: selectedAsset }) }
       : source.output !== undefined
         ? { ...shown, count: source.output.count, index: source.output.index }
         : batch !== undefined ? { ...shown, count: batch.count, index: executedOutput!.index }
@@ -761,7 +766,9 @@ export function deriveNodePreviewSurface(args: {
   if (selectedAsset && !selectedAsset.edits?.length && decoded?.src &&
       (selectedAsset.mediaKind === 'image' || selectedAsset.mediaKind === 'video')) {
     const original = selectedAsset.mediaType === 'image/gif' ? source.inputAsset?.url : undefined
-    savingDownload = { src: original ?? decoded.src, name: selectedAsset.name, digest: selectedAsset.digest, authority: source.inputAsset?.authority }
+    savingDownload = { src: original ?? decoded.src, name: selectedAsset.name, mediaType: selectedAsset.mediaType, digest: selectedAsset.digest, authority: source.inputAsset?.authority }
+  } else if (selectedAsset?.edits?.length && decoded?.src && decoded.download) {
+    savingDownload = { ...decoded.download, name: selectedAsset.name, digest: selectedAsset.digest, authority: source.inputAsset?.authority }
   }
   const downloadedPreview = savingDownload === undefined ? animatedPreview : { ...animatedPreview, download: savingDownload }
   const preview = representedOutput || (selectedAsset?.edits?.length ?? 0) > 0
@@ -1181,7 +1188,7 @@ export function createPreviewLoader(deps: {
         const decoded = await decodeFrame(blob)
         const shape = result.nesting === undefined ? undefined : nestedListFacts(result.nesting)
         return { ...decoded, mime: result.mime, src, download, ...metadata,
-          ...(shape === undefined ? {} : { caption: `${shape}, ${decoded.width} x ${decoded.height}` }) }
+          ...(shape === undefined || !decoded.width || !decoded.height ? {} : { caption: `${shape}, ${formatMediaDimensions(decoded.width, decoded.height)}` }) }
       } catch (error) {
         URL.revokeObjectURL(src)
         throw error
@@ -1299,7 +1306,7 @@ export function createPreviewLoader(deps: {
         const download = {
           src: artifactUrl, name: downloadName,
           authority: recorded.authority,
-          ...(artifactKind === 'image' || artifactKind === 'video' ? { digest: artifact.digest } : {}),
+          ...(artifactKind === 'image' || artifactKind === 'video' ? { digest: artifact.digest, file: artifact, mediaType: artifact.mediaType } : {}),
           load: (signal: AbortSignal) => recorded.download(artifact.digest, artifact.mediaType, signal),
         }
         artifactSource = {
@@ -1424,9 +1431,11 @@ export function createPreviewLoader(deps: {
               ...(imageInput?.authority && { signal: imageInput.authority }), ...(videoFetch === undefined ? {} : { fetch: videoFetch }) })!
             const frame = poster ? await videoInspection.request('frame', { frame: 0, ...(signal && { signal }) }) : undefined
             if (frame && !frame.available) return { kind: 'video', status: 'unavailable' }
-            return { kind: 'video', mime: 'video/mp4', src: renditionUrl,
+            return { kind: 'video', mime: 'video/mp4', src: renditionUrl, sourceSize: { width: facts.width, height: facts.height },
               ...(frame && await decodeFrame(frame.bytes)),
               width: media.width, height: media.height,
+              download: { src: renditionUrl, name: '', mediaType: 'video/mp4', previewOnly: true,
+                load: reader => readInputBytes(renditionUrl, reader) },
               videoSource: { ...editedVideoSource(renditionUrl, videoFetch),
                 ...(window && { local: { window, original: fileVideoSource(url, mediaType, videoFetch, imageInput?.authority) } }) },
               videoInspection }
@@ -1442,7 +1451,12 @@ export function createPreviewLoader(deps: {
               Math.max(1, Math.round(media.box.width * scaleX)), Math.max(1, Math.round(media.box.height * scaleY)),
               { resizeWidth: media.width, resizeHeight: media.height })
             if (signal?.aborted) { picture.close(); signal.throwIfAborted() }
-            return { image: picture, width: picture.width, height: picture.height }
+            const canvas = new OffscreenCanvas(picture.width, picture.height)
+            canvas.getContext('2d')!.drawImage(picture, 0, 0)
+            const src = URL.createObjectURL(await canvas.convertToBlob())
+            return { image: picture, width: picture.width, height: picture.height, src, mime: 'image/png',
+              sourceSize: { width: facts.width, height: facts.height },
+              download: { src, name: '', mediaType: 'image/png', previewOnly: true } }
           } finally { image.close() }
         },
       } : undefined
@@ -1508,7 +1522,7 @@ export function createPreviewLoader(deps: {
         if (files.length !== 1 || candidates.filter((candidate) => candidate.node === nodeId).length !== 1) return undefined
         const file = files[0]!
         return {
-          src: deps.assetUrlForExecution(exec.ref, file.digest), digest: file.digest,
+          src: deps.assetUrlForExecution(exec.ref, file.digest), digest: file.digest, file,
           authority: recorded.authority,
           name: safeDownloadName(file.name, downloadNameForRendition(nodeId, file.mediaType)),
           mediaType: file.mediaType,
@@ -1877,7 +1891,7 @@ export function createPreviewLoader(deps: {
           retryableFailures.delete(source.key)
           if (authority && p.download) Object.assign(p.download, { authority })
           const src = p.src
-          if (src?.startsWith('blob:') && (p.kind === 'video' || p.kind === 'audio')) {
+          if (src?.startsWith('blob:') && p.kind !== 'model3d') {
             Object.assign(p, { sourceLease: playbackLease(src, authority) })
           }
           put(source.key, p)
