@@ -3120,6 +3120,7 @@ export class AppState {
   async prepareForReload(): Promise<void> {
     this.flushPersistTabs(true);
     await Promise.allSettled([
+      ...this.tabs.get().map((tab) => this.backgroundEdits.get(tab.store)),
       ...this.saveChains.values(),
       this.workspaceOperationSubmission,
     ]);
@@ -11512,10 +11513,19 @@ export class AppState {
     // refreshed), so overlapping saves can neither duplicate records nor
     // race each other's optimistic-concurrency tokens.
     const previous = this.saveChains.get(tabId) ?? Promise.resolve(true);
-    const chained = previous.then(
-      () => this.saveWorkflowNow(tabId),
-      () => this.saveWorkflowNow(tabId),
-    );
+    const editing = this.backgroundEdits.get(requested.store);
+    const save = async () => {
+      if (editing && !(await editing).ok) return false;
+      if (
+        this.disposed ||
+        !this.tabs
+          .get()
+          .some((tab) => tab.id === tabId && tab.store === requested.store)
+      )
+        return false;
+      return this.saveWorkflowNow(tabId);
+    };
+    const chained = previous.then(save, save);
     this.saveChains.set(tabId, chained);
     try {
       return await chained;
