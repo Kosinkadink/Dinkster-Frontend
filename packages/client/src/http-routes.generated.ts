@@ -207,6 +207,7 @@ export const ENGINE_ROUTES = {
     purgeTrash: { method: 'POST', path: '/api/trash/purge' },
     restoreOutput: { method: 'POST', path: '/api/trash/restore' },
     trash: { method: 'GET', path: '/api/trash' },
+    trashFolder: { method: 'POST', path: '/api/trash/folder' },
     trashRetention: { method: 'POST', path: '/api/trash/retention' },
   },
 } as const

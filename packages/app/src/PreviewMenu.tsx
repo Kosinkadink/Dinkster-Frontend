@@ -1,4 +1,4 @@
-import { createContext, createSignal, onCleanup, Show, useContext } from 'solid-js'
+import { createContext, createMemo, createSignal, onCleanup, Show, useContext } from 'solid-js'
 import { Portal } from 'solid-js/web'
 import Ellipsis from 'lucide-solid/icons/ellipsis'
 import type { NodePreview } from '@dinkster/canvas'
@@ -21,7 +21,7 @@ export interface Target {
   inAssets?: boolean
   open?: (() => void) | undefined
   tab?: (() => void) | undefined
-  destructive?: readonly ProductMenuItem[] | undefined
+  management?: (() => () => readonly ProductMenuItem[]) | undefined
   current?: () => boolean
   frame?: {
     pixels: CanvasImageSource; width: number; height: number
@@ -155,18 +155,24 @@ export function createPreviewMenu(showAsset?: ShowAsset, selection?: () => Targe
       }
       const reveal = showAsset ?? library?.showAsset
       if (file?.digest && reveal && !item.inAssets) add('assets', message(file.previewOnly ? 'media.original' : 'preview.showAssets'), () => reveal(file.digest!, file.name), true)
-      item.destructive?.forEach((row, index) => add(`manage${index}`, row.label, row.onSelect, index === 0, row.disabled))
+      const management = item.management?.()
+      const rows = createMemo(() => [...entries, ...(management?.() ?? []).map((row, index) => ({
+        sep: index === 0 && entries.length > 0,
+        item: { ...action(`manage${index}`, row.label, row.disabled),
+          ...(row.intent === 'remove' && { intent: 'remove' as const }),
+          ...(row.disabledReason && { disabledReason: row.disabledReason }) },
+      }))])
       const invoke = async (id: string) => {
         if (signal.aborted || item.current?.() === false) return
         try {
-          const run = actions.get(id)
+          const run = id.startsWith('manage') ? management?.()[Number(id.slice(6))]?.onSelect : actions.get(id)
           if (run) await run()
           else item.change?.(Number(id))
         } catch {
           if (!controller.signal.aborted) failure.show(item.focus, message(id === 'browser' ? 'media.openFailed' : id === 'copy' ? 'viewer.copyFailed' : 'request.downloadFailed'))
         }
       }
-      return <Portal mount={document.fullscreenElement ?? item.focus.closest('dialog') ?? document.body}><ProductCascadingMenu anchor={item} entries={entries}
+      return <Portal mount={document.fullscreenElement ?? item.focus.closest('dialog') ?? document.body}><ProductCascadingMenu anchor={item} entries={rows()}
         onClose={reason => { close(); if (reason === 'escape') item.focus.focus({ preventScroll: true }) }}
         onInvoke={({ id }) => { close(); item.focus.focus({ preventScroll: true }); void invoke(id) }} /></Portal>
     }}</Show>
