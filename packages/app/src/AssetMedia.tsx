@@ -1,3 +1,4 @@
+import { formatMediaDimensions } from './media-dimensions.js'
 import { createEffect, createSignal, For, onCleanup, Show } from 'solid-js'
 import { formatByteSize } from '@dinkster/core'
 import { formatMediaClock, ProductImage, ProductLoading } from '@dinkster/ui'
@@ -52,6 +53,8 @@ export function AssetMotion(props: {
 }
 
 export const mediaClock = (seconds: number): string => formatMediaClock(seconds, seconds)
+export const mediaFrameRate = (fps: number, message: ReturnType<typeof useAppMessage>) =>
+  message('videoPreview.fps', { rate: Number(fps.toFixed(3)) })
 
 export function mediaFormat(type: string | undefined): string {
   switch (type?.toLowerCase()) {
@@ -78,10 +81,10 @@ export function MediaFacts(props: {
     return [
       [message('assets.fact.fileType'), !props.format && kind === 'video' ? message('assets.kind.video') :
         message('assets.fileType', { format: props.format, kind: message(`assets.fileType.${kind}`) }).trim()],
-      [message('assets.fact.resolution'), width && height ? message('assets.selection.dimensions', { width, height }) : undefined],
+      [message('assets.fact.resolution'), width && height ? formatMediaDimensions(width, height) : undefined],
       [message('assets.fact.size'), props.size === undefined ? undefined : formatByteSize(props.size)],
       [message('outputs.media.length'), props.duration ? mediaClock(props.duration) : undefined],
-      [message('assets.fact.frameRate'), props.fps ? message('videoPreview.fps', { rate: Number(props.fps.toFixed(3)) }) : undefined],
+      [message('assets.fact.frameRate'), props.fps ? mediaFrameRate(props.fps, message) : undefined],
     ].filter(row => row[1] !== undefined)
   }
   return <For each={rows()}>{row => <div><dt>{row[0]}</dt><dd>{row[1]}</dd></div>}</For>

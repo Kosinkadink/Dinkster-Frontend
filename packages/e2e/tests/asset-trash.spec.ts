@@ -102,7 +102,7 @@ test('Trash acts on the selected output and restores without replacing another f
   await open.click()
   await selected.click()
   const copy = panel.locator('.asset-trash')
-  await expect(copy.getByTestId('asset-selection-summary').getByText('320 x 180, 41 KB')).toBeVisible()
+  await expect(copy.getByTestId('asset-selection-summary').getByText('320\u00d7180, 41 KB')).toBeVisible()
   await expect(panel).toHaveAttribute('data-motion', 'panel-back')
   await expect(copy).toContainText('Expires')
   await selected.click({ button: 'right' })
@@ -127,7 +127,7 @@ test('Trash acts on the selected output and restores without replacing another f
   await expect(panel.getByRole('alert')).toContainText('Another file occupies')
   conflict = false
   await trashMore.click()
-  await page.getByRole('menuitem', { name: 'Open as tab' }).click()
+  await page.getByRole('menuitem', { name: 'Open in Dinkster tab' }).click()
   await expect(page.locator('.viewer-name')).toHaveText('take_04.png')
   await expect(page.getByTestId('output-viewer-image').locator('img').first()).toBeVisible()
   expect(removed).toBe(true)

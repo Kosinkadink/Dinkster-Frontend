@@ -1,13 +1,16 @@
-import { For, Show, createEffect, createMemo, createSignal, on, onCleanup } from 'solid-js'
+import { formatMediaDimensions } from './media-dimensions.js'
+import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, useContext } from 'solid-js'
 import { containRect, type NodePreview } from '@dinkster/canvas'
 import { fetchMediaBlob, type RenditionResult } from '@dinkster/client'
 import { CanvasItemStrip, formatMediaClock, formatMediaTimestamp, ProductFieldError, ProductIconButton, ProductImage, ProductNotice } from '@dinkster/ui'
 import ChevronLeft from 'lucide-solid/icons/chevron-left'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
-import { ProductSlider } from '@dinkster/ui'
+import Pause from 'lucide-solid/icons/pause'
+import Play from 'lucide-solid/icons/play'
+import { ProductIcon, ProductSlider } from '@dinkster/ui'
 import { VideoControls } from './VideoControls.js'
 import { createFrameSteps } from './frame-steps.js'
-import { createPreviewMenu, menuKey, type ShowAsset } from './PreviewMenu.js'
+import { createPreviewMenu, menuKey, PlayerMenu, type ShowAsset } from './PreviewMenu.js'
 import { useAppMessage } from './locale.js'
 import { createVideoTransport, DEFAULT_VIDEO_PREFERENCES, videoInspectionOf, watchVideoDisplay, type VideoInspection, type VideoNodePreview, type VideoPlaybackState, type VideoPreferences, type VideoTransportPicture, type VideoTransportSource } from './video-preview.js'
 import type { MediaAudioPreferences } from './media-audio-preferences.js'
@@ -141,7 +144,6 @@ export function VideoPreview(props: {
     frameRequest = undefined
   }, (base, offset) => void requestFrame(inspection()!, base, offset))
   const approximateCount = () => !['exact', 'header', 'decoded'].includes(inspection()?.frameCountKind ?? '')
-  // While stepping the time reads as the frame, counted from one: "frame 13 of 48".
   const frameReadout = (frame: number) => {
     const count = inspection()?.frameCount
     return count === undefined
@@ -152,6 +154,18 @@ export function VideoPreview(props: {
   // Without frame pictures from the engine, a known frame rate steps the video element itself.
   const localFps = () => inspection()?.canSelectFrame === true ? undefined : inspection()?.fps
   const frameAt = (time: number, fps: number) => Math.max(0, Math.min(Math.floor(time * fps + 1e-6), lastFrame()))
+  const pausedDetail = () => {
+    if (playing() || boundedPreview() || buffering() || steps.target()) return
+    if (inspecting() && shownFrame() !== undefined) return formatMediaTimestamp(position())
+    const fps = inspection()?.fps
+    if (!fps) return
+    // A nominal rate cannot identify an exact frame on a variable-rate timeline.
+    const count = inspection()?.frameCount
+    const frame = frameAt(position(), fps) + 1
+    if (!count) return message('videoPreview.estimatedFrame', { frame })
+    if (approximateCount()) return message('videoPreview.estimatedPair', { frame, count })
+    return message('videoPreview.estimatedFrameOf', { frame: Math.min(frame, count), count })
+  }
   const stepAvailable = () => canSelectFrame() || (localFps() !== undefined && !busy())
   // The frame on show while stepping; otherwise the playback time decides the ends.
   const steppedFrame = () => inspecting() ? indexedFrame() ?? shownFrame() : undefined
@@ -337,6 +351,12 @@ export function VideoPreview(props: {
     if (!sourceRequest) loadVideo()
     else if (edited()) settle()
   }
+  const togglePlayback = () => {
+    if (playback?.intent) playback.intent.paused = playing()
+    if (playing()) pause(); else void play()
+  }
+  const [feedback, setFeedback] = createSignal<'play' | 'pause'>()
+  let press: { x: number; y: number } | undefined
   const changePreference = (key: 'loop' | 'muted', value: boolean): void => {
     if (preferences()[key] === value) return
     const next = { ...preferences(), [key]: value }
@@ -700,19 +720,13 @@ export function VideoPreview(props: {
     const known = inspection()
     const size = !canPlay() ? undefined : known?.width !== undefined && known.height !== undefined ? known : rendered()
     props.onFacts?.([
-      size === undefined || !(size.width! > 0) || !(size.height! > 0) ? undefined : `${size.width} x ${size.height}`,
+      size === undefined || !(size.width! > 0) || !(size.height! > 0) ? undefined : formatMediaDimensions(size.width!, size.height!),
       known?.fps === undefined ? undefined : message('videoPreview.fps', { rate: Number(known.fps.toFixed(3)) }),
     ].filter((part) => part !== undefined).join(', ') || undefined)
   })
   createEffect(() => {
     const known = inspection()
-    const original = !unavailable() ? undefined : known?.download !== undefined ? known.download(known.index)
-      : props.media.download?.previewOnly === true ? undefined : props.media.download
-    const savedOriginal = (props.media as VideoNodePreview).videoSource !== undefined && !inspecting()
-      ? props.media.download : undefined
-    props.onDownload?.(savedOriginal ?? original ?? (props.media.download && src() && !decodeFailed()
-      ? { src: frame() ?? src()!, name: `preview.${frame() || !canPlay() ? 'png' : mime() === 'video/webm' ? 'webm' : 'mp4'}`, previewOnly: true }
-      : undefined))
+    props.onDownload?.(known?.download ? known.download(known.index) : props.media.download)
   })
   const showThumbs = async (): Promise<void> => {
     setHovering(true)
@@ -805,7 +819,9 @@ export function VideoPreview(props: {
     selectedDispose?.()
     queueMicrotask(() => props.onActiveChange?.(false))
   })
-  const context = createPreviewMenu(props.showAsset)
+  const host = useContext(PlayerMenu)
+  const context = host ?? createPreviewMenu(props.showAsset)
+  createEffect(on([() => props.media.src, () => inspection()?.index], context.reset))
   const [touch, setTouch] = createSignal(globalThis.matchMedia?.('(hover: none)').matches === true)
   const [captured, setCaptured] = createSignal(false)
   const [idle, setIdle] = createSignal(false)
@@ -816,38 +832,62 @@ export function VideoPreview(props: {
     if (playing()) hideTimer = setTimeout(() => setIdle(true), 1800)
   }
   createEffect(on(playing, reveal))
+  const [fullscreen, setFullscreen] = createSignal(false)
+  const [fullscreenFailed, setFullscreenFailed] = createSignal(false)
+  const toggleFullscreen = async () => {
+    if (!pictureArea) return
+    try {
+      if (document.fullscreenElement === pictureArea) await document.exitFullscreen()
+      else await pictureArea.requestFullscreen()
+    } catch {
+      setFullscreenFailed(true)
+    }
+  }
   onCleanup(() => clearTimeout(hideTimer))
-  const showMenu = (root: HTMLElement, event: MouseEvent | KeyboardEvent) => {
+  const snapshot = () => {
     const player = video
-    const url = onDemand() || smaller ? props.media.src : src()
-    const frameImage = root.querySelector<HTMLImageElement>('.video-preview-frame img')
-    const poster = root.querySelector<HTMLCanvasElement>('.video-preview-picture canvas')
-    const pixels = frameImage ?? poster ?? player
-    if (!props.nodeMenu || !url || !pixels) return
+    const known = inspection()
+    const still = frame() && frameImage?.complete ? frameImage : undefined
+    const canvas = local.picture() ? pictureArea?.querySelector('canvas') : undefined
+    const pixels = still ?? canvas ?? (player && player.readyState >= 2 && !player.seeking ? player : undefined)
+    const width = still?.naturalWidth ?? canvas?.width ?? player?.videoWidth ?? 0
+    const height = still?.naturalHeight ?? canvas?.height ?? player?.videoHeight ?? 0
+    const time = still || canvas ? position() : presentedTime ?? player?.currentTime ?? 0
+    const index = still ? indexedFrame() : undefined
+    const reduced = width < (known?.width ?? width) || height < (known?.height ?? height)
+    rememberPlayback()
+    return { video: true, download: known?.download ? known.download(known.index) : props.media.download,
+      ...(pixels && width && height && !framePending() && (!frame() || still) && { frame: { pixels, width, height, time, index,
+        preview: boundedPreview() || reduced,
+        ...(reduced && known?.canSelectFrame && !canvas && !edited() && (still || presentedTime !== undefined) && {
+          original: async (signal: AbortSignal) => {
+            const result = await known.request('frame', { frame: index ?? `${time}s`, signal }, true)
+            if (!result.available || result.mime !== 'image/png' || result.frameTime !== time ||
+                (index !== undefined && result.frameIndex !== index)) return
+            return new Blob([result.bytes], { type: result.mime })
+          },
+        }),
+      } }),
+      rate: player?.playbackRate ?? playbackRate, change: (rate: number) => { playbackRate = rate; local.setRate(rate); if (video) video.playbackRate = rate } }
+  }
+  context.bind(snapshot)
+  const showMenu = (root: HTMLElement, event: MouseEvent | KeyboardEvent) => {
+    if (!host && !props.nodeMenu && !props.appView) return
+    const pixels = pictureArea
+    if (!pixels) return
     const bounds = pixels.getBoundingClientRect()
     const x = event instanceof MouseEvent ? event.clientX : bounds.left + bounds.width / 2
     const y = event instanceof MouseEvent ? event.clientY : bounds.top + bounds.height / 2
-    const width = frameImage?.naturalWidth ?? poster?.width ?? player?.videoWidth ?? 0
-    const height = frameImage?.naturalHeight ?? poster?.height ?? player?.videoHeight ?? 0
+    const width = inspection()?.width ?? (video?.videoWidth || bounds.width)
+    const height = inspection()?.height ?? (video?.videoHeight || bounds.height)
     const box = containRect(bounds, { width, height })
     if (!width || !height || x < box.x || y < box.y || x >= box.x + box.width || y >= box.y + box.height) return
-    event.preventDefault()
-    event.stopPropagation()
-    const known = inspection()
-    const original = known?.download?.(known.index) ?? ((known?.count ?? 1) === 1 ? props.media.download : undefined)
-    const originalSource = (props.media as VideoNodePreview).videoSource
-    const time = presentedTime ?? player?.currentTime ?? 0
-    context.open({ x, y, focus: root, video: true, src: url, pixels, width, height,
-      ...(smaller && originalSource && (pixels === player || pixels === frameImage) && { originalFrame: {
-        time, load: (signal: AbortSignal) => originalSource.load(signal, () => {}, () => {}),
-      } }),
-      download: original ?? { src: url, name: mime() === 'video/webm' ? 'preview.webm' : 'preview.mp4' },
-      rate: player?.playbackRate ?? playbackRate, change: (rate) => { playbackRate = rate; local.setRate(rate); if (video) video.playbackRate = rate } })
+    context.trigger(event, root)
   }
   return (
     <div class="video-preview" data-unavailable={unavailable()} data-poster={mime()?.startsWith('image/') === true || props.media.image !== undefined || savedPoster() !== undefined} data-refused={inspection()?.notice !== undefined} role="group" aria-label={message('videoPreview.controls')} aria-live="off" tabindex="0"
       onContextMenu={(event) => showMenu(event.currentTarget, event)}
-      data-controls={context.isOpen() || captured() ? 'shown' : idle() ? 'idle' : touch() ? 'shown' : 'hover'}
+      data-controls={context.isOpen() || captured() ? 'shown' : idle() ? 'idle' : touch() || fullscreen() ? 'shown' : 'hover'}
       onPointerEnter={(event) => { setTouch(event.pointerType === 'touch'); reveal(); void showThumbs() }}
       onPointerMove={reveal} onPointerDown={reveal}
       onPointerLeave={() => setHovering(false)}
@@ -867,7 +907,7 @@ export function VideoPreview(props: {
           event.preventDefault(); event.stopPropagation(); void select((inspection()?.index ?? 0) + (event.key === 'ArrowLeft' ? -1 : 1))
         }
       }}>
-      {context.menu()}
+      {!host && context.menu()}
       <Show when={!unavailable()} fallback={<Show when={playbackSource() !== undefined} fallback={<>
         <Show when={mime()?.startsWith('image/') === true && src()} fallback={
           <Show when={inspection()?.notice !== undefined} fallback={
@@ -907,7 +947,25 @@ export function VideoPreview(props: {
           <ProductNotice tone="info">{message('videoPreview.stillFrame')}</ProductNotice>
         </Show>
       </Show>}>
-      <div ref={pictureArea} class="video-preview-picture">
+      <div ref={pictureArea} class="video-preview-picture"
+        onPointerDown={(event) => {
+          press = event.button === 0 && !event.target.closest('.video-preview-controls')
+            ? { x: event.clientX, y: event.clientY } : undefined
+        }}
+        onClick={(event) => {
+          const start = press
+          press = undefined
+          if (!start || event.defaultPrevented || busy() || !canPlay() || event.target.closest('.video-preview-controls')) return
+          if (Math.hypot(event.clientX - start.x, event.clientY - start.y) > 5) return
+          event.stopPropagation()
+          setFeedback(playing() ? 'pause' : 'play')
+          togglePlayback()
+        }}
+        on:fullscreenchange={() => {
+          setFullscreen(document.fullscreenElement === pictureArea)
+          setFullscreenFailed(false)
+          reveal()
+        }}>
           <Show when={local.picture()}>{picture => <ProductImage place="viewer" src={undefined} image={picture().image}
             frame={picture().revision} sourceBox={picture().sourceBox} width={inspection()?.width} height={inspection()?.height}
             alt={props.ariaLabel ?? message('videoPreview.preview')} />}</Show>
@@ -918,6 +976,7 @@ export function VideoPreview(props: {
             testId={props.appView ? 'app-preview-video' : undefined}
             video={{ ref: (element) => {
               video = element; element.volume = level()
+              element.setAttribute('disablepictureinpicture', '')
               if (onDemand()) element.playbackRate = playbackRate
               if (edited()) {
                 element.onprogress = element.oncanplay = element.onseeked = settle
@@ -966,16 +1025,21 @@ export function VideoPreview(props: {
           }} onError={() => { releaseFrame(); setError('frame') }} /></span>}</Show>
         <Show when={!steps.target() && (buffering() || framePending())}><span class="video-preview-buffering" role="status">{message('videoPreview.loading')}</span></Show>
         <Show when={hovering() && thumbs()}>{(url) => <div class="video-preview-thumbs"><ProductImage place="viewer" loading="eager" draggable src={url()} alt={message('videoPreview.thumbnails', { count: inspection()?.thumbnailCount ?? 0 })} onError={releaseThumbs} /><Show when={thumbColor()}>{(label) => <span>{message('videoPreview.thumbnailColor', { transform: label() })}</span>}</Show></div>}</Show>
+        <Show when={feedback()} keyed>{action =>
+          <span class="video-preview-feedback" aria-hidden="true" onAnimationEnd={() => setFeedback(undefined)}>
+            <ProductIcon icon={action === 'play' ? Play : Pause} />
+          </span>
+        }</Show>
         <div class="video-preview-controls" on:gotpointercapture={() => setCaptured(true)}
           on:lostpointercapture={() => { setCaptured(false); reveal() }}>
+          <Show when={fullscreenFailed()}><ProductFieldError>{message('videoPreview.fullscreenFailed')}</ProductFieldError></Show>
           <ProductSlider variant="media" ariaLabel={message('videoPreview.position')} min={0} max={total()} step={0.01} repeatBoundaryInput
             value={local.display() ?? display() ?? position()} disabled={busy() || total() <= 0} onInput={(value) => seek(`${value}s`)} />
           <VideoControls playing={playing()} disabled={!canPlay() || busy()} target={steps.target()}
+            fullscreen={fullscreen()} onFullscreen={document.fullscreenEnabled ? toggleFullscreen : undefined}
+            detail={pausedDetail()}
             time={inspecting() && shownFrame() !== undefined ? frameReadout(shownFrame()!) : `${inspecting() ? formatMediaTimestamp(position()) : formatMediaClock(position(), total())} / ${formatMediaClock(total(), total())}`}
-            onPlayPause={() => {
-              if (playback?.intent) playback.intent.paused = playing()
-              if (playing()) pause(); else void play()
-            }}
+            onPlayPause={togglePlayback}
             step={{
               timingKnown: inspection()?.canSelectFrame === true || inspection()?.fps !== undefined ? true : rendered() === undefined ? undefined : false,
               previousDisabled: !stepAvailable() || atFirstFrame(), nextDisabled: !stepAvailable() || atLastFrame(), onStep: step,
