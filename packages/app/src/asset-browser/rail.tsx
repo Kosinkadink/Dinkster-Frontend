@@ -1,8 +1,6 @@
 import { formatMediaDimensions } from '../media-dimensions.js'
 /**
- * The Assets Info popup and picker disclosure share facts and opt-in inspection.
- *
- * Each caller keys the disclosure on the selected content and scope, so cleanup prevents
+ * The Assets panel keys Info on the selected content and scope, so cleanup prevents
  * a slow inspection from attaching one asset's metadata or failure to the
  * next selection.
  */
@@ -15,7 +13,7 @@ import Undo2 from 'lucide-solid/icons/undo-2'
 import { formatByteSize, t, type CollectionEntry } from '@dinkster/core'
 import type { DinksterConnection } from '@dinkster/client'
 import { useAsset } from '../asset-view.js'
-import { productGeometry, ProductDisclosure, ProductErrorBanner, ProductLoading, ProductPath, ProductToast, type ProductToastNotification } from '@dinkster/ui'
+import { productGeometry, ProductErrorBanner, ProductLoading, ProductPath, ProductToast, type ProductToastNotification } from '@dinkster/ui'
 import { safeLocalStorage } from '../collections.js'
 import { ShellResizeHandle } from '../ShellChrome.js'
 import { AssetFileLocation } from '../AssetFileLocation.js'
@@ -239,7 +237,7 @@ function AssetEntrySelectionContent(props: {
       <header class="asset-section-heading">
         <h3><FileName value={props.item.name} /></h3>
         <span class="asset-selection-actions">
-          <AssetSelectionDetails popup item={props.item} dimensions={dimensions()} adapters={props.adapters} backendId={props.backendId} additionalFacts={props.additionalFacts} locationFacts={props.locationFacts} actions={props.item.trash ? undefined : props.actions} />
+          <AssetSelectionDetails item={props.item} dimensions={dimensions()} adapters={props.adapters} backendId={props.backendId} additionalFacts={props.additionalFacts} locationFacts={props.locationFacts} actions={props.item.trash ? undefined : props.actions} />
           {props.headingActions}
         </span>
       </header>
@@ -421,13 +419,7 @@ export function AssetEntrySelection(props: {
   )
 }
 
-/**
- * The picker selection panel's closed "Details" disclosure for one picked
- * asset. Callers key this on the item (identity change remounts) so the
- * inspection lifecycle can never mix assets.
- */
-export function AssetSelectionDetails(props: {
-  readonly popup?: boolean
+function AssetSelectionDetails(props: {
   readonly actions?: JSX.Element
   readonly item: AssetBrowserItem
   readonly dimensions?: AssetDimensions | undefined
@@ -460,7 +452,7 @@ export function AssetSelectionDetails(props: {
   }
   const canInspect = (): boolean => props.adapters.some((adapter) => adapter.id === props.item.source.id)
   const facts = () => <AssetFacts item={props.item} dimensions={props.dimensions} metadata={metadata()} metadataState={metadataState()} inspect={canInspect() ? inspect : undefined} additionalFacts={props.additionalFacts} locationFacts={props.locationFacts} />
-  if (props.popup) return <MediaInfo name={props.item.name} mediaType={props.item.mediaType ?? ''}
+  return <MediaInfo name={props.item.name} mediaType={props.item.mediaType ?? ''}
     dimensions={props.dimensions} size={props.item.size} duration={props.dimensions?.duration} fps={props.dimensions?.fps}
     path={props.item.virtualPath} digest={props.item.trash ? undefined : props.item.digest}>
     <dl>
@@ -472,7 +464,4 @@ export function AssetSelectionDetails(props: {
     <Show when={likelyModel(props.item)}>{facts()}</Show>
     {props.actions}
   </MediaInfo>
-  return <div class="asset-rail-details" data-testid="asset-rail-details">
-    <ProductDisclosure title={message('assets.details.title')}>{facts()}</ProductDisclosure>
-  </div>
 }

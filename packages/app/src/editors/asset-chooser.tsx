@@ -7,7 +7,7 @@ import { formatMediaDimensions } from '../media-dimensions.js'
 
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, type JSX } from 'solid-js'
 import type { LucideIcon } from 'lucide-solid'
-import { formatByteSize, t, type CollectionEntry } from '@dinkster/core'
+import { formatByteSize, type CollectionEntry } from '@dinkster/core'
 import type { AssetView } from '../asset-view.js'
 import { defaultTokens } from '@dinkster/canvas'
 import { ProductDisclosure, ProductPanel, ProductResizeHandle, ProductScrollbar } from '@dinkster/ui'
@@ -15,6 +15,7 @@ import Folder from 'lucide-solid/icons/folder'
 import GripVertical from 'lucide-solid/icons/grip-vertical'
 import X from 'lucide-solid/icons/x'
 import { FileName } from '../FileName.js'
+import { mediaClock, mediaFrameRate } from '../AssetMedia.js'
 import { MediaInfo } from '../MediaInfo.js'
 import { Icon } from '../Icon.js'
 import { ProductButton } from '../ProductControls.js'
@@ -234,19 +235,18 @@ export function ChooserPlaces(props: {
 const join = (facts: readonly (string | undefined)[]): string => facts.filter((fact) => fact !== undefined && fact !== '').join(', ')
 
 /** The two lines of facts under a picked file's name: what kind of thing it is, then its size and age. */
-export function pickedFacts(entry: CollectionEntry, preview: AssetPreview | undefined, measured: { readonly width: number; readonly height: number } | undefined,
-  typeLabel: (kind: string) => string, lineLabel: (count: number) => string): readonly string[] {
+function pickedFacts(entry: CollectionEntry, preview: AssetPreview | undefined, measured: { readonly width: number; readonly height: number } | undefined,
+  typeLabel: (kind: string) => string, message: ReturnType<typeof useAppMessage>, duration?: number, fps?: number): readonly string[] {
   const family = assetFamilyOf(entry)
   const item = assetItemOf(entry)
   const width = measured?.width ?? preview?.width
   const height = measured?.height ?? preview?.height
   const pixels = width !== undefined && height !== undefined ? formatMediaDimensions(width, height) : undefined
   const kind = assetEntryKindOf(entry)
-  const first = family === 'image' ? join([pixels])
-    : family === 'video' ? join([pixels])
-      : family === 'audio' ? ''
-        : family === 'text' ? join([preview?.lineCount !== undefined ? lineLabel(preview.lineCount) : undefined])
-          : family === 'model' && kind?.startsWith('model/') && kind !== 'model/other' ? typeLabel(kind) : ''
+  const first = family === 'image' ? pixels ?? ''
+    : family === 'video' || family === 'audio' ? join([pixels, duration ? mediaClock(duration) : undefined, fps ? mediaFrameRate(fps, message) : undefined])
+      : family === 'text' && preview?.lineCount !== undefined ? message('assets.fact.lines', { count: preview.lineCount })
+        : family === 'model' && kind?.startsWith('model/') && kind !== 'model/other' ? typeLabel(kind) : ''
   const second = join([item?.size !== undefined ? formatByteSize(item.size) : undefined,
     item?.modifiedAt !== undefined ? assetAgeLabel(item.modifiedAt) : undefined])
   return [first, second].filter((line) => line !== '')
@@ -273,19 +273,21 @@ export function PickedFile(props: {
   const [element, setElement] = createSignal<Element>()
   // The selected video player already owns the authorized poster and file facts.
   const preview = createAssetPreview(() => props.entry, (digest) => props.assetAccess(digest), () => assetFamilyOf(props.entry) === 'video' ? undefined : element())
-  const facts = () => pickedFacts(props.entry, preview(), props.measured, typeLabel, (count) => message('assets.fact.lines', { count }))
-  const name = () => <h3 class="asset-chooser-name"><FileName value={props.entry.title} /></h3>
+  const duration = () => props.video?.duration ?? preview()?.duration
+  const facts = () => pickedFacts(props.entry, preview(), props.measured, typeLabel, message, duration(), props.video?.fps)
   return <div ref={setElement} class="asset-chooser-picked-file" data-testid="asset-picked-file" data-family={assetFamilyOf(props.entry)}>
     <AssetChooserPicture resizable={['image', 'video', 'model3d'].includes(assetFamilyOf(props.entry))}>
       <Show when={props.picture} fallback={<AssetPicture entry={props.entry} preview={preview()} place="card" />}>{props.picture}</Show>
     </AssetChooserPicture>
-    {name()}
+    <header class="asset-section-heading">
+      <h3 class="asset-chooser-name"><FileName value={props.entry.title} /></h3>
+      <Show when={assetItemOf(props.entry)}>{item => <MediaInfo name={item().name} mediaType={item().mediaType ?? ''}
+        dimensions={props.measured ?? preview()} duration={duration()} fps={props.video?.fps} size={item().size}
+        place={props.place} path={props.path} digest={item().digest} />}</Show>
+    </header>
     <For each={facts()}>{(line) => <p class="asset-chooser-fact" data-testid="asset-picked-fact">{line}</p>}</For>
     <Show when={props.place}>{(place) => <p class="asset-chooser-fact" data-testid="asset-picked-place">{message('assets.chooser.in', { place: place() })}</p>}</Show>
     {props.children}
-    <Show when={assetItemOf(props.entry)}>{item => <MediaInfo name={item().name} mediaType={item().mediaType ?? ''}
-      dimensions={props.measured ?? preview()} duration={props.video?.duration ?? preview()?.duration} fps={props.video?.fps} size={item().size}
-      place={props.place} path={props.path} digest={item().digest} />}</Show>
   </div>
 }
 

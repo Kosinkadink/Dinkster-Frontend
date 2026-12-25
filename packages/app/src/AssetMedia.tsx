@@ -53,6 +53,8 @@ export function AssetMotion(props: {
 }
 
 export const mediaClock = (seconds: number): string => formatMediaClock(seconds, seconds)
+export const mediaFrameRate = (fps: number, message: ReturnType<typeof useAppMessage>) =>
+  message('videoPreview.fps', { rate: Number(fps.toFixed(3)) })
 
 export function mediaFormat(type: string | undefined): string {
   switch (type?.toLowerCase()) {
@@ -82,7 +84,7 @@ export function MediaFacts(props: {
       [message('assets.fact.resolution'), width && height ? formatMediaDimensions(width, height) : undefined],
       [message('assets.fact.size'), props.size === undefined ? undefined : formatByteSize(props.size)],
       [message('outputs.media.length'), props.duration ? mediaClock(props.duration) : undefined],
-      [message('assets.fact.frameRate'), props.fps ? message('videoPreview.fps', { rate: Number(props.fps.toFixed(3)) }) : undefined],
+      [message('assets.fact.frameRate'), props.fps ? mediaFrameRate(props.fps, message) : undefined],
     ].filter(row => row[1] !== undefined)
   }
   return <For each={rows()}>{row => <div><dt>{row[0]}</dt><dd>{row[1]}</dd></div>}</For>
