@@ -22,7 +22,7 @@ import { AssetImage } from './asset-picture.js'
 import { FileName } from '../FileName.js'
 import type { FileFacts } from '../file-facts.js'
 import { useContext } from 'solid-js'
-import { AssetMotion, MediaFacts, mediaFormat, type OriginalFacts } from '../AssetMedia.js'
+import { AssetMotion, type OriginalFacts } from '../AssetMedia.js'
 import { createAssetAudioPreferences } from '../media-audio-preferences.js'
 import { activeProjectId } from '../projects.js'
 import { ProductButton } from '../ProductControls.js'
@@ -138,52 +138,6 @@ const selectionDetailsOf = (entry: CollectionEntry | undefined): NonNullable<Col
 interface AssetDimensions extends OriginalFacts {
   readonly width: number
   readonly height: number
-}
-
-function AssetFacts(props: {
-  readonly item: AssetBrowserItem
-  readonly dimensions?: AssetDimensions | undefined
-  readonly metadata: unknown
-  readonly metadataState: string
-  readonly inspect?: (() => void) | undefined
-  readonly additionalFacts?: NonNullable<CollectionEntry['details']> | undefined
-  readonly locationFacts?: JSX.Element
-}): JSX.Element {
-  const message = useAppMessage()
-  const mountedFile = () => props.item.source.id.startsWith('mount:') && !props.item.kind?.startsWith('model/')
-  return (
-    <>
-      <dl>
-        <Show when={!mountedFile()} fallback={<>
-          <MediaFacts mediaType={props.item.mediaType ?? ''} format={mediaFormat(props.item.mediaType) || (props.item.name.includes('.') ? props.item.name.split('.').at(-1)!.toUpperCase() : '')}
-            dimensions={props.dimensions} duration={props.dimensions?.duration} fps={props.dimensions?.fps} size={props.item.size} />
-        </>}>
-        <dt>{message('assets.fact.kind')}</dt><dd><Show when={assetKindOf(props.item)} fallback={message('assets.value.unknown')}>{(kind) => assetKindLabel(kind())}</Show></dd>
-        <dt>{message('assets.fact.mediaType')}</dt><dd>{props.item.mediaType ?? message('assets.value.unknown')}</dd>
-        <Show when={props.dimensions}>{(dimensions) => <><dt>{message('assets.fact.resolution')}</dt><dd>{formatMediaDimensions(dimensions().width, dimensions().height)}</dd></>}</Show>
-        <dt>{message('assets.fact.size')}</dt><dd>{props.item.size === undefined ? message('assets.value.unknown') : formatByteSize(props.item.size)}</dd>
-        <dt>{message('assets.fact.source')}</dt><dd>{props.item.source.id === 'all-assets' ? message('assets.source.all') : props.item.source.label}</dd>
-        <Show when={props.item.source.id.startsWith('mount:')}><dt>{message('assets.fact.mount')}</dt><dd>{props.item.source.id.slice('mount:'.length)}</dd></Show>
-        </Show>
-        <Show when={props.item.virtualPath}>{(path) => <><dt>{message('assets.fact.virtualPath')}</dt><dd><ProductPath plain value={path()} /></dd></>}</Show>
-        {props.locationFacts}
-        <Show when={!props.item.trash && props.item.digest}>{(digest) => <><dt>{message('assets.fact.digest')}</dt><dd><ProductPath plain value={digest()} /></dd></>}</Show>
-        <For each={props.additionalFacts}>{(fact) => <><dt>{fact.label}</dt><dd>{fact.text}</dd></>}</For>
-      </dl>
-      <Show when={likelyModel(props.item) && props.inspect !== undefined}>
-        <ProductButton size="compact" type="button" onClick={props.inspect}>{message('assets.metadata.inspect')}</ProductButton>
-        <Show when={props.metadataState !== 'idle'}>
-          <pre>{props.metadataState === 'ready'
-            ? JSON.stringify(props.metadata, null, 2)
-            : props.metadataState === 'loading'
-              ? message('assets.metadata.loading')
-              : props.metadataState === METADATA_INSPECTION_UNSUPPORTED
-                ? message('assets.metadata.unsupported')
-                : props.metadataState}</pre>
-        </Show>
-      </Show>
-    </>
-  )
 }
 
 function AssetEntrySelectionContent(props: {
@@ -429,39 +383,52 @@ function AssetSelectionDetails(props: {
   readonly locationFacts?: JSX.Element
 }) {
   const message = useAppMessage()
-  const [metadata, setMetadata] = createSignal<unknown>()
-  const [metadataState, setMetadataState] = createSignal('idle')
+  const [metadata, setMetadata] = createSignal<{ state: string; value: unknown }>()
+  const [loading, setLoading] = createSignal(false)
   let alive = true
   onCleanup(() => {
     alive = false
   })
   const inspect = (): void => {
     const adapter = props.adapters.find((a) => a.id === props.item.source.id)
-    if (!adapter || metadataState() === 'loading') return
-    setMetadataState('loading')
+    if (!adapter || loading()) return
+    setLoading(true)
     void inspectAssetMetadata({
       backendId: props.backendId,
       source: adapter,
       item: props.item,
       stillCurrent: () => alive,
       apply: (state, value) => {
-        setMetadata(value)
-        setMetadataState(state)
+        setMetadata({ state, value })
+        setLoading(false)
       },
     })
   }
   const canInspect = (): boolean => props.adapters.some((adapter) => adapter.id === props.item.source.id)
-  const facts = () => <AssetFacts item={props.item} dimensions={props.dimensions} metadata={metadata()} metadataState={metadataState()} inspect={canInspect() ? inspect : undefined} additionalFacts={props.additionalFacts} locationFacts={props.locationFacts} />
   return <MediaInfo name={props.item.name} mediaType={props.item.mediaType ?? ''}
     dimensions={props.dimensions} size={props.item.size} duration={props.dimensions?.duration} fps={props.dimensions?.fps}
     path={props.item.virtualPath} digest={props.item.trash ? undefined : props.item.digest}>
     <dl>
       {props.locationFacts}
       <dt>{message('assets.fact.source')}</dt><dd>{props.item.source.label}</dd>
+      <Show when={likelyModel(props.item)}>
+        <dt>{message('assets.fact.kind')}</dt><dd><Show when={assetKindOf(props.item)} fallback={message('assets.value.unknown')}>{(kind) => assetKindLabel(kind())}</Show></dd>
+        <dt>{message('assets.fact.mediaType')}</dt><dd>{props.item.mediaType ?? message('assets.value.unknown')}</dd>
+        <Show when={props.item.source.id.startsWith('mount:')}><dt>{message('assets.fact.mount')}</dt><dd>{props.item.source.id.slice('mount:'.length)}</dd></Show>
+      </Show>
       <Show when={props.item.modifiedAt !== undefined}><dt>{message('assets.selection.made')}</dt><dd><AssetModifiedTime value={props.item.modifiedAt!} /></dd></Show>
       <For each={props.additionalFacts}>{fact => <><dt>{fact.label}</dt><dd>{fact.text}</dd></>}</For>
     </dl>
-    <Show when={likelyModel(props.item)}>{facts()}</Show>
+    <Show when={likelyModel(props.item) && canInspect()}>
+      <ProductButton size="compact" type="button" onClick={inspect}>{message('assets.metadata.inspect')}</ProductButton>
+      <Show when={!loading()} fallback={<pre>{message('assets.metadata.loading')}</pre>}>
+        <Show when={metadata()}>{result => <pre>{result().state === 'ready'
+          ? JSON.stringify(result().value, null, 2)
+          : result().state === METADATA_INSPECTION_UNSUPPORTED
+            ? message('assets.metadata.unsupported')
+            : result().state}</pre>}</Show>
+      </Show>
+    </Show>
     {props.actions}
   </MediaInfo>
 }

@@ -439,6 +439,7 @@ export function ProductCascadingMenu(props: {
                         id={`context-menu-item-${depth}-${index}`}
                         role="menuitem"
                         aria-disabled={entry().item.disabled === true}
+                        aria-description={entry().item.disabled ? entry().item.disabledReason : undefined}
                         data-tooltip-label={entry().item.disabled === true ? entry().item.disabledReason : undefined}
                         aria-haspopup={entry().item.children !== undefined ? 'menu' : undefined}
                         aria-expanded={hasChildren() ? openPath()[depth] === entry().item : undefined}
