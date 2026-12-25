@@ -3786,6 +3786,7 @@
   "installations.update.changes": "Software versions",
   "installations.update.engine": "Engine",
   "installations.update.editor": "Editor",
+  "installations.update.compiler": "Workflow compiler",
   "installations.update.base": "Runtime",
   "installations.update.tools": "This channel offers Home tools {version}. The launcher updates them separately. This update will not change the running Home.",
   "installations.update.pack": "{name} pack",

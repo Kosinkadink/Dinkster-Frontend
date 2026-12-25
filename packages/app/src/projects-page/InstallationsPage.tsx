@@ -224,7 +224,9 @@ function SelectedInstallationFacts(props: { readonly root: string; readonly revi
             && !update.pending() && !update.error() && !update.value()?.plan.refusal && !setupJobActive(update.value()?.activeJob)
             && update.value() && !update.value()!.plan.stale && update.value()!.plan.components?.some((row) => installationComponent(row) && row.changed)}>
             <ProductButton density="panel" icon={CircleArrowUp}
-              onClick={() => props.onUpdate(update.value()!)}>{message('installations.update.to', { version: update.value()!.plan.version })}</ProductButton>
+              onClick={() => props.onUpdate(update.value()!)}>{facts()?.build?.version === update.value()!.plan.version
+                ? message('installations.update.action')
+                : message('installations.update.to', { version: update.value()!.plan.version })}</ProductButton>
           </Show> },
         { label: message('installations.size'), value: <ProductPageAnswer page={space} arrival="none" fallback={
           <Show when={space.error()} fallback={<span class="dinkster-project-fact-detail" role="status">{message('installations.sizeLoading')}</span>}><SpaceProblem /></Show>

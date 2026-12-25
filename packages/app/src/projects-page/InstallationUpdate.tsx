@@ -24,7 +24,7 @@ export interface UpdateReview {
     downloadBytes: number | null
     downgrade: boolean
     refusal: { message: string } | null
-    components: { kind: 'engine' | 'base' | 'editor' | 'tools' | 'pack'; name: string; current: Identity; target: Identity; changed: boolean; application?: 'launcher' | 'installation' }[]
+    components: { kind: 'engine' | 'base' | 'editor' | 'compiler' | 'tools' | 'pack'; name: string; current: Identity; target: Identity; changed: boolean; application?: 'launcher' | 'installation' }[]
     impact: { projects: { name: string; fallback: boolean }[] } | null
   }
 }
