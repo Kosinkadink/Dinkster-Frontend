@@ -30,6 +30,8 @@ import {
   type MessageParams,
 } from "@dinkster/core";
 import { openSavedFile } from "./PreviewDownload.js";
+import { assetView, useAsset } from "./asset-view.js";
+import { assetThumbnail, runAssetImages } from "./run-asset-images.js";
 import {
   type DinksterValuesClient,
   type ExecutionState,
@@ -429,9 +431,7 @@ export function createRunsView(host: RunsViewHost) {
           <Show when={!pending()}>
             <ExecutionSquare
               execution={p.exec}
-              assetUrl={(digest) =>
-                app.assetUrlForExecution(p.exec.ref, digest)
-              }
+              connection={app.executionConnection(p.exec.ref)}
               values={(backendsTick(), app.valuesForExecution(p.exec.ref))}
             />
           </Show>
@@ -746,19 +746,16 @@ export function createRunsView(host: RunsViewHost) {
         void load();
       }
     });
-    const thumbnail = () => {
+    const thumbnail = createMemo(() => {
       backendsTick();
       const asset = historyRunOfEntry(p.entry)?.thumbnail;
       const backend = app.backends
         .get()
         .find((candidate) => candidate.id === p.entry.owner);
-      return asset !== undefined && backend?.protocol === "dinkster"
-        ? {
-            url: backend.connection.assetUrl(asset.digest),
-            mediaType: asset.mediaType,
-          }
-        : undefined;
-    };
+      const view = asset !== undefined && backend?.protocol === "dinkster"
+        ? useAsset(backend.connection, asset.digest) : undefined;
+      return view && asset ? assetThumbnail(view, asset.mediaType) : undefined;
+    }, undefined, { equals: (a, b) => a?.key === b?.key });
     const known = () => storedExecution(p.entry);
     const record = () => historyRunOfEntry(p.entry);
     const storedStatus = (): ExecutionStatus => {
@@ -957,9 +954,7 @@ export function createRunsView(host: RunsViewHost) {
               {(execution) => (
                 <ExecutionSquare
                   execution={execution()}
-                  assetUrl={(digest) =>
-                    app.assetUrlForExecution(execution().ref, digest)
-                  }
+                  connection={app.executionConnection(execution().ref)}
                   values={
                     known() === undefined
                       ? loaded()?.values
@@ -1317,7 +1312,7 @@ function Outputs(props: {
   });
   const images = runPictures(() => ({
     execution: props.execution,
-    assetUrl: (digest) => props.app.assetUrlForExecution(props.execution.ref, digest),
+    connection: props.app.executionConnection(props.execution.ref),
     values: values(),
   }));
   const imageGroups = createMemo(() => {
@@ -1391,9 +1386,7 @@ function Outputs(props: {
   const files = createMemo(() => executedFiles(props.execution));
   const viewerItems = createMemo(() => [
     ...images(),
-    ...executedMediaItems(props.execution, (ref, digest) =>
-      props.app.assetUrlForExecution(ref, digest),
-    ),
+    ...runAssetImages(executedMediaItems(props.execution, () => ''), props.app.executionConnection(props.execution.ref)),
   ]);
   return (
     <>
@@ -1511,13 +1504,13 @@ function Outputs(props: {
                   setViewerIndex(index);
                   return;
                 }
-                void openSavedFile(
-                  props.app.assetUrlForExecution(
-                    props.execution.ref,
-                    file.digest,
-                  ),
-                  file.mediaType,
-                );
+                const connection = props.app.executionConnection(props.execution.ref);
+                const asset = connection && assetView(connection, file.digest);
+                if (asset) void openSavedFile('#', file.mediaType, async (signal) => {
+                  const blob = await asset.blob(signal);
+                  if (!blob || !asset.current()) throw new Error('Asset unavailable.');
+                  return blob;
+                }, asset.signal);
               }}
             >
               <ProductIcon icon={fileIcon(file.mediaType)} />
@@ -1541,8 +1534,7 @@ function Outputs(props: {
             const backend = props.app.backendFor(
               props.execution.ref.connection,
             );
-            await backend?.fileFacts.ensure(digest);
-            return backend?.fileFacts.read(digest);
+            return backend?.fileFacts.videoPreview(digest);
           }}
           onRequestClose={() => setViewerIndex(undefined)}
         />

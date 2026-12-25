@@ -196,11 +196,11 @@
 :is(.node-output-pager[data-heading], .node-media-overlay) .node-output-heading :is(button.product-button, button.dinkster-button, a.dinkster-button):focus-visible { outline: var(--dinkster-focus-ring-width) solid var(--dinkster-border-keyboard-focus); outline-offset: 1px; }
 :is(.node-output-pager[data-heading], .node-media-overlay) .node-output-heading :is(button, a) > .dinkster-icon { width: 12px; height: 12px; }
 /* Without room left of the count, the buttons take the size's place at the right. */
-.node-output-heading[data-actions-after] > :is(.node-output-heading-download, .node-output-open) { order: 1; }
-/* At rest, or without room, Download and Open image are not drawn and take no room, but keep keyboard focus. */
-:is(.node-output-pager[data-heading], .node-media-overlay) .node-output-heading[data-actions-at-rest] > :is(.node-output-heading-download, .node-output-open):not([data-download-error]),
-:is(.node-output-pager[data-heading], .node-media-overlay) .node-output-heading[data-download-without-room] > .node-output-heading-download:not([data-download-error]),
-:is(.node-output-pager[data-heading], .node-media-overlay) .node-output-heading[data-open-without-room] > .node-output-open {
+.node-output-heading[data-actions-after] > :is(.node-output-heading-download, .node-output-open, button[aria-haspopup]) { order: 1; }
+/* At rest, or without room, heading actions are not drawn and take no room, but keep keyboard focus. */
+:is(.node-output-pager[data-heading], .node-media-overlay) .node-output-heading[data-actions-at-rest] > :is(.node-output-heading-download, .node-output-open, button[aria-haspopup]):not([data-download-error]),
+:is(.node-output-pager[data-heading], .node-media-overlay) .node-output-heading[data-download-without-room] > :is(.node-output-heading-download, button[aria-haspopup="dialog"]):not([data-download-error]),
+:is(.node-output-pager[data-heading], .node-media-overlay) .node-output-heading[data-open-without-room] > :is(.node-output-open, button[aria-haspopup="menu"]) {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -501,6 +501,8 @@
   overflow: hidden;
 }
 
+.node-editor-space-overlay[data-offscreen] { visibility: hidden; }
+
 .node-editor-space-world {
   position: absolute;
   left: 0;
@@ -542,13 +544,14 @@
 }
 
 /* The comparison's divider is dragged across its picture once both images are there. */
-.node-image-compare[data-images='2'] {
+.node-image-compare[data-images='2'][data-wipe='true'][data-pan='false'] {
   cursor: ew-resize;
   touch-action: none;
 }
 
-.node-image-compare[data-pan='true'] {
+.node-image-compare[data-images='2'][data-pan='true'] {
   cursor: grab;
+  touch-action: none;
 }
 
 .node-video-frames {

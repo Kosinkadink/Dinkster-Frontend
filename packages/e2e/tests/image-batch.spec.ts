@@ -110,30 +110,30 @@ for (const kind of ['IMAGE', 'POINTS'] as const) for (const nested of kind === '
     const [controls, area] = await Promise.all([pagerControls.boundingBox(), pager.boundingBox()])
     return Math.round(controls!.y + controls!.height - area!.y)
   }
-  // Download is drawn only while the pointer is over the preview.
+  // More is drawn only while the pointer is over the preview.
   const drawnWidth = async (locator: typeof pager) => (await locator.boundingBox())?.width ?? 0
   await page.mouse.move(0, 0)
   await expect(pagerControls).toBeVisible()
   expect(await headingRow()).toBeLessThanOrEqual(22)
-  await expect.poll(() => drawnWidth(pager.getByRole('link', { name: 'Download' }))).toBeLessThanOrEqual(1)
+  await expect.poll(() => drawnWidth(pager.getByRole('button', { name: 'More', exact: true }))).toBeLessThanOrEqual(1)
   // The buttons appear without moving the chevrons and count.
   const countAt = async () => (await pager.getByLabel(/^Image \d+ of \d+ for Image batch$/).boundingBox())!.x
   const countAtRest = await countAt()
   const pagerBox = (await pager.boundingBox())!
   await page.mouse.move(pagerBox.x + pagerBox.width / 2, pagerBox.y + pagerBox.height / 2)
   expect(await headingRow()).toBeLessThanOrEqual(22)
-  await expect.poll(() => drawnWidth(pager.getByRole('link', { name: 'Download' }))).toBeGreaterThan(10)
+  await expect.poll(() => drawnWidth(pager.getByRole('button', { name: 'More', exact: true }))).toBeGreaterThan(10)
   expect(await countAt()).toBe(countAtRest)
   const previousImage = pager.getByRole('button', { name: 'Previous image for Image batch' })
   const nextImage = pager.getByRole('button', { name: 'Next image for Image batch' })
   await previousImage.focus()
   await expect(previousImage).toBeEnabled()
   await previousImage.press('ArrowLeft')
-  await expect(pager.getByRole('button', { name: `Open image ${count} of ${count} for Image batch` })).toBeVisible()
+  await expect(pager.getByRole('button', { name: 'More', exact: true })).toBeVisible()
   await expect(pager).toContainText(`${count}/${count}`)
   await expect(nextImage).toBeEnabled()
   await nextImage.click()
-  await expect(pager.getByRole('button', { name: `Open image 1 of ${count} for Image batch` })).toBeVisible()
+  await expect(pager.getByRole('button', { name: 'More', exact: true })).toBeVisible()
   await expect(pager).toContainText(`1/${count}`)
   await nextImage.click()
   await expect(pager).toContainText(`2/${count}`)
@@ -142,14 +142,15 @@ for (const kind of ['IMAGE', 'POINTS'] as const) for (const nested of kind === '
   await page.keyboard.press('ArrowRight')
   await expect(pager).toContainText(`3/${count}`)
   await expect(nextImage).toBeFocused()
-  await expect(pager.getByRole('button', { name: `Open image 3 of ${count} for Image batch` })).toHaveAttribute('data-tooltip-label', 'Open image')
+  await expect(pager.getByRole('button', { name: 'More', exact: true })).toHaveAttribute('data-tooltip-label', 'More')
   await page.screenshot({ path: testInfo.outputPath('canvas-batch-pager.png') })
   for (const scale of [0.75, 0.5, 1]) {
     await page.evaluate((scale) => window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale }), scale)
-    await expect(pager.getByRole('button', { name: `Open image 3 of ${count} for Image batch` })).toBeVisible()
+    await expect(pager.getByRole('button', { name: 'More', exact: true })).toBeVisible()
     await page.screenshot({ path: testInfo.outputPath(`canvas-batch-zoom-${scale}.png`) })
   }
-  await pager.getByRole('button', { name: `Open image 3 of ${count} for Image batch` }).click()
+  await pager.getByRole('button', { name: 'More', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Open in viewer' }).click()
   for (const view of ['Canvas', 'App View']) {
     const viewer = page.getByTestId('output-viewer')
     await expect(viewer).toBeVisible()
@@ -214,7 +215,7 @@ for (const kind of ['IMAGE', 'POINTS'] as const) for (const nested of kind === '
   expect(errors).toEqual([])
 })
 
-test('Save Video uses its saving rate for image playback and edits the same field', async ({ page }) => {
+test('Save Video plays the returned batch only until the saved file arrives', async ({ page }) => {
   await page.route(/\/api\//, (route) => route.fulfill({ status: 404, json: { error: 'Isolated fixture' } }))
   await page.route('/supervisor/status', (route) => route.fulfill({ status: 502, body: 'isolated' }))
   await page.route('/system_stats', (route) => route.fulfill({ json: { system: { os: 'test' }, devices: [] } }))
@@ -250,20 +251,18 @@ test('Save Video uses its saving rate for image playback and edits the same fiel
     const compiled = app.compileTab(app.activeTab()!)
     if (!compiled?.ok) throw new Error(JSON.stringify(compiled?.diagnostics))
     const ref = { connection: compiled.artifact.connection, prompt: 'saving-rate-run' }
-    const store = app.store as unknown as { register(ref: unknown, artifact: unknown, now: number): void; apply(event: unknown): void; hydrateArtifacts(ref: unknown, artifacts: readonly unknown[]): void }
+    const store = app.store as unknown as { register(ref: unknown, artifact: unknown, now: number): void; apply(event: unknown): void }
     store.register(ref, compiled.artifact, Date.now())
     store.apply({ kind: 'started', execution: ref, timestamp: Date.now() })
     store.apply({ kind: 'nodeStates', execution: ref, timestamp: Date.now(), nodes: { save: { state: 'done', outputs: { result: descriptor } } } })
     store.apply({ kind: 'nodeOutput', execution: ref, runtimeNodeId: 'save', timestamp: Date.now(), output: { result: descriptor } })
     store.apply({ kind: 'completed', execution: ref, timestamp: Date.now() })
-    store.hydrateArtifacts(ref, [{ nodeId: 'save', digest: `blake3:${'a'.repeat(64)}`, name: 'animation.webp', size: 100, mediaType: 'image/webp', virtualPath: 'output/animation.webp' }])
     app.dock.setOpen('right', false)
     window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
   }, { schemas: JSON.stringify([schema, source]), descriptor })
   const pager = page.getByTestId('node-output-pager')
   const rate = pager.getByLabel('Frames per second')
   await expect(rate).toHaveAttribute('aria-valuenow', '8')
-  await expect(pager.getByRole('link', { name: 'Download', exact: true })).toHaveAttribute('download', 'animation.webp')
   await page.clock.install()
   for (const width of [170, 208, 440]) {
     await page.clock.resume()
@@ -304,4 +303,22 @@ test('Save Video uses its saving rate for image playback and edits the same fiel
   await rate.press('Enter')
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs['g0']!.nodes['save']!.values)).toEqual({ 'video.fps': 16 })
   await expect(rate).toHaveAttribute('aria-valuenow', '16')
+  const digest = `blake3:${'a'.repeat(64)}`
+  // Two 20x12 frames at 8 fps, unlike the returned 64x48 batch or the edited rate.
+  const webp = Buffer.from('UklGRoQAAABXRUJQVlA4WAoAAAACAAAAEwAACwAAQU5JTQYAAAAAAAAAAABBTk1GKAAAAAAAAAAAABMAAAsAAH0AAAJWUDhMDwAAAC8TwAIABxD9j/4HIqL/AQBBTk1GKAAAAAAAAAAAABMAAAsAAH0AAABWUDhMDwAAAC8TwAIABxDR//4HIqL/AQA=', 'base64')
+  await page.route('**/api/assets/blake3*', route => route.fulfill({ contentType: 'image/webp', body: webp }))
+  await page.evaluate((digest) => {
+    const { app } = window.__dinksterTest!
+    const execution = app.executionsForTab(app.activeTab()!)[0]!
+    const store = app.store as unknown as { hydrateArtifacts(ref: unknown, artifacts: readonly unknown[]): void }
+    store.hydrateArtifacts(execution.ref, [{ nodeId: 'save', digest, name: 'animation.webp', size: 140,
+      mediaType: 'image/webp', virtualPath: 'output/animation.webp' }])
+  }, digest)
+  await expect.poll(() => page.evaluate(() => {
+    const saved = window.__dinksterTest!.renderer!.getNodePreviews()['save'] as {
+      count?: number; width?: number; animation?: { fps: number }; download?: { digest?: string; name: string }
+    } | undefined
+    return [saved?.count, saved?.width, saved?.animation?.fps, saved?.download?.digest, saved?.download?.name]
+  })).toEqual([1, 20, 8, digest, 'animation.webp'])
+  await expect(rate).toBeHidden()
 })

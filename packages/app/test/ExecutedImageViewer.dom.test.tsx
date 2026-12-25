@@ -1,14 +1,19 @@
 import { createSignal } from 'solid-js'
 import { render } from 'solid-js/web'
-import { createSignal as createCoreSignal } from '@dinkster/core'
+import { asConnectionId, createSignal as createCoreSignal } from '@dinkster/core'
+import { DinksterConnection } from '@dinkster/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { ExecutedImageViewer, ViewerImage, executionOutputProvenance, openViewerTab, restoreViewerTabs } from '../src/ExecutedImageViewer.js'
+import { ExecutedImageViewer, ViewerBody, executionOutputProvenance, openViewerTab, restoreViewerTabs } from '../src/ExecutedImageViewer.js'
 import { type ExecutedImage } from '../src/executed-image-inventory.js'
 import { createPageTabHost, isPageTab, type PageTab, type PageTabDescriptor } from '../src/page-tabs.js'
 import type { WorkflowTabItem } from '../src/WorkflowTabs.js'
 import { fileVideoInspection, type VideoInspection, type VideoNodePreview } from '../src/video-preview.js'
 
 beforeEach(() => {
+  vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue([new DOMRect(20, 20, 100, 24)] as unknown as DOMRectList)
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(20, 20, 100, 24))
+  vi.spyOn(document.documentElement, 'clientWidth', 'get').mockReturnValue(800)
+  vi.spyOn(document.documentElement, 'clientHeight', 'get').mockReturnValue(600)
   vi.spyOn(HTMLDialogElement.prototype, 'showModal').mockImplementation(function (this: HTMLDialogElement) {
     this.setAttribute('open', '')
   })
@@ -106,27 +111,28 @@ describe('ExecutedImageViewer', () => {
     viewer.dispose()
   })
 
-  it('keeps Details open while stepping and names the file, its place, node and workflow without technical identities', () => {
+  it('keeps Info open while stepping and names the file, its place, node and workflow without technical identities', () => {
     const viewer = mount()
-    expect(viewer.root.querySelector('.viewer-details')).toBeNull()
-    viewer.button('Details')!.click()
-    expect(viewer.button('Details')!.getAttribute('aria-pressed')).toBe('true')
-    expect(viewer.root.querySelector('.viewer-details')?.textContent).toBe('Namea.pngKindPNG imageSaved inOutputs / rendersMade bySave imageWorkflowPicture')
+    expect(viewer.root.querySelector('.asset-rail-details')).toBeNull()
+    viewer.button('Info')!.click()
+    expect(viewer.button('Info')!.getAttribute('aria-expanded')).toBe('true')
+    expect(viewer.root.querySelector('.asset-rail-details')?.textContent).toContain('Namea.pngFile typePNG imageSaved inOutputs / renders')
+    expect(viewer.root.querySelector('details')?.textContent).toContain('Made bySave imageWorkflowPicture')
     viewer.key('ArrowRight')
-    expect(viewer.root.querySelector('.viewer-details')?.textContent).toContain('Nameb.png')
-    expect(viewer.root.querySelector('.viewer-details')?.textContent).toContain('Saved inOutputs')
-    expect(viewer.root.textContent).not.toContain('blake3:')
+    expect(viewer.root.querySelector('.asset-rail-details')?.textContent).toContain('Nameb.png')
+    expect(viewer.root.querySelector('.asset-rail-details')?.textContent).toContain('Saved inOutputs')
+    expect(viewer.root.querySelector('.asset-rail-details > dl')?.textContent).not.toContain('blake3:')
     expect(viewer.root.textContent).not.toContain(provenance.backendId)
     expect(viewer.root.textContent).not.toContain('Removed render backend')
     viewer.dispose()
   })
 
-  it('leaves the node and workflow out of Details when the run cannot name them', () => {
+  it('leaves the node and workflow out of Info when the run cannot name them', () => {
     const root = document.createElement('div'); document.body.append(root)
     const dispose = render(() => <ExecutedImageViewer images={images} initialIndex={0} onRequestClose={() => {}}
       provenance={{ ...provenance, workflowName: undefined, nodeTitle: () => undefined }} />, root)
-    root.querySelector<HTMLButtonElement>('button[aria-label="Details"]')!.click()
-    expect(root.querySelector('.viewer-details')?.textContent).toBe('Namea.pngKindPNG imageSaved inOutputs / renders')
+    root.querySelector<HTMLButtonElement>('button[aria-label="Info"]')!.click()
+    expect(root.querySelector('.asset-rail-details')?.textContent).not.toMatch(/Made by|Workflow/)
     dispose()
   })
 
@@ -207,12 +213,12 @@ describe('ExecutedImageViewer', () => {
     viewer.dispose()
   })
 
-  it('offers Show in folder in Details only where the desktop app can open the folder, and reports failure without leaking paths', async () => {
+  it('offers Show in folder in Info only where the desktop app can open the folder, and reports failure without leaking paths', async () => {
     const revealFile = vi.fn().mockRejectedValue(new Error('/private/operator/path'))
     window.dinksterDesktop = { fileCapabilities: async () => ({ nativeFolderChoice: true, reveal: true }), revealFile } as any
     const viewer = mount(images, 1, 'http://owner.test:3639')
     try {
-      viewer.button('Details')!.click()
+      viewer.button('Info')!.click()
       await vi.waitFor(() => expect(viewer.named('Show in folder')).toBeDefined())
       viewer.named('Show in folder')!.click()
       await vi.waitFor(() => expect(viewer.root.textContent).toContain("Could not open the saved file's folder"))
@@ -236,7 +242,7 @@ describe('ExecutedImageViewer', () => {
       } as any
       const viewer = mount(images, 1, capability === 'disconnected' ? undefined : 'http://remote.test')
       try {
-        viewer.button('Details')!.click()
+        viewer.button('Info')!.click()
         await Promise.resolve()
         await Promise.resolve()
         expect(viewer.named('Show in folder')).toBeUndefined()
@@ -287,11 +293,11 @@ describe('ExecutedImageViewer', () => {
         const viewer = mount([{ key: 'video', runtimeId: 'node-3', outputId: 'video', descriptorIndex: 0,
           url: '/original', name: 'misleading.mp4', kind: 'artifact', mediaType, ...(media === undefined ? {} : { media }) }])
         expect(viewer.facts()).toBe(`${expected}${media === undefined ? '' : '6 fps'}`)
-        viewer.button('Details')!.click()
-        expect(viewer.root.querySelector('.output-facts div:nth-child(2) dd')?.textContent).toBe(expected ? `${expected} video` : 'Video')
-        const name = media === undefined || media.download?.previewOnly !== true ? 'misleading.mp4' : 'Save image'
+        viewer.button('Info')!.click()
+        expect(viewer.root.querySelector('.asset-rail-details > dl > div:first-of-type dd')?.textContent).toBe(expected ? `${expected} video` : 'Video')
+        const name = 'misleading.mp4'
         expect(viewer.root.querySelector('.viewer-name')?.textContent).toBe(name)
-        expect(viewer.root.querySelector('.output-facts div:first-child dd')?.textContent).toBe(name)
+        expect(viewer.root.querySelector('.asset-rail-details > dl > dd:first-of-type')?.textContent).toBe(name)
         viewer.dispose()
       }
     }
@@ -311,17 +317,17 @@ describe('ExecutedImageViewer', () => {
     const listed = mount([{ key: 'list', runtimeId: 'node-3', outputId: 'video', descriptorIndex: 0,
       url: 'blob:playback', name: 'result.png', kind: 'asset', mediaType: 'video/mp4',
       media: { kind: 'video', mime: 'image/png', src: 'blob:playback', download: saved, videoInspection: inspection(0) } as VideoNodePreview }])
-    listed.button('Details')!.click()
+    listed.button('Info')!.click()
     expect(listed.facts()).toBe('MKV')
-    expect(listed.root.querySelector('.viewer-name')?.textContent).toBe('misleading.mp4')
-    expect(listed.root.querySelector('.output-facts div:first-child dd')?.textContent).toBe('misleading.mp4')
+    expect(listed.root.querySelector('.viewer-name')?.textContent).toBe('Video preview 1 of 3')
+    expect(listed.root.querySelector('.asset-rail-details > dl > dd:first-of-type')?.textContent).toBe('Video preview 1 of 3')
     for (const [position, expected] of [['2 / 3', 'MOV'], ['3 / 3', '']] as const) {
       listed.button('Next video')!.click()
       await vi.waitFor(() => expect(listed.root.querySelector('.video-preview-position')?.textContent).toBe(position))
       expect(listed.facts()).toBe(expected)
-      expect(listed.root.querySelector('.output-facts div:nth-child(2) dd')?.textContent).toBe(expected ? `${expected} video` : 'Video')
-      expect(listed.root.querySelector('.viewer-name')?.textContent).toBe('Save image')
-      expect(listed.root.querySelector('.output-facts div:first-child dd')?.textContent).toBe('Save image')
+      expect(listed.root.querySelector('.asset-rail-details > dl > div:first-of-type dd')?.textContent).toBe(expected ? `${expected} video` : 'Video')
+      expect(listed.root.querySelector('.viewer-name')?.textContent).toBe(`Video preview ${position[0]} of 3`)
+      expect(listed.root.querySelector('.asset-rail-details > dl > dd:first-of-type')?.textContent).toBe(`Video preview ${position[0]} of 3`)
     }
     listed.dispose()
   })
@@ -349,7 +355,11 @@ describe('ExecutedImageViewer', () => {
     expect(viewer.named('Compare')).toBeUndefined()
     expect(viewer.button('Zoom')).toBeNull()
     expect(viewer.button('Copy')).toBeNull()
-    expect(viewer.root.querySelector('a[aria-label="Download"]')?.getAttribute('href')).toBe('/clip.mp4')
+    viewer.button('More')!.click()
+    const download = [...document.querySelectorAll<HTMLElement>('[role=menuitem]')].find(item => item.textContent === 'Download video')!
+    vi.mocked(fetch).mockClear()
+    download.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+    await vi.waitFor(() => expect(vi.mocked(fetch).mock.calls[0]?.[0]).toBe('/clip.mp4'))
     // An arrow pressed on the player, as after Play or Pause, still steps through the results.
     const play = stage().querySelector<HTMLButtonElement>('[aria-label="Play video"]')!
     play.focus()
@@ -366,7 +376,8 @@ describe('ExecutedImageViewer', () => {
     viewer.key('ArrowLeft')
     await settle()
     expect(stage().querySelector('img')).not.toBeNull()
-    expect(viewer.button('Copy')).not.toBeNull()
+    viewer.button('More')!.click()
+    expect([...document.querySelectorAll('[role=menuitem]')].map(row => row.textContent)).toContain('Copy picture')
     expect(viewer.tiles().map((tile) => tile.getAttribute('aria-label'))).toEqual(['a.png, 1 of 3', 'clip.mp4, 2 of 3', 'birds.wav, 3 of 3'])
     viewer.dispose()
   })
@@ -427,8 +438,10 @@ describe('openViewerTab', () => {
     }
     const first = draw()
     expect(first.root.querySelector('button[aria-label="Close"]')).toBeNull()
-    expect(first.root.querySelector('button[aria-label="Open as tab"]')).toBeNull()
+    first.root.querySelector<HTMLButtonElement>('button[aria-label="More"]')!.click()
+    expect(document.querySelector('.context-menu-cascade')?.textContent).not.toContain('Open in Dinkster tab')
     first.root.querySelector<HTMLButtonElement>('button[aria-label="Next"]')!.click()
+    expect(tabs.get()[0]).toMatchObject({ title: 'b.png', id: 'page:viewer:a' })
     first.dispose()
     const again = draw()
     expect(again.root.querySelector('.viewer-name')?.textContent).toBe('b.png')
@@ -441,8 +454,10 @@ describe('openViewerTab', () => {
     const inMemory: ExecutedImage = { key: 'r', runtimeId: 'node-1', outputId: 'images', descriptorIndex: 0, url: '', kind: 'rendition', mediaType: 'image/png',
       load: async () => ({ available: false, error: 'gone' }) as never }
     const closing = tabHost()
-    openViewerTab(closing.host, { images: [inMemory, images[0]!, images[1]!], provenance }, 2)
-    openViewerTab(closing.host, { images: [images[2]!], provenance }, 0)
+    const a = `blake3:${'a'.repeat(64)}`
+    const c = `blake3:${'c'.repeat(64)}`
+    openViewerTab(closing.host, { images: [inMemory, { ...images[0]!, digest: a }, images[1]!], provenance }, 2)
+    openViewerTab(closing.host, { images: [{ ...images[2]!, digest: c }], provenance }, 0)
     // Stepping back to a.png keeps its place among the saved results, which leave out the in-memory picture.
     const root = document.createElement('div'); document.body.append(root)
     const tab = closing.tabs.get().find((candidate) => candidate.id === 'page:viewer:b') as PageTab
@@ -453,13 +468,17 @@ describe('openViewerTab', () => {
     closing.host.dispose()
     expect(saved().map((tab) => [tab.pageId, tab.index, tab.results.map((result) => result.key)]))
       .toEqual([['viewer:b', 0, ['a', 'b']], ['viewer:c', 0, ['c']]])
+    expect(saved()[0]!.results[0]).not.toHaveProperty('url')
 
-    vi.stubGlobal('fetch', vi.fn(async (url: string) => new Response(null, { status: url === '/c.png' ? 404 : 200 })))
+    const connection = new DinksterConnection({ id: asConnectionId('viewer'), baseUrl: 'http://viewer.test', clientId: 'viewer' })
+    const check = vi.spyOn(connection.api.assets, 'access').mockResolvedValue(new Set([a, images[1]!.digest!]))
     const reopened = tabHost()
     reopened.tabs.set([{ id: 'workflow', title: 'Workflow' } as WorkflowTabItem])
     reopened.active.set('workflow')
-    await restoreViewerTabs(reopened.host, () => async () => undefined)
-    expect(reopened.tabs.get().map((tab) => tab.title)).toEqual(['Workflow', 'b.png'])
+    await restoreViewerTabs(reopened.host, () => ({ connection, videoFacts: async () => undefined }))
+    expect(check).toHaveBeenCalledOnce()
+    expect(check.mock.calls[0]![0]).toEqual([a, images[1]!.digest, c])
+    expect(reopened.tabs.get().map((tab) => tab.title)).toEqual(['Workflow', 'a.png'])
     expect(reopened.active.get()).toBe('workflow')
     expect(saved().map((tab) => tab.pageId)).toEqual(['viewer:b'])
 
@@ -468,14 +487,16 @@ describe('openViewerTab', () => {
   })
 })
 
-describe('ViewerImage', () => {
+describe('ViewerBody', () => {
   it('keeps a loaded picture when its owner hands it a fresh copy of the same item', () => {
     const root = document.createElement('div'); document.body.append(root)
     const [item, setItem] = createSignal(images[0]!)
-    const dispose = render(() => <ViewerImage image={item()} alt="" onError={() => {}} />, root)
-    root.querySelector('img')!.dispatchEvent(new Event('load'))
+    const dispose = render(() => <ViewerBody images={[item()]} provenance={provenance} initialIndex={0} />, root)
+    const picture = root.querySelector('img')!
+    picture.dispatchEvent(new Event('load'))
     expect(root.querySelector('.output-image-pending')).toBeNull()
     setItem({ ...images[0]! })
+    expect(root.querySelector('img')).toBe(picture)
     expect(root.querySelector('.output-image-pending')).toBeNull()
     dispose()
   })

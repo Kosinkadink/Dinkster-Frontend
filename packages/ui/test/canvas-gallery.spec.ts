@@ -1,6 +1,4 @@
 import { expect, test, type Page } from '../../e2e/shared-class-test.js'
-import { build } from 'vite'
-import solid from 'vite-plugin-solid'
 import { fileURLToPath } from 'node:url'
 import { readFile } from 'node:fs/promises'
 import { chooseOption } from '../../e2e/choices.js'
@@ -137,31 +135,20 @@ test('warning messages keep their icons beside the first line with and without a
 })
 
 test('video editors draw and seek the browser rendition when the original cannot play', async ({ page }) => {
-  const bundle = await build({
-    configFile: false,
-    logLevel: 'error',
-    plugins: [solid()],
-    build: { write: false, lib: {
-      entry: fileURLToPath(new URL('./fixtures/media-picture.tsx', import.meta.url)),
-      name: 'mediaPictureFixture', formats: ['iife'],
-    } },
-  })
-  const output = Array.isArray(bundle) ? bundle[0] : bundle
-  if (!output || !('output' in output)) throw new Error('Missing media fixture bundle')
-  const script = output.output.find((item) => item.type === 'chunk')
-  if (!script) throw new Error('Missing media fixture script')
   await page.route('**/original.mkv', (route) => route.fulfill({ contentType: 'video/x-matroska', body: 'unplayable video' }))
   await page.route('**/browser-video', (route) => route.fulfill({
     contentType: 'video/mp4', path: fileURLToPath(new URL('./fixtures/media-picture.mp4', import.meta.url)),
   }))
   await openPage(page, 'row-states')
-  await page.addScriptTag({ content: script.code })
-  await page.evaluate(() => {
+  await page.evaluate(async () => {
+    const fixtureUrl = '/media-picture.js'
+    const fixture = await import(fixtureUrl) as typeof import('./fixtures/media-picture.js')
     const browser = window as typeof window & {
       mediaPictureFixture: typeof import('./fixtures/media-picture.js')
       mediaPictureState?: ReturnType<typeof import('./fixtures/media-picture.js').mount>
     }
-    browser.mediaPictureState = browser.mediaPictureFixture.mount('/original.mkv', '/browser-video')
+    browser.mediaPictureFixture = fixture
+    browser.mediaPictureState = fixture.mount('/original.mkv', '/browser-video')
   })
   const pixel = () => page.locator('.dinkster-media-picture canvas').evaluate((element) => {
     const canvas = element as HTMLCanvasElement
@@ -279,27 +266,14 @@ test('Field names use the unused room before their drawn values', async ({ page 
 })
 
 test('import wording follows phase changes without resizing the node', async ({ page }) => {
-  const bundle = await build({
-    configFile: false,
-    logLevel: 'error',
-    plugins: [solid()],
-    build: { write: false, lib: {
-      entry: fileURLToPath(new URL('./fixtures/file-copy.tsx', import.meta.url)),
-      name: 'fileCopyFixture', formats: ['iife'],
-    } },
-  })
-  const output = Array.isArray(bundle) ? bundle[0] : bundle
-  if (!output || !('output' in output)) throw new Error('Missing file-copy fixture bundle')
-  const script = output.output.find((item) => item.type === 'chunk')
-  if (!script) throw new Error('Missing file-copy fixture script')
   await openPage(page, 'row-file-previews')
-  await page.addScriptTag({ content: script.code })
-  await page.evaluate(() => {
+  await page.evaluate(async () => {
+    const fixtureUrl = '/file-copy.js'
+    const fixture = await import(fixtureUrl) as typeof import('./fixtures/file-copy.js')
     const browser = window as typeof window & {
-      fileCopyFixture: { mount: typeof import('./fixtures/file-copy.js').mount }
       fileCopyState?: ReturnType<typeof import('./fixtures/file-copy.js').mount>
     }
-    browser.fileCopyState = browser.fileCopyFixture.mount()
+    browser.fileCopyState = fixture.mount()
   })
   const state = (phase: 'waiting' | 'checking') => page.evaluate((phase) => {
     (window as typeof window & { fileCopyState: ReturnType<typeof import('./fixtures/file-copy.js').mount> }).fileCopyState.setPhase(phase)
@@ -516,7 +490,7 @@ test('Controls inside an open row use ordinary borders and a secondary-text keyb
   await openPage(page, 'save-target-box')
   const card = page.getByTestId('save-target-box-foldout-typing').locator('..')
   const mount = card.locator('.dinkster-canvas-target-choice')
-  const prefix = card.locator('.dinkster-canvas-target-input')
+  const prefix = card.getByRole('textbox', { name: 'Name' })
   await expect(mount).toBeVisible()
   await expect(mount).toHaveCSS(
     'border-color',
@@ -525,27 +499,25 @@ test('Controls inside an open row use ordinary borders and a secondary-text keyb
   const resting = page
     .getByTestId('save-target-box-foldout-rest')
     .locator('..')
-    .locator('.dinkster-canvas-target-input')
+    .locator('.dinkster-canvas-field-outline-path')
   await expect(resting).toHaveCSS(
-    'border-color',
+    'stroke',
     await tokenColor('--dinkster-border-subtle'),
   )
   await prefix.focus()
   await expect(prefix).toBeFocused()
-  await expect(prefix).toHaveCSS(
-    'border-color',
-    await tokenColor('--dinkster-text-secondary'),
+  await expect(card.locator('.dinkster-canvas-field-outline-path').first()).toHaveCSS(
+    'stroke',
+    await tokenColor('--dinkster-accent-rest-border'),
   )
-  await expect(prefix).toHaveCSS('border-width', '1px')
   await expect(prefix).toHaveCSS('outline-style', 'none')
   await expect(card).toHaveScreenshot('side-controls-prefix-focused-dark.png')
   const invalid = page
     .getByTestId('save-target-box-foldout-invalid')
     .locator('..')
-    .locator('.dinkster-canvas-target-input')
-  await invalid.focus()
-  await expect(invalid).toHaveCSS(
-    'outline-color',
+  await invalid.getByRole('textbox', { name: 'Name' }).focus()
+  await expect(invalid.locator('.dinkster-canvas-field-outline-path').first()).toHaveCSS(
+    'stroke',
     await tokenColor('--dinkster-danger-foreground'),
   )
   for (const [id, token] of [
@@ -652,7 +624,7 @@ test('Save target shared fold-out distinguishes rest, typing and a reopened wire
         .locator('..')
       const stage = (id: string) =>
         page.getByTestId(`save-target-box-foldout-${id}`).locator('..')
-      const typing = stage('typing').locator('.dinkster-canvas-target-input')
+      const typing = stage('typing').getByRole('textbox', { name: 'Name' })
       await expect(
         stage('folded').locator('.dinkster-canvas-editor'),
       ).toHaveCount(0)
@@ -672,10 +644,14 @@ test('Save target shared fold-out distinguishes rest, typing and a reopened wire
       ).toBeVisible()
       const labels = await stage('rest')
         .locator(
-          '.dinkster-canvas-target-label, .dinkster-canvas-target-caption',
+          '.dinkster-canvas-target-label, .dinkster-canvas-field-label',
         )
         .evaluateAll((elements) =>
-          elements.map((element) => element.getBoundingClientRect().left),
+          elements.map((element) => {
+            const text = document.createRange()
+            text.selectNodeContents(element)
+            return text.getBoundingClientRect().left
+          }),
         )
       expect(labels[0]).toBe(labels[1])
       const restPadding = await stage('rest')
@@ -699,26 +675,24 @@ test('Save target shared fold-out distinguishes rest, typing and a reopened wire
             ),
         )
         .toBe(restPadding)
-      const restInput = stage('rest').locator('.dinkster-canvas-target-input')
-      const ordinary = await restInput.evaluate(
-        (element) => getComputedStyle(element).borderColor,
-      )
+      // Capturing beyond the viewport can reflow the gallery underneath the
+      // fixed Name popover. Fit the whole section before opening it.
+      await page.setViewportSize({
+        width: viewport!.width,
+        height: await section.evaluate((element) =>
+          Math.ceil(element.getBoundingClientRect().height),
+        ),
+      })
+      await section.scrollIntoViewIfNeeded()
       await typing.focus()
       await expect(typing).toBeFocused()
-      await expect(typing).toHaveCSS('border-width', '1px')
-      await expect(typing).toHaveCSS('outline-style', 'none')
-      await expect(typing).toHaveCSS(
-        'border-color',
-        theme === 'dark' ? 'rgb(164, 181, 183)' : 'rgb(88, 99, 109)',
-      )
-      expect(ordinary).toBe(
-        theme === 'dark' ? 'rgb(50, 65, 67)' : 'rgb(211, 217, 222)',
-      )
-      await expect(restInput).toHaveCSS('border-color', ordinary)
+      await expect(stage('typing').locator('.dinkster-canvas-field-side')).toContainText('.png')
+      await expect(stage('rest').locator('.dinkster-canvas-field-side')).toHaveCount(0)
       const chrome = await page.addStyleTag({
         content: '.dinkster-topbar { visibility: hidden; }',
       })
       await expect(section).toHaveScreenshot(`save-target-foldout-${theme}.png`)
+      await page.setViewportSize(viewport!)
       const missing = stage('missing')
       await expect(missing.locator('.dinkster-canvas-editor-note')).toHaveText(
         '"usb1" not found.Details',

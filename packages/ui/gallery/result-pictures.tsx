@@ -1,5 +1,4 @@
 import { CollectionImage } from "../../app/src/CollectionImage.js";
-import { RunThumbnail } from "../../app/src/RunThumbnail.js";
 import { CanvasTrimStrip, ProductImage, ProductSection } from "../src/index.js";
 
 const wholeFilePicture = (width: number, height: number) =>
@@ -40,7 +39,7 @@ export function ResultPicturesGallery() {
                   fallback={null}
                   loading="eager"
                 />
-                <RunThumbnail url={src} mediaType="image/svg+xml" />
+                <ProductImage place="run" src={src} alt="" draggable />
                 <ProductImage src={src} alt={`${label} result`} />
               </div>
             </ProductSection>

@@ -38,6 +38,7 @@ import {
   type OutputTextMap,
   type ProblemKind,
   type RowProblemMap,
+  previewFoldedOf,
   sceneNodeTarget,
   type Scene,
 } from '@dinkster/canvas'
@@ -1222,7 +1223,7 @@ export function deriveSceneOverlays(args: {
   // schema declares a supported expression mirror (display only, fail-soft).
   const mirrorsOn = args.mirrorPreviews === true
   const draftAffected = args.def !== undefined && args.draftNodes !== undefined && args.draftNodes.size > 0
-    ? draftImpact(args.doc.graphs[args.def.id] ?? args.def, args.draftNodes)
+    ? draftImpact(args.doc.graphs[args.def.id] ?? args.def, args.draftNodes).result
     : () => false
   const recordedProducerArgs = {
     execNodes: exec?.nodes,
@@ -1508,7 +1509,7 @@ export function deriveSceneOverlays(args: {
       : undefined
     const surface = deriveNodePreviewSurface({
       nodeId: n.id,
-      folded: n.layout.minimized === true || n.previewFolded === true,
+      folded: previewFoldedOf(n),
       isSubgraph: n.isSubgraph,
       schema,
       ...(n.elaborated === undefined ? {} : { elaborated: n.elaborated }),

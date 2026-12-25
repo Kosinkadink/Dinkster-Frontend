@@ -3467,6 +3467,46 @@ describe('Primitive and Switch as ordinary nodes', () => {
   })
 })
 
+describe('numeric tap delivery', () => {
+  it('preserves the ordered conversions when only a wildcard consumer runs', () => {
+    const float = { kind: 'concrete', name: 'FLOAT' } as const
+    const schemas: Record<string, NodeSchema> = {
+      Source: dynSchemaOf('Source', [{ ...dynOutput('out'), type: float }]),
+      Rate: dynSchemaOf('Rate', [dynInput('fps', { type: float, widget: { widgetType: 'FLOAT', options: {} } })]),
+      Whole: dynSchemaOf('Whole', [dynInput('count', { type: INT, widget: { widgetType: 'INT', options: {} } })]),
+      Sink: dynSchemaOf('Sink', [dynInput('x', { type: { kind: 'wildcard' } })]),
+    }
+    const edge = Number.MAX_SAFE_INTEGER
+    for (const [value, expected] of [[23.976, 23], [-23.976, -23], [-0.99, 0], [24, 24], [edge, edge], [edge + 1, undefined], [undefined, undefined]] as const) {
+      const doc = dynDoc({ nodes: {
+        src: value === undefined ? { type: 'Source' } : { type: 'Rate', values: { fps: value } },
+        whole: { type: 'Whole' }, rate: { type: 'Rate' }, sink: { type: 'Sink' },
+      }, links: [
+        [value === undefined ? ['src', 'out'] : { node: 'src', tap: 'fps' }, ['whole', 'count']],
+        [{ node: 'whole', tap: 'count' }, ['rate', 'fps']],
+        [{ node: 'rate', tap: 'fps' }, ['sink', 'x']],
+      ] })
+      const result = compile({ ...compileInput(doc, { kind: 'partial', targets: [{ instancePath: [], node: asNodeId('sink') }] },
+        (type) => schemas[type]), graphFeatures: ['typedLiteral', 'regions'] })
+      if (value !== undefined && expected === undefined) {
+        expect(!result.ok && result.diagnostics.some((d) => d.code === 'compile.numeric.range')).toBe(true)
+        continue
+      }
+      if (!result.ok) throw new Error(JSON.stringify(result.diagnostics))
+      const nodes = result.artifact.dinksterGraph!.nodes
+      if (value === undefined) {
+        expect(nodes).toMatchObject({
+          'whole.$numeric:count': { nodeType: '$toInt', inputs: { value: { $link: { node: 'src', output: 'out' } } } },
+          'rate.$numeric:fps': { nodeType: '$toFloat', inputs: { value: { $link: { node: 'whole.$numeric:count', output: 'result' } } } },
+          sink: { inputs: { x: { $link: { node: 'rate.$numeric:fps', output: 'result' } } } },
+        })
+      } else {
+        expect(nodes['sink']).toMatchObject({ inputs: { x: { $typed: { type: 'FLOAT', value: expected } } } })
+      }
+    }
+  })
+})
+
 describe('media file row delivery', () => {
   it('reads content for image and mask consumers but preserves the file between file rows', () => {
     const reader = parseDinksterSchema('ReadImage', {

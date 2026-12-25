@@ -79,6 +79,7 @@ export class ExecutionRoutes implements RouteMethods<'execution'> {
     options: {
       readonly cache?: RequestCache
       readonly signal?: AbortSignal
+      readonly headers?: Readonly<Record<string, string>>
     } = {},
   ): Promise<Response> {
     return callRoute(this.transport, 'execution', 'value', {

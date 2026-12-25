@@ -18,8 +18,8 @@ Changed sources, cancellation and disposed viewers still prevent stale publicati
 The first available source wins:
 
 1. A live frame while the node is running.
-2. An executed image output, including native image assets and negotiated
-   recorded-value renditions.
+2. The selected saved file, then an executed image output, including native
+   image assets and negotiated recorded-value renditions.
 3. The first renderable final-output rendition whose schema explicitly marks
    `preview: true`, in schema/interface order.
 4. A producer image peek for a node without recorded execution presence.
@@ -47,13 +47,18 @@ falling back to an advertised `poster` when playback is unavailable. An
 original-only VIDEO shows unavailable rather than downloading the original:
 original encoded bytes do not apply pending lazy edits. App View labels bounded
 rendition downloads **Download preview**, independently of any color conversion.
-Live frame rings and animated WebP remain unchanged. Saved VIDEO artifacts
-never become original-file playback URLs; recorded values use renditions.
+Live frame rings and animated WebP remain separate from VIDEO values.
 
-Saved files may carry an associated display image, including a browser-readable
-preview of an EXR. The preview is fetched for display; Download still fetches the
-original saved file under its original filename. An unavailable preview does not
-remove that download or fetch the original as a display fallback. File metadata
+Save Image and Save Video display the file the run wrote, even when the node
+returns its input frames. Changing the frame rate does not retime a saved file.
+Saved video starts with a poster. A small player can reuse an existing lightweight
+copy; otherwise playback reads the original with the shared browser fallback.
+Frame inspection uses the saved file, not the input batch or the smaller copy.
+
+For PNG, JPEG, WebP, GIF and AVIF up to 16 MiB, the picture uses the original
+even when an associated preview exists. Larger files and other formats such as
+EXR use the associated image when available. Download keeps the original bytes
+and filename even when the associated image fails to load. File metadata
 is not an inline payload: large saved-file sizes and multiple nodes' file lists
 remain intact, and malformed optional previews do not discard valid saved files.
 Disposing a preview loader aborts its pending recorded-file and associated-image
@@ -62,36 +67,56 @@ longer accepts source loads or live-frame decodes, including stale callers that
 still hold its sources. This closes loader admission but does not settle already
 started shared renderers.
 
-Recorded artifacts, associated images, native renditions, model resources and
-picker thumbnails read directly from the selected source backend. Viewers and
-editors abort pending requests and revoke their own Blob URLs on disposal.
-Byte decoding does not acquire a cleanup receipt. File availability is checked
-by the actual read, not by a separately recorded file list.
+## Reading a preview
+
+Use `useAsset(connection, digest)` in a Solid computation or `assetView` in a
+loader. The connection belongs to the input or execution, even after a tab
+switch. A digest identifies content; it does not grant access. For example, a
+video tile can request a poster without reading the original:
+
+```ts
+const asset = assetView(connection, digest)
+if (!asset) return
+const poster = await asset.blob(signal, 'thumbnail')
+if (poster && asset.current() && !signal.aborted) showPoster(poster)
+```
+
+Clear displayed content on `asset.signal` abort and release owned Blob URLs
+when replaced or disposed. Check again after asynchronous decoding. Derive
+selectors with `assetRenditionUrl(asset.url, ...)` so the resolver retains
+the grant and its transport. Never construct, persist or probe an asset URL
+to decide access. The shared authority checks displayed digests in batches;
+availability describes byte presence, not permission. For retained values use
+the execution owner's [values client](client-renditions.md) instead.
 
 ## Video inspection
 
 Canvas and App View use the same video transport. It exposes play/pause,
 time scrub, zero-based frame index, effective fps, frame count, and duration.
 Comma and period step backward/forward one frame; the buttons do the same.
-Frame steps use the advertised `frame` PNG rendition with an integer selector;
-scrubs use a timestamp selector. Integer selectors follow actual effective VFR
-frame order, independently of fps. Stepping starts at zero after playback or
-a time seek, then advances from the last successfully inspected integer index.
-Step controls wait for that rendition before accepting another step.
-An indexed frame has unknown time; a timestamp seek has unknown frame index.
-The browser never converts between them using fps. Null duration/count/fps
+Frame steps use the shared `frame` PNG rendition with an explicit base selector
+and a signed `offset`. A base can be a timestamp or a valid zero-based index.
+The engine resolves the base in actual effective VFR frame order, then clamps
+the relative destination to the available pictures. An invalid ordinal base
+is an error even if its offset would point inside the video. Timestamp scrubs
+use the same selector without an offset. Neither request needs an exact count
+preflight or an intermediate timestamp PNG.
+Further steps compose while a picture is pending. The readout keeps the last
+confirmed position, with a separate stepping status, until a response supplies
+the selected index and presentation time. The browser never converts between
+them using fps. Null duration/count/fps
 remain explicitly unknown. Unadvertised frame parameters disable stepping.
 Counts retain `frame_count_kind`; estimated or unknown-quality counts never
 clamp navigation. Reported fps is informational, not a frame-navigation clock.
 
-Bounded frame/poster/thumbs/preview selectors are a pending backend contract,
-not shipped support in the published VIDEO runtime. These controls activate
-only for advertised renditions and parameters; a legacy kind-only declaration
-does not advertise selectors. Browser fixtures exercise that future surface.
-Without advertised bounded support, show unavailable. Never use original
-encoded bytes or full disassemble as a preview fallback.
+For retained values, enable controls only for advertised renditions and
+parameters. Never substitute the unedited original or disassemble the whole
+video for a missing selector. Compare opens with bounded pictures. Zoom or
+a committed seek requests both source-quality frames at their settled indices;
+an incomplete pair leaves the bounded comparison intact.
 
-Loop, mute, and autoplay default on and persist per node in `NodeViewState.video`.
+Loop and mute default on. Autoplay defaults off. All three preferences persist
+per node in `NodeViewState.video`.
 These preferences are undoable view commands, not workflow computation or
 source edits. Overview playback stays muted. Controls remain accessible from
 zoom 0.5 upward, including the 0.5-0.75 range; short panels scroll their
@@ -116,10 +141,17 @@ thumbnail results and errors remain bound to their source. Replacement or
 disposal cancels pending selection. Initial output enumeration uses the
 loader's cancellation lifetime.
 
-Selected VIDEO inputs show `Video input preview pending server route`.
-No jobless bounded input-rendition route is published in this frontend contract,
-so load-node inputs never fall back to original asset bytes or a local file.
-Remote-worker and cloud input playback needs that owner-published contract.
+For selected video files, `originalVideoPreview` requests a thumbnail, then
+frame zero if needed. Playback is deferred. `fileVideoSource` can reuse an
+existing smaller rendition without generating one on Play. If absent, the
+player can use the granted original and fall back to engine playback for an
+unsupported codec. GIF playback uses the video rendition.
+
+Use `applyMediaEdits` and `localVideoWindow` for before-run composition.
+Only a contiguous interval on a verified native clock can play locally with
+its crop and original audio. Retiming, skipped frames, unaligned cuts or an
+unusable clock need the engine's edited rendition. Local previews never
+change execution, original files or downloads.
 
 ## Recorded images
 

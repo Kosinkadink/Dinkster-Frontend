@@ -160,9 +160,16 @@ nativeTest('record type refusals use display words and preserve the existing wir
   }
 })
 
-test('node-body hover snaps the noodle and release connects the ranked input', async ({ page }) => {
-  // First free the fixture input, then make a fresh output drag to its body.
+// Starting the next gesture against the old, still-connected scene can
+// cancel that gesture when the disconnect reaches the renderer.
+async function freeFixtureInput(page: Page): Promise<void> {
   await drag(page, await pinPoint(page, 'n1', 'in', 'input'), EMPTY)
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().links.length))
+    .toBe(0)
+}
+
+test('node-body hover snaps the noodle and release connects the ranked input', async ({ page }) => {
+  await freeFixtureInput(page)
   const from = await pinPoint(page, 'n0', 'out', 'IMAGE')
   const body = await nodeBodyPoint(page, 'n1')
   await page.mouse.move(from.x, from.y)
@@ -196,9 +203,7 @@ for (const terminalEvent of ['pointercancel', 'lostpointercapture'] as const) {
     // Written as a browser regression for macOS/Safari release traces. The
     // synthetic terminal event exercises controller policy; physical Mac
     // validation must still prove the browser emits the expected sequence.
-    await drag(page, await pinPoint(page, 'n1', 'in', 'input'), EMPTY)
-    await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().links.length))
-      .toBe(0)
+    await freeFixtureInput(page)
     const from = await pinPoint(page, 'n0', 'out', 'IMAGE')
     const to = await pinPoint(page, 'n1', 'in', 'input')
     await page.mouse.move(from.x, from.y)
@@ -226,7 +231,7 @@ for (const terminalEvent of ['pointercancel', 'lostpointercapture'] as const) {
 }
 
 test('pointermove with buttons zero over a valid input commits once and ignores the late pointerup', async ({ page }) => {
-  await drag(page, await pinPoint(page, 'n1', 'in', 'input'), EMPTY)
+  await freeFixtureInput(page)
   const from = await pinPoint(page, 'n0', 'out', 'IMAGE')
   const to = await pinPoint(page, 'n1', 'in', 'input')
   await page.mouse.move(from.x, from.y)
@@ -693,10 +698,8 @@ test('subgraphs participate through their boundary-derived schema', async ({ pag
   const previousIds = Object.keys((await activeDoc(page)).graphs.g0!.nodes)
 
   // Free n1.input first (it is driven by the #g1 instance).
-  await drag(page, await pinPoint(page, 'n1', 'in', 'input'), EMPTY)
+  await freeFixtureInput(page)
   await expect(page.getByTestId('node-palette')).not.toBeVisible()
-  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().links.length))
-    .toBe(0)
 
   // Fresh drag from the free IMAGE input: #g1 ("Image source") produces
   // an IMAGE through its boundary, so it must appear and auto-connect.
@@ -708,7 +711,8 @@ test('subgraphs participate through their boundary-derived schema', async ({ pag
   await placeHeldNode(page)
   const doc = await activeDoc(page)
   const added = await singleAddedNode(page, previousIds)
-  expect(added.type).toBe('#g1')
+  expect(added.type).not.toBe('#g1')
+  expect(doc.graphs[added.type.slice(1)]?.boundary).toEqual(doc.graphs.g1!.boundary)
   const links = Object.values(doc.graphs['g0']!.links)
   expect(links).toHaveLength(1)
   expect(

@@ -98,6 +98,8 @@ catalogTest('file rows and previews follow two wires and source changes, and unw
       body: [
         { kind: 'input', id: 'file', type: { kind: 'concrete', name: 'ASSET' }, optional: false,
           widget: { widgetType: 'ASSET', options: { kind: 'media/image' } } },
+        { kind: 'input', id: 'name', type: { kind: 'concrete', name: 'STRING' }, optional: false,
+          widget: { widgetType: 'STRING', options: {}, default: '' } },
         { kind: 'output', id: 'pixels', type: { kind: 'concrete', name: 'ASSET' } },
         { kind: 'output', id: 'picture', type: { kind: 'concrete', name: 'IMAGE' }, preview: true,
           represents: { input: 'file', rendition: 'decoded-image-rgb' } },
@@ -154,8 +156,8 @@ catalogTest('file rows and previews follow two wires and source changes, and unw
     return source !== null && source === middle && source === target && ordinary === null
   }).toBe(true)
   const initial = (await pictures())[0]
-  // Paint even short worker waits: neither folding the source nor adding a
-  // disconnected node should flash a loading indicator on the empty preview.
+  // Paint even short worker waits. The empty sibling shares a source with
+  // the edited target, but its preview never needs to load again.
   const flashes = await page.evaluate(async () => {
     const { app, renderer } = window.__dinksterTest!
     const tab = app.activeTab()!
@@ -179,6 +181,11 @@ catalogTest('file rows and previews follow two wires and source changes, and unw
       await tab.store.dispatch({ command: 'view.setPreviewFolded', params: { graphId: 'g0', nodeId: 'source', folded } })
       await app.settleWorkflow(tab)
     }
+    const renamed = await app.dispatchEditTo(tab, { command: 'node.setValue', params: {
+      graphId: 'g0', nodeId: 'target', inputId: 'name', value: 'new filename',
+    } })
+    if (!renamed.ok) throw Error(JSON.stringify(renamed.diagnostics))
+    await app.settleWorkflow(tab)
     const added = await app.dispatchEditTo(tab, { command: 'node.add', params: {
       graphId: 'g0', type: 'FileRow', values: {}, position: { x: 5000, y: 5000 },
     } })
@@ -2909,6 +2916,89 @@ test('Queue honors shortcut settings in field, color, list, multiline and save t
       }
     }
   }
+})
+
+for (const direction of ['in', 'out'] as const) test(`Save target remount preserves multiline editing on zoom ${direction}`, async ({ page }, info) => {
+  await page.route('/api/mounts*', (route) => route.fulfill({ json: {
+    activeOutputMount: 'output', mountChangesAllowed: false,
+    mounts: [{ id: 'output', mode: 'readwrite', state: 'ready' }],
+  } }))
+  await page.evaluate(async (direction) => {
+    const app = window.__dinksterTest!.app
+    app.registerSchemas([{
+      type: 'FocusSaveVideo', displayName: 'Save Video', category: 'test', source: 'v3', isOutputNode: true,
+      body: [{ kind: 'input', id: 'target', type: { kind: 'concrete', name: 'SAVE_TARGET' }, optional: false,
+        widget: { widgetType: 'SAVE_TARGET', options: { suffix: '.mp4' }, default: { mount: 'output', prefix: 'video' } } }],
+    }])
+    const doc = JSON.parse(JSON.stringify(app.activeTab()!.store.doc))
+    doc.graphs.g0.nodes.save = { id: 'save', type: 'FocusSaveVideo', values: {} }
+    doc.view.graphs.g0.nodes.save = { position: { x: direction === 'out' ? 1700 : 700, y: 100 }, editors: { target: { unfolded: true } } }
+    await app.openDocument(doc, 'Save target focus lead')
+    app.dock.setOpen('right', false)
+    app.settings.set('canvas.detailMode', 'fixed')
+    app.settings.set('canvas.detailMinPercent', 30)
+    window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
+    await app.settleWorkflow(app.activeTab()!)
+  }, direction)
+  const save = page.locator('.node-editor-space-overlay[data-node-id="save"]')
+  if (direction === 'in') await expect(save).toBeVisible()
+  else await expect(save).toHaveCount(0)
+  await openEditor(page, 'notes')
+  const field = page.locator('[data-editor-surface="in-node"] textarea')
+  await expect(field).toBeFocused()
+  const stored = (await activeDoc(page)).graphs.g0!.nodes.widgets!.values.notes
+  const draft = Array.from({ length: 40 }, (_, index) => `Draft line ${index}: uncommitted multiline text`).join('\n')
+  await field.fill(draft)
+  await field.evaluate((el: HTMLTextAreaElement) => {
+    el.setSelectionRange(307, 319, 'backward')
+    el.scrollTop = 80
+  })
+  if (direction === 'in') {
+    await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 200, y: 200, scale: 0.25 }))
+    await expect(save).toHaveCount(0)
+    await expect(field).toBeFocused()
+  }
+  const editing = () => field.evaluate((el: HTMLTextAreaElement) => ({
+    value: el.value, start: el.selectionStart, end: el.selectionEnd,
+    direction: el.selectionDirection,
+  }))
+  const before = await editing()
+  await page.screenshot({ path: info.outputPath('before-save-remount.png') })
+  const canvas = await page.getByTestId('graph-canvas').boundingBox()
+  await page.mouse.move(canvas!.x + (direction === 'in' ? 220 : 450), canvas!.y + (direction === 'in' ? 220 : 400))
+  for (let step = 0; step < 3; step++) {
+    const beforeScale = await page.evaluate(() => window.__dinksterTest!.renderer!.getViewport().scale)
+    await page.mouse.wheel(0, direction === 'in' ? -150 : 150)
+    await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getViewport().scale)).not.toBe(beforeScale)
+    await expect.poll(() => page.evaluate(() => (window.__dinksterTest!.renderer as unknown as { isScaleChanging(): boolean }).isScaleChanging())).toBe(false)
+    await expect(field).toBeFocused()
+    expect(await editing()).toEqual(before)
+    expect((await activeDoc(page)).graphs.g0!.nodes.widgets!.values.notes).toEqual(stored)
+  }
+  await expect(save).toBeVisible()
+  await page.screenshot({ path: info.outputPath('after-save-remount.png') })
+  // Type during the next wheel animation: input must stay in the same draft.
+  await page.mouse.wheel(0, direction === 'in' ? -150 : 150)
+  await page.keyboard.type(' continuing')
+  await expect.poll(() => page.evaluate(() => (window.__dinksterTest!.renderer as unknown as { isScaleChanging(): boolean }).isScaleChanging())).toBe(false)
+  const expected = draft.slice(0, 307) + ' continuing' + draft.slice(319)
+  await expect(field).toBeFocused()
+  await expect(field).toHaveValue(expected)
+  expect(await field.evaluate((el: HTMLTextAreaElement) => [el.selectionStart, el.selectionEnd])).toEqual([318, 318])
+  expect((await activeDoc(page)).graphs.g0!.nodes.widgets!.values.notes).toEqual(stored)
+  const viewport = await page.evaluate(() => window.__dinksterTest!.renderer!.getViewport())
+  const scroll = await field.evaluate((el: HTMLTextAreaElement) => el.scrollTop)
+  await field.hover()
+  await page.mouse.wheel(0, 150)
+  await expect.poll(() => field.evaluate((el: HTMLTextAreaElement) => el.scrollTop)).toBeGreaterThan(scroll)
+  expect(await page.evaluate(() => window.__dinksterTest!.renderer!.getViewport())).toEqual(viewport)
+  await expect(field).toBeFocused()
+  // Ordinary blur still commits, once, and Undo still restores the stored value.
+  await page.mouse.click(canvas!.x + 20, canvas!.y + canvas!.height - 20)
+  await expect(field).toHaveCount(0)
+  await expect.poll(async () => (await activeDoc(page)).graphs.g0!.nodes.widgets!.values.notes).toBe(expected)
+  await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.undo())
+  expect((await activeDoc(page)).graphs.g0!.nodes.widgets!.values.notes).toEqual(stored)
 })
 
 test('multiline STRING preserves newlines, modifier-Enter commits, and Escape cancels', async ({ page }) => {

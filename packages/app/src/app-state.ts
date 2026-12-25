@@ -1,7 +1,8 @@
 import { importTranslations } from "./import-translations.js"
 import { blueprintReplacements, planBlueprintReplacements } from "./blueprint-replacements.js"
 import { BlueprintIcon } from "@dinkster/ui"
-import { assetUrl, classifyLibraryChange, PresenceChannel, RequestFailure, routeLabel } from "@dinkster/client"
+import { classifyLibraryChange, PresenceChannel, RequestFailure, routeLabel } from "@dinkster/client"
+import { assetView } from "./asset-content.js"
 import { desktopSaveBridge } from "./desktop-bridge.js"
 import { pathsOverlap } from "./adjustment-replay.js"
 import { answerListCountValueEdits } from "./list-count-offers.js"
@@ -3862,10 +3863,11 @@ export class AppState {
       invalidateOnConnectionLifecycle(connection, "connect");
       const disposeDataInvalidation = attachConnectionInvalidation(connection);
       const fileFacts = new FileFacts(
-        (digest, signal) =>
+        (digest, signal, videoPreview) =>
           connection.fetchAssetMetadata(digest, {
             scope: LIBRARY_SCOPE,
             signal,
+            videoPreview,
           }),
         connection,
       );
@@ -4348,8 +4350,6 @@ export class AppState {
       });
       const disposeLibraryChanges = connection.onLibraryChanged((kinds) => {
         if (classifyLibraryChange(kinds) === "additions") invalidateFiles(true);
-        else if (classifyLibraryChange(kinds) === "authority")
-          fileFacts.reset(undefined, true);
       });
       let catalogPrefix = this.settings.get<string>("search.registryUrl");
       const disposeCatalogSetting = this.settings.changed.subscribe(() => {
@@ -4659,24 +4659,12 @@ export class AppState {
    * A removed backend's historical outputs stay resolvable.
    */
   assetUrlForExecution(ref: ExecutionRef, digest: string): string {
-    const backend =
-      this.backendFor(ref.connection) ??
-      this.retiredBackends.get(ref.connection) ??
-      this.backends.get()[0]!;
-    return assetUrl(backend.baseUrl, digest);
+    const owner = this.executionConnection(ref);
+    return (owner && assetView(owner, digest)?.url) ?? "";
   }
 
   executionConnection(ref: ExecutionRef): DinksterConnection | undefined {
     return (this.backendFor(ref.connection) ?? this.retiredBackends.get(ref.connection))?.connection;
-  }
-
-  /** Read historical asset bytes through the execution's original backend. */
-  async readAssetForExecution(
-    ref: ExecutionRef,
-    digest: string,
-    signal?: AbortSignal,
-  ): Promise<ArrayBuffer | undefined> {
-    return this.executionConnection(ref)?.fetchAssetBytes(digest, signal);
   }
 
   /** Read historical native values through their original owner, without reconnecting it. */
@@ -4741,10 +4729,7 @@ export class AppState {
       );
     };
     if (!current()) return undefined;
-    const bytes = await backend.connection.fetchAssetBytes(
-      asset.digest as string,
-      signal,
-    );
+    const bytes = await assetView(backend.connection, asset.digest as string)?.bytes(signal);
     signal?.throwIfAborted();
     return current() ? bytes : undefined;
   }
@@ -5995,11 +5980,12 @@ export class AppState {
               )))
         ) {
           const current = this.liveTabContinuing(store);
+          // Starting members may have been stored while the scan ran. Replan
+          // when the shared session adopted that newer local document too.
           if (
             current !== undefined &&
             (current.store === store ||
-              (store.doc === document &&
-                canonicalJson(current.store.doc) === canonicalJson(document)))
+              canonicalJson(current.store.doc) === canonicalJson(store.doc))
           )
             return this.upgradeOnOpen(current, yieldControl, onlyNodes);
         }
@@ -9507,7 +9493,7 @@ export class AppState {
   }
 
   /** Create and activate a structurally valid empty workflow. */
-  async createWorkflow(): Promise<Tab> {
+  async createWorkflow(groupId?: string): Promise<Tab> {
     const project = activeProjectId();
     const backend = this.libraryBackend();
     const records =
@@ -9544,7 +9530,7 @@ export class AppState {
       unavailable: records.map((record) => record.name),
     });
     try {
-      const tab = await prepared.publish(backend);
+      const tab = await prepared.publish(backend, undefined, groupId);
       await this.workspaceOperationSubmission;
       const current = this.tabs
         .get()
@@ -10478,6 +10464,7 @@ export class AppState {
         readonly publish: (
           target?: Backend,
           replaceFrozen?: Tab,
+          groupId?: string,
         ) => Promise<Tab>;
       }
   > {
@@ -10562,7 +10549,7 @@ export class AppState {
     return {
       ok: true,
       document,
-      publish: async (target, replaceFrozen) => {
+      publish: async (target, replaceFrozen, groupId) => {
         this.problems.clearAction("workflow.openFailed", title);
         const replacesExisting = this.tabs
           .get()
@@ -10642,7 +10629,8 @@ export class AppState {
                 ids.map((id) => (id === replaceFrozen.id ? tab.id : id)),
               ),
             );
-          } else
+          } else {
+            if (groupId !== undefined) this.pages.placeNewTab(tab.id, groupId);
             this.tabs.update((tabs) =>
               replacesExisting
                 ? tabs.map((candidate) =>
@@ -10650,6 +10638,7 @@ export class AppState {
                   )
                 : [...tabs, tab],
             );
+          }
           this.activeTabId.set(tab.id);
         });
         if (legacyLoaded?.replacements?.length) {

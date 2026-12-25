@@ -50,6 +50,19 @@ export interface WorkflowViewThreadBinding {
   readonly keepAllProvidedSchemas?: boolean;
 }
 
+export function sameExcept(left: object, right: object, key: string): boolean {
+  const before = Object.entries(left).filter(([name]) => name !== key);
+  const after = Object.entries(right).filter(([name]) => name !== key);
+  return (
+    before.length === after.length &&
+    after.every(
+      ([name, value]) =>
+        Object.hasOwn(left, name) &&
+        value === (left as Record<string, unknown>)[name],
+    )
+  );
+}
+
 export function sameExecutionDocument(
   left: WorkflowDocument,
   right: WorkflowDocument,

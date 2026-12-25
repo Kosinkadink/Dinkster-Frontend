@@ -104,6 +104,71 @@ async function pickMount(page: Page, id: string): Promise<void> {
   await expect(page.getByRole('listbox', { name: 'place options', exact: true })).toHaveCount(0)
 }
 
+test('restored and remounted Save targets do not activate Name or steal focus', async ({ page }, testInfo) => {
+  await openTargets(page)
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    app.registerSchemas([{
+      type: 'SaveVideo', displayName: 'Save Video', category: 'test', source: 'v3', isOutputNode: true,
+      body: [
+        { kind: 'input', id: 'mount', optional: true, type: { kind: 'concrete', name: 'MOUNT' }, widget: { widgetType: 'MOUNT', options: {}, default: null } },
+        { kind: 'input', id: 'filename_prefix', optional: false, type: { kind: 'concrete', name: 'STRING' }, widget: { widgetType: 'STRING', options: {}, default: 'video/Dinkster' } },
+        { kind: 'editor', id: 'target', widget: { widgetType: 'SAVE_TARGET', options: {}, writes: { mount: 'mount', name: 'filename_prefix' } } },
+      ],
+    }] as never)
+    const doc = structuredClone(app.activeTab()!.store.doc)
+    doc.graphs.g0!.nodes.gallery = { id: 'gallery', type: 'SaveVideo', values: { mount: 'exports', filename_prefix: 'video/shots' } } as never
+    doc.graphs.g0!.nodes.closed = { id: 'closed', type: 'SaveImage', values: { target: { prefix: 'closed/control' } } } as never
+    doc.view!.graphs!.g0!.nodes!.closed = { position: { x: 520, y: 80 } }
+    await app.openDocument(doc, 'Save targets')
+  })
+  await unfoldNodeEditor(page, 'save', 'target')
+  await unfoldNodeEditor(page, 'gallery', 'target')
+  await page.getByTestId('graph-canvas').focus()
+  const values = await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes)
+  const schemas = await page.evaluate(() => {
+    const app = window.__dinksterTest!.app
+    const registry = app.backendForTab(app.activeTab()!).registry.get()!
+    return ['SaveImage', 'SaveVideo'].map((type) => registry.schemas.get(type)!)
+  })
+  await page.reload()
+  await waitForWorkspaceReady(page)
+  await page.evaluate((schemas) => window.__dinksterTest!.app.registerSchemas(schemas), schemas)
+  await settleWorkflow(page)
+  await expect(box(page)).toHaveCount(2)
+  await page.screenshot({ path: testInfo.outputPath('restored-targets.png') })
+  await expect(prefix(page).nth(0)).not.toBeFocused()
+  await expect(prefix(page).nth(1)).not.toBeFocused()
+  await expect(page.locator('.dinkster-canvas-field-side')).toHaveCount(0)
+  expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes)).toEqual(values)
+
+  // Keep focus outside a Save editor while its controls leave and reenter the viewport.
+  const canvas = page.getByTestId('graph-canvas')
+  await canvas.focus()
+  await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: -10000, y: 0, scale: 1 }))
+  await expect(box(page)).toHaveCount(0)
+  await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 100, y: 0, scale: 1 }))
+  await expect(box(page)).toHaveCount(2)
+  await expect(canvas).toBeFocused()
+  await expect(page.locator('.node-editor-space-overlay[data-node-id="closed"]')).toHaveCount(0)
+  await prefix(page).nth(0).click()
+  await expect(prefix(page).nth(0)).toBeFocused()
+  await page.screenshot({ path: testInfo.outputPath('intentional-name-edit.png') })
+  await mount(page).nth(0).click()
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('Tab')
+  await expect(prefix(page).nth(0)).toBeFocused()
+  await prefix(page).nth(0).fill('keyboard/changed')
+  await page.keyboard.press('Escape')
+  await expect(prefix(page).nth(0)).toHaveValue('renders/portrait')
+  expect(await target(page)).toEqual({ mount: 'exports', prefix: 'renders/portrait' })
+  await prefix(page).nth(0).fill('keyboard/committed')
+  await page.keyboard.press('Enter')
+  await expect.poll(() => target(page)).toEqual({ mount: 'exports', prefix: 'keyboard/committed' })
+  await undo(page)
+  await expect.poll(() => target(page)).toEqual({ mount: 'exports', prefix: 'renders/portrait' })
+})
+
 test('offers model folders without per-kind noise and preserves stored save places on reopen', async ({ page }, testInfo) => {
   const mounts = [
     { id: 'models', mode: 'readwrite', state: 'ready', source: 'config', path: '/library/Models/' },
@@ -326,6 +391,7 @@ test('a picked mount and typed name are stored together on leaving, as one undo 
   ]
   for (const [how, leave, expected] of leaves) {
     await openRow(page)
+    await prefix(page).click()
     await expect(prefix(page)).toBeFocused()
     await expect(box(page).locator('.dinkster-canvas-target-name')).toHaveAttribute('data-tooltip-label', 'Where the saved images are written.\n\nA number and .png are added to the name. Use / for a sub-folder.')
     await pickMount(page, 'archive')
@@ -482,7 +548,7 @@ test('Project default stores no mount, an empty target shows its default name, a
   }
   await prefix(page).focus()
   await page.evaluate(() => document.addEventListener('contextmenu', (event) => {
-    document.querySelector<HTMLInputElement>('.dinkster-canvas-target-input')!.dataset['contextMenuPrevented'] = String(event.defaultPrevented)
+    document.querySelector<HTMLInputElement>('[data-save-target-part="name"] input')!.dataset['contextMenuPrevented'] = String(event.defaultPrevented)
   }, { once: true }))
   await prefix(page).click({ button: 'right' })
   await expect(prefix(page)).toHaveAttribute('data-context-menu-prevented', 'false')
@@ -556,9 +622,18 @@ test('a whole target wire permits read-only inspection without editing its store
 test('the keyboard walks place and name, and Escape closes the list before resetting the draft', async ({ page }) => {
   await openTargets(page)
   await openRow(page, 'gallery')
+  await mount(page).focus()
+  await page.keyboard.press('Tab')
   await expect(prefix(page)).toBeFocused()
+  const side = box(page).locator('.dinkster-canvas-field-side')
+  await expect(side).toContainText('A number and .png are added to the name.')
+  await expect.poll(() => side.evaluate((element) => {
+    const rect = element.getBoundingClientRect()
+    return element.contains(document.elementFromPoint(rect.right - 5, rect.bottom - 5))
+  })).toBe(true)
   await page.keyboard.press('Alt+ArrowDown')
   await expect(mount(page)).toBeFocused()
+  await expect(side).toHaveCount(0)
   await page.keyboard.press('Alt+ArrowDown')
   await expect(prefix(page)).toBeFocused()
   await page.keyboard.press('Alt+ArrowUp')

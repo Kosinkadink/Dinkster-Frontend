@@ -12,6 +12,7 @@ import { canonicalJson } from './compile/hash.js'
 import { diag, type Diagnostic } from './diagnostics.js'
 import { normalizeComboOption } from './schema/combo-options.js'
 import { primitiveWidgetFor } from './schema/widget-defaults.js'
+import { convertsNumber } from './schema/numeric-conversion.js'
 import type { Json } from './format/document.js'
 import {
   inputsOf,
@@ -324,6 +325,7 @@ export function effectivePrimitiveSpec(
   const ownType = shape.value.type.kind === 'concrete' ? shape.value.type.name : undefined
   for (const { name, widget, type } of fedWidgets) {
     if (widget.widgetType !== widgetType) {
+      if (convertsNumber(ownType, type)) continue
       // A field that also takes the primitive's own type, such as a Switch's Pick, is not of another kind.
       if (type.kind === 'union' && ownType !== undefined && type.names.includes(ownType)) continue
       diagnostics.push(diag('warning', 'schema', 'primitive.widgetType.conflict',

@@ -200,6 +200,8 @@ function SaveTargetExampleCard(props: {
     >
       <CanvasTargetBox
         inNode={example().foldout === true}
+        help={t('saveTargetWidget.namingWithSuffix', { suffix: '.png' })}
+        prefixSummary={t('widgetSummary.lines', { count: 1 })}
         frozen={example().arriving !== undefined}
         mountWired={example().wiredParts?.includes('mount') === true}
         prefixWired={example().wiredParts?.includes('name') === true}

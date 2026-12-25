@@ -825,7 +825,7 @@ export const DEFAULT_ELAB_BUDGET: ElabBudget = {
  * frames sit off even spacing, which a picture before a run needs to keep the
  * frames a run keeps.
  */
-export type FileFactName = 'width' | 'height' | 'frames' | 'fps' | 'duration' | 'tickRate' | 'startTime' | 'unevenFrames'
+export type FileFactName = 'width' | 'height' | 'frames' | 'fps' | 'duration' | 'tickRate' | 'startTime' | 'unevenFrames' | 'nativeClock'
 
 export interface ElaborateOptions {
   readonly budget?: Partial<ElabBudget>
@@ -862,7 +862,7 @@ export interface ElaborateOptions {
   /** Occurrence-local lower estimates used by count formulas, not the stored count widget. */
   readonly listCountValues?: Readonly<Record<string, number>>
   /** Held media facts. Sizes are width x height text for each ordered list item. */
-  readonly inputFacts?: (path: string) => (Readonly<Partial<Record<FileFactName, number>>> & {
+  readonly inputFacts?: (path: string, fact?: AssetFactItem) => (Readonly<Partial<Record<FileFactName, number>>> & {
     readonly sizes?: readonly string[]
     readonly clipCount?: number
     /** Picture frames covered by each temporal latent cell, including zero-frame guides. */
@@ -1758,7 +1758,7 @@ export class ElaborationMemory {
         ...(options.hypotheticalChoices === undefined ? {} : { hypotheticalChoices: options.hypotheticalChoices }),
         formulaContexts: contexts,
         fileFacts: (digest: string) => recordCall('options', 'fileFacts', [digest]),
-        inputFacts: (path: string) => recordCall('options', 'inputFacts', [path]),
+        inputFacts: (...args: readonly unknown[]) => recordCall('options', 'inputFacts', args),
         incomingValue: (path: string) => recordCall('options', 'incomingValue', [path]),
         incomingType: (path: string) => recordCall('options', 'incomingType', [path]),
         listCountOf: (path: string) => recordCall('options', 'listCountOf', [path]),
@@ -2994,7 +2994,7 @@ function elaboratePass(
       const path = where.get(name)
       const reference = fixed.get(name)
       if (unknown.has(name)) return undefined
-      const held = path === undefined || reference !== undefined ? undefined : options.inputFacts?.(path)
+      const held = path === undefined || reference !== undefined ? undefined : options.inputFacts?.(path, fact)
       if (path !== undefined && reference === undefined && !linked(path) && value == null && held === undefined) readEmpty = path
       if (fact === 'sizes') return held?.sizes
       if (fact === 'clip_count') return held?.clipCount !== undefined && Number.isSafeInteger(held.clipCount) && held.clipCount >= 0

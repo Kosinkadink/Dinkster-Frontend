@@ -1635,6 +1635,12 @@ describe("AppState multi-window workspace", () => {
       }),
     );
     await started;
+    expect(
+      local.store.dispatch({
+        command: "node.setTitle",
+        params: { graphId: "g0", nodeId: "n1", title: "Before promotion" },
+      }).ok,
+    ).toBe(true);
     const ref = {
       connection: backend.id,
       prompt: asPromptId("upgraded-workflow"),
@@ -1661,6 +1667,9 @@ describe("AppState multi-window workspace", () => {
     );
     expect(app.activeTab()!.store.undo()).toBe(true);
     expect(app.activeTab()!.store.doc.graphs.g0!.nodes.n1!.type).toBe("X");
+    expect(app.activeTab()!.store.doc.graphs.g0!.nodes.n1!.title).toBe(
+      "Before promotion",
+    );
   });
 
   it.each(["ready", "closed", "disposed"] as const)(

@@ -2,6 +2,18 @@ import { defineConfig } from 'vite'
 import solid from 'vite-plugin-solid'
 import { fileURLToPath } from 'node:url'
 
+const fixtures = [
+  'row-labels',
+  'warning-alignment',
+  'button-dropdown',
+  'control-focus',
+  'menu-refresh',
+  'secret-dialog',
+  'media-picture',
+  'file-copy',
+  'tile-picture',
+]
+
 export default defineConfig({
   root: 'gallery',
   base: './',
@@ -15,16 +27,16 @@ export default defineConfig({
         gallery: fileURLToPath(
           new URL('./gallery/index.html', import.meta.url),
         ),
-        'row-labels': fileURLToPath(
-          new URL('./test/fixtures/row-labels.tsx', import.meta.url),
-        ),
-        'warning-alignment': fileURLToPath(
-          new URL('./test/fixtures/warning-alignment.tsx', import.meta.url),
+        ...Object.fromEntries(
+          fixtures.map((name) => [
+            name,
+            fileURLToPath(new URL(`./test/fixtures/${name}.tsx`, import.meta.url)),
+          ]),
         ),
       },
       output: {
         entryFileNames: (chunk) =>
-          chunk.name === 'row-labels' || chunk.name === 'warning-alignment'
+          fixtures.includes(chunk.name)
             ? `${chunk.name}.js`
             : 'assets/[name]-[hash].js',
       },

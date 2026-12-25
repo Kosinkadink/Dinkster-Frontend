@@ -1,3 +1,4 @@
+import { formatMediaDimensions } from './media-dimensions.js'
 import { batch, createEffect, createMemo, createSignal as createSolidSignal, mapArray, on, onCleanup, onMount, Show, For, Switch, Match, untrack } from "solid-js"
 import { productGeometry } from '@dinkster/ui'
 import { buildGraphConnectivity, currentViewMenuItem, type MenuContext, type NodeViewState } from "@dinkster/core"
@@ -12,7 +13,7 @@ import { executionAtIterations } from "./region-iteration.js"
 import { buttonKey, type ButtonPlace, type ButtonState } from "./button-presses.js"
 import { canvasMeasures } from "./canvas-measures.js"
 import { inspectMediaMetadata } from "./media-metadata.js"
-import { fileVideoInspection } from "./video-preview.js"
+import { fileVideoInspection, fileVideoSource } from "./video-preview.js"
 import { placeFloatingSurface } from "@dinkster/core/floating-surface"
 import { isCurveValue, isProjectDefaultTarget, isSaveTarget, saveTargetDraft, type CurveValue } from "@dinkster/widgets"
 import { copyText, CanvasEditorNote, CanvasEditorSpace, CanvasFileCopy, createProductMenuPresence, retainedPageValue, retainPageValue, ProductConfirmationDialog, ProductImage, ProductLoading, ProductPointerChoice, ProductRefusal, ProductSecretDialog, ProductTooltip, type CanvasCropBox } from "@dinkster/ui"
@@ -42,6 +43,7 @@ import { inRowValueKept, tabDocumentUnchanged, widgetEditorAnchorAlive, widgetEd
 import { createAssetFieldImports } from "./asset-field-imports.js"
 import { RowFocusOverlay, type RowFocusNote, type RowFocusState, type RowRepresentation } from "./editors/RowFocusOverlay.js"
 import type { RowBox } from "./editors/row-placement.js"
+import { runningOverlayUpdates } from "./execution-projection.js"
 import type { ExecutedImagePreview, SceneOverlayModel } from "./scene-overlays.js"
 import { applyNodeDecorations, deriveSceneOverlays, lastRunAutomaticDiagnostics, retainProvenExecution, withRecordedAutomaticValues } from "./scene-overlays.js"
 import { WORKFLOW_PRIORITY_DISPLAYED_SCENE, WORKFLOW_PRIORITY_OTHER_SCENES, WORKFLOW_PRIORITY_READERS } from "./workflow-thread.js"
@@ -55,6 +57,7 @@ import { problemBoxLines, problemBoxRows, runtimeProblemBoxLines, type ProblemBo
 import { NodeProblemBox } from "./NodeProblemBox.js"
 import { wireDescription } from "./wire-description.js"
 import { BlueprintBodyCache, blueprintFailureDiagnostic, fetchSavedBlueprintBody, insertBlueprintIntoTab, listSavedBlueprints, type SavedBlueprint } from "./blueprints.js"
+import { blueprintSignature, placementKey, savedSource, workflowEntries, workflowPlacement } from "./blueprint-search.js"
 import { blueprintReplacements } from "./blueprint-replacements.js"
 import { pasteClipboardIntoTab } from "./clipboard-paste.js"
 import { pastedImageName, readClipboardImage } from "./clipboard-image.js"
@@ -98,18 +101,19 @@ import { activeProjectId } from "./projects.js"
 import { palettePreviewLayout, placementSchemaKey } from "./palette-node-preview.js"
 import { ProductButton } from "./ProductControls.js"
 import { CanvasSemanticNavigator, buildCanvasSemanticItems, type CanvasSemanticItem, type CanvasSemanticSource, type CanvasSemanticTarget } from "./CanvasSemanticNavigator.js"
-import { AudioRecordSpace, CAMERA_ANGLE_PARTS, CameraAngleSpace, createAudioRecorders, CurveSpace, editorSpaceItems, latestCurveHistogram, NodeEditorSpaceOverlay, SaveTargetSpace, WebcamSpace, wiredEditorSummaries, type EditorSpaceItem, type EditorWires } from "./InNodeEditorSpaces.js"
+import { AudioRecordSpace, CAMERA_ANGLE_PARTS, CameraAngleSpace, createAudioRecorders, createMountedEditorKeys, CurveSpace, editorSpaceItems, latestCurveHistogram, NodeEditorSpaceOverlay, SaveTargetSpace, WebcamSpace, wiredEditorSummaries, type EditorSpaceItem, type EditorWires } from "./InNodeEditorSpaces.js"
 import { Load3dSpace } from "./InNodeLoad3dSpace.js"
 import { ImageCompareSpace } from "./InNodeImageCompareSpace.js"
 import { TemporaryWireViewer, type TemporaryWireTarget } from "./TemporaryWireViewer.js"
 import { videoFramesEdit } from "./video-frames.js"
-import { openVideoFramesPicture, VideoFramesSpace } from "./InNodeVideoFrames.js"
-import { createImageCompareFrames } from "./image-compare-frames.js"
-import { inputImage } from "./input-image.js"
+import { createFramesPicture, VideoFramesSpace } from "./InNodeVideoFrames.js"
+import { createImageCompareFrames, type CompareFrame } from "./image-compare-frames.js"
+import { inputImage, previewFileFacts } from "./input-image.js"
+import { assetView, captureValue, createModelIdentity, useAsset } from "./asset-view.js"
 import { CropSpace, TrimSpace, type MediaPictureSource } from "./InNodeMediaSpaces.js"
 import { ShapeSpace } from "./InNodeShapeSpace.js"
 import { RegionsSpace } from "./InNodeRegionsSpace.js"
-import { mediaBeforeRun, applyMediaEdits, editedMediaUrl, pointsBeforeRun, type PointsBeforeRun } from "./media-before-run.js"
+import { mediaBeforeRun, applyMediaEdits, editedMediaUrl, localVideoWindow, pictureFactsMode, videoSampleKey, pointsBeforeRun, type PointsBeforeRun } from "./media-before-run.js"
 import { openEditorPicture, producerValue, readEditorCurve, readEditorRegions } from "./in-node-editor-source.js"
 import { openLoad3dSource } from "./load3d-source.js"
 import { boundedVisibleOverlayKeys, mediaScreenRect, retainActiveOverlayKeys, type EditorWorldRect } from "./widget-editor-position.js"
@@ -874,6 +878,10 @@ export function CanvasHost(props: {
     [],
     { equals: sameStringKeys },
   );
+  const detailedEditors = createMemo(() => settledEditorViewport().scale >= detailMinScale());
+  const mountedEditorKeys = createMountedEditorKeys(visibleEditorSpaceKeys, (key) =>
+    detailedEditors() && editorSpaceByKey().get(key)?.row.viewId === "core.imageCompare",
+  );
   // 3D views pressed while still, most recent first: each takes a live place ahead of the views by distance.
   const [wokenModelViews, setWokenModelViews] = createSolidSignal<
     readonly string[]
@@ -1023,11 +1031,16 @@ export function CanvasHost(props: {
   );
   const outputImagePreviewFor = (key: string) =>
     outputImagePreviewByKey().get(key);
+  const playbackScopeFor = (id: string) => JSON.stringify([
+    "node", activeTabId(), activeTab() && currentGraphId(activeTab()!), id,
+  ]);
   const {
     outputViewerKey,
     setOutputViewerKey,
     setMediaViewerId,
     setMediaViewerIndex,
+    openMediaTab,
+    openOutputTab,
     viewers: outputViewers,
   } = createCanvasOutputViewers({
     props,
@@ -1037,6 +1050,7 @@ export function CanvasHost(props: {
     backendsTick,
     outputImagePreviewFor,
     mediaPreviewById,
+    playbackScopeFor,
   });
   const visibleMediaPreviewIds = createMemo(
     (): readonly string[] => {
@@ -1916,15 +1930,8 @@ export function CanvasHost(props: {
     runErrorsByNode().get(nodeId) ?? [];
 
   // -- in-node previews -------------------------------------------------------
-  // Execution imagery and selected image assets drawn inside node bodies.
-  // Source picking, async decoding, the decode-once cache, and
-  // the peek negative cache live in createPreviewLoader (framework-free);
-  // the host re-assembles the preview map when a decode lands (previewTick).
-  // Outputs win for finished nodes; live frames win while a node runs.
-  // Native peeks (GET /api/values) render imagery the event stream never
-  // carried: a node's own recorded outputs, or - for a node that never ran
-  // (added/rewired after the run) - its producers' outputs; candidates come
-  // from peekCandidatesFor (host state: companion sources + occurrences).
+  // The loader picks and caches sources. A decode refreshes the whole preview
+  // map: a node that never ran can display a producer's recorded output.
   const [previewTick, setPreviewTick] = createSolidSignal(0);
   const refreshPreviews = () => setPreviewTick((v) => v + 1);
   const deferredPeeks = new Set<string>();
@@ -1955,7 +1962,10 @@ export function CanvasHost(props: {
   });
   const previewLoader = createPreviewLoader({
     inputImage: (digest) => inputImage(props.app, activeTab(), digest),
-    inputVideoTransport: () => previewConnection()?.assetTransport,
+    inputVideoTransport: digest => {
+      const connection = previewConnection();
+      return connection && assetView(connection, digest)?.transport;
+    },
     executionConnection: (ref) => props.app.executionConnection(ref),
     assetUrlForExecution: (ref, digest) =>
       props.app.assetUrlForExecution(ref, digest),
@@ -1966,7 +1976,7 @@ export function CanvasHost(props: {
       if (tab === undefined) return undefined;
       const backend = props.app.backendForTab(tab);
       return backend.protocol === "dinkster"
-        ? backend.connection.assetUrl(digest)
+        ? assetView(backend.connection, digest)?.url
         : undefined;
     },
     inputVideoAvailable: async (digest, signal) => {
@@ -1983,13 +1993,7 @@ export function CanvasHost(props: {
         )[0]?.status === "available"
       );
     },
-    inputFileFacts: async (digest) => {
-      const tab = activeTab();
-      if (tab === undefined) return undefined;
-      const backend = props.app.backendForTab(tab);
-      await backend.fileFacts.ensure(digest);
-      return backend.fileFacts.displayRead(digest);
-    },
+    fileFacts: (digest, ref, mode) => previewFileFacts(props.app, activeTab(), digest, ref, mode),
     deferPeek: (id) => {
       if (peekVisible(id)) return false;
       deferredPeeks.add(id);
@@ -2013,8 +2017,10 @@ export function CanvasHost(props: {
   });
   createEffect(() => {
     const connection = previewConnection();
-    if (connection !== undefined)
+    if (connection !== undefined) {
       onCleanup(watchInputPreviewAvailability(previewLoader, connection));
+      onCleanup(connection.assetAuthority.revision.subscribe(() => refreshPreviews()));
+    }
   });
 
   // GPU image estimates for schema-declared glsl mirrors: one lazy WebGL2
@@ -2027,9 +2033,10 @@ export function CanvasHost(props: {
   });
 
   // -- pack blueprint bodies (GET /api/packs/{packId}/blueprints/{id}) --------
-  // Digest-keyed validate-once cache; descriptors are searchable without a
-  // body fetch, so this loads only on insertion.
+  // Reopened copies stay visible until their exact source can be verified.
   const blueprintBodies = new BlueprintBodyCache();
+  const signatures = new WeakMap<object, string | null>();
+  const [signatureRevision, refreshSignatures] = createSolidSignal(0);
 
   // -- saved blueprints (library records labelled 'blueprint' in this project)
   // Listed when the library backend or the saved set changes, so search
@@ -2497,50 +2504,21 @@ export function CanvasHost(props: {
     if (tab) {
       const here = currentGraphId(tab);
       const destination = palette()?.destinationGraphId;
-      const excluded = new Set<string>(
-        destination === undefined ? [] : [destination],
-      );
-      // Every containing definition would recurse, including other uses
-      // outside the visible occurrence path.
-      if (destination !== undefined) {
-        let previousSize = -1;
-        while (previousSize !== excluded.size) {
-          previousSize = excluded.size;
-          for (const def of Object.values(tab.store.doc.graphs)) {
-            if (
-              Object.values(def.nodes).some((node) =>
-                excluded.has(subgraphDefIdOf(node.type) ?? ""),
-              )
-            )
-              excluded.add(def.id);
+      signatureRevision();
+      entries.push(...workflowEntries(tab.store.doc, reg, savedBlueprints(), activeProjectId(), here, destination,
+        (packId, descriptor) => {
+          if (!signatures.has(descriptor)) {
+            signatures.set(descriptor, null);
+            void blueprintBodies.load(props.app.backendForTab(tab).connection, packId, descriptor.id, descriptor.digest).then(body => {
+              if (!body) return;
+              signatures.set(descriptor, blueprintSignature(body, body.root));
+              refreshSignatures(n => n + 1);
+            });
           }
-        }
-      }
-      // Boundary-derived schemas make subgraphs port-filterable exactly
-      // like backend nodes - "anything that works on a node works on a
-      // subgraph" extends to in:/out: search.
-      const resolve = reg
-        ? documentResolver(tab.store.doc, reg.resolve)
-        : () => undefined;
-      for (const def of Object.values(tab.store.doc.graphs)) {
-        if (!def.boundary || def.id === here || excluded.has(def.id)) continue;
-        const derived = resolve(`#${def.id}`);
-        entries.push({
-          type: `#${def.id}`,
-          name: def.name,
-          category: message("palette.category.subgraph"),
-          kind: "subgraph",
-          ...(derived !== undefined ? { schema: derived } : {}),
-          fields: [
-            { text: def.name, weight: 3 },
-            { text: `#${def.id}`, weight: 2 },
-            { text: "subgraph", weight: 1 },
-          ],
-        });
-      }
+          return signatures.get(descriptor) ?? undefined;
+        }));
     }
-    // Pack-shipped blueprints: descriptors are inline on the packs table,
-    // so search costs zero fetches - the body rides only on insertion.
+    // Unreferenced packs need only the inline search descriptors.
     if (reg?.packs) {
       for (const [packId, info] of reg.packs) {
         for (const bp of info.blueprints ?? []) {
@@ -5757,8 +5735,7 @@ export function CanvasHost(props: {
               const y = worldY - hit.node.y - box.y;
               if (x >= 0 && y >= 0 && x < box.width && y < box.height) {
                 if (open) open(screenX, screenY, preview);
-                else singlePicture.open({ x: screenX, y: screenY, focus: canvasEl, pixels: preview.image,
-                  width: preview.width, height: preview.height, src: preview.src, download: preview.download });
+                else singlePicture.open({ x: screenX, y: screenY, focus: canvasEl, download: preview.download });
                 return;
               }
             }
@@ -7467,7 +7444,7 @@ export function CanvasHost(props: {
       try {
         let cause: BlueprintFailure | undefined;
         const outcome = await insertBlueprintIntoTab({
-          ...("packId" in bp ? { packBlueprint: bp } : {}),
+          ...("packId" in bp ? { packBlueprint: bp } : { savedSource: savedSource(activeProjectId(), bp.recordId, bp.descriptor.digest) }),
           loadBody: () =>
             "packId" in bp
               ? blueprintBodies.load(
@@ -7476,7 +7453,10 @@ export function CanvasHost(props: {
                   bp.descriptor.id,
                   bp.descriptor.digest,
                   (reason) => { cause = reason; },
-                )
+                ).then(body => {
+                  if (body) signatures.set(bp.descriptor, blueprintSignature(body, body.root));
+                  return body;
+                })
               : blueprintBodies.loadWith(bp.descriptor.digest, () =>
                   fetchSavedBlueprintBody(backend.connection, bp.descriptor.digest),
                 ),
@@ -7711,11 +7691,13 @@ export function CanvasHost(props: {
         fileFields.length === 0
           ? undefined
           : { id: `first-files:${graphId}:${expectedId}` };
+      const placement = workflowPlacement(tab.store.doc, entry);
+      if (!placement) return;
       const addInvocation = {
         command: "node.add",
         params: {
           graphId,
-          type: preset?.plan?.to ?? entry.type,
+          type: preset?.plan?.to ?? placement.type,
           ...(preset?.plan || startValues ? { explicitValues: [
             ...Object.keys(startValues ?? {}),
             ...Object.keys(presetRule?.cases[preset?.plan?.caseIndex ?? 0]?.inputs ?? {}),
@@ -7756,12 +7738,15 @@ export function CanvasHost(props: {
         renderer.setPlacementWire(placedId, wire, ghost);
       try {
         const insertion: CommandInvocation =
-          connect.length === 0
+          placement.imports.length === 0 && connect.length === 0
             ? addInvocation
             : {
                 command: "batch",
                 params: {
-                  invocations: [addInvocation, ...connect],
+                  invocations: [
+                    ...placement.imports,
+                    addInvocation, ...connect,
+                  ],
                 } as unknown as Json,
               };
         const outcome = await dispatchInsertion(
@@ -7956,13 +7941,16 @@ export function CanvasHost(props: {
       const graph = tab.store.doc.graphs[graphId]!;
       const nodeId = tab.store.predictedNodeId(graphId);
       if (nodeId === undefined) return;
+      const placement = workflowPlacement(tab.store.doc, entry);
+      if (!placement) return;
       const invocation = replacementSelectionInvocation(
         graph,
         nodeIds,
-        schema,
+        { ...schema, type: placement.type },
         nodeId,
         { x: owner.anchor.worldX, y: owner.anchor.worldY },
         plan,
+        placement.imports,
       );
       if (invocation === undefined) {
         showGestureRefusal([
@@ -9682,19 +9670,6 @@ export function CanvasHost(props: {
         else if (openController.tab !== tab)
           setControllerMenu({ ...openController, tab });
       }
-      const placement = armedPlacement;
-      if (
-        placement !== undefined &&
-        placement.tab !== tab &&
-        continuesAs(placement.tab, tab)
-      ) {
-        placement.unsubscribe();
-        armedPlacement = {
-          ...placement,
-          tab,
-          ...watchPlacementGraph(tab, placement.graphId),
-        };
-      }
       for (const follow of firstFileFollowers) follow(tab);
 
       if (key !== sceneKey) {
@@ -10383,10 +10358,7 @@ export function CanvasHost(props: {
           );
       return { lastRun, lastRunKey: canonicalJson(lastRun) };
     };
-    /**
-     * After the pictures of the graphs not on screen are replaced: the overlays read those pictures only for what the
-     * last run could not work out, so while that is the same and the overlays stand for this tab, they stand.
-     */
+    // Other scenes affect these overlays only through last-run diagnostics.
     const refreshOverlaysForOtherScenes = (tab: Tab): void => {
       if (
         compileReadsTab === tab &&
@@ -10396,7 +10368,9 @@ export function CanvasHost(props: {
         return;
       refreshSceneOverlays(tab);
     };
+    let refreshProgress: ReturnType<typeof runningOverlayUpdates> | undefined;
     function refreshSceneOverlays(tab: Tab | undefined): void {
+      refreshProgress = undefined;
       closureRead = liveRead = NOT_READ;
       compileReadsTab = tab;
       if (
@@ -11484,7 +11458,6 @@ export function CanvasHost(props: {
       );
       setMediaPreviews(
         paintedPreviewNodes.flatMap((node) => {
-          if (node.layout.minimized) return [];
           const content = previews[node.id];
           const media =
             node.audioPreview === true &&
@@ -11529,7 +11502,7 @@ export function CanvasHost(props: {
                   },
                   preview: mediaRect,
                   media,
-                  sourceKey: previewSources[node.id]?.key,
+                  sourceKey: previewSources[node.id]?.playbackKey ?? previewSources[node.id]?.key,
                   loading,
                 },
               ]
@@ -11538,8 +11511,14 @@ export function CanvasHost(props: {
       );
       const outputItems = paintedPreviewNodes.flatMap((node) => {
         if (node.layout.minimized) return [];
-        const output = model.executedImages[node.id];
         const content = model.previews[node.id];
+        const file = content?.file;
+        const output: ExecutedImagePreview | undefined = model.executedImages[node.id] ??
+          (file && content?.src && content.download && file.mediaType.startsWith('image/') && file.mediaType !== 'image/gif'
+            ? { key: `input:${node.id}`, index: 0, count: 1, images: [{
+                ...file, key: `input:${node.id}:${content.src}`, runtimeId: node.id, outputId: 'preview',
+                descriptorIndex: 0, kind: 'asset', media: content, url: content.src,
+              }] } : undefined);
         const preview = node.layout.preview;
         // A folded or pending preview is only its caption row. A refused
         // output keeps its pager there for the accessible reason alone. A
@@ -11569,7 +11548,7 @@ export function CanvasHost(props: {
                 (content.width ?? 0) > 0 &&
                 Number.isFinite(content.height) &&
                 (content.height ?? 0) > 0
-              ? `${Math.round(content.width!)} x ${Math.round(content.height!)}`
+              ? formatMediaDimensions(Math.round(content.width!), Math.round(content.height!))
               : undefined;
         const state =
           content?.state === "cached"
@@ -11643,13 +11622,26 @@ export function CanvasHost(props: {
           : [];
       });
       setOutputImagePreviews(outputItems);
+      if (!frozen && lens.id === "standard" && exec?.status === "running" && executions().get(exec.key) === exec)
+        refreshProgress = runningOverlayUpdates(exec, executions(), scene, viewedPath, model.states);
       // Overlays (or the scene they anchor to) changed: refresh the overview.
       minimap.paint();
     }
 
     // The store applies each event in order. Paint its latest state once per
     // frame, leaving scene replacements and interactions synchronous.
-    createEffect(on(executions, () => renderer.scheduleBeforePaint(refreshPreviews), { defer: true }));
+    const refreshExecution = () => {
+      const states = refreshProgress?.(executions());
+      if (!states) {
+        renderer.cancelBeforePaint(refreshPreviews);
+        return refreshPreviews();
+      }
+      renderer.setNodeStates(states);
+      minimap.setStates(states);
+      minimap.paint();
+      setSemanticSource((value) => value && { ...value, source: { ...value.source, states } });
+    };
+    createEffect(on(executions, () => renderer.scheduleBeforePaint(refreshExecution), { defer: true }));
     createEffect(() => {
       machineChanges();
       backendsTick();
@@ -13302,6 +13294,7 @@ export function CanvasHost(props: {
       return paletteEntries().some(
         (entry) =>
           entry.type === placement.entry.type &&
+          entry.definition === placement.entry.definition &&
           entry.kind === placement.entry.kind &&
           entrySchemaKey(entry) === placement.schemaKey,
       );
@@ -13465,8 +13458,17 @@ export function CanvasHost(props: {
       const entry = tab !== undefined ? collabTabs().get(tab.id) : undefined;
       const channel = entry?.presence;
       const graph = tab !== undefined ? currentGraphId(tab) : undefined;
-      if (armedPlacement && !armedPlacementIsCurrent(armedPlacement)) {
+      const placement = armedPlacement;
+      if (placement && !armedPlacementIsCurrent(placement)) {
         clearArmedPlacement();
+      } else if (placement && tab && placement.tab !== tab) {
+        // A click can arrive after session promotion but before its scene.
+        placement.unsubscribe();
+        armedPlacement = {
+          ...placement,
+          tab,
+          ...watchPlacementGraph(tab, placement.graphId),
+        };
       }
       if (boundChannel !== undefined && boundChannel !== channel)
         boundChannel.blur();
@@ -14069,12 +14071,12 @@ export function CanvasHost(props: {
       presetEntries: () => paletteEntries().filter((entry) => entry.preset !== undefined),
       presetPreview,
       blueprintEntries: () =>
-        paletteEntries().filter((entry) => entry.kind === "blueprint"),
+        paletteEntries().filter((entry) => entry.kind === "blueprint" || entry.kind === "subgraph"),
       armBlueprintPlacement: (type, backendId) => {
         const tab = activeTab();
         const entry = paletteEntries().find(
           (candidate) =>
-            candidate.kind === "blueprint" && candidate.type === type,
+            (candidate.kind === "blueprint" || candidate.kind === "subgraph") && placementKey(candidate) === type,
         );
         if (!entry || !tab || props.app.backendForTab(tab).id !== backendId) {
           clearArmedPlacement();
@@ -14788,6 +14790,7 @@ export function CanvasHost(props: {
       <For each={visibleMediaPreviewIds()}>
         {(id) => {
           const item = () => mediaPreviewById().get(id);
+          const playbackScope = () => playbackScopeFor(id);
           let retainedItem = item()!;
           const currentItem = () => {
             const current = item();
@@ -14853,13 +14856,8 @@ export function CanvasHost(props: {
                       canvas={canvasEl}
                       covers={covers()}
                       videoPlayback={props.app.videoPlayback.for(
-                        JSON.stringify([
-                          "node",
-                          activeTabId(),
-                          activeTab() && currentGraphId(activeTab()!),
-                          id,
-                          currentItem().sourceKey,
-                        ]),
+                        JSON.stringify([playbackScope(), currentItem().sourceKey]),
+                        playbackScope(),
                       )}
                       videoPreferences={(() => {
                         docTick();
@@ -14897,6 +14895,7 @@ export function CanvasHost(props: {
                             undefined
                         );
                       })()}
+                      onTab={currentItem().media.src ? index => openMediaTab(id, index) : undefined}
                       onOpen={
                         currentItem().media.src === undefined
                           ? undefined
@@ -15118,7 +15117,7 @@ export function CanvasHost(props: {
           );
         }}
       </For>
-      <For each={visibleEditorSpaceKeys()}>
+      <For each={mountedEditorKeys()}>
         {(key) => {
           const item = () => editorSpaceByKey().get(key);
           const readOnly = () =>
@@ -15267,8 +15266,8 @@ export function CanvasHost(props: {
                 fetchBytes:
                   native === undefined
                     ? undefined
-                    : (clip, signal) =>
-                        native.fetchAssetBytes(clip.digest, signal),
+                    : async (clip, signal) =>
+                        assetView(native, clip.digest)?.bytes(signal),
                 commit: at.commit,
               },
             );
@@ -15471,8 +15470,8 @@ export function CanvasHost(props: {
               fetchBytes:
                 native === undefined
                   ? undefined
-                  : (frame: AssetRef, signal: AbortSignal) =>
-                      native.fetchAssetBytes(frame.digest, signal),
+                  : async (frame: AssetRef, signal: AbortSignal) =>
+                      assetView(native, frame.digest)?.bytes(signal),
               size: () => ({
                 width: dimension("width"),
                 height: dimension("height"),
@@ -15480,6 +15479,13 @@ export function CanvasHost(props: {
               commit: (value: Json) => at.commit(value),
             };
           };
+          const capture = (stop?: () => void) => {
+            const at = valueTarget();
+            if (!at) return;
+            const backend = props.app.backendForTab(at.tab);
+            return captureValue(backend.protocol === "dinkster" ? backend.connection : undefined, item()?.value, stop);
+          };
+          const model = createModelIdentity();
           const load3d = () => {
             backendsTick();
             const at = valueTarget();
@@ -15501,7 +15507,7 @@ export function CanvasHost(props: {
                   : parts.reads[part];
             executions();
             // The model is read again when its file changes, or when a wire's run brings another one.
-            const sourceKey = JSON.stringify([
+            const sourceKey = model.key(native, [
               backend.id,
               ["model_file", "model_3d"].map((part) => {
                 const at = row(part);
@@ -15524,6 +15530,7 @@ export function CanvasHost(props: {
                     props.app,
                     at.tab,
                     {
+                      observe: model.observe(),
                       graphId: at.target.graphId,
                       instancePath: at.target.instancePath,
                       nodeId: at.target.nodeId,
@@ -15546,15 +15553,10 @@ export function CanvasHost(props: {
               },
             };
           };
-          const [framesPicture, setFramesPicture] =
-            createSolidSignal<
-              Awaited<ReturnType<typeof openVideoFramesPicture>>
-            >();
-          createEffect(() => {
+          const framesPicture = createFramesPicture(props.app, () => {
             docTick();
             executions();
             const at = valueTarget();
-            setFramesPicture(undefined);
             if (
               !at ||
               at.current.row.viewId !== "core.videoFrames" ||
@@ -15602,26 +15604,8 @@ export function CanvasHost(props: {
               choice: (id) => node?.dynamic?.[id]?.selected,
             });
             if (!edit) return;
-            const controller = new AbortController();
-            onCleanup(() => controller.abort());
-            void openVideoFramesPicture(
-              props.app,
-              at.tab,
-              {
-                graphId: at.target.graphId,
-                instancePath: at.target.instancePath,
-                nodeId: at.target.nodeId,
-                parts,
-                edit,
-              },
-              controller.signal,
-            )
-              .then((picture) => {
-                if (!controller.signal.aborted) setFramesPicture(picture);
-              })
-              .catch(() => {
-                /* Unknown or expired sources leave the picture unavailable. */
-              });
+            const address = { graphId: at.target.graphId, instancePath: at.target.instancePath, nodeId: at.target.nodeId, parts, edit };
+            return { tab: at.tab, address };
           });
           const compare = () => {
             const at = valueTarget();
@@ -15663,6 +15647,7 @@ export function CanvasHost(props: {
                 pictureSource()?.src,
                 pictureSource()?.media,
               ]),
+              JSON.stringify(["editor", pictureOwner()]),
             );
           let pictureKey: string | undefined;
           let pictureIdentity: string | undefined;
@@ -15927,10 +15912,11 @@ export function CanvasHost(props: {
               { ...at.target, inputId },
             );
             const owner = pictureOwner()!;
+            const file = source && useAsset(backend.connection, source.asset.digest);
             const principal = backend.connection.principalGeneration.get();
             const project = activeProjectId();
             const thumbnailSource = (content: string) => JSON.stringify([
-              owner, backend.id, principal, project, content,
+              owner, backend.id, principal, project, file?.key, content,
             ]);
             const runtime = !source
               ? props.app.executionForTab(at.tab)
@@ -15940,7 +15926,7 @@ export function CanvasHost(props: {
               backend.id,
               principal,
               project,
-              source,
+              source && [file?.key, source.rendition, source.edits],
               runtime?.key,
               runtime?.status,
               runtime ? at.tab.store.revision : undefined,
@@ -15972,9 +15958,9 @@ export function CanvasHost(props: {
                 });
               return;
             }
-            void backend.fileFacts.ensure(source.asset.digest).then(() => {
-              if (request !== pictureRequest) return;
-              const facts = backend.fileFacts.read(source.asset.digest);
+            if (!file) return;
+            void backend.fileFacts.picture(source.asset.digest, pictureFactsMode(source.rendition, source.edits)).then((facts) => {
+              if (request !== pictureRequest || !file.current()) return;
               if (!facts?.width || !facts.height) return;
               const media = applyMediaEdits(
                 {
@@ -15994,7 +15980,7 @@ export function CanvasHost(props: {
                 media.frames !== undefined && media.fps
                   ? media.frames.length / media.fps
                   : facts.duration;
-              const url = backend.connection.assetUrl(source.asset.digest);
+              const url = file.url;
               const renditionUrl = editedMediaUrl(url, media);
               const picture: MediaPictureSource & { owner: string } = {
                 owner,
@@ -16005,6 +15991,8 @@ export function CanvasHost(props: {
                 ...(source.rendition === "video"
                   ? {
                       fallbackSrc: assetRenditionUrl(url, "video"),
+                      local: localVideoWindow(facts, media, source.edits),
+                      file: fileVideoSource(url, source.asset.mediaType, file.transport, file.signal),
                       inspection: fileVideoInspection(
                         {
                           ...facts,
@@ -16018,6 +16006,9 @@ export function CanvasHost(props: {
                         },
                         {
                           url: renditionUrl,
+                          signal: file.signal,
+                          sampleKey: videoSampleKey(url, facts, media, source.edits),
+                          ...(file.transport && { fetch: file.transport }),
                           onRefresh: (listener) => {
                             const principal =
                               backend.connection.principalGeneration.get();
@@ -16410,11 +16401,16 @@ export function CanvasHost(props: {
               },
             };
           };
+          const keepPicture = () => {
+            if (item()?.row.viewId !== "core.imageCompare") return false;
+            const { image_a, image_b } = comparisonFrames();
+            return ![image_a, image_b].some((frames: readonly CompareFrame[]) => frames[0]?.audio);
+          };
           return (
-            <Show when={item() !== undefined && projected() !== undefined}>
+            <Show when={item() !== undefined && (projected() !== undefined || keepPicture())}>
               <NodeEditorSpaceOverlay
                 item={item()!}
-                rect={projected()!}
+                rect={projected()}
                 scale={editorViewport().scale * (item()!.paintScale ?? 1)}
                 canvas={canvasEl}
                 covers={covers()}
@@ -16484,7 +16480,7 @@ export function CanvasHost(props: {
                         {(controller) => (
                           <AudioRecordSpace
                             controller={controller()}
-                            value={item()?.value}
+                            value={capture(() => controller().stopPlaying())}
                             wired={item()?.wired === true}
                             readOnly={readOnly()}
                           />
@@ -16493,7 +16489,7 @@ export function CanvasHost(props: {
                       <Show when={webcam()}>
                         {(ports) => (
                           <WebcamSpace
-                            value={item()?.value}
+                            value={capture()}
                             ports={ports()}
                             measured={(height) => {
                               const current = item();
@@ -16908,7 +16904,7 @@ export function CanvasHost(props: {
                       (current().output.images.length === 0 &&
                         current().output.batch === undefined)
                         ? {}
-                        : { onOpen: () => setOutputViewerKey(key) })}
+                        : { onOpen: () => setOutputViewerKey(key), onTab: () => openOutputTab(key) })}
                     />
                   )}
                 </Show>

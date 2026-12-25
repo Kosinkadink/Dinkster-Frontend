@@ -1,8 +1,9 @@
-import { batch, createEffect, createMemo, createSignal as createSolidSignal, createUniqueId, For, onCleanup, Show, untrack, type Component } from 'solid-js'
+import { batch, createEffect, createMemo, createSignal as createSolidSignal, createUniqueId, For, on, onCleanup, Show, untrack, type Component } from 'solid-js'
 import { activeLocale, assetMultiSelect, formatByteSize, type CollectionEntry, type CollectionSource, type Json, type JsonObject, type ReadonlySignal } from '@dinkster/core'
 import { ProductFullPath, ProductImage, ProductInlineProblem, ProductLoading, ProductModelList, ProductPanelMessage, ProductPath, ProductProgress, ProductSearchInput, ProductSelect, ProductButton as SharedButton, type ProductModel, ProductScrollbar } from '@dinkster/ui'
 import type { AssetUploadDestination, ModelDownloadJob } from '@dinkster/client'
 import { assetRenditionUrl, uploadAdmission } from '@dinkster/client'
+import { useAsset, type AssetView } from '../asset-view.js'
 import { AppFailureError, failureMessage, pageLoadFailure } from '../request-failure.js'
 import { useSignal } from '../solid-adapter.js'
 import Check from 'lucide-solid/icons/check'
@@ -19,6 +20,7 @@ import X from 'lucide-solid/icons/x'
 import { assetCollectionSource, assetEntryOf, assetEntryPickable, assetItemOf } from '../asset-browser/collection-adapter.js'
 import { assetSourcesStatus, committableAssetRef, mediaKindForAccept, pickerScope, VIEW_PREFERENCE_KEY } from '../asset-browser/helpers.js'
 import { importAssetFile } from '../asset-browser/import-file.js'
+import { pickerAccept, transportCandidate } from '../file-drop.js'
 import { mountAssetSource, normalizeMountEntry } from '../asset-browser/mountAssetSource.js'
 import { createAssetSourceDiscovery, createDiscoveryWaiter } from '../asset-browser/asset-source-discovery.js'
 import type { LogicalModel, LogicalModelVariant } from '../asset-browser/logical-model.js'
@@ -30,6 +32,7 @@ import { createModelInventory } from '../asset-browser/model-inventory.js'
 import { PreviewDownload } from '../PreviewDownload.js'
 import { VideoPreview } from '../VideoPreview.js'
 import { VideoPlaybackMemory, fileVideoInspection, originalVideoPreview, type VideoNodePreview, type VideoPlaybackState } from '../video-preview.js'
+import { createAssetAudioPreferences, type MediaAudioPreferences } from '../media-audio-preferences.js'
 import { AudioRecorder } from '../AudioRecorder.js'
 import { AudioTransport } from '../AudioTransport.js'
 import { ProductActionFooter, ProductNotice } from '../ProductForm.js'
@@ -72,9 +75,10 @@ interface AssetPreview {
 function AssetVideoPreview(props: {
   readonly preview: AssetPreview
   readonly playback: VideoPlaybackState
+  readonly audioPreferences: MediaAudioPreferences
   readonly onDimensions: (dimensions: { width: number; height: number }) => void
 }) {
-  const [preferences, setPreferences] = createSolidSignal({ autoplay: false, muted: false, loop: false })
+  const [preferences, setPreferences] = createSolidSignal({ autoplay: false, muted: props.audioPreferences.muted, loop: false })
   const media = (): VideoNodePreview => {
     if (props.preview.remoteVideo) return props.preview.remoteVideo
     const videoInspection = fileVideoInspection(undefined,
@@ -86,7 +90,7 @@ function AssetVideoPreview(props: {
   }
   return <div class="asset-video-preview" data-testid="asset-video-preview">
     <VideoPreview media={media()} playback={props.playback} fallbackSrc={props.preview.fallbackSrc}
-      preferences={preferences()} onPreferences={setPreferences}
+      preferences={preferences()} onPreferences={setPreferences} audioPreferences={props.audioPreferences}
       onDimensions={(dimensions) => {
         if (dimensions.width > 0 && dimensions.height > 0) props.onDimensions(dimensions)
       }} />
@@ -308,8 +312,11 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
       sourceUpload ? [...current, ref] : current.some((r) => sameAssetRef(r, ref)) ? current : [...current, ref],
     )
   let ownedAssetUrl: string | undefined
+  let localPreview = false
   let assetPreviewRequest = 0
   let assetPreviewAbort: AbortController | undefined
+  const [previewRef, setPreviewRef] = createSolidSignal<AssetRef>()
+  const previewAudio = createMemo(on(() => previewRef()?.digest ?? assetPreview()?.src, () => createAssetAudioPreferences()))
   const replaceAssetPreview = (preview: AssetPreview, ownedUrl?: string): void => {
     assetPreview()?.remoteVideo?.image?.close()
     if (ownedAssetUrl !== undefined && ownedAssetUrl !== ownedUrl) URL.revokeObjectURL(ownedAssetUrl)
@@ -324,6 +331,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
   /** Drop the staged preview: cancels any in-flight preview fetch and
    * releases the owned object URL. */
   const clearAssetPreview = (): void => {
+    localPreview = false
     assetPreview()?.remoteVideo?.image?.close()
     assetPreviewRequest += 1
     assetPreviewAbort?.abort()
@@ -341,12 +349,15 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
         ? 'video'
         : file.type.startsWith('audio/') ? 'audio' : undefined
     if (kind === undefined) return
+    setPreviewRef(undefined)
+    localPreview = true
     assetPreviewRequest += 1
     assetPreviewAbort?.abort()
     const url = URL.createObjectURL(file)
     replaceAssetPreview({ kind, src: url, name: file.name }, url)
   }
-  const publishAssetRefPreview = async (ref: AssetRef): Promise<void> => {
+  const publishAssetRefPreview = (ref: AssetRef): void => { localPreview = false; setPreviewRef(ref) }
+  const loadAssetRefPreview = async (ref: AssetRef, asset: AssetView): Promise<void> => {
     const kind = ref.mediaType.startsWith('image/')
       ? 'image'
       : ref.mediaType.startsWith('video/')
@@ -370,34 +381,57 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
     }
     const abort = new AbortController()
     assetPreviewAbort = abort
+    const signal = AbortSignal.any([abort.signal, asset.signal])
     try {
       if (kind === 'video') {
-        const url = backend.connection.assetUrl(ref.digest)
-        await backend.fileFacts.ensure(ref.digest)
-        abort.signal.throwIfAborted()
-        const remoteVideo = await originalVideoPreview(url, ref.mediaType, backend.fileFacts.read(ref.digest),
-          backend.connection.assetTransport, abort.signal)
-        if (!live || request !== assetPreviewRequest || abort.signal.aborted ||
+        const url = asset.url
+        const remoteVideo = await originalVideoPreview(url, ref.mediaType, backend.fileFacts.videoPreview(ref.digest),
+          asset.transport, signal)
+        if (!live || request !== assetPreviewRequest || signal.aborted || !asset.current() ||
           props.backend() !== backend || activeProjectId() !== project) { remoteVideo.image?.close(); return }
         replaceAssetPreview({ kind, src: url, name: ref.name, remoteVideo })
         const { width, height } = remoteVideo.videoInspection!
         if (width && height) setAssetPreviewDims({ width, height })
         return
       }
-      const blob = await backend.connection.fetchAssetBlob(ref.digest, abort.signal)
-      if (!live || request !== assetPreviewRequest || abort.signal.aborted ||
+      const blob = await asset.blob(signal)
+      if (!live || request !== assetPreviewRequest || signal.aborted || !asset.current() ||
         props.backend() !== backend || activeProjectId() !== project) return
       if (blob === undefined) throw new AppFailureError({ key: 'audioPreview.unavailable', retryable: false })
       const url = URL.createObjectURL(new Blob([blob], { type: ref.mediaType }))
       replaceAssetPreview({ kind, src: url, name: ref.name }, url)
     } catch (error) {
-      if (live && request === assetPreviewRequest) {
+      if (live && request === assetPreviewRequest && !signal.aborted && asset.current()) {
         clearAssetPreview()
         setAssetPreviewFailed(true)
         if (kind === 'audio') setAssetPreviewReason(failureMessage(error, message('assets.picker.previewFailed')))
       }
     }
   }
+  const remotePreview = createMemo(() => {
+    const ref = previewRef()
+    return ref === undefined ? undefined : { ref, asset: useAsset(props.backend().connection, ref.digest) }
+  }, undefined, { equals: (before, after) => before?.ref.digest === after?.ref.digest && before?.ref.mediaType === after?.ref.mediaType && before?.asset?.key === after?.asset?.key })
+  createEffect(() => {
+    const selected = remotePreview()
+    if (selected === undefined) return
+    untrack(() => {
+      const keepLocal = localPreview
+      if (!keepLocal || selected.asset === undefined) clearAssetPreview()
+      if (selected.asset === undefined) { setAssetPreviewFailed(true); return }
+      const asset = selected.asset
+      const revoke = () => clearAssetPreview()
+      asset.signal.addEventListener('abort', revoke, { once: true })
+      if (!keepLocal) void loadAssetRefPreview(selected.ref, asset)
+      else {
+        const preview = assetPreview()
+        if (preview?.kind === 'video') setAssetPreview({ ...preview, fallbackSrc: assetRenditionUrl(asset.url, 'video') })
+      }
+      onCleanup(() => { asset.signal.removeEventListener('abort', revoke); assetPreviewAbort?.abort() })
+    })
+  })
+  const previewPrincipal = createMemo(() => useSignal(props.backend().connection.principalGeneration))
+  createEffect(on(() => [props.backend().connection, previewPrincipal()()] as const, () => { if (localPreview) clearAssetPreview() }, { defer: true }))
   onCleanup(() => {
     assetPreviewAbort?.abort()
     assetPreview()?.remoteVideo?.image?.close()
@@ -427,10 +461,8 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
   const waitForDiscovery = createDiscoveryWaiter(() => assetSources() !== undefined || mountDiscoveryError() !== undefined || !mountDiscoveryLoading())
 
   createEffect(() => {
-    const online = connected()
     untrack(() => {
-      clearAssetPreview()
-      if (!online || ed.spec === undefined) return
+      if (ed.spec === undefined) return
       const backend = props.backend()
       if (backend.protocol !== 'dinkster') {
         setAssetSourcesError('Asset browsing requires a native Dinkster engine')
@@ -466,7 +498,8 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
     }
     if (!props.current()) return false
     setAssetError(undefined)
-    publishLocalAssetPreview(file)
+    if (transportCandidate(file)) clearAssetPreview()
+    else publishLocalAssetPreview(file)
     const current = (): boolean => live && !signal.aborted &&
       props.backend() === backend && activeProjectId() === project
     try {
@@ -483,8 +516,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
       } else {
         if (!await stageAssetSelection(() => [ref])) return false
       }
-      const preview = assetPreview()
-      if (preview?.kind === 'video') setAssetPreview({ ...preview, fallbackSrc: assetRenditionUrl(backend.connection.assetUrl(ref.digest), 'video') })
+      setPreviewRef(ref)
       setAssetSelectedModel(undefined)
       setRefreshTick((tick) => tick + 1)
       return true
@@ -603,7 +635,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
     close()
   }
 
-  const assetUrl = (digest: string): string => props.backend().connection.assetUrl(digest)
+  const assetAccess = (digest: string) => useAsset(props.backend().connection, digest)
   const placeLabel = (id: string): string => {
     if (id === 'all-mounts') return message('assets.place.all')
     const mountId = id.replace(/^mount:/, '')
@@ -629,12 +661,12 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
           candidate.name !== unresolvedAssetBasename(unresolvedAsset)) return []
         const entry = assetEntryOf(normalizeMountEntry(`mount:${mount}`, placeLabel(mount), { ...ref,
           ...(candidate.kind === undefined ? {} : { kind: candidate.kind }),
-        }), assetUrl)
+        }))
         return assetEntryPickable(assetAccept(), fixedKind)(entry) ? [entry] : []
       }))).catch(() => [])
     return [mountAssetSource(connection, ids, { names }), ...ids.map((id) => mountAssetSource(connection, id, { folders: true, names }))].map((adapter) => {
       const { kind, accept } = scope()
-      const source = assetCollectionSource(adapter, { assetUrl, ...(kind && { fixedKind: kind }), ...(accept && { accept }) })
+      const source = assetCollectionSource(adapter, { ...(kind && { fixedKind: kind }), ...(accept && { accept }) })
       return {
         ...source,
         label: placeLabel(adapter.id),
@@ -715,7 +747,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
       id: ref.digest, name: ref.name, mediaType: ref.mediaType, size: ref.size, digest: ref.digest, virtualPath: ref.virtualPath,
       ...(kind === undefined ? {} : { kind }),
       source: mount === undefined ? { id: 'all-assets', label: message('assets.source.all') } : { id: `mount:${mount}`, label: placeLabel(mount) },
-    }, assetUrl)
+    })
   }
   /** Where a picked file is, in words: "Imports" or "Inputs / faces". */
   const pickedPlace = (ref: AssetRef): string | undefined => {
@@ -868,9 +900,9 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
         </Show>
       }>
         <Show when={assetSelection().length < 2} fallback={
-          <PickedList entries={assetSelection().map(pickedEntry)} assetUrl={assetUrl} principal={props.backend().connection.principalGeneration} onMove={moveAssetSelection} onRemove={removeAssetSelection} />
+          <PickedList entries={assetSelection().map(pickedEntry)} assetAccess={assetAccess} onMove={moveAssetSelection} onRemove={removeAssetSelection} />
         }>
-          <Show when={assetSelection()[0]} keyed fallback={
+          <Show when={assetSelection()[0]} fallback={
             <Show when={assetPreview()} fallback={<>
               <h3 class="asset-chooser-name">{message('assets.selection.empty.title')}</h3>
               <Show when={unresolvedAsset !== undefined}><p class="asset-chooser-fact">{message('assets.selection.missingFile', { name: unresolvedAssetBasename(unresolvedAsset!) })}</p></Show>
@@ -881,7 +913,8 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
               </div>}
             </Show>
           }>
-            {(ref) => <PickedFile entry={pickedEntry(ref)} assetUrl={assetUrl} principal={props.backend().connection.principalGeneration} measured={assetPreviewDims()} place={pickedPlace(ref)} path={pickedPath(ref)}
+            {(ref) => <PickedFile entry={pickedEntry(ref())} assetAccess={assetAccess} measured={assetPreviewDims()} place={pickedPlace(ref())} path={pickedPath(ref())}
+              video={assetPreview()?.remoteVideo?.videoInspection}
               {...(assetPreview() !== undefined || assetPreviewFailed() ? { picture: <PickedPicture /> } : {})} />}
           </Show>
         </Show>
@@ -911,10 +944,10 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
               }} />
           </Show>
         }>
-          <AssetVideoPreview preview={preview()} playback={videoPlayback.for(JSON.stringify(['asset', preview().fallbackSrc ?? preview().src]))} onDimensions={setAssetPreviewDims} />
+          <AssetVideoPreview preview={preview()} playback={videoPlayback.for(JSON.stringify(['asset', preview().fallbackSrc ?? preview().src]))} audioPreferences={previewAudio()} onDimensions={setAssetPreviewDims} />
         </Show>
         }>
-          {(audio) => <Show when={props.visible !== false}><AudioTransport media={{ kind: 'audio', src: audio.src }} decodeWaveform /></Show>}
+          {(audio) => <Show when={props.visible !== false}><AudioTransport media={{ kind: 'audio', src: audio.src }} audioPreferences={previewAudio()} decodeWaveform /></Show>}
         </Show>
       )}
     </Show>
@@ -944,8 +977,8 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
         entryContent={(entry, _selected, scope) => {
           const index = () => pickedIndex(entry())
           const picked = () => index() < 0 ? undefined : assetMulti ? index() + 1 : true as const
-          return <Show when={scope.mode() === 'grid'} fallback={<AssetRow entry={entry()} assetUrl={assetUrl} principal={props.backend().connection.principalGeneration} picked={picked()} />}>
-            <AssetCard entry={entry()} assetUrl={assetUrl} principal={props.backend().connection.principalGeneration} picked={picked()} />
+          return <Show when={scope.mode() === 'grid'} fallback={<AssetRow entry={entry()} assetAccess={assetAccess} picked={picked()} />}>
+            <AssetCard entry={entry()} assetAccess={assetAccess} picked={picked()} />
           </Show>
         }}
         pick={{
@@ -1132,7 +1165,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
         </div>
       </Show>}>
         <ProductFileInput ref={(element) => { assetUploadInput = element }} multiple={assetMulti}
-          accept={assetAccept().join(',')}
+          accept={pickerAccept(assetAccept())}
           disabled={assetUploading() || !connected() || !uploads() || usesLogicalModelSource()}
           onCancel={restoreAssetUploadFocus}
           onChange={(event) => {

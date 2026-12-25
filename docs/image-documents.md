@@ -22,7 +22,8 @@ format; removing an editing surface does not change those contracts.
 
 ## Assets and execution
 
-Image documents and their resources load directly from the selected backend.
+Image documents and their resources use the selected backend's
+[asset authority](in-node-preview.md#reading-a-preview).
 Opening or editing them does not record cleanup file lists or wait for cleanup
 receipts. Layered assets and previews retain their normal rendering paths.
 [Compositor execution](compositor.md) applies a stored recipe to its authoritative

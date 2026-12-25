@@ -144,7 +144,7 @@ describe('universal search model', () => {
     const rows = provider.query('upscale', { selection: { nodes: [] }, signal: new AbortController().signal }) as readonly SearchResult[]
     expect(rows.map((row) => row.title).sort()).toEqual(['Upscale 2x', 'Upscale and sharpen'])
     const saved = rows.find((row) => row.title === 'Upscale and sharpen')!
-    expect(saved.preview?.fields).toEqual([{ label: 'Where', value: 'Blueprint - This project' }])
+    expect(saved.preview?.fields).toEqual([{ label: 'Where', value: 'This project' }])
     expect(runSearchAction(app, saved.action)).toBe(true)
     expect(armBlueprintPlacement).toHaveBeenCalledWith('blueprint:saved/wf-9', app.backendForTab(app.activeTab()!).id)
     expect(armNodePlacement).not.toHaveBeenCalled()

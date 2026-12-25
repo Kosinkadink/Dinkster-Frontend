@@ -1196,22 +1196,20 @@ describe('execution output routing', () => {
     expect(await values.rendition(query, 'window', { descriptor: peek.descriptor })).toMatchObject({ available: true })
   })
 
-  it('historical asset URLs and bytes use the execution backend, not the default', async () => {
+  it('historical asset URLs use the execution grant, not the default', () => {
     const b = addOffline('http://other:8188')
-    vi.spyOn(b.connection, 'fetchAssetBytes').mockResolvedValue(new Uint8Array([53, 19]).buffer)
-    vi.spyOn(app.connection, 'fetchAssetBytes').mockResolvedValue(new Uint8Array([1]).buffer)
     const digest = 'blake3:' + 'ab'.repeat(32)
     const onB: ExecutionRef = { connection: b.id, prompt: asPromptId('p1') }
     expect(app.assetUrlForExecution(onB, digest)).toBe(
-      `http://other:8188/api/assets/${encodeURIComponent(digest)}`,
+      `http://other:8188/api/assets/${encodeURIComponent(digest)}#${b.connection.assetAuthority.observe(digest).get()!.key}`,
     )
     const onDefault: ExecutionRef = { connection: app.connection.id, prompt: asPromptId('p2') }
     expect(app.assetUrlForExecution(onDefault, digest)).not.toContain('http://other:8188')
-    expect(new Uint8Array((await app.readAssetForExecution(onB, digest))!)).toEqual(new Uint8Array([53, 19]))
-    expect(new Uint8Array((await app.readAssetForExecution(onDefault, digest))!)).toEqual(new Uint8Array([1]))
     app.removeBackend(b.id)
-    expect(new Uint8Array((await app.readAssetForExecution(onB, digest))!)).toEqual(new Uint8Array([53, 19]))
-    expect(await app.readAssetForExecution({ ...onB, connection: asConnectionId('unknown') }, digest)).toBeUndefined()
+    expect(app.assetUrlForExecution(onB, digest)).toBe(
+      `http://other:8188/api/assets/${encodeURIComponent(digest)}#${b.connection.assetAuthority.observe(digest).get()!.key}`,
+    )
+    expect(app.assetUrlForExecution({ ...onB, connection: asConnectionId('unknown') }, digest)).toBe('')
   })
 
   it('historical asset routes and native value ownership survive backend removal', async () => {
@@ -1225,7 +1223,7 @@ describe('execution output routing', () => {
     await app.valuesForExecution(ref)!.peek({ jobId: ref.prompt, nodeId: 'n0', outputId: 'IMAGE' })
     app.removeBackend(b.id)
     expect(app.assetUrlForExecution(ref, 'blake3:00')).toBe(
-      'http://other:8188/api/assets/blake3%3A00',
+      `http://other:8188/api/assets/blake3%3A00#${b.connection.assetAuthority.observe('blake3:00').get()!.key}`,
     )
     expect(await app.valuesForExecution(ref)!.peek({ jobId: ref.prompt, nodeId: 'n1', outputId: 'images' })).toMatchObject({
       available: true, descriptor: { typeId: 'IMAGE', fingerprint: 'recorded-image' },

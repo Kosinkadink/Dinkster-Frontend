@@ -167,7 +167,9 @@ export function ProductImage(props: {
           const dimensions = box ?? imageDimensions(pixels)
           const width = Math.max(1, Math.round(props.width ?? dimensions.width))
           const height = Math.max(1, Math.round(props.height ?? dimensions.height))
-          canvas.width = width; canvas.height = height
+          if (!(pixels instanceof HTMLVideoElement) || canvas.width !== width || canvas.height !== height) {
+            canvas.width = width; canvas.height = height
+          } else canvas.getContext('2d')?.clearRect(0, 0, width, height)
           canvas.style.maxWidth = props.place === 'app' ? `${560 * width / height}px` : ''
           const context = canvas.getContext('2d')
           if (context === null) return

@@ -10,7 +10,7 @@
  * compile, hashing, submission, or any authoritative path, and every failure
  * degrades to "no estimate" rather than an error surface.
  */
-import { occurrenceWalker, type CompanionSource, type OccurrencePlace } from '../companion.js'
+import { deliveredProducerValue, occurrenceWalker, type CompanionSource, type OccurrencePlace } from '../companion.js'
 import { solveOccurrenceTypes } from '../compile/occurrence-solve.js'
 import type { Json, WorkflowDocument } from '../format/document.js'
 import { asNodeId } from '../ids.js'
@@ -246,8 +246,9 @@ function deriveGraphMirrorEstimates(
   const produced = (source: Extract<CompanionSource, { kind: 'producer' }>): Json | undefined => {
     const at = { graphId: source.graphId!, instancePath: source.instancePath! }
     const proven = options.producerValue?.(source.node, source.output, at.instancePath)
-    return proven !== undefined ? proven : (samePlace(at) ? estimateNode(source.node)
+    const value = proven !== undefined ? proven : (samePlace(at) ? estimateNode(source.node)
       : deriveGraphMirrorEstimates(document, resolveSchema, at, options, scopes).get(source.node))?.outputs[source.output]
+    return deliveredProducerValue(source, value)
   }
 
   const estimateNode = (nodeId: string): MirrorEstimate | undefined => {
@@ -303,6 +304,7 @@ function deriveGraphMirrorEstimates(
               producerInterface?.mirrorMembers?.[ancestor.construct]?.includes(ancestor.member))) return UNKNOWN
             type = typeOf(source.node, 'output', source.output, producerOutput.spec.type)
           }
+          if (traced?.numericType) type = { kind: 'concrete', name: traced.numericType }
           const element = type.kind === 'list' ? type.element : type
           const hasIntegralNumber = Array.isArray(value)
             ? value.some((item) => typeof item === 'number' && Number.isInteger(item))
@@ -402,7 +404,7 @@ function deriveGraphMirrorEstimates(
           const output = producerSchema && outputsOf(producerSchema).find((output) => output.id === source.output)
           // Integral FLOAT results are still floats. An unresolved output type
           // cannot promise either numeric kind on an unknown runtime.
-          const type = output?.type.kind === 'concrete' ? output.type.name : undefined
+          const type = wire?.trace?.numericType ?? (output?.type.kind === 'concrete' ? output.type.name : undefined)
           preserveFloat = type === 'FLOAT'
           if (type !== 'FLOAT' && type !== 'INT') value = undefined
         }

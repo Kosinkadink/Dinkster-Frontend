@@ -10,12 +10,14 @@ import { focusOnArrival, ProductModalSurface as ModalSurface } from '@dinkster/u
 import { WidgetEditor, type WidgetEditorState } from '../src/WidgetEditor.js'
 import { createAssetFieldImports } from '../src/asset-field-imports.js'
 import { createWorkflowApp, shortcutApp } from './fixtures/workflow-app.js'
+import { assetAccess } from './fixtures/asset-access.js'
 import { importLitegraph } from '@dinkster/core'
 
 /** No model downloads, for the fake apps below. */
 const noDownloads = () => ({ get: () => [], subscribe: () => () => {} })
 
 const assetLocationMethods = {
+  get assetAuthority() { return assetAccess().assetAuthority },
   principalGeneration: createCoreSignal(0),
   uploadLimits: createCoreSignal<UploadLimits>(undefined),
   assetUrl: (digest: string) => `/api/assets/${encodeURIComponent(digest)}`,
@@ -36,7 +38,7 @@ const modelSettings = (mounts: readonly string[]) => async () => ({
 
 /** Opens the chooser's Options menu and returns its item with this label. */
 function optionItem(root: Element, label: string): HTMLButtonElement {
-  root.querySelector<HTMLButtonElement>('button[aria-label="Options"]')!.click()
+  root.querySelector<HTMLButtonElement>('button[aria-label="Sort and options"]')!.click()
   return [...document.querySelectorAll<HTMLButtonElement>('.dinkster-menu-item')].find((item) => item.textContent?.trim() === label)!
 }
 const chooserPlaces = (root: Element) => [...root.querySelectorAll<HTMLButtonElement>('[data-testid="asset-chooser-place"]')]
@@ -1108,7 +1110,7 @@ describe('ASSET widget modal integration', () => {
 
     const refresh = () => optionItem(mounted.root, 'Refresh')
     expect(refresh().disabled).toBe(false)
-    mounted.root.querySelector<HTMLButtonElement>('button[aria-label="Options"]')!.click()
+    mounted.root.querySelector<HTMLButtonElement>('button[aria-label="Sort and options"]')!.click()
     expect(document.querySelector('.dinkster-menu-item')).toBeNull()
     expect(mounted.root.textContent).not.toContain('No model folders')
     const search = mounted.root.querySelector<HTMLInputElement>('input[type="search"]')!
@@ -1556,18 +1558,20 @@ describe('ASSET widget modal integration', () => {
       this.dispatchEvent(new Event('pause'))
     })
     const digest = `blake3:${'e'.repeat(64)}`
-    const createObjectUrl = vi.spyOn(URL, 'createObjectURL').mockReturnValueOnce('blob:video-preview').mockReturnValue('blob:video-rendition')
+    const createObjectUrl = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:video-rendition')
     const fetch = globalThis.fetch
-    const original = vi.fn(() => new Response(new Uint8Array([0, 1, 2, 3])))
+    const original = vi.fn(() => new Response(new Uint8Array([0]), { status: 206, headers: { 'Content-Range': 'bytes 0-0/4043' } }))
     vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
       const url = new URL(String(input), 'http://localhost')
       if (url.pathname === assetLocationMethods.assetUrl(digest)) return Promise.resolve(original())
       if (url.pathname.endsWith('/thumbnail')) return Promise.resolve(new Response(null, { status: 404 }))
       if (!url.pathname.endsWith('/video')) return fetch(input, init)
       const selector = url.searchParams.get('frame')
-      if (selector === '0') return Promise.resolve(new Response(null, { status: 404 }))
+      const offset = Number(url.searchParams.get('offset') ?? 0)
+      if (selector === '0' && offset === 0) return Promise.resolve(new Response(null, { status: 404 }))
       if (selector !== null) {
-        const index = selector.endsWith('s') ? Math.floor(Number(selector.slice(0, -1)) * 24) : Number(selector)
+        const base = selector.endsWith('s') ? Math.floor(Number(selector.slice(0, -1)) * 24) : Number(selector)
+        const index = Math.max(0, Math.min(47, base + offset))
         return Promise.resolve(new Response(new Uint8Array([4, 5, 6]), { headers: {
           'Content-Type': 'image/png', 'X-Dinkster-Frame-Index': String(index), 'X-Dinkster-Frame-Time': String(index / 24),
         } }))
@@ -1590,7 +1594,7 @@ describe('ASSET widget modal integration', () => {
         ...assetLocationMethods,
         fetchAssetBlob: vi.fn().mockResolvedValue(new Blob([new Uint8Array([0, 1, 2, 3])])),
         listMounts: vi.fn().mockResolvedValue([]),
-      }, fileFacts: { ensure: vi.fn().mockResolvedValue(undefined), read: () => ({ fps: 24, frames: 48, duration: 2 }) } }
+      }, fileFacts: { videoPreview: async () => ({ fps: 24, frames: 48, duration: 2 }) } }
     const app = {
       modelDownloads: { modelDownloadJobsFor: noDownloads }, backendForTab: () => backend,
       retainPickerAssets: vi.fn().mockResolvedValue({ key: 'fixture', current: () => true, read: async <T,>(consume: () => Promise<T>) => consume() }),
@@ -1609,8 +1613,8 @@ describe('ASSET widget modal integration', () => {
     expect(video).not.toBeNull()
     expect(video.controls).toBe(false)
     expect(video.preload).toBe('metadata')
-    expect(video.getAttribute('src')).toBe('blob:video-preview')
-    expect(createObjectUrl).toHaveBeenCalledOnce()
+    expect(video.getAttribute('src')?.split('#')[0]).toBe(assetLocationMethods.assetUrl(digest))
+    expect(createObjectUrl).not.toHaveBeenCalled()
     expect(video.autoplay).toBe(false)
     expect(play).not.toHaveBeenCalled()
     Object.defineProperties(video, { videoWidth: { configurable: true, value: 317 }, videoHeight: { configurable: true, value: 181 } })
@@ -1622,7 +1626,7 @@ describe('ASSET widget modal integration', () => {
     const position = root.querySelector<HTMLElement>('[role="slider"][aria-label="Video position"]')!
     position.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageUp', bubbles: true }))
     expect(video.currentTime).toBeCloseTo(0.1)
-    root.querySelector<HTMLButtonElement>('[aria-label="Play video"]')!.click()
+    expect(play).toHaveBeenCalledOnce()
     await vi.waitFor(() => expect(root.querySelector('[aria-label="Pause video"]')).not.toBeNull())
     expect(root.querySelector('video')).toBe(video)
     expect(video.currentTime).toBeCloseTo(0.1)
@@ -1632,9 +1636,9 @@ describe('ASSET widget modal integration', () => {
     root.querySelector<HTMLButtonElement>('[aria-label="Loop video"]')!.click()
     expect(video.loop).toBe(true)
     position.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }))
-    await vi.waitFor(() => expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toBe('frame 1 of 48'))
+    await vi.waitFor(() => expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toBe('Frame 1 / 48'))
     root.querySelector<HTMLButtonElement>('[aria-label="Next frame"]')!.click()
-    await vi.waitFor(() => expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toBe('frame 2 of 48'))
+    await vi.waitFor(() => expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toBe('Frame 2 / 48'))
     root.querySelector<HTMLButtonElement>('button[aria-label="Volume"]')!.click()
     root.querySelector<HTMLElement>('[role="slider"][aria-label="Volume"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }))
     expect(video.muted).toBe(true)
@@ -1655,7 +1659,6 @@ describe('ASSET widget modal integration', () => {
     expect(root.querySelector('[data-testid="asset-video-preview"]')?.textContent).toContain('The preview cannot play this video.')
     expect(root.querySelector('.video-preview-controls, video')).toBeNull()
     unmount()
-    expect(revokeObjectUrl).toHaveBeenCalledWith('blob:video-preview')
     expect(revokeObjectUrl).toHaveBeenCalledWith('blob:video-rendition')
   })
 
@@ -1781,7 +1784,7 @@ describe('ASSET widget modal integration', () => {
     const unmount = render(() => <WidgetEditor app={prepareAssetEditorApp(app, ed)} ed={ed} viewport={() => ({ x: 0, y: 0, scale: 1 })} onClose={close} />, root)
     await new Promise<void>((resolve) => queueMicrotask(resolve))
     const input = root.querySelector<HTMLInputElement>('input[type="file"]')!
-    expect(input.accept).toBe('video/*')
+    expect(input.accept).toBe('video/*,.ts,.mts,.m2ts')
 
     const image = new File(['image'], 'wrong.png', { type: 'image/png' })
     Object.defineProperty(input, 'files', { configurable: true, value: [image] })

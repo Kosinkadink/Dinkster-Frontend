@@ -12,13 +12,11 @@ import {
 } from '../http-endpoint.js'
 import { ENGINE_ROUTES } from '../http-routes.generated.js'
 import type { FetchLike } from '../connection-contract.js'
-import type { ThumbnailSize } from '../values.js'
 
 interface AssetReadOptions {
   readonly signal?: AbortSignal
   readonly cache?: RequestCache
   readonly redirect?: RequestRedirect
-  readonly head?: true
   readonly headers?: Readonly<Record<string, string>>
   readonly ignoreFailure?: true
   readonly expectedStatuses?: readonly number[]
@@ -26,6 +24,7 @@ interface AssetReadOptions {
     readonly scope?: string | readonly string[]
     readonly edits?: string | readonly string[]
     readonly frame?: string | readonly string[]
+    readonly offset?: string | readonly string[]
     readonly size?: string | readonly string[]
   }
 }
@@ -46,10 +45,6 @@ interface AssetUploadOptions {
 /** Browser resources use the same declared paths as signed-in reads. */
 export function assetUrl(baseUrl: string, digest: string): string {
   return routeUrl(baseUrl, 'assets', 'bytes', { params: { digest } })
-}
-
-export function assetPreviewUrl(baseUrl: string, digest: string): string {
-  return routeUrl(baseUrl, 'assets', 'preview', { params: { digest } })
 }
 
 type AssetRendition = 'bytes' | 'preview' | 'thumbnail' | 'video'
@@ -93,20 +88,11 @@ function assetLocation(url: string):
   return undefined
 }
 
-/** Blob URLs and already rendered pictures have no server-side thumbnail. */
-export function assetThumbnailUrl(source: string, size: ThumbnailSize): string {
-  const location = assetLocation(source)
-  if (location?.rendition !== 'bytes') return source
-  return routeUrl(location.baseUrl, 'assets', 'thumbnail', {
-    params: { digest: location.digest }, query: { ...location.query, size: String(size) },
-  })
-}
-
 /** Derive browser renditions from a canonical asset URL without spelling paths in views. */
 export function assetRenditionUrl(
   source: string,
   rendition: Exclude<AssetRendition, 'bytes'>,
-  query: { readonly edits?: string; readonly frame?: string } = {},
+  query: { readonly edits?: string; readonly frame?: string; readonly offset?: string; readonly playback?: string } = {},
 ): string {
   const location = assetLocation(source)
   if (location === undefined) {
@@ -114,10 +100,55 @@ export function assetRenditionUrl(
     const search = new URLSearchParams(query).toString()
     return `${source}${suffix}${search === '' ? '' : `?${search}`}`
   }
+  const fragment = source.indexOf('#')
   return routeUrl(location.baseUrl, 'assets', rendition, {
     params: { digest: location.digest },
     query: { ...location.query, ...query },
+  }) + (fragment < 0 ? '' : source.slice(fragment))
+}
+
+// A fragment stays in the browser. Identical URLs on two connections can
+// have different credentials and independent revocation lifetimes.
+const grants = new Map<string, WeakRef<AbortSignal>>()
+const transports = new WeakMap<AbortSignal, FetchLike>()
+const retired = new FinalizationRegistry<string>(url => grants.delete(url))
+
+function protectedReader(grant: AbortSignal, fetchFn: FetchLike): FetchLike {
+  return async (url, init) => {
+    const signal = init?.signal ? AbortSignal.any([grant, init.signal]) : grant
+    signal.throwIfAborted()
+    const response = await fetchFn(url, { ...init, signal })
+    signal.throwIfAborted()
+    if (response.status === 204 || !response.body || !response.ok || response.redirected) return response
+    // Custom transports may ignore cancellation after delivering headers.
+    const body = response.body.pipeThrough(new TransformStream(), { signal })
+    return new Response(body, response)
+  }
+}
+
+export function bindAsset(canonical: string, key: string, signal: AbortSignal, fetchFn?: FetchLike) {
+  const url = `${canonical}#${key}`
+  grants.set(url, new WeakRef(signal))
+  retired.register(signal, url, signal)
+  signal.addEventListener('abort', () => {
+    grants.delete(url)
+    retired.unregister(signal)
+  }, { once: true })
+  const transport = fetchFn && protectedReader(signal, (target, init) => {
+    const location = assetLocation(target)
+    if (!location || assetUrl(location.baseUrl, location.digest) !== canonical) throw new Error('Unexpected asset')
+    return fetchFn(target, init)
   })
+  if (transport) transports.set(signal, transport)
+  return { url, transport }
+}
+
+export function assetReadContext(url: string) {
+  const location = assetLocation(url)
+  if (!location) return undefined
+  const key = url.split('#')[1]
+  const grant = grants.get(`${assetUrl(location.baseUrl, location.digest)}#${key}`)?.deref()
+  return { location, grant, transport: grant && transports.get(grant) }
 }
 
 /** Generic media readers still use the area client for declared asset resources. */
@@ -126,14 +157,11 @@ export function requestAssetUrl(
   init: Parameters<FetchLike>[1],
   fetchFn: FetchLike,
 ): Promise<Response> | undefined {
-  if (
-    init?.method !== undefined &&
-    init.method !== 'GET' &&
-    init.method !== 'HEAD'
-  )
-    return undefined
-  const location = assetLocation(url)
-  if (location === undefined) return undefined
+  const context = assetReadContext(url)
+  if (!context) return undefined
+  const { location, grant, transport } = context
+  if (!grant) return Promise.reject(AbortSignal.abort().reason)
+  fetchFn = transport ?? protectedReader(grant, fetchFn)
   const headers: Record<string, string> = {}
   new Headers(init?.headers).forEach((value, key) => {
     headers[key] = value
@@ -148,12 +176,30 @@ export function requestAssetUrl(
     ...(init?.cache === undefined ? {} : { cache: init.cache }),
     ...(init?.redirect === undefined ? {} : { redirect: init.redirect }),
     expectedStatuses: init?.expectedStatuses ?? [],
-    ...(init?.method === 'HEAD' ? { head: true } : {}),
   })
 }
 
 export class AssetsRoutes implements RouteMethods<'assets'> {
   constructor(private readonly transport: RouteTransport) {}
+
+  async access(digests: readonly string[], signal: AbortSignal): Promise<Set<string>> {
+    digests = digests.filter(d => /^(?:blake3:[0-9a-f]{64}|trash:[a-z0-9][a-z0-9-]{0,63}:[0-9a-f]{32})$/.test(d))
+    if (!digests.length) return new Set()
+    const response = await callRoute(this.transport, 'assets', 'access', {
+      body: { scope: 'local', digests }, signal,
+    })
+    const payload = await response.json() as { assets?: unknown }
+    const remaining = new Set(digests)
+    const allowed = new Set<string>()
+    if (!Array.isArray(payload.assets)) throw new Error('Missing asset access results')
+    for (const row of payload.assets) {
+      if (!remaining.delete(row?.digest)) throw new Error('Unexpected asset access result')
+      if (['available', 'pending', 'scanning', 'unavailable'].includes(row.status)) allowed.add(row.digest)
+      else if (row.status !== 'denied') throw new Error('Unknown asset access status')
+    }
+    if (remaining.size) throw new Error('Incomplete asset access results')
+    return allowed
+  }
 
   availability(
     digests: readonly string[],

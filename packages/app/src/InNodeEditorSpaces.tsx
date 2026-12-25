@@ -23,10 +23,11 @@ import { createEffect, createMemo, createSignal, on, onCleanup, Show, untrack, t
 import type { ExecutionState } from '@dinkster/client'
 import { placeLabel, type SavePlaceSettings } from './storage-places.js'
 import { matchesCommandKey, type CommandRegistry, type KeybindingRegistry } from './settings.js'
+import { fieldKeys } from './editors/field-keys.js'
 import { useAppMessage } from './locale.js'
 import { failureMessage } from './request-failure.js'
 import { frameFromVideo, type WebcamDimensions } from './webcam.js'
-import { overlayClipStyle, type EditorWorldRect } from './widget-editor-position.js'
+import { CANVAS_MEDIA_DOM_LIMIT, overlayClipStyle, type EditorWorldRect } from './widget-editor-position.js'
 
 type SpaceRow = Extract<LayoutRow, { kind: 'editorSpace' }>
 type FieldRow = Extract<LayoutRow, { kind: 'widget' }>
@@ -180,6 +181,26 @@ export function wiredEditorSummaries(nodes: readonly {
   }))
 }
 
+/** Keep at most two recently panned-out comparisons within the existing DOM budget.
+ * Their live source checks still invalidate changed inputs during the grace period. */
+export function createMountedEditorKeys(visible: Accessor<readonly string[]>, offscreenCompare: (key: string) => boolean) {
+  const [expired, expire] = createSignal(0)
+  const deadlines = new Map<string, number>()
+  return createMemo((previous: readonly string[]) => {
+    const keys = visible()
+    const now = performance.now()
+    expired()
+    const retained = previous.filter(key => !keys.includes(key) && offscreenCompare(key) && (deadlines.get(key) ?? Infinity) > now)
+      .slice(0, Math.min(2, CANVAS_MEDIA_DOM_LIMIT - keys.length))
+    for (const key of deadlines.keys()) if (!retained.includes(key)) deadlines.delete(key)
+    if (!retained.length) return keys
+    for (const key of retained) if (!deadlines.has(key)) deadlines.set(key, now + 2000)
+    const timer = setTimeout(() => expire(n => n + 1), Math.ceil(Math.min(...deadlines.values()) - now))
+    onCleanup(() => clearTimeout(timer))
+    return [...keys, ...retained]
+  }, [])
+}
+
 /**
  * The controls of one unfolded editor, laid over its space at the canvas's
  * normal size and scaled with the canvas. Wheel turns go to the canvas and
@@ -188,7 +209,7 @@ export function wiredEditorSummaries(nodes: readonly {
  */
 export function NodeEditorSpaceOverlay(props: {
   readonly item: EditorSpaceItem
-  readonly rect: EditorWorldRect
+  readonly rect: EditorWorldRect | undefined
   readonly scale: number
   readonly canvas: HTMLCanvasElement
   readonly saveTargetMenu?: (event: MouseEvent, part: 'mount' | 'name' | undefined) => void
@@ -286,7 +307,7 @@ export function NodeEditorSpaceOverlay(props: {
   }
   const clip = (): EditorWorldRect | undefined => {
     const bounds = props.item.clip
-    return bounds === undefined ? undefined : {
+    return bounds === undefined || !props.rect ? undefined : {
       x: props.rect.x + (bounds.x - props.item.space.x) * props.scale,
       y: props.rect.y + (bounds.y - props.item.space.y) * props.scale,
       width: bounds.width * props.scale,
@@ -296,9 +317,10 @@ export function NodeEditorSpaceOverlay(props: {
   return (
     <div class="node-editor-space-overlay" data-node-id={props.item.nodeId} data-value-key={props.item.row.valueKey}
       data-view-id={props.item.row.viewId}
-      inert={props.item.departing === true}
-      aria-hidden={props.item.departing === true ? true : undefined}
-      use:productGeometry={{ ...overlayClipStyle({ ...props.rect, height: props.rect.height + grown() * props.scale }, props.canvas, props.covers, clip()), opacity: props.item.opacity ?? 1 }}
+      data-offscreen={!props.rect || undefined}
+      inert={!props.rect || props.item.departing === true}
+      aria-hidden={!props.rect || props.item.departing === true ? true : undefined}
+      use:productGeometry={props.rect && { ...overlayClipStyle({ ...props.rect, height: props.rect.height + grown() * props.scale }, props.canvas, props.covers, clip()), opacity: props.item.opacity ?? 1 }}
       ref={(element) => {
         element.addEventListener('wheel', forwardWheel, { capture: true, passive: false })
         element.addEventListener('pointerdown', press, { capture: true })
@@ -436,11 +458,28 @@ export function SaveTargetSpace(props: {
       finally { setPending(false) }
     }
     const value = draft().store
-    if (value === undefined) return true
+    if (value === undefined) return prefix() === sourcePrefix() && mount() === sourceMount()
     setPending(true)
     try { return await props.commit(value) }
     finally { setPending(false) }
   }
+  // Leaving by key already resolved the draft. Do not resubmit it on blur
+  // while the new value is still on its way back from the workflow worker.
+  let leaving = false
+  const leaveName = () => {
+    leaving = true
+    prefixInput?.blur()
+    leaving = false
+  }
+  const nameKey = fieldKeys(props.app, {
+    commit: async () => {
+      if (!await store()) return false
+      leaveName()
+      return true
+    },
+    cancel: () => { reset(); leaveName() },
+    queue: () => props.queue(),
+  })
   const pick = (index: number) => {
     const entry = options()[index]
     if (entry === undefined || 'unavailable' in entry || mountBlocked()) return
@@ -467,9 +506,10 @@ export function SaveTargetSpace(props: {
     observer.observe(element)
     onCleanup(() => observer.disconnect())
   }} onFocusOut={(event) => {
-    if (!event.currentTarget.contains(event.relatedTarget as Node | null)) { setListOpen(false); void store() }
+    if (!leaving && !event.currentTarget.contains(event.relatedTarget as Node | null)) { setListOpen(false); void store() }
   }} onKeyDown={(event) => {
     if (event.isComposing) return
+    if (event.target === prefixInput && nameKey(event)) { event.stopPropagation(); return }
     if (matchesCommandKey(props.app, event, 'workflow.queue', true)) {
       event.preventDefault(); event.stopPropagation()
       setListOpen(false)
@@ -494,13 +534,13 @@ export function SaveTargetSpace(props: {
       }
     } else if (event.key === 'Enter' && event.target === mountButton && !listOpen()) {
       event.preventDefault(); event.stopPropagation(); openList()
-    } else if (event.key === 'Enter' && (event.target === prefixInput || event.target === mountButton)) {
+    } else if (event.key === 'Enter' && event.target === mountButton) {
       event.preventDefault(); event.stopPropagation()
-      if (listOpen()) pick(highlight() ?? 0)
-      else void store()
+      pick(highlight() ?? 0)
     }
   }}>
-    <CanvasTargetBox inNode frozen={props.wired || blocked() || pending()} help={props.help}
+    <CanvasTargetBox inNode frozen={props.wired || blocked() || pending()} help={props.help ?? message('saveTargetWidget.naming')}
+      prefixSummary={message('widgetSummary.lines', { count: 1 })}
       mountWired={props.parts?.mount.wired === true} prefixWired={props.parts?.name.wired === true}
       mountReadOnly={props.parts?.mount.readOnly === true} prefixReadOnly={props.parts?.name.readOnly === true}
       mountDisabled={props.parts?.mount.disabled === true} prefixDisabled={props.parts?.name.disabled === true}
@@ -514,10 +554,7 @@ export function SaveTargetSpace(props: {
       mountProblem={mountNote}
       {...(mountTone() === undefined ? {} : { tone: mountTone()! })}
       mountRef={(element) => { mountButton = element }}
-      prefixRef={(element) => {
-        prefixInput = element
-        if (!prefixBlocked()) queueMicrotask(() => { if (!prefixBlocked()) { element.focus(); element.select() } })
-      }}
+      prefixRef={(element) => { prefixInput = element }}
       {...(!prefixUnknown() && draft().prefixInvalid ? { prefixProblem: message('saveTargetWidget.invalid') } : {})} />
   </div>
 }

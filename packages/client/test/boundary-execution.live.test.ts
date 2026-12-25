@@ -383,8 +383,8 @@ describe.skipIf(!LIVE_URL)('live Boundary sample execution', () => {
       const detached = storeFor(document)
       edit(detached, 'occurrence.localize', { graphId: 'root', nodeId: 'first' })
       const privateId = detached.doc.graphs.root!.nodes.first!.type.slice(1)
-      if (depth === 2) edit(detached, 'occurrence.localize', { graphId: privateId, nodeId: 'detail' })
       const leaf = depth === 1 ? privateId : detached.doc.graphs[privateId]!.nodes.detail!.type.slice(1)
+      expect(document.graphs[leaf]).toBeUndefined()
       edit(detached, 'node.setValue', { graphId: leaf, nodeId: 'sample', inputId: 'nested.n0.weights.w0', value: 0.79 })
       await run('detached-private', detached.doc, pair(0.2, false, 0.79))
       for (const mode of ['active', 'muted'] as const) {
@@ -1707,8 +1707,17 @@ describe.skipIf(!LIVE_URL)('live Boundary sample execution', () => {
         const privateId = detached.doc.graphs.root!.nodes.first!.type.slice(1)
         expect(privateId).not.toBe(sourceId)
         expect(configured.graphs[privateId]).toBeUndefined()
-        expect(detached.doc.graphs[privateId]).toEqual({ ...configured.graphs[sourceId]!,
-          id: privateId, name: `${configured.graphs[sourceId]!.name} (Unique)` })
+        const source = configured.graphs[sourceId]!
+        const nodes = { ...source.nodes }
+        if (depth === 2) {
+          const detailId = detached.doc.graphs[privateId]!.nodes.detail!.type.slice(1)
+          expect(configured.graphs[detailId]).toBeUndefined()
+          expect(detached.doc.graphs[detailId]).toEqual({ ...configured.graphs.detail!, id: detailId })
+          expect(detached.doc.graphs.detail).toEqual(configured.graphs.detail)
+          nodes.detail = { ...source.nodes.detail!, type: `#${detailId}` }
+        }
+        expect(detached.doc.graphs[privateId]).toEqual({ ...source, nodes,
+          id: privateId, name: `${source.name} (Unique)` })
         expect(detached.doc.view.graphs[privateId]).toEqual(configured.view.graphs[sourceId] ?? { nodes: {} })
         expect(detached.doc.graphs[sourceId]).toEqual(configured.graphs[sourceId])
         const wire = Object.values(detached.doc.graphs.root!.links).find((entry) =>

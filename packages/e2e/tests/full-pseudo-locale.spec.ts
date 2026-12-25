@@ -154,7 +154,8 @@ test('runs mounted host surfaces through the complete pseudo catalog', async ({ 
   await page.setViewportSize({ width: 390, height: 844 })
   await expect(page.getByTestId('palette-search')).toBeFocused()
   await expect.poll(() => palette.evaluate((root) => {
-    const button = root.querySelector('[data-recovery]:not([data-message-measuring]) button')!
+    const button = root.querySelector('[data-recovery]:not([data-message-measuring]) button')
+    if (!button) return false
     const icon = button.querySelector('svg')!.getBoundingClientRect()
     const walker = document.createTreeWalker(button, NodeFilter.SHOW_TEXT)
     while (walker.nextNode()) {
@@ -219,6 +220,14 @@ test('runs mounted host surfaces through the complete pseudo catalog', async ({ 
   await page.keyboard.press('ArrowRight')
   await expect(tabs.getByRole('tab').first()).toBeFocused()
   await page.keyboard.press('ArrowLeft')
+  await expect(tabs.getByRole('tab').last()).toBeFocused()
+  // A background workflow rename refreshes entries while the palette owns focus.
+  expect(await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    const other = app.tabs.get().find(tab => tab.id !== app.activeTab()!.id)!
+    await app.renameTab(other.id, 'Reference')
+    return app.tabs.get().find(tab => tab.id === other.id)?.title
+  })).toBe('Reference')
   await expect(tabs.getByRole('tab').last()).toBeFocused()
   await page.keyboard.press('Home')
   await expect(tabs.getByRole('tab').first()).toBeFocused()

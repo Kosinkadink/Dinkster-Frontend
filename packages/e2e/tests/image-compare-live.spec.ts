@@ -100,6 +100,12 @@ test('compares selected files without a run and clears only the side whose input
   }, at)
   await expect.poll(() => pixel(0.3)).toEqual([255, 0, 0, 128])
   await expect.poll(() => pixel(0.7)).toEqual([0, 0, 255, 255])
+  await page.evaluate(() => window.__dinksterTest!.app.connection.simulateConnectionLoss())
+  const status = page.getByTestId('status-connection')
+  await expect(status).toHaveAttribute('data-state', 'reconnecting')
+  expect(await pixel(0.3)).toEqual([255, 0, 0, 128])
+  expect(await pixel(0.7)).toEqual([0, 0, 255, 255])
+  await expect(status).toHaveAttribute('data-state', 'connected')
   await page.evaluate(async () => {
     const app = window.__dinksterTest!.app
     await app.dispatchTo(app.activeTab()!, { command: 'node.setValue', params: {
@@ -283,17 +289,18 @@ for (const kind of ['images', 'masks', 'overlay', 'videos', 'reference', 'audio'
       for (const id of ['a', 'b']) {
         const first = id === 'a'
         if (kind === 'videos' || kind === 'reference') {
+          const size = kind === 'videos' ? { width: 1152, height: 768 } : { width: 96, height: 64 }
           nodes[id] = {
             id,
             type: 'dinkster.image.empty_image',
-            values: { width: 96, height: 64, color: first ? 0x277acf : 0xedaa42, batch_size: 1 },
+            values: { ...size, color: first ? 0x277acf : 0xedaa42, batch_size: 1 },
           }
           if (!first && kind === 'reference') link(id, 'IMAGE', 'compare', 'image_b')
           else {
             nodes[id + 'end'] = {
               id: id + 'end',
               type: 'dinkster.image.empty_image',
-              values: { width: 96, height: 64, color: first ? 0xff0000 : 0x00ff00, batch_size: 3 },
+              values: { ...size, color: first ? 0xff0000 : 0x00ff00, batch_size: 3 },
             }
             nodes[id + 'batch'] = {
               id: id + 'batch',
@@ -347,6 +354,10 @@ for (const kind of ['images', 'masks', 'overlay', 'videos', 'reference', 'audio'
           ctx.beginPath()
           ctx.arc(first ? 120 : 200, 110, 98, 0, 2 * Math.PI)
           ctx.fill()
+          if (kind === 'images') {
+            ctx.fillStyle = '#000000'
+            ctx.fillRect(first ? 136 : 176, 106, 8, 8)
+          }
           body = await new Promise<Blob>((resolve) => canvas.toBlob((blob) => resolve(blob!)))
         }
         const query = new URLSearchParams({
@@ -414,7 +425,22 @@ for (const kind of ['images', 'masks', 'overlay', 'videos', 'reference', 'audio'
       await capture(text)
     }
     if (kind === 'audio') {
-      await editor.getByRole('button', { name: 'Play audio' }).click()
+      const play = editor.getByRole('button', { name: 'Play audio' })
+      await expect(play).toBeEnabled()
+      const start = editor.getByRole('button', { name: /^Start/ })
+      const row = (await start.boundingBox())!
+      await start.hover()
+      await page.mouse.down()
+      await page.mouse.move(row.x + row.width / 2 + 20, row.y + row.height / 2)
+      await page.mouse.up()
+      await expect(start).toContainText('0.05')
+      await expect(play).toBeEnabled()
+      // Reopening the original window must still be able to decode both cached sides.
+      await start.click()
+      await editor.locator('.dinkster-canvas-side-link').click()
+      await expect(start).toContainText('0.00')
+      await expect(play).toBeEnabled()
+      await play.click()
       await capture('A')
       await choose('Listen', 'B')
       await choose('Listen', 'A minus B')
@@ -425,22 +451,84 @@ for (const kind of ['images', 'masks', 'overlay', 'videos', 'reference', 'audio'
       if (kind === 'masks') for (const label of ['Overlap', 'A only', 'B only']) await choose('View', label)
       if (kind === 'overlay') await choose('View', 'Mask over image')
       if (kind === 'images') {
+        const canvas = editor.locator('canvas.node-image-compare')
+        const zoom = editor.getByRole('button', { name: /^Zoom/ })
+        const divider = editor.getByRole('button', { name: /^wipe divider/ })
+        const drag = async (where: Locator, from: number, dx: number) => {
+          const box = (await where.boundingBox())!
+          const x = Math.round(box.x + box.width * from), y = Math.round(box.y + box.height / 2)
+          await page.mouse.move(x, y)
+          await page.mouse.down()
+          await page.mouse.move(x + dx, y, { steps: 4 })
+          await page.mouse.up()
+        }
+        await drag(zoom, 0.5, 16)
+        await expect(zoom).toContainText('200')
+        await drag(canvas, 0.5, 25)
+        await expect(divider).toContainText('60')
+        await drag(canvas, 0.2, 500)
+        await expect(divider).toContainText('60')
+        // Even at the far edge the left circle is still in the pane.
+        expect(await canvas.evaluate((element) => {
+          const c = element as HTMLCanvasElement
+          return c.getContext('2d')!.getImageData(c.width / 3, c.height / 2, 1, 1).data[3]
+        })).toBe(255)
+        await canvas.dblclick()
+        await expect(zoom).toContainText('100')
         await choose('View', 'Side by side')
-        await editor.getByRole('button', { name: /^Zoom/ }).click()
+        await zoom.click()
         await page.keyboard.press('ControlOrMeta+A')
         await page.keyboard.type('200')
         await page.keyboard.press('Enter')
-        const canvas = editor.locator('canvas.node-image-compare')
-        const before = await canvas.evaluate((el) => (el as HTMLCanvasElement).toDataURL())
-        await canvas.hover()
-        await page.mouse.down()
-        await page.mouse.move((await canvas.boundingBox())!.x + 55, (await canvas.boundingBox())!.y + 60, { steps: 4 })
-        await page.mouse.up()
-        expect(await canvas.evaluate((el) => (el as HTMLCanvasElement).toDataURL())).not.toBe(before)
+        const marks = () => canvas.evaluate((element) => {
+          const c = element as HTMLCanvasElement
+          const row = c.getContext('2d')!.getImageData(0, c.height / 2, c.width, 1).data
+          return [0, c.width / 2].map((start) => {
+            for (let x = start; x < start + c.width / 2; x++) {
+              if (row[x * 4] === 0 && row[x * 4 + 3] === 255) return x * c.getBoundingClientRect().width / c.width
+            }
+            throw Error('Missing picture marker')
+          })
+        })
+        const before = await marks()
+        await drag(canvas, 0.25, 20)
+        expect(await marks()).toEqual(before.map((x) => x + 20))
         await capture('pan')
+        await zoom.click()
+        await editor.locator('.dinkster-canvas-side-link').click()
+        await expect(zoom).toContainText('100')
         await choose('View', 'Blink')
       }
       if (kind === 'videos' || kind === 'reference') {
+        const detail: string[] = []
+        page.on('response', (response) => {
+          const query = new URL(response.url()).searchParams
+          if (response.headers()['x-dinkster-rendition'] === 'source-frame' && response.ok())
+            detail.push(`${query.get('nodeId')}:${response.headers()['x-dinkster-frame-index']}`)
+        })
+        if (kind === 'videos') {
+          const slider = editor.getByRole('slider')
+          const box = (await slider.boundingBox())!
+          await page.mouse.move(box.x + box.width / 5, box.y + box.height / 2)
+          await page.mouse.down()
+          await slider.dispatchEvent('pointercancel', { pointerId: 1 })
+          await slider.evaluate((el) => el.releasePointerCapture(1))
+          await page.mouse.move(1, 1)
+          await page.mouse.up()
+          await expect(slider).not.toHaveAttribute('aria-valuenow', '0')
+          await expect(editor.locator('canvas.node-image-compare')).toHaveAttribute('aria-busy', 'false')
+          expect(detail).toEqual([])
+          const zoom = async (value: string) => {
+            await editor.getByRole('button', { name: /^Zoom/ }).click()
+            await page.keyboard.press('ControlOrMeta+A')
+            await page.keyboard.type(value)
+            await page.keyboard.press('Enter')
+          }
+          await zoom('250')
+          await expect.poll(() => detail.sort()).toEqual(['av:0', 'bv:0'])
+          await zoom('100')
+          detail.length = 0
+        }
         await editor.getByRole('button', { name: /^Time/ }).click()
         await page.keyboard.press('ControlOrMeta+A')
         await page.keyboard.type('0.53')
@@ -455,6 +543,24 @@ for (const kind of ['images', 'masks', 'overlay', 'videos', 'reference', 'audio'
         await expect.poll(colors).toEqual([[255, 0, 0], kind === 'videos' ? [0, 255, 0] : [237, 170, 66]])
         await capture('time')
         if (kind === 'videos') {
+          await expect.poll(() => detail.sort()).toEqual(['av:1', 'bv:1'])
+          const divider = editor.getByRole('button', { name: /^wipe divider/ })
+          await divider.click()
+          await page.keyboard.press('ControlOrMeta+A')
+          await page.keyboard.type('71')
+          await page.keyboard.press('Enter')
+          const viewport = await page.evaluate(() => {
+            const renderer = window.__dinksterTest!.renderer!
+            const viewport = { ...renderer.getViewport() }
+            renderer.setViewport({ ...viewport, x: -4000 })
+            return viewport
+          })
+          await expect(editor).toBeHidden()
+          await page.evaluate(view => window.__dinksterTest!.renderer!.setViewport(view), viewport)
+          await expect(editor).toBeVisible()
+          expect(await colors()).toEqual([[255, 0, 0], [0, 255, 0]])
+          await expect(divider).toContainText('71')
+          await expect(editor.getByRole('button', { name: /^Time/ })).toContainText('0.53')
           // Reverse arrival order with real decoded PNGs, not transport state assertions.
           const decoded = await page.evaluateHandle(() => {
             const original = HTMLImageElement.prototype.decode

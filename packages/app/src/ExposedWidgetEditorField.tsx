@@ -64,6 +64,7 @@ import { createImageCompareFrames } from "./image-compare-frames.js";
 import { savePlacesRead } from "./storage-places.js";
 import { watchMountChanges } from "./data-invalidation.js";
 import { secretNamesRead } from "./secret-names.js";
+import { assetView, captureValue, createModelIdentity } from "./asset-view.js";
 
 export const exposedInlineEditor = (kind: string | undefined): boolean =>
   kind === "AUDIO_RECORD" ||
@@ -510,10 +511,12 @@ function ExposedCaptureField(props: {
             native === undefined
               ? undefined
               : (clip: AudioClip, signal: AbortSignal) =>
-                  native.fetchAssetBytes(clip.digest, signal),
+                  assetView(native, clip.digest)?.bytes(signal) ??
+                  Promise.resolve(undefined),
           commit,
         });
         const recorder = new AudioRecordController(untrack(recorderPorts));
+        const displayed = () => captureValue(native, props.row.value, () => recorder.stopPlaying());
         // The record control follows the engine's live upload admission.
         createEffect(() => recorder.setPorts(recorderPorts()));
         onCleanup(() => recorder.dispose());
@@ -543,7 +546,7 @@ function ExposedCaptureField(props: {
                 >
                   <AudioRecordSpace
                     controller={recorder}
-                    value={props.row.value}
+                    value={displayed()}
                     wired={props.row.linked}
                     readOnly={!current()}
                   />
@@ -557,7 +560,7 @@ function ExposedCaptureField(props: {
                   }
                 >
                   <WebcamSpace
-                    value={props.row.value}
+                    value={displayed()}
                     wired={props.row.linked}
                     readOnly={!current()}
                     carried={undefined}
@@ -568,7 +571,7 @@ function ExposedCaptureField(props: {
                         native === undefined
                           ? undefined
                           : (frame, signal) =>
-                              native.fetchAssetBytes(frame.digest, signal),
+                              assetView(native, frame.digest)?.bytes(signal) ?? Promise.resolve(undefined),
                       size: () => ({
                         width: dimension("width"),
                         height: dimension("height"),
@@ -656,6 +659,7 @@ function ExposedEditorSpace(props: {
   const document = useSignal(props.owner.tab.store.document);
   const executions = useSignal(props.app.store.executions);
   const [sections, setSections] = createSignal<readonly string[]>([]);
+  const model = createModelIdentity();
   const node = () =>
     document().graphs[props.row.entry.graphId]!.nodes[props.row.entry.nodeId]!;
   const connectivity = () =>
@@ -912,21 +916,24 @@ function ExposedEditorSpace(props: {
               captures={props.row.item.parts?.writes["state"] === undefined}
               cameraWired={partWired("camera_info")}
               placementWired={partWired("model_3d_info")}
-              sourceKey={JSON.stringify([
-                backend.id,
-                ["model_file", "model_3d"].map((part) => {
-                  const key = partKey(part);
-                  return key === undefined
-                    ? null
-                    : (node().values[key] ?? null);
-                }),
-                (() => {
-                  executions();
-                  return partWired("model_3d") || partWired("model_file")
-                    ? (props.app.executionForTab(props.owner.tab)?.key ?? null)
-                    : null;
-                })(),
-              ])}
+              sourceKey={model.key(native,
+                [
+                  backend.id,
+                  ["model_file", "model_3d"].map((part) => {
+                    const key = partKey(part);
+                    return key === undefined
+                      ? null
+                      : (node().values[key] ?? null);
+                  }),
+                  (() => {
+                    executions();
+                    return partWired("model_3d") || partWired("model_file")
+                      ? (props.app.executionForTab(props.owner.tab)?.key ??
+                          null)
+                      : null;
+                  })(),
+                ],
+              )}
               openSections={sections()}
               ports={{
                 open: (signal) =>
@@ -935,8 +942,11 @@ function ExposedEditorSpace(props: {
                     props.owner.tab,
                     {
                       ...props.row.entry,
+                      observe: model.observe(),
                       instancePath:
-                        firstOccurrencePaths(document()).get(props.row.entry.graphId) ?? [],
+                        firstOccurrencePaths(document()).get(
+                          props.row.entry.graphId,
+                        ) ?? [],
                       parts: props.row.item.parts,
                     },
                     signal,

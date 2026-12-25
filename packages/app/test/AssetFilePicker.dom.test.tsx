@@ -6,6 +6,7 @@ import type { Backend } from '../src/app-state.js'
 import { AssetFilePicker } from '../src/editors/AssetWidgetEditor.js'
 import { ImagePlacePicker } from '../src/editors/ImagePlacePicker.js'
 import type { DinksterConnection } from '@dinkster/client'
+import { assetAccess } from './fixtures/asset-access.js'
 
 it('keeps the requested file in the empty preview and stages an exact-name choice before confirming', async () => {
   setLocale('en')
@@ -15,6 +16,7 @@ it('keeps the requested file in the empty preview and stages an exact-name choic
   const backend = {
     id: 'test', protocol: 'dinkster', baseUrl: 'http://localhost',
     connection: {
+      assetAuthority: assetAccess().assetAuthority,
       status: createSignal('connected'), principalGeneration: createSignal(0), uploadLimits: createSignal(undefined),
       listMounts: async () => [{ id: 'inputs', name: 'Film input', kind: 'media/image', state: 'ready' }],
       listMountEntries: async () => ({ entries: [other, exact] }),
@@ -63,6 +65,7 @@ it('previews selected sounds without autoplay and stops on selection changes and
   const backend = {
     id: 'test', protocol: 'dinkster', baseUrl: 'http://localhost',
     connection: {
+      assetAuthority: assetAccess().assetAuthority,
       status: createSignal('connected'),
       principalGeneration: createSignal(0),
       uploadLimits: createSignal(undefined),
@@ -143,6 +146,7 @@ it('draws a stored 3D file as a 3D file when the chooser reopens', async () => {
   const backend = {
     id: 'test', protocol: 'dinkster', baseUrl: 'http://localhost',
     connection: {
+      assetAuthority: assetAccess().assetAuthority,
       status: createSignal('connected'),
       principalGeneration: createSignal(0),
       uploadLimits: createSignal(undefined),
@@ -177,6 +181,7 @@ it('shows known typed places before slow generic probes finish and reports probe
   const backend = {
     id: 'test', protocol: 'dinkster', baseUrl: 'http://localhost',
     connection: {
+      assetAuthority: assetAccess().assetAuthority,
       status: createSignal('connected'),
       principalGeneration: createSignal(0),
       uploadLimits: createSignal(undefined),
@@ -236,6 +241,7 @@ it('ImagePlacePicker shows pending count instead of zero and retries count error
   let rejectCount!: (e: Error) => void
   let countCalls = 0
   const connection = {
+    assetAuthority: assetAccess().assetAuthority,
     status: createSignal('connected'),
     principalGeneration: createSignal(0),
     uploadLimits: createSignal(undefined),

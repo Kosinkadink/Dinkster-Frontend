@@ -3,7 +3,7 @@
 // engine path literals (string and template text naming /api/, /memory/,
 // /cache/, /supervisor/, /packs/, /v1/, or /assets). Only the narrowly named
 // protocol identities and non-engine services below may spell a path by hand.
-import { readdir, readFile } from 'node:fs/promises'
+import { readdir } from 'node:fs/promises'
 import { relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import ts from 'typescript'
@@ -157,18 +157,117 @@ for (const entry of await readdir(resolve(repository, 'packages'), {
   }
 }
 const counts = new Map()
+const program = ts.createProgram(sources, {
+  jsx: ts.JsxEmit.Preserve,
+  jsxImportSource: 'solid-js',
+  target: ts.ScriptTarget.ESNext,
+  module: ts.ModuleKind.ESNext,
+  moduleResolution: ts.ModuleResolutionKind.Bundler,
+})
+const checker = program.getTypeChecker()
+const assetRoutes = program
+  .getSourceFile(resolve(repository, 'packages/client/src/routes/assets.ts'))
+  .statements.find(
+    (node) => ts.isClassDeclaration(node) && node.name?.text === 'AssetsRoutes',
+  )
+const routeMethods = new Set(
+  assetRoutes.members
+    .filter(ts.isMethodDeclaration)
+    .map((method) => method.name.text),
+)
+const assetReads = new Set([
+  'AssetsRoutes',
+  'requestAssetUrl',
+  'ENGINE_ROUTES',
+  'callRoute',
+  'routeUrl',
+  'assetUrl',
+  'assetPreviewUrl',
+  'assetTransport',
+  'fetchAssetBytes',
+  'fetchAssetBlob',
+  'assetLifetime',
+])
+
+function memberName(node) {
+  if (ts.isIdentifier(node) || ts.isStringLiteralLike(node)) return node.text
+  if (ts.isPropertyAccessExpression(node)) return node.name.text
+  if (ts.isElementAccessExpression(node) || ts.isComputedPropertyName(node)) {
+    const key = ts.isElementAccessExpression(node)
+      ? node.argumentExpression
+      : node.expression
+    return ts.isStringLiteralLike(key)
+      ? key.text
+      : checker.getTypeAtLocation(key).value
+  }
+  if (ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node))
+    return memberName(node.name)
+  if (ts.isBindingElement(node) || ts.isImportSpecifier(node))
+    return memberName(node.propertyName ?? node.name)
+}
+
+function protectedAssetRead(node) {
+  if (ts.isNewExpression(node))
+    return (
+      checker.getTypeAtLocation(node).getSymbol()?.valueDeclaration ===
+      assetRoutes
+    )
+  const assignment =
+    (ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node)) &&
+    ts.isBinaryExpression(node.parent.parent) &&
+    node.parent.parent.left === node.parent
+  if (
+    !assignment &&
+    !ts.isPropertyAccessExpression(node) &&
+    !ts.isElementAccessExpression(node) &&
+    !ts.isBindingElement(node) &&
+    !ts.isImportSpecifier(node)
+  )
+    return false
+  const name = memberName(node)
+  if (assetReads.has(name)) return true
+  if (name !== 'assets' && !routeMethods.has(name)) return false
+  // The route object exposes unchecked response bodies, including when a
+  // caller extracts the entire area before choosing a rendition.
+  const owner = assignment
+    ? node.parent.parent.right
+    : ts.isBindingElement(node)
+      ? (node.parent.parent.initializer ?? node.parent.parent)
+      : node.expression
+  if (name === 'assets' && owner && memberName(owner) === 'api') return true
+  // Follow typed aliases and parameters, including Pick<AssetsRoutes, ...>.
+  if (
+    owner &&
+    checker
+      .getTypeAtLocation(owner)
+      .getProperty(name)
+      ?.declarations?.some((decl) => decl.parent === assetRoutes)
+  )
+    return true
+  return (
+    name === 'assets' &&
+    checker.getTypeAtLocation(node).getSymbol()?.valueDeclaration ===
+      assetRoutes
+  )
+}
+
+let failures = 0
 for (const path of sources) {
   const rel = relative(repository, path).replaceAll('\\', '/')
   if (rel === generatedFile) continue
-  const source = ts.createSourceFile(
-    path,
-    await readFile(path, 'utf8'),
-    ts.ScriptTarget.Latest,
-    true,
-    path.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
-  )
+  const source = program.getSourceFile(path)
   let count = 0
   const visit = (node) => {
+    if (
+      !rel.startsWith('packages/client/') &&
+      rel !== 'packages/app/src/asset-content.ts' &&
+      protectedAssetRead(node)
+    ) {
+      console.error(
+        `${rel}:${source.getLineAndCharacterOfPosition(node.getStart()).line + 1}: use assetView or useAsset for protected media`,
+      )
+      failures++
+    }
     if (isEnginePath(node) && !nonEnginePath(rel, node)) count += 1
     ts.forEachChild(node, visit)
   }
@@ -176,7 +275,6 @@ for (const path of sources) {
   if (count > 0) counts.set(rel, count)
 }
 
-let failures = 0
 for (const [name, count] of exceptionCounts) {
   if (count !== 1) {
     const exception = PATH_IDENTITIES[name]

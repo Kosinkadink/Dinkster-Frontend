@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { BoundaryItem, GraphDef, Json, LinkData, WorkflowDocument } from '../src/format/document.js'
 import { asConnectionId, occurrenceKey, type LinkEndpoint, type PortRef } from '../src/ids.js'
 import { coreCommandRegistry } from '../src/commands/core-commands.js'
+import { planClipboardPaste, serializeSelection } from '../src/clipboard.js'
 import { createLocalSession as createRawLocalSession } from '../src/commands/session.js'
 import { checkDocument } from '../src/invariants.js'
 import { compile } from '../src/compile/compile.js'
@@ -186,17 +187,19 @@ describe('fresh subgraph create planner', () => {
     expect(session.dispatch(invocation).ok).toBe(true)
     expect(session.doc.graphs.root!.nodes.first!.type).toBe('#g0')
     expect(session.doc.graphs.root!.nodes.second!.type).toBe('#shared')
-    expect(session.doc.graphs.g0).toMatchObject({ name: 'Shared (Unique)', nodes: { nested: { type: '#child' } } })
+    expect(session.doc.graphs.g0).toMatchObject({ name: 'Shared (Unique)', nodes: { nested: { type: '#g1' } } })
+    expect(session.doc.graphs.g1).toEqual({ ...initial.graphs.child, id: 'g1' })
+    expect(session.doc.view.graphs.g1).toEqual(initial.view.graphs.child)
     expect(session.doc.graphs.g0).not.toBe(initial.graphs.shared)
     expect(session.doc.view.graphs.g0).toEqual(initial.view.graphs.shared)
     expect(session.doc.occurrenceTopologies?.first?.bodyGraph).toBe('g0')
     expect(session.doc.occurrenceTopologies?.first).toMatchObject({
       links: { l0: { from: { route: [{ graph: 'g0' }] } } },
     })
-    expect(session.doc.occurrenceTopologies?.['first.nested']?.bodyGraph).toBe('child')
+    expect(session.doc.occurrenceTopologies?.['first.nested']?.bodyGraph).toBe('g1')
     expect(session.doc.occurrenceTopologies?.['first.nested']?.suppressedDeliveries?.[0]).toMatchObject({
       delivery: { graph: 'g0' },
-      route: [{ graph: 'child' }],
+      route: [{ graph: 'g1' }],
     })
     expect(JSON.stringify(session.doc.occurrenceTopologies?.second)).toBe(JSON.stringify(initial.occurrenceTopologies?.second))
     expect(checkDocument(session.doc).filter((diagnostic) => diagnostic.severity === 'error')).toEqual([])
@@ -209,6 +212,47 @@ describe('fresh subgraph create planner', () => {
       first: session.doc.occurrenceTopologies?.first,
       'first.nested': session.doc.occurrenceTopologies?.['first.nested'],
     })
+  })
+
+  it('keeps nested aliases and a subsequent paste linked only to the unique family', () => {
+    const ref = (id: string, type: string) => ({ id: id as never, type, values: {} })
+    const initial = document(graph({ nodes: {
+      first: ref('first', '#parent'), second: ref('second', '#parent'), external: ref('external', '#library'),
+    } })) as MutableDocument
+    initial.view.graphs.root = { nodes: { first: { position: { x: 10, y: 20 } } } }
+    const boundary = { body: [] }
+    initial.graphs.parent = graph({ id: 'parent' as never, boundary, nodes: { a: ref('a', '#middle'), b: ref('b', '#middle') } })
+    initial.graphs.middle = graph({ id: 'middle' as never, boundary, nodes: { linked: ref('linked', '#library') } })
+    initial.graphs.library = graph({ id: 'library' as never, boundary })
+    for (const id of ['parent', 'middle', 'library']) initial.view.graphs[id] = { nodes: {} }
+    const session = createLocalSession(initial, coreCommandRegistry())
+    expect(session.dispatch({ command: 'occurrence.localize', params: { graphId: 'root', nodeId: 'first' } }).ok).toBe(true)
+    const child = (id: string, node: string) => session.doc.graphs[id]!.nodes[node]!.type.slice(1)
+    const parent = child('root', 'first')
+    const middle = child(parent, 'a')
+    expect(child(parent, 'b')).toBe(middle)
+    const leaf = child(middle, 'linked')
+    expect(leaf).not.toBe('library')
+    expect(child('root', 'external')).toBe('library')
+    expect(Object.keys(session.doc.graphs)).toHaveLength(7)
+    const copied = serializeSelection(session.doc, 'root', { nodes: ['first'], reroutes: [] })!
+    const paste = planClipboardPaste(session.doc, 'root', copied)!
+    expect(session.dispatch(paste.invocation).ok).toBe(true)
+    expect(child('root', paste.nodeIds[0]!)).toBe(parent)
+    expect(session.dispatch({ command: 'node.setValue', params: { graphId: leaf, nodeId: 'inside', inputId: 'text', value: 'new' } }).ok).toBe(true)
+    expect(session.doc.graphs[leaf]!.nodes.inside!.values.text).toBe('new')
+    expect(session.doc.graphs.library!.nodes.inside!.values).toEqual({})
+    const reopened = loadDocument(JSON.parse(JSON.stringify(session.doc))).document!
+    expect(reopened.graphs[leaf]!.nodes.inside!.values.text).toBe('new')
+    expect(reopened.graphs.root!.nodes.second!.type).toBe('#parent')
+    expect(session.undo()).toBe(true)
+    expect(session.undo()).toBe(true)
+    expect(session.undo()).toBe(true)
+    expect(Object.keys(session.doc.graphs)).toEqual(Object.keys(initial.graphs))
+    expect(child('root', 'first')).toBe('parent')
+    expect(session.redo()).toBe(true)
+    expect(session.redo()).toBe(true)
+    expect(child('root', paste.nodeIds[0]!)).toBe(parent)
   })
 
   it('localizes an occurrence selected inside a nested definition', () => {
@@ -253,8 +297,12 @@ describe('fresh subgraph create planner', () => {
     initial.graphs.shared = graph({
       id: 'shared' as never,
       name: 'Shared',
-      nodes: { inner: { id: 'inner' as never, type: 'demo.node', values: {} } },
+      nodes: {
+        inner: { id: 'inner' as never, type: 'demo.node', values: {} },
+        nested: { id: 'nested' as never, type: '#child', values: {} },
+      },
     })
+    initial.graphs.child = graph({ id: 'child' as never })
     initial.view.graphs.shared = { nodes: { inner: {} } }
     const malformed = { graphId: 'shared' }
     const foreign = { graphId: 'root', nodeId: 'first', inputId: 'text' }
@@ -265,6 +313,7 @@ describe('fresh subgraph create planner', () => {
         version: 1,
         desktop: { items: [
           { id: 'inner-control', kind: 'control', ref: { graphId: 'shared', nodeId: 'inner', inputId: 'text' } },
+          { id: 'run', kind: 'queue', label: 'Run', targets: [{ graphId: 'child', nodeId: 'inside' }] },
           { id: 'instructions', kind: 'text', role: 'body', text: 'Instructions' },
           { id: 'controls', kind: 'group', title: 'Controls', children: ['inner-control'] },
         ] },
@@ -286,6 +335,9 @@ describe('fresh subgraph create planner', () => {
       desktop: { items: [
         { id: 'inner-control', kind: 'control', ref: { graphId: 'shared', nodeId: 'inner', inputId: 'text' } },
         { id: 'inner-control@g0', kind: 'control', ref: { graphId: 'g0', nodeId: 'inner', inputId: 'text' } },
+        { id: 'run', kind: 'queue', label: 'Run', targets: [
+          { graphId: 'child', nodeId: 'inside' }, { graphId: 'g1', nodeId: 'inside' },
+        ] },
         { id: 'instructions', kind: 'text', role: 'body', text: 'Instructions' },
         { id: 'controls', kind: 'group', title: 'Controls', children: ['inner-control', 'inner-control@g0'] },
       ] },

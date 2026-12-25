@@ -2217,12 +2217,14 @@ export function replacementSelectionInvocation(
   nodeId: string,
   position: { readonly x: number; readonly y: number },
   plan: ReturnType<typeof replacementSlotMappings>,
+  imports: readonly CommandInvocation[] = [],
 ): CommandInvocation | undefined {
   const graphId = graph.id
   if (!plan.stable) return undefined
   const invocations: CommandInvocation[] = [
     // Snapshot-backed occurrence commands run before the definition changes.
     ...plan.callerLosses.flatMap((loss) => (loss.disconnect === undefined ? [] : [loss.disconnect])),
+    ...imports,
     {
       command: 'node.add',
       params: {

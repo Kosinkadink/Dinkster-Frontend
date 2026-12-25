@@ -223,26 +223,27 @@ export function editorVideoInspection(
   { values, query, current }: ProducerValue,
   peek: Extract<ValuePeekResult, { available: true }>,
 ): VideoInspection {
-  const frameInfo = peek.renditions.find(
-    (entry) => entry.kind === "frame" && entry.parameters?.includes("frame") && entry.mime === "image/png",
+  const frameInfo = (kind: string) => peek.renditions.find(
+    (entry) => entry.kind === kind && entry.parameters?.includes("frame") && entry.mime === "image/png",
   );
   return {
     ...videoTiming(peek.descriptor.meta),
     index: 0,
     count: 1,
-    canSelectFrame: frameInfo !== undefined,
-    request: async (kind, options) => {
-      if (!current() || kind !== "frame" || frameInfo === undefined)
+    canSelectFrame: frameInfo("frame") !== undefined,
+    request: async (kind, options, sourceQuality) => {
+      const info = frameInfo(sourceQuality ? "source-frame" : "frame");
+      if (!current() || kind !== "frame" || info === undefined)
         return {
           available: false as const,
           status: 406,
           reason: "unadvertised-rendition",
           error: "Incoming frame is unavailable",
         };
-      const result = await values.rendition(query, "frame", {
+      const result = await values.rendition(query, info.kind, {
         ...options,
         descriptor: peek.descriptor,
-        ...(frameInfo.version === undefined ? {} : { rendererVersion: frameInfo.version }),
+        ...(info.version === undefined ? {} : { rendererVersion: info.version }),
       });
       if (!current() || (result.available && result.fingerprint !== peek.descriptor.fingerprint))
         return {

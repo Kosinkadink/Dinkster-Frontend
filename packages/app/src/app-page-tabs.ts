@@ -14,6 +14,7 @@ import {
   layoutGroups,
   moveTabToGroup,
   repairEditorLayout,
+  setActiveTab,
 } from './editor-layout.js'
 import { createPageTabHost, isPageTab, type PageTab } from './page-tabs.js'
 
@@ -42,32 +43,39 @@ export function createAppPageTabs(state: {
       ...workflows.filter((tab) => !retained.has(tab.id)),
     ])
   })
+  // Prune closed groups before the focused group adopts a new tab.
+  const currentLayout = () => {
+    const layout = repairEditorLayout(
+      state.editorSplits.layout.get(),
+      tabs.get().map((tab) => tab.id),
+    )
+    const active = state.activeTabId.get()
+    const owner = layoutGroups(layout.root).find((group) => group.tabIds.includes(active))
+    return owner ? focusGroup(layout, owner.id) : layout
+  }
+  const placeNewTab = (id: string, groupId?: string) => {
+    const before = currentLayout()
+    const layout = repairEditorLayout(
+      groupId ? focusGroup(before, groupId) : before,
+      [...tabs.get().map((tab) => tab.id), id],
+    )
+    state.editorSplits.layout.set(setActiveTab(layout, layout.focusedGroupId, id))
+  }
   const host = createPageTabHost<Tab>({
     tabs: () => tabs.get(),
-    setTabs: (next, restoring) => {
+    setTabs: (next, openedId) => {
       const active = state.activeTabId.get()
-      const previousTabs = tabs.get()
-      const addedPage =
-        restoring !== true &&
-        next.some(
-        (tab) => isPageTab(tab) && !previousTabs.includes(tab),
-      )
-      const removedActive = !next.some((tab) => tab.id === active)
-      if (addedPage || removedActive) {
-        const before = repairEditorLayout(
-          state.editorSplits.layout.get(),
-          previousTabs.map((tab) => tab.id),
-        )
-        const owner = layoutGroups(before.root).find((group) =>
-          group.tabIds.includes(active),
-        )
+      if (openedId !== undefined) placeNewTab(openedId)
+      else if (
+        tabs.get().some((tab) => tab.id === active) &&
+        !next.some((tab) => tab.id === active)
+      ) {
         const remaining = repairEditorLayout(
-          owner ? focusGroup(before, owner.id) : before,
+          currentLayout(),
           next.map((tab) => tab.id),
         )
         state.editorSplits.layout.set(remaining)
-        if (removedActive)
-          state.activeTabId.set(focusedGroup(remaining).activeTabId)
+        state.activeTabId.set(focusedGroup(remaining).activeTabId)
       }
       tabs.set(next)
       const workflows = next.filter((tab): tab is Tab => !isPageTab(tab))
@@ -117,6 +125,7 @@ export function createAppPageTabs(state: {
   })
   return {
     ...host,
+    placeNewTab,
     changed: tabs,
     dispose: () => {
       unsubscribe()

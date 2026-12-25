@@ -2,6 +2,7 @@ import { createNodeSearch, decodeSearchHostAction, nodeSearchFields, scoreMatch,
 import { LIBRARY_SCOPE, WORKFLOW_LABEL, type AppState } from './app-state.js'
 import { RemoteNodeCatalog, type CatalogNode } from './node-catalog.js'
 import { activeProjectId } from './projects.js'
+import { blueprintLabels, placementKey } from './blueprint-search.js'
 import { palettePreviewSchema, placementSchemaKey } from './palette-node-preview.js'
 import type { SettingsRegistry } from './settings.js'
 import { buildSettingsSearchIndex, querySettingsIndex, searchableSettingsDefinitions, settingsCategoryLabel } from './settings-search.js'
@@ -136,16 +137,22 @@ export function registerCoreSearchProviders(app: AppState): readonly (() => void
       const bridge = tab && tab.execution === undefined ? app.canvasBridge.get() : undefined
       if (tab === undefined || bridge?.blueprintEntries === undefined) return []
       const backendId = app.backendForTab(tab).id
-      return bridge.blueprintEntries().flatMap((entry) => {
-        const match = result(q, entry.type, entry.name, t('search.blueprint'), {
-          kind: 'host', action: 'blueprint.armPlacement', params: { type: entry.type, backendId },
+      const entries = bridge.blueprintEntries()
+      const labels = blueprintLabels(entries)
+      return entries.flatMap((entry) => {
+        const label = labels.get(entry.type) ?? entry.category
+        const match = result(q, entry.type, entry.name, label, {
+          kind: 'host', action: 'blueprint.armPlacement', params: { type: placementKey(entry), backendId },
         }, entry.fields.map((field) => field.text))
-        return match === undefined ? [] : [{ ...match, preview: {
-          version: 1 as const,
-          title: entry.name,
-          ...(entry.description === undefined ? {} : { description: entry.description }),
-          fields: [{ label: 'Where', value: `${t('search.blueprint')} - ${entry.pack ?? entry.category}` }],
-        } }]
+        return match === undefined ? [] : [{ ...match,
+          ...(entry.placementLabel === undefined ? {} : { placementLabel: entry.placementLabel }),
+          preview: {
+            version: 1 as const,
+            title: entry.name,
+            ...(entry.description === undefined ? {} : { description: entry.description }),
+            fields: [{ label: 'Where', value: label }],
+          },
+        }]
       })
     } },
     { id: 'core.workflows', get label() { return t('search.providers.workflows') }, priority: 20, async: true,
@@ -213,7 +220,7 @@ export function searchNodeSchema(app: AppState, action: SearchAction): NodeSchem
   const tab = app.activeTab()
   if (tab === undefined || tab.execution !== undefined || app.backendForTab(tab).id !== decoded.params.backendId) return undefined
   if (decoded.action === 'blueprint.armPlacement') {
-    const entry = app.canvasBridge.get()?.blueprintEntries?.().find((item) => item.type === decoded.params.type)
+    const entry = app.canvasBridge.get()?.blueprintEntries?.().find((item) => placementKey(item) === decoded.params.type)
     if (entry === undefined) return undefined
     return palettePreviewSchema(entry)
   }

@@ -310,8 +310,8 @@ describe('deriveMirrorEstimates', () => {
       producer: node('producer', producer.type, {}, ['a']), f: node('f', consumer.type, { steps: 9 }),
     }, links: { l: link('l', port('producer', 'values.a.float'), port('f', 'steps')) } })
     const resolveDriven = (type: string) => type === producer.type ? producer : consumer
-    expect(estimatesOf(driven, resolveDriven, { producerValue: () => 7 }).get('f')?.outputs)
-      .toEqual({ ordinary: 14 })
+    expect(estimatesOf(driven, resolveDriven, { producerValue: () => 7.9 }).get('f')?.outputs)
+      .toEqual({ ordinary: 14, text: '7' })
     const integerDriven = { ...driven, links: { l: link('l', port('producer', 'values.a.int'), port('f', 'steps')) } }
     expect(estimatesOf(integerDriven, resolveDriven, { producerValue: () => 7 }).get('f')?.outputs)
       .toEqual({ ordinary: 14, text: '7' })
@@ -323,10 +323,10 @@ describe('deriveMirrorEstimates', () => {
     ] }
     for (const from of [port('literal', 'out'), tap('literal', 'steps')]) {
       const literalDriven = graph({ id: 'g0', nodes: {
-        literal: node('literal', floatIdentity.type, { steps: 7 }), f: node('f', consumer.type),
+        literal: node('literal', floatIdentity.type, { steps: 7.9 }), f: node('f', consumer.type),
       }, links: { l: link('l', from, port('f', 'steps')) } })
       expect(estimatesOf(literalDriven, (type) => type === floatIdentity.type ? floatIdentity : consumer)
-        .get('f')?.outputs).toEqual({ ordinary: 14 })
+        .get('f')?.outputs).toEqual({ ordinary: 14, text: '7' })
     }
 
     const counted: NodeSchema = { ...intSchema, type: 'Counted',

@@ -1,9 +1,10 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { asGraphDefId, asLinkId, asNetId, asNodeId, asPortId, coreCommandRegistry, DocumentStore, importLitegraph, parseDinksterSchema } from '@dinkster/core'
+import { asGraphDefId, asLinkId, asNetId, asNodeId, asPortId, coreCommandRegistry, createSignal, DocumentStore, importLitegraph, parseDinksterSchema } from '@dinkster/core'
 import type { CompileArtifact } from '@dinkster/core'
 import type { ExecutionState, ValueQuery } from '@dinkster/client'
 import type { AppState, Tab } from '../src/app-state.js'
 import { openLoad3dSource } from '../src/load3d-source.js'
+import { assetAccess } from './fixtures/asset-access.js'
 
 const camera = { position: { x: 3, y: 2, z: 7 }, target: { x: 1, y: 0, z: -2 }, zoom: 1.5, cameraType: 'perspective', fov: 53 }
 const transform = { position: { x: 2, y: -1, z: 4 }, quaternion: { x: 0, y: 0, z: 0, w: 1 }, scale: { x: 1, y: 2, z: 3 } }
@@ -17,6 +18,43 @@ const viewportParts = (own: string) => ({
 
 afterEach(() => { vi.restoreAllMocks() })
 
+it('keeps held model URLs across positive access checks, drops them on denial or principal change, and rejects late bytes', async () => {
+  const create = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:held')
+  const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+  const model = { digest: `blake3:${'a'.repeat(64)}`, name: 'scene.glb', size: 1, mediaType: 'model/gltf-binary', virtualPath: 'scene.glb' }
+  const connection = { ...assetAccess(), principalGeneration: createSignal(0), fetchAssetBytes: vi.fn(async () => new ArrayBuffer(1)) }
+  const access = vi.spyOn(connection.api.assets, 'access').mockResolvedValue(new Set([model.digest]))
+  const owner = { backend: { protocol: 'dinkster', connection }, document: { graphs: {} }, resolve: () => undefined,
+    inputs: { model_file: model }, current: () => true } as unknown as Exclude<Parameters<typeof openLoad3dSource>[1], Tab>
+  const open = () => openLoad3dSource({} as AppState, owner,
+    { graphId: 'g0', instancePath: [], nodeId: 'n1', parts: viewportParts('state') }, new AbortController().signal)
+  const held = await open()
+  connection.assetAuthority.refresh()
+  await vi.waitFor(() => expect(access).toHaveBeenCalledOnce())
+  expect(held.current()).toBe(true)
+  expect(create).toHaveBeenCalledOnce()
+  expect(revoke).not.toHaveBeenCalled()
+  access.mockResolvedValue(new Set())
+  connection.assetAuthority.refresh()
+  await vi.waitFor(() => expect(held.current()).toBe(false))
+  expect(held.signal?.aborted).toBe(true)
+  expect(revoke).toHaveBeenCalledWith('blob:held')
+  access.mockResolvedValue(new Set([model.digest]))
+  connection.assetAuthority.refresh()
+  await vi.waitFor(() => expect(connection.assetAuthority.observe(model.digest).get()).toBeDefined())
+  const restored = await open()
+  connection.principalGeneration.set(1)
+  expect(restored.current()).toBe(false)
+  let finish!: (bytes: ArrayBuffer) => void
+  connection.fetchAssetBytes.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+  const late = open()
+  await vi.waitFor(() => expect(finish).toBeDefined())
+  connection.principalGeneration.set(2)
+  finish(new ArrayBuffer(1))
+  await expect(late).rejects.toMatchObject({ problem: 'unavailable' })
+  expect(create).toHaveBeenCalledTimes(2)
+})
+
 it.each(['dinkster.3d.preview_point_cloud', 'dinkster.3d.save_point_cloud'])('opens %s as a point cloud', async (type) => {
   vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:cloud')
   vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
@@ -29,7 +67,7 @@ it.each(['dinkster.3d.preview_point_cloud', 'dinkster.3d.save_point_cloud'])('op
   const manifest = { format: 'ply', source: model, resources: {} }
   const value = type.endsWith('save_point_cloud') ? { $typed: { type: 'FILE_3D_PLY', value: manifest } } : manifest
   store.dispatch({ command: 'node.setValue', params: { graphId: 'g0', nodeId: 'n1', inputId: 'model_3d', value } })
-  const connection = { fetchAssetBytes: async () => new Uint8Array([1]) }
+  const connection = { ...assetAccess(), fetchAssetBytes: async () => new Uint8Array([1]) }
   const app = {
     registryForTab: () => ({ resolve: () => schema }),
     backendForTab: () => ({ protocol: 'dinkster', connection }),
@@ -62,6 +100,7 @@ it.each(['stored', 'tap', 'broken-link', 'broken-net'] as const)('reads the mode
   } } }, coreCommandRegistry())
   const reads: string[] = []
   const connection = {
+    ...assetAccess(),
     fetchAssetBytes: async (digest: string) => {
       reads.push(digest)
       return digest === (from === 'tap' ? linkedModel.digest : model.digest) ? new Uint8Array([1]) : undefined
@@ -132,6 +171,7 @@ it.each(['valid', 'explicit-precedence', 'empty-gltf', 'empty-glb', 'empty-obj',
     : variant === 'empty-gltf' ? new TextEncoder().encode(`${' '.repeat(700)}{"asset":{"version":"2.0"}}`)
     : new TextEncoder().encode('{"asset":{"version":"2.0"}}')
   const connection = {
+    ...assetAccess(),
     fetchAssetBytes: async (digest: string) => { reads.push(digest); return bytes.buffer },
     fetchLocalAssetBytes: async (binding: string) => { localReads.push(binding); return variant === 'revoked-local' ? undefined : bytes.buffer },
   }
@@ -233,6 +273,7 @@ it.each(['current', 'nested', 'stale', 'foreign', 'unknown-path', 'refused', 'no
     },
   }
   const connection = {
+    ...assetAccess(),
     values: () => values,
     fetchAssetBytes: async (digest: string) => { reads.push(digest); return new Uint8Array([1]) },
   }

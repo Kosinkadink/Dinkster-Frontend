@@ -191,8 +191,8 @@ test('visible stored rows load details once and keep image/video thumbnails when
   await mockProjectPacks(page)
   await installFixture(page, records)
   await page.route('/api/models/downloads*', (route) => route.fulfill({ json: { instance: 'thumbnail-fixture', jobs: [] } }))
-  const still = `/api/assets/${encodeURIComponent(image.digest)}/thumbnail`
-  await page.route((url) => url.pathname === still && url.searchParams.get('size') === '128', (route) =>
+  const still = `/api/assets/${encodeURIComponent(image.digest)}`
+  await page.route((url) => url.pathname === `${still}/thumbnail`, (route) =>
     route.fulfill({ path: join(import.meta.dirname, '../fixtures/media-overlay/with_metadata.png'), contentType: 'image/png' }))
   const movie = `/api/assets/${encodeURIComponent(video.digest)}`
   const movies: string[] = []
@@ -201,7 +201,7 @@ test('visible stored rows load details once and keep image/video thumbnails when
     return route.fulfill({ path: join(import.meta.dirname, '../fixtures/media-overlay/visible-2s.webm'), contentType: 'video/webm' })
   })
   await page.route((url) => url.pathname === `${movie}/thumbnail`, (route) =>
-    route.fulfill({ path: join(import.meta.dirname, '../fixtures/media-overlay/with_metadata.png'), contentType: 'image/png' }))
+    route.fulfill({ path: join(import.meta.dirname, '../fixtures/media-overlay/visible-2s.png'), contentType: 'image/png' }))
   let missingRequests = 0
   await page.route((url) => url.pathname === `/api/assets/${encodeURIComponent(missing.digest)}/thumbnail`, (route) => {
     missingRequests++
@@ -215,16 +215,20 @@ test('visible stored rows load details once and keep image/video thumbnails when
   await bootAndOpenRuns(page)
   const panel = page.getByTestId('runs-panel')
   const row = (jobId: string) => panel.getByTestId('collection-entry').filter({ has: page.locator(`[data-job="${jobId}"]`) })
-  await expect(row('Image output').locator('img.run-thumbnail')).toHaveAttribute('data-ready', 'true')
+  // Blob URLs hide the route. Distinct decoded sizes identify the rendition and its owner.
+  const expectThumbnail = async (entry: ReturnType<typeof row>, width: number) => {
+    const picture = entry.locator('img.run-thumbnail')
+    await expect(picture).toHaveAttribute('data-ready', 'true')
+    await expect(picture).toHaveJSProperty('naturalWidth', width)
+  }
+  await expectThumbnail(row('Image output'), 1)
   const dragged = await row('Image output').locator('img.run-thumbnail').evaluate((element) => {
     const dataTransfer = new DataTransfer()
     element.dispatchEvent(new DragEvent('dragstart', { bubbles: true, dataTransfer }))
     return dataTransfer.getData('text/uri-list')
   })
-  expect(new URL(dragged).pathname).toBe(`/api/assets/${encodeURIComponent(image.digest)}`)
-  const poster = 'img.run-thumbnail[src$="/thumbnail"]'
-  await expect(row('Video output').locator(poster)).toHaveAttribute('data-ready', 'true')
-  expect(await row('Image output').locator('img').evaluate((element) => (element as HTMLImageElement).naturalWidth)).toBeGreaterThan(0)
+  expect(new URL(dragged).pathname).toBe(still)
+  await expectThumbnail(row('Video output'), 320)
   expect(movies).toEqual([])
   await expect.poll(() => missingRequests).toBe(1)
   await expect(row('Unavailable image').getByTestId('run-thumbnail')).toHaveCount(0)
@@ -267,20 +271,21 @@ test('visible stored rows load details once and keep image/video thumbnails when
   await chooseRunScope(page, 'workflow')
   const live = page.getByTestId('execution-row')
   await expect(live).toHaveCount(3)
-  await expect(live.locator(`.run-row-line img.run-thumbnail[src$="${still}?size=128"]`)).toHaveAttribute('data-ready', 'true')
-  await expect(live.locator(`.run-row-line ${poster}`)).toHaveAttribute('data-ready', 'true')
+  const liveRow = (index: number) => live.filter({ has: page.locator(`.execution-open[aria-label*="thumbnail-live-${index}"]`) })
+  await expectThumbnail(liveRow(0).locator('.run-row-line'), 1)
+  await expectThumbnail(liveRow(1).locator('.run-row-line'), 320)
   expect(movies).toEqual([])
   await expect(live.locator('.run-row-line .execution-open')).toHaveCount(3)
   if (proof) await page.screenshot({ path: join(proof, 'workflow-thumbnails-1440.png'), animations: 'disabled' })
-  await live.filter({ has: page.locator(poster) }).locator('.execution-open').click()
+  await liveRow(1).locator('.execution-open').click()
   await expect(page.getByTestId('frozen-banner')).toBeVisible()
 
   await page.route('**/thumbnail-owner/api/**', (route) => {
     const path = new URL(route.request().url()).pathname
     if (path.endsWith('/api/nodes')) return route.fulfill({ json: nativeTable })
     if (path.endsWith('/api/history')) return route.fulfill({ json: { records } })
-    if (path.endsWith(still)) return route.fulfill({
-      path: join(import.meta.dirname, '../fixtures/media-overlay/with_metadata.png'), contentType: 'image/png',
+    if (path.endsWith(`${still}/thumbnail`)) return route.fulfill({
+      path: join(import.meta.dirname, '../fixtures/media-overlay/visible-2s.png'), contentType: 'image/png',
     })
     if (path.endsWith(`${movie}/thumbnail`)) return route.fulfill({
       path: join(import.meta.dirname, '../fixtures/media-overlay/with_metadata.png'), contentType: 'image/png',
@@ -294,10 +299,8 @@ test('visible stored rows load details once and keep image/video thumbnails when
     app.setTabTarget(tab.id, owner.id)
   })
   await chooseRunScope(page, 'all')
-  await expect(row('Image output').locator('img.run-thumbnail')).toHaveAttribute('src', /\/thumbnail-owner\/api\/assets\//)
-  await expect(row('Image output').locator('img.run-thumbnail')).toHaveAttribute('data-ready', 'true')
-  await expect(row('Video output').locator(poster)).toHaveAttribute('src', /\/thumbnail-owner\/api\/assets\//)
-  await expect(row('Video output').locator(poster)).toHaveAttribute('data-ready', 'true')
+  await expectThumbnail(row('Image output'), 320)
+  await expectThumbnail(row('Video output'), 1)
   if (proof) await page.screenshot({ path: join(proof, 'owning-backend-thumbnails-1440.png'), animations: 'disabled' })
 })
 

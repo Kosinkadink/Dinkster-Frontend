@@ -26,7 +26,7 @@
  */
 
 import { defaultRenditionOf } from '@dinkster/client'
-import type { RenditionInfo, RenditionResult, ValuePeekResult, ValueQuery, ValueDescriptor, ValuePeekOptions, RenditionOptions } from '@dinkster/client'
+import type { DinksterValuesClient, RenditionInfo, RenditionResult, ValuePeekResult, ValueQuery, ValueDescriptor, ValuePeekOptions, RenditionOptions } from '@dinkster/client'
 import { parseAssetTypeId, parseListTypeId, elaborateInterface, elabOutputsOf } from '@dinkster/core'
 import type { CompanionSourceMap, ElaboratedInterface, NodeProgress, NodeSchema, TypeExpr } from '@dinkster/core'
 import { isModel3dMime } from './model3d-mime.js'
@@ -114,6 +114,7 @@ export interface PeekValues {
   imageUrl?(query: ValueQuery, batch: number): string
   peek(query: ValueQuery, options?: ValuePeekOptions): Promise<ValuePeekResult>
   rendition(query: ValueQuery, kind: string, options?: RenditionOptions): Promise<RenditionResult>
+  playback?: DinksterValuesClient['playback']
 }
 
 export interface PeekImageBatch {
@@ -219,6 +220,7 @@ export async function fetchPeekRendition(
   readonly nesting?: ListNesting
   readonly colorTransform?: string
   readonly previewOnly?: true
+  readonly playback?: NonNullable<Awaited<ReturnType<DinksterValuesClient['playback']>>>
   readonly imageBatch?: PeekImageBatch
   readonly empty?: ValueDescriptor
   readonly file3d?: { readonly manifest: unknown; readonly typeId: string; readonly camera?: unknown; readonly models?: unknown }
@@ -449,7 +451,16 @@ export async function fetchPeekRendition(
       audio: { descriptor: peeked.descriptor, query, renditions: peeked.renditions },
     }
     const video = c.mediaKind === 'video' || (parseAssetTypeId(peeked.descriptor.typeId) ?? peeked.descriptor.typeId) === 'VIDEO'
-    // Original VIDEO bytes ignore lazy edits and may require an unbounded decode.
+    if (video && !options?.posterOnly && peeked.playback !== undefined && values.playback) {
+      const source = await values.playback(query, peeked.descriptor, options?.signal ? { signal: options.signal } : {})
+      if (source) return {
+        bytes: new ArrayBuffer(0), mime: source.mime, node: c.node, output: c.output,
+        playback: source, previewOnly: true,
+        ...(count === undefined ? {} : { count }),
+        video: { query, descriptor: peeked.descriptor, renditions: peeked.renditions },
+      }
+    }
+    // Unqualified originals and transports retain the bounded preview/poster path.
     const renditions = video
       ? (options?.posterOnly ? ['poster'] : ['preview', 'poster']).flatMap((kind) => peeked.renditions.filter((rendition) => rendition.kind === kind))
       : batchCount !== undefined

@@ -20,6 +20,9 @@ import {
 } from "solid-js";
 import { createStore, reconcile } from "solid-js/store";
 import { ProductRetryButton } from "@dinkster/ui";
+import { assetView, useAsset, type AssetView } from "../asset-view.js";
+import { assetThumbnail } from "../run-asset-images.js";
+import { ViewerImage } from "../ExecutedImageViewer.js";
 import ArrowLeft from "lucide-solid/icons/arrow-left";
 import AudioLines from "lucide-solid/icons/audio-lines";
 import Ellipsis from "lucide-solid/icons/ellipsis";
@@ -54,7 +57,6 @@ import {
 import {
   DinksterConnection,
   RequestFailure,
-  assetPreviewUrl,
   routeFailure,
   fetchSupervisorInstallations,
   openSupervisorProjectFolder,
@@ -84,7 +86,6 @@ import {
   ProductField,
   ProductFieldError,
   ProductIcon,
-  ProductImage,
   ProductMenu,
   createPageLoad,
   ProductPageLoad,
@@ -196,6 +197,7 @@ export interface PageInstallation {
 
 /** What the page reads; the process in the app, a stand-in in tests. */
 export interface ProjectsSource {
+  readonly asset?: (digest: string) => AssetView | undefined;
   readonly readIdentity?: () => {
     readonly owner: object;
     readonly key: string;
@@ -319,6 +321,7 @@ export function processSource(
   settings: SettingsRegistry = sharedShellSession().settings,
 ): ProjectsSource {
   return {
+    asset: (digest) => useAsset(connection, digest),
     readIdentity: () => ({
       owner: connection,
       key: String(connection.principalGeneration.get()),
@@ -429,7 +432,8 @@ export function processSource(
       return records;
     },
     async workflowDocument(digest) {
-      const text = await connection.fetchAssetText(digest);
+      const bytes = await assetView(connection, digest)?.bytes();
+      const text = bytes === undefined ? undefined : new TextDecoder().decode(bytes);
       if (text === undefined) {
         throw routeFailure("assets", "bytes", 404);
       }
@@ -2155,17 +2159,25 @@ export function ProjectsView(props: {
               >
                 <Show when={!outputsHidden(id)}>
                   <ProductTileGrid size="narrow">
-                    <For each={outputs()}>
-                      {(output) => {
-                        const kind = browserMediaKind(output.asset.mediaType);
-                        const [pictureFailed, setPictureFailed] =
-                          createSignal(false);
+                    <For each={outputs()?.map((output) => output.asset.digest)}>
+                      {(digest) => {
+                        const output = () => outputs()!.find((output) => output.asset.digest === digest)!;
+                        const kind = () => browserMediaKind(output().asset.mediaType);
+                        const picture = createMemo<ReturnType<typeof assetThumbnail> | undefined>((previous) => {
+                          const asset = source().asset?.(digest);
+                          if (!asset) return;
+                          if (previous?.key === asset.key) return previous;
+                          return outputAvailability().get(digest) === "available"
+                            ? assetThumbnail(asset, output().asset.mediaType) : undefined;
+                        }, undefined, { equals: (a, b) => a?.key === b?.key });
+                        const [pictureFailed, setPictureFailed] = createSignal(false);
+                        createEffect(() => { picture()?.key; setPictureFailed(false); });
                         const availability = () =>
-                          outputAvailability().get(output.asset.digest);
+                          outputAvailability().get(digest);
                         const missing = () => availability() === "missing";
                         return (
                           <ProductTile
-                            label={output.asset.name}
+                            label={output().asset.name}
                             disabled={
                               availability() !== "available" || !installation()
                             }
@@ -2177,18 +2189,18 @@ export function ProjectsView(props: {
                                     ? undefined
                                     : message("projects.facts.reading")
                                   : installation()
-                                    ? output.asset.name
+                                    ? output().asset.name
                                     : unavailable()
                             }
                             picture={
-                              availability() === "available" &&
-                              kind &&
+                              picture() !== undefined &&
+                              kind() &&
                               !pictureFailed() ? (
-                                <ProductImage
-                                  src={assetPreviewUrl("", output.asset.digest)}
+                                <ViewerImage
+                                  image={picture()!}
+                                  thumbnail={128}
+                                  place="collection"
                                   alt=""
-                                  loading="lazy"
-                                  draggable
                                   onError={() => setPictureFailed(true)}
                                 />
                               ) : undefined
@@ -2197,16 +2209,16 @@ export function ProjectsView(props: {
                               <>
                                 <ProductIcon
                                   icon={
-                                    kind === "picture"
+                                    kind() === "picture"
                                       ? ImageIcon
-                                      : kind === "video"
+                                      : kind() === "video"
                                         ? Film
-                                        : kind === "sound"
+                                        : kind() === "sound"
                                           ? AudioLines
                                           : File
                                   }
                                 />
-                                <span>{output.asset.name}</span>
+                                <span>{output().asset.name}</span>
                                 <span>
                                   {missing()
                                     ? message("projects.outputs.missing")
@@ -2214,7 +2226,7 @@ export function ProjectsView(props: {
                                       ? availabilityPage.error()
                                         ? undefined
                                         : message("projects.facts.reading")
-                                      : output.asset.mediaType.split("/")[0]}
+                                      : output().asset.mediaType.split("/")[0]}
                                 </span>
                               </>
                             }

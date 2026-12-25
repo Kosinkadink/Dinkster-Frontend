@@ -211,10 +211,15 @@ test('library pause wait notices keep existing content in place, surface bounded
   await page.screenshot({ path: evidencePath('issue-2057', 'editor-before-pause.png') })
 
   // 3. Library move wait on retained editor: graph, tab, and unsent edit stay put with zero layout shift.
+  // A ready poll can land during the screenshot. Start checking the UI when the next poll reports the move.
+  const moveReported = page.waitForResponse(async (response) =>
+    new URL(response.url()).pathname === '/supervisor/status' && (await response.json()).libraryPause === 'moving',
+  )
   status = {
     protocol: 1, role: 'home', state: 'ready', installations: 1,
     libraryPause: 'moving', open: { root, engine: 'main' },
   }
+  await moveReported
   await expect(page.getByTestId('library-pause-status')).toHaveText('Moving library... Actions continue when it finishes.', { timeout: 5000 })
   await expect(page.getByTestId('engine-run-control')).toContainText('Moving library...')
   // Deferring a schema refresh during the pause enters 'waiting' and reloads once libraryPause clears.

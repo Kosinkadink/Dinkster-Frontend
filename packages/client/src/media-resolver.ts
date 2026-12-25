@@ -9,7 +9,7 @@
  */
 import type { FetchLike } from './connection-contract.js'
 import { bridgeVideo } from './video-bridge.js'
-import { requestAssetUrl } from './routes/assets.js'
+import { assetReadContext, assetRenditionUrl, requestAssetUrl } from './routes/assets.js'
 import { requestWithDeadline } from './request-deadline.js'
 import {
   fetchRequest,
@@ -131,35 +131,69 @@ export async function fetchMediaBytes(
 export async function resolveVideoSource(
   url: string,
   mime: string,
-  options?: { readonly signal?: AbortSignal | undefined; readonly fetchFn?: FetchLike | undefined },
-): Promise<{ readonly src: string; readonly mime: string; dispose(): void }> {
+  options?: { readonly signal?: AbortSignal | undefined; readonly fetchFn?: FetchLike | undefined; readonly smallPreview?: boolean; readonly native?: boolean; readonly streamOnly?: boolean },
+): Promise<{ readonly src: string; readonly mime: string; readonly nativeSeek?: boolean; readonly smaller?: boolean; dispose(): void }> {
+  const asset = assetReadContext(url)
+  if (asset && !asset.grant) throw AbortSignal.abort().reason
+  const signal = asset?.grant && options?.signal
+    ? AbortSignal.any([asset.grant, options.signal]) : asset?.grant ?? options?.signal
+  signal?.throwIfAborted()
   const transport = resolveTransport(options?.fetchFn)
-  if (options?.fetchFn) {
-    const source = await bridgeVideo(url, mime, transport, options.signal)
+  const native = asset
+    ? !asset.transport && !options?.fetchFn && options?.native !== false
+    : options?.native ?? options?.fetchFn === undefined
+  // Buffer only a bounded rendition. Keep original files and indexed playback on streaming transports.
+  const streamOnly = asset
+    ? asset.location.rendition !== 'video' || !!asset.location.query.playback || options?.streamOnly
+    : options?.streamOnly ?? true
+  if (options?.smallPreview) {
+    try {
+      const probe = await transport(assetRenditionUrl(url, 'video', { playback: 'smaller' }), {
+        redirect: 'error', cache: 'no-store', ...(signal && { signal }),
+      })
+      await probe.body?.cancel()
+      const playback = probe.headers.get('X-Dinkster-Playback')
+      if (probe.status === 204 && !probe.redirected && playback && /^preview-[0-9a-f]{64}$/u.test(playback)) {
+        const target = assetRenditionUrl(url, 'video', { playback })
+        const source = await resolveVideoSource(target, 'video/mp4', { ...options, smallPreview: false })
+        return { ...source, smaller: true }
+      }
+    } catch {
+      // A missing or evicted proxy must not make a playable original unavailable.
+      signal?.throwIfAborted()
+    }
+  }
+  if (!native) {
+    const source = await bridgeVideo(url, mime, transport, signal)
     if (source) return source
+    if (streamOnly) throw new Error('Video streaming transport is unavailable')
   }
   const response = await transport(url, {
     redirect: 'error', cache: 'no-store',
-    ...(options?.signal === undefined ? {} : { signal: options.signal }),
-    ...(options?.fetchFn === undefined ? { headers: { Range: 'bytes=0-0' } } : {}),
+    ...(signal && { signal }),
+    ...(native ? { headers: { Range: 'bytes=0-0' } } : {}),
   })
   if (!response.ok || response.redirected) {
     await response.body?.cancel()
     return failMediaResponse(response, undefined)
   }
-  if (options?.fetchFn === undefined && response.status === 206 &&
+  if (native && response.status === 206 &&
       /^bytes 0-0\/[1-9]\d*$/u.test(response.headers.get('Content-Range') ?? '')) {
     await response.body?.cancel()
-    options?.signal?.throwIfAborted()
-    return { src: url, mime, dispose() {} }
+    signal?.throwIfAborted()
+    return { src: url, mime: options?.streamOnly ? response.headers.get('Content-Type') ?? mime : mime, dispose() {} }
   }
-  // A server ignoring Range already sent the full body. Reuse it rather than requesting a copy.
+  if (streamOnly) {
+    await response.body?.cancel()
+    throw new Error('Video streaming requires a byte-range response')
+  }
+  // Reuse the bounded rendition when its server ignores Range.
   if (response.status !== 200) {
     await response.body?.cancel()
     throw new Error('Video source returned an incomplete body')
   }
   const blob = await response.blob()
-  options?.signal?.throwIfAborted()
+  signal?.throwIfAborted()
   const src = URL.createObjectURL(new Blob([blob], { type: mime }))
   return { src, mime, dispose: () => URL.revokeObjectURL(src) }
 }
@@ -212,7 +246,7 @@ export async function resolveFragmentedVideoSource(
     readonly onFailure?: (() => void) | undefined
     readonly onProgress?: (() => void) | undefined
   },
-): Promise<{ readonly src: string; readonly mime: 'video/mp4'; dispose(): void }> {
+): Promise<{ readonly src: string; readonly mime: 'video/mp4'; readonly nativeSeek?: boolean; dispose(): void }> {
   if (typeof MediaSource === 'undefined') {
     throw new Error('Fragmented MP4 playback is unsupported')
   }
@@ -222,10 +256,28 @@ export async function resolveFragmentedVideoSource(
   else options?.signal?.addEventListener('abort', abort, { once: true })
   let response: Response
   try {
-    response = await resolveTransport(options?.fetchFn)(url, {
-      headers: { Accept: FRAGMENTED_MP4_MEDIA_TYPE, Range: 'bytes=0-' },
+    const transport = resolveTransport(options?.fetchFn)
+    const request = (prefer: boolean) => transport(url, {
+      headers: { Accept: FRAGMENTED_MP4_MEDIA_TYPE, Range: 'bytes=0-', ...(prefer && { Prefer: 'indexed-video' }) },
       redirect: 'error', cache: 'no-store', signal: controller.signal,
     })
+    // Plain HTTP LAN pages cannot bridge custom headers. Keep their incremental stream.
+    response = await request(!options?.fetchFn || !!globalThis.navigator?.serviceWorker)
+    if (response.status === 204 && !response.redirected) {
+      const playback = response.headers.get('X-Dinkster-Playback')
+      if (playback && /^(indexed|preview)-[0-9a-f]{64}$/u.test(playback)) {
+        const target = assetRenditionUrl(url, 'video', { playback })
+        const source = options?.fetchFn
+          ? await bridgeVideo(target, 'video/mp4', transport, options.signal)
+          : { src: target, dispose() {} }
+        if (source) {
+          options?.signal?.removeEventListener('abort', abort)
+          controller.signal.throwIfAborted()
+          return { ...source, mime: 'video/mp4', nativeSeek: true }
+        }
+      }
+      response = await request(false)
+    }
   } catch (error) {
     options?.signal?.removeEventListener('abort', abort)
     throw error
@@ -321,27 +373,6 @@ export async function resolveFragmentedVideoSource(
   return { src, mime: 'video/mp4', dispose }
 }
 
-export async function probeMediaStatus(
-  url: string,
-  options?: {
-    readonly expectedStatuses?: readonly number[] | undefined
-    readonly signal?: AbortSignal | undefined
-    readonly fetchFn?: FetchLike | undefined
-  },
-): Promise<number | undefined> {
-  const transport = resolveTransport(options?.fetchFn)
-  return transport(url, {
-    method: 'HEAD',
-    ...(options?.expectedStatuses === undefined
-      ? {}
-      : { expectedStatuses: options.expectedStatuses }),
-    ...(options?.signal === undefined ? {} : { signal: options.signal }),
-  }).then(
-    (response) => response.status,
-    () => undefined,
-  )
-}
-
 export type VideoFrameRenditionOutcome =
   | {
       readonly available: true
@@ -349,7 +380,7 @@ export type VideoFrameRenditionOutcome =
       readonly mime: 'image/png'
       readonly kind: 'frame'
       readonly fingerprint: string
-      readonly frameIndex: number
+      readonly frameIndex?: number
       readonly frameTime: number
     }
   | {
@@ -363,11 +394,15 @@ export async function fetchVideoFrameRendition(
   baseUrl: string,
   frame: number | string,
   options?: {
+    readonly sourceQuality?: boolean
+    readonly offset?: number | undefined
     readonly signal?: AbortSignal | undefined
     readonly fetchFn?: FetchLike | undefined
   },
 ): Promise<VideoFrameRenditionOutcome> {
-  const url = `${baseUrl}${baseUrl.includes('?') ? '&' : '?'}frame=${encodeURIComponent(frame)}`
+  const quality = options?.sourceQuality ? '&quality=source' : ''
+  const offset = options?.offset ? `&offset=${options.offset}` : ''
+  const url = baseUrl.replace(/(?=#|$)/u, `${baseUrl.includes('?') ? '&' : '?'}frame=${encodeURIComponent(frame)}${quality}${offset}`)
   const transport = resolveTransport(options?.fetchFn)
   const response = await transport(
     url,
@@ -385,12 +420,9 @@ export async function fetchVideoFrameRendition(
   const time = response.headers.get('X-Dinkster-Frame-Time')
   if (
     response.headers.get('Content-Type')?.split(';')[0] !== 'image/png' ||
-    index === null ||
     time === null ||
-    index.trim() === '' ||
     time.trim() === '' ||
-    !Number.isSafeInteger(Number(index)) ||
-    Number(index) < 0 ||
+    (index !== null && (index.trim() === '' || !Number.isSafeInteger(Number(index)) || Number(index) < 0)) ||
     !Number.isFinite(Number(time)) ||
     Number(time) < 0
   ) {
@@ -407,7 +439,7 @@ export async function fetchVideoFrameRendition(
     mime: 'image/png',
     kind: 'frame',
     fingerprint: response.headers.get('ETag') ?? '',
-    frameIndex: Number(index),
+    ...(index === null ? {} : { frameIndex: Number(index) }),
     frameTime: Number(time),
   }
 }
@@ -568,6 +600,7 @@ export async function fetchAssetTextPreview(
 interface PreviewLoad<T> {
   readonly promise: Promise<T>
   readonly controller: AbortController
+  detach?: () => void
   value?: T
   failedAt?: number
   waiters: number
@@ -580,6 +613,7 @@ export interface MediaPreviewStore<
   acquire(
     key: string,
     load: (signal: AbortSignal) => Promise<T>,
+    authority?: AbortSignal,
   ): {
     readonly promise: Promise<T>
     readonly value: T | undefined
@@ -608,6 +642,7 @@ export function createMediaPreviewStore<
 
   const forget = (key: string, load: PreviewLoad<T>): void => {
     previews.delete(key)
+    load.detach?.()
     if (!load.settled) load.controller.abort()
     // Clear detaches the old authority immediately, but an existing tile
     // still owns its URL until the tile releases its last lease.
@@ -623,7 +658,8 @@ export function createMediaPreviewStore<
   }
 
   return {
-    acquire(key, load) {
+    acquire(key, load, authority) {
+      authority?.throwIfAborted()
       let current = previews.get(key)
       if (current?.failedAt !== undefined && Date.now() - current.failedAt >= failureRetryMs) {
         forget(key, current)
@@ -652,6 +688,11 @@ export function createMediaPreviewStore<
           },
         )
         previews.set(key, entry)
+        if (authority) {
+          const retire = () => forget(key, entry)
+          authority.addEventListener('abort', retire, { once: true })
+          entry.detach = () => authority.removeEventListener('abort', retire)
+        }
         current = entry
       } else {
         previews.delete(key)

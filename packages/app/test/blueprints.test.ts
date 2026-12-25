@@ -10,7 +10,8 @@
 import { describe, expect, it, vi } from 'vitest'
 import { createHash } from 'node:crypto'
 import { DinksterConnection } from '@dinkster/client'
-import { asConnectionId, boundaryOf } from '@dinkster/core'
+import { asConnectionId, asNodeId, asPortId, boundaryOf } from '@dinkster/core'
+import { blueprintSignature, packSource, placeBlueprint, savedSource, workflowEntries, workflowPlacement } from '../src/blueprint-search.js'
 import {
   coreCommandRegistry,
   createLocalSession,
@@ -145,6 +146,65 @@ const targetJson = {
   view: { graphs: { g0: { nodes: {} } } },
 }
 const target = loadDocument(targetJson).document!
+
+it('groups only verified revisions across reload, preserving nested sharing and independent edits', () => {
+  const child = validBody.graphs.g0
+  const body = loadDocument({ ...validBody, graphs: {
+    g0: { ...child, nodes: { a: { id: 'a', type: '#inner', values: {} }, b: { id: 'b', type: '#inner', values: {} } } },
+    inner: { ...child, id: 'inner', name: 'Inner' },
+  }, view: { graphs: {} } }).document!
+  const descriptor = { id: 'example', name: 'Blueprint', digest: DIGEST }
+  const placed = placeBlueprint(target, body, packSource('tools', descriptor))
+  if (!placed.ok) throw Error('placement failed')
+  const doc = loadDocument(JSON.parse(JSON.stringify({ ...target, graphs: { ...placed.graphs,
+    g0: { ...target.graphs.g0, nodes: { outer: { id: 'outer', type: '#g1', values: { amount: 42 } } } },
+  }, view: { graphs: { g1: { nodes: { a: { position: { x: 111, y: 222 } } } } } } }))).document!
+  const entries = (current: WorkflowDocument, digest = DIGEST, available = true) => workflowEntries(current, {
+    connection: asConnectionId('engine'), hash: 'catalog', schemas: new Map(), diagnostics: [], resolve: () => undefined,
+    packs: new Map([['tools', { displayName: 'Tools', blueprints: [{ ...descriptor, digest }] }]]),
+  }, [], 'project', 'g0', undefined, () => available ? blueprintSignature(body, body.root) : undefined)
+  expect(entries(doc)).toEqual([])
+  for (const unknown of [entries(doc, 'upgrade'), entries(doc, DIGEST, false)]) {
+    expect(unknown.map(row => row.category)).toEqual(['Workflow', 'Workflow'])
+  }
+  const inner = doc.graphs.g2!
+  const withCounts = { ...doc, occurrenceListCounts: { 'outer.a.n0': {
+    owner: { instancePath: [asNodeId('outer'), asNodeId('a')], node: asNodeId('n0') },
+    graphId: inner.id, counts: { count: 3 },
+  } } }
+  expect(entries(withCounts).find(row => row.type === '#g1')).toMatchObject({
+    category: 'Workflow', placementLabel: 'Base definition',
+  })
+  for (const change of [{ values: { gain: 2 } }, { type: 'Other' }]) {
+    const edited = { ...doc, graphs: { ...doc.graphs, g2: { ...inner, nodes: { n0: { ...inner.nodes.n0!, ...change } } } } }
+    const row = entries(edited).find(item => item.type === '#g1')!
+    expect(row.category).toBe('Modified copy')
+    expect(row.placementLabel).toBeUndefined()
+    const copy = workflowPlacement(edited, row)!
+    expect(copy.type).toBe('#g3')
+    expect(copy.imports[0]!.params).toMatchObject({ graphs: {
+      g3: { nodes: { a: { type: '#g4' }, b: { type: '#g4' } } }, g4: { nodes: { n0: change } },
+    } })
+  }
+  const boundary = boundaryOf([], [{ id: 'out', binds: { kind: 'port', node: asNodeId('a'), port: asPortId('image') } }])
+  const altered = { ...withCounts, graphs: { ...doc.graphs, g1: { ...doc.graphs.g1!, boundary } } }
+  expect(entries(altered).find(row => row.type === '#g1')).toMatchObject({
+    category: 'Modified copy', placementLabel: 'Base definition',
+  })
+})
+
+it('never groups a saved copy with a different project or record of the same name and digest', () => {
+  const record = { id: 'one', project: 'local', name: 'Blueprint', digest: 'blake3:abc', scope: 'local',
+    labels: ['blueprint'], mediaType: 'application/json', created: 0, modified: 0, revision: 1 }
+  const placed = placeBlueprint(target, blueprint, savedSource(record.project, record.id, record.digest))
+  if (!placed.ok) throw Error('placement failed')
+  const doc = { ...target, graphs: { ...target.graphs, ...placed.graphs } }
+  const search = (id: string, project: string) => workflowEntries(doc, undefined,
+    [{ record: { ...record, id, project }, document: blueprint }], project, 'g0', undefined, () => undefined)
+  expect(search('one', 'local')).toHaveLength(0)
+  expect(search('two', 'local')).toHaveLength(1)
+  expect(search('one', 'another')).toHaveLength(1)
+})
 
 type InsertDeps = Parameters<typeof insertBlueprintIntoTab>[0]
 

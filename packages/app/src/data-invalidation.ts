@@ -135,12 +135,10 @@ const DATA_DOMAINS = {
   "model-settings": {
     on: ["reconnect", "home-restart", "mounts", "library-authority"],
   },
-  // A file that was found stays found until authority changes; one that was
-  // missing is asked about again whenever files may have appeared.
+  // FileFacts drops an immutable answer when its specific grant expires.
   "file-facts": {
     on: ["library-authority", "library-additions", "mounts", "mounts-progress"],
-    only: (event, entry) =>
-      event === "library-authority" || isFileFactMissing(entry),
+    only: (_, entry) => isFileFactMissing(entry),
   },
   /** Which folders can supply one kind of asset. */
   "asset-sources": {

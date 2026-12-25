@@ -3,7 +3,7 @@ import { Check, CircleX, Eraser, Images, X } from 'lucide-solid'
 import { defaultRenditionOf, UploadRefusal, uploadAdmission } from '@dinkster/client'
 import { asNodeId, asPortId, buildRerouteIndex, isAssetRefValue, occurrenceWalker, portRefKey, type CompanionSource } from '@dinkster/core'
 import { ProductColorInput, ProductScrollbar } from '@dinkster/ui'
-import { createSignal, onCleanup, onMount, Show, type Component } from 'solid-js'
+import { createEffect, createMemo, createSignal, onCleanup, onMount, Show, type Component } from 'solid-js'
 import { viewInstancePath } from '../app-state.js'
 import { liveExactnessFor } from '../companion-display.js'
 import { ProductButton, ProductFileInput } from '../ProductControls.js'
@@ -16,6 +16,7 @@ import { useSignal } from '../solid-adapter.js'
 import { UploadDestination } from '../UploadDestination.js'
 import { readUploadDestination, saveUploadDestination } from '../upload-destination.js'
 import { producerValue } from '../in-node-editor-source.js'
+import { useAsset } from '../asset-view.js'
 import { editorPlace, partRow, WidgetEditorController, type WidgetEditorImplementationProps, type WidgetEditorProps } from '../WidgetEditorController.js'
 
 const PainterImplementation: Component<WidgetEditorImplementationProps> = (props) => {
@@ -58,6 +59,22 @@ const PainterImplementation: Component<WidgetEditorImplementationProps> = (props
   let sourceCurrent = (): boolean => true
   let point: { x: number; y: number } | undefined
   const abort = new AbortController()
+  const principal = backend.connection.principalGeneration.get()
+  const principalNow = useSignal(backend.connection.principalGeneration)
+  const initialAsset = createMemo(() => isAssetRefValue(ed.initial) ? useAsset(backend.connection, ed.initial.digest) : undefined)
+  createEffect(() => {
+    const asset = initialAsset()
+    const invalidate = () => {
+      abort.abort()
+      ready = baseReady = false
+      base?.getContext('2d')?.clearRect(0, 0, width, height)
+      canvas?.getContext('2d')?.clearRect(0, 0, width, height)
+      setError(message('painterWidget.stale'))
+    }
+    if (principalNow() !== principal || (isAssetRefValue(ed.initial) && !asset)) invalidate()
+    asset?.signal.addEventListener('abort', invalidate, { once: true })
+    onCleanup(() => asset?.signal.removeEventListener('abort', invalidate))
+  })
   const at = target.kind === 'input' ? editorPlace(ed, target) : undefined
   // Where each row's value comes from in the painted node's own occurrence.
   const sourcesNow = (): ((row: string) => CompanionSource | undefined) => {
@@ -73,14 +90,15 @@ const PainterImplementation: Component<WidgetEditorImplementationProps> = (props
     const sourceOf = sourcesNow()
     const keys = target.kind === 'input'
       ? [...new Set([target.valueKey, ...Object.values(target.parts?.reads ?? {}), ...Object.values(target.parts?.writes ?? {})])] : []
-    return JSON.stringify([currentNode?.type, keys.map((key) => [key, currentNode?.values[key], sourceOf(key)])])
+    return JSON.stringify([currentNode?.type, keys.map((key) => [key, currentNode?.values[key], sourceOf(key)])],
+      (_key, value: unknown) => isAssetRefValue(value) ? value.digest : value)
   }
   const inputsAtOpen = inputState()
   let checkedStore = ed.tab.store
   let checkedRevision = checkedStore.revision
   let inputsUnchanged = true
   const current = (): boolean => {
-    if (!live || abort.signal.aborted || props.editor.app.backendForTab(ed.tab).connection !== backend.connection ||
+    if (!live || abort.signal.aborted || backend.connection.principalGeneration.get() !== principal || props.editor.app.backendForTab(ed.tab).connection !== backend.connection ||
       activeProjectId() !== project) return false
     if (checkedStore !== ed.tab.store || checkedRevision !== ed.tab.store.revision) {
       checkedStore = ed.tab.store
@@ -197,7 +215,7 @@ const PainterImplementation: Component<WidgetEditorImplementationProps> = (props
           requireCurrent()
           const bytes = local
             ? await backend.connection.fetchLocalAssetBytes(ref.localBinding as string, abort.signal)
-            : await backend.connection.fetchAssetBytes(ref.digest as string, abort.signal)
+            : await initialAsset()?.bytes(abort.signal)
           requireCurrent()
           if (!bytes) throw new AppFailureError({ key: 'painterWidget.unavailable', retryable: false })
           await drawImage(new Blob([bytes], { type: ref.mediaType as string }))

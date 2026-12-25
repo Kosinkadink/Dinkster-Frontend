@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
-import { expect, nativeTest as test, openRailPanel, waitForWorkspaceReady, type Page } from './fixtures.js'
+import { expect, nativeTest as test, openFileDetails, openRailPanel, waitForWorkspaceReady, type Page } from './fixtures.js'
 
 const nativeFrontend = process.env['DINKSTER_E2E_NATIVE_FRONTEND']
 if (!nativeFrontend) throw new Error('Native frontend is required')
@@ -252,8 +252,9 @@ for (const fixture of [
     expect(locationsResponse.ok()).toBe(true)
     const { locations } = await locationsResponse.json() as { locations: { virtualPath: string; path: string }[] }
     const imported = locations.find((location) => location.virtualPath === asset.virtualPath)!
-    await editor.getByText('Details', { exact: true }).click()
-    await expect(editor).toContainText(imported.path)
+    const infoPanel = await openFileDetails(editor.getByTestId('asset-picked-file'))
+    await expect(infoPanel.getByRole('button', { name: imported.path, exact: true })).toBeVisible()
+    await page.keyboard.press('Escape')
     await editor.getByTestId('asset-apply').click()
     await expect(editor).toHaveCount(0)
     const saved = await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs['g0']!.nodes['asset']!.values['file'])

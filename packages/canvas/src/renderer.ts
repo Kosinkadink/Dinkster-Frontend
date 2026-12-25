@@ -1099,6 +1099,7 @@ export class CanvasRenderer {
   private readonly frameListeners = new Set<(frame: CanvasFrame) => void>()
   private disposed = false
   private hasRunningNodes = false
+  private animateRunningNodes = false
   private readonly headerProgress = new HeaderProgress()
   private reducedMotion = false
   private animationTimeMs = 0
@@ -1368,6 +1369,8 @@ export class CanvasRenderer {
   }
 
   private readonly presentationListeners = new Set<() => void>()
+  private presentedScene?: Scene
+  private presentedMotion = false
 
   /** Host-owned controls follow the same sampled geometry as canvas paint. */
   onPresentationChange(listener: () => void): () => void {
@@ -1393,7 +1396,7 @@ export class CanvasRenderer {
     const paint = this.nodePresentationForPaint(node.id)
     const fold = this.foldPaint.get(node.id)
     const region = node.layout.preview ?? node.layout.textOutput
-    const visible = !node.layout.minimized && region !== undefined && (!body || !region.folded && !('compact' in region && region.compact))
+    const visible = (!node.layout.minimized || !previewFoldedOf(node)) && region !== undefined && (!body || !region.folded && !('compact' in region && region.compact))
     return { ...paint, opacity: paint.opacity * (fold?.regionOpacity.get(body ? 'body' : 'surface') ?? Number(visible)) }
   }
 
@@ -2539,8 +2542,10 @@ export class CanvasRenderer {
           : baseTokens
       if (node.layout.minimized === true) {
         const content = minimizedStripContent(preview, outputText)
-        return content === 'picture'
-          ? { ...node, layout: folded ? withFoldedPreviewRegion(node.layout, tokens) : withPreviewRegion(node.layout, tokens) }
+        const layout = audio === undefined ? node.layout
+          : { ...node.layout, openPreviewHeight: audio.minHeight + tokens.previewCaptionHeight }
+        return content === 'media'
+          ? { ...node, layout: folded ? withFoldedPreviewRegion(layout, tokens) : withPreviewRegion(layout, tokens) }
           : content === 'text'
             ? { ...node, layout: withTextOutputRegion(node.layout, baseTokens, CanvasRenderer.outputTextLineCount(node.layout, outputText!.text, canvas, baseTokens), folded) }
             : node.previewCapable ? { ...node, layout: withCompactPreviewRegion(node.layout, tokens) } : node
@@ -3100,7 +3105,9 @@ export class CanvasRenderer {
 
   private staticNodePaintBounds(node: SceneNode): ReturnType<typeof linkBounds> {
     const layout = node.layout
-    const pad = structureCullPad(this.viewport.scale, this.tokens.pinRadius, this.getDetailLevel())
+    const glow = canvasPaintTokens.running
+    const pad = Math.max(structureCullPad(this.viewport.scale, this.tokens.pinRadius, this.getDetailLevel()),
+      this.nodeStates[node.id]?.state === 'running' ? (glow.glowSpread + 2 * (glow.glowBlur + glow.glowPulseBlur)) / this.viewport.scale : 0)
     const badges = this.getDetailLevel() !== 'overview' ? this.badgedNodeBounds(node) : undefined
     return {
       minX: Math.min(node.x - pad, badges?.x ?? node.x),
@@ -3125,9 +3132,11 @@ export class CanvasRenderer {
     fallbackY: number,
     frameId?: string,
   ): { readonly x: number; readonly y: number } {
+    // Folded nodes and their wires animate on the dynamic surface. Damage to
+    // retained tiles must cover their committed endpoints, not the moving pins.
     if ((end.kind !== 'port' && end.kind !== 'widgetTap') ||
         (end.node !== this.overlay.textBoxLines?.nodeId &&
-          end.node !== this.overlay.pictureHeight?.nodeId && !this.folds.has(end.node) && !this.placements.has(end.node))) {
+          end.node !== this.overlay.pictureHeight?.nodeId && !this.placements.has(end.node))) {
       return { x: fallbackX, y: fallbackY }
     }
     return this.linkEndForPaint(end, direction, fallbackX, fallbackY, frameId)
@@ -3246,6 +3255,7 @@ export class CanvasRenderer {
     if (this.disposed) return
     this.dirty = false
     this.render()
+    if (this.animateRunningNodes) this.scheduleFrame()
   }
 
   /** Fit everything the scene paints into the canvas (used on load). */
@@ -3343,11 +3353,9 @@ export class CanvasRenderer {
         if (this.disposed) return
       }
     }
-    const animateExecution = (this.hasRunningNodes || this.hasBusyButtons || this.hasAnimatedCarryLines()) && !this.reducedMotion
-    if (animateExecution) {
-      this.animationTimeMs = timestamp
-      this.dirty = true
-    }
+    const animateControls = (this.hasBusyButtons || this.hasAnimatedCarryLines()) && !this.reducedMotion
+    if (animateControls || (this.hasRunningNodes && !this.reducedMotion)) this.animationTimeMs = timestamp
+    if (animateControls || this.animateRunningNodes) this.dirty = true
     const animateStructure = this.placements.size > 0 || this.wirePlacements.size > 0 || this.folds.size > 0 || !!this.regionFold
     if (animateStructure) this.dirty = true
     const painted = this.dirty
@@ -3358,7 +3366,7 @@ export class CanvasRenderer {
       this.paintEnded = performance.now()
       this.paintDuration = this.paintEnded - started
     }
-    if (this.dirty || animateExecution || animateStructure || this.viewportAnimation) this.scheduleFrame()
+    if (this.dirty || animateControls || this.animateRunningNodes || animateStructure || this.viewportAnimation) this.scheduleFrame()
     this.frameWork = { started, ended: performance.now() }
     if (this.frameListeners.size > 0) {
       const frame: CanvasFrame = { timestamp, work: this.frameWork, painted, continuing: this.rafId !== undefined }
@@ -3483,6 +3491,7 @@ export class CanvasRenderer {
   }
 
   private render(): void {
+    this.animateRunningNodes = false
     if (this.panIdle !== undefined) cancelIdleCallback(this.panIdle)
     this.panIdle = undefined
     this.updatePresentation()
@@ -3525,10 +3534,23 @@ export class CanvasRenderer {
     // Keep warm tiles when their detail and raster scale still suit the camera.
     const retainZoom = ratio >= 0.5 && ratio <= 2 && cachedDetail === this.getDetailLevel() &&
       Number(cachedDensityX) === dpr && Number(cachedDensityY) === dpr
-    const retainGraph = !dynamicFrameActive && !this.regionPaint &&
-      typeof OffscreenCanvas !== 'undefined' &&
-      typeof OffscreenCanvas.prototype.transferToImageBitmap === 'function' &&
-      !animateCarry && !this.hasRunningNodes && !this.hasBusyButtons && !this.placements.size && !this.wirePlacements.size
+    // A distant sampler should not make the visible graph repaint its fields
+    // on every pulse. Recheck against the aligned camera on every pan.
+    const vx = Math.round(this.viewport.x * pixelWidth / w) / (pixelWidth / w)
+    const vy = Math.round(this.viewport.y * pixelHeight / h) / (pixelHeight / h)
+    const view = { x: -vx / scale, y: -vy / scale, w: w / scale, h: h / scale }
+    const animateNodes = this.hasRunningNodes && (scaleChanging || dynamicIds.size > 0 || this.scene.nodes.some(node => {
+      const preview = this.previews[node.id]
+      if (this.nodeStates[node.id]?.state !== 'running' && preview?.animation === undefined && !isMutablePreviewImage(preview?.image)) return false
+      const bounds = this.staticNodePaintBounds(node)
+      return bounds.maxX >= view.x && bounds.minX <= view.x + view.w &&
+        bounds.maxY >= view.y && bounds.minY <= view.y + view.h
+    }))
+    this.animateRunningNodes = animateNodes && !this.reducedMotion
+    const tileGraph = !this.regionPaint && typeof OffscreenCanvas !== 'undefined' &&
+      !animateCarry && !animateNodes && !this.hasBusyButtons && !this.placements.size && !this.wirePlacements.size
+    const retainGraph = tileGraph && !dynamicFrameActive &&
+      typeof OffscreenCanvas.prototype.transferToImageBitmap === 'function'
     // The core grid is one pattern fill and can compose behind graph pixels.
     // Pack layers retain their source-over draw order on the direct path.
     const coldZoom = retainGraph && scaleChanging && !retainZoom && dynamicIds.size === 0 &&
@@ -3538,12 +3560,8 @@ export class CanvasRenderer {
     ctx.setTransform(pixelWidth / w, 0, 0, pixelHeight / h, 0, 0)
     if (coldZoom) ctx.clearRect(0, 0, w, h)
     else { ctx.fillStyle = t.colors.canvasBackground; ctx.fillRect(0, 0, w, h) }
-    // Align paint, not the logical camera, to physical pixels.
-    const vx = Math.round(this.viewport.x * pixelWidth / w) / (pixelWidth / w)
-    const vy = Math.round(this.viewport.y * pixelHeight / h) / (pixelHeight / h)
     ctx.translate(vx, vy)
     ctx.scale(scale, scale)
-    const view = { x: -vx / scale, y: -vy / scale, w: w / scale, h: h / scale }
     if (!coldZoom) this.drawCanvasLayers('background', ctx, view, scale)
     if (retainGraph && (!scaleChanging || retainZoom && dynamicIds.size === 0)) {
       ctx.save()
@@ -3555,7 +3573,7 @@ export class CanvasRenderer {
       this.zoomSurface.paint(ctx, pixelWidth, pixelHeight, pixelWidth / w, pixelHeight / h, scale, this.getDetailLevel(), this.scene,
         () => this.drawGraph(ctx, view, scale, this.scene, 'tile-merged'))
       this.drawTopGraphOverlays(ctx, scale)
-    } else if (!scaleChanging && !this.regionPaint && typeof OffscreenCanvas !== 'undefined' && !animateCarry && !this.hasRunningNodes && !this.hasBusyButtons && !this.placements.size && !this.wirePlacements.size && !this.folds.size) {
+    } else if (tileGraph && !scaleChanging && !this.folds.size) {
       ctx.save()
       ctx.setTransform(1, 0, 0, 1, 0, 0)
       this.drawGraphUncached(ctx, pixelWidth, pixelHeight, dpr, dpr)
@@ -3579,7 +3597,14 @@ export class CanvasRenderer {
     this.drawPresence(ctx, scale)
     this.drawCanvasLayers('foreground', ctx, view, scale)
     ctx.setTransform(1, 0, 0, 1, 0, 0)
-    for (const listener of this.presentationListeners) listener()
+    // The camera has its own signal. Publish world geometry through the last
+    // frame of a gesture or transition, including the settled position.
+    const moving = dynamicIds.size > 0 || !!this.regionPaint || this.placements.size > 0
+    if (moving || this.presentedMotion || this.presentedScene !== this.scene) {
+      this.presentedScene = this.scene
+      this.presentedMotion = moving
+      for (const listener of this.presentationListeners) listener()
+    }
   }
 
   /** Resample a stable tile grid during zoom; settled scales rasterize afresh. */
@@ -3727,6 +3752,12 @@ export class CanvasRenderer {
         used.add(key)
         let tile = this.graphTiles.get(key)
         if (tile === undefined) {
+          // A tile can straddle the viewport edge. Keep its damage until
+          // the camera can actually reveal it, including the repair fringe.
+          if (!warm && zoom === 1 && !dynamicIds.size && !this.overlay.receivingGroups?.size &&
+              this.staleGraphTiles.get(key)?.dirty.every(area =>
+                area.maxX * densityX * scale + pixelX < -1 || area.minX * densityX * scale + pixelX > pixelWidth + 1 ||
+                area.maxY * densityY * scale + pixelY < -1 || area.minY * densityY * scale + pixelY > pixelHeight + 1)) continue
           if (scenes === undefined) {
             scenes = new Map()
             for (let r = firstRow; r <= lastRow; r++) {
@@ -3936,7 +3967,7 @@ export class CanvasRenderer {
     for (let row = firstRow; row <= lastRow; row++) {
       for (let column = firstColumn; column <= lastColumn; column++) {
         const key = `${column}/${row}`
-        const tile = this.graphTiles.get(key) ?? null
+        const tile = this.graphTiles.get(key) ?? this.staleGraphTiles.get(key)?.tile ?? null
         const dynBin = dynBins?.get(key)
         if (!dynBin || dynBin.bounds.length === 0) {
           if (tile !== null) ctx.drawImage(tile, bleed, bleed, size, size, column * size + pixelX, row * size + pixelY, size, size)
@@ -4037,7 +4068,11 @@ export class CanvasRenderer {
       this.graphTiles.delete(key)
       this.graphTileBins.delete(key)
     }
-    this.clearStaleGraphTiles()
+    for (const [key, stale] of this.staleGraphTiles) {
+      if (used.has(key)) continue
+      stale.tile.close()
+      this.staleGraphTiles.delete(key)
+    }
     this.paintedTileScene = this.scene
     this.paintedTileDynamicIds = dynamicIds
   }
