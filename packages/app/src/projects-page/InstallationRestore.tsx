@@ -113,7 +113,7 @@ export function createInstallationJobs(onTerminal: (job: SetupJob) => void) {
   })
   const blocked = () => changing() || unresolved() || page.pending() || Boolean(page.error()) || setupJobActive(page.value())
   async function start(target: { readonly operation: 'restore' | 'remove' | 'update'; readonly planId: string } | {
-    readonly operation: 'update' | 'check' | 'cleanup'; readonly root: string
+    readonly operation: 'check' | 'cleanup'; readonly root: string
   } | {
     readonly operation: 'move'; readonly root: string; readonly destination: string
   } | DevelopmentSources & {
@@ -137,7 +137,6 @@ export function createInstallationJobs(onTerminal: (job: SetupJob) => void) {
               const { operation: _, ...form } = target
               return setup.planDevelopment(form, log)
             }
-            case 'update': return setup.planUpdate(target.root, log)
             case 'check': return setup.planCheck(target.root, log)
             case 'cleanup': return setup.planCleanup(target.root, log)
           }
@@ -367,6 +366,9 @@ export function InstallationRestore(props: {
   }
   void page.load(read)
   const [projects, setProjects] = createSignal<number | null>(null)
+  const [channel, setChannel] = createSignal<SetupJob['channel']>()
+  void request(() => supervisorApi('').installations.facts<{ build: { channel?: SetupJob['channel'] } | null }>(props.root, log))
+    .then((facts) => setChannel(facts.build?.channel), () => undefined)
   void request(() => supervisorApi('').installations.usage<{ projects: number | null }>(props.root, log))
     .then((usage) => setProjects(usage.projects), () => undefined)
   const time = () => new Date(props.time).toLocaleString(locale().tag, { dateStyle: 'medium', timeStyle: 'short' })
@@ -376,6 +378,7 @@ export function InstallationRestore(props: {
     <p class="dinkster-description">{projects() === null
       ? message('installations.restore.explanation', { name: props.name })
       : message('installations.restore.explanationUsed', { name: props.name, count: projects()! })}</p>
+    <Show when={channel()}>{(saved) => <p>{message('installations.restore.channel', { channel: message(`setup.channel.${saved()}`) })}</p>}</Show>
     <Show when={!page.error() && !page.pending() && restorable() && outcome()}>{(line) => <ProductPanelMessage tone="error" message={message(`installations.restore.outcome.${line()}`)} />}</Show>
     <ProductPageLoad page={page} read={read} loadingLabel={message('installations.restore.loading')}>
       {() => <Show when={view()?.alternatives.length} fallback={<ProductPanelMessage tone="error" message={message('installations.restore.unavailable')} />}>

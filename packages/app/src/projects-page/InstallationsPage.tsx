@@ -36,6 +36,7 @@ import { pageLoadFailure } from '../request-failure.js'
 import type { EngineState, PageInstallation, ProjectsSource } from './ProjectsPage.js'
 import { InstallationSandbox } from './InstallationSandbox.js'
 import { createInstallationJobs, InstallationRestore } from './InstallationRestore.js'
+import { InstallationUpdate, type UpdateReview } from './InstallationUpdate.js'
 import { InstallationMove } from './InstallationMove.js'
 import { InstallationDevelopment } from './InstallationDevelopment.js'
 import { InstallationRemove } from './InstallationRemove.js'
@@ -53,7 +54,7 @@ import X from 'lucide-solid/icons/x'
 interface InstallationFacts {
   readonly host: { readonly kind: 'local' | 'wsl'; readonly distribution?: string }
   readonly build: { readonly version: string; readonly variant: string; readonly label: string;
-    readonly release: string; readonly baseId: string; readonly source: string } | null
+    readonly channel?: SetupJob['channel']; readonly source: string } | null
 }
 
 interface InstallationSpace {
@@ -138,14 +139,13 @@ function SelectedInstallationHistory(props: { readonly root: string; readonly re
   </ProductPageLoad>
 }
 
-function SelectedInstallationFacts(props: { readonly root: string; readonly revision?: number | undefined; readonly openFolder: boolean; readonly disabled: boolean; readonly onUpdate: (planId: string) => void }) {
+function SelectedInstallationFacts(props: { readonly root: string; readonly revision?: number | undefined; readonly openFolder: boolean; readonly disabled: boolean; readonly onUpdate: (review: UpdateReview) => void }) {
   const message = useAppMessage()
   const strings = useProductStrings()
   const bridge = desktopBridge()
   const page = createPageLoad<InstallationFacts>()
   const space = createPageLoad<InstallationSpace>()
-  const update = createPageLoad<{ readonly plan: { readonly id: string; readonly version: string;
-    readonly engineRelease: string; readonly baseId: string; readonly refusal: unknown }; readonly activeJob: SetupJob | null }>()
+  const update = createPageLoad<UpdateReview>()
   const [folderError, setFolderError] = createSignal<string>()
   const [openingFolder, setOpeningFolder] = createSignal(false)
   const copyModels = bridge?.copyWslModels && bridge.wslJob && bridge.cancelWslJob
@@ -218,12 +218,13 @@ function SelectedInstallationFacts(props: { readonly root: string; readonly revi
   const modelCopyFact = createMemo(() => ({ label: message('wsl.models'), value: message('wsl.modelsOnLinux'),
     get visible() { return facts()?.host.kind === 'wsl' }, note: copyModels, noteAlign: 'value' as const }))
   const secondaryFacts = createMemo(() => [
+        ...(facts()?.build?.channel ? [{ label: message('installations.update.channel'), value: message(`setup.channel.${facts()!.build!.channel}`) }] : []),
         { label: message('installations.version'), reserveAction: true, value: <FactValue>{(facts) => facts.build?.version ?? message('installations.noSelectedBuild')}</FactValue>,
           action: <Show when={facts()?.build?.source === 'published' && !props.disabled && !page.pending() && !page.error()
             && !update.pending() && !update.error() && !update.value()?.plan.refusal && !setupJobActive(update.value()?.activeJob)
-            && update.value() && (update.value()!.plan.engineRelease !== facts()!.build!.release || update.value()!.plan.baseId !== facts()!.build!.baseId)}>
+            && update.value() && !update.value()!.plan.stale && update.value()!.plan.components?.some((row) => row.changed)}>
             <ProductButton density="panel" icon={CircleArrowUp}
-              onClick={() => props.onUpdate(update.value()!.plan.id)}>{message('installations.update.to', { version: update.value()!.plan.version })}</ProductButton>
+              onClick={() => props.onUpdate(update.value()!)}>{message('installations.update.to', { version: update.value()!.plan.version })}</ProductButton>
           </Show> },
         { label: message('installations.size'), value: <ProductPageAnswer page={space} arrival="none" fallback={
           <Show when={space.error()} fallback={<span class="dinkster-project-fact-detail" role="status">{message('installations.sizeLoading')}</span>}><SpaceProblem /></Show>
@@ -264,6 +265,7 @@ export function InstallationsView(props: {
   const platform = windowBarPlatform(() => document.documentElement)
   const canSetupWsl = () => platform() === 'win32' && Boolean(bridge?.wslStatus && bridge.prepareWsl && bridge.wslProjectRoot && bridge.wslJob && bridge.cancelWslJob)
   const [narrowDetail, setNarrowDetail] = createSignal(false)
+  const [updating, setUpdating] = createSignal<{ root: string; name: string; review?: UpdateReview }>()
   const [restoring, setRestoring] = createSignal<{ root: string; name: string; entry: number; time: string }>()
   const [moving, setMoving] = createSignal<{ root: string; name: string }>()
   const [developing, setDeveloping] = createSignal<{ root: string; name: string }>()
@@ -329,7 +331,7 @@ export function InstallationsView(props: {
   }
   const stateLabel = (installation: PageInstallation) => message(`installations.state.${state(installation)}`)
   const canStop = (installation: PageInstallation) => state(installation) === 'starting' || state(installation) === 'ready'
-  const actionsAvailable = () => !engineChanging() && !page.pending() && !page.error() && !jobs.blocked()
+  const actionsAvailable = () => !updating() && !engineChanging() && !page.pending() && !page.error() && !jobs.blocked()
   async function changeEngine(installation: PageInstallation, operation: 'stop' | 'restart') {
     if (!canStop(installation) || engineChanging() || page.pending() || page.error() || jobs.blocked()) return
     setEngineChanging(true)
@@ -412,7 +414,10 @@ export function InstallationsView(props: {
                     <ProductMenu label={message('installations.menu')} icon={Ellipsis} iconOnly items={[{
                       label: message('projects.menu.rename'),
                       onSelect: () => setRenaming(installation()),
-                    }, 'separator', ...(['update', 'check', 'cleanup'] as const).map((operation) => ({
+                    }, 'separator', {
+                      label: message('installations.update.action'),
+                      onSelect: () => setUpdating({ root, name: installation().name }),
+                    }, ...(['check', 'cleanup'] as const).map((operation) => ({
                       label: message(`installations.${operation}.action`),
                       onSelect: () => { void jobs.start({ operation, root }) },
                     })), {
@@ -432,7 +437,7 @@ export function InstallationsView(props: {
                 <JobsReadFailure />
                 <SelectedInstallationFacts root={root} revision={(revisions().get(root) ?? 0) + readRevision()()} openFolder={page.value()?.openFolder === true}
                   disabled={engineChanging() || page.pending() || Boolean(page.error()) || jobs.blocked()}
-                  onUpdate={(planId) => { void jobs.start({ operation: 'update', planId }) }} />
+                  onUpdate={(review) => setUpdating({ root, name: installation().name, review })} />
                 <InstallationSandbox root={root} engine={installation().engine}
                   onSetupWsl={canSetupWsl() && actionsAvailable() ? () => { setSetupHost('wsl'); setSettingUp(true); setNarrowDetail(true) } : undefined}
                   restartDisabled={engineChanging() || page.pending() || Boolean(page.error()) || jobs.blocked()}
@@ -445,6 +450,7 @@ export function InstallationsView(props: {
             onDismiss={() => setDeveloping(undefined)} />}</Show>
         </Show>
       </ProductPageLoad>
+      <Show when={updating()} keyed>{(target) => <InstallationUpdate {...target} jobs={jobs} onDismiss={() => setUpdating(undefined)} />}</Show>
       <Show when={restoring()} keyed>{(target) => <InstallationRestore root={target.root} name={target.name} entry={target.entry} time={target.time} jobs={jobs}
         onDismiss={() => setRestoring(undefined)} />}</Show>
       <Show when={moving()} keyed>{(target) => <InstallationMove root={target.root} name={target.name} jobs={jobs}

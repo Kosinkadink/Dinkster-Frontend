@@ -2817,6 +2817,11 @@ it("offers the planned channel update beside its version and submits only that r
         : Response.json({
             plan: {
               id: changedOffer ? "different-update" : "reviewed-update",
+              root: stable.root,
+              sourceChannel: "stable",
+              channel: "stable",
+              stale: false,
+              components: [{ kind: "base", current: {digest: baseId}, target: {digest: "channel-base"}, changed: baseId !== "channel-base" }],
               version: changedOffer ? "0.0.20" : "0.0.19",
               engineRelease: "channel-release",
               baseId: "channel-base",
@@ -2861,7 +2866,11 @@ it("offers the planned channel update beside its version and submits only that r
     const update = button("Update to 0.0.19")!;
     changedOffer = true;
     update.click();
-    update.click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(posts).toBe(0);
+    const apply = button("Apply update")!;
+    apply.click();
+    apply.click();
     await vi.advanceTimersByTimeAsync(0);
     expect(posts).toBe(1);
     expect(button("Update to 0.0.19")).toBeUndefined();
@@ -5344,11 +5353,22 @@ it.each([
       expect(reads).toBe(1);
       finishReview(
         Response.json({
-          plan: { id: `stable-${operation}`, root: stable.root },
+          plan: { id: `stable-${operation}`, root: stable.root, ...(operation === "update" ? {
+            sourceChannel: "stable", channel: "nightly", stale: false, refusal: null,
+            components: [{kind: "editor", current: {version: "2"}, target: {version: "1"}, changed: true}],
+            downgrade: true, impact: { projects: [{name: "Film", fallback: true}] },
+          } : {}) },
           activeJob: null,
         }),
       );
       await vi.advanceTimersByTimeAsync(0);
+      if (operation === "update") {
+        expect(posts).toBe(0);
+        expect(document.body.textContent).toContain("Film (no local preference)");
+        expect(document.body.textContent).toContain("installs older software");
+        button("Switch channel and update")!.click();
+        await vi.advanceTimersByTimeAsync(0);
+      }
       expect(posts).toBe(1);
       expect(selections()[0]!.textContent).toContain(`${running} - 33%`);
       expect(
