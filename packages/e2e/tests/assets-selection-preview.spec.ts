@@ -252,7 +252,7 @@ test('Asset menus and strip drops open the targeted original and reuse its viewe
   const strip = page.locator('.editor-group > .tab-strip').first()
   await image.click({ button: 'right' })
   await expect(item('Open in viewer')).toBeVisible()
-  await page.locator('.editor-group > .tab-strip').first().click({ position: { x: 2, y: 2 } })
+  await strip.click()
   await expect(item('Open in viewer')).toHaveCount(0)
   await image.click({ button: 'right' })
   await expect(item('Open in viewer')).toBeVisible()
