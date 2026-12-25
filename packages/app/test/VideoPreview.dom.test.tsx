@@ -442,7 +442,8 @@ it.each(['Pause video', 'native step', 'indexed step'])('keeps each clip time, p
   video.currentTime = 1.25
   video.dispatchEvent(new Event('timeupdate'))
   click(action === 'Pause video' ? action : 'Next frame')
-  if (action !== 'Pause video') await vi.waitFor(() => expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toBe('Frame 7 / 160'))
+  if (action !== 'Pause video') await vi.waitFor(() => expect(root.querySelector('[data-testid="video-timing"]')?.textContent)
+    .toBe(action === 'indexed step' ? 'Frame 7 / 160' : 'Frame \u22487 / 160'))
   expect(video.paused).toBe(true)
   setVisible(false)
   setClip('first')
@@ -681,6 +682,25 @@ it('steps saved files with decoded positions instead of their average frame rate
   native.currentTime = 0.7
   native.dispatchEvent(new Event('timeupdate'))
   native.currentTime = 0.6
+  transport.pause()
+  expect(native.paused).toBe(true)
+  expect(transport.picture()?.image).toBe(native)
+  expect(transport.confirmedFrame()).toBeUndefined()
+  expect(transport.pending()).toBe(false)
+  expect(selectors).toHaveLength(beforeMotion)
+  const interrupted = deferred<void>()
+  vi.mocked(native.play).mockImplementationOnce(async () => {
+    native.dispatchEvent(new Event('play'))
+    await interrupted.promise
+    throw new DOMException('Interrupted by pause', 'AbortError')
+  })
+  const starting = transport.play()
+  await vi.waitFor(() => expect(transport.playing()).toBe(true))
+  transport.pause()
+  await transport.play()
+  interrupted.resolve()
+  await starting
+  expect(transport.error()).toBeUndefined()
   expect(native.currentTime).toBe(0.6)
   expect(native.paused).toBe(false)
   expect(selectors).toHaveLength(beforeMotion)
@@ -1057,12 +1077,13 @@ it('steps a picked file by its frame rate when the engine offers no frame pictur
   expect(timing.textContent).toBe('0:00.0 / 0:02.0')
   step('Next frame')!.click()
   step('Next frame')!.click()
-  expect(timing.textContent).toBe('Frame 3 / 48')
+  expect(timing.textContent).toBe('Frame \u22483 / 48')
+  expect(root.textContent).toContain('0:00.083 / 0:02.0')
   expect(step('Previous frame')!.disabled).toBe(false)
   expect(video.currentTime).toBeCloseTo(2.5 / 24, 6)
   video.currentTime = 47.5 / 24
   root.querySelector<HTMLElement>('[role="slider"][aria-label="Video position"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }))
-  expect(timing.textContent).toBe('Frame 48 / 48')
+  expect(timing.textContent).toBe('Frame \u224848 / 48')
   expect(step('Next frame')!.disabled).toBe(true)
   expect(step('Previous frame')!.disabled).toBe(false)
   expect(request).not.toHaveBeenCalled()

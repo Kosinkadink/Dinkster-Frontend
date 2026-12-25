@@ -222,6 +222,7 @@ for (const appView of [false, true]) test(`VIDEO scrub, frames, outputs and pers
   await page.keyboard.press(',')
   await expect(controls.getByTestId('video-timing')).toHaveText('Frame 2 / 24')
   const slider = controls.getByRole('slider', { name: 'Video position' })
+  await controls.hover()
   await slider.click({ position: { x: (await slider.boundingBox())!.width / 2, y: 8 } })
   await expect(controls.getByTestId('video-timing')).toHaveText('Frame 13 / 24')
   await expect(controls.locator('.video-preview-frame')).toBeVisible()
