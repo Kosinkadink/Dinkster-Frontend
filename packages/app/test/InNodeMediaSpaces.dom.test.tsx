@@ -265,7 +265,11 @@ it('shows the kept frame before the far cut resolves and ignores a superseded cu
     // must show the first kept picture without waiting for that read.
     setRange({ unit: 'seconds', start: 49.25 / 24, end: 4 })
     await vi.waitFor(() => expect(transport.confirmedFrame()).toBe(50))
+    // A ruler click before the new end resolves still selects the first kept picture.
+    setRange({ unit: 'seconds', start: 12.25 / 24, end: 49.5 / 24 })
+    transport.seekTime(12.25 / 24)
   } finally { release() }
+  await vi.waitFor(() => expect(transport.confirmedFrame()).toBe(13))
   setRange({ start: 53, end: 71 })
   await vi.waitFor(() => expect(transport.confirmedFrame()).toBe(53))
   expect(transport.rangeFrameCount()).toBe(18)
