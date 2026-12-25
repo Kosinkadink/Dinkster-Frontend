@@ -9,8 +9,13 @@ import { createPreviewMenu } from '../PreviewMenu.js'
 import { activeProjectId } from '../projects.js'
 import { assetItemOf } from './collection-adapter.js'
 import { displayAssetRef, type CanonicalAssetRef } from './helpers.js'
+import type { createAssetTrash } from './trash.js'
 
-export function createAssetMediaActions(props: Parameters<typeof AssetsBody>[0], project: string) {
+export function assetViewerKey(props: Parameters<typeof AssetsBody>[0], project: string, digest: string, location: string) {
+  return JSON.stringify([project, props.backendId, props.baseUrl, digest, location])
+}
+
+export function createAssetMediaActions(props: Parameters<typeof AssetsBody>[0], project: string, trash: ReturnType<typeof createAssetTrash>) {
   const message = useAppMessage()
   let selection: (() => Parameters<ReturnType<typeof createPreviewMenu>['trigger']>[2]) | undefined
   const menu = createPreviewMenu(undefined, () => selection?.() ?? {})
@@ -22,7 +27,7 @@ export function createAssetMediaActions(props: Parameters<typeof AssetsBody>[0],
     const { backendId, baseUrl: backendUrl, backendLabel, fileFacts, connection, app } = props
     const { digest, name, mediaType, virtualPath } = ref
     const results: ViewerResults = {
-      images: [{ key: JSON.stringify([project, backendId, backendUrl, digest]), asset, url: asset.url,
+      images: [{ key: assetViewerKey(props, project, digest, virtualPath), asset, url: asset.url,
         digest, name, mediaType, virtualPath, size: ref.size, kind: 'asset', runtimeId: '', outputId: '', descriptorIndex: 0 }],
       backendUrl, videoFacts: fileFacts && (digest => fileFacts.videoPreview(digest)),
       provenance: { backendId, backendLabel: backendLabel ?? '', backendAvailable: true,
@@ -44,29 +49,33 @@ export function createAssetMediaActions(props: Parameters<typeof AssetsBody>[0],
     const ref = item && displayAssetRef(item)
     if (!ref) return
     const viewable = /^(image|video|audio)\//.test(ref.mediaType)
-    if (!viewable && !item?.trash?.restore && !item?.trash?.purge) return
+    if (!viewable && !item?.trash && !trash.enabled()) return
     const asset = read(props.connection, ref.digest)
-    return asset && { ...actions(ref, asset), trash: item?.trash, viewable }
+    return asset && { ...actions(ref, asset), item, viewable }
   }
   const contextMenu = (entry: CollectionEntry, event: MouseEvent | KeyboardEvent, focus: HTMLElement, owner?: string) => {
     const target = forEntry(entry, owner)
     if (!target) return
-    menu.trigger(event, focus, { ...(target.viewable ? target : { current: target.current }), destructive: management(target) })
+    menu.trigger(event, focus, { ...(target.viewable ? target : { current: target.current }), management: () => management(target.item) })
   }
-  const management = (item: NonNullable<ReturnType<typeof forEntry>>) => [
+  const management = (item: NonNullable<ReturnType<typeof assetItemOf>>): () => readonly ProductMenuItem[] => item.trash ? () => [
     ...(item.trash?.restore ? [{ label: message('trash.restore'), onSelect: item.trash.restore }] : []),
-    ...(item.trash?.purge ? [{ label: message('trash.delete'), onSelect: item.trash.purge }] : []),
-  ]
-  const Heading = (p: { entry: CollectionEntry; destructive?: readonly ProductMenuItem[] }) => {
+    ...(item.trash?.purge ? [{ label: message('trash.delete'), intent: 'remove' as const, onSelect: item.trash.purge }] : []),
+  ] : trash.menuRows(item)
+  const Heading = (p: { entry: CollectionEntry; destructive?: () => readonly ProductMenuItem[] }) => {
     const target = createMemo(() => forEntry(p.entry, props.baseUrl ?? '', useAsset))
     const media = () => target()?.viewable ? target() : undefined
-    const destructive = () => target()?.trash ? management(target()!) : p.destructive
+    const destructive = createMemo(() => {
+      const item = target()?.item
+      return item?.trash ? management(item) : p.destructive
+    })
     createEffect(() => {
       const selected = media()
-      selection = () => ({ ...selected, destructive: destructive() })
+      const rows = destructive()
+      selection = () => ({ ...selected, management: rows && (() => rows) })
       onCleanup(() => { selection = undefined; menu.reset() })
     })
-    return <Show when={media() || destructive()?.length}><menu.More /></Show>
+    return <Show when={media() || destructive()?.().length}><menu.More /></Show>
   }
   const Surfaces = () => <>
     {menu.menu()}
