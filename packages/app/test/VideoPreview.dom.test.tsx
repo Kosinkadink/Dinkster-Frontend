@@ -175,7 +175,10 @@ it('plays a contiguous crop without boundary pictures and inspects in the edited
     this.dispatchEvent(new Event('loadedmetadata'))
     this.dispatchEvent(new Event('loadeddata'))
   })
-  const request = vi.fn(async () => new Response(null, { status: 410 }))
+  vi.spyOn(HTMLImageElement.prototype, 'decode').mockResolvedValue(undefined)
+  const request = vi.fn(async () => new Response(new Uint8Array([32]), { headers: {
+    'Content-Type': 'image/png', 'X-Dinkster-Frame-Time': '1.28',
+  } }))
   const inspection = fileVideoInspection({ frames: 100, fps: 25, duration: 4 }, { url: '/edited.mp4', fetch: request })!
   const box = { x: 100, y: 0, width: 1080, height: 720 }
   const source = { src: '/source.mp4', sourceBox: box, fps: 25, sourceFps: 25, inspection,
@@ -199,7 +202,8 @@ it('plays a contiguous crop without boundary pictures and inspects in the edited
   expect(request).not.toHaveBeenCalled()
   native.currentTime = 3.25
   transport.step(1)
-  await vi.waitFor(() => expect(request).toHaveBeenCalled())
+  await vi.waitFor(() => expect(transport.position()).toBe(1.28))
+  expect(transport.frame()).toBe(32)
   expect(request).toHaveBeenCalledWith(expect.stringContaining('frame=1.25s'), expect.anything())
 })
 
