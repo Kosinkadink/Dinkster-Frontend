@@ -24,9 +24,13 @@ export interface UpdateReview {
     downloadBytes: number | null
     downgrade: boolean
     refusal: { message: string } | null
-    components: { kind: 'engine' | 'base' | 'editor' | 'tools' | 'pack'; name: string; current: Identity; target: Identity; changed: boolean }[]
+    components: { kind: 'engine' | 'base' | 'editor' | 'tools' | 'pack'; name: string; current: Identity; target: Identity; changed: boolean; application?: 'launcher' | 'installation' }[]
     impact: { projects: { name: string; fallback: boolean }[] } | null
   }
+}
+
+export function installationComponent(row: UpdateReview['plan']['components'][number]) {
+  return row.kind !== 'tools' && row.application !== 'launcher'
 }
 
 export function InstallationUpdate(props: {
@@ -43,7 +47,7 @@ export function InstallationUpdate(props: {
   else void read()
   const plan = () => page.value()?.plan
   const switching = () => plan()?.channel !== plan()?.sourceChannel
-  const changed = () => switching() || plan()?.components?.some((row) => row.changed)
+  const changed = () => switching() || plan()?.components?.some((row) => installationComponent(row) && row.changed)
   const blocked = () => page.pending() || page.error() || props.jobs.blocked() || setupJobActive(page.value()?.activeJob)
     || !changed() || plan()?.root !== props.root || plan()?.stale !== false || plan()?.refusal !== null
     || !plan()?.components?.length || (switching() && !plan()?.impact?.projects)
@@ -77,11 +81,14 @@ export function InstallationUpdate(props: {
       }>{message('installations.update.cached')}</ProductNotice></Show>
       <Show when={!offer().stale && !offer().refusal && !changed()}><p>{message('installations.update.same')}</p></Show>
       <Show when={offer().downgrade}><ProductNotice tone="warning">{message('installations.update.older')}</ProductNotice></Show>
-      <ProductTable variant="quiet" label={message('installations.update.changes')} rows={offer().components} columns={[
+      <ProductTable variant="quiet" label={message('installations.update.changes')} rows={offer().components.filter(installationComponent)} columns={[
         { label: message('installations.restore.software'), cell: (row) => message(`installations.update.${row.kind}`, { name: row.name }) },
         { label: message('installations.restore.now'), cell: (row) => identity(row.current) },
         { label: message('installations.update.after'), cell: (row) => identity(row.target) },
       ]} />
+      <For each={offer().components.filter((row) => row.kind === 'tools' && row.target)}>{(row) =>
+        <p class="dinkster-description">{message('installations.update.tools', { version: identity(row.target) })}</p>}
+      </For>
       <Show when={changed()}><p>{offer().downloadBytes == null ? message('installations.update.unknown')
         : message('installations.update.bytes', { size: formatByteSize(offer().downloadBytes!) })}</p></Show>
       <Show when={switching()}>

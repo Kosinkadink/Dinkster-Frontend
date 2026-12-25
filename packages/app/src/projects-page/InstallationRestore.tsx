@@ -1,8 +1,9 @@
 import { createEffect, createMemo, createSignal, onCleanup, onMount, Show } from 'solid-js'
 import ArchiveRestore from 'lucide-solid/icons/archive-restore'
+import Wrench from 'lucide-solid/icons/wrench'
 import X from 'lucide-solid/icons/x'
 import {
-  createPageLoad, ProductButton, ProductDialog, ProductPageLoad, ProductPanelMessage, ProductSelect, ProductTable, ProductTableNote,
+  createPageLoad, ProductButton, ProductDialog, ProductPageLoad, ProductPanelMessage, ProductPath, ProductSelect, ProductTable, ProductTableNote,
 } from '@dinkster/ui'
 import { activeLocale } from '@dinkster/core'
 import { RequestFailure, supervisorApi } from '@dinkster/client'
@@ -50,7 +51,7 @@ async function request<T>(send: () => Promise<T>, onRefusal?: (refused: PlanRefu
   }
 }
 
-type Operation = 'restore' | 'remove' | 'update' | 'check' | 'cleanup' | 'move' | 'development'
+type Operation = Exclude<SetupJob['operation'], 'setup' | undefined>
 
 function startJob(operation: Operation, planId: string): Promise<SetupJob> {
   switch (operation) {
@@ -58,10 +59,40 @@ function startJob(operation: Operation, planId: string): Promise<SetupJob> {
     case 'remove': return setup.startRemove(planId, log)
     case 'update': return setup.startUpdate(planId, log)
     case 'check': return setup.startCheck(planId, log)
+    case 'repair': return setup.startRepair(planId, log)
     case 'cleanup': return setup.startCleanup(planId, log)
     case 'move': return setup.startMove(planId, log)
     case 'development': return setup.startDevelopment(planId, log)
   }
+}
+
+export function InstallationRepair(props: {
+  root: string; name: string; jobs: ReturnType<typeof createInstallationJobs>; onDismiss: () => void
+}) {
+  const message = useAppMessage()
+  type Review = { plan: { id: string; root: string; version: string; approval: string }; activeJob: SetupJob | null }
+  const page = createPageLoad<Review>()
+  const read = async () => {
+    const review = await request(() => setup.planRepair<Review>(props.root, log))
+    if (review.plan.root !== props.root || !review.plan.id || !review.plan.version || !review.plan.approval || setupJobActive(review.activeJob)) {
+      throw new Error(message('installations.repair.unavailable'))
+    }
+    return review
+  }
+  void page.load(read)
+  const disabled = () => !page.value() || page.pending() || Boolean(page.error()) || props.jobs.blocked()
+  const repair = async () => {
+    if (disabled()) return
+    await props.jobs.start({ operation: 'repair', planId: page.value()!.plan.id })
+    props.onDismiss()
+  }
+  return <ProductDialog title={message('installations.repair.title', { name: props.name })} pending={props.jobs.changing()} onDismiss={props.onDismiss}
+    action={<ProductButton icon={Wrench} fill="solid" disabled={disabled()} onClick={() => { void repair() }}>{message('installations.repair.action')}</ProductButton>}>
+    <ProductPath value={props.root} />
+    <ProductPageLoad page={page} read={read} loadingLabel={message('setup.checking')}>
+      {(review) => <p>{message('installations.repair.detail', { version: review.plan.version })}</p>}
+    </ProductPageLoad>
+  </ProductDialog>
 }
 
 /** The page observes process-owned work independently of the selected detail or review. */
@@ -112,7 +143,7 @@ export function createInstallationJobs(onTerminal: (job: SetupJob) => void) {
     }
   })
   const blocked = () => changing() || unresolved() || page.pending() || Boolean(page.error()) || setupJobActive(page.value())
-  async function start(target: { readonly operation: 'restore' | 'remove' | 'update'; readonly planId: string } | {
+  async function start(target: { readonly operation: 'restore' | 'remove' | 'update' | 'repair'; readonly planId: string } | {
     readonly operation: 'check' | 'cleanup'; readonly root: string
   } | {
     readonly operation: 'move'; readonly root: string; readonly destination: string

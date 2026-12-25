@@ -5247,6 +5247,7 @@ it("shows one message at a time: a failed or empty check, then what a restore do
 
 it.each([
   ["update", "Update", "Updating", undefined, "Update completed"],
+  ["repair", "Repair", "Repairing", undefined, "Repair completed"],
   ["check", "Check", "Checking", "clean", "Check completed - no changes found"],
   ["check", "Check", "Checking", "drift", "Check completed - changes found"],
   [
@@ -5391,11 +5392,17 @@ it.each([
             sourceChannel: "stable", channel: "nightly", stale: false, refusal: null,
             components: [{kind: "editor", current: {version: "2"}, target: {version: "1"}, changed: true}],
             downgrade: true, impact: { projects: [{name: "Film", fallback: true}] },
-          } : {}) },
+          } : operation === "repair" ? { version: "2.3", approval: "reviewed" } : {}) },
           activeJob: null,
         }),
       );
       await vi.advanceTimersByTimeAsync(0);
+      if (operation === "repair") {
+        expect(posts).toBe(0);
+        expect(document.body.textContent).toContain("Rebuild version 2.3");
+        button("Repair")!.click();
+        await vi.advanceTimersByTimeAsync(0);
+      }
       if (operation === "update") {
         expect(posts).toBe(0);
         expect(document.body.textContent).toContain("Film (no local preference)");

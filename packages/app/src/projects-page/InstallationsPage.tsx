@@ -35,8 +35,8 @@ import { SetupForm, type SetupStatus } from '../SetupForm.js'
 import { pageLoadFailure } from '../request-failure.js'
 import type { EngineState, PageInstallation, ProjectsSource } from './ProjectsPage.js'
 import { InstallationSandbox } from './InstallationSandbox.js'
-import { createInstallationJobs, InstallationRestore } from './InstallationRestore.js'
-import { InstallationUpdate, type UpdateReview } from './InstallationUpdate.js'
+import { createInstallationJobs, InstallationRepair, InstallationRestore } from './InstallationRestore.js'
+import { installationComponent, InstallationUpdate, type UpdateReview } from './InstallationUpdate.js'
 import { InstallationMove } from './InstallationMove.js'
 import { InstallationDevelopment } from './InstallationDevelopment.js'
 import { InstallationRemove } from './InstallationRemove.js'
@@ -222,7 +222,7 @@ function SelectedInstallationFacts(props: { readonly root: string; readonly revi
         { label: message('installations.version'), reserveAction: true, value: <FactValue>{(facts) => facts.build?.version ?? message('installations.noSelectedBuild')}</FactValue>,
           action: <Show when={facts()?.build?.source === 'published' && !props.disabled && !page.pending() && !page.error()
             && !update.pending() && !update.error() && !update.value()?.plan.refusal && !setupJobActive(update.value()?.activeJob)
-            && update.value() && !update.value()!.plan.stale && update.value()!.plan.components?.some((row) => row.changed)}>
+            && update.value() && !update.value()!.plan.stale && update.value()!.plan.components?.some((row) => installationComponent(row) && row.changed)}>
             <ProductButton density="panel" icon={CircleArrowUp}
               onClick={() => props.onUpdate(update.value()!)}>{message('installations.update.to', { version: update.value()!.plan.version })}</ProductButton>
           </Show> },
@@ -266,6 +266,7 @@ export function InstallationsView(props: {
   const canSetupWsl = () => platform() === 'win32' && Boolean(bridge?.wslStatus && bridge.prepareWsl && bridge.wslProjectRoot && bridge.wslJob && bridge.cancelWslJob)
   const [narrowDetail, setNarrowDetail] = createSignal(false)
   const [updating, setUpdating] = createSignal<{ root: string; name: string; review?: UpdateReview }>()
+  const [repairing, setRepairing] = createSignal<{ root: string; name: string }>()
   const [restoring, setRestoring] = createSignal<{ root: string; name: string; entry: number; time: string }>()
   const [moving, setMoving] = createSignal<{ root: string; name: string }>()
   const [developing, setDeveloping] = createSignal<{ root: string; name: string }>()
@@ -331,7 +332,7 @@ export function InstallationsView(props: {
   }
   const stateLabel = (installation: PageInstallation) => message(`installations.state.${state(installation)}`)
   const canStop = (installation: PageInstallation) => state(installation) === 'starting' || state(installation) === 'ready'
-  const actionsAvailable = () => !updating() && !engineChanging() && !page.pending() && !page.error() && !jobs.blocked()
+  const actionsAvailable = () => !updating() && !repairing() && !engineChanging() && !page.pending() && !page.error() && !jobs.blocked()
   async function changeEngine(installation: PageInstallation, operation: 'stop' | 'restart') {
     if (!canStop(installation) || engineChanging() || page.pending() || page.error() || jobs.blocked()) return
     setEngineChanging(true)
@@ -421,6 +422,9 @@ export function InstallationsView(props: {
                       label: message(`installations.${operation}.action`),
                       onSelect: () => { void jobs.start({ operation, root }) },
                     })), {
+                      label: message('installations.repair.action'),
+                      onSelect: () => setRepairing({ root, name: installation().name }),
+                    }, {
                       label: message('installations.move.action'),
                       onSelect: () => setMoving({ root, name: installation().name }),
                     }, {
@@ -451,6 +455,7 @@ export function InstallationsView(props: {
         </Show>
       </ProductPageLoad>
       <Show when={updating()} keyed>{(target) => <InstallationUpdate {...target} jobs={jobs} onDismiss={() => setUpdating(undefined)} />}</Show>
+      <Show when={repairing()} keyed>{(target) => <InstallationRepair {...target} jobs={jobs} onDismiss={() => setRepairing(undefined)} />}</Show>
       <Show when={restoring()} keyed>{(target) => <InstallationRestore root={target.root} name={target.name} entry={target.entry} time={target.time} jobs={jobs}
         onDismiss={() => setRestoring(undefined)} />}</Show>
       <Show when={moving()} keyed>{(target) => <InstallationMove root={target.root} name={target.name} jobs={jobs}
