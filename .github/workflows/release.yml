@@ -1,8 +1,6 @@
 name: Versioned frontend release
 
 on:
-  push:
-    tags: ["v*.*.*"]
   pull_request:
     paths:
       - .github/workflows/release.yml
@@ -14,7 +12,6 @@ on:
       - packages/app/src/workflow-cli.ts
       - packages/app/src/saved-workflow.ts
       - scripts/test_build_release.py
-      - scripts/test-release-provenance.mjs
       - frontend-release.json
       - packages/site/**
       - packages/ui/**
@@ -49,7 +46,7 @@ jobs:
       - name: Build and exercise the installed workflow runtime without Node on PATH
         shell: bash
         run: |
-          python scripts/build_workflow.py ${{ github.event_name == 'push' && !startsWith(github.ref, 'refs/tags/v') && '--dev' || '' }}
+          python scripts/build_workflow.py
           python -m pip install --no-index dist/*.whl
           python - <<'PY'
           import json, os, subprocess
@@ -80,9 +77,6 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - name: Require declaration preview source on the feature branch
-        if: startsWith(github.ref, 'refs/tags/node-declaration-preview-')
-        run: git merge-base --is-ancestor HEAD origin/feature/node-declaration
       - uses: pnpm/action-setup@v5
         with:
           version: 11.28.8
@@ -95,19 +89,12 @@ jobs:
         with:
           python-version: "3.12"
       - run: pnpm install --frozen-lockfile
-      - run: node --test scripts/test-release-provenance.mjs
       - run: python -m unittest scripts/test_build_release.py
       - run: pnpm --filter @dinkster/app build
       - run: pnpm --filter @dinkster/site build
       - name: Build the versioned wheel and release manifest
-        env:
-          RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '' }}
-          DEV_RELEASE: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/node-declaration-preview-')) }}
         run: |
-          args=()
-          if [ -n "$RELEASE_TAG" ]; then args+=(--tag "$RELEASE_TAG"); fi
-          if [ "$DEV_RELEASE" = true ]; then args+=(--dev); fi
-          python scripts/build_release.py "${args[@]}"
+          python scripts/build_release.py
           (cd dist && sha256sum -c SHA256SUMS)
           python -m pip install --no-deps dist/*.whl
           python - <<'PY'
@@ -130,134 +117,3 @@ jobs:
           name: frontend-release
           path: dist/
           if-no-files-found: error
-
-  prepare-release:
-    needs: [build, companion]
-    if: github.repository == 'Kosinkadink/Dinkster-Frontend' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v7
-        with:
-          name: frontend-release
-          path: dist
-      - run: (cd dist && sha256sum -c SHA256SUMS)
-      - uses: actions/download-artifact@v7
-        with:
-          pattern: workflow-*
-          merge-multiple: true
-          path: dist
-      - name: Select matching wheels for each publisher
-        run: |
-          version=$(jq -r .version dist/frontend-manifest.json)
-          mkdir frontend workflow
-          cp "dist/dinkster_frontend-$version-py3-none-any.whl" frontend/
-          for platform in manylinux_2_28_x86_64 win_amd64 macosx_13_0_arm64; do
-            cp "dist/dinkster_workflow-$version-py3-none-$platform.whl" workflow/
-          done
-      - uses: actions/upload-artifact@v6
-        with:
-          name: pypi-dinkster-workflow
-          path: workflow/
-          if-no-files-found: error
-      - uses: actions/upload-artifact@v6
-        with:
-          name: pypi-dinkster-frontend
-          path: frontend/
-          if-no-files-found: error
-      - name: Record development version and exact source in an annotated tag
-        if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/node-declaration-preview-')
-        uses: actions/github-script@v8
-        with:
-          script: |
-            const fs = require('fs');
-            const manifest = JSON.parse(fs.readFileSync('dist/frontend-manifest.json', 'utf8'));
-            if (manifest.commit !== context.sha) throw new Error('Release commit mismatch');
-            const prefix = context.ref === 'refs/heads/main' ? 'main' : 'node-declaration';
-            const tag = `${prefix}-${manifest.version}`;
-            let object;
-            try {
-              object = (await github.rest.git.getRef({ ...context.repo, ref: `tags/${tag}` })).data.object;
-            } catch (error) {
-              if (error.status !== 404) throw error;
-              const annotation = await github.rest.git.createTag({
-                ...context.repo, tag, type: 'commit', object: context.sha,
-                message: JSON.stringify({ version: manifest.version, sourceCommit: context.sha, sha256: manifest.sha256 }),
-              });
-              try {
-                await github.rest.git.createRef({ ...context.repo, ref: `refs/tags/${tag}`, sha: annotation.data.sha });
-              } catch (error) {
-                if (error.status !== 422) throw error;
-                core.warning(`createRef returned 422: ${JSON.stringify(error.response?.data)}`);
-              }
-              for (let attempt = 0; attempt < 4; attempt++) {
-                try {
-                  object = (await github.rest.git.getRef({ ...context.repo, ref: `tags/${tag}` })).data.object;
-                  break;
-                } catch (error) {
-                  if (error.status !== 404 || attempt === 3) throw error;
-                  await new Promise(resolve => setTimeout(resolve, 1000));
-                }
-              }
-            }
-            if (object.type !== 'tag') throw new Error('Release tag must be annotated');
-            const annotation = (await github.rest.git.getTag({ ...context.repo, tag_sha: object.sha })).data;
-            const provenance = JSON.parse(annotation.message);
-            if (annotation.tag !== tag || provenance.version !== manifest.version ||
-                provenance.sourceCommit !== context.sha || provenance.sha256 !== manifest.sha256) {
-              throw new Error('Release tag annotation differs from the wheel provenance');
-            }
-            object = annotation.object;
-            if (object.type !== 'commit' || object.sha !== context.sha) {
-              throw new Error('Release tag targets a different source commit');
-            }
-
-  publish-workflow:
-    needs: prepare-release
-    runs-on: ubuntu-latest
-    environment: pypi-dinkster-workflow
-    permissions:
-      id-token: write
-    steps:
-      - uses: actions/download-artifact@v7
-        with:
-          name: pypi-dinkster-workflow
-          path: dist
-      - uses: pypa/gh-action-pypi-publish@release/v1
-
-  publish-frontend:
-    needs: publish-workflow
-    runs-on: ubuntu-latest
-    environment: pypi-dinkster-frontend
-    permissions:
-      id-token: write
-    steps:
-      - uses: actions/download-artifact@v7
-        with:
-          name: pypi-dinkster-frontend
-          path: dist
-      - uses: pypa/gh-action-pypi-publish@release/v1
-
-  github-release:
-    needs: publish-frontend
-    if: startsWith(github.ref, 'refs/tags/v')
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v7
-        with:
-          name: frontend-release
-          path: dist
-      - uses: actions/download-artifact@v7
-        with:
-          name: pypi-dinkster-workflow
-          path: dist
-      - run: (cd dist && sha256sum dinkster_workflow-*.whl >> SHA256SUMS)
-      - name: Publish the same files as a permanent GitHub release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          RELEASE_TAG: ${{ github.ref_name }}
-        run: gh release create "$RELEASE_TAG" dist/* --verify-tag --title "Frontend $RELEASE_TAG" --notes "Dinkster editor and native workflow compiler $RELEASE_TAG. See SHA256SUMS for artifact checksums."

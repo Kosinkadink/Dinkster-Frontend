@@ -1,4 +1,4 @@
-name: Attest development editor and compiler
+name: Build development editor and compiler
 on:
   push:
     branches: [main]
@@ -41,18 +41,3 @@ jobs:
           name: editor
           path: dist/*.whl
           if-no-files-found: error
-  attest:
-    needs: build
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      id-token: write
-      attestations: write
-    steps:
-      - uses: actions/download-artifact@v7
-        with:
-          name: editor
-          path: dist
-      - uses: actions/attest-build-provenance@v3
-        with:
-          subject-path: dist/*.whl
