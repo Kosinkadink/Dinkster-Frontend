@@ -10,6 +10,7 @@ import { AppState, isFrozenTab } from './app-state.js'
 import { createAppState, currentProjectPerson, restoreProjectEditor } from './project-editor.js'
 import { createBootIndicatorElement, startBootIndicator } from './boot-indicator.js'
 import { desktopBridge } from './desktop-bridge.js'
+import { listenForUpdateRestart } from './update-restart.js'
 import { bindLocale } from './locale.js'
 import { AppProductStringsProvider } from './product-strings.js'
 import { sharedShellSession } from './shell-session.js'
@@ -32,6 +33,7 @@ initializeProjectScope(projectIdFromSearch(globalThis.location?.search ?? ''))
 // waiting on after 3s, and is removed the
 // moment the real app renders. See docs/shell.md "Boot indicator".
 const root = document.getElementById('root')!
+const editors = new Set<AppState>()
 // The page starts on the frame colour (index.html); the first drawn content fades in.
 const revealRoot = (): void => {
   requestAnimationFrame(() => root.classList.add('root-shown'))
@@ -101,6 +103,7 @@ async function bootstrap(): Promise<void> {
     ? { context: await desktop.windowContext(), layout: await desktop.windowLayout() }
     : undefined
   const home = await homeRead
+  if (desktop) listenForUpdateRestart(desktop, editors)
   if (home !== undefined && projectsPage !== undefined) {
     const [initialProject, frontends] = home.libraryPause !== undefined
       ? [undefined, undefined]
@@ -251,9 +254,11 @@ async function startEditor(
     {...(desktopWindow ? { desktopWindow } : {})}
     {...(shell ? { shell } : {})}
   />, host)
+  editors.add(app)
   const dispose = (): void => {
     if (disposed) return
     disposed = true
+    editors.delete(app)
     disposeRender()
     disposeLocale()
   }

@@ -1051,6 +1051,7 @@ export class AppState {
     }
   };
   disposed = false;
+  updatePending = false;
   private readonly admittedWorkflowCandidates = new WeakSet<WorkflowDocument>();
   private readonly unsubscribePackLocale: () => void;
   private readonly unsubscribeAppView: () => void;
@@ -14378,7 +14379,7 @@ export class AppState {
     requiredRootNodes: readonly string[] = [],
     allHere = false,
   ): Promise<void> {
-    if (this.disposed || isFrozenTab(tab)) return; // read-only views never queue
+    if (this.disposed || this.updatePending || isFrozenTab(tab)) return;
     this.queueRefusal.set(undefined);
     const recovery =
       this.backendForTab(tab).id === "local"
@@ -14579,6 +14580,7 @@ export class AppState {
       // once the current document has entered the unsupported combination.
       if (this.wire15ModeChangeBlocksSubmission(tab, scope, compiledDocument))
         return;
+      if (this.updatePending) return;
       lease.markPosted();
       const submitted = await backend.connection.submit(result.artifact, {
         ...(sourceDocument === undefined
