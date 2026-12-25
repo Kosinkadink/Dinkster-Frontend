@@ -204,10 +204,18 @@ describe('input preview recovery', () => {
     } finally { l.dispose() }
   })
 
+  function stubPngCanvas() {
+    vi.stubGlobal('OffscreenCanvas', class {
+      getContext() { return { drawImage() {} } }
+      async convertToBlob() { return new Blob([], { type: 'image/png' }) }
+    })
+  }
+
   it.each([
     ['network', false], ['server', false], ['network', true], ['server', true],
   ])('retries a temporary %s failure on the next availability event (edited: %s)', async (failure, edited) => {
     let reads = 0
+    if (edited) stubPngCanvas()
     if (edited) vi.stubGlobal('createImageBitmap', async () => ({ width: 8, height: 6, close() {} }))
     const l = createPreviewLoader({
       assetUrlForExecution: () => '', assetUrlForInput: () => 'http://backend/temporary', onDecoded: () => {},
@@ -242,6 +250,7 @@ describe('input preview recovery', () => {
 
   it('does not cache an edited preview failure while picture facts are unanswered', async () => {
     let facts: { width: number; height: number } | undefined
+    stubPngCanvas()
     vi.stubGlobal('createImageBitmap', async () => ({ width: 8, height: 6, close() {} }))
     const l = createPreviewLoader({
       assetUrlForExecution: () => '', assetUrlForInput: () => 'http://backend/edited', onDecoded: () => {},

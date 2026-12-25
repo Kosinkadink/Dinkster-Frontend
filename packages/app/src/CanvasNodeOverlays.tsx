@@ -12,7 +12,8 @@ import X from "lucide-solid/icons/x"
 import type { Tab } from "./app-state.js"
 import type { NodePreviewStrip } from "./node-previews.js"
 import { ResultStrip } from './ExecutedImageViewer.js'
-import { createPreviewMenu, menuKey, type PictureMenu, type ShowAsset } from './PreviewMenu.js'
+import { createPreviewMenu, menuKey, PlayerMenu, type PictureMenu, type ShowAsset } from './PreviewMenu.js'
+import { MediaInfo } from './MediaInfo.js'
 import { copyTextOf, regionMaskPicture } from "./value-preview.js"
 import { ProductSlider } from "@dinkster/ui"
 import { appDiagnostic, useAppMessage } from "./locale.js"
@@ -87,8 +88,8 @@ export function NodeMediaOverlay(props: {
   readonly autoplay?: boolean;
   /**
    * The open preview's "Preview" heading row sits just above `rect`. It shows
-   * the video's size and frame rate or the sound's length, and Download while
-   * the pointer is over the preview or Download has keyboard focus.
+   * the video's size and frame rate or the sound's length. Hover or keyboard
+   * focus reveals the actions.
    */
   readonly heading?:
     | {
@@ -100,6 +101,7 @@ export function NodeMediaOverlay(props: {
   readonly pointer?: { readonly x: number; readonly y: number } | undefined;
   /** Opens the video or sound in the viewer, from Open in the heading. */
   readonly onOpen?: ((index: number) => void) | undefined;
+  readonly onTab?: ((index: number) => void) | undefined;
   /** A list of videos shows a strip of them to choose from, as the Preview node shows a list. */
   readonly strip?: boolean;
 }) {
@@ -126,6 +128,17 @@ export function NodeMediaOverlay(props: {
   const [actionFocused, setActionFocused] = createSolidSignal(false);
   const download = () =>
     props.media.kind === "video" ? videoDownload() : props.media.download;
+  const [inspection, setInspection] = createSolidSignal<ReturnType<typeof videoInspectionOf>>()
+  const file = () => download()?.file ?? props.media.file
+  const videoName = () => {
+    const count = inspection()?.count ?? 1
+    const title = message('media.video')
+    return file()?.name || (count > 1 ? message('media.position', { title, index: videoIndex() + 1, count }) : title)
+  }
+  const menu = createPreviewMenu(props.showAsset, () => {
+    const index = videoIndex()
+    return { open: props.onOpen && (() => props.onOpen!(index)), tab: props.onTab && (() => props.onTab!(index)) }
+  })
   const facts = (): string | undefined => {
     if (props.media.kind === "audio")
       return length() > 0 || props.media.audio?.meta["duration"] === 0
@@ -213,6 +226,8 @@ export function NodeMediaOverlay(props: {
       use:productGeometry={style()}
       onWheel={forwardWheel}
     >
+      {menu.menu()}
+      <PlayerMenu.Provider value={menu}>
       <NodeMediaWorld rect={area()} scale={props.scale}>
         <Show when={props.heading}>
           {(heading) => (
@@ -257,6 +272,12 @@ export function NodeMediaOverlay(props: {
                   </span>
                 )}
               </Show>
+              <Show when={props.media.kind === 'audio'} fallback={<>
+                <MediaInfo name={videoName()} mediaType={file()?.mediaType ?? download()?.mediaType ?? props.media.mime ?? 'video/'}
+                  size={file()?.size} path={file()?.virtualPath} source={props.media.sourceSize}
+                  dimensions={inspection()} duration={inspection()?.duration} fps={inspection()?.fps} digest={download()?.digest} />
+                <menu.More />
+              </>}>
               <Show when={download()}>
                 {(target) => (
                   <PreviewDownload
@@ -274,19 +295,12 @@ export function NodeMediaOverlay(props: {
                     size="compact"
                     type="button"
                     class="node-output-open"
-                    data-tooltip-label={message(
-                      props.media.kind === "video"
-                        ? "mediaPlayer.openVideo"
-                        : "mediaPlayer.openSound",
-                    )}
-                    aria-label={message(
-                      props.media.kind === "video"
-                        ? "mediaPlayer.openVideo"
-                        : "mediaPlayer.openSound",
-                    )}
+                    data-tooltip-label={message("mediaPlayer.openSound")}
+                    aria-label={message("mediaPlayer.openSound")}
                     onClick={() => open()(videoIndex())}
                   />
                 )}
+              </Show>
               </Show>
             </div>
           )}
@@ -314,6 +328,7 @@ export function NodeMediaOverlay(props: {
               onPreferences={props.onVideoPreferences}
               autoplay={props.autoplay}
               onFacts={setVideoFacts}
+              onInspectionChange={setInspection}
               onDownload={setVideoDownload}
               strip={props.strip}
               onIndexChange={setVideoIndex}
@@ -322,6 +337,7 @@ export function NodeMediaOverlay(props: {
           </Show>
         </div>
       </NodeMediaWorld>
+      </PlayerMenu.Provider>
     </div>
   );
 }
@@ -1010,6 +1026,7 @@ export function NodeOutputPager(props: {
   readonly onPrevious: () => void;
   readonly onNext: () => void;
   readonly onOpen?: () => void;
+  readonly onTab?: () => void;
   readonly onActiveChange?: (active: boolean) => void;
 }) {
   const message = useAppMessage();
@@ -1055,13 +1072,15 @@ export function NodeOutputPager(props: {
   const [playing, setPlaying] = createSolidSignal(false);
   const [speed, setSpeed] = createSolidSignal(12);
   const frameRate = createMemo(() => props.count > 1 ? props.play?.frameRate ?? (props.strip ? speed() : undefined) : undefined);
-  const context = createPreviewMenu(props.showAsset);
+  const selection = () => ({ open: props.onOpen, tab: props.onTab, download: props.picture?.download ?? props.download,
+    rate: frameRate(), change: props.play ? props.play.onFrameRate : setSpeed })
+  const context = createPreviewMenu(props.showAsset, selection);
+  createEffect(on(() => props.picture?.src, context.reset))
   const open: PictureMenu = (x, y, picture) => {
     if (!picture.image || !picture.width || !picture.height || !picture.download || !picture.src) return;
     setPlaying(false);
     context.open({ x, y, focus: root.contains(document.activeElement) ? document.activeElement as HTMLElement : root,
-      src: picture.src, download: picture.download, pixels: picture.image, width: picture.width, height: picture.height,
-      rate: frameRate(), change: props.play ? props.play.onFrameRate : setSpeed });
+      ...selection(), download: picture.download });
   };
   if (props.registerMenu) onCleanup(props.registerMenu(open));
   createEffect(() => {
@@ -1202,9 +1221,9 @@ export function NodeOutputPager(props: {
               setActionFocused(
                 !target.matches(":focus-visible")
                   ? undefined
-                  : target.matches(".node-output-heading-download")
+                  : target.matches("[aria-haspopup='dialog']")
                     ? "download"
-                    : target.matches(".node-output-open")
+                    : target.matches("[aria-haspopup='menu']")
                       ? "open"
                       : undefined,
               );
@@ -1216,30 +1235,11 @@ export function NodeOutputPager(props: {
                 <span class="node-output-heading-state">{state()}</span>
               )}
             </Show>
-            <Show when={props.download}>
-              {(download) => (
-                <PreviewDownload
-                  class="node-output-heading-download"
-                  download={download()}
-                  label={message("appView.images.download")}
-                  icon={Download}
-                />
-              )}
-            </Show>
-            <Show when={props.onOpen !== undefined}>
-              <ProductButton
-                icon={Images}
-                size="compact"
-                type="button"
-                class="node-output-open"
-                data-tooltip-label={message("appView.images.openImage")}
-                aria-label={
-                  props.count > 1
-                    ? message("preview.openImageAt", { index: props.index + 1, count: props.count, title: props.title })
-                    : message("preview.openImageFor", { title: props.title })
-                }
-                onClick={() => props.onOpen?.()}
-              />
+            <Show when={props.onOpen || props.download || props.picture?.download}>
+              <MediaInfo name={props.picture?.file?.name || selection().download?.name || message('media.image')} mediaType={props.picture?.file?.mediaType ?? props.picture?.mime ?? 'image/png'}
+                size={props.picture?.file?.size} source={props.picture?.sourceSize}
+                dimensions={props.picture} digest={selection().download?.digest} path={props.picture?.file?.virtualPath ?? savedPaths()[props.index]} />
+              <context.More />
             </Show>
             <Show when={frameRate()}>
               {(rate) => (

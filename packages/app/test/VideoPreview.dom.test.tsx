@@ -810,10 +810,10 @@ it('selects the first frame with Home when playback is already at zero', async (
 })
 
 it.each([
-  ['exact', 24, 24, 'Frame 13 / 24', '1280 x 720, 24 fps'],
-  ['header', 24, 23.976, 'Frame 13 / 24', '1280 x 720, 23.976 fps'],
-  ['estimated', 1, 24, 'Frame 13 / \u22481', '1280 x 720, 24 fps'],
-  [undefined, 24, 24, 'Frame 13 / \u224824', '1280 x 720, 24 fps'],
+  ['exact', 24, 24, 'Frame 13 / 24', '1280\u00d7720, 24 fps'],
+  ['header', 24, 23.976, 'Frame 13 / 24', '1280\u00d7720, 23.976 fps'],
+  ['estimated', 1, 24, 'Frame 13 / \u22481', '1280\u00d7720, 24 fps'],
+  [undefined, 24, 24, 'Frame 13 / \u224824', '1280\u00d7720, 24 fps'],
 ] as const)('reads the time, then the frame while stepping, for %s counts', async (frameCountKind, frameCount, fps, frameText, factsText) => {
   vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:frame')
   vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
@@ -1051,7 +1051,7 @@ it('preserves pending and displayed indexed frames across equivalent media and a
   expect(root.querySelector('.video-preview-frame')).toBeNull()
 })
 
-it.each(['video', 'frame'] as const)('downloads the displayed %s through Desktop rather than a browser anchor', async (kind) => {
+it.each(['video', 'frame'] as const)('downloads the whole file while showing a %s through Desktop rather than a browser anchor', async (kind) => {
   vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:indexed-frame')
   vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
   const fetchBytes = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(new Uint8Array([0, 255, 13, 128])))
@@ -1068,7 +1068,7 @@ it.each(['video', 'frame'] as const)('downloads the displayed %s through Desktop
   document.body.append(root)
   const media: VideoNodePreview = { kind: 'video', src: 'blob:video', mime: 'video/mp4', videoInspection: inspection,
     download: { src: 'blob:original', name: 'original.mp4' } }
-  // The heading's Download saves what the player says is shown.
+  // Stepping changes the selected frame, never the whole-file download.
   const [download, setDownload] = createSignal<NonNullable<VideoNodePreview['download']>>()
   const dispose = render(() => <>
     <VideoPreview media={media} preferences={{ autoplay: false, muted: true, loop: true }} onDownload={setDownload} />
@@ -1081,12 +1081,12 @@ it.each(['video', 'frame'] as const)('downloads the displayed %s through Desktop
       await vi.waitFor(() => expect(root.querySelector('.video-preview-frame')).not.toBeNull())
     }
     const link = root.querySelector<HTMLAnchorElement>('[data-testid="heading-download"]')!
-    expect(link.href).toBe(kind === 'frame' ? 'blob:indexed-frame' : 'blob:video')
+    expect(link.href).toBe('blob:original')
     expect(link.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))).toBe(false)
     await vi.waitFor(() => expect(saveFile).toHaveBeenCalledOnce())
     expect(Array.from(saveFile.mock.calls[0]![0])).toEqual([0, 255, 13, 128])
-    expect(saveFile.mock.calls[0]![1]).toBe(kind === 'frame' ? 'preview.png' : 'preview.mp4')
-    expect(fetchBytes.mock.calls[0]![0]).toBe(kind === 'frame' ? 'blob:indexed-frame' : 'blob:video')
+    expect(saveFile.mock.calls[0]![1]).toBe('original.mp4')
+    expect(fetchBytes.mock.calls[0]![0]).toBe('blob:original')
     expect(browserDownload).not.toHaveBeenCalled()
     expect(root.querySelector('[role="alert"]')).toBeNull()
   } finally {

@@ -430,7 +430,7 @@ describe('Assets dock body', () => {
     const dispose = render(() => <AssetsBody connection={connection} backendId="native" />, root)
     const facts = (selector: string) => [...root.querySelectorAll(selector)].map((node) => node.textContent)
     try {
-      await vi.waitFor(() => expect(facts('.asset-card-fact')).toEqual(['1024 x 256', '320 x 800', '1920 x 1080']))
+      await vi.waitFor(() => expect(facts('.asset-card-fact')).toEqual(['1024\u00d7256', '320\u00d7800', '1920\u00d71080']))
       expect(facts('.asset-picture-length')).toEqual(['1:12'])
       const duration = root.querySelector('.asset-card .dinkster-visually-hidden')!
       expect(duration.textContent).toBe('1:12')
@@ -438,12 +438,12 @@ describe('Assets dock body', () => {
       expect(root.querySelectorAll('.asset-card img')).toHaveLength(3)
       expect(root.querySelector('[data-testid="asset-selection-summary"]')).toBeNull()
       root.querySelector<HTMLInputElement>('input[type="radio"][value="list"]')!.click()
-      await vi.waitFor(() => expect(facts('.asset-row-facts')).toEqual(['1024 x 256', '320 x 800', '1920 x 1080, 1:12']))
+      await vi.waitFor(() => expect(facts('.asset-row-facts')).toEqual(['1024\u00d7256', '320\u00d7800', '1920\u00d71080, 1:12']))
       const times = [...root.querySelectorAll<HTMLTimeElement>('.asset-row time')].map((node) => node.dateTime)
       expect(times).toEqual(['2023-11-14T22:13:20.000Z', '1970-01-01T00:00:00.000Z'])
       root.querySelector('.asset-row img')!.dispatchEvent(new Event('error'))
       await vi.waitFor(() => expect(root.querySelectorAll('.asset-row img')).toHaveLength(2))
-      expect(facts('.asset-row-facts')).toEqual(['1024 x 256', '320 x 800', '1920 x 1080, 1:12'])
+      expect(facts('.asset-row-facts')).toEqual(['1024\u00d7256', '320\u00d7800', '1920\u00d71080, 1:12'])
     } finally { dispose() }
   })
 
@@ -602,7 +602,7 @@ describe('Assets dock body', () => {
           const image = root.querySelector<HTMLImageElement>('.asset-preview')!
           Object.defineProperties(image, { naturalWidth: { value: 640 }, naturalHeight: { value: 480 } })
           image.dispatchEvent(new Event('load'))
-          expect(root.querySelector('[data-testid="asset-preview-caption"]')?.textContent).toBe('640 x 480')
+          expect(root.querySelector('[data-testid="asset-preview-caption"]')?.textContent).toBe('640\u00d7480')
           openInfo(root)
           const details = root.querySelector('[data-testid="asset-rail-details"]')!
           expect(details.textContent).toContain('PNG image')
@@ -907,8 +907,8 @@ describe('Shared asset selection', () => {
       expect(root.querySelector('[data-testid="asset-rail-details"]')?.textContent).toContain('output-job')
       expect(root.textContent).not.toContain('Copy path')
       const terms = [...root.querySelectorAll('.asset-rail-details dt')].map((term) => term.textContent)
-      expect(terms.indexOf('File location')).toBe(terms.indexOf('Virtual path') + 1)
-      expect(terms.indexOf('Checksum')).toBe(terms.indexOf('File location') + 1)
+      expect(terms.indexOf('Checksum')).toBe(terms.indexOf('Virtual path') + 1)
+      expect(terms.indexOf('File location')).toBe(terms.indexOf('Checksum') + 1)
       root.querySelector<HTMLButtonElement>('.asset-file-location-path .dinkster-path-field > button')!.click()
       root.querySelector<HTMLButtonElement>('[data-path] button')!.click()
       await vi.waitFor(() => expect(copy).toHaveBeenCalledWith('/server/output/kept.bin'))

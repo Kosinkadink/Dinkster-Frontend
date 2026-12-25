@@ -240,6 +240,7 @@ import {
 import { NodeInstallPrompt } from "./NodeInstallPrompt.js";
 import { ProjectNeedsPrompt } from "./ProjectNeedsPrompt.js";
 import { HostUiProviderHost } from "./host-ui.js";
+import { MediaLibrary } from './PreviewMenu.js'
 import {
   activePanelIndicator,
   ActivityBarButton,
@@ -4503,6 +4504,7 @@ export function App(props: {
 
   return (
     <AppProductStringsProvider>
+      <MediaLibrary.Provider value={{ backend: activeBackend, showAsset }}>
       <ProductSpellcheckProvider enabled={textSpellcheck()}>
         <Show
           when={nativePanelDescriptor()}
@@ -5253,6 +5255,7 @@ export function App(props: {
           </For>
         </Show>
       </ProductSpellcheckProvider>
+      </MediaLibrary.Provider>
     </AppProductStringsProvider>
   );
 }

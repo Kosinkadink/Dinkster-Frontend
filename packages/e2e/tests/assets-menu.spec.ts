@@ -267,7 +267,7 @@ test('global Assets browse surface is aggregated, persistent, and read-only', as
   await page.getByRole('option', { name: /amber\.png/ }).click()
   await expect(selection.getByRole('heading', { name: 'amber.png' })).toBeVisible()
   await expect(selection.getByRole('img', { name: 'Preview of amber.png' })).toBeVisible()
-  await expect(selection.getByTestId('asset-preview-caption')).toHaveText('64 x 64')
+  await expect(selection.getByTestId('asset-preview-caption')).toHaveText('64\u00d764')
   await page.waitForTimeout(400)
   await expect(selection.locator('pre')).toHaveCount(0)
   await selection.getByRole('button', { name: 'Info', exact: true }).focus()

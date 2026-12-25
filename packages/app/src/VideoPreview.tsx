@@ -1,4 +1,5 @@
-import { For, Show, createEffect, createMemo, createSignal, on, onCleanup } from 'solid-js'
+import { formatMediaDimensions } from './media-dimensions.js'
+import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, useContext } from 'solid-js'
 import { containRect, type NodePreview } from '@dinkster/canvas'
 import { fetchMediaBlob } from '@dinkster/client'
 import { CanvasItemStrip, formatMediaClock, formatMediaTimestamp, ProductFieldError, ProductIconButton, ProductImage, ProductNotice } from '@dinkster/ui'
@@ -9,7 +10,7 @@ import Play from 'lucide-solid/icons/play'
 import { ProductIcon, ProductSlider } from '@dinkster/ui'
 import { VideoControls } from './VideoControls.js'
 import { createFrameSteps } from './frame-steps.js'
-import { createPreviewMenu, menuKey, type ShowAsset } from './PreviewMenu.js'
+import { createPreviewMenu, menuKey, PlayerMenu, type ShowAsset } from './PreviewMenu.js'
 import { useAppMessage } from './locale.js'
 import { createVideoTransport, DEFAULT_VIDEO_PREFERENCES, videoInspectionOf, watchVideoDisplay, type VideoInspection, type VideoNodePreview, type VideoPlaybackState, type VideoPreferences, type VideoTransportPicture, type VideoTransportSource } from './video-preview.js'
 import type { MediaAudioPreferences } from './media-audio-preferences.js'
@@ -708,19 +709,13 @@ export function VideoPreview(props: {
     const known = inspection()
     const size = !canPlay() ? undefined : known?.width !== undefined && known.height !== undefined ? known : rendered()
     props.onFacts?.([
-      size === undefined || !(size.width! > 0) || !(size.height! > 0) ? undefined : `${size.width} x ${size.height}`,
+      size === undefined || !(size.width! > 0) || !(size.height! > 0) ? undefined : formatMediaDimensions(size.width!, size.height!),
       known?.fps === undefined ? undefined : message('videoPreview.fps', { rate: Number(known.fps.toFixed(3)) }),
     ].filter((part) => part !== undefined).join(', ') || undefined)
   })
   createEffect(() => {
     const known = inspection()
-    const original = !unavailable() ? undefined : known?.download !== undefined ? known.download(known.index)
-      : props.media.download?.previewOnly === true ? undefined : props.media.download
-    const savedOriginal = (props.media as VideoNodePreview).videoSource !== undefined && !inspecting()
-      ? props.media.download : undefined
-    props.onDownload?.(savedOriginal ?? original ?? (props.media.download && src() && !decodeFailed()
-      ? { src: frame() ?? src()!, name: `preview.${frame() || !canPlay() ? 'png' : mime() === 'video/webm' ? 'webm' : 'mp4'}`, previewOnly: true }
-      : undefined))
+    props.onDownload?.(known?.download ? known.download(known.index) : props.media.download)
   })
   const showThumbs = async (): Promise<void> => {
     setHovering(true)
@@ -813,7 +808,9 @@ export function VideoPreview(props: {
     selectedDispose?.()
     queueMicrotask(() => props.onActiveChange?.(false))
   })
-  const context = createPreviewMenu(props.showAsset)
+  const host = useContext(PlayerMenu)
+  const context = host ?? createPreviewMenu(props.showAsset)
+  createEffect(on([() => props.media.src, () => inspection()?.index], context.reset))
   const [touch, setTouch] = createSignal(globalThis.matchMedia?.('(hover: none)').matches === true)
   const [captured, setCaptured] = createSignal(false)
   const [idle, setIdle] = createSignal(false)
@@ -836,32 +833,45 @@ export function VideoPreview(props: {
     }
   }
   onCleanup(() => clearTimeout(hideTimer))
-  const showMenu = (root: HTMLElement, event: MouseEvent | KeyboardEvent) => {
+  const snapshot = () => {
     const player = video
-    const url = onDemand() || smaller ? props.media.src : src()
-    const frameImage = root.querySelector<HTMLImageElement>('.video-preview-frame img')
-    const poster = root.querySelector<HTMLCanvasElement>('.video-preview-picture canvas')
-    const pixels = frameImage ?? poster ?? player
-    if (!props.nodeMenu || !url || !pixels) return
+    const known = inspection()
+    const still = frame() && frameImage?.complete ? frameImage : undefined
+    const canvas = local.picture() ? pictureArea?.querySelector('canvas') : undefined
+    const pixels = still ?? canvas ?? (player && player.readyState >= 2 && !player.seeking ? player : undefined)
+    const width = still?.naturalWidth ?? canvas?.width ?? player?.videoWidth ?? 0
+    const height = still?.naturalHeight ?? canvas?.height ?? player?.videoHeight ?? 0
+    const time = still || canvas ? position() : presentedTime ?? player?.currentTime ?? 0
+    const index = still ? indexedFrame() : undefined
+    const reduced = width < (known?.width ?? width) || height < (known?.height ?? height)
+    rememberPlayback()
+    return { video: true, download: known?.download ? known.download(known.index) : props.media.download,
+      ...(pixels && width && height && !framePending() && (!frame() || still) && { frame: { pixels, width, height, time, index,
+        preview: boundedPreview() || reduced,
+        ...(reduced && known?.canSelectFrame && !canvas && !edited() && (still || presentedTime !== undefined) && {
+          original: async (signal: AbortSignal) => {
+            const result = await known.request('frame', { frame: index ?? `${time}s`, signal }, true)
+            if (!result.available || result.mime !== 'image/png' || result.frameTime !== time ||
+                (index !== undefined && result.frameIndex !== index)) return
+            return new Blob([result.bytes], { type: result.mime })
+          },
+        }),
+      } }),
+      rate: player?.playbackRate ?? playbackRate, change: (rate: number) => { playbackRate = rate; local.setRate(rate); if (video) video.playbackRate = rate } }
+  }
+  context.bind(snapshot)
+  const showMenu = (root: HTMLElement, event: MouseEvent | KeyboardEvent) => {
+    if (!host && !props.nodeMenu && !props.appView) return
+    const pixels = pictureArea
+    if (!pixels) return
     const bounds = pixels.getBoundingClientRect()
     const x = event instanceof MouseEvent ? event.clientX : bounds.left + bounds.width / 2
     const y = event instanceof MouseEvent ? event.clientY : bounds.top + bounds.height / 2
-    const width = frameImage?.naturalWidth ?? poster?.width ?? player?.videoWidth ?? 0
-    const height = frameImage?.naturalHeight ?? poster?.height ?? player?.videoHeight ?? 0
+    const width = inspection()?.width ?? (video?.videoWidth || bounds.width)
+    const height = inspection()?.height ?? (video?.videoHeight || bounds.height)
     const box = containRect(bounds, { width, height })
     if (!width || !height || x < box.x || y < box.y || x >= box.x + box.width || y >= box.y + box.height) return
-    event.preventDefault()
-    event.stopPropagation()
-    const known = inspection()
-    const original = known?.download?.(known.index) ?? ((known?.count ?? 1) === 1 ? props.media.download : undefined)
-    const originalSource = (props.media as VideoNodePreview).videoSource
-    const time = presentedTime ?? player?.currentTime ?? 0
-    context.open({ x, y, focus: root, video: true, src: url, pixels, width, height,
-      ...(smaller && originalSource && (pixels === player || pixels === frameImage) && { originalFrame: {
-        time, load: (signal: AbortSignal) => originalSource.load(signal, () => {}, () => {}),
-      } }),
-      download: original ?? { src: url, name: mime() === 'video/webm' ? 'preview.webm' : 'preview.mp4' },
-      rate: player?.playbackRate ?? playbackRate, change: (rate) => { playbackRate = rate; local.setRate(rate); if (video) video.playbackRate = rate } })
+    context.trigger(event, root)
   }
   return (
     <div class="video-preview" data-unavailable={unavailable()} data-poster={mime()?.startsWith('image/') === true || props.media.image !== undefined || savedPoster() !== undefined} data-refused={inspection()?.notice !== undefined} role="group" aria-label={message('videoPreview.controls')} aria-live="off" tabindex="0"
@@ -886,7 +896,7 @@ export function VideoPreview(props: {
           event.preventDefault(); event.stopPropagation(); void select((inspection()?.index ?? 0) + (event.key === 'ArrowLeft' ? -1 : 1))
         }
       }}>
-      {context.menu()}
+      {!host && context.menu()}
       <Show when={!unavailable()} fallback={<Show when={playbackSource() !== undefined} fallback={<>
         <Show when={mime()?.startsWith('image/') === true && src()} fallback={
           <Show when={inspection()?.notice !== undefined} fallback={

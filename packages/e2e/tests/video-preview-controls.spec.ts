@@ -225,17 +225,27 @@ for (const appView of [false, true]) test(`VIDEO scrub, frames, outputs and pers
   await slider.click({ position: { x: (await slider.boundingBox())!.width / 2, y: 8 } })
   await expect(controls.getByTestId('video-timing')).toHaveText('Frame 13 / 24')
   await expect(controls.locator('.video-preview-frame')).toBeVisible()
-  const download = appView ? page.getByTestId('app-preview-download') : page.locator('.node-media-overlay .node-output-heading-download')
-  const downloaded = await download.evaluate(async (element) =>
-    Array.from(new Uint8Array(await (await fetch((element as HTMLAnchorElement).href)).arrayBuffer())))
-  expect(Buffer.from(downloaded)).toEqual(png)
+  const renderedPng = await controls.locator('.video-preview-frame img').evaluate(async (element: HTMLImageElement) => {
+    await element.decode()
+    const canvas = document.createElement('canvas')
+    canvas.width = element.naturalWidth
+    canvas.height = element.naturalHeight
+    canvas.getContext('2d')!.drawImage(element, 0, 0)
+    return canvas.toDataURL().split(',')[1]!
+  })
+  await controls.press('Shift+F10')
+  const saved = page.waitForEvent('download')
+  await page.getByRole('menuitem', { name: /Download (preview )?frame as PNG/ }).click()
+  const downloaded = await saved
+  expect(downloaded.suggestedFilename()).toMatch(/-frame-000013\.png$/)
+  expect(readFileSync((await downloaded.path())!)).toEqual(Buffer.from(renderedPng, 'base64'))
   if (!appView) {
     // The inspected PNG covers a different video frame. Copy must use those visible pixels.
     await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
     const frame = controls.locator('.video-preview-frame img')
     await expect.poll(() => frame.evaluate((img) => (img as HTMLImageElement).naturalWidth)).toBeGreaterThan(0)
     await controls.press('Shift+F10')
-    await page.getByText('Copy this frame', { exact: true }).click()
+    await page.getByText(/Copy (preview )?frame/, { exact: true }).click()
     await expect.poll(() => frame.evaluate(async (img) => {
       const [item] = await navigator.clipboard.read()
       if (!item?.types.includes('image/png')) return false
@@ -348,11 +358,8 @@ test('VIDEO heading Download stays keyboard reachable in a narrow half-zoom node
   await controls.getByRole('button', { name: 'Next frame', exact: true }).click()
   await expect(controls.getByTestId('video-timing')).toHaveText(/^Frame \d+ \/ 24$/)
   const overlay = page.locator('.node-media-overlay')
-  const download = overlay.locator('.node-output-heading-download')
+  const download = overlay.getByRole('button', { name: 'More', exact: true })
   await controls.focus()
-  // Open follows Download in the heading.
-  await page.keyboard.press('Shift+Tab')
-  await expect(overlay.getByRole('button', { name: 'Open video' })).toBeFocused()
   await page.keyboard.press('Shift+Tab')
   await expect(download).toBeFocused()
   const panel = (await overlay.boundingBox())!
@@ -368,9 +375,14 @@ test('VIDEO heading Download stays keyboard reachable in a narrow half-zoom node
   } })
   const saved = page.waitForEvent('download')
   await page.keyboard.press('Enter')
+  const frame = page.getByRole('menuitem', { name: /Download (preview )?frame as PNG/ })
+  await expect(frame).toBeVisible()
+  await page.keyboard.press('Home')
+  const index = await frame.evaluate(element => Array.from(document.querySelectorAll('[role=menuitem]')).indexOf(element))
+  for (let i = 0; i < index; i++) await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('Enter')
   const downloaded = await saved
-  expect(downloaded.suggestedFilename()).toBe('preview.png')
-  expect(readFileSync((await downloaded.path())!)).toEqual(png)
+  expect(downloaded.suggestedFilename()).toMatch(/-frame-000002\.png$/)
   const row = (await controls.locator('.media-player-row').boundingBox())!
   expect(row.y + row.height).toBeLessThanOrEqual(panel.y + panel.height)
 })

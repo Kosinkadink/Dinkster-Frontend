@@ -583,8 +583,10 @@ test('refused video renditions show plain wording with or without a poster while
     }, { digest, name, size: bytes.length })
     const originalViewer = page.getByTestId('output-viewer')
     for (const surface of [preview, originalViewer]) {
-      if (surface === originalViewer) await preview.getByRole('button', { name: 'Open video', exact: true }).click()
-      if (surface === preview) await expect(surface.locator(`a[download="${name}"]`)).toHaveCount(1)
+      if (surface === originalViewer) {
+        await preview.getByRole('button', { name: 'More', exact: true }).press('Enter')
+        await page.getByRole('menuitem', { name: 'Open in viewer' }).click()
+      }
       await expect(surface.locator(`.video-preview[data-poster="${poster}"]`)).toBeVisible()
       await expect(surface.locator('video')).toHaveCount(0)
       await surface.locator('.video-preview-picture').hover()
@@ -611,11 +613,8 @@ test('refused video renditions show plain wording with or without a poster while
       }
       await surface.hover()
       const originalDownload = page.waitForEvent('download')
-      if (surface === preview) await surface.locator(`a[download="${name}"]`).click()
-      else {
-        await surface.getByRole('button', { name: 'More', exact: true }).click()
-        await page.getByRole('menuitem', { name: 'Download', exact: true }).click()
-      }
+      await surface.getByRole('button', { name: 'More', exact: true }).click()
+      await page.getByRole('menuitem', { name: 'Download video', exact: true }).click()
       const savedOriginal = await originalDownload
       expect(savedOriginal.suggestedFilename()).toBe(name)
       expect(readFileSync((await savedOriginal.path())!)).toEqual(bytes)
@@ -667,7 +666,8 @@ test('refused video renditions show plain wording with or without a poster while
   await expect(list.locator('.video-preview-picture img')).toHaveCount(0)
   await expect(list.locator('video')).toHaveCount(0)
   await page.screenshot({ path: testInfo.outputPath('refused-video-list-no-poster-dark.png'), animations: 'disabled' })
-  await list.getByRole('button', { name: 'Open video', exact: true }).click()
+  await list.getByRole('button', { name: 'More', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Open in viewer' }).click()
   const viewer = page.getByRole('dialog')
   await expect(viewer).toBeVisible()
   await expect(viewer).toContainText(notice)
@@ -676,7 +676,8 @@ test('refused video renditions show plain wording with or without a poster while
   await page.screenshot({ path: testInfo.outputPath('refused-video-viewer-dark.png'), animations: 'disabled' })
   await viewer.getByRole('button', { name: 'Close', exact: true }).click()
   await list.hover()
-  await list.getByRole('button', { name: 'Open video', exact: true }).click()
+  await list.getByRole('button', { name: 'More', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Open in viewer' }).click()
   await expect(viewer).toContainText(notice)
   await viewer.getByRole('button', { name: 'Next video', exact: true }).click()
   await expect.poll(() => viewer.locator('video').evaluate((video: HTMLVideoElement) => video.videoWidth)).toBeGreaterThan(0)
@@ -691,10 +692,11 @@ test('refused video renditions show plain wording with or without a poster while
   await expect(emptyMessage).toBeVisible()
   await list.getByRole('button', { name: 'Next video', exact: true }).click()
   await expect.poll(() => list.locator('video').evaluate((video: HTMLVideoElement) => video.videoWidth)).toBeGreaterThan(0)
-  await expect(list.getByTestId('media-heading-facts')).toContainText('96 x 64')
+  await expect(list.getByTestId('media-heading-facts')).toContainText('96\u00d764')
   await expect(emptyMessage).toHaveCount(0)
   await list.hover()
-  await list.getByRole('button', { name: 'Open video', exact: true }).click()
+  await list.getByRole('button', { name: 'More', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Open in viewer' }).click()
   await expect(viewer.getByRole('group', { name: 'Video outputs', exact: true })).toContainText(/3\s*\/\s*3/)
   await expect.poll(() => viewer.locator('video').evaluate((video: HTMLVideoElement) => video.videoWidth)).toBeGreaterThan(0)
   await page.screenshot({ path: testInfo.outputPath('supported-video-viewer-dark.png'), animations: 'disabled' })
@@ -702,7 +704,8 @@ test('refused video renditions show plain wording with or without a poster while
   await expect(viewer).toContainText(notice)
   await viewer.getByRole('button', { name: 'Close', exact: true }).click()
   await list.hover()
-  await list.getByRole('button', { name: 'Open video', exact: true }).click()
+  await list.getByRole('button', { name: 'More', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Open in viewer' }).click()
   await expect(viewer.getByRole('group', { name: 'Video outputs', exact: true })).toContainText(/3\s*\/\s*3/)
   await expect.poll(() => viewer.locator('video').evaluate((video: HTMLVideoElement) => video.videoWidth)).toBeGreaterThan(0)
   await viewer.getByRole('button', { name: 'Close', exact: true }).click()
@@ -975,9 +978,8 @@ test(`saved files retain original downloads with ${previewAvailable ? 'available
       : preview?.status === 'failed' && preview.statusMessage === 'Preview unavailable'
   }, previewAvailable)).toBe(true)
   expect(originalRequests).toEqual([])
-  const download = page.locator('a[download="original.exr"]')
+  const download = page.getByTestId('node-output-pager').getByRole('button', { name: 'More', exact: true })
   await expect(download).toHaveCount(1)
-  await expect(download).toHaveAttribute('href', new RegExp('a'.repeat(64)))
   const clip = await page.evaluate(() => {
     const renderer = window.__dinksterTest!.renderer!
     const node = renderer.getScene().nodes.find((candidate) => candidate.id === 'saved')!
@@ -1004,6 +1006,7 @@ test(`saved files retain original downloads with ${previewAvailable ? 'available
   await page.mouse.move(preview.x + preview.width / 2, preview.y + preview.height / 2)
   const downloaded = page.waitForEvent('download')
   await download.click()
+  await page.getByRole('menuitem', { name: 'Download image' }).click()
   expect((await downloaded).suggestedFilename()).toBe('original.exr')
   expect(originalRequests).toHaveLength(1)
 })
@@ -1017,13 +1020,14 @@ for (const source of ['node', 'Runs']) test(`${source} video keeps playing in it
   if (source === 'node') {
     await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: -700, y: 0, scale: 1 }))
     await overlay.hover()
-    await overlay.getByRole('button', { name: 'Open video', exact: true }).click()
+    await overlay.getByRole('button', { name: 'More', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Open in viewer' }).click()
   } else await page.getByTestId('execution-row').first().locator('.output-file-tile').first().click()
   const modal = page.getByTestId('output-viewer')
   await expect.poll(() => modal.locator('video').evaluate((v: HTMLVideoElement) => v.readyState)).toBeGreaterThan(1)
   const original = await modal.locator('video').evaluate((v: HTMLVideoElement) => v.currentSrc)
   await modal.getByRole('button', { name: 'More', exact: true }).click()
-  await page.getByRole('menuitem', { name: 'Open as tab' }).click()
+  await page.getByRole('menuitem', { name: 'Open in Dinkster tab' }).click()
   await expect(modal).toHaveCount(0)
   await expect(overlay).toHaveCount(0)
   const player = page.locator('.viewer-stage .video-preview')
@@ -1056,9 +1060,14 @@ test('Open on a node video or sound and a Runs press on a saved video or sound o
   const stage = viewer.getByTestId('output-viewer-image')
   for (const kind of ['video', 'audio'] as const) {
     const overlay = page.locator(`.node-media-overlay[data-node-id="${kind === 'video' ? 'webm' : 'audio'}"]`)
+    if (kind === 'video') await expect(overlay.locator('video')).toHaveJSProperty('videoWidth', 320)
     // Open stays keyboard reachable while it is not drawn at rest.
-    await overlay.getByRole('button', { name: kind === 'video' ? 'Open video' : 'Open sound' }).focus()
+    await overlay.getByRole('button', { name: kind === 'video' ? 'More' : 'Open sound' }).focus()
     await page.keyboard.press('Enter')
+    if (kind === 'video') {
+      await expect(page.getByRole('menuitem', { name: 'Open in viewer' })).toBeVisible()
+      await page.keyboard.press('Enter')
+    }
     await expect(stage.locator(kind === 'video' ? 'video' : '.audio-transport')).toBeVisible()
     if (kind === 'video') await expect.poll(() => stage.locator('video').evaluate((video: HTMLVideoElement) => video.readyState)).toBeGreaterThan(1)
     await page.screenshot({ path: testInfo.outputPath(`viewer-node-${kind}.png`), animations: 'disabled' })
@@ -1088,7 +1097,7 @@ test('Open on a node video or sound and a Runs press on a saved video or sound o
   })
   const more = viewer.getByRole('button', { name: 'More', exact: true })
   await more.click()
-  await page.getByRole('menuitem', { name: 'Download', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Download video', exact: true }).click()
   const refusal = viewer.getByRole('alert')
   await expect(refusal).toHaveText('The download could not be completed.')
   await expect(refusal).toBeVisible()
@@ -1119,7 +1128,9 @@ test('saved execution videos play their owning files with shared host controls',
   await expect(savedVideo).toHaveAttribute('preload', 'metadata')
   await expect(savedVideo).toHaveJSProperty('paused', false)
   await savedOverlay.hover()
-  await expect(savedOverlay.locator('.node-output-heading-download')).toHaveAttribute('download', 'saved-result.mp4')
+  await savedOverlay.getByRole('button', { name: 'More', exact: true }).click()
+  await expect(page.getByRole('menuitem', { name: 'Download video' })).toBeVisible()
+  await page.keyboard.press('Escape')
   await expect(savedControls.getByRole('button', { name: 'Next video' })).toHaveCount(0)
   await expect.poll(() => savedVideo.evaluate((node: HTMLVideoElement) => node.duration)).toBeGreaterThan(0)
   await page.getByRole('button', { name: 'Hide minimap' }).click()
@@ -1497,7 +1508,7 @@ test('output pager cap retains focused, selected, and open-viewer roots without 
   await expect(pagerFor(22)).toHaveCount(0)
 
   await retained.getByRole('button', { name: 'Next image for Pager 23' }).press('Enter')
-  await expect(retained.getByRole('button', { name: 'Open image 2 of 3 for Pager 23' })).toBeVisible()
+  await expect(retained.getByLabel('Image 2 of 3 for Pager 23')).toBeVisible()
   expect(await page.evaluate(() =>
     (window as unknown as { retainedOutputPager: Element }).retainedOutputPager ===
       Array.from(document.querySelectorAll('.node-output-pager')).find((element) =>
@@ -1514,7 +1525,8 @@ test('output pager cap retains focused, selected, and open-viewer roots without 
   await expect(retained).toHaveCount(0)
   await expect(pagerFor(22)).toHaveCount(1)
 
-  await pagerFor(29).getByRole('button', { name: 'Open image 1 of 3 for Pager 29' }).press('Enter')
+  await pagerFor(29).getByRole('button', { name: 'More', exact: true }).press('Enter')
+  await page.getByRole('menuitem', { name: 'Open in viewer' }).press('Enter')
   await expect(page.getByTestId('output-viewer')).toBeVisible()
   await page.evaluate(() => window.__dinksterTest!.controller!.setSelection([]))
   await expect(pagerFor(29)).toHaveCount(1)

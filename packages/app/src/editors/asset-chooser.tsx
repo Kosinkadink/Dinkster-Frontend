@@ -1,3 +1,4 @@
+import { formatMediaDimensions } from '../media-dimensions.js'
 /**
  * The columns of the chooser dialog: the places at the left, and at the right
  * what is picked. The middle column is the shared control bar with the shared
@@ -6,7 +7,7 @@
 
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, type JSX } from 'solid-js'
 import type { LucideIcon } from 'lucide-solid'
-import { formatByteSize, type CollectionEntry } from '@dinkster/core'
+import { formatByteSize, t, type CollectionEntry } from '@dinkster/core'
 import type { AssetView } from '../asset-view.js'
 import { defaultTokens } from '@dinkster/canvas'
 import { ProductDisclosure, ProductPanel, ProductResizeHandle, ProductScrollbar } from '@dinkster/ui'
@@ -14,7 +15,7 @@ import Folder from 'lucide-solid/icons/folder'
 import GripVertical from 'lucide-solid/icons/grip-vertical'
 import X from 'lucide-solid/icons/x'
 import { FileName } from '../FileName.js'
-import { FolderPath } from '../FolderPath.js'
+import { MediaInfo } from '../MediaInfo.js'
 import { Icon } from '../Icon.js'
 import { ProductButton } from '../ProductControls.js'
 import { useAppMessage, useModelKindLabel } from '../locale.js'
@@ -239,7 +240,7 @@ export function pickedFacts(entry: CollectionEntry, preview: AssetPreview | unde
   const item = assetItemOf(entry)
   const width = measured?.width ?? preview?.width
   const height = measured?.height ?? preview?.height
-  const pixels = width !== undefined && height !== undefined ? `${width} x ${height}` : undefined
+  const pixels = width !== undefined && height !== undefined ? formatMediaDimensions(width, height) : undefined
   const kind = assetEntryKindOf(entry)
   const first = family === 'image' ? join([pixels])
     : family === 'video' ? join([pixels])
@@ -253,8 +254,7 @@ export function pickedFacts(entry: CollectionEntry, preview: AssetPreview | unde
 
 /**
  * One picked file: its picture larger (or the player, for a video or a
- * sound), its name, two lines of facts, where it is in words, and a folded
- * "Details" holding its path.
+ * sound), its name, two lines of facts, location and file information.
  */
 export function PickedFile(props: {
   readonly entry: CollectionEntry
@@ -262,6 +262,7 @@ export function PickedFile(props: {
   /** The picture or player; absent draws the shared picture (first lines, or the kind's icon). */
   readonly picture?: JSX.Element
   readonly measured?: { readonly width: number; readonly height: number } | undefined
+  readonly video?: { duration?: number; fps?: number } | undefined
   /** "Imports" or "Inputs / faces". */
   readonly place?: string | undefined
   readonly path?: string | undefined
@@ -282,9 +283,9 @@ export function PickedFile(props: {
     <For each={facts()}>{(line) => <p class="asset-chooser-fact" data-testid="asset-picked-fact">{line}</p>}</For>
     <Show when={props.place}>{(place) => <p class="asset-chooser-fact" data-testid="asset-picked-place">{message('assets.chooser.in', { place: place() })}</p>}</Show>
     {props.children}
-    <Show when={props.path}>{(path) => <div class="asset-chooser-details">
-      <ProductDisclosure title={message('assets.details.title')}><FolderPath value={path()} /></ProductDisclosure>
-    </div>}</Show>
+    <Show when={assetItemOf(props.entry)}>{item => <MediaInfo name={item().name} mediaType={item().mediaType ?? ''}
+      dimensions={props.measured ?? preview()} duration={props.video?.duration ?? preview()?.duration} fps={props.video?.fps} size={item().size}
+      place={props.place} path={props.path} digest={item().digest} />}</Show>
   </div>
 }
 

@@ -1,3 +1,4 @@
+import { formatMediaDimensions } from './media-dimensions.js'
 import { createEffect, createSignal, For, onCleanup, Show } from 'solid-js'
 import { formatByteSize } from '@dinkster/core'
 import { formatMediaClock, ProductImage, ProductLoading } from '@dinkster/ui'
@@ -78,7 +79,7 @@ export function MediaFacts(props: {
     return [
       [message('assets.fact.fileType'), !props.format && kind === 'video' ? message('assets.kind.video') :
         message('assets.fileType', { format: props.format, kind: message(`assets.fileType.${kind}`) }).trim()],
-      [message('assets.fact.resolution'), width && height ? message('assets.selection.dimensions', { width, height }) : undefined],
+      [message('assets.fact.resolution'), width && height ? formatMediaDimensions(width, height) : undefined],
       [message('assets.fact.size'), props.size === undefined ? undefined : formatByteSize(props.size)],
       [message('outputs.media.length'), props.duration ? mediaClock(props.duration) : undefined],
       [message('assets.fact.frameRate'), props.fps ? message('videoPreview.fps', { rate: Number(props.fps.toFixed(3)) }) : undefined],

@@ -1,3 +1,4 @@
+import { formatMediaDimensions } from '../media-dimensions.js'
 /**
  * The one card (grid) and one row (list) every assets surface draws a file
  * with. Only the picture and the facts change from kind to kind; the
@@ -193,7 +194,7 @@ export function assetFacts(entry: CollectionEntry, preview: AssetPreview | undef
   const family = assetFamilyOf(entry)
   const item = assetItemOf(entry)
   const size = item?.size !== undefined ? formatByteSize(item.size) : undefined
-  const pixels = preview?.width !== undefined && preview.height !== undefined ? t('assets.selection.dimensions', { width: String(preview.width), height: String(preview.height) }) : undefined
+  const pixels = preview?.width !== undefined && preview.height !== undefined ? formatMediaDimensions(preview.width, preview.height) : undefined
   const length = preview?.duration !== undefined ? formatAssetLength(preview.duration) : undefined
   const facts = family === 'image' ? [pixels]
     : family === 'video' ? place === 'card' ? [pixels] : [pixels, length]

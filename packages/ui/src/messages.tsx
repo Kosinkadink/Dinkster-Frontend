@@ -192,6 +192,7 @@ export function ProductPointerChoice(props: Omit<JSX.HTMLAttributes<HTMLDivEleme
       event.preventDefault()
       event.stopPropagation()
       local.onDismiss()
+      local.anchor?.focus({ preventScroll: true })
     }
     document.addEventListener('pointerdown', press, true)
     document.addEventListener('keydown', key, true)
