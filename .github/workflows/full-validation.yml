@@ -28,7 +28,7 @@ jobs:
     steps:
       - name: Skip an unchanged scheduled commit
         id: plan
-        uses: actions/github-script@v7
+        uses: actions/github-script@v8
         with:
           script: |
             const fullMatrix = [
@@ -65,13 +65,13 @@ jobs:
     outputs:
       artifact: ${{ steps.archive.outputs.name }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           clean: true
           persist-credentials: false
       - name: Read the pinned sibling revisions
         run: jq -r 'to_entries[] | "\(.key)=\(.value)"' .github/ci-siblings.json >> "$GITHUB_ENV"
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           clean: true
           persist-credentials: false
@@ -79,9 +79,10 @@ jobs:
           fetch-depth: 0
           ref: ${{ env.DINKSTER_REF }}
           path: .ci/Dinkster
-      - uses: astral-sh/setup-uv@v5
+      - uses: astral-sh/setup-uv@v7
         with:
           python-version: "3.12"
+          activate-environment: true
       - uses: ./.github/actions/prepare-native-generation
       - uses: ./.github/actions/install-software-vulkan
       - name: Archive the pinned CPU generation
@@ -96,7 +97,7 @@ jobs:
           printf 'DINKSTER_E2E_GENERATION=%s\nDINKSTER_E2E_DINKSTER_PYTHON=%s\n' \
             "$DINKSTER_E2E_GENERATION" "$DINKSTER_E2E_DINKSTER_PYTHON" > "$artifact/generation.env"
           echo "name=native-cpu-${{ runner.os }}-${{ runner.arch }}-$DINKSTER_REF-${{ hashFiles('.github/actions/prepare-native-generation/action.yml') }}" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: ${{ steps.archive.outputs.name }}
           path: .ci/native-generation-artifact/
@@ -112,7 +113,7 @@ jobs:
     timeout-minutes: 30
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           clean: true
           fetch-depth: 0
@@ -120,7 +121,7 @@ jobs:
 
       - name: Read the pinned sibling revisions
         run: jq -r 'to_entries[] | "\(.key)=\(.value)"' .github/ci-siblings.json >> "$GITHUB_ENV"
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           clean: true
           persist-credentials: false
@@ -129,20 +130,21 @@ jobs:
           ref: ${{ env.DINKSTER_REF }}
           path: .ci/Dinkster
 
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v5
         with:
           version: 11.28.8
           dest: ${{ runner.tool_cache }}/setup-pnpm
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version-file: .nvmrc
           cache: pnpm
           cache-dependency-path: pnpm-lock.yaml
 
-      - uses: astral-sh/setup-uv@v5
+      - uses: astral-sh/setup-uv@v7
         with:
           python-version: "3.12"
+          activate-environment: true
 
       - run: pnpm install --frozen-lockfile
       - uses: ./.github/actions/prepare-native-generation
@@ -175,7 +177,7 @@ jobs:
         run: pnpm --filter @dinkster/ui exec playwright test --config=playwright.full.config.ts --trace=retain-on-failure
       - name: Retain browser failure evidence
         if: failure() || cancelled()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: browser-failure-ci
           path: |
@@ -195,14 +197,14 @@ jobs:
       matrix: ${{ fromJSON(needs.validation-plan.outputs.e2e-matrix) }}
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           clean: true
           persist-credentials: false
 
       - name: Read the pinned sibling revisions
         run: jq -r 'to_entries[] | "\(.key)=\(.value)"' .github/ci-siblings.json >> "$GITHUB_ENV"
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           clean: true
           persist-credentials: false
@@ -211,20 +213,21 @@ jobs:
           ref: ${{ env.DINKSTER_REF }}
           path: .ci/Dinkster
 
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v5
         with:
           version: 11.28.8
           dest: ${{ runner.tool_cache }}/setup-pnpm
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version-file: .nvmrc
           cache: pnpm
           cache-dependency-path: pnpm-lock.yaml
 
-      - uses: astral-sh/setup-uv@v5
+      - uses: astral-sh/setup-uv@v7
         with:
           python-version: "3.12"
+          activate-environment: true
 
       - run: pnpm install --frozen-lockfile
       - uses: ./.github/actions/prepare-native-generation
@@ -269,7 +272,7 @@ jobs:
           node scripts/full-failures.mjs "${reports[@]}"
       - name: Retain browser test timings
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: browser-timings-${{ strategy.job-index }}
           path: |
@@ -279,7 +282,7 @@ jobs:
           if-no-files-found: warn
       - name: Retain live Vitest results
         if: always() && matrix.name == 'native startup'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: live-vitest
           path: .ci/live-vitest/*.json
@@ -287,7 +290,7 @@ jobs:
           if-no-files-found: warn
       - name: Retain browser failure evidence
         if: failure() || cancelled()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: browser-failure-${{ strategy.job-index }}
           path: |
@@ -325,7 +328,7 @@ jobs:
           printf '{"commit":"%s","runHeavy":"%s","lanes":{"ci":"%s","e2e":"%s"}}\n' \
             "$GITHUB_SHA" "$RUN_HEAVY" "$CI_RESULT" "$E2E_RESULT" > main-validation-status.json
           cat main-validation-status.json >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: always()
         with:
           name: main-validation-status
@@ -336,7 +339,7 @@ jobs:
       # people look: one open issue per branch, closed by the next green run.
       - name: Keep one issue open while the branch is red
         if: always() && github.workflow == 'Full validation' && (github.event_name == 'push' || github.event_name == 'schedule')
-        uses: actions/github-script@v7
+        uses: actions/github-script@v8
         env:
           RUN_HEAVY: ${{ needs.validation-plan.outputs.run-heavy }}
           CI_RESULT: ${{ needs.ci.result }}

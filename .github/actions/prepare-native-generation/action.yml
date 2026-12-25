@@ -10,7 +10,7 @@ runs:
     - name: Read the pinned sibling revisions
       shell: bash
       run: jq -r 'to_entries[] | "\(.key)=\(.value)"' "$GITHUB_WORKSPACE/.github/ci-siblings.json" >> "$GITHUB_ENV"
-    - uses: actions/download-artifact@v4
+    - uses: actions/download-artifact@v7
       if: inputs.artifact != ''
       with:
         name: ${{ inputs.artifact }}
@@ -23,7 +23,7 @@ runs:
         test "$(cat "$artifact/workspace")" = "$GITHUB_WORKSPACE"
         tar -xzf "$artifact/generation.tar.gz" -C "$GITHUB_WORKSPACE"
         cat "$artifact/generation.env" >> "$GITHUB_ENV"
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v5
       if: inputs.artifact == ''
       with:
         clean: true
