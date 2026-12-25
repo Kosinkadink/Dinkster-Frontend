@@ -25,6 +25,7 @@ import { AssetEntrySelection, AssetSelectionArea } from './asset-browser/rail.js
 import { AssetModels } from './asset-browser/asset-models.js'
 import { createAssetTrash } from './asset-browser/trash.js'
 import { createAssetMediaActions } from './asset-browser/media-actions.js'
+import { PlayerMenu } from './PreviewMenu.js'
 import type { AppState } from './app-state.js'
 import { Icon } from './Icon.js'
 import { ProductButton, ProductFileInput } from './ProductControls.js'
@@ -299,13 +300,13 @@ export function AssetsBody(props: {
       fallback={<AssetRow entry={entry()} assetAccess={assetAccess} />}>
       <AssetCard entry={entry()} assetAccess={assetAccess} picked={selected() ? true : undefined} />
     </Show>}
-    detailRail={(entry) => <Show when={entry() !== undefined}><AssetSelectionArea>
+    detailRail={(entry) => <Show when={entry() !== undefined}><PlayerMenu.Provider value={media.menu}><AssetSelectionArea>
       <AssetEntrySelection entry={entry()} adapters={p.deletedSource ? [p.deletedSource] : adapters()} headingActions={
         <Show when={!p.deletedSource && trash.enabled() && assetItemOf(entry())} keyed fallback={<media.Heading entry={entry()!} />}>{item =>
           <trash.Selection item={item}>{items => <media.Heading entry={entry()!} destructive={items} />}</trash.Selection>
         }</Show>}
         backendId={props.backendId} connection={props.connection} fileFacts={props.fileFacts} backendUrl={props.baseUrl ?? ''} backendLabel={props.backendLabel} />
-    </AssetSelectionArea>
+    </AssetSelectionArea></PlayerMenu.Provider>
     </Show>}
   />
   const Deleted = () => <trash.ListingView browse={(adapter, revision) => {

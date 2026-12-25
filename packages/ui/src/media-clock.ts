@@ -8,6 +8,6 @@ export function formatMediaClock(seconds: number, duration: number): string {
 
 /** Confirmed presentation time, independently of a nominal frame rate. */
 export function formatMediaTimestamp(seconds: number): string {
-  const micros = Math.max(0, Math.round(seconds * 1_000_000))
-  return `${formatMediaClock(Math.floor(micros / 1_000_000), 0)}.${String(micros % 1_000_000).padStart(6, '0')}`
+  const millis = Math.max(0, Math.round(seconds * 1000))
+  return `${formatMediaClock(Math.floor(millis / 1000), 0)}.${String(millis % 1000).padStart(3, '0')}`
 }
