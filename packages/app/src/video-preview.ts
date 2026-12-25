@@ -274,7 +274,6 @@ export function createVideoTransport(options: {
   const [volume, setVolume] = createSignal(1), [muted, setMuted] = createSignal(true), [loop, setLoop] = createSignal(true)
   const [ready, setReady] = createSignal(false), [error, setError] = createSignal<unknown>()
   let video: HTMLVideoElement | undefined
-  let currentTime = () => position()
   const [sampling, setSampling] = createSignal<VideoPlayableSource>()
   const [display, setDisplay] = createSignal<number>()
   let controls: { volume(value: number): void; muted(value: boolean): void; loop(value: boolean): void } | undefined
@@ -305,7 +304,6 @@ export function createVideoTransport(options: {
     let sourceBox = source.sourceBox
     const offset = () => local?.offset ?? 0
     const clock = () => element.currentTime - offset()
-    currentTime = clock
     const mapped = () => source.frames !== undefined && !playable && !local
     let inspected: { index: number | undefined; time: number; image: HTMLImageElement } | undefined
     let inspectionRequest: AbortController | undefined, inspectionUrl: string | undefined
@@ -725,7 +723,12 @@ export function createVideoTransport(options: {
     })
     const start = async () => {
       if (!wanted || loading || closed) return
-      try { await element.play() } catch (cause) { failed(cause); throw cause }
+      const started = intent
+      try { await element.play() } catch (cause) {
+        // A quick Pause can reject the earlier play promise after playback has resumed.
+        if (closed || started !== intent) return
+        failed(cause); throw cause
+      }
     }
     play = async () => {
       intent++
@@ -886,7 +889,6 @@ export function createVideoTransport(options: {
       element.pause(); element.removeAttribute('src'); element.load()
       if (fallback) URL.revokeObjectURL(fallback)
       video = undefined
-      currentTime = () => position()
       pause = () => {}; applyRange = () => {}; remember = () => {}
       inspect = async () => {}; step = () => {}; seekTime = () => {}; scrubTime = () => {}
       controls = undefined
@@ -896,7 +898,7 @@ export function createVideoTransport(options: {
   return { picture, sampling, frame, confirmedFrame, position, display, playing, volume, muted, loop, ready, pending, target, rangeFrameCount, error,
     atFirst: () => stepping()?.atBoundary(-1) ?? atFirst(), atLast: () => stepping()?.atBoundary(1) ?? atLast(),
     play: () => video === undefined ? Promise.reject(new Error('No video source')) : play(),
-    pause: () => { if (playing() && source()?.inspection?.canSelectFrame) seekTime(Math.max(0, currentTime())); else pause() },
+    pause: () => pause(),
     setRate: rate => { if (video) video.playbackRate = rate },
     seek: (frame) => { void inspect(frame) }, seekTime: (time) => seekTime(time), scrubTime: (time, edge) => scrubTime(time, edge), step: (delta) => step(delta), setVolume: (level) => controls?.volume(level),
     setMuted: (muted) => controls?.muted(muted), setLoop: (loop) => controls?.loop(loop) }

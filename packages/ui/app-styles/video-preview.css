@@ -22,11 +22,15 @@
 .video-preview-picture:fullscreen .media-player-row .dinkster-button[data-icon-only] { width: var(--dinkster-space-32); height: var(--dinkster-space-32); }
 .video-preview-picture:fullscreen .media-player-row .dinkster-button[data-icon-only] > .dinkster-icon { width: var(--dinkster-space-16); height: var(--dinkster-space-16); }
 .video-preview-picture .media-volume-popup { left: 0; right: auto; max-width: calc(100cqw - var(--dinkster-space-32)); }
-.video-preview-detail { margin-left: var(--dinkster-space-8); white-space: nowrap; font-size: var(--dinkster-type-metadata-size); font-variant-numeric: tabular-nums; }
-@container (width < 480px) {
-  .video-preview-detail { position: absolute; bottom: calc(100% - var(--dinkster-space-24)); left: var(--dinkster-space-8); margin: 0; padding-inline: var(--dinkster-space-4); border-radius: var(--dinkster-radius-small); background: var(--dinkster-surface-canvas); }
-  .media-volume:has(.media-volume-popup) ~ .video-preview-detail { visibility: hidden; }
-}
+.video-preview-timing { flex: 1; min-width: 0; }
+.video-preview-labels { display: flex; width: max-content; column-gap: var(--dinkster-space-8); align-items: center; font-size: var(--dinkster-type-metadata-size); font-variant-numeric: tabular-nums; }
+.video-preview-labels .media-player-time { flex: none; margin: 0; }
+.video-preview-labels [data-clock="true"] { order: -1; }
+.media-player-row[data-stacked="false"] .media-player-gap { display: none; }
+.video-preview-controls .media-player-row[data-stacked="true"] { flex-wrap: wrap; height: auto; }
+.media-player-row[data-stacked="true"] .video-preview-timing { order: -1; flex-basis: 100%; }
+.media-player-row[data-stacked="true"] .video-preview-labels { max-width: 100%; flex-wrap: wrap; overflow-wrap: anywhere; }
+.media-player-row[data-stacked="true"] .media-player-time { max-width: 100%; white-space: normal; }
 .video-preview-buffering { position: absolute; top: var(--dinkster-space-4); left: var(--dinkster-space-4); padding: var(--dinkster-space-4); background: var(--dinkster-surface-panel); pointer-events: none; }
 .app-preview-surface .video-preview-picture { height: 280px; flex: none; }
 .video-preview-controls { flex: none; box-sizing: border-box; padding: 2px 6px 6px; background: var(--dinkster-surface-panel); }

@@ -86,7 +86,7 @@ test('timeline seeks retain play or pause intent through dragging and delayed vi
   await advancing()
   await host.getByRole('button', { name: 'Next frame', exact: true }).click()
   await expect(video).toHaveJSProperty('paused', true)
-  await expect(host.getByTestId('video-timing')).toHaveText(/^Frame \d+ \/ 48$/)
+  await expect(host.getByTestId('video-timing')).toHaveText(/^Frame \u2248\d+ \/ 48$/)
   for (const explicitPause of [false, true]) {
     await host.dispatchEvent('mount-player')
     await host.hover()
