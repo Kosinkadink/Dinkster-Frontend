@@ -24,7 +24,7 @@ it('keeps work open after a failed save or a later edit and ignores unrelated ab
     receive({ protocol: 1, phase, attempt, offerSha256: 'a'.repeat(64), version: '1.2.3', deadline: new Date(Date.now() + 60000).toISOString() })
   })
   expect(await send('prepare')).toBe('dirty')
-  expect(await send('abort', 'other')).toBe('blocked')
+  receive({ protocol: 1, phase: 'abort', attempt: 'other', offerSha256: 'a'.repeat(64), version: '1.2.3', deadline: new Date().toISOString() })
   expect(document.body.inert).toBe(true)
   expect(await send('save')).toBe('blocked')
   expect(document.body.inert).toBe(false)

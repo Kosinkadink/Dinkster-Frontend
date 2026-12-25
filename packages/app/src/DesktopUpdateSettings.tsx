@@ -23,7 +23,7 @@ export function DesktopUpdateSettings() {
   void bridge.info().then((initial) => {
     if (!info() && (initial as DesktopInfo)?.update) receive(initial as DesktopInfo)
   }, () => { if (!info()) setFailed(true) })
-  const busy = () => pending() || ['checking', 'downloading', 'installing'].includes(update()?.state ?? '')
+  const busy = () => pending() || ['checking', 'downloading', 'installing', 'health-required'].includes(update()?.state ?? '')
   const act = async (restart: boolean) => {
     if (busy()) return
     setPending(true)

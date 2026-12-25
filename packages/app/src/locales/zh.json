@@ -563,6 +563,7 @@
   "desktopUpdate.current": "已是最新版本。",
   "desktopUpdate.checking": "正在检查更新...",
   "desktopUpdate.available": "版本 {version} 可用。",
+  "desktopUpdate.health-required": "请打开一个项目以完成已安装更新的检查。",
   "desktopUpdate.downloading": "正在下载更新...",
   "desktopUpdate.bytes": "已下载 {done}，共 {total}",
   "desktopUpdate.ready": "版本 {version} 已就绪。",

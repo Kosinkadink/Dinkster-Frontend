@@ -9,7 +9,8 @@ import { readHomeStatus, readInstallationFrontends, readProjectInstallation } fr
 import { AppState } from './app-state.js'
 import { createAppState, currentProjectPerson, restoreProjectEditor } from './project-editor.js'
 import { createBootIndicatorElement, startBootIndicator } from './boot-indicator.js'
-import { desktopBridge } from './desktop-bridge.js'
+import { desktopBridge, type DesktopInfo } from './desktop-bridge.js'
+import { engineProjectRead } from './engine-reads.js'
 import { listenForUpdateRestart } from './update-restart.js'
 import { bindLocale } from './locale.js'
 import { AppProductStringsProvider } from './product-strings.js'
@@ -142,7 +143,21 @@ async function startProjectEditor(
   await initializeWorkspace(projectId, desktopWindow?.context.id)
   const person = await currentProjectPerson()
   initializeProjectScope(projectId, person)
-  return (await startEditor(host, desktopLocale, desktopWindow, shell, projectName, await createAppState(), { restoreProject: true, ...(onFrame ? { onFrame } : {}) })).dispose
+  const editor = await startEditor(host, desktopLocale, desktopWindow, shell, projectName, await createAppState(), { restoreProject: true, ...(onFrame ? { onFrame } : {}) })
+  const desktop = desktopBridge()
+  if (desktop?.reportUpdateHealth) {
+    void desktop.info().then(async info => {
+      const update = (info as DesktopInfo)?.update
+      if (update?.state !== 'health-required' || !update.healthAttempt) return
+      const project = await engineProjectRead(sharedShellSession().connection, projectId)()
+      await editor.app.enableWorkspaceAuthority()
+      await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
+      if (project.id === projectId && editors.has(editor.app) && !editor.app.disposed && host.isConnected) {
+        await desktop.reportUpdateHealth?.({ protocol: 1, attempt: update.healthAttempt, projectId })
+      }
+    }).catch(() => { /* An unconfirmed update stays pending until a successful open. */ })
+  }
+  return editor.dispose
 }
 
 /** Build one project's editor into ``host``; the returned disposer ends it. */

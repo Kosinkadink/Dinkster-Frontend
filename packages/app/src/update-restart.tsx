@@ -140,6 +140,7 @@ export function listenForUpdateRestart(bridge: DinksterDesktopBridge, editors: S
     const matches = !active || (active.request.attempt === attempt && active.request.offerSha256 === request.offerSha256 && active.request.version === request.version)
     const revision = matches ? active?.revision : uuidv4()
     const result = handle(request)
+    if (phase === 'abort') return
     const documentRevision = revision ?? active?.revision ?? uuidv4()
     void result.catch(() => 'blocked' as const).then(async result => {
       if (active?.revision === documentRevision && active.phase !== 'committed' && (result === 'blocked' || result === 'later')) release()

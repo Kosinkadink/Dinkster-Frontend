@@ -563,6 +563,7 @@
   "desktopUpdate.current": "You're up to date.",
   "desktopUpdate.checking": "Checking for updates...",
   "desktopUpdate.available": "Version {version} is available.",
+  "desktopUpdate.health-required": "Open a project to finish checking the installed update.",
   "desktopUpdate.downloading": "Downloading update...",
   "desktopUpdate.bytes": "{done} of {total}",
   "desktopUpdate.ready": "Version {version} is ready.",
