@@ -1,13 +1,9 @@
 /**
- * DynamicCombo selector editing on a plain node (no boundary forwarding).
- *
- * The forwarded/boundary path is covered by boundary-conditional.spec.ts
- * and coexistence.spec.ts; this suite pins the DIRECT interaction the
- * audit matrix marked untested: clicking the selector row of an ordinary
- * node opens the production combo editor, switching dispatches
- * dynamic.selectOption (never node.setValue), the active branch's inputs
- * swap in the scene, branch-local widget values survive round trips, and
- * one undo restores the previous selection atomically.
+ * Choice dropdown editing on a plain node: clicking the dropdown row opens
+ * the production combo editor, switching dispatches dynamic.selectOption
+ * (never node.setValue), the chosen option's inputs swap in the scene,
+ * option-local widget values survive round trips, and one undo restores the
+ * previous selection atomically.
  */
 import { expect, test, waitForWorkspaceReady, type Page } from './fixtures.js'
 
@@ -39,9 +35,14 @@ async function clickRow(page: Page, inputId: string): Promise<void> {
 
 async function selectOption(page: Page, option: string): Promise<void> {
   await clickRow(page, 'size')
-  const dropdown = page.getByTestId('combo-dropdown')
-  await expect(dropdown).toBeVisible()
+  const dropdown = page.locator('[data-editor-surface="in-row-list"]')
+  await expect(dropdown.locator('input')).toBeVisible()
   await dropdown.getByRole('option', { name: option, exact: true }).click()
+  await expect.poll(() => page.evaluate(() => {
+    const bridge = window.__dinksterTest!
+    const node = bridge.renderer!.getScene().nodes.find((item) => item.id === 'sizer')
+    return (node?.node as { dynamic?: Record<string, { selected?: string }> } | undefined)?.dynamic?.size?.selected
+  })).toBe(option)
 }
 
 const selectedOf = (page: Page): Promise<string | undefined> =>
@@ -63,15 +64,12 @@ test.beforeEach(async ({ page }) => {
     })
     window.__dinksterTest!.app.registerSchemas([{
       type: 'ComboNodeTest', displayName: 'Combo Node', category: 'test', source: 'v3', isOutputNode: false,
-      items: [{
-        kind: 'input', id: 'size', type: concrete('STRING'), optional: true,
-        dynamic: {
-          kind: 'dynamicCombo', defaultOption: 'fit',
-          options: [
-            { key: 'fit', inputs: [widget('width', 'INT', 512)] },
-            { key: 'crop', inputs: [widget('ratio', 'FLOAT', 1)] },
-          ],
-        },
+      body: [{
+        kind: 'choice', id: 'size', required: true, default: 'fit', shared: [],
+        options: [
+          { key: 'fit', rows: [widget('width', 'INT', 512)] },
+          { key: 'crop', rows: [widget('ratio', 'FLOAT', 1)] },
+        ],
       }],
     }])
     await window.__dinksterTest!.app.openDocument({
@@ -81,6 +79,8 @@ test.beforeEach(async ({ page }) => {
     }, 'Dynamic Combo')
     window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
   })
+  await expect.poll(() => page.evaluate(() =>
+    window.__dinksterTest!.renderer!.getScene().nodes.some((node) => node.id === 'sizer'))).toBe(true)
 })
 
 test('default branch renders only its own inputs; switching swaps them and stores the selection', async ({ page }) => {
@@ -108,6 +108,8 @@ test('branch-local widget values persist across selector round trips', async ({ 
   await clickRow(page, widthRow)
   const int = page.getByTestId('widget-editor').locator('input')
   await int.fill('777'); await int.press('Enter')
+  await expect.poll(() => page.evaluate((inputId) =>
+    window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.id === 'sizer')?.node.values[inputId], widthRow)).toBe(777)
 
   // Switch to crop and edit ratio.
   await selectOption(page, 'crop')
@@ -115,6 +117,8 @@ test('branch-local widget values persist across selector round trips', async ({ 
   await clickRow(page, ratioRow)
   const float = page.getByTestId('widget-editor').locator('input')
   await float.fill('2.5'); await float.press('Enter')
+  await expect.poll(() => page.evaluate((inputId) =>
+    window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.id === 'sizer')?.node.values[inputId], ratioRow)).toBe(2.5)
 
   // Both branches' values coexist in node.values under their elaborated
   // keys - the inactive branch's value is dormant, not destroyed.
@@ -135,6 +139,7 @@ test('one undo reverts a selector switch atomically', async ({ page }) => {
   await page.keyboard.press('Control+z')
   // Selection AND the derived rows revert together in a single step.
   expect(await selectedOf(page)).not.toBe('crop')
+  await expect.poll(async () => (await rowIds(page)).some((id) => id.includes('width'))).toBe(true)
   const ids = await rowIds(page)
   expect(ids.some((id) => id.includes('width'))).toBe(true)
   expect(ids.some((id) => id.includes('ratio'))).toBe(false)

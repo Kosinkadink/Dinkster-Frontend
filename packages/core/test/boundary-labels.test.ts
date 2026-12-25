@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { defaultBoundaryLabels, regionBoundaryLabels } from '../src/schema/boundary-labels.js'
+import { defaultBoundaryLabels } from '../src/schema/boundary-labels.js'
 import type { BoundaryItem } from '../src/format/document.js'
 
 const item = (id: string, port = id, displayName?: string): BoundaryItem => ({
@@ -32,29 +32,5 @@ describe('generated boundary labels', () => {
   it('names unattached slots from their stable interface ids', () => {
     const unattached: BoundaryItem = { id: 'unused_input', binds: { kind: 'unbound', type: { kind: 'concrete', name: 'FLOAT' } } }
     expect(defaultBoundaryLabels([unattached]).get(unattached.id)).toBe('unused_input')
-  })
-})
-
-describe('region boundary labels', () => {
-  it('names ports by their loop role and disambiguates repeated roles', () => {
-    const inputs = [item('image'), item('mask'), item('seed'), item('strength')]
-    const outputs = [item('image'), item('mask'), item('state'), item('done')]
-    const region = {
-      kind: 'fold' as const,
-      elementPorts: ['image', 'mask'],
-      statePorts: ['seed'],
-      outputRoles: {
-        mask: { kind: 'compact' as const },
-        state: { kind: 'state' as const, statePort: 'seed' },
-      },
-      continueOutput: 'done',
-    }
-
-    expect([...regionBoundaryLabels(inputs, region, 'inputs').values()]).toEqual([
-      'Element', 'Element 2', 'State', 'Capture',
-    ])
-    expect([...regionBoundaryLabels(outputs, region, 'outputs').values()]).toEqual([
-      'Gather', 'Compact', 'State', 'Continuation',
-    ])
   })
 })

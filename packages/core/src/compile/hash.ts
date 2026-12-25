@@ -6,13 +6,7 @@
  * boundaries, and extension data (extensions may affect compilation). It
  * excludes view state, meta, control-surface chrome, node titles (a retitle
  * never dirties an execution), link IDs, and reroutes (links hash as traced
- * producer->consumer pairs, so pure reroute edits are hash-neutral). Value
- * sources hash by delivered value+controller per consumer pair - never by
- * id or declared spec (P1), so spec pinning and unconnected sources are
- * hash-neutral too. Selectors are NOT canonicalized away: their policy,
- * candidate order, and candidate feeds all change what may execute, so they
- * hash structurally; only the exact random OUTCOME stays out (it lives in
- * the execution artifact, never in document semantics).
+ * producer->consumer pairs, so pure reroute edits are hash-neutral).
  *
  * Hash: FNV-1a 64-bit over canonical (sorted-key) JSON. Dependency-free and
  * synchronous; collision resistance is not a security requirement here -
@@ -21,6 +15,7 @@
 
 import type {
   BoundaryBinding,
+  BoundaryItem,
   BoundaryRouteLeg,
   GraphDef,
   Json,
@@ -33,6 +28,7 @@ import type {
 } from '../format/document.js'
 import { isRerouteRef, occurrenceKey } from '../ids.js'
 import { buildRerouteIndex, traceEndpoint } from '../reroute.js'
+import { boundaryItems, normalizeExecutionTarget } from '../format/document.js'
 
 /** Serialize JSON with object keys sorted, so equal values hash equally. */
 export function canonicalJson(value: unknown): string {
@@ -45,18 +41,29 @@ export function canonicalJson(value: unknown): string {
   return `{${entries.join(',')}}`
 }
 
-/** FNV-1a 64-bit, returned as 16 hex chars. */
+/**
+ * FNV-1a 64-bit, returned as 16 hex chars. The hash is kept as four 16-bit words in ordinary numbers, since BigInt
+ * arithmetic per byte took most of the time of hashing a whole workflow; the prime is 2^40 + 0x1b3.
+ */
 export function fnv1a64(input: string): string {
-  let hash = 0xcbf29ce484222325n
-  const prime = 0x100000001b3n
-  const mask = 0xffffffffffffffffn
+  let h0 = 0x2325, h1 = 0x8422, h2 = 0x9ce4, h3 = 0xcbf2
+  const step = (byte: number): void => {
+    h0 ^= byte
+    const t0 = h0 * 0x1b3
+    const t1 = h1 * 0x1b3 + (t0 >>> 16)
+    const t2 = h2 * 0x1b3 + (h0 << 8) + (t1 >>> 16)
+    h3 = (h3 * 0x1b3 + (h1 << 8) + (t2 >>> 16)) & 0xffff
+    h0 = t0 & 0xffff
+    h1 = t1 & 0xffff
+    h2 = t2 & 0xffff
+  }
   for (let i = 0; i < input.length; i++) {
     // XOR each UTF-16 code unit byte-wise (low then high byte).
     const code = input.charCodeAt(i)
-    hash = ((hash ^ BigInt(code & 0xff)) * prime) & mask
-    hash = ((hash ^ BigInt(code >>> 8)) * prime) & mask
+    step(code & 0xff)
+    step(code >>> 8)
   }
-  return hash.toString(16).padStart(16, '0')
+  return [h3, h2, h1, h0].map((word) => word.toString(16).padStart(4, '0')).join('')
 }
 
 /**
@@ -141,8 +148,8 @@ const SHA256_CONSTANTS = new Uint32Array([
  * skeletons behind (CO3). Hashing it raw would make materialize-then-undo
  * hash differently from never-materialized - violating "equal hash means
  * equal current execution semantics" the same way hashing nextOrdinal or
- * surfaceSeq would. So `seq` is stripped at declared DynamicPortState
- * positions, containers emptied by the stripping are pruned, and everything
+ * surfaceSeq would. So `seq` is stripped from each DynamicPortState,
+ * states emptied by the stripping are pruned, and everything
  * else (members, selected, unknown extension props) hashes verbatim.
  */
 function semanticDynamicState(st: Json): Json | undefined {
@@ -150,23 +157,6 @@ function semanticDynamicState(st: Json): Json | undefined {
   const out: Record<string, Json> = {}
   for (const [key, v] of Object.entries(st)) {
     if (key === 'seq' || key === 'memberLabels') continue
-    if (key === 'memberState' && typeof v === 'object' && v !== null && !Array.isArray(v)) {
-      const ms: Record<string, Json> = {}
-      for (const [member, constructs] of Object.entries(v)) {
-        if (typeof constructs !== 'object' || constructs === null || Array.isArray(constructs)) {
-          ms[member] = constructs
-          continue
-        }
-        const cs: Record<string, Json> = {}
-        for (const [construct, nested] of Object.entries(constructs)) {
-          const ns = semanticDynamicState(nested)
-          if (ns !== undefined) cs[construct] = ns
-        }
-        if (Object.keys(cs).length > 0) ms[member] = cs
-      }
-      if (Object.keys(ms).length > 0) out['memberState'] = ms
-      continue
-    }
     out[key] = v
   }
   return Object.keys(out).length > 0 ? out : undefined
@@ -184,6 +174,7 @@ function semanticDynamic(dyn: NonNullable<NodeData['dynamic']>): Json | undefine
 /** The execution-semantic subset of one node (title excluded). */
 function semanticNode(n: NodeData): Json {
   const dynamic = n.dynamic ? semanticDynamic(n.dynamic) : undefined
+  const executionTarget = normalizeExecutionTarget(n.region?.executionTarget ?? n.executionTarget)
   return {
     id: n.id,
     type: n.type,
@@ -192,6 +183,8 @@ function semanticNode(n: NodeData): Json {
     ...(n.mode && n.mode !== 'active' ? { mode: n.mode } : {}),
     ...(n.additionalInputs?.length ? { additionalInputs: n.additionalInputs } : {}),
     ...(dynamic !== undefined ? { dynamic } : {}),
+    ...(n.region ? { region: n.region } : {}),
+    ...(executionTarget !== undefined ? { executionTarget } : {}),
     ...(n.ext ? { ext: n.ext } : {}),
   } as unknown as Json
 }
@@ -214,34 +207,6 @@ function semanticConnections(g: GraphDef): Json {
   for (const link of Object.values(g.links)) {
     if (isRerouteRef(link.to)) continue // structural feed into a reroute
     const trace = traceEndpoint(g, link.from, rerouteIndex)
-    if (trace.kind === 'valueSource') {
-      // A value-source-driven consumer hashes by the VALUE it receives (plus
-      // controller mode, which changes the value at queue time) - not by the
-      // source's id or declared spec. Ids are canonicalized away like link
-      // ids; the declared spec never affects compilation, so a spec edit or
-      // pin must not dirty frozen views (P1). Unconnected value sources are
-      // hash-neutral by construction (they produce no pairs).
-      const vs = g.valueSources?.[trace.id]
-      if (!vs) continue // dangling ref: compiles to nothing
-      pairs.push({
-        fromValue: { value: vs.value, ...(vs.controller ? { controller: vs.controller } : {}) },
-        to: link.to as unknown as Json,
-        ...(link.ext ? { ext: link.ext } : {}),
-      })
-      continue
-    }
-    if (trace.kind === 'selector') {
-      // A consumer fed by a selector OUTPUT hashes by the selector's
-      // identity: which branch actually flows is the policy's business
-      // (hashed with the selector config below), and the exact random
-      // outcome lives in the execution artifact - never in doc semantics.
-      pairs.push({
-        fromSelector: trace.id,
-        to: link.to as unknown as Json,
-        ...(link.ext ? { ext: link.ext } : {}),
-      })
-      continue
-    }
     if (trace.kind === 'tapValue') {
       // Literal taps are topology too: node values are hashed separately,
       // while this pair records which consumer receives that effective value.
@@ -265,24 +230,12 @@ function semanticConnections(g: GraphDef): Json {
     .map(([, p]) => p)
 }
 
-/**
- * The execution-semantic subset of one selector: policy, candidate ids in
- * order (order is the random-resolution domain), and ext. Titles are
- * diagnostics/display chrome, excluded like node titles. Candidate DRIVERS
- * are covered by {@link semanticConnections} (pairs targeting candidate
- * endpoints), so a reroute inserted on a branch stays hash-neutral.
- */
-function semanticSelector(s: NonNullable<GraphDef['selectors']>[string]): Json {
-  return {
-    id: s.id,
-    policy: s.policy,
-    candidates: s.candidates.map((c) => c.id),
-    ...(s.ext ? { ext: s.ext } : {}),
-  } as unknown as Json
+function semanticBoundaryItem({ displayName: _displayName, tooltip: _tooltip, limits: _limits, visible: _visible, ...item }: BoundaryItem): BoundaryItem {
+  return item
 }
 
-function semanticGraph(g: GraphDef, isVirtualType: (type: string) => boolean): Json {
-  const selectors = Object.entries(g.selectors ?? {})
+function semanticGraph(g: GraphDef, isVirtualType: (type: string) => boolean, bypassed = false): Json {
+  const executionTarget = normalizeExecutionTarget(g.executionTarget)
   return {
     nodes: Object.fromEntries(
       Object.entries(g.nodes)
@@ -291,22 +244,33 @@ function semanticGraph(g: GraphDef, isVirtualType: (type: string) => boolean): J
     ),
     links: semanticConnections(g),
     nets: g.nets,
-    ...(g.boundary ? { boundary: g.boundary } : {}),
-    // Guarded on non-empty so `selectors: {}` and absent hash identically.
-    ...(selectors.length > 0
-      ? { selectors: Object.fromEntries(selectors.map(([k, s]) => [k, semanticSelector(s)])) }
-      : {}),
+    ...(executionTarget !== undefined ? { executionTarget } : {}),
+    // Where a row sits among sections and lines, whether it keeps its own
+    // row, whether a boundary input's wire is drawn, and a row's help text,
+    // limits and condition are presentation only. Bypass separately keeps
+    // interface order because its positional passthrough depends on it.
+    ...(g.boundary ? { boundary: {
+      inputs: boundaryItems(g.boundary, 'inputs').map(({ kind: _kind, wireHidden: _wireHidden, ...item }: BoundaryItem & { kind?: unknown }) => semanticBoundaryItem(item))
+        .sort((a, b) => bypassed ? 0 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+      outputs: boundaryItems(g.boundary, 'outputs').map(({ kind: _kind, ...item }: BoundaryItem & { kind?: unknown }) => semanticBoundaryItem(item))
+        .sort((a, b) => bypassed ? 0 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+    } } : {}),
   } as unknown as Json
 }
 
-const semanticBoundaryBinding = (binding: BoundaryBinding): Json => binding.kind === 'widgetTap'
-  ? { kind: binding.kind, node: binding.node, tap: binding.tap } as unknown as Json
+const semanticBoundaryBinding = (binding: BoundaryBinding): Json => binding.kind === 'unbound'
+  ? { kind: binding.kind, type: binding.type as unknown as Json,
+      ...(binding.fromInput === undefined ? {} : { fromInput: binding.fromInput }),
+      ...(binding.viaReroute !== undefined ? { viaReroute: binding.viaReroute } : {}),
+    }
+  : binding.kind === 'widgetTap'
+  ? { kind: binding.kind, node: binding.node, tap: binding.tap,
+      ...(binding.viaReroute !== undefined ? { viaReroute: binding.viaReroute } : {}),
+    } as unknown as Json
   : {
       kind: binding.kind,
       node: binding.node,
       port: binding.port,
-      ...(binding.members ? { members: binding.members } : {}),
-      ...(binding.slots ? { slots: [...binding.slots].sort() } : {}),
       ...(binding.viaReroute !== undefined ? { viaReroute: binding.viaReroute } : {}),
     } as unknown as Json
 
@@ -334,26 +298,11 @@ const semanticOccurrenceSource = (
 ): Json => {
   if (endpoint.kind === 'boundary') return semanticOccurrenceEndpoint(endpoint)
   const trace = traceEndpoint(body, endpoint.endpoint, rerouteIndex)
-  if (trace.kind === 'valueSource') {
-    const source = body.valueSources?.[trace.id]
-    return source === undefined
-      ? semanticOccurrenceEndpoint(endpoint)
-      : {
-          kind: 'body',
-          value: source.value,
-          ...(source.controller ? { controller: source.controller } : {}),
-        } as unknown as Json
-  }
-  if (trace.kind === 'selector')
-    return { kind: 'body', selector: trace.id } as unknown as Json
   if (trace.kind === 'tapValue')
     return { kind: 'body', tap: { node: trace.node, input: trace.input } } as unknown as Json
   if (trace.kind === 'output')
     return { kind: 'body', endpoint: trace.ref } as unknown as Json
-  // An undriven/cyclic reroute may be driven by another occurrence-local
-  // link, which is not part of the definition-only reroute index. Preserve
-  // its structural endpoint; the id-free local connection set below still
-  // captures that topology without pretending the route is definition-owned.
+  // An undriven or cyclic source has no producer to substitute.
   return semanticOccurrenceEndpoint(endpoint)
 }
 
@@ -373,25 +322,14 @@ function semanticOccurrenceTopology(
   doc: WorkflowDocument,
   topology: OccurrenceTopology,
 ): Json | undefined {
-  const body = doc.graphs[topology.bodyGraph]!
+  const definition = doc.graphs[topology.bodyGraph]!
+  const body = { ...definition, reroutes: { ...definition.reroutes, ...topology.reroutes } }
   const links = Object.entries(topology.links)
   const suppressions = (topology.suppressedDeliveries ?? []).filter((suppression) =>
     suppression.kind !== 'link' || body.links[suppression.linkId] !== undefined)
   if (links.length === 0 && suppressions.length === 0 && topology.ext === undefined)
     return undefined
-  const rerouteIndex = buildRerouteIndex(body)
-  const boundaryLinks = links.filter(([, link]) => link.to.kind === 'boundary')
-  const semanticBoundaryLinks = boundaryLinks.map(([, link]) => {
-    const value = {
-      from: semanticOccurrenceSource(body, link.from, rerouteIndex),
-      to: semanticOccurrenceEndpoint(link.to),
-      ...((link.to.kind === 'boundary' || !isRerouteRef(link.to.endpoint)) && link.ext
-        ? { ext: link.ext }
-        : {}),
-    } as unknown as Json
-    return [canonicalJson(value), value] as const
-  }).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([, link]) => link)
-  // Body-local links execute in one occurrence-aware reroute/selector/tap
+  // Body-local links execute in one occurrence-aware reroute/tap
   // index together with definition links. Hash the connection delta produced
   // by adding those local links, rather than their persisted structural
   // segments, so a local driver into a body reroute composes with every
@@ -431,8 +369,21 @@ function semanticOccurrenceTopology(
       return [[id, { id, from, to: link.to.endpoint, ...(link.ext ? { ext: link.ext } : {}) }]]
     }),
   ]) as GraphDef['links']
+  const effectiveBody = { ...body, links: effectiveBodyLinks, nets: activeDefinitionNets }
+  const rerouteIndex = buildRerouteIndex(effectiveBody)
+  const semanticBoundaryLinks = links.filter(([, link]) => link.to.kind === 'boundary').map(([, link]) => {
+    const source = semanticOccurrenceSource(effectiveBody, link.from, rerouteIndex)
+    const endpoint = (source as { readonly endpoint?: { readonly node: string; readonly port: string } }).endpoint
+    const boundary = endpoint === undefined ? undefined : boundarySources.get(JSON.stringify([endpoint.node, endpoint.port]))
+    const value = {
+      from: boundary ?? source,
+      to: semanticOccurrenceEndpoint(link.to),
+      ...(link.ext ? { ext: link.ext } : {}),
+    } as unknown as Json
+    return [canonicalJson(value), value] as const
+  }).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([, link]) => link)
   const baselineKeys = new Set((semanticConnections(baselineBody) as Json[]).map(canonicalJson))
-  const semanticBodyLinks = (semanticConnections({ ...body, links: effectiveBodyLinks, nets: activeDefinitionNets }) as Json[])
+  const semanticBodyLinks = (semanticConnections(effectiveBody) as Json[])
     .filter((connection) => !baselineKeys.has(canonicalJson(connection)))
     .map((connection) => {
       const record = connection as unknown as Record<string, Json>
@@ -467,9 +418,15 @@ export function semanticHashOf(
   const occurrenceTopologies = Object.entries(doc.occurrenceTopologies ?? {})
     .map(([, topology]) => [occurrenceKey(topology.owner), semanticOccurrenceTopology(doc, topology)] as const)
     .filter((entry): entry is readonly [string, Json] => entry[1] !== undefined)
+  const bypassedTypes = new Set(Object.values(doc.graphs).flatMap((graph) =>
+    Object.values(graph.nodes).filter((node) => node.mode === 'bypassed').map((node) => node.type)))
   const semantic = {
     root: doc.root,
-    graphs: Object.fromEntries(Object.entries(doc.graphs).map(([k, g]) => [k, semanticGraph(g, isVirtualType)])),
+    ...(doc.imageStorageFloat16 === true ? { imageStorageFloat16: true } : {}),
+    graphs: Object.fromEntries(Object.entries(doc.graphs).map(([k, g]) => [k, semanticGraph(g, isVirtualType, bypassedTypes.has(`#${k}`))])),
+    ...(Object.keys(doc.occurrenceListCounts ?? {}).length > 0
+      ? { occurrenceListCounts: doc.occurrenceListCounts }
+      : {}),
     ...(occurrenceTopologies.length > 0
       ? { occurrenceTopologies: Object.fromEntries(occurrenceTopologies) }
       : {}),

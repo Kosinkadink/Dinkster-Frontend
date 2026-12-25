@@ -17,20 +17,12 @@ pnpm ci:fast
 This command runs `check-extension-literals`, `check-ui-strings`, and
 `typecheck` (the latter also runs `check-path-case`). Run `pnpm test` for the
 complete kept unit suite, including its performance budgets.
-The extension check binds every intentional backend node-id literal and widget
-type comparison to its source file, symbol, owning issue, and non-increasing
-ceiling. A line or column shift does not change that ownership. The fast check
-rejects new unowned sites, increased occurrence counts and raised merge-base
-ceilings. Removing sites or reordering baseline entries does not fail checks.
-UI-string and raw-control checks likewise allow removals while rejecting new
-literals or controls beyond their per-file upper bounds. Refresh a reduced
-baseline with the matching `--write` command when useful; no refresh is required
-just to admit a removal. The six region starter occurrences have separate
-`nodeIdExceptions` entries naming their exact file, node ID and owning
-[issue 813](https://github.com/Kosinkadink/comfy-vibe-station/issues/813).
-They do not raise the zero node-ID ceiling: an additional occurrence, another
-ID or the same ID in another file still fails. `--write` refreshes locations,
-not the permitted file, ID or number of occurrences. The Prettier check is limited
+The extension check rejects any backend node-id literal and any widget type
+comparison in host code: behavior comes from what a node or widget declares.
+UI-string and raw-control checks allow removals while rejecting new literals or
+controls beyond their per-file upper bounds. Refresh a reduced baseline with the
+matching `--write` command when useful; no refresh is required just to admit a
+removal. The Prettier check is limited
 to `scripts/ci-fast.mjs`; it does not impose formatting
 on existing application files. There is no repository-wide formatter or
 linter configuration.
@@ -101,6 +93,15 @@ values select hosted images for main validation, schedules, and manual runs.
 
 ## Full validation
 
+Full compares unexpected Playwright results with `.github/known-failures.json`.
+Replay a retained browser-timings report with
+`node scripts/full-failures.mjs browser-results.json`. After attribution,
+copy the reported `project`, `file`, `title` and `signature` into the array
+with a positive `issue` number in Kosinkadink/comfy-vibe-station. Remove the
+entry with the repair. A different diagnostic or retry sequence is unlisted.
+The classification step fails on unlisted failures. The browser and aggregate
+checks stay red even when every failure is known.
+
 Native crop, comparison, camera and resolution fixtures use served node IDs
 and ports directly. Replacement-source names belong to legacy-import inputs,
 not native workflow documents. Missing-node skips use `required-nodes.ts` and
@@ -116,15 +117,6 @@ missing node IDs when either is absent. Its execution graph connects the
 loader's `IMAGE` output to the saver's `images` input; upload byte equality,
 canonical asset references, export/reopen and completed execution remain
 required.
-
-The hosted guide backend composes only `packages/e2e/fixtures/guide-pack`,
-a node-free pack with one guide, in a separate library. Its port defaults to
-the native backend port plus two (`DINKSTER_E2E_GUIDE_PORT` overrides it).
-`DINKSTER_E2E_GUIDE_BACKEND` identifies it to `guide-browsing.spec.ts`, which
-checks Learn with an empty primary guide catalog, reads the second backend's
-real immutable page, and withdraws Learn when that server disconnects. The
-shared native catalog excludes test-only guide packs so its exact digest
-continues to describe the pinned default packs and dev pack.
 
 The App View queue fixture creates its submission-release promise before the
 request handler runs, so observing Submitting can release either an already
@@ -160,7 +152,8 @@ reviewing a deliberate appearance change. Screenshot thresholds stay unchanged.
 Failed hosted browser lanes retain their actual,
 expected and diff images in `browser-failure-*` artifacts for seven days.
 
-`.github/workflows/full-validation.yml` runs on pushes to main, every two
+`.github/workflows/full-validation.yml` runs on pushes to main and to
+`feature/node-declaration` (each in its own concurrency group), every two
 hours from 06:00 through 22:00 Pacific, daily at 10:43 UTC, and on manual
 dispatch. The `on.schedule`
 cron list in that file is the single schedule definition; change its first

@@ -27,11 +27,10 @@ interface DirectedGraph {
 }
 
 /**
- * Collapse reroutes, selectors, widget taps, and named nets into directed
- * real-node edges. Selectors expand through every defined candidate: this is
- * authored topology, independent of the policy chosen by a later compile.
+ * Collapse reroutes, widget taps, and named nets into directed real-node
+ * edges. This is authored topology, independent of any later compile.
  */
-function directedGraph(def: GraphDef): DirectedGraph {
+export function nodeAdjacency(def: GraphDef): Pick<DirectedGraph, 'forward' | 'reverse'> {
   const ids = Object.keys(def.nodes).sort()
   const forward = new Map(ids.map((id) => [id, new Set<string>()]))
   const reverse = new Map(ids.map((id) => [id, new Set<string>()]))
@@ -50,7 +49,11 @@ function directedGraph(def: GraphDef): DirectedGraph {
   for (const net of Object.values(def.nets)) {
     for (const sink of net.sinks) add(net.source.node, sink.node)
   }
+  return { forward, reverse }
+}
 
+function directedGraph(def: GraphDef): DirectedGraph {
+  const { forward, reverse } = nodeAdjacency(def)
   // Tarjan SCCs scope cyclicity to participating nodes. A whole-graph
   // boolean is too coarse: an unrelated cycle must not hide valid partial
   // execution actions elsewhere in the document.
@@ -86,13 +89,13 @@ function directedGraph(def: GraphDef): DirectedGraph {
       for (const nodeId of component) cyclicNodes.add(nodeId)
     }
   }
-  for (const id of ids) if (!indices.has(id)) visit(id)
+  for (const id of forward.keys()) if (!indices.has(id)) visit(id)
   return { forward, reverse, cyclicNodes }
 }
 
-function reachable(
+export function reachable(
   starts: Iterable<string>,
-  edges: ReadonlyMap<string, ReadonlySet<string>>,
+  edges: ReadonlyMap<string, Iterable<string>>,
 ): Set<string> {
   const seen = new Set(starts)
   const queue = [...seen]

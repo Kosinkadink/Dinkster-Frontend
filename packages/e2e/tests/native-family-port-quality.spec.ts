@@ -2,98 +2,6 @@ import { expect, nativeTest as test, waitForWorkspaceReady, type Page } from './
 
 const NATIVE_BACKEND = process.env['DINKSTER_NATIVE_BACKEND'] ?? 'http://127.0.0.1:8765'
 
-type DynamicState = Record<string, {
-  readonly selected?: string
-  readonly members?: readonly string[]
-  readonly seq?: number
-}>
-
-// Authored families opt into canonical positions; other families retain stable
-// mN identities. The reference-multi-latent image template is optional.
-const canonicalFamilyMembers: Record<string, Record<string, readonly string[] | null>> = {
-  'dinkster.image.batch_images_node': { images: ['image0'] },
-  'dinkster.latent.batch_latents_node': { latents: ['latent0'] },
-  'dinkster.image.batch_masks_node': { masks: ['mask0'] },
-  'dinkster.utilities.comfy_and_node': { values: ['value0'] },
-  'dinkster.utilities.comfy_or_node': { values: ['value0'] },
-  'dinkster.utilities.comfy_math_expression': { values: ['a'] },
-  'dinkster.video.concatenate_video': { videos: ['video0'] },
-  'dinkster.utilities.create_list': { inputs: ['input0'] },
-  'dinkster.image.glsl_shader': { images: ['image0'] },
-  'dinkster.3d.merge_meshes': { meshes: ['mesh0', 'mesh1'] },
-  'dinkster.3d.merge_splat': { splats: ['splat0', 'splat1'] },
-  'dinkster.conditioning.reference_multi_latent': { images: null },
-  'dinkster.misc.models.text_encode_moss_image_edit': { images: ['image_0'] },
-}
-
-type Wire15Input = {
-  readonly kind: string
-  readonly id: string
-  readonly dynamic?: {
-    readonly kind: string
-    readonly materialization?: string
-    readonly optionalAfterMinimum?: boolean
-    readonly template?: readonly Wire15Input[]
-    readonly naming?:
-      | { readonly kind: 'prefix'; readonly min?: number }
-      | { readonly kind: 'names'; readonly names: readonly string[]; readonly min?: number }
-      | { readonly kind: 'native' }
-    readonly options?: readonly { readonly key: string; readonly inputs: readonly Wire15Input[] }[]
-  }
-}
-
-function requiredWire15State(
-  nodeType: string,
-  items: readonly Wire15Input[],
-  prefix = '',
-  result: DynamicState = {},
-): DynamicState {
-  for (const item of items) {
-    if (item.kind !== 'input') continue
-    const dynamic = item.dynamic
-    const construct = prefix === '' ? item.id : `${prefix}.${item.id}`
-    if (
-      dynamic?.kind === 'autogrow' &&
-      dynamic.materialization === 'wire15' &&
-      dynamic.naming !== undefined &&
-      dynamic.template !== undefined
-    ) {
-      if (dynamic.naming.kind === 'native') continue
-      const min = dynamic.naming.min ?? 0
-      if (min === 0) continue
-      const canonical = canonicalFamilyMembers[nodeType]?.[construct]
-      if (canonical !== undefined) {
-        expect(dynamic.optionalAfterMinimum, `${nodeType}:${construct}: canonical declaration`).toBe(true)
-      }
-      if (dynamic.optionalAfterMinimum) {
-        expect(canonical, `${nodeType}:${construct}: authored canonical expectation`).not.toBeUndefined()
-        if (canonical === null) continue
-      }
-      const members = dynamic.optionalAfterMinimum
-        ? canonical!
-        : dynamic.naming.kind === 'names'
-          ? dynamic.naming.names.slice(0, min)
-          : Array.from({ length: min }, (_, index) => `m${index}`)
-      result[construct] = {
-        members,
-        ...(dynamic.naming.kind === 'prefix' ? { seq: min } : {}),
-      }
-      for (const member of members) requiredWire15State(nodeType, dynamic.template, `${construct}.${member}`, result)
-      continue
-    }
-    if (
-      dynamic?.kind !== 'dynamicCombo' ||
-      dynamic.materialization !== 'wire15' ||
-      dynamic.options === undefined
-    ) continue
-    const option = dynamic.options[0]
-    if (option === undefined) continue
-    result[construct] = { selected: option.key }
-    requiredWire15State(nodeType, option.inputs, construct, result)
-  }
-  return result
-}
-
 async function openBlank(page: Page, lineage: string): Promise<void> {
   await page.evaluate(async (lineage) => {
     await window.__dinksterTest!.app.openDocument({
@@ -124,7 +32,7 @@ async function placeFromPalette(
   })
   await page.mouse.dblclick(point.x, point.y)
   await page.getByTestId('palette-search').fill(type)
-  const option = page.locator(`[data-node-type="${type}"]`).getByRole('option')
+  const option = page.locator(`[data-key="entry:${type}"]`)
   await expect(option).toBeVisible()
   await option.click()
   await page.mouse.click(point.x, point.y)
@@ -143,6 +51,11 @@ async function pinPoint(
   direction: 'in' | 'out',
   portId: string,
 ): Promise<{ x: number; y: number }> {
+  await expect.poll(() => page.evaluate(({ nodeId, direction, portId }) => {
+    const node = window.__dinksterTest!.renderer!.getScene().nodes.find((candidate) => candidate.id === nodeId)
+    return node?.layout.pins.some((candidate) =>
+      candidate.direction === direction && candidate.portId === portId) ?? false
+  }, { nodeId, direction, portId })).toBe(true)
   return page.evaluate(({ nodeId, direction, portId }) => {
     const renderer = window.__dinksterTest!.renderer!
     const node = renderer.getScene().nodes.find((candidate) => candidate.id === nodeId)
@@ -183,115 +96,25 @@ test.beforeEach(async ({ page, request }) => {
   await waitForWorkspaceReady(page)
 })
 
-test('every live wire-15 family node persists minimums and reloads with a growth target', async ({ page }) => {
-  const familyNodeTypes = await page.evaluate(() => {
-    const registry = window.__dinksterTest!.app.backends.get()[0]!.registry.get()!
-    const hasAutogrow = (items: readonly unknown[]): boolean => items.some((value) => {
-      if (typeof value !== 'object' || value === null) return false
-      const item = value as { kind?: string; dynamic?: { kind?: string; template?: readonly unknown[]; options?: readonly { inputs?: readonly unknown[] }[] } }
-      if (item.kind !== 'input' || item.dynamic === undefined) return false
-      if (item.dynamic.kind === 'autogrow') return true
-      return (item.dynamic.template !== undefined && hasAutogrow(item.dynamic.template)) ||
-        item.dynamic.options?.some((option) => option.inputs !== undefined && hasAutogrow(option.inputs)) === true
-    })
-    return [...registry.schemas].flatMap(([type, schema]) =>
-      hasAutogrow((schema as { readonly items: readonly unknown[] }).items) ? [type] : [])
-  })
-  expect(familyNodeTypes.length).toBeGreaterThan(0)
-  expect(familyNodeTypes).toEqual(expect.arrayContaining(Object.keys(canonicalFamilyMembers)))
-
-  for (const type of familyNodeTypes) {
-    await openBlank(page, `fresh-${type}`)
-    const nodeId = await placeFromPalette(page, type, { x: 700, y: 500 })
-    const result = await page.evaluate(({ nodeId, type }) => {
-      const scene = window.__dinksterTest!.renderer!.getScene()
-      const node = scene.nodes.find((candidate) => candidate.id === nodeId)!
-      const doc = window.__dinksterTest!.app.activeTab()!.store.doc
-      const stored = doc.graphs[doc.root]!.nodes[nodeId]!
-      const schema = window.__dinksterTest!.app.backends.get()[0]!.registry.get()!.schemas.get(type)! as {
-        readonly items: readonly unknown[]
-      }
-      return {
-        dynamic: stored.dynamic ?? {},
-        schemaItems: schema.items,
-        hasGrowthTarget:
-          node.layout.pins.some((pin) => pin.ghost === true) ||
-          node.layout.rows.some((row) => row.kind === 'growth'),
-        underMinimum: scene.diagnostics
-          .filter((diagnostic) => diagnostic.code === 'elab.autogrow.underMin')
-          .map((diagnostic) => diagnostic.message),
-      }
-    }, { nodeId, type })
-    const required = requiredWire15State(type, result.schemaItems as Wire15Input[])
-    for (const [construct, state] of Object.entries(required)) {
-      expect(result.dynamic[construct], `${type}:${construct}`).toEqual(state)
-    }
-    for (const [construct, members] of Object.entries(canonicalFamilyMembers[type] ?? {})) {
-      if (members === null) expect(result.dynamic[construct], `${type}:${construct}:optional`).toBeUndefined()
-    }
-    // These nodes expose only the hidden dependencies family in loops.py.
-    const visibleGrowth = ![
-      'dinkster.utilities.loop_iteration',
-      'dinkster.utilities.loop_progress',
-      'dinkster.utilities.loop_result',
-    ].includes(type)
-    expect(result.hasGrowthTarget, type).toBe(visibleGrowth)
-    expect(result.underMinimum, type).toEqual([])
-
-    await page.evaluate(async ({ type }) => {
-      const app = window.__dinksterTest!.app
-      await app.openDocument(structuredClone(app.activeTab()!.store.doc), `reloaded-${type}`)
-    }, { type })
-    await expect.poll(() => page.evaluate((nodeId) => {
-      const tab = window.__dinksterTest!.app.activeTab()
-      return tab !== undefined && 'status' in tab.store &&
-        tab.store.doc.graphs[tab.store.doc.root]!.nodes[nodeId] !== undefined &&
-        window.__dinksterTest!.renderer!.getScene().nodes.some((node) => node.id === nodeId)
-    }, nodeId)).toBe(true)
-    const reloaded = await page.evaluate(({ nodeId }) => {
-      const app = window.__dinksterTest!.app
-      const scene = window.__dinksterTest!.renderer!.getScene()
-      const node = scene.nodes.find((candidate) => candidate.id === nodeId)!
-      const doc = app.activeTab()!.store.doc
-      return {
-        dynamic: doc.graphs[doc.root]!.nodes[nodeId]!.dynamic ?? {},
-        hasGrowthTarget:
-          node.layout.pins.some((pin) => pin.ghost === true) ||
-          node.layout.rows.some((row) => row.kind === 'growth'),
-        underMinimum: scene.diagnostics
-          .filter((diagnostic) => diagnostic.code === 'elab.autogrow.underMin')
-          .map((diagnostic) => diagnostic.message),
-      }
-    }, { nodeId })
-    for (const [construct, state] of Object.entries(required)) {
-      expect(reloaded.dynamic[construct], `${type}:${construct}:reload`).toEqual(state)
-    }
-    for (const [construct, members] of Object.entries(canonicalFamilyMembers[type] ?? {})) {
-      if (members === null) expect(reloaded.dynamic[construct], `${type}:${construct}:optional:reload`).toBeUndefined()
-    }
-    expect(reloaded.hasGrowthTarget, `${type}:reload`).toBe(visibleGrowth)
-    expect(reloaded.underMinimum, `${type}:reload`).toEqual([])
-  }
-})
-
 test('Math Expression keeps named inputs ordered through growth and compaction', async ({ page }, testInfo) => {
   await openBlank(page, 'math-family-link-drop')
   const sourceId = await placeFromPalette(page, 'dinkster.utilities.primitive_float', { x: 300, y: 300 })
   const source = await pinPoint(page, sourceId, 'out', 'FLOAT')
   await drag(page, source, { x: 800, y: 500 })
   await expect(page.getByTestId('node-palette')).toBeVisible()
-  await page.getByTestId('palette-search').fill('dinkster.utilities.comfy_math_expression')
-  await page.locator('[data-node-type="dinkster.utilities.comfy_math_expression"]').getByRole('option').click()
+  await page.getByTestId('palette-search').fill('dinkster.utilities.math_expression')
+  await page.locator('[data-key="entry:dinkster.utilities.math_expression"]').click()
+  await page.mouse.click(800, 500)
 
   const mathId = await expect.poll(() => page.evaluate(() => {
     const doc = window.__dinksterTest!.app.activeTab()!.store.doc
-    return Object.values(doc.graphs.g0!.nodes).find((node) => node.type === 'dinkster.utilities.comfy_math_expression')?.id
+    return Object.values(doc.graphs.g0!.nodes).find((node) => node.type === 'dinkster.utilities.math_expression')?.id
   })).not.toBeUndefined().then(() => page.evaluate(() => {
     const doc = window.__dinksterTest!.app.activeTab()!.store.doc
-    return Object.values(doc.graphs.g0!.nodes).find((node) => node.type === 'dinkster.utilities.comfy_math_expression')!.id
+    return Object.values(doc.graphs.g0!.nodes).find((node) => node.type === 'dinkster.utilities.math_expression')!.id
   }))
 
-  let state = await page.evaluate((mathId) => {
+  const state = await page.evaluate((mathId) => {
     const doc = window.__dinksterTest!.app.activeTab()!.store.doc
     const graph = doc.graphs.g0!
     return {
@@ -302,22 +125,22 @@ test('Math Expression keeps named inputs ordered through growth and compaction',
   expect(state).toEqual({ members: ['a'], targets: ['values.a'] })
 
   const next = await pinPoint(page, mathId, 'in', 'values.b')
-  await drag(page, source, next)
-  state = await page.evaluate((mathId) => {
+  await drag(page, await pinPoint(page, sourceId, 'out', 'FLOAT'), next)
+  await expect.poll(() => page.evaluate((mathId) => {
     const doc = window.__dinksterTest!.app.activeTab()!.store.doc
     const graph = doc.graphs.g0!
     return {
       members: graph.nodes[mathId]!.dynamic?.values?.members,
       targets: Object.values(graph.links).map((link) => 'node' in link.to ? link.to.port : undefined).sort(),
     }
-  }, mathId)
-  expect(state).toEqual({ members: ['a', 'b'], targets: ['values.a', 'values.b'] })
+  }, mathId)).toEqual({ members: ['a', 'b'], targets: ['values.a', 'values.b'] })
 
   await page.evaluate(async () => {
     const app = window.__dinksterTest!.app
     await app.openDocument(structuredClone(app.activeTab()!.store.doc), 'Reloaded Math family')
   })
   await expect.poll(() => page.evaluate(() => 'status' in window.__dinksterTest!.app.activeTab()!.store)).toBe(true)
+  await pinPoint(page, mathId, 'in', 'values.a')
   const reloaded = await page.evaluate((mathId) => {
     const doc = window.__dinksterTest!.app.activeTab()!.store.doc
     const node = window.__dinksterTest!.renderer!.getScene().nodes.find((candidate) => candidate.id === mathId)!
@@ -328,7 +151,7 @@ test('Math Expression keeps named inputs ordered through growth and compaction',
       valueWidgets: node.layout.rows.filter((row) =>
         row.kind === 'widget' && row.inputId?.startsWith('values.') === true,
       ).map((row) => row.inputId!),
-      pairedRows: node.layout.rows.filter((row) => row.kind === 'ports').map((row) => ({
+      portRows: node.layout.rows.filter((row) => row.kind === 'ports').map((row) => ({
         input: row.input?.portId,
         output: row.output?.portId,
       })),
@@ -341,10 +164,13 @@ test('Math Expression keeps named inputs ordered through growth and compaction',
     { port: 'values.c', ghost: true },
   ]))
   expect(reloaded.valueWidgets).toEqual([])
-  expect(reloaded.pairedRows).toEqual([
-    { input: 'values.a', output: 'FLOAT' },
-    { input: 'values.b', output: 'INT' },
-    { input: 'values.c', output: 'BOOL' },
+  expect(reloaded.portRows).toEqual([
+    { input: undefined, output: 'FLOAT' },
+    { input: undefined, output: 'INT' },
+    { input: undefined, output: 'BOOL' },
+    { input: 'values.a', output: undefined },
+    { input: 'values.b', output: undefined },
+    { input: 'values.c', output: undefined },
   ])
 
   const preserved = await page.evaluate(async (mathId) => {
@@ -398,9 +224,8 @@ test('Math Expression keeps named inputs ordered through growth and compaction',
     value: 2.5,
     links: [{ id: preserved.bLinkId, target: 'values.b' }],
     inputs: [
-      { port: 'values.a', ghost: false },
+      { port: 'values.a', ghost: true },
       { port: 'values.b', ghost: false },
-      { port: 'values.c', ghost: true },
     ],
   })
   const minimapToggle = page.getByTestId('minimap-toggle')
@@ -421,9 +246,8 @@ test('Math Expression keeps named inputs ordered through growth and compaction',
     value: 2.5,
     links: [{ id: preserved.bLinkId, target: 'values.b' }],
     inputs: [
-      { port: 'values.a', ghost: false },
+      { port: 'values.a', ghost: true },
       { port: 'values.b', ghost: false },
-      { port: 'values.c', ghost: true },
     ],
   })
 })

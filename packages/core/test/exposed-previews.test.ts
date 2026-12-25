@@ -114,7 +114,7 @@ describe('preview exposure menu', () => {
       doc: value,
       graphId: 'g0',
       target: { kind: 'node', nodeId: 'n1', ...(previewSurface ? { previewSurface } : {}) },
-      selection: { nodes: ['n1'], links: [], reroutes: [], valueSources: [], selectors: [] },
+      selection: { nodes: ['n1'], links: [], reroutes: [] },
       worldX: 0,
       worldY: 0,
     }
@@ -127,7 +127,7 @@ describe('preview exposure menu', () => {
     expect(items(target.doc)).toEqual([])
     const [before] = items(target.doc, true)
     expect(before).toMatchObject({
-      label: 'Promote to app view',
+      label: 'Add to app view',
       checked: false,
       action: { kind: 'command', invocation: {
         command: 'previews.expose', params: { graphId: 'g0', nodeId: 'n1' },

@@ -1,12 +1,11 @@
 import { readFileSync } from 'node:fs'
-import { expect, nativeTest, openRailPanel, test, waitForWorkspaceReady, type Page } from './fixtures.js'
+import { boundaryItems, type Boundary } from '@dinkster/core'
+import { expect, nativeTest, openRailPanel, test, waitForWorkspaceReady, subgraphMarkPoint, type Page } from './fixtures.js'
 
 const readJson = (path: string): any => JSON.parse(readFileSync(new URL(path, import.meta.url), 'utf8'))
 // Import results stay independent of the current backend catalog; see the
 // fixture's _provenance for the graph and diagnostic goldens.
 const nativeCatalog = readJson('./fixtures/native-catalog.json')
-// test.info() is only valid inside a running test, so this stays a function.
-const inAuditLane = () => (test.info().config.configFile ?? '').includes('audit-assets')
 const templates = [
   'image_netayume_lumina_t2i.json',
   'image_flux2_klein_image_edit_4b_distilled.json',
@@ -19,13 +18,18 @@ const subgraphChildren = (doc: any): Record<string, string[]> => Object.fromEntr
 ]))
 
 async function enterInstance(page: Page, id: string): Promise<void> {
-  const point = await page.evaluate((id) => {
+  await waitForWorkspaceReady(page)
+  await expect.poll(() => page.evaluate((id) => {
+    const { app, renderer } = window.__dinksterTest!
+    return renderer!.getScene().graphId === app.activeTab()!.graphStack.get().at(-1) &&
+      renderer!.getScene().nodes.some((node) => node.id === id)
+  }, id)).toBe(true)
+  await page.evaluate((id) => {
     const renderer = window.__dinksterTest!.renderer!
     const node = renderer.getScene().nodes.find((candidate) => candidate.id === id)!
     renderer.setViewport({ x: 300 - node.x, y: 200 - node.y, scale: 1 })
-    const canvas = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
-    return { x: canvas.left + 300 + node.layout.width / 2, y: canvas.top + 200 + node.layout.headerHeight / 2 }
   }, id)
+  const point = await subgraphMarkPoint(page, id)
   await page.mouse.dblclick(point.x, point.y)
 }
 
@@ -38,16 +42,66 @@ async function expectSchemasReady(page: Page): Promise<void> {
   await waitForWorkspaceReady(page, schemaCount)
 }
 
+nativeTest('does not paint migrating legacy nodes as missing but keeps unavailable nodes marked', async ({ page }) => {
+  await page.route('/supervisor/status', (route) => route.fulfill({ status: 502, body: 'no supervisor' }))
+  await page.route('/api/nodes*', (route) => route.fulfill({ json: {
+    schemaVersion: 1, epoch: 1, dinkster: { version: 'import-replacement-test', schemaWire: 2 }, packs: {},
+    nodes: { CurrentImage: { displayName: 'Empty image', body: [
+      { kind: 'output', id: 'image', type: { kind: 'concrete', types: ['IMAGE'] } },
+    ], replacements: [{ from: 'EmptyImage', cases: [{ to: 'CurrentImage', outputs: { image: 'image' } }] }] } },
+  } }))
+  await page.goto('/')
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest?.app.backends.get()[0]?.registry.get()?.schemas.has('CurrentImage') ?? false)).toBe(true)
+  await waitForWorkspaceReady(page)
+  const paintedMissing = await page.evaluate(async () => {
+    const { app } = window.__dinksterTest!
+    const renderer = window.__dinksterTest!.renderer!
+    const missing = new Set<string>()
+    const setScene = Reflect.get(renderer!, 'setScene').bind(renderer)
+    Reflect.set(renderer!, 'setScene', (scene: ReturnType<typeof renderer.getScene>, ...rest: unknown[]) => {
+      for (const node of scene.nodes) if (node.unrecognized) missing.add(node.id)
+      return setScene(scene, ...rest)
+    })
+    try {
+      const failures = await app.openDocument({ nodes: [
+        ...Array.from({ length: 51 }, (_, i) => ({ id: i + 1, type: 'EmptyImage', pos: [i * 300, 100],
+          outputs: [{ name: 'image', type: 'IMAGE' }] })),
+        { id: 52, type: 'UnavailableImage', pos: [0, 500] },
+      ], links: [] }, 'Imported images')
+      if (failures.length) throw new Error(`Import failed: ${JSON.stringify(failures)}`)
+      await new Promise<void>((resolve, reject) => {
+        const deadline = performance.now() + 15_000
+        const check = () => {
+          if (renderer!.getScene().nodes.some((node) => node.node.type === 'CurrentImage')) resolve()
+          else if (performance.now() >= deadline) reject(new Error('Imported images did not draw'))
+          else requestAnimationFrame(check)
+        }
+        requestAnimationFrame(check)
+      })
+      return [...missing]
+    } finally { Reflect.set(renderer!, 'setScene', setScene) }
+  })
+  expect(paintedMissing).toEqual(['n52'])
+  const document = await page.evaluate(() => window.__dinksterTest!.app.exportDocument(window.__dinksterTest!.app.activeTab()!.id))
+  await page.evaluate(async (document) => { await window.__dinksterTest!.app.openDocument(document, 'Reopened images') }, document)
+  await expect.poll(() => page.evaluate(() => {
+    const { app, renderer } = window.__dinksterTest!
+    return { recognized: renderer!.getScene().nodes.filter((node) => node.node.type === 'CurrentImage' && !node.unrecognized).length,
+      missing: renderer!.getScene().nodes.filter((node) => node.unrecognized).map((node) => node.id),
+      problems: app.problems.get().filter((problem) => problem.code === 'schema.unresolvedType').map((problem) => problem.data?.['nodeType']) }
+  })).toEqual({ recognized: 51, missing: ['n52'], problems: ['UnavailableImage'] })
+})
+
 nativeTest('retains unattached typed boundary slots without phantom destinations', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1600, height: 1400 })
   const errors: string[] = []
   page.on('pageerror', (error) => errors.push(error.message))
   await page.route('/supervisor/status', (route) => route.fulfill({ status: 502, body: 'no supervisor' }))
   await page.route('/api/nodes*', (route) => route.fulfill({ json: {
-    schemaVersion: 1, epoch: 1, dinkster: { version: 'unbound-scene-test', schemaWire: 1 }, packs: {},
-    nodes: { Relay: { displayName: 'Relay', category: 'test', interface: [
-      { role: 'input', id: 'value', type: { kind: 'concrete', types: ['INT'] }, default: 7 },
-      { role: 'output', id: 'result', type: { kind: 'concrete', types: ['INT'] } },
+    schemaVersion: 1, epoch: 1, dinkster: { version: 'unbound-scene-test', schemaWire: 2 }, packs: {},
+    nodes: { Relay: { displayName: 'Relay', category: 'test', body: [
+      { kind: 'input', id: 'value', type: { kind: 'concrete', types: ['INT'] }, default: 7 },
+      { kind: 'output', id: 'result', type: { kind: 'concrete', types: ['INT'] } },
     ] } },
   } }))
   await page.goto('/')
@@ -69,13 +123,14 @@ nativeTest('retains unattached typed boundary slots without phantom destinations
   await openRailPanel(page, 'Boundary')
   const panel = page.getByTestId('boundary-panel')
   await expect(panel).toBeVisible()
-  await expect(panel.getByText('No internal endpoint', { exact: true })).toHaveCount(2)
-  const focus = panel.getByTestId('boundary-show-on-canvas')
-  await expect(focus).toHaveCount(4)
-  await expect(focus.nth(0)).toBeDisabled()
-  await expect(focus.nth(1)).toBeEnabled()
-  await expect(focus.nth(2)).toBeDisabled()
-  await expect(focus.nth(3)).toBeEnabled()
+  await expect(panel.locator('.boundary-tree [data-entry-id]').filter({ hasText: 'Nothing inside' })).toHaveCount(2)
+  const rows = panel.locator('.boundary-tree [data-entry-id]')
+  await expect(rows).toHaveCount(4)
+  for (const [index, attached] of [[0, false], [1, true], [2, false], [3, true]] as const) {
+    await rows.nth(index).click()
+    await expect(panel.getByTestId('boundary-show-on-canvas')).toHaveCount(attached ? 1 : 0)
+    if (attached) await expect(panel.getByTestId('boundary-show-on-canvas')).toBeEnabled()
+  }
   await expect(panel).not.toContainText('undefined')
   await page.screenshot({ path: testInfo.outputPath('unattached-boundary.png'), animations: 'disabled' })
   const after = await page.evaluate(() => window.__dinksterTest!.app.exportDocument(window.__dinksterTest!.app.activeTab()!.id))
@@ -86,17 +141,17 @@ nativeTest('retains unattached typed boundary slots without phantom destinations
     if (failures.length) throw new Error(JSON.stringify(failures))
   }, after)
   await enterInstance(page, 'n10')
-  await expect(panel.getByText('No internal endpoint', { exact: true })).toHaveCount(2)
+  await expect(panel.locator('.boundary-tree [data-entry-id]').filter({ hasText: 'Nothing inside' })).toHaveCount(2)
   expect(errors).toEqual([])
 })
 
 nativeTest('draws, rebinds, and extracts an imported input boundary with mixed direct and reroute fanout', async ({ page }, testInfo) => {
   await page.route('/supervisor/status', (route) => route.fulfill({ status: 502, body: 'no supervisor' }))
   await page.route('/api/nodes*', (route) => route.fulfill({ json: {
-    schemaVersion: 1, epoch: 1, dinkster: { version: 'junction-scene-test', schemaWire: 1 }, packs: {},
-    nodes: { Relay: { displayName: 'Relay', category: 'test', interface: [
-      { role: 'input', id: 'value', type: { kind: 'concrete', types: ['INT'] }, default: 7 },
-      { role: 'output', id: 'result', type: { kind: 'concrete', types: ['INT'] } },
+    schemaVersion: 1, epoch: 1, dinkster: { version: 'junction-scene-test', schemaWire: 2 }, packs: {},
+    nodes: { Relay: { displayName: 'Relay', category: 'test', body: [
+      { kind: 'input', id: 'value', type: { kind: 'concrete', types: ['INT'] }, default: 7 },
+      { kind: 'output', id: 'result', type: { kind: 'concrete', types: ['INT'] } },
     ] } },
   } }))
   await page.goto('/')
@@ -121,7 +176,7 @@ nativeTest('draws, rebinds, and extracts an imported input boundary with mixed d
   expect(failures).toEqual([])
   const before = await page.evaluate(() => window.__dinksterTest!.app.exportDocument(window.__dinksterTest!.app.activeTab()!.id))
   await enterInstance(page, 'n10')
-  await expect(page.getByTestId('graph-breadcrumb').getByRole('button')).toHaveCount(2)
+  await expect(page.getByTestId('graph-breadcrumb').locator('.crumb-level')).toHaveCount(2)
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().reroutes.length)).toBe(2)
   await page.evaluate(() => window.__dinksterTest!.renderer!.fitToScene(140))
   await page.getByTestId('graph-canvas').screenshot({ path: testInfo.outputPath('junction-boundary.png') })
@@ -143,7 +198,7 @@ nativeTest('draws, rebinds, and extracts an imported input boundary with mixed d
       graphId: 'junction-body', side: 'inputs', itemId: 'in', node, port: 'value', viaReroute: 'r3',
     } })
     const outcome = await rebind('n2')
-    const binding = tab.store.doc.graphs['junction-body']!.boundary!.inputs[0]!.binds
+    const binding = tab.store.doc.graphs['junction-body']!.boundary!.body.flatMap((entry) => entry.kind === 'input' ? [entry] : [])[0]!.binds
     const restore = await rebind('n1')
     const revision = tab.store.revision
     const unchanged = await rebind('n1')
@@ -171,15 +226,19 @@ nativeTest('draws, rebinds, and extracts an imported input boundary with mixed d
   })
   expect(extracted.reroutes).toHaveLength(2)
   expect(extracted.links).toHaveLength(3)
-  expect(extracted.boundary!.inputs[0]!.binds).toMatchObject({ viaReroute: extracted.reroutes[0] })
-  expect(extracted.boundary!.inputs[0]).toMatchObject({ alsoBinds: [{ kind: 'port' }] })
+  expect(boundaryItems(extracted.boundary as Boundary | undefined, 'inputs')[0]!.binds).toMatchObject({ viaReroute: extracted.reroutes[0] })
+  expect(boundaryItems(extracted.boundary as Boundary | undefined, 'inputs')[0]).toMatchObject({ alsoBinds: [{ kind: 'port' }] })
   await enterInstance(page, extracted.occurrence)
-  await expect(page.getByTestId('graph-breadcrumb').getByRole('button')).toHaveCount(3)
+  await expect(page.getByTestId('graph-breadcrumb').locator('.crumb-level')).toHaveCount(3)
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().reroutes.length)).toBe(2)
   await page.evaluate(() => window.__dinksterTest!.renderer!.fitToScene(140))
   await page.getByTestId('graph-canvas').screenshot({ path: testInfo.outputPath('junction-extracted.png') })
   await page.getByTestId('graph-breadcrumb').getByRole('button').nth(1).click()
-  await expect(page.getByTestId('graph-breadcrumb').getByRole('button')).toHaveCount(2)
+  await expect(page.getByTestId('graph-breadcrumb').locator('.crumb-level')).toHaveCount(2)
+  await expect.poll(() => page.evaluate((id) => {
+    const scene = window.__dinksterTest!.renderer!.getScene()
+    return scene.graphId === 'junction-body' && scene.nodes.some((node) => node.id === id)
+  }, extracted.occurrence)).toBe(true)
   const flattenPoint = await page.evaluate(() => {
     const renderer = window.__dinksterTest!.renderer!
     const node = renderer.getScene().nodes[0]!
@@ -197,10 +256,10 @@ nativeTest('draws, rebinds, and extracts an imported input boundary with mixed d
     return { nodes: Object.values(body.nodes).map((node) => ({ type: node.type, value: node.values.value })),
       reroutes: Object.keys(body.reroutes), links: Object.values(body.links), boundary: body.boundary }
   })
-  expect(flattened.nodes).toEqual(Array.from({ length: 3 }, () => ({ type: 'Relay', value: 7 })))
+  expect(flattened.nodes).toEqual([7, 11, 13].map((value) => ({ type: 'Relay', value })))
   expect(flattened.reroutes).toHaveLength(2)
   expect(flattened.links).toHaveLength(3)
-  expect(flattened.boundary!.inputs[0]!.binds).toMatchObject({ viaReroute: flattened.reroutes[0] })
+  expect(boundaryItems(flattened.boundary as Boundary | undefined, 'inputs')[0]!.binds).toMatchObject({ viaReroute: flattened.reroutes[0] })
   await page.evaluate(() => window.__dinksterTest!.renderer!.fitToScene(140))
   await page.getByTestId('graph-canvas').screenshot({ path: testInfo.outputPath('junction-flattened.png') })
   const exported = await page.evaluate(() => window.__dinksterTest!.app.exportDocument(window.__dinksterTest!.app.activeTab()!.id))
@@ -213,7 +272,7 @@ nativeTest('draws, rebinds, and extracts an imported input boundary with mixed d
   expect(reopened.exported).toEqual(exported)
 })
 
-for (const name of templates) test(`imports and drills into official nested subgraphs: ${name}`, async ({ page }, testInfo) => {
+for (const name of templates) nativeTest(`imports and drills into official nested subgraphs: ${name}`, async ({ page }, testInfo) => {
   const errors: string[] = []
   page.on('pageerror', (error) => errors.push(error.message))
   // Local asset inventory must not rewrite or interrupt structural navigation.
@@ -244,22 +303,26 @@ for (const name of templates) test(`imports and drills into official nested subg
   expect(result.doc.format).toBe('dinkster-workflow')
   expect(result.outer).toBeDefined()
   expect(result.inner).toBeDefined()
-  if (inAuditLane()) {
-    const expected = nativeCatalog.importSubgraphs[name]
-    expect(Object.keys(result.doc.graphs)).toEqual(expected.graphIds)
-    expect(subgraphChildren(result.doc)).toEqual(expected.subgraphChildren)
-    const counts = Object.fromEntries(Object.keys(expected.problemCounts).map((code) => [
-      code,
-      result.problems.filter((problem: any) => problem.code === code).length,
-    ]))
-    expect(counts).toEqual(expected.problemCounts)
-  }
+  const expected = nativeCatalog.importSubgraphs[name]
+  expect(Object.keys(result.doc.graphs)).toEqual(expected.graphIds)
+  expect(subgraphChildren(result.doc)).toEqual(expected.subgraphChildren)
+  const counts = Object.fromEntries(Object.keys(expected.problemCounts).map((code) => [
+    code,
+    result.problems.filter((problem: any) => problem.code === code).length,
+  ]))
+  expect(counts).toEqual(expected.problemCounts)
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.length)).toBeGreaterThan(0)
   await page.screenshot({ path: testInfo.outputPath('imported.png') })
   await enterInstance(page, result.outer!)
-  await expect(page.getByTestId('graph-breadcrumb').getByRole('button')).toHaveCount(2)
+  await expect(page.getByTestId('graph-breadcrumb').locator('.crumb-level')).toHaveCount(2)
   await enterInstance(page, result.inner!)
-  await expect(page.getByTestId('graph-breadcrumb').getByRole('button')).toHaveCount(3)
+  await expect(page.getByTestId('graph-breadcrumb').locator('.crumb-level')).toHaveCount(3)
+  await expect.poll(() => page.evaluate(() => {
+    const { app, renderer } = window.__dinksterTest!
+    return renderer!.getScene().graphId === app.activeTab()!.graphStack.get().at(-1)
+  })).toBe(true)
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.length)).toBeGreaterThan(0)
+  await page.evaluate(() => window.__dinksterTest!.renderer!.fitToScene(140))
   await page.screenshot({ path: testInfo.outputPath('nested.png') })
   const reopened = await page.evaluate(async (doc) => {
     const app = window.__dinksterTest!.app
@@ -284,24 +347,40 @@ nativeTest.describe('native structural output boundaries', () => {
         json: {
           schemaVersion: 1,
           epoch: 1,
-          dinkster: { version: 'boundary-contract-fixture', schemaWire: 1 },
+          dinkster: { version: 'boundary-contract-fixture', schemaWire: 2 },
           nodes: {
+            TextIdentity: {
+              body: [
+                {
+                  kind: 'input',
+                  id: 'value',
+                  type: { kind: 'concrete', types: ['STRING'] },
+                  default: '',
+                },
+                {
+                  kind: 'output',
+                  id: 'value',
+                  type: { kind: 'concrete', types: ['STRING'] },
+                  knownValue: { input: 'value' },
+                },
+              ],
+            },
             CLIPTextEncode: {
               outputNode: true,
-              interface: [
+              body: [
                 {
-                  role: 'input',
+                  kind: 'input',
                   id: 'text',
                   type: { kind: 'concrete', types: ['STRING'] },
                 },
                 {
-                  role: 'input',
+                  kind: 'input',
                   id: 'clip',
                   type: { kind: 'concrete', types: ['CLIP'] },
-                  optional: true,
+                  required: false,
                 },
                 {
-                  role: 'output',
+                  kind: 'output',
                   id: 'CONDITIONING',
                   type: { kind: 'concrete', types: ['CONDITIONING'] },
                 },
@@ -511,9 +590,6 @@ nativeTest.describe('native structural output boundaries', () => {
             code: failure.code,
             severity: failure.severity,
           })),
-          problems: app.problems
-            .get()
-            .map(({ code, severity }) => ({ code, severity })),
           activeTabUnchanged: app.activeTab()!.id === before.id,
           documentUnchanged:
             JSON.stringify(app.exportDocument(before.id)) ===
@@ -524,12 +600,13 @@ nativeTest.describe('native structural output boundaries', () => {
         code: 'import.subgraphs.boundaryUnsupported',
         severity: 'error',
       })
-      expect(result.problems).toContainEqual({
-        code: 'import.subgraphs.boundaryUnsupported',
-        severity: 'error',
-      })
       expect(result.activeTabUnchanged).toBe(true)
       expect(result.documentUnchanged).toBe(true)
+      await openRailPanel(page, 'Problems')
+      const actions = page.getByTestId('problems-panel').locator('[data-group="actions"]')
+      await expect(actions.getByTestId('problem-box-line')).toContainText('The workflow document Ambiguous output boundary could not be opened.')
+      await actions.locator('summary').filter({ hasText: 'Details' }).click()
+      await expect(actions.locator('code:visible')).toContainText('multiple drivers for an output boundary')
       expect(errors).toEqual([])
     },
   )

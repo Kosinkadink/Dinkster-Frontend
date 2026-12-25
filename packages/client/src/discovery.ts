@@ -21,11 +21,13 @@
  * Framework-free; fetch and timeout are injectable. Never throws.
  */
 import type { FetchLike } from './connection-contract.js'
+import { routeUrl } from './http-endpoint.js'
 import { parseEngineNotReady, parseSupervisorStatus } from './supervisor.js'
+import { fetchRequest, requestFetch, requestFailureReason } from './request-failure.js'
 
 export type BackendDiscovery =
   | { readonly kind: 'dinkster'; readonly supervised: boolean }
-  | { readonly kind: 'unrecognized'; readonly detail: string }
+  | { readonly kind: 'unrecognized'; readonly detail: string; readonly status?: number }
   | { readonly kind: 'unreachable'; readonly detail: string }
 
 export interface DiscoveryOptions {
@@ -57,7 +59,7 @@ const probe = async (
     }
     return { status: res.status, contentType, body }
   } catch (e) {
-    return { error: e instanceof Error ? e.message : String(e) }
+    return { error: requestFailureReason(e) ?? 'The engine did not answer.' }
   }
 }
 
@@ -82,7 +84,7 @@ export async function discoverBackend(
   baseUrl: string,
   options: DiscoveryOptions = {},
 ): Promise<BackendDiscovery> {
-  const fetchFn = options.fetchFn ?? ((url: string, init?: RequestInit) => fetch(url, init))
+  const fetchFn = options.fetchFn === undefined ? fetchRequest : requestFetch(options.fetchFn)
   const timeoutMs = options.timeoutMs ?? 4000
   const base = baseUrl.replace(/\/+$/, '')
   let sawServer = false
@@ -99,9 +101,11 @@ export async function discoverBackend(
     return answer
   }
 
+  const statusPath = routeUrl('', 'supervisor', 'status', {})
+  const nodesPath = routeUrl('', 'catalog', 'nodes', {})
   const [supAnswer, nodesAnswer] = await Promise.all([
-    probe(fetchFn, `${base}/supervisor/status`, timeoutMs),
-    probe(fetchFn, `${base}/api/nodes`, timeoutMs),
+    probe(fetchFn, `${base}${statusPath}`, timeoutMs),
+    probe(fetchFn, `${base}${nodesPath}`, timeoutMs),
   ])
 
   const sup = note(supAnswer)
@@ -123,11 +127,17 @@ export async function discoverBackend(
   }
 
   if (sawServer) {
+    // Access refusal is conclusive even when the other route is absent.
+    // Otherwise the catalog's answer takes precedence over the optional supervisor.
+    const refused = [nodes, sup].find((answer) => answer?.status === 401 || answer?.status === 403)
+    const status = (refused ?? nodes ?? sup)!.status
+    const replies = [sup && `${statusPath}: ${sup.status}`, nodes && `${nodesPath}: ${nodes.status}`].filter(Boolean).join('; ')
     return {
       kind: 'unrecognized',
-      detail: htmlFallthrough
-        ? 'server answered with HTML, not a backend protocol (is this URL routed to the app instead of a backend?)'
-        : 'server answered but did not identify a Dinkster engine or supervisor',
+      status,
+      detail: `${htmlFallthrough
+        ? 'The machine returned HTML instead of an engine response. Check the machine\'s address.'
+        : 'The machine answered but did not identify a Dinkster engine or its supervisor.'} (${replies})`,
     }
   }
   return { kind: 'unreachable', detail: lastError || 'no response' }

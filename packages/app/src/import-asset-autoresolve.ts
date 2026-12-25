@@ -1,8 +1,6 @@
 import type { AssetGuessCandidate, AssetGuessMatch } from '@dinkster/client'
 import { assetGuessCandidateToRef, type ImportAssetReference } from './dialog-requests.js'
 
-export type ImportAssetPromptReason = 'digest-conflict' | 'ambiguous' | 'no-match' | 'weak-match'
-
 export interface ImportAssetDigestHint {
   readonly name: string
   readonly digest: string
@@ -17,14 +15,18 @@ export interface ImportAssetProvenance {
 
 export interface ImportAssetAutoresolutionPlan {
   readonly auto: Readonly<Record<string, AssetGuessCandidate>>
-  readonly prompt: Readonly<Record<string, ImportAssetPromptReason>>
   readonly provenance: readonly ImportAssetProvenance[]
 }
 
 export const importAssetBasename = (name: string): string => name.split(/[\\/]/).pop() ?? name
 
+export const isAbsoluteImportAssetPath = (name: string): boolean => /^(?:\/|[a-z]:[\\/]|\\\\)/i.test(name)
+
 export const importAssetBasenamesForNames = (names: readonly string[]): readonly string[] =>
-  [...new Set(names.map(importAssetBasename).filter((basename, index) => basename !== names[index]))]
+  [...new Set(names.flatMap((name) => {
+    const basename = importAssetBasename(name)
+    return !isAbsoluteImportAssetPath(name) && basename !== name ? [basename] : []
+  }))]
 
 const own = (value: object, key: string): boolean => Object.prototype.hasOwnProperty.call(value, key)
 
@@ -63,7 +65,7 @@ export function importAssetMatchesForNames(
   return names.map((name) => {
     const basename = importAssetBasename(name)
     const original = own(matchesByQuery, name) ? matchesByQuery[name]! : []
-    const basenameCandidates = basename !== name && own(basenamesByQuery, basename)
+    const basenameCandidates = !isAbsoluteImportAssetPath(name) && basename !== name && own(basenamesByQuery, basename)
       ? basenamesByQuery[basename]!.map((candidate) => ({ ...candidate, confidence: 'name' as const }))
       : []
     return { query: name, candidates: [...original, ...basenameCandidates] }
@@ -77,7 +79,6 @@ export function planImportAssetAutoresolution(
   basenameMatches: readonly AssetGuessMatch[] = matches,
 ): ImportAssetAutoresolutionPlan {
   const auto: Record<string, AssetGuessCandidate> = Object.create(null) as Record<string, AssetGuessCandidate>
-  const prompt: Record<string, ImportAssetPromptReason> = Object.create(null) as Record<string, ImportAssetPromptReason>
   const provenance: ImportAssetProvenance[] = []
 
   for (const name of new Set(refs.map((ref) => ref.name))) {
@@ -91,10 +92,7 @@ export function planImportAssetAutoresolution(
     const hintDigests = new Set(hints.map((hint) => hint.digest.toLowerCase()))
 
     if (hints.length > 0) {
-      if (hintDigests.size > 1) {
-        prompt[name] = 'digest-conflict'
-        continue
-      }
+      if (hintDigests.size > 1) continue
       const hintDigest = hints[0]!.digest
       const hits = sorted(complete.filter((candidate) => candidate.digest.toLowerCase() === hintDigest.toLowerCase()))
       const digestTier = hits.filter((candidate) => candidate.confidence === 'digest')
@@ -102,22 +100,21 @@ export function planImportAssetAutoresolution(
       if (chosen) {
         auto[name] = chosen
         provenance.push({ original: name, query: chosen.confidence === 'name' && basename !== name ? basename : name, candidate: chosen, digestHint: hintDigest })
-      } else prompt[name] = complete.length === 0 ? 'no-match' : 'digest-conflict'
+      }
       continue
     }
 
     const path = complete.filter((candidate) => candidate.confidence === 'path')
     const exactName = complete.filter((candidate) => candidate.confidence === 'name' && candidate.name === basename)
-    const tier = path.length > 0 ? path : exactName
+    const tier = path.length > 0 || isAbsoluteImportAssetPath(name) ? path : exactName
     if (tier.length > 0) {
       const digests = new Set(tier.map((candidate) => candidate.digest))
       if (digests.size === 1) {
         const chosen = sorted(tier)[0]!
         auto[name] = chosen
         provenance.push({ original: name, query: path.includes(chosen) ? name : basename, candidate: chosen })
-      } else prompt[name] = 'ambiguous'
-    } else if (complete.length > 0) prompt[name] = 'weak-match'
-    else prompt[name] = 'no-match'
+      }
+    }
   }
-  return { auto, prompt, provenance }
+  return { auto, provenance }
 }

@@ -3,7 +3,7 @@ import english from '../../app/src/locales/en.json'
 import {
   CanvasRenderer,
   buildScene,
-  updateSceneNodeValues,
+  buildSceneKept,
   canvasColorsForTheme,
   canvasTypePaintForTheme,
   canvasPaintTokens,
@@ -12,7 +12,7 @@ import {
   type OverlayState,
   type Scene,
   type TextMeasurer,
-  type WidgetMeasure,
+  registryWidgetMeasure,
 } from '../src/index.js'
 import {
   createWidgetRegistry,
@@ -60,19 +60,6 @@ export async function compareCanvasFrames(
     },
     ...canvasTypePaintForTheme(theme),
     colors: canvasColorsForTheme(theme),
-    widgetRowLook:
-      page === 'collection-rows'
-        ? ('inset-raised-collections' as const)
-        : page === 'core-rows'
-          ? ('inset-raised' as const)
-          : defaultTokens.widgetRowLook,
-    badgeLayout:
-      page === 'tabs' ||
-      page === 'tabs-content' ||
-      page === 'run-editable' ||
-      page === 'run-frozen'
-        ? ('tabs' as const)
-        : defaultTokens.badgeLayout,
   }
   const measurement = document.createElement('canvas').getContext('2d')!
   const measure: TextMeasurer = (text, role) => {
@@ -80,13 +67,7 @@ export async function compareCanvasFrames(
     measurement.font = `${role === 'renamedTitle' ? 'italic ' : ''}${title ? `${canvasPaintTokens.type.semiboldWeight} ` : ''}${title ? tokens.titleFontSize : tokens.fontSize}px ${tokens.fontFamily}`
     return measurement.measureText(text).width
   }
-  const widgetMeasure: WidgetMeasure = (spec) => {
-    const kind = registry.kind(spec.widgetType)
-    const view = registry
-      .viewsFor(spec.widgetType)
-      .find((view) => view.id === kind?.defaultView(spec))
-    return view ? { viewId: view.id, rows: view.measure(spec).rows } : undefined
-  }
+  const widgetMeasure = registryWidgetMeasure(registry)
   const fixture = createCanvasGalleryFixture(
     page,
     tokens,
@@ -106,8 +87,11 @@ export async function compareCanvasFrames(
     fixture.previews = {
       ...fixture.previews,
       Image: { image, width: 320, height: 160 },
+      Folded: { image, width: 320, height: 160 },
       Cached: { image, width: 320, height: 160, state: 'cached' },
-      Estimate: { image, width: 320, height: 160, state: 'estimate' },
+      'Before running': { image, width: 320, height: 160, state: 'estimate' },
+      'Minimized image': { image, width: 320, height: 160 },
+      'Minimized opened': { image, width: 320, height: 160 },
     }
   }
   const node =
@@ -178,6 +162,7 @@ export async function compareCanvasFrames(
     renderer.setCompanions(fixture.companions)
     renderer.setToolbox(fixture.toolbox)
     renderer.setNodePreviews(fixture.previews)
+    renderer.setNodeOutputTexts(fixture.outputTexts)
     renderer.setViewport(viewport)
     return { canvas, renderer }
   }
@@ -428,7 +413,7 @@ export async function compareCanvasFrames(
         category: 'gallery',
         source: 'v3',
         isOutputNode: false,
-        items: [galleryWidgetInputs.find((input) => input.id === 'float')!],
+        body: [galleryWidgetInputs.find((input) => input.id === 'float')!],
       }
       const previous = loadDocument({
         format: 'dinkster-workflow',
@@ -487,24 +472,19 @@ export async function compareCanvasFrames(
         tokens,
         measure,
         widgetMeasure,
+        keepToken: 'frame-equivalence',
       }
       viewport = { x: 0, y: 0, scale: 1 }
       candidate.renderer.setViewport(viewport)
       overlay = {}
       candidate.renderer.setOverlay(overlay)
-      scene = buildScene({ ...numericInput, document: previous })
+      const kept = buildSceneKept({ ...numericInput, document: previous }, undefined, true, false)
+      scene = kept.scene
       candidate.renderer.setScene(scene)
       compare('numeric before')
-      const numericEdit = updateSceneNodeValues(
-        scene,
-        previous,
-        current,
-        'numeric',
-        numericInput.resolve,
-      )
-      if (!numericEdit)
+      if (kept.keep === undefined)
         throw new Error('Numeric frame must exercise incremental scene updates')
-      candidate.renderer.setScene(numericEdit)
+      candidate.renderer.setScene(buildSceneKept({ ...numericInput, document: current }, kept.keep, true, false).scene)
       scene = buildScene({ ...numericInput, document: current })
       compare('numeric edit')
     }
@@ -519,5 +499,89 @@ export async function compareCanvasFrames(
     candidate.renderer.dispose()
     OffscreenCanvas.prototype.transferToImageBitmap = transfer
     host.remove()
+  }
+}
+
+/** A moving socket must erase the old wire even in tiles holding unrelated content. */
+export function compareFoldFrames(known: boolean, bypassed: boolean) {
+  const tokens = { ...defaultTokens, ...canvasTypePaintForTheme('dark'), colors: canvasColorsForTheme('dark') }
+  const registry = createWidgetRegistry()
+  registerCoreWidgets(widgetRegistrationDoors(registry))
+  const widgetMeasure = registryWidgetMeasure(registry)
+  const concrete = (name: string) => ({ kind: 'concrete' as const, name })
+  const source: NodeSchema = { type: 'Source', displayName: 'Source', category: '', source: 'v3', isOutputNode: false,
+    body: [{ kind: 'output', id: 'image', type: concrete('IMAGE') }, { kind: 'output', id: 'resolution', type: concrete('INT') }] }
+  const target: NodeSchema = { ...source, type: 'LineArtPreprocessor', displayName: 'LineArtPreprocessor', body: [
+    { kind: 'input', id: 'image', type: concrete('IMAGE'), optional: false },
+    { kind: 'input', id: 'resolution', type: concrete('INT'), optional: false },
+  ] }
+  const scene = (collapsed: boolean) => {
+    const document = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'fold-wires', root: 'root', graphs: {
+      root: { id: 'root', name: 'Root', nextOrdinal: 1, nodes: {
+        source: { id: 'source', type: 'Source', values: {} },
+        control: { id: 'control', type: 'Source', values: {} },
+        target: { id: 'target', type: 'LineArtPreprocessor', values: { resolution: 512 }, ...(bypassed ? { mode: 'bypassed' } : {}) },
+      }, links: {
+        image: { id: 'image', from: { node: 'source', port: 'image' }, to: { node: 'target', port: 'image' } },
+        resolution: { id: 'resolution', from: { node: 'source', port: 'resolution' }, to: { node: 'target', port: 'resolution' } },
+      }, nets: {}, reroutes: {} },
+    }, view: { graphs: { root: { nodes: {
+      source: { position: { x: -5000, y: -50 } },
+      control: { position: { x: 100, y: 220 } },
+      target: { position: { x: 850, y: 70 }, collapsed },
+    } } } } }).document!
+    return buildScene({ document, graphId: 'root', resolve: (id) => id === 'Source' ? source : known ? target : undefined,
+      tokens, measure: (text) => text.length * 7, widgetMeasure })
+  }
+  let now = 0
+  const originalNow = performance.now
+  const originalRAF = window.requestAnimationFrame
+  Object.defineProperty(performance, 'now', { configurable: true, value: () => now })
+  window.requestAnimationFrame = () => 0
+  const host = document.createElement('div')
+  host.style.cssText = 'position:fixed;left:-20000px'
+  document.body.append(host)
+  const create = () => {
+    const canvas = document.createElement('canvas')
+    canvas.style.cssText = 'width:1200px;height:350px;display:block'
+    host.append(canvas)
+    const renderer = new CanvasRenderer(canvas, tokens)
+    renderer.setGridVisible(false)
+    renderer.setViewport({ x: 0, y: 0, scale: 1 })
+    return { canvas, renderer }
+  }
+  const candidate = create()
+  const frames: { cycle: number; collapsed: boolean; differences: number }[] = []
+  const pixels = (canvas: HTMLCanvasElement) => canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height).data
+  try {
+    candidate.renderer.setScene(scene(false))
+    candidate.renderer.renderNow()
+    for (let cycle = 0; cycle < 3; cycle++) {
+      for (const collapsed of [true, false]) {
+        const next = scene(collapsed)
+        const start = now
+        candidate.renderer.setScene(next, true)
+        // Delay the first paint to expose damage computed from an already-moving endpoint.
+        for (const elapsed of [100, 140, 200]) {
+          now = start + elapsed
+          candidate.renderer.renderNow()
+        }
+        const reference = create()
+        try {
+          reference.renderer.setScene(next)
+          reference.renderer.renderNow()
+          frames.push({ cycle, collapsed, differences: differingPixels(pixels(candidate.canvas), pixels(reference.canvas)) })
+        } finally {
+          reference.renderer.dispose()
+          reference.canvas.remove()
+        }
+      }
+    }
+    return frames
+  } finally {
+    candidate.renderer.dispose()
+    host.remove()
+    Object.defineProperty(performance, 'now', { configurable: true, value: originalNow })
+    window.requestAnimationFrame = originalRAF
   }
 }

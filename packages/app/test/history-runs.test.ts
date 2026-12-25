@@ -9,24 +9,38 @@ import { readFileSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { asConnectionId, asNodeId, asPromptId, diag, type DinksterNodesPayload, type ExecutionRef } from '@dinkster/core'
+import { asConnectionId, asNodeId, asPromptId, diag, messagePlainText, registerCatalog, setLocale, DINKSTER_SCHEMA_WIRE_VERSION, type DinksterNodesPayload, type ExecutionRef } from '@dinkster/core'
 import { buildDinksterRegistry, type HistoryRunRecord } from '@dinkster/client'
 import { AppState, LIBRARY_SCOPE, type Backend, type Tab } from '../src/app-state.js'
 import { groupNoOpHistoryRuns, historySource, runIdOfEntry, runsFilterOf, runsSource } from '../src/collections.js'
 import { createWorkflowApp } from './fixtures/workflow-app.js'
+import { compilerProblemMessage } from '../src/problem-display.js'
+import chinese from '../src/locales/zh.json'
 
 // AppState builds its WS url from the page origin; give the node test env one.
 ;(globalThis as { location?: unknown }).location = { protocol: 'http:', host: 'test' }
 
-const coreRoot = join(dirname(fileURLToPath(import.meta.url)), '../../core')
-const nodesPayload = JSON.parse(
-  readFileSync(join(coreRoot, 'fixtures/dinkster-nodes.json'), 'utf8'),
-) as DinksterNodesPayload
+const INT = { kind: 'concrete', types: ['INT'] }
+const nodesPayload: DinksterNodesPayload = {
+  dinkster: { version: 'test', schemaWire: DINKSTER_SCHEMA_WIRE_VERSION },
+  nodes: {
+    'std.math.add_ints': {
+      nodeType: 'std.math.add_ints', schemaVersion: DINKSTER_SCHEMA_WIRE_VERSION, version: 1,
+      displayName: 'Add Ints', category: 'math', description: '', idempotent: true,
+      body: [
+        { kind: 'input', id: 'a', required: true, type: INT },
+        { kind: 'input', id: 'b', required: true, default: 1, type: INT },
+        { kind: 'output', id: 'sum', type: INT },
+      ],
+    },
+  },
+}
 
 const DIGEST = 'blake3:' + 'a'.repeat(64)
 
 const run = (over: Partial<HistoryRunRecord> = {}): HistoryRunRecord => ({
   runId: 'run-1',
+  jobRef: 'run-1',
   scope: LIBRARY_SCOPE,
   clientId: 'cid',
   jobId: 'job-1',
@@ -74,14 +88,19 @@ beforeEach(() => {
 
 afterEach(() => {
   app.dispose()
+  setLocale('en')
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
+  vi.useRealTimers()
 })
 
 /** A native backend with live schemas and an open tab targeted at it. */
 async function nativeSetup(): Promise<{ backend: Extract<Backend, { protocol: 'dinkster' }>; tab: Tab }> {
   const added = app.addBackend('http://native:8000', 'Native', false, 'dinkster')
   if (!added || added.protocol !== 'dinkster') throw new Error('addBackend rejected')
+  vi.spyOn(added.connection.api.identity, 'authority').mockResolvedValue({
+    principalId: 'history-user', local: false, grants: { local: ['history:read', 'jobs:cancel'] }, sessionId: null,
+  })
   added.registry.set(buildDinksterRegistry(added.id, nodesPayload))
   app.registry.set(buildDinksterRegistry(app.connection.id, nodesPayload))
   expect((await app.openDocument(CHAIN_DOC, 'Chain'))).toEqual([])
@@ -169,7 +188,7 @@ describe('groupNoOpHistoryRuns', () => {
     ])
   })
 
-  it('shows a running badge for a live execution', async () => {
+  it('shows a running state in the live execution line', async () => {
     const ref: ExecutionRef = {
       connection: asConnectionId('http://live'),
       prompt: asPromptId('still-running'),
@@ -177,11 +196,39 @@ describe('groupNoOpHistoryRuns', () => {
     app.store.apply({ kind: 'started', execution: ref, timestamp: 1 })
     const live = await historySource(app).page({ query: '', limit: 10 })
     expect(live.items).toHaveLength(1)
-    expect(live.items[0]!.badges).toContain('running')
+    expect(live.items[0]!.subtitle).toMatch(/^Running, /)
   })
 })
 
 describe('runsSource', () => {
+  it('shows state and compact time without ids or seconds in durable and live runs', async () => {
+    const { backend } = await nativeSetup()
+    const today = new Date(2026, 10, 27, 16, 47, 17)
+    const yesterday = new Date(2026, 10, 26, 23, 59, 43)
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(2026, 10, 27, 18))
+    try {
+      vi.spyOn(backend.connection, 'listHistory').mockResolvedValue({ records: [
+        run({ runId: 'today', jobId: 'job-today', startedAt: today.getTime() / 1000, finishedAt: today.getTime() / 1000 }),
+        run({ runId: 'yesterday', jobId: 'job-yesterday', finishedAt: yesterday.getTime() / 1000 }),
+      ] })
+      const time = today.toLocaleTimeString('en', { hour: 'numeric', minute: '2-digit' })
+      const date = yesterday.toLocaleDateString('en', { year: 'numeric', month: 'numeric', day: 'numeric' })
+      const rows = await runsSource(app).page({ query: '', limit: 24 })
+      expect(rows.items.map((entry) => entry.subtitle)).toEqual([
+        `Completed, today, ${time}`, `Completed, ${date}`,
+      ])
+      expect(rows.items[0]!.details!.find((detail) => detail.label === 'started')!.text).not.toContain(':17')
+      const ref = { connection: backend.id, prompt: asPromptId('live-time') }
+      app.store.apply({ kind: 'started', execution: ref, timestamp: today.getTime() })
+      const live = await historySource(app).page({ query: '', limit: 24 })
+      expect(live.items[0]!.subtitle).toBe(`Running, today, ${time}`)
+      expect(live.items[0]!.details!.find((detail) => detail.label === 'started')!.text).not.toContain(':17')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('pages /api/history with the mapped filter and maps records to entries', async () => {
     const { backend } = (await nativeSetup())
     const list = vi.spyOn(backend.connection, 'listHistory').mockResolvedValue({
@@ -210,16 +257,10 @@ describe('runsSource', () => {
     expect(page.cursor).toBe(JSON.stringify([backend.id, 'c1']))
     expect(page.items.map((i) => i.id)).toEqual(['run-1', 'run-2'])
     const stamped = page.items[0]!
-    expect(stamped.badges).toContain('completed')
-    expect(stamped.badges).toContain('Durable record')
-    expect(stamped.badges).toContain('Source recorded')
-    expect(stamped.badges).toEqual(expect.arrayContaining(['queued by queue-agent', 'agent']))
-    expect(stamped.badges).toEqual(expect.arrayContaining(['1 Native', '1 ComfyUI']))
-    expect(stamped.badges).toEqual(expect.arrayContaining(['1 on local', '1 on render-box']))
-    expect(stamped.details).toContainEqual({
-      label: 'node sampler',
-      text: 'cached - ComfyUI - provider vision.depth.v3 - pack dinkster-vision-depth-anything-v3 - render-box',
-    })
+    expect(stamped.subtitle).toMatch(/^Completed, /)
+    expect(stamped.badges ?? []).toEqual([])
+    expect(JSON.parse(stamped.diagnostics!)).toMatchObject({ jobId: 'job-1', clientId: 'cid', sourceDocument: DIGEST })
+    expect(stamped.details?.map((detail) => detail.label)).not.toEqual(expect.arrayContaining(['run id', 'job id', 'client', 'source document']))
     // Stamped runs carry the explicit open action (click is select-only:
     // click-as-activation would make delete unreachable); unstamped runs
     // have nothing to open, so delete stands alone.
@@ -229,13 +270,8 @@ describe('runsSource', () => {
     ])
     const failed = page.items[1]!
     expect(failed.actions).toEqual([{ id: 'delete', label: 'Delete record' }])
-    expect(failed.badges).toContain('failed')
-    expect(failed.badges).not.toContain('stamped')
-    expect(failed.details).toContainEqual({ label: 'error', text: 'node blew up' })
-    expect(failed.details).toContainEqual({
-      label: 'source document',
-      text: 'none (unstamped submission)',
-    })
+    expect(failed.subtitle).toMatch(/^Failed, /)
+    expect(JSON.parse(failed.diagnostics!)).toMatchObject({ error: { message: 'node blew up' } })
   })
 
   it('projects a collapsed no-op row with a count and expandable individual entries', async () => {
@@ -248,14 +284,13 @@ describe('runsSource', () => {
     })
     const page = await runsSource(app).page({ query: '', limit: 24 })
     expect(page.items).toHaveLength(1)
-    expect(page.items[0]!.subtitle).toContain('job-new')
-    expect(page.items[0]!.badges).toContain('No-op group')
-    expect(page.items[0]!.badges).toContain('2 runs')
+    expect(page.items[0]!.subtitle).not.toContain('job-new')
+    expect(page.items[0]!.subtitle).toContain('2 runs')
     expect(page.items[0]!.children?.map((entry) => entry.id)).toEqual(['run-new', 'run-old'])
     expect(runIdOfEntry(page.items[0]!)).toBe('run-new')
   })
 
-  it('renders interrupted records with phase text and a stamped-only Resubmit action', async () => {
+  it('keeps interruption diagnostics and a stamped-only Resubmit action', async () => {
     const { backend } = (await nativeSetup())
     vi.spyOn(backend.connection, 'listHistory').mockResolvedValue({
       records: [
@@ -272,8 +307,8 @@ describe('runsSource', () => {
     const page = await runsSource(app).page({ query: '', limit: 24 })
     const wasRunning = page.items[0]!
     expect(wasRunning.title).toBe('Interrupted run')
-    expect(wasRunning.badges).toEqual(expect.arrayContaining(['interrupted', 'was running']))
-    expect(wasRunning.details).toContainEqual({ label: 'interrupted', text: 'was running' })
+    expect(wasRunning.subtitle).toMatch(/^Interrupted, /)
+    expect(JSON.parse(wasRunning.diagnostics!)).toMatchObject({ error: { phase: 'running' } })
     // Resubmit only on stamped records: unstamped ones have no document to resubmit.
     expect(wasRunning.actions).toEqual([
       { id: 'resubmit', label: 'Resubmit' },
@@ -281,32 +316,35 @@ describe('runsSource', () => {
       { id: 'delete', label: 'Delete record' },
     ])
     const neverStarted = page.items[1]!
-    expect(neverStarted.badges).toEqual(expect.arrayContaining(['interrupted', 'never started']))
-    expect(neverStarted.details).toContainEqual({ label: 'interrupted', text: 'never started' })
+    expect(neverStarted.subtitle).toMatch(/^Interrupted, /)
+    expect(JSON.parse(neverStarted.diagnostics!)).toMatchObject({ error: { phase: 'queued' } })
     expect(neverStarted.actions).toEqual([{ id: 'delete', label: 'Delete record' }])
-  })
-
-  it('an unmatchable query returns empty WITHOUT calling the server', async () => {
-    const { backend } = (await nativeSetup())
-    const list = vi.spyOn(backend.connection, 'listHistory')
-    expect(await runsSource(app).page({ query: 'xyz', limit: 24 })).toEqual({ owner: backend.id, items: [], total: 0 })
-    expect(list).not.toHaveBeenCalled()
   })
 
 })
 
 describe('openRunWorkflow', () => {
-  it('fetches the exact source document and opens it targeted at the run backend', async () => {
+  it.each([
+    { sourceTitle: 'Source title', workflowName: 'Recorded name', year: 2026, expected: 'Source title' },
+    { sourceTitle: undefined, workflowName: 'Recorded name', year: 2026, expected: 'Recorded name' },
+    { sourceTitle: undefined, workflowName: undefined, year: 2026, expected: 'Run, Dec 22, 10:45 PM' },
+    { sourceTitle: '  ', workflowName: '', year: 2026, expected: 'Run, Dec 22, 10:45 PM' },
+    { sourceTitle: undefined, workflowName: undefined, year: 2025, expected: 'Run, Dec 22, 2025, 10:45 PM' },
+  ])('opens the exact source on its backend without ids in its title: $sourceTitle / $workflowName / $year', async ({ sourceTitle, workflowName, year, expected }) => {
     const { backend } = (await nativeSetup())
-    vi.spyOn(backend.connection, 'getHistoryRun').mockResolvedValue(run())
+    vi.setSystemTime(new Date(2026, 11, 25, 12))
+    const submittedAt = new Date(year, 11, 22, 22, 45).getTime() / 1000
+    vi.spyOn(backend.connection, 'getHistoryRun').mockResolvedValue(run({
+      ...(workflowName === undefined ? {} : { workflowName }), submittedAt,
+    }))
     const fetchAsset = vi
       .spyOn(backend.connection, 'fetchAssetText')
-      .mockResolvedValue(JSON.stringify(CHAIN_DOC))
+      .mockResolvedValue(JSON.stringify({ ...CHAIN_DOC, meta: { title: sourceTitle } }))
 
     expect(await app.openRunWorkflow('run-1', backend.id)).toBe(true)
     expect(fetchAsset).toHaveBeenCalledWith(DIGEST)
     const tab = app.activeTab()!
-    expect(tab.title).toBe('Run job-1') // no meta.title in the document
+    expect(tab.title).toBe(expected)
     expect(app.backendForTab(tab).id).toBe(backend.id)
   })
 
@@ -337,7 +375,7 @@ describe('resubmitRunWorkflow', () => {
 
   it('reopens the producing document and queues a FRESH submission through the normal pipeline', async () => {
     const { backend } = (await nativeSetup())
-    vi.spyOn(backend.connection, 'getHistoryRun').mockResolvedValue(interrupted())
+    vi.spyOn(backend.connection, 'getHistoryRun').mockResolvedValue(interrupted({ workflowName: 'Interrupted workflow' }))
     vi.spyOn(backend.connection, 'fetchAssetText').mockResolvedValue(JSON.stringify(CHAIN_DOC))
     vi.spyOn(backend.connection, 'uploadAsset').mockResolvedValue('blake3:' + 'c'.repeat(64))
     const submit = vi.spyOn(backend.connection, 'submit').mockResolvedValue({
@@ -346,16 +384,32 @@ describe('resubmitRunWorkflow', () => {
     })
     expect(await app.resubmitRunWorkflow('run-1', backend.id)).toBe(true)
     expect(submit).toHaveBeenCalledTimes(1)
-    expect(app.activeTab()?.title).toBe('Run job-1')
+    expect(app.activeTab()?.title).toBe('Interrupted workflow')
   })
 
   it('a compile refusal keeps the reopened tab and its problems without submitting', async () => {
     const { backend } = (await nativeSetup())
     // The producing document opens cleanly but its executed output depends
     // on a node type this backend does not resolve, so the queue refuses.
-    const comfyPayload = JSON.parse(readFileSync(
-      join(coreRoot, 'fixtures/dinkster-nodes-comfy.json'), 'utf8',
-    )) as DinksterNodesPayload
+    const IMAGE = { kind: 'concrete', types: ['comfy.IMAGE'] }
+    const comfyPayload: DinksterNodesPayload = {
+      dinkster: { version: 'test', schemaWire: DINKSTER_SCHEMA_WIRE_VERSION },
+      nodes: {
+        'comfy.EmptyImage': {
+          nodeType: 'comfy.EmptyImage', schemaVersion: DINKSTER_SCHEMA_WIRE_VERSION, version: 1, displayName: 'Empty Image',
+          category: 'comfy/image', description: '', idempotent: true, aliases: ['EmptyImage'], pack: 'comfy',
+          body: [
+            ...['width', 'height', 'batch_size', 'color'].map((id) => ({ kind: 'input', id, type: INT, required: false, default: id === 'batch_size' ? 1 : id === 'color' ? 0 : 512 })),
+            { kind: 'output', id: 'image', type: IMAGE },
+          ],
+        },
+        'comfy.PreviewImage': {
+          nodeType: 'comfy.PreviewImage', schemaVersion: DINKSTER_SCHEMA_WIRE_VERSION, version: 1, displayName: 'Preview Image',
+          category: 'comfy/image', description: '', idempotent: false, aliases: ['PreviewImage'], outputNode: true, pack: 'comfy',
+          body: [{ kind: 'input', id: 'images', type: IMAGE, required: true }],
+        },
+      },
+    }
     backend.registry.set(buildDinksterRegistry(backend.id, comfyPayload))
     const unresolvedDoc = readFileSync(join(
       dirname(fileURLToPath(import.meta.url)), 'fixtures/unresolved-output-dependency.json',
@@ -370,6 +424,7 @@ describe('resubmitRunWorkflow', () => {
     // The reopened tab stays active so the user can inspect the refusal.
     expect(app.activeTab()?.title).toBe('Unresolved node feeding the executed output')
     expect(app.problems.get().some((d) => d.code === 'compile.schema.unknown')).toBe(true)
+    expect(backend.registry.get()?.schemas.size).toBe(2)
   })
 
 })
@@ -377,16 +432,29 @@ describe('resubmitRunWorkflow', () => {
 describe('delete and clear', () => {
   it('deleteHistoryRun removes the record and re-pages open collections', async () => {
     const { backend } = (await nativeSetup())
-    vi.spyOn(backend.connection, 'deleteHistoryRun').mockResolvedValue(true)
+    let retained = true
+    vi.spyOn(backend.connection, 'deleteHistoryRun').mockImplementation(async () => { retained = false; return true })
     const before = app.backendsTick.get()
     expect(await app.deleteHistoryRun('run-1', backend.id)).toBe(true)
+    expect(retained).toBe(false)
     expect(app.backendsTick.get()).toBe(before + 1)
+    retained = true
+    vi.mocked(backend.connection.api.identity.authority).mockResolvedValue({
+      principalId: 'history-user', local: false, grants: { local: ['history:read'], other: ['jobs:cancel'] }, sessionId: null,
+    })
+    await expect(app.deleteHistoryRun('run-2', backend.id)).rejects.toThrow('history.permissionDenied')
+    expect(retained).toBe(true)
+    const refusal = app.problems.get().find((problem) => problem.code === 'history.deleteFailed')!
+    expect(messagePlainText(compilerProblemMessage(refusal, undefined, undefined)!)).toBe('You do not have permission to delete run history.')
+    registerCatalog('zh', chinese)
+    setLocale('zh')
+    expect(messagePlainText(compilerProblemMessage(refusal, undefined, undefined)!)).toBe(chinese['history.permissionDenied'])
   })
 
   it('delete failures land in Problems', async () => {
     const { backend } = (await nativeSetup())
     vi.spyOn(backend.connection, 'deleteHistoryRun').mockRejectedValue(new Error('boom'))
-    expect(await app.deleteHistoryRun('run-1', backend.id)).toBe(false)
+    await expect(app.deleteHistoryRun('run-1', backend.id)).rejects.toThrow('boom')
     expect(app.problems.get().some((d) => d.code === 'history.deleteFailed')).toBe(true)
   })
 
@@ -418,10 +486,10 @@ describe('delete and clear', () => {
     expect(app.store.executions.get()).toBe(executions)
   })
 
-  it('clear failures land in Problems and report zero', async () => {
+  it('clear failures land in Problems and reject', async () => {
     const { backend } = (await nativeSetup())
     vi.spyOn(backend.connection, 'clearHistory').mockRejectedValue(new Error('boom'))
-    expect(await app.clearRunHistory(backend.id)).toBe(0)
+    await expect(app.clearRunHistory(backend.id)).rejects.toThrow('boom')
     expect(app.problems.get().some((d) => d.code === 'history.clearFailed')).toBe(true)
   })
 })

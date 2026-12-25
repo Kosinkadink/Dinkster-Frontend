@@ -3,18 +3,21 @@
 import { createSignal, Show } from 'solid-js'
 import { render } from 'solid-js/web'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createSignal as createCoreSignal, type LookedState, type WidgetSpec } from '@dinkster/core'
 import {
   createTextWidgetEditorExtensionRegistry,
-  LiveEmbeddingAndLoraInventoryProvider,
+  SchemaTextCompletionProvider,
   type TextCompletion,
   type TextWidgetEditorExtension,
 } from '@dinkster/widgets'
 import type { AppState, Tab } from '../src/app-state.js'
 import { WidgetEditor, type WidgetEditorState } from '../src/WidgetEditor.js'
+import { shortcutApp } from './fixtures/workflow-app.js'
 
 afterEach(() => {
   document.body.replaceChildren()
   vi.restoreAllMocks()
+  vi.useRealTimers()
 })
 
 const completion = (
@@ -27,7 +30,6 @@ const completion = (
 
 function mountEditor(
   extensions: readonly TextWidgetEditorExtension[],
-  liveEmbeddingAndLoraInventory = new LiveEmbeddingAndLoraInventoryProvider({ capture: () => undefined }),
   edOverrides: Partial<WidgetEditorState> = {},
 ) {
   const root = document.createElement('div')
@@ -43,14 +45,17 @@ function mountEditor(
     },
   }
   const tab = { store } as unknown as Tab
-  const dispatchTo = vi.fn((_tab: Tab, _invocation: unknown) => {
+  const dispatchEditTo = vi.fn((_tab: Tab, _invocation: unknown) => {
     store.revision += 1
     return { ok: true, diagnostics: [] }
   })
+  const backend = { protocol: 'v1', scopedClient: { remoteChoiceAuthority: () => 0 } }
   const app = {
-    backendForTab: () => ({ protocol: 'v1' }),
-    dispatchTo,
-    liveEmbeddingAndLoraInventory,
+    backendsTick: createCoreSignal(0),
+    backendForTab: () => backend,
+    registryForTab: () => undefined,
+    ...shortcutApp(),
+    dispatchEditTo,
     textEditorExtensionRegistry,
     widgetRegistry: { kind: () => undefined },
     widgetRegistryForTab: () => app.widgetRegistry,
@@ -90,7 +95,7 @@ function mountEditor(
     await Promise.resolve()
     await new Promise<void>((resolve) => queueMicrotask(resolve))
   }
-  return { root, textarea, input, key, flush, store, dispatchTo, disposers, unmount }
+  return { root, textarea, input, key, flush, store, dispatchEditTo, disposers, unmount, app }
 }
 
 const staticExtension = (items: readonly TextCompletion[]): TextWidgetEditorExtension => ({
@@ -100,111 +105,85 @@ const staticExtension = (items: readonly TextCompletion[]): TextWidgetEditorExte
 })
 
 describe('multiline text suggestion surface', () => {
-  it('loads live embedding inventory without a static extension and applies its exact replacement', async () => {
-    let resolve!: (names: readonly string[]) => void
-    const choices = vi.fn(() => new Promise<readonly string[]>((done) => { resolve = done }))
-    const inventory = new LiveEmbeddingAndLoraInventoryProvider({
-      capture: () => ({ id: 'tab:backend', source: { choices }, isCurrent: () => true }),
+  it('offers completions for the real occurrence owner of an entered Inputs field', async () => {
+    const mounted = mountEditor([{
+      id: 'test.occurrence',
+      supports: (context) => context.graphId === 'g0' && context.nodeId === 'n0' && context.inputId === 'text' && context.nodeType === 'comfy.CLIPTextEncode',
+      complete: () => [completion('gold', 'gold', 0, 1, 'gold')],
+    }], {
+      graphId: 'detail',
+      target: {
+        kind: 'input', nodeId: '@boundary:inputs', valueKey: 'exportedText',
+        familyOwner: { graphId: 'g0', nodeId: 'n0', valueKey: 'text' },
+      },
     })
-    const mounted = mountEditor([], inventory)
 
+    mounted.input('g')
+    await mounted.flush()
+    expect(document.querySelector('[data-testid="suggestion-option"]')?.textContent).toContain('gold')
+    mounted.key('Enter')
+    expect(mounted.textarea.value).toBe('gold')
+    mounted.unmount()
+  })
+
+  it('follows declared lookup answers without another edit and keeps surviving suggestion rows', async () => {
+    const spec = (names: string[]): WidgetSpec => ({ widgetType: 'STRING', options: {}, completionSources: [{
+      opening: 'embedding:', prefix: 'embedding:', suffix: '', detail: 'Embedding',
+      items: names.map((value) => ({ value, label: value, insertText: value, detail: '', kind: 'identifier' })),
+    }] })
+    const call = { lookup: 'example.embeddings', args: [] }
+    const [answer, setAnswer] = createSignal({ spec: spec([]), looked: { 'completion:0': { state: 'loading', call } as LookedState } })
+    const mounted = mountEditor([new SchemaTextCompletionProvider()], {
+      spec: spec([]), lookups: { current: answer, refresh: () => {} },
+    })
     mounted.input('prefix embedding:ca suffix', 19)
     expect(document.querySelector('[role="status"]')?.textContent).toContain('Loading suggestions...')
-    expect(choices).toHaveBeenCalledWith('/api/choices/comfy.files.embeddings', {
-      signal: expect.any(AbortSignal),
-    })
-    resolve(['castle', 'cats'])
+    setAnswer({ spec: spec(['castle', 'cats']), looked: { 'completion:0': { state: 'ready', call } } })
     await mounted.flush()
-
-    expect(document.querySelectorAll('[data-testid="suggestion-option"]')).toHaveLength(2)
-    expect(document.querySelector('[data-testid="suggestion-option"]')?.textContent).toContain('embedding:castle')
+    const castle = document.querySelector('[data-testid="suggestion-option"]')
+    expect(castle?.textContent).toContain('embedding:castle')
+    setAnswer({ spec: spec(['castle', 'cats', 'camera']), looked: { 'completion:0': { state: 'ready', call } } })
+    expect(document.querySelector('[data-testid="suggestion-option"]')).toBe(castle)
     mounted.key('Enter')
     expect(mounted.textarea.value).toBe('prefix embedding:castle suffix')
     expect(mounted.textarea.selectionStart).toBe(23)
-    expect(mounted.dispatchTo).not.toHaveBeenCalled()
+    expect(mounted.dispatchEditTo).not.toHaveBeenCalled()
     mounted.unmount()
   })
 
-  it('refuses a published live completion after its tab or backend scope changes', async () => {
-    let current = true
-    const inventory = new LiveEmbeddingAndLoraInventoryProvider({
-      capture: () => ({
-        id: 'tab:backend',
-        source: { choices: async () => ['cats'] },
-        isCurrent: () => current,
-      }),
-    })
-    const mounted = mountEditor([], inventory)
-
-    mounted.input('embedding:ca')
+  it('refuses published and pending results after the selected backend authority changes', async () => {
+    let resolve!: (items: readonly TextCompletion[]) => void
+    const mounted = mountEditor([{
+      id: 'test.scoped', supports: () => true,
+      complete: () => new Promise((done) => { resolve = done }),
+    }])
+    let authority = 0
+    mounted.app.backendForTab = () => backend
+    const backend = { scopedClient: { remoteChoiceAuthority: () => authority } } as ReturnType<AppState['backendForTab']>
+    mounted.input('ca')
+    resolve([completion('cats', 'Cats', 0, 2, 'cats')])
     await mounted.flush()
     expect(document.querySelector('[data-testid="suggestion-option"]')).not.toBeNull()
-    current = false
+    authority += 1
+    mounted.app.backendsTick.update((tick) => tick + 1)
+    expect(document.querySelector('[data-testid="suggestion-surface"]')).toBeNull()
     mounted.key('Enter')
-    expect(mounted.textarea.value).toBe('embedding:ca')
+    expect(mounted.textarea.value).toBe('ca')
+    mounted.input('ca')
+    authority += 1
+    resolve([completion('old', 'Old', 0, 2, 'old')])
+    await mounted.flush()
     expect(document.querySelector('[data-testid="suggestion-surface"]')).toBeNull()
     mounted.unmount()
   })
 
-  it('gives recognized live tokens precedence and retains extension fallback for other text', async () => {
-    const supports = vi.fn(() => true)
-    const complete = vi.fn(() => [completion('extension', 'Extension result', 0, 5, 'extension')])
-    const extension: TextWidgetEditorExtension = {
-      id: 'test.extension',
-      supports,
-      complete,
+  it('offers no embedding or LoRA tokens on an undeclared text field', async () => {
+    const mounted = mountEditor([new SchemaTextCompletionProvider()])
+    for (const text of ['embedding:ca', '<lora:ca']) {
+      mounted.input(text)
+      await mounted.flush()
+      expect(document.querySelector('[data-testid="suggestion-surface"]')).toBeNull()
     }
-    const inventory = new LiveEmbeddingAndLoraInventoryProvider({
-      capture: () => ({
-        id: 'tab:backend',
-        source: { choices: async () => ['cats'] },
-        isCurrent: () => true,
-      }),
-    })
-    const mounted = mountEditor([extension], inventory)
-
-    mounted.input('embedding:ca')
-    await mounted.flush()
-    expect(document.querySelector('[data-testid="suggestion-option"]')?.textContent).toContain('embedding:cats')
-    expect(supports).not.toHaveBeenCalled()
-    expect(complete).not.toHaveBeenCalled()
-    mounted.key('Enter')
-    expect(mounted.textarea.value).toBe('embedding:cats')
-    expect(supports).not.toHaveBeenCalled()
-
-    mounted.input('plain')
-    await mounted.flush()
-    expect(supports).toHaveBeenCalledTimes(2)
-    expect(complete).toHaveBeenCalledOnce()
-    expect(document.querySelector('[data-testid="suggestion-option"]')?.textContent).toContain('Extension result')
-    mounted.unmount()
-  })
-
-  it('aborts and dismisses live inventory when the caret leaves a recognized token', async () => {
-    let signal!: AbortSignal
-    let resolve!: (names: readonly string[]) => void
-    const inventory = new LiveEmbeddingAndLoraInventoryProvider({
-      capture: () => ({
-        id: 'tab:backend',
-        source: {
-          choices: (_route, options) => {
-            signal = options.signal
-            return new Promise<readonly string[]>((done) => { resolve = done })
-          },
-        },
-        isCurrent: () => true,
-      }),
-    })
-    const mounted = mountEditor([], inventory)
-
-    mounted.input('embedding:ca')
-    expect(document.querySelector('[role="status"]')?.textContent).toContain('Loading suggestions...')
-    mounted.input('ordinary text')
-    expect(signal.aborted).toBe(true)
-    expect(document.querySelector('[data-testid="suggestion-surface"]')).toBeNull()
-    resolve(['cats'])
-    await mounted.flush()
-    expect(document.querySelector('[data-testid="suggestion-surface"]')).toBeNull()
     mounted.unmount()
   })
 
@@ -226,7 +205,7 @@ describe('multiline text suggestion surface', () => {
     expect(mounted.textarea.value).toBe('prefix embedding:cats suffix')
     expect(mounted.textarea.selectionStart).toBe(21)
     expect(mounted.textarea.selectionEnd).toBe(21)
-    expect(mounted.dispatchTo).not.toHaveBeenCalled()
+    expect(mounted.dispatchEditTo).not.toHaveBeenCalled()
     mounted.unmount()
   })
 
@@ -238,7 +217,7 @@ describe('multiline text suggestion surface', () => {
     await mounted.flush()
     expect(document.querySelector('[data-testid="suggestion-surface"]')).toBeNull()
     expect(mounted.textarea.value).toBe('draft')
-    expect(mounted.dispatchTo).not.toHaveBeenCalled()
+    expect(mounted.dispatchEditTo).not.toHaveBeenCalled()
     expect(document.activeElement).toBe(mounted.textarea)
     mounted.unmount()
   })
@@ -359,8 +338,8 @@ describe('multiline text suggestion surface', () => {
     expect(mounted.store.revision).toBe(before)
     mounted.key('Enter', { ctrlKey: true })
     expect(mounted.store.revision).toBe(before + 1)
-    expect(mounted.dispatchTo).toHaveBeenCalledOnce()
-    expect(mounted.dispatchTo.mock.calls[0]?.[1]).toMatchObject({
+    expect(mounted.dispatchEditTo).toHaveBeenCalledOnce()
+    expect(mounted.dispatchEditTo.mock.calls[0]?.[1]).toMatchObject({
       command: 'text.splice',
       params: { graphId: 'g0', nodeId: 'n0', inputId: 'text', offset: 0, deleteCount: 0, insert: 'accepted' },
     })
@@ -372,7 +351,6 @@ describe('text editor views and invalid drafts', () => {
   it('offers and commits completions from the single-line view', async () => {
     const mounted = mountEditor(
       [staticExtension([completion('sine', 'sin', 0, 2, 'sin')])],
-      undefined,
       {
         spec: { widgetType: 'STRING', options: { multiline: false } },
         multiline: false,
@@ -387,8 +365,8 @@ describe('text editor views and invalid drafts', () => {
     mounted.key('Tab')
     expect(mounted.textarea.value).toBe('sin')
     mounted.key('Enter')
-    expect(mounted.dispatchTo).toHaveBeenCalledOnce()
-    expect(mounted.dispatchTo.mock.calls[0]?.[1]).toMatchObject({
+    expect(mounted.dispatchEditTo).toHaveBeenCalledOnce()
+    expect(mounted.dispatchEditTo.mock.calls[0]?.[1]).toMatchObject({
       command: 'text.splice',
       params: { graphId: 'g0', nodeId: 'n0', inputId: 'text', offset: 0, deleteCount: 0, insert: 'sin' },
     })
@@ -420,8 +398,8 @@ describe('text editor views and invalid drafts', () => {
     expect(mounted.textarea.hasAttribute('aria-invalid')).toBe(false)
     expect(document.querySelector('[role="alert"]')).toBeNull()
     mounted.key('Enter', { ctrlKey: true })
-    expect(mounted.dispatchTo).toHaveBeenCalledOnce()
-    expect(mounted.dispatchTo.mock.calls[0]?.[1]).toMatchObject({
+    expect(mounted.dispatchEditTo).toHaveBeenCalledOnce()
+    expect(mounted.dispatchEditTo.mock.calls[0]?.[1]).toMatchObject({
       command: 'text.splice',
       params: { graphId: 'g0', nodeId: 'n0', inputId: 'text', offset: 0, deleteCount: 0, insert: 'a +' },
     })

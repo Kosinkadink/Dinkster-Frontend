@@ -1,36 +1,30 @@
 # Loop and subgraph executable examples
 
-The nine `*.json` files are importable workflow documents. Each matching
-`*.compiled.json` file is the canonical native graph produced by the frontend
-compiler. `expected-results.json` records only deterministic terminal outcomes;
+The six `*.json` files are importable workflow documents, each with one Repeat
+region. `expected-results.json` records only deterministic terminal outcomes;
 it intentionally excludes job identities, timestamps, cache state, and runtime
 fingerprints.
 
-Fold regions may omit state ports when only ordered execution is needed. Region
-outputs may use `last` to return the final body value or typed absence for zero
-iterations. A region's `cachePolicy` is `reuse` when omitted; `rerun` bypasses
-cache reads, writes, and same-run single-flight reuse for its body occurrences.
-Nested regions apply their own policy and retain occurrence-scoped identity.
+A Repeat region runs one round per element of its element ports (`binding`
+pairs several lists by `zip` or `cross`; other inputs reach every round
+whole), carries state ports from round to round, and gathers each output into
+a list unless its output role says otherwise. Region outputs may use `last` to
+return the final body value or typed absence for zero rounds. A region's
+`cachePolicy` is `reuse` when omitted; `rerun` bypasses cache reads, writes,
+and same-run single-flight reuse for its body occurrences.
 
 The arithmetic bodies use `dinkster.utilities.primitive_int` to bind their typed
-integer boundaries into `dinkster.utilities.comfy_math_expression` input families.
-The While body uses the expression's `BOOL` output for its continue flag.
+integer boundaries into members of the `dinkster.utilities.math_expression`
+`values` group.
 
-`packages/client/test/executable-examples.test.ts` checks every authored document
-against its compiled graph during the normal test suite. Seven examples execute
-on the current backend. Nested Map inside Fold retains the withdrawn
-`std.list.length` node, and Lazy Gate inside Map retains `dinkster.route.gate`;
-neither has a current replacement. Those two documents and their structural
-compiler checks remain available, but their live execution requires the
-withdrawn nodes. Their status is tracked on
-[the withdrawn-draft inventory](https://github.com/Kosinkadink/comfy-vibe-station/issues/773).
-Set `DINKSTER_LIVE_URL` to assert the available deterministic results:
+Set `DINKSTER_LIVE_URL` to check that each document compiles, runs, and reaches
+its result on a live engine:
 
 ```sh
 DINKSTER_LIVE_URL=http://127.0.0.1:8765 pnpm --filter @dinkster/client test
 ```
 
-The browser CPU acceptance imports available documents through the app menu,
+The browser CPU acceptance imports the documents through the app menu,
 confirms their authored region structure, submits the region, and checks the
 same result table through the execution store:
 

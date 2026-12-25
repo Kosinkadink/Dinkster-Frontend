@@ -1,13 +1,14 @@
 import {
-  CONTRIBUTION_CATEGORIES, createMenuRegistry, createSearchRegistry, diag, ExtensionHost, frontendContributionAuthorized, isPackJsonObject,
+  CONTRIBUTION_CATEGORIES, createMenuRegistry, createSearchRegistry, ExtensionHost, frontendContributionAuthorized, isPackJsonObject,
   type ConnectionId, type ContributionCategory, type Diagnostic, type EffectiveExtensionSnapshot, type EffectiveFrontendModule,
   type ExtensionEvent, type ExtensionHostOptions, type FrontendPrivilege, type PackActivationApi, type PackManifest, type PackJsonObject,
 } from '@dinkster/core'
 import { createTextWidgetEditorExtensionRegistry, createWidgetRegistry, registerCoreWidgets, widgetRegistrationDoors, type TextWidgetEditorExtension } from '@dinkster/widgets'
-import type { FetchLike } from '@dinkster/client'
+import { extensionModuleUrl, fetchExtensionRouteText, verifyImmutableExtensionModule, type FetchLike } from '@dinkster/client'
 import { registerCoreWidgetEditors } from './editors/widget-editors.js'
 import { HostUiContributionRegistry } from './host-ui.js'
 import { CommandRegistry, KeybindingRegistry, SettingsRegistry } from './settings.js'
+import { appDiagnostic } from './locale.js'
 
 interface Projection {
   readonly register: () => () => void
@@ -22,21 +23,13 @@ export interface FrontendActivationContext extends PackActivationApi<TextWidgetE
   invalidateHostUi(id: string): void
 }
 
-export type FrontendModuleLoader = (module: EffectiveFrontendModule, baseUrl: string, signal: AbortSignal) => Promise<unknown>
+export type FrontendModuleLoader = (module: EffectiveFrontendModule, baseUrl: string, signal: AbortSignal, packId: string) => Promise<unknown>
 
 /** Only backend-selected immutable same-origin URLs enter the browser module graph. */
-export const loadFrontendModule: FrontendModuleLoader = async (module, baseUrl, signal) => {
-  const url = new URL(`${baseUrl}${module.moduleUrl}`, location.href)
+export const loadFrontendModule: FrontendModuleLoader = async (module, baseUrl, signal, packId) => {
+  const url = new URL(extensionModuleUrl(baseUrl, packId, module.moduleDigest, module.id), location.href)
   if (url.origin !== location.origin || url.search || url.hash || url.username || url.password) throw new Error('extension module must be same-origin')
-  const response = await fetch(url, { signal, redirect: 'error', credentials: 'same-origin' })
-  if (!response.ok || !/^(?:text|application)\/javascript(?:;|$)/i.test(response.headers.get('content-type') ?? '') ||
-    !response.headers.get('cache-control')?.split(',').some((part) => part.trim() === 'immutable')) {
-    throw new Error(`extension module '${module.id}' is not an immutable JavaScript asset`)
-  }
-  const bytes = await response.arrayBuffer()
-  const hash = await crypto.subtle.digest('SHA-256', bytes)
-  const digest = `sha256:${Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, '0')).join('')}`
-  if (digest !== module.moduleDigest) throw new Error(`extension module '${module.id}' digest mismatch`)
+  await verifyImmutableExtensionModule(module.id, new URL(`${baseUrl}/`, location.href).href.replace(/\/$/, ''), packId, module.moduleDigest, signal)
   signal.throwIfAborted()
   return import(/* @vite-ignore */ url.href)
 }
@@ -57,6 +50,9 @@ export class ExtensionWorld {
   private readonly controller = new AbortController()
   private readonly eventBindings = new Map<string, { readonly pack: string; readonly event: string }>()
   private readonly consumers = new Map<string, EventConsumer>()
+  private readonly modules = new Map<string, unknown>()
+  private activation: Promise<void> | undefined
+  private resumeActivation: (() => void) | undefined
   readonly diagnostics: Diagnostic[] = []
   private selected = false
 
@@ -65,7 +61,7 @@ export class ExtensionWorld {
     readonly digest: string,
     private readonly target: ExtensionHostOptions<TextWidgetEditorExtension>,
     private readonly report: (diagnostic: Diagnostic) => void = () => {},
-    private readonly fetchFn: FetchLike = (url, init) => fetch(url, init),
+    private readonly fetchFn?: FetchLike,
   ) {
     registerCoreWidgets(widgetRegistrationDoors(this.widgets))
     registerCoreWidgetEditors(this.widgets)
@@ -95,6 +91,10 @@ export class ExtensionWorld {
     }
     this.host = new ExtensionHost({
       ...target,
+      onGatesChanged: (gates) => {
+        target.onGatesChanged?.(gates)
+        this.resumeActivation?.()
+      },
       menus: { ...menus, register: (value) => stage(() => menus.register(value), () => target.menus.register(value)) },
       widgets: this.widgets,
       registerTextEditorExtension: (value) => stage(() => text.register(value), () => target.registerTextEditorExtension!(value)),
@@ -122,22 +122,32 @@ export class ExtensionWorld {
     })
   }
 
-  async activate(snapshot: EffectiveExtensionSnapshot, baseUrl: string, deniedPrivileges: readonly FrontendPrivilege[] = [], load: FrontendModuleLoader = loadFrontendModule): Promise<void> {
+  activate(snapshot: EffectiveExtensionSnapshot, baseUrl: string, deniedPrivileges: readonly FrontendPrivilege[] = [], load: FrontendModuleLoader = loadFrontendModule): Promise<void> {
+    this.resumeActivation = () => { void this.activate(snapshot, baseUrl, deniedPrivileges, load) }
+    this.activation = this.activation === undefined
+      ? this.activatePending(snapshot, baseUrl, deniedPrivileges, load)
+      : this.activation.then(() => this.activatePending(snapshot, baseUrl, deniedPrivileges, load))
+    return this.activation
+  }
+
+  private async activatePending(snapshot: EffectiveExtensionSnapshot, baseUrl: string, deniedPrivileges: readonly FrontendPrivilege[], load: FrontendModuleLoader): Promise<void> {
+    if (this.controller.signal.aborted) return
     for (const pack of snapshot.extensions) {
       if (!pack.frontend?.length) continue
       const frontend = pack.frontend.map((entry) => ({
         ...entry,
         contributions: entry.contributions.filter((contribution) => {
           if ((CONTRIBUTION_CATEGORIES as readonly string[]).includes(contribution.kind)) return true
-          this.record(diag('warning', 'extension', 'extension.contribution-kind-skipped',
-            `${pack.id}/${contribution.id}: unsupported contribution kind '${contribution.kind}'`))
+          this.record(appDiagnostic('warning', 'extension', 'extension.contribution-kind-skipped',
+            'diagnostic.contributionUnsupported', { pack: pack.id, id: contribution.id, kind: contribution.kind }))
           return false
         }),
       }))
       const manifest: PackManifest = {
         id: pack.id,
         contributions: frontend.flatMap((entry) => entry.contributions)
-          .map((contribution) => ({ id: contribution.id, category: contribution.kind as ContributionCategory })),
+          .map((contribution) => ({ id: contribution.id, category: contribution.kind as ContributionCategory,
+            ...(contribution.label === undefined ? {} : { label: contribution.label }) })),
       }
       const required = new Set<string>()
       try {
@@ -149,10 +159,12 @@ export class ExtensionWorld {
             throw new Error(`entry '${entry.id}' lacks a required frontend privilege`)
           }
           return !entry.authorizedPrivileges.some((privilege) => deniedPrivileges.includes(privilege)) &&
-            entry.contributions.some((contribution) => this.host.contributionEnabled(pack.id, {
+            (this.modules.has(entry.moduleUrl) || entry.contributions.some((contribution) => this.host.contributionEnabled(pack.id, {
               id: contribution.id, category: contribution.kind as ContributionCategory,
-            }))
+            })))
         })
+        const previous = this.host.packs().find((candidate) => candidate.manifest.id === pack.id)
+        if (previous && (!previous.registered || admitted.every((entry) => this.modules.has(entry.moduleUrl)))) continue
         for (const entry of admitted) for (const contribution of entry.contributions) {
           required.add(contribution.id)
           if (contribution.kind === 'eventConsumer') {
@@ -161,8 +173,12 @@ export class ExtensionWorld {
             this.eventBindings.set(contribution.id, { pack: producers[0]!.id, event: contribution.event! })
           }
         }
-        const modules = await Promise.all(admitted.map(async (entry) => ({ entry, module: await load(entry, baseUrl, this.controller.signal) })))
+        const modules = await Promise.all(admitted.map(async (entry) => {
+          if (!this.modules.has(entry.moduleUrl)) this.modules.set(entry.moduleUrl, await load(entry, baseUrl, this.controller.signal, pack.id))
+          return { entry, module: this.modules.get(entry.moduleUrl) }
+        }))
         this.controller.signal.throwIfAborted()
+        this.host.unregister(pack.id)
         const diagnostics = this.host.register(manifest, (api) => {
           for (const { entry, module } of modules) {
             const descriptor = (module as { frontendExtension?: { activate?: unknown } } | null)?.frontendExtension
@@ -199,16 +215,18 @@ export class ExtensionWorld {
                 const input = { ...request }
                 await Promise.resolve()
                 requireApp()
-                const url = new URL(`${baseUrl}/api/extensions/${pack.id}/routes/${route.id}`, location.href)
+                const url = new URL(`${baseUrl}/`, location.href)
                 if (url.origin !== location.origin || url.username || url.password || url.hash || url.search) throw new Error('extension route must be same-origin')
-                const response = await this.fetchFn(url.href, {
-                  method: route.method, signal, redirect: 'error', credentials: 'same-origin',
-                  headers: { 'If-Match': this.digest, ...(route.method === 'POST' ? { 'Content-Type': 'application/json' } : {}) },
-                  ...(route.method === 'POST' ? { body: JSON.stringify(input) } : {}),
+                const text = await fetchExtensionRouteText({
+                  packId: pack.id,
+                  routeId: id,
+                  baseUrl: url.href.replace(/\/$/, ''),
+                  method: route.method,
+                  snapshotDigest: this.digest,
+                  body: input,
+                  signal,
+                  fetchFn: this.fetchFn,
                 })
-                if (!response.ok || response.headers.get('X-Dinkster-Extension-Snapshot') !== this.digest ||
-                  !/^application\/json(?:;|$)/i.test(response.headers.get('Content-Type') ?? '')) throw new Error(`route '${id}' returned an unpaired response`)
-                const text = await response.text()
                 requireApp()
                 if (new TextEncoder().encode(text).byteLength > 65536) throw new Error(`route '${id}' response is too large`)
                 const value: unknown = JSON.parse(text)
@@ -235,6 +253,7 @@ export class ExtensionWorld {
         diagnostics.forEach((diagnostic) => this.record(diagnostic))
       } catch (error) {
         if (this.controller.signal.aborted) return
+        this.host.unregister(pack.id)
         this.host.register(manifest, () => { throw error }).forEach((diagnostic) => this.record(diagnostic))
       }
     }
@@ -256,7 +275,8 @@ export class ExtensionWorld {
   private async drain(id: string, consumer: EventConsumer): Promise<void> {
     while (consumer.active && consumer.queue.length > 0) {
       try { await consumer.consume(consumer.queue.shift()!) } catch (error) {
-        if (!consumer.failed) this.record(diag('error', 'extension', 'extension.consumer-failed', `consumer '${id}' failed: ${String(error)}`))
+        if (!consumer.failed) this.record(appDiagnostic('error', 'extension', 'extension.consumer-failed',
+          'diagnostic.consumerFailed', { id }, { data: { detail: String(error) } }))
         consumer.failed = true
       }
     }

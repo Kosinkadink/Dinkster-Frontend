@@ -1,11 +1,15 @@
 import type { SchemaRegistry } from '@dinkster/client'
 import {
+  isRowId,
   schemaForEditorRole,
+  schemaForHostRole,
   type InputSpec,
-  type InterfaceItem,
   type NodeSchema,
+  type OptionRow,
+  type OutputSpec,
   type PackInfo,
   type WidgetSpec,
+  widgetValueOf,
 } from '@dinkster/core'
 
 export interface PackLocalePort {
@@ -19,6 +23,7 @@ export interface PackLocaleNode {
   readonly inputs?: Readonly<Record<string, PackLocalePort>>
   readonly outputs?: Readonly<Record<string, PackLocalePort>>
   readonly combos?: Readonly<Record<string, Readonly<Record<string, string>>>>
+  readonly messages?: Readonly<Record<string, string>>
 }
 
 export interface PackLocaleCatalog {
@@ -26,6 +31,8 @@ export interface PackLocaleCatalog {
   readonly blueprints?: Readonly<Record<string, { readonly name?: string; readonly description?: string }>>
   readonly guides?: Readonly<Record<string, { readonly title: string }>>
   readonly searchTerms?: Readonly<Record<string, readonly string[]>>
+  /** Translated notes for the pack's removed node types, by node type. */
+  readonly removed?: Readonly<Record<string, string>>
 }
 
 const asRecord = (value: unknown, where: string): Record<string, unknown> => {
@@ -58,11 +65,12 @@ const decodeTable = <T>(
   value: unknown,
   where: string,
   decode: (entry: unknown, where: string) => T,
+  validKey: (key: string) => boolean = (key) => key.length <= 64 && PACK_LOCALE_NAME.test(key),
 ): Readonly<Record<string, T>> | undefined => {
   if (value === undefined) return undefined
   const entries = Object.entries(asRecord(value, where))
   return Object.fromEntries(entries.map(([key, entry]) => {
-    if (key.length > 64 || !PACK_LOCALE_NAME.test(key)) {
+    if (!validKey(key)) {
       throw new Error(`${where} key ${key} is not a valid name`)
     }
     return [key, decode(entry, `${where}.${key}`)]
@@ -72,7 +80,7 @@ const decodeTable = <T>(
 /** Strictly decode the closed pack catalog vocabulary. */
 export function decodePackLocaleCatalog(value: unknown): PackLocaleCatalog {
   const root = asRecord(value, 'catalog')
-  rejectUnknownFields(root, ['nodes', 'blueprints', 'guides', 'searchTerms'], 'catalog')
+  rejectUnknownFields(root, ['nodes', 'blueprints', 'guides', 'searchTerms', 'removed'], 'catalog')
 
   const decodePort = (value: unknown, where: string): PackLocalePort => {
     const port = asRecord(value, where)
@@ -88,12 +96,18 @@ export function decodePackLocaleCatalog(value: unknown): PackLocaleCatalog {
 
   const nodes = decodeTable(root['nodes'], 'catalog.nodes', (value, where): PackLocaleNode => {
     const node = asRecord(value, where)
-    rejectUnknownFields(node, ['displayName', 'description', 'inputs', 'outputs', 'combos'], where)
+    rejectUnknownFields(node, ['displayName', 'description', 'inputs', 'outputs', 'combos', 'messages'], where)
     if (Object.keys(node).length === 0) throw new Error(`${where} must be non-empty`)
     const displayName = optionalText(node['displayName'], `${where}.displayName`)
     const description = optionalText(node['description'], `${where}.description`)
-    const inputs = decodeTable(node['inputs'], `${where}.inputs`, decodePort)
-    const outputs = decodeTable(node['outputs'], `${where}.outputs`, decodePort)
+    const inputs = decodeTable(node['inputs'], `${where}.inputs`, decodePort, isRowId)
+    const outputs = decodeTable(node['outputs'], `${where}.outputs`, decodePort, isRowId)
+    const messages = node['messages'] === undefined ? undefined : Object.fromEntries(
+      Object.entries(asRecord(node['messages'], `${where}.messages`)).map(([source, translation]) => {
+        text(source, `${where}.messages key`)
+        return [source, text(translation, `${where}.messages.${source}`)]
+      }),
+    )
     const combos = decodeTable(node['combos'], `${where}.combos`, (value, comboWhere) => {
       const options = asRecord(value, comboWhere)
       if (Object.keys(options).length === 0) throw new Error(`${comboWhere} must be non-empty`)
@@ -101,13 +115,14 @@ export function decodePackLocaleCatalog(value: unknown): PackLocaleCatalog {
         if (option === '') throw new Error(`${comboWhere} keys must be non-empty strings`)
         return [option, text(label, `${comboWhere}.${option}`)]
       }))
-    })
+    }, isRowId)
     return {
       ...(displayName !== undefined ? { displayName } : {}),
       ...(description !== undefined ? { description } : {}),
       ...(inputs !== undefined ? { inputs } : {}),
       ...(outputs !== undefined ? { outputs } : {}),
       ...(combos !== undefined ? { combos } : {}),
+      ...(messages !== undefined ? { messages } : {}),
     }
   })
 
@@ -136,11 +151,19 @@ export function decodePackLocaleCatalog(value: unknown): PackLocaleCatalog {
     return value.map((entry, index) => text(entry, `${where}[${index}]`))
   })
 
+  const removed = root['removed'] === undefined ? undefined : Object.fromEntries(
+    Object.entries(asRecord(root['removed'], 'catalog.removed')).map(([nodeType, note]) => {
+      text(nodeType, 'catalog.removed key')
+      return [nodeType, text(note, `catalog.removed.${nodeType}`)]
+    }),
+  )
+
   return {
     ...(nodes !== undefined ? { nodes } : {}),
     ...(blueprints !== undefined ? { blueprints } : {}),
     ...(guides !== undefined ? { guides } : {}),
     ...(searchTerms !== undefined ? { searchTerms } : {}),
+    ...(removed !== undefined ? { removed } : {}),
   }
 }
 
@@ -178,7 +201,8 @@ const translatedWidget = (
   widget: WidgetSpec | undefined,
   labelsFor: (value: string) => string | undefined,
 ): WidgetSpec | undefined => {
-  if (widget === undefined || (widget.widgetType !== 'COMBO' && widget.widgetType !== 'MULTI_COMBO')) return widget
+  const stored = widgetValueOf(widget)
+  if (widget === undefined || (stored !== 'choice' && stored !== 'choices')) return widget
   const options = widget.options['options']
   if (!Array.isArray(options)) return widget
   let changed = false
@@ -209,35 +233,11 @@ const translatedInput = (
 ): InputSpec => {
   const port = portFor(input.id)
   const widget = translatedWidget(input.widget, (value) => comboLabelFor(input.id, value))
-  const dynamic = input.dynamic
-  const translatedDynamic = dynamic?.kind === 'dynamicCombo'
-    ? {
-        ...dynamic,
-        options: dynamic.options.map((option) => ({
-          ...option,
-          inputs: option.inputs.map((nested) => translatedInput(nested, portFor, comboLabelFor)),
-        })),
-      }
-    : dynamic?.kind === 'dynamicSlot'
-      ? {
-          ...dynamic,
-          inputs: dynamic.inputs.map((nested) => translatedInput(nested, portFor, comboLabelFor)),
-          ...(dynamic.variants !== undefined ? {
-            variants: dynamic.variants.map((variant) => ({
-              ...variant,
-              inputs: variant.inputs.map((nested) => translatedInput(nested, portFor, comboLabelFor)),
-            })),
-          } : {}),
-        }
-      : dynamic?.kind === 'autogrow'
-        ? { ...dynamic, template: dynamic.template.map((nested) => translatedInput(nested, portFor, comboLabelFor)) }
-        : undefined
   return {
     ...input,
     ...(port?.displayName !== undefined ? { displayName: port.displayName } : {}),
     ...(port?.doc !== undefined ? { tooltip: port.doc } : {}),
     ...(widget === undefined ? {} : { widget }),
-    ...(translatedDynamic === undefined ? {} : { dynamic: translatedDynamic }),
   }
 }
 
@@ -246,6 +246,10 @@ const translateSchema = (
   catalogs: readonly PackLocaleCatalog[],
 ): NodeSchema => {
   const nodeFor = (catalog: PackLocaleCatalog) => catalog.nodes?.[schema.type]
+  const messageFor = (source: string): string => first(catalogs, (catalog) => {
+    const messages = nodeFor(catalog)?.messages
+    return messages !== undefined && Object.hasOwn(messages, source) ? messages[source] : undefined
+  }) ?? source
   const portFor = (direction: 'inputs' | 'outputs', id: string): PackLocalePort | undefined => {
     const displayName = first(catalogs, (catalog) => nodeFor(catalog)?.[direction]?.[id]?.displayName)
     const doc = first(catalogs, (catalog) => nodeFor(catalog)?.[direction]?.[id]?.doc)
@@ -258,14 +262,50 @@ const translateSchema = (
   }
   const comboLabelFor = (id: string, value: string): string | undefined =>
     first(catalogs, (catalog) => nodeFor(catalog)?.combos?.[id]?.[value])
-  const items = schema.items.map((item): InterfaceItem => {
-    if (item.kind === 'input') return translatedInput(item, (id) => portFor('inputs', id), comboLabelFor)
-    if (item.kind !== 'output') return item
-    const port = portFor('outputs', item.id)
+  const translatedOutput = (output: OutputSpec): OutputSpec => {
+    const port = portFor('outputs', output.id)
     return {
-      ...item,
+      ...output,
       ...(port?.displayName !== undefined ? { displayName: port.displayName } : {}),
       ...(port?.doc !== undefined ? { tooltip: port.doc } : {}),
+    }
+  }
+  const translatedPort = <T extends InputSpec | OutputSpec>(row: T): T =>
+    (row.kind === 'input' ? translatedInput(row, (id) => portFor('inputs', id), comboLabelFor) : translatedOutput(row as OutputSpec)) as T
+  // Ports are looked up by their own id at any depth of the body.
+  const translatedRows = <T extends OptionRow>(rows: readonly T[]): T[] => rows.map((row): T => {
+    switch (row.kind) {
+      case 'input':
+      case 'output':
+        return translatedPort(row) as T
+      case 'section':
+        return { ...row, rows: translatedRows(row.rows) }
+      case 'row':
+        return { ...row, rows: translatedRows(row.rows) }
+      case 'group':
+        return {
+          ...row,
+          ...(row.value !== undefined ? { value: translatedPort(row.value) } : {}),
+          ...(row.member !== undefined ? { member: translatedRows(row.member) } : {}),
+        }
+      case 'choice':
+        return {
+          ...row,
+          shared: translatedRows(row.shared),
+          options: row.options.map((option) => ({ ...option, rows: translatedRows(option.rows) })),
+        }
+      case 'typeChoice':
+        return {
+          ...row,
+          rows: translatedRows(row.rows),
+          ...(row.variants !== undefined
+            ? { variants: row.variants.map((variant) => ({ ...variant, rows: translatedRows(variant.rows) })) }
+            : {}),
+        }
+      case 'described':
+        return { ...row, kinds: row.kinds.map(translatedPort) }
+      default:
+        return row
     }
   })
   const description = first(catalogs, (catalog) => nodeFor(catalog)?.description)
@@ -275,10 +315,25 @@ const translateSchema = (
     ...schema,
     displayName: first(catalogs, (catalog) => nodeFor(catalog)?.displayName) ?? schema.displayName,
     ...(description !== undefined ? { description } : {}),
-    items,
+    body: translatedRows(schema.body),
+    ...(schema.validate === undefined ? {} : { validate: schema.validate.map((rule) => ({
+      ...rule,
+      message: typeof rule.message === 'string' ? messageFor(rule.message) : {
+        ...rule.message,
+        ...(rule.message.fallback === undefined ? {} : { fallback: messageFor(rule.message.fallback) }),
+      },
+      ...(rule.fixLabel === undefined ? {} : { fixLabel: messageFor(rule.fixLabel) }),
+    })) }),
     ...(searchTerms.length > 0 ? { searchTerms } : {}),
   }
 }
+
+/** A removed node type's note from the first catalog that translates it, else the pack's own note. */
+export const removedNoteIn = (
+  catalogs: readonly PackLocaleCatalog[] | undefined,
+  nodeType: string,
+  note: string,
+): string => first(catalogs ?? [], (catalog) => catalog.removed?.[nodeType]) ?? note
 
 /** Overlay presentation only; registry and document identity remain unchanged. */
 export function overlayPackLocales(
@@ -316,7 +371,10 @@ export function overlayPackLocales(
       const resolved = registry.resolve(type)
       return resolved === undefined ? undefined : schemas.get(resolved.type)
     }, {
+      typeAcceptance: () => registry.resolve.typeAcceptance?.(),
       forEditorRole: (role: string) => schemaForEditorRole(schemas.values(), role),
+      forHostRole: (name: string) => schemaForHostRole(schemas.values(), name),
+      ...(registry.typeDisplayNames === undefined ? {} : { typeDisplayNames: registry.typeDisplayNames }),
     }),
   }
 }

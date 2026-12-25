@@ -1,6 +1,6 @@
 import { prepareWorkflowApp } from './fixtures/workflow-app.js'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
-import { createSignal } from '@dinkster/core'
+import { createSignal, boundaryOf } from '@dinkster/core'
 import { diagnosticFocusPlan, diagnosticFocusTarget, AppState, pushGraph, truncateGraphStack, viewInstancePath, type Tab } from '../src/app-state.js'
 import { createWorkflowApp } from './fixtures/workflow-app.js'
 
@@ -17,7 +17,7 @@ const makeTab = (): Tab =>
         root: { id: 'root', name: 'root', nodes: {}, links: {}, nets: {}, reroutes: {}, nextOrdinal: 1 },
         child: {
           id: 'child', name: 'child', nodes: {}, links: {}, nets: {}, reroutes: {},
-          boundary: { inputs: [], outputs: [] }, nextOrdinal: 1,
+          boundary: boundaryOf([], []), nextOrdinal: 1,
         },
       },
     } },
@@ -35,65 +35,23 @@ describe('graph navigation helpers', () => {
     expect(viewInstancePath(tab)).toEqual(['instance'])
   })
 
-  it('creates an empty subgraph, drills into it, and one undo removes it and repairs navigation', async () => {
+  it('places an empty subgraph without entering it, allows explicit entry, and undoes creation', async () => {
     const app = createWorkflowApp()
-    const tab = app.createWorkflow()
+    const tab = await app.createWorkflow()
     const root = tab.store.doc.root
     const outcome = await app.createEmptySubgraph(tab, root, { x: 12, y: 34 })
     expect(outcome.ok).toBe(true)
+    expect(tab.graphStack.get()).toEqual([root])
+    expect(tab.instancePath.get()).toEqual([])
+    expect(tab.store.doc.graphs.g0?.boundary).toEqual({ body: [] })
+    expect(tab.store.doc.graphs[root]!.nodes.n1).toMatchObject({ type: '#g0', values: {} })
+    expect(tab.store.doc.view.graphs[root]!.nodes.n1!.position).toEqual({ x: 12, y: 34 })
+    pushGraph(tab, 'g0', 'n1')
     expect(tab.graphStack.get()).toEqual([root, 'g0'])
     expect(tab.instancePath.get()).toEqual(['n1'])
-    expect(tab.store.doc.graphs.g0?.boundary).toEqual({ inputs: [], outputs: [] })
-    expect(tab.store.doc.graphs[root]!.nodes.n1).toMatchObject({ type: '#g0', values: {} })
     app.commands.get('edit.undo')!.run()
     expect(tab.store.doc.graphs.g0).toBeUndefined()
     expect(tab.store.doc.graphs[root]!.nodes.n1).toBeUndefined()
-    expect(tab.graphStack.get()).toEqual([root])
-    expect(tab.instancePath.get()).toEqual([])
-  })
-
-  it.each([false, true])('waits for empty-subgraph acceptance %s before drilling in', async (accepted) => {
-    const app = createWorkflowApp()
-    const tab = app.createWorkflow()
-    const root = tab.store.doc.root
-    const dispatch = app.dispatchTo.bind(app)
-    let settle!: () => void
-    vi.spyOn(app, 'dispatchTo').mockImplementation((owner, invocation) => new Promise((resolve) => {
-      settle = () => resolve(accepted ? dispatch(owner, invocation) : { ok: false, diagnostics: [] })
-    }) as never)
-    const pending = app.createEmptySubgraph(tab, root, { x: 12, y: 34 })
-    expect(tab.graphStack.get()).toEqual([root])
-    expect(tab.store.doc.graphs.g0).toBeUndefined()
-    settle()
-    expect((await pending).ok).toBe(accepted)
-    expect(tab.graphStack.get()).toEqual(accepted ? [root, 'g0'] : [root])
-    expect(tab.instancePath.get()).toEqual(accepted ? ['n1'] : [])
-    expect(tab.store.doc.graphs.g0 !== undefined).toBe(accepted)
-    app.dispose()
-  })
-
-  it.each(['navigation', 'tab', 'closed', 'reopened'] as const)('does not steal navigation after %s changes during creation', async (change) => {
-    const app = createWorkflowApp()
-    const tab = app.createWorkflow()
-    const root = tab.store.doc.root
-    const dispatch = app.dispatchTo.bind(app)
-    let settle!: () => void
-    vi.spyOn(app, 'dispatchTo').mockImplementation((owner, invocation) => new Promise((resolve) => {
-      const outcome = Promise.resolve(dispatch(owner, invocation))
-      settle = () => { void outcome.then(resolve) }
-    }) as never)
-    const pending = app.createEmptySubgraph(tab, root, { x: 12, y: 34 })
-    await vi.waitFor(() => expect(tab.store.doc.graphs.g0).toBeDefined())
-    expect(tab.graphStack.get()).toEqual([root])
-    expect(tab.instancePath.get()).toEqual([])
-    if (change === 'navigation') truncateGraphStack(tab, 1)
-    else if (change === 'tab') {
-      app.activeTabId.set('another-tab')
-      app.activeTabId.set(tab.id)
-    } else if (change === 'closed') app.closeTab(tab.id)
-    else await app.openDocument(tab.store.doc, 'Reopened')
-    settle()
-    expect((await pending).ok).toBe(true)
     expect(tab.graphStack.get()).toEqual([root])
     expect(tab.instancePath.get()).toEqual([])
     app.dispose()
@@ -103,7 +61,7 @@ describe('graph navigation helpers', () => {
     const app = prepareWorkflowApp(new AppState())
     const schema = {
       type: 'test.documented', displayName: 'Documented', category: 'testing', pack: 'test-pack',
-      inputs: [], outputs: [], items: [], hasDocs: true,
+      body: [], hasDocs: true,
     }
     app.registry.set({
       connection: '', hash: 'test', schemas: new Map([[schema.type, schema]]), diagnostics: [],

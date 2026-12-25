@@ -9,17 +9,44 @@ import { readFileSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { asConnectionId, asPromptId, resolveImportedNodePacks, setLocale, type ComfyTranslation, type DinksterNodesPayload, type ExecutionRef, type NodeSchema } from '@dinkster/core'
-import { buildDinksterRegistry, EngineNotReadyError, type DinksterJobRecord, type SchemaRegistry, type WorkerInfo } from '@dinkster/client'
+import { asConnectionId, asPromptId, diag, DINKSTER_SCHEMA_WIRE_VERSION, resolveImportedNodePacks, setLocale, t, type ComfyTranslation, type DinksterNodesPayload, type ExecutionRef, type NodeSchema, boundaryOf, builtInWidgetLooks } from '@dinkster/core'
+import { buildDinksterRegistry, EngineNotReadyError, type DinksterJobRecord, type ModelDownloadJob, type SchemaRegistry, type WorkerInfo } from '@dinkster/client'
 import { buildScene, defaultTokens } from '@dinkster/canvas'
 import { AppState, type Backend, type Tab } from '../src/app-state.js'
+import { installAssetConsent } from '../src/dialog-requests.js'
 import { historicalSchemas } from './historical-schemas.js'
 import { createWorkflowApp } from './fixtures/workflow-app.js'
+import { problemDisplay } from '../src/problem-display.js'
+import { machineOccurrence } from '../src/run-machines.js'
+import { DinksterConnection } from '@dinkster/client'
+import { savedWorkflow } from '../src/saved-workflow.js'
 
 ;(globalThis as { location?: unknown }).location = { protocol: 'http:', host: 'test' }
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '../../core')
-const nodesPayload = JSON.parse(readFileSync(join(root, 'fixtures/dinkster-nodes-comfy.json'), 'utf8')) as DinksterNodesPayload
+const INT = { kind: 'concrete', types: ['INT'] }
+const IMAGE = { kind: 'concrete', types: ['comfy.IMAGE'] }
+const nodesPayload: DinksterNodesPayload = {
+  schemaVersion: 1,
+  epoch: 2,
+  dinkster: { version: '0.0.1', schemaWire: DINKSTER_SCHEMA_WIRE_VERSION },
+  packs: { core: { displayName: 'Dinkster Core' }, comfy: { displayName: 'ComfyUI Compat', abbr: 'C1', color: '#4a7ab5' } },
+  nodes: {
+    'comfy.EmptyImage': {
+      schemaVersion: DINKSTER_SCHEMA_WIRE_VERSION, nodeType: 'comfy.EmptyImage', version: 1, displayName: 'Empty Image',
+      category: 'comfy/image', description: '', idempotent: true, aliases: ['EmptyImage'], pack: 'comfy',
+      body: [
+        ...['width', 'height', 'batch_size', 'color'].map((id) => ({ kind: 'input', id, type: INT, required: false, default: id === 'batch_size' ? 1 : id === 'color' ? 0 : 512 })),
+        { kind: 'output', id: 'image', type: IMAGE },
+      ],
+    },
+    'comfy.PreviewImage': {
+      schemaVersion: DINKSTER_SCHEMA_WIRE_VERSION, nodeType: 'comfy.PreviewImage', version: 1, displayName: 'Preview Image',
+      category: 'comfy/image', description: '', idempotent: false, aliases: ['PreviewImage'], outputNode: true, pack: 'comfy',
+      body: [{ kind: 'input', id: 'images', type: IMAGE, required: true }],
+    },
+  },
+}
 
 let app: AppState
 let basic: Tab
@@ -47,7 +74,7 @@ const choiceSchema = (options: readonly string[]): NodeSchema => ({
   category: 'test',
   source: 'v3',
   isOutputNode: false,
-  items: [{
+  body: [{
     kind: 'input',
     id: 'choice',
     type: { kind: 'concrete', name: 'STRING' },
@@ -118,6 +145,150 @@ afterEach(() => {
 
 describe('default backend', () => {
 
+  it('sends the GUI subgraph request for a saved file and recovers a lost acceptance without reposting', async () => {
+    const raw = JSON.parse(readFileSync(join(root, 'fixtures/workflows/exec-subgraph.json'), 'utf8'))
+    raw.graphs.g1.nodes.n0.type = 'comfy.EmptyImage'
+    raw.graphs.g1.boundary.body[1].binds.port = 'image'
+    raw.graphs.g0.nodes.n1.type = 'comfy.PreviewImage'
+    const original = structuredClone(raw)
+    const requests: Record<string, unknown>[] = []
+    let stale = false
+    const connection = new DinksterConnection({ id: app.connection.id, clientId: 'cli', jobIdFactory: () => 'once',
+      baseUrl: 'https://engine', project: 'film', fetchFn: async (url, init) => {
+        const path = new URL(url).pathname
+        if (path === '/api/nodes') return Response.json(stale ? { ...nodesPayload, epoch: 3 } : nodesPayload)
+        if (path === '/api/jobs' || path === '/api/workflows/check') {
+          requests.push(JSON.parse(String(init?.body)))
+          if (path.endsWith('/check')) return Response.json({ checked: true })
+          throw new TypeError('lost acknowledgement')
+        }
+        if (path === '/api/jobs/cli/once') return Response.json({ clientId: 'cli', jobId: 'once', jobRef: 'run', state: 'completed' })
+        throw new Error(url)
+      } })
+    app.registry.set(await connection.fetchSchemas())
+    await app.openDocument(raw, 'Example')
+    const tab = app.activeTab()!
+    const scope = { kind: 'full' } as const
+    const gui = app.compileTab(tab, scope)
+    if (!gui?.ok) throw new Error(JSON.stringify(gui))
+    await connection.checkWorkflow(gui.artifact, { workflowName: 'Example', previews: { mode: 'off' } })
+    expect(await savedWorkflow(connection, raw, scope, 'Example', 'check', 'once')).toMatchObject({ ok: true })
+    expect(await savedWorkflow(connection, raw, scope, 'Example', 'run', 'once')).toMatchObject({ ok: true, jobRef: 'run', state: 'completed' })
+    expect(requests[0]).toMatchObject({ project: 'film', targets: ['n1'] })
+    expect(requests).toEqual([requests[0], requests[0], requests[0]])
+    expect(raw).toEqual(original)
+    const fetchSchemas = connection.fetchSchemas.bind(connection)
+    vi.spyOn(connection, 'fetchSchemas').mockImplementation(options => {
+      stale = !!options
+      return fetchSchemas(options)
+    })
+    expect(await savedWorkflow(connection, raw, scope, 'Example', 'run', 'once')).toMatchObject({
+      ok: false, diagnostics: [{ code: 'submit.staleSchemas' }],
+    })
+    expect(requests).toHaveLength(3)
+  })
+
+  it('keeps catalog failure causes and version details for the editor, in plain words and out of Problems', async () => {
+    let answer = () => Response.json({ schemaVersion: 1, dinkster: { version: '0.0.18', schemaWire: 1 }, nodes: {} })
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const path = new URL(String(input), 'http://test').pathname
+      return path === '/api/nodes' ? answer() : path === '/api/extensions/snapshot' ? new Response('{') : Response.json({})
+    })
+    const backend = app.backends.get()[0]!
+    await app.refreshBackendSchemas(backend)
+    const detail = 'schema wire version mismatch: this build decodes 2 through 3; the server encodes 1; engine version 0.0.18'
+    expect(backend.registry.get()).toBeUndefined()
+    expect(backend.schemaState.get()).toMatchObject({ status: 'error', reason: 'older', failure: { key: 'catalog.nodesUnavailable', retryable: false, detail } })
+    expect(app.problems.get().filter((problem) => problem.origin === 'schema')).toEqual([])
+    const cases = [
+      { reason: 'newer', answer: () => Response.json({ schemaVersion: 1, dinkster: { version: '0.0.19', schemaWire: 4 }, nodes: {} }) },
+      { reason: 'incompatible', answer: () => Response.json({ schemaVersion: 1, nodes: {} }) },
+      { reason: 'incompatible', answer: () => Response.json({ schemaVersion: 1, dinkster: { version: '0.0.20', schemaWire: '3' }, nodes: {} }) },
+      { reason: 'access', answer: () => new Response(null, { status: 401 }), key: 'request.reason.access' },
+      { reason: 'access', answer: () => new Response(null, { status: 403 }), key: 'request.reason.access' },
+      { reason: 'server', answer: () => new Response(null, { status: 502 }), key: 'catalog.nodesUnavailable' },
+      { reason: 'server', answer: () => Response.json({ message: 'Disk is full' }, { status: 500 }), key: 'catalog.nodesUnavailable' },
+      { reason: 'unanswered', answer: () => { throw new TypeError('fetch failed') }, key: 'catalog.nodesUnavailable' },
+      { reason: 'unreadable', answer: () => new Response('{') },
+      { reason: 'packs', answer: () => Response.json({ schemaVersion: 1, dinkster: { version: '0.0.18', schemaWire: 2 }, nodes: {}, extensionSnapshotDigest: `sha256:${'a'.repeat(64)}` }) },
+    ]
+    for (const failure of cases) {
+      answer = failure.answer
+      await app.refreshBackendSchemas(backend)
+      const state = backend.schemaState.get()
+      expect(state).toMatchObject({ status: 'error', reason: failure.reason })
+      if (state.status !== 'error') throw new Error('Expected failed catalog read')
+      if ('key' in failure) expect(state.failure.key).toBe(failure.key)
+      expect(state.failure.cause).toBeInstanceOf(Error)
+      expect(state.failure.detail ?? '').not.toContain('Disk is full')
+      expect(app.problems.get().filter((problem) => problem.origin === 'schema')).toEqual([])
+      expect(backend.registry.get()).toBeUndefined()
+    }
+  })
+
+  it('retires a catalog read when account discovery changes its principal and still reports current failures', async () => {
+    let finishCatalog!: (response: Response) => void
+    let failCatalog = false
+    let principalRevision = 'local-account'
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const path = new URL(String(input), 'http://test').pathname
+      if (path === '/api/account') return Response.json({ available: true, canStartSignIn: true,
+        signInUnavailableReason: null, signedIn: false, profile: null, signIn: { state: 'idle' }, principalRevision })
+      if (path === '/api/nodes') {
+        if (failCatalog) return new Response(null, { status: 500 })
+        return new Promise<Response>((resolve) => { finishCatalog = resolve })
+      }
+      return Response.json({})
+    })
+    const backend = app.backends.get()[0]!
+    if (backend.protocol !== 'dinkster') throw new Error('native backend expected')
+    await backend.connection.api.identity.account()
+    const initial = app.refreshBackendSchemas(backend)
+    await vi.waitFor(() => expect(finishCatalog).toBeTypeOf('function'))
+    principalRevision = 'another-account'
+    await backend.connection.api.identity.account()
+    finishCatalog(Response.json(nodesPayload))
+    await initial
+    expect(backend.registry.get()).toBeUndefined()
+
+    const current = app.refreshBackendSchemas(backend)
+    await Promise.resolve()
+    finishCatalog(Response.json(nodesPayload))
+    await current
+    expect(backend.registry.get()?.schemas.has('comfy.EmptyImage')).toBe(true)
+    expect(backend.schemaState.get()).toEqual({ status: 'ready' })
+
+    failCatalog = true
+    await app.refreshBackendSchemas(backend)
+    expect(backend.schemaState.get().status).toBe('error')
+  })
+
+  it('drops lookup, choice and scoped answers when the engine reports another account', async () => {
+    let principal = 'account-a'
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input)
+      const payload = url.endsWith('/api/account')
+        ? { available: true, canStartSignIn: true, signInUnavailableReason: null, signedIn: true,
+          profile: null, signIn: { state: 'idle' }, principalRevision: principal }
+        : url.includes('/api/choices/') ? [principal]
+        : url.endsWith('/api/lookups') ? { answer: principal } : { owner: principal }
+      return new Response(JSON.stringify(payload), { headers: { 'Content-Type': 'application/json' } })
+    })
+    const backend = app.backends.get()[0]!
+    if (backend.protocol !== 'dinkster') throw new Error('native backend expected')
+    await backend.connection.api.identity.account()
+    const call = { nodeType: 'test.node', node: 'test', function: 'pack.list', args: [] }
+    expect(await backend.lookups.request(call)).toEqual({ state: 'ready', answer: 'account-a' })
+    expect(await backend.scopedClient.remoteChoices('/api/choices/test')).toEqual(['account-a'])
+    expect(await backend.scopedClient.query('/api/test', {})).toEqual({ owner: 'account-a' })
+    principal = 'account-b'
+    await backend.connection.api.identity.account()
+    expect(backend.lookups.entry(call)).toBeUndefined()
+    expect(await backend.lookups.request(call)).toEqual({ state: 'ready', answer: 'account-b' })
+    expect(await backend.scopedClient.remoteChoices('/api/choices/test')).toEqual(['account-b'])
+    expect(await backend.scopedClient.query('/api/test', {})).toEqual({ owner: 'account-b' })
+  })
+
   it('is not removable', () => {
     const def = app.backends.get()[0]!
     app.removeBackend(def.id)
@@ -141,13 +312,228 @@ describe('compileInputForTab capabilities', () => {
     const other = addOffline('http://other:8188', 'Other')
     other.registry.set(buildDinksterRegistry(other.id, withTypedLiteral(nodesPayload)))
     app.setTabTarget(basic.id, other.id)
-    const input = app.compileInputForTab(basic, { kind: 'full' })
+    const input = app.compilePreviews.compileInputForTab(basic, { kind: 'full' })
     expect(input?.connection).toBe(other.id)
     expect(input?.graphFeatures).toEqual(['typedLiteral'])
   })
 })
 
 describe('addBackend / removeBackend', () => {
+
+  it('stops download polling after unsubscribe inside an account reset while preserving other observers', async () => {
+    vi.useFakeTimers()
+    let principal = 'first'
+    let reads = 0
+    const requirement = { name: 'shared.safetensors', kind: 'model/checkpoint' }
+    vi.stubGlobal('fetch', async (input: unknown) => {
+      const path = new URL(String(input), 'http://example.test').pathname
+      if (path === '/api/account') return Response.json({ available: true, canStartSignIn: true,
+        signInUnavailableReason: null, signedIn: false, profile: null, signIn: { state: 'idle' }, principalRevision: principal })
+      if (path === '/api/models/downloads') {
+        reads++
+        return Response.json({ instance: 'engine', jobs: [{ ...requirement, project: 'default',
+          provider: 'huggingface', source: 'https://huggingface.co/example/model/resolve/main/shared.safetensors',
+          repo: 'example/model', revision: 'c'.repeat(40), file: requirement.name, sha256: 'd'.repeat(64),
+          size: 8192, license: 'apache-2.0', destination: '/models/shared.safetensors', mount: 'models',
+          jobId: principal, status: 'downloading', received: 317 }] })
+      }
+      return Response.json({})
+    })
+    const backend = addOffline('http://download-observer.test')
+    if (backend.protocol !== 'dinkster') throw new Error('Expected native backend')
+    const inventory = app.modelDownloads.modelDownloadJobsFor(backend)
+    const state = app.modelDownloads.modelDownloadStateFor(backend, requirement)
+    let stopInventory = () => {}
+    let stopState = () => {}
+    try {
+      await backend.connection.api.identity.account()
+      stopInventory = inventory.subscribe((jobs) => { if (jobs.length === 0) stopInventory() })
+      stopState = state.subscribe(() => {})
+      await vi.advanceTimersByTimeAsync(0)
+      expect(inventory.get().map((job) => job.jobId)).toEqual(['first'])
+      principal = 'live-observer'
+      await backend.connection.api.identity.account()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(state.get()?.job?.jobId).toBe(principal)
+      const liveReads = reads
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(reads).toBeGreaterThan(liveReads)
+      stopState()
+      await vi.advanceTimersByTimeAsync(0)
+      const stoppedReads = reads
+      await vi.advanceTimersByTimeAsync(5000)
+      expect(reads).toBe(stoppedReads)
+
+      stopInventory = inventory.subscribe((jobs) => { if (jobs.length === 0) stopInventory() })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(inventory.get().map((job) => job.jobId)).toEqual(['live-observer'])
+      principal = 'last-unsubscribe'
+      await backend.connection.api.identity.account()
+      await vi.advanceTimersByTimeAsync(0)
+      const resetReads = reads
+      await vi.advanceTimersByTimeAsync(5000)
+      expect(reads).toBe(resetReads)
+      expect(inventory.get()).toEqual([])
+
+      stopInventory = inventory.subscribe(() => {})
+      await vi.advanceTimersByTimeAsync(0)
+      expect(inventory.get().map((job) => job.jobId)).toEqual(['last-unsubscribe'])
+      stopInventory()
+      const ordinaryReads = reads
+      await vi.advanceTimersByTimeAsync(5000)
+      expect(reads).toBe(ordinaryReads)
+      stopInventory = inventory.subscribe(() => {})
+      await vi.advanceTimersByTimeAsync(0)
+      app.removeBackend(backend.id)
+      expect(inventory.get()).toEqual([])
+      const removedReads = reads
+      principal = 'removed'
+      await backend.connection.api.identity.account()
+      await vi.advanceTimersByTimeAsync(5000)
+      expect(reads).toBe(removedReads)
+    } finally {
+      stopInventory(); stopState(); vi.useRealTimers()
+    }
+  })
+
+  it('reviews standalone exact models and observes only the captured variant and backend', async () => {
+    const name = 'weights.safetensors'
+    const asset = { digest: `blake3:${'a'.repeat(64)}`, name, size: 8192,
+      mediaType: 'application/octet-stream', virtualPath: `models/${name}` }
+    const requirement = { name, kind: 'model/vae', asset }
+    const source = 'https://huggingface.co/example/model/resolve/main/weights.safetensors'
+    const selection = { name, kind: requirement.kind, digest: asset.digest, project: 'default',
+      provider: 'huggingface' as const, source, repo: 'example/model', revision: 'c'.repeat(40), file: name,
+      sha256: 'd'.repeat(64), size: asset.size, license: 'apache-2.0', destination: `/models/${name}`, mount: 'models' }
+    let jobs: ModelDownloadJob[] = [{ ...selection, jobId: 'external', status: 'downloading', received: 317 },
+      { ...selection, jobId: 'wrong-hash', digest: `blake3:${'b'.repeat(64)}`, status: 'downloading', received: 701 },
+      { ...selection, jobId: 'wrong-kind', kind: 'model/checkpoints', status: 'downloading', received: 1031 },
+      { ...selection, jobId: 'wrong-project', project: 'elsewhere', status: 'downloading', received: 2017 }]
+    const requests: { url: string; body: unknown }[] = []
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      requests.push({ url: String(url), body: init?.body ? JSON.parse(String(init.body)) : undefined })
+      return new Response(JSON.stringify(String(url).includes('/plan?')
+        ? { ...selection, status: 'consent-required', planId: 'exact-plan' }
+        : { instance: 'engine', jobs }))
+    })
+    const backend = addOffline('http://model-owner:8188')
+    const state = app.modelDownloads.modelDownloadStateFor(backend, requirement)
+    const values: (number | undefined)[] = []
+    let unsubscribe = () => {}
+    const inventory = app.modelDownloads.modelDownloadJobsFor(backend)
+    const observations: (readonly ModelDownloadJob[])[] = []
+    const stopInventory = inventory.subscribe((rows) => observations.push(rows))
+    try {
+      await vi.waitFor(() => expect(state.get()?.job?.received).toBe(317))
+      unsubscribe = state.subscribe((row) => values.push(row?.job?.received))
+      expect(state.get()?.job?.jobId).toBe('external')
+      expect(inventory.get().map((job) => job.jobId)).toEqual(['external', 'wrong-hash', 'wrong-kind'])
+      expect(app.modelDownloads.modelDownloadJobsFor(backend, 'elsewhere').get().map((job) => job.jobId)).toEqual(['wrong-project'])
+      expect(app.modelDownloads.modelDownloadJobsFor(app.backends.get()[0]!).get()).toEqual([])
+      expect(app.modelDownloads.modelDownloadStateFor(backend, { name, kind: requirement.kind }).get()).toBeUndefined()
+      expect(app.modelDownloads.modelDownloadStateFor(app.backends.get()[0]!, requirement).get()).toBeUndefined()
+      jobs = []
+      await app.modelDownloads.modelDownloadsFor(backend).refresh()
+      expect(inventory.get()).toEqual([])
+      expect(observations.at(-1)).toEqual([])
+      const page = new AbortController()
+      let pageCurrent = true
+      const open = () => app.modelDownloads.openModelDownloads(backend, [{ ...requirement, source }], {
+        workflowTitle: 'Example', signal: page.signal, stillCurrent: () => pageCurrent,
+      })
+      open()
+      await app.assetConsent.get()!.reviewModel!(0)
+      expect(requests.find((request) => request.url.includes('/plan?'))?.body).toEqual({
+        name, kind: requirement.kind, asset, source, project: 'default', scope: 'local',
+      })
+      expect(app.assetConsent.get()?.retry).toBeUndefined()
+      expect(state.get()?.plan?.status).toBe('consent-required')
+      pageCurrent = false
+      await app.assetConsent.get()!.downloadModels!([0])
+      expect(app.assetConsent.get()).toBeUndefined()
+      pageCurrent = true
+      open()
+      page.abort()
+      expect(app.assetConsent.get()).toBeUndefined()
+      open()
+      expect(app.assetConsent.get()).toBeUndefined()
+      app.assetConsent.set(undefined)
+      jobs = [{ ...selection, jobId: 'external-new', status: 'downloading', received: 4093 }]
+      await app.modelDownloads.modelDownloadsFor(backend).refresh()
+      app.modelDownloads.openModelDownloads(backend, [requirement])
+      await app.assetConsent.get()!.reviewModel!(0)
+      expect(app.assetConsent.get()?.models?.[0]?.job?.received).toBe(4093)
+      jobs = [{ ...jobs[0]!, status: 'completed', received: 8192, asset,
+        path: selection.destination, reused: false, renamed: false }]
+      await app.modelDownloads.modelDownloadsFor(backend).refresh()
+      expect(state.get()?.job?.status).toBe('completed')
+      expect(inventory.get()[0]?.status).toBe('completed')
+      jobs = [{ ...selection, jobId: 'another-window', status: 'downloading', received: 6053 }]
+      await app.modelDownloads.modelDownloadsFor(backend).refresh()
+      expect(state.get()?.job?.received).toBe(6053)
+      jobs = [{ ...jobs[0]!, status: 'completed', received: 8192, asset,
+        path: selection.destination, reused: false, renamed: false }]
+      await app.modelDownloads.modelDownloadsFor(backend).refresh()
+      expect(state.get()?.job?.jobId).toBe('another-window')
+      expect(state.get()?.job?.status).toBe('completed')
+      app.modelDownloads.modelDownloadsFor(backend).invalidate(requirement)
+      await app.modelDownloads.modelDownloadsFor(backend).refresh()
+      expect(state.get()?.job).toBeUndefined()
+      jobs = [{ ...selection, jobId: 'after-invalidation', status: 'downloading', received: 7147 }]
+      await app.modelDownloads.modelDownloadsFor(backend).refresh()
+      expect(state.get()?.job?.received).toBe(7147)
+      jobs = [{ ...jobs[0]!, status: 'completed', received: 8192, asset,
+        path: selection.destination, reused: false, renamed: false }]
+      await app.modelDownloads.modelDownloadsFor(backend).refresh()
+      expect(state.get()?.job?.status).toBe('completed')
+      app.modelDownloads.openModelDownloads(backend, [requirement], { missing: [requirement] })
+      expect(app.assetConsent.get()?.models?.[0]?.job).toBeUndefined()
+      await app.assetConsent.get()!.reviewModel!(0)
+      expect(app.assetConsent.get()?.models?.[0]?.plan?.status).toBe('consent-required')
+      jobs = [{ ...selection, jobId: 'completion-after-missing', status: 'downloading', received: 7181 }]
+      await app.modelDownloads.modelDownloadsFor(backend).refresh()
+      app.modelDownloads.openModelDownloads(backend, [requirement], { missing: [requirement] })
+      expect(app.assetConsent.get()?.models?.[0]?.job?.received).toBe(7181)
+      jobs = [{ ...jobs[0]!, status: 'completed', received: 8192, asset,
+        path: selection.destination, reused: false, renamed: false }]
+      await app.modelDownloads.modelDownloadsFor(backend).refresh()
+      expect(app.assetConsent.get()?.models?.[0]?.job).toBeUndefined()
+      await vi.waitFor(() => expect(app.assetConsent.get()?.models?.[0]?.plan?.status).toBe('consent-required'))
+      app.removeBackend(backend.id)
+      expect(app.assetConsent.get()).toBeUndefined()
+      expect(state.get()).toBeUndefined()
+      expect(inventory.get()).toEqual([])
+      expect(observations.at(-1)).toEqual([])
+      expect(values.at(-1)).toBeUndefined()
+      const replacement = addOffline('http://model-owner:8188')
+      app.modelDownloads.openModelDownloads(backend, [requirement])
+      expect(app.assetConsent.get()).toBeUndefined()
+      expect(app.modelDownloads.modelDownloadStateFor(replacement, requirement).get()).toBeUndefined()
+      expect(requests.some((request) => request.url.includes('/start') || request.url.includes('/api/jobs'))).toBe(false)
+    } finally { unsubscribe(); stopInventory() }
+  })
+
+  it('disconnect retires only its own download dialog and permits a fresh review', async () => {
+    const first = addOffline('http://first:8188')
+    const second = addOffline('http://second:8188')
+    const controller = app.modelDownloads.modelDownloadsFor(first, 'studio')
+    const open = () => installAssetConsent({ models: [{ name: 'weights.safetensors', kind: 'model/vae' }],
+      slot: app.assetConsent, modelDownloads: { connection: first.connection, project: 'studio', controller } })
+    open()
+    const request = app.assetConsent.get()
+    app.disconnectBackend(second)
+    expect(app.assetConsent.get()).toBe(request)
+    app.disconnectBackend(first)
+    expect(app.assetConsent.get()).toBeUndefined()
+    const replacement = app.modelDownloads.modelDownloadsFor(first, 'studio')
+    expect(replacement).not.toBe(controller)
+    installAssetConsent({ models: [{ name: 'weights.safetensors', kind: 'model/vae' }], slot: app.assetConsent,
+      modelDownloads: { connection: first.connection, project: 'studio', controller: replacement } })
+    vi.spyOn(first.connection.api.models, "downloads").mockResolvedValue({ instance: 'engine', jobs: [] })
+    vi.spyOn(first.connection.api.models, "planDownload").mockResolvedValue({ status: 'destination-required' })
+    await app.assetConsent.get()!.reviewModel!(0)
+    expect(app.assetConsent.get()?.models?.[0]?.plan).toEqual({ status: 'destination-required' })
+  })
 
   it('rejects a duplicate url with a diagnostic instead of a second entry', () => {
     addOffline('http://other:8188')
@@ -298,7 +684,7 @@ describe('addBackend / removeBackend', () => {
             rootChoice: { id: 'rootChoice', type: 'Choice', values: { choice: 'retained-root' } },
             subgraph: { id: 'subgraph', type: '#body', values: {} },
           },
-          links: {}, nets: {}, reroutes: {}, valueSources: {}, selectors: {}, nextOrdinal: 2,
+          links: {}, nets: {}, reroutes: {}, nextOrdinal: 2,
         },
         body: {
           id: 'body',
@@ -306,8 +692,8 @@ describe('addBackend / removeBackend', () => {
           nodes: {
             nestedChoice: { id: 'nestedChoice', type: 'Choice', values: { choice: 'retained-nested' } },
           },
-          links: {}, nets: {}, reroutes: {}, valueSources: {}, selectors: {},
-          boundary: { inputs: [], outputs: [] },
+          links: {}, nets: {}, reroutes: {},
+          boundary: boundaryOf([], []),
           nextOrdinal: 1,
         },
       },
@@ -325,7 +711,7 @@ describe('addBackend / removeBackend', () => {
       resolve: app.registryForTab(tab)!.resolve,
       tokens: defaultTokens,
       measure: (text) => text.length * 7,
-      widgetMeasure: () => ({ viewId: 'core.select', rows: 1 }),
+      widgetMeasure: Object.assign(() => ({ viewId: 'core.select', rows: 1 }), { representations: builtInWidgetLooks }),
     })
     const nested = buildScene({
       document: tab.store.doc,
@@ -333,7 +719,7 @@ describe('addBackend / removeBackend', () => {
       resolve: app.registryForTab(tab)!.resolve,
       tokens: defaultTokens,
       measure: (text) => text.length * 7,
-      widgetMeasure: () => ({ viewId: 'core.select', rows: 1 }),
+      widgetMeasure: Object.assign(() => ({ viewId: 'core.select', rows: 1 }), { representations: builtInWidgetLooks }),
     })
 
     expect(root.nodes.find((node) => node.id === 'rootChoice')?.layout.rows
@@ -360,9 +746,16 @@ describe('addBackend / removeBackend', () => {
       requests.push(url)
       if (url.includes('/api/nodes')) return new Response(JSON.stringify({
         schemaVersion: 1,
-        dinkster: { version: 'locale-test', schemaWire: 1 },
+        dinkster: { version: 'locale-test', schemaWire: 2 },
         packs: { demo: { displayName: 'Demo', locales: { en: digest('a'), de: digest('b') } } },
-        nodes: { 'demo.localized': { schemaVersion: 1, displayName: 'RAW pack node', pack: 'demo', interface: [] } },
+        nodes: {
+          'demo.localized': {
+            schemaVersion: 2,
+            displayName: 'RAW pack node',
+            pack: 'demo',
+            body: [],
+          },
+        },
       }), { status: 200, headers: { 'Content-Type': 'application/json' } })
       const localeDigest = decodeURIComponent(url.slice(url.lastIndexOf('/') + 1))
       if (localeDigest === digest('b')) {
@@ -401,9 +794,131 @@ describe('addBackend / removeBackend', () => {
     setLocale('en')
   })
 
+  it('says what a pack that removed a node type says, in the catalog translation when there is one', async () => {
+    const digest = `sha256:${'c'.repeat(64)}`
+    const hash = 'd'.repeat(64)
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input)
+      const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      if (url.includes('/api/nodes/replacements/')) return json({
+        'pack:alpha': [{ from: 'Gone', note: 'Gone was removed. Use Kept.', cases: [] }],
+        'pack:beta': [{ from: 'Lost', note: 'Lost was removed. Use Found.', cases: [] }],
+      })
+      if (url.includes('/api/nodes')) return json({
+        schemaVersion: 1,
+        dinkster: { version: 'removed-test', schemaWire: 2, replacements: { hash, sources: ['Gone', 'Lost'] } },
+        packs: { alpha: { displayName: 'Alpha', locales: { de: digest } }, beta: { displayName: 'Beta' } },
+        nodes: {},
+      })
+      return json({ removed: { Gone: 'Gone wurde entfernt. Nimm Kept.', Lost: 'not this pack' } })
+    })
+    setLocale('de-DE')
+    try {
+      const backend = app.addBackend('http://native:8000', 'Native', false, 'dinkster')
+      if (backend?.protocol !== 'dinkster') throw new Error('native backend rejected')
+      expect(await app.openDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'removed-notes', root: 'g0',
+        graphs: { g0: { id: 'g0', name: 'root', nextOrdinal: 4, nets: {}, reroutes: {}, links: {},
+          nodes: Object.fromEntries(['Gone', 'Lost', 'PerpNeg'].map((type) => [type, { id: type, type, values: {} }])) } },
+        view: { graphs: { g0: { nodes: {} } } } } as never,
+      'Removed')).toEqual([])
+      const tab = app.activeTab()!
+      app.setTabTarget(tab.id, backend.id)
+      await app.refreshBackendSchemas(backend)
+      const said = (nodeType: string) => problemDisplay(
+        diag('warning', 'schema', 'schema.unresolvedType', `unknown node type '${nodeType}'`, { data: { nodeType } }),
+        tab.store.doc, app.registryForTab(tab), (type) => app.removedNodeNote(tab, type))
+      await vi.waitFor(() => {
+        app.scanTabReplacements(tab)
+        expect(said('Gone')).toBe('Gone wurde entfernt. Nimm Kept.')
+      })
+      // A pack without a translation gives its own note; another pack's catalog does not translate it.
+      expect(said('Lost')).toBe('Lost was removed. Use Found.')
+      // A name no enabled pack declares is only unavailable; the app names no node types itself.
+      expect(said('PerpNeg')).toBe(t('problemBox.nodeUnavailable'))
+    } finally {
+      setLocale('en')
+    }
+  })
+
+  it('keeps the localized schema registry in place when a schema refresh returns an unchanged registry', async () => {
+    const digest = (character: string): string => `sha256:${character.repeat(64)}`
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input)
+      if (url.includes('/api/nodes')) return new Response(JSON.stringify({
+        schemaVersion: 1,
+        dinkster: { version: 'locale-test', schemaWire: 2 },
+        packs: { demo: { displayName: 'Demo', locales: { en: digest('a') } } },
+        nodes: {
+          'demo.localized': {
+            schemaVersion: 2,
+            displayName: 'RAW pack node',
+            pack: 'demo',
+            body: [],
+          },
+        },
+      }), { status: 200, headers: { 'Content-Type': 'application/json', ETag: '"locale-etag-1"' } })
+      return new Response(JSON.stringify({
+        nodes: { 'demo.localized': { displayName: 'English pack node' } },
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    })
+    setLocale('en')
+    const backend = app.addBackend('http://native:8000', 'Native', false, 'dinkster')
+    if (backend?.protocol !== 'dinkster') throw new Error('native backend rejected')
+
+    app.setTabTarget(app.activeTab()!.id, backend.id)
+    await app.refreshBackendSchemas(backend)
+    await vi.waitFor(() => expect(backend.registry.get()?.resolve('demo.localized')?.displayName)
+      .toBe('English pack node'))
+
+    const initialLocalized = backend.registry.get()
+    const seenDisplayNames: (string | undefined)[] = []
+    const unsubscribe = backend.registry.subscribe((next) => {
+      seenDisplayNames.push(next?.resolve('demo.localized')?.displayName)
+    })
+    const scanSpy = vi.spyOn(app, 'scanTabProblemFixes')
+    vi.spyOn(backend.connection, 'fetchSchemas').mockResolvedValue(backend.connection.currentRegistry!)
+
+    await app.refreshBackendSchemas(backend)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    unsubscribe()
+
+    expect(seenDisplayNames).toEqual([])
+    expect(backend.registry.get()).toBe(initialLocalized)
+    expect(scanSpy).not.toHaveBeenCalled()
+  })
 
 
-  it('loads workers only for placement-capable schemas and rejects stale catalog responses', async () => {
+
+  it('queues only authorized machine choices and keeps one-shot runs and exports independent', async () => {
+    const backend = app.backends.get()[0]!
+    registryFor(backend)
+    const doc = JSON.parse(readFileSync(join(root, 'fixtures/workflows/exec-subgraph.json'), 'utf8'))
+    doc.graphs.g1.executionTarget = '@untrusted'
+    doc.graphs.g0.nodes.n1.executionTarget = '@untrusted'
+    expect(await app.openDocument(doc, 'Imported', backend)).toEqual([])
+    const tab = app.activeTab()!
+    const submit = vi.spyOn(backend.connection, 'submit').mockResolvedValue({ ok: false, diagnostics: [] })
+    const run = async (allHere = false) => {
+      submit.mockClear()
+      await app.queue(tab, { kind: 'full' }, [], allHere)
+      expect(submit).toHaveBeenCalledTimes(1)
+      return submit.mock.calls[0]![0].placement
+    }
+    expect(await run()).toBeUndefined()
+    app.machines.choose(tab, backend, 'box1')
+    const instance = machineOccurrence({ instancePath: [], nodeId: 'n0' })
+    app.machines.choose(tab, backend, 'local', instance)
+    const mixed = { 'n0.n0': 'local', n1: 'box1' }
+    const together = { 'n0.n0': 'box1', n1: 'box1' }
+    expect(await run()).toEqual(mixed)
+    expect(await run(true)).toEqual(together)
+    expect(await run()).toEqual(mixed)
+    expect(JSON.stringify(app.exportDocument(tab.id))).not.toMatch(/executionTarget|box1|untrusted/)
+    app.machines.choose(tab, backend, undefined, instance)
+    expect(await run()).toEqual(together)
+  })
+
+  it('does not poll workers on schema refresh and loads workers on demand while rejecting stale responses', async () => {
     const backend = app.addBackend('http://native:8000', 'Native', false, 'dinkster')
     if (backend?.protocol !== 'dinkster') throw new Error('native backend rejected')
     const placementRegistry = buildDinksterRegistry(backend.id, {
@@ -422,9 +937,13 @@ describe('addBackend / removeBackend', () => {
       }])
 
     await app.refreshBackendSchemas(backend)
-    expect(backend.workerCatalog.get()).toEqual({ status: 'loading' })
-    await app.refreshBackendSchemas(backend)
-    await vi.waitFor(() => expect(backend.workerCatalog.get()).toEqual({
+    expect(backend.workerCatalog.get()).toEqual({ status: 'ready', workers: [] })
+    expect(backend.connection.fetchWorkers).not.toHaveBeenCalled()
+
+    const first = app.refreshBackendWorkers(backend)
+    const second = app.refreshBackendWorkers(backend)
+    await second
+    expect(backend.workerCatalog.get()).toEqual({
       status: 'ready',
       workers: [{
         name: 'new-worker',
@@ -432,7 +951,7 @@ describe('addBackend / removeBackend', () => {
         routedNodeTypes: ['EmptyImage'],
         deviceQualifiers: [],
       }],
-    }))
+    })
 
     resolveFirst([{
       name: 'stale-worker',
@@ -440,7 +959,7 @@ describe('addBackend / removeBackend', () => {
       routedNodeTypes: ['PreviewImage'],
       deviceQualifiers: [],
     }])
-    await Promise.resolve()
+    await first
     expect(backend.workerCatalog.get()).toMatchObject({
       status: 'ready',
       workers: [{ name: 'new-worker' }],
@@ -585,7 +1104,7 @@ describe('compile and registry routing', () => {
       displayName: 'Test Only',
       category: 'test',
       source: 'v3',
-      items: [],
+      body: [],
       isOutputNode: false,
     }
     app.registerSchemas([extra])
@@ -612,13 +1131,18 @@ describe('execution output routing', () => {
       vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
         requests.push(String(url))
         transportSignal = init?.signal
-        return { ok: true, status: 200, arrayBuffer: () => {
-          bodyStarted()
-          return new Promise<ArrayBuffer>((resolve, reject) => {
-            finish = () => resolve(new Uint8Array([1, 7, 3]).buffer)
-            transportSignal?.addEventListener('abort', () => reject(transportSignal!.reason), { once: true })
-          })
-        } } as Response
+        return new Response(new ReadableStream<Uint8Array>({
+          start(controller) {
+            bodyStarted()
+            finish = () => {
+              if (!transportSignal?.aborted) {
+                controller.enqueue(new Uint8Array([1, 7, 3]))
+                controller.close()
+              }
+            }
+            transportSignal?.addEventListener('abort', () => controller.error(transportSignal!.reason), { once: true })
+          },
+        }))
       })
       const abort = new AbortController()
       const pending = app.readFile3dAssetForExecution(ref, local
@@ -672,22 +1196,20 @@ describe('execution output routing', () => {
     expect(await values.rendition(query, 'window', { descriptor: peek.descriptor })).toMatchObject({ available: true })
   })
 
-  it('historical asset URLs and bytes use the execution backend, not the default', async () => {
+  it('historical asset URLs use the execution grant, not the default', () => {
     const b = addOffline('http://other:8188')
-    vi.spyOn(b.connection, 'fetchAssetBytes').mockResolvedValue(new Uint8Array([53, 19]).buffer)
-    vi.spyOn(app.connection, 'fetchAssetBytes').mockResolvedValue(new Uint8Array([1]).buffer)
     const digest = 'blake3:' + 'ab'.repeat(32)
     const onB: ExecutionRef = { connection: b.id, prompt: asPromptId('p1') }
     expect(app.assetUrlForExecution(onB, digest)).toBe(
-      `http://other:8188/api/assets/${encodeURIComponent(digest)}`,
+      `http://other:8188/api/assets/${encodeURIComponent(digest)}#${b.connection.assetAuthority.observe(digest).get()!.key}`,
     )
     const onDefault: ExecutionRef = { connection: app.connection.id, prompt: asPromptId('p2') }
     expect(app.assetUrlForExecution(onDefault, digest)).not.toContain('http://other:8188')
-    expect(new Uint8Array((await app.readAssetForExecution(onB, digest))!)).toEqual(new Uint8Array([53, 19]))
-    expect(new Uint8Array((await app.readAssetForExecution(onDefault, digest))!)).toEqual(new Uint8Array([1]))
     app.removeBackend(b.id)
-    expect(new Uint8Array((await app.readAssetForExecution(onB, digest))!)).toEqual(new Uint8Array([53, 19]))
-    expect(await app.readAssetForExecution({ ...onB, connection: asConnectionId('unknown') }, digest)).toBeUndefined()
+    expect(app.assetUrlForExecution(onB, digest)).toBe(
+      `http://other:8188/api/assets/${encodeURIComponent(digest)}#${b.connection.assetAuthority.observe(digest).get()!.key}`,
+    )
+    expect(app.assetUrlForExecution({ ...onB, connection: asConnectionId('unknown') }, digest)).toBe('')
   })
 
   it('historical asset routes and native value ownership survive backend removal', async () => {
@@ -701,7 +1223,7 @@ describe('execution output routing', () => {
     await app.valuesForExecution(ref)!.peek({ jobId: ref.prompt, nodeId: 'n0', outputId: 'IMAGE' })
     app.removeBackend(b.id)
     expect(app.assetUrlForExecution(ref, 'blake3:00')).toBe(
-      'http://other:8188/api/assets/blake3%3A00',
+      `http://other:8188/api/assets/blake3%3A00#${b.connection.assetAuthority.observe('blake3:00').get()!.key}`,
     )
     expect(await app.valuesForExecution(ref)!.peek({ jobId: ref.prompt, nodeId: 'n1', outputId: 'images' })).toMatchObject({
       available: true, descriptor: { typeId: 'IMAGE', fingerprint: 'recorded-image' },

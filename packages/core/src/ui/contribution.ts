@@ -37,6 +37,8 @@ export interface HostUiActionV1 {
   readonly kind: 'action'
   readonly key: string
   readonly label: string
+  /** Named icon from the declared Button vocabulary; unknown names show words alone. */
+  readonly icon?: string
   readonly command: string
   readonly payload?: Json
   readonly tone?: HostUiToneV1
@@ -282,8 +284,9 @@ function decodeNode(state: DecodeState, value: unknown, path: string, depth: num
   }
 
   if (kind === 'action') {
-    exactKeys(state, value, ['kind', 'key', 'label', 'command', 'payload', 'tone', 'disabled', 'disabledReason'], path)
+    exactKeys(state, value, ['kind', 'key', 'label', 'icon', 'command', 'payload', 'tone', 'disabled', 'disabledReason'], path)
     const label = requiredString(state, value['label'], `${path}.label`, HOST_UI_MAX_VISIBLE_STRING_LENGTH)
+    const icon = value['icon'] === undefined ? undefined : requiredString(state, value['icon'], `${path}.icon`, HOST_UI_MAX_ID_LENGTH)
     const command = requiredString(state, value['command'], `${path}.command`, HOST_UI_MAX_ID_LENGTH)
     if (command !== undefined && !COMMAND.test(command)) issue(state, `${path}.command`, 'must be a dotted command identifier')
     const tone = value['tone']
@@ -295,7 +298,7 @@ function decodeNode(state: DecodeState, value: unknown, path: string, depth: num
     const payload = value['payload'] === undefined ? undefined : decodeJson(state, value['payload'], `${path}.payload`, depth + 1)
     if (payload !== undefined && encoder.encode(JSON.stringify(payload)).byteLength > HOST_UI_MAX_PAYLOAD_JSON_BYTES) issue(state, `${path}.payload`, `exceeds the ${HOST_UI_MAX_PAYLOAD_JSON_BYTES} byte JSON limit`)
     const valid = key !== undefined && label !== undefined && command !== undefined && COMMAND.test(command) && (tone === undefined || (HOST_UI_TONES as readonly unknown[]).includes(tone)) && (value['disabled'] === undefined || typeof value['disabled'] === 'boolean') && (value['disabledReason'] === undefined || disabledReason !== undefined) && (value['payload'] === undefined || (payload !== undefined && state.diagnostics.length === beforePayloadProblems))
-    return valid ? { kind, key, label, command, ...(payload === undefined ? {} : { payload }), ...(tone === undefined ? {} : { tone: tone as HostUiToneV1 }), ...(value['disabled'] === undefined ? {} : { disabled: value['disabled'] as boolean }), ...(disabledReason === undefined ? {} : { disabledReason }) } : undefined
+    return valid ? { kind, key, label, command, ...(icon === undefined ? {} : { icon }), ...(payload === undefined ? {} : { payload }), ...(tone === undefined ? {} : { tone: tone as HostUiToneV1 }), ...(value['disabled'] === undefined ? {} : { disabled: value['disabled'] as boolean }), ...(disabledReason === undefined ? {} : { disabledReason }) } : undefined
   }
 
   issue(state, `${path}.kind`, 'must be group, text, status, or action')

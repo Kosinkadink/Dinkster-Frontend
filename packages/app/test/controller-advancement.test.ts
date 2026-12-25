@@ -2,7 +2,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   asConnectionId,
   asPromptId,
+  boundaryItems,
+  boundaryOf,
+  buildGraphConnectivity,
   compile,
+  coreCommandRegistry,
+  documentResolver,
+  DocumentStore,
+  elabInputsOf,
+  elaborateInterface,
+  inputsOf,
+  loadDocument,
+  outputsOf,
   type CommandInvocation,
   type CompileArtifact,
   type ExecutionRef,
@@ -16,7 +27,7 @@ afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
 const schema: NodeSchema = {
   type: 'SeedTest', displayName: 'Seed Test', category: 'test', source: 'v3', isOutputNode: true,
-  items: [
+  body: [
     { kind: 'output', id: 'out', type: { kind: 'concrete', name: 'INT' } },
     { kind: 'input', id: 'up', type: { kind: 'concrete', name: 'INT' }, optional: false,
       widget: { widgetType: 'INT', options: { min: 10, max: 20, step: 3 }, default: 10, controller: 'after_generate' } },
@@ -52,150 +63,37 @@ function compileDoc(document: any): CompileArtifact {
 }
 
 describe('controllerAdvancement', () => {
-  it.each(['fixed', 'decrement'] as const)('honors a literal consumer initial mode %s without stored controller state', (controllerInitial) => {
-    const initialSchema: NodeSchema = { ...schema, items: schema.items.map((item) => item.kind === 'input' && item.id === 'down'
-      ? { ...item, widget: { ...item.widget!, controllerInitial } } : item) }
-    const document = fixture() as any
-    document.graphs.g0.nodes.seed.controllers = { up: 'fixed', down: 'fixed', random: 'fixed', fixed: 'fixed' }
-    document.graphs.g0.valueSources = { v0: { id: 'v0', value: 11 } }
-    document.graphs.g0.links = { l0: { id: 'l0', from: { valueSource: 'v0' }, to: { node: 'seed', port: 'down' } } }
-    const result = compile({ document, revision: 0, resolve: (type) => type === schema.type ? initialSchema : undefined,
-      scope: { kind: 'full' }, connection: asConnectionId('local'), schemaHash: 'test' })
+  it.each(['readOnly', 'disabled'] as const)('advances an unwired %s field after a run and undoes it normally', async (access) => {
+    const blocked: NodeSchema = {
+      ...schema,
+      body: schema.body.map((row) => row.kind === 'input' ? { ...row, [access]: true } : row),
+    }
+    const app = createWorkflowApp([blocked])
+    // Preserve the off-step starting values to test advancement rather than open-time fixes.
+    app.settings.set('automaticFixes.numberOutsideLimits', 'ask')
+    expect(await app.openDocument(fixture(true), 'Blocked controllers')).toEqual([])
+    const tab = app.activeTab()!
+    const result = compile({ document: tab.store.doc, revision: 0,
+      resolve: (type) => type === blocked.type ? blocked : undefined,
+      scope: { kind: 'full' }, connection: asConnectionId('local'), schemaHash: 'blocked' })
     if (!result.ok) throw new Error(JSON.stringify(result.diagnostics))
-    expect(controllerAdvancement(document, result.artifact)).toEqual(controllerInitial === 'fixed' ? undefined : {
-      command: 'batch', params: { invocations: [
-        { command: 'valueSource.setValue', params: { graphId: 'g0', valueSourceId: 'v0', value: 9 } },
-      ] },
-    })
-    document.graphs.g0.valueSources.v0.controller = 'increment'
-    expect(controllerAdvancement(document, result.artifact)).toEqual({ command: 'batch', params: { invocations: [
-      { command: 'valueSource.setValue', params: { graphId: 'g0', valueSourceId: 'v0', value: 13 } },
-    ] } })
-  })
-
-  it('advances a shared literal producer once instead of its connected consumers', () => {
-    const document = fixture() as any
-    document.graphs.g0.nodes.seed.controllers = { up: 'fixed', down: 'fixed', random: 'fixed', fixed: 'fixed' }
-    document.graphs.g0.nodes.second = structuredClone(document.graphs.g0.nodes.seed)
-    document.graphs.g0.nodes.second.id = 'second'
-    document.graphs.g0.valueSources = {
-      v0: { id: 'v0', value: 11, controller: 'increment' },
-      v1: { id: 'v1', value: 17, controller: 'decrement' },
-    }
-    document.graphs.g0.links = {
-      l0: { id: 'l0', from: { valueSource: 'v0' }, to: { node: 'seed', port: 'up' } },
-      l1: { id: 'l1', from: { valueSource: 'v0' }, to: { node: 'second', port: 'up' } },
-    }
-    const artifact = compileDoc(document)
-    expect(artifact.prompt.seed!.inputs.up).toBe(11)
-    expect(controllerAdvancement(document, artifact)).toEqual({ command: 'batch', params: { invocations: [
-      { command: 'valueSource.setValue', params: { graphId: 'g0', valueSourceId: 'v0', value: 14 } },
-    ] } })
-    document.graphs.g0.valueSources.v0.spec = { widgetType: 'INT', options: { step: 5 }, controller: 'after_generate' }
-    expect(controllerAdvancement(document, compileDoc(document))).toEqual({ command: 'batch', params: { invocations: [
-      { command: 'valueSource.setValue', params: { graphId: 'g0', valueSourceId: 'v0', value: 16 } },
-    ] } })
-    document.graphs.g0.valueSources.v0.controller = 'fixed'
-    expect(controllerAdvancement(document, compileDoc(document))).toBeUndefined()
-  })
-
-  it.each([false, true])('unifies exported literal constraints independently of consumer order (reverse: %s)', (reverse) => {
-    const document = fixture() as any
-    const consumer = (id: string, type: string) => ({ id, type, values: document.graphs.g0.nodes.seed.values,
-      controllers: { up: 'fixed', down: 'fixed', random: 'fixed', fixed: 'fixed' } })
-    const nodes = [consumer('left', 'Left'), consumer('right', 'Right')]
-    document.graphs.g0.nodes = Object.fromEntries((reverse ? nodes.reverse() : nodes).map((node) => [node.id, node]))
-    document.graphs.g0.nodes.i0 = { id: 'i0', type: '#body', values: {} }
-    document.graphs.g0.links = {
-      l0: { id: 'l0', from: { node: 'i0', port: 'out' }, to: { node: 'left', port: 'up' } },
-      l1: { id: 'l1', from: { node: 'i0', port: 'out' }, to: { node: 'right', port: 'up' } },
-    }
-    document.graphs.body = {
-      id: 'body', name: 'literal', nodes: {}, links: {}, nets: {}, reroutes: {}, nextOrdinal: 1,
-      valueSources: { v0: { id: 'v0', value: 10, controller: 'increment' } },
-      boundary: { inputs: [], outputs: [{ id: 'out', binds: {
-        kind: 'valueSource', valueSource: 'v0', type: { kind: 'concrete', name: 'INT' },
-      } }] },
-    }
-    const consumers = Object.fromEntries<NodeSchema>(([
-      ['Left', { min: 3, max: 17, step: 2 }], ['Right', { min: 10, max: 20, step: 7 }],
-    ] as const).map(([type, options]) => [type, { ...schema, type, items: schema.items.map((item) =>
-      item.kind === 'input' && item.id === 'up' ? { ...item, widget: { ...item.widget!, options } } : item) }]))
-    for (const arrangement of ['fanout', 'shared', 'promoted']) {
-      document.graphs.g0.nodes.i1 = { id: 'i1', type: '#body', values: { value: 10 }, controllers: { value: 'increment' } }
-      document.graphs.g0.nodes.i0.values = { value: 10 }
-      document.graphs.g0.nodes.i0.controllers = { value: 'increment' }
-      document.graphs.g0.links.l1.from.node = arrangement === 'fanout' ? 'i0' : 'i1'
-      document.graphs.body.boundary.inputs = arrangement === 'promoted' ? [{
-        id: 'value', promoted: true, binds: document.graphs.body.boundary.outputs[0].binds,
-      }] : []
-      for (const partial of [false, true]) {
-        for (const declared of [false, true]) {
-          document.graphs.body.valueSources.v0.spec = declared
-            ? { widgetType: 'INT', options: { step: 5 }, controller: 'after_generate' } : undefined
-          const result = compile({ document, revision: 0, resolve: (type) => consumers[type],
-            scope: partial ? { kind: 'partial', targets: [{ instancePath: [], node: 'left' as any }] } : { kind: 'full' },
-            connection: asConnectionId('local'), schemaHash: 'test' })
-          if (!result.ok) throw new Error(JSON.stringify(result.diagnostics))
-          expect(result.artifact.prompt.left!.inputs.up).toBe(10)
-          const invocations: CommandInvocation[] = arrangement === 'promoted' ? [
-            { command: 'node.setValue', params: { graphId: 'g0', nodeId: 'i0', inputId: 'value', value: declared ? 15 : 12 } },
-            ...(!partial ? [{ command: 'node.setValue', params: { graphId: 'g0', nodeId: 'i1', inputId: 'value', value: declared ? 15 : 17 } }] : []),
-          ] : [{ command: 'valueSource.setValue', params: { graphId: 'body', valueSourceId: 'v0', value: declared ? 15 : 17 } }]
-          const advancement = controllerAdvancement(document, result.artifact)
-          expect(advancement).toEqual({ command: 'batch', params: {
-            invocations: expect.arrayContaining(invocations),
-          } })
-          expect((advancement!.params as any).invocations).toHaveLength(invocations.length)
-          expect(document.graphs.body.valueSources.v0.value).toBe(10)
-        }
-      }
-    }
-  })
-
-  it('advances independent instance overrides of an output-only literal producer', () => {
-    const document = fixture() as any
-    document.graphs.g0.nodes.seed.controllers = { up: 'fixed', down: 'fixed', random: 'fixed', fixed: 'fixed' }
-    document.graphs.g0.nodes.second = structuredClone(document.graphs.g0.nodes.seed)
-    document.graphs.g0.nodes.second.id = 'second'
-    document.graphs.g0.nodes.i0 = { id: 'i0', type: '#body', values: { value: 11 }, controllers: { value: 'increment' } }
-    document.graphs.g0.nodes.i1 = { id: 'i1', type: '#body', values: { value: 17 }, controllers: { value: 'decrement' } }
-    document.graphs.g0.links = {
-      l0: { id: 'l0', from: { node: 'i0', port: 'out' }, to: { node: 'seed', port: 'up' } },
-      l1: { id: 'l1', from: { node: 'i1', port: 'out' }, to: { node: 'second', port: 'up' } },
-    }
-    const binds = { kind: 'valueSource', valueSource: 'v0', type: { kind: 'concrete', name: 'INT' } }
-    document.graphs.body = {
-      id: 'body', name: 'literal', nodes: {}, links: {}, nets: {}, reroutes: {}, nextOrdinal: 1,
-      valueSources: { v0: { id: 'v0', value: 13, controller: 'fixed' } },
-      boundary: { inputs: [{ id: 'value', promoted: true, binds }], outputs: [{ id: 'out', binds }] },
-    }
-    const artifact = compileDoc(document)
-    expect([artifact.prompt.seed!.inputs.up, artifact.prompt.second!.inputs.up]).toEqual([11, 17])
-    expect(controllerAdvancement(document, artifact)).toEqual({ command: 'batch', params: { invocations: [
-      { command: 'node.setValue', params: { graphId: 'g0', nodeId: 'i0', inputId: 'value', value: 14 } },
-      { command: 'node.setValue', params: { graphId: 'g0', nodeId: 'i1', inputId: 'value', value: 14 } },
-    ] } })
-    expect(document.graphs.body.valueSources.v0.value).toBe(13)
-    delete document.graphs.g0.nodes.i0.values.value
-    expect(controllerAdvancement(document, compileDoc(document))).toEqual({ command: 'batch', params: { invocations: [
-      { command: 'node.setValue', params: { graphId: 'g0', nodeId: 'i0', inputId: 'value', value: 16 } },
-      { command: 'node.setValue', params: { graphId: 'g0', nodeId: 'i1', inputId: 'value', value: 14 } },
-    ] } })
-    document.graphs.g0.nodes.driver = structuredClone(document.graphs.g0.nodes.seed)
-    document.graphs.g0.nodes.driver.id = 'driver'
-    document.graphs.g0.links.l2 = { id: 'l2', from: { node: 'driver', port: 'out' }, to: { node: 'i0', port: 'value' } }
-    expect(controllerAdvancement(document, compileDoc(document))).toEqual({ command: 'batch', params: { invocations: [
-      { command: 'node.setValue', params: { graphId: 'g0', nodeId: 'i1', inputId: 'value', value: 14 } },
-    ] } })
+    const ref = { connection: asConnectionId('local'), prompt: asPromptId(`blocked-${access}`) }
+    app.registerRun(tab, ref, result.artifact, 1)
+    app.store.apply({ kind: 'completed', execution: ref, timestamp: 2 })
+    await expect.poll(() => tab.store.doc.graphs.g0!.nodes.seed!.values.down).toBe(10)
+    expect(tab.store.doc.graphs.g0!.nodes.seed!.values.up).toBe(11)
+    expect(tab.store.doc.graphs.g0!.links.l1).toMatchObject({ to: { node: 'seed', port: 'up' } })
+    expect(tab.store.undo()).toBe(true)
+    expect(tab.store.doc.graphs.g0!.nodes.seed!.values).toEqual({ up: 11, down: 11, random: 11, fixed: 11, plain: 11 })
+    expect(tab.store.canUndo).toBe(false)
   })
 
   it('advances increment/decrement/randomize, leaving fixed and controller-less values untouched', () => {
     const document = fixture() as any
     const invocation = controllerAdvancement(document, compileDoc(document), () => 0.5)
     expect(invocation).toEqual({ command: 'batch', params: { invocations: [
-      { command: 'node.setValue', params: { graphId: 'g0', nodeId: 'seed', inputId: 'up', value: 14 } },
-      { command: 'node.setValue', params: { graphId: 'g0', nodeId: 'seed', inputId: 'down', value: 9 } },
+      { command: 'node.setValue', params: { graphId: 'g0', nodeId: 'seed', inputId: 'up', value: 13 } },
+      { command: 'node.setValue', params: { graphId: 'g0', nodeId: 'seed', inputId: 'down', value: 10 } },
       { command: 'node.setValue', params: { graphId: 'g0', nodeId: 'seed', inputId: 'random', value: 15 } },
     ] } })
   })
@@ -203,7 +101,7 @@ describe('controllerAdvancement', () => {
   it('advances unsafe integer controller values without precision loss', () => {
     const exactSchema: NodeSchema = {
       type: 'ExactSeed', displayName: 'Exact Seed', category: 'test', source: 'v3', isOutputNode: true,
-      items: [
+      body: [
         { kind: 'output', id: 'out', type: { kind: 'concrete', name: 'INT' } },
         { kind: 'input', id: 'seed', type: { kind: 'concrete', name: 'INT' }, optional: false,
           widget: { widgetType: 'INT', options: { min: 0, max: '18446744073709551615', step: 1 }, default: 0, controller: 'after_generate' } },
@@ -238,7 +136,7 @@ describe('controllerAdvancement', () => {
     // so advancement must step from that same value, not silently skip.
     const noDefault: NodeSchema = {
       ...schema,
-      items: [
+      body: [
         { kind: 'output', id: 'out', type: { kind: 'concrete', name: 'INT' } },
         { kind: 'input', id: 'seed', type: { kind: 'concrete', name: 'INT' }, optional: false,
           widget: { widgetType: 'INT', options: { min: 10, max: 20, step: 3 }, controller: 'after_generate' } },
@@ -265,7 +163,7 @@ describe('controllerAdvancement', () => {
     // a stored document mode still overrides the schema seed.
     const initialFixed: NodeSchema = {
       ...schema,
-      items: schema.items.map((item) =>
+      body: schema.body.map((item) =>
         item.kind === 'input' && (item.id === 'up' || item.id === 'down')
           ? { ...item, widget: { ...item.widget!, controllerInitial: 'fixed' as const } }
           : item),
@@ -281,7 +179,7 @@ describe('controllerAdvancement', () => {
     })()
     const invocation = controllerAdvancement(document, artifact, () => 0.5)
     expect(invocation).toEqual({ command: 'batch', params: { invocations: [
-      { command: 'node.setValue', params: { graphId: 'g0', nodeId: 'seed', inputId: 'down', value: 9 } },
+      { command: 'node.setValue', params: { graphId: 'g0', nodeId: 'seed', inputId: 'down', value: 10 } },
       { command: 'node.setValue', params: { graphId: 'g0', nodeId: 'seed', inputId: 'random', value: 15 } },
     ] } })
   })
@@ -292,7 +190,7 @@ describe('controllerAdvancement', () => {
     // value would submit state the run never executed with.
     const optionalNoDefault: NodeSchema = {
       ...schema,
-      items: [
+      body: [
         { kind: 'output', id: 'out', type: { kind: 'concrete', name: 'INT' } },
         { kind: 'input', id: 'seed', type: { kind: 'concrete', name: 'INT' }, optional: true,
           widget: { widgetType: 'INT', options: { min: 10, max: 20, step: 3 }, controller: 'after_generate' } },
@@ -319,7 +217,7 @@ describe('controllerAdvancement', () => {
     if (!storedResult.ok) throw new Error(JSON.stringify(storedResult.diagnostics))
     expect(controllerAdvancement(stored, storedResult.artifact, () => 0.5)).toEqual({
       command: 'batch', params: { invocations: [
-        { command: 'node.setValue', params: { graphId: 'g0', nodeId: 'seed', inputId: 'seed', value: 14 } },
+        { command: 'node.setValue', params: { graphId: 'g0', nodeId: 'seed', inputId: 'seed', value: 13 } },
       ] },
     })
   })
@@ -336,17 +234,19 @@ describe('compiled occurrence controller ownership', () => {
   const controlled = (id: string, value: number) => ({
     kind: 'input' as const,
     id,
+    displayName: 'Run seed', tooltip: 'Seed used by this run', visible: true,
+    readOnly: false, disabled: false, disabledReason: 'The run owns this seed',
     type: INT,
     optional: false,
     widget: { widgetType: 'INT' as const, options: { min: 0, max: 100, step: 1 }, default: value, controller: 'after_generate' as const },
   })
   const sourceSchema: NodeSchema = {
     type: 'ControllerSource', displayName: 'Source', category: 'test', source: 'v3', isOutputNode: false,
-    items: [{ kind: 'output', id: 'out', type: INT }],
+    body: [{ kind: 'output', id: 'out', type: INT }],
   }
   const promotedSchema: NodeSchema = {
     type: 'PromotedController', displayName: 'Promoted', category: 'test', source: 'v3', isOutputNode: true,
-    items: [controlled('seed', 1), { kind: 'output', id: 'out', type: INT }],
+    body: [controlled('seed', 1), { kind: 'output', id: 'out', type: INT }],
   }
   const secondarySchema: NodeSchema = {
     ...promotedSchema,
@@ -361,26 +261,16 @@ describe('compiled occurrence controller ownership', () => {
   }
   const sinkSchema: NodeSchema = {
     type: 'ControllerSink', displayName: 'Sink', category: 'test', source: 'v3', isOutputNode: true,
-    items: [{ kind: 'input', id: 'in', type: INT, optional: false }],
+    body: [{ kind: 'input', id: 'in', type: INT, optional: false }],
   }
   const dynamicSchema: NodeSchema = {
     type: 'DynamicControllers', displayName: 'Dynamic', category: 'test', source: 'v3', isOutputNode: true,
-    items: [
+    body: [
+      { kind: 'choice', id: 'mode', options: [{ key: 'a', rows: [controlled('seed', 1)] }], shared: [], required: false },
+      { kind: 'typeChoice', id: 'slot', displayName: 'Typed source', tooltip: 'Choose a typed source', type: INT, rows: [controlled('seed', 1)], required: false },
       {
-        kind: 'input', id: 'mode', type: INT, optional: true,
-        dynamic: { kind: 'dynamicCombo', options: [{ key: 'a', inputs: [controlled('seed', 1)] }] },
-      },
-      {
-        kind: 'input', id: 'slot', type: INT, optional: true,
-        dynamic: { kind: 'dynamicSlot', slotType: INT, inputs: [controlled('seed', 1)] },
-      },
-      {
-        kind: 'input', id: 'items', type: INT, optional: true,
-        dynamic: {
-          kind: 'autogrow',
-          template: [controlled('seed', 1)],
-          naming: { kind: 'prefix', prefix: 'item', min: 0, max: 4 },
-        },
+        kind: 'group', id: 'items', value: controlled('seed', 1),
+        keys: { kind: 'numbered', prefix: 'item', start: 1, pad: 0 }, grows: 'link', minMembers: 0, maxMembers: 4,
       },
       { kind: 'output', id: 'out', type: INT },
     ],
@@ -410,31 +300,284 @@ describe('compiled occurrence controller ownership', () => {
     view: { graphs: {} },
   })
   const promotedBoundary = (node: string) => ({
-    inputs: [{ id: 'seed', binds: { kind: 'port', node, port: 'seed' }, promoted: true }],
-    outputs: [{ id: 'out', binds: { kind: 'port', node, port: 'out' } }],
+    body: [
+      { kind: 'input', id: 'seed', binds: { kind: 'port', node, port: 'seed' }, promoted: true },
+      { kind: 'output', id: 'out', binds: { kind: 'port', node, port: 'out' } },
+    ],
   })
 
-  it('advances controllers inside combo branches, slot dependents, and family members', () => {
+  it.each([0, 1, 2].flatMap((depth) => ['active', 'muted', 'bypassed', 'driven'].map((state) => ({ depth, state }))))(
+    'advances occurrence-owned dynamic controllers through $depth boundaries when $state', async ({ depth, state }) => {
+    const [choice, slot, groupId] = depth === 0 ? ['mode', 'slot', 'items']
+      : depth === 1 ? ['pick', 'typed', 'members'] : ['option', 'variant', 'list']
+    const keys = [`${choice}.seed`, `${slot}.seed`, `${groupId}.item1`]
+    const type = depth === 0 ? dynamicSchema.type : depth === 1 ? '#sub' : '#wrapper'
+    const whole = (id: string, node: string, port: string) => ({
+      kind: 'input', id, binds: { kind: 'construct', node, port },
+    })
+    const occurrence = (id: string, values: number[], mode: string) => ({
+      id, type, values: Object.fromEntries(keys.map((key, index) => [key, values[index]])),
+      dynamic: { [choice]: { selected: 'a' }, [groupId]: { members: ['item1'] } },
+      controllers: Object.fromEntries(keys.map((key) => [key, mode])),
+    })
     const doc = document({
       g0: graph('g0', {
         src: { id: 'src', type: sourceSchema.type, values: {} },
-        dynamic: {
-          id: 'dynamic', type: dynamicSchema.type,
-          values: { 'mode.[a].seed': 3, 'slot.seed': 4, 'items.seed#m0': 5 },
-          dynamic: { mode: { selected: 'a' }, items: { members: ['m0'] } },
-          controllers: { 'mode.[a].seed': 'increment', 'slot.seed': 'increment', 'items.seed#m0': 'increment' },
-        },
+        dynamic: { ...occurrence('dynamic', [3, 4, 5], 'increment'), mode: state === 'driven' ? 'active' : state },
+        sibling: occurrence('sibling', [30, 40, 50], 'decrement'),
       }, {
-        slot: { id: 'slot', from: { node: 'src', port: 'out' }, to: { node: 'dynamic', port: 'slot' } },
+        slot: { id: 'slot', from: { node: 'src', port: 'out' }, to: { node: 'dynamic', port: slot } },
+        siblingSlot: { id: 'siblingSlot', from: { node: 'src', port: 'out' }, to: { node: 'sibling', port: slot } },
+        ...(state === 'driven' ? Object.fromEntries(keys.map((key, index) => [`driven${index}`, {
+          id: `driven${index}`, from: { node: 'src', port: 'out' }, to: { node: 'dynamic', port: key },
+        }])) : {}),
       }),
+      ...(depth > 0 ? { sub: graph('sub', {
+        leaf: { id: 'leaf', type: dynamicSchema.type, values: {}, dynamic: {} },
+      }, {}, { body: [whole('pick', 'leaf', 'mode'), whole('typed', 'leaf', 'slot'), whole('members', 'leaf', 'items')] }) } : {}),
+      ...(depth === 2 ? { wrapper: graph('wrapper', {
+        inner: { id: 'inner', type: '#sub', values: {}, dynamic: {} },
+      }, {}, { body: [whole('option', 'inner', 'pick'), whole('variant', 'inner', 'typed'), whole('list', 'inner', 'members')] }) } : {}),
     }) as any
-    expect(controllerAdvancement(doc, compileControllers(doc), () => 0)).toEqual({
-      command: 'batch', params: { invocations: [
-        { command: 'node.setValue', params: { graphId: 'g0', nodeId: 'dynamic', inputId: 'mode.[a].seed', value: 4 } },
-        { command: 'node.setValue', params: { graphId: 'g0', nodeId: 'dynamic', inputId: 'slot.seed', value: 5 } },
-        { command: 'node.setValue', params: { graphId: 'g0', nodeId: 'dynamic', inputId: 'items.seed#m0', value: 6 } },
-      ] },
+    const app = createWorkflowApp([sourceSchema, dynamicSchema])
+    expect(await app.openDocument(doc, 'Dynamic controller ownership')).toEqual([])
+    const tab = app.activeTab()!
+    const resolved = documentResolver(tab.store.doc, dynamicResolve)(type)!
+    for (const [id, values] of [['dynamic', [3, 4, 5]], ['sibling', [30, 40, 50]]] as const) {
+      const node = tab.store.doc.graphs.g0!.nodes[id]!
+      const connectivity = buildGraphConnectivity(tab.store.doc.graphs.g0!)(node.id)
+      const rows = elabInputsOf(elaborateInterface(resolved, node, connectivity)).filter((row) => row.apiName !== undefined)
+      const reference = elabInputsOf(elaborateInterface(dynamicSchema, {
+        values: { 'mode.seed': values[0], 'slot.seed': values[1], 'items.item1': values[2] },
+        dynamic: { mode: { selected: 'a' }, items: { members: ['item1'] } },
+      }, {
+        ...connectivity,
+        isInputConnected: (key) => key === 'slot' || (state === 'driven' && id === 'dynamic'
+          && ['mode.seed', 'slot.seed', 'items.item1'].includes(key)),
+      })).filter((row) => row.apiName !== undefined)
+      expect(rows.map((row) => row.spec.id)).toEqual([keys[0], slot, keys[1], keys[2]])
+      expect(reference.map((row) => row.spec.id)).toEqual(['mode.seed', 'slot', 'slot.seed', 'items.item1'])
+      rows.forEach((row, index) => {
+        const { outer: _scope, ...spec } = row.spec
+        expect(spec).toEqual({ ...reference[index]!.spec, id: row.spec.id })
+        expect([row.readOnly, row.disabled, row.disabledReason]).toEqual([
+          reference[index]!.readOnly, reference[index]!.disabled, reference[index]!.disabledReason,
+        ])
+      })
+    }
+    const artifact = compileControllers(tab.store.doc)
+    const suffix = depth === 0 ? '' : depth === 1 ? '.leaf' : '.inner.leaf'
+    const prompt = (first: number[], second: number[]) => ({
+      src: { class_type: sourceSchema.type, inputs: {}, outputIds: ['out'] },
+      ...Object.fromEntries(([['dynamic', first], ['sibling', second]] as const)
+        .filter(([id]) => id === 'sibling' || state === 'active' || state === 'driven').map(([id, values]) => [
+        `${id}${suffix}`, { class_type: dynamicSchema.type, inputs: {
+          'mode.seed': id === 'dynamic' && state === 'driven' ? ['src', 0] : values[0],
+          slot: ['src', 0], 'slot.seed': id === 'dynamic' && state === 'driven' ? ['src', 0] : values[1],
+          'items.item1': id === 'dynamic' && state === 'driven' ? ['src', 0] : values[2],
+        }, outputIds: ['out'], outputMembers: { items: ['item1'] }, slotVariants: { mode: 'a' } },
+      ])),
     })
+    expect(artifact.prompt).toEqual(prompt([3, 4, 5], [30, 40, 50]))
+    const ref = { connection: asConnectionId('local'), prompt: asPromptId(`dynamic-controllers-${depth}`) }
+    app.registerRun(tab, ref, artifact, 1)
+    expect(await app.openExecutionView(ref)).toBe(true)
+    const frozen = app.tabs.get().find((item) => item.execution)!
+    app.store.apply({ kind: 'completed', execution: ref, timestamp: 2 })
+    await expect.poll(() => tab.store.doc.graphs.g0!.nodes.sibling!.values[keys[0]!]).toBe(29)
+    const firstNext = state === 'active' ? [4, 5, 6] : [3, 4, 5]
+    expect(tab.store.doc.graphs.g0!.nodes.dynamic!.values).toEqual(Object.fromEntries(keys.map((key, index) => [key, firstNext[index]])))
+    expect(tab.store.doc.graphs.g0!.nodes.sibling!.values).toEqual(Object.fromEntries(keys.map((key, index) => [key, [29, 39, 49][index]])))
+    expect(compileControllers(tab.store.doc).prompt).toEqual(prompt(firstNext, [29, 39, 49]))
+    expect(frozen.store.doc).toEqual(doc)
+    expect(artifact.prompt).toEqual(prompt([3, 4, 5], [30, 40, 50]))
+    expect(tab.store.doc.graphs.sub).toEqual(doc.graphs.sub)
+    expect(tab.store.doc.graphs.wrapper).toEqual(doc.graphs.wrapper)
+    const advanced = tab.store.doc
+    app.store.apply({ kind: 'completed', execution: ref, timestamp: 3 })
+    expect(tab.store.doc).toBe(advanced)
+    expect(tab.store.undo()).toBe(true)
+    expect(tab.store.doc).toEqual(doc)
+    expect(tab.store.redo()).toBe(true)
+    expect(tab.store.doc).toEqual(advanced)
+    const reopened = loadDocument(JSON.parse(JSON.stringify(advanced))).document!
+    expect(reopened).toEqual(advanced)
+    expect(compileControllers(reopened).prompt).toEqual(prompt(firstNext, [29, 39, 49]))
+  })
+
+  it.each([1, 2].flatMap((depth) => [
+    { depth, storedMember: true, childDriven: false, primaryMode: 'active', secondaryMode: 'active' },
+    { depth, storedMember: false, childDriven: false, primaryMode: 'active', secondaryMode: 'active' },
+    { depth, storedMember: true, childDriven: true, primaryMode: 'active', secondaryMode: 'active' },
+    { depth, storedMember: true, childDriven: false, primaryMode: 'muted', secondaryMode: 'active' },
+    { depth, storedMember: true, childDriven: false, primaryMode: 'bypassed', secondaryMode: 'active' },
+    { depth, storedMember: true, childDriven: false, primaryMode: 'active', secondaryMode: 'muted' },
+    { depth, storedMember: true, childDriven: false, primaryMode: 'active', secondaryMode: 'bypassed' },
+  ]))(
+    'advances shifted fan-out through $depth boundaries with stored member $storedMember, child wire $childDriven and modes $primaryMode/$secondaryMode', async ({ depth, storedMember, childDriven, primaryMode, secondaryMode }) => {
+    const [choice, slot, groupId] = depth === 1 ? ['pick', 'typed', 'members'] : ['option', 'variant', 'list']
+    const keys = [`${choice}.seed`, `${slot}.seed`, `${groupId}.item1`]
+    const whole = (id: string, port: string) => ({
+      kind: 'input', id, binds: { kind: 'construct', node: 'primary', port },
+      alsoBinds: [{ kind: 'construct', node: 'secondary', port }],
+    })
+    const instance = (id: string, values: number[], mode: string) => ({
+      id, type: depth === 1 ? '#sub' : '#wrapper',
+      values: Object.fromEntries(keys.filter((_, index) => id !== 'first' || storedMember || index !== 2)
+        .map((key, index) => [key, values[index]])),
+      dynamic: { [choice]: { selected: 'a' }, [groupId]: { members: ['item1'] } },
+      controllers: Object.fromEntries(keys.map((key) => [key, mode])),
+    })
+    const doc = document({
+      g0: graph('g0', {
+        src: { id: 'src', type: sourceSchema.type, values: {} },
+        first: instance('first', [3, 4, 5], 'increment'),
+        second: instance('second', [30, 40, 50], 'decrement'),
+      }, Object.fromEntries(['first', 'second'].map((node) => [`${node}Wire`, {
+        id: `${node}Wire`, from: { node: 'src', port: 'out' }, to: { node, port: slot },
+      }]))),
+      sub: graph('sub', { ...Object.fromEntries([['secondary', 20], ['primary', 10]].map(([id, value]) => [id, {
+        id, type: dynamicSchema.type, values: { 'items.item1': value },
+        mode: id === 'primary' ? primaryMode : secondaryMode,
+        dynamic: { items: { members: ['item1'] } }, controllers: { 'items.item1': 'fixed' },
+      }])), ...(childDriven ? { internal: { id: 'internal', type: sourceSchema.type, values: {} } } : {}) },
+      childDriven ? Object.fromEntries(['mode.seed', 'slot.seed'].map((port, index) => [`childWire${index}`, {
+        id: `childWire${index}`, from: { node: 'internal', port: 'out' }, to: { node: 'primary', port },
+      }])) : {}, { body: [whole('pick', 'mode'), whole('typed', 'slot'), whole('members', 'items')] }),
+      ...(depth === 2 ? { wrapper: graph('wrapper', {
+        inner: { id: 'inner', type: '#sub', values: { 'members.item1': 15 },
+          dynamic: { members: { members: ['item1'] } }, controllers: { 'members.item1': 'fixed' } },
+      }, {}, { body: [['option', 'pick'], ['variant', 'typed'], ['list', 'members']].map(([id, port]) => ({
+        kind: 'input', id, binds: { kind: 'construct', node: 'inner', port },
+      })) }) } : {}),
+    }) as any
+    const app = createWorkflowApp([sourceSchema, dynamicSchema])
+    expect(await app.openDocument(doc, 'Dynamic fan-out controllers')).toEqual([])
+    const tab = app.activeTab()!
+    const prompt = (first: number[], second: number[]) => ({
+      src: { class_type: sourceSchema.type, inputs: {}, outputIds: ['out'] },
+      ...Object.fromEntries(([['first', first], ['second', second]] as const).flatMap(([id, values]) =>
+        ([['primary', 10], ['secondary', 20]] as const)
+          .filter(([leaf]) => (leaf === 'primary' ? primaryMode : secondaryMode) === 'active').map(([leaf, prefix]) => [
+          `${id}.${depth === 1 ? '' : 'inner.'}${leaf}`, {
+            class_type: dynamicSchema.type,
+            inputs: { 'mode.seed': childDriven && leaf === 'primary' ? [`${id}.${depth === 1 ? '' : 'inner.'}internal`, 0] : values[0],
+              slot: ['src', 0], 'slot.seed': childDriven && leaf === 'primary' ? [`${id}.${depth === 1 ? '' : 'inner.'}internal`, 0] : values[1],
+              'items.item1': prefix, ...(depth === 2 ? { 'items.item2': 15 } : {}),
+              [depth === 1 ? 'items.item2' : 'items.item3']: values[2] },
+            outputIds: ['out'], outputMembers: { items: depth === 1 ? ['item1', 'item2'] : ['item1', 'item2', 'item3'] },
+            slotVariants: { mode: 'a' },
+          },
+        ]))),
+      ...(childDriven ? Object.fromEntries(['first', 'second'].map((id) => [
+        `${id}.${depth === 1 ? '' : 'inner.'}internal`, { class_type: sourceSchema.type, inputs: {}, outputIds: ['out'] },
+      ])) : {}),
+    })
+    const artifact = compileControllers(tab.store.doc)
+    const firstUsed = [3, 4, storedMember ? 5 : 1]
+    const firstNext = [4, 5, storedMember ? 6 : 2]
+    expect(artifact.prompt).toEqual(prompt(firstUsed, [30, 40, 50]))
+    const ref = { connection: asConnectionId('local'), prompt: asPromptId(`dynamic-fanout-${depth}`) }
+    app.registerRun(tab, ref, artifact, 1)
+    expect(await app.openExecutionView(ref)).toBe(true)
+    const frozen = app.tabs.get().find((item) => item.execution)!
+    app.store.apply({ kind: 'completed', execution: ref, timestamp: 2 })
+    await expect.poll(() => tab.store.doc.graphs.g0!.nodes.first!.values[keys[0]!]).toBe(4)
+    expect(tab.store.doc.graphs.g0!.nodes.first!.values).toEqual(Object.fromEntries(keys.map((key, index) => [key, firstNext[index]])))
+    expect(tab.store.doc.graphs.g0!.nodes.second!.values).toEqual(Object.fromEntries(keys.map((key, index) => [key, [29, 39, 49][index]])))
+    expect(compileControllers(tab.store.doc).prompt).toEqual(prompt(firstNext, [29, 39, 49]))
+    expect(tab.store.doc.graphs.sub).toEqual(doc.graphs.sub)
+    expect(tab.store.doc.graphs.wrapper).toEqual(doc.graphs.wrapper)
+    expect(frozen.store.doc).toEqual(doc)
+    expect(artifact.prompt).toEqual(prompt(firstUsed, [30, 40, 50]))
+    const advanced = tab.store.doc
+    app.store.apply({ kind: 'completed', execution: ref, timestamp: 3 })
+    expect(tab.store.doc).toBe(advanced)
+    expect(tab.store.undo()).toBe(true)
+    expect(tab.store.doc).toEqual(doc)
+    expect(tab.store.redo()).toBe(true)
+    expect(tab.store.doc).toEqual(advanced)
+    const reopened = loadDocument(JSON.parse(JSON.stringify(advanced))).document!
+    expect(reopened).toEqual(advanced)
+    expect(compileControllers(reopened).prompt).toEqual(prompt(firstNext, [29, 39, 49]))
+  })
+
+  it.each([1, 2])('inherits whole-construct fan-out values and modes independently through %s boundaries', async (depth) => {
+    const choice = depth === 1 ? 'pick' : 'option'
+    const slot = depth === 1 ? 'typed' : 'variant'
+    const keys = [`${choice}.seed`, `${slot}.seed`]
+    for (const scenario of [
+      { outer: [23, 24], outerMode: 'decrement', middle: [11, 12], middleMode: 'increment', leaf: [7, 8], used: [23, 24], next: [22, 23] },
+      { outer: [23, 24], outerMode: undefined, middle: [11, 12], middleMode: 'decrement', leaf: [7, 8], used: [23, 24], next: depth === 2 ? [22, 23] : [24, 25] },
+      { outer: undefined, outerMode: 'decrement', middle: [11, 12], middleMode: 'increment', leaf: [7, 8], used: depth === 2 ? [11, 12] : [7, 8], next: depth === 2 ? [10, 11] : [6, 7] },
+      { outer: undefined, outerMode: undefined, middle: [11, 12], middleMode: 'decrement', leaf: [7, 8], used: depth === 2 ? [11, 12] : [7, 8], next: depth === 2 ? [10, 11] : [8, 9] },
+      { outer: undefined, outerMode: undefined, middle: undefined, middleMode: 'decrement', leaf: [7, 8], used: [7, 8], next: depth === 2 ? [6, 7] : [8, 9] },
+      { outer: undefined, outerMode: undefined, middle: undefined, middleMode: undefined, leaf: [7, 8], used: [7, 8], next: [8, 9] },
+      { outer: undefined, outerMode: undefined, middle: undefined, middleMode: undefined, leaf: undefined, used: [1, 1], next: [2, 2] },
+    ]) {
+      const values = (names: string[], numbers: number[] | undefined) => Object.fromEntries(
+        numbers === undefined ? [] : names.map((name, index) => [name, numbers[index]]))
+      const modes = (names: string[], mode: string | undefined) => Object.fromEntries(
+        mode === undefined ? [] : names.map((name) => [name, mode]))
+      const whole = (id: string, node: string, port: string, fanout = false) => ({
+        kind: 'input', id, binds: { kind: 'construct', node, port },
+        ...(fanout ? { alsoBinds: [{ kind: 'construct', node: 'secondary', port }] } : {}),
+      })
+      const doc = document({
+        g0: graph('g0', {
+          src: { id: 'src', type: sourceSchema.type, values: {} },
+          first: { id: 'first', type: depth === 1 ? '#sub' : '#wrapper', values: values(keys, scenario.outer),
+            controllers: modes(keys, scenario.outerMode), dynamic: { [choice]: { selected: 'a' } } },
+          second: { id: 'second', type: depth === 1 ? '#sub' : '#wrapper', values: values(keys, [80, 81]),
+            controllers: modes(keys, 'fixed'), dynamic: { [choice]: { selected: 'a' } } },
+        }, Object.fromEntries(['first', 'second'].map((node) => [`${node}Wire`, {
+          id: `${node}Wire`, from: { node: 'src', port: 'out' }, to: { node, port: slot },
+        }]))),
+        sub: graph('sub', Object.fromEntries(['secondary', 'primary'].map((id) => [id, {
+          id, type: dynamicSchema.type,
+          values: values(['mode.seed', 'slot.seed'], id === 'primary' ? scenario.leaf : [17, 18]),
+          controllers: modes(['mode.seed', 'slot.seed'], id === 'primary' ? 'increment' : 'decrement'),
+        }])), {}, { body: [whole('pick', 'primary', 'mode', true), whole('typed', 'primary', 'slot', true)] }),
+        ...(depth === 2 ? { wrapper: graph('wrapper', {
+          inner: { id: 'inner', type: '#sub', values: values(['pick.seed', 'typed.seed'], scenario.middle),
+            controllers: modes(['pick.seed', 'typed.seed'], scenario.middleMode) },
+        }, {}, { body: [whole('option', 'inner', 'pick'), whole('variant', 'inner', 'typed')] }) } : {}),
+      }) as any
+      const app = createWorkflowApp([sourceSchema, dynamicSchema])
+      expect(await app.openDocument(doc, 'Dynamic controller fallbacks')).toEqual([])
+      const tab = app.activeTab()!
+      const artifact = compileControllers(tab.store.doc)
+      const suffix = depth === 1 ? '' : 'inner.'
+      const inputs = (numbers: number[]) => ({ 'mode.seed': numbers[0], slot: ['src', 0], 'slot.seed': numbers[1] })
+      expect(artifact.prompt[`first.${suffix}primary`]!.inputs).toEqual(inputs(scenario.used))
+      const secondary = scenario.outer ?? (depth === 2 ? scenario.middle : undefined) ?? [17, 18]
+      expect(artifact.prompt[`first.${suffix}secondary`]!.inputs).toEqual(inputs(secondary))
+      const ref = { connection: asConnectionId('local'), prompt: asPromptId('dynamic-fallback') }
+      app.registerRun(tab, ref, artifact, 1)
+      expect(await app.openExecutionView(ref)).toBe(true)
+      const frozen = app.tabs.get().find((item) => item.execution)!
+      app.store.apply({ kind: 'completed', execution: ref, timestamp: 2 })
+      await expect.poll(() => tab.store.doc.graphs.g0!.nodes.first!.values).toEqual(values(keys, scenario.next))
+      const compiled = compileControllers(tab.store.doc)
+      for (const leaf of ['primary', 'secondary']) {
+        expect(compiled.prompt[`first.${suffix}${leaf}`]!.inputs).toEqual(inputs(scenario.next))
+        expect(compiled.prompt[`second.${suffix}${leaf}`]!.inputs).toEqual(inputs([80, 81]))
+      }
+      expect(tab.store.doc.graphs.sub).toEqual(doc.graphs.sub)
+      expect(tab.store.doc.graphs.wrapper).toEqual(doc.graphs.wrapper)
+      expect(frozen.store.doc).toEqual(doc)
+      expect(artifact.prompt[`first.${suffix}primary`]!.inputs).toEqual(inputs(scenario.used))
+      const advanced = tab.store.doc
+      app.store.apply({ kind: 'completed', execution: ref, timestamp: 3 })
+      expect(tab.store.doc).toBe(advanced)
+      expect(tab.store.undo()).toBe(true)
+      expect(tab.store.doc).toEqual(doc)
+      expect(tab.store.redo()).toBe(true)
+      expect(tab.store.doc).toEqual(advanced)
+      const reopened = loadDocument(JSON.parse(JSON.stringify(advanced))).document!
+      expect(reopened).toEqual(advanced)
+      expect(compileControllers(reopened).prompt).toEqual(compiled.prompt)
+    }
   })
 
   it('stores modes for active dynamic controller value keys', async () => {
@@ -443,8 +586,8 @@ describe('compiled occurrence controller ownership', () => {
         src: { id: 'src', type: sourceSchema.type, values: {} },
         dynamic: {
           id: 'dynamic', type: dynamicSchema.type,
-          values: { 'mode.[a].seed': 3, 'slot.seed': 4, 'items.seed#m0': 5 },
-          dynamic: { mode: { selected: 'a' }, items: { members: ['m0'] } },
+          values: { 'mode.seed': 3, 'slot.seed': 4, 'items.item1': 5 },
+          dynamic: { mode: { selected: 'a' }, items: { members: ['item1'] } },
         },
       }, {
         slot: { id: 'slot', from: { node: 'src', port: 'out' }, to: { node: 'dynamic', port: 'slot' } },
@@ -455,35 +598,115 @@ describe('compiled occurrence controller ownership', () => {
     app.registerSchemas([sourceSchema, dynamicSchema])
     expect((await app.openDocument(doc, 'Dynamic Controllers'))).toEqual([])
     const tab = app.activeTab()!
-    for (const inputId of ['mode.[a].seed', 'slot.seed', 'items.seed#m0']) {
+    for (const inputId of ['mode.seed', 'slot.seed', 'items.item1']) {
       expect((await app.dispatchTo(tab, {
         command: 'node.setController',
         params: { graphId: 'g0', nodeId: 'dynamic', inputId, mode: 'increment' },
       })).ok).toBe(true)
     }
     expect(tab.store.doc.graphs.g0!.nodes.dynamic!.controllers).toEqual({
-      'mode.[a].seed': 'increment',
+      'mode.seed': 'increment',
       'slot.seed': 'increment',
-      'items.seed#m0': 'increment',
+      'items.item1': 'increment',
     })
   })
 
-  it('keeps promoted sibling controllers occurrence-local and inherits definition fallbacks', () => {
-    const doc = document({
-      g0: graph('g0', {
-        left: { id: 'left', type: '#sub', values: { seed: 10 }, controllers: { seed: 'decrement' } },
-        right: { id: 'right', type: '#sub', values: {} },
-      }),
-      sub: graph('sub', {
-        leaf: { id: 'leaf', type: promotedSchema.type, values: { seed: 5 }, controllers: { seed: 'increment' } },
-      }, {}, promotedBoundary('leaf')),
-    }) as any
-    expect(controllerAdvancement(doc, compileControllers(doc), () => 0)).toEqual({
-      command: 'batch', params: { invocations: [
-        { command: 'node.setValue', params: { graphId: 'g0', nodeId: 'left', inputId: 'seed', value: 9 } },
-        { command: 'node.setValue', params: { graphId: 'g0', nodeId: 'right', inputId: 'seed', value: 6 } },
-      ] },
+  it('keeps promoted sibling controllers occurrence-local and inherits definition fallbacks', async () => {
+    const controllerSchema: NodeSchema = {
+      ...promotedSchema,
+      body: [
+        { ...controlled('seed', 1), displayName: 'Run seed', tooltip: 'Seed used by this run' },
+        { kind: 'output', id: 'out', displayName: 'Result', type: INT },
+      ],
+    }
+    const resolveController = (type: string) => type === controllerSchema.type ? controllerSchema : dynamicResolve(type)
+    const binding = (id: string, node: string, port: string) => ({
+      kind: 'input', id, binds: { kind: 'port', node, port }, promoted: true,
     })
+    for (const depth of [1, 2]) {
+      const fallback = depth === 1 ? 5 : 10
+      const siblingNext = depth === 1 ? 6 : 9
+      const inheritedMode = depth === 1 ? 'increment' : 'decrement'
+      for (const wrapped of [false, true]) {
+        const field = !wrapped ? 'seed' : depth === 1 ? 'amount' : 'gain'
+        const output = wrapped ? 'result' : 'out'
+        const suffix = !wrapped ? '' : depth === 1 ? '.leaf' : '.inner.leaf'
+        const type = !wrapped ? controllerSchema.type : depth === 1 ? '#sub' : '#wrapper'
+        const doc = document({
+          g0: graph('g0', {
+            left: { id: 'left', type, values: { [field]: 20 }, controllers: { [field]: 'decrement' } },
+            right: { id: 'right', type, values: wrapped ? {} : { seed: fallback },
+              ...(wrapped ? {} : { controllers: { seed: inheritedMode } }) },
+            leftSink: { id: 'leftSink', type: sinkSchema.type, values: {} },
+            rightSink: { id: 'rightSink', type: sinkSchema.type, values: {} },
+          }, {
+            leftWire: { id: 'leftWire', from: { node: 'left', port: output }, to: { node: 'leftSink', port: 'in' } },
+            rightWire: { id: 'rightWire', from: { node: 'right', port: output }, to: { node: 'rightSink', port: 'in' } },
+          }),
+          ...(wrapped ? { sub: graph('sub', {
+            leaf: { id: 'leaf', type: controllerSchema.type, values: { seed: 5 }, controllers: { seed: 'increment' } },
+          }, {}, { body: [binding('amount', 'leaf', 'seed'),
+            { kind: 'output', id: 'result', binds: { kind: 'port', node: 'leaf', port: 'out' } }] }) } : {}),
+          ...(wrapped && depth === 2 ? { wrapper: graph('wrapper', {
+            inner: { id: 'inner', type: '#sub', values: { amount: 10 }, controllers: { amount: 'decrement' } },
+          }, {}, { body: [binding('gain', 'inner', 'amount'),
+            { kind: 'output', id: 'result', binds: { kind: 'port', node: 'inner', port: 'result' } }] }) } : {}),
+        }) as any
+        const app = createWorkflowApp([controllerSchema, sinkSchema])
+        expect(await app.openDocument(doc, 'Controller equivalence')).toEqual([])
+        const tab = app.activeTab()!
+        const resolved = documentResolver(tab.store.doc, resolveController)(type)!
+        const { outer: _inputScope, ...input } = inputsOf(resolved)[0]!
+        expect(input).toEqual({
+          ...inputsOf(controllerSchema)[0]!, id: field,
+          optional: wrapped,
+          widget: { ...inputsOf(controllerSchema)[0]!.widget!, ...(wrapped ? {
+            default: fallback, controllerInitial: inheritedMode,
+          } : {}) },
+        })
+        const { outer: _outputScope, ...resultRow } = outputsOf(resolved)[0]!
+        expect(resultRow).toEqual({ ...outputsOf(controllerSchema)[0]!, id: output })
+        const compileCurrent = () => {
+          const result = compile({ document: tab.store.doc, revision: tab.store.revision, resolve: resolveController,
+            scope: { kind: 'full' }, connection: asConnectionId('local'), schemaHash: 'controller-equivalence' })
+          if (!result.ok) throw new Error(JSON.stringify(result.diagnostics))
+          return result.artifact
+        }
+        const artifact = compileCurrent()
+        const prompt = (left: number, right: number) => ({
+          [`left${suffix}`]: { class_type: controllerSchema.type, inputs: { seed: left }, outputIds: ['out'] },
+          [`right${suffix}`]: { class_type: controllerSchema.type, inputs: { seed: right }, outputIds: ['out'] },
+          leftSink: { class_type: sinkSchema.type, inputs: { in: [`left${suffix}`, 0] }, outputIds: [] },
+          rightSink: { class_type: sinkSchema.type, inputs: { in: [`right${suffix}`, 0] }, outputIds: [] },
+        })
+        expect(artifact.prompt).toEqual(prompt(20, fallback))
+        const ref = { connection: asConnectionId('local'), prompt: asPromptId(`controller-${depth}-${wrapped}`) }
+        app.registerRun(tab, ref, artifact, 1)
+        expect(await app.openExecutionView(ref)).toBe(true)
+        const frozen = app.tabs.get().find((item) => item.execution)!
+        app.store.apply({ kind: 'completed', execution: ref, timestamp: 2 })
+        await expect.poll(() => tab.store.doc.graphs.g0!.nodes.left!.values[field]).toBe(19)
+        expect(tab.store.doc.graphs.g0!.nodes.right!.values[field]).toBe(siblingNext)
+        expect(compileCurrent().prompt).toEqual(prompt(19, siblingNext))
+        expect(frozen.store.doc).toEqual(doc)
+        expect(artifact.prompt).toEqual(prompt(20, fallback))
+        expect(tab.store.doc.graphs.sub).toEqual(doc.graphs.sub)
+        expect(tab.store.doc.graphs.wrapper).toEqual(doc.graphs.wrapper)
+        const advanced = tab.store.doc
+        app.store.apply({ kind: 'completed', execution: ref, timestamp: 3 })
+        expect(tab.store.doc).toBe(advanced)
+        expect(tab.store.undo()).toBe(true)
+        expect(tab.store.doc).toEqual(doc)
+        expect(tab.store.redo()).toBe(true)
+        expect(tab.store.doc).toEqual(advanced)
+        const reopened = loadDocument(JSON.parse(JSON.stringify(tab.store.doc))).document!
+        expect(reopened).toEqual(advanced)
+        const recompiled = compile({ document: reopened, revision: 1, resolve: resolveController,
+          scope: { kind: 'full' }, connection: asConnectionId('local'), schemaHash: 'controller-equivalence' })
+        expect(recompiled.ok).toBe(true)
+        if (recompiled.ok) expect(recompiled.artifact.prompt).toEqual(prompt(19, siblingNext))
+      }
+    }
   })
 
   it.each([
@@ -499,13 +722,16 @@ describe('compiled occurrence controller ownership', () => {
         instance: { id: 'instance', type: '#sub', values: {} },
       }),
       sub: graph('sub', Object.fromEntries(order.map((node) => [node, innerNodes[node]])), {}, {
-        inputs: [{
-          id: 'seed',
-          binds: { kind: 'port', node: 'primary', port: 'seed' },
-          alsoBinds: [{ kind: 'port', node: 'secondary', port: 'seed' }],
-          promoted: true,
-        }],
-        outputs: [{ id: 'out', binds: { kind: 'port', node: 'primary', port: 'out' } }],
+        body: [
+          {
+            kind: 'input',
+            id: 'seed',
+            binds: { kind: 'port', node: 'primary', port: 'seed' },
+            alsoBinds: [{ kind: 'port', node: 'secondary', port: 'seed' }],
+            promoted: true,
+          },
+          { kind: 'output', id: 'out', binds: { kind: 'port', node: 'primary', port: 'out' } },
+        ],
       }),
     }) as any
 
@@ -537,22 +763,47 @@ describe('compiled occurrence controller ownership', () => {
   })
 
   it('advances the outer owner through a nested promoted chain', () => {
-    const doc = document({
-      g0: graph('g0', {
-        outer: { id: 'outer', type: '#wrapper', values: { seed: 20 } },
-      }),
-      wrapper: graph('wrapper', {
-        inner: { id: 'inner', type: '#sub', values: { seed: 10 }, controllers: { seed: 'decrement' } },
-      }, {}, promotedBoundary('inner')),
-      sub: graph('sub', {
-        leaf: { id: 'leaf', type: promotedSchema.type, values: { seed: 5 }, controllers: { seed: 'increment' } },
-      }, {}, promotedBoundary('leaf')),
-    }) as any
-    expect(controllerAdvancement(doc, compileControllers(doc), () => 0)).toEqual({
-      command: 'batch', params: { invocations: [
-        { command: 'node.setValue', params: { graphId: 'g0', nodeId: 'outer', inputId: 'seed', value: 19 } },
-      ] },
-    })
+    for (const [outer, middle, leaf, middleMode, used, next] of [
+      [20, 10, 5, 'decrement', 20, 19],
+      [undefined, 10, 5, 'decrement', 10, 9],
+      [undefined, undefined, 5, 'decrement', 5, 4],
+      [undefined, undefined, 5, undefined, 5, 6],
+      [undefined, undefined, undefined, undefined, 1, 2],
+    ] as const) {
+      const doc = document({
+        g0: graph('g0', {
+          outer: { id: 'outer', type: '#wrapper', values: outer === undefined ? {} : { seed: outer } },
+          sibling: { id: 'sibling', type: '#wrapper', values: { seed: 80 }, controllers: { seed: 'increment' } },
+        }),
+        wrapper: graph('wrapper', {
+          inner: { id: 'inner', type: '#sub', values: middle === undefined ? {} : { seed: middle },
+            ...(middleMode === undefined ? {} : { controllers: { seed: middleMode } }) },
+        }, {}, promotedBoundary('inner')),
+        sub: graph('sub', {
+          leaf: { id: 'leaf', type: promotedSchema.type, values: leaf === undefined ? {} : { seed: leaf }, controllers: { seed: 'increment' } },
+        }, {}, promotedBoundary('leaf')),
+      }) as any
+      const store = new DocumentStore(doc, coreCommandRegistry(), 200, undefined,
+        () => ({ kind: 'initial', schemaResolverFor: (current) => documentResolver(current, dynamicResolve) }))
+      const artifact = compileControllers(store.doc)
+      expect(artifact.prompt['outer.inner.leaf']!.inputs.seed).toBe(used)
+      expect(artifact.prompt['sibling.inner.leaf']!.inputs.seed).toBe(80)
+      expect(store.dispatch(controllerAdvancement(store.doc, artifact, () => 0)!).ok).toBe(true)
+      expect(store.doc.graphs.g0!.nodes.outer!.values.seed).toBe(next)
+      expect(store.doc.graphs.g0!.nodes.sibling!.values.seed).toBe(81)
+      expect(store.doc.graphs.wrapper).toEqual(doc.graphs.wrapper)
+      expect(store.doc.graphs.sub).toEqual(doc.graphs.sub)
+      expect(artifact.prompt['outer.inner.leaf']!.inputs.seed).toBe(used)
+      expect(artifact.prompt['sibling.inner.leaf']!.inputs.seed).toBe(80)
+      expect(store.undo()).toBe(true)
+      expect(store.doc).toEqual(doc)
+      expect(store.redo()).toBe(true)
+      const reopened = loadDocument(JSON.parse(JSON.stringify(store.doc))).document!
+      expect(compileControllers(reopened).prompt['outer.inner.leaf']!.inputs.seed).toBe(next)
+      expect(compileControllers(reopened).prompt['sibling.inner.leaf']!.inputs.seed).toBe(81)
+      expect(reopened.graphs.wrapper).toEqual(doc.graphs.wrapper)
+      expect(reopened.graphs.sub).toEqual(doc.graphs.sub)
+    }
   })
 
   it('advances one shared definition owner once across unpromoted instances', () => {
@@ -564,8 +815,10 @@ describe('compiled occurrence controller ownership', () => {
       sub: graph('sub', {
         leaf: { id: 'leaf', type: promotedSchema.type, values: { seed: 5 }, controllers: { seed: 'increment' } },
       }, {}, {
-        inputs: [{ id: 'seed', binds: { kind: 'port', node: 'leaf', port: 'seed' } }],
-        outputs: [{ id: 'out', binds: { kind: 'port', node: 'leaf', port: 'out' } }],
+        body: [
+          { kind: 'input', id: 'seed', binds: { kind: 'port', node: 'leaf', port: 'seed' } },
+          { kind: 'output', id: 'out', binds: { kind: 'port', node: 'leaf', port: 'out' } },
+        ],
       }),
     }) as any
     expect(controllerAdvancement(doc, compileControllers(doc), () => 0)).toEqual({
@@ -615,65 +868,13 @@ describe('compiled occurrence controller ownership', () => {
     expect(tab.store.doc.graphs.g0!.nodes.right!.values.seed).toBeUndefined()
     expect(tab.store.doc.graphs.sub!.nodes.leaf!.values.seed).toBe(7)
   })
-
-  const selectorCompletionHarness = async (policy: { kind: 'fixed'; candidate: string } | { kind: 'random' }) => {
-    const doc = document({
-      g0: {
-        ...graph('g0', {
-          a: { id: 'a', type: branchSchema.type, values: { seed: 10 }, controllers: { seed: 'increment' } },
-          b: { id: 'b', type: branchSchema.type, values: { seed: 20 }, controllers: { seed: 'increment' } },
-          other: { id: 'other', type: promotedSchema.type, values: { seed: 30 }, controllers: { seed: 'increment' } },
-          sink: { id: 'sink', type: sinkSchema.type, values: {} },
-        }, {
-          la: { id: 'la', from: { node: 'a', port: 'out' }, to: { selector: 'choice', candidate: 'a' } },
-          lb: { id: 'lb', from: { node: 'b', port: 'out' }, to: { selector: 'choice', candidate: 'b' } },
-          selected: { id: 'selected', from: { selector: 'choice' }, to: { node: 'sink', port: 'in' } },
-        }),
-        selectors: {
-          choice: { id: 'choice', candidates: [{ id: 'a' }, { id: 'b' }], policy },
-        },
-      },
-    }) as any
-    const app = createWorkflowApp()
-    ;(app.registry as any).set({ schemas: new Map(), resolve: () => undefined, hash: 'test' })
-    app.registerSchemas([promotedSchema, branchSchema, sinkSchema])
-    expect((await app.openDocument(doc, 'Selector Controller Replay'))).toEqual([])
-    const tab = app.activeTab()!
-    const queued = compile({
-      document: tab.store.doc,
-      revision: 0,
-      resolve: dynamicResolve,
-      scope: { kind: 'full' },
-      connection: asConnectionId('local'),
-      schemaHash: 'test',
-      ...(policy.kind === 'random' ? { pickCandidate: () => 0 } : {}),
-    })
-    if (!queued.ok) throw new Error(JSON.stringify(queued.diagnostics))
-    const ref = { connection: asConnectionId('local'), prompt: asPromptId(`selector-controller-${policy.kind}`) }
-    app.registerRun(tab, ref, queued.artifact, 1)
-    return { app, tab, ref }
-  }
-
-  it.each(['fixed', 'random'] as const)('replays a queued selector candidate over a new %s-to-fixed choice', async (kind) => {
-    const { app, tab, ref } = (await selectorCompletionHarness(kind === 'fixed'
-      ? { kind: 'fixed', candidate: 'a' }
-      : { kind: 'random' }))
-    expect(tab.store.dispatch({
-      command: 'selector.setPolicy',
-      params: { graphId: 'g0', selectorId: 'choice', policy: { kind: 'fixed', candidate: 'b' } },
-    }).ok).toBe(true)
-    app.store.apply({ kind: 'completed', execution: ref, timestamp: 2 })
-    await expect.poll(() => tab.store.doc.graphs.g0!.nodes.a!.values.seed).toBe(11)
-    expect(tab.store.doc.graphs.g0!.nodes.b!.values.seed).toBe(20)
-  })
-
 })
 
 describe('COMBO control-after-generate', () => {
   it('cycles with wraparound and chooses random options uniformly', () => {
     const comboSchema: NodeSchema = {
       type: 'ComboController', displayName: 'Combo Controller', category: 'test', source: 'v3', isOutputNode: true,
-      items: [
+      body: [
         { kind: 'output', id: 'out', type: { kind: 'concrete', name: 'STRING' } },
         ...(['up', 'down', 'random'] as const).map((id) => ({
           kind: 'input' as const, id, type: { kind: 'concrete' as const, name: 'COMBO' }, optional: false,
@@ -708,7 +909,7 @@ describe('FLOAT controller advancement (shared canvas stepper semantics)', () =>
   // clamping, and grid-quantized randomization - never integer seed math.
   const floatSchema: NodeSchema = {
     type: 'FloatSeed', displayName: 'Float Seed', category: 'test', source: 'v3', isOutputNode: true,
-    items: [
+    body: [
       { kind: 'output', id: 'out', type: { kind: 'concrete', name: 'FLOAT' } },
       { kind: 'input', id: 'up', type: { kind: 'concrete', name: 'FLOAT' }, optional: false,
         widget: { widgetType: 'FLOAT', options: {}, default: 0.2, controller: 'after_generate' } },
@@ -769,39 +970,6 @@ describe('FLOAT controller advancement (shared canvas stepper semantics)', () =>
 })
 
 describe('completion integration', () => {
-  it.each(['unchanged', 'edited', 'restored', 'fixed', 'mode-restored', 'disconnected'] as const)('guards literal producer completion after %s state', async (change) => {
-    const local = createWorkflowApp()
-    ;(local.registry as any).set({ schemas: new Map(), resolve: () => undefined, hash: 'test' })
-    local.registerSchemas([schema])
-    const document = fixture() as any
-    document.graphs.g0.nodes.seed.controllers = { up: 'fixed', down: 'fixed', random: 'fixed', fixed: 'fixed' }
-    document.graphs.g0.valueSources = { v0: { id: 'v0', value: 11, controller: 'increment' } }
-    document.graphs.g0.links = { l0: { id: 'l0', from: { valueSource: 'v0' }, to: { node: 'seed', port: 'up' } } }
-    expect((await local.openDocument(document, 'Literal Controller'))).toEqual([])
-    const live = local.activeTab()!
-    const execution = { connection: asConnectionId('local'), prompt: asPromptId(`literal-${change}`) }
-    local.registerRun(live, execution, compileDoc(live.store.doc), 1)
-    if (change === 'edited' || change === 'restored') {
-      expect(live.store.dispatch({ command: 'valueSource.setValue', params: { graphId: 'g0', valueSourceId: 'v0', value: 17 } }).ok).toBe(true)
-      if (change === 'restored') expect(live.store.dispatch({ command: 'valueSource.setValue', params: { graphId: 'g0', valueSourceId: 'v0', value: 11 } }).ok).toBe(true)
-    }
-    if (change === 'fixed' || change === 'mode-restored') expect(live.store.dispatch({ command: 'valueSource.setController', params: { graphId: 'g0', valueSourceId: 'v0', mode: 'fixed' } }).ok).toBe(true)
-    if (change === 'mode-restored') expect(live.store.dispatch({ command: 'valueSource.setController', params: { graphId: 'g0', valueSourceId: 'v0', mode: 'increment' } }).ok).toBe(true)
-    if (change === 'disconnected') expect((await local.dispatchTo(live, { command: 'link.disconnect', params: { graphId: 'g0', linkId: 'l0' } })).ok).toBe(true)
-    local.store.apply({ kind: 'completed', execution, timestamp: 2 })
-    const expected = change === 'unchanged' ? 14 : change === 'edited' ? 17 : 11
-    await expect.poll(() => live.store.doc.graphs.g0!.valueSources!.v0!.value).toBe(expected)
-    expect(live.store.doc.graphs.g0!.nodes.seed!.values.up).toBe(11)
-    local.store.apply({ kind: 'completed', execution, timestamp: 3 })
-    expect(live.store.doc.graphs.g0!.valueSources!.v0!.value).toBe(expected)
-    if (change === 'unchanged') {
-      expect(live.store.undo()).toBe(true)
-      expect(live.store.doc.graphs.g0!.valueSources!.v0!.value).toBe(11)
-      expect(live.store.redo()).toBe(true)
-      expect(live.store.doc.graphs.g0!.valueSources!.v0!.value).toBe(14)
-    }
-  })
-
   let app: AppState
   let tab: Tab
   let artifact: CompileArtifact
@@ -809,6 +977,8 @@ describe('completion integration', () => {
 
   beforeEach(async () => {
     app = createWorkflowApp()
+    // Preserve the off-step starting values to test advancement rather than open-time fixes.
+    app.settings.set('automaticFixes.numberOutsideLimits', 'ask')
     expect(app.settings.get('features.seedController.enabled')).toBe(true)
     ;(app.registry as any).set({ schemas: new Map(), resolve: () => undefined, hash: 'test' })
     app.registerSchemas([schema])
@@ -823,7 +993,7 @@ describe('completion integration', () => {
 
   it('applies all completion changes in one undo step and never advances one run twice', async () => {
     app.store.apply({ kind: 'completed', execution: ref, timestamp: 2 })
-    await expect.poll(() => tab.store.doc.graphs.g0!.nodes.seed!.values).toMatchObject({ up: 14, down: 9 })
+    await expect.poll(() => tab.store.doc.graphs.g0!.nodes.seed!.values).toMatchObject({ up: 13, down: 10 })
     const once = { ...tab.store.doc.graphs.g0!.nodes.seed!.values }
     app.store.apply({ kind: 'completed', execution: ref, timestamp: 3 })
     expect(tab.store.doc.graphs.g0!.nodes.seed!.values).toEqual(once)
@@ -851,7 +1021,7 @@ describe('completion integration', () => {
     tab.store.dispatch({ command: 'node.setValue', params: { graphId: 'g0', nodeId: 'seed', inputId: 'up', value: 100 } })
     app.store.apply({ kind: 'completed', execution: ref, timestamp: 2 })
     // 'up' fails the compare-and-set (queue-time value was 11); 'down' advances.
-    await expect.poll(() => tab.store.doc.graphs.g0!.nodes.seed!.values).toMatchObject({ up: 100, down: 9 })
+    await expect.poll(() => tab.store.doc.graphs.g0!.nodes.seed!.values).toMatchObject({ up: 100, down: 10 })
   })
 
   it('does not advance an input that becomes driven after queueing', async () => {
@@ -864,28 +1034,28 @@ describe('completion integration', () => {
       params: { graphId: 'g0', from: { node: 'n3', port: 'out' }, to: { node: 'seed', port: 'up' } },
     }).ok).toBe(true)
     app.store.apply({ kind: 'completed', execution: ref, timestamp: 2 })
-    await expect.poll(() => tab.store.doc.graphs.g0!.nodes.seed!.values).toMatchObject({ up: 11, down: 9 })
+    await expect.poll(() => tab.store.doc.graphs.g0!.nodes.seed!.values).toMatchObject({ up: 11, down: 10 })
   })
 
   it('preserves rapid manual ABA stepping that returns to the queued value', async () => {
     expect(tab.store.dispatch({
       command: 'node.setValue',
-      params: { graphId: 'g0', nodeId: 'seed', inputId: 'up', value: 14 },
+      params: { graphId: 'g0', nodeId: 'seed', inputId: 'up', value: 13 },
     }).ok).toBe(true)
     expect(tab.store.dispatch({
       command: 'node.setValue',
       params: { graphId: 'g0', nodeId: 'seed', inputId: 'up', value: 11 },
     }).ok).toBe(true)
     app.store.apply({ kind: 'completed', execution: ref, timestamp: 2 })
-    // Value equality alone would advance up to 14 and lose the manual +/-.
-    await expect.poll(() => tab.store.doc.graphs.g0!.nodes.seed!.values).toMatchObject({ up: 11, down: 9 })
+    // Value equality alone would advance up to 13 and lose the manual +/-.
+    await expect.poll(() => tab.store.doc.graphs.g0!.nodes.seed!.values).toMatchObject({ up: 11, down: 10 })
   })
 
   it('does not advance an input parked to fixed after queueing (mode compare-and-set)', async () => {
     tab.store.dispatch({ command: 'node.setController', params: { graphId: 'g0', nodeId: 'seed', inputId: 'up', mode: 'fixed' } })
     app.store.apply({ kind: 'completed', execution: ref, timestamp: 2 })
     // 'up' was queued under 'increment' but is now parked; 'down' advances.
-    await expect.poll(() => tab.store.doc.graphs.g0!.nodes.seed!.values).toMatchObject({ up: 11, down: 9 })
+    await expect.poll(() => tab.store.doc.graphs.g0!.nodes.seed!.values).toMatchObject({ up: 11, down: 10 })
   })
 
   it('skips a step whose mode changed between two non-fixed modes after queueing', async () => {
@@ -893,7 +1063,7 @@ describe('completion integration', () => {
     // 'increment' intent would move the value the wrong way.
     tab.store.dispatch({ command: 'node.setController', params: { graphId: 'g0', nodeId: 'seed', inputId: 'down', mode: 'increment' } })
     app.store.apply({ kind: 'completed', execution: ref, timestamp: 2 })
-    await expect.poll(() => tab.store.doc.graphs.g0!.nodes.seed!.values).toMatchObject({ up: 14, down: 11 })
+    await expect.poll(() => tab.store.doc.graphs.g0!.nodes.seed!.values).toMatchObject({ up: 13, down: 11 })
   })
 
   it('does not advance when the live schema no longer marks the widget as a controller', () => {
@@ -902,7 +1072,7 @@ describe('completion integration', () => {
     // still stands, even though the stored mode string is unchanged.
     const stripped: NodeSchema = {
       ...schema,
-      items: schema.items.map((item) => {
+      body: schema.body.map((item) => {
         if (item.kind !== 'input' || item.widget?.controller === undefined) return item
         const { controller: _controller, ...widget } = item.widget
         return { ...item, widget }
@@ -928,7 +1098,7 @@ describe('completion integration', () => {
     app.store.apply({ kind: 'completed', execution: fast, timestamp: 2 })
     expect(tab.store.doc.graphs.g0!.nodes.seed!.values).toEqual(baseline) // no plan yet
     app.registerRun(tab, fast, artifact, 3) // plan installed before register republishes
-    await expect.poll(() => tab.store.doc.graphs.g0!.nodes.seed!.values).toMatchObject({ up: 14, down: 9 })
+    await expect.poll(() => tab.store.doc.graphs.g0!.nodes.seed!.values).toMatchObject({ up: 13, down: 10 })
     const once = { ...tab.store.doc.graphs.g0!.nodes.seed!.values }
     app.store.apply({ kind: 'completed', execution: fast, timestamp: 4 })
     expect(tab.store.doc.graphs.g0!.nodes.seed!.values).toEqual(once)
@@ -939,7 +1109,7 @@ describe('completion integration', () => {
     expect(tab.store.doc.graphs.g0!.nodes.seed!.values).toEqual(baseline)
     app.store.apply({ kind: 'started', execution: ref, timestamp: 3 }) // live event revives it
     app.store.apply({ kind: 'completed', execution: ref, timestamp: 4 })
-    await expect.poll(() => tab.store.doc.graphs.g0!.nodes.seed!.values).toMatchObject({ up: 14, down: 9 })
+    await expect.poll(() => tab.store.doc.graphs.g0!.nodes.seed!.values).toMatchObject({ up: 13, down: 10 })
     const once = { ...tab.store.doc.graphs.g0!.nodes.seed!.values }
     app.store.apply({ kind: 'completed', execution: ref, timestamp: 5 })
     expect(tab.store.doc.graphs.g0!.nodes.seed!.values).toEqual(once)
@@ -961,11 +1131,11 @@ describe('control_after_refresh advancement', () => {
   })
   const comboSchema: NodeSchema = {
     type: 'RefreshCombo', displayName: 'Refresh Combo', category: 'test', source: 'v3', isOutputNode: false,
-    items: [combo('up'), combo('down'), combo('random'), combo('fixed'), combo('shrunk')],
+    body: [combo('up'), combo('down'), combo('random'), combo('fixed'), combo('shrunk')],
   }
   const sourceSchema: NodeSchema = {
     type: 'ComboSource', displayName: 'Combo Source', category: 'test', source: 'v3', isOutputNode: false,
-    items: [{ kind: 'output', id: 'out', type: { kind: 'concrete', name: 'COMBO' } }],
+    body: [{ kind: 'output', id: 'out', type: { kind: 'concrete', name: 'COMBO' } }],
   }
   const comboFixture = () => ({
     format: 'dinkster-workflow' as const, formatVersion: 1 as const, lineage: 'combo-refresh-test', root: 'g0',

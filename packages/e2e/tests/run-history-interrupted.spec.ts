@@ -2,42 +2,42 @@
  * Interrupted durable-history records through the production Runs panel,
  * against a fully route-stubbed page-origin backend (no live server):
  *
- * - restart-swept records (state 'interrupted', Dinkster #556) render with the
- *   sweep phase ('was running' / 'never started') as a badge and detail row;
- * - only a STAMPED interrupted record offers 'Resubmit'; an unstamped one
- *   (no sourceDocument) has nothing to resubmit and must not offer it;
- * - 'Resubmit' reopens the exact producing document and queues it through
+ * - a chosen restart-swept record (state 'interrupted', Dinkster #556) says in
+ *   one line whether the engine stopped while it ran or before it started;
+ * - only a STAMPED interrupted record offers 'Run again'; an unstamped one
+ *   (no sourceDocument) has nothing to run again and must not offer it;
+ * - 'Run again' reopens the exact producing document and queues it through
  *   the normal compile/submit pipeline as a FRESH submission: the POST
  *   /api/jobs body carries a NEW job identity, never the interrupted one.
  *   Nothing auto-resumes, by contract.
  */
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { expect, mockProjectPacks, openRailPanel, selectProductOption, nativeTest as test, waitForWorkspaceReady, type Page } from './fixtures.js'
+import { expect, mockProjectPacks, openRailPanel, nativeTest as test, waitForWorkspaceReady, type Page, chooseRunScope } from './fixtures.js'
 
 const DIGEST = `blake3:${'a'.repeat(64)}`
 
 const nativeTable = {
   schemaVersion: 1,
   epoch: 1,
-  dinkster: { version: 'interrupted-history-e2e', schemaWire: 1 },
+  dinkster: { version: 'interrupted-history-e2e', schemaWire: 2 },
   packs: { test: { displayName: 'Test' } },
   nodes: {
     'test.ImageSource': {
-      schemaVersion: 1,
+      schemaVersion: 2,
       nodeType: 'test.ImageSource',
       displayName: 'Image Source',
       category: 'test',
-      interface: [{ role: 'output', id: 'image', type: { kind: 'concrete', types: ['comfy.IMAGE'] } }],
+      body: [{ kind: 'output', id: 'image', type: { kind: 'concrete', types: ['comfy.IMAGE'] } }],
       signature: 'image-source-e2e',
     },
     'test.ImageSink': {
-      schemaVersion: 1,
+      schemaVersion: 2,
       nodeType: 'test.ImageSink',
       displayName: 'Image Sink',
       category: 'test',
       outputNode: true,
-      interface: [{ role: 'input', id: 'image', type: { kind: 'concrete', types: ['comfy.IMAGE'] } }],
+      body: [{ kind: 'input', id: 'image', type: { kind: 'concrete', types: ['comfy.IMAGE'] } }],
       signature: 'image-sink-e2e',
     },
   },
@@ -128,7 +128,7 @@ async function installFixture(page: Page, records: readonly unknown[] = [stamped
   await page.route('/system_stats', (route) => route.fulfill({ json: { system: { os: 'e2e' }, devices: [] } }))
   await page.route('/api/nodes*', (route) => route.fulfill({ json: nativeTable }))
   await page.route('/api/diagnostics*', (route) => route.fulfill({ json: { diagnostics: [] } }))
-  await page.route('/api/mounts*', (route) => route.fulfill({ json: { mounts: [] } }))
+  await page.route('/api/mounts*', (route) => route.fulfill({ json: { mountChangesAllowed: false, mounts: [] } }))
   await page.route('/api/library*', (route) => route.fulfill({ json: { records: [] } }))
   await page.route('/api/templates*', (route) => route.fulfill({ json: { templates: [] } }))
   // Durable history list: path is exactly /api/history (query carries scope).
@@ -162,13 +162,26 @@ async function bootAndOpenRuns(page: Page): Promise<void> {
   )).toBe(true)
   await waitForWorkspaceReady(page)
   await openRailPanel(page, 'Runs')
-  await selectProductOption(page, page.getByTestId('runs-scope'), 'all')
+  await chooseRunScope(page, 'all')
 }
 
 const entryFor = (page: Page, jobId: string) =>
-  page.getByTestId('runs-panel').getByTestId('collection-entry').filter({ hasText: jobId })
+  page.getByTestId('runs-panel').getByTestId('collection-entry').filter({ has: page.locator(`[data-job="${jobId}"]`) })
 
-test('unseen stored image/video rows show thumbnails without loading jobs, absent and unavailable media show none', async ({ page }) => {
+test('finished rows keep their recorded status without local execution memory', async ({ page }) => {
+  await mockProjectPacks(page)
+  await installFixture(page, ['completed', 'failed'].map((state, index) => ({
+    ...unstampedRecord, state, runId: `recorded-${state}`, jobRef: `recorded-${state}`,
+    jobId: `job-${state}`, workflowName: `${state} workflow`, executed: 1,
+    finishedAt: 1_755_345_700 - index * 60,
+  })))
+  await bootAndOpenRuns(page)
+  expect(await page.evaluate(() => window.__dinksterTest!.app.store.executions.get().size)).toBe(0)
+  await expect(entryFor(page, 'job-completed').locator('.run-row-note')).toHaveText(/^Completed, .+ago$/)
+  await expect(entryFor(page, 'job-failed').locator('.run-row-note')).toHaveText(/^Failed, .+ago$/)
+})
+
+test('visible stored rows load details once and keep image/video thumbnails when details are unavailable', async ({ page }) => {
   const asset = (char: string, mediaType: string) => ({ digest: `blake3:${char.repeat(64)}`, name: '', size: 1, mediaType, virtualPath: '' })
   const image = asset('b', 'image/png'), video = asset('c', 'video/webm'), missing = asset('d', 'image/png')
   const records = [image, video, undefined, missing].map((thumbnail, index) => ({
@@ -180,8 +193,14 @@ test('unseen stored image/video rows show thumbnails without loading jobs, absen
   await page.route('/api/models/downloads*', (route) => route.fulfill({ json: { instance: 'thumbnail-fixture', jobs: [] } }))
   await page.route((url) => url.pathname === `/api/assets/${encodeURIComponent(image.digest)}`, (route) =>
     route.fulfill({ path: join(import.meta.dirname, '../fixtures/media-overlay/with_metadata.png'), contentType: 'image/png' }))
-  await page.route((url) => url.pathname === `/api/assets/${encodeURIComponent(video.digest)}`, (route) =>
-    route.fulfill({ path: join(import.meta.dirname, '../fixtures/media-overlay/visible-2s.webm'), contentType: 'video/webm' }))
+  const movie = `/api/assets/${encodeURIComponent(video.digest)}`
+  const movies: string[] = []
+  await page.route((url) => url.pathname === movie, (route) => {
+    movies.push(route.request().url())
+    return route.fulfill({ path: join(import.meta.dirname, '../fixtures/media-overlay/visible-2s.webm'), contentType: 'video/webm' })
+  })
+  await page.route((url) => url.pathname === `${movie}/thumbnail`, (route) =>
+    route.fulfill({ path: join(import.meta.dirname, '../fixtures/media-overlay/visible-2s.png'), contentType: 'image/png' }))
   let missingRequests = 0
   await page.route((url) => url.pathname === `/api/assets/${encodeURIComponent(missing.digest)}`, (route) => {
     missingRequests++
@@ -194,15 +213,22 @@ test('unseen stored image/video rows show thumbnails without loading jobs, absen
   })
   await bootAndOpenRuns(page)
   const panel = page.getByTestId('runs-panel')
-  const row = (label: string) => panel.getByTestId('collection-entry').filter({ hasText: label })
-  await expect(row('Image output').locator('img.run-thumbnail')).toHaveAttribute('data-ready', 'true')
-  await expect(row('Video output').locator('video.run-thumbnail')).toHaveAttribute('data-ready', 'true')
-  expect(await row('Image output').locator('img').evaluate((element) => (element as HTMLImageElement).naturalWidth)).toBeGreaterThan(0)
-  expect(await row('Video output').locator('video').evaluate((element) => (element as HTMLVideoElement).paused)).toBe(true)
+  const row = (jobId: string) => panel.getByTestId('collection-entry').filter({ has: page.locator(`[data-job="${jobId}"]`) })
+  // Blob URLs hide the route. Distinct decoded sizes identify the rendition and its owner.
+  const expectThumbnail = async (entry: ReturnType<typeof row>, width: number) => {
+    const picture = entry.locator('img.run-thumbnail')
+    await expect(picture).toHaveAttribute('data-ready', 'true')
+    await expect(picture).toHaveJSProperty('naturalWidth', width)
+  }
+  await expectThumbnail(row('Image output'), 1)
+  await expectThumbnail(row('Video output'), 320)
+  expect(movies).toEqual([])
   await expect.poll(() => missingRequests).toBe(1)
   await expect(row('Unavailable image').getByTestId('run-thumbnail')).toHaveCount(0)
   await expect(row('No media output').getByTestId('run-thumbnail')).toHaveCount(0)
-  expect(hydrated).toEqual([])
+  await expect.poll(() => hydrated.map((url) => new URL(url).pathname).sort()).toEqual([
+    '/api/history/stored-0', '/api/history/stored-1', '/api/history/stored-2', '/api/history/stored-3',
+  ])
   expect(await page.evaluate(() => window.__dinksterTest!.app.store.executions.get().size)).toBe(0)
   const proof = process.env['DINKSTER_THUMBNAIL_PROOF_DIR']
   for (const width of [1440, 390]) {
@@ -217,8 +243,9 @@ test('unseen stored image/video rows show thumbnails without loading jobs, absen
   }
   await page.setViewportSize({ width: 1440, height: 1000 })
   await row('Image output').click()
-  await expect(row('Image output').getByTestId('collection-action').filter({ hasText: 'Delete record' })).toBeVisible()
-  await expect.poll(() => hydrated.length).toBe(1)
+  await expect(row('Image output')).toHaveAttribute('aria-selected', 'true')
+  await expect(row('Image output').getByRole('button', { name: /^More for / })).toBeVisible()
+  expect(hydrated).toHaveLength(4)
   await expect(row('Image output').getByTestId('run-thumbnail')).toBeVisible()
 
   await page.evaluate(async ({ doc, image, video }) => {
@@ -234,14 +261,16 @@ test('unseen stored image/video rows show thumbnails without loading jobs, absen
       app.store.apply({ kind: 'completed', execution: ref, timestamp: index + 10 })
     }
   }, { doc: producingDoc, image, video })
-  await selectProductOption(page, page.getByTestId('runs-scope'), 'workflow')
+  await chooseRunScope(page, 'workflow')
   const live = page.getByTestId('execution-row')
   await expect(live).toHaveCount(3)
-  await expect(live.locator('.runs-row-heading img.run-thumbnail')).toHaveAttribute('data-ready', 'true')
-  await expect(live.locator('.runs-row-heading video.run-thumbnail')).toHaveAttribute('data-ready', 'true')
-  await expect(live.locator('.runs-row-heading .execution-open')).toHaveCount(3)
+  const liveRow = (index: number) => live.filter({ has: page.locator(`.execution-open[aria-label*="thumbnail-live-${index}"]`) })
+  await expectThumbnail(liveRow(0).locator('.run-row-line'), 1)
+  await expectThumbnail(liveRow(1).locator('.run-row-line'), 320)
+  expect(movies).toEqual([])
+  await expect(live.locator('.run-row-line .execution-open')).toHaveCount(3)
   if (proof) await page.screenshot({ path: join(proof, 'workflow-thumbnails-1440.png'), animations: 'disabled' })
-  await live.filter({ has: page.locator('video.run-thumbnail') }).locator('.execution-open').click()
+  await liveRow(1).locator('.execution-open').click()
   await expect(page.getByTestId('frozen-banner')).toBeVisible()
 
   await page.route('**/thumbnail-owner/api/**', (route) => {
@@ -249,34 +278,43 @@ test('unseen stored image/video rows show thumbnails without loading jobs, absen
     if (path.endsWith('/api/nodes')) return route.fulfill({ json: nativeTable })
     if (path.endsWith('/api/history')) return route.fulfill({ json: { records } })
     if (path.endsWith(`/api/assets/${encodeURIComponent(image.digest)}`)) return route.fulfill({
-      path: join(import.meta.dirname, '../fixtures/media-overlay/with_metadata.png'), contentType: 'image/png',
+      path: join(import.meta.dirname, '../fixtures/media-overlay/visible-2s.png'), contentType: 'image/png',
     })
-    if (path.endsWith(`/api/assets/${encodeURIComponent(video.digest)}`)) return route.fulfill({
-      path: join(import.meta.dirname, '../fixtures/media-overlay/visible-2s.webm'), contentType: 'video/webm',
+    if (path.endsWith(`${movie}/thumbnail`)) return route.fulfill({
+      path: join(import.meta.dirname, '../fixtures/media-overlay/with_metadata.png'), contentType: 'image/png',
     })
     return route.fulfill({ status: 404 })
   })
-  await page.evaluate(() => {
+  await page.evaluate(async () => {
     const app = window.__dinksterTest!.app
     const owner = app.addBackend('/thumbnail-owner', 'Thumbnail owner', false, 'dinkster')!
-    const tab = app.createWorkflow()
+    const tab = await app.createWorkflow()
     app.setTabTarget(tab.id, owner.id)
   })
-  await selectProductOption(page, page.getByTestId('runs-scope'), 'all')
-  await expect(row('Image output').locator('img.run-thumbnail')).toHaveAttribute('src', /\/thumbnail-owner\/api\/assets\//)
-  await expect(row('Image output').locator('img.run-thumbnail')).toHaveAttribute('data-ready', 'true')
-  await expect(row('Video output').locator('video.run-thumbnail')).toHaveAttribute('src', /\/thumbnail-owner\/api\/assets\//)
-  await expect(row('Video output').locator('video.run-thumbnail')).toHaveAttribute('data-ready', 'true')
+  await chooseRunScope(page, 'all')
+  await expectThumbnail(row('Image output'), 320)
+  await expectThumbnail(row('Video output'), 1)
   if (proof) await page.screenshot({ path: join(proof, 'owning-backend-thumbnails-1440.png'), animations: 'disabled' })
 })
 
-test('Resubmit reopens the producing document and queues a FRESH submission', async ({ page }) => {
+test('Run again reopens the producing document and queues a FRESH submission', async ({ page }) => {
   const fixture = await installFixture(page)
   await bootAndOpenRuns(page)
 
+  // Swept before it started and unstamped: the reason, but nothing to run again or open.
+  const unstamped = entryFor(page, 'job-int-queued-2')
+  await unstamped.click()
+  await expect(unstamped.getByTestId('chosen-run').locator('.run-chosen-reason')).toHaveText('The engine stopped before this started.')
+  await expect(unstamped.getByTestId('chosen-run-again')).toHaveCount(0)
+  await expect(unstamped.getByTestId('chosen-run-open')).toHaveCount(0)
+
   const stamped = entryFor(page, INTERRUPTED_JOB_ID)
   await stamped.click()
-  await stamped.locator('[data-testid=collection-action][data-action=resubmit]').click()
+  await expect(stamped.getByTestId('chosen-run').locator('.run-chosen-reason')).toHaveText('The engine stopped while this was running.')
+  // An interrupted run kept no outputs: once its record has loaded, only the reason shows, never a load failure.
+  await expect(stamped.getByText('Loading retained outputs...')).toHaveCount(0)
+  await expect(stamped.getByText(/Could not load outputs/)).toHaveCount(0)
+  await stamped.getByTestId('chosen-run-again').click()
 
   // Runs stays available while the producing document opens in the active tab.
   await expect(page.getByTestId('runs-panel')).toBeVisible()

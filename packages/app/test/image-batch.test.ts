@@ -20,6 +20,26 @@ describe('native IMAGE batch axis', () => {
     ]) expect(imageBatchCount(invalid)).toBeUndefined()
   })
 
+  it('pages a MASK batch over its leading [B,H,W] axis like an image batch', async () => {
+    const masks: ValueDescriptor = { typeId: 'MASK', fingerprint: 'masks', meta: { shape: [9, 128, 192] } }
+    expect(imageBatchCount(masks)).toBe(9)
+    expect(imageBatchCount({ ...masks, typeId: 'comfy.MASK' })).toBe(9)
+    expect(imageBatchCount({ ...masks, meta: { shape: [1, 128, 192] } })).toBe(1)
+    for (const invalid of [
+      { ...masks, meta: { shape: [128, 192] } },
+      { ...masks, meta: { shape: [9, 128, 192, 1] } },
+      { ...masks, meta: { shape: [0, 128, 192] } },
+      { ...masks, typeId: 'list<MASK>', length: 9 },
+      { ...descriptor, meta: { shape: [9, 128, 192] } },
+    ]) expect(imageBatchCount(invalid)).toBeUndefined()
+    const rendition = vi.fn<PeekValues['rendition']>(async () => ({ available: true, bytes: new ArrayBuffer(1), mime: 'image/png', kind: 'png', fingerprint: 'masks' }))
+    const result = await fetchPeekRendition({ peek: async () => ({ available: true, descriptor: masks, renditions: [png] }), rendition },
+      'job', [{ node: 'n', output: 'mask' }], undefined, { batchIndex: 7 })
+    expect(result.count).toBe(9)
+    expect(result.imageBatch?.descriptor).toBe(masks)
+    expect(rendition.mock.calls[0]?.[2]?.batch).toBe(7)
+  })
+
   it('keeps batch separate from nested list descent and retains exact identity', async () => {
     const peek = vi.fn<PeekValues['peek']>(async (query) => ({ available: true, renditions: [png],
       descriptor: (query.element?.length ?? 0) < 2 ? { typeId: 'list<comfy.IMAGE>', fingerprint: 'list', length: 2 } : descriptor,
@@ -27,7 +47,7 @@ describe('native IMAGE batch axis', () => {
     const rendition = vi.fn<PeekValues['rendition']>(async () => ({ available: true, bytes: new ArrayBuffer(1), mime: 'image/png', kind: 'png', fingerprint: 'batch', colorTransform }))
     const controller = new AbortController()
     const result = await fetchPeekRendition({ peek, rendition }, 'job-on-owner', [{ node: 'region[3]/image', output: 'IMAGE.OUT' }], undefined, { batchIndex: 3, signal: controller.signal })
-    expect(result.count).toBe(9)
+    expect(result.count).toBe(36)
     expect(result.imageBatch?.query.element).toEqual([0, 0])
     expect(result.imageBatch?.descriptor).toBe(descriptor)
     expect(result.imageBatch?.rendition).toBe(png)

@@ -37,7 +37,9 @@ describe('NodeOutputPager', () => {
         index={1}
         count={3}
         rect={{ x: 100, y: 120, width: 300, height: 220 }}
+        scale={1}
         canvas={canvas}
+        play={{ frameRate: 1 }}
         onPrevious={previous}
         onNext={next}
         onOpen={open}
@@ -45,12 +47,21 @@ describe('NodeOutputPager', () => {
       />
     ), root)
 
+    const playButton = root.querySelector<HTMLButtonElement>('[aria-label="Play"]')!
+    expect(playButton.hasAttribute('aria-pressed')).toBe(false)
+    playButton.click()
+    const pauseButton = root.querySelector<HTMLButtonElement>('[aria-label="Pause"]')!
+    expect(pauseButton.hasAttribute('aria-pressed')).toBe(false)
+    pauseButton.click()
+    expect(root.querySelector('[aria-label="Play"]')).not.toBeNull()
     const previousButton = root.querySelector<HTMLButtonElement>('[aria-label="Previous image for Save Image"]')!
     previousButton.focus()
     expect(active).toHaveBeenLastCalledWith(true)
     previousButton.click()
     root.querySelector<HTMLButtonElement>('[aria-label="Next image for Save Image"]')!.click()
-    root.querySelector<HTMLButtonElement>('[aria-label="Open image 2 of 3 for Save Image"]')!.click()
+    root.querySelector<HTMLButtonElement>('[aria-label="More"]')!.click()
+    const action = [...document.querySelectorAll('[role=menuitem]')].find(row => row.textContent === 'Open in viewer')!
+    action.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
     expect(previous).toHaveBeenCalledOnce()
     expect(next).toHaveBeenCalledOnce()
     expect(open).toHaveBeenCalledOnce()
@@ -69,6 +80,35 @@ describe('NodeOutputPager', () => {
     expect(active).toHaveBeenCalledExactlyOnceWith(false)
   })
 
+  it('keeps the playback deadline when output facts refresh without a rate change', () => {
+    vi.useFakeTimers()
+    const root = document.createElement('div')
+    document.body.append(root)
+    const [index, setIndex] = createSignal(0)
+    const [play, setPlay] = createSignal({ frameRate: 8 })
+    const dispose = render(() => <NodeOutputPager title="Batch" index={index()} count={9}
+      scale={1} rect={{ x: 0, y: 0, width: 440, height: 300 }}
+      canvas={document.createElement('canvas')} play={play()}
+      onPrevious={() => setIndex((index) => index - 1)}
+      onNext={() => setIndex((index) => index + 1)} onOpen={() => {}} />, root)
+    try {
+      root.querySelector<HTMLButtonElement>('[aria-label="Play"]')!.click()
+      vi.advanceTimersByTime(100)
+      setPlay({ frameRate: 8 })
+      vi.advanceTimersByTime(25)
+      expect(root.querySelector('[aria-label="Image 2 of 9 for Batch"]')).not.toBeNull()
+      setPlay({ frameRate: 4 })
+      vi.advanceTimersByTime(249)
+      expect(root.querySelector('[aria-label="Image 2 of 9 for Batch"]')).not.toBeNull()
+      vi.advanceTimersByTime(1)
+      expect(root.querySelector('[aria-label="Image 3 of 9 for Batch"]')).not.toBeNull()
+    } finally {
+      dispose()
+      root.remove()
+      vi.useRealTimers()
+    }
+  })
+
   it('retains focused controls when the owner replaces paging callbacks', () => {
     const root = document.createElement('div')
     document.body.append(root)
@@ -79,6 +119,7 @@ describe('NodeOutputPager', () => {
         return { next: () => setIndex(page + 1), previous: () => setIndex(page - 1) }
       })
       return <NodeOutputPager title="Batch" index={index()} count={9}
+        scale={1}
         rect={{ x: 0, y: 0, width: 300, height: 200 }} canvas={document.createElement('canvas')}
         onPrevious={callbacks().previous} onNext={callbacks().next} />
     }, root)
@@ -107,6 +148,7 @@ describe('NodeOutputPager', () => {
         count={3}
         mediaKind="video"
         rect={{ x: 100, y: 120, width: 300, height: 220 }}
+        scale={1}
         canvas={canvas}
         onPrevious={previous}
         onNext={next}
@@ -134,25 +176,25 @@ describe('NodeOutputPager', () => {
         count={1}
         download={{ src: 'blob:recorded-image', name: 'result.png' }}
         rect={{ x: 100, y: 120, width: 300, height: 220 }}
+        scale={1}
         canvas={canvas}
         onPrevious={() => {}}
         onNext={() => {}}
       />
     ), root)
 
-    const download = root.querySelector<HTMLAnchorElement>('a[download="result.png"]')
-    expect(download?.href).toBe('blob:recorded-image')
-    expect(root.querySelector('button')).toBeNull()
+    root.querySelector<HTMLButtonElement>('[aria-label="More"]')!.click()
+    expect(document.querySelector('.context-menu-cascade')?.textContent).toContain('Download image')
+    expect(root.querySelector('.node-output-page-previous, .node-output-page-next')).toBeNull()
     dispose()
   })
 })
 
 describe('NodeMediaOverlay', () => {
-  it('reports a production video element error to the source failure authority', async () => {
+  it('keeps a production video element failure in the preview without its transport', async () => {
     const root = document.createElement('div')
     document.body.append(root)
     const canvas = document.createElement('canvas')
-    const onMediaError = vi.fn()
     const active = vi.fn()
     const dispose = render(() => (
       <NodeMediaOverlay
@@ -166,21 +208,21 @@ describe('NodeMediaOverlay', () => {
         rect={{ x: 10, y: 20, width: 300, height: 180 }}
         scale={1}
         canvas={canvas}
-        onMediaError={onMediaError}
+        heading={{}}
         onActiveChange={active}
       />
     ), root)
 
     const video = root.querySelector('video')!
-    const download = root.querySelector<HTMLAnchorElement>('.app-preview-download')!
-    expect(download.getAttribute('href')).toBe('blob:bounded-preview')
-    expect(download.download).toBe('preview.webm')
+    root.querySelector<HTMLButtonElement>('[aria-label="More"]')!.click()
+    expect(document.querySelector('.context-menu-cascade')?.textContent).toContain('Download edited video preview')
+    expect(document.querySelector('.context-menu-cascade')?.textContent).not.toContain('Copy frame')
     expect(root.querySelector('.node-media-count')).toBeNull()
     video.focus()
     expect(active).toHaveBeenLastCalledWith(true)
     video.dispatchEvent(new Event('error'))
-    expect(root.textContent).toContain('Video preview unavailable')
-    expect(onMediaError).toHaveBeenCalledOnce()
+    expect(root.textContent).toContain('This video could not be played.')
+    expect(root.querySelector('.video-preview-controls, video')).toBeNull()
     active.mockClear()
     dispose()
     expect(active).not.toHaveBeenCalled()

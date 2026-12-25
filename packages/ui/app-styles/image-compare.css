@@ -1,0 +1,17 @@
+.output-preview-color { padding: 4px 8px; background: var(--dinkster-surface-inset); color: var(--dinkster-text-primary); font-size: var(--dinkster-type-metadata-size); overflow-wrap: anywhere; }
+.viewer-layer .output-preview-color { position: absolute; bottom: 0; left: 0; right: 0; }
+.viewer-strip-tile .output-preview-color { display: none; }
+.app-image-controls button { min-height: 36px; color: var(--dinkster-text-primary); background: var(--dinkster-surface-inset); border: 1px solid var(--dinkster-border-subtle); border-radius: var(--dinkster-radius-control); }
+.app-image-controls button:where(:hover:not(:disabled)) { border-color: var(--dinkster-border-hover); }
+.app-image-controls button:disabled { opacity: var(--dinkster-interaction-disabled-opacity); cursor: default; }
+.app-image-controls { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; padding: 8px; }
+.image-preview-refusal { padding: 8px; white-space: normal; overflow-wrap: anywhere; color: var(--dinkster-warning-foreground); background: var(--dinkster-surface-inset); }
+.temporary-wire-viewer { --temporary-wire-width: 380px; position: fixed; z-index: 28; width: var(--temporary-wire-width); max-width: calc(100vw - 32px); max-height: calc(100vh - 16px); margin-left: 16px; padding: 12px; box-sizing: border-box; overflow: auto; background: var(--dinkster-surface-panel); border: 1px solid var(--dinkster-border-subtle); border-radius: var(--dinkster-radius-control); box-shadow: var(--dinkster-elevation-high); }
+.temporary-wire-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.temporary-wire-notice { margin-block: 8px; color: var(--dinkster-text-muted); font-size: var(--dinkster-type-metadata-size); }
+.temporary-wire-label { padding-block: 4px; color: var(--dinkster-text-secondary); overflow-wrap: anywhere; }
+.temporary-wire-value { margin-block: 8px; padding: 8px; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--dinkster-surface-inset); }
+.temporary-wire-picture { width: 100%; }
+.temporary-wire-picture .dinkster-canvas-editor-picture { width: 100%; height: 200px; aspect-ratio: auto; }
+.temporary-wire-marker { position: fixed; z-index: 28; display: flex; align-items: center; gap: 8px; max-width: 280px; padding: 4px 8px; transform: translate(-50%, -100%); background: var(--dinkster-surface-panel); border: 2px solid var(--dinkster-accent-border); border-radius: var(--dinkster-radius-control); box-shadow: var(--dinkster-elevation-high); }
+.temporary-wire-marker span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -3,7 +3,7 @@
  * the producer preview still selects IMAGE rather than caching MASK.
  */
 import { deflateSync } from 'node:zlib'
-import type { NodeSchema } from '@dinkster/core'
+import type { NodeSchema, OutputSpec } from '@dinkster/core'
 import { expect, nativeTest as test, waitForWorkspaceReady, type Page } from './fixtures.js'
 
 const NATIVE_BACKEND = process.env['DINKSTER_NATIVE_BACKEND'] ?? 'http://127.0.0.1:8765'
@@ -46,7 +46,7 @@ async function openMidgraphDoc(page: Page, asset: { digest: string; size: number
   const contract = await page.evaluate(() => {
     const schemas = window.__dinksterTest!.app.backends.get()[0]!.registry.get()!.schemas as ReadonlyMap<string, NodeSchema>
     const load = [...schemas].find(([id]) => id.endsWith('.load_image'))!
-    const output = (name: string): string => load[1].items.find((item) =>
+    const output = (name: string): string => load[1].body.find((item): item is OutputSpec =>
       item.kind === 'output' && item.type.kind === 'concrete' && item.type.name.toLowerCase().split('.').at(-1) === name)!.id
     return { load: load[0], image: output('image'), mask: output('mask') }
   })
@@ -109,7 +109,7 @@ test('a preferred IMAGE is retried after a running-job refusal crosses terminal 
 
   const contract = await openMidgraphDoc(page, { digest, size: png.length })
   const observations: unknown[] = []
-  let runningRefusal: { status: number; body: string } | undefined
+  let runningRefusal: { status: number; body: string; contentType: string } | undefined
   await page.route('**/api/jobs', async (route) => {
     const response = await route.fetch()
     if (!response.ok()) {
@@ -122,7 +122,7 @@ test('a preferred IMAGE is retried after a running-job refusal crosses terminal 
     for (const [key, value] of Object.entries({ clientId, jobId, nodeId: 'li', outputId: contract.image })) url.searchParams.set(key, value)
     const refusal = await request.get(url.toString())
     expect(refusal.status()).toBe(409)
-    runningRefusal = { status: refusal.status(), body: await refusal.text() }
+    runningRefusal = { status: refusal.status(), body: await refusal.text(), contentType: refusal.headers()['content-type']! }
     observations.push({ url: url.toString(), ...runningRefusal })
     await route.fulfill({ response })
   })
@@ -144,7 +144,8 @@ test('a preferred IMAGE is retried after a running-job refusal crosses terminal 
         observations.push({ url: url.toString(), status: published.status(), body: await published.json() })
       }
     }
-    await route.fulfill({ status: runningRefusal!.status, body: runningRefusal!.body, contentType: 'application/problem+json' })
+    // Serve the engine's own refusal; the client reads a refusal's reason only from the engine's JSON.
+    await route.fulfill({ status: runningRefusal!.status, body: runningRefusal!.body, contentType: runningRefusal!.contentType })
     released = true
   })
   const valueRequests: string[] = []

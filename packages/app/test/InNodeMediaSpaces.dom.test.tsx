@@ -1,0 +1,385 @@
+import { CanvasRegions } from '@dinkster/ui'
+import { createRoot, createSignal } from 'solid-js'
+import { render } from 'solid-js/web'
+import { afterEach, expect, it, vi } from 'vitest'
+import { CropSpace, TrimSpace, type MediaPictureSource } from '../src/InNodeMediaSpaces.js'
+import { ShapeSpace } from '../src/InNodeShapeSpace.js'
+import { createVideoTransport, fileVideoInspection } from '../src/video-preview.js'
+
+let dispose: (() => void) | undefined
+afterEach(() => { dispose?.(); document.body.replaceChildren(); vi.restoreAllMocks() })
+const source: MediaPictureSource = { src: '/chosen.png', video: false,
+  media: { width: 800, height: 400, box: { x: 0, y: 0, width: 800, height: 400 }, fps: 24, frames: undefined },
+  duration: 6, count: 144, sourceFps: 24 }
+const root = () => { const element = document.createElement('div'); document.body.append(element); return element }
+const drag = (element: Element, handle: string, from: [number, number], to: [number, number], held?: () => void, cancelled = false) => {
+  const svg = element.querySelector(handle)!.closest('svg')!
+  svg.getBoundingClientRect = () => ({ left: 0, top: 0, width: 1000, height: 500 } as DOMRect)
+  svg.setPointerCapture = () => {}
+  element.querySelector(handle)!.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerId: 1, clientX: from[0], clientY: from[1] }))
+  svg.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerId: 1, clientX: to[0], clientY: to[1] }))
+  held?.()
+  svg.dispatchEvent(new PointerEvent(cancelled ? 'pointercancel' : 'pointerup', { bubbles: true, pointerId: 1 }))
+}
+
+it('shows only the empty picture message when a crop has no source, even with stored dimensions', () => {
+  for (const stored of [{}, { last_width: 320 }, { last_height: 192 }, { last_width: 320, last_height: 192 }]) {
+    const element = root()
+    const values: Record<string, number> = { left: 17, top: 23, right: 202, bottom: 91, multiple_of: 1, ...stored }
+    const stop = render(() => <CropSpace source={undefined} field={(part) => values[part]}
+      choice={() => 'edges'} fixed={() => false} commit={() => {}} />, element)
+    expect(element.textContent).toContain('No picture chosen yet')
+    expect(element.textContent).not.toContain('Not known before a run')
+    expect(element.textContent).not.toMatch(/\d+ x \d+/)
+    stop()
+  }
+})
+
+it('retains derived pictures across unanswered frame reads and clears a genuine refusal after recovery', async () => {
+  vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(function (this: HTMLMediaElement) {
+    if (!this.getAttribute('src')) return
+    Object.defineProperties(this, {
+      duration: { configurable: true, value: 6 }, readyState: { configurable: true, value: 2 },
+      videoWidth: { configurable: true, value: 800 }, videoHeight: { configurable: true, value: 400 },
+    })
+    this.dispatchEvent(new Event('loadedmetadata'))
+    this.dispatchEvent(new Event('loadeddata'))
+  })
+  vi.spyOn(HTMLImageElement.prototype, 'decode').mockResolvedValue(undefined)
+  const refreshes = new Set<() => void>()
+  let status = 200
+  const inspection = fileVideoInspection({ fps: 24, frames: 144, duration: 6 }, {
+    url: '/source/video?edits=[]',
+    onRefresh: (listener) => { refreshes.add(listener); return () => { refreshes.delete(listener) } },
+    fetch: async (url) => {
+      const params = new URL(url, 'http://engine').searchParams
+      const frame = params.get('frame')!
+      const index = Math.max(0, Math.min(143, (frame.endsWith('s') ? Math.floor(Number(frame.slice(0, -1)) * 24) : Number(frame)) + Number(params.get('offset') ?? 0)))
+      const response = status === 200 ? new Response(new Uint8Array([1]), { headers: {
+        'Content-Type': 'image/png', 'X-Dinkster-Frame-Index': String(index), 'X-Dinkster-Frame-Time': String(index / 24),
+      } }) : new Response(JSON.stringify({ error: status === 502 ? 'engine-unreachable' : 'asset-not-found' }), { status })
+      return response
+    },
+  })!
+  const video = { ...source, src: '/source.mp4', video: true, inspection }
+  const [start, setStart] = createSignal(0)
+  const element = root()
+  dispose = render(() => <>
+    <TrimSpace source={video} field={(part) => part === 'start_time' ? start() : 0}
+      choice={() => 'time'} fixed={() => false} commit={() => {}} />
+    <CropSpace source={video} field={(part) => part === 'multiple_of' ? 1 : 0}
+      choice={() => 'edges'} fixed={() => false} commit={() => {}} />
+  </>, element)
+  await vi.waitFor(() => expect(element.textContent).toContain('keeps 0.00 s to the end, 144 frames'))
+  const slider = element.querySelector('[aria-label="Video position"]')!
+  const disabled = () => slider.getAttribute('aria-disabled') === 'true'
+  await vi.waitFor(() => expect(disabled()).toBe(false))
+  status = 502
+  slider.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }))
+  expect(disabled()).toBe(false)
+  expect(element.textContent).toContain('Loading video...')
+  await vi.waitFor(() => expect(element.textContent).not.toContain('Loading video...'))
+  await vi.waitFor(() => expect({ disabled: disabled(), unavailable: element.textContent!.includes('Picture unavailable') })
+    .toEqual({ disabled: false, unavailable: false }))
+  status = 200
+  for (const refresh of refreshes) refresh()
+  await vi.waitFor(() => expect(element.textContent).toContain('Frame 144'))
+  expect(element.textContent).not.toContain('Picture unavailable')
+  status = 404
+  setStart(2)
+  await vi.waitFor(() => expect(element.textContent).toContain('Picture unavailable'))
+  status = 200
+  for (const refresh of refreshes) refresh()
+  await vi.waitFor(() => expect(element.textContent).not.toContain('Picture unavailable'))
+  expect(element.textContent).toContain('keeps 2.00 s to the end, 96 frames')
+})
+
+it('previews crop numbers during a drag and holds the released box until acceptance', async () => {
+  const [values, setValues] = createSignal<Record<string, number | string>>({ left: 10, top: 20, right: 30, bottom: 10, multiple_of: 1, unit: 'percent' })
+  let written: unknown
+  let preview: unknown
+  let commits = 0
+  let accept!: () => void
+  const element = root()
+  dispose = render(() => <CropSpace source={source} field={(part) => values()[part]}
+    choice={() => 'edges'} fixed={() => false} preview={(value) => { preview = value }}
+    commit={(value) => new Promise<void>((resolve) => {
+      written = value; commits++
+      accept = () => { setValues({ ...values(), ...value }); resolve() }
+    })} />, element)
+  expect(written).toBeUndefined()
+  expect(element.textContent).toContain('keeps 480 x 280')
+  const held = () => {
+    expect(preview).toEqual({ left: 10, top: 20, right: 14.7, bottom: 29.8 })
+    expect(element.textContent).toContain('keeps 602 x 201')
+    expect(written).toBeUndefined()
+  }
+  drag(element, '[data-edge="se"]', [700, 450], [853, 351], held, true)
+  expect(preview).toBeUndefined()
+  expect(element.textContent).toContain('keeps 480 x 280')
+  expect(commits).toBe(0)
+  drag(element, '[data-edge="se"]', [700, 450], [853, 351], held)
+  expect(written).toEqual({ left: 10, top: 20, right: 14.7, bottom: 29.8 })
+  expect(element.textContent).toContain('keeps 602 x 201')
+  expect(commits).toBe(1)
+  accept()
+  await Promise.resolve()
+  expect(preview).toBeUndefined()
+  expect(element.textContent).toContain('keeps 602 x 201')
+})
+
+it('writes the visible trim duration even when the end reaches the source end', () => {
+  const values = { start_time: 0.5, duration: 2 }
+  const video = { ...source, sourceFps: 100, media: { ...source.media, fps: 100 } }
+  let written: unknown
+  let preview: unknown
+  const element = root()
+  dispose = render(() => <TrimSpace source={video} field={(part) => part === 'last_duration' ? 6 : values[part as keyof typeof values]}
+    choice={() => 'time'} fixed={() => false} preview={(value) => { preview = value }} commit={(value) => { written = value }} />, element)
+  drag(element, '[data-handle="seek"]', [0, 10], [300, 10])
+  expect(written).toBeUndefined()
+  expect(preview).toBeUndefined()
+  drag(element, '[data-handle="end"]', [417, 10], [750, 10], () => {
+    expect(preview).toEqual({ start_time: 0.5, duration: 4 })
+    expect(written).toBeUndefined()
+  })
+  expect(written).toEqual({ start_time: 0.5, duration: 4 })
+  drag(element, '[data-handle="end"]', [417, 10], [1000, 10])
+  expect(written).toEqual({ start_time: 0.5, duration: 5.5 })
+  drag(element, '[data-handle="start"]', [83, 10], [58.3333333333, 10], () => {
+    expect(preview).toEqual({ start_time: 0.35, duration: 5.65 })
+  })
+  expect(written).toEqual({ start_time: 0.35, duration: 5.65 })
+})
+
+it('previews both outward trim edges natively and restores committed bounds on cancellation', async () => {
+  let native!: HTMLMediaElement
+  vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(function (this: HTMLMediaElement) {
+    if (!this.getAttribute('src')) return
+    native = this
+    Object.defineProperties(this, {
+      duration: { configurable: true, value: 2 }, readyState: { configurable: true, value: 2 },
+    })
+    this.dispatchEvent(new Event('loadedmetadata'))
+  })
+  vi.spyOn(HTMLImageElement.prototype, 'decode').mockResolvedValue(undefined)
+  let reads = 0, commits = 0
+  const inspection = fileVideoInspection({ fps: 24, frames: 48, duration: 2 }, {
+    url: '/source/video', fetch: async (url) => {
+      reads++
+      const params = new URL(url, 'http://engine').searchParams
+      const selector = params.get('frame')!
+      const index = Math.max(0, Math.min(47, (selector.endsWith('s') ? Math.floor(parseFloat(selector) * 24) : Number(selector)) + Number(params.get('offset') ?? 0)))
+      return new Response(new Uint8Array([index]), { headers: {
+        'Content-Type': 'image/png', 'X-Dinkster-Frame-Index': String(index), 'X-Dinkster-Frame-Time': String(index / 24),
+      } })
+    },
+  })!
+  const element = root()
+  dispose = render(() => <TrimSpace source={{ ...source, video: true, src: '/source.mp4', duration: 2, count: 48, inspection }}
+    field={(part) => part === 'start_time' ? 0.25 : 1.25} choice={() => 'time'} fixed={() => false}
+    commit={() => { commits++ }} />, element)
+  expect(element.querySelector('[aria-label="Video position"]')).toBeNull()
+  const position = () => Number(element.querySelector('.dinkster-trim-ruler')!.getAttribute('aria-valuenow'))
+  await vi.waitFor(() => expect(position()).toBe(0.25))
+  for (const [handle, origin, target, expected] of [['end', 750, 900, 1.75], ['start', 125, 50, 0.0833333333]] as const) {
+    const before = reads
+    drag(element, `[data-handle="${handle}"]`, [origin, 10], [target, 10], () => {
+      expect(native.currentTime).toBeCloseTo(expected)
+      native.dispatchEvent(new Event('seeked'))
+      native.dispatchEvent(new Event('timeupdate'))
+      expect(position()).toBeCloseTo(expected)
+      expect(reads).toBe(before)
+    }, true)
+    await vi.waitFor(() => expect(position()).toBeCloseTo(handle === 'end' ? 35 / 24 : 0.25))
+    expect(commits).toBe(0)
+  }
+  // Ordinary playhead scrubbing still stays within the kept interval.
+  drag(element, '[data-handle="seek"]', [125, 10], [1000, 10], () => {
+    expect(native.currentTime).toBeCloseTo(35 / 24)
+    expect(position()).toBeCloseTo(35 / 24)
+  })
+  await vi.waitFor(() => expect(position()).toBeCloseTo(35 / 24))
+})
+
+it('keeps the released trim range until acceptance, including a cancelled following drag, then follows Undo', async () => {
+  const [values, setValues] = createSignal<Record<string, number>>({ start_time: 0, duration: 0 })
+  let accept!: () => void
+  const element = root()
+  const video = { ...source, duration: 9, count: 36, sourceFps: 4, media: { ...source.media, fps: 4 } }
+  dispose = render(() => <TrimSpace source={video} field={(part) => values()[part]}
+    choice={() => 'time'} fixed={() => false} commit={(written) => new Promise<void>((resolve) => {
+      accept = () => { setValues({ ...written }); resolve() }
+    })} />, element)
+  const start = () => Number(element.querySelector('[data-handle="start"]')!.getAttribute('aria-valuenow'))
+  drag(element, '[data-handle="start"]', [0, 10], [225, 10], () => {
+    expect(start()).toBe(2)
+  })
+  expect(values().start_time).toBe(0)
+  expect(start()).toBe(2)
+  drag(element, '[data-handle="start"]', [225, 10], [335, 10], () => expect(start()).toBe(3), true)
+  expect(start()).toBe(2)
+  accept()
+  await Promise.resolve()
+  expect(start()).toBe(2)
+  setValues({ start_time: 0, duration: 0 })
+  expect(start()).toBe(0)
+})
+
+it('shows the kept frame before the far cut resolves and ignores a superseded cut', async () => {
+  vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(function (this: HTMLMediaElement) {
+    if (this.getAttribute('src')) this.dispatchEvent(new Event('loadedmetadata'))
+  })
+  vi.spyOn(HTMLImageElement.prototype, 'decode').mockResolvedValue(undefined)
+  let release!: () => void, started = false
+  const held = new Promise<void>(resolve => { release = resolve })
+  const inspection = fileVideoInspection({ fps: 24, frames: 144, duration: 6 }, {
+    url: '/source/video', signal: new AbortController().signal, fetch: async (url) => {
+      const params = new URL(url, 'http://engine').searchParams
+      const frame = params.get('frame')!
+      const index = (frame.endsWith('s') ? Math.round(parseFloat(frame) * 24) : Number(frame)) + Number(params.get('offset'))
+      if (index === 49) { started = true; await held }
+      return new Response(new Uint8Array([index]), { headers: {
+        'Content-Type': 'image/png', 'X-Dinkster-Frame-Index': String(index), 'X-Dinkster-Frame-Time': String(index / 24),
+      } })
+    },
+  })!
+  const [range, setRange] = createSignal({ start: 0, end: 144 })
+  const transport = createRoot((stop) => {
+    dispose = stop
+    return createVideoTransport({ source: () => ({ src: '/source.mp4', sourceBox: source.media.box, fps: 24, sourceFps: 24, inspection }),
+      playback: () => undefined, range })
+  })
+  await vi.waitFor(() => expect(transport.confirmedFrame()).toBe(0))
+  setRange({ start: 17, end: 49 })
+  try {
+    await vi.waitFor(() => expect(started).toBe(true))
+    await vi.waitFor(() => expect(transport.confirmedFrame()).toBe(17))
+    const picture = transport.picture()
+    expect(picture).toBeDefined()
+    setRange({ start: 17, end: 41 })
+    expect(transport.picture()).toBe(picture)
+    await vi.waitFor(() => expect(transport.rangeFrameCount()).toBe(24))
+    expect(transport.picture()?.image).toBe(picture!.image)
+  } finally { release() }
+  setRange({ start: 23, end: 41 })
+  await vi.waitFor(() => expect(transport.confirmedFrame()).toBe(23))
+  expect(transport.rangeFrameCount()).toBe(18)
+})
+
+it('counts decoded kept frames at both trim edges instead of multiplying seconds by average fps', async () => {
+  const times = [0, 0.04, 0.19, 0.23, 0.51, 0.60, 0.94, 1.01, 1.30, 1.34, 1.80, 2]
+  vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(function (this: HTMLMediaElement) {
+    if (!this.getAttribute('src')) return
+    Object.defineProperties(this, {
+      duration: { configurable: true, value: 2.1 }, readyState: { configurable: true, value: 2 },
+    })
+    this.dispatchEvent(new Event('loadedmetadata'))
+  })
+  vi.spyOn(HTMLImageElement.prototype, 'decode').mockResolvedValue(undefined)
+  const inspection = fileVideoInspection({ fps: 12 / 2.1, frames: 12, duration: 2.1 }, {
+    url: '/source/video', fetch: async (url) => {
+      const params = new URL(url, 'http://engine').searchParams
+      const selector = params.get('frame')!
+      const base = selector.endsWith('s') ? times.filter((time) => time <= Number(selector.slice(0, -1))).length - 1 : Number(selector)
+      const index = Math.max(0, Math.min(times.length - 1, base + Number(params.get('offset') ?? 0)))
+      return new Response(new Uint8Array([index]), { headers: {
+        'Content-Type': 'image/png', 'X-Dinkster-Frame-Index': String(index), 'X-Dinkster-Frame-Time': String(times[index]),
+      } })
+    },
+  })!
+  const [video, setVideo] = createSignal<MediaPictureSource>({ ...source, video: true, src: '/source.mp4', duration: 2.1, count: 12, inspection,
+    sourceFps: 12 / 2.1, media: { ...source.media, fps: 12 / 2.1 } })
+  const [values, setValues] = createSignal<Record<string, number>>({ start_time: 0.19, duration: 0.90 })
+  const [unit, setUnit] = createSignal('time')
+  const element = root()
+  dispose = render(() => <TrimSpace source={video()} field={(part) => values()[part]}
+    choice={() => unit()} fixed={() => false} commit={() => {}} />, element)
+  await vi.waitFor(() => expect(element.textContent).toContain('keeps 0.19 s to 1.09 s, 6 frames'))
+  setValues({ start_time: 0.20, duration: 0.81 })
+  await vi.waitFor(() => expect(element.textContent).toContain('keeps 0.20 s to 1.01 s, 4 frames'))
+  setValues({ start_time: 0.19, duration: 0.82 })
+  await vi.waitFor(() => expect(element.textContent).toContain('keeps 0.19 s to 1.01 s, 5 frames'))
+  setValues({ start_time: 0.19, duration: 0 })
+  await vi.waitFor(() => expect(element.textContent).toContain('keeps 0.19 s to the end, 10 frames'))
+  setValues({ start_time: 0.65, duration: 0.18 })
+  await vi.waitFor(() => expect(element.textContent).toContain('Picture unavailable'))
+  setValues({ start_time: 0.19, duration: 0.90 })
+  await vi.waitFor(() => expect(element.textContent).toContain('keeps 0.19 s to 1.09 s, 6 frames'))
+  await vi.waitFor(() => expect(element.textContent).not.toContain('Picture unavailable'))
+  setValues({ start_time: 0.19, duration: 0 })
+  await vi.waitFor(() => expect(element.textContent).toContain('keeps 0.19 s to the end, 10 frames'))
+  setVideo({ ...video(), inspection: { ...inspection, canSelectFrame: false } })
+  expect(element.textContent).toContain('keeps 0.19 s to the end')
+  expect(element.textContent).not.toContain('Not known before a run')
+  expect(element.textContent).not.toContain('frames')
+  setValues({ start_time: 0.35, duration: 0.74 })
+  expect(element.textContent).toContain('keeps 0.35 s to 1.09 s')
+  expect(element.textContent).not.toContain('Not known before a run')
+  expect(element.textContent).not.toContain('frames')
+  setValues({ start_frame: 2, frame_count: 0 })
+  setUnit('frames')
+  expect(element.textContent).toContain('keeps 2 to the end, 10 frames')
+  setVideo({ ...video(), inspection: { ...inspection, canSelectFrame: false, frameCountKind: 'estimated' } })
+  expect(element.textContent).toContain('Not known before a run')
+  expect(element.textContent).not.toContain('frames')
+})
+
+it('fits pasted editor ranges to shorter media without writing until dragged', () => {
+  const crop = root(), trim = root()
+  let cropWritten: unknown, trimWritten: unknown
+  const cropValues = { x: 900, y: 450, width: 200, height: 100, multiple_of: 1 }
+  const trimValues = { start_time: 30, duration: 2 }
+  const stopCrop = render(() => <CropSpace source={source} field={(part) => cropValues[part as keyof typeof cropValues]}
+    choice={() => 'rectangle'} fixed={() => false} commit={(value) => { cropWritten = value }} />, crop)
+  const stopTrim = render(() => <TrimSpace source={source} field={(part) => trimValues[part as keyof typeof trimValues]}
+    choice={() => 'time'} fixed={() => false} commit={(value) => { trimWritten = value }} />, trim)
+  dispose = () => { stopCrop(); stopTrim() }
+  expect(cropWritten).toBeUndefined()
+  expect(trimWritten).toBeUndefined()
+  expect(crop.textContent).toContain('keeps 200 x 100')
+  expect(trim.querySelector('[data-handle="start"]')!.getAttribute('aria-valuenow')).toBe('4')
+  expect(trim.querySelector('[data-handle="end"]')!.getAttribute('aria-valuenow')).toBe('6')
+  drag(crop, '[data-edge="move"]', [800, 800], [700, 700])
+  expect(cropWritten).toEqual({ x: 520, y: 220, width: 200, height: 100 })
+  drag(trim, '[data-handle="move"]', [700, 10], [200, 10])
+  expect(trimWritten).toEqual({ start_time: 1, duration: 2 })
+  expect(cropValues.x).toBe(900)
+  expect(trimValues.start_time).toBe(30)
+  const partial = root()
+  let partialWritten: unknown
+  const partialValues = { x: 700, y: 350, width: 200, height: 100, multiple_of: 1 }
+  const stopPartial = render(() => <CropSpace source={source} field={(part) => partialValues[part as keyof typeof partialValues]}
+    choice={() => 'rectangle'} fixed={() => false} commit={(value) => { partialWritten = value }} />, partial)
+  expect(partialWritten).toBeUndefined()
+  drag(partial, '[data-edge="move"]', [800, 400], [700, 300])
+  expect(partialWritten).toEqual({ x: 520, y: 220, width: 200, height: 100 })
+  expect(partialValues).toEqual({ x: 700, y: 350, width: 200, height: 100, multiple_of: 1 })
+  stopPartial()
+  for (const kind of ['rectangle', 'ellipse', 'gradient']) {
+    const element = root()
+    let written: unknown
+    const values = { x: 900, y: 450, shape_width: 200, shape_height: 100, origin: 'top left', start_x: 900, start_y: 450, end_x: 1100, end_y: 550 }
+    const stop = render(() => <ShapeSpace source={source} color="green" field={(part) => values[part as keyof typeof values]}
+      choice={(id) => id === 'shape' ? kind : 'image'} fixed={() => false} commit={(value) => { written = value }} />, element)
+    expect(written).toBeUndefined()
+    drag(element, kind === 'gradient' ? 'circle:last-child' : '[data-edge="move"]',
+      kind === 'gradient' ? [1000, 500] : [800, 400], [700, 300])
+    expect(written).toEqual(kind === 'gradient'
+      ? { start_x: 600, start_y: 300, end_x: 560, end_y: 240 }
+      : { x: 520, y: 220, shape_width: 200, shape_height: 100 })
+    expect(values.x).toBe(900)
+    stop()
+  }
+  const region = root()
+  let regionWritten: unknown
+  const stopRegions = render(() => <CanvasRegions frame={{ width: 800, height: 400 }} boxes={[{ x: 900, y: 450, width: 200, height: 100 }]}
+    color="green" selected={0} label="Regions" empty="Empty" bringToFront="Front" sendToBack="Back" removeLabel="Remove" resetLabel="Reset"
+    onSelect={() => {}} onAdd={() => {}} onRemove={() => {}} onOrder={() => {}} onChange={(_index, box) => { regionWritten = box }} />, region)
+  const svg = region.querySelector('svg')!
+  svg.getBoundingClientRect = () => ({ left: 0, top: 0, width: 1000, height: 500 } as DOMRect)
+  expect(regionWritten).toBeUndefined()
+  drag(region, '[data-edge="move"]', [800, 400], [700, 300])
+  expect(regionWritten).toEqual({ x: 520, y: 220, width: 200, height: 100 })
+  stopRegions()
+})

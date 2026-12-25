@@ -98,6 +98,20 @@ describe('pollSupervisor', () => {
     expect(h.scheduled).toHaveLength(0)
   })
 
+  it('keeps a known supervisor through an HTTP outage while the WS stays connected', async () => {
+    const h = harness([
+      status('starting'),
+      { kind: 'unreachable', error: 'ECONNREFUSED' },
+      status('ready'),
+    ], { connected: () => true })
+    await flush()
+    await h.tick()
+    expect(h.set?.state).toBe('starting')
+    await h.tick()
+    expect(h.set?.state).toBe('ready')
+    expect(h.readyCalls).toBe(1)
+  })
+
   it('FR10 rejected probe is contained and the poll keeps running', async () => {
     const scheduled: { fn: () => void; ms: number }[] = []
     let probes = 0
@@ -140,17 +154,27 @@ describe('pollSupervisor', () => {
     const h = harness([
       status('ready', { progress: { done: 2, total: 5, phase: 'packs' } }),
       status('ready', { progress: { done: 4, total: 5 } }),
-      status('ready'),
+      status('ready', { engine: { pid: 41 } }),
+      status('ready', { engine: { pid: 41 } }),
+      status('ready', { engine: { pid: 42 } }),
     ])
     await flush()
     expect(h.set?.progress).toEqual({ done: 2, total: 5, phase: 'packs' })
-    expect(h.readyCalls).toBe(1)
+    expect(h.readyCalls).toBe(0)
     await h.tick()
     expect(h.set?.progress).toEqual({ done: 4, total: 5 })
-    expect(h.readyCalls).toBe(1) // still the same ready, not a new transition
+    expect(h.readyCalls).toBe(0)
     await h.tick()
     expect(h.set?.progress).toBeUndefined()
+    expect(h.readyCalls).toBe(1)
     expect(h.scheduled[0]?.ms).toBe(POLL_MS.ready)
+    const first = h.set
+    await h.tick()
+    expect(h.set).toBe(first)
+    expect(h.scheduled[0]?.ms).toBe(POLL_MS.ready)
+    await h.tick()
+    expect(h.set?.engine?.pid).toBe(42)
+    expect(h.readyCalls).toBe(1)
   })
 
   it('failed: slow cadence, and a later ready fires onReady again', async () => {
@@ -185,6 +209,29 @@ describe('pollSupervisor', () => {
     await h.tick()
     expect(h.set?.state).toBe('ready')
     expect(h.readyCalls).toBe(2)
+  })
+
+  it('ready libraryPause polls quickly and fires onReady once when the pause clears', async () => {
+    const h = harness([
+      status('ready'),
+      status('ready', { libraryPause: 'moving' }),
+      status('ready', { libraryPause: 'moving' }),
+      status('ready'),
+    ])
+    await flush()
+    expect(h.readyCalls).toBe(1)
+    expect(h.scheduled[0]?.ms).toBe(POLL_MS.ready)
+    await h.tick()
+    expect(h.set?.libraryPause).toBe('moving')
+    expect(h.readyCalls).toBe(1)
+    expect(h.scheduled[0]?.ms).toBe(POLL_MS.composing)
+    await h.tick()
+    expect(h.readyCalls).toBe(1)
+    expect(h.scheduled[0]?.ms).toBe(POLL_MS.composing)
+    await h.tick()
+    expect(h.set?.libraryPause).toBeUndefined()
+    expect(h.readyCalls).toBe(2)
+    expect(h.scheduled[0]?.ms).toBe(POLL_MS.ready)
   })
 
   it('cancel stops future steps, including one already scheduled', async () => {

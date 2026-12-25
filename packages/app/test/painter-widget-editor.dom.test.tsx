@@ -1,27 +1,32 @@
-import { asLinkId, asNodeId, asPortId, coreCommandRegistry, DocumentStore, importLitegraph, inputsOf, parseDinksterSchema, type CompileArtifact } from '@dinkster/core'
+import { asLinkId, asNodeId, asPortId, coreCommandRegistry, createSignal, DocumentStore, elaborateInterface, importLitegraph, parseDinksterSchema, type CompileArtifact, type NodeSchema } from '@dinkster/core'
 import { createWidgetRegistry } from '@dinkster/widgets'
 import { render } from 'solid-js/web'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { AppState, Tab } from '../src/app-state.js'
 import { WidgetEditor } from '../src/WidgetEditor.js'
 import { createWorkflowApp } from './fixtures/workflow-app.js'
-import type { ExecutionState } from '@dinkster/client'
+import type { ExecutionState, UploadLimits } from '@dinkster/client'
+import { assetAccess } from './fixtures/asset-access.js'
 
 afterEach(() => { document.body.replaceChildren(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
-it.each([
-  ...(['live', 'refused', 'closed', 'edited', 'disconnected', 'disposed'] as const)
-    .map((scenario) => ({ scenario, nodeType: 'Painter' })),
-  { scenario: 'live', nodeType: 'dinkster.image.painter' },
-])(
-  'keeps the connected IMAGE receipt through $nodeType decode and draw: $scenario', async ({ scenario, nodeType }) => {
-    const schema = parseDinksterSchema(nodeType, { replacements: [
-      { from: 'Painter', cases: [{ to: nodeType }] },
-    ], interface: [
-      { role: 'input', id: 'image', type: { kind: 'concrete', types: ['IMAGE'] } },
-      { role: 'input', id: 'mask', type: { kind: 'concrete', types: ['ASSET'] }, required: false,
-        widget: { type: 'ASSET', accept: ['image/png'], kind: 'media/image', allowUpload: true },
-        sourceFilename: { kind: 'media/image', category: 'input' } },
+// Painter's editor row as the engine declares it: it writes the mask row and reads the node's image.
+const painterRow = { kind: 'editor', id: 'painter', widget: { type: 'PAINTER', writes: { mask: 'mask' }, reads: { image: 'image' } } } as const
+const maskRow = { kind: 'input', id: 'mask', type: { kind: 'concrete', types: ['ASSET'] }, required: false,
+  widget: { type: 'ASSET', accept: ['image/png'], kind: 'media/image', allowUpload: true },
+  sourceFilename: { kind: 'media/image', category: 'input' } } as const
+// What the canvas hands the editor when the Painter row is opened.
+const painterEditor = (schema: NodeSchema) => {
+  const row = elaborateInterface(schema, { values: {} }).items.find((item) => item.kind === 'editor')!
+  return { spec: row.widget, target: { kind: 'input' as const, nodeId: 'n1', valueKey: 'mask', parts: row.parts } }
+}
+
+it.each(['live', 'refused', 'closed', 'edited', 'paint-edited', 'disconnected', 'disposed'] as const)(
+  'keeps the connected IMAGE receipt the Painter row reads through decode and draw: %s', async (scenario) => {
+    const nodeType = 'dinkster.image.painter'
+    const schema = parseDinksterSchema(nodeType, { body: [
+      { kind: 'input', id: 'image', type: { kind: 'concrete', types: ['IMAGE'] } },
+      maskRow, painterRow,
     ] }).schema!
     const imported = importLitegraph({ nodes: [{ id: 1, type: nodeType }], links: [] }, () => schema).document!
     const graph = imported.graphs.g0!
@@ -40,7 +45,7 @@ it.each([
       status: 'completed', artifact: art, nodes: {}, outputs: { source: {} },
     } as unknown as ExecutionState
     vi.spyOn(app, 'executionForTab').mockReturnValue(execution)
-    vi.spyOn(app, 'compileTabCached').mockReturnValue({ ok: true, artifact: art })
+    vi.spyOn(app.compilePreviews, 'compileTabCached').mockReturnValue({ ok: true, artifact: art })
     let renditions = 0
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
       if (!new URL(String(url), 'http://fixture').searchParams.has('rendition')) return Response.json(scenario === 'refused' ? { available: false } : {
@@ -58,18 +63,20 @@ it.each([
     vi.stubGlobal('createImageBitmap', decode)
     const root = document.createElement('div'); document.body.append(root)
     const dispose = render(() => <WidgetEditor app={app} ed={{ tab, graphId: 'g0',
-      target: { kind: 'input', nodeId: 'n1', valueKey: 'mask' }, label: 'Mask',
-      spec: inputsOf(schema)[1]!.widget, declaredType: inputsOf(schema)[1]!.type,
+      ...painterEditor(schema), label: 'Mask',
       multiline: false, rect: { x: 0, y: 0, width: 180, height: 24 }, initial: null,
     }} viewport={() => ({ x: 0, y: 0, scale: 1 })} onClose={() => {}} />, root)
     try {
       if (scenario === 'refused') {
-        await vi.waitFor(() => expect(root.querySelector('[role="alert"]')).not.toBeNull())
+        await vi.waitFor(() => expect([...root.querySelectorAll('[role="alert"]')].map((alert) => alert.textContent).join(' ')).toContain('Run the connected image source'))
         return
       }
       await vi.waitFor(() => expect(decode).toHaveBeenCalledOnce())
       if (scenario === 'closed') dispose()
       if (scenario === 'edited') tab.store.dispatch({ command: 'node.setTitle', params: { graphId: 'g0', nodeId: 'n1', title: 'Edited while decoding' } })
+      if (scenario === 'paint-edited') tab.store.dispatch({ command: 'node.setValue', params: { graphId: 'g0', nodeId: 'n1', inputId: 'mask',
+        value: { digest: `blake3:${'a'.repeat(64)}`, name: 'changed.png', size: 1, mediaType: 'image/png', virtualPath: '' },
+      } })
       if (scenario === 'disconnected') {
         vi.stubGlobal('WebSocket', class { close() {} })
         app.connection.connect(); app.connection.disconnect()
@@ -77,8 +84,8 @@ it.each([
       if (scenario === 'disposed') app.dispose()
       finish()
       await vi.waitFor(() => expect(bitmap.close).toHaveBeenCalledOnce())
-      expect(context.drawImage).toHaveBeenCalledTimes(scenario === 'live' ? 1 : 0)
-      if (scenario === 'live') {
+      expect(context.drawImage).toHaveBeenCalledTimes(scenario === 'live' || scenario === 'edited' ? 1 : 0)
+      if (scenario === 'live' || scenario === 'edited') {
         expect(context.drawImage).toHaveBeenCalledWith(bitmap, 0, 0)
         expect(root.querySelector('canvas')?.width).toBe(13)
       }
@@ -86,11 +93,9 @@ it.each([
   },
 )
 
-it.each(['apply', 'local', 'failure', 'cancel', 'retarget', 'closed'] as const)('keeps Painter edits undoable and authority-bound on %s', async (outcome) => {
-  const schema = parseDinksterSchema('Painter', { interface: [
-    { role: 'input', id: 'mask', type: { kind: 'concrete', types: ['ASSET'] }, required: false,
-      widget: { type: 'ASSET', accept: ['image/png'], kind: 'media/image', allowUpload: true },
-      sourceFilename: { kind: 'media/image', category: 'input' } },
+it.each(['apply', 'local', 'failure', 'cancel', 'uploads-off', 'retarget', 'principal', 'closed'] as const)('keeps Painter edits undoable and authority-bound on %s', async (outcome) => {
+  const schema = parseDinksterSchema('Painter', { body: [
+    maskRow, painterRow,
   ] }).schema!
   const metadata = { mediaType: 'image/png', name: 'old.png', size: 1, virtualPath: 'old.png' }
   const initial = outcome === 'local'
@@ -109,6 +114,9 @@ it.each(['apply', 'local', 'failure', 'cancel', 'retarget', 'closed'] as const)(
   const pending = new Promise<void>((resolve) => { finish = resolve })
   let requested = false
   const connection = {
+    ...assetAccess(),
+    principalGeneration: createSignal(0),
+    uploadLimits: createSignal<UploadLimits>(undefined),
     fetchMountSettings: async () => ({ mounts: [] }),
     fetchMountLocations: async () => ({ activeMounts: [] }),
     onMountsChanged: () => () => {},
@@ -126,20 +134,29 @@ it.each(['apply', 'local', 'failure', 'cancel', 'retarget', 'closed'] as const)(
   let backend = { protocol: 'dinkster', connection }
   const app = {
     widgetRegistry: registry, widgetRegistryForTab: () => registry,
+    backends: createSignal([backend]),
     backendForTab: () => backend,
-    dispatchTo: (_tab: Tab, command: Parameters<DocumentStore['dispatch']>[0]) => store.dispatch(command),
+    dispatchEditTo: (_tab: Tab, command: Parameters<DocumentStore['dispatch']>[0]) => store.dispatch(command),
   } as unknown as AppState
   const root = document.createElement('div'); document.body.append(root)
   let closed = false
   const dispose = render(() => <WidgetEditor app={app} ed={{
-    tab, graphId: 'g0', target: { kind: 'input', nodeId: 'n1', valueKey: 'mask' }, label: 'Mask',
-    spec: inputsOf(schema)[0]!.widget, declaredType: inputsOf(schema)[0]!.type,
+    tab, graphId: 'g0', ...painterEditor(schema), label: 'Mask',
     multiline: false, rect: { x: 0, y: 0, width: 180, height: 24 }, initial,
   }} viewport={() => ({ x: 0, y: 0, scale: 1 })} onClose={() => { closed = true }} />, root)
   const button = (name: string) => Array.from(document.querySelectorAll('button')).find((item) => item.textContent === name)!
   await vi.waitFor(() => expect(button('Apply').disabled).toBe(false))
   expect(document.querySelector('canvas')?.width).toBe(512)
-  if (outcome === 'cancel') {
+  if (outcome === 'uploads-off') {
+    // The open editor follows the live catalog: no Apply while the engine takes no uploads.
+    connection.uploadLimits.set(false)
+    await vi.waitFor(() => expect(button('Apply').disabled).toBe(true))
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain('This engine does not take uploads')
+    connection.uploadLimits.set(null)
+    await vi.waitFor(() => expect(button('Apply').disabled).toBe(false))
+    expect(document.querySelector('[role="alert"]')).toBeNull()
+  }
+  if (outcome === 'cancel' || outcome === 'uploads-off') {
     button('Cancel').click()
     expect(closed).toBe(true)
     expect(requested).toBe(false)
@@ -148,6 +165,7 @@ it.each(['apply', 'local', 'failure', 'cancel', 'retarget', 'closed'] as const)(
     await vi.waitFor(() => expect(requested).toBe(true))
     expect(store.doc.graphs.g0!.nodes.n1!.values.mask).toEqual(initial)
     if (outcome === 'retarget') backend = { ...backend, connection: { ...connection } }
+    if (outcome === 'principal') connection.principalGeneration.set(1)
     if (outcome === 'closed') dispose()
     finish()
     if (outcome === 'apply' || outcome === 'local') {
@@ -156,19 +174,17 @@ it.each(['apply', 'local', 'failure', 'cancel', 'retarget', 'closed'] as const)(
       expect(store.undo()).toBe(true)
       expect(store.doc.graphs.g0!.nodes.n1!.values.mask).toEqual(initial)
     } else if (outcome !== 'closed') {
-      await vi.waitFor(() => expect(document.querySelector('[role="alert"][data-tone="error"]')?.textContent).toContain(outcome === 'failure' ? 'upload refused' : 'backend changed'))
+      await vi.waitFor(() => expect(document.querySelector('[role="alert"]')?.textContent).toContain(outcome === 'failure' ? 'The painting is unavailable.' : 'machine changed'))
     } else await pending
   }
   if (outcome !== 'closed') dispose()
   expect(store.doc.graphs.g0!.nodes.n1!.values.mask).toEqual(initial)
 })
 
-it.each(['live', 'closed-decode', 'edited', 'disconnected'] as const)(
+it.each(['live', 'closed-decode', 'edited', 'alias', 'disconnected', 'connection-loss', 'denied', 'held-denied'] as const)(
   'loads a saved Painter mask and discards stale bitmap decodes: %s', async (scenario) => {
-    const schema = parseDinksterSchema('Painter', { interface: [
-      { role: 'input', id: 'mask', type: { kind: 'concrete', types: ['ASSET'] }, required: false,
-        widget: { type: 'ASSET', accept: ['image/png'], kind: 'media/image', allowUpload: true },
-        sourceFilename: { kind: 'media/image', category: 'input' } },
+    const schema = parseDinksterSchema('Painter', { body: [
+      maskRow, painterRow,
     ] }).schema!
     const initial = { digest: `blake3:${'a'.repeat(64)}`, mediaType: 'image/png', name: 'mask.png', size: 7, virtualPath: '' }
     const doc = importLitegraph({ nodes: [{ id: 1, type: 'Painter', widgets_values: [initial] }], links: [] }, () => schema).document!
@@ -182,10 +198,11 @@ it.each(['live', 'closed-decode', 'edited', 'disconnected'] as const)(
     const decode = vi.fn(() => new Promise<typeof bitmap>((resolve) => { finish = () => resolve(bitmap) }))
     vi.stubGlobal('createImageBitmap', decode)
     const fetch = vi.spyOn(app.backendForTab(tab).connection, 'fetchAssetBytes').mockResolvedValue(new Uint8Array([1]).buffer)
+    vi.spyOn(app.backendForTab(tab).connection, 'fetchMountSettings').mockResolvedValue({ mounts: [], mountChangesAllowed: false })
+    vi.spyOn(app.backendForTab(tab).connection, 'fetchMountLocations').mockResolvedValue({ mounts: [], activeMounts: [] })
     const root = document.createElement('div'); document.body.append(root)
     const dispose = render(() => <WidgetEditor app={app} ed={{
-      tab, graphId: 'g0', target: { kind: 'input', nodeId: 'n1', valueKey: 'mask' }, label: 'Mask',
-      spec: inputsOf(schema)[0]!.widget, declaredType: inputsOf(schema)[0]!.type,
+      tab, graphId: 'g0', ...painterEditor(schema), label: 'Mask',
       multiline: false, rect: { x: 0, y: 0, width: 180, height: 24 }, initial,
     }} viewport={() => ({ x: 0, y: 0, scale: 1 })} onClose={() => {}} />, root)
     try {
@@ -195,17 +212,39 @@ it.each(['live', 'closed-decode', 'edited', 'disconnected'] as const)(
       if (scenario === 'edited') expect((await app.dispatchTo(tab, { command: 'node.setValue', params: {
         graphId: 'g0', nodeId: 'n1', inputId: 'mask', value: { ...initial, digest: `blake3:${'b'.repeat(64)}` },
       } })).ok).toBe(true)
+      if (scenario === 'alias') expect((await app.dispatchTo(tab, { command: 'node.setValue', params: {
+        graphId: 'g0', nodeId: 'n1', inputId: 'mask', value: { ...initial, name: 'renamed.png', virtualPath: 'other/renamed.png' },
+      } })).ok).toBe(true)
       if (scenario === 'disconnected') {
         vi.stubGlobal('WebSocket', class { close() {} })
         app.connection.connect(); app.connection.disconnect()
       }
+      if (scenario === 'connection-loss') {
+        vi.stubGlobal('WebSocket', class {
+          onclose?: (event: { code: number }) => void
+          close() { this.onclose?.({ code: 1006 }) }
+        })
+        app.connection.connect(); app.connection.simulateConnectionLoss()
+      }
+      const deny = async () => {
+        vi.spyOn(app.connection.api.assets, 'access').mockResolvedValue(new Set())
+        app.connection.assetAuthority.refresh()
+        await vi.waitFor(() => expect(document.querySelector('[role="alert"]')?.textContent).toContain('machine changed'))
+      }
+      if (scenario === 'denied') await deny()
       finish()
       await vi.waitFor(() => expect(bitmap.close).toHaveBeenCalledOnce())
-      const visible = scenario === 'live' || scenario === 'disconnected'
+      const visible = scenario === 'live' || scenario === 'alias' || scenario === 'connection-loss' || scenario === 'held-denied'
       expect(context.drawImage).toHaveBeenCalledTimes(visible ? 1 : 0)
       if (visible) {
         expect(context.drawImage).toHaveBeenCalledWith(bitmap, 0, 0, 512, 512)
-        expect(Array.from(root.querySelectorAll('button')).find((button) => button.textContent === 'Apply')?.disabled).toBe(false)
+        await vi.waitFor(() => expect(Array.from(root.querySelectorAll('button')).find((button) => button.textContent === 'Apply')?.disabled).toBe(false))
+      }
+      if (scenario === 'held-denied') {
+        const cleared = context.clearRect.mock.calls.length
+        await deny()
+        expect(context.clearRect.mock.calls.length).toBeGreaterThan(cleared)
+        expect(fetch).toHaveBeenCalledOnce()
       }
     } finally { finish?.(); dispose(); app.dispose() }
   },

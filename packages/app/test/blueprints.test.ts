@@ -1,8 +1,6 @@
 /**
  * BlueprintBodyCache unit tests: fetch-once-per-digest with shared
- * in-flight promises, validate-once via loadDocument, and the
- * definitive-vs-transient failure split (non-OK / bad JSON / invalid
- * document negative-cached per digest; transport rejection retryable).
+ * in-flight promises, validate-once via loadDocument, and retry after failure.
  *
  * insertBlueprintIntoTab unit tests: invocation-time
  * ownership held across the body fetch - stale owners refuse without
@@ -10,24 +8,25 @@
  * against the captured graph.
  */
 import { describe, expect, it, vi } from 'vitest'
+import { createHash } from 'node:crypto'
 import { DinksterConnection } from '@dinkster/client'
-import { asConnectionId } from '@dinkster/core'
+import { asConnectionId, asNodeId, asPortId, boundaryOf } from '@dinkster/core'
+import { blueprintSignature, packSource, placeBlueprint, savedSource, workflowEntries, workflowPlacement } from '../src/blueprint-search.js'
 import {
   coreCommandRegistry,
+  createLocalSession,
   DocumentStore,
   loadDocument,
   type CommandInvocation,
-  type NodeSchema,
   type WorkflowDocument,
 } from '@dinkster/core'
 import {
   BlueprintBodyCache,
   blueprintFailureDiagnostic,
   insertBlueprintIntoTab,
+  listSavedBlueprints,
   type BlueprintInsertOutcome,
 } from '../src/blueprints.js'
-
-const DIGEST = 'sha256:' + 'a'.repeat(64)
 
 const validBody = {
   format: 'dinkster-workflow',
@@ -43,47 +42,79 @@ const validBody = {
       nets: {},
       reroutes: {},
       nextOrdinal: 1,
-      boundary: { inputs: [], outputs: [] },
+      boundary: boundaryOf([], []),
     },
   },
   view: { graphs: { g0: { nodes: { n0: { position: { x: 0, y: 0 } } } } } },
 }
 
+const DIGEST = 'sha256:' + createHash('sha256').update(JSON.stringify(validBody)).digest('hex')
 const jsonResponse = (body: unknown): Response =>
   ({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)) }) as unknown as Response
 const textResponse = (text: string): Response =>
   ({ ok: true, status: 200, text: () => Promise.resolve(text) }) as unknown as Response
 const notFound = (): Response => ({ ok: false, status: 404 }) as unknown as Response
 
+describe('saved blueprint search', () => {
+  it('finds older saved blueprints beyond the first project-bound library page', async () => {
+    const records = ['recent', 'older'].map((id, index) => ({
+      id, scope: 'local', name: `${id} tools`, digest: DIGEST,
+      mediaType: 'application/x-dinkster-workflow+json', labels: ['blueprint'],
+      created: 1, modified: 10 - index, revision: 1,
+    }))
+    const connection = new DinksterConnection({
+      id: asConnectionId('saved-blueprints'), baseUrl: 'http://library', clientId: 'test',
+      fetchFn: async (input) => {
+        const url = new URL(String(input))
+        if (url.pathname === '/api/library' && url.searchParams.get('project') === 'studio' &&
+          url.searchParams.get('scope') === 'local' && url.searchParams.get('label') === 'blueprint') {
+          return Response.json(url.searchParams.get('cursor') === 'older-page'
+            ? { records: [records[1]] }
+            : { records: [records[0]], cursor: 'older-page' })
+        }
+        if (url.pathname.startsWith('/api/assets/')) return jsonResponse(validBody)
+        return notFound()
+      },
+    })
+    const saved = await listSavedBlueprints(connection, new BlueprintBodyCache(), 'local', 'blueprint', 'studio')
+    expect(saved.map(({ record }) => record.name)).toEqual(['recent tools', 'older tools'])
+    expect(saved[1]?.document?.graphs['g0']?.nodes['n0']?.type).toBe('EmptyImage')
+  })
+})
+
 describe('BlueprintBodyCache', () => {
 
-  it('404, unparseable JSON, and invalid documents are definitive per digest', async () => {
-    for (const [response, digest] of [
-      [notFound(), 'sha256:' + 'b'.repeat(64)],
-      [textResponse('not json'), 'sha256:' + 'c'.repeat(64)],
-      [jsonResponse({ format: 'dinkster-workflow', formatVersion: 1 }), 'sha256:' + 'd'.repeat(64)],
-    ] as const) {
-      const fetchFn = vi.fn(() => Promise.resolve(response))
-      const cache = new BlueprintBodyCache()
-      const connection = new DinksterConnection({ id: asConnectionId('blueprints'), baseUrl: 'http://b', clientId: 'test', fetchFn })
-      expect(await cache.load(connection, 'p', 'bp', digest)).toBeUndefined()
-      // Negative-cached: the second load never refetches.
-      expect(await cache.load(connection, 'p', 'bp', digest)).toBeUndefined()
-      expect(fetchFn).toHaveBeenCalledTimes(1)
-    }
+  it('loads the exact blueprint bytes named by a persisted card and refuses changed bytes at the same URL', async () => {
+    const text = JSON.stringify(validBody, null, 2)
+    const digest = `sha256:${createHash('sha256').update(text).digest('hex')}`
+    const fetchFn = vi.fn(async () => textResponse(text))
+    const connection = new DinksterConnection({ id: asConnectionId('card-blueprints'), baseUrl: 'http://b', clientId: 'test', fetchFn })
+    expect((await connection.fetchBlueprintBody('pack', 'bp', digest))?.graphs.g0?.nodes.n0?.type).toBe('EmptyImage')
+    fetchFn.mockImplementation(async () => textResponse(text.replace('EmptyImage', 'OtherImage')))
+    expect(await connection.fetchBlueprintBody('pack', 'bp', digest)).toBeUndefined()
+    fetchFn.mockImplementation(async () => textResponse(text))
+    expect(await connection.fetchBlueprintBody('pack', 'bp', `blake3:${digest.slice(7)}`)).toBeUndefined()
   })
 
-  it('a transport failure leaves no record, so the next load retries', async () => {
+  it('shares a failed request, reports its cause and retries until verified bytes arrive', async () => {
     const fetchFn = vi
       .fn<() => Promise<Response>>()
       .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce(notFound())
+      .mockResolvedValueOnce(textResponse(JSON.stringify(validBody) + '\n'))
       .mockResolvedValueOnce(jsonResponse(validBody))
     const cache = new BlueprintBodyCache()
     const connection = new DinksterConnection({ id: asConnectionId('blueprints'), baseUrl: 'http://b', clientId: 'test', fetchFn })
-
-    expect(await cache.load(connection, 'p', 'bp', DIGEST)).toBeUndefined()
-    expect(await cache.load(connection, 'p', 'bp', DIGEST)).toBeDefined()
-    expect(fetchFn).toHaveBeenCalledTimes(2)
+    const report = vi.fn()
+    const load = () => cache.load(connection, 'p', 'bp', DIGEST, report)
+    for (const cause of ['transport', 404, 'digest']) {
+      expect(await Promise.all([load(), load()])).toEqual([undefined, undefined])
+      expect(report.mock.calls).toEqual([[cause], [cause]])
+      report.mockClear()
+    }
+    expect(await load()).toBeDefined()
+    expect(await load()).toBeDefined()
+    expect(fetchFn).toHaveBeenCalledTimes(4)
   })
 
 })
@@ -116,6 +147,65 @@ const targetJson = {
 }
 const target = loadDocument(targetJson).document!
 
+it('groups only verified revisions across reload, preserving nested sharing and independent edits', () => {
+  const child = validBody.graphs.g0
+  const body = loadDocument({ ...validBody, graphs: {
+    g0: { ...child, nodes: { a: { id: 'a', type: '#inner', values: {} }, b: { id: 'b', type: '#inner', values: {} } } },
+    inner: { ...child, id: 'inner', name: 'Inner' },
+  }, view: { graphs: {} } }).document!
+  const descriptor = { id: 'example', name: 'Blueprint', digest: DIGEST }
+  const placed = placeBlueprint(target, body, packSource('tools', descriptor))
+  if (!placed.ok) throw Error('placement failed')
+  const doc = loadDocument(JSON.parse(JSON.stringify({ ...target, graphs: { ...placed.graphs,
+    g0: { ...target.graphs.g0, nodes: { outer: { id: 'outer', type: '#g1', values: { amount: 42 } } } },
+  }, view: { graphs: { g1: { nodes: { a: { position: { x: 111, y: 222 } } } } } } }))).document!
+  const entries = (current: WorkflowDocument, digest = DIGEST, available = true) => workflowEntries(current, {
+    connection: asConnectionId('engine'), hash: 'catalog', schemas: new Map(), diagnostics: [], resolve: () => undefined,
+    packs: new Map([['tools', { displayName: 'Tools', blueprints: [{ ...descriptor, digest }] }]]),
+  }, [], 'project', 'g0', undefined, () => available ? blueprintSignature(body, body.root) : undefined)
+  expect(entries(doc)).toEqual([])
+  for (const unknown of [entries(doc, 'upgrade'), entries(doc, DIGEST, false)]) {
+    expect(unknown.map(row => row.category)).toEqual(['Workflow', 'Workflow'])
+  }
+  const inner = doc.graphs.g2!
+  const withCounts = { ...doc, occurrenceListCounts: { 'outer.a.n0': {
+    owner: { instancePath: [asNodeId('outer'), asNodeId('a')], node: asNodeId('n0') },
+    graphId: inner.id, counts: { count: 3 },
+  } } }
+  expect(entries(withCounts).find(row => row.type === '#g1')).toMatchObject({
+    category: 'Workflow', placementLabel: 'Base definition',
+  })
+  for (const change of [{ values: { gain: 2 } }, { type: 'Other' }]) {
+    const edited = { ...doc, graphs: { ...doc.graphs, g2: { ...inner, nodes: { n0: { ...inner.nodes.n0!, ...change } } } } }
+    const row = entries(edited).find(item => item.type === '#g1')!
+    expect(row.category).toBe('Modified copy')
+    expect(row.placementLabel).toBeUndefined()
+    const copy = workflowPlacement(edited, row)!
+    expect(copy.type).toBe('#g3')
+    expect(copy.imports[0]!.params).toMatchObject({ graphs: {
+      g3: { nodes: { a: { type: '#g4' }, b: { type: '#g4' } } }, g4: { nodes: { n0: change } },
+    } })
+  }
+  const boundary = boundaryOf([], [{ id: 'out', binds: { kind: 'port', node: asNodeId('a'), port: asPortId('image') } }])
+  const altered = { ...withCounts, graphs: { ...doc.graphs, g1: { ...doc.graphs.g1!, boundary } } }
+  expect(entries(altered).find(row => row.type === '#g1')).toMatchObject({
+    category: 'Modified copy', placementLabel: 'Base definition',
+  })
+})
+
+it('never groups a saved copy with a different project or record of the same name and digest', () => {
+  const record = { id: 'one', project: 'local', name: 'Blueprint', digest: 'blake3:abc', scope: 'local',
+    labels: ['blueprint'], mediaType: 'application/json', created: 0, modified: 0, revision: 1 }
+  const placed = placeBlueprint(target, blueprint, savedSource(record.project, record.id, record.digest))
+  if (!placed.ok) throw Error('placement failed')
+  const doc = { ...target, graphs: { ...target.graphs, ...placed.graphs } }
+  const search = (id: string, project: string) => workflowEntries(doc, undefined,
+    [{ record: { ...record, id, project }, document: blueprint }], project, 'g0', undefined, () => undefined)
+  expect(search('one', 'local')).toHaveLength(0)
+  expect(search('two', 'local')).toHaveLength(1)
+  expect(search('one', 'another')).toHaveLength(1)
+})
+
 type InsertDeps = Parameters<typeof insertBlueprintIntoTab>[0]
 
 const makeDeps = (over: Partial<InsertDeps> = {}) => {
@@ -147,6 +237,31 @@ const invocationsOf = (inv: CommandInvocation): readonly CommandInvocation[] =>
   (inv.params as unknown as { invocations: readonly CommandInvocation[] }).invocations
 
 describe('insertBlueprintIntoTab', () => {
+  it('fills only promoted settings on a new pack instance in the link-drop batch', async () => {
+    const body = loadDocument({ ...validBody, graphs: { g0: { ...validBody.graphs.g0, boundary: { body: [
+      { kind: 'input', id: 'model', binds: { kind: 'port', node: 'n0', port: 'model' } },
+      { kind: 'input', id: 'steps', promoted: true, binds: { kind: 'port', node: 'n0', port: 'steps' } },
+    ] } } } }).document!
+    const resolve = (type: string) => type === 'Sampler' ? {
+      type, displayName: type, category: 'test', source: 'v3' as const, pack: 'sample', isOutputNode: false, body: [],
+      modelProfiles: [{ family: 'A', input: 'model', defaults: { steps: 28, cfg: 4 }, sourceTypes: ['Loader'], filenames: [] }],
+    } : undefined
+    const store = createLocalSession(target, coreCommandRegistry(), { schemaResolverFor: () => resolve })
+    const graphId = 'g0'
+    const source = store.predictedNodeId(graphId)!
+    store.dispatch({ command: 'node.add', params: { graphId, type: 'Loader', position: { x: 0, y: 0 } } })
+    const id = store.predictedNodeId(graphId)!
+    const { deps } = makeDeps({
+      packBlueprint: { packId: 'sample', descriptor: { id: 'sample', name: 'Sample', digest: DIGEST, replaces: 'Sampler' } },
+      loadBody: async () => body, doc: () => store.doc, predictedNodeId: () => id, resolveType: () => resolve,
+      connect: node => [{ command: 'link.connect', params: { graphId, from: { node: source, port: 'out' }, to: { node, port: 'model' } } }],
+      dispatch: invocation => store.dispatch(invocation).ok,
+    })
+    expect(await insertBlueprintIntoTab(deps)).toBe('inserted')
+    expect(store.doc.graphs.g0!.nodes[id]!.type).toMatch(/^#/)
+    expect(store.doc.graphs.g0!.nodes[id]!.values).toEqual({ steps: 28 })
+  })
+
   it('commits ONE batch against the captured graph and reports the allocated node id', async () => {
     const { deps, dispatched, inserted } = makeDeps()
     expect(await insertBlueprintIntoTab(deps)).toBe<BlueprintInsertOutcome>('inserted')
@@ -237,60 +352,6 @@ describe('insertBlueprintIntoTab', () => {
     settle(accepted)
     expect(await pending).toBe(accepted ? 'inserted' : 'rejected')
     expect(inserted).toEqual(accepted ? ['n5'] : [])
-  })
-
-  it('widget defaults derive through the SUPPLIED resolver (owner registry, promoted boundary widget)', async () => {
-    // Blueprint whose root boundary promotes n0's 'seed' widget; only the
-    // resolver handed in (the owner tab's) can answer 'KSampler', so a
-    // non-empty defaults map proves defaults derive through it - never
-    // through ambient/active-tab state.
-    const promotedBody = loadDocument({
-      format: 'dinkster-workflow',
-      formatVersion: 1,
-      lineage: 'lin-bp2',
-      root: 'g0',
-      graphs: {
-        g0: {
-          id: 'g0',
-          name: 'BP',
-          nodes: { n0: { id: 'n0', type: 'KSampler', values: {} } },
-          links: {},
-          nets: {},
-          reroutes: {},
-          nextOrdinal: 1,
-          boundary: {
-            inputs: [{ id: 'seed', binds: { kind: 'port', node: 'n0', port: 'seed' }, promoted: true }],
-            outputs: [],
-          },
-        },
-      },
-      view: { graphs: { g0: { nodes: { n0: { position: { x: 0, y: 0 } } } } } },
-    }).document!
-    const ksampler: NodeSchema = {
-      type: 'KSampler',
-      displayName: 'KSampler',
-      category: 'sampling',
-      source: 'v3',
-      isOutputNode: false,
-      items: [
-        {
-          kind: 'input',
-          id: 'seed',
-          type: { kind: 'concrete', name: 'INT' },
-          optional: false,
-          widget: { widgetType: 'INT', options: {}, default: 7 },
-        },
-        { kind: 'output', id: 'out0', type: { kind: 'concrete', name: 'LATENT' } },
-      ],
-    }
-    const ownerResolve = (type: string) => (type === 'KSampler' ? ksampler : undefined)
-    const { deps, dispatched } = makeDeps({
-      loadBody: () => Promise.resolve(promotedBody),
-      resolveType: () => ownerResolve,
-    })
-    expect(await insertBlueprintIntoTab(deps)).toBe<BlueprintInsertOutcome>('inserted')
-    const add = invocationsOf(dispatched[0]!)[1]!.params as { values: Record<string, unknown> }
-    expect(add.values).toEqual({ seed: 7 })
   })
 
   it('link-drop connect uses the session prediction after subgraph.import without consuming a target node id', async () => {

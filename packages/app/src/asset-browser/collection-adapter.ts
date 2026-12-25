@@ -9,17 +9,24 @@
  * predicate, the commit handler, the detail rail) narrows it back.
  */
 
-import type { CollectionEntry, CollectionSource } from '@dinkster/core'
+import { formatByteSize, t, type CollectionEntry, type CollectionSource } from '@dinkster/core'
 import type { AssetBrowserItem, AssetSourceAdapter } from './types.js'
-import { committableAssetRef, formatSize, isBrowserPreviewable, isCompatible } from './helpers.js'
-import { isModel3dMime } from '../model3d-mime.js'
-import { activeProjectId } from '../projects.js'
+import { committableAssetRef, isCompatible } from './helpers.js'
 
 const EXTENSION_KINDS: Readonly<Record<string, string>> = {
   png: 'image', jpg: 'image', jpeg: 'image', webp: 'image', gif: 'image', bmp: 'image',
   mp4: 'video', webm: 'video', mov: 'video', avi: 'video',
   wav: 'audio', mp3: 'audio', flac: 'audio', ogg: 'audio',
   safetensors: 'model', ckpt: 'model', pt: 'model', gguf: 'model',
+}
+
+const KIND_LABEL_KEYS: Readonly<Record<string, string>> = {
+  image: 'assets.filter.kind.image', video: 'assets.filter.kind.video',
+  audio: 'assets.filter.kind.audio', model: 'assets.filter.kind.model',
+}
+
+export function assetKindLabel(kind: string): string {
+  return Object.hasOwn(KIND_LABEL_KEYS, kind) ? t(KIND_LABEL_KEYS[kind]!) : kind
 }
 
 /** Best-effort display kind for mount entries whose backend omitted one. */
@@ -31,14 +38,13 @@ export function assetKindOf(item: Pick<AssetBrowserItem, 'kind' | 'name'>): stri
 }
 
 /** One asset row (or folder row) in the common display vocabulary. */
-export function assetEntryOf(item: AssetBrowserItem, assetUrl?: (digest: string) => string): CollectionEntry {
-  const project = activeProjectId()
+export function assetEntryOf(item: AssetBrowserItem): CollectionEntry {
   if (item.folder === true) {
     return {
       id: item.id,
       title: item.name,
-      badges: ['folder', ...(item.childCount !== undefined ? [`${item.childCount} items`] : [])],
-      folder: { path: item.virtualPath ?? '' },
+      badges: [t('assets.badge.folder'), ...(item.childCount !== undefined ? [t('assets.badge.items', { count: item.childCount })] : [])],
+      folder: { path: item.virtualPath ?? '', ...(item.childCount !== undefined ? { count: item.childCount } : {}) },
     }
   }
   // Rows stay compact on purpose: name plus size. Kind, source, mount
@@ -46,39 +52,8 @@ export function assetEntryOf(item: AssetBrowserItem, assetUrl?: (digest: string)
   return {
     id: item.id,
     title: item.name,
-    badges: [...(item.size !== undefined ? [formatSize(item.size)] : []), ...(item.availability === 'missing' ? ['missing'] : [])],
+    badges: [...(item.size !== undefined ? [formatByteSize(item.size)] : []), ...(item.availability === 'missing' ? [t('assets.badge.missing')] : [])],
     ...(item.details !== undefined ? { details: item.details } : {}),
-    // Conservative preview policy: digest bytes render as a thumbnail only
-    // for browser-previewable media entries; everything else stays
-    // text-first (initials), never a broken-image box. GLB and splat PLY
-    // entries have no direct pixels, so they get a lazy poster render
-    // instead of a URL.
-    ...(assetUrl !== undefined && item.digest !== undefined && isBrowserPreviewable(item)
-      ? { thumbRender: async (signal?: AbortSignal) => {
-          const response = await fetch(assetUrl(item.digest!), signal === undefined ? undefined : { signal })
-          if (!response.ok) throw new Error(`Asset preview request failed (${response.status})`)
-          const blob = new Blob([await response.arrayBuffer()], { type: item.mediaType! })
-          if (signal?.aborted || activeProjectId() !== project) throw new Error('Asset preview changed during load')
-          const url = URL.createObjectURL(blob)
-          signal?.addEventListener('abort', () => URL.revokeObjectURL(url), { once: true })
-          return url
-        } }
-      : assetUrl !== undefined && item.digest !== undefined && (item.availability === undefined || item.availability === 'available') && isModel3dMime(item.mediaType)
-        ? {
-            thumbRender: async (signal?: AbortSignal) => {
-              signal?.throwIfAborted()
-              const viewer = await import('../model3d-viewer.js')
-              signal?.throwIfAborted()
-              const response = await fetch(assetUrl(item.digest!), signal === undefined ? undefined : { signal })
-              if (!response.ok) throw new Error(`Asset preview request failed (${response.status})`)
-              const url = URL.createObjectURL(new Blob([await response.arrayBuffer()], { type: item.mediaType! }))
-              try {
-                if (signal?.aborted || activeProjectId() !== project) throw new Error('Asset preview changed during load')
-                return await viewer.renderModel3dPosterUrl(url, item.mediaType!)
-              } finally { URL.revokeObjectURL(url) }
-            },
-          }
-        : {}),
     ref: item,
   }
 }
@@ -121,19 +96,24 @@ export function assetEntryPickable(accept: readonly string[], kind?: string): (e
  */
 export function assetCollectionSource(
   adapter: AssetSourceAdapter,
-  opts: { readonly assetUrl?: (digest: string) => string; readonly fixedKind?: string } = {},
+  opts: { readonly fixedKind?: string; readonly accept?: readonly string[] } = {},
 ): CollectionSource {
   const seenKinds = new Set<string>()
   return {
     id: adapter.id,
     label: adapter.label,
+    ...(adapter.readIdentity === undefined ? {} : { readIdentity: () => {
+      const identity = adapter.readIdentity!()
+      return { owner: identity.owner, key: JSON.stringify([identity.key, opts.fixedKind, opts.accept]) }
+    } }),
+    ...(adapter.readRevision === undefined ? {} : { readRevision: adapter.readRevision }),
     ...(adapter.capabilities.folders ? { folders: true } : {}),
     ...(adapter.capabilities.kindFilter && opts.fixedKind === undefined
       ? {
           filters: [{
             id: 'kind',
-            label: 'Kinds',
-            options: () => [...seenKinds].sort().map((value) => ({ value, label: value })),
+            label: t('assets.kinds'),
+            options: () => [...seenKinds].sort().map((value) => ({ value, label: assetKindLabel(value) })),
           }],
         }
       : {}),
@@ -150,7 +130,10 @@ export function assetCollectionSource(
           query: req.query,
           limit: req.limit,
           ...(kind !== undefined && kind !== '' ? { kind } : {}),
+          ...(opts.accept ? { accept: opts.accept } : {}),
           ...(folder !== '' ? { folder } : {}),
+          ...(req.recursive !== undefined ? { recursive: req.recursive } : {}),
+          ...(req.sort !== undefined ? { sort: req.sort } : {}),
           ...(req.cursor !== undefined ? { cursor: req.cursor } : {}),
           ...(req.signal !== undefined ? { signal: req.signal } : {}),
         }),
@@ -162,8 +145,8 @@ export function assetCollectionSource(
       }
       return {
         items: [
-          ...(page.folders ?? nav.folders).map((f) => assetEntryOf(f, opts.assetUrl)),
-          ...page.items.map((i) => assetEntryOf(i, opts.assetUrl)),
+          ...(page.folders ?? nav.folders).map((f) => assetEntryOf(f)),
+          ...page.items.map((i) => assetEntryOf(i)),
         ],
         ...(page.cursor !== undefined ? { cursor: page.cursor } : {}),
         ...(page.total !== undefined ? { total: page.total } : {}),

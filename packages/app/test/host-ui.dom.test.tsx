@@ -33,6 +33,12 @@ describe('host UI renderer', () => {
     const button = () => root.querySelector('button')!
     expect(button().textContent).toBe('Capture frame')
     expect(button().classList.contains('product-button')).toBe(true)
+    expect(button().querySelector('svg')).toBeNull()
+    setOptions({ display_name: 'Capture frame', command: 'fixture.capture', icon: 'download' })
+    expect(button().querySelector('svg')?.getAttribute('aria-hidden')).toBe('true')
+    expect(button().querySelector('svg path')?.getAttribute('d')).toContain('M12 15V3')
+    setOptions({ display_name: 'Capture frame', command: 'fixture.capture', icon: 'not-a-known-icon' })
+    expect(button().querySelector('svg')).toBeNull()
     button().click()
     expect(run).toHaveBeenCalledWith({ value: null, target })
     setOptions({ display_name: 'Capture frame', command: 'fixture.capture', disabled: true })
@@ -100,7 +106,8 @@ describe('host UI renderer', () => {
       replaceProblems={(snapshotOwner, diagnostics) => snapshots.set(snapshotOwner, diagnostics)}
     />)
     expect(root.querySelector('[role=alert]')).not.toBeNull()
-    expect(snapshots.get(owner)).toEqual([expect.objectContaining({ code: 'host-ui.provider-failed', message: expect.stringContaining('injected') })])
+    expect(snapshots.get(owner)).toEqual([expect.objectContaining({ code: 'host-ui.provider-failed',
+      message: 'The host UI provider failed.', data: expect.objectContaining({ detail: 'injected' }) })])
     setMode('malformed')
     await Promise.resolve()
     expect(root.querySelector('[role=alert]')).not.toBeNull()
@@ -142,7 +149,7 @@ describe('host UI renderer', () => {
       replaceProblems={(_owner, diagnostics) => snapshots.push(diagnostics)}
     />)
     expect(root.querySelector('[role=alert]')).not.toBeNull()
-    expect(snapshots[0]?.[0]?.message).toContain('unknown provider error')
+    expect(snapshots[0]?.[0]?.data?.['detail']).toBe('unknown provider error')
   })
 
 })

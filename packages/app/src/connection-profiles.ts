@@ -10,6 +10,7 @@
  * matching the backend list they feed.
  */
 
+import { uuidv4 } from '@dinkster/core'
 import { canonicalBackendUrl } from './app-state.js'
 import { scopedSharedName, scopedStorageKey } from './projects.js'
 
@@ -103,7 +104,7 @@ export function createConnectionProfile(
   if (!validProfileUrl(canonical)) return undefined
   const trimmed = name.trim()
   const profile: ConnectionProfile = {
-    id: `cp-${(globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.floor(Math.random() * 1e9)}`).replaceAll(/[^a-z0-9-]/gi, '').toLowerCase()}`,
+    id: `cp-${uuidv4()}`,
     name: trimmed.length > 0 ? trimmed : canonical,
     url: canonical,
     createdAt: Date.now(),

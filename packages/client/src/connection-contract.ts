@@ -5,7 +5,9 @@ import type {
   NodeSchema,
   PackInfo,
   SchemaResolver,
+  TypeDisplayNames,
 } from '@dinkster/core'
+import type { ExecutionSubmitter } from './execution-store.js'
 
 export interface SchemaRegistry {
   readonly connection: ConnectionId
@@ -14,11 +16,15 @@ export interface SchemaRegistry {
   readonly schemas: ReadonlyMap<string, NodeSchema>
   readonly diagnostics: readonly Diagnostic[]
   readonly resolve: SchemaResolver
+  /** Readable identity retained when a catalog declaration cannot be decoded. */
+  readonly unreadableNodes?: ReadonlyMap<string, { readonly displayName?: string; readonly pack?: string }>
   /**
    * Pack presentation table (Dinkster native only; ComfyUI V1 has no pack
    * provenance). Keys are the pack ids NodeSchema.pack refers to.
    */
   readonly packs?: ReadonlyMap<string, PackInfo>
+  /** Catalog-scoped names derived from namespace owners, not storage providers. */
+  readonly typeDisplayNames?: TypeDisplayNames
   /**
    * Server identity from the /api/nodes "dinkster" header (Dinkster native
    * only). Feeds environment stamps. `schemaWire` also tells UI
@@ -42,6 +48,8 @@ export interface SchemaRegistry {
    * only under/over-offers multi-select until refetch.
    */
   readonly mergeableTypes?: readonly string[]
+  /** Live engine admission policy; null is uncapped, false means the engine takes no uploads. */
+  readonly uploadLimits?: Readonly<Record<string, number>> | null | false
   /** Native extension generation atomically paired with this schema table. */
   readonly extensionSnapshotPair?: {
     readonly digest: string
@@ -58,9 +66,14 @@ export interface SchemaRegistry {
    * time: this registry is real but not final (expect more epochs).
    */
   readonly composing?: true
+  /** Separate replacement-rule table metadata from /api/nodes "dinkster.replacements". */
+  readonly replacements?: {
+    readonly hash: string
+    readonly sources: ReadonlySet<string>
+  }
 }
 
-export type FetchLike = (url: string, init?: RequestInit) => Promise<Response>
+export type FetchLike = (url: string, init?: RequestInit & { readonly expectedStatuses?: readonly number[] }) => Promise<Response>
 
 export type SubmitResult =
   | {
@@ -73,5 +86,6 @@ export type SubmitResult =
        * ExecutionRef stays the local handle; jobRef is the server identity.
        */
       readonly jobRef?: string
+      readonly submittedBy?: ExecutionSubmitter
     }
   | { readonly ok: false; readonly diagnostics: readonly Diagnostic[] }

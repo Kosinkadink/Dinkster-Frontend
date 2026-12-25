@@ -1,10 +1,15 @@
-import { createSignal } from 'solid-js'
+import { Show, createSignal } from 'solid-js'
 import { render } from 'solid-js/web'
 import { afterEach, expect, it, vi } from 'vitest'
-import { DinksterValuesClient, type RenditionResult } from '@dinkster/client'
+import { assetRenditionUrl, DinksterValuesClient, type RenditionResult } from '@dinkster/client'
+import { assetAccess } from './fixtures/asset-access.js'
 import { VideoPreview } from '../src/VideoPreview.js'
-import { videoInspectionFor, type VideoInspection, type VideoNodePreview } from '../src/video-preview.js'
+import { PreviewDownload } from '../src/PreviewDownload.js'
+import { AppPreviewSurface } from '../src/AppPreviewSurface.js'
+import { createPreviewLoader } from '../src/node-previews.js'
+import { VideoPlaybackMemory, createVideoTransport, fileVideoInspection, videoInspectionFor, type VideoInspection, type VideoNodePreview, type VideoTransport } from '../src/video-preview.js'
 import { fetchPeekRendition } from '../src/peek-preview.js'
+import { applyMediaEdits, videoSampleKey, type MediaEdit } from '../src/media-before-run.js'
 
 const disposers: (() => void)[] = []
 afterEach(() => {
@@ -22,11 +27,1067 @@ function deferred<T>() {
 function mount(inspection: VideoInspection) {
   const root = document.createElement('div')
   document.body.append(root)
-  const [media, setMedia] = createSignal<VideoNodePreview>({ kind: 'video', src: 'blob:initial', mime: 'image/png', videoInspection: inspection })
+  const [media, setMedia] = createSignal<VideoNodePreview>({ kind: 'video', src: 'blob:initial', mime: 'video/mp4', videoInspection: inspection })
   const dispose = render(() => <VideoPreview media={media()} preferences={{ autoplay: false, muted: true, loop: true }} />, root)
   disposers.push(dispose)
   return { root, dispose, setMedia }
 }
+
+it('shares opening reads and kept count-edit samples without sharing changed targets or revoked access', async () => {
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ drawImage() {} } as unknown as CanvasRenderingContext2D)
+  vi.spyOn(HTMLImageElement.prototype, 'decode').mockImplementation(async function (this: HTMLImageElement) {
+    Object.defineProperties(this, { naturalWidth: { value: 60 }, naturalHeight: { value: 40 } })
+  })
+  const grant = new AbortController(), reply = deferred<void>()
+  const facts = { width: 60, height: 40, frames: 120, frameCount: 120, fps: 12, duration: 10, unevenFrames: 0 }
+  const request = vi.fn(async (url: string) => {
+    await reply.promise
+    const index = Number(new URL(url, 'http://test').searchParams.get('frame'))
+    return new Response(new Uint8Array([1]), { headers: {
+      'Content-Type': 'image/png', 'X-Dinkster-Frame-Index': String(index), 'X-Dinkster-Frame-Time': String(index / 12),
+    } })
+  })
+  const [clip, setClip] = createSignal({ start: 24, count: 84 })
+  const inspection = () => {
+    const edits: MediaEdit[] = [{ kind: 'trim', unit: 'frames', start: clip().start, length: clip().count }]
+    const media = applyMediaEdits(facts, edits, true)
+    if (typeof media === 'string') throw new Error(media)
+    return fileVideoInspection({ ...facts, frames: clip().count, duration: clip().count / 12 }, {
+      url: `/video-${clip().start}-${clip().count}`, fetch: request, signal: grant.signal,
+      sampleKey: videoSampleKey('/immutable', facts, media, edits),
+    })!
+  }
+  const memory = new VideoPlaybackMemory(), viewers: VideoTransport[] = []
+  const View = (props: { id: string }) => {
+    viewers.push(createVideoTransport({
+      source: () => ({ src: `/video-${clip().start}-${clip().count}`, sourceFps: 12, fps: 12,
+        sourceBox: { x: 0, y: 0, width: 60, height: 40 }, inspection: inspection() }),
+      playback: () => memory.for(`${props.id}-${clip().start}-${clip().count}`, props.id), inspectAt: () => 0,
+    }))
+    return null
+  }
+  disposers.push(render(() => <><View id="output" /><View id="editor" /></>, document.createElement('div')))
+  await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(1))
+  reply.resolve()
+  await vi.waitFor(() => expect(viewers.map(view => view.confirmedFrame())).toEqual([0, 0]))
+  viewers[0]!.seek(8)
+  await vi.waitFor(() => expect(viewers.map(view => view.confirmedFrame())).toEqual([8, 0]))
+  expect(request).toHaveBeenCalledTimes(2)
+  setClip({ start: 24, count: 41 })
+  await vi.waitFor(() => expect(viewers.map(view => view.confirmedFrame())).toEqual([8, 0]))
+  expect(request).toHaveBeenCalledTimes(2)
+  expect(viewers.map(view => view.picture()?.sourceBox.width)).toEqual([60, 60])
+  setClip({ start: 25, count: 41 })
+  await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(3))
+  await vi.waitFor(() => expect(viewers.map(view => view.confirmedFrame())).toEqual([0, 0]))
+  grant.abort()
+  setClip({ start: 24, count: 40 })
+  await vi.waitFor(() => expect(viewers.every(view => view.error() !== undefined)).toBe(true))
+  expect(viewers.every(view => view.picture() === undefined)).toBe(true)
+  expect(request).toHaveBeenCalledTimes(3)
+})
+
+it('restores the last paused picture before a returning editor reloads, without reusing it after an edit', async () => {
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ drawImage() {} } as unknown as CanvasRenderingContext2D)
+  vi.spyOn(HTMLImageElement.prototype, 'decode').mockImplementation(async function (this: HTMLImageElement) {
+    Object.defineProperties(this, { naturalWidth: { value: 60 }, naturalHeight: { value: 40 } })
+  })
+  let native!: HTMLVideoElement
+  vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(function (this: HTMLVideoElement) { native = this })
+  const inspection = fileVideoInspection({ fps: 25, frames: 5, duration: 0.2 }, { url: '/edited.mp4', fetch: async () =>
+    new Response(new Uint8Array([1]), { headers: {
+      'Content-Type': 'image/png', 'X-Dinkster-Frame-Index': '0', 'X-Dinkster-Frame-Time': '0',
+    } }),
+  })!
+  const memory = new VideoPlaybackMemory(), state = memory.for('editor/source')
+  const [visible, setVisible] = createSignal(true), [url, setUrl] = createSignal('/original.mp4')
+  let transport!: VideoTransport
+  const Picture = () => {
+    transport = createVideoTransport({ source: () => ({ src: url(), sourceFps: 25, fps: 25, inspection,
+      sourceBox: { x: 20, y: 10, width: 60, height: 40 } }), playback: () => state })
+    return null
+  }
+  disposers.push(render(() => <Show when={visible()}><Picture /></Show>, document.createElement('div')))
+  await vi.waitFor(() => expect(transport.picture()?.image).toBeInstanceOf(HTMLImageElement))
+  const old = native
+  setVisible(false)
+  expect(old.getAttribute('src')).toBeNull()
+  setVisible(true)
+  expect(transport.picture()?.image).toBeInstanceOf(HTMLCanvasElement)
+  expect(transport.picture()?.sourceBox).toEqual({ x: 0, y: 0, width: 60, height: 40 })
+  expect(transport.pending()).toBe(true)
+  expect(transport.playing()).toBe(false)
+  setVisible(false)
+  setVisible(true)
+  expect(transport.picture()?.image).toBeInstanceOf(HTMLCanvasElement)
+  setVisible(false)
+  setUrl('/replacement.mp4')
+  setVisible(true)
+  expect(transport.picture()).toBeUndefined()
+})
+
+it.each(['exact', 'header', undefined] as const)('shows the Crop picture and decoded boundaries with %s frame counts', async (frameCountKind) => {
+  const last = deferred<void>(), selectors: string[] = []
+  const inspection: VideoInspection = { ...fileVideoInspection({ fps: 25, duration: 0.2 }, {
+    url: '/edited.mp4',
+    fetch: async (url) => {
+      const selector = new URL(url, 'http://engine').searchParams.get('frame')!
+      selectors.push(selector)
+      const index = selector.endsWith('s') ? Math.min(4, Math.floor(Number(selector.slice(0, -1)) * 25)) : Number(selector)
+      if (index === 4) await last.promise
+      return new Response(new Uint8Array([1]), { headers: {
+        'Content-Type': 'image/png', 'X-Dinkster-Frame-Index': String(index), 'X-Dinkster-Frame-Time': String(index / 25),
+      } })
+    },
+  })!, frameCount: frameCountKind === 'exact' ? 5 : 2, ...(frameCountKind === undefined ? {} : { frameCountKind }) }
+  let native!: HTMLVideoElement
+  vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(function (this: HTMLVideoElement) { native = this })
+  vi.spyOn(HTMLImageElement.prototype, 'decode').mockResolvedValue(undefined)
+  let transport!: VideoTransport
+  disposers.push(render(() => {
+    transport = createVideoTransport({ source: () => ({ src: '/original.mp4', sourceFps: 25, fps: 25, inspection,
+      sourceBox: { x: 20, y: 10, width: 60, height: 40 } }), playback: () => undefined })
+    return null
+  }, document.createElement('div')))
+  if (frameCountKind === 'exact') await vi.waitFor(() => expect(transport.picture()?.image).toBeInstanceOf(HTMLImageElement))
+  else native.dispatchEvent(new Event('loadedmetadata'))
+  expect(transport.pending()).toBe(true)
+  expect(transport.playing()).toBe(false)
+  last.resolve()
+  await vi.waitFor(() => expect(transport.rangeFrameCount()).toBe(5))
+  await vi.waitFor(() => expect(transport.picture()?.image).toBeInstanceOf(HTMLImageElement))
+  if (frameCountKind === 'exact') {
+    expect(transport.pending()).toBe(true)
+    native.dispatchEvent(new Event('loadedmetadata'))
+  }
+  expect(transport.pending()).toBe(false)
+  expect(selectors).toEqual(frameCountKind === 'exact' ? ['0', '4'] : ['0', '0.199999s', '0s'])
+})
+
+it('plays a contiguous crop without boundary pictures and inspects in the edited clock', async () => {
+  let native!: HTMLVideoElement, presented!: VideoFrameRequestCallback
+  vi.spyOn(HTMLVideoElement.prototype, 'requestVideoFrameCallback').mockImplementation(callback => { presented = callback; return 0 })
+  vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(function (this: HTMLVideoElement) {
+    if (!this.getAttribute('src')) return
+    native = this
+    Object.defineProperties(this, { duration: { value: 10 }, readyState: { value: 2 },
+      videoWidth: { value: 1280 }, videoHeight: { value: 720 } })
+    this.dispatchEvent(new Event('loadedmetadata'))
+    this.dispatchEvent(new Event('loadeddata'))
+  })
+  const request = vi.fn(async () => new Response(null, { status: 410 }))
+  const inspection = fileVideoInspection({ frames: 100, fps: 25, duration: 4 }, { url: '/edited.mp4', fetch: request })!
+  const box = { x: 100, y: 0, width: 1080, height: 720 }
+  const source = { src: '/source.mp4', sourceBox: box, fps: 25, sourceFps: 25, inspection,
+    frames: Array.from({ length: 100 }, (_, i) => 50 + i),
+    local: { offset: 2, duration: 4, sourceDuration: 10, width: 1280, height: 720, box } }
+  let transport!: VideoTransport
+  disposers.push(render(() => {
+    transport = createVideoTransport({ source: () => source, playback: () => undefined, range: () => ({ start: 25, end: 50 }) })
+    return null
+  }, document.createElement('div')))
+  expect(native.currentTime).toBe(3)
+  expect(transport.rangeFrameCount()).toBe(25)
+  expect(transport.picture()?.sourceBox).toEqual(box)
+  await transport.play()
+  const initial = transport.picture()
+  presented(0, { mediaTime: 0 } as VideoFrameCallbackMetadata)
+  expect(transport.picture()).toBe(initial)
+  native.currentTime = 4
+  presented(0, { mediaTime: 4 } as VideoFrameCallbackMetadata)
+  expect(native.currentTime).toBe(3)
+  expect(request).not.toHaveBeenCalled()
+  native.currentTime = 3.25
+  transport.step(1)
+  await vi.waitFor(() => expect(request).toHaveBeenCalled())
+  expect(request).toHaveBeenCalledWith(expect.stringContaining('frame=1.25s'), expect.anything())
+})
+
+it('maps original frame inspection to one native playable timeline and retains sound and position across remounts', async () => {
+  let presented!: VideoFrameRequestCallback
+  vi.spyOn(HTMLVideoElement.prototype, 'requestVideoFrameCallback').mockImplementation((callback) => { presented = callback; return 0 })
+  vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(function (this: HTMLMediaElement) {
+    if (!this.getAttribute('src')) return
+    Object.defineProperties(this, {
+      duration: { configurable: true, value: this.src.endsWith('mapped.mp4') ? 1.024 : 2 },
+      readyState: { configurable: true, value: 2 },
+      videoWidth: { configurable: true, value: 60 }, videoHeight: { configurable: true, value: 40 },
+    })
+    this.dispatchEvent(new Event('loadedmetadata'))
+    this.dispatchEvent(new Event('loadeddata'))
+  })
+  vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(async function (this: HTMLMediaElement) {
+    Object.defineProperty(this, 'paused', { configurable: true, value: false })
+    this.dispatchEvent(new Event('play'))
+  })
+  vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(function (this: HTMLMediaElement) {
+    Object.defineProperty(this, 'paused', { configurable: true, value: true })
+    this.dispatchEvent(new Event('pause'))
+  })
+  const memory = new VideoPlaybackMemory(), state = memory.for('editor/source')
+  state.current = { index: 3, position: 0.5, playing: false, level: 0.37,
+    preferences: { muted: false, loop: false, autoplay: false } }
+  const source = { src: '/original.mp4', sourceBox: { x: 20, y: 10, width: 60, height: 40 },
+    sourceFps: 10, fps: 4, frames: [4, 6, 9, 13] }
+  const outputBox = { x: 0, y: 0, width: 60, height: 40 }
+  const [visible, setVisible] = createSignal(true)
+  let transport!: VideoTransport
+  let unavailable = true
+  const Picture = () => {
+    transport = createVideoTransport({ source: () => source, playback: () => state,
+      range: () => ({ start: 1, end: 3 }), resolvePlayback: async () => {
+        if (unavailable) throw new Error('Edited video unavailable')
+        return { src: '/mapped.mp4', sourceBox: outputBox }
+      } })
+    return null
+  }
+  const root = document.createElement('div')
+  document.body.append(root)
+  disposers.push(render(() => <Show when={visible()}><Picture /></Show>, root))
+  const original = transport.picture()!.image as HTMLVideoElement
+  expect(transport.frame()).toBe(2)
+  expect(original.currentTime).toBeGreaterThan(0.9)
+  expect(original.currentTime).toBeLessThan(1)
+  expect(transport.ready()).toBe(false)
+  await expect(transport.play()).rejects.toThrow('Edited video unavailable')
+  expect(transport.playing()).toBe(false)
+  expect(original.src).toContain('/original.mp4')
+  unavailable = false
+  await transport.play()
+  expect(transport.picture()!.image).toBe(original)
+  expect(transport.picture()!.sourceBox).toEqual(outputBox)
+  expect(original.currentTime).toBeGreaterThan(0.5)
+  expect(original.currentTime).toBeLessThan(0.75)
+  expect(original.volume).toBeCloseTo(0.37)
+  expect(original.muted).toBe(false)
+  expect(transport.playing()).toBe(true)
+  // The decoder can deliver the first excluded frame before the playback clock reaches it.
+  transport.setLoop(true)
+  original.currentTime = 0.71
+  const picture = transport.picture()
+  presented(0, { mediaTime: 0.75 } as VideoFrameCallbackMetadata)
+  expect(original.currentTime).toBe(0.71)
+  expect(transport.picture()).toBe(picture)
+  transport.setLoop(false)
+  original.currentTime = 0.749
+  presented(0, { mediaTime: 0.75 } as VideoFrameCallbackMetadata)
+  expect(transport.frame()).toBe(2)
+  expect(original.currentTime).toBeGreaterThan(0.5)
+  expect(original.currentTime).toBeLessThan(0.75)
+  expect(transport.playing()).toBe(false)
+  setVisible(false)
+  expect(original.getAttribute('src')).toBeNull()
+  expect(state.current).toMatchObject({ index: 3, position: 0.5, playing: false, level: 0.37 })
+  setVisible(true)
+  expect(transport.frame()).toBe(2)
+  expect((transport.picture()!.image as HTMLVideoElement).currentTime).toBeGreaterThan(0.9)
+  expect((transport.picture()!.image as HTMLVideoElement).currentTime).toBeLessThan(1)
+  expect(transport.volume()).toBeCloseTo(0.37)
+  expect(transport.muted()).toBe(false)
+  expect(transport.loop()).toBe(false)
+  transport.setVolume(0)
+  expect(transport.muted()).toBe(true)
+  expect(transport.volume()).toBeCloseTo(0.37)
+  expect((transport.picture()!.image as HTMLVideoElement).muted).toBe(true)
+  transport.setMuted(false)
+  transport.setLoop(true)
+  expect(transport.loop()).toBe(true)
+  expect(transport.muted()).toBe(false)
+  expect((transport.picture()!.image as HTMLVideoElement).volume).toBeCloseTo(0.37)
+  setVisible(false)
+  setVisible(true)
+  expect(transport.loop()).toBe(true)
+  expect(transport.muted()).toBe(false)
+  expect(transport.volume()).toBeCloseTo(0.37)
+  transport.setLoop(false)
+  await transport.play()
+  expect((transport.picture()!.image as HTMLVideoElement).currentTime).toBeGreaterThan(0.5)
+  expect((transport.picture()!.image as HTMLVideoElement).currentTime).toBeLessThan(0.75)
+  expect((transport.picture()!.image as HTMLVideoElement).muted).toBe(false)
+  transport.seek(1)
+  const restored = transport.picture()!.image as HTMLVideoElement
+  restored.currentTime = 0.249999
+  restored.dispatchEvent(new Event('timeupdate'))
+  expect(transport.frame()).toBe(1)
+  expect(restored.currentTime).toBe(0.249999)
+})
+
+it.each([
+  { duration: 0.75, width: 60, height: 40, reason: 'incoming timeline' },
+  { duration: 1, width: 48, height: 40, reason: 'returned pixels' },
+])('refuses an edited rendition that loses the $reason', async ({ duration, width, height, reason }) => {
+  let video!: HTMLVideoElement
+  vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(function (this: HTMLVideoElement) { video = this })
+  vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {})
+  const source = { src: '/original.mp4', sourceBox: { x: 20, y: 10, width: 60, height: 40 },
+    sourceFps: 10, fps: 4, frames: [4, 6, 9, 13] }
+  let transport!: VideoTransport
+  const root = document.createElement('div')
+  document.body.append(root)
+  disposers.push(render(() => {
+    transport = createVideoTransport({ source: () => source, playback: () => undefined,
+      resolvePlayback: async () => ({ src: '/mapped.mp4', sourceBox: { x: 0, y: 0, width: 60, height: 40 } }) })
+    return null
+  }, root))
+  Object.defineProperties(video, {
+    duration: { configurable: true, value: duration }, readyState: { configurable: true, value: 2 },
+    videoWidth: { configurable: true, value: width }, videoHeight: { configurable: true, value: height },
+  })
+  await transport.play()
+  video.dispatchEvent(new Event('loadedmetadata'))
+  video.dispatchEvent(new Event('loadeddata'))
+  expect(transport.error()).toBeInstanceOf(Error)
+  expect((transport.error() as Error).message).toContain(reason)
+  expect(transport.ready()).toBe(false)
+  expect(transport.playing()).toBe(false)
+  expect(transport.picture()).toBeUndefined()
+  await expect(transport.play()).rejects.toThrow(reason)
+})
+
+it.each(['Pause video', 'native step', 'indexed step'])('keeps each clip time, playback and sound settings when its player is recreated (%s)', async (action) => {
+  vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:frame')
+  vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+  vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(async function (this: HTMLMediaElement) {
+    Object.defineProperty(this, 'paused', { configurable: true, value: false })
+    this.dispatchEvent(new Event('play'))
+  })
+  vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(function (this: HTMLMediaElement) {
+    Object.defineProperty(this, 'paused', { configurable: true, value: true })
+    this.dispatchEvent(new Event('pause'))
+  })
+  const memory = new VideoPlaybackMemory()
+  const [visible, setVisible] = createSignal(true)
+  const [clip, setClip] = createSignal('first')
+  const [projection, setProjection] = createSignal(0)
+  const root = document.createElement('div')
+  document.body.append(root)
+  const inspection: VideoInspection = {
+    fps: 4, duration: 40, frameCount: 160, frameCountKind: 'exact', index: 0, count: 1,
+    canSelectFrame: action === 'indexed step',
+    request: async (_kind, options) => {
+      const index = (typeof options?.frame === 'number' ? options.frame : 5) + (options.offset ?? 0)
+      return { available: true, bytes: new ArrayBuffer(1), mime: 'image/png', fingerprint: 'frame', kind: 'frame',
+        frameIndex: index, frameTime: index / 4 }
+    },
+    select: async () => { throw new Error('No second video') },
+  }
+  disposers.push(render(() => <Show when={visible()}>
+    <VideoPreview media={{ kind: 'video', src: `blob:${clip()}`, mime: 'video/mp4',
+      videoInspection: clip() === 'interim-asset' ? inspection : undefined } as VideoNodePreview}
+      playback={(projection(), memory.for(clip(), 'preview'))} />
+  </Show>, root))
+  const loaded = () => {
+    const video = root.querySelector('video')!
+    Object.defineProperties(video, {
+      duration: { configurable: true, value: 40 }, videoWidth: { configurable: true, value: 640 },
+      videoHeight: { configurable: true, value: 360 },
+    })
+    video.dispatchEvent(new Event('loadedmetadata'))
+    return video
+  }
+  const click = (label: string) => root.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!.click()
+  let video = loaded()
+  expect(video.paused).toBe(true)
+  const clickPicture = () => {
+    video.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }))
+    video.click()
+  }
+  clickPicture()
+  expect(video.paused).toBe(false)
+  setProjection(1)
+  // The last fraction of a loop and the wrap can both fall between timeupdate events.
+  video.dispatchEvent(new Event('playing'))
+  const fill = root.querySelector<HTMLElement>('[aria-label="Video position"] .product-slider-fill')!
+  for (const time of [39.8, 39.96, 0.04]) {
+    video.currentTime = time
+    await new Promise(requestAnimationFrame)
+    expect(parseFloat(fill.style.width)).toBeCloseTo(time / 40 * 100)
+  }
+  video.currentTime = 18.5
+  video.dispatchEvent(new Event('timeupdate'))
+  clickPicture()
+  expect(video.paused).toBe(true)
+  click('Loop video')
+  click('Volume')
+  const volume = root.querySelector<HTMLElement>('[role="slider"][aria-label="Volume"]')!
+  volume.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }))
+  for (let index = 0; index < 37; index++) volume.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
+  click('Mute')
+  setVisible(false)
+  setVisible(true)
+  video = loaded()
+  expect(video.currentTime).toBe(18.5)
+  expect(video.paused).toBe(true)
+  expect(video.muted).toBe(true)
+  expect(video.loop).toBe(false)
+  click('Volume')
+  click('Unmute')
+  expect(video.volume).toBeCloseTo(0.37)
+  expect(video.muted).toBe(false)
+  click('Play video')
+  video.currentTime = 23.75
+  video.dispatchEvent(new Event('timeupdate'))
+  setVisible(false)
+  setVisible(true)
+  video = loaded()
+  expect(video.currentTime).toBe(23.75)
+  expect(video.paused).toBe(false)
+  expect(video.volume).toBeCloseTo(0.37)
+  setVisible(false)
+  setClip('interim-asset')
+  setVisible(true)
+  video = loaded()
+  expect(video.paused).toBe(true)
+  click('Play video')
+  video.currentTime = 1.25
+  video.dispatchEvent(new Event('timeupdate'))
+  click(action === 'Pause video' ? action : 'Next frame')
+  if (action !== 'Pause video') await vi.waitFor(() => expect(root.querySelector('[data-testid="video-timing"]')?.textContent)
+    .toBe(action === 'indexed step' ? 'Frame 7 / 160' : 'Frame \u22487 / 160'))
+  expect(video.paused).toBe(true)
+  setVisible(false)
+  setClip('first')
+  setVisible(true)
+  video = loaded()
+  expect(video.currentTime).toBe(23.75)
+  expect(video.paused).toBe(true)
+  click('Play video')
+  expect(video.paused).toBe(false)
+  setVisible(false)
+  setClip('second')
+  setVisible(true)
+  click('Play video')
+  video = loaded()
+  expect(video.paused).toBe(false)
+  expect(video.currentTime).toBe(0)
+  expect(video.volume).toBe(1)
+  expect(video.loop).toBe(true)
+})
+
+it('keeps frame-step controls visible but disabled without frame timing or selection', () => {
+  const inspection: VideoInspection = {
+    index: 0, count: 1, canSelectFrame: false,
+    request: async () => ({ available: false, status: 406, reason: 'unavailable-rendition', error: 'No frames' }),
+    select: async () => { throw new Error('No second video') },
+  }
+  const { root, setMedia } = mount(inspection)
+  const steps = () => root.querySelectorAll('[aria-label="Previous frame"], [aria-label="Next frame"]')
+  expect([...steps()].map((step) => (step as HTMLButtonElement).disabled)).toEqual([true, true])
+  expect([...steps()].map((step) => step.getAttribute('data-tooltip-label'))).toEqual(['Previous frame', 'Next frame'])
+  const video = root.querySelector('video')!
+  video.dispatchEvent(new Event('loadedmetadata'))
+  expect([...steps()].map((step) => step.getAttribute('data-tooltip-label'))).toEqual([
+    'No frame steps: this video does not give its frame rate.',
+    'No frame steps: this video does not give its frame rate.',
+  ])
+  video.currentTime = 1.25
+  video.dispatchEvent(new Event('timeupdate'))
+  setMedia({ kind: 'video', src: 'blob:initial', mime: 'video/mp4', videoInspection: { ...inspection, fps: 24, frameCount: 48, frameCountKind: 'exact' } })
+  expect([...steps()].map((step) => (step as HTMLButtonElement).disabled)).toEqual([false, false])
+  expect([...steps()].map((step) => step.getAttribute('data-tooltip-label'))).toEqual(['Previous frame', 'Next frame'])
+  expect(root.querySelector('video')).toBe(video)
+  expect(video.currentTime).toBe(1.25)
+  setMedia({ kind: 'video', src: 'blob:initial', mime: 'video/mp4', videoInspection: inspection })
+  expect([...steps()].map((step) => (step as HTMLButtonElement).disabled)).toEqual([true, true])
+  setMedia({ kind: 'video', src: 'blob:with-frames', mime: 'video/mp4', videoInspection: { ...inspection, canSelectFrame: true } })
+  // At the first frame Previous is drawn dimmed: it leads nowhere yet.
+  expect([...steps()].map((step) => [step.getAttribute('aria-label'), (step as HTMLButtonElement).disabled])).toEqual([['Previous frame', true], ['Next frame', false]])
+  setMedia({ kind: 'video', src: 'blob:without-frames', mime: 'video/mp4', videoInspection: inspection })
+  expect([...steps()].map((step) => (step as HTMLButtonElement).disabled)).toEqual([true, true])
+})
+
+it('defers poster-backed saved video until Play or seek while retaining autoplay and restored playback', async () => {
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ drawImage() {} } as unknown as CanvasRenderingContext2D)
+  vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => {})
+  const play = vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined)
+  const preferences = { autoplay: false, muted: true, loop: false }
+  for (const mode of ['paused', 'seek', 'cancelled', 'autoplay', 'restored', 'posterless'] as const) {
+    const root = document.createElement('div')
+    document.body.append(root)
+    const pending = deferred<{ src: string; mime: string; dispose(): void }>()
+    const load = vi.fn(async () => pending.promise)
+    const image = document.createElement('canvas')
+    const media: VideoNodePreview = { kind: 'video', src: '/saved.mp4', mime: 'video/mp4',
+      ...(mode === 'posterless' ? {} : { image }), videoSource: { load, fallback: load },
+      ...(mode === 'seek' ? { videoInspection: fileVideoInspection({ duration: 3 }, {
+        url: '/frames', fetch: async () => new Response('', { status: 404 }),
+      })! } : {}) }
+    const playback = new VideoPlaybackMemory().for(mode)
+    if (mode === 'restored') playback.current = { index: 0, position: 1.25, playing: true, level: 0.4, preferences }
+    const dispose = render(() => <VideoPreview media={media} preferences={preferences} playback={playback}
+      autoplay={mode === 'autoplay'} />, root)
+    disposers.push(dispose)
+    if (mode === 'paused' || mode === 'seek' || mode === 'cancelled') {
+      expect(root.querySelector('canvas')).not.toBeNull()
+      expect(root.querySelector('video')).toBeNull()
+      expect(load).not.toHaveBeenCalled()
+      if (mode === 'seek') root.querySelector('[aria-label="Video position"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }))
+      else root.querySelector<HTMLButtonElement>('[aria-label="Play video"]')!.click()
+      if (mode === 'cancelled') root.querySelector<HTMLButtonElement>('[aria-label="Pause video"]')!.click()
+    }
+    expect(load).toHaveBeenCalledTimes(1)
+    pending.resolve({ src: '/saved.mp4', mime: 'video/mp4', dispose() {} })
+    await vi.waitFor(() => expect(root.querySelector('video')?.getAttribute('src')).toBe('/saved.mp4'))
+    const video = root.querySelector('video')!
+    Object.defineProperties(video, { duration: { value: 3 }, videoWidth: { value: 640 } })
+    play.mockClear()
+    video.dispatchEvent(new Event('loadedmetadata'))
+    expect(play).toHaveBeenCalledTimes(mode === 'posterless' || mode === 'cancelled' || mode === 'seek' ? 0 : 1)
+    expect(video.currentTime).toBe(mode === 'restored' ? 1.25 : mode === 'seek' ? 3 : 0)
+    dispose()
+  }
+})
+
+it.each([true, false])('keeps the original download and requires a decoded fallback picture (playable: %s)', async (playable) => {
+  vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => {})
+  const root = document.createElement('div')
+  document.body.append(root)
+  let download: VideoNodePreview['download']
+  const original = { src: '/saved.mkv', name: 'saved.mkv' }
+  const media: VideoNodePreview = { kind: 'video', src: original.src, mime: 'video/x-matroska', download: original,
+    videoInspection: fileVideoInspection({ duration: 130, fps: 1 })!,
+    videoSource: {
+      load: async () => ({ src: '/saved.mkv', mime: 'video/x-matroska', dispose() {} }),
+      fallback: async () => ({ src: 'blob:short-preview', mime: 'video/mp4', dispose() {} }),
+    } }
+  disposers.push(render(() => <VideoPreview media={media} preferences={{ autoplay: false, muted: true, loop: false }}
+    onDownload={(next) => { download = next }} />, root))
+  await vi.waitFor(() => expect(root.querySelector('video')?.getAttribute('src')).toBe('/saved.mkv'))
+  root.querySelector('video')!.dispatchEvent(new Event('error'))
+  await vi.waitFor(() => expect(root.querySelector('video')?.getAttribute('src')).toBe('blob:short-preview'))
+  const video = root.querySelector('video')!
+  Object.defineProperties(video, {
+    duration: { configurable: true, value: playable ? 120 : 0 },
+    videoWidth: { configurable: true, value: playable ? 320 : 0 },
+  })
+  video.dispatchEvent(new Event('loadedmetadata'))
+  if (playable) {
+    expect(root.querySelector('[aria-label="Video position"]')?.getAttribute('aria-valuemax')).toBe('120')
+    expect(root.textContent).toContain('Browser preview only; playback may be shorter than the saved video.')
+  } else {
+    expect(root.querySelector('video, [aria-label="Video position"]')).toBeNull()
+    expect(root.textContent).toContain('The preview cannot play this video.')
+    expect(root.textContent).not.toContain('Browser preview only')
+  }
+  expect(download).toBe(original)
+})
+
+it('steps saved files with decoded positions instead of their average frame rate and resumes there', async () => {
+  vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:frame')
+  vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+  vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(function (this: HTMLMediaElement) {
+    Object.defineProperty(this, 'paused', { configurable: true, value: true })
+    this.dispatchEvent(new Event('pause'))
+  })
+  vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(async function (this: HTMLMediaElement) {
+    Object.defineProperty(this, 'paused', { configurable: true, value: false })
+    this.dispatchEvent(new Event('play'))
+  })
+  const times = [0, 0.08, 0.31, 0.36, 0.92]
+  const selectors: string[] = []
+  let lastFrame: Promise<void> | undefined
+  let delayedTime: string | undefined, timeResponse: Promise<void> | undefined, otherTimeResponse: Promise<void> | undefined
+  let timeSignal: AbortSignal | null | undefined
+  const connection = assetAccess()
+  disposers.push(() => connection.assetAuthority.reset())
+  const source = connection.assetAuthority.observe('source').get()!.bind(connection.assetUrl('source'))
+  const inspection = fileVideoInspection({ fps: 25, frames: 5, duration: 0.96 }, {
+    url: assetRenditionUrl(source.url, 'video', { edits: '[]' }),
+    fetch: async (url, options) => {
+      const params = new URL(url, 'http://engine').searchParams
+      const selector = params.get('frame')!
+      const base = selector.endsWith('s') ? times.filter((time) => time <= Number(selector.slice(0, -1))).length - 1 : Number(selector)
+      const index = Math.max(0, Math.min(times.length - 1, base + Number(params.get('offset') ?? 0)))
+      selectors.push(params.has('offset') ? String(index) : selector)
+      if (selector === delayedTime) { timeSignal = options?.signal; await timeResponse }
+      else if (selector.endsWith('s')) await otherTimeResponse
+      if (index === 4) await lastFrame
+      return new Response(new Uint8Array([index]), { headers: {
+        'Content-Type': 'image/png', 'X-Dinkster-Frame-Index': String(index), 'X-Dinkster-Frame-Time': String(times[index]),
+      } })
+    },
+  })!
+  const { root } = mount(inspection)
+  const video = root.querySelector('video')!
+  Object.defineProperty(video, 'duration', { configurable: true, value: 0.96 })
+  video.dispatchEvent(new Event('loadedmetadata'))
+  video.currentTime = 0.30
+  video.dispatchEvent(new Event('timeupdate'))
+  const click = (label: string) => root.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!.click()
+  click('Next frame')
+  await vi.waitFor(() => expect(root.querySelector('[data-testid="video-timing"]')!.textContent).toBe('Frame 3 / 5'))
+  expect(video.currentTime).toBe(0.31)
+  expect(video.paused).toBe(true)
+  click('Next frame')
+  await vi.waitFor(() => expect(video.currentTime).toBe(0.36))
+  click('Previous frame')
+  await vi.waitFor(() => expect(video.currentTime).toBe(0.31))
+  click('Play video')
+  expect(video.currentTime).toBe(0.31)
+  expect(video.paused).toBe(false)
+  let native!: HTMLVideoElement
+  vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(function (this: HTMLVideoElement) {
+    native = this
+    Object.defineProperties(this, {
+      duration: { configurable: true, value: 0.96 }, readyState: { configurable: true, value: 2 },
+    })
+    this.dispatchEvent(new Event('loadedmetadata'))
+    this.dispatchEvent(new Event('loadeddata'))
+  })
+  vi.spyOn(HTMLImageElement.prototype, 'decode').mockImplementation(async function (this: HTMLImageElement) {
+    Object.defineProperties(this, {
+      naturalWidth: { configurable: true, value: 96 }, naturalHeight: { configurable: true, value: 64 },
+    })
+  })
+  let transport!: VideoTransport
+  const [range, setRange] = createSignal<{ start: number; end: number; unit?: 'frames' | 'seconds' } | undefined>({ start: 0, end: 5, unit: 'frames' })
+  const [incomingInspection, setIncomingInspection] = createSignal(inspection)
+  disposers.push(render(() => {
+    transport = createVideoTransport({ source: () => ({ src: '/incoming.mp4', sourceFps: 25, fps: 25,
+      sourceBox: { x: 0, y: 0, width: 96, height: 64 }, inspection: incomingInspection() }), playback: () => undefined, range })
+    return null
+  }, root))
+  native.currentTime = 0.30
+  transport.step(1)
+  await vi.waitFor(() => expect(transport.frame()).toBe(2))
+  expect(transport.picture()!.image).toBeInstanceOf(HTMLImageElement)
+  expect(transport.position()).toBe(0.31)
+  expect(native.currentTime).toBe(0.31)
+  expect(native.paused).toBe(true)
+  transport.step(1)
+  await vi.waitFor(() => expect(transport.position()).toBe(0.36))
+  const obsolete = deferred<void>()
+  lastFrame = obsolete.promise
+  const beforeStep = selectors.length
+  transport.step(1)
+  await vi.waitFor(() => expect(selectors.slice(beforeStep)).toEqual(['4']))
+  expect(transport.atLast()).toBe(true)
+  transport.step(1)
+  transport.step(-1)
+  expect(transport.atLast()).toBe(false)
+  transport.step(-1)
+  await vi.waitFor(() => expect(transport.position()).toBe(0.31))
+  expect(selectors.slice(beforeStep)).toEqual(['4', '2'])
+  transport.step(1)
+  transport.step(1)
+  await transport.play()
+  obsolete.resolve()
+  lastFrame = undefined
+  expect(transport.target()).toBeUndefined()
+  expect(native.currentTime).toBe(0.31)
+  expect(native.paused).toBe(false)
+  const beforeMotion = selectors.length
+  native.currentTime = 0.6
+  native.dispatchEvent(new Event('timeupdate'))
+  native.currentTime = 0.7
+  native.dispatchEvent(new Event('timeupdate'))
+  native.currentTime = 0.6
+  transport.pause()
+  expect(native.paused).toBe(true)
+  expect(transport.picture()?.image).toBe(native)
+  expect(transport.confirmedFrame()).toBeUndefined()
+  expect(transport.pending()).toBe(false)
+  expect(selectors).toHaveLength(beforeMotion)
+  const interrupted = deferred<void>()
+  vi.mocked(native.play).mockImplementationOnce(async () => {
+    native.dispatchEvent(new Event('play'))
+    await interrupted.promise
+    throw new DOMException('Interrupted by pause', 'AbortError')
+  })
+  const starting = transport.play()
+  await vi.waitFor(() => expect(transport.playing()).toBe(true))
+  transport.pause()
+  await transport.play()
+  interrupted.resolve()
+  await starting
+  expect(transport.error()).toBeUndefined()
+  expect(native.currentTime).toBe(0.6)
+  expect(native.paused).toBe(false)
+  expect(selectors).toHaveLength(beforeMotion)
+  for (const time of [0.12, 0.29, 0.49, 0.60]) transport.scrubTime(time)
+  expect(native.currentTime).toBe(0.60)
+  expect(selectors).toHaveLength(beforeMotion)
+  transport.seekTime(0.60)
+  await vi.waitFor(() => expect(transport.frame()).toBe(3))
+  expect(transport.position()).toBe(0.36)
+  const firstSample = deferred<void>(), latestSample = deferred<void>()
+  delayedTime = '0.2s'; timeResponse = firstSample.promise
+  otherTimeResponse = latestSample.promise
+  transport.scrubTime(0.2); transport.seekTime(0.2)
+  await vi.waitFor(() => expect(selectors.at(-1)).toBe('0.2s'))
+  const beforeSamples = transport.picture()?.image
+  vi.useFakeTimers()
+  try {
+    for (const at of [0.4, 0.6, 0.7]) {
+      await vi.advanceTimersByTimeAsync(40)
+      transport.scrubTime(at); transport.seekTime(at)
+    }
+    firstSample.resolve()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(transport.picture()?.image).not.toBe(beforeSamples)
+    expect(transport.picture()?.image).toBeInstanceOf(HTMLImageElement)
+    expect(transport.position()).toBe(0.7)
+    expect(native.currentTime).toBe(0.7)
+    expect(transport.pending()).toBe(true)
+    transport.step(-1)
+    expect(transport.target()).toEqual({ offset: -1 })
+    await vi.advanceTimersByTimeAsync(40)
+    otherTimeResponse = undefined
+    transport.scrubTime(0.25); transport.seekTime(0.25)
+    transport.step(1); transport.step(1)
+    await vi.advanceTimersByTimeAsync(110)
+    expect(transport.position()).toBe(0.36)
+    expect(transport.frame()).toBe(3)
+    expect(transport.pending()).toBe(false)
+    latestSample.resolve()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(transport.position()).toBe(0.36)
+    expect(transport.frame()).toBe(3)
+  } finally { vi.useRealTimers() }
+  for (const abandon of [false, true]) {
+    const precedingCommit = deferred<void>()
+    delayedTime = '0.2s'; timeResponse = precedingCommit.promise
+    transport.scrubTime(0.2); transport.seekTime(0.2)
+    await vi.waitFor(() => expect(selectors.at(-1)).toBe('0.2s'))
+    if (abandon) vi.useFakeTimers()
+    try {
+      transport.scrubTime(0.7)
+      native.dispatchEvent(new Event('seeked'))
+      if (abandon) {
+        await vi.advanceTimersByTimeAsync(40)
+        transport.scrubTime(0.65)
+        await vi.advanceTimersByTimeAsync(40)
+        transport.scrubTime(0.7)
+        await vi.advanceTimersByTimeAsync(30)
+        expect(timeSignal?.aborted).toBe(true)
+        expect(transport.pending()).toBe(false)
+      }
+      precedingCommit.resolve()
+      await vi.waitFor(() => expect(transport.pending()).toBe(false))
+      expect(transport.picture()?.image).toBe(native)
+      native.dispatchEvent(new Event('seeked'))
+      expect(transport.picture()?.image).toBe(native)
+      expect(transport.position()).toBe(0.7)
+      expect(native.currentTime).toBe(0.7)
+    } finally { if (abandon) vi.useRealTimers() }
+    transport.seekTime(0.6)
+    await vi.waitFor(() => expect(transport.position()).toBe(0.36))
+  }
+  await transport.play()
+  transport.setLoop(false)
+  native.currentTime = 0.96
+  native.dispatchEvent(new Event('timeupdate'))
+  expect(native.currentTime).toBe(0.92)
+  expect(transport.frame()).toBe(4)
+  expect(native.paused).toBe(true)
+  transport.step(-1)
+  await vi.waitFor(() => expect(transport.position()).toBe(0.36))
+  const delayed = deferred<void>()
+  lastFrame = delayed.promise
+  transport.step(1)
+  setRange({ start: 1, end: 3 })
+  delayed.resolve()
+  await vi.waitFor(() => expect(transport.position()).toBe(0.31))
+  expect(transport.frame()).toBe(2)
+  expect(transport.atLast()).toBe(true)
+  transport.step(-1)
+  await vi.waitFor(() => expect(transport.position()).toBe(0.08))
+  expect(transport.atFirst()).toBe(true)
+  const changedRange = deferred<void>()
+  delayedTime = `${0.9 - 1e-6}s`; timeResponse = changedRange.promise
+  const previousPicture = transport.picture()
+  setRange({ start: 0.32, end: 0.9, unit: 'seconds' })
+  expect(transport.picture()).toBeUndefined()
+  expect(transport.pending()).toBe(true)
+  native.dispatchEvent(new Event('loadeddata'))
+  expect(transport.picture()).toBeUndefined()
+  changedRange.resolve()
+  await vi.waitFor(() => expect(transport.position()).toBe(0.36))
+  expect(transport.picture()?.image).toBeInstanceOf(HTMLImageElement)
+  expect(transport.picture()).not.toBe(previousPicture)
+  setRange({ start: 0.08, end: 0.36, unit: 'seconds' })
+  transport.seekTime(0.08)
+  await vi.waitFor(() => expect(transport.pending()).toBe(false))
+  expect(transport.frame()).toBe(1)
+  expect(transport.position()).toBe(0.08)
+  const rangeResponse = deferred<void>()
+  delayedTime = `${0.35 - 1e-6}s`; timeResponse = rangeResponse.promise
+  setRange({ start: 0, end: 0.35, unit: 'seconds' })
+  transport.seekTime(0.31)
+  rangeResponse.resolve()
+  await vi.waitFor(() => expect(transport.position()).toBe(0.31))
+  setRange({ start: 0.08, end: 0.36, unit: 'seconds' })
+  transport.seekTime(0.08)
+  await vi.waitFor(() => expect(transport.position()).toBe(0.08))
+  transport.step(1)
+  await vi.waitFor(() => expect(transport.position()).toBe(0.31))
+  expect(transport.atLast()).toBe(true)
+  vi.useFakeTimers()
+  try {
+    await transport.play()
+    native.currentTime = 0.34
+    await vi.advanceTimersByTimeAsync(51)
+    expect(native.paused).toBe(false)
+    native.currentTime = 0.36
+    await vi.advanceTimersByTimeAsync(21)
+    expect(native.currentTime).toBe(0.31)
+    expect(native.paused).toBe(true)
+    transport.setLoop(true)
+    await transport.play()
+    native.currentTime = 0.36
+    await vi.advanceTimersByTimeAsync(51)
+    expect(native.currentTime).toBe(0.08)
+    expect(native.paused).toBe(false)
+    transport.pause()
+  } finally { vi.useRealTimers() }
+  lastFrame = undefined
+  setRange(undefined)
+  for (const count of [24, 1]) {
+    setIncomingInspection({ ...inspection, frameCount: count, frameCountKind: 'estimated' })
+    await vi.waitFor(() => expect(transport.pending()).toBe(false))
+    expect(transport.error()).toBeUndefined()
+    transport.seekTime(0.6)
+    await vi.waitFor(() => expect(transport.position()).toBe(0.36))
+    expect(transport.frame()).toBe(3)
+    transport.step(1)
+    await vi.waitFor(() => expect(transport.position()).toBe(0.92))
+    expect(transport.atLast()).toBe(true)
+  }
+  const rejected = deferred<void>()
+  let obsoleteFailed = false
+  lastFrame = rejected.promise.then(() => { obsoleteFailed = true; throw new Error('Obsolete range refused') })
+  setIncomingInspection({ ...inspection })
+  setRange({ start: 1, end: 3 })
+  transport.seekTime(0.08)
+  await vi.waitFor(() => expect(transport.pending()).toBe(false))
+  rejected.resolve()
+  await vi.waitFor(() => expect(obsoleteFailed).toBe(true))
+  expect(transport.error()).toBeUndefined()
+})
+
+it('selects the first frame with Home when playback is already at zero', async () => {
+  vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:frame')
+  vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+  vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {})
+  const { root } = mount({
+    index: 0, count: 1, duration: 0.01, canSelectFrame: true,
+    request: async () => ({ available: true, bytes: new ArrayBuffer(1), mime: 'image/png', fingerprint: 'frame', kind: 'frame', frameIndex: 0, frameTime: 0 }),
+    select: async () => { throw new Error('No second video') },
+  })
+  const timing = root.querySelector('[data-testid="video-timing"]')!
+  const slider = root.querySelector<HTMLElement>('[role="slider"][aria-label="Video position"]')!
+  expect(slider.getAttribute('aria-valuenow')).toBe('0')
+  expect(timing.textContent).toBe('0:00.0 / 0:00.0')
+  slider.focus()
+  slider.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true, cancelable: true }))
+  await vi.waitFor(() => expect(timing.textContent).toBe('Frame 1'))
+  expect(root.querySelector('.video-preview-frame')).not.toBeNull()
+})
+
+it.each([
+  ['exact', 24, 24, 'Frame 13 / 24', '1280\u00d7720, 24 fps'],
+  ['header', 24, 23.976, 'Frame 13 / 24', '1280\u00d7720, 23.976 fps'],
+  ['estimated', 1, 24, 'Frame 13 / \u22481', '1280\u00d7720, 24 fps'],
+  [undefined, 24, 24, 'Frame 13 / \u224824', '1280\u00d7720, 24 fps'],
+] as const)('reads the time, then the frame while stepping, for %s counts', async (frameCountKind, frameCount, fps, frameText, factsText) => {
+  vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:frame')
+  vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+  vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue()
+  vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {})
+  const facts = vi.fn()
+  const root = document.createElement('div')
+  document.body.append(root)
+  disposers.push(render(() => <VideoPreview media={{ kind: 'video', src: 'blob:initial', mime: 'video/mp4', videoInspection: {
+    duration: 65.9, fps, frameCount, width: 1280, height: 720, ...(frameCountKind === undefined ? {} : { frameCountKind }),
+    index: 0, count: 1, canSelectFrame: true,
+    request: async () => ({ available: true, bytes: new ArrayBuffer(1), mime: 'image/png', fingerprint: 'frame', kind: 'frame', frameIndex: 12, frameTime: 0.5 }),
+    select: async () => { throw new Error('No second video') },
+  } } as VideoNodePreview} preferences={{ autoplay: false, muted: true, loop: true }} onFacts={facts} />, root))
+  const timing = root.querySelector('[data-testid="video-timing"]')!
+  expect(timing.textContent).toBe('0:00 / 1:05')
+  expect(facts).toHaveBeenLastCalledWith(factsText)
+  expect(root.querySelector('[aria-label="Play video"]')?.getAttribute('data-tooltip-label')).toBe('Play video')
+  root.querySelector<HTMLButtonElement>('[aria-label="Next frame"]')!.click()
+  await vi.waitFor(() => expect(timing.textContent).toBe(frameText))
+  root.querySelector<HTMLButtonElement>('[aria-label="Play video"]')!.click()
+  expect(timing.textContent).toBe('0:00 / 1:05')
+})
+
+it('replaces a superseded scrub without waiting for its obsolete picture', async () => {
+  vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {})
+  vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:final')
+  vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+  const first = deferred<RenditionResult>()
+  const last = deferred<RenditionResult>()
+  const request = vi.fn<VideoInspection['request']>().mockReturnValueOnce(first.promise).mockReturnValueOnce(last.promise)
+  const { root } = mount({ index: 0, count: 1, duration: 2, canSelectFrame: true, request,
+    select: async () => { throw new Error('No second video') } })
+  const slider = root.querySelector<HTMLElement>('[aria-label="Video position"]')!
+  const advance = () => slider.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageUp', bubbles: true }))
+  vi.useFakeTimers()
+  try {
+    advance()
+    await vi.advanceTimersByTimeAsync(40)
+    expect(request).toHaveBeenCalledOnce()
+    const signal = request.mock.calls[0]![1].signal!
+    await vi.advanceTimersByTimeAsync(10)
+    advance()
+    advance()
+    expect(root.querySelector('video')!.currentTime).toBeCloseTo(0.3)
+    await vi.advanceTimersByTimeAsync(109)
+    expect(request).toHaveBeenCalledOnce()
+    expect(signal.aborted).toBe(false)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(signal.aborted).toBe(true)
+    expect(request.mock.calls.map(([, options]) => options.frame)).toEqual(['0.1s', '0.3s'])
+    first.resolve({ available: true, bytes: new ArrayBuffer(1), mime: 'image/png', fingerprint: 'old', kind: 'frame', frameIndex: 2, frameTime: 0.08 })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(URL.createObjectURL).not.toHaveBeenCalled()
+    expect(root.querySelector('video')!.currentTime).toBeCloseTo(0.3)
+    last.resolve({ available: true, bytes: new ArrayBuffer(1), mime: 'image/png', fingerprint: 'last', kind: 'frame', frameIndex: 7, frameTime: 0.28 })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toBe('Frame 8')
+    expect(URL.createObjectURL).toHaveBeenCalledOnce()
+    expect(root.querySelector('video')!.currentTime).toBe(0.28)
+  } finally { vi.useRealTimers() }
+})
+
+it('holds the edited picture through a seek and applies rapid steps to the requested frame', async () => {
+  vi.spyOn(URL, 'createObjectURL').mockReturnValueOnce('blob:first').mockReturnValue('blob:next')
+  vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+  const seek = deferred<RenditionResult>()
+  const picture = (frameIndex: number): RenditionResult => ({
+    available: true, bytes: new ArrayBuffer(1), mime: 'image/png', fingerprint: 'picture', kind: 'frame', frameIndex, frameTime: frameIndex / 30,
+  })
+  const request = vi.fn<VideoInspection['request']>().mockResolvedValueOnce(picture(0)).mockReturnValueOnce(seek.promise)
+    .mockImplementation(async (_, { frame = 0, offset = 0 }) => picture((typeof frame === 'number' ? frame : Math.floor(Number.parseFloat(frame) * 30)) + offset))
+  const inspection = { index: 0, count: 1, duration: 2, canSelectFrame: true, request,
+    select: async () => { throw new Error('No second video') } }
+  const { root, setMedia } = mount(inspection)
+  const load = async () => { throw new Error('Paused inspection needs no playback') }
+  setMedia({ kind: 'video', src: 'edited', videoInspection: inspection, videoSource: { edited: true, load, fallback: load } })
+  const shown = () => root.querySelector('.video-preview-frame img')?.getAttribute('src')
+  await vi.waitFor(() => expect(shown()).toBe('blob:first'))
+  root.querySelector('[aria-label="Video position"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageUp', bubbles: true }))
+  await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(2))
+  root.querySelector('[aria-label="Video position"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageUp', bubbles: true }))
+  const next = root.querySelector<HTMLButtonElement>('[aria-label="Next frame"]')!
+  next.click(); next.click()
+  expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toBe('0:00.200 / 0:02.0')
+  expect(root.textContent).toContain('Stepping...')
+  expect(shown()).toBe('blob:first')
+  expect(root.querySelector('[role="status"]')?.textContent).toBe('Stepping...')
+  seek.resolve(picture(3))
+  await vi.waitFor(() => expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toBe('Frame 9'))
+  expect(shown()).toBe('blob:next')
+  expect(root.querySelector('[role="status"]')).toBeNull()
+})
+
+it('continues from the confirmed engine time when a browser presentation callback rounds it', async () => {
+  let presented!: VideoFrameRequestCallback
+  vi.spyOn(HTMLVideoElement.prototype, 'requestVideoFrameCallback').mockImplementation(callback => { presented = callback; return 0 })
+  vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {})
+  vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:frame')
+  vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+  const times = [300 + 1 / 30, 300 + 2 / 30]
+  const request = vi.fn<VideoInspection['request']>().mockImplementation(async () => ({
+    available: true, bytes: new ArrayBuffer(1), mime: 'image/png', fingerprint: 'picture', kind: 'frame',
+    frameTime: times[request.mock.calls.length - 1]!,
+  }))
+  const { root } = mount({ index: 0, count: 1, duration: 1500, fps: 30, frameCount: 45000, frameCountKind: 'header', canSelectFrame: true, request,
+    select: async () => { throw new Error('No second video') } })
+  const player = root.querySelector('video')!
+  player.currentTime = 300
+  player.dispatchEvent(new Event('loadedmetadata'))
+  presented(0, { mediaTime: 300 } as VideoFrameCallbackMetadata)
+  const next = root.querySelector<HTMLButtonElement>('[aria-label="Next frame"]')!
+  next.click()
+  await vi.waitFor(() => expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toBe('5:00.033 / 25:00'))
+  expect(root.textContent).toContain('Frame \u22489,002 / 45,000')
+  presented(0, { mediaTime: 300.033333 } as VideoFrameCallbackMetadata)
+  next.click()
+  await vi.waitFor(() => expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toBe('5:00.067 / 25:00'))
+  expect(request.mock.calls.map(([, options]) => [options.frame, options.offset])).toEqual([
+    ['300s', 1], [`${times[0]}s`, 1],
+  ])
+})
+
+it.each([[false, false], [true, false], [false, true]])('seeks outside the buffer only with native ranges (pause: %s, native: %s)', async (pause, nativeSeek) => {
+  vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:still')
+  vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+  const play = vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined)
+  vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {})
+  const load = vi.fn(async () => ({ src: 'blob:stream', mime: 'video/mp4', nativeSeek, dispose() {} }))
+  const request = vi.fn<VideoInspection['request']>().mockImplementation(async (_, { frame }) => ({
+    available: true, bytes: new ArrayBuffer(1), mime: 'image/png', fingerprint: 'picture', kind: 'frame',
+    frameIndex: frame === '0s' ? 0 : 2, frameTime: frame === '0s' ? 0 : 0.25,
+  }))
+  const inspection = { index: 0, count: 1, duration: 2, canSelectFrame: true, request,
+    select: async () => { throw new Error('No second video') } }
+  const { root, setMedia } = mount(inspection)
+  setMedia({ kind: 'video', src: 'edited', videoInspection: inspection, videoSource: { edited: true, load, fallback: load } })
+  await vi.waitFor(() => expect(root.querySelector('.video-preview-frame img')).toBeTruthy())
+  expect(load).not.toHaveBeenCalled()
+  root.querySelector<HTMLButtonElement>('[aria-label="Play video"]')!.click()
+  await vi.waitFor(() => expect(root.querySelector('video')).toBeTruthy())
+  const player = root.querySelector('video')!
+  let end = 0.15
+  let readyState = 1
+  let seeking = false
+  let currentTime = 0
+  Object.defineProperties(player, {
+    videoWidth: { value: 320 }, videoHeight: { value: 180 },
+    seeking: { get: () => seeking },
+    currentTime: { get: () => currentTime, set: (value: number) => { currentTime = value; seeking = true } },
+    readyState: { get: () => readyState }, buffered: { value: { length: 1, start: () => 0, end: () => end } },
+  })
+  player.dispatchEvent(new Event('loadedmetadata'))
+  expect(play).toHaveBeenCalledOnce()
+  readyState = 4
+  player.dispatchEvent(new Event('canplay'))
+  const slider = root.querySelector<HTMLElement>('[aria-label="Video position"]')!
+  for (let i = 0; i < 3; i++) slider.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageUp', bubbles: true }))
+  await vi.waitFor(() => expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toBe('Frame 3'))
+  expect(request.mock.calls.map(([, options]) => options.frame)).toEqual(['0s', '0.3s'])
+  expect(slider.getAttribute('aria-valuenow')).toBe('0.3')
+  expect(player.currentTime).toBeCloseTo(nativeSeek ? 0.3 : 0)
+  if (pause) root.querySelector<HTMLButtonElement>('[aria-label="Pause video"]')!.click()
+  end = 1
+  player.dispatchEvent(new Event('canplay'))
+  expect(player.currentTime).toBeCloseTo(0.3)
+  seeking = false
+  player.dispatchEvent(new Event('seeked'))
+  expect(play).toHaveBeenCalledTimes(pause ? 1 : 2)
+  expect(load).toHaveBeenCalledOnce()
+})
+
+it('steps a picked file by its frame rate when the engine offers no frame pictures', async () => {
+  vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {})
+  const request = vi.fn(async (): Promise<RenditionResult> => ({ available: false, status: 406, reason: 'unadvertised-rendition', error: 'none' }))
+  const root = document.createElement('div')
+  document.body.append(root)
+  disposers.push(render(() => <VideoPreview media={{ kind: 'video', src: 'blob:picked', mime: 'video/mp4', videoInspection: {
+    fps: 24, duration: 2, frameCount: 48, frameCountKind: 'exact', index: 0, count: 1, canSelectFrame: false,
+    request, select: async () => { throw new Error('No second video') },
+  } } as VideoNodePreview} preferences={{ autoplay: false, muted: true, loop: false }} />, root))
+  const video = root.querySelector('video')!
+  const timing = root.querySelector('[data-testid="video-timing"]')!
+  const step = (label: string) => root.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)
+  expect(step('Previous frame')!.disabled).toBe(true)
+  expect(timing.textContent).toBe('0:00.0 / 0:02.0')
+  step('Next frame')!.click()
+  step('Next frame')!.click()
+  expect(timing.textContent).toBe('Frame \u22483 / 48')
+  expect(root.textContent).toContain('0:00.083 / 0:02.0')
+  expect(step('Previous frame')!.disabled).toBe(false)
+  expect(video.currentTime).toBeCloseTo(2.5 / 24, 6)
+  video.currentTime = 47.5 / 24
+  root.querySelector<HTMLElement>('[role="slider"][aria-label="Video position"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }))
+  expect(timing.textContent).toBe('Frame \u224848 / 48')
+  expect(step('Next frame')!.disabled).toBe(true)
+  expect(step('Previous frame')!.disabled).toBe(false)
+  expect(request).not.toHaveBeenCalled()
+})
 
 it('preserves pending and displayed indexed frames across equivalent media and autoplay refreshes', async () => {
   vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:frame')
@@ -47,26 +1108,26 @@ it('preserves pending and displayed indexed frames across equivalent media and a
   const next = root.querySelector<HTMLButtonElement>('[aria-label="Next frame"]')!
   await vi.waitFor(() => expect(next.disabled).toBe(false))
   next.click()
-  expect(next.getAttribute('aria-disabled')).toBe('true')
   setMedia({ ...media() })
   setPreferences({ ...preferences() })
-  expect(next.getAttribute('aria-disabled')).toBe('true')
-  frame.resolve({ available: true, bytes: new ArrayBuffer(1), mime: 'image/png', fingerprint: 'frame', kind: 'frame' })
-  await vi.waitFor(() => expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toContain('Frame 0 / 24'))
+  frame.resolve({ available: true, bytes: new ArrayBuffer(1), mime: 'image/png', fingerprint: 'frame', kind: 'frame', frameIndex: 0, frameTime: 0 })
+  await vi.waitFor(() => expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toBe('Frame 1 / 24'))
   setMedia({ ...media() })
   setPreferences({ ...preferences() })
-  expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toContain('Frame 0 / 24')
+  expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toBe('Frame 1 / 24')
   expect(root.querySelector('.video-preview-frame')).not.toBeNull()
   setPreferences({ ...preferences(), autoplay: false })
   setPreferences({ ...preferences(), autoplay: true })
-  expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toContain('Frame unknown')
+  expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toBe('0:00 / 0:00')
+  expect(root.querySelector('.video-preview-frame')).toBeNull()
   next.click()
-  await vi.waitFor(() => expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toContain('Frame 0 / 24'))
+  await vi.waitFor(() => expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toBe('Frame 1 / 24'))
   setMedia({ ...media(), src: 'blob:replacement' })
-  expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toContain('Frame unknown')
+  expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toBe('0:00 / 0:00')
+  expect(root.querySelector('.video-preview-frame')).toBeNull()
 })
 
-it.each(['video', 'frame'] as const)('downloads the displayed %s through Desktop rather than a browser anchor', async (kind) => {
+it.each(['video', 'frame'] as const)('downloads the whole file while showing a %s through Desktop rather than a browser anchor', async (kind) => {
   vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:indexed-frame')
   vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
   const fetchBytes = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(new Uint8Array([0, 255, 13, 128])))
@@ -76,27 +1137,32 @@ it.each(['video', 'frame'] as const)('downloads the displayed %s through Desktop
   window.dinksterDesktop = { fileCapabilities: async () => ({ nativeFolderChoice: true, reveal: true }), chooseDirectory: async () => undefined, saveFile }
   const inspection: VideoInspection = {
     index: 0, count: 1, canSelectFrame: true,
-    request: async () => ({ available: true, bytes: new ArrayBuffer(1), mime: 'image/png', fingerprint: 'frame', kind: 'frame' }),
+    request: async () => ({ available: true, bytes: new ArrayBuffer(1), mime: 'image/png', fingerprint: 'frame', kind: 'frame', frameIndex: 0, frameTime: 0 }),
     select: async () => { throw new Error('No second video') },
   }
   const root = document.createElement('div')
   document.body.append(root)
   const media: VideoNodePreview = { kind: 'video', src: 'blob:video', mime: 'video/mp4', videoInspection: inspection,
     download: { src: 'blob:original', name: 'original.mp4' } }
-  const dispose = render(() => <VideoPreview media={media} preferences={{ autoplay: false, muted: true, loop: true }} />, root)
+  // Stepping changes the selected frame, never the whole-file download.
+  const [download, setDownload] = createSignal<NonNullable<VideoNodePreview['download']>>()
+  const dispose = render(() => <>
+    <VideoPreview media={media} preferences={{ autoplay: false, muted: true, loop: true }} onDownload={setDownload} />
+    {download() && <PreviewDownload testId="heading-download" download={download()!} label="Download" />}
+  </>, root)
   disposers.push(dispose)
   try {
     if (kind === 'frame') {
       root.querySelector<HTMLButtonElement>('[aria-label="Next frame"]')!.click()
       await vi.waitFor(() => expect(root.querySelector('.video-preview-frame')).not.toBeNull())
     }
-    const link = root.querySelector<HTMLAnchorElement>('.app-preview-download')!
-    expect(link.href).toBe(kind === 'frame' ? 'blob:indexed-frame' : 'blob:video')
+    const link = root.querySelector<HTMLAnchorElement>('[data-testid="heading-download"]')!
+    expect(link.href).toBe('blob:original')
     expect(link.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))).toBe(false)
     await vi.waitFor(() => expect(saveFile).toHaveBeenCalledOnce())
     expect(Array.from(saveFile.mock.calls[0]![0])).toEqual([0, 255, 13, 128])
-    expect(saveFile.mock.calls[0]![1]).toBe(kind === 'frame' ? 'preview.png' : 'preview.mp4')
-    expect(fetchBytes.mock.calls[0]![0]).toBe(kind === 'frame' ? 'blob:indexed-frame' : 'blob:video')
+    expect(saveFile.mock.calls[0]![1]).toBe('original.mp4')
+    expect(fetchBytes.mock.calls[0]![0]).toBe('blob:original')
     expect(browserDownload).not.toHaveBeenCalled()
     expect(root.querySelector('[role="alert"]')).toBeNull()
   } finally {
@@ -114,7 +1180,7 @@ it.each(['success', 'refusal'] as const)('keeps old thumbnail %s bound to the pr
   const initial: VideoInspection = { index: 0, count: 2, canSelectFrame: false, thumbnailCount: 2, request, select: () => selected.promise }
   const nextRequest = vi.fn<VideoInspection['request']>(async () => ({ available: true, bytes: new ArrayBuffer(1), mime: 'image/png', fingerprint: 'new', kind: 'thumbs' }))
   const next: VideoInspection = { ...initial, index: 1, thumbnailCount: 5, request: nextRequest }
-  const { root } = mount(initial)
+  const { root, setMedia } = mount(initial)
   const controls = root.querySelector('[role="group"]')!
   controls.dispatchEvent(new Event('pointerenter'))
   expect(request).toHaveBeenCalledOnce()
@@ -122,8 +1188,11 @@ it.each(['success', 'refusal'] as const)('keeps old thumbnail %s bound to the pr
   controls.dispatchEvent(new Event('pointerenter'))
   expect(request).toHaveBeenCalledOnce()
   expect(request.mock.calls[0]![1].signal?.aborted).toBe(true)
-  selected.resolve({ bytes: new ArrayBuffer(1), mime: 'image/png', node: 'n', output: 'second', inspection: next })
+  selected.resolve({ bytes: new ArrayBuffer(1), mime: 'video/mp4', node: 'n', output: 'second', inspection: next })
   await vi.waitFor(() => expect(root.querySelector('.video-preview-navigation')?.textContent).toContain('2 / 2'))
+  setMedia({ kind: 'video', src: 'blob:initial', mime: 'video/mp4', videoInspection: { ...initial, fps: 30 } })
+  expect(root.querySelector('.video-preview-navigation')?.textContent).toContain('2 / 2')
+  expect(root.querySelector('video')?.getAttribute('src')).toBe('blob:new-video')
   oldThumbs.resolve(outcome === 'success'
     ? { available: true, bytes: new ArrayBuffer(1), mime: 'image/png', fingerprint: 'old', kind: 'thumbs', colorTransform: 'old color' }
     : { available: false, status: 406, reason: 'unavailable-rendition', error: 'old refusal' })
@@ -169,4 +1238,136 @@ it.each(['disposal', 'replacement'] as const)('cancels output selection on %s be
   await expect(selected.mock.results[0]!.value).rejects.toThrow()
   expect(requests.slice(requestCount)).toEqual([])
   expect(root.textContent).not.toContain('Video 2 unavailable')
+})
+
+it('keeps failures scoped to the unusable video or frame and reports editor playback failure once', async () => {
+  vi.spyOn(HTMLMediaElement.prototype, 'play').mockRejectedValue(new DOMException('Blocked', 'NotAllowedError'))
+  vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {})
+  const inspection: VideoInspection = {
+    index: 0, count: 2, duration: 1, canSelectFrame: true, thumbnailCount: 4,
+    request: async () => ({ available: false, status: 406, reason: 'unavailable-rendition', error: 'Internal decoder detail' }),
+    select: async () => { throw new Error('Internal selection detail') },
+  }
+  const { root, setMedia } = mount(inspection)
+  const button = (label: string) => root.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!
+  button('Play video').click()
+  await Promise.resolve()
+  expect(root.querySelector('[role="alert"]')).toBeNull()
+  root.querySelector('[role="group"]')!.dispatchEvent(new Event('pointerenter'))
+  await Promise.resolve()
+  expect(root.querySelector('[role="alert"]')).toBeNull()
+  button('Next frame').click()
+  await vi.waitFor(() => expect(root.querySelector('[role="alert"]')?.textContent).toBe('This frame could not be shown.'))
+  expect(root.querySelector('[role="alert"] svg')).not.toBeNull()
+  expect(button('Play video').disabled).toBe(false)
+  expect(root.querySelector('[data-testid="video-timing"]')).not.toBeNull()
+  button('Next video').click()
+  await vi.waitFor(() => expect(root.querySelector('[role="alert"]')?.textContent).toBe('Video 2 could not be loaded.'))
+  expect(button('Next video').disabled).toBe(false)
+  root.querySelector('video')!.dispatchEvent(new Event('error'))
+  expect(root.querySelector('.dinkster-message')?.textContent).toBe('This video could not be played.')
+  expect(root.querySelector('.video-preview-picture, .video-preview-controls, [data-testid="video-timing"]')).toBeNull()
+  expect(root.textContent).not.toMatch(/decoder|selection detail|Autoplay was blocked/)
+  setMedia({ kind: 'video', src: 'blob:recovered', mime: 'video/mp4', videoInspection: inspection })
+  expect(root.querySelector('[role="alert"]')).toBeNull()
+  expect(button('Play video').disabled).toBe(false)
+  setMedia({ kind: 'video', src: 'blob:poster', mime: 'image/png', videoInspection: inspection })
+  expect(root.querySelector('.dinkster-message')?.textContent).toBe('This video could not be played.')
+  expect(root.querySelector('.video-preview-controls')).toBeNull()
+
+  const appView = document.createElement('div')
+  document.body.append(appView)
+  const [revision, setRevision] = createSignal(0)
+  const loader = createPreviewLoader({
+    assetUrlForExecution: () => '', assetUrlForInput: () => undefined,
+    onDecoded: () => setRevision((value) => value + 1),
+  })
+  const source = { key: 'asset:video', load: async (): Promise<VideoNodePreview> => ({ kind: 'video', src: 'blob:app-video', mime: 'video/mp4' }) }
+  disposers.push(loader.dispose)
+  disposers.push(render(() => <AppPreviewSurface ariaLabelledBy="video-title" loader={loader} surface={(() => {
+    revision()
+    const preview = loader.resolve(source)
+    return { source, ...(preview === undefined ? {} : { preview }) }
+  })()} />, appView))
+  await vi.waitFor(() => expect(appView.querySelector('video')).not.toBeNull())
+  appView.querySelector('video')!.dispatchEvent(new Event('error'))
+  expect(appView.querySelector('.dinkster-message')?.textContent).toBe('This video could not be played.')
+  expect(appView.querySelector('.video-preview-controls')).toBeNull()
+
+})
+
+it('advances a held target past a blocked read, clamps and reverses without fetching skipped frames', async () => {
+  vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:frame')
+  vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+  vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {})
+  const slow = deferred<void>()
+  const request = vi.fn<VideoInspection['request']>(async (_kind, options) => {
+    const index = Math.max(0, Math.min(4, (typeof options.frame === 'number' ? options.frame : 0) + (options.offset ?? 0)))
+    if (index === 1) await slow.promise
+    return { available: true, bytes: new ArrayBuffer(1), mime: 'image/png', fingerprint: 'frame', kind: 'frame', frameIndex: index, frameTime: index / 24 }
+  })
+  const { root } = mount({ index: 0, count: 1, canSelectFrame: true, frameCount: 5, frameCountKind: 'exact', duration: 2, request,
+    select: async () => { throw new Error('No second video') } })
+  const button = (label: string) => root.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!
+  expect(root.querySelector<HTMLButtonElement>('[aria-label="Previous frame"]')!.disabled).toBe(true)
+  expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toBe('0:00.0 / 0:02.0')
+  const timing = () => root.querySelector('[data-testid="video-timing"]')?.textContent
+  vi.useFakeTimers()
+  try {
+    button('Next frame').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(timing()).toBe('0:00.000 / 0:02.0')
+    expect(root.textContent).toContain('Stepping...')
+    await vi.advanceTimersByTimeAsync(640)
+    document.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0 }))
+    expect(timing()).toBe('0:00.000 / 0:02.0')
+    expect(request).toHaveBeenCalledOnce()
+    expect(request.mock.calls[0]![1].signal?.aborted).toBe(false)
+    button('Previous frame').click()
+    slow.resolve()
+    await vi.advanceTimersByTimeAsync(300)
+    expect(timing()).toBe('Frame 4 / 5')
+    expect(request.mock.calls.map(([, options]) => [options.frame, options.offset])).toEqual([['0s', 1], [1, 2]])
+  } finally { vi.useRealTimers() }
+})
+
+it('paints slow samples during a sustained hold and settles on the reversed target', async () => {
+  vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {})
+  vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+  const painted: number[] = []
+  let decoded = 0
+  vi.spyOn(URL, 'createObjectURL').mockImplementation(() => { painted.push(decoded); return `blob:${decoded}` })
+  const request = vi.fn<VideoInspection['request']>(async (_, { frame, offset = 0 }) => {
+    await new Promise((resolve) => setTimeout(resolve, 900))
+    decoded = Math.max(0, Math.min(215, (typeof frame === 'number' ? frame : 0) + offset))
+    return { available: true, bytes: new ArrayBuffer(1), mime: 'image/png', fingerprint: 'frame', kind: 'frame', frameIndex: decoded, frameTime: decoded / 24 }
+  })
+  const { root } = mount({ index: 0, count: 1, canSelectFrame: true, frameCount: 216, frameCountKind: 'exact', duration: 9, request,
+    select: async () => { throw new Error('No second video') } })
+  const press = (label: string) => root.querySelector(`[aria-label="${label}"]`)!.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }))
+  const release = () => document.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0 }))
+  const timing = () => root.querySelector('[data-testid="video-timing"]')!.textContent!
+  vi.useFakeTimers()
+  try {
+    press('Next frame')
+    await vi.advanceTimersByTimeAsync(4000)
+    release()
+    expect(painted.length).toBeGreaterThanOrEqual(3)
+    const forward = painted.at(-1)!
+    expect(timing()).toBe(`Frame ${forward + 1} / 216`)
+    expect(root.textContent).toContain('Stepping...')
+    const beforeReverse = painted.length
+    await vi.advanceTimersByTimeAsync(130)
+    press('Previous frame')
+    expect(timing()).toBe(`Frame ${forward + 1} / 216`)
+    await vi.advanceTimersByTimeAsync(2500)
+    release()
+    expect(painted.length - beforeReverse).toBeGreaterThanOrEqual(2)
+    expect(painted.at(-1)!).toBeLessThan(painted.at(-2)!)
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(timing()).toBe(`Frame ${painted.at(-1)! + 1} / 216`)
+    expect(painted.at(-1)!).toBeLessThan(forward)
+    expect(root.textContent).not.toContain('Stepping...')
+    expect(request.mock.calls.length).toBeLessThanOrEqual(12)
+  } finally { vi.useRealTimers() }
 })

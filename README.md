@@ -12,7 +12,7 @@ Full architecture: [docs/architecture.md](docs/architecture.md).
 
 ## Run from source
 
-Use Node.js 26.12 or newer within the 26.x release line and pnpm 11.28.8
+Use Node.js 26.15.1 or newer within the 26.x release line and pnpm 11.28.8
 (the version pinned by `packageManager`). With nvm, run `nvm install` and
 `nvm use` in this checkout, then `npm install --global pnpm@11.28.8`.
 
@@ -61,6 +61,13 @@ See [extension contracts](docs/frontend-extensions.md).
 - `packages/e2e` - `@dinkster/e2e`: Playwright smoke tests (need a live backend).
 
 ## Development
+
+`python3 scripts/build_workflow.py --dev` builds the separate `dinkster-workflow`
+wheel after `pnpm install --frozen-lockfile`. Build on the target platform with
+the official Node distribution from `.nvmrc`, including its license. Install
+the wheel alongside Dinkster to use `dinkster workflow check FILE --engine URL
+--project ID` or `dinkster workflow run` with the same arguments. The wheel
+includes the runtime. Neither Node nor a browser is required on the user's machine.
 
 ```bash
 pnpm install

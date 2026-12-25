@@ -14,6 +14,7 @@
  */
 
 import type { ExecutionRef, LinkId, NetId, Occurrence, PortRef } from './ids.js'
+import type { MessageParts } from './message-names.js'
 
 export type Severity = 'error' | 'warning' | 'info'
 
@@ -28,6 +29,7 @@ export type DiagnosticOrigin =
   | 'extension' // pack manifest/activation (invalid contribution, missing provider)
   | 'environment' // producing-environment stamp (malformed stamp, load-time drift)
   | 'collab' // shared-session transport/rebase (dropped intention, session error)
+  | 'action' // a past operation failed, not a condition of the workflow
 
 /** Where a diagnostic points. All fields optional; most anchors set a subset. */
 export interface DiagnosticAnchor {
@@ -48,6 +50,7 @@ export interface RuntimeErrorHint {
   readonly code: string
   readonly message: string
   readonly suggestion?: string
+  readonly inputId?: string
 }
 
 /** Runtime error payload preserved verbatim from the server. */
@@ -83,6 +86,13 @@ export interface Diagnostic {
   /** Human-readable message. */
   readonly message: string
   /**
+   * The message with the nodes and rows it names marked, when it names any;
+   * `message` is its plain text. Ephemeral like refs.
+   */
+  readonly messageParts?: MessageParts
+  /** Canonical identities retained when the visible message uses presentation names. */
+  readonly accessibleDescription?: string
+  /**
    * This condition prevents execution even when its severity is deliberately
    * non-error (for example, a required API input that the backend will
    * reject). Ephemeral like refs: presentation/control metadata only, never
@@ -91,6 +101,8 @@ export interface Diagnostic {
   readonly blocksExecution?: true
   /** Ephemeral presentation hints; never part of the workflow document. */
   readonly refs?: readonly DiagnosticRef[]
+  /** Label for a required field the node hides; not diagnostic detail data. */
+  readonly hiddenRequiredField?: string
   readonly anchor?: DiagnosticAnchor
   readonly runtime?: RuntimeErrorDetail
   /** Extra structured data for tooling; must be JSON-serializable. */
@@ -102,9 +114,9 @@ export const diag = (
   origin: DiagnosticOrigin,
   code: string,
   message: string,
-  rest?: Partial<Pick<Diagnostic, 'blocksExecution' | 'refs' | 'anchor' | 'runtime' | 'data'>>,
+  rest?: Partial<Pick<Diagnostic, 'messageParts' | 'accessibleDescription' | 'blocksExecution' | 'refs' | 'hiddenRequiredField' | 'anchor' | 'runtime' | 'data'>>,
 ): Diagnostic => ({ severity, origin, code, message, ...rest })
 
-/** Error severity always blocks; selected non-errors opt in explicitly. */
+/** Failed actions never block a workflow; other errors and explicit conditions do. */
 export const diagnosticBlocksExecution = (diagnostic: Diagnostic): boolean =>
-  diagnostic.severity === 'error' || diagnostic.blocksExecution === true
+  diagnostic.origin !== 'action' && (diagnostic.severity === 'error' || diagnostic.blocksExecution === true)

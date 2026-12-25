@@ -9,7 +9,7 @@ const schema = {
   category: 'test',
   source: 'v3',
   isOutputNode: false,
-  items: [
+  body: [
     { kind: 'input', id: 'te', displayName: 'text encoder', type: { kind: 'concrete', name: 'CLIP' }, optional: false },
     { kind: 'input', id: 'codec', displayName: 'codec', type: { kind: 'concrete', name: 'VAE' }, optional: false },
     { kind: 'input', id: 'control', displayName: 'control', type: { kind: 'concrete', name: 'CONTROL_NET' }, optional: false },
@@ -35,7 +35,7 @@ test.beforeEach(async ({ page }, testInfo) => {
   if (testInfo.title === 'tuple pins retain positional types in the tooltip') {
     await page.route('/system_stats', (route) => route.fulfill({ json: { system: { os: 'e2e' }, devices: [] } }))
     await page.route('/api/nodes*', (route) => route.fulfill({ json: {
-      schemaVersion: 1, epoch: 1, dinkster: { version: 'tuple-e2e', schemaWire: 1 }, nodes: {},
+      schemaVersion: 1, epoch: 1, dinkster: { version: 'tuple-e2e', schemaWire: 2 }, nodes: {},
     } }))
     await page.route('/api/diagnostics', (route) => route.fulfill({ json: {} }))
   }
@@ -54,12 +54,16 @@ test('tuple pins retain positional types in the tooltip', async ({ page }, testI
   await page.evaluate((schema) => {
     window.__dinksterTest!.app.registerSchemas([{
       ...schema,
-      items: [{ kind: 'output', id: 'tuple', type: { kind: 'tuple', elements: [
+      body: [{ kind: 'output', id: 'tuple', type: { kind: 'tuple', elements: [
         { kind: 'concrete', name: 'INT' },
         { kind: 'concrete', name: 'STRING' },
       ] } }],
     }] as never)
   }, schema)
+  await expect.poll(() => page.evaluate(() => {
+    const node = window.__dinksterTest!.renderer!.getScene().nodes.find((candidate) => candidate.id === 'native')!
+    return node?.layout.pins.some((pin) => pin.direction === 'out' && pin.portId === 'tuple') ?? false
+  })).toBe(true)
   const point = await page.evaluate(() => {
     const renderer = window.__dinksterTest!.renderer!
     const node = renderer.getScene().nodes.find((candidate) => candidate.id === 'native')!
@@ -82,7 +86,7 @@ const imageSchemas = [
     category: 'test',
     source: 'v3',
     isOutputNode: false,
-    items: [{ kind: 'output', id: 'image', displayName: 'image', type: { kind: 'concrete', name: 'IMAGE' } }],
+    body: [{ kind: 'output', id: 'image', displayName: 'image', type: { kind: 'concrete', name: 'IMAGE' } }],
   },
   {
     type: 'ComfyImageConsumer',
@@ -90,7 +94,7 @@ const imageSchemas = [
     category: 'test',
     source: 'v3',
     isOutputNode: false,
-    items: [
+    body: [
       { kind: 'input', id: 'image', displayName: 'image', type: { kind: 'concrete', name: 'IMAGE' }, optional: false },
       { kind: 'input', id: 'mask', displayName: 'mask', type: { kind: 'concrete', name: 'MASK' }, optional: false },
     ],
@@ -174,16 +178,17 @@ test('a native IMAGE output connects only to the canonical IMAGE input', async (
   await page.mouse.up()
 
   // Release created the link, and the solver keeps it verdict-clean.
-  const state = await page.evaluate(() => {
+  await expect.poll(() => page.evaluate(() => {
     const test = window.__dinksterTest!
     const links = Object.values(test.app.activeTab()!.store.doc.graphs['g0']!.links)
     return {
       links: links.map((link) => ({ from: link.from, to: link.to })),
       mismatches: test.renderer!.getScene().links.map((link) => link.mismatch).filter((flag) => flag === true),
     }
+  })).toEqual({
+    links: [{ from: { node: 'src', port: 'image' }, to: { node: 'sink', port: 'image' } }],
+    mismatches: [],
   })
-  expect(state.links).toEqual([{ from: { node: 'src', port: 'image' }, to: { node: 'sink', port: 'image' } }])
-  expect(state.mismatches).toEqual([])
 
   await page.waitForTimeout(250)
   const path = testInfo.outputPath('dinkster-image-comfy-image-connection.png')
@@ -198,7 +203,7 @@ const maskSchemas = [
     category: 'test',
     source: 'v3',
     isOutputNode: false,
-    items: [{ kind: 'output', id: 'mask', displayName: 'mask', type: { kind: 'concrete', name: 'MASK' } }],
+    body: [{ kind: 'output', id: 'mask', displayName: 'mask', type: { kind: 'concrete', name: 'MASK' } }],
   },
   {
     type: 'ComfyMaskConsumer',
@@ -206,7 +211,7 @@ const maskSchemas = [
     category: 'test',
     source: 'v3',
     isOutputNode: false,
-    items: [
+    body: [
       { kind: 'input', id: 'mask', displayName: 'mask', type: { kind: 'concrete', name: 'MASK' }, optional: false },
       { kind: 'input', id: 'image', displayName: 'image', type: { kind: 'concrete', name: 'IMAGE' }, optional: false },
     ],
@@ -273,16 +278,17 @@ test('a native MASK output connects only to the canonical MASK input', async ({ 
   await page.mouse.up()
 
   // Release created the link, and the solver keeps it verdict-clean.
-  const state = await page.evaluate(() => {
+  await expect.poll(() => page.evaluate(() => {
     const test = window.__dinksterTest!
     const links = Object.values(test.app.activeTab()!.store.doc.graphs['g0']!.links)
     return {
       links: links.map((link) => ({ from: link.from, to: link.to })),
       mismatches: test.renderer!.getScene().links.map((link) => link.mismatch).filter((flag) => flag === true),
     }
+  })).toEqual({
+    links: [{ from: { node: 'src', port: 'mask' }, to: { node: 'sink', port: 'mask' } }],
+    mismatches: [],
   })
-  expect(state.links).toEqual([{ from: { node: 'src', port: 'mask' }, to: { node: 'sink', port: 'mask' } }])
-  expect(state.mismatches).toEqual([])
 
   await page.waitForTimeout(250)
   const path = testInfo.outputPath('dinkster-mask-comfy-mask-connection.png')

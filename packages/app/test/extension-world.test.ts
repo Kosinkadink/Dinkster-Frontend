@@ -86,6 +86,39 @@ async function openNativeFixture(app: AppState): Promise<Tab> {
 
 describe('connection extension worlds', () => {
 
+  it('starts a pack enabled after loading with its saved switch off and retains feature preferences', async () => {
+    const { target, projected } = setup()
+    const world = new ExtensionWorld(asConnectionId('a'), digest, {
+      ...target,
+      initialGates: { packs: { demo: false }, categories: {}, contributions: { 'demo.other': false } },
+    })
+    const snapshot = snapshotFor('setting', 'app-workflow')
+    const entry = snapshot.extensions[0]!.frontend![0]!
+    const extended = { ...snapshot, extensions: [{ ...snapshot.extensions[0]!, frontend: [entry, { ...entry,
+      id: 'demo.other-entry', moduleUrl: `${entry.moduleUrl}.other`,
+      contributions: [{ id: 'demo.other', kind: 'setting' as const }],
+    }] }] }
+    const load = async () => ({ frontendExtension: { activate(context: FrontendActivationContext) {
+      for (const { id } of context.contributions) context.setting(id, {
+        id, name: id, type: 'boolean', defaultValue: true,
+      })
+    } } })
+    world.select(true)
+    await world.activate(extended, '', [], load)
+    expect([...projected]).toEqual([])
+    world.host.setPackEnabled('demo', true)
+    await vi.waitFor(() => expect([...projected]).toEqual(['demo.contribution']))
+    world.host.setContributionEnabled('demo.contribution', false)
+    world.host.setContributionEnabled('demo.other', true)
+    await vi.waitFor(() => expect([...projected]).toEqual(['demo.other']))
+    world.host.setPackEnabled('demo', false)
+    expect([...projected]).toEqual([])
+    world.host.setPackEnabled('demo', true)
+    expect([...projected]).toEqual(['demo.other'])
+    world.dispose()
+    expect([...projected]).toEqual([])
+  })
+
   it('projects node decorations only from the selected extension world', async () => {
     const { target, nodeDecorations } = setup()
     const world = new ExtensionWorld(asConnectionId('a'), digest, target)
@@ -172,7 +205,7 @@ describe('connection extension worlds', () => {
       id: 'demo.contribution', title: 'Callout', defaultValues: { text: '' },
       schema: {
         type: 'demo.contribution', virtual: true, displayName: 'Callout', category: 'Notes', source: 'v3', isOutputNode: false,
-        items: [{ kind: 'input', id: 'text', type: { kind: 'concrete', name: 'STRING' }, optional: true, widget: { widgetType: 'STRING', options: {} } }],
+        body: [{ kind: 'input', id: 'text', type: { kind: 'concrete', name: 'STRING' }, optional: true, widget: { widgetType: 'STRING', options: {} } }],
       },
       render: (node) => ({ text: String(node.values['text'] ?? ''), format: 'plain' }),
     }
@@ -583,7 +616,8 @@ describe('submission-owned extension world lifetime', () => {
     ok: true, execution: { connection: backend.id, prompt: asPromptId(job) },
   })
   const missing = (retryWithAssets: Extract<DinksterSubmitResult, { assetsMissing: unknown }>['retryWithAssets']): DinksterSubmitResult => ({
-    ok: false, diagnostics: [], assetsMissing: { error: 'assets-missing', assets: [] }, retryWithAssets,
+    ok: false, diagnostics: [], assetsMissing: { error: 'assets-missing', assets: [],
+      models: [{ name: 'held.safetensors', kind: 'model/checkpoint' }] }, retryWithAssets,
   })
   const expectFrozenWorld = async (job = 'held') => {
     const ref = accepted(job).execution
@@ -603,6 +637,8 @@ describe('submission-owned extension world lifetime', () => {
     backend = added
     vi.spyOn(backend, 'refreshDiagnostics').mockImplementation(() => {})
     vi.spyOn(backend.connection, 'uploadAsset').mockResolvedValue('blake3:source')
+    vi.spyOn(backend.connection.api.models, "planDownload").mockResolvedValue({ name: 'held.safetensors', kind: 'model/checkpoint', status: 'local' })
+    vi.spyOn(backend.connection.api.models, "downloads").mockResolvedValue({ instance: 'test', jobs: [] })
     await refresh('a')
     tab = (await openNativeFixture(app))
     app.setTabTarget(tab.id, backend.id)
@@ -623,11 +659,18 @@ describe('submission-owned extension world lifetime', () => {
   it.each(['source upload', 'submit response'])('retains compile-time world across a held %s and transfers it to the frozen run', async (phase) => {
     const upload = deferred<string>()
     const response = deferred<DinksterSubmitResult>()
-    if (phase === 'source upload') vi.spyOn(backend.connection, 'uploadAsset').mockReturnValue(upload.promise)
+    const uploadStarted = deferred<void>()
+    if (phase === 'source upload') vi.spyOn(backend.connection, 'uploadAsset').mockImplementation(() => {
+      uploadStarted.resolve()
+      return upload.promise
+    })
     const submit = vi.spyOn(backend.connection, 'submit').mockReturnValue(response.promise)
     const queued = app.queue(tab)
     if (phase === 'submit response') await vi.waitFor(() => expect(submit).toHaveBeenCalledOnce())
-    else expect(submit).not.toHaveBeenCalled()
+    else {
+      await uploadStarted.promise
+      expect(submit).not.toHaveBeenCalled()
+    }
     await refresh('b')
     expect(disposed).not.toHaveBeenCalled()
     expect(app.widgetRegistryForTab(tab)).not.toBe(oldWidgets)
@@ -641,6 +684,7 @@ describe('submission-owned extension world lifetime', () => {
     const retry = vi.fn(async (): Promise<DinksterSubmitResult> => ({ ok: false, diagnostics: [] }))
     vi.spyOn(backend.connection, 'submit').mockResolvedValue(missing(retry))
     await app.queue(tab)
+    await app.assetConsent.get()!.reviewModel!(0)
     const request = app.assetConsent.get()!
     expect(request).toBeDefined()
     await refresh('b')
@@ -648,12 +692,49 @@ describe('submission-owned extension world lifetime', () => {
     if (action === 'cancel') app.assetConsent.set(undefined)
     else if (action === 'close tab') app.closeTab(tab.id)
     else if (action === 'replace tab') await app.openDocument(tab.store.doc, 'Replacement')
-    else if (action === 'deny') await request.retry([])
+    else if (action === 'deny') await request.retry!([])
     else app.dispose()
     expect(app.assetConsent.get()).toBeUndefined()
     expect(disposed).toHaveBeenCalledOnce()
-    await request.retry([])
+    await request.retry!([])
     expect(retry).toHaveBeenCalledTimes(action === 'deny' ? 1 : 0)
+  })
+
+  it('stores what a pane-owned widget kind migrates an old stored value to, in one undo step', async () => {
+    expect(app.extensions.register({ id: 'pack', contributions: [{ id: 'pack.speed', category: 'widgetKind' }] }, (api) => {
+      api.widgetKind('pack.speed', {
+        type: 'pack.speed',
+        valueSchema: {
+          version: 2,
+          validate: (value): value is string => value === 'fast' || value === 'slow',
+          migrate: (value) => value === 'quick' ? 'fast' : undefined,
+        },
+        defaultValue: () => 'fast', validate: () => [], defaultView: () => 'pack.speed',
+      })
+    })).toEqual([])
+    expect(app.widgetRegistry.kind('pack.speed')).toBeUndefined()
+    const nodes = JSON.parse(readFileSync(new URL('../../core/fixtures/dinkster-nodes-comfy.json', import.meta.url), 'utf8'))
+    const speed = (id: string) => ({ kind: 'input', id, type: { kind: 'concrete', types: ['STRING'] }, widget: { type: 'pack.speed' } })
+    vi.spyOn(backend.connection, 'fetchSchemas').mockResolvedValue({
+      ...buildDinksterRegistry(backend.id, { ...nodes, nodes: { ...nodes.nodes,
+        'pack.Speed': { displayName: 'Speed', category: 'test', body: [speed('old'), speed('unknown'), speed('current')] },
+      } }),
+      extensionSnapshotPair: { digest: `sha256:${'a'.repeat(64)}`, snapshot },
+    })
+    await app.refreshBackendSchemas(backend)
+    expect(await app.openDocument({
+      format: 'dinkster-workflow', formatVersion: 1, lineage: 'stored-value-migration', root: 'g0',
+      graphs: { g0: { id: 'g0', name: 'root', nextOrdinal: 1, links: {}, nets: {}, reroutes: {}, nodes: {
+        n0: { id: 'n0', type: 'pack.Speed', values: { old: 'quick', unknown: 'warp', current: 'slow' } },
+      } } },
+      view: { graphs: { g0: { nodes: { n0: { position: { x: 0, y: 0 } } } } } },
+    }, 'Speed')).toEqual([])
+    const speedTab = app.activeTab()!
+    app.setTabTarget(speedTab.id, backend.id)
+    const values = () => speedTab.store.doc.graphs.g0!.nodes.n0!.values
+    await vi.waitFor(() => expect(values()).toEqual({ old: 'fast', unknown: 'warp', current: 'slow' }))
+    expect(speedTab.store.undo()).toBe(true)
+    expect(values()).toEqual({ old: 'quick', unknown: 'warp', current: 'slow' })
   })
 
   it('resolves pane-owned kinds, validators, views, previews and core fallbacks instead of the shell registry', async () => {

@@ -1,5 +1,5 @@
 {
-  "_provenance": "Native node identities and ports checked against default packs plus dinkster-nodes-dev at pinned Dinkster bea09a5890abaa3117d41c5cca6c88bc8e11cf24, wire 45, 2026-11-14. Import graph and diagnostic expectations remain from Dinkster a0434ba626acca9a4b2adfd240d67af50e2d3015, 2026-10-28. Refreshing this file is a reviewed diff; tests must never read the live catalog to build semantic expectations. Readiness counts follow the served catalog, not this snapshot.",
+  "_provenance": "Native node identities and ports checked against default packs plus dinkster-nodes-dev at pinned Dinkster bea09a5890abaa3117d41c5cca6c88bc8e11cf24, wire 45, 2026-11-14. Import graph and diagnostic expectations originate from Dinkster a0434ba626acca9a4b2adfd240d67af50e2d3015, 2026-10-28, with embedded KSampler topology from dinkster-nodes 27322c37f61f5b6194f4cf0cc2760f6225f50614. Refreshing this file is a reviewed diff; tests must never read the live catalog to build semantic expectations. Readiness counts follow the served catalog, not this snapshot.",
   "emptyLatent": {
     "type": "dinkster.latent.empty_latent_image",
     "alias": "EmptyLatentImage",
@@ -21,14 +21,17 @@
       "graphIds": [
         "5c992ce5-7a24-449d-9372-8e1ed5e38cc8",
         "3649d32d-3c81-4249-9e89-a1fe12609f65",
-        "g0"
+        "g0",
+        "g1"
       ],
       "subgraphChildren": {
         "g0": ["3649d32d-3c81-4249-9e89-a1fe12609f65"],
         "3649d32d-3c81-4249-9e89-a1fe12609f65": [
+          "g1",
           "5c992ce5-7a24-449d-9372-8e1ed5e38cc8"
         ],
-        "5c992ce5-7a24-449d-9372-8e1ed5e38cc8": []
+        "5c992ce5-7a24-449d-9372-8e1ed5e38cc8": [],
+        "g1": []
       },
       "problemCounts": { "import.subgraphs.boundaryUnresolved": 0 }
     },
@@ -59,14 +62,17 @@
       "graphIds": [
         "e3a0666e-aa4f-4862-bc23-8f02f3dbd45b",
         "f0d12712-a319-499d-8e91-197b72dfb3a3",
-        "g0"
+        "g0",
+        "g1"
       ],
       "subgraphChildren": {
         "g0": ["f0d12712-a319-499d-8e91-197b72dfb3a3"],
         "f0d12712-a319-499d-8e91-197b72dfb3a3": [
+          "g1",
           "e3a0666e-aa4f-4862-bc23-8f02f3dbd45b"
         ],
-        "e3a0666e-aa4f-4862-bc23-8f02f3dbd45b": []
+        "e3a0666e-aa4f-4862-bc23-8f02f3dbd45b": [],
+        "g1": []
       },
       "problemCounts": {
         "import.subgraphs.boundaryUnresolved": 0

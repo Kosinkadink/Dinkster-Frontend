@@ -1,10 +1,12 @@
-import { createEffect, createRoot, createSignal, createUniqueId, For, Index, getOwner, on, onCleanup, onMount, Show, type Component, type JSX } from 'solid-js'
+import { createEffect, createMemo, createRenderEffect, createRoot, createSignal, createUniqueId, For, Index, getOwner, on, onCleanup, onMount, Show, type Component, type JSX } from 'solid-js'
 import type { MenuActionItem, MenuItem, ResolvedMenuGroup } from '@dinkster/core'
 import ChevronDown from 'lucide-solid/icons/chevron-down'
 import X from 'lucide-solid/icons/x'
 import PanelLeft from 'lucide-solid/icons/panel-left'
 import Settings from 'lucide-solid/icons/settings'
-import { ContextMenu } from './ContextMenu.js'
+import { ProductCascadingMenu, ProductIconButton, ProductMenu, productGeometry } from '@dinkster/ui'
+import { ProductButton } from './ProductControls.js'
+import { menuFlat } from './menu-target.js'
 import { Icon } from './Icon.js'
 import {
   clampZoneSplit,
@@ -14,92 +16,14 @@ import {
   type DockZoneId,
 } from './dock-layout.js'
 import { aggregatePanelIndicators, type PanelDescriptor, type PanelIndicator } from './panels.js'
-import { ProductTabs, type ProductTab } from './ProductTabs.js'
 import type { ShellRegion } from './shell-layout.js'
+import type { PanelDragModel, PanelDragTabFit } from './panel-drag.js'
 import { useAppMessage } from './locale.js'
-import type { VisibleTooltip } from './tooltips.js'
+import { createProductMenuPresence, ProductResizeHandle, ProductTabs, type ProductTab, ProductTooltip, scrollTabRow, type VisibleTooltip, ProductScrollbar } from '@dinkster/ui'
 
 export function ShellTooltip(props: { readonly tip: VisibleTooltip }) {
   const message = useAppMessage()
-  let element!: HTMLElement
-  let content!: HTMLDivElement
-  const position = (): void => {
-    const tip = props.tip
-    const rect = tip.element?.getBoundingClientRect()
-    const beside = rect !== undefined && Boolean(tip.element?.closest('.left-sidebar'))
-    element.style.setProperty('--tooltip-available-width', `${window.innerWidth - (beside ? rect.right + 16 : 16)}px`)
-    content.style.removeProperty('-webkit-line-clamp')
-    const naturalHeight = element.getBoundingClientRect().height
-    let available = window.innerHeight - 16
-    let above = false
-    if (rect !== undefined && !beside) {
-      const belowSpace = window.innerHeight - rect.bottom - 16
-      const aboveSpace = rect.top - 16
-      above = naturalHeight > belowSpace && aboveSpace > belowSpace
-      available = above ? aboveSpace : belowSpace
-    }
-    if (naturalHeight > available) {
-      const chromeHeight = naturalHeight - content.getBoundingClientRect().height
-      const lineHeight = Number.parseFloat(getComputedStyle(content).lineHeight)
-      let lines = Math.max(1, Math.floor((available - chromeHeight) / lineHeight))
-      content.style.webkitLineClamp = String(lines)
-      while (lines > 1 && element.getBoundingClientRect().height > available) {
-        content.style.webkitLineClamp = String(--lines)
-      }
-    }
-    const { width, height } = element.getBoundingClientRect()
-    element.style.visibility = height > available ? 'hidden' : ''
-    let left = tip.x
-    let top = tip.y
-    if (rect !== undefined) {
-      if (beside) {
-        left = rect.right + 8
-        top = rect.top + (rect.height - height) / 2
-      } else {
-        left = rect.left + (rect.width - width) / 2
-        top = above ? rect.top - height - 8 : rect.bottom + 8
-      }
-    }
-    element.style.left = `${Math.max(8, Math.min(left, window.innerWidth - width - 8))}px`
-    element.style.top = `${Math.max(8, Math.min(top, window.innerHeight - height - 8))}px`
-  }
-  createEffect(position)
-  const observer = new ResizeObserver(position)
-  // The anchor moves when a neighbour changes size (the project button widening when the
-  // project's name loads), which resizes the anchor's container but not the anchor.
-  createEffect(() => {
-    const container = props.tip.element?.parentElement
-    if (container === null || container === undefined) return
-    observer.observe(container)
-    onCleanup(() => observer.unobserve(container))
-  })
-  onMount(() => {
-    observer.observe(element)
-    window.addEventListener('resize', position)
-    window.addEventListener('scroll', position, true)
-    onCleanup(() => {
-      observer.disconnect()
-      window.removeEventListener('resize', position)
-      window.removeEventListener('scroll', position, true)
-    })
-  })
-  return (
-    <aside ref={element} class="app-tooltip" aria-label={message('shell.contextHelp')} data-testid="app-tooltip">
-      <div ref={content} role="tooltip">
-        <Show when={props.tip.title}><div class="app-tooltip-title">{props.tip.title}</div></Show>
-        <For each={props.tip.lines}>{(line) => <div>{line}</div>}</For>
-        <Show when={props.tip.detailed}><For each={props.tip.detail}>{(line) => <div class="app-tooltip-detail">{line}</div>}</For></Show>
-      </div>
-    </aside>
-  )
-}
-
-export function TransientStatus(props: { readonly message: string | undefined }) {
-  return (
-    <span class="status-announcer" data-testid="transient-status" aria-live="polite" role="status">
-      {props.message ?? ''}
-    </span>
-  )
+  return <ProductTooltip tip={props.tip} label={message('shell.contextHelp')} />
 }
 
 export function ShellRegionIcon(props: { readonly region: ShellRegion; readonly active: boolean }) {
@@ -110,7 +34,7 @@ export function ShellRegionIcon(props: { readonly region: ShellRegion; readonly 
       : { x: 2, y: 13, width: 20, height: 5 }
   return (
     <svg class="shell-region-icon" viewBox="0 0 24 20" aria-hidden="true">
-      <rect class="shell-region-icon-frame" x="2" y="2" width="20" height="16" rx="1.5" />
+      <rect x="2" y="2" width="20" height="16" rx="1.5" />
       <rect
         class="shell-region-icon-panel"
         data-region={props.region}
@@ -129,31 +53,42 @@ export function ActivityBarButton(props: {
   readonly label: string
   readonly accessibleName: string
   readonly tooltip: string
-  readonly tooltipDetail?: string | undefined
+  readonly tooltipShortcut?: string | undefined
   readonly pressed: boolean | undefined
   readonly panelId?: string | undefined
   readonly testId?: string | undefined
-  readonly class?: string | undefined
   readonly onActivate: () => void
 }) {
+  const message = useAppMessage()
   const tooltip = () => props.tooltip !== props.label
     ? `${props.label}\n${props.tooltip}`
     : props.tooltip
   return (
-    <button
-      class={`sidebar-button${props.class ? ` ${props.class}` : ''}`}
+    <ProductIconButton
+      icon={props.icon ?? PanelLeft}
       data-testid={props.testId}
       data-panel-toggle={props.panelId}
       data-tooltip-label={tooltip()}
-      data-tooltip-detail={props.tooltipDetail}
+      data-tooltip-shortcut={props.tooltipShortcut}
       data-tooltip-immediate="true"
-      aria-label={props.accessibleName === props.label ? props.label : `${props.label}: ${props.accessibleName}`}
+      label={props.accessibleName === props.label ? props.label : message('shell.panel.accessibleName', { label: props.label, name: props.accessibleName })}
       aria-pressed={props.pressed}
       onClick={props.onActivate}
-    >
-      <span class="sidebar-button-icon" aria-hidden="true"><Icon icon={props.icon ?? PanelLeft} /></span>
-    </button>
+    />
   )
+}
+
+/** Desktop supplies the platform after mounting its native window chrome. */
+export function windowBarPlatform(frame: () => HTMLElement) {
+  const [platform, setPlatform] = createSignal<string>()
+  onMount(() => {
+    const read = () => setPlatform(frame().querySelector<HTMLElement>('.dinkster-window-toolbar-host')?.dataset['platform'])
+    read()
+    const observer = new MutationObserver(read)
+    observer.observe(frame(), { childList: true, subtree: true, attributes: true, attributeFilter: ['data-platform'] })
+    onCleanup(() => observer.disconnect())
+  })
+  return platform
 }
 
 /**
@@ -183,10 +118,9 @@ export function IconBar(props: {
         label={message('shell.panel.settings.title')}
         accessibleName={message('shell.panel.settings.title')}
         tooltip={message('shell.panel.settings.title')}
-        tooltipDetail="Ctrl+,"
+        tooltipShortcut="Ctrl+,"
         pressed={undefined}
         testId="settings-button"
-        class="sidebar-settings-button"
         onActivate={props.onSettings}
       />
     </nav>
@@ -243,7 +177,7 @@ export function ShellResizeHandle(props: {
   }
   return (
     <div
-      class={`${props.region === 'left' ? 'dock' : props.region === 'right' ? 'rail' : 'bottom'}-resize`}
+      class={`${props.region === 'left' ? 'dock' : props.region === 'right' ? 'rail' : 'bottom'}-resize panel-resize-handle`}
       data-testid={props.testId}
       role="separator"
       tabindex="0"
@@ -252,7 +186,13 @@ export function ShellResizeHandle(props: {
       aria-valuemin={props.min}
       aria-valuemax={props.max}
       aria-valuenow={props.value}
-      onPointerDown={props.onPointerDown}
+      onPointerMove={positionResizeGrip}
+      onPointerDown={(event) => {
+        if (event.button !== 0) return
+        positionResizeGrip(event)
+        event.currentTarget.setPointerCapture(event.pointerId)
+        props.onPointerDown(event)
+      }}
       onKeyDown={resizeFromKey}
     />
   )
@@ -270,6 +210,13 @@ export interface DockZoneSectionView {
 
 /** Keyboard resize step for the section divider, as a share of the zone. */
 export const DOCK_SECTION_SPLIT_STEP = 0.05
+
+export function positionResizeGrip(event: PointerEvent & { currentTarget: HTMLDivElement }): void {
+  const element = event.currentTarget
+  const rect = element.getBoundingClientRect()
+  const horizontal = element.getAttribute('aria-orientation') === 'horizontal'
+  element.style.setProperty('--dinkster-resize-grip-position', `${horizontal ? event.clientX - rect.left : event.clientY - rect.top}px`)
+}
 
 /**
  * Draggable, keyboard-operable divider between a zone's two sections. The
@@ -329,7 +276,7 @@ function DockSectionDivider(props: {
   return (
     <div
       ref={divider}
-      class="dock-section-divider"
+      class="dock-section-divider panel-resize-handle"
       data-testid={`dock-section-divider-${props.zone}`}
       role="separator"
       tabindex="0"
@@ -338,7 +285,11 @@ function DockSectionDivider(props: {
       aria-valuemin={Math.round(MIN_ZONE_SPLIT * 100)}
       aria-valuemax={Math.round(MAX_ZONE_SPLIT * 100)}
       aria-valuenow={Math.round(props.split * 100)}
-      onPointerDown={beginDrag}
+      onPointerMove={positionResizeGrip}
+      onPointerDown={(event) => {
+        positionResizeGrip(event)
+        beginDrag(event)
+      }}
       onKeyDown={resizeFromKey}
     />
   )
@@ -354,6 +305,8 @@ function DockSectionDivider(props: {
  */
 function DockZoneSection(props: {
   readonly zone: DockZoneId
+  readonly drag: PanelDragModel | undefined
+  readonly onDragTabFit?: ((fit: PanelDragTabFit | undefined) => void) | undefined
   readonly label: string
   /** Index of this section in the zone's DockZoneState.sections. */
   readonly section: number
@@ -369,7 +322,8 @@ function DockZoneSection(props: {
   readonly onRequestClose: () => void
 }) {
   const message = useAppMessage()
-  const [hiddenTabIds, setHiddenTabIds] = createSignal<ReadonlySet<string>>(new Set())
+  // Tabs scrolled wholly or partly outside the strip's visible width.
+  const [clippedTabIds, setClippedTabIds] = createSignal<ReadonlySet<string>>(new Set())
   // Tab entries cache per descriptor so a registry tick re-maps the array
   // without recreating entries, keeping panel bodies mounted across updates.
   // Each entry lives in its own root parented to the section (not to the
@@ -400,14 +354,11 @@ function DockZoneSection(props: {
             id: panel.id,
             // The title tooltip is suppressed while the placement menu is open
             // so it cannot overlap the menu (the menu opens at the tab).
-            // The badge sits outside the truncating text span so a narrow tab
-            // ellipsizes its title but never clips the attention badge.
             label: <span class="tab-title" data-tooltip-label={props.menuOpen() ? undefined : panel.title}>
               <span class="tab-title-text">{panel.title}</span>
               <Show when={activePanelIndicator(panel)} keyed>{(indicator) => <PanelIndicatorBadge indicator={indicator} />}</Show>
             </span>,
             panel: panel.component({ placement: zonePlacement(props.zone), requestClose: props.onRequestClose }),
-            get disabled() { return hiddenTabIds().has(panel.id) && panel.id !== props.activeId },
           },
         }), owner)
         entries.set(panel, entry)
@@ -417,100 +368,138 @@ function DockZoneSection(props: {
   }
   const active = (): PanelDescriptor | undefined => props.panels.find((panel) => panel.id === props.activeId)
 
-  // Tabs shrink to an ellipsis floor instead of scrolling. Tabs beyond the
-  // last whole floor are hidden and remain reachable through the menu.
-  const tabsClipped = (): boolean => hiddenTabIds().size > 0
-  // A clipped tab's indicator would otherwise vanish with the tab; surface
-  // the aggregate on the all-tabs trigger so attention stays discoverable.
+  // Every tab stays in the strip, which scrolls sideways when they do not all
+  // fit; the menu then lists every tab.
+  const tabsClipped = (): boolean => clippedTabIds().size > 0
+  // A clipped tab's indicator would otherwise be out of sight; surface the
+  // aggregate on the all-tabs trigger so attention stays discoverable.
   const clippedIndicator = (): PanelIndicator | undefined =>
     aggregatePanelIndicators(
       props.panels
-        .filter((panel) => hiddenTabIds().has(panel.id) && panel.id !== props.activeId)
+        .filter((panel) => clippedTabIds().has(panel.id))
         .map((panel) => panel.indicator?.()),
     )
-  const [overflowOpen, setOverflowOpen] = createSignal(false)
   let root!: HTMLDivElement
-  let overflowRoot: HTMLDivElement | undefined
-  let overflowButton: HTMLButtonElement | undefined
+  const [slotReserved, setSlotReserved] = createSignal(false)
+  const tablistOf = (): HTMLElement | null => root.querySelector<HTMLElement>('[role="tablist"]')
+  // Rendered tabs, skipping the dragged one, which takes no space.
+  const renderedTabs = (tablist: HTMLElement): HTMLElement[] =>
+    Array.from(tablist.querySelectorAll<HTMLElement>('[role="tab"]')).filter((tab) => tab.dataset['dragged'] !== 'true')
   const measureTabs = (): void => {
-    if (props.titleOnly) {
-      if (hiddenTabIds().size > 0) setHiddenTabIds(new Set<string>())
-      return
+    const tablist = tablistOf()
+    // A drag keeps the strip's chrome still so its snapshot geometry holds.
+    if (props.drag?.started && !props.drag.rolledBack) return
+    const next = new Set<string>()
+    if (!props.titleOnly && tablist !== null) {
+      const bounds = tablist.getBoundingClientRect()
+      const left = bounds.left + tablist.clientLeft
+      const right = left + tablist.clientWidth
+      // A tab counts as out of view once its title or badge is cut; its
+      // padding alone may be cut at an edge.
+      for (const tab of renderedTabs(tablist)) {
+        const rect = (tab.querySelector('.tab-title') ?? tab).getBoundingClientRect()
+        if (rect.left < left - 0.5 || rect.right > right + 0.5) next.add(tab.dataset['tabId']!)
+      }
     }
-    const tablist = root.querySelector<HTMLElement>('[role="tablist"]')
-    const tab = tablist?.querySelector<HTMLElement>('[role="tab"]')
-    if (tablist === null || tab === null || tab === undefined) {
-      if (hiddenTabIds().size > 0) setHiddenTabIds(new Set<string>())
-      return
-    }
-    const count = props.panels.length
-    const gap = Number.parseFloat(getComputedStyle(tablist).columnGap) || 0
-    const floor = Number.parseFloat(getComputedStyle(tab).minWidth) || 64
-    const actions = root.querySelector<HTMLElement>('.dock-zone-actions')
-    const actionGap = actions === null ? 0 : Number.parseFloat(getComputedStyle(actions).columnGap) || 0
-    const overflowWidth = overflowRoot !== undefined && root.contains(overflowRoot)
-      ? overflowRoot.getBoundingClientRect().width + actionGap
-      : 0
-    const widthWithoutOverflow = tablist.clientWidth + overflowWidth
-    const allFloorsWidth = count * floor + Math.max(0, count - 1) * gap
-    const visibleCount = allFloorsWidth <= widthWithoutOverflow + 1
-      ? count
-      : Math.max(1, Math.min(count, Math.floor((tablist.clientWidth + gap) / (floor + gap))))
-    const visibleIds = new Set(props.panels.slice(0, visibleCount).map((panel) => panel.id))
-    if (props.activeId !== undefined && !visibleIds.has(props.activeId)) {
-      const last = props.panels[visibleCount - 1]
-      if (last !== undefined) visibleIds.delete(last.id)
-      visibleIds.add(props.activeId)
-    }
-    const next = new Set(props.panels.filter((panel) => !visibleIds.has(panel.id)).map((panel) => panel.id))
-    const previous = hiddenTabIds()
-    if (previous.size === next.size && [...previous].every((id) => next.has(id))) return
-    setHiddenTabIds(next)
-    queueMicrotask(measureTabs)
+    const previous = clippedTabIds()
+    if (previous.size !== next.size || [...previous].some((id) => !next.has(id))) setClippedTabIds(next)
   }
+  // Slots for hit-testing a panel drag, measured before the drop slot parts
+  // the strip so insertion follows the tabs the pointer is over.
+  const dragTabFit = (): PanelDragTabFit | undefined => {
+    const tablist = tablistOf()
+    if (tablist === null) return undefined
+    const bounds = tablist.getBoundingClientRect()
+    const slots = renderedTabs(tablist).map((tab) => {
+      const rect = tab.getBoundingClientRect()
+      return { id: tab.dataset['tabId']!, rect: { left: rect.left, right: rect.right, top: bounds.top, bottom: bounds.bottom } }
+    })
+    return { zone: props.zone, section: props.section, slots }
+  }
+  const insideStrip = createMemo(() => {
+    const drag = props.drag
+    const target = drag?.preview?.target
+    const strip = drag?.snapshot.zones[props.zone].sections.find((section) => section.section === props.section)?.tabStrip.rect
+    return !props.titleOnly && drag?.started === true && !drag.rolledBack && drag.preview?.allowed === true
+      && target?.kind !== 'floating' && target?.zone === props.zone && 'section' in target && target.section === props.section
+      && strip !== undefined && drag.point.x >= strip.left && drag.point.x <= strip.right
+      && drag.point.y >= strip.top && drag.point.y <= strip.bottom
+  })
+  // The slots measured on entering the strip; a wheel scroll during the drag
+  // shifts them with the tabs, while revealing the drop slot does not, so the
+  // slot cannot chase the pointer along the row.
+  let reservedFit: PanelDragTabFit | undefined
+  const shiftReservedFit = (delta: number): void => {
+    if (reservedFit === undefined || delta === 0) return
+    reservedFit = {
+      ...reservedFit,
+      slots: reservedFit.slots.map((slot) => ({ ...slot, rect: { ...slot.rect, left: slot.rect.left - delta, right: slot.rect.right - delta } })),
+    }
+    props.onDragTabFit?.(reservedFit)
+  }
+  createRenderEffect(on(insideStrip, (inside) => {
+    if (inside) {
+      reservedFit = dragTabFit()
+      setSlotReserved(true)
+      if (reservedFit !== undefined) props.onDragTabFit?.(reservedFit)
+    } else if (slotReserved()) {
+      reservedFit = undefined
+      setSlotReserved(false)
+      if (props.drag?.tabFit?.zone === props.zone && props.drag.tabFit.section === props.section) {
+        props.onDragTabFit?.(undefined)
+      }
+    }
+  }))
   onMount(() => {
-    const tablist = root.querySelector('[role="tablist"]')
-    if (tablist === null || typeof ResizeObserver === 'undefined') return
-    const observer = new ResizeObserver(measureTabs)
-    observer.observe(tablist)
-    onCleanup(() => observer.disconnect())
-  })
-  // Panel and active-tab changes can alter complete-tab fit without resizing
-  // the strip itself, which the observer cannot see.
-  createEffect(on([() => props.panels, () => props.activeId, () => props.titleOnly], () => queueMicrotask(measureTabs)))
-  // When resizing clears clipping, the hidden menu must not stay logically
-  // open, or the next clip would show it without user activation.
-  createEffect(() => {
-    if (!tabsClipped()) setOverflowOpen(false)
-  })
-  createEffect(() => {
-    if (!overflowOpen()) return
-    const dismissOutside = (event: PointerEvent): void => {
-      if (!(event.target instanceof Node) || overflowRoot?.contains(event.target) !== true) setOverflowOpen(false)
+    const tablist = tablistOf()
+    if (tablist === null) return
+    const wheel = (event: WheelEvent): void => {
+      const before = tablist.scrollLeft
+      scrollTabRow(event as WheelEvent & { readonly currentTarget: HTMLElement })
+      shiftReservedFit(tablist.scrollLeft - before)
     }
-    const dismissEscape = (event: KeyboardEvent): void => {
-      if (event.key !== 'Escape') return
-      setOverflowOpen(false)
-      overflowButton?.focus()
-    }
-    document.addEventListener('pointerdown', dismissOutside)
-    document.addEventListener('keydown', dismissEscape)
+    const scroll = (): void => measureTabs()
+    tablist.addEventListener('wheel', wheel, { passive: false })
+    tablist.addEventListener('scroll', scroll, { passive: true })
     onCleanup(() => {
-      document.removeEventListener('pointerdown', dismissOutside)
-      document.removeEventListener('keydown', dismissEscape)
+      tablist.removeEventListener('wheel', wheel)
+      tablist.removeEventListener('scroll', scroll)
+    })
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(() => measureTabs())
+    observer.observe(tablist)
+    const contentObserver = new MutationObserver(() => measureTabs())
+    contentObserver.observe(tablist, { childList: true, subtree: true, characterData: true })
+    onCleanup(() => {
+      observer.disconnect()
+      contentObserver.disconnect()
     })
   })
-
+  // Panel and active-tab changes can move tabs in or out of view without
+  // resizing the strip itself, which the observer cannot see.
+  createEffect(on([() => props.panels, () => props.activeId, () => props.titleOnly, () => props.drag?.started], () => queueMicrotask(measureTabs)))
   return (
     <div
       ref={root}
       class="dock-zone-section"
       data-testid={`dock-zone-section-${props.zone}-${props.section}`}
       data-section={props.section}
-      style={props.share === undefined ? undefined : { flex: `${props.share} 1 0%` }}
+      use:productGeometry={props.share === undefined ? undefined : { flex: `${props.share} 1 0%` }}
     >
       <ProductTabs
         class={`dock-zone-tabs${props.titleOnly ? ' dock-zone-title-only' : ''}`}
+        draggedId={props.drag?.started && !props.drag.rolledBack ? props.drag.panelId : undefined}
+        dropSlot={(() => {
+          const drag = props.drag
+          const target = drag?.preview?.target
+          if (!slotReserved() || !drag?.started || drag.rolledBack || props.titleOnly || drag.preview?.allowed !== true
+            || target?.kind !== 'tab' || target.zone !== props.zone || target.section !== props.section) return undefined
+          // The index counts the section's whole order, which can hold panels
+          // without a rendered tab; the slot opens before the next rendered one.
+          const order = (drag.snapshot.zones[props.zone].sectionOrders[props.section] ?? []).filter((id) => id !== drag.panelId)
+          const rendered = new Set(props.panels.map((panel) => panel.id))
+          return { beforeId: order.slice(target.index).find((id) => rendered.has(id)) }
+        })()}
         ariaLabel={props.label}
         selectedId={props.activeId}
         onSelect={props.onActivate}
@@ -524,58 +513,43 @@ function DockZoneSection(props: {
               </h2>
             </Show>
             <Show when={!props.titleOnly && tabsClipped()}>
-              <div ref={overflowRoot} class="dock-zone-overflow">
-                <button
-                  ref={overflowButton}
-                  class="shell-panel-header-action"
-                  data-testid="dock-zone-overflow-button"
-                  data-tooltip-label={overflowOpen() ? undefined : message('shell.chrome.allTabs')}
-                  aria-label={clippedIndicator() === undefined
+              <div class="dock-zone-overflow">
+                <ProductMenu
+                  label={message('shell.chrome.zoneTabs', { zone: props.label })}
+                  triggerName={clippedIndicator() === undefined
                     ? message('shell.chrome.allZoneTabs', { zone: props.label })
-                    : message('shell.chrome.allZoneTabsWithIndicator', {
-                        zone: props.label,
-                        indicator: clippedIndicator()!.label,
-                      })}
-                  aria-haspopup="menu"
-                  aria-expanded={overflowOpen()}
-                  onClick={() => setOverflowOpen((open) => !open)}
-                >
-                  <Icon icon={ChevronDown} />
-                  <Show when={clippedIndicator()} keyed>{(indicator) => <PanelIndicatorBadge indicator={indicator} />}</Show>
-                </button>
-                <Show when={overflowOpen()}>
-                  <div class="lens-menu dock-zone-overflow-menu" data-testid="dock-zone-overflow-menu" role="menu" aria-label={message('shell.chrome.zoneTabs', { zone: props.label })}>
-                    <For each={props.panels}>{(panel) => (
-                      <button
-                        role="menuitemradio"
-                        aria-checked={panel.id === props.activeId}
-                        onClick={() => {
-                          props.onActivate(panel.id)
-                          setOverflowOpen(false)
-                        }}
-                      >
-                        <strong>{panel.title}</strong>
-                        <Show when={activePanelIndicator(panel)} keyed>{(indicator) => <PanelIndicatorBadge indicator={indicator} />}</Show>
-                      </button>
-                    )}</For>
-                  </div>
-                </Show>
+                    : message('shell.chrome.allZoneTabsWithIndicator', { zone: props.label, indicator: clippedIndicator()!.label })}
+                  title={message('shell.chrome.allTabs')}
+                  icon={ChevronDown}
+                  iconOnly
+                  fill="quiet"
+                  align="end"
+                  triggerTestId="dock-zone-overflow-button"
+                  menuTestId="dock-zone-overflow-menu"
+                  triggerBadge={<Show when={clippedIndicator()} keyed>{(indicator) => <PanelIndicatorBadge indicator={indicator} />}</Show>}
+                  items={props.panels.map((panel) => ({
+                    label: panel.title,
+                    ...(activePanelIndicator(panel) ? { accessibleDescription: activePanelIndicator(panel)!.label } : {}),
+                    labelContent: <><strong>{panel.title}</strong>
+                      <Show when={activePanelIndicator(panel)} keyed>{(indicator) => <PanelIndicatorBadge indicator={indicator} />}</Show></>,
+                    selected: panel.id === props.activeId,
+                    onSelect: () => props.onActivate(panel.id),
+                  }))}
+                />
               </div>
             </Show>
             <Show when={active()?.headerAction} keyed>{(action) => (
-              <button class="shell-panel-header-action" data-testid={action.testId} onClick={() => action.run()}>
+              <ProductButton size="compact" variant="ghost" class="shell-panel-header-action" data-testid={action.testId} onClick={() => action.run()}>
                 {action.label}
-              </button>
+              </ProductButton>
             )}</Show>
             <Show when={props.showClose}>
-              <button
-                class="shell-panel-close"
+              <ProductIconButton
+                icon={X}
                 data-testid="dock-zone-close"
-                aria-label={props.closeLabel}
+                label={props.closeLabel}
                 onClick={props.onRequestClose}
-              >
-                <Icon icon={X} />
-              </button>
+              />
             </Show>
           </div>
         }
@@ -594,6 +568,8 @@ function DockZoneSection(props: {
  */
 export function DockZoneHost(props: {
   readonly zone: DockZoneId
+  readonly drag?: PanelDragModel | undefined
+  readonly onDragTabFit?: ((fit: PanelDragTabFit | undefined) => void) | undefined
   readonly ariaLabel: string
   readonly titleOnly?: boolean
   /** Rendered sections in visual order (caller filters visibility). */
@@ -628,6 +604,7 @@ export function DockZoneHost(props: {
     readonly x: number
     readonly y: number
   }>()
+  const menuPresence = createProductMenuPresence(placementMenu)
   const placementMenuGroups = (panel: PanelDescriptor): readonly ResolvedMenuGroup[] => {
     const items: MenuItem[] = []
     if (props.onFloat !== undefined && panel.allowedPlacements.includes('floating')) {
@@ -696,6 +673,8 @@ export function DockZoneHost(props: {
           </Show>
           <DockZoneSection
             zone={props.zone}
+            drag={props.drag}
+            onDragTabFit={props.onDragTabFit}
             label={renderedCount() < 2
               ? props.ariaLabel
               : message(`shell.chrome.section.${props.zone === 'bottom'
@@ -714,9 +693,11 @@ export function DockZoneHost(props: {
           />
         </Show>
       )}</Index>
-      <Show when={placementMenu()} keyed>{(menu) => (
-        <ContextMenu
-          menu={{ x: menu.x, y: menu.y, worldX: 0, worldY: 0, get groups() { return placementMenuGroups(menu.panel) } }}
+      <Show when={menuPresence.value()} keyed>{(menu) => (
+        <ProductCascadingMenu
+          anchor={menu}
+          entries={menuFlat(placementMenuGroups(menu.panel))}
+          closing={menuPresence.closing()}
           onInvoke={(item) => invokePlacementMenu(menu.panel, item)}
           onClose={(reason) => {
             setPlacementMenu(undefined)
@@ -735,6 +716,7 @@ export function FloatingPanelHost(props: {
   readonly onOpenWindow?: (() => void) | undefined
 }) {
   const message = useAppMessage()
+  let panelElement!: HTMLElement
   const [position, setPosition] = createSignal({
     x: Math.max(8, Math.min(window.innerWidth - 368, window.innerWidth - 720 + props.index * 28)),
     y: Math.max(8, Math.min(window.innerHeight - 448, 204 + props.index * 28)),
@@ -770,6 +752,7 @@ export function FloatingPanelHost(props: {
     readonly x: number
     readonly y: number
   }>()
+  const menuPresence = createProductMenuPresence(placementMenu)
   let dockButton: HTMLButtonElement | undefined
   const placementMenuGroups = (): readonly ResolvedMenuGroup[] => {
     const items: MenuItem[] = [
@@ -800,11 +783,12 @@ export function FloatingPanelHost(props: {
   }
   return (
     <section
+      ref={panelElement}
       class="floating-panel-window"
       classList={{ 'floating-panel-menu-open': placementMenu() !== undefined }}
       data-testid="floating-panel"
       data-panel={props.panel.id}
-      style={{ left: `${position().x}px`, top: `${position().y}px` }}
+      use:productGeometry={{ left: `${position().x}px`, top: `${position().y}px` }}
     >
       <header class="floating-panel-header" onPointerDown={beginDrag} onContextMenu={openPlacementMenu}>
         <h2>
@@ -813,14 +797,18 @@ export function FloatingPanelHost(props: {
             {(indicator) => <PanelIndicatorBadge indicator={indicator} />}
           </Show>
         </h2>
-        <button ref={dockButton} class="shell-panel-header-action" onClick={props.onDock}>{message('shell.chrome.dock')}</button>
+        <ProductButton ref={dockButton} size="compact" variant="ghost" class="shell-panel-header-action" onClick={props.onDock}>{message('shell.chrome.dock')}</ProductButton>
       </header>
       <div class="floating-panel-content">
         {props.panel.component({ placement: 'floating', requestClose: props.onDock })}
       </div>
-      <Show when={placementMenu()} keyed>{(menu) => (
-        <ContextMenu
-          menu={{ x: menu.x, y: menu.y, worldX: 0, worldY: 0, get groups() { return placementMenuGroups() } }}
+      <ProductScrollbar />
+      <ProductResizeHandle target={() => panelElement} label={message('common.resize', { label: props.panel.title })} />
+      <Show when={menuPresence.value()} keyed>{(menu) => (
+        <ProductCascadingMenu
+          anchor={menu}
+          entries={menuFlat(placementMenuGroups())}
+          closing={menuPresence.closing()}
           onInvoke={invokePlacementMenu}
           onClose={(reason) => {
             setPlacementMenu(undefined)

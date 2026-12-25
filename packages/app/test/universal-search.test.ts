@@ -1,9 +1,6 @@
 import { prepareWorkflowApp } from './fixtures/workflow-app.js'
-import { readFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
-import { parseDinksterSchema, type DinksterNodesPayload, type SearchResult } from '@dinkster/core'
+import { createSignal, DINKSTER_SCHEMA_WIRE_VERSION, parseDinksterSchema, type DinksterNodesPayload, type SearchResult } from '@dinkster/core'
 import { buildDinksterRegistry } from '@dinkster/client'
 import { AppState } from '../src/app-state.js'
 import { SettingsRegistry } from '../src/settings.js'
@@ -63,14 +60,14 @@ describe('universal search model', () => {
     expect(app.layoutMenuRequests.get()).toBe(1)
     dispose.forEach((fn) => fn())
   })
-  it('commands provider opens the Backends panel for runtime settings discovery', () => {
+  it('commands provider opens the Machines panel for runtime settings discovery', () => {
     const app = prepareWorkflowApp(new AppState()); const dispose = registerCoreSearchProviders(app)
     const unregister = app.panels.register({
-      id: 'backends', title: 'Backends', placement: 'dock', allowedPlacements: ['dock'], order: 1,
+      id: 'backends', title: 'Machines', placement: 'dock', allowedPlacements: ['dock'], order: 1,
       component: () => undefined,
     })
     const provider = app.searchRegistry.list().find((item) => item.id === 'core.commands')!
-    const rows = provider.query('Open Backends', { selection: { nodes: [] }, signal: new AbortController().signal }) as readonly SearchResult[]
+    const rows = provider.query('Open machines', { selection: { nodes: [] }, signal: new AbortController().signal }) as readonly SearchResult[]
     const row = rows.find((item) => item.id === 'backend.open')!
     expect(runSearchAction(app, row.action)).toBe(true)
     expect(app.dock.effective().zones.left).toMatchObject({
@@ -91,31 +88,86 @@ describe('universal search model', () => {
     expect((provider.query('recent activations', { selection: { nodes: [] }, signal: new AbortController().signal }) as readonly SearchResult[]).some((item) => item.id === SEARCH_RECENTS_SETTING)).toBe(false)
     dispose.forEach((fn) => fn())
   })
-  it('tabs provider activation selects the requested tab', () => {
-    const app = prepareWorkflowApp(new AppState()); const before = app.createWorkflow(); const after = app.createWorkflow()
+  it('tabs provider activation selects the requested tab', async () => {
+    const app = prepareWorkflowApp(new AppState()); const before = await app.createWorkflow(); const after = await app.createWorkflow()
     app.activeTabId.set(before.id)
     expect(runSearchAction(app, { kind: 'host', action: 'tab.activate', params: { id: after.id } })).toBe(true)
     expect(app.activeTabId.get()).toBe(after.id)
     expect(runSearchAction(app, { kind: 'host', action: 'tab.activate', params: { id: 'gone' } })).toBe(false)
   })
-  it('closes a requested template gallery when workspaces change or reload', async () => {
-    const app = prepareWorkflowApp(new AppState()); const before = app.createWorkflow(); const after = app.createWorkflow()
-    app.activeTabId.set(before.id)
-    app.templateGalleryOpen.set(true)
-    app.activeTabId.set(after.id)
-    expect(app.templateGalleryOpen.get()).toBe(false)
-
-    app.templateGalleryOpen.set(true)
-    expect((await app.openDocument(after.store.doc, 'Reloaded workspace'))).toEqual([])
-    expect(app.templateGalleryOpen.get()).toBe(false)
+  it('workflows provider lists saved workflows without loading them and opens the chosen one', async () => {
+    const app = prepareWorkflowApp(new AppState())
+    const listLibrary = vi.fn(async () => ({ records: [
+      { id: 'wf-b', name: 'Portrait upscale', folder: 'clients/acme' },
+      { id: 'wf-a', name: 'Portrait base' },
+    ] }))
+    const principalGeneration = createSignal(0)
+    vi.spyOn(app, 'libraryBackend').mockReturnValue({ id: 'engine-1', connection: { listLibrary, principalGeneration } } as never)
+    const openFromLibrary = vi.spyOn(app, 'openFromLibrary').mockResolvedValue(true)
+    const dispose = registerCoreSearchProviders(app)
+    const provider = app.searchRegistry.list().find((item) => item.id === 'core.workflows')!
+    const context = { selection: { nodes: [] }, signal: new AbortController().signal }
+    expect(await provider.query('', context)).toEqual([])
+    expect(listLibrary).not.toHaveBeenCalled()
+    const rows = await provider.query('portrait', context) as readonly SearchResult[]
+    expect(listLibrary).toHaveBeenCalledWith({ scope: 'local', project: 'default', query: 'portrait', label: 'workflow', limit: 20 })
+    expect(rows.map((item) => [item.title, item.detail])).toEqual([['Portrait upscale', 'clients/acme'], ['Portrait base', undefined]])
+    expect(rows[0]!.score).toBeGreaterThan(rows[1]!.score)
+    expect(provider.cached?.('portrait', context)).toBe(rows)
+    expect(provider.cached?.('landscape', context)).toBeUndefined()
+    const refreshed = await provider.query('portrait', context) as readonly SearchResult[]
+    expect(refreshed[0]).toBe(rows[0])
+    listLibrary.mockRejectedValueOnce(new Error('/private/library'))
+    await expect(provider.query('portrait', context)).rejects.toThrow('/private/library')
+    expect(provider.cached?.('portrait', context)).toBeUndefined()
+    await provider.query('portrait', context)
+    principalGeneration.set(1)
+    expect(provider.cached?.('portrait', context)).toBeUndefined()
+    expect(await runSearchAction(app, rows[1]!.action)).toBe(true)
+    expect(openFromLibrary).toHaveBeenCalledWith('wf-a', 'engine-1')
+    dispose.forEach((fn) => fn())
+    app.dispose()
+  })
+  it('blueprints provider lists the blueprints node search lists and arms the chosen one, not a node', () => {
+    const app = prepareWorkflowApp(new AppState())
+    const entry = (type: string, name: string, pack: string) => ({
+      type, name, category: pack, pack, kind: 'blueprint' as const, fields: [{ text: name, weight: 3 }, { text: pack, weight: 1 }],
+    })
+    const armBlueprintPlacement = vi.fn(() => true)
+    const armNodePlacement = vi.fn(() => true)
+    app.canvasBridge.set({
+      blueprintEntries: () => [entry('blueprint:dev/upscale-2x', 'Upscale 2x', 'Dev'), entry('blueprint:saved/wf-9', 'Upscale and sharpen', 'This project')],
+      armBlueprintPlacement, armNodePlacement, selectedNodes: () => [],
+    } as never)
+    const dispose = registerCoreSearchProviders(app)
+    const provider = app.searchRegistry.list().find((item) => item.id === 'core.blueprints')!
+    const rows = provider.query('upscale', { selection: { nodes: [] }, signal: new AbortController().signal }) as readonly SearchResult[]
+    expect(rows.map((row) => row.title).sort()).toEqual(['Upscale 2x', 'Upscale and sharpen'])
+    const saved = rows.find((row) => row.title === 'Upscale and sharpen')!
+    expect(saved.preview?.fields).toEqual([{ label: 'Where', value: 'This project' }])
+    expect(runSearchAction(app, saved.action)).toBe(true)
+    expect(armBlueprintPlacement).toHaveBeenCalledWith('blueprint:saved/wf-9', app.backendForTab(app.activeTab()!).id)
+    expect(armNodePlacement).not.toHaveBeenCalled()
+    dispose.forEach((fn) => fn())
   })
   it('nodes provider emits placement actions that survive strict host-action decoding', () => {
     // Real catalog schemas serialize far past the search contract's string
     // param cap; the emitted schemaKey must stay a short digest or every
     // activation dies inside decodeSearchHostAction.
-    const nodesPayload = JSON.parse(readFileSync(
-      join(dirname(fileURLToPath(import.meta.url)), '../../core/fixtures/dinkster-nodes-comfy.json'), 'utf8',
-    )) as DinksterNodesPayload
+    const INT = { kind: 'concrete', types: ['INT'] }
+    const nodesPayload: DinksterNodesPayload = {
+      dinkster: { version: 'test', schemaWire: DINKSTER_SCHEMA_WIRE_VERSION },
+      nodes: {
+        'comfy.EmptyImage': {
+          nodeType: 'comfy.EmptyImage', schemaVersion: DINKSTER_SCHEMA_WIRE_VERSION, version: 1, displayName: 'Empty Image',
+          category: 'comfy/image', description: '', idempotent: true, aliases: ['EmptyImage'], pack: 'comfy',
+          body: [
+            ...['width', 'height', 'batch_size', 'color'].map((id) => ({ kind: 'input', id, type: INT, required: false, default: id === 'batch_size' ? 1 : id === 'color' ? 0 : 512 })),
+            { kind: 'output', id: 'image', type: { kind: 'concrete', types: ['comfy.IMAGE'] } },
+          ],
+        },
+      },
+    }
     const app = prepareWorkflowApp(new AppState())
     const backend = app.backends.get()[0]!
     backend.registry.set(buildDinksterRegistry(backend.id, nodesPayload))
@@ -130,6 +182,23 @@ describe('universal search model', () => {
       schemaKey: expect.stringMatching(/^[0-9a-f]{16}$/) as string,
       backendId: backend.id,
     })
+    dispose.forEach((fn) => fn())
+  })
+  it('finds installed presets by their own names and keeps their placement identity', async () => {
+    const app = prepareWorkflowApp(new AppState())
+    await app.createWorkflow()
+    const schema = parseDinksterSchema('test.merge', { schemaVersion: DINKSTER_SCHEMA_WIRE_VERSION,
+      version: 1, displayName: 'Merge blocks', category: 'models', body: [] }).schema!
+    const entry = { type: 'preset:test.merge/SD1', name: 'Merge SD1', category: 'models', kind: 'node' as const,
+      schema, preset: { target: schema.type, from: 'SD1' }, fields: [{ text: 'Merge SD1', weight: 3 }] }
+    const armNodePlacement = vi.fn((_type: string) => true)
+    app.canvasBridge.set({ armNodePlacement, presetEntries: () => [entry] } as never)
+    const dispose = registerCoreSearchProviders(app)
+    const provider = app.searchRegistry.list().find((item) => item.id === 'core.nodes')!
+    const rows = provider.query('Merge SD1', { selection: { nodes: [] }, signal: new AbortController().signal }) as readonly SearchResult[]
+    expect(rows.map((row) => [row.id, row.title])).toEqual([[entry.type, entry.name]])
+    expect(runSearchAction(app, rows[0]!.action)).toBe(true)
+    expect(armNodePlacement.mock.calls[0]?.[0]).toBe(entry.type)
     dispose.forEach((fn) => fn())
   })
   it('rejects malformed host actions before settings or canvas effects', () => {
@@ -166,17 +235,24 @@ describe('universal search model', () => {
   it('searches preview-only catalog nodes, rejects stale actions, and gives installed schemas precedence', () => {
     const app = new AppState()
     const backend = app.backends.get()[0]!
-    backend.registry.set(buildDinksterRegistry(backend.id, { schemaVersion: 1, nodes: {}, packs: {} }))
+    backend.registry.set(buildDinksterRegistry(backend.id, { schemaVersion: DINKSTER_SCHEMA_WIRE_VERSION, nodes: {}, packs: {} }))
     const armNodePlacement = vi.fn(() => true)
     app.canvasBridge.set({ armNodePlacement } as never)
-    const schema = parseDinksterSchema('image.resize', { schemaVersion: 1, interface: [], displayName: 'Resize', searchTerms: ['resample'], pack: 'image-tools' }).schema!
+    const schema = parseDinksterSchema('image.resize', { schemaVersion: DINKSTER_SCHEMA_WIRE_VERSION, body: [], displayName: 'Resize', searchTerms: ['resample'], pack: 'image-tools' }).schema!
     const pack = { name: 'image-tools', publisher: 'dinkster' as const, version: '1.10.0', displayName: 'Image Tools', platforms: ['linux'], url: '', digest: '' }
     const dispose = registerCoreSearchProviders(app)
     const query = () => app.searchRegistry.list().find((provider) => provider.id === 'core.nodes')!.query('resample', { selection: { nodes: [] }, signal: new AbortController().signal }) as readonly SearchResult[]
     expect(query()).toEqual([])
     app.searchCatalog.set([{ schema, pack }])
     const row = query()[0]!
-    expect(row.detail).toContain('Image Tools - Not installed')
+    expect(row.detail).toBe('Not installed')
+    expect(row.preview?.fields?.[0]?.value).toContain('Image Tools')
+    const packQuery = (text: string) => app.searchRegistry.list().find((provider) => provider.id === 'core.nodes')!.query(text, { selection: { nodes: [] }, signal: new AbortController().signal }) as readonly SearchResult[]
+    expect(packQuery('Image Tools').map((item) => item.id)).toEqual([schema.type])
+    app.searchCatalog.set([{ schema, pack: { ...pack, displayName: 'Canvas Helpers' } }])
+    expect(packQuery('Canvas Helpers').map((item) => item.id)).toEqual([schema.type])
+    expect(packQuery('Image Tools')).toEqual([])
+    app.searchCatalog.set([{ schema, pack }])
     expect(backend.registry.get()!.resolve(schema.type)).toBeUndefined()
     expect(runSearchAction(app, row.action)).toBe(true)
     expect(app.nodeInstallRequest.get()?.pack.name).toBe('image-tools')

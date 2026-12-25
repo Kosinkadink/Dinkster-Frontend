@@ -27,16 +27,16 @@ describe('ShellLayout persistence', () => {
     const first = layoutOn(store)
     first.activityBarVisible.set(false)
     first.statusBarVisible.set(false)
-    first.previewSize('left', 500)
+    first.previewSize('left', 1300)
     first.commitSize('left')
-    first.previewSize('bottom', 300)
+    first.previewSize('bottom', 850)
     first.commitSize('bottom')
 
     const second = layoutOn(store)
     expect(second.activityBarVisible.get()).toBe(false)
     expect(second.statusBarVisible.get()).toBe(false)
-    expect(second.leftWidth.get()).toBe(500)
-    expect(second.bottomHeight.get()).toBe(300)
+    expect(second.leftWidth.get()).toBe(1300)
+    expect(second.bottomHeight.get()).toBe(850)
     expect(second.rightWidth.get()).toBe(REGION_SIZE_BOUNDS.right.fallback)
   })
 
@@ -55,8 +55,8 @@ describe('ShellLayout persistence', () => {
   it('an external settings write (settings dialog) updates the live shell', () => {
     const settings = new SettingsRegistry(storage())
     const layout = new ShellLayout(settings)
-    settings.set('shell.layout.left.width', 500)
-    expect(layout.leftWidth.get()).toBe(500)
+    settings.set('shell.layout.left.width', 1450)
+    expect(layout.leftWidth.get()).toBe(1450)
   })
 
   it('an unrelated settings change never clobbers an in-flight drag preview', () => {
@@ -83,10 +83,10 @@ describe('ShellLayout persistence', () => {
 })
 
 describe('ShellLayout semantics', () => {
-  it('clamps every size write to the region bounds', () => {
+  it('keeps large size preferences while enforcing minimums and finite values', () => {
     const layout = layoutOn(storage())
     layout.previewSize('left', 10_000)
-    expect(layout.leftWidth.get()).toBe(REGION_SIZE_BOUNDS.left.max)
+    expect(layout.leftWidth.get()).toBe(10_000)
     layout.previewSize('left', 0)
     expect(layout.leftWidth.get()).toBe(REGION_SIZE_BOUNDS.left.min)
     layout.previewSize('bottom', -50)
@@ -124,7 +124,7 @@ describe('beginRegionResize gesture', () => {
     install()
     const layout = layoutOn(storage())
     const commits = vi.spyOn(layout, 'commitSize')
-    beginRegionResize(layout, 'bottom', pointer(100, 400), -1)
+    beginRegionResize(layout, 'bottom', pointer(100, 400), 240, () => 600, vi.fn(), vi.fn())
     // Dragging UP (smaller clientY) grows the bottom panel (sign -1).
     listeners.get('pointermove')!(pointer(100, 340))
     expect(layout.bottomHeight.get()).toBe(REGION_SIZE_BOUNDS.bottom.fallback + 60)
@@ -138,14 +138,40 @@ describe('beginRegionResize gesture', () => {
     install()
     const layout = layoutOn(storage())
     const commits = vi.spyOn(layout, 'commitSize')
-    beginRegionResize(layout, 'bottom', pointer(100, 400, 1), -1)
+    beginRegionResize(layout, 'bottom', pointer(100, 400, 1), 240, () => 600, vi.fn(), vi.fn())
     listeners.get('pointermove')!(pointer(100, 200, 2))
     expect(layout.bottomHeight.get()).toBe(REGION_SIZE_BOUNDS.bottom.fallback)
     listeners.get('pointerup')!(pointer(100, 200, 2))
     expect(commits).not.toHaveBeenCalled()
     expect(removed).toEqual([])
-    listeners.get('pointerup')!(pointer(100, 400, 1))
+    listeners.get('pointerup')!(pointer(100, 380, 1))
+    expect(layout.bottomHeight.get()).toBe(260)
     expect(commits).toHaveBeenCalledOnce()
   })
 
+  it('uses the release position even without a final move and restores the unconstrained preference', () => {
+    install()
+    const layout = layoutOn(storage())
+    const close = vi.fn()
+    beginRegionResize(layout, 'left', pointer(320, 100), 320, () => 320, vi.fn(), close)
+    listeners.get('pointermove')!(pointer(280, 100))
+    listeners.get('pointerup')!(pointer(200, 100))
+    expect(close).toHaveBeenCalledOnce()
+    expect(layout.leftWidth.get()).toBe(380)
+  })
+
+  it.each(['pointercancel', 'lostpointercapture'])('%s cancels an armed close even if pointerup follows', (event) => {
+    install()
+    const layout = layoutOn(storage())
+    const close = vi.fn()
+    const preview = vi.fn()
+    beginRegionResize(layout, 'right', pointer(700, 100), 300, () => 500, preview, close)
+    listeners.get('pointermove')!(pointer(900, 100))
+    expect(preview).toHaveBeenLastCalledWith(true)
+    listeners.get(event)!(pointer(900, 100))
+    listeners.get('pointerup')!(pointer(900, 100))
+    expect(preview).toHaveBeenLastCalledWith(false)
+    expect(layout.rightWidth.get()).toBe(300)
+    expect(close).not.toHaveBeenCalled()
+  })
 })

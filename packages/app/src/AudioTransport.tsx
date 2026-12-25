@@ -1,20 +1,33 @@
-import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, on, onCleanup, Show } from 'solid-js'
 import type { NodePreview } from '@dinkster/canvas'
-import { ProductSlider } from './ProductSlider.js'
+import { fetchMediaBytes } from '@dinkster/client'
+import ChevronLeft from 'lucide-solid/icons/chevron-left'
+import ChevronRight from 'lucide-solid/icons/chevron-right'
+import Pause from 'lucide-solid/icons/pause'
+import Play from 'lucide-solid/icons/play'
+import Repeat from 'lucide-solid/icons/repeat'
+import { formatMediaClock, ProductAudioWaveform, ProductFieldError, ProductIconButton, ProductPanelMessage } from '@dinkster/ui'
+import { MediaVolume } from './MediaVolume.js'
 import { audioNumber } from './audio-preview.js'
-import { mediaMetadataOf } from './media-metadata.js'
 import { useAppMessage } from './locale.js'
-import './audio-controls.css'
+import { failureMessage } from './request-failure.js'
+import type { MediaAudioPreferences } from './media-audio-preferences.js'
 
 /** Shared Canvas/App transport. Its gain, loop and playhead are never graph values. */
 export function AudioTransport(props: {
   readonly media: NodePreview
+  readonly audioPreferences?: MediaAudioPreferences | undefined
   readonly interactive?: boolean
+  readonly row?: boolean
+  readonly decodeWaveform?: boolean
   readonly onActiveChange?: (active: boolean) => void
-  readonly onMediaError?: () => void
+  /** The sound's length in seconds, for a heading that shows it. */
+  readonly onDuration?: (seconds: number) => void
 }) {
   const message = useAppMessage()
   let element: HTMLAudioElement | undefined
+  let playerRow: HTMLDivElement | undefined
+  let timeLabel: HTMLSpanElement | undefined
   let abort: AbortController | undefined
   let start = 0
   let span = 0
@@ -24,16 +37,36 @@ export function AudioTransport(props: {
   let detached = Promise.resolve()
   const [src, setSrc] = createSignal<string>()
   const [waveform, setWaveform] = createSignal<string>()
+  const [waveformPath, setWaveformPath] = createSignal<string>()
   const [time, setTime] = createSignal(0)
   const [nativeDuration, setNativeDuration] = createSignal(0)
   const [playing, setPlaying] = createSignal(false)
   const [busy, setBusy] = createSignal(false)
-  const [diagnostic, setDiagnostic] = createSignal('')
+  const [failure, setFailure] = createSignal('')
   const [batch, setBatch] = createSignal(0)
   const [loop, setLoop] = createSignal(false)
   const [gain, setGain] = createSignal(1)
+  const [muted, setMuted] = createSignal(false)
+  const changeVolume = (value: number) => {
+    if (value > 0) setGain(value)
+    setMuted(value <= 0)
+    if (element) { element.volume = gain(); element.muted = muted() }
+    props.audioPreferences?.setVolume(value)
+  }
+  createEffect(() => {
+    if (!playing()) return
+    let frame: number
+    const update = () => {
+      if (!busy()) setTime(start + (element?.currentTime ?? 0))
+      frame = requestAnimationFrame(update)
+    }
+    frame = requestAnimationFrame(update)
+    onCleanup(() => cancelAnimationFrame(frame))
+  })
   const meta = () => props.media.audio?.meta ?? {}
   const duration = () => props.media.audio ? audioNumber(meta(), 'duration') ?? 0 : nativeDuration()
+  const empty = () => props.media.audio !== undefined && audioNumber(meta(), 'duration') === 0
+  createEffect(() => props.onDuration?.(duration()))
   const batches = () => Math.max(1, Math.trunc(audioNumber(meta(), 'batch') ?? 1))
   const release = () => { for (const url of urls) URL.revokeObjectURL(url); urls = [] }
   const blobUrl = (bytes: ArrayBuffer, type: string) => {
@@ -42,10 +75,39 @@ export function AudioTransport(props: {
     return url
   }
   const active = () => props.onActiveChange?.(focused || playing())
+  const canSeek = () => !failure() && duration() > 0 && (props.media.audio === undefined || props.media.audio.canScrub === true)
+  const seek = (position: number) => { void load(Math.min(position, Math.max(0, duration() - 0.01)), batch(), playing() || resume) }
+  const timeText = createMemo(() => `${formatMediaClock(time(), duration())}${duration() > 0 ? ` / ${formatMediaClock(duration(), duration())}` : ''}`)
+  const [timeFits, setTimeFits] = createSignal(true)
+  createEffect(() => {
+    timeText()
+    batches()
+    if (failure() || empty()) return
+    let current = true
+    let observer: ResizeObserver | undefined
+    onCleanup(() => { current = false; observer?.disconnect() })
+    // Keep time whole without letting a long duration set the player's width.
+    queueMicrotask(() => {
+      const row = playerRow, label = timeLabel
+      if (!current || !row || !label) return
+      const fit = () => {
+        const children = [...row.children] as HTMLElement[]
+        const controlsWidth = children.filter((child) => child !== label && !child.classList.contains('audio-waveform') && !child.classList.contains('media-player-gap'))
+          .reduce((sum, child) => sum + child.offsetWidth, 0)
+        const spacing = Number.parseFloat(getComputedStyle(row).columnGap) || 0
+        const margin = Number.parseFloat(getComputedStyle(label).marginLeft) || 0
+        setTimeFits(label.scrollWidth <= row.clientWidth - controlsWidth - spacing * (children.length - 1) - margin)
+      }
+      fit()
+      observer = new ResizeObserver(fit)
+      observer.observe(row)
+    })
+  })
   const load = async (position: number, selectedBatch: number, autoplay: boolean) => {
     const audio = props.media.audio
     if (!audio) {
       if (element) element.currentTime = position
+      setTime(position)
       return
     }
     abort?.abort()
@@ -54,14 +116,14 @@ export function AudioTransport(props: {
     element?.pause()
     resume = autoplay
     setBusy(true)
-    setDiagnostic('')
+    setFailure('')
     setTime(position)
     const deadline = setTimeout(() => {
       request.abort()
       resume = false
       setSrc(undefined)
       setBusy(false)
-      setDiagnostic('Audio window request timed out. Scrub to retry.')
+      setFailure(failureMessage(new DOMException('Audio request timed out', 'TimeoutError'), message('audioPreview.loadFailed')))
     }, 10_000)
     request.signal.addEventListener('abort', () => clearTimeout(deadline), { once: true })
     try {
@@ -72,9 +134,9 @@ export function AudioTransport(props: {
       span = result.duration
       setSrc(result.window ? blobUrl(result.window, 'audio/wav') : undefined)
       setWaveform(result.waveform ? blobUrl(result.waveform, 'image/png') : undefined)
-      setDiagnostic(result.diagnostics.join('; '))
+      if (!result.window) setFailure(result.diagnostics.join('; ') || message('audioPreview.unavailable'))
     } catch (error) {
-      if (!request.signal.aborted) { setSrc(undefined); setDiagnostic(error instanceof Error ? error.message : String(error)) }
+      if (!request.signal.aborted) { setSrc(undefined); setFailure(failureMessage(error, message('audioPreview.loadFailed'))) }
     } finally {
       clearTimeout(deadline)
       if (!request.signal.aborted) setBusy(false)
@@ -82,20 +144,58 @@ export function AudioTransport(props: {
   }
   createEffect(on(createMemo(() => props.media.audio?.identity ?? props.media.src), () => {
     const media = props.media
+    const audio = props.audioPreferences
+    if (audio !== undefined) { setGain(audio.level); setMuted(audio.muted) }
     let current = true
     let detach: (() => void) | undefined
     onCleanup(() => { current = false; detach?.() })
     abort?.abort()
     element?.pause()
     release()
-    setBatch(media.audio?.initialBatch ?? 0); setTime(0); setNativeDuration(0); setWaveform(undefined); setPlaying(false)
+    setBatch(media.audio?.initialBatch ?? 0); setTime(0); setNativeDuration(0); setWaveform(undefined); setWaveformPath(undefined); setPlaying(false)
+    setFailure(''); setBusy(false)
     start = 0; span = 0; resume = false
+    setSrc(undefined)
+    if (empty()) return
     if (media.audio) {
       void detached.then(() => { if (current) void load(0, batch(), false) })
     }
     else {
       setSrc(undefined)
-      setDiagnostic('Waveform and window playback require an executed AUDIO value.')
+      const request = new AbortController()
+      abort = request
+      onCleanup(() => request.abort())
+      const decode = async () => {
+        if (!media.src) return
+        const { bytes } = await fetchMediaBytes(media.src, {
+          signal: request.signal,
+          errorMessage: (status, statusText) => `${status} ${statusText}`,
+        })
+        const context = new OfflineAudioContext(1, 1, 44100)
+        const buffer = await context.decodeAudioData(bytes)
+        if (!current || request.signal.aborted) return
+        const channels = Array.from({ length: buffer.numberOfChannels }, (_, channel) => buffer.getChannelData(channel))
+        const peaks = Array.from({ length: 72 }, (_, index) => {
+          const from = Math.floor(index * buffer.length / 72)
+          const to = Math.floor((index + 1) * buffer.length / 72)
+          let peak = 0
+          for (const channel of channels) {
+            for (let sample = from; sample < to; sample++) peak = Math.max(peak, Math.abs(channel[sample]!))
+          }
+          return peak
+        })
+        const maximum = Math.max(...peaks, 0.001)
+        setWaveformPath(peaks.map((peak, index) => {
+          const height = peak / maximum * 34
+          return `M${index * 4 + 2} ${36 - height}V${36 + height}`
+        }).join(' '))
+      }
+      if (props.decodeWaveform) void decode().catch((error: unknown) => {
+        if (current && !request.signal.aborted) {
+          element?.pause()
+          setFailure(failureMessage(error, message('audioPreview.loadFailed')))
+        }
+      })
       const consume = async (): Promise<void> => {
         await detached
         if (!current) return
@@ -120,13 +220,13 @@ export function AudioTransport(props: {
         })
       }
       void consume().catch((error: unknown) => {
-        if (current) { setDiagnostic(error instanceof Error ? error.message : String(error)); setBusy(false) }
+        if (current) { setFailure(failureMessage(error, message('audioPreview.loadFailed'))); setBusy(false) }
       })
     }
   }))
   const play = async () => {
     try { await element?.play() }
-    catch (error) { setDiagnostic(`Audio playback unavailable: ${error instanceof Error ? error.message : String(error)}`) }
+    catch { setFailure(message('audioPreview.cannotPlay')) }
   }
   const ended = () => {
     setPlaying(false); active()
@@ -140,46 +240,47 @@ export function AudioTransport(props: {
     abort?.abort(); element?.pause(); release()
     queueMicrotask(() => props.onActiveChange?.(false))
   })
-  return <div class="audio-transport" classList={{ interactive: props.interactive !== false }}
+  const waveformView = () => <div class="audio-waveform">
+    <ProductAudioWaveform image={waveform()} {...(waveformPath() ? { path: waveformPath()! } : {})} value={time()} duration={duration()} ariaLabel={message('audioPreview.position')}
+      showTime={false} interactive={props.interactive !== false} disabled={!canSeek()} onImageError={() => setWaveform(undefined)} onSeek={seek} />
+  </div>
+  return <div class="audio-transport" classList={{ interactive: props.interactive !== false }} data-row={props.row ? '' : undefined}
     onFocusIn={() => { focused = true; active() }}
     onFocusOut={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) { focused = false; active() } }}>
-    <div class="audio-waveform">
-      <Show when={waveform()} fallback={<span>Audio waveform</span>}>
-        {(url) => <img src={url()} alt="Server audio waveform" onError={() => setDiagnostic('Audio waveform could not be decoded by this browser')} />}
-      </Show>
-      <span class="audio-playhead" style={{ left: `${duration() > 0 ? Math.min(100, time() / duration() * 100) : 0}%` }} />
-    </div>
-    <audio ref={element} src={src()} preload="metadata" onError={() => {
-      setDiagnostic('Audio window cannot be played by this browser')
-      if (!props.media.audio) props.onMediaError?.()
+    <audio ref={element} src={src()} muted={muted()} preload="metadata" onError={() => {
+      if (src()) setFailure(message('audioPreview.cannotPlay'))
     }}
       onLoadedMetadata={() => { setNativeDuration(Number.isFinite(element?.duration) ? element!.duration : 0); if (element) element.volume = gain(); if (resume) { resume = false; void play() } }}
       onTimeUpdate={() => { if (!busy()) setTime(start + (element?.currentTime ?? 0)) }}
       onPlay={() => { setPlaying(true); active() }} onPause={() => { setPlaying(false); active() }} onEnded={ended} />
-    <Show when={props.interactive !== false}>
-      <div class="audio-transport-row">
-        <button type="button" disabled={busy() || !src()} aria-label={playing() ? 'Pause audio' : 'Play audio'} onClick={() => {
-          if (playing()) element?.pause()
-          else if (element?.ended && props.media.audio) void load(0, batch(), true)
-          else void play()
-        }}>{playing() ? 'Pause' : 'Play'}</button>
-        <ProductSlider ariaLabel="Audio position" min={0} max={duration()} step={0.01} value={time()} disabled={duration() <= 0 || (props.media.audio !== undefined && props.media.audio.canScrub !== true)}
-          onInput={(position) => { void load(Math.min(position, Math.max(0, duration() - 0.01)), batch(), playing() || resume) }} />
-        <span>{time().toFixed(1)} / {duration() > 0 ? duration().toFixed(1) : '?'}s</span>
-      </div>
-      <div class="audio-transport-row">
-        <label><input type="checkbox" checked={loop()} onChange={(event) => setLoop(event.currentTarget.checked)} /> Loop</label>
-        <label class="audio-gain">Gain <ProductSlider ariaLabel="Audio gain" min={0} max={1} step={0.01} value={gain()} onInput={(value) => { setGain(value); if (element) element.volume = value }} /></label>
-        <Show when={batches() > 1}>
-          <button type="button" aria-label="Previous audio batch" disabled={batch() === 0 || props.media.audio?.canSelectBatch !== true} onClick={() => { setBatch(batch() - 1); void load(0, batch(), false) }}>Previous</button>
-          <span>Batch {batch() + 1}/{batches()}</span>
-          <button type="button" aria-label="Next audio batch" disabled={batch() + 1 >= batches() || props.media.audio?.canSelectBatch !== true} onClick={() => { setBatch(batch() + 1); void load(0, batch(), false) }}>Next</button>
-          <Show when={props.media.audio?.canSelectBatch !== true}><small>Batch selection not advertised by backend.</small></Show>
+    <Show when={!empty() && !failure()} fallback={empty()
+      ? <ProductPanelMessage tone="empty" message={message('preview.value.nothing')} />
+      : <ProductFieldError>{failure()}</ProductFieldError>}>
+      <Show when={!props.row}>{waveformView()}</Show>
+      <div ref={playerRow} class="media-player-row">
+        <Show when={props.interactive !== false}>
+          <ProductIconButton fill="outline" label={message(playing() ? 'audioPreview.pause' : 'audioPreview.play')} icon={playing() ? Pause : Play}
+            pending={busy()} disabled={!src() || !!failure()} onClick={() => {
+            if (playing()) element?.pause()
+            else if (element?.ended && props.media.audio) void load(0, batch(), true)
+            else void play()
+          }} />
+        </Show>
+        <span ref={timeLabel} class="media-player-time" data-whole-time="" data-without-room={timeFits() ? undefined : ''}
+          data-tooltip-label={timeText()}>{timeText()}</span>
+        <Show when={props.row} fallback={<span class="media-player-gap" />}>{waveformView()}</Show>
+        <Show when={props.interactive !== false}>
+          <Show when={batches() > 1}>
+            <div class="audio-batch-stepper">
+              <ProductIconButton fill="outline" label={message('audioPreview.previous')} icon={ChevronLeft} disabled={batch() === 0 || props.media.audio?.canSelectBatch !== true} onClick={() => { setBatch(batch() - 1); void load(0, batch(), false) }} />
+              <span>{message('audioPreview.batch', { index: batch() + 1, count: batches() })}</span>
+              <ProductIconButton fill="outline" label={message('audioPreview.next')} icon={ChevronRight} disabled={batch() + 1 >= batches() || props.media.audio?.canSelectBatch !== true} onClick={() => { setBatch(batch() + 1); void load(0, batch(), false) }} />
+            </div>
+          </Show>
+          <ProductIconButton data-toggle="" fill="outline" label={message('audioPreview.loop')} icon={Repeat} disabled={!src()} aria-pressed={loop()} onClick={() => setLoop(!loop())} />
+          <MediaVolume value={muted() ? 0 : gain()} unmutedValue={gain()} disabled={!src()} onInput={changeVolume} />
         </Show>
       </div>
     </Show>
-    <div class="audio-facts"><For each={mediaMetadataOf('AUDIO', meta())?.fields.filter((field) => ['sampleRateHz', 'channels', 'layout', 'durationSeconds'].includes(field.id))}>{(field) => <span>{message(`mediaInspector.metadata.${field.id}`)}: {field.value === undefined ? message('mediaInspector.metadata.notReported') : field.value}</span>}</For></div>
-    <Show when={props.media.audio}><small>Window preview only. Loop and gain do not change the value.</small></Show>
-    <Show when={busy() || diagnostic()}><div class="audio-diagnostic" role="status">{busy() ? 'Loading audio window...' : diagnostic()}</div></Show>
   </div>
 }

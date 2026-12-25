@@ -9,7 +9,10 @@ import { evidencePath } from './evidence-output.js'
 
 const capture = async (page: Page, name: string): Promise<void> => {
   if (process.env['DINKSTER_CAPTURE_ISSUE_165'] !== '1') return
-  await page.screenshot({ path: evidencePath('issue-165', `${name}.png`), animations: 'disabled' })
+  await page.screenshot({
+    path: evidencePath('issue-165', `${name}.png`),
+    animations: 'disabled',
+  })
 }
 
 const groups = (page: Page): Locator => page.getByTestId('editor-group')
@@ -18,12 +21,17 @@ const groupById = (page: Page, id: string): Locator =>
   page.locator(`[data-testid="editor-group"][data-group-id="${id}"]`)
 
 const tabIn = (group: Locator, title: string): Locator =>
-  group.locator('.tab', { has: group.page().locator('.tab-select', { hasText: title }) })
+  group.locator('.tab', {
+    has: group.page().locator('.tab-select', { hasText: title }),
+  })
 
 const stripTitles = (group: Locator): Promise<string[]> =>
   group.locator('.tab-select').allTextContents()
 
-const laidOutBox = async (page: Page, selector: string): Promise<NonNullable<Awaited<ReturnType<Locator['boundingBox']>>>> => {
+const laidOutBox = async (
+  page: Page,
+  selector: string,
+): Promise<NonNullable<Awaited<ReturnType<Locator['boundingBox']>>>> => {
   await expect(page.locator(selector)).toBeVisible()
   // Query and measure together so metadata publication cannot detach a captured array.
   const box = await page.evaluate((selector) => {
@@ -38,7 +46,10 @@ const laidOutBox = async (page: Page, selector: string): Promise<NonNullable<Awa
   return box!
 }
 
-const center = async (page: Page, selector: string): Promise<{ x: number; y: number }> => {
+const center = async (
+  page: Page,
+  selector: string,
+): Promise<{ x: number; y: number }> => {
   const box = await laidOutBox(page, selector)
   return { x: box.x + box.width / 2, y: box.y + box.height / 2 }
 }
@@ -50,7 +61,11 @@ const activeTitle = (page: Page): Promise<string | undefined> =>
     return app.tabs.get().find((entry) => entry.id === id)?.title
   })
 
-const contextMenuAction = async (group: Locator, title: string, itemId: string): Promise<void> => {
+const contextMenuAction = async (
+  group: Locator,
+  title: string,
+  itemId: string,
+): Promise<void> => {
   const page = group.page()
   await tabIn(group, title).click({ button: 'right' })
   const menu = page.getByTestId('context-menu')
@@ -82,7 +97,9 @@ test.beforeEach(async ({ page }) => {
   await expect(groups(page)).toHaveCount(1)
 })
 
-test('split right renders two groups side by side; unsplit merges them back', async ({ page }) => {
+test('split right renders two groups side by side; unsplit merges them back', async ({
+  page,
+}) => {
   await contextMenuAction(groups(page), 'Subgraph', 'workflow.splitRight')
 
   await expect(groups(page)).toHaveCount(2)
@@ -113,7 +130,9 @@ test('split right renders two groups side by side; unsplit merges them back', as
   await expect(divider).toHaveCount(0)
 })
 
-test('divider drag and keyboard arrows change the split ratio', async ({ page }) => {
+test('divider drag and keyboard arrows change the split ratio', async ({
+  page,
+}) => {
   await contextMenuAction(groups(page), 'Subgraph', 'workflow.splitRight')
   const divider = page.getByTestId('editor-split-divider')
   const start = await center(page, '[data-testid="editor-split-divider"]')
@@ -140,22 +159,42 @@ test('divider drag and keyboard arrows change the split ratio', async ({ page })
   await expect(divider).toHaveAttribute('aria-valuenow', String(committed))
 })
 
-test('dragging a tab moves it into a pane center or splits at a pane edge', async ({ page }) => {
+test('dragging a tab moves it into a pane center or splits at a pane edge', async ({
+  page,
+}) => {
   await contextMenuAction(groups(page), 'Subgraph', 'workflow.splitRight')
-  await page.getByTestId('new-tab').click()
   const second = groupById(page, 'group-2')
+  await capture(page, 'both-minimaps')
+  await second.getByTestId('minimap-toggle').click()
+  await page.getByTestId('new-tab').click()
+  await page
+    .getByRole('menuitem', { name: 'Blank workflow', exact: true })
+    .click()
   await expect.poll(() => stripTitles(second)).toEqual(['Subgraph', 'Untitled'])
+  await expect(second.getByTestId('minimap-toggle')).toHaveAttribute('aria-pressed', 'false')
 
   // Center drop moves the tab into the other group and focuses it.
   const first = groupById(page, 'group-1')
-  await dragTabTo(page, tabIn(second, 'Untitled'), await center(page, '[data-group-id="group-1"] [role="tabpanel"]'))
+  await dragTabTo(
+    page,
+    tabIn(second, 'Untitled'),
+    await center(page, '[data-group-id="group-1"] [role="tabpanel"]'),
+  )
   await expect.poll(() => stripTitles(first)).toEqual(['Basic', 'Untitled'])
   expect(await stripTitles(second)).toEqual(['Subgraph'])
+  await expect(first.getByTestId('minimap-toggle')).toHaveAttribute('aria-pressed', 'true')
+  await expect(second.getByTestId('minimap-toggle')).toHaveAttribute('aria-pressed', 'false')
+  await expect(first.getByTestId('minimap')).toBeVisible()
+  await expect(second.getByTestId('minimap')).toBeHidden()
+  await capture(page, 'moved-to-visible-minimap')
   await expect(first).toHaveAttribute('data-focused', 'true')
   expect(await activeTitle(page)).toBe('Untitled')
 
   // Edge drop splits the pane, putting the tab in a new group.
-  const firstPane = await laidOutBox(page, '[data-group-id="group-1"] [role="tabpanel"]')
+  const firstPane = await laidOutBox(
+    page,
+    '[data-group-id="group-1"] [role="tabpanel"]',
+  )
   await dragTabTo(page, tabIn(first, 'Untitled'), {
     x: firstPane.x + firstPane.width - 20,
     y: firstPane.y + firstPane.height / 2,
@@ -167,8 +206,17 @@ test('dragging a tab moves it into a pane center or splits at a pane edge', asyn
   expect(await stripTitles(first)).toEqual(['Basic'])
 })
 
-test('the split survives reload and repairs itself when a tab closes', async ({ page }) => {
+test('the split survives reload and repairs itself when a tab closes', async ({
+  page,
+  context,
+}) => {
   await contextMenuAction(groups(page), 'Subgraph', 'workflow.splitRight')
+  await groupById(page, 'group-2').getByTestId('minimap-toggle').click()
+  const peer = await context.newPage()
+  await peer.goto(page.url())
+  await expect(groups(peer)).toHaveCount(1)
+  await expect(peer.getByTestId('minimap')).toBeVisible()
+  await peer.close()
   const divider = page.getByTestId('editor-split-divider')
   const start = await center(page, '[data-testid="editor-split-divider"]')
   await page.mouse.move(start.x, start.y)
@@ -179,22 +227,98 @@ test('the split survives reload and repairs itself when a tab closes', async ({ 
 
   await page.reload()
   await expect(groups(page)).toHaveCount(2)
+  await expect(groupById(page, 'group-2').getByTestId('minimap')).toBeHidden()
+  await expect(groupById(page, 'group-1').getByTestId('minimap')).toBeVisible()
   expect(await stripTitles(groupById(page, 'group-1'))).toEqual(['Basic'])
   expect(await stripTitles(groupById(page, 'group-2'))).toEqual(['Subgraph'])
-  await expect(groupById(page, 'group-2')).toHaveAttribute('data-focused', 'true')
-  await expect(page.getByTestId('editor-split-divider')).toHaveAttribute('aria-valuenow', ratio ?? '')
+  await expect(groupById(page, 'group-2')).toHaveAttribute(
+    'data-focused',
+    'true',
+  )
+  await expect(page.getByTestId('editor-split-divider')).toHaveAttribute(
+    'aria-valuenow',
+    ratio ?? '',
+  )
 
   // Closing the second group's only tab needs no split-aware code: the
   // read-boundary repair prunes the emptied group and collapses the split.
-  await tabIn(groupById(page, 'group-2'), 'Subgraph').click({ button: 'middle' })
-  await page.getByRole('dialog', { name: 'Close "Subgraph" and discard unsaved changes?' })
-    .getByRole('button', { name: 'Close and discard' }).click()
+  await tabIn(groupById(page, 'group-2'), 'Subgraph').click({
+    button: 'middle',
+  })
+  await page
+    .getByRole('dialog', { name: 'Close "Subgraph"?' })
+    .getByRole('button', { name: 'Close and discard' })
+    .click()
   await expect(groups(page)).toHaveCount(1)
   expect(await stripTitles(groups(page))).toEqual(['Basic'])
   await expect(page.getByTestId('editor-split-divider')).toHaveCount(0)
 })
 
-test('per-group activation moves focus and F6 cycles between groups', async ({ page }) => {
+test('a cross-group tab opens a stable full-width slot and commits that position', async ({
+  page,
+}) => {
+  await contextMenuAction(groups(page), 'Subgraph', 'workflow.splitRight')
+  const first = groupById(page, 'group-1')
+  const second = groupById(page, 'group-2')
+  await second.getByTestId('new-tab').click()
+  await page
+    .getByRole('menuitem', { name: 'Blank workflow', exact: true })
+    .click()
+  const source = tabIn(second, 'Untitled')
+  await expect(source).toBeVisible()
+  await expect(tabIn(first, 'Basic')).toBeVisible()
+  // Session publication can replace tab elements between handle lookup and measurement.
+  const geometry = await page.evaluate(() => {
+    const box = (groupId: string, title: string) => {
+      const elements = Array.from(
+        document.querySelectorAll(
+          `[data-testid="editor-group"][data-group-id="${groupId}"] .tab`,
+        ),
+      ).filter((tab) =>
+        tab.querySelector('.tab-select')?.textContent?.includes(title),
+      )
+      if (elements.length !== 1) return null
+      const element = elements[0]!
+      if (!element?.isConnected || element.getClientRects().length === 0)
+        return null
+      const { x, y, width, height } = element.getBoundingClientRect()
+      return width > 0 && height > 0 ? { x, y, width, height } : null
+    }
+    const sourceBox = box('group-2', 'Untitled')
+    const destination = box('group-1', 'Basic')
+    return sourceBox && destination ? { sourceBox, destination } : null
+  })
+  expect(geometry).not.toBeNull()
+  const { sourceBox, destination } = geometry!
+  const point = {
+    x: destination.x + destination.width * 0.75,
+    y: destination.y + destination.height / 2,
+  }
+  const from = await center(
+    page,
+    `[id=${JSON.stringify(await source.locator('.tab-select').getAttribute('id'))}]`,
+  )
+  await page.mouse.move(from.x, from.y)
+  await page.mouse.down()
+  await page.mouse.move(from.x + 8, from.y)
+  await page.mouse.move(point.x, point.y, { steps: 4 })
+  const slot = first.locator('.tab-drop-slot')
+  await expect(slot).toBeVisible()
+  expect((await slot.boundingBox())!.width).toBeCloseTo(sourceBox.width, 1)
+  for (let step = 0; step < 3; step++) {
+    await page.mouse.move(point.x, point.y)
+    expect((await slot.boundingBox())!.x).toBeGreaterThan(destination.x)
+  }
+  expect(await stripTitles(first)).toEqual(['Basic'])
+  await page.mouse.up()
+  await expect(slot).toHaveCount(0)
+  expect(await stripTitles(first)).toEqual(['Basic', 'Untitled'])
+  expect(await stripTitles(second)).toEqual(['Subgraph'])
+})
+
+test('per-group activation moves focus and F6 cycles between groups', async ({
+  page,
+}) => {
   await page.setViewportSize({ width: 1920, height: 1080 })
   await contextMenuAction(groups(page), 'Subgraph', 'workflow.splitRight')
   const first = groupById(page, 'group-1')
@@ -202,8 +326,14 @@ test('per-group activation moves focus and F6 cycles between groups', async ({ p
   await expect(second).toHaveAttribute('data-focused', 'true')
   expect(await activeTitle(page)).toBe('Subgraph')
   await page.mouse.move(0, 0)
-  await expect(first.locator('.canvas-view-control').first()).toHaveCSS('opacity', '0.5')
-  await expect(second.locator('.canvas-view-control').first()).toHaveCSS('opacity', '1')
+  await expect(first.locator('.canvas-view-controls')).toHaveCSS(
+    'opacity',
+    '0.5',
+  )
+  await expect(second.locator('.canvas-view-controls')).toHaveCSS(
+    'opacity',
+    '1',
+  )
   await expect(first.locator('.workflow-queue-control')).toBeHidden()
   await expect(second.locator('.workflow-queue-control')).toBeVisible()
   await expect(first.getByTestId('minimap')).toHaveCSS('opacity', '0.5')
@@ -213,9 +343,9 @@ test('per-group activation moves focus and F6 cycles between groups', async ({ p
   await expect(first.getByTestId('minimap')).toHaveCSS('opacity', '0.5')
   await expect(first).toHaveAttribute('data-focused', 'false')
 
-  const lens = first.locator('.canvas-view-control').last().locator('button').first()
+  const lens = first.getByTestId('lens-switcher')
   await lens.hover()
-  await expect(first.locator('.canvas-view-control').last()).toHaveCSS('opacity', '1')
+  await expect(first.locator('.canvas-view-controls')).toHaveCSS('opacity', '1')
   await expect(first).toHaveAttribute('data-focused', 'false')
   await lens.click()
   await expect(first).toHaveAttribute('data-focused', 'true')
@@ -236,14 +366,18 @@ test('per-group activation moves focus and F6 cycles between groups', async ({ p
   await page.keyboard.press('F6')
   await expect(second).toHaveAttribute('data-focused', 'true')
   expect(await activeTitle(page)).toBe('Subgraph')
-  expect(await page.evaluate(() => document.activeElement?.id)).toBe('editor-panel-group-2')
+  expect(await page.evaluate(() => document.activeElement?.id)).toBe(
+    'editor-panel-group-2',
+  )
 
   await page.keyboard.press('Shift+F6')
   await expect(first).toHaveAttribute('data-focused', 'true')
   expect(await activeTitle(page)).toBe('Basic')
 })
 
-test('a narrow App View pane renders mobile while its wide sibling stays desktop', async ({ page }) => {
+test('a narrow App View pane renders mobile while its wide sibling stays desktop', async ({
+  page,
+}) => {
   // Wide enough that a 50/50 split leaves both panes above the App View
   // mobile breakpoint even with the sidebar and right rail visible.
   await page.setViewportSize({ width: 1800, height: 800 })
@@ -253,10 +387,16 @@ test('a narrow App View pane renders mobile while its wide sibling stays desktop
 
   for (const group of [second, first]) {
     await group.getByTestId('views-switcher').click()
-    await page.getByRole('menuitemradio', { name: 'App view' }).click()
+    await page.getByRole('menuitemradio', { name: 'App', exact: true }).click()
   }
-  await expect(first.locator('[data-app-breakpoint]')).toHaveAttribute('data-app-breakpoint', 'desktop')
-  await expect(second.locator('[data-app-breakpoint]')).toHaveAttribute('data-app-breakpoint', 'desktop')
+  await expect(first.locator('[data-app-breakpoint]')).toHaveAttribute(
+    'data-app-breakpoint',
+    'desktop',
+  )
+  await expect(second.locator('[data-app-breakpoint]')).toHaveAttribute(
+    'data-app-breakpoint',
+    'desktop',
+  )
 
   // Narrow the first pane below the App View mobile breakpoint (640px).
   const start = await center(page, '[data-testid="editor-split-divider"]')
@@ -268,7 +408,13 @@ test('a narrow App View pane renders mobile while its wide sibling stays desktop
 
   expect((await first.boundingBox())!.width).toBeLessThan(640)
   expect((await second.boundingBox())!.width).toBeGreaterThanOrEqual(640)
-  await expect(first.locator('[data-app-breakpoint]')).toHaveAttribute('data-app-breakpoint', 'mobile')
-  await expect(second.locator('[data-app-breakpoint]')).toHaveAttribute('data-app-breakpoint', 'desktop')
+  await expect(first.locator('[data-app-breakpoint]')).toHaveAttribute(
+    'data-app-breakpoint',
+    'mobile',
+  )
+  await expect(second.locator('[data-app-breakpoint]')).toHaveAttribute(
+    'data-app-breakpoint',
+    'desktop',
+  )
   await capture(page, 'app-view-mobile-next-to-desktop')
 })

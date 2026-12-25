@@ -1,7 +1,9 @@
 import type { MountDescriptor } from '@dinkster/client'
 import type { CollectionEntry, CollectionPageRequest, CollectionSource } from '@dinkster/core'
+import { t } from '@dinkster/core'
 import { assetCollectionSource, assetEntryOf, assetItemOf } from './collection-adapter.js'
 import type { AssetSourceAdapter } from './types.js'
+import { failureMessage } from '../request-failure.js'
 
 interface CrossMountCursor {
   readonly version: 1
@@ -35,14 +37,14 @@ const requestSignature = (req: CollectionPageRequest): string => JSON.stringify(
   filters: req.filters ?? {},
 })
 
-const errorText = (reason: unknown): string => reason instanceof Error ? reason.message : String(reason)
+const errorText = (reason: unknown): string => failureMessage(reason, t('request.assetsLoadFailed'))
 
 const errorEntry = (id: string, label: string, reason: string): CollectionEntry => ({
   id: `all-assets:error:${id}`,
-  title: `${label} unavailable`,
+  title: t('assets.source.unavailableTitle', { label }),
   subtitle: reason,
-  badges: ['unavailable'],
-  details: [{ label: 'Reason', text: reason }],
+  badges: [t('assets.source.unavailable')],
+  details: [{ label: t('assets.source.reason'), text: reason }],
 })
 
 const decodeCursor = (cursor: string, signature: string): CrossMountCursor => {
@@ -60,7 +62,6 @@ const decodeCursor = (cursor: string, signature: string): CrossMountCursor => {
 export function allAssetsCollectionSource(
   adapters: readonly AssetSourceAdapter[],
   unavailable: readonly Pick<MountDescriptor, 'id' | 'state'>[] = [],
-  assetUrl?: (digest: string) => string,
   options: {
     readonly id?: string
     readonly label?: string
@@ -70,7 +71,6 @@ export function allAssetsCollectionSource(
   } = {},
 ): CollectionSource {
   const sources = adapters.map((adapter) => assetCollectionSource(adapter, {
-      ...(assetUrl ? { assetUrl } : {}),
       ...(options.fixedKind ? { fixedKind: options.fixedKind } : {}),
     }))
   let generation = 0
@@ -79,7 +79,7 @@ export function allAssetsCollectionSource(
   const assetGroups = new Map<string, CollectionEntry>()
   return {
     id: options.id ?? 'all-assets',
-    label: options.label ?? 'All assets',
+    label: options.label ?? t('assets.source.all'),
     folders: true,
     page: async (req) => {
       const signature = requestSignature(req)
@@ -106,16 +106,13 @@ export function allAssetsCollectionSource(
           return { source, page }
         } catch (reason) {
           if (req.signal?.aborted === true) throw reason
-          return { source, error: errorText(reason) }
+          return { source, error: errorText(reason), cause: reason }
         }
       }))
       if (requestGeneration !== generation || activeSignature !== signature) {
         throw new Error('stale All assets response')
       }
       req.signal?.throwIfAborted()
-      const sourceFailures = results.flatMap((result) => result.error === undefined
-        ? []
-        : [{ sourceId: result.source.id, label: result.source.label, message: result.error }])
       if (req.cursor === undefined) activeSourceFailures.clear()
       for (const result of results) {
         if (result.page === undefined && result.error === undefined) continue
@@ -125,7 +122,7 @@ export function allAssetsCollectionSource(
       options.onSourceFailures?.([...activeSourceFailures.values()])
       if ((options.failWhenAllSourcesFail === true || options.onSourceFailures !== undefined)
         && results.length > 0 && results.every((result) => result.error !== undefined)) {
-        throw new Error(sourceFailures.map((failure) => `${failure.label}: ${failure.message}`).join('; '))
+        throw results[0]!.cause
       }
       const nextCursors: Record<string, string> = {}
       const items: CollectionEntry[] = []
@@ -156,11 +153,11 @@ export function allAssetsCollectionSource(
           ? item : previousItem
         const facts = [
           ...(previous?.details ?? []), ...(entry.details ?? []),
-          { label: 'Observed name', text: item.name },
-          { label: 'Location', text: `${item.source.label}: ${item.virtualPath ?? ''}` },
+          { label: t('assets.fact.observedName'), text: item.name },
+          { label: t('assets.fact.location'), text: t('assets.fact.sourceLocation', { source: item.source.label, path: item.virtualPath ?? '' }) },
         ]
         const details = [...new Map(facts.map((fact) => [JSON.stringify(fact), fact])).values()]
-        const merged = assetEntryOf({ ...chosen, id: `all-assets:${item.digest}`, details }, assetUrl)
+        const merged = assetEntryOf({ ...chosen, id: `all-assets:${item.digest}`, details })
         assetGroups.set(item.digest, merged)
         grouped.set(merged.id, merged)
       }

@@ -1,10 +1,12 @@
-import { expect, test } from '@playwright/test'
+import { expect, test } from '../visual.js'
+import { settleWorkflow } from './fixtures.js'
 import seedBasic from '../../core/fixtures/workflows/seed-basic.json' with { type: 'json' }
 
 const BACKEND = process.env['DINKSTER_NATIVE_BACKEND'] ?? 'http://127.0.0.1:8765'
 const fixture = structuredClone(seedBasic)
 fixture.graphs.g0.nodes.n0.type = 'dinkster.image.empty_image'
-fixture.graphs.g0.nodes.n1.type = 'dinkster.image.preview_image'
+fixture.graphs.g0.nodes.n1.type = 'dinkster.utilities.preview'
+fixture.graphs.g0.links.l2.to.port = 'input'
 fixture.graphs.g0.links.l2.from.port = 'IMAGE'
 
 test('a remote link drag paints a presence noodle and clears on release', async ({ browser }) => {
@@ -24,7 +26,7 @@ test('a remote link drag paints a presence noodle and clears on release', async 
     await Promise.all([owner.goto('/'), peer.goto('/')])
     await Promise.all([owner, peer].map(async (page) => {
       await page.getByTestId('backends-sidebar-toggle').click()
-      await page.getByRole('button', { name: 'Add backend', exact: true }).click()
+      await page.getByRole('button', { name: 'Add machine', exact: true }).click()
       await page.getByTestId('backend-url-input').fill(BACKEND)
       await page.getByTestId('backend-add').click()
     }))
@@ -45,7 +47,7 @@ test('a remote link drag paints a presence noodle and clears on release', async 
         { resolve(type: string): unknown } | undefined
       return tab !== undefined && 'status' in tab.store &&
         registry?.resolve('dinkster.image.empty_image') !== undefined &&
-        registry.resolve('dinkster.image.preview_image') !== undefined
+        registry.resolve('dinkster.utilities.preview') !== undefined
     })))
     const openFailures = await owner.evaluate(
       async (document) => (await window.__dinksterTest!.app.openDocument(document, 'Collab noodle presence')),
@@ -80,6 +82,7 @@ test('a remote link drag paints a presence noodle and clears on release', async 
       return app.joinCollabSession(id)
     }, shared.sessionId!)
     expect(joinError).toBeUndefined()
+    await settleWorkflow(owner)
 
     const pin = await owner.evaluate(() => {
       const renderer = window.__dinksterTest!.renderer!

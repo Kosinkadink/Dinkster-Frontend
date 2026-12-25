@@ -1,18 +1,19 @@
 /**
  * Companion display derivation: turns the document's companion SOURCES
- * (link/net-driven widget inputs, from core's companionSourcesOf) into the
+ * (link/net-driven widget inputs, from core's occurrence walker) into the
  * renderer's display map by resolving producer sources against the tab's
  * BOUND execution's inline output summaries.
  *
  * Provenance rules (architecture: resolved-value display):
- * - literal sources are document-static and ALWAYS exact;
+ * - literal sources from a current evaluation are exact; values retained
+ *   while their own source evaluation is pending are stale;
  * - producer values on a FROZEN tab are exact - the frozen document IS the
  *   execution's snapshot, so the run's values are the document's values;
  * - producer values on a LIVE tab are exact only when upstream-recipe
  *   provenance PROVES them current (liveExactnessFor: the producer's
  *   transitive input closure compares identical between a fresh compile of
- *   the live document and the run's artifact, under equal schema hashes and
- *   outside both artifacts' random-selector cones); every occurrence
+ *   the live document and the run's artifact, under equal schema hashes);
+ *   every occurrence
  *   contributing the value must pass. Anything unprovable stays
  *   conservatively stale - a previous execution's value must never silently
  *   present itself as current;
@@ -32,16 +33,24 @@
  */
 
 import type { CompanionDisplay, CompanionMap } from '@dinkster/canvas'
+import type { DisplayCompanionSnapshot } from './display-companion-sources.js'
+import { sameExecutionDocument } from './workflow-view-worker.js'
 import {
-  companionSourcesOf,
+  combineListCountFacts,
+  compile,
+  deliveredProducerValue,
+  parseListTypeId,
   upstreamRecipesEqual,
-  type CompanionTapValueResolver,
+  type CompileInput,
   type CompanionSourceMap,
   type CompileArtifact,
+  type CompileResult,
   type GraphDef,
+  type Json,
   type MirrorEstimateMap,
   type NodeSchema,
   type NodeProgress,
+  type OccurrenceListCountEstimate,
 } from '@dinkster/core'
 
 /**
@@ -55,9 +64,7 @@ import {
  * - both artifacts present: a foreign/reconciled run has no recorded prompt
  *   to compare against, and an uncompilable document proves nothing;
  * - equal schemaHash: identical recipes under different registries can
- *   compute different values (node behavior lives in the schema);
- * - random-selector route provenance whenever either artifact rolled a
- *   selector: older artifacts without that proof fail closed.
+ *   compute different values (node behavior lives in the schema).
  *
  * Past the gates, exactness is upstreamRecipesEqual in prompt space: the
  * engine's cache keys are content-derived over the lowered recipe, so an
@@ -65,35 +72,37 @@ import {
  * same value.
  */
 export function liveExactnessFor(
-  live: CompileArtifact | undefined,
-  ran: CompileArtifact | undefined,
+  live: Pick<CompileArtifact, 'schemaHash' | 'prompt'> | undefined,
+  ran: Pick<CompileArtifact, 'schemaHash' | 'prompt'> | undefined,
 ): ((runtimeId: string) => boolean) | undefined {
+  const standing = recipeStandingFor(live, ran)
+  return standing && ((runtimeId) => standing(runtimeId) === 'same')
+}
+
+/**
+ * What the readers of a compile of the current document use: each runtime node's recipe and where it came from, and
+ * what tells two compiles apart. Nothing else of the artifact is read, so these can be kept per wired part.
+ */
+export type LiveRecipe = Pick<CompileArtifact, 'prompt' | 'provenance' | 'listCountChoices' | 'snapshot' | 'revision' | 'connection' | 'schemaHash' | 'semanticHash'>
+/** A compile of the current document as its readers see it. */
+export type LiveRecipeResult = { readonly ok: true; readonly artifact: LiveRecipe } | Extract<CompileResult, { readonly ok: false }>
+
+/** Whether a runtime node's upstream recipe in a past run equals the current one. */
+export type RecipeStanding = 'same' | 'changed' | 'unknown'
+
+/**
+ * The comparison behind liveExactnessFor, telling a recipe that differs from
+ * one that is the same. Undefined under the same whole-artifact gates.
+ * `ignored` leaves literal inputs out of the comparison (upstreamRecipesEqual).
+ */
+export function recipeStandingFor(
+  live: Pick<CompileArtifact, 'schemaHash' | 'prompt'> | undefined,
+  ran: Pick<CompileArtifact, 'schemaHash' | 'prompt'> | undefined,
+  ignored?: (runtimeId: string, input: string) => boolean,
+): ((runtimeId: string) => RecipeStanding) | undefined {
   if (!live || !ran) return undefined
   if (live.schemaHash !== ran.schemaHash) return undefined
-  const rolled = (a: CompileArtifact) => (a.choices ?? []).some((c) => c.policy === 'random')
-  if ((rolled(live) && live.provenance?.randomSelectorInputs === undefined) ||
-    (rolled(ran) && ran.provenance?.randomSelectorInputs === undefined)) return undefined
-  const randomConeContains = (artifact: CompileArtifact, runtimeId: string): boolean => {
-    const pending = [runtimeId]
-    const seen = new Set<string>()
-    while (pending.length > 0) {
-      const id = pending.pop()!
-      if (seen.has(id)) continue
-      seen.add(id)
-      if ((artifact.provenance?.randomSelectorInputs?.[id]?.length ?? 0) > 0) return true
-      const node = artifact.prompt[id]
-      if (node === undefined) continue
-      for (const input of Object.values(node.inputs)) {
-        if (Array.isArray(input) && input.length === 2 &&
-          typeof input[0] === 'string' && typeof input[1] === 'number') pending.push(input[0])
-      }
-    }
-    return false
-  }
-  return (runtimeId) =>
-    !randomConeContains(live, runtimeId) &&
-    !randomConeContains(ran, runtimeId) &&
-    upstreamRecipesEqual(live.prompt, ran.prompt, runtimeId)
+  return (runtimeId) => upstreamRecipesEqual(live.prompt, ran.prompt, runtimeId, ignored) ? 'same' : 'changed'
 }
 
 export interface CompanionDerivation {
@@ -113,7 +122,7 @@ export interface RecordedProducerDisplayArgs {
    * mapping). Undefined = the view's instance path is unknown: producer
    * lookups abstain entirely.
    */
-  readonly runtimeIdsOf?: ((nodeId: string) => readonly string[]) | undefined
+  readonly runtimeIdsOf?: ((nodeId: string, instancePath?: readonly string[]) => readonly string[]) | undefined
   /**
    * Live-tab exactness oracle (liveExactnessFor): a producer value shows
    * exact (not stale) only when EVERY occurrence that recorded it passes.
@@ -136,20 +145,21 @@ export function recordedProducerDisplay(
   nodeId: string,
   outputId: string,
   requireComplete = false,
+  instancePath?: readonly string[],
 ): CompanionDisplay | undefined {
   if (args.runtimeIdsOf === undefined) return undefined
-  const runtimeIds = args.runtimeIdsOf(nodeId)
-  const recorded = new Set<string | number | boolean>()
+  const runtimeIds = args.runtimeIdsOf(nodeId, instancePath)
+  const recorded = new Map<string, Json>()
   const contributors: string[] = []
   for (const runtimeId of runtimeIds) {
     const aliasedOutput = args.outputAliases?.[runtimeId]?.[outputId] ?? outputId
     const inline = args.execNodes?.[runtimeId]?.outputs?.[aliasedOutput]?.value
     if (inline === undefined) continue
-    recorded.add(inline)
+    recorded.set(JSON.stringify(inline), inline)
     contributors.push(runtimeId)
   }
   if (recorded.size !== 1 || (requireComplete && contributors.length !== runtimeIds.length)) return undefined
-  const value = [...recorded][0]!
+  const value = [...recorded.values()][0]!
   const retained = contributors.some((runtimeId) => args.retainedRuntimeIds?.has(runtimeId) === true)
   const current = contributors.every((runtimeId) =>
     args.frozen ||
@@ -162,11 +172,10 @@ export function recordedProducerDisplay(
 }
 
 export function deriveCompanions(args: RecordedProducerDisplayArgs & {
-  readonly def: GraphDef | undefined
-  /** Effective schema default for an unstored widget-tap source. */
-  readonly tapValueOf?: CompanionTapValueResolver | undefined
-  /** Node schemas carrying exact primitive output-to-input identity declarations. */
-  readonly resolveSchema?: ((nodeType: string) => NodeSchema | undefined) | undefined
+  /** The walker's sources for the shown occurrence, from displayCompanionSources. */
+  readonly sourceSnapshot: DisplayCompanionSnapshot
+  /** The shown occurrence; a producer of another one has no estimate here. */
+  readonly instancePath: readonly string[] | undefined
   /**
    * Mirror-computed output estimates (deriveMirrorEstimates). A producer
    * value that is not proven current displays its estimate instead: the
@@ -176,9 +185,7 @@ export function deriveCompanions(args: RecordedProducerDisplayArgs & {
    */
   readonly estimates?: MirrorEstimateMap | undefined
 }): CompanionDerivation {
-  const sources = args.def
-    ? companionSourcesOf(args.def, undefined, args.tapValueOf, args.resolveSchema)
-    : new Map()
+  const sources = args.sourceSnapshot.sources
   const companions: Record<string, Record<string, CompanionDisplay>> = {}
   for (const [nodeId, ports] of sources) {
     for (const [portId, source] of ports) {
@@ -186,10 +193,10 @@ export function deriveCompanions(args: RecordedProducerDisplayArgs & {
       if (source.kind === 'literal') {
         display = { value: source.value }
       } else {
-        const estimate = args.frozen
+        const estimate = args.frozen || (source.instancePath !== undefined && JSON.stringify(source.instancePath) !== JSON.stringify(args.instancePath ?? []))
           ? undefined
           : args.estimates?.get(source.node)?.outputs[source.output]
-        display = recordedProducerDisplay(args, source.node, source.output)
+        display = recordedProducerDisplay(args, source.node, source.output, false, source.instancePath)
         if (display?.stale === true && estimate !== undefined) {
           display = { value: estimate, state: 'estimate' }
         }
@@ -198,9 +205,114 @@ export function deriveCompanions(args: RecordedProducerDisplayArgs & {
         if (display === undefined && estimate !== undefined) {
           display = { value: estimate, state: 'estimate' }
         }
+        if (display && source.conversions && typeof display.value === 'number') {
+          const value = deliveredProducerValue(source, display.value)
+          display = value === undefined ? undefined : { ...display, value }
+        }
       }
-      if (display) (companions[nodeId] ??= {})[portId] = display
+      const pending = args.sourceSnapshot.pending
+      if (display) (companions[nodeId] ??= {})[portId] = (typeof pending === 'boolean' ? pending : pending(nodeId, portId))
+        ? { value: display.value, stale: true }
+        : display
     }
   }
   return { sources, companions }
+}
+
+/** Pruned producers have no summaries; their decisions need an unchanged execution document. */
+export function lastRunListCountChoices(
+  live: LiveRecipe | undefined,
+  execution: { readonly artifact?: CompileArtifact | undefined; readonly ref: { readonly connection: string } } | undefined,
+): CompileArtifact['listCountChoices'] {
+  const ran = execution?.artifact
+  if (live === undefined || ran === undefined || execution === undefined ||
+      live.connection !== execution.ref.connection || ran.connection !== execution.ref.connection ||
+      live.snapshot.lineage !== ran.snapshot.lineage || live.schemaHash !== ran.schemaHash ||
+      live.semanticHash !== ran.semanticHash) return undefined
+  return ran.listCountChoices
+}
+
+/** Held output summaries remain estimates, and only for an unchanged producer recipe. */
+export function lastRunListCounts(
+  live: (Pick<LiveRecipe, 'prompt' | 'provenance' | 'connection' | 'schemaHash'> & { readonly snapshot: Pick<LiveRecipe['snapshot'], 'lineage'> }) | undefined,
+  execution: { readonly artifact?: CompileArtifact | undefined; readonly ref: { readonly connection: string }; readonly nodes: Readonly<Record<string, NodeProgress>> } | undefined,
+): Readonly<Record<string, Readonly<Record<string, NonNullable<ReturnType<OccurrenceListCountEstimate>>>>>> | undefined {
+  const ran = execution?.artifact
+  if (live === undefined || ran === undefined || execution === undefined ||
+      live.connection !== execution.ref.connection || ran.connection !== execution.ref.connection ||
+      live.snapshot.lineage !== ran.snapshot.lineage) return undefined
+  const current = liveExactnessFor(live, ran)
+  if (current === undefined) return undefined
+  const result: Record<string, Record<string, NonNullable<ReturnType<OccurrenceListCountEstimate>>>> = {}
+  for (const [key, ids] of Object.entries(ran.provenance.fromSource)) {
+    const ports = new Set(ids.flatMap((id) => {
+      const aliases = Object.entries(ran.provenance.outputAliases?.[id] ?? {})
+      return [...aliases.map(([port]) => port), ...Object.keys(execution.nodes[id]?.outputs ?? {})
+        .filter((output) => !aliases.some(([, runtime]) => runtime === output))]
+    }))
+    for (const port of ports) {
+      const fact = combineListCountFacts(ids.map((id) => {
+        const progress = execution.nodes[id]
+        if (progress?.state !== 'done' && progress?.state !== 'cached') return undefined
+        const output = ran.provenance.outputAliases?.[id]?.[port] ?? port
+        const summary = progress.outputs?.[output]
+        const count = summary?.length
+        return summary === undefined || parseListTypeId(summary.typeId) === undefined || count === undefined ||
+            !Number.isSafeInteger(count) || count < 0 ? undefined
+          : { kind: 'estimate', count, sources: ['last-run'] }
+      }))
+      if (fact?.kind !== 'estimate') continue
+      // Compare upstream recipes once per source, only when a list count exists.
+      if (result[key] === undefined && !ids.every((id) => current(id) && live.provenance.fromSource[key]?.includes(id))) break
+      (result[key] ??= {})[port] = fact
+    }
+  }
+  return result
+}
+
+export interface CachedLiveRecipeCandidate<TRegistry, TExecution> {
+  readonly document: CompileInput['document']
+  readonly connection: string
+  readonly registry: TRegistry
+  readonly extensions: number
+  readonly facts: number
+  readonly execution: TExecution
+  readonly result: LiveRecipeResult
+}
+
+/** Reuse an unchanged run artifact or off-thread liveRecipe compile before compiling synchronously on the main thread. */
+export function resolveLiveRecipeForEstimates<TRegistry, TExecution extends { readonly artifact?: CompileArtifact | undefined } | undefined>(
+  input: CompileInput,
+  registry: TRegistry,
+  schemaHash: string,
+  execution: TExecution,
+  extensions: number,
+  facts: number,
+  cachedEntries: readonly (CachedLiveRecipeCandidate<TRegistry, TExecution> | undefined)[],
+): LiveRecipe | undefined {
+  const ran = execution?.artifact
+  if (
+    ran !== undefined &&
+    ran.scope.kind === 'full' &&
+    ran.connection === input.connection &&
+    ran.schemaHash === schemaHash &&
+    sameExecutionDocument(ran.snapshot, input.document)
+  ) {
+    return ran
+  }
+  for (const cached of cachedEntries) {
+    if (
+      cached &&
+      cached.connection === input.connection &&
+      cached.registry === registry &&
+      cached.extensions === extensions &&
+      cached.facts === facts &&
+      cached.execution === execution &&
+      sameExecutionDocument(cached.document, input.document)
+    ) {
+      return cached.result.ok ? cached.result.artifact : undefined
+    }
+  }
+  const comparison = compile({ ...input, pickCandidate: () => 0 })
+  return comparison.ok ? comparison.artifact : undefined
 }

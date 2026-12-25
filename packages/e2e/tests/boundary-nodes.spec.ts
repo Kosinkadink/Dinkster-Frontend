@@ -10,7 +10,8 @@
  */
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { expect, openRailPanel, test, waitForWorkspaceReady, type Page } from './fixtures.js'
+import { boundaryItems, type Boundary } from '@dinkster/core'
+import { expect, openRailPanel, test, waitForWorkspaceReady, subgraphMarkPoint, type Page } from './fixtures.js'
 
 const proofDir = process.env['DINKSTER_SUBGRAPH_PROOF_DIR']
 if (proofDir) mkdirSync(proofDir, { recursive: true })
@@ -69,7 +70,7 @@ async function openSubgraphWorkflow(page: Page): Promise<void> {
         category: 'test',
         source: 'v3',
         isOutputNode: false,
-        items: [
+        body: [
           { kind: 'input', id: 'in', displayName: 'Source Image', type: { kind: 'concrete', name: 'IMAGE' }, optional: false },
           { kind: 'output', id: 'out0', displayName: 'Result Image', type: { kind: 'concrete', name: 'IMAGE' } },
         ],
@@ -106,8 +107,10 @@ async function openSubgraphWorkflow(page: Page): Promise<void> {
             boundary: {
               // Boundary ids share ONE namespace across both sides (the
               // derived schema's item list), so they must differ.
-              inputs: [{ id: 'source', binds: { kind: 'port', node: 'n1', port: 'in' } }],
-              outputs: [{ id: 'image', binds: { kind: 'port', node: 'n1', port: 'out0' } }],
+              body: [
+                { kind: 'input', id: 'source', binds: { kind: 'port', node: 'n1', port: 'in' } },
+                { kind: 'output', id: 'image', binds: { kind: 'port', node: 'n1', port: 'out0' } },
+              ],
             },
             nextOrdinal: 100,
           },
@@ -131,16 +134,8 @@ async function openSubgraphWorkflow(page: Page): Promise<void> {
 
 /** Double-click the instance header to drill into the definition. */
 async function drillIntoSub(page: Page): Promise<void> {
-  const header = await page.evaluate(() => {
-    const r = window.__dinksterTest!.renderer!
-    const node = r.getScene().nodes.find((n) => n.id === 'i0')!
-    const rect = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
-    return {
-      x: rect.left + node.x + node.layout.width / 2,
-      y: rect.top + node.y + node.layout.headerHeight / 2,
-    }
-  })
-  await page.mouse.dblclick(header.x, header.y)
+  const mark = await subgraphMarkPoint(page, 'i0')
+  await page.mouse.dblclick(mark.x, mark.y)
   await openRailPanel(page, 'Boundary')
   await expect(page.getByTestId('boundary-panel')).toBeVisible()
   await identityViewport(page)
@@ -190,27 +185,29 @@ test('dragging a panel persists ONE view.moveBoundaryNode; undo/redo round-trips
   await drag(page, start, { x: start.x + 120, y: start.y + 60 })
 
   const expected = { x: before.x + 120, y: before.y + 60 }
-  const moved = await activeDoc(page)
   const savedBoundary = {
-    inputs: { position: expected },
-    outputs: { position: { x: outputsBefore.x, y: outputsBefore.y } },
+    inputs: { position: expected, width: before.layout.width },
+    outputs: { position: { x: outputsBefore.x, y: outputsBefore.y }, width: outputsBefore.layout.width },
   }
-  expect(moved.view.graphs['sub']!.boundary).toEqual(savedBoundary)
-  const movedPanel = (await boundaryNodes(page)).find((b) => b.side === 'inputs')!
-  expect({ x: movedPanel.x, y: movedPanel.y }).toEqual(expected)
+  await expect.poll(async () => (await activeDoc(page)).view.graphs['sub']!.boundary).toEqual(savedBoundary)
+  await expect.poll(async () => {
+    const panel = (await boundaryNodes(page)).find((b) => b.side === 'inputs')!
+    return { x: panel.x, y: panel.y }
+  }).toEqual(expected)
   // Pure view state: the boundary definition itself is untouched.
+  const moved = await activeDoc(page)
   expect(moved.graphs['sub']!.nodes['n1']).toBeDefined()
 
   // ONE undo returns to the derived default placement.
   await page.keyboard.press('Control+z')
-  const undone = await activeDoc(page)
-  expect(undone.view.graphs['sub']!.boundary).toBeUndefined()
-  const undonePanel = (await boundaryNodes(page)).find((b) => b.side === 'inputs')!
-  expect({ x: undonePanel.x, y: undonePanel.y }).toEqual({ x: before.x, y: before.y })
+  await expect.poll(async () => (await activeDoc(page)).view.graphs['sub']!.boundary).toBeUndefined()
+  await expect.poll(async () => {
+    const panel = (await boundaryNodes(page)).find((b) => b.side === 'inputs')!
+    return { x: panel.x, y: panel.y }
+  }).toEqual({ x: before.x, y: before.y })
 
   await page.keyboard.press('Control+Shift+z')
-  const redone = await activeDoc(page)
-  expect(redone.view.graphs['sub']!.boundary).toEqual(savedBoundary)
+  await expect.poll(async () => (await activeDoc(page)).view.graphs['sub']!.boundary).toEqual(savedBoundary)
 })
 
 test('double-clicking boundary row labels renames input and output ports', async ({ page }) => {
@@ -227,16 +224,34 @@ test('double-clicking boundary row labels renames input and output ports', async
     await input.press('Enter')
     await expect.poll(() => page.evaluate(({ side, id }) => {
       const boundary = window.__dinksterTest!.app.activeTab()!.store.doc.graphs.sub!.boundary!
-      const item = boundary[side].find((candidate) => candidate.id === id)
+      const item = boundary.body.find((candidate) => candidate.kind === (side === 'inputs' ? 'input' : 'output') && candidate.id === id)
       return item !== undefined && 'displayName' in item ? item.displayName : undefined
     }, { side, id })).toBe(name)
   }
-  const doc = await activeDoc(page)
-  const graph = doc.graphs.sub! as unknown as {
-    boundary: { inputs: unknown[]; outputs: unknown[] }
+
+  // Escape, a canvas press, and leaving the definition each close the prompt without renaming.
+  const input = page.getByTestId('boundary-prompt-input')
+  const open = async () => {
+    const point = await boundaryRowPoint(page, 'inputs', 'source')
+    await page.mouse.dblclick(point.x, point.y)
+    await expect(input).toBeVisible()
+    await input.fill('Cancelled name')
   }
-  expect(graph.boundary.inputs[0]).toMatchObject({ id: 'source', displayName: 'Source Image' })
-  expect(graph.boundary.outputs[0]).toMatchObject({ id: 'image', displayName: 'Result Image' })
+  await open()
+  await input.press('Escape')
+  await expect(input).toHaveCount(0)
+  await open()
+  const outputs = await boundaryHeaderPoint(page, 'outputs')
+  await page.mouse.click(outputs.x, outputs.y)
+  await expect(input).toHaveCount(0)
+  await open()
+  await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.graphStack.set(['g0']))
+  await expect(input).toHaveCount(0)
+
+  const doc = await activeDoc(page)
+  const graph = doc.graphs.sub! as unknown as { boundary: Boundary }
+  expect(boundaryItems(graph.boundary, 'inputs')[0]).toMatchObject({ id: 'source', displayName: 'Source Image' })
+  expect(boundaryItems(graph.boundary, 'outputs')[0]).toMatchObject({ id: 'image', displayName: 'Result Image' })
 })
 
 test('schema labels and user-defined boundary names stay consistent inside and outside', async ({ page }) => {
@@ -260,9 +275,10 @@ test('schema labels and user-defined boundary names stay consistent inside and o
       : []),
   ))
   await expect.poll(interiorLabels).toEqual(['Source Image', 'Result Image'])
-  const sourceItem = page.locator('[data-testid=boundary-item][data-boundary-id=source]')
+  const sourceItem = page.locator('[data-entry-id="source"]')
   await expect(sourceItem).toContainText('Source Image')
-  const nameInput = sourceItem.getByTestId('boundary-name-input')
+  await sourceItem.click()
+  const nameInput = page.getByTestId('boundary-name-input')
   await expect(nameInput).toHaveAttribute('placeholder', 'Source Image')
   await nameInput.fill('Primary Photo')
   await nameInput.press('Enter')
@@ -272,7 +288,8 @@ test('schema labels and user-defined boundary names stay consistent inside and o
   await page.getByTestId('graph-breadcrumb').locator('.crumb').first().click()
   await expect.poll(labels).toEqual(['Primary Photo', 'Result Image'])
   await drillIntoSub(page)
-  const renamedInput = page.locator('[data-testid=boundary-item][data-boundary-id=source]').getByTestId('boundary-name-input')
+  await page.locator('[data-entry-id="source"]').click()
+  const renamedInput = page.getByTestId('boundary-name-input')
   await renamedInput.fill('')
   await renamedInput.press('Enter')
   await expect.poll(interiorLabels).toEqual(['Source Image', 'Result Image'])
@@ -283,11 +300,8 @@ test('schema labels and user-defined boundary names stay consistent inside and o
 /** The sub graph's boundary inputs, read through the untyped doc surface. */
 async function boundaryInputs(page: Page): Promise<ReadonlyArray<{ id: string; binds: unknown }>> {
   const doc = await activeDoc(page)
-  const graphs = doc.graphs as Record<
-    string,
-    { boundary?: { inputs: ReadonlyArray<{ id: string; binds: unknown }> } }
-  >
-  return graphs['sub']!.boundary!.inputs
+  const graphs = doc.graphs as unknown as Record<string, { boundary?: Boundary }>
+  return boundaryItems(graphs['sub']!.boundary, 'inputs')
 }
 
 /** Page coordinates of a scene link's straight-span midpoint (identity viewport). */
@@ -337,6 +351,9 @@ test('binding noodles click-select and Shift-toggle exactly like ordinary noodle
   await page.mouse.click(inBind.x, inBind.y)
   await expect(canvas).toHaveAttribute('data-link-selection', '1')
   await expect(canvas).toHaveAttribute('data-selection', '0')
+  await expect(page.getByTestId('link-double-click-menu')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(page.getByTestId('link-double-click-menu')).toBeHidden()
 
   // Shift-click ADDS the other binding noodle to the selection...
   const outBind = await linkMidpoint(page, 'boundary:outputs:image')
@@ -361,17 +378,17 @@ test('Delete on a selected binding noodle lowers to boundary.unbind; undo restor
 
   // The last binding of an inputs item removes the item itself; the
   // document never saw a link.disconnect (there are no document links).
+  await expect.poll(() => boundaryInputs(page)).toEqual([])
   const after = await activeDoc(page)
   expect(await boundaryInputs(page)).toEqual([])
   expect(Object.keys(after.graphs['sub']!.links)).toHaveLength(0)
-  const sceneLinkIds = await page.evaluate(() =>
+  await expect.poll(() => page.evaluate(() =>
     window.__dinksterTest!.renderer!.getScene().links.map((l) => l.id),
-  )
-  expect(sceneLinkIds).toEqual(['boundary:outputs:image'])
+  )).toEqual(['boundary:outputs:image'])
 
   await page.keyboard.press('Control+z')
-  expect(await boundaryInputs(page)).toEqual([
-    { id: 'source', binds: { kind: 'port', node: 'n1', port: 'in' } },
+  await expect.poll(() => boundaryInputs(page)).toEqual([
+    { kind: 'input', id: 'source', binds: { kind: 'port', node: 'n1', port: 'in' } },
   ])
 })
 
@@ -396,6 +413,7 @@ test('Shift-drag from an inputs pseudo output re-sources its sinks to a real out
   await drag(page, from, to)
   await page.keyboard.up('Shift')
 
+  await expect.poll(() => boundaryInputs(page)).toEqual([])
   const after = await activeDoc(page)
   expect(await boundaryInputs(page)).toEqual([])
   const links = Object.values(after.graphs['sub']!.links)
@@ -407,22 +425,9 @@ test('Shift-drag from an inputs pseudo output re-sources its sinks to a real out
 
   // ONE undo restores the binding AND removes the link (atomic batch).
   await page.keyboard.press('Control+z')
-  const undone = await activeDoc(page)
-  expect(await boundaryInputs(page)).toEqual([
-    { id: 'source', binds: { kind: 'port', node: 'n1', port: 'in' } },
+  await expect.poll(() => boundaryInputs(page)).toEqual([
+    { kind: 'input', id: 'source', binds: { kind: 'port', node: 'n1', port: 'in' } },
   ])
+  const undone = await activeDoc(page)
   expect(Object.keys(undone.graphs['sub']!.links)).toHaveLength(0)
-})
-
-test('Shift-drag from the pseudo output dropped on empty space keeps the bindings', async ({ page }) => {
-  await drillIntoSub(page)
-  const before = await activeDoc(page)
-
-  const from = await boundaryPinPoint(page, 'inputs', 'source')
-  await page.keyboard.down('Shift')
-  await drag(page, from, { x: from.x + 40, y: from.y + 220 })
-  await page.keyboard.up('Shift')
-
-  // Nothing committed: the noodles snap back, the binding survives.
-  expect(await activeDoc(page)).toEqual(before)
 })

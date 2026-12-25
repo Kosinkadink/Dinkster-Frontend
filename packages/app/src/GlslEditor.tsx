@@ -1,3 +1,4 @@
+import { formatMediaDimensions } from './media-dimensions.js'
 import { createEffect, createMemo, createSignal, For, onCleanup, Show } from 'solid-js'
 import {
   asNodeId,
@@ -17,6 +18,10 @@ import {
 } from './glsl-shader-runner.js'
 import { useSignal } from './solid-adapter.js'
 import { ProductEmptyState } from './ProductSurfaces.js'
+import { ProductSelect, ProductScrollbar } from '@dinkster/ui'
+import { ProductButton, ProductTextArea } from './ProductControls.js'
+import { useAppMessage } from './locale.js'
+import { failureMessage } from './request-failure.js'
 
 interface RuntimeGlslState {
   readonly state: GlslShaderState
@@ -35,6 +40,7 @@ export function GlslEditor(props: {
   readonly host?: EditorHostContext
   readonly createRunner?: () => GlslShaderRunner
 }) {
+  const message = useAppMessage()
   const activeTarget = useSignal(props.app.glslEditorTarget)
   const tabs = useSignal(props.app.tabs)
   const executions = useSignal(props.app.store.executions)
@@ -136,7 +142,7 @@ export function GlslEditor(props: {
       if (!disposed && generation === decodeGeneration) setImages(Object.fromEntries(entries))
     }).catch((error: unknown) => {
       if (!disposed && generation === decodeGeneration) {
-        setResult({ ok: false, diagnostics: [error instanceof Error ? error.message : String(error)] })
+        setResult({ ok: false, diagnostics: [failureMessage(error, message('assets.picker.previewFailed'))] })
       }
     })
   })
@@ -176,13 +182,13 @@ export function GlslEditor(props: {
     const current = request ? props.app.validateGlslTarget(request) : undefined
     const tab = current && tabs().find((candidate) => candidate.id === current.tabId)
     if (!request || !current || !tab) {
-      setApplyError('The shader input changed or became linked while editing')
+      setApplyError(message('glsl.inputChangedWhileEditing'))
       return
     }
     setApplying(true)
     const editing = session
     try {
-      const outcome = await props.app.dispatchTo(tab, {
+      const outcome = await props.app.dispatchEditTo(tab, {
         command: 'node.setValue',
         params: {
           graphId: request.graphId,
@@ -194,7 +200,7 @@ export function GlslEditor(props: {
       if (!live || session !== editing || activeTarget() !== request || activeTabId() !== request.tabId) return
       if (!outcome.ok) {
         setApplyError(outcome.diagnostics.find((diagnostic) => diagnostic.severity === 'error')?.message ??
-          'Shader update was refused')
+          message('glsl.updateRefused'))
         return
       }
       props.app.closeGlslEditor(request)
@@ -210,21 +216,22 @@ export function GlslEditor(props: {
   })
 
   return <section class="glsl-editor" data-testid="glsl-editor">
-    <Show when={activeTarget()} fallback={<ProductEmptyState title="No GLSL Shader target is active." />}>
+    <Show when={activeTarget()} fallback={<ProductEmptyState title={message('glsl.noTarget')} />}>
       {(request) => <>
         <header class="glsl-editor-header">
-          <div><strong>GLSL Shader</strong><small>{request().nodeId} / {request().inputId}</small></div>
+          <div><strong>{message('glsl.title')}</strong><small>{request().nodeId} / {request().inputId}</small></div>
           <div>
-            <button onClick={() => props.app.closeGlslEditor(request())}>Cancel</button>
-            <button class="primary" disabled={applying() || currentTarget() === undefined} onClick={apply}>Apply</button>
+            <ProductButton size="compact" onClick={() => props.app.closeGlslEditor(request())}>{message('common.cancel')}</ProductButton>
+            <ProductButton size="compact" variant="primary" disabled={applying() || currentTarget() === undefined} onClick={apply}>{message('common.apply')}</ProductButton>
           </div>
         </header>
         <div class="glsl-editor-body">
           <label class="glsl-source-panel">
-            <span>Fragment shader</span>
-            <textarea
+            <span>{message('glsl.fragment')}</span>
+            <ProductTextArea
+              withoutResizeWrapper
               data-testid="glsl-source"
-              aria-label="Fragment shader source"
+              aria-label={message('glsl.source')}
               value={draft()}
               spellcheck={false}
               disabled={applying() || currentTarget() === undefined}
@@ -233,53 +240,54 @@ export function GlslEditor(props: {
                 setApplyError(undefined)
               }}
             />
-            <small>{new TextEncoder().encode(draft()).byteLength} / 65536 UTF-8 bytes</small>
+            <ProductScrollbar />
+            <small>{message('glsl.bytes', { count: String(new TextEncoder().encode(draft()).byteLength), limit: '65536' })}</small>
           </label>
           <main class="glsl-preview-panel">
             <div class="glsl-preview-toolbar">
-              <label>Preview output<select
-                aria-label="Preview output"
+              <label>{message('glsl.output')}<ProductSelect
+                aria-label={message('glsl.output')}
                 value={String(output())}
-                onChange={(event) => setOutput(Number(event.currentTarget.value) as 0 | 1 | 2 | 3)}
-              >
-                <option value="0">fragColor0</option>
-                <option value="1">fragColor1</option>
-                <option value="2">fragColor2</option>
-                <option value="3">fragColor3</option>
-              </select></label>
-              <Show when={state()}>{(value) => <span>{value().width} x {value().height}</span>}</Show>
+                onChange={(value) => setOutput(Number(value) as 0 | 1 | 2 | 3)}
+                options={[0, 1, 2, 3].map((index) => ({ value: String(index), label: `fragColor${index}` }))}
+              /></label>
+              <Show when={state()}>{(value) => <span>{formatMediaDimensions(value().width, value().height)}</span>}</Show>
             </div>
             <div class="glsl-preview-viewport" data-testid="glsl-preview">
               <Show when={result()?.ok} fallback={
-                <ProductEmptyState title={state() ? 'Browser preview unavailable.' : 'Run the node to load authoritative input previews.'} />
+                <ProductEmptyState title={message(state() ? 'glsl.browserUnavailable' : 'glsl.runForInputs')} />
               }>
-                <canvas ref={canvas} aria-label="GLSL browser preview" />
+                <canvas ref={canvas} class="dinkster-transparency-checker" aria-label={message('glsl.preview')} />
               </Show>
             </div>
-            <p>Browser preview uses bounded run inputs. Native execution is authoritative.</p>
+            <p>{message('glsl.previewHint')}</p>
             <Show when={diagnostics().length > 0}>
-              <ul class="glsl-diagnostics" role="alert">
-                <For each={diagnostics()}>{(diagnostic) => <li>{diagnostic}</li>}</For>
-              </ul>
+              <div class="glsl-diagnostics-frame dinkster-scroll-frame">
+                <ul class="glsl-diagnostics dinkster-scroll-viewport" role="alert">
+                  <For each={diagnostics()}>{(diagnostic) => <li>{diagnostic}</li>}</For>
+                </ul>
+                <ProductScrollbar outside />
+              </div>
             </Show>
           </main>
-          <aside class="glsl-uniform-panel" aria-label="Shader inputs">
-            <h3>Run inputs</h3>
-            <Show when={state()} fallback={<ProductEmptyState title="No runtime state." />}>
+          <aside class="glsl-uniform-panel" aria-label={message('glsl.inputsAria')}>
+            <h3>{message('glsl.inputs')}</h3>
+            <Show when={state()} fallback={<ProductEmptyState title={message('glsl.noState')} />}>
               {(value) => <>
                 <dl>
-                  <For each={value().inputs}>{(input) => <div><dt>{input.name}</dt><dd>image</dd></div>}</For>
+                  <For each={value().inputs}>{(input) => <div><dt>{input.name}</dt><dd>{message('glsl.image')}</dd></div>}</For>
                   <For each={Object.entries(value().floats)}>{([name, scalar]) => <div><dt>{name}</dt><dd>{scalar}</dd></div>}</For>
                   <For each={Object.entries(value().ints)}>{([name, scalar]) => <div><dt>{name}</dt><dd>{scalar}</dd></div>}</For>
                   <For each={Object.entries(value().bools)}>{([name, scalar]) => <div><dt>{name}</dt><dd>{String(scalar)}</dd></div>}</For>
-                  <For each={Object.keys(value().curves)}>{(name) => <div><dt>{name}</dt><dd>256 samples</dd></div>}</For>
+                  <For each={Object.keys(value().curves)}>{(name) => <div><dt>{name}</dt><dd>{message('glsl.samples', { count: 256 })}</dd></div>}</For>
                 </dl>
               </>}
             </Show>
           </aside>
+          <ProductScrollbar />
         </div>
         <Show when={currentTarget() === undefined}>
-          <div class="glsl-editor-error" role="alert">This input is linked or no longer available. Disconnect it to edit.</div>
+          <div class="glsl-editor-error" role="alert">{message('glsl.inputUnavailable')}</div>
         </Show>
         <Show when={applyError()}>{(message) => <div class="glsl-editor-error" role="alert">{message()}</div>}</Show>
       </>}

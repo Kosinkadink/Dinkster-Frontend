@@ -7,6 +7,7 @@ import {
   ProductDisclosure,
   ProductFacts,
   ProductField,
+  ProductLink,
   ProductList,
   ProductListRow,
   ProductPage,
@@ -39,6 +40,7 @@ export function SiteGallery(props: {
       <Match when={props.route === '#site-card'}>
         <ProductAuthCard
           title="Sign in"
+          signIn
           footer={
             <div class="dinkster-auth-footer">
               <p class="dinkster-description">New to Dinkster?</p>
@@ -48,10 +50,28 @@ export function SiteGallery(props: {
             </div>
           }
         >
+          <ProductProviderButton
+            provider="google"
+            onClick={() => setMessage('Google selected')}
+          >
+            Continue with Google
+          </ProductProviderButton>
+          <ProductProviderButton
+            provider="github"
+            onClick={() => setMessage('GitHub selected')}
+          >
+            Continue with GitHub
+          </ProductProviderButton>
+          <p class="dinkster-auth-separator">or</p>
           <ProductField label="Email">
             {(attributes) => <ProductTextInput {...attributes} type="email" />}
           </ProductField>
-          <ProductField label="Password">
+          <ProductField
+            label="Password"
+            controls={
+              <ProductLink href="#site-card">Forgot password?</ProductLink>
+            }
+          >
             {(attributes) => (
               <ProductTextInput {...attributes} type="password" />
             )}
@@ -59,19 +79,6 @@ export function SiteGallery(props: {
           <ProductButton fill="solid" onClick={() => setMessage('Signed in')}>
             Sign in
           </ProductButton>
-          <p class="dinkster-auth-separator">or</p>
-          <ProductProviderButton
-            provider="github"
-            onClick={() => setMessage('GitHub selected')}
-          >
-            Continue with GitHub
-          </ProductProviderButton>
-          <ProductProviderButton
-            provider="google"
-            onClick={() => setMessage('Google selected')}
-          >
-            Continue with Google
-          </ProductProviderButton>
           <span class="dinkster-visually-hidden" role="status">
             {message()}
           </span>
@@ -178,10 +185,7 @@ export function SiteGallery(props: {
                   </ProductField>
                   <ProductField label="Language">
                     {(attributes) => (
-                      <ProductSelect {...attributes}>
-                        <option>English</option>
-                        <option>Chinese</option>
-                      </ProductSelect>
+                      <ProductSelect {...attributes} options={['English', 'Chinese'].map((label) => ({ value: label, label }))} />
                     )}
                   </ProductField>
                 </ProductPanel>

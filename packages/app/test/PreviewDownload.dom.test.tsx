@@ -1,6 +1,33 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { render } from 'solid-js/web'
-import { PreviewDownload } from '../src/PreviewDownload.js'
+import { openSavedFile, PreviewDownload } from '../src/PreviewDownload.js'
+import { RequestFailure } from '@dinkster/client'
+
+it('closes a saved-file tab on access revocation and never navigates a late revoked read', async () => {
+  const tab = () => ({ closed: false, opener: null, location: { href: '' }, close() { this.closed = true } })
+  const shown = tab()
+  const pending = tab()
+  vi.spyOn(window, 'open').mockReturnValueOnce(shown as unknown as Window).mockReturnValueOnce(pending as unknown as Window)
+  const create = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:saved')
+  const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+  const access = new AbortController()
+  try {
+    await openSavedFile('#', 'text/plain', async () => new Blob(['saved']), access.signal)
+    expect(shown.location.href).toBe('blob:saved')
+    access.abort()
+    expect(shown.closed).toBe(true)
+    expect(revoke).toHaveBeenCalledWith('blob:saved')
+    let finish!: (blob: Blob) => void
+    const next = new AbortController()
+    const read = openSavedFile('#', 'text/plain', () => new Promise(resolve => { finish = resolve }), next.signal)
+    next.abort()
+    finish(new Blob(['stale']))
+    await read
+    expect(pending.closed).toBe(true)
+    expect(pending.location.href).toBe('')
+    expect(create).toHaveBeenCalledTimes(1)
+  } finally { access.abort(); vi.restoreAllMocks() }
+})
 
 describe('explicit recorded download', () => {
   let root: HTMLDivElement
@@ -16,7 +43,7 @@ describe('explicit recorded download', () => {
     vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:download')
     vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
     vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) { downloads.push(this) })
-    dispose = render(() => <PreviewDownload class="download" label="Download output"
+    dispose = render(() => <PreviewDownload class="" label="Download output"
       download={{ src: 'https://remote.test/audio', name: 'recording.wav', load }} />, root)
   })
   afterEach(() => { dispose(); root.remove(); vi.restoreAllMocks() })
@@ -60,10 +87,16 @@ describe('explicit recorded download', () => {
     expect(URL.createObjectURL).not.toHaveBeenCalled()
     expect(HTMLAnchorElement.prototype.click).not.toHaveBeenCalled()
   })
-  it('shows failures without navigating and permits an explicit retry', async () => {
-    load.mockRejectedValueOnce(new Error('HTTP 404'))
+  it('shows a failed press at its button without navigating and permits an explicit retry', async () => {
+    const anchor = root.querySelector('a')!
+    vi.spyOn(anchor, 'getClientRects').mockReturnValue([new DOMRect(20, 20, 100, 24)] as unknown as DOMRectList)
+    vi.spyOn(anchor, 'getBoundingClientRect').mockReturnValue(new DOMRect(20, 20, 100, 24))
+    vi.spyOn(document.documentElement, 'clientWidth', 'get').mockReturnValue(800)
+    vi.spyOn(document.documentElement, 'clientHeight', 'get').mockReturnValue(600)
+    load.mockRejectedValueOnce(new RequestFailure('GET', '/api/assets/recorded', 404))
     click(); await flush()
-    expect(root.querySelector('[role="alert"]')?.textContent).toContain('HTTP 404')
+    expect(root.querySelector('[role="alert"]')?.textContent).toBe('The download could not be completed.')
+    expect(root.querySelector('a')).toBe(anchor)
     expect(HTMLAnchorElement.prototype.click).not.toHaveBeenCalled()
     click(); await flush()
     expect(load).toHaveBeenCalledTimes(2)

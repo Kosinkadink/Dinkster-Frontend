@@ -37,7 +37,7 @@ two-press confirmation. Opening a node's log badge selects This run and applies
 that node's filter.
 
 Each row keeps a UTC timestamp, a level, the originating node when the record
-carries one, and the message. Rows come from two sources and only two. Log
+carries one, and the message. Log
 rows are the backend's `node_event`/`log` wire records: explicit
 `report_log(level, message)` calls plus captured node stdout, stderr, and
 Python logging, at level `info` or `warning` only. Captured rows keep their
@@ -48,15 +48,28 @@ execution error appears exactly once in the system and the log never carries a
 separate error channel. Diagnostics carry no own timestamp; they are ordered
 at the run's end time.
 
+Loading and sampling operations keep one row per operation ID within a run
+and runtime node. Live sampling updates use the node's step counter. The
+result replaces the starting message in place and shows the completion time,
+even when another message arrived in between. The node's Info tab, the
+filtered Log and the full run Log share these messages. Warnings and failures
+remain separate. Progress without an associated operation has its own row.
+
 Log rows missed while the page was not listening are backfilled from the
 server's run journal when the server keeps one (a library root is
 configured). After a reconnect, reconciliation replays each open run's
 journal alongside its job record; after a page reload, the first live event
 of a still-running run arriving with a wire sequence past 1 triggers the
 same replay. Backfilled rows merge with live rows by each record's per-job
-sequence number, so a row is never shown twice. The journal drops info-level
-rows once a run finishes, so a backfilled finished run shows its warnings
-only; servers without a journal simply show rows from the live stream.
+sequence number, so a row is never shown twice. The journal retains operation
+boundaries, log-only diagnostics and warnings after a run finishes. Other
+info records expire at completion. Servers without a journal show live rows only.
+
+After a reload, opening Run checks the most recent 40 finished runs for
+this browser's project and backend. It matches the producing document's
+lineage, not the workflow name. Runs with missing or unreadable documents
+cannot be attributed. Selecting a run reads its retained journal and any
+recorded failure without restoring outputs or changing the live canvas.
 
 The store retains the latest 2000 log records per run in memory. When a run
 exceeds that, the oldest records are discarded and the panel shows a
@@ -94,9 +107,12 @@ Nodes surface the current run's records as tabs on their bottom edge,
 left-aligned and flowing right: error, then warning, then info. The error tab
 is the run error report's single visual - the same `ExecutionState.errors`
 diagnostics the Execution log projects - and shows a count when more than one
-diagnostic anchors to the node. The warning tab counts the node's warning log
-records; a compact info dot marks that the node produced any informational
-records. Warning and info badges derive from the run's log records, so they
+diagnostic anchors to the node. On a live tab the error keeps its color only
+while the node would run the same way again (`run-problem-standing.ts`);
+once it has changed since the run, the node loses its run outline and row
+outlines and the tab reads Last run in gray, opening the same popover under
+"From the last run. Changed since." The warning tab counts the node's warning log
+records; a Log tab marks that the node produced any informational records. Warning and info badges derive from the run's log records, so they
 clear when the next run starts, and they follow the view: inside a subgraph
 they sit on the inner node that logged, and on the collapsed instance node
 when viewed from the parent graph.
@@ -110,5 +126,5 @@ it selects the Current run and pre-filters the Node selector to that node.
 A collapsed subgraph instance aggregates several runtime occurrences, so
 opening from its badge filters to all of them at once ("Focused node (N
 occurrences)"); picking any node manually returns to the ordinary filter.
-Document problem badges (compile and validation diagnostics) are unaffected
-and stay in the node header lane.
+Document problem tabs (compile and validation diagnostics) sit in the same
+bottom lane after the run's tabs.

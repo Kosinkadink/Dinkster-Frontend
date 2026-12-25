@@ -11,7 +11,7 @@
 
 import type { Diagnostic } from '../diagnostics.js'
 import type { Json } from '../format/document.js'
-import type { WidgetSpec } from '../schema/model.js'
+import type { WidgetLooks, WidgetRepresentationsSpec, WidgetSpec } from '../schema/model.js'
 import type { HostUiProviderV1 } from '../ui/contribution.js'
 
 // ---------------------------------------------------------------------------
@@ -34,10 +34,18 @@ export interface WidgetEnv {
 // ---------------------------------------------------------------------------
 
 export interface ValueSchema<V extends Json = Json> {
-  /** Version of the value shape; bump + provide migrate on change. */
+  /**
+   * Version of the value shape, bumped when it changes. A stored value
+   * records no version, so `migrate` is never told which shape it holds.
+   */
   readonly version: number
   validate(value: unknown, spec?: WidgetSpec): value is V
-  migrate?(value: Json, fromVersion: number): V
+  /**
+   * A stored value `validate` refuses, in the shape the kind stores now, or
+   * undefined to leave it as stored. The host offers every such value when a
+   * document opens.
+   */
+  migrate?(value: Json): V | undefined
 }
 
 export interface WidgetKind<V extends Json = Json> {
@@ -48,6 +56,14 @@ export interface WidgetKind<V extends Json = Json> {
   validate(value: V, spec: WidgetSpec): readonly Diagnostic[]
   /** Default view chosen from schema hints (multiline, display: slider, ...). */
   defaultView(spec: WidgetSpec): string
+  /**
+   * An editor that writes its value as separate inputs (its `parts.writes`)
+   * shows the value assembled from what each part holds, keyed by part name.
+   * Undefined while the parts do not make a value.
+   */
+  fromParts?(parts: Readonly<Record<string, Json | undefined>>): Json | undefined
+  /** Compatible looks offered when the schema has no explicit representation set. */
+  representations?(spec: WidgetSpec): WidgetRepresentationsSpec | undefined
 }
 
 // ---------------------------------------------------------------------------
@@ -65,8 +81,14 @@ export interface CompactState {
   readonly focused: boolean
   readonly connected: boolean
   readonly readonly: boolean
+  readonly required?: boolean
   /** Content is truncated: view MUST render the truncation affordance. */
   readonly truncated?: boolean
+  /**
+   * What the host knows about this machine, keyed by widget kind, such as
+   * the mounts a SAVE_TARGET row reads to name the mount a run would use.
+   */
+  readonly hostFacts?: Readonly<Record<string, Json>>
 }
 
 export interface EditorSizing {
@@ -84,9 +106,45 @@ export interface WidgetView<V extends Json = Json> {
   /** Height of the compact row(s), in row units. */
   measure(spec: WidgetSpec): { readonly rows: number }
   drawCompact(ctx: SceneBuilder, value: V, spec: WidgetSpec, state: CompactState): void
+  /**
+   * The whole value as plain text lines, for reading a row without opening
+   * its editor: the summary first, then each item on its own line with its
+   * position. An empty list means the row has no value of its own to read.
+   * Without it the host writes the value as text.
+   */
+  readout?(value: V, spec: WidgetSpec): readonly string[]
   /** Declarative expanded editing rendered by the host. */
   readonly editorUi?: HostUiProviderV1
   editorSizing?(spec: WidgetSpec): EditorSizing
+  /**
+   * The row is edited through the host's file picker: a dialog over the
+   * canvas that browses, uploads and imports stored files, and that a missing
+   * file's fix opens. The picker reads from the spec `options.accept` (the
+   * media types it takes), `kind` (the stored-file family, such as
+   * `media/image` or `model/checkpoint`), `allowUpload` (whether a new file
+   * may be uploaded), and `selection` and `place` when the value is a model
+   * name or a folder.
+   */
+  readonly filePicker?: true
+  /**
+   * The host draws and edits the closed row as its number field: steppers,
+   * dragging, and the value formatted from the spec's precision and unit.
+   * The view stores a whole number or a decimal.
+   */
+  readonly numberField?: true
+  /**
+   * The closed row ends in the host's chevron, which the view draws with
+   * the `comboChevron` role: the host keeps the end of the row clear for it
+   * and keeps the name whole before cutting the value.
+   */
+  readonly chevron?: true
+  /**
+   * A click on the closed row stores the value this returns, in place,
+   * instead of opening an editor: a switch flips.
+   */
+  clickValue?(value: V | undefined, spec: WidgetSpec): V
+  /** A click on the closed row opens nothing: the widget is edited elsewhere. */
+  readonly opensNoEditor?: true
 }
 
 // ---------------------------------------------------------------------------
@@ -115,6 +173,11 @@ export interface PreviewRenderer {
 // ---------------------------------------------------------------------------
 // Registries (open to core and packs identically)
 // ---------------------------------------------------------------------------
+
+/** The looks a registry's widget kinds offer, for `widgetRepresentationsOf`. */
+export function widgetLooksOf(registry: Pick<WidgetRegistry, 'kind'>): WidgetLooks {
+  return (spec) => registry.kind(spec.widgetType)?.representations?.(spec)
+}
 
 export interface WidgetRegistry {
   /** Register; returns an unregister function (gating/multi-window need clean removal). */

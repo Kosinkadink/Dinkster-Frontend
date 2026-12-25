@@ -1,9 +1,12 @@
 import type { Locator, Page } from '@playwright/test'
 import { expect, nativeTest as test } from './fixtures.js'
+import { desktopWindows } from './desktop-windows.js'
+
+test.beforeEach(async ({ context }) => desktopWindows(context))
 
 async function mockEmptyNativeCatalog(page: Page): Promise<void> {
   await page.route('/api/nodes*', (route) => route.fulfill({ json: {
-    schemaVersion: 1, epoch: 1, dinkster: { version: 'panel-window-test', schemaWire: 1 }, nodes: {},
+    schemaVersion: 1, epoch: 1, dinkster: { version: 'panel-window-test', schemaWire: 2 }, nodes: {},
   } }))
   await page.route('/supervisor/status', (route) => route.fulfill({ status: 502, body: 'no supervisor' }))
 }
@@ -81,14 +84,14 @@ test('panel window headers render and clear live indicators', async ({ page }) =
   const panel = page.locator('[data-testid="native-panel-window"][data-panel="problems"]')
   await expect(panel).toBeVisible()
 
-  const owner = await page.evaluate(() => {
+  const owner = await page.evaluate(async () => {
     const app = window.__dinksterTest!.app as unknown as {
       activeTab(): { id: string } | undefined
-      createWorkflow(): { id: string }
-      reportProblems(owner: string, diagnostics: readonly unknown[]): void
+      createWorkflow(): Promise<{ id: string }>
+      problems: { report(owner: string, diagnostics: readonly unknown[]): void }
     }
-    const id = (app.activeTab() ?? app.createWorkflow()).id
-    app.reportProblems(id, [{
+    const id = (app.activeTab() ?? await app.createWorkflow()).id
+    app.problems.report(id, [{
       severity: 'warning', source: 'runtime', code: 'proof.panelWindowIndicator',
       message: 'Detached panel indicator proof.',
     }])
@@ -98,6 +101,6 @@ test('panel window headers render and clear live indicators', async ({ page }) =
   await expect(indicator).toHaveAttribute('data-severity', 'warning')
   await expect(indicator.locator('.visually-hidden')).toHaveText('1 problem, worst severity warning')
 
-  await page.evaluate((id) => { window.__dinksterTest!.app.clearProblems(id) }, owner)
+  await page.evaluate((id) => { window.__dinksterTest!.app.problems.clear(id) }, owner)
   await expect(indicator).toHaveCount(0)
 })

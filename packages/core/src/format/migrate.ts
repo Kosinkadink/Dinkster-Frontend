@@ -7,9 +7,7 @@
  * the pipeline, version gates and diagnostics are in place and tested.
  *
  * Foreign formats are DETECTED and rejected with targeted diagnostics:
- * - legacy litegraph workflows: translated by a dedicated importer,
- *   never loaded directly
- * - Comfy API prompts: compiler OUTPUT, not authorable documents
+ * - legacy litegraph workflows and Comfy API prompts require schema-aware import
  */
 
 import { diag, type Diagnostic } from '../diagnostics.js'
@@ -151,8 +149,7 @@ export function canonicalizeJson(raw: JsonObject): CanonicalizeResult {
 
   // Occurrence topology is a prerelease v1-in-place addition. Its negative
   // overlay is set-like: suppressions sort/deduplicate by structural identity
-  // and disappear when empty. Boundary-binding slot selections are likewise
-  // unordered, while member paths and route hops remain ordered. An empty
+  // and disappear when empty, while route hops remain ordered. An empty
   // never-allocated record carries no identity or semantics and is omitted;
   // any advanced cursor retains the empty owner skeleton forever.
   const rawTopologies = doc['occurrenceTopologies']
@@ -161,40 +158,10 @@ export function canonicalizeJson(raw: JsonObject): CanonicalizeResult {
     const topologies = doc['occurrenceTopologies'] as Record<string, unknown>
     let topologyRewrites = 0
 
-    const canonicalizeRoute = (route: unknown): void => {
-      if (!Array.isArray(route)) return
-      for (const leg of route) {
-        if (!isJsonObj(leg) || !isJsonObj(leg['binding'])) continue
-        const slots = leg['binding']['slots']
-        if (!Array.isArray(slots) || !slots.every((slot) => typeof slot === 'string')) continue
-        const sorted = [...slots].sort()
-        if (slots.some((slot, index) => slot !== sorted[index])) {
-          leg['binding']['slots'] = sorted
-          topologyRewrites++
-        }
-      }
-    }
-
     for (const [key, candidate] of Object.entries(topologies)) {
       if (!isJsonObj(candidate)) continue
-      const links = candidate['links']
-      if (isJsonObj(links)) {
-        for (const link of Object.values(links)) {
-          if (!isJsonObj(link)) continue
-          for (const side of ['from', 'to'] as const) {
-            const endpoint = link[side]
-            if (isJsonObj(endpoint) && endpoint['kind'] === 'boundary')
-              canonicalizeRoute(endpoint['route'])
-          }
-        }
-      }
-
       const suppressions = candidate['suppressedDeliveries']
       if (Array.isArray(suppressions)) {
-        for (const suppression of suppressions) {
-          if (isJsonObj(suppression) && suppression['kind'] === 'projectedLeg')
-            canonicalizeRoute(suppression['route'])
-        }
         if (suppressions.length === 0) {
           delete candidate['suppressedDeliveries']
           topologyRewrites++
@@ -361,7 +328,7 @@ export function loadDocument(json: unknown, opts?: LoadOptions): LoadResult {
     case 'comfy-api-prompt':
       return {
         diagnostics: [
-          diag('error', 'import', 'doc.foreign.apiPrompt', 'this is a Comfy API prompt (compiler output), not an authorable workflow document'),
+          diag('error', 'import', 'doc.foreign.apiPrompt', 'this is a Comfy API prompt; translate it with importLitegraph (requires the current schema registry)'),
         ],
       }
     case 'unknown':
@@ -404,6 +371,29 @@ export function loadDocument(json: unknown, opts?: LoadOptions): LoadResult {
   const invariantDiags = checkDocument(document)
   const all = [...diagnostics, ...invariantDiags]
   if (invariantDiags.some((d) => d.severity === 'error')) return { diagnostics: all }
+  // Layout cannot restore deleted graph items. Keep the diagnostics for Log,
+  // but do not carry these obsolete display settings into the next save.
+  const graphs = Object.fromEntries(Object.entries(document.view.graphs).flatMap(([id, view]) => {
+    const graph = document.graphs[id]
+    if (graph === undefined) return []
+    const collapsedNets = view.collapsedNets === undefined ? undefined
+      : [...new Set(view.collapsedNets)].filter((net) => graph.nets[net] !== undefined)
+    const membership = view.groupMembership
+    const live = { nodes: graph.nodes, reroutes: graph.reroutes, groups: view.groups ?? {}, boundary: view.boundary ?? {} }
+    return [[id, {
+      ...view,
+      nodes: Object.fromEntries(Object.entries(view.nodes).filter(([node]) => graph.nodes[node] !== undefined)),
+      ...(view.reroutes === undefined ? {} : { reroutes: Object.fromEntries(Object.entries(view.reroutes).filter(([reroute]) => graph.reroutes[reroute] !== undefined)) }),
+      ...(collapsedNets === undefined ? {} : { collapsedNets }),
+      ...(membership === undefined ? {} : { groupMembership: Object.fromEntries(
+        (['nodes', 'reroutes', 'groups', 'boundary'] as const).map((kind) => [kind,
+          Object.fromEntries(Object.entries(membership[kind]).filter(([item, parent]) =>
+            Object.hasOwn(live[kind], item) && Object.hasOwn(live.groups, parent))),
+        ]),
+      ) }),
+    }]]
+  }))
+  docJson = { ...docJson, view: { ...docJson['view'] as JsonObject, graphs: graphs as unknown as Json } }
   // Ownership (CO1): the returned document is a deep-frozen copy detached
   // from the caller's JSON - consumers (blueprint caches, stores) share it
   // freely. canonicalizeJson clones lazily, so without this an unchanged

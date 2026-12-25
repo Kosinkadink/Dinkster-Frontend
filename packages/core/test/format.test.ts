@@ -41,22 +41,37 @@ describe('golden workflow fixtures', () => {
     expect(JSON.parse(JSON.stringify(result.document))).toEqual(raw)
   })
 
+  it('preserves authored titles, including an old default name, through load and save', () => {
+    for (const title of ['my sampler: draft B', 'ModelMergeSimple', '']) {
+      const raw = structuredClone(loadFixture('minimal')) as {
+        graphs: Record<string, { nodes: Record<string, Record<string, unknown>> }>
+      }
+      raw.graphs['g0']!.nodes['n0']!['title'] = title
+      const first = loadDocument(raw)
+      expect(errorsOf(first.diagnostics)).toEqual([])
+      const saved = JSON.parse(JSON.stringify(first.document))
+      expect(saved).toEqual(raw)
+      const reopened = loadDocument(saved)
+      expect(reopened.document!.graphs['g0']!.nodes['n0']!.title).toBe(title)
+      expect(reopened.document!.graphs['g0']!.nodes['n1']!.title).toBeUndefined()
+    }
+  })
+
   it('round-trips widget output boundary bindings without legacy port canonicalization', () => {
     const raw = structuredClone(loadFixture('subgraph')) as Record<string, unknown>
     const graph = (raw['graphs'] as Record<string, Record<string, unknown>>)['g1']!
     const boundary = graph['boundary'] as Record<string, Record<string, unknown>[]>
-    boundary['outputs']![0]!['binds'] = { kind: 'widgetTap', node: 'n0', tap: 'seed' }
+    boundary['body']![2]!['binds'] = { kind: 'widgetTap', node: 'n0', tap: 'seed' }
     const result = loadDocument(JSON.parse(JSON.stringify(raw)))
     expect(errorsOf(result.diagnostics)).toEqual([])
     expect(JSON.parse(JSON.stringify(result.document))).toEqual(raw)
   })
 
-  it('round-trips rect and legacy viewport bookmarks through load', () => {
+  it('round-trips rect bookmarks through load', () => {
     const raw = structuredClone(loadFixture('minimal')) as Record<string, unknown>
     const view = raw['view'] as Record<string, unknown>
     view['bookmarks'] = {
       '1': { graphStack: ['g0'], instancePath: [], view: { x: -20, y: 10, width: 800, height: 600 } },
-      '2': { graphStack: ['g0'], instancePath: [], viewport: { x: 5, y: 6, scale: 1.25 } },
     }
     const result = loadDocument(raw)
     expect(errorsOf(result.diagnostics)).toEqual([])
@@ -164,17 +179,19 @@ describe('shape validation failures', () => {
 })
 
 describe('document shape rejection', () => {
-  it('rejects retired scalar members with ordinary shape diagnostics', () => {
-    const result = loadDocument(loadFixture('retired-scalar-member'))
-    expect(result.document).toBeUndefined()
-    const errors = errorsOf(result.diagnostics)
-    expect(errors.every((diagnostic) => diagnostic.code === 'doc.shape.invalid')).toBe(true)
-    for (const path of [
-      '$.graphs.g0.links.l3.to.member',
-      '$.graphs.g0.nets.net4.sinks[0].member',
-      '$.graphs.g1.boundary.inputs[0].binds.member',
-    ]) {
-      expect(errors.some((diagnostic) => diagnostic.message.startsWith(`${path}:`))).toBe(true)
+  it('judges stored node shapes as the engine does (shared case file)', () => {
+    // Byte-identical copy of Dinkster tests/fixtures/workflow-node-shapes.json
+    // (pnpm ci:fast compares them); the engine refuses these shapes in session writes.
+    const { cases } = JSON.parse(
+      readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../fixtures/workflow-node-shapes.json'), 'utf8'),
+    ) as { cases: { name: string; accepted: boolean; key: string; node: Json }[] }
+    for (const { name, accepted, key, node } of cases) {
+      const raw = loadFixture('minimal') as Record<string, Json>
+      const graph = (raw['graphs'] as Record<string, Record<string, Json>>)['g0']!
+      Object.assign(graph, { nodes: { [key]: node }, links: {}, nets: {}, reroutes: {} })
+      raw['view'] = { graphs: {} }
+      const errors = errorsOf(loadDocument(raw).diagnostics)
+      expect({ name, accepted: errors.length === 0 }, JSON.stringify(errors)).toEqual({ name, accepted })
     }
   })
 
@@ -182,21 +199,35 @@ describe('document shape rejection', () => {
     const raw = structuredClone(loadFixture('subgraph')) as JsonObject
     const graph = (raw['graphs'] as JsonObject)['g1'] as JsonObject
     const boundary = graph['boundary'] as JsonObject
-    const binding = ((boundary['inputs'] as JsonObject[])[0]!['binds']) as Record<string, unknown>
+    const binding = ((boundary['body'] as JsonObject[])[0]!['binds']) as Record<string, unknown>
     delete binding['kind']
     const result = loadDocument(raw)
     expect(result.document).toBeUndefined()
     expect(errorsOf(result.diagnostics)).toMatchObject([{
       code: 'doc.shape.invalid',
-      message: expect.stringContaining('$.graphs.g1.boundary.inputs[0].binds.kind:'),
+      message: expect.stringContaining('$.graphs.g1.boundary.body[0].binds.kind:'),
     }])
   })
 
-  it('rejects nested member paths that do not resolve through persisted dynamic state', () => {
+  it.each([
+    ['valueSources', 'value sources are no longer supported; use primitive nodes'],
+    ['selectors', 'selectors are no longer supported; use a Switch node'],
+  ])('refuses a document holding %s and returns no document', (field, reason) => {
+    const raw = structuredClone(loadFixture('subgraph')) as JsonObject
+    ;((raw['graphs'] as JsonObject)['g0'] as Record<string, unknown>)[field] = {}
+    const result = loadDocument(raw)
+    expect(result.document).toBeUndefined()
+    expect(errorsOf(result.diagnostics)).toMatchObject([{
+      code: 'doc.shape.invalid',
+      message: expect.stringContaining(`$.graphs.g0.${field}: ${reason}`),
+    }])
+  })
+
+  it('rejects nested flattened ids that do not resolve through persisted dynamic state', () => {
     const raw = structuredClone(loadFixture('subgraph')) as JsonObject
     const graph = (raw['graphs'] as JsonObject)['g1'] as JsonObject
     const link = (graph['links'] as JsonObject)['l3'] as Record<string, unknown>
-    link['to'] = { node: 'n2', port: 'input.input', members: ['outer', 'inner'] }
+    link['to'] = { node: 'n2', port: 'input.outer.inner' }
     const result = loadDocument(raw)
     expect(result.document).toBeUndefined()
     expect(errorsOf(result.diagnostics).map((diagnostic) => diagnostic.code)).toContain('doc.dynamic.memberMissing')

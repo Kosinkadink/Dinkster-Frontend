@@ -16,6 +16,32 @@
 
 import type { JSX } from 'solid-js'
 import { createSignal, type EditorBinding, type Signal } from '@dinkster/core'
+import type { Tab } from './app-state.js'
+
+/**
+ * A snapshot tab: a frozen copy of a run or a read-only Blueprint. It is not
+ * the live tab of its lineage, keeps the backend and schemas it was opened
+ * with, and is left out of persistence, workspace sync and name checks.
+ */
+export function isFrozenTab(tab: Tab | undefined): boolean {
+  return tab !== undefined && (tab.execution !== undefined || tab.readOnlyDocument !== undefined)
+}
+
+/**
+ * A tab whose document cannot change here: a snapshot, a shared tab whose
+ * participant may only view it, or a shared tab waiting to rejoin its
+ * session. Every edit is refused.
+ */
+export function isReadOnlyTab(tab: Tab | undefined): boolean {
+  return isFrozenTab(tab) || sharedReadOnlyReason(tab) !== undefined
+}
+
+/** The message key saying why a shared tab refuses edits, or undefined when it does not. */
+export function sharedReadOnlyReason(tab: Tab | undefined): 'collab.rejoinWaiting' | 'session.viewOnly' | undefined {
+  if (tab?.awaitingRejoin === true) return 'collab.rejoinWaiting'
+  if (tab?.viewOnly === true) return 'session.viewOnly'
+  return undefined
+}
 
 /** The built-in node-graph editor kind. */
 export const GRAPH_EDITOR_KIND = 'graph'
@@ -27,9 +53,6 @@ export const GRAPH_EDITOR_KIND = 'graph'
  */
 export const APP_EDITOR_KIND = 'app'
 
-/** Built-in editor for one CURVE input. */
-export const CURVE_EDITOR_KIND = 'curve'
-
 /** Built-in editor for one first-party GLSL Shader source input. */
 export const GLSL_EDITOR_KIND = 'glsl'
 
@@ -39,6 +62,8 @@ export const GLSL_EDITOR_KIND = 'glsl'
  * tab and considers itself focused.
  */
 export interface EditorHostContext {
+  readonly minimapVisible?: () => boolean | undefined
+  readonly setMinimapVisible?: (visible: boolean) => void
   /** The tab this instance renders: its group's active tab. Reactive. */
   readonly tabId: () => string
   /**

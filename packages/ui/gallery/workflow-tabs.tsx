@@ -1,6 +1,6 @@
 import { For } from 'solid-js'
 import { Plus, Snowflake, Workflow } from 'lucide-solid'
-import { ProductIcon, ProductRunIcon } from '../src/index.js'
+import { ProductIconButton, ProductRunIcon } from '../src/index.js'
 
 const tabs: readonly {
   title: string
@@ -37,9 +37,7 @@ function TabRow(props: { active: number; theme: 'dark' | 'light' }) {
                 </div>
               )}
             </For>
-            <span class="tab-new">
-              <ProductIcon icon={Plus} />
-            </span>
+            <ProductIconButton icon={Plus} label="New workflow" />
           </div>
         </div>
       </div>
@@ -50,7 +48,7 @@ function TabRow(props: { active: number; theme: 'dark' | 'light' }) {
 export function WorkflowTabsGallery() {
   return (
     <div class="dinkster-stack">
-      <For each={['dark', 'light'] as const}>
+      <For each={['dark'] as const}>
         {(theme) => (
           <For each={[0, 1, 2, 3]}>
             {(active) => <TabRow active={active} theme={theme} />}

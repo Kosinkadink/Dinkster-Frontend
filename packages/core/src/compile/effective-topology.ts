@@ -1,7 +1,7 @@
 import { diag, type Diagnostic } from '../diagnostics.js'
 import {
-  isForwardingBinding,
   isNodeBoundaryBinding,
+  resolveDynamicAddress,
   boundaryBindingKey,
   boundaryRouteKey,
   suppressedDeliveryKey,
@@ -10,6 +10,8 @@ import {
   type BoundaryRouteLeg,
   type ExtData,
   type GraphDef,
+  type LinkData,
+  type NamedNetData,
   type OccurrenceLinkEndpoint,
   type ParentDeliveryIdentity,
   type WorkflowDocument,
@@ -17,10 +19,12 @@ import {
 import {
   isOccurrenceAncestorOrSelf,
   isPortEndpoint,
+  isRerouteRef,
   occurrenceKey,
   portAddressKey,
   portRefKey,
   samePortRef,
+  asPortId,
   type GraphDefId,
   type LinkEndpoint,
   type LinkId,
@@ -30,15 +34,21 @@ import {
   type PortRef,
 } from '../ids.js'
 import { checkGraphTopology, subgraphDefIdOf } from '../invariants.js'
-import type { SchemaResolver } from '../schema/derive-boundary.js'
+import { resolveBoundaryRoute, type SchemaResolver } from '../schema/derive-boundary.js'
 import { buildGraphConnectivity, elaborateInterface, elabInputsOf, elabOutputsOf, type Connectivity } from '../schema/elaborate.js'
-import {
-  buildBoundaryCrossings,
-  crossingTargets,
-  translateThroughCrossing,
-} from './crossing.js'
 import { documentNodeResolver } from './compile.js'
 import { occurrenceDynamicView } from './occurrence-view.js'
+import { boundaryOutputCandidates, innerConstructAddress, matchBoundaryItem } from './crossing.js'
+import { boundaryItems } from '../format/document.js'
+import { oncePerGraph } from '../once-per-graph.js'
+
+/** The stop wire is owned by one use of the body, never its shared definition. */
+export function regionUntilSource(document: WorkflowDocument, owner: OccurrenceRef): LinkEndpoint | undefined {
+  const link = Object.values(document.occurrenceTopologies?.[occurrenceKey(owner)]?.links ?? {}).find((link) =>
+    link.to.kind === 'body' && isPortEndpoint(link.to.endpoint) &&
+    link.to.endpoint.node === '$region' && link.to.endpoint.port === 'until')
+  return link?.from.kind === 'body' ? link.from.endpoint : undefined
+}
 
 export type EffectiveLinkIdentity =
   | { readonly kind: 'definition'; readonly graphId: GraphDefId; readonly linkId: LinkId }
@@ -100,25 +110,41 @@ export function occurrenceEndpointReferencesDefinition(
   return endpoint.route.some((leg) => leg.graph === graphId && leg.binding.node === nodeId)
 }
 
+export function occurrenceMemberReferenced(
+  document: WorkflowDocument,
+  graphId: string,
+  nodeId: string,
+  construct: string,
+  member: string,
+): boolean {
+  const node = document.graphs[graphId]?.nodes[nodeId]
+  const referencesMember = (ref: { readonly node: string; readonly port: string }): boolean => {
+    if (ref.node !== nodeId) return false
+    const resolved = resolveDynamicAddress(ref, node?.dynamic)
+    return resolved.kind === 'resolved' && resolved.references.some((item) =>
+      item.construct === construct && item.member === member)
+  }
+  return Object.values(document.occurrenceTopologies ?? {}).some((topology) =>
+    Object.values(topology.links).some((link) => [link.from, link.to].some((endpoint) => {
+      if (endpoint.kind === 'body') {
+        const end = endpoint.endpoint
+        return topology.bodyGraph === graphId && 'node' in end &&
+          referencesMember({ node: end.node, port: 'tap' in end ? end.tap : end.port })
+      }
+      let parent = document.graphs[document.root]
+      for (const hop of endpoint.occurrence.instancePath) {
+        const instance = parent?.nodes[hop]
+        const childId = instance && subgraphDefIdOf(instance.type)
+        parent = childId === undefined ? undefined : document.graphs[childId]
+      }
+      return parent?.id === graphId && referencesMember({ node: endpoint.occurrence.node, port: endpoint.address.port }) ||
+        endpoint.route.some((leg) => leg.graph === graphId && isNodeBoundaryBinding(leg.binding) &&
+          referencesMember({ node: leg.binding.node, port: leg.binding.kind === 'widgetTap' ? leg.binding.tap : leg.binding.port }))
+    })))
+}
+
 const portsOverlap = (a: string, b: string): boolean =>
   a === b || b.startsWith(`${a}.`) || a.startsWith(`${b}.`)
-
-/**
- * Whether two member-path qualifications can address the same family row.
- * A missing/empty path means the whole family and stays conservative;
- * two explicit paths collide only when one is a prefix of the other.
- * Occurrence-allocated member ids never reuse definition-persisted ids,
- * so disjoint explicit paths are genuinely different rows.
- */
-const memberPathsMayCollide = (
-  a: readonly (string | undefined)[] | undefined,
-  b: readonly (string | undefined)[] | undefined,
-): boolean => {
-  if (a === undefined || a.length === 0 || b === undefined || b.length === 0) return true
-  const shared = Math.min(a.length, b.length)
-  for (let i = 0; i < shared; i++) if (a[i] !== b[i]) return false
-  return true
-}
 
 export function occurrenceBoundaryTargets(
   document: WorkflowDocument,
@@ -134,23 +160,13 @@ export function occurrenceBoundaryTargets(
     parent = childId === undefined ? undefined : document.graphs[childId]
   }
   if (parent?.id === graphId && endpoint.occurrence.node === target.node &&
-      portsOverlap(endpoint.address.port, target.port) &&
-      memberPathsMayCollide(endpoint.address.members, target.members)) return true
-  // Route legs address a nested row: crossing translation composes the leg's
-  // binding member prefix with the occurrence suffix carried through the
-  // route ([...hopMembers, rebased suffix]). Mirror that composition here so
-  // a sibling definition row under the same prefix is not over-guarded.
-  // 'port' bindings discard the suffix, exactly as translation does.
-  let suffix: readonly (string | undefined)[] = endpoint.address.members ?? []
+      portsOverlap(endpoint.address.port, target.port)) return true
+  // Each route leg addresses the inner row its binding names; the
+  // occurrence address does not carry through a 'port' binding.
   for (const leg of endpoint.route) {
     if (leg.binding.kind === 'widgetTap') continue
-    const composed = isForwardingBinding(leg.binding)
-      ? [...(leg.binding.members ?? []), ...suffix]
-      : [...(leg.binding.members ?? [])]
     if (leg.graph === graphId && leg.binding.node === target.node &&
-        portsOverlap(leg.binding.port, target.port) &&
-        memberPathsMayCollide(composed, target.members)) return true
-    suffix = composed
+        portsOverlap(leg.binding.port, target.port)) return true
   }
   return false
 }
@@ -173,7 +189,7 @@ interface ResolvedOwner {
   readonly bodyPath: readonly NodeId[]
 }
 
-function resolveOwner(document: WorkflowDocument, owner: OccurrenceRef): ResolvedOwner | undefined {
+export function resolveOwner(document: WorkflowDocument, owner: OccurrenceRef): ResolvedOwner | undefined {
   let graph = document.graphs[document.root]
   const parentPath: NodeId[] = []
   for (const hop of owner.instancePath) {
@@ -203,7 +219,7 @@ function itemForRoute(
   side: 'from' | 'to',
   boundaryId: string,
 ): BoundaryItem | undefined {
-  const items = side === 'from' ? graph.boundary?.outputs : graph.boundary?.inputs
+  const items = side === 'from' ? boundaryOutputCandidates(graph.boundary) : boundaryItems(graph.boundary, 'inputs')
   return items?.find((item) => item.id === boundaryId)
 }
 
@@ -216,14 +232,18 @@ function resolveOccurrenceEndpoint(
   endpoint: OccurrenceLinkEndpoint,
   side: 'from' | 'to',
   diagnostics: Diagnostic[],
+  projected = false,
 ): ResolvedOccurrenceEndpoint | undefined {
   const bodyPath = [...owner.instancePath, owner.node]
   const source = { kind: 'occurrence' as const, owner, endpoint }
   if (endpoint.kind === 'body') {
     if (isPortEndpoint(endpoint.endpoint) && endpoint.endpoint.node === '$region') {
-      if (side !== 'from' || endpoint.endpoint.port !== 'index' || endpoint.endpoint.members !== undefined ||
-          resolveOwner(document, owner)?.node.region === undefined) {
-        diagnostics.push(diag('error', 'compile', 'occurrence.topology.regionIndex', "'$region.index' is a source only inside its immediate region occurrence"))
+      const region = resolveOwner(document, owner)?.node.region
+      const index = side === 'from' && endpoint.endpoint.port === 'index'
+      const until = side === 'to' && endpoint.endpoint.port === 'until' && region !== undefined && region.untilOutput === undefined
+      if (!index && !until) {
+        diagnostics.push(diag('error', 'compile', endpoint.endpoint.port === 'until' ? 'occurrence.topology.regionUntil' : 'occurrence.topology.regionIndex',
+          'Region controls require their immediate region and declared direction'))
         return undefined
       }
     }
@@ -234,8 +254,9 @@ function resolveOccurrenceEndpoint(
     return undefined
   }
 
+  const resolveNode = documentNodeResolver(document, resolver)
   let occurrence = endpoint.occurrence
-  let address = endpoint.address
+  let address = endpoint.address.port
   let finalGraph: GraphDef | undefined
   let finalPath: readonly NodeId[] = []
   let finalEndpoint: LinkEndpoint | undefined
@@ -250,7 +271,7 @@ function resolveOccurrenceEndpoint(
       diagnostics.push(diag('error', 'compile', 'occurrence.topology.routeMissing', `route leg '${leg.boundaryId}' is missing from graph '${leg.graph}'`))
       return undefined
     }
-    const bindings = [item.binds, ...(item.alsoBinds ?? [])]
+    const bindings = side === 'from' ? [item.binds] : [item.binds, ...(item.alsoBinds ?? [])]
     const wanted = boundaryBindingKey(leg.binding)
     const matches = bindings.map((binding, index) => ({ binding, index })).filter(({ binding }) => boundaryBindingKey(binding) === wanted)
     if (matches.length !== 1) {
@@ -263,15 +284,14 @@ function resolveOccurrenceEndpoint(
       return undefined
     }
     const match = matches[0]!
-    if (match.binding.kind === 'valueSource') {
-      if (side !== 'from' || legIndex !== endpoint.route.length - 1 ||
-          at.bodyGraph.valueSources?.[match.binding.valueSource] === undefined) {
-        diagnostics.push(diag('error', 'compile', 'occurrence.topology.routeMissing', `value source route leg '${leg.boundaryId}' must terminate an output route at an existing source`))
+    if (match.binding.viaReroute !== undefined) {
+      if (legIndex !== endpoint.route.length - 1 || !at.bodyGraph.reroutes[match.binding.viaReroute]) {
+        diagnostics.push(diag('error', 'compile', 'occurrence.topology.routeMissing', `junction route leg '${leg.boundaryId}' must terminate a boundary route`))
         return undefined
       }
       finalGraph = at.bodyGraph
       finalPath = at.bodyPath
-      finalEndpoint = { valueSource: match.binding.valueSource }
+      finalEndpoint = { reroute: match.binding.viaReroute }
       continue
     }
     if (match.binding.kind === 'widgetTap') {
@@ -284,45 +304,33 @@ function resolveOccurrenceEndpoint(
       finalEndpoint = { node: match.binding.node, tap: match.binding.tap }
       continue
     }
-    if (match.binding.viaReroute !== undefined) {
-      if (side !== 'to' || legIndex !== endpoint.route.length - 1 || !at.bodyGraph.reroutes[match.binding.viaReroute]) {
-        diagnostics.push(diag('error', 'compile', 'occurrence.topology.routeMissing', `junction route leg '${leg.boundaryId}' must terminate an input route`))
-        return undefined
-      }
-      finalGraph = at.bodyGraph
-      finalPath = at.bodyPath
-      finalEndpoint = { reroute: match.binding.viaReroute }
-      continue
-    }
     if (!isNodeBoundaryBinding(match.binding)) return undefined
-    let ref: PortRef
-    if (isForwardingBinding(match.binding)) {
-      const view = occurrenceDynamicView(document, resolver, occurrence.instancePath)
-      const instanceDynamic = view.dynamic.get(occurrence.node) ?? at.node.dynamic
-      const instanceValues = view.values.get(occurrence.node) ?? at.node.values
-      const resolveNode = documentNodeResolver(document, resolver)
-      const instanceInputs = view.inputPorts.get(occurrence.node)
-      const built = buildBoundaryCrossings(at.bodyGraph, resolver, instanceDynamic, (node) => resolveNode(at.bodyGraph.id, node), instanceValues, instanceInputs)
-      const crossing = built.crossings.get(item.id)
-      const target = crossing && crossingTargets(crossing)[match.index]
-      if (!target || built.problems.length > 0) {
-        diagnostics.push(diag('error', 'compile', 'occurrence.topology.routeMissing', `route leg '${leg.boundaryId}' in graph '${leg.graph}' has no current family crossing`))
+    // A retained row names the missing node; its old delivery is no longer live.
+    if (projected && at.bodyGraph.nodes[match.binding.node] === undefined) return undefined
+    let ref: PortRef = match.binding
+    if (match.binding.kind === 'construct') {
+      const port = innerConstructAddress(at.bodyGraph, match.binding, item.id, address,
+        (node) => resolveNode(at.bodyGraph.id, node, at.bodyPath))
+      if (port === undefined) {
+        const targetNode = at.bodyGraph.nodes[match.binding.node]
+        const danglingConstruct = projected && (targetNode === undefined || (() => {
+          const schema = resolveNode(at.bodyGraph.id, targetNode, at.bodyPath)
+          if (schema === undefined) return false
+          const route = resolveBoundaryRoute(schema, match.binding, side === 'from' ? 'output' : 'input', targetNode.values, targetNode.dynamic)
+          return route.ok && route.route.terminal.kind === 'port' && route.route.terminal.slot.unavailable?.code === 'boundary.danglingNode'
+        })())
+        if (!danglingConstruct) {
+          diagnostics.push(diag('error', 'compile', 'occurrence.topology.routeMissing', `route leg '${leg.boundaryId}' does not resolve address '${address}'`))
+        }
         return undefined
       }
-      const translated = translateThroughCrossing(target, address)
-      if (!translated.ok) {
-        diagnostics.push(diag('error', 'compile', translated.code, translated.message))
-        return undefined
-      }
-      ref = translated.ref
-    } else {
-      ref = match.binding
+      ref = { node: match.binding.node, port: asPortId(port) }
     }
+    address = ref.port
     finalGraph = at.bodyGraph
     finalPath = at.bodyPath
     finalEndpoint = ref
     occurrence = { instancePath: at.bodyPath, node: ref.node }
-    address = { port: ref.port, ...(ref.members ? { members: ref.members } : {}) }
   }
   if (!finalGraph || finalGraph.id !== bodyGraph.id || !finalEndpoint) {
     diagnostics.push(diag('error', 'compile', 'occurrence.topology.routeMissing', `route for occurrence '${occurrenceKey(owner)}' does not terminate in body graph '${bodyGraph.id}'`))
@@ -331,7 +339,7 @@ function resolveOccurrenceEndpoint(
   return resolved(finalGraph.id, finalPath, finalEndpoint, source)
 }
 
-/** Resolve an authored local-link endpoint through the same crossings as compile. */
+/** Resolve an authored local-link endpoint through the same boundary routes as compile. */
 export function resolveOccurrenceLinkEndpoint(
   document: WorkflowDocument,
   resolver: SchemaResolver,
@@ -358,30 +366,47 @@ function projectedEndpoints(
   side: 'from' | 'to',
   diagnostics: Diagnostic[],
 ): { readonly endpoint: ResolvedOccurrenceEndpoint; readonly route: readonly BoundaryRouteLeg[] }[] {
-  const items = side === 'from' ? at.bodyGraph.boundary?.outputs : at.bodyGraph.boundary?.inputs
-  const candidates = items?.filter((item) =>
-    isForwardingBinding(item.binds)
-      ? endpoint.port === item.id || endpoint.port.startsWith(`${item.id}.`)
-      : endpoint.port === item.id && endpoint.members === undefined,
-  ) ?? []
-  if (candidates.length !== 1) return []
-  const item = candidates[0]!
-  const bindings = [item.binds, ...(item.alsoBinds ?? [])]
+  const items = side === 'from' ? boundaryOutputCandidates(at.bodyGraph.boundary) : boundaryItems(at.bodyGraph.boundary, 'inputs')
+  const match = matchBoundaryItem(items, endpoint)
+  if (!match.ok) return []
+  const item = match.item
+  const bindings = side === 'from' ? [item.binds] : [item.binds, ...(item.alsoBinds ?? [])]
   const out: { endpoint: ResolvedOccurrenceEndpoint; route: readonly BoundaryRouteLeg[] }[] = []
   for (const binding of bindings) {
-    // Promoted literals receive values through compilation, not consuming links.
-    if (side === 'to' && binding.kind === 'valueSource') continue
     const route = [{ graph: at.bodyGraph.id, boundaryId: item.id, binding }]
     const occurrenceEndpoint: OccurrenceLinkEndpoint = {
       kind: 'boundary', occurrence: owner,
-      address: { port: endpoint.port, ...(endpoint.members ? { members: endpoint.members } : {}) },
+      address: { port: endpoint.port },
       route,
     }
-    const target = resolveOccurrenceEndpoint(document, resolver, owner, at.bodyGraph, occurrenceEndpoint, side, diagnostics)
+    const target = resolveOccurrenceEndpoint(document, resolver, owner, at.bodyGraph, occurrenceEndpoint, side, diagnostics, true)
     if (target) out.push({ endpoint: target, route })
   }
   return out
 }
+
+interface NodeDeliveries {
+  readonly links: LinkData[]
+  readonly sinks: (readonly [NamedNetData, PortRef])[]
+}
+
+/** The links and net sinks that start or end at each node's ports, in graph order. */
+const deliveriesByNode = oncePerGraph((graph: GraphDef) => {
+  const byNode = new Map<string, NodeDeliveries>()
+  const of = (node: string): NodeDeliveries => {
+    let entry = byNode.get(node)
+    if (entry === undefined) byNode.set(node, entry = { links: [], sinks: [] })
+    return entry
+  }
+  for (const link of Object.values(graph.links)) {
+    const nodes = new Set([link.from, link.to].flatMap((end) => isPortEndpoint(end) ? [end.node] : []))
+    for (const node of nodes) of(node).links.push(link)
+  }
+  for (const net of Object.values(graph.nets)) for (const sink of net.sinks) {
+    for (const node of new Set([net.source.node, sink.node])) of(node).sinks.push([net, sink])
+  }
+  return byNode
+}, (byNode) => (node: string): NodeDeliveries | undefined => byNode.get(node))
 
 function buildEffectiveOccurrenceTopology(
   document: WorkflowDocument,
@@ -400,10 +425,6 @@ function buildEffectiveOccurrenceTopology(
     diagnostics.push(diag('error', 'compile', 'occurrence.topology.bodyMismatch', `occurrence '${occurrenceKey(owner)}' records body '${topology.bodyGraph}', but resolves to '${at.bodyGraph.id}'`))
     return { bodyGraph: at.bodyGraph, links: [], projectedParentLinks: [], diagnostics, projectable: [] }
   }
-
-  // Force dynamic projection through the same crossing/selector operation as
-  // the drilled view. Endpoint translation below uses the same crossings.
-  const dynamicView = occurrenceDynamicView(document, resolver, at.bodyPath)
 
   const suppressions = new Set((topology?.suppressedDeliveries ?? []).map(suppressedDeliveryKey))
   const links: EffectiveLink[] = []
@@ -426,6 +447,11 @@ function buildEffectiveOccurrenceTopology(
     }
   }
   for (const link of Object.values(topology?.links ?? {})) {
+    if (link.to.kind === 'body' && isPortEndpoint(link.to.endpoint) && link.to.endpoint.node === '$region' &&
+        link.to.endpoint.port === 'until' && link.from.kind !== 'body') {
+      diagnostics.push(diag('error', 'compile', 'occurrence.topology.regionUntil', 'Until accepts only a source inside its own body'))
+      continue
+    }
     const from = resolveOccurrenceEndpoint(document, resolver, owner, at.bodyGraph, link.from, 'from', diagnostics)
     const to = resolveOccurrenceEndpoint(document, resolver, owner, at.bodyGraph, link.to, 'to', diagnostics)
     if (!from || !to) continue
@@ -463,7 +489,9 @@ function buildEffectiveOccurrenceTopology(
     }
   }
   if (at.parentPath.length === 0) {
-    for (const link of Object.values(at.parentGraph.links)) {
+    // Only a wire at the subgraph node's own ports projects into its body.
+    const own = deliveriesByNode(at.parentGraph)(owner.node)
+    for (const link of own?.links ?? []) {
       const from = resolved(at.parentGraph.id, at.parentPath, link.from, { kind: 'parent', endpoint: link.from })
       const to = resolved(at.parentGraph.id, at.parentPath, link.to, { kind: 'parent', endpoint: link.to })
       project(
@@ -472,7 +500,7 @@ function buildEffectiveOccurrenceTopology(
         from, to, [],
       )
     }
-    for (const net of Object.values(at.parentGraph.nets)) for (const sink of net.sinks) {
+    for (const [net, sink] of own?.sinks ?? []) {
       const from = resolved(at.parentGraph.id, at.parentPath, net.source, { kind: 'parent', endpoint: net.source })
       const to = resolved(at.parentGraph.id, at.parentPath, sink, { kind: 'parent', endpoint: sink })
       project(
@@ -505,34 +533,51 @@ function buildEffectiveOccurrenceTopology(
     : [...links, ...projectedParentLinks.filter((link) => link.to.graphId === at.bodyGraph.id)]
   for (const link of drivenLinks) {
     const key = isPortEndpoint(link.to.endpoint) ? portRefKey(link.to.endpoint) : JSON.stringify(link.to.endpoint)
-    if (drivers.has(key)) diagnostics.push(diag('error', 'compile', 'occurrence.topology.multipleDrivers', `effective endpoint ${JSON.stringify(link.to.endpoint)} has multiple drivers`))
+    if (drivers.has(key)) diagnostics.push(diag('error', 'compile', 'occurrence.topology.multipleDrivers', `effective endpoint ${JSON.stringify(link.to.endpoint)} has multiple drivers`,
+      isPortEndpoint(link.to.endpoint) ? {
+        anchor: { occurrence: { instancePath: link.to.instancePath, node: link.to.endpoint.node }, port: link.to.endpoint },
+        refs: [{ graphId: link.to.graphId, nodeId: link.to.endpoint.node, portId: link.to.endpoint.port, direction: 'input' }],
+      } : { anchor: { occurrence: owner } }))
     else drivers.set(key, link)
   }
+  for (const link of links) {
+    if (!isPortEndpoint(link.to.endpoint) || link.to.endpoint.node !== '$region' || link.to.endpoint.port !== 'until') continue
+    let source = link.from
+    const seen = new Set<string>()
+    while (isRerouteRef(source.endpoint) && !seen.has(source.endpoint.reroute)) {
+      seen.add(source.endpoint.reroute)
+      const driver = drivers.get(JSON.stringify(source.endpoint))
+      if (driver === undefined) break
+      source = driver.from
+    }
+    if (source.graphId !== at.bodyGraph.id || source.instancePath.length !== at.bodyPath.length ||
+        source.instancePath.some((node, index) => node !== at.bodyPath[index]) ||
+        source.source.kind === 'occurrence' && source.source.endpoint.kind === 'boundary')
+      diagnostics.push(diag('error', 'compile', 'occurrence.topology.regionUntil', 'Until accepts only a source inside its own body'))
+  }
   if (topology) {
+    // Local endpoint validation needs the same state as the drilled view.
+    const dynamicView = occurrenceDynamicView(document, resolver, at.bodyPath)
     const occupied = new Set([
       ...Object.keys(at.bodyGraph.nodes),
       ...Object.keys(at.bodyGraph.reroutes),
-      ...Object.keys(at.bodyGraph.valueSources ?? {}),
-      ...Object.keys(at.bodyGraph.selectors ?? {}),
     ])
     const validationLinks = Object.fromEntries(links.filter((link) =>
       !(isPortEndpoint(link.from.endpoint) && link.from.endpoint.node === '$region' &&
-        link.from.endpoint.port === 'index' && link.from.endpoint.members === undefined),
+        link.from.endpoint.port === 'index') &&
+      !(isPortEndpoint(link.to.endpoint) && link.to.endpoint.node === '$region' && link.to.endpoint.port === 'until'),
     ).map((link, index) => {
       let id = `__effective_validation_${index}`
       while (occupied.has(id)) id += '_'
       occupied.add(id)
       return [id, { id: id as LinkId, from: link.from.endpoint, to: link.to.endpoint }]
     })) as GraphDef['links']
-    const validationGraph: GraphDef = { ...at.bodyGraph, links: validationLinks, nets: {} }
+    const validationGraph: GraphDef = { ...at.bodyGraph,
+      reroutes: { ...at.bodyGraph.reroutes, ...topology.reroutes }, links: validationLinks, nets: {} }
     const effectiveValidationCodes = new Set([
       'doc.link.dangling',
-      'doc.link.selectorCandidateSource',
-      'doc.link.valueSourceTarget',
       'doc.link.tapTarget',
-      'doc.link.selectorOutputTarget',
       'doc.reroute.cycle',
-      'doc.selector.cycle',
       'doc.tap.cycle',
     ])
     diagnostics.push(...checkGraphTopology(document, validationGraph).filter((diagnostic) => effectiveValidationCodes.has(diagnostic.code)))
@@ -541,20 +586,24 @@ function buildEffectiveOccurrenceTopology(
     const projectedInputs = new Map<NodeId, Set<string>>()
     const projectedInputPorts = new Map<NodeId, Set<string>>()
     const projectedOutputs = new Map<NodeId, Set<string>>()
+    const projectedOutputPorts = new Map<NodeId, Set<string>>()
     const recordProjected = (map: Map<NodeId, Set<string>>, ref: PortRef): void => {
       let addresses = map.get(ref.node)
       if (!addresses) map.set(ref.node, (addresses = new Set()))
-      addresses.add(portAddressKey(ref.port, ref.members))
+      addresses.add(portAddressKey(ref.port))
     }
     for (const link of projectedParentLinks) {
-      if (link.from.graphId === at.bodyGraph.id && isPortEndpoint(link.from.endpoint)) recordProjected(projectedOutputs, link.from.endpoint)
+      if (link.from.graphId === at.bodyGraph.id && isPortEndpoint(link.from.endpoint)) {
+        recordProjected(projectedOutputs, link.from.endpoint)
+        let ports = projectedOutputPorts.get(link.from.endpoint.node)
+        if (!ports) projectedOutputPorts.set(link.from.endpoint.node, (ports = new Set()))
+        ports.add(link.from.endpoint.port)
+      }
       if (link.to.graphId === at.bodyGraph.id && isPortEndpoint(link.to.endpoint)) {
         recordProjected(projectedInputs, link.to.endpoint)
-        if (link.to.endpoint.members === undefined || link.to.endpoint.members.length === 0) {
-          let ports = projectedInputPorts.get(link.to.endpoint.node)
-          if (!ports) projectedInputPorts.set(link.to.endpoint.node, (ports = new Set()))
-          ports.add(link.to.endpoint.port)
-        }
+        let ports = projectedInputPorts.get(link.to.endpoint.node)
+        if (!ports) projectedInputPorts.set(link.to.endpoint.node, (ports = new Set()))
+        ports.add(link.to.endpoint.port)
       }
     }
     const connectivity = (nodeId: NodeId): Connectivity => {
@@ -563,9 +612,11 @@ function buildEffectiveOccurrenceTopology(
       const outputs = projectedOutputs.get(nodeId)
       if (!inputs && !outputs) return base
       return {
-        isInputConnected: (port, members) => inputs?.has(portAddressKey(port, members)) || base.isInputConnected(port, members),
-        isOutputConnected: (port, members) => outputs?.has(portAddressKey(port, members)) || base.isOutputConnected(port, members),
+        isWidgetTapConnected: (port) => base.isWidgetTapConnected?.(port) ?? false,
+        isInputConnected: (port) => inputs?.has(portAddressKey(port)) || base.isInputConnected(port),
+        isOutputConnected: (port, kind) => (kind !== 'tap' && outputs?.has(portAddressKey(port))) || base.isOutputConnected(port, kind),
         inputPorts: () => [...new Set([...(base.inputPorts?.() ?? []), ...(projectedInputPorts.get(nodeId) ?? [])])],
+        outputPorts: () => [...new Set([...(base.outputPorts?.() ?? []), ...(projectedOutputPorts.get(nodeId) ?? [])])],
       }
     }
     const resolveNode = documentNodeResolver(document, resolver)
@@ -580,16 +631,17 @@ function buildEffectiveOccurrenceTopology(
       const state = node && values && { values, ...(dynamic ? { dynamic } : {}), ...(node.additionalInputs !== undefined ? { additionalInputs: node.additionalInputs } : {}) }
       const elaborated = schema && state && elaborateInterface(schema, state, connectivity(nodeId), { promoteGhosts: false, nodeId })
       const result = {
-        inputs: new Set(elaborated ? elabInputsOf(elaborated).map((input) => portAddressKey(input.address.port, input.address.members)) : []),
-        outputs: new Set(elaborated ? elabOutputsOf(elaborated).map((output) => portAddressKey(output.address.port, output.address.members)) : []),
+        inputs: new Set(elaborated ? elabInputsOf(elaborated).filter((input) => input.spec.socketless !== true).map((input) => portAddressKey(input.address.port)) : []),
+        outputs: new Set(elaborated ? elabOutputsOf(elaborated).map((output) => portAddressKey(output.address.port)) : []),
       }
       ports.set(nodeId, result)
       return result
     }
     const validatePort = (endpoint: ResolvedOccurrenceEndpoint, side: 'source' | 'target'): void => {
       if (!isPortEndpoint(endpoint.endpoint) || endpoint.graphId !== at.bodyGraph.id) return
-      if (side === 'source' && endpoint.endpoint.node === '$region' && endpoint.endpoint.port === 'index' && endpoint.endpoint.members === undefined) return
-      const key = portAddressKey(endpoint.endpoint.port, endpoint.endpoint.members)
+      if (side === 'source' && endpoint.endpoint.node === '$region' && endpoint.endpoint.port === 'index') return
+      if (side === 'target' && endpoint.endpoint.node === '$region' && endpoint.endpoint.port === 'until') return
+      const key = portAddressKey(endpoint.endpoint.port)
       const available = portsFor(endpoint.endpoint.node)
       const expected = side === 'source' ? available.outputs : available.inputs
       const opposite = side === 'source' ? available.inputs : available.outputs
@@ -613,7 +665,9 @@ function buildEffectiveOccurrenceTopology(
         : undefined
     return { link, ...(delivery ? { delivery } : {}), route: [] }
   })
-  return { bodyGraph: at.bodyGraph, links, projectedParentLinks, diagnostics, projectable: [...localProjectable, ...projectedProjectable] }
+  return { bodyGraph: topology?.reroutes === undefined ? at.bodyGraph
+    : { ...at.bodyGraph, reroutes: { ...at.bodyGraph.reroutes, ...topology.reroutes } },
+    links, projectedParentLinks, diagnostics, projectable: [...localProjectable, ...projectedProjectable] }
 }
 
 export function effectiveOccurrenceTopology(

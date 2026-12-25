@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from 'vitest'
 import type { AssetBrowserItem, AssetSourceAdapter } from '../src/asset-browser/types.js'
 import { allAssetsCollectionSource } from '../src/asset-browser/cross-mount-collection-source.js'
 import { assetItemOf } from '../src/asset-browser/collection-adapter.js'
+import { RequestFailure } from '@dinkster/client'
+import '../src/locale.js'
 
 const asset = (source: string, name: string, virtualPath = name): AssetBrowserItem => ({
   id: `${source}:${virtualPath}`,
@@ -108,12 +110,12 @@ describe('All assets collection source', () => {
     const source = allAssetsCollectionSource([
       adapter('good', vi.fn().mockResolvedValue({ items: [asset('good', 'ok.png')] })),
       adapter('offline', vi.fn().mockRejectedValue(new Error('index unavailable'))),
-    ], [], undefined, { onSourceFailures })
+    ], [], { onSourceFailures })
 
     const result = await source.page({ query: '', limit: 24 })
     expect(result.items.map((entry) => entry.title)).toEqual(['ok.png'])
     expect(onSourceFailures).toHaveBeenCalledWith([
-      { sourceId: 'offline', label: 'offline', message: 'index unavailable' },
+      { sourceId: 'offline', label: 'offline', message: 'Assets could not be loaded.' },
     ])
   })
 
@@ -123,7 +125,7 @@ describe('All assets collection source', () => {
       adapter('cancelled', vi.fn((request) => new Promise<never>((_, reject) => {
         request.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')))
       }))),
-    ], [], undefined, { onSourceFailures })
+    ], [], { onSourceFailures })
     const controller = new AbortController()
 
     const pending = source.page({ query: '', limit: 24, signal: controller.signal })
@@ -141,9 +143,9 @@ describe('All assets collection source', () => {
     const onSourceFailures = vi.fn()
     const source = allAssetsCollectionSource([
       adapter('unstable', page),
-    ], [], undefined, { onSourceFailures })
+    ], [], { onSourceFailures })
 
-    await expect(source.page({ query: '', limit: 24 })).rejects.toThrow('unstable: index unavailable')
+    await expect(source.page({ query: '', limit: 24 })).rejects.toThrow('index unavailable')
     const controller = new AbortController()
     const cancelled = source.page({ query: 'new', limit: 24, signal: controller.signal })
     controller.abort()
@@ -152,19 +154,18 @@ describe('All assets collection source', () => {
     await expect(cancelled).rejects.toMatchObject({ name: 'AbortError' })
     expect(onSourceFailures).toHaveBeenCalledOnce()
     expect(onSourceFailures).toHaveBeenCalledWith([
-      { sourceId: 'unstable', label: 'unstable', message: 'index unavailable' },
+      { sourceId: 'unstable', label: 'unstable', message: 'Assets could not be loaded.' },
     ])
   })
 
   it('fails truthfully when every ready mount listing fails', async () => {
+    const failure = new RequestFailure('GET', '/api/mounts/left/entries', 500)
     const source = allAssetsCollectionSource([
-      adapter('left', vi.fn().mockRejectedValue(new Error('request failed (500)'))),
+      adapter('left', vi.fn().mockRejectedValue(failure)),
       adapter('right', vi.fn().mockRejectedValue(new Error('offline'))),
-    ], [], undefined, { failWhenAllSourcesFail: true })
+    ], [], { failWhenAllSourcesFail: true })
 
-    await expect(source.page({ query: '', limit: 24 })).rejects.toThrow(
-      'left: request failed (500); right: offline',
-    )
+    await expect(source.page({ query: '', limit: 24 })).rejects.toBe(failure)
   })
 
   it('does not duplicate unavailable mount notes on appended pages', async () => {

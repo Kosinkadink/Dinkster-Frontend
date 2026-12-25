@@ -1,8 +1,11 @@
 import { mkdirSync, writeFileSync } from 'node:fs'
-import { expect, nativeTest as test, waitForWorkspaceReady, type Page } from './fixtures.js'
+import { expect, nativeTest as test, settleWorkflow, waitForWorkspaceReady, type Page } from './fixtures.js'
 import { evidencePath, evidenceGroupDir } from './evidence-output.js'
 
-const activeDoc = (page: Page) => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc)
+const activeDoc = async (page: Page) => {
+  await settleWorkflow(page)
+  return page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc)
+}
 const xy = (point: { x: number; y: number }): [number, number] => [point.x, point.y]
 
 async function nodePoint(page: Page, nodeId: string, part: 'header' | 'body' | 'input' | 'output') {
@@ -46,6 +49,20 @@ async function toolboxPoint(page: Page, id: string) {
   }, id)
 }
 
+/** The middle of the title-bar minimize arrow. */
+async function minimizeArrowPoint(page: Page, nodeId: string) {
+  return page.evaluate((nodeId) => {
+    const renderer = window.__dinksterTest!.renderer!
+    const viewport = renderer.getViewport()
+    const node = renderer.getScene().nodes.find((candidate) => candidate.id === nodeId)!
+    const canvas = document.querySelector('[data-testid="graph-canvas"]')!.getBoundingClientRect()
+    return {
+      x: canvas.left + (node.x + 12) * viewport.scale + viewport.x,
+      y: canvas.top + (node.y + node.layout.headerHeight / 2) * viewport.scale + viewport.y,
+    }
+  }, nodeId)
+}
+
 async function drag(page: Page, from: { x: number; y: number }, to: { x: number; y: number }) {
   await page.mouse.move(from.x, from.y)
   await page.mouse.down()
@@ -70,11 +87,11 @@ async function openProof(page: Page) {
     window.__dinksterTest!.app.registerSchemas([
       {
         type: 'MinimizeSource', displayName: 'Image source', category: 'proof', source: 'v3', isOutputNode: false,
-        items: [{ kind: 'output', id: 'image', type: image }],
+        body: [{ kind: 'output', id: 'image', type: image }],
       },
       {
         type: 'MinimizeTarget', displayName: 'Mix', category: 'proof', source: 'v3', isOutputNode: false,
-        items: [
+        body: [
           { kind: 'input', id: 'image', displayName: 'Image', type: image, optional: false },
           { kind: 'input', id: 'strength', displayName: 'Strength', type: { kind: 'concrete', name: 'FLOAT' }, optional: false,
             widget: { widgetType: 'FLOAT', options: { min: 0, max: 1 }, default: 0.5 } },
@@ -83,7 +100,7 @@ async function openProof(page: Page) {
       },
       {
         type: 'MinimizeSink', displayName: 'Image sink', category: 'proof', source: 'v3', isOutputNode: true,
-        items: [{ kind: 'input', id: 'image', type: image, optional: false }],
+        body: [{ kind: 'input', id: 'image', type: image, optional: false }],
       },
     ] as never)
     await window.__dinksterTest!.app.openDocument({
@@ -121,11 +138,11 @@ test.beforeEach(async ({ context, page }) => {
   await page.route('/api/**', (route) => route.fulfill({ status: 503, body: 'Frontend contract fixture' }))
   await page.route('/supervisor/status', (route) => route.fulfill({ status: 503 }))
   await page.route('/api/nodes*', (route) => route.fulfill({ json: {
-    schemaVersion: 1, epoch: 1, dinkster: { version: 'minimized-import-contract', schemaWire: 1 },
-    nodes: { CLIPTextEncode: { displayName: 'CLIP Text Encode', interface: [
-      { role: 'input', id: 'text', type: { kind: 'concrete', types: ['STRING'] } },
-      { role: 'input', id: 'clip', type: { kind: 'concrete', types: ['CLIP'] } },
-      { role: 'output', id: 'CONDITIONING', type: { kind: 'concrete', types: ['CONDITIONING'] } },
+    schemaVersion: 1, epoch: 1, dinkster: { version: 'minimized-import-contract', schemaWire: 2 },
+    nodes: { CLIPTextEncode: { displayName: 'CLIP Text Encode', body: [
+      { kind: 'input', id: 'text', type: { kind: 'concrete', types: ['STRING'] } },
+      { kind: 'input', id: 'clip', type: { kind: 'concrete', types: ['CLIP'] } },
+      { kind: 'output', id: 'CONDITIONING', type: { kind: 'concrete', types: ['CONDITIONING'] } },
     ] } },
   } }))
   await page.routeWebSocket('**/api/events?*', () => {})
@@ -136,7 +153,107 @@ test.beforeEach(async ({ context, page }) => {
   }
 })
 
-test('toolbar, title, shortcut, context menu, save, and clipboard preserve minimized state', async ({ page }, testInfo) => {
+test('minimize shortcuts inside shared frames use the selected definitions and undo together', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 1920, height: 1080 })
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await openProof(page)
+  expect(await page.evaluate(() => {
+    const app = window.__dinksterTest!.app
+    const doc = app.activeTab()!.store.doc
+    return app.openDocument({ ...doc, lineage: 'frame-minimize', root: 'root', graphs: {
+      ...doc.graphs,
+      g0: { ...doc.graphs.g0!, name: 'Body', boundary: { body: [] } },
+      root: { id: 'root', name: 'Root', nodes: {
+        first: { id: 'first', type: '#g0', values: {} },
+        second: { id: 'second', type: '#holder', values: {} },
+        target: { id: 'target', type: 'MinimizeTarget', values: { strength: 0.8 } },
+      }, links: {}, nets: {}, reroutes: {}, nextOrdinal: 1 },
+      holder: { id: 'holder', name: 'Nested body', nodes: { nested: { id: 'nested', type: '#g0', values: {} } },
+        links: {}, nets: {}, reroutes: {}, boundary: { body: [] }, nextOrdinal: 1 },
+    }, view: { graphs: {
+      g0: { nodes: { source: { position: { x: 0, y: 80 } }, replacement: { position: { x: 0, y: 300 } },
+        target: { position: { x: 220, y: 120 } }, sink: { position: { x: 600, y: 300 } } } },
+      root: { nodes: { first: { position: { x: 60, y: 100 }, frame: { open: true } },
+        second: { position: { x: 1000, y: 100 }, frame: { open: true } }, target: { position: { x: 800, y: 750 } } } },
+      holder: { nodes: { nested: { position: { x: 30, y: 60 }, frame: { open: true } } } },
+    } } }, 'Frame minimize')
+  })).toEqual([])
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
+    .filter((node) => node.source?.nodeId === 'target').length)).toBe(2)
+  await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 0.7 }))
+  const before = await activeDoc(page)
+  const ids = await page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
+    .filter((node) => node.source?.nodeId === 'target').map((node) => node.id))
+  await page.mouse.click(...xy(await nodePoint(page, ids[0]!, 'header')))
+  await page.keyboard.press('Alt+c')
+  await expect.poll(async () => (await activeDoc(page)).view.graphs.g0!.nodes.target!.collapsed).toBe(true)
+  expect((await activeDoc(page)).view.graphs.root).toEqual(before.view.graphs.root)
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
+    .filter((node) => node.source?.nodeId === 'target').map((node) => node.layout.minimized))).toEqual([true, true])
+  await page.mouse.move(1900, 30)
+  await page.screenshot({ path: testInfo.outputPath('inner-frame-minimized.png'), animations: 'disabled' })
+  await page.keyboard.press('Control+z')
+  expect((await activeDoc(page)).view.graphs).toEqual(before.view.graphs)
+  await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.dispatch({
+    command: 'view.setNodeCollapsed', params: { graphId: 'root', nodeIds: ['target'], collapsed: true },
+  }))
+  await expect.poll(async () => (await activeDoc(page)).view.graphs.root!.nodes.target!.collapsed).toBe(true)
+  const beforeMixed = await activeDoc(page)
+  await page.evaluate((ids) => window.__dinksterTest!.controller!.setSelection(['target', ...ids]), ids)
+  await page.keyboard.press('Alt+c')
+  await expect.poll(async () => {
+    const views = (await activeDoc(page)).view.graphs
+    return [views.root!.nodes.target!.collapsed, views.g0!.nodes.target!.collapsed]
+  }).toEqual([true, true])
+  await page.mouse.move(1900, 30)
+  await page.screenshot({ path: testInfo.outputPath('mixed-frame-minimized.png'), animations: 'disabled' })
+  await page.keyboard.press('Alt+c')
+  await expect.poll(async () => {
+    const views = (await activeDoc(page)).view.graphs
+    return [views.root!.nodes.target!.collapsed === true, views.g0!.nodes.target!.collapsed === true]
+  }).toEqual([false, false])
+  await page.keyboard.press('Control+z')
+  await page.keyboard.press('Control+z')
+  expect((await activeDoc(page)).view.graphs).toEqual(beforeMixed.view.graphs)
+  await page.keyboard.press('Control+z')
+  expect((await activeDoc(page)).view.graphs).toEqual(before.view.graphs)
+})
+
+test('a menu left open reverses the accepted minimize state and ignores a deleted target', async ({ page }) => {
+  await openProof(page)
+  const toggle = page.locator('[data-item-id="core.node.minimize"]')
+  for (const remove of [false, true]) {
+    await page.mouse.click(...xy(await nodePoint(page, 'target', 'header')), { button: 'right' })
+    await expect(toggle).toContainText('Minimize')
+    await page.evaluate(async (remove) => {
+      const app = window.__dinksterTest!.app
+      const result = await app.dispatchTo(app.activeTab()!, remove
+        ? { command: 'graph.deleteItems', params: { graphId: 'g0', nodeIds: ['target'], linkIds: [], rerouteIds: [] } }
+        : { command: 'view.setNodeCollapsed', params: { graphId: 'g0', nodeIds: ['target'], collapsed: true } })
+      if (!result.ok) throw new Error(JSON.stringify(result.diagnostics))
+    }, remove)
+    await toggle.click()
+    const doc = await activeDoc(page)
+    if (remove) {
+      expect(doc.graphs.g0!.nodes.target).toBeUndefined()
+      expect(doc.view.graphs.g0!.nodes.target).toBeUndefined()
+    } else expect(doc.view.graphs.g0!.nodes.target!.collapsed).not.toBe(true)
+  }
+})
+
+test('the minimize arrow wins inside the zoomed-out resize corner', async ({ page }) => {
+  await openProof(page)
+  await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 200, y: 180, scale: 0.5 }))
+  const arrow = await minimizeArrowPoint(page, 'target')
+  await page.mouse.move(...xy(arrow))
+  await expect(page.getByTestId('graph-canvas')).toHaveCSS('cursor', 'pointer')
+  await page.mouse.click(...xy(arrow))
+  expect((await activeDoc(page)).view.graphs.g0!.nodes.target!.collapsed).toBe(true)
+  await page.mouse.click(...xy(await minimizeArrowPoint(page, 'target')))
+  expect((await activeDoc(page)).view.graphs.g0!.nodes.target!.collapsed).not.toBe(true)
+})
+
+test('title-bar arrow, title, shortcut, context menu, save, and clipboard preserve minimized state', async ({ page }, testInfo) => {
   await openProof(page)
   await capture(page, 'expanded', testInfo.project.name, testInfo.outputPath('expanded.png'), async (path) => {
     await testInfo.attach('expanded nodes', { path, contentType: 'image/png' })
@@ -151,7 +268,15 @@ test('toolbar, title, shortcut, context menu, save, and clipboard preserve minim
     await testInfo.attach('toolbar mode selector', { path, contentType: 'image/png' })
   })
   await page.locator('[data-item-id="core.node.mode.muted"]').click()
-  await page.mouse.click(...xy(await toolboxPoint(page, 'core.minimize')))
+  // The selection toolbar no longer offers minimize; the title bar's arrow does.
+  expect(await page.evaluate(() => window.__dinksterTest!.renderer!.getToolboxLayout()!.buttons.map((entry) => entry.button.id)))
+    .not.toContain('core.minimize')
+  await page.mouse.click(...xy(await minimizeArrowPoint(page, 'target')))
+  expect((await activeDoc(page)).view.graphs.g0!.nodes.target!.collapsed).toBe(true)
+  await page.mouse.click(...xy(await minimizeArrowPoint(page, 'target')))
+  expect((await activeDoc(page)).view.graphs.g0!.nodes.target!.collapsed).not.toBe(true)
+  await page.mouse.click(...xy(await minimizeArrowPoint(page, 'target')))
+  await settleWorkflow(page)
 
   const minimized = await page.evaluate(() => {
     const renderer = window.__dinksterTest!.renderer!
@@ -170,16 +295,17 @@ test('toolbar, title, shortcut, context menu, save, and clipboard preserve minim
     context.fillRect(0, 0, 120, 60)
     renderer.setNodePreviews({ target: { image, width: 120, height: 60, state: 'cached' } })
     return {
-      layout: node.layout,
+      bare: node.layout,
+      layout: renderer.getScene().nodes.find((candidate) => candidate.id === 'target')!.layout,
       incoming: { x: incoming.x2, y: incoming.y2 },
       outgoing: { x: outgoing.x1, y: outgoing.y1 },
       expectedInput: { x: node.x, y: node.y + node.layout.headerHeight / 2 },
       expectedOutput: { x: node.x + node.layout.width, y: node.y + node.layout.headerHeight / 2 },
     }
   })
-  expect(minimized.layout).toMatchObject({ minimized: true, rows: [], preview: { compact: true } })
-  expect(minimized.layout.width).toBeGreaterThanOrEqual(80)
-  expect(minimized.layout.minWidth).toBeGreaterThanOrEqual(80)
+  expect(minimized.bare).toMatchObject({ minimized: true, rows: [], width: 360, preview: { compact: true } })
+  expect(minimized.bare.height).toBe(minimized.layout.height)
+  expect(minimized.layout).toMatchObject({ minimized: true, rows: [], width: 360, preview: { compact: true } })
   expect(minimized.incoming).toEqual(minimized.expectedInput)
   expect(minimized.outgoing).toEqual(minimized.expectedOutput)
   expect((await activeDoc(page)).view.graphs.g0!.nodes.target).toMatchObject({
@@ -225,6 +351,7 @@ test('toolbar, title, shortcut, context menu, save, and clipboard preserve minim
 
   await page.evaluate(() => window.__dinksterTest!.controller!.setSelection(['target']))
   await page.keyboard.press('Alt+c')
+  await settleWorkflow(page)
   const reopened = await page.evaluate(async () => {
     const app = window.__dinksterTest!.app
     const exported = app.exportDocument(app.activeTab()!.id)!
@@ -260,6 +387,10 @@ test('minimized aggregate proxies are not link sources and compact body drops st
   await openProof(page)
   await page.evaluate(() => window.__dinksterTest!.controller!.setSelection(['target']))
   await page.keyboard.press('Alt+c')
+  // The drop point comes from the drawn scene, which minimizes after the document does.
+  await expect.poll(() => page.evaluate(() =>
+    window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.id === 'target')?.layout.minimized,
+  )).toBe(true)
 
   await drag(page, await nodePoint(page, 'replacement', 'output'), await nodePoint(page, 'target', 'body'))
   let links = Object.values((await activeDoc(page)).graphs.g0!.links)

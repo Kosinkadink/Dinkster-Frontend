@@ -16,7 +16,8 @@
  *   artifact's provenance. Unknown ids (backend graph expansion) are kept.
  */
 
-import type { RuntimeErrorDetail } from '../diagnostics.js'
+import type { Diagnostic, RuntimeErrorDetail } from '../diagnostics.js'
+import type { Json } from '../format/document.js'
 import type { ConnectionId, ExecutionRef } from '../ids.js'
 import type { ExecutionArm } from '../schema/model.js'
 
@@ -69,17 +70,25 @@ export interface NodeOutputSummary {
    */
   readonly length?: number
   /**
-   * Inline small scalar (backend commit a58cdb6): present only for types
-   * with a registered inline serializer (core int/float/bool/string; packs
-   * can register more). JSON-native scalars only - lists never inline at
-   * top level and absence never inlines. Omission means "not inline",
+   * Inline small scalar or bounded nested list of registered inline scalars.
+   * Absence never inlines. Omission means "not inline",
    * NEVER null/absent: absence keeps its own channel (node_skipped).
    */
-  readonly value?: string | number | boolean
+  readonly value?: string | number | boolean | readonly Json[]
+  readonly meta?: RegionOutputMetadata
+}
+
+export interface RegionOutputMetadata {
+  /** Area records across all frames, not distinct tracked identities. */
+  readonly region_count: number
+  readonly region_frames: number
+  readonly region_fields: readonly string[]
 }
 
 export interface NodeProgress {
   readonly state: NodeRunState
+  /** Live start boundary for distinguishing this attempt from earlier operation logs. */
+  readonly startedSeq?: number
   /** Runtime parent that created this child during expansion. */
   readonly parentRuntimeNodeId?: string
   /** Runtime occurrence that presents this child's progress to the user. */
@@ -95,6 +104,13 @@ export interface NodeProgress {
   /** 0..1 when determinate. */
   readonly value?: number
   readonly max?: number
+  /** The actual report, including indeterminate progress and phase text. */
+  readonly report?: {
+    readonly seq?: number
+    readonly step?: number
+    readonly total?: number
+    readonly text?: string
+  }
   /**
    * For 'skipped': 'node_id/output_id' of the ROOT producer that decided no
    * value exists. Render skip explanations against THAT producer, not this
@@ -109,6 +125,8 @@ export interface NodeProgress {
    * intermediate nodes mid-run (job results only cover targets).
    */
   readonly outputs?: Readonly<Record<string, NodeOutputSummary>>
+  /** Declared outputs deliberately not made because this invocation did not need them. */
+  readonly unmadeOutputs?: readonly string[]
 }
 
 /** One absence reason, emitted once for the runtime node that became blocked. */
@@ -130,14 +148,15 @@ export interface NodeExpansion {
 }
 
 export interface RegionProgress {
-  readonly kind: 'map' | 'fold' | 'while'
+  readonly kind: 'repeat'
   readonly binding: 'zip' | 'cross' | 'broadcast'
-  /** Fixed expansion count for map/fold; null for while. */
+  /** Fixed expansion count, or null for condition-ended repetition. */
   readonly iterations: number | null
   /** Actual terminal count from region_finished. */
   readonly finishedIterations?: number
+  readonly stoppedAtLimit?: boolean
   /** Per-iteration lifecycle keyed by zero-based iteration index. */
-  readonly iterationStates?: Readonly<Record<number, 'running' | 'completed'>>
+  readonly iterationStates?: Readonly<Record<number, 'running' | 'completed' | 'failed' | 'cancelled'>>
 }
 
 /**
@@ -214,7 +233,7 @@ export type NormalizedEvent =
       readonly timestamp: number
       readonly runtimeNodeId: string
       readonly iteration: number
-      readonly state: 'running' | 'completed'
+      readonly state: 'running' | 'completed' | 'failed' | 'cancelled'
     }
   | {
       readonly kind: 'regionFinished'
@@ -222,6 +241,7 @@ export type NormalizedEvent =
       readonly timestamp: number
       readonly runtimeNodeId: string
       readonly iterations: number
+      readonly stoppedAtLimit?: boolean
     }
   | {
       /**
@@ -316,6 +336,15 @@ export type NormalizedEvent =
       readonly runtimeNodeId?: string
       readonly level: 'info' | 'warning'
       readonly message: string
+      readonly code?: string
+      /** Keep this informational record in the run log without a node notice. */
+      readonly logOnly?: true
+      /** Opaque identity of one console line or operation, scoped to node and origin. */
+      readonly rewriteId?: string
+      readonly operation?: {
+        readonly kind: 'sampling' | 'loading'
+        readonly state: 'running' | 'completed' | 'stopped'
+      }
       /** Backend emit time, epoch milliseconds (wire ts is float seconds). */
       readonly emittedAt?: number
       /** How the record was captured; absent for explicit report_log calls. */
@@ -337,6 +366,8 @@ export type NormalizedEvent =
       readonly timestamp: number
       readonly runtimeNodeId?: string
       readonly detail: RuntimeErrorDetail
+      /** Individual admission refusals retain their stable codes and input identities. */
+      readonly diagnostics?: readonly Diagnostic[]
     }
   | { readonly kind: 'interrupted' | 'cancelled'; readonly execution: ExecutionRef; readonly timestamp: number }
   | { readonly kind: 'completed'; readonly execution: ExecutionRef; readonly timestamp: number }

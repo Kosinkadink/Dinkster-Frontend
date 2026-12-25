@@ -414,6 +414,7 @@ export function localizeAppLayoutJson(
   const used = new Set(raw.items.flatMap((item) => isObj(item) && nonEmpty(item.id) ? [item.id] : []))
   const seen = new Set<string>()
   const copies = new Map<string, string>()
+  let copiedTargets = false
   const items: Json[] = []
   for (const value of raw.items) {
     items.push(value)
@@ -425,6 +426,7 @@ export function localizeAppLayoutJson(
         .filter((target) => target.graphId === sourceGraphId)
         .map((target) => ({ ...target, graphId: localizedGraphId }))
       if (localizedTargets.length > 0) {
+        copiedTargets = true
         items[items.length - 1] = { ...value, targets: [...value.targets, ...localizedTargets] }
       }
       continue
@@ -439,7 +441,7 @@ export function localizeAppLayoutJson(
     copies.set(item.id, id)
     items.push({ ...value, id, ref: { ...value.ref, graphId: localizedGraphId } })
   }
-  if (copies.size === 0) return undefined
+  if (copies.size === 0 && !copiedTargets) return undefined
   const withGroups = items.map((value): Json => {
     const item = parseAppLayoutItem(value)
     if (item?.kind !== 'group' || !isObj(value) || !Array.isArray(value.children)) return value

@@ -55,8 +55,9 @@
  * fake connection deterministically.
  */
 
-import type { Json, WorkflowDocument } from '../format/document.js'
+import type { Json, JsonObject, WorkflowDocument } from '../format/document.js'
 import { ownJson } from '../format/json.js'
+import { isIntegerWidgetValue } from '../schema/numeric-step.js'
 import type { SchemaResolver } from '../schema/derive-boundary.js'
 import { loadDocument } from '../format/migrate.js'
 import { checkDocument } from '../invariants.js'
@@ -68,14 +69,16 @@ import type {
   SharedReplayPreparation,
 } from './contract.js'
 import { predictAllocatedId } from './alloc.js'
-import { isValidActorId } from '../ids.js'
+import { isValidActorId, uuidv4 } from '../ids.js'
 import { applyOps, type PatchOp } from './patch.js'
-import { DocumentStore, jsonSameValue, replayHistoryOps, type BoundaryPositionResolver, type DocumentCommitPolicy, type HistorySnapshot, type ListenerErrorSink, type PreparedDocumentDispatch } from './store.js'
+import { appendHistoryRecord, applyOpsToDocument, documentChanges, DocumentStore, historyReplayReadsChange, jsonSameValue, ownedDocument, prepareEarlierDispatch, prepareUndoneDispatch, replayHistoryOps, type BoundaryPositionResolver, type NodeHeightResolver, type DocumentCommandEvaluator, type DocumentCommitPolicy, type HistorySnapshot, type ListenerErrorSink, type PreparedDocumentDispatch } from './store.js'
+import type { GroupGeometryResolver } from '../group-membership.js'
 import { toWirePatch, type DocumentSession, type SessionOp, type WirePatchOp } from './session.js'
 import { diag, type Diagnostic } from '../diagnostics.js'
 import {
   COLLAB_PROTOCOL_VERSION,
   isValidCollabRevision,
+  isValidCollabTitle,
   validateCollabDescriptor,
   validateCollabServerOp,
   type CollabConnection,
@@ -84,10 +87,6 @@ import {
   type CollabSessionDescriptor,
   type PostOpOutcome,
 } from './collab-protocol.js'
-import {
-  SnapshotPublicationPolicy,
-  type SnapshotPublicationDecision,
-} from './snapshot-publication-policy.js'
 
 // ---------------------------------------------------------------------------
 // Internal patch-replay command
@@ -130,14 +129,23 @@ const sessionPatchCommand: CommandDefinition = {
 // Session
 // ---------------------------------------------------------------------------
 
-export type SharedSessionStatus = 'live' | 'catching-up' | 'closed' | 'error'
+/**
+ * 'live' = the event socket is open and the session holds the server's head;
+ * 'connecting' = the socket is not open yet or again (edits stay pending and
+ * are still submitted over HTTP); 'catching-up' = fetching ops the socket announced.
+ */
+export type SharedSessionStatus = 'live' | 'connecting' | 'catching-up' | 'closed' | 'error'
 
-/** A pending intention dropped because it no longer applies after a rebase. */
+/** A pending intention dropped because it no longer applies or the server refused it. */
 export interface SessionConflict {
   readonly invocation: CommandInvocation
   readonly diagnostics: readonly Diagnostic[]
-  /** 'rebase' = foreign op invalidated it; 'undo'/'redo' = history replay refused. */
-  readonly during: 'rebase' | 'undo' | 'redo'
+  /**
+   * 'rebase' = foreign op invalidated it; 'undo'/'redo' = history replay
+   * refused; 'refused' = the server stored none of it, and the diagnostic
+   * carries the server's reason.
+   */
+  readonly during: 'rebase' | 'undo' | 'redo' | 'refused'
 }
 
 export interface SharedSessionOptions {
@@ -147,13 +155,18 @@ export interface SharedSessionOptions {
   readonly clock?: () => number
   /** Await between idempotent retries of a transport-failed POST. */
   readonly retryDelay?: () => Promise<void>
-  /** Random sample in [0, 1] for checkpoint publisher jitter. */
-  readonly snapshotRandom?: () => number
   readonly onListenerError?: ListenerErrorSink
   readonly onConflict?: (conflict: SessionConflict) => void
   readonly onError?: (message: string) => void
+  /**
+   * The descriptor the session was joined from. Its title and edit
+   * permission hold until the socket announces newer ones.
+   */
+  readonly descriptor?: Pick<CollabSessionDescriptor, 'title' | 'canEdit'>
   readonly schemaResolverFor?: (doc: WorkflowDocument) => SchemaResolver
   readonly boundaryPositionsFor?: BoundaryPositionResolver
+  readonly nodeHeightFor?: NodeHeightResolver
+  readonly groupGeometryFor?: GroupGeometryResolver
   /** Synchronous local command, history and rebased intention policy. */
   readonly validateCommit?: DocumentCommitPolicy
   /** Confirm ownership before adoption; the receipt callback runs after commit, before observers. */
@@ -171,6 +184,7 @@ interface SubmittedAttempt {
   readonly opId: string
   readonly baseRevision: number
   readonly patch: readonly WirePatchOp[]
+  readonly numericCorrections?: CollabServerOp['numericCorrections']
 }
 
 interface PendingEntry {
@@ -195,21 +209,57 @@ interface PendingEntry {
    * otherwise undo state a foreign actor authored.
    */
   record?: HistoryRecord | undefined
+  /**
+   * The server already refused this intention as patch-conflict once, and
+   * the session resynced to the server's document and re-executed it there.
+   * A second refusal means client and server disagree about what the patch
+   * does; another resync would only fetch the same document again.
+   */
+  diverged?: true
+  completion?: {
+    readonly forward: readonly PatchOp[]
+    readonly records: readonly { before: HistoryRecord; after: HistoryRecord }[]
+  }
 }
 
 /** Mutable on purpose: rebases rewrite records in place (see PendingEntry.record). */
 interface HistoryRecord {
   forward: readonly PatchOp[]
   inverse: readonly PatchOp[]
+  historyGroup?: string
+  parts?: readonly HistoryRecord[]
+}
+
+/** A history record and the patches it held when its history last replayed against `document`. */
+interface RecordedHistory {
+  readonly record: HistoryRecord
+  readonly forward: readonly PatchOp[]
+  readonly inverse: readonly PatchOp[]
+}
+
+/** The undo and redo stacks, oldest record first, as they last replayed against `document`. */
+interface HistoryBaseline {
+  readonly document: WorkflowDocument
+  readonly undo: readonly RecordedHistory[]
+  readonly redo: readonly RecordedHistory[]
+}
+
+const sameOps = (a: readonly PatchOp[], b: readonly PatchOp[]): boolean =>
+  a === b || jsonSameValue(a as unknown as Json, b as unknown as Json)
+
+function refreshHistoryRecord(record: HistoryRecord): void {
+  if (record.parts === undefined) return
+  for (const part of record.parts) refreshHistoryRecord(part)
+  record.forward = record.parts.flatMap((part) => part.forward)
+  record.inverse = [...record.parts].reverse().flatMap((part) => part.inverse)
+}
+
+function containsHistoryRecord(owner: HistoryRecord, record: HistoryRecord): boolean {
+  return owner === record || owner.parts?.some((part) => containsHistoryRecord(part, record)) === true
 }
 
 const hasErrors = (diags: readonly Diagnostic[]): boolean =>
   diags.some((d) => d.severity === 'error')
-
-const defaultActorId = (): string =>
-  typeof crypto !== 'undefined' && 'randomUUID' in crypto
-    ? crypto.randomUUID()
-    : `a${Date.now().toString(36)}${Math.floor(Math.random() * 0xffffffff).toString(36)}`
 
 function sharedRetainedDocuments(
   current: WorkflowDocument,
@@ -232,6 +282,28 @@ class SharedDocumentSession implements DocumentSession {
     return this.actorId
   }
   readonly status: ReadonlySignal<SharedSessionStatus>
+  /** The session's shared title; undefined until someone names it. */
+  readonly title: ReadonlySignal<string | undefined>
+  /**
+   * Whether this participant may change the document. The server refuses
+   * every operation from a participant without edit right, so local edits
+   * are refused while this is false instead of failing the session.
+   */
+  readonly canEdit: ReadonlySignal<boolean>
+
+  /**
+   * Renames the session through `send` (the host's rename request) and
+   * applies the title it confirms at once, so the renaming participant does
+   * not wait for the socket. A session_title frame that arrived while the
+   * request was in flight wins instead: it may be a later rename, and the
+   * frame for this rename still follows, so the title ends at the host's
+   * latest either way, and a frame repeating the current title is a no-op.
+   */
+  async rename(title: string, send: (title: string) => Promise<Pick<CollabSessionDescriptor, 'title'>>): Promise<void> {
+    const frames = this.titleFrames
+    const confirmed = await send(title)
+    if (this.titleFrames === frames && isValidCollabTitle(confirmed.title)) this.titleSignal.set(confirmed.title)
+  }
 
   private readonly commands: ReadonlyMap<string, CommandDefinition>
   private readonly connection: CollabConnection
@@ -243,10 +315,11 @@ class SharedDocumentSession implements DocumentSession {
   private readonly maxUndo: number
   private readonly schemaResolverFor: ((doc: WorkflowDocument) => SchemaResolver) | undefined
   private readonly boundaryPositionsFor: SharedSessionOptions['boundaryPositionsFor']
+  private readonly nodeHeightFor: SharedSessionOptions['nodeHeightFor']
+  private readonly groupGeometryFor: SharedSessionOptions['groupGeometryFor']
   private readonly validateCommit: SharedSessionOptions['validateCommit']
   private readonly beforeRemoteDocument: SharedSessionOptions['beforeRemoteDocument']
   private rebasing = false
-  private readonly snapshotPolicy: SnapshotPublicationPolicy
 
   private confirmed: WorkflowDocument
   private confirmedRevision: number
@@ -258,6 +331,10 @@ class SharedDocumentSession implements DocumentSession {
 
   private readonly docSignal: Signal<WorkflowDocument>
   private readonly statusSignal: Signal<SharedSessionStatus>
+  private readonly titleSignal: Signal<string | undefined>
+  /** session_title frames received; a rename response checks it for newer titles. */
+  private titleFrames = 0
+  private readonly canEditSignal: Signal<boolean>
   private readonly opListeners = new Set<(op: SessionOp) => void>()
   private readonly presenceListeners = new Set<(actorId: string, payload?: Json) => void>()
   /**
@@ -276,6 +353,7 @@ class SharedDocumentSession implements DocumentSession {
    */
   private readonly opNonce = `${Date.now().toString(36)}${Math.floor(Math.random() * 0xffffff).toString(36)}`
   private pumpPromise: Promise<void> | undefined
+  private cancelThrottleWait: (() => void) | undefined
   /** True while the sync loop (catch-up / resync) is running. */
   private syncing = false
   private syncPromise: Promise<void> | undefined
@@ -292,11 +370,8 @@ class SharedDocumentSession implements DocumentSession {
    * the loop takes another pass.
    */
   private resyncRequested = false
-  /** A descriptor has established that the WS is currently usable. */
+  /** A descriptor has established that the event socket is currently open. */
   private connected = false
-  private snapshotTimer: ReturnType<typeof setTimeout> | undefined
-  private snapshotTimerDue = 0
-  private snapshotPublishPromise: Promise<'ok' | 'conflict' | 'error'> | undefined
 
   constructor(
     connection: CollabConnection,
@@ -306,7 +381,7 @@ class SharedDocumentSession implements DocumentSession {
     options?: SharedSessionOptions,
   ) {
     this.connection = connection
-    this.actorId = options?.actorId ?? defaultActorId()
+    this.actorId = options?.actorId ?? uuidv4()
     this.clock = options?.clock ?? Date.now
     this.retryDelay = options?.retryDelay ?? (() => new Promise((r) => setTimeout(r, 1000)))
     this.sink =
@@ -320,27 +395,28 @@ class SharedDocumentSession implements DocumentSession {
     this.maxUndo = options?.maxUndo ?? 200
     this.schemaResolverFor = options?.schemaResolverFor
     this.boundaryPositionsFor = options?.boundaryPositionsFor
+    this.nodeHeightFor = options?.nodeHeightFor
+    this.groupGeometryFor = options?.groupGeometryFor
     this.validateCommit = options?.validateCommit
     this.beforeRemoteDocument = options?.beforeRemoteDocument
-    this.snapshotPolicy = new SnapshotPublicationPolicy(
-      snapshotRevision,
-      this.clock(),
-      options?.snapshotRandom,
-    )
     // Private registry: session.patch is reserved for the session itself.
     const map = new Map(commands)
     map.set(sessionPatchCommand.id, sessionPatchCommand)
     this.commands = map
 
-    this.confirmed = snapshot
+    this.confirmed = ownedDocument(snapshot)
     this.confirmedRevision = snapshotRevision
     // Inner store = optimistic document authority. Its own history is
     // disabled (0): the session keeps history itself so it survives
     // rebases as forward-op intentions, per the undo-as-forward-op pin.
     this.store = this.createStore(this.confirmed)
     this.docSignal = createSignal<WorkflowDocument>(this.store.doc)
-    this.statusSignal = createSignal<SharedSessionStatus>('live')
+    this.statusSignal = createSignal<SharedSessionStatus>('connecting')
     this.status = this.statusSignal
+    this.titleSignal = createSignal<string | undefined>(options?.descriptor?.title)
+    this.title = this.titleSignal
+    this.canEditSignal = createSignal(options?.descriptor?.canEdit ?? true)
+    this.canEdit = this.canEditSignal
     this.unsubscribe = connection.onEvent((event) => this.handleEvent(event))
     const status = this.statusSignal.get()
     if (status === 'closed' || status === 'error') {
@@ -403,6 +479,16 @@ class SharedDocumentSession implements DocumentSession {
     return this.prepareRun(invocation, undefined, true)
   }
 
+  async prepareDispatchAsync(invocation: CommandInvocation, evaluate: DocumentCommandEvaluator): Promise<PreparedDocumentDispatch> {
+    if (invocation.command === sessionPatchCommand.id) return this.prepareDispatch(invocation)
+    if (invocation.historyGroup?.continuation === true) {
+      const owner = this.undoStack.findIndex((record) => record.historyGroup === invocation.historyGroup!.id)
+      if (owner >= 0 && (owner < this.undoStack.length - 1 || this.redoStack.length > 0) ||
+          this.redoStack.some((record) => record.historyGroup === invocation.historyGroup!.id)) await this.settle()
+    }
+    return this.prepareRun(invocation, undefined, true, evaluate)
+  }
+
   undo(): boolean {
     return this.replayHistory(this.undoStack, this.redoStack, 'undo')
   }
@@ -416,9 +502,31 @@ class SharedDocumentSession implements DocumentSession {
     this.redoStack.length = 0
   }
 
+  replayRecorded(ops: readonly PatchOp[]): boolean {
+    // The same recorded-value guard as undo: a foreign actor's edit to any
+    // recorded path refuses the whole replay instead of being overwritten.
+    let applied: readonly PatchOp[]
+    let document: WorkflowDocument
+    try {
+      const replay = replayHistoryOps(this.store.doc, ops, { requireRecordedValues: true })
+      if (replay.stale || replay.applied.length === 0) return false
+      applied = replay.applied
+      document = replay.doc
+    } catch {
+      return false
+    }
+    if (hasErrors(this.validateCommit?.(this.store.doc, document, this.historySnapshot()) ?? [])) return false
+    const prepared = this.prepareRun({
+      command: sessionPatchCommand.id,
+      params: { ops: toWirePatch(applied) as unknown as Json },
+    }, 'session.replay', true)
+    return prepared.ok && prepared.commit().ok
+  }
+
   historySnapshot(): HistorySnapshot {
     const detach = (records: readonly HistoryRecord[]): HistorySnapshot['undo'] =>
-      records.map((record) => ({ forward: record.forward, inverse: record.inverse }))
+      records.map((record) => ({ forward: record.forward, inverse: record.inverse,
+        ...(record.historyGroup === undefined ? {} : { historyGroup: record.historyGroup }) }))
     return { revision: this.revision, undo: detach(this.undoStack), redo: detach(this.redoStack) }
   }
 
@@ -436,8 +544,8 @@ class SharedDocumentSession implements DocumentSession {
       throw new Error('adoptHistory: session already has local intentions or history')
     }
     this.revisionOffset = Math.max(0, history.revision - this.confirmedRevision)
-    for (const record of history.undo) this.undoStack.push({ forward: record.forward, inverse: record.inverse })
-    for (const record of history.redo) this.redoStack.push({ forward: record.forward, inverse: record.inverse })
+    for (const record of history.undo) this.undoStack.push({ ...record })
+    for (const record of history.redo) this.redoStack.push({ ...record })
     while (this.undoStack.length > this.maxUndo) this.undoStack.shift()
     while (this.redoStack.length > this.maxUndo) this.redoStack.shift()
   }
@@ -464,7 +572,7 @@ class SharedDocumentSession implements DocumentSession {
     const diagnostic = this.submissionDenial ?? this.connection.denial
     if (diagnostic === undefined) return
     this.submissionDenial = diagnostic
-    this.fail(JSON.stringify(diagnostic))
+    this.fail(diagnostic.message)
     throw Object.assign(new Error(JSON.stringify(diagnostic)), { diagnostic })
   }
 
@@ -489,15 +597,8 @@ class SharedDocumentSession implements DocumentSession {
     const unsubscribe = this.unsubscribe
     this.unsubscribe = undefined
     unsubscribe?.()
-    this.cancelSnapshotTimer()
-    if (this.snapshotPolicy.shouldFlushOnClose(this.clock(), this.connected)) {
-      // The confirmed document is synchronously available and contains no
-      // optimistic pending intentions. Fire once before closing transport;
-      // close itself is never delayed by checkpoint I/O.
-      void this.publishSnapshot('close')
-    }
+    this.cancelThrottleWait?.()
     this.connection.close()
-    this.connected = false
     this.statusSignal.set('closed')
   }
 
@@ -513,7 +614,10 @@ class SharedDocumentSession implements DocumentSession {
     return prepared.ok ? prepared.commit() : prepared
   }
 
-  private prepareRun(invocation: CommandInvocation, origin?: string, recordHistory = false): PreparedDocumentDispatch {
+  private prepareRun(invocation: CommandInvocation, origin?: string, recordHistory?: boolean): PreparedDocumentDispatch
+  private prepareRun(invocation: CommandInvocation, origin: string | undefined, recordHistory: boolean, evaluate: DocumentCommandEvaluator): PreparedDocumentDispatch | Promise<PreparedDocumentDispatch>
+  private prepareRun(invocation: CommandInvocation, origin?: string, recordHistory = false,
+    evaluate?: DocumentCommandEvaluator): PreparedDocumentDispatch | Promise<PreparedDocumentDispatch> {
     const status = this.statusSignal.get()
     if (status === 'closed' || status === 'error') {
       return {
@@ -521,11 +625,54 @@ class SharedDocumentSession implements DocumentSession {
         diagnostics: [diag('error', 'command', 'session.unavailable', `session is ${status}`)],
       }
     }
+    if (!this.canEditSignal.get()) {
+      return {
+        ok: false,
+        diagnostics: [diag('error', 'command', 'session.viewOnly', 'You can view this shared workflow but not change it')],
+      }
+    }
     const owned = ownJson({ ...invocation, actor: this.actorId } as unknown as Json, { undefinedProps: 'reject' })
     if (!owned.ok) return { ok: false, diagnostics: [diag('error', 'command', 'command.params.notJson', `${invocation.command}: params are not JSON: ${owned.reason}`)] }
     let stamped = owned.value as unknown as CommandInvocation
     const definition = this.commands.get(stamped.command)
-    if (definition?.prepareForSharedReplay !== undefined) {
+    recordHistory &&= definition?.history !== 'omit'
+    const redoOwner = stamped.historyGroup?.continuation === true
+      ? this.redoStack.findIndex((record) => record.historyGroup === stamped.historyGroup!.id) : -1
+    if (evaluate !== undefined && recordHistory && redoOwner >= 0) {
+      const store = this.store
+      const document = this.doc
+      const revision = this.revision
+      const undo = this.undoStack.slice()
+      const redo = this.redoStack.slice()
+      return prepareUndoneDispatch(document, this.historySnapshot(), redoOwner, stamped, evaluate,
+        () => this.store === store && this.doc === document && this.revision === revision && this.statusSignal.get() === status &&
+          this.undoStack.length === undo.length && this.undoStack.every((record, index) => record === undo[index]) &&
+          this.redoStack.length === redo.length && this.redoStack.every((record, index) => record === redo[index]),
+        (records) => {
+          this.redoStack.splice(0, this.redoStack.length, ...records.map((record) => ({ ...record })))
+        })
+    }
+    const owner = stamped.historyGroup?.continuation === true
+      ? this.undoStack.findIndex((record) => record.historyGroup === stamped.historyGroup!.id) : -1
+    if (evaluate !== undefined && recordHistory && owner >= 0 &&
+        (owner < this.undoStack.length - 1 || this.redoStack.length > 0)) {
+      const store = this.store
+      const document = this.doc
+      const revision = this.revision
+      const undo = this.undoStack.slice()
+      const redo = this.redoStack.slice()
+      return prepareEarlierDispatch(document, this.historySnapshot(), owner, stamped, evaluate,
+        () => this.store === store && this.doc === document && this.revision === revision && this.statusSignal.get() === status &&
+          this.undoStack.length === undo.length && this.undoStack.every((record, index) => record === undo[index]) &&
+          this.redoStack.length === redo.length && this.redoStack.every((record, index) => record === redo[index]),
+        (outcome, history) => {
+          const command: CommandInvocation = { command: sessionPatchCommand.id,
+            params: { ops: toWirePatch(outcome.forward) as unknown as Json }, actor: this.actorId }
+          const prepared = this.stageRun(command, this.store.prepareDispatch(command), 'session.completion', false, history)
+          return prepared.ok ? prepared.commit() : prepared
+        })
+    }
+    if (definition?.prepareForSharedReplay !== undefined && evaluate?.sharedReplayPrepared !== true) {
       let prepared: SharedReplayPreparation | undefined
       try {
         prepared = definition.prepareForSharedReplay(
@@ -568,10 +715,56 @@ class SharedDocumentSession implements DocumentSession {
       }
     }
     const store = this.store
-    const prepared = store.prepareDispatch(stamped)
+    // The shared session owns history; its zero-history evaluation store does not.
+    const { historyGroup: _historyGroup, ...evaluation } = stamped
+    if (evaluate === undefined) return this.stageRun(stamped, store.prepareDispatch(evaluation), origin, recordHistory)
+    const revision = this.revision
+    const currentDocument = store.doc
+    const undoRecords = this.undoStack.slice()
+    const redoRecords = this.redoStack.slice()
+    const finish = (prepared: PreparedDocumentDispatch): PreparedDocumentDispatch => {
+      // Exact acknowledgments advance confirmed state without changing the
+      // evaluation document or history. Stage against that latest baseline;
+      // a rebase replaces the store and still invalidates this evaluation.
+      if (this.store !== store ||
+        this.statusSignal.get() !== status || this.revision !== revision || this.doc !== currentDocument ||
+        this.undoStack.length !== undoRecords.length || this.undoStack.some((record, index) => record !== undoRecords[index]) ||
+        this.redoStack.length !== redoRecords.length || this.redoStack.some((record, index) => record !== redoRecords[index])) {
+        return { ok: false, diagnostics: [diag('error', 'command', 'command.candidate.stale', 'Prepared shared command is stale or already consumed')] }
+      }
+      return this.stageRun(stamped, prepared, origin, recordHistory)
+    }
+    return store.prepareDispatchAsync(evaluation, evaluate).then(finish)
+  }
+
+  private stageRun(stamped: CommandInvocation, prepared: PreparedDocumentDispatch, origin: string | undefined,
+    recordHistory: boolean, completedHistory?: HistorySnapshot): PreparedDocumentDispatch {
     if (!prepared.ok) return prepared
+    const store = this.store
+    const status = this.statusSignal.get()
+    const definition = this.commands.get(stamped.command)
     const confirmedRevision = this.confirmedRevision
     const confirmed = this.confirmed
+    const currentDocument = store.doc
+    // Keep measured heights in the intention: replay has no live layout authority.
+    const sizes = (definition?.replaysHistory ? [] : prepared.forward).flatMap<Json>((op) => {
+      const [root, graphs, graphId, nodes, nodeId, field] = op.path
+      if (op.op !== 'remove' && op.path.length === 6 && root === 'view' && graphs === 'graphs' &&
+        nodes === 'nodes' && field === 'size') {
+        const before = store.doc.view.graphs[graphId!]?.nodes[nodeId!]
+        const after = prepared.document.view.graphs[graphId!]?.nodes[nodeId!]
+        if (!jsonSameValue(before?.editors, after?.editors) || !jsonSameValue(before?.sections, after?.sections))
+          return [{ command: 'view.setNodeSize', params: { graphId: graphId!, nodeId: nodeId!, size: op.value } }]
+      }
+      return []
+    })
+    const replayInvocation: CommandInvocation = sizes.length === 0 ? stamped : {
+      ...stamped, command: 'batch', params: { invocations: [
+        ...(stamped.command === 'batch' ? (stamped.params as JsonObject)['invocations'] as readonly Json[]
+          : [{ command: stamped.command, params: stamped.params }]),
+        ...sizes,
+      ] },
+    }
     const freezeHistory = (history: HistorySnapshot): HistorySnapshot => Object.freeze({
       revision: history.revision,
       undo: Object.freeze(history.undo.map((record) => Object.freeze(record))),
@@ -580,16 +773,21 @@ class SharedDocumentSession implements DocumentSession {
     const currentHistory = freezeHistory(this.historySnapshot())
     const undo = [...currentHistory.undo]
     const changes = prepared.forward.length > 0
+    const group = stamped.historyGroup
+    const owner = group?.continuation === true ? this.undoStack.findIndex((record) => record.historyGroup === group.id) : -1
+    if (recordHistory && group?.continuation === true && owner < 0) return {
+      ok: false, diagnostics: [diag('error', 'command', 'history.owner.missing', 'The edit being completed is no longer in Undo')],
+    }
     if (recordHistory && changes) {
-      undo.push({ forward: prepared.forward, inverse: prepared.inverse })
-      if (undo.length > this.maxUndo) undo.shift()
+      const record = { forward: prepared.forward, inverse: prepared.inverse,
+        ...(group === undefined ? {} : { historyGroup: group.id }) }
+      appendHistoryRecord(undo, record, owner, this.maxUndo)
     }
     const history = freezeHistory({
       revision: currentHistory.revision + (changes ? 1 : 0),
-      undo,
-      redo: recordHistory && changes ? [] : currentHistory.redo,
+      undo: completedHistory?.undo ?? undo,
+      redo: completedHistory?.redo ?? (recordHistory && changes ? [] : currentHistory.redo),
     })
-    const currentDocument = store.doc
     const pendingPatches = this.pending.map((entry) => entry.predicted)
     let retainedDocuments: readonly WorkflowDocument[] | undefined
     let consumed = false
@@ -611,26 +809,45 @@ class SharedDocumentSession implements DocumentSession {
           return { ok: false, diagnostics: [diag('error', 'command', 'command.candidate.stale', 'Prepared shared command is stale or already consumed')] }
         }
         consumed = true
-        if (recordHistory) {
+        if (recordHistory || completedHistory !== undefined) {
           const diagnostics = this.validateCommit?.(currentDocument, prepared.document, currentHistory) ?? []
           if (hasErrors(diagnostics)) return { ok: false, diagnostics }
         }
         const outcome = prepared.commit()
         if (outcome.ok && outcome.forward.length > 0) {
+          const completedUndo = completedHistory?.undo.map((record) => ({ ...record }))
+          const completedRedo = completedHistory?.redo.map((record) => ({ ...record }))
+          const completion = completedUndo === undefined || completedRedo === undefined ? undefined : {
+            forward: outcome.forward,
+            records: [
+              ...completedUndo.map((after, index) => ({ before: this.undoStack[index]!, after })),
+              ...completedRedo.map((after, index) => ({ before: this.redoStack[index]!, after })),
+            ],
+          }
           const record: HistoryRecord | undefined = recordHistory
-            ? { forward: outcome.forward, inverse: outcome.inverse } : undefined
+            ? { forward: outcome.forward, inverse: outcome.inverse,
+              ...(group === undefined ? {} : { historyGroup: group.id }) } : undefined
           this.pending.push({
             opId: this.mintOpId(),
-            invocation: stamped,
+            invocation: replayInvocation,
             origin: origin ?? stamped.command,
             predicted: toWirePatch(outcome.forward),
             attempts: [],
             ...(record !== undefined ? { record } : {}),
+            ...(completion === undefined ? {} : { completion }),
           })
           if (record !== undefined) {
-            this.undoStack.push(record)
+            if (owner >= 0) {
+              const joined = { historyGroup: group!.id, parts: [this.undoStack[owner]!, record], forward: [], inverse: [] } as HistoryRecord
+              refreshHistoryRecord(joined)
+              this.undoStack[owner] = joined
+            } else this.undoStack.push(record)
             if (this.undoStack.length > this.maxUndo) this.undoStack.shift()
             this.redoStack.length = 0
+          }
+          if (completedUndo !== undefined && completedRedo !== undefined) {
+            this.undoStack.splice(0, this.undoStack.length, ...completedUndo)
+            this.redoStack.splice(0, this.redoStack.length, ...completedRedo)
           }
           this.docSignal.set(this.store.doc)
           this.pump()
@@ -642,7 +859,7 @@ class SharedDocumentSession implements DocumentSession {
 
   private replayHistory(from: HistoryRecord[], to: HistoryRecord[], during: 'undo' | 'redo'): boolean {
     const record = from.at(-1)
-    if (!record) return false
+    if (!record || !this.canEditSignal.get()) return false
     const patch = during === 'undo' ? record.inverse : record.forward
     // CO3: clamp cursor rewinds exactly like DocumentStore history replay -
     // undoing an add removes the node but never rewinds nextOrdinal/seq or
@@ -738,14 +955,14 @@ class SharedDocumentSession implements DocumentSession {
         // Lost-wakeup guard: a pump() call that raced this finalizer saw the
         // old promise and returned. Every loop exit path with work left is
         // gated (sync loop running, terminal status), so this cannot spin.
-        if (this.pending.length > 0 && this.statusSignal.get() === 'live' && !this.syncing) {
+        if (this.pending.length > 0 && this.submitting() && !this.syncing) {
           this.pump()
         }
       })
   }
 
   private async pumpLoop(): Promise<void> {
-    while (this.pending.length > 0 && this.statusSignal.get() === 'live' && !this.syncing) {
+    while (this.pending.length > 0 && this.submitting() && !this.syncing) {
       const head = this.pending[0]!
       const submittedOpId = head.opId
       const submittedBase = this.confirmedRevision
@@ -754,7 +971,9 @@ class SharedDocumentSession implements DocumentSession {
       // intention while the POST's fate is unknown, ordered ingress needs
       // this identity to recognize the commit (see PendingEntry.attempts).
       if (head.attempts.length === 0 || head.attempts[head.attempts.length - 1]!.opId !== submittedOpId) {
-        head.attempts.push({ opId: submittedOpId, baseRevision: submittedBase, patch: submittedPatch })
+        head.attempts.push({ opId: submittedOpId, baseRevision: submittedBase, patch: submittedPatch,
+          ...(head.invocation.numericCorrections === undefined ? {} : { numericCorrections: head.invocation.numericCorrections }),
+        })
       }
       let outcome: PostOpOutcome
       try {
@@ -764,11 +983,12 @@ class SharedDocumentSession implements DocumentSession {
           actorId: this.actorId,
           baseRevision: submittedBase,
           patch: head.predicted,
+          ...(head.invocation.numericCorrections === undefined ? {} : { numericCorrections: head.invocation.numericCorrections }),
         })
       } catch (e) {
         outcome = { kind: 'error', message: e instanceof Error ? e.message : String(e) }
       }
-      if (this.statusSignal.get() !== 'live') break // closed/failed during the await
+      if (!this.submitting()) break // closed/failed/catching up during the await
       if (outcome.kind === 'accepted') {
         // The response is server input like any other: full envelope
         // validation, then the SAME ordered-ingress path the WS uses -
@@ -801,7 +1021,7 @@ class SharedDocumentSession implements DocumentSession {
         // (contiguity, pending-head equality, invariant gate; a gap repairs
         // via catch-up rather than a destructive snapshot resync).
         this.handleServerOp(outcome.op)
-        if (this.syncing || this.statusSignal.get() !== 'live') break
+        if (this.syncing || !this.submitting()) break
         continue
       }
       if (outcome.kind === 'stale-base') {
@@ -812,18 +1032,53 @@ class SharedDocumentSession implements DocumentSession {
         this.requestCatchUp(outcome.revision)
         break // sync raises `syncing` synchronously; resumes via its finally
       }
-      if (outcome.kind === 'snapshot-required') {
-        const put = await this.publishSnapshot('required')
-        if (put !== 'ok') await this.retryDelay()
-        continue
+      if (outcome.kind === 'diverged') {
+        // A patch-conflict is a known outcome: the server stored nothing under
+        // this opId, so the attempt can never turn up as a committed op and
+        // must not make a resync treat the intention as possibly delivered.
+        const refused = head.attempts.findIndex((a) => a.opId === submittedOpId)
+        if (refused >= 0) head.attempts.splice(refused, 1)
+        if (head.diverged) {
+          if (this.pending[0] === head) this.dropRefused(head, 'patch-conflict', outcome.message)
+          continue
+        }
+        // The patch does not apply to the server's document, so this
+        // client's confirmed document is not the server's: adopt the
+        // server's snapshot, and pending intentions re-execute on it.
+        head.diverged = true
+        this.requestResync(`server refused the patch: ${outcome.message}`)
+        break
       }
       if (outcome.kind === 'protocol-unsupported') {
         this.fail(`protocol version ${COLLAB_PROTOCOL_VERSION} unsupported (server supports ${outcome.supported.join(', ')})`)
         break
       }
+      if (outcome.kind === 'refused') {
+        // A rebase during the request reminted the head; its new op is judged afresh.
+        if (this.pending[0] === head) this.dropRefused(head, outcome.code, outcome.message)
+        continue
+      }
+      if (outcome.kind === 'rate-limited' && outcome.diagnostic.code === 'rate-limited') {
+        const delay = outcome.diagnostic.retryAfterMs
+        if (typeof delay === 'number' && Number.isFinite(delay) && delay > 0) {
+          await new Promise<void>((resolve) => {
+            const timer = setTimeout(resolve, delay)
+            this.cancelThrottleWait = () => { clearTimeout(timer); resolve() }
+          })
+          this.cancelThrottleWait = undefined
+          continue
+        }
+      }
+      if (outcome.kind === 'forbidden' && outcome.diagnostic.code === 'session-role') {
+        // Edit right was withdrawn from this participant, not its credential:
+        // the server stored none of the intention, and the session stays live.
+        this.canEditSignal.set(false)
+        if (this.pending[0] === head) this.dropRefused(head, outcome.diagnostic.code, outcome.diagnostic.message)
+        continue
+      }
       if ('diagnostic' in outcome) {
         this.submissionDenial = outcome.diagnostic
-        this.fail(JSON.stringify(outcome.diagnostic))
+        this.fail(outcome.diagnostic.message)
         break
       }
       // Transport error: idempotent retry with the SAME opId.
@@ -871,7 +1126,9 @@ class SharedDocumentSession implements DocumentSession {
           break
         }
         this.connected = true
-        this.snapshotPolicy.observeSnapshot(event.descriptor.snapshotRevision, this.clock())
+        if (this.statusSignal.get() === 'connecting') this.statusSignal.set('live')
+        if (event.descriptor.title !== undefined) this.titleSignal.set(event.descriptor.title)
+        this.canEditSignal.set(event.descriptor.canEdit ?? true)
         // Descriptor revision is the WS replay baseline: everything after it
         // streams gap-free, everything up to it must be fetched. The target
         // is raised even when a sync pass is mid-flight - its current page
@@ -879,18 +1136,21 @@ class SharedDocumentSession implements DocumentSession {
         if (event.descriptor.revision > this.confirmedRevision) {
           this.requestCatchUp(event.descriptor.revision)
         }
-        this.considerSnapshotPublication()
         break
       }
       case 'disconnected':
         // Reconnection is the transport's job; catch-up happens on 'connected'.
         this.connected = false
-        this.cancelSnapshotTimer()
+        if (this.statusSignal.get() === 'live') this.statusSignal.set('connecting')
+        break
+      case 'session-title':
+        this.titleFrames++
+        if (isValidCollabTitle(event.title)) this.titleSignal.set(event.title)
+        break
+      case 'session-permissions':
+        if (typeof event.canEdit === 'boolean') this.canEditSignal.set(event.canEdit)
         break
       case 'session-closed':
-        // DELETE removes the backend session before broadcasting this frame;
-        // suppress the local-disposal flush, which could only PUT to a 404.
-        this.connected = false
         this.close()
         break
     }
@@ -937,7 +1197,8 @@ class SharedDocumentSession implements DocumentSession {
       // Ack only what is EXACTLY the pending head: same opId, same patch.
       const head = this.pending[0]
       if (head !== undefined && head.opId === op.opId) {
-        if (jsonSameValue(op.patch as unknown as Json, head.predicted as unknown as Json)) {
+        if (jsonSameValue(op.patch as unknown as Json, head.predicted as unknown as Json) &&
+          jsonSameValue((op.numericCorrections ?? []) as unknown as Json, (head.invocation.numericCorrections ?? []) as unknown as Json)) {
           return this.ack(op, committed)
         }
         // Same opId, different patch: the server committed something we did
@@ -954,7 +1215,8 @@ class SharedDocumentSession implements DocumentSession {
         const attempt = this.pending[idx]!.attempts.find((a) => a.opId === op.opId)!
         if (
           op.baseRevision !== attempt.baseRevision ||
-          !jsonSameValue(op.patch as unknown as Json, attempt.patch as unknown as Json)
+          !jsonSameValue(op.patch as unknown as Json, attempt.patch as unknown as Json) ||
+          !jsonSameValue((op.numericCorrections ?? []) as unknown as Json, (attempt.numericCorrections ?? []) as unknown as Json)
         ) {
           // The server committed something under our id that we never sent.
           return 'own op patch mismatch'
@@ -975,6 +1237,7 @@ class SharedDocumentSession implements DocumentSession {
 
   /** Head pending op accepted: confirmed catches up to what optimistic already shows. */
   private ack(op: CollabServerOp, committed?: () => void): string | null {
+    const oldGround = this.confirmed
     let next: WorkflowDocument
     try {
       // With no later optimistic intentions, exact patch equality above
@@ -984,7 +1247,7 @@ class SharedDocumentSession implements DocumentSession {
       if (this.pending.length === 1) {
         next = this.store.doc
       } else {
-        next = applyOps(this.confirmed as unknown as Json, op.patch) as unknown as WorkflowDocument
+        next = applyOpsToDocument(this.confirmed, op.patch)
         const diags = checkDocument(next)
         if (hasErrors(diags)) throw new Error(diags.find((d) => d.severity === 'error')!.message)
       }
@@ -993,11 +1256,9 @@ class SharedDocumentSession implements DocumentSession {
     }
     this.confirmed = next
     this.confirmedRevision = op.revision
-    this.snapshotPolicy.observeConfirmed(op.revision)
     const entry = this.pending.shift()
     committed?.()
-    this.emitOp(op, entry?.origin ?? op.opId)
-    this.considerSnapshotPublication()
+    this.emitOp(op, entry?.origin ?? op.opId, oldGround, next)
     return null
   }
 
@@ -1014,7 +1275,7 @@ class SharedDocumentSession implements DocumentSession {
     const oldGround = this.confirmed
     let next: WorkflowDocument
     try {
-      next = applyOps(this.confirmed as unknown as Json, op.patch) as unknown as WorkflowDocument
+      next = applyOpsToDocument(this.confirmed, op.patch)
       const diags = checkDocument(next)
       if (hasErrors(diags)) throw new Error(diags.find((d) => d.severity === 'error')!.message)
     } catch (e) {
@@ -1022,12 +1283,11 @@ class SharedDocumentSession implements DocumentSession {
     }
     this.confirmed = next
     this.confirmedRevision = op.revision
-    this.snapshotPolicy.observeConfirmed(op.revision)
     const entry = this.pending[idx]!
+    const history = this.historyBaseline()
     if (entry.record) this.removeRecord(entry.record)
-    this.rebase(oldGround, new Set([entry]), committed)
-    this.emitOp(op, entry.origin)
-    this.considerSnapshotPublication()
+    this.rebase(oldGround, new Set([entry]), committed, history)
+    this.emitOp(op, entry.origin, oldGround, next)
     return null
   }
 
@@ -1035,7 +1295,7 @@ class SharedDocumentSession implements DocumentSession {
     const oldGround = this.confirmed
     let next: WorkflowDocument
     try {
-      next = applyOps(this.confirmed as unknown as Json, op.patch) as unknown as WorkflowDocument
+      next = applyOpsToDocument(this.confirmed, op.patch)
       const diags = checkDocument(next)
       if (hasErrors(diags)) throw new Error(diags.find((d) => d.severity === 'error')!.message)
     } catch (e) {
@@ -1043,12 +1303,10 @@ class SharedDocumentSession implements DocumentSession {
     }
     this.confirmed = next
     this.confirmedRevision = op.revision
-    this.snapshotPolicy.observeConfirmed(op.revision)
     // Rebase FIRST, emit after: listeners must never observe a server
     // revision the optimistic document does not contain yet.
     this.rebase(oldGround, undefined, committed)
-    this.emitOp(op, 'remote')
-    this.considerSnapshotPublication()
+    this.emitOp(op, 'remote', oldGround, next)
     return null
   }
 
@@ -1067,6 +1325,7 @@ class SharedDocumentSession implements DocumentSession {
    */
   private rebase(
     oldGround: WorkflowDocument, skipped: ReadonlySet<PendingEntry> = new Set(), committed?: () => void,
+    history = this.historyBaseline(),
   ): void {
     const retainedDocuments = this.validateCommit === undefined ? undefined
       : sharedRetainedDocuments(this.store.doc, oldGround, this.pending.map((entry) => entry.predicted))
@@ -1089,7 +1348,17 @@ class SharedDocumentSession implements DocumentSession {
             )
             if (params !== undefined) entry.invocation = { ...entry.invocation, params }
           }
-          const prepared = this.store.prepareDispatch(entry.invocation)
+          const { historyGroup: _historyGroup, ...evaluation } = entry.invocation
+          let matches = true
+          if (entry.completion !== undefined) {
+            try {
+              matches = replayHistoryOps(this.store.doc, entry.completion.forward, { requireRecordedValues: true }).stale === undefined
+            } catch {
+              matches = false
+            }
+          }
+          const prepared = matches ? this.store.prepareDispatch(evaluation) : { ok: false as const,
+            diagnostics: [diag('error', 'command', 'history.completion.conflict', 'The workflow changed before its edit completed')] }
           // Old history is not rooted at this rebuilt prefix. Its pending intentions
           // are already represented by the retained old optimistic documents.
           const diagnostics = prepared.ok
@@ -1106,9 +1375,11 @@ class SharedDocumentSession implements DocumentSession {
               // MIRRORED (undo applied record.inverse, so the record's forward
               // must revert what re-execution now did, and vice versa).
               if (entry.origin === 'session.undo') {
+                delete entry.record.parts
                 entry.record.forward = outcome.inverse
                 entry.record.inverse = outcome.forward
               } else {
+                if (entry.origin === 'session.redo') delete entry.record.parts
                 entry.record.forward = outcome.forward
                 entry.record.inverse = outcome.inverse
               }
@@ -1126,10 +1397,13 @@ class SharedDocumentSession implements DocumentSession {
               // entries are skipped rather than retained as survivors).
               attempts: entry.attempts.filter((a) => a.baseRevision >= this.confirmedRevision),
               record: entry.record,
+              ...(entry.diverged ? { diverged: true } : {}),
+              ...(entry.completion === undefined ? {} : { completion: entry.completion }),
             })
           } else {
             // Dropped (conflict) or dissolved into a no-op: either way the
             // intention will never be confirmed, so its history record must go.
+            this.restoreCompletionHistory(entry, entries)
             if (entry.record) this.removeRecord(entry.record)
             if (!outcome.ok) {
               conflicts.push({ invocation: entry.invocation, diagnostics: outcome.diagnostics, during: 'rebase' })
@@ -1153,18 +1427,19 @@ class SharedDocumentSession implements DocumentSession {
       this.rebasing = false
     }
     this.pending.push(...survivors)
+    for (const record of [...this.undoStack, ...this.redoStack]) refreshHistoryRecord(record)
     // A foreign edit can invalidate acknowledged history as well as pending
     // intentions. Drop those records before observers census retained assets;
     // their recorded values must never overwrite the foreign document.
-    for (const [records, direction] of [[this.undoStack, 'inverse'], [this.redoStack, 'forward']] as const) {
+    for (const [records, direction, before] of [[this.undoStack, 'inverse', history.undo], [this.redoStack, 'forward', history.redo]] as const) {
       let document = this.store.doc
-      for (let index = records.length - 1; index >= 0; index--) {
+      const check = (index: number): void => {
         const record = records[index]!
         try {
           const replayed = replayHistoryOps(document, record[direction], { requireRecordedValues: true })
           if (replayed.stale === undefined) {
             document = replayed.doc
-            continue
+            return
           }
         } catch {
           // A foreign removal can make a recorded path unreachable.
@@ -1177,10 +1452,69 @@ class SharedDocumentSession implements DocumentSession {
           during: 'rebase',
         })
       }
+      // Records this rebase rewrote or removed lie above `kept`; the ones
+      // below it are as they were. Check the top in full, and the rest only
+      // when the document they now see may differ where they read.
+      let kept = 0
+      while (kept < records.length && kept < before.length && before[kept]!.record === records[kept] &&
+        sameOps(before[kept]![direction], records[kept]![direction])) kept++
+      for (let index = records.length - 1; index >= kept; index--) check(index)
+      if (!this.historyBelowMayNotReplay(history.document, before.slice(kept).map((recorded) => recorded[direction]),
+        document, records.slice(0, kept).map((record) => record[direction]))) continue
+      for (let index = kept - 1; index >= 0; index--) check(index)
     }
     committed?.()
     this.docSignal.set(this.store.doc)
     for (const conflict of conflicts) this.notifyConflict(conflict)
+  }
+
+  private historyBaseline(): HistoryBaseline {
+    const recorded = (record: HistoryRecord): RecordedHistory => ({ record, forward: record.forward, inverse: record.inverse })
+    return { document: this.store.doc, undo: this.undoStack.map(recorded), redo: this.redoStack.map(recorded) }
+  }
+
+  /**
+   * Whether history records below a rebuilt top may stop replaying. Before
+   * the rebase they replayed in order under the old top (every edit, undo,
+   * redo and rebase keeps history replaying), and a record's replay depends
+   * only on the document where it reads (historyReplayReadsChange). Under
+   * the old top they saw `oldDocument` after the old top's patches, and now
+   * they see `document`; they replay alike unless they read where the two
+   * differ.
+   */
+  private historyBelowMayNotReplay(
+    oldDocument: WorkflowDocument, oldTop: readonly (readonly PatchOp[])[],
+    document: WorkflowDocument, below: readonly (readonly PatchOp[])[],
+  ): boolean {
+    let before = oldDocument
+    for (let index = oldTop.length - 1; index >= 0; index--) {
+      try {
+        const replayed = replayHistoryOps(before, oldTop[index]!, { requireRecordedValues: true })
+        if (replayed.stale !== undefined) return true
+        before = replayed.doc
+      } catch {
+        return true
+      }
+    }
+    const changed = documentChanges(before as unknown as Json, document as unknown as Json)
+    return changed.length > 0 && below.some((ops) => historyReplayReadsChange(ops, changed))
+  }
+
+  /**
+   * Drop the refused intention with its history record and rebuild the
+   * optimistic document from confirmed state without it; the intentions
+   * queued after it re-execute as on any rebase.
+   */
+  private dropRefused(entry: PendingEntry, code: string, message: string): void {
+    const history = this.historyBaseline()
+    this.restoreCompletionHistory(entry)
+    if (entry.record) this.removeRecord(entry.record)
+    this.rebase(this.confirmed, new Set([entry]), undefined, history)
+    this.notifyConflict({
+      invocation: entry.invocation,
+      diagnostics: [diag('error', 'command', `session.refused.${code}`, message)],
+      during: 'refused',
+    })
   }
 
   private createStore(doc: WorkflowDocument): DocumentStore {
@@ -1190,6 +1524,8 @@ class SharedDocumentSession implements DocumentSession {
         : ({ kind: 'initial', ...(this.schemaResolverFor ? { schemaResolverFor: this.schemaResolverFor } : {}) }),
       undefined,
       this.boundaryPositionsFor,
+      this.nodeHeightFor,
+      this.groupGeometryFor,
     )
   }
 
@@ -1252,18 +1588,17 @@ class SharedDocumentSession implements DocumentSession {
       .finally(() => {
         this.syncPromise = undefined
         this.syncing = false
-        if (this.statusSignal.get() === 'catching-up') this.statusSignal.set('live')
+        if (this.statusSignal.get() === 'catching-up') this.statusSignal.set(this.connected ? 'live' : 'connecting')
         // Lost-wakeup guard: a request that raced the loop's exit check saw
         // `syncing` still true and returned. Re-enter rather than strand it.
         if (
-          this.statusSignal.get() === 'live' &&
+          this.submitting() &&
           (this.resyncRequested || this.confirmedRevision < this.syncTarget)
         ) {
           this.startSync()
           return
         }
         this.pump()
-        this.considerSnapshotPublication()
       })
   }
 
@@ -1300,10 +1635,8 @@ class SharedDocumentSession implements DocumentSession {
         // head it has provably seen.
         this.syncTarget = Math.max(this.syncTarget, this.confirmedRevision, snap.revision)
         const oldGround = this.confirmed
-        this.confirmed = loaded.document
+        this.confirmed = ownedDocument(loaded.document)
         this.confirmedRevision = snap.revision
-        this.snapshotPolicy.observeConfirmed(snap.revision)
-        this.snapshotPolicy.observeSnapshot(snap.revision, this.clock())
         // History records were computed against pre-resync documents; they
         // can only misapply now. Pending intentions re-execute (they are
         // intentions, not patches); history is conservatively dropped.
@@ -1365,7 +1698,7 @@ class SharedDocumentSession implements DocumentSession {
           }
           let candidate: WorkflowDocument
           try {
-            candidate = applyOps(this.confirmed as unknown as Json, op.patch) as unknown as WorkflowDocument
+            candidate = applyOpsToDocument(this.confirmed, op.patch)
             const diagnostics = checkDocument(candidate)
             if (hasErrors(diagnostics)) throw new Error('Incoming workflow violates document invariants')
           } catch (error) {
@@ -1394,116 +1727,25 @@ class SharedDocumentSession implements DocumentSession {
     }
   }
 
+  /** Pending intentions are submitted over HTTP whether or not the socket is open. */
+  private submitting(): boolean {
+    const status = this.statusSignal.get()
+    return status === 'live' || status === 'connecting'
+  }
+
   private fail(message: string): void {
     // Terminal states are final: a rejection from a fetch torn down by
     // close() must not flip a `closed` session to `error`.
     const status = this.statusSignal.get()
     if (status === 'closed' || status === 'error') return
     this.statusSignal.set('error')
-    this.connected = false
-    this.cancelSnapshotTimer()
+    this.cancelThrottleWait?.()
     try {
       this.onErrorCb?.(message)
     } catch (e) {
       this.safeSink(e, 'error notify')
     }
     this.safeSink(new Error(message), 'session error')
-  }
-
-  // -- Snapshot checkpoint publication --------------------------------------
-
-  private considerSnapshotPublication(): void {
-    if (this.statusSignal.get() !== 'live') return
-    const decision = this.snapshotPolicy.decide(this.clock(), this.connected)
-    if (decision.kind === 'none') {
-      this.cancelSnapshotTimer()
-      return
-    }
-    if (decision.kind === 'wait') {
-      this.scheduleSnapshotDecision(decision)
-      return
-    }
-    this.cancelSnapshotTimer()
-    void this.publishSnapshot('periodic')
-  }
-
-  private scheduleSnapshotDecision(
-    decision: Extract<SnapshotPublicationDecision, { kind: 'wait' }>,
-  ): void {
-    const due = this.clock() + decision.delayMs
-    if (this.snapshotTimer !== undefined && this.snapshotTimerDue === due) return
-    this.cancelSnapshotTimer()
-    this.snapshotTimerDue = due
-    this.snapshotTimer = setTimeout(() => {
-      this.snapshotTimer = undefined
-      this.snapshotTimerDue = 0
-      this.considerSnapshotPublication()
-    }, decision.delayMs)
-  }
-
-  private cancelSnapshotTimer(): void {
-    if (this.snapshotTimer !== undefined) clearTimeout(this.snapshotTimer)
-    this.snapshotTimer = undefined
-    this.snapshotTimerDue = 0
-  }
-
-  /**
-   * Single publication door for periodic, retention-required, and close
-   * checkpoints. The captured pair is always confirmedRevision + confirmed,
-   * never the optimistic store document.
-   */
-  private publishSnapshot(reason: 'periodic' | 'required' | 'close'): Promise<'ok' | 'conflict' | 'error'> {
-    if (this.snapshotPublishPromise !== undefined) return this.snapshotPublishPromise
-    if (!this.snapshotPolicy.markPublishing()) return Promise.resolve('error')
-    const revision = this.confirmedRevision
-    const document = this.confirmed
-    const folded = this.snapshotPolicy.opsSinceLastKnownSnapshot
-    const publication = this.performSnapshotPublication(revision, document, folded, reason)
-    this.snapshotPublishPromise = publication
-    void publication.finally(() => {
-      if (this.snapshotPublishPromise === publication) this.snapshotPublishPromise = undefined
-      this.considerSnapshotPublication()
-    })
-    return publication
-  }
-
-  private async performSnapshotPublication(
-    revision: number,
-    document: WorkflowDocument,
-    folded: number,
-    reason: 'periodic' | 'required' | 'close',
-  ): Promise<'ok' | 'conflict' | 'error'> {
-    try {
-      const put = await this.connection.putSnapshot(revision, document)
-      if (put.kind === 'ok') {
-        this.snapshotPolicy.publicationSucceeded(revision, this.clock())
-        // eslint-disable-next-line no-console
-        console.info(
-          `[SharedDocumentSession] snapshot published revision=${revision} opsFolded=${folded} reason=${reason}`,
-        )
-        return 'ok'
-      }
-      // The backend's 409 snapshot-invalid body intentionally has no
-      // machine-readable revision. Resolve the winning publisher through the
-      // existing GET snapshot contract, then reset counters to its revision.
-      const newer = await this.connection.fetchSnapshot()
-      if (!isValidCollabRevision(newer.revision)) throw new Error('snapshot conflict: invalid revision')
-      if (newer.revision < revision) {
-        throw new Error(
-          `snapshot conflict did not advance: attempted ${revision}, server checkpoint ${newer.revision}`,
-        )
-      }
-      this.snapshotPolicy.publicationConflicted(newer.revision, this.clock())
-      // eslint-disable-next-line no-console
-      console.info(
-        `[SharedDocumentSession] snapshot superseded revision=${revision} newerRevision=${newer.revision}`,
-      )
-      return 'conflict'
-    } catch (e) {
-      this.snapshotPolicy.publicationFailed()
-      this.safeSink(e, 'snapshot publish')
-      return 'error'
-    }
   }
 
   // -- Callback isolation ------------------------------------------------------
@@ -1527,17 +1769,40 @@ class SharedDocumentSession implements DocumentSession {
     }
   }
 
+  /** Refused corrections must not survive in a later edit's recorded inverse. */
+  private restoreCompletionHistory(entry: PendingEntry, entries = this.pending): void {
+    for (const { before, after } of entry.completion?.records ?? []) {
+      after.forward = before.forward
+      after.inverse = before.inverse
+      if (before.parts === undefined) delete after.parts
+      else after.parts = before.parts
+      for (const pending of entries) {
+        if (pending.record !== after || !['session.undo', 'session.redo'].includes(pending.origin)) continue
+        pending.invocation = { ...pending.invocation, params: { ops: toWirePatch(
+          pending.origin === 'session.undo' ? after.inverse : after.forward,
+        ) as unknown as Json } }
+      }
+    }
+  }
+
   /** Remove a history record wherever it currently lives (undo or redo stack). */
   private removeRecord(record: HistoryRecord): void {
-    const u = this.undoStack.indexOf(record)
+    const u = this.undoStack.findIndex((owner) => containsHistoryRecord(owner, record))
     if (u !== -1) this.undoStack.splice(u, 1)
-    const r = this.redoStack.indexOf(record)
+    const r = this.redoStack.findIndex((owner) => containsHistoryRecord(owner, record))
     if (r !== -1) this.redoStack.splice(r, 1)
   }
 
   // -- Op feed ------------------------------------------------------------------
 
-  private emitOp(op: CollabServerOp, origin: string): void {
+  private emitOp(op: CollabServerOp, origin: string, beforeDocument: WorkflowDocument, afterDocument: WorkflowDocument): void {
+    const numericCorrections = op.numericCorrections?.flatMap((correction) => {
+      const { graphId, nodeId, valueKey } = correction.owner
+      const before = beforeDocument.graphs[graphId]?.nodes[nodeId]?.values[valueKey]
+      const after = afterDocument.graphs[graphId]?.nodes[nodeId]?.values[valueKey]
+      return isIntegerWidgetValue(before) && isIntegerWidgetValue(after) && before !== after
+        ? [{ ...correction, before, after }] : []
+    })
     const sessionOp: SessionOp = Object.freeze({
       opId: op.opId,
       actorId: op.actorId,
@@ -1546,6 +1811,7 @@ class SharedDocumentSession implements DocumentSession {
       patch: op.patch,
       timestamp: op.timestamp,
       origin,
+      ...(numericCorrections === undefined ? {} : { numericCorrections }),
     })
     for (const l of [...this.opListeners]) {
       try {
@@ -1590,5 +1856,4 @@ export {
   type CollabSessionDescriptor,
   type FetchOpsOutcome,
   type PostOpOutcome,
-  type PutSnapshotOutcome,
 } from './collab-protocol.js'

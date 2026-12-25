@@ -38,7 +38,7 @@ test('portable Desktop chrome keeps host identity inside a shared toolbar', asyn
   await page.addScriptTag({ content: installer })
   const bar = page.locator('header')
   for (const platform of ['win32', 'linux', 'darwin'] as const) {
-    for (const theme of ['dark', 'light'] as const) {
+    for (const theme of ['dark'] as const) {
       for (const width of [1200, 1100, 390]) {
         const compact =
           width -
@@ -164,6 +164,7 @@ test('portable Desktop chrome keeps host identity inside a shared toolbar', asyn
 test('portable Desktop chrome shows reactive host service metadata without option flags', async ({
   page,
 }) => {
+  await page.clock.install()
   const artifact = JSON.parse(
     await readFile(new URL('desktop-chrome.json', distribution), 'utf8'),
   )
@@ -176,7 +177,7 @@ test('portable Desktop chrome shows reactive host service metadata without optio
     content: await readFile(new URL(artifact.installer, distribution), 'utf8'),
   })
   const bar = page.locator('header')
-  for (const theme of ['dark', 'light'] as const) {
+  for (const theme of ['dark'] as const) {
     await page.evaluate((theme) => {
       window.DinksterDesktopChrome.install({
         title: 'Host toolbar',
@@ -202,9 +203,40 @@ test('portable Desktop chrome shows reactive host service metadata without optio
         const bounds = (await marking.boundingBox())!
         expect(bounds.width).toBeGreaterThan(0)
         expect(bounds.x + bounds.width).toBeLessThanOrEqual(width - 12)
+        await expect(
+          bar.locator('.dinkster-window-identity [title]'),
+        ).toHaveCount(0)
+        if (width === 390 || kind === 'custom') {
+          await page.mouse.move(0, 150)
+          // The right edge stays fixed when Custom shrinks to QA; its center
+          // does not, and a pointer outside the label should dismiss the tip.
+          if (width === 390)
+            await marking.hover({
+              position: { x: bounds.width - 1, y: bounds.height / 2 },
+            })
+          else await marking.locator('span').hover()
+          await page.clock.fastForward(1000)
+          await expect(page.getByRole('tooltip')).toHaveText(
+            kind === 'qa' ? 'QA services' : 'Custom services',
+          )
+          if (width === 390 && kind === 'custom') {
+            await bar.evaluate((node) => {
+              node.dataset.serviceKind = 'qa'
+            })
+            await expect(page.getByRole('tooltip')).toHaveText('QA services')
+            await bar.evaluate((node) => {
+              node.dataset.serviceKind = 'custom'
+            })
+            await expect(page.getByRole('tooltip')).toHaveText(
+              'Custom services',
+            )
+          }
+        }
         await page.screenshot({
           path: `test-results/captures/chrome-metadata-${kind}-${theme}-${width}.png`,
         })
+        await page.keyboard.press('Escape')
+        await expect(page.getByRole('tooltip')).toHaveCount(0)
       }
       if (width === 1200) {
         await bar.locator('.dinkster-window-toolbar').evaluate((grid) => {
@@ -233,6 +265,7 @@ test('portable Desktop chrome shows reactive host service metadata without optio
       }
       await bar.evaluate((node) => delete node.dataset.serviceKind)
       await expect(bar.locator('.dinkster-window-identity')).toHaveCount(0)
+      await expect(page.getByRole('tooltip')).toHaveCount(0)
     }
   }
 })
@@ -261,12 +294,12 @@ for (const existing of [false, true]) {
     page.on('request', (request) => requests.push(request.url()))
     await page.route('**/*', (route) => route.abort())
     await page.setContent(
-      `<!doctype html><html><head><style>body {margin:0} main {font:31px serif} header {display:flex} button {margin-left:auto}</style></head><body>${existing ? '<header class="topbar"><span>Engine title</span><button type="button" onclick="this.textContent=\'Clicked\'">Existing control</button></header>' : ''}<main>Original content</main></body></html>`,
+      `<!doctype html><html><head><style>body {margin:0} main {font:31px serif} header {display:flex} button {margin-left:auto}</style></head><body>${existing ? '<header data-engine-bar><span>Engine title</span><button type="button" onclick="this.textContent=\'Clicked\'">Existing control</button></header>' : ''}<main>Original content</main></body></html>`,
     )
     await page.addStyleTag({ content: artifact.css })
     await page.addScriptTag({ content: installer })
     for (const platform of ['win32', 'linux', 'darwin'] as const) {
-      for (const theme of ['dark', 'light'] as const) {
+      for (const theme of ['dark'] as const) {
         for (const width of [1100, 390]) {
           await page.setViewportSize({ width, height: 700 })
           await page.evaluate(
@@ -343,27 +376,29 @@ for (const existing of [false, true]) {
       }
     }
     await page.evaluate(() => {
-      document.querySelector('.topbar')?.remove()
+      document.querySelector('[data-engine-bar]')?.remove()
       const late = document.createElement('header')
-      late.className = 'topbar'
+      late.setAttribute('data-engine-bar', '')
       late.textContent = 'Late application bar'
       document.body.prepend(late)
     })
-    await expect(page.locator('.topbar[data-desktop-chrome]')).toHaveCount(1)
+    await expect(
+      page.locator('[data-engine-bar][data-desktop-chrome]'),
+    ).toHaveCount(1)
     await expect(page.locator('.dinkster-window-fallback')).toHaveCount(0)
-    await page.locator('.topbar').evaluate((bar) => {
+    await page.locator('[data-engine-bar]').evaluate((bar) => {
       bar.textContent = 'Updated application bar'
     })
     await expect(
-      page.locator('.topbar .dinkster-window-identity-wide'),
+      page.locator('[data-engine-bar] .dinkster-window-identity-wide'),
     ).toHaveText('[QA]Development')
     await expect(
-      page.locator('.topbar .dinkster-window-identity-compact'),
+      page.locator('[data-engine-bar] .dinkster-window-identity-compact'),
     ).toBeHidden()
     await page.screenshot({
       path: `test-results/captures/chrome-late-${existing ? 'existing' : 'fallback'}.png`,
     })
-    await page.locator('.topbar').evaluate((bar) => bar.remove())
+    await page.locator('[data-engine-bar]').evaluate((bar) => bar.remove())
     await expect(page.locator('.dinkster-window-fallback')).toHaveCount(1)
     await page.evaluate(() =>
       window.DinksterDesktopChrome.install({

@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 
 import { render } from 'solid-js/web'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import { Markdown } from '../src/help/Markdown.js'
 import { parseMarkdown } from '../src/help/markdownParser.js'
 
@@ -35,9 +35,11 @@ caption = "A demo"
     expect(host.querySelector('a')?.getAttribute('href')).toBe('https://example.com')
     expect(host.querySelectorAll('a')).toHaveLength(1)
     expect(host.querySelector('img')).toMatchObject({ alt: 'Diagram' })
-    expect(host.querySelector('video')?.controls).toBe(true)
+    expect(host.querySelector('video')?.controls).toBe(false)
     expect(host.querySelector('video')?.autoplay).toBe(false)
     expect(host.querySelector('video')?.getAttribute('src')).toBe('/asset/video')
+    expect(host.querySelector('video')?.getAttribute('poster')).toBe('/asset/poster')
+    expect(host.querySelector('[aria-label="Play video"]')).not.toBeNull()
     expect(host.querySelector('figcaption')?.textContent).toBe('A demo')
   })
 
@@ -79,20 +81,12 @@ caption = "Valid video"
     expect(host.textContent).toContain('Valid video')
   })
 
-  it('renders a template action only when the host supplies one', () => {
+  it('renders example blocks as ordinary code', () => {
     const host = document.createElement('div')
     document.body.append(host)
     const blocks = parseMarkdown('```dinkster-example\ntemplate = "map-and-gather"\ncaption = "Try the workflow"\n```')
     dispose = render(() => <Markdown blocks={blocks} />, host)
     expect(host.querySelector('button')).toBeNull()
     expect(host.textContent).toContain('template = "map-and-gather"')
-
-    dispose()
-    const open = vi.fn()
-    dispose = render(() => <Markdown blocks={blocks} templateAction={{ label: 'Open template', open }} />, host)
-    const button = host.querySelector('button')!
-    expect(host.textContent).toContain('Try the workflow')
-    button.click()
-    expect(open).toHaveBeenCalledWith('map-and-gather')
   })
 })

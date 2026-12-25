@@ -1,22 +1,29 @@
-import { createSignal, onCleanup, Show } from 'solid-js'
+import { createSignal, For, onCleanup, Show } from 'solid-js'
+import { copyText, ProductCommandBlock, ProductNotice, ProductScrollbar } from '@dinkster/ui'
+import Check from 'lucide-solid/icons/check'
+import Eye from 'lucide-solid/icons/eye'
+import RotateCw from 'lucide-solid/icons/rotate-cw'
+import X from 'lucide-solid/icons/x'
 import { PackInstallError, type PackInstallPlan, type PackPreparationProgress } from '@dinkster/client'
 import type { AppState } from './app-state.js'
 import type { CatalogNode } from './node-catalog.js'
-import { ModalSurface } from './ModalSurface.js'
+import { ProductModalSurface as ModalSurface } from '@dinkster/ui'
 import { ProductButton } from './ProductControls.js'
+import { ProductActionFooter } from './ProductForm.js'
 import { PackPreparationStatus } from './PackPreparationStatus.js'
 import { SchemaPreview } from './SchemaPreview.js'
 import { useAppMessage } from './locale.js'
 import { isNativeProjectBackend } from './desktop-bridge.js'
+import { AppFailureError, failureMessage, ProjectNeedsCheckError } from './request-failure.js'
 import { activeProjectId } from './projects.js'
 
 export function NodeInstallPrompt(props: { readonly app: AppState; readonly request: CatalogNode & { readonly backendId: string } }) {
   const message = useAppMessage()
   const [plan, setPlan] = createSignal<PackInstallPlan>()
-  const [commandsCopied, setCommandsCopied] = createSignal(false)
   const [busy, setBusy] = createSignal(false)
   const [progress, setProgress] = createSignal<PackPreparationProgress>()
   const [preparing, setPreparing] = createSignal(false)
+  const [checkFailed, setCheckFailed] = createSignal(false)
   const [status, setStatus] = createSignal(props.app.nodeInstallUncertain.has(props.request.backendId) ? message('search.installUnknown') : '')
   const [applied, setApplied] = createSignal(false)
   const [uncertain, updateUncertain] = createSignal(props.app.nodeInstallUncertain.has(props.request.backendId))
@@ -39,32 +46,33 @@ export function NodeInstallPrompt(props: { readonly app: AppState; readonly requ
     const tab = props.app.activeTab()
     const current = tab === undefined ? undefined : props.app.backendForTab(tab)
     if (current?.id !== props.request.backendId || props.app.nodeInstallRequest.get() !== props.request) {
-      throw new Error(message('search.installBackendChanged'))
+      throw new AppFailureError({ key: 'search.installBackendChanged', retryable: false })
     }
     return current
   }
   const failure = (error: unknown) => {
-    if (!disposed) setStatus(error instanceof PackInstallError && error.status === 404
-      ? message('search.installUnavailable') : error instanceof Error ? error.message : String(error))
+    if (disposed) return
+    if (error instanceof ProjectNeedsCheckError) { setCheckFailed(true); return }
+    setStatus(error instanceof PackInstallError && error.status === 404
+      ? message('search.installUnavailable') : failureMessage(error))
   }
   const review = async () => {
     if (busy() || applied() || uncertain()) return
     controller = new AbortController()
     clearTimeout(expiryTimer)
-    setCommandsCopied(false)
-    setBusy(true); setPlan(undefined); setStatus(''); setProgress(undefined); setPreparing(true)
+    setBusy(true); setPlan(undefined); setStatus(''); setCheckFailed(false); setProgress(undefined); setPreparing(true)
     try {
       const target = backend()
       if (isNativeProjectBackend(target.baseUrl, activeProjectId())) {
-        await props.app.checkProjectNeeds(target, [{ pack: props.request.pack.name, version: props.request.pack.version }],
+        await props.app.projectNeeds.checkProjectNeeds(target, [{ pack: props.request.pack.name, version: props.request.pack.version }],
           () => !disposed && props.app.nodeInstallRequest.get() === props.request)
         backend()
-        const needs = props.app.projectNeedsReview.get()
-        if (needs?.backend !== target || !needs.current()) throw new Error(message('projectNeeds.changed'))
+        const needs = props.app.projectNeeds.projectNeedsReview.get()
+        if (needs?.backend !== target || !needs.current()) throw new AppFailureError({ key: 'projectNeeds.changed', retryable: false })
         if (!disposed) close()
         return
       }
-      const result = await target.connection.planPackInstall([{ pack: props.request.pack.name, version: props.request.pack.version }], controller.signal,
+      const result = await target.connection.api.packs.planInstall([{ pack: props.request.pack.name, version: props.request.pack.version }], controller.signal,
         (value) => { backend(); if (!disposed) setProgress(value) })
       backend()
       if (!disposed) {
@@ -88,7 +96,7 @@ export function NodeInstallPrompt(props: { readonly app: AppState; readonly requ
     try {
       const target = backend()
       setUncertain(true)
-      await target.connection.applyPackInstall(confirmed.confirmation, controller.signal)
+      await target.connection.api.packs.apply(confirmed.confirmation, controller.signal)
       if (disposed) return
       setUncertain(false)
       setApplied(true)
@@ -108,25 +116,27 @@ export function NodeInstallPrompt(props: { readonly app: AppState; readonly requ
     }
     finally { if (!disposed) setBusy(false) }
   }
-  const copyCommands = async (reviewed: PackInstallPlan) => {
-    if (reviewed.commands === undefined || plan() !== reviewed) return
-    if (Date.now() >= expiresAt) { expire(); return }
-    setCommandsCopied(false); setStatus('')
+  const copyCommand = async (reviewed: PackInstallPlan, command: string) => {
+    if (plan() !== reviewed) throw new AppFailureError({ key: 'search.installExpired', retryable: false })
+    if (Date.now() >= expiresAt) { expire(); throw new AppFailureError({ key: 'search.installExpired', retryable: false }) }
+    setStatus('')
     try {
       backend()
-      let copied = true
-      try { await navigator.clipboard.writeText(reviewed.commands.join('\n')) }
-      catch { copied = false }
-      backend()
-      if (!disposed && plan() === reviewed) {
-        if (copied) setCommandsCopied(true)
-        else setStatus(message('search.installCopyFailed'))
-      }
     } catch (error) {
       if (!disposed && plan() === reviewed) {
         setPlan(undefined); clearTimeout(expiryTimer)
         failure(error)
       }
+      throw error
+    }
+    await copyText(command)
+    try { backend() }
+    catch (error) {
+      if (!disposed && plan() === reviewed) {
+        setPlan(undefined); clearTimeout(expiryTimer)
+        failure(error)
+      }
+      throw error
     }
   }
   const refresh = async () => {
@@ -148,6 +158,7 @@ export function NodeInstallPrompt(props: { readonly app: AppState; readonly requ
   }
   return <ModalSurface title={message('search.installTitle')} modalId="node-install" onRequestClose={close}>
     <div class="search-result-preview">
+      <Show when={checkFailed()}><ProductNotice>{message('projectNeeds.checkFailed')}</ProductNotice></Show>
       <h2>{props.request.schema.displayName}</h2>
       <p>{props.request.pack.displayName} - {props.request.pack.version} - {message(uncertain() ? 'search.installUnknownTitle' : applied() ? 'search.installed' : 'search.notInstalled')}</p>
       <SchemaPreview schema={props.request.schema} widgets={props.app.widgetRegistryForTab(props.app.activeTab())} />
@@ -157,18 +168,22 @@ export function NodeInstallPrompt(props: { readonly app: AppState; readonly requ
       <Show when={plan()} keyed>{(value) => <>
         <pre class="node-install-review">{value.review}</pre>
         <Show when={value.commands} fallback={
-          <ProductButton variant="primary" disabled={busy()} onClick={() => { void install() }}>{message('search.installConfirm')}</ProductButton>
+          <ProductButton icon={Check} variant="primary" disabled={busy()} onClick={() => { void install() }}>{message('search.installConfirm')}</ProductButton>
         }>{(commands) => <>
           <p>{message('search.installTerminalHint')}</p>
-          <pre class="node-install-review" data-testid="node-install-commands">{commands().join('\n')}</pre>
-          <ProductButton disabled={busy()} onClick={() => { void copyCommands(value) }}>{message(commandsCopied() ? 'search.installCopied' : 'search.installCopyCommands')}</ProductButton>
+          <div class="dinkster-command-list" data-testid="node-install-commands"><For each={commands()}>{(command) =>
+            <ProductCommandBlock value={command} disabled={busy()} copy={(text) => copyCommand(value, text)} />
+          }</For></div>
         </>}</Show>
       </>}</Show>
-      <Show when={!applied() && !uncertain() && !preparing()}><ProductButton disabled={busy()} onClick={() => { void review() }}>{message('search.installReview')}</ProductButton></Show>
-      <Show when={(uncertain() || plan()?.commands !== undefined) && !busy()}><ProductButton onClick={() => { void refresh() }}>{message('search.installRefresh')}</ProductButton></Show>
       <p role="status">{preparing() ? <PackPreparationStatus progress={progress()} /> : busy() ? message('search.installWorking') : status()}</p>
       <Show when={busy() && uncertain()}><p>{message('search.installCancelWarning')}</p></Show>
-      <ProductButton onClick={close}>{message(busy() ? 'search.installCancelWaiting' : 'search.close')}</ProductButton>
+      <ProductActionFooter>
+        <Show when={!applied() && !uncertain() && !preparing()}><ProductButton icon={Eye} disabled={busy()} onClick={() => { void review() }}>{message('search.installReview')}</ProductButton></Show>
+        <Show when={(uncertain() || plan()?.commands !== undefined) && !busy()}><ProductButton icon={RotateCw} onClick={() => { void refresh() }}>{message('search.installRefresh')}</ProductButton></Show>
+        <ProductButton icon={X} labels={[message('search.installCancelWaiting'), message('search.close')]} onClick={close}>{message(busy() ? 'search.installCancelWaiting' : 'search.close')}</ProductButton>
+      </ProductActionFooter>
     </div>
+    <ProductScrollbar />
   </ModalSurface>
 }

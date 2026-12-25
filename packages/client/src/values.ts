@@ -23,7 +23,11 @@
 
 import { parseAssetTypeId } from '@dinkster/core'
 import type { FetchLike } from './connection-contract.js'
+import { fetchRequest, RequestFailure, requestFetch, requestFailureReason } from './request-failure.js'
+import { ExecutionRoutes, type ExecutionValueQuery } from './routes/execution.js'
 import { parseResultAssetOffer, type ResultAssetOffer } from './result-asset-offer.js'
+import { routeFailure, routeLabel } from './http-endpoint.js'
+import { resolveVideoSource } from './media-resolver.js'
 
 // ---------------------------------------------------------------------------
 // Wire shapes (decoded, normalized)
@@ -51,6 +55,8 @@ export interface RenditionOptions {
   readonly rendererVersion?: string
   /** A zero-based frame index, or a timestamp such as "1.25s". */
   readonly frame?: number | `${number}s`
+  /** Relative decoded pictures, clamped after resolving the explicit frame base. */
+  readonly offset?: number
   readonly thumbs?: number
   readonly waveform?: { readonly width: number; readonly height: number }
   readonly window?: { readonly start: number; readonly duration: number }
@@ -100,7 +106,7 @@ export interface ValueRefusal {
 }
 
 export type ValuePeekResult =
-  | { readonly available: true; readonly descriptor: ValueDescriptor; readonly renditions: readonly RenditionInfo[]; readonly resultOffer?: ResultAssetOffer }
+  | { readonly available: true; readonly descriptor: ValueDescriptor; readonly renditions: readonly RenditionInfo[]; readonly resultOffer?: ResultAssetOffer; readonly playback?: 'original-or-preview-v1' }
   | ValueRefusal
 
 export type RenditionResult =
@@ -121,6 +127,8 @@ export type RenditionResult =
       readonly previewColorSpace?: string
       /** For example, 'sampled-peak'; not a claim of exhaustive peaks. */
       readonly waveform?: string
+      readonly frameIndex?: number
+      readonly frameTime?: number
     }
   | ValueRefusal
 
@@ -216,7 +224,7 @@ function refusalOf(status: number, body: unknown): ValueRefusal {
     ? b['message']
     : typeof b?.['error'] === 'string'
       ? b['error']
-      : `HTTP ${status}`
+      : requestFailureReason(routeFailure('execution', 'value', status)) ?? 'The value could not be loaded.'
   const renditions = b?.['renditions'] !== undefined ? renditionsOf(b['renditions']) : undefined
   const rawKinds = b?.['renditions']
   const renditionKinds = Array.isArray(rawKinds) && rawKinds.every((kind) => typeof kind === 'string')
@@ -248,7 +256,9 @@ const isAbort = (error: unknown, signal?: AbortSignal): boolean =>
 const transportRefusal = (error: unknown, signal?: AbortSignal): ValueRefusal =>
   isAbort(error, signal)
     ? aborted()
-    : localRefusal('http-error', error instanceof Error ? error.message : String(error))
+    : error instanceof RequestFailure && error.status !== undefined
+      ? refusalOf(error.status, error.body)
+      : localRefusal('http-error', requestFailureReason(error) ?? 'The engine did not answer.')
 
 async function responseJson(
   response: Response,
@@ -293,10 +303,9 @@ const CAS_DIGEST = /^blake3:[0-9a-f]{64}$/
  * Image-bearing asset references in a native output descriptor. Job-result
  * outputs and /api/values descriptors share the shape; hydrated job outputs
  * are stored as raw JSON, so this walks tolerantly. An asset value whose
- * meta carries a well-formed CAS digest and an image/* mediaType renders by
- * fetching the bytes at GET /api/assets/{digest} - the canonical CAS read
- * for content-addressed outputs. (Renditions cover values that need a
- * server-side encode, e.g. comfy.IMAGE tensors; asset bytes need none.)
+ * meta carries a well-formed CAS digest and an image/* mediaType identifies
+ * a picture. Resolve it through the execution owner's asset view. Tensor
+ * values instead need a rendition advertised by the values client.
  * Descends into list elements iteratively with a visited guard, so cyclic
  * or absurdly deep in-memory descriptors cannot hang or overflow;
  * duplicates by digest collapse to the first occurrence.
@@ -348,6 +357,7 @@ const RENDITION_CACHE_BYTES = 64 * 1024 * 1024
 interface NormalizedRenditionOptions {
   readonly batch?: string
   readonly frame?: string
+  readonly offset?: string
   readonly thumbs?: string
   readonly waveform?: string
   readonly window?: string
@@ -364,11 +374,17 @@ interface PeekIdentity {
 }
 
 export class DinksterValuesClient {
-  private readonly baseUrl: string
   private readonly clientId: string
-  private readonly fetchFn: FetchLike
+  private readonly execution: ExecutionRoutes
+  private readonly lifetime: AbortSignal | undefined
+  private readonly sharedTransport: boolean
   /** Normalized selectors plus ETag (or advertised/legacy fallback) -> bytes. */
   private readonly renditionCache = new Map<string, CachedRendition>()
+  private readonly pendingRenditions = new Map<string, {
+    readonly controller: AbortController
+    readonly result: Promise<RenditionResult>
+    readers: number
+  }>()
   /** Query URL and announced identity -> cache key for no-network repeats. */
   private readonly urlCacheKey = new Map<string, string>()
   private readonly peekIdentity = new Map<string, PeekIdentity>()
@@ -379,21 +395,22 @@ export class DinksterValuesClient {
   private peekSequence = 0
   private peekEpoch = 0
 
-  constructor(opts: { baseUrl: string; clientId: string; fetchFn?: FetchLike }) {
-    this.baseUrl = opts.baseUrl
+  constructor(opts: { baseUrl: string; clientId: string; fetchFn?: FetchLike; lifetime?: AbortSignal; sharedTransport?: boolean }) {
     this.clientId = opts.clientId
-    this.fetchFn = opts.fetchFn ?? ((url, init) => fetch(url, init))
+    this.execution = new ExecutionRoutes({ baseUrl: opts.baseUrl,
+      fetchFn: opts.fetchFn === undefined ? fetchRequest : requestFetch(opts.fetchFn) })
+    this.lifetime = opts.lifetime
+    this.sharedTransport = opts.sharedTransport ?? opts.fetchFn === undefined
   }
 
-  private url(query: ValueQuery, rendition?: string, options?: NormalizedRenditionOptions): string {
-    const params = new URLSearchParams({
+  private query(query: ValueQuery, rendition?: string, options?: NormalizedRenditionOptions): ExecutionValueQuery {
+    return {
       clientId: this.clientId,
       jobId: query.jobId,
       nodeId: query.nodeId,
       outputId: query.outputId,
-    })
-    DinksterValuesClient.selectorParams(query, rendition, options).forEach((value, key) => params.set(key, value))
-    return `${this.baseUrl}/api/values?${params.toString()}`
+      ...Object.fromEntries(DinksterValuesClient.selectorParams(query, rendition, options)),
+    }
   }
 
   private static renditionOptions(options: RenditionOptions): NormalizedRenditionOptions | ValueRefusal {
@@ -417,6 +434,14 @@ export class DinksterValuesClient {
         return localRefusal('invalid-rendition', 'frame timestamp must be a finite nonnegative number followed by s')
       }
       frame = `${seconds}s`
+    }
+
+    let offset: string | undefined
+    if (options.offset !== undefined) {
+      if (frame === undefined || !Number.isInteger(options.offset) || options.offset < -(2 ** 31) || options.offset >= 2 ** 31) {
+        return localRefusal('invalid-rendition', 'offset requires a frame and a signed 32-bit integer')
+      }
+      if (options.offset !== 0) offset = String(options.offset)
     }
 
     let thumbs: string | undefined
@@ -448,6 +473,7 @@ export class DinksterValuesClient {
     return {
       ...(batch !== undefined ? { batch } : {}),
       ...(frame !== undefined ? { frame } : {}),
+      ...(offset !== undefined ? { offset } : {}),
       ...(thumbs !== undefined ? { thumbs } : {}),
       ...(waveform !== undefined ? { waveform } : {}),
       ...(window !== undefined ? { window } : {}),
@@ -465,6 +491,7 @@ export class DinksterValuesClient {
     if (rendition !== undefined) params.set('rendition', rendition)
     if (options.batch !== undefined) params.set('batch', options.batch)
     if (options.frame !== undefined) params.set('frame', options.frame)
+    if (options.offset !== undefined) params.set('offset', options.offset)
     if (options.thumbs !== undefined) params.set('thumbs', options.thumbs)
     if (options.waveform !== undefined) params.set('waveform', options.waveform)
     if (options.window !== undefined) params.set('window', options.window)
@@ -485,15 +512,18 @@ export class DinksterValuesClient {
 
   /** Descriptor + declared renditions for one output (or element) of a completed job. */
   async peek(query: ValueQuery, options: ValuePeekOptions = {}): Promise<ValuePeekResult> {
+    if (this.lifetime !== undefined) options = { ...options,
+      signal: options.signal === undefined ? this.lifetime : AbortSignal.any([this.lifetime, options.signal]) }
     if (options.signal?.aborted === true) return aborted()
     const bad = DinksterValuesClient.badElement(query)
     if (bad) return bad
-    const queryUrl = this.url(query)
+    const params = this.query(query)
+    const queryUrl = this.execution.valueUrl(params)
     const sequence = ++this.peekSequence
     const peekEpoch = this.peekEpoch
     let res: Response
     try {
-      res = await this.fetchFn(queryUrl, { cache: 'no-store', ...(options.signal === undefined ? {} : { signal: options.signal }) })
+      res = await this.execution.value(params, { cache: 'no-store', ...(options.signal === undefined ? {} : { signal: options.signal }) })
     } catch (error) {
       return transportRefusal(error, options.signal)
     }
@@ -504,7 +534,7 @@ export class DinksterValuesClient {
     const b = rec(body)
     const descriptor = descriptorOf(b?.['descriptor'])
     if (b?.['available'] !== true || descriptor === undefined) {
-      return { available: false, reason: 'malformed-response', status: res.status, error: 'unrecognized /api/values success payload' }
+      return { available: false, reason: 'malformed-response', status: res.status, error: `unrecognized ${routeLabel('execution', 'value')} success payload` }
     }
     const resultOffer = parseResultAssetOffer(b['resultOffer'])
     if (Object.hasOwn(b, 'resultOffer') && (resultOffer === undefined ||
@@ -513,6 +543,7 @@ export class DinksterValuesClient {
     }
     const renditions = renditionsOf(b['renditions'])
     const result: ValuePeekResult = { available: true, descriptor, renditions,
+      ...(b['playback'] === 'original-or-preview-v1' ? { playback: 'original-or-preview-v1' as const } : {}),
       ...(resultOffer === undefined ? {} : { resultOffer }) }
     if (signalAborted(options.signal)) return aborted()
     const cacheKeys = new Map<string, string>()
@@ -551,9 +582,58 @@ export class DinksterValuesClient {
 
   /** Keep value reads bound to their descriptor and query identity. */
   async read<T>(query: ValueQuery, descriptor: ValueDescriptor, consume: () => Promise<T>): Promise<T> {
+    this.lifetime?.throwIfAborted()
     const reader = this.descriptorReaders.get(descriptor)
-    if (reader?.queryUrl !== this.url(query)) throw new Error('Read requires its value descriptor')
-    return consume()
+    if (reader?.queryUrl !== this.execution.valueUrl(this.query(query))) throw new Error('Read requires its value descriptor')
+    const value = await consume()
+    this.lifetime?.throwIfAborted()
+    return value
+  }
+
+  /** Result-scoped streaming never buffers an original or borrows an asset grant. */
+  async playback(query: ValueQuery, descriptor: ValueDescriptor, options: ValuePeekOptions & { readonly boundedOnly?: boolean } = {}): Promise<Awaited<ReturnType<typeof resolveVideoSource>> | undefined> {
+    const signal = AbortSignal.any([...(this.lifetime ? [this.lifetime] : []), ...(options.signal ? [options.signal] : [])])
+    const queryUrl = this.execution.valueUrl(this.query(query))
+    const reader = this.descriptorReaders.get(descriptor)
+    const current = () => {
+      signal.throwIfAborted()
+      if (reader?.queryUrl !== queryUrl || this.peekIdentity.get(queryUrl)?.identity !== reader.identity.identity) {
+        throw new Error('Obsolete result playback')
+      }
+    }
+    const params = { ...this.query(query, 'preview/pts-v1'),
+      ...(options.boundedOnly ? {} : { playback: 'original-or-preview-v1' }), fingerprint: descriptor.fingerprint }
+    const url = this.execution.valueUrl(params)
+    const transport: FetchLike = async (input, init) => {
+      current()
+      if (String(input) !== url) throw new Error('Playback request changed its result URL')
+      const headers: Record<string, string> = {}
+      new Headers(init?.headers).forEach((value, key) => { headers[key] = value })
+      const response = await this.execution.value(params, {
+        cache: 'no-store', signal: init?.signal ? AbortSignal.any([signal, init.signal]) : signal,
+        headers,
+      })
+      try {
+        current()
+        if (response.ok && (response.headers.get('X-Dinkster-Fingerprint') !== descriptor.fingerprint ||
+            response.headers.get('X-Dinkster-Type-Id') !== descriptor.typeId ||
+            !response.headers.get('Content-Type')?.startsWith('video/') ||
+            !['original', 'preview'].includes(response.headers.get('X-Dinkster-Rendition') ?? ''))) {
+          throw new Error('Playback response does not identify the requested VIDEO')
+        }
+        return response
+      } catch (error) { await response.body?.cancel(); throw error }
+    }
+    try {
+      current()
+      const native = this.sharedTransport && typeof location !== 'undefined' && new URL(url, location.href).origin === location.origin
+      const source = await resolveVideoSource(url, 'video/mp4', { signal, fetchFn: transport, native, streamOnly: !options.boundedOnly })
+      signal.addEventListener('abort', source.dispose, { once: true })
+      return { ...source, nativeSeek: true, dispose() { signal.removeEventListener('abort', source.dispose); source.dispose() } }
+    } catch {
+      signal.throwIfAborted()
+      return undefined
+    }
   }
 
   /**
@@ -561,6 +641,8 @@ export class DinksterValuesClient {
    * Completed reads are cached by normalized selectors and server identity.
    */
   async rendition(query: ValueQuery, kind: string, options: RenditionOptions = {}): Promise<RenditionResult> {
+    if (this.lifetime !== undefined) options = { ...options,
+      signal: options.signal === undefined ? this.lifetime : AbortSignal.any([this.lifetime, options.signal]) }
     if (options.signal?.aborted === true) return aborted()
     return this.readRendition(query, kind, options)
   }
@@ -570,7 +652,7 @@ export class DinksterValuesClient {
     if (bad) return bad
     const normalized = DinksterValuesClient.renditionOptions(options)
     if ('available' in normalized) return normalized
-    const queryUrl = this.url(query)
+    const queryUrl = this.execution.valueUrl(this.query(query))
     const captured = options.descriptor === undefined ? undefined : this.descriptorReaders.get(options.descriptor)
     const announcement = captured?.queryUrl === queryUrl ? captured.identity : this.peekIdentity.get(queryUrl)
     const announcedIdentity = announcement?.identity
@@ -579,7 +661,8 @@ export class DinksterValuesClient {
       : announcement?.cacheKeys.get(kind)
     const selector = advertisedCacheKey ?? kind
     const peekEpoch = this.peekEpoch
-    const url = this.url(query, selector, normalized)
+    const params = this.query(query, selector, normalized)
+    const url = this.execution.valueUrl(params)
     const requestKey = JSON.stringify([url, announcedIdentity, options.rendererVersion, peekEpoch])
     const cachedKey = this.urlCacheKey.get(requestKey)
     if (cachedKey !== undefined) {
@@ -590,23 +673,59 @@ export class DinksterValuesClient {
         return { available: true, ...hit }
       }
     }
+    const load = (signal: AbortSignal | undefined) => this.fetchRendition(params, kind, signal, {
+      queryUrl, requestKey, advertisedCacheKey, announcedIdentity, peekEpoch,
+    })
+    // Only a declared identity allows the node and run row to share an in-flight read.
+    const { signal } = normalized
+    if (!announcement) return load(signal)
+    let pending = this.pendingRenditions.get(requestKey)
+    if (!pending) {
+      const controller = new AbortController()
+      pending = { controller, readers: 0, result: load(controller.signal) }
+      this.pendingRenditions.set(requestKey, pending)
+    }
+    const read = pending
+    read.readers++
+    return new Promise<RenditionResult>((resolve, reject) => {
+      let released = false
+      const release = () => {
+        if (released) return
+        released = true
+        signal?.removeEventListener('abort', cancel)
+        if (--read.readers === 0) {
+          this.pendingRenditions.delete(requestKey)
+          if (signal?.aborted) read.controller.abort()
+        }
+      }
+      const cancel = () => { release(); resolve(aborted()) }
+      signal?.addEventListener('abort', cancel, { once: true })
+      if (signal?.aborted) cancel()
+      read.result.then(value => { release(); resolve(value) }, error => { release(); reject(error) })
+    })
+  }
+
+  private async fetchRendition(params: ExecutionValueQuery, kind: string, signal: AbortSignal | undefined, identityOfRead: {
+    queryUrl: string; requestKey: string; advertisedCacheKey: string | undefined; announcedIdentity: string | undefined; peekEpoch: number
+  }): Promise<RenditionResult> {
+    const { queryUrl, requestKey, advertisedCacheKey, announcedIdentity, peekEpoch } = identityOfRead
     let res: Response
     try {
-      res = await this.fetchFn(url, normalized.signal === undefined ? undefined : { signal: normalized.signal })
+      res = await this.execution.value(params, signal === undefined ? {} : { signal })
     } catch (error) {
-      return transportRefusal(error, normalized.signal)
+      return transportRefusal(error, signal)
     }
     if (!res.ok) {
-      const decoded = await responseJson(res, normalized.signal)
+      const decoded = await responseJson(res, signal)
       return decoded.ok ? refusalOf(res.status, decoded.body) : decoded.refusal
     }
     let bytes: ArrayBuffer
     try {
-      if (signalAborted(normalized.signal)) return aborted()
+      if (signalAborted(signal)) return aborted()
       bytes = await res.arrayBuffer()
-      if (signalAborted(normalized.signal)) return aborted()
+      if (signalAborted(signal)) return aborted()
     } catch (error) {
-      return transportRefusal(error, normalized.signal)
+      return transportRefusal(error, signal)
     }
     const mime = res.headers.get('Content-Type') ?? 'application/octet-stream'
     const typeId = res.headers.get('X-Dinkster-Type-Id') ?? undefined
@@ -618,6 +737,11 @@ export class DinksterValuesClient {
     const sourceTransfer = res.headers.get('X-Dinkster-Source-Transfer') ?? undefined
     const previewColorSpace = res.headers.get('X-Dinkster-Preview-Color-Space') ?? undefined
     const waveform = res.headers.get('X-Dinkster-Waveform') ?? undefined
+    const frameIndex = res.headers.get('X-Dinkster-Frame-Index')
+    const frameTime = res.headers.get('X-Dinkster-Frame-Time')
+    const framePosition = frameTime !== null && frameTime.trim() !== '' && Number.isFinite(Number(frameTime)) && Number(frameTime) >= 0 &&
+      (frameIndex === null || frameIndex.trim() !== '' && Number.isSafeInteger(Number(frameIndex)) && Number(frameIndex) >= 0)
+      ? { ...(frameIndex === null ? {} : { frameIndex: Number(frameIndex) }), frameTime: Number(frameTime) } : {}
     const result: CachedRendition = {
       bytes,
       mime,
@@ -630,6 +754,7 @@ export class DinksterValuesClient {
       ...(sourceTransfer !== undefined ? { sourceTransfer } : {}),
       ...(previewColorSpace !== undefined ? { previewColorSpace } : {}),
       ...(waveform !== undefined ? { waveform } : {}),
+      ...framePosition,
     }
     const identity = etag ?? advertisedCacheKey ??
       (fingerprint === '' ? undefined : JSON.stringify([fingerprint, servedKind]))

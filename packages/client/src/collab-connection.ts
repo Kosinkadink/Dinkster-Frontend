@@ -12,34 +12,35 @@
  * Wire facts this file encodes (backend routes.py is the source of truth):
  * - Mutations are HTTP-only: POST /api/sessions/{id}/ops with the pinned
  *   envelope. 409 {"error":"stale-base","revision"} = rebase and resubmit;
- *   409 {"error":"snapshot-required",...} = checkpoint first; 406
+ *   409 {"error":"patch-conflict"} = this client diverged, resync; 406
  *   {"error":"protocol-version-unsupported","supported":[...]} = loud stop.
  * - GET .../ops?after=N answers 410 {"error":"resync-required",
  *   "snapshotRevision"} when N predates the retained log.
- * - PUT .../snapshot answers 409 {"error":"snapshot-invalid"} when the
- *   revision does not advance the checkpoint or is ahead of the session.
+ * - The server folds its operation log into its own snapshot; clients
+ *   only read it (GET .../snapshot).
  * - The WS at .../events is delivery + ephemeral presence, never an op
  *   ingestion path. Frames: {"type":"session"} descriptor-first (the
  *   gap-free replay baseline), then {"type":"op"} replay/live frames,
- *   {"type":"presence"} relays from OTHER subscribers, and
+ *   {"type":"presence"} cursor relays from OTHER subscribers and a
+ *   server-owned session name roster including self, and
  *   {"type":"session_closed"} on DELETE. Anything else is noise.
  * - A server-side slow-subscriber drop closes the socket; reconnect +
  *   catch-up is lossless (duplicates possible, gaps impossible - the
  *   session dedups by revision).
- * - A DELETED session refuses the WS upgrade before it becomes a socket
- *   (404), which a reconnect-forever policy cannot distinguish from a
- *   restarting server - and while the backend guarantees session_closed
- *   is queued ahead of the server-initiated close for every registered
- *   subscriber, that is an in-process ordering guarantee only: transport failure can still
- *   lose any WS frame. So while the WS is down, the adapter probes
- *   GET /api/sessions/{id}: a definite 404 resolves to a session-closed
- *   event; transient probe failures (server down) keep polling, symmetric
- *   with the socket's retry-forever backoff.
+ * - A refused upgrade (401, 403, or 404 for a DELETED session) never
+ *   becomes a socket, and a browser hides its status, so a reconnect-forever
+ *   policy cannot tell it from a restarting server; session_closed frames
+ *   can also be lost with the transport. So every upgrade is preceded by a
+ *   plain GET of the events route (`probedUpgrade`, shared with the
+ *   execution stream): 400 means the upgrade would be accepted, 401/403
+ *   become the connection's denial, 404 a session-closed event, and
+ *   transport failures (server down) keep the socket's retry-forever backoff.
  */
 
 import type {
   CollabClientOp,
   CollabDenial,
+  CollabDocumentKind,
   CollabConnection,
   CollabConnectionEvent,
   CollabServerOp,
@@ -47,12 +48,15 @@ import type {
   FetchOpsOutcome,
   Json,
   PostOpOutcome,
-  PutSnapshotOutcome,
   WorkflowDocument,
 } from '@dinkster/core'
 import type { FetchLike } from './connection-contract.js'
 import { credentialFetch, type CollabCredentials } from './credentials.js'
+import { IdentityRoutes } from './routes/identity.js'
+import { CollabRoutes, type CollabCall } from './routes/collab.js'
+import { fetchRequest, RequestFailure, requestFetch, requestFailure, requestFailureReason } from './request-failure.js'
 import {
+  probedUpgrade,
   ReconnectingSocket,
   type CancelFn,
   type ScheduleFn,
@@ -63,24 +67,11 @@ import {
 // Session management (HTTP-only helpers; no WS involved)
 // ---------------------------------------------------------------------------
 
-const defaultFetch: FetchLike = (url, init) => fetch(url, init)
+const defaultFetch: FetchLike = fetchRequest
 
-async function jsonOrThrow(res: Response, what: string): Promise<unknown> {
-  if (!res.ok) throw new Error(`${what}: HTTP ${res.status} ${await errorText(res)}`)
+async function jsonOrThrow(res: Response): Promise<unknown> {
+  if (!res.ok) throw await requestFailure(res)
   return (await res.json()) as unknown
-}
-
-/** Best-effort {"error": ...} body extraction for thrown messages. */
-async function errorText(res: Response): Promise<string> {
-  try {
-    const body = (await res.json()) as { error?: unknown; message?: unknown }
-    if (typeof body?.error === 'string') {
-      return typeof body.message === 'string' ? `${body.error}: ${body.message}` : body.error
-    }
-  } catch {
-    // Non-JSON error body; the status alone is the message.
-  }
-  return ''
 }
 
 export interface CollabSessionRequestOptions {
@@ -94,9 +85,9 @@ async function requiresUserSession(response: Response): Promise<boolean> {
   return body?.error === 'user-session-required'
 }
 
-async function authorizationBody(response: Response): Promise<{ error?: unknown; delegationId?: unknown } | null> {
+async function authorizationBody(response: Response): Promise<{ error?: unknown; message?: unknown; delegationId?: unknown } | null> {
   if (response.status !== 401 && response.status !== 403) return null
-  return await response.clone().json().catch(() => null) as { error?: unknown; delegationId?: unknown } | null
+  return await response.clone().json().catch(() => null) as { error?: unknown; message?: unknown; delegationId?: unknown } | null
 }
 
 function userSessionDiagnostic(context: Pick<CollabDenial, 'sessionId' | 'actorId' | 'operation'>): CollabDenial {
@@ -109,14 +100,16 @@ function userSessionDiagnostic(context: Pick<CollabDenial, 'sessionId' | 'actorI
 
 function authorizationDiagnostic(
   status: number,
-  body: { error?: unknown; delegationId?: unknown } | null,
+  body: { error?: unknown; message?: unknown; delegationId?: unknown } | null,
   context: Pick<CollabDenial, 'sessionId' | 'actorId' | 'operation'>,
 ): CollabDenial {
   const code = typeof body?.error === 'string' ? body.error : 'forbidden'
   const delegationId = typeof body?.delegationId === 'string' ? body.delegationId : undefined
   return {
     version: 1, type: 'collab.denial', code, status,
-    message: delegationId === undefined ? `HTTP ${status}: ${code}` : `Delegation ${delegationId}: ${code}`,
+    message: typeof body?.message === 'string' ? body.message : delegationId === undefined
+      ? requestFailureReason(new RequestFailure('', '', status)) ?? 'The request could not be completed.'
+      : `Delegation ${delegationId}: ${code}`,
     ...context,
     ...(delegationId !== undefined && { delegationId }),
   }
@@ -126,22 +119,31 @@ function notifyDiagnostic(callback: CollabSessionRequestOptions['onDiagnostic'],
   try { callback?.(diagnostic) } catch { /* Observers cannot affect transport control flow. */ }
 }
 
+/** Statuses session management decodes; other failures throw RequestFailure. */
+const MANAGEMENT_STATUSES = [401, 403, 404] as const
+
 async function managementRequest(
-  url: string, fetchFn: FetchLike, options: CollabSessionRequestOptions,
-  context: Pick<CollabDenial, 'sessionId' | 'operation'>, init?: RequestInit,
+  send: (call: CollabCall) => Promise<Response>,
+  options: CollabSessionRequestOptions,
+  context: Pick<CollabDenial, 'sessionId' | 'operation'>,
+  retryable: boolean,
 ): Promise<Response> {
   let suspended = false
   while (true) {
     options.signal?.throwIfAborted()
     let response: Response | undefined
     try {
-      response = await fetchFn(url, { ...init, ...(options.signal !== undefined && { signal: options.signal }) })
+      response = await send({
+        expectedStatuses: MANAGEMENT_STATUSES,
+        ...(options.signal !== undefined && { signal: options.signal }),
+      })
     } catch (error) {
       // A failed create may already have committed; it has no idempotency key.
-      if (!suspended || init?.method === 'POST' || options.signal?.aborted) throw error
+      // While waiting for the user's session, a server error is retried too.
+      const refused = error instanceof RequestFailure && error.status !== undefined && error.status < 500
+      if (!suspended || !retryable || refused || options.signal?.aborted) throw error
     }
-    const retryServerError = suspended && init?.method !== 'POST' && response !== undefined && response.status >= 500
-    if (response !== undefined && !retryServerError) {
+    if (response !== undefined) {
       const authorization = await authorizationBody(response)
       if (authorization?.error !== 'user-session-required') {
         if (response.status === 401 || response.status === 403) {
@@ -166,64 +168,83 @@ async function managementRequest(
   }
 }
 
-/** POST /api/sessions -> 201 descriptor. snapshot = the document at revision 0. */
-export async function createCollabSession(
-  baseUrl: string,
-  args: {
-    readonly scope: string
-    readonly documentId: string
-    readonly snapshot: unknown
-    readonly documentKind?: 'workflow' | 'image'
-  },
-  fetchFn: FetchLike = defaultFetch,
-  options: CollabSessionRequestOptions = {},
-): Promise<CollabSessionDescriptor> {
-  const res = await managementRequest(`${baseUrl}/api/sessions`, fetchFn, options, { operation: 'create-session' }, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(args),
-  })
-  return (await jsonOrThrow(res, 'create session')) as CollabSessionDescriptor
+/** Bind an actor identity to the caller's principal. */
+export async function bindCollabSessionActor(
+  routes: CollabRoutes,
+  sessionId: string,
+  actorId: string,
+): Promise<{ readonly ok: true } | { readonly ok: false; readonly mismatch: boolean; readonly failure: RequestFailure }> {
+  try {
+    await routes.bindActor(sessionId, actorId)
+    return { ok: true }
+  } catch (error) {
+    if (!(error instanceof RequestFailure)) throw error
+    return {
+      ok: false,
+      mismatch: error.status === 409 && error.code === 'actor-principal-mismatch',
+      failure: error,
+    }
+  }
 }
 
-/** GET /api/sessions?scope= -> one scope's descriptors. */
+/** Open a session; snapshot = the document at revision 0. */
+export async function createCollabSession(
+  routes: CollabRoutes,
+  args: Parameters<CollabRoutes['createSession']>[0],
+  options: CollabSessionRequestOptions = {},
+): Promise<CollabSessionDescriptor> {
+  const res = await managementRequest((call) => routes.createSession(args, call), options,
+    { operation: 'create-session' }, false)
+  return (await jsonOrThrow(res)) as CollabSessionDescriptor
+}
+
+export async function renameCollabSession(
+  routes: CollabRoutes,
+  sessionId: string,
+  title: string,
+  options: CollabSessionRequestOptions = {},
+): Promise<CollabSessionDescriptor> {
+  const res = await managementRequest((call) => routes.renameSession(sessionId, title, call), options,
+    { operation: 'rename-session', sessionId }, true)
+  return (await jsonOrThrow(res)) as CollabSessionDescriptor
+}
+
+/** One scope's session descriptors. */
 export async function listCollabSessions(
-  baseUrl: string,
+  routes: CollabRoutes,
   scope: string,
-  fetchFn: FetchLike = defaultFetch,
   options: CollabSessionRequestOptions = {},
 ): Promise<readonly CollabSessionDescriptor[]> {
-  const res = await managementRequest(`${baseUrl}/api/sessions?scope=${encodeURIComponent(scope)}`, fetchFn, options, { operation: 'list-sessions' })
-  const body = (await jsonOrThrow(res, 'list sessions')) as {
+  const res = await managementRequest((call) => routes.listSessions(scope, call), options,
+    { operation: 'list-sessions' }, true)
+  const body = (await jsonOrThrow(res)) as {
     sessions?: readonly CollabSessionDescriptor[]
   }
   return Array.isArray(body.sessions) ? body.sessions : []
 }
 
-/** GET /api/sessions/{id} -> descriptor; undefined when the session is gone (404). */
+/** A session's descriptor; undefined when the session is gone (404). */
 export async function getCollabSession(
-  baseUrl: string,
+  routes: CollabRoutes,
   sessionId: string,
-  fetchFn: FetchLike = defaultFetch,
   options: CollabSessionRequestOptions = {},
 ): Promise<CollabSessionDescriptor | undefined> {
-  const res = await managementRequest(`${baseUrl}/api/sessions/${encodeURIComponent(sessionId)}`, fetchFn, options, { operation: 'get-session', sessionId })
+  const res = await managementRequest((call) => routes.getSession(sessionId, call), options,
+    { operation: 'get-session', sessionId }, true)
   if (res.status === 404) return undefined
-  return (await jsonOrThrow(res, 'get session')) as CollabSessionDescriptor
+  return (await jsonOrThrow(res)) as CollabSessionDescriptor
 }
 
-/** DELETE /api/sessions/{id}: session_closed broadcast, sockets closed. */
+/** End a session for everyone: session_closed broadcast, sockets closed. */
 export async function closeCollabSession(
-  baseUrl: string,
+  routes: CollabRoutes,
   sessionId: string,
-  fetchFn: FetchLike = defaultFetch,
   options: CollabSessionRequestOptions = {},
 ): Promise<void> {
-  const res = await managementRequest(`${baseUrl}/api/sessions/${encodeURIComponent(sessionId)}`, fetchFn, options, { operation: 'close-session', sessionId }, {
-    method: 'DELETE',
-  })
+  const res = await managementRequest((call) => routes.closeSession(sessionId, call), options,
+    { operation: 'close-session', sessionId }, true)
   if (!res.ok && res.status !== 404) {
-    throw new Error(`close session: HTTP ${res.status} ${await errorText(res)}`)
+    throw await requestFailure(res)
   }
 }
 
@@ -246,8 +267,6 @@ export interface CollabHttpConnectionConfig extends CollabCredentials {
   readonly onDiagnostic?: ((diagnostic: CollabDenial) => void) | undefined
 }
 
-/** Delay between gone-session probes while the WS is down. */
-const PROBE_INTERVAL_MS = 2000
 const USER_SESSION_RETRY_MS = 30_000
 
 /** Pre-first-subscriber event buffer bound (matches server op retention). */
@@ -258,7 +277,10 @@ export class CollabHttpConnection implements CollabConnection {
   private readonly baseUrl: string
   private readonly actorId: string
   private readonly fetchFn: FetchLike
-  private readonly authenticatedFetch: FetchLike
+  /** Session routes; requests wait while the user's session is suspended. */
+  private readonly routes: CollabRoutes
+  /** The same routes without that wait, to probe whether the session returned. */
+  private readonly directRoutes: CollabRoutes
   private readonly onDiagnostic: CollabHttpConnectionConfig['onDiagnostic']
   private readonly socket: ReconnectingSocket
   private readonly scheduleFn: ScheduleFn
@@ -267,7 +289,6 @@ export class CollabHttpConnection implements CollabConnection {
   private authorizationError: (Error & { diagnostic: NonNullable<CollabConnection['denial']> }) | undefined
   private userSession: { wait: Promise<void>; resolve: () => void; reject: (error: Error) => void } | undefined
   private userSessionTimer: unknown
-  private cancelProbe: (() => void) | undefined
   private readonly listeners = new Set<(event: CollabConnectionEvent) => void>()
   /**
    * Events that arrived before the FIRST subscriber, replayed to it in
@@ -282,7 +303,6 @@ export class CollabHttpConnection implements CollabConnection {
    * events, so arrival order survives reentrancy.
    */
   private draining: CollabConnectionEvent[] | undefined
-  private probing = false
   /**
    * Send seam captured from the socket's onOpen; undefined while the WS is
    * down. Presence is ephemeral noise-tolerant fan-out, so frames sent while
@@ -296,8 +316,8 @@ export class CollabHttpConnection implements CollabConnection {
     this.baseUrl = config.baseUrl
     this.actorId = config.actorId
     this.onDiagnostic = config.onDiagnostic
-    const fetchFn = credentialFetch(config, config.fetchFn ?? defaultFetch)
-    this.authenticatedFetch = fetchFn
+    const fetchFn = requestFetch(credentialFetch(config, config.fetchFn ?? defaultFetch))
+    this.directRoutes = new CollabRoutes({ baseUrl: config.baseUrl, fetchFn })
     this.fetchFn = async (url, init) => {
       while (true) {
         if (this.userSession !== undefined) await this.waitForUserSession()
@@ -309,22 +329,14 @@ export class CollabHttpConnection implements CollabConnection {
         this.suspendForUserSession(init?.method ?? 'GET')
       }
     }
+    this.routes = new CollabRoutes({ baseUrl: config.baseUrl, fetchFn: this.fetchFn })
     this.scheduleFn = config.scheduleFn ?? ((fn, ms) => setTimeout(fn, ms))
     this.cancelFn = config.cancelFn ?? ((handle) => clearTimeout(handle as ReturnType<typeof setTimeout>))
-    const wsUrl =
-      config.wsUrl ??
-      `${config.baseUrl.replace(/^http/, 'ws')}/api/sessions/${encodeURIComponent(config.sessionId)}/events`
+    const wsUrl = config.wsUrl ?? this.routes.sessionEventsUrl(config.sessionId)
     this.socket = new ReconnectingSocket({
       url: wsUrl,
-      ...((config.token !== undefined || config.actorKind === 'agent') && {
-        resolveUrl: async () => {
-          if (config.token === undefined && config.actorKind !== 'agent') return wsUrl
-          const response = await this.fetchFn(`${this.baseUrl}/api/auth/ws-ticket`, { method: 'POST' })
-          await this.checkAuthorization(response, 'ws-ticket')
-          const body = await jsonOrThrow(response, 'WebSocket authentication; supply a delegation with --token or DINKSTER_AGENT_TOKEN') as { ticket: string }
-          return `${wsUrl}${wsUrl.includes('?') ? '&' : '?'}ticket=${encodeURIComponent(body.ticket)}`
-        },
-      }),
+      resolveUrl: probedUpgrade(wsUrl, () => this.probeEvents(),
+        config.token !== undefined || config.actorKind === 'agent' ? () => this.wsTicket() : undefined),
       ...(config.webSocketFactory !== undefined && { webSocketFactory: config.webSocketFactory }),
       ...(config.scheduleFn !== undefined && { scheduleFn: config.scheduleFn }),
       ...(config.cancelFn !== undefined && { cancelFn: config.cancelFn }),
@@ -345,16 +357,15 @@ export class CollabHttpConnection implements CollabConnection {
     })
     // Reconnection is the socket's job; the session catches up on 'connected'
     // (the descriptor frame). Surfacing the drop promptly lets the session
-    // flip to catching-up instead of trusting a dead pipe. 'reconnecting' is
-    // the one unexpected-drop status: deliberate close() never re-emits, and
-    // the initial 'connecting' is not a drop.
+    // say it is reconnecting instead of trusting a dead pipe. 'reconnecting'
+    // is the one unexpected-drop status: deliberate close() never re-emits,
+    // and the initial 'connecting' is not a drop.
     this.socket.status.subscribe((status) => {
       if (this.closed || this.authorizationError !== undefined || this.userSession !== undefined || status !== 'reconnecting') return
       if (this.wsSend !== undefined) {
         this.wsSend = undefined
         this.emit({ kind: 'disconnected' })
       }
-      void this.probeWhileDisconnected()
     })
     this.socket.connect()
   }
@@ -370,10 +381,10 @@ export class CollabHttpConnection implements CollabConnection {
   }
 
   async fetchSession(): Promise<CollabSessionDescriptor | undefined> {
-    const response = await this.fetchFn(this.op(''))
+    const response = await this.routes.getSession(this.sessionId, { expectedStatuses: [401, 403, 404] })
     await this.checkAuthorization(response, 'session')
     if (response.status === 404) return undefined
-    return await jsonOrThrow(response, 'get session') as CollabSessionDescriptor
+    return await jsonOrThrow(response) as CollabSessionDescriptor
   }
 
   private suspendForUserSession(operation: string): void {
@@ -385,7 +396,6 @@ export class CollabHttpConnection implements CollabConnection {
     this.userSession = { wait, resolve, reject }
     this.wsSend = undefined
     this.socket.disconnect()
-    this.cancelProbe?.()
     this.scheduleUserSessionRetry()
     this.emit({ kind: 'disconnected' })
     const diagnostic = userSessionDiagnostic({ sessionId: this.sessionId, actorId: this.actorId, operation })
@@ -406,7 +416,10 @@ export class CollabHttpConnection implements CollabConnection {
     const suspended = this.userSession
     if (suspended === undefined || this.closed || this.authorizationError !== undefined) return
     try {
-      const response = await this.authenticatedFetch(this.op(''), { signal: this.requests.signal })
+      const response = await this.directRoutes.getSession(this.sessionId, {
+        expectedStatuses: [401, 403, 404],
+        signal: this.requests.signal,
+      })
       if (this.closed || this.userSession !== suspended) return
       if (!await requiresUserSession(response)) {
         await this.checkAuthorization(response, 'session')
@@ -438,9 +451,11 @@ export class CollabHttpConnection implements CollabConnection {
     this.userSession = undefined
   }
 
-  private async checkAuthorization(response: Response, operation: string): Promise<void> {
+  private async checkAuthorization(response: Response | RequestFailure, operation: string): Promise<void> {
     if (response.status !== 401 && response.status !== 403) return
-    const body = await authorizationBody(response)
+    const body = response instanceof RequestFailure
+      ? response.body as Awaited<ReturnType<typeof authorizationBody>>
+      : await authorizationBody(response)
     this.denyAuthorization(authorizationDiagnostic(response.status, body, {
       sessionId: this.sessionId, actorId: this.actorId, operation,
     }))
@@ -452,7 +467,6 @@ export class CollabHttpConnection implements CollabConnection {
       this.authorizationError = Object.assign(new Error(JSON.stringify(diagnostic)), { diagnostic })
       this.wsSend = undefined
       this.socket.disconnect()
-      this.cancelProbe?.()
       this.requests.abort()
       this.stopUserSessionWait(this.authorizationError)
       if (!this.closed) {
@@ -462,60 +476,41 @@ export class CollabHttpConnection implements CollabConnection {
     }
   }
 
-  /**
-   * While the WS is down, resolve the ambiguity a retry-forever socket
-   * cannot: is the server restarting (keep retrying) or is the session GONE
-   * (a deleted session refuses the upgrade with 404 forever)? A definite
-   * 404 becomes a session-closed event - the owning session then closes
-   * this connection. Network failures keep polling.
-   */
-  private async probeWhileDisconnected(): Promise<void> {
-    if (this.probing) return
-    this.probing = true
-    try {
-      while (!this.closed && this.authorizationError === undefined && this.userSession === undefined && this.socket.status.get() !== 'connected') {
-        let gone = false
-        try {
-          const response = await this.fetchFn(this.op(''))
-          await this.checkAuthorization(response, 'session')
-          gone = response.status === 404
-        } catch {
-          // Server unreachable: indistinguishable from a restart; keep polling.
-        }
-        if (this.closed || this.authorizationError !== undefined || this.socket.status.get() === 'connected') return
-        if (gone) {
-          this.emit({ kind: 'session-closed' })
-          return
-        }
-        await new Promise<void>((resolve) => {
-          const handle = this.scheduleFn(resolve, PROBE_INTERVAL_MS)
-          this.cancelProbe = () => { this.cancelFn(handle); resolve() }
-        })
-        this.cancelProbe = undefined
-      }
-    } finally {
-      this.probing = false
+  /** Before each upgrade: would the events route accept this socket? */
+  private async probeEvents(): Promise<void> {
+    const response = await this.routes.sessionEvents(this.sessionId, { expectedStatuses: [400, 401, 403, 404] })
+    await this.checkAuthorization(response, 'events')
+    if (response.status === 404) {
+      // A deleted session refuses every upgrade; stop retrying and report it once.
+      this.socket.disconnect()
+      this.emit({ kind: 'session-closed' })
+      throw new Error('session closed')
     }
   }
 
-  private op(path: string): string {
-    return `${this.baseUrl}/api/sessions/${encodeURIComponent(this.sessionId)}${path}`
+  private async wsTicket(): Promise<{ readonly ticket: string }> {
+    try {
+      return await new IdentityRoutes({ baseUrl: this.baseUrl, fetchFn: this.fetchFn }).wsTicket()
+    } catch (error) {
+      if (error instanceof RequestFailure) await this.checkAuthorization(error, 'ws-ticket')
+      throw error
+    }
   }
 
   async postOp(op: CollabClientOp): Promise<PostOpOutcome> {
     if (this.denial !== undefined) return { kind: 'forbidden', diagnostic: this.denial }
     let res: Response
     try {
-      res = await this.fetchFn(this.op('/ops'), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(op),
+      // The outcomes below are decoded here; other failures throw.
+      res = await this.routes.appendOp(this.sessionId, op, {
+        expectedStatuses: [401, 403, 406, 409, 422, 429],
+        logDetail: true,
       })
     } catch (e) {
       if (this.denial !== undefined) return { kind: 'forbidden', diagnostic: this.denial }
       // Transport failure: the outcome is ambiguous; the session retries
       // with the SAME opId (idempotent within the retention window).
-      return { kind: 'error', message: e instanceof Error ? e.message : String(e) }
+      return { kind: 'error', message: requestFailureReason(e) ?? 'The change could not be saved.' }
     }
     if (res.ok) {
       const body = (await res.json().catch(() => null)) as CollabServerOp | null
@@ -524,15 +519,20 @@ export class CollabHttpConnection implements CollabConnection {
     }
     const body = (await res.json().catch(() => null)) as {
       error?: unknown
+      message?: unknown
       revision?: unknown
       supported?: unknown
       retryAfterMs?: unknown
     } | null
+    if (res.status === 422 && typeof body?.error === 'string') {
+      const message = typeof body.message === 'string' ? body.message : body.error
+      return { kind: 'refused', code: body.error, message }
+    }
     if (res.status === 409 && body?.error === 'stale-base' && typeof body.revision === 'number') {
       return { kind: 'stale-base', revision: body.revision }
     }
-    if (res.status === 409 && body?.error === 'snapshot-required') {
-      return { kind: 'snapshot-required' }
+    if (res.status === 409 && body?.error === 'patch-conflict') {
+      return { kind: 'diverged', message: typeof body.message === 'string' ? body.message : body.error }
     }
     if (res.status === 406) {
       const supported = Array.isArray(body?.supported)
@@ -540,6 +540,9 @@ export class CollabHttpConnection implements CollabConnection {
         : []
       return { kind: 'protocol-unsupported', supported }
     }
+    const message = requestFailureReason(new RequestFailure('POST', '', res.status,
+      typeof body?.message === 'string' ? body.message : typeof body?.error === 'string' ? body.error : undefined,
+    )) ?? 'The change could not be saved.'
     if (res.status === 401 || res.status === 403 || res.status === 429 || (res.status === 409 && body?.error === 'actor-principal-mismatch')) {
       const kind = res.status === 429 ? 'rate-limited' : res.status === 409 ? 'actor-principal-mismatch' : 'forbidden'
       const code = typeof body?.error === 'string' ? body.error : kind
@@ -547,20 +550,19 @@ export class CollabHttpConnection implements CollabConnection {
         kind,
         diagnostic: {
           version: 1, type: 'collab.denial', code, status: res.status,
-          message: `HTTP ${res.status}: ${code}`, sessionId: this.sessionId,
+          message, sessionId: this.sessionId,
           actorId: op.actorId, opId: op.opId,
           ...(typeof body?.retryAfterMs === 'number' ? { retryAfterMs: body.retryAfterMs } : {}),
         },
       }
     }
-    const detail = typeof body?.error === 'string' ? `: ${body.error}` : ''
-    return { kind: 'error', message: `HTTP ${res.status}${detail}` }
+    return { kind: 'error', message }
   }
 
   async fetchSnapshot(): Promise<{ readonly revision: number; readonly document: unknown }> {
-    const res = await this.fetchFn(this.op('/snapshot'))
+    const res = await this.routes.getSnapshot(this.sessionId, { expectedStatuses: [401, 403] })
     await this.checkAuthorization(res, 'fetch-snapshot')
-    const body = (await jsonOrThrow(res, 'fetch snapshot')) as {
+    const body = (await jsonOrThrow(res)) as {
       revision?: unknown
       document?: unknown
     }
@@ -569,7 +571,7 @@ export class CollabHttpConnection implements CollabConnection {
   }
 
   async fetchOps(after: number): Promise<FetchOpsOutcome> {
-    const res = await this.fetchFn(this.op(`/ops?after=${after}`))
+    const res = await this.routes.opsAfter(this.sessionId, after, { expectedStatuses: [401, 403, 410] })
     await this.checkAuthorization(res, 'fetch-ops')
     if (res.status === 410) {
       const body = (await res.json().catch(() => null)) as { snapshotRevision?: unknown } | null
@@ -577,21 +579,9 @@ export class CollabHttpConnection implements CollabConnection {
         typeof body?.snapshotRevision === 'number' ? body.snapshotRevision : 0
       return { kind: 'resync-required', snapshotRevision }
     }
-    const body = (await jsonOrThrow(res, 'fetch ops')) as { ops?: readonly CollabServerOp[] }
+    const body = (await jsonOrThrow(res)) as { ops?: readonly CollabServerOp[] }
     if (!Array.isArray(body.ops)) throw new Error('fetch ops: response missing ops array')
     return { kind: 'ops', ops: body.ops }
-  }
-
-  async putSnapshot(revision: number, document: WorkflowDocument): Promise<PutSnapshotOutcome> {
-    const res = await this.fetchFn(this.op('/snapshot'), {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ revision, document }),
-    })
-    await this.checkAuthorization(res, 'put-snapshot')
-    if (res.status === 409) return { kind: 'conflict' }
-    if (!res.ok) throw new Error(`put snapshot: HTTP ${res.status} ${await errorText(res)}`)
-    return { kind: 'ok' }
   }
 
   sendPresence(payload: Json): void {
@@ -636,7 +626,6 @@ export class CollabHttpConnection implements CollabConnection {
     this.wsSend = undefined
     this.buffered = undefined
     this.draining = undefined
-    this.cancelProbe?.()
     this.stopUserSessionWait(new Error('connection closed'))
     this.socket.disconnect()
     this.listeners.clear()
@@ -656,6 +645,11 @@ export class CollabHttpConnection implements CollabConnection {
       // ephemeral noise that could flood the sole descriptor out of the cap,
       // and both are meaningless to a subscriber that was never connected.
       if (this.buffered !== undefined && event.kind !== 'presence' && event.kind !== 'disconnected') {
+        if (event.kind === 'session-title' || event.kind === 'session-permissions') {
+          // Only the latest metadata matters before adoption; never crowd out the descriptor.
+          const previous = this.buffered.findIndex((candidate) => candidate.kind === event.kind)
+          if (previous !== -1) this.buffered.splice(previous, 1)
+        }
         this.buffered.push(event)
         if (this.buffered.length > PRE_SUBSCRIBE_BUFFER_CAP) {
           // Evict the oldest OP, never a descriptor or session_closed: a
@@ -715,6 +709,14 @@ export class CollabHttpConnection implements CollabConnection {
       }
       case 'session_closed': {
         this.emit({ kind: 'session-closed' })
+        return
+      }
+      case 'session_title': {
+        this.emit({ kind: 'session-title', title: frame.title as string })
+        return
+      }
+      case 'session_permissions': {
+        this.emit({ kind: 'session-permissions', canEdit: frame.canEdit as boolean })
         return
       }
       default:

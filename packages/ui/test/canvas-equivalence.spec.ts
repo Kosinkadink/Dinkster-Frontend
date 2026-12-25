@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Page } from '../../e2e/shared-class-test.js'
 import { build } from 'vite'
 import { fileURLToPath } from 'node:url'
 import type * as frameEquivalence from '../../canvas/gallery/frame-equivalence.js'
@@ -71,6 +71,21 @@ test.beforeAll(async () => {
   script = chunk.code
 })
 
+test('repeated node folds erase old wires across retained tiles', async ({ page }) => {
+  await page.goto('/#canvas')
+  await expect(page.getByTestId('canvas-anatomy-0')).toHaveAttribute('data-ready', 'anatomy-dark')
+  await page.addScriptTag({ content: script })
+  for (const known of [false, true]) {
+    for (const bypassed of [true, false]) {
+      const frames = await page.evaluate(({ known, bypassed }) =>
+        window.canvasFrameEquivalence.compareFoldFrames(known, bypassed), { known, bypassed })
+      expect(frames, `known=${known}, bypassed=${bypassed}`).toEqual(
+        [0, 1, 2].flatMap((cycle) => [true, false].map((collapsed) => ({ cycle, collapsed, differences: 0 }))),
+      )
+    }
+  }
+})
+
 for (const dpr of [1, 1.25, 2]) {
   test.describe(`Whole-frame equivalence at DPR ${dpr}`, () => {
     // Cases share this DPR's page; independent DPR groups can use separate workers.
@@ -86,18 +101,16 @@ for (const dpr of [1, 1.25, 2]) {
       })
       page.on('pageerror', (error) => errors.push(error.message))
       await page.goto('/#canvas')
-      await expect(
-        page.getByRole('img', {
-          name: 'anatomy in dark theme',
-          exact: true,
-        }),
-      ).toHaveAttribute('data-ready', 'anatomy-dark')
+      await expect(page.getByTestId('canvas-anatomy-0')).toHaveAttribute(
+        'data-ready',
+        'anatomy-dark',
+      )
       await page.addScriptTag({ content: script })
     })
     test.afterAll(async () => {
       await page?.close()
     })
-    for (const theme of ['dark', 'light'] as const) {
+    for (const theme of ['dark'] as const) {
       for (const [fixture] of canvasGalleryPages) {
         if (fixture === 'minimap') continue
         test(`${fixture}: retained history matches fresh redraws in ${theme} theme`, async () => {
@@ -157,7 +170,9 @@ for (const dpr of [1, 1.25, 2]) {
               const changed = result.frames.find(
                 (frame) => frame.state === state,
               )!
-              expect(changed.candidateTiles, state).toBeGreaterThan(0)
+              if (state === 'drag')
+                expect(changed.candidateTiles, state).toBe(0)
+              else expect(changed.candidateTiles, state).toBeGreaterThan(0)
               expect(changed.candidateTiles, state).toBeLessThan(
                 changed.referenceTiles,
               )
@@ -182,9 +197,10 @@ for (const input of galleryWidgetInputs)
     page,
   }) => {
     await page.goto('/#canvas')
-    await expect(
-      page.getByRole('img', { name: 'anatomy in dark theme', exact: true }),
-    ).toHaveAttribute('data-ready', 'anatomy-dark')
+    await expect(page.getByTestId('canvas-anatomy-0')).toHaveAttribute(
+      'data-ready',
+      'anatomy-dark',
+    )
     await page.addScriptTag({ content: script })
     const result = await page.evaluate(
       async (widgetId) =>

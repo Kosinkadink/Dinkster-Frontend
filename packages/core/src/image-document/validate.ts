@@ -19,7 +19,6 @@ import {
 } from './model.js'
 
 const BLEND_MODES = new Set<string>(IMAGE_BLEND_MODES)
-const V1_BLEND_MODES = new Set(['normal', 'multiply', 'screen', 'overlay', 'darken', 'lighten'])
 const MASK_COMBINE_MODES = new Set<string>(IMAGE_MASK_COMBINE_MODES)
 const RASTER_MEDIA_TYPES = new Set<string>(IMAGE_RASTER_MEDIA_TYPES)
 const ALPHA_MODES = new Set(['straight', 'premultiplied', 'opaque'])
@@ -87,9 +86,9 @@ class ShapeChecker {
   }
 }
 
-function checkTransform(checker: ShapeChecker, value: unknown, path: string, version: number): void {
+function checkTransform(checker: ShapeChecker, value: unknown, path: string): void {
   if (!checker.object(value, path)) return
-  checker.exactKeys(value, path, ['a', 'b', 'c', 'd', 'tx', 'ty'], version >= 2 ? ['components'] : [])
+  checker.exactKeys(value, path, ['a', 'b', 'c', 'd', 'tx', 'ty'], ['components'])
   for (const key of ['a', 'b', 'c', 'd'] as const) {
     checker.integer(value[key], `${path}.${key}`, -MAX_IMAGE_LINEAR_COMPONENT, MAX_IMAGE_LINEAR_COMPONENT)
   }
@@ -141,18 +140,18 @@ const LAYER_BASE_KEYS = [
   'id', 'kind', 'name', 'visible', 'opacity', 'transform', 'blendMode', 'clipping', 'maskIds',
 ] as const
 
-function checkLayer(checker: ShapeChecker, value: unknown, path: string, version: number): void {
+function checkLayer(checker: ShapeChecker, value: unknown, path: string): void {
   if (!checker.object(value, path)) return
   const kind = value['kind']
   if (kind !== 'group' && kind !== 'raster') {
     const message = kind === 'vector' || kind === 'adjustment'
-      ? `layer kind '${kind}' is reserved but unsupported in format version 1`
+      ? `layer kind '${kind}' is reserved but unsupported`
       : "expected layer kind 'group' or 'raster'"
     checker.fail(`${path}.kind`, message)
     return
   }
   const specific = kind === 'group' ? ['childLayerIds'] : ['resourceId', 'sourceRect']
-  const optional = version >= 2 ? (kind === 'group' ? ['z_index', 'isolation'] : ['z_index']) : []
+  const optional = kind === 'group' ? ['z_index', 'isolation'] : ['z_index']
   checker.exactKeys(value, path, [...LAYER_BASE_KEYS, ...specific], optional)
   if (value['z_index'] !== undefined) checker.integer(value['z_index'], `${path}.z_index`, Number.MIN_SAFE_INTEGER)
   if (kind === 'group' && value['isolation'] !== undefined) {
@@ -162,8 +161,8 @@ function checkLayer(checker: ShapeChecker, value: unknown, path: string, version
   checker.string(value['name'], `${path}.name`)
   checker.boolean(value['visible'], `${path}.visible`)
   checker.integer(value['opacity'], `${path}.opacity`, 0, IMAGE_OPACITY_MAX)
-  checkTransform(checker, value['transform'], `${path}.transform`, version)
-  checker.oneOf(value['blendMode'], `${path}.blendMode`, version >= 2 ? BLEND_MODES : V1_BLEND_MODES)
+  checkTransform(checker, value['transform'], `${path}.transform`)
+  checker.oneOf(value['blendMode'], `${path}.blendMode`, BLEND_MODES)
   if (value['clipping'] !== 'none' && value['clipping'] !== 'clip-to-previous') {
     checker.fail(`${path}.clipping`, "expected 'none' or 'clip-to-previous'")
   }
@@ -176,11 +175,11 @@ function checkLayer(checker: ShapeChecker, value: unknown, path: string, version
   }
 }
 
-function checkMask(checker: ShapeChecker, value: unknown, path: string, version: number): void {
+function checkMask(checker: ShapeChecker, value: unknown, path: string): void {
   if (!checker.object(value, path)) return
   if (value['kind'] !== 'raster') {
     const message = value['kind'] === 'vector'
-      ? "mask kind 'vector' is reserved but unsupported in format version 1"
+      ? "mask kind 'vector' is reserved but unsupported"
       : "expected mask kind 'raster'"
     checker.fail(`${path}.kind`, message)
     return
@@ -194,7 +193,7 @@ function checkMask(checker: ShapeChecker, value: unknown, path: string, version:
   checker.boolean(value['enabled'], `${path}.enabled`)
   checker.boolean(value['invert'], `${path}.invert`)
   checker.integer(value['opacity'], `${path}.opacity`, 0, IMAGE_OPACITY_MAX)
-  checkTransform(checker, value['transform'], `${path}.transform`, version)
+  checkTransform(checker, value['transform'], `${path}.transform`)
   checker.oneOf(value['combineMode'], `${path}.combineMode`, MASK_COMBINE_MODES)
   if (value['channel'] !== 'alpha' && value['channel'] !== 'luminance') {
     checker.fail(`${path}.channel`, "expected 'alpha' or 'luminance'")
@@ -203,7 +202,7 @@ function checkMask(checker: ShapeChecker, value: unknown, path: string, version:
   checkSourceRect(checker, value['sourceRect'], `${path}.sourceRect`)
 }
 
-function checkResource(checker: ShapeChecker, value: unknown, path: string, version: number): void {
+function checkResource(checker: ShapeChecker, value: unknown, path: string): void {
   if (!checker.object(value, path)) return
   if (value['kind'] !== 'raster') {
     checker.fail(`${path}.kind`, "expected resource kind 'raster'")
@@ -212,7 +211,7 @@ function checkResource(checker: ShapeChecker, value: unknown, path: string, vers
   checker.exactKeys(value, path, [
     'id', 'kind', 'digest', 'byteSize', 'mediaType', 'width', 'height',
     'colorSpace', 'channelDepth', 'alphaMode',
-  ], version >= 2 ? ['inline'] : [])
+  ], ['inline'])
   if (value['inline'] !== undefined && checker.string(value['inline'], `${path}.inline`)) {
     const inline = value['inline']
     if (inline.length > 5464 || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(inline)) {
@@ -260,10 +259,7 @@ function checkRecord(
   }
 }
 
-export function validateImageDocumentShape(
-  value: unknown,
-  expectedVersion = IMAGE_DOCUMENT_FORMAT_VERSION,
-): readonly Diagnostic[] {
+export function validateImageDocumentShape(value: unknown): readonly Diagnostic[] {
   const checker = new ShapeChecker()
   if (!checker.object(value, '$')) return checker.diagnostics
   checker.exactKeys(value, '$', [
@@ -271,13 +267,13 @@ export function validateImageDocumentShape(
     'rootLayerIds', 'layers', 'masks', 'resources',
   ], ['extensions'])
   checker.literal(value['format'], '$.format', IMAGE_DOCUMENT_FORMAT)
-  checker.literal(value['formatVersion'], '$.formatVersion', expectedVersion)
+  checker.literal(value['formatVersion'], '$.formatVersion', IMAGE_DOCUMENT_FORMAT_VERSION)
   checker.string(value['lineage'], '$.lineage', true)
 
   if (checker.object(value['canvas'], '$.canvas')) {
     const canvas = value['canvas']
     checker.exactKeys(canvas, '$.canvas', ['width', 'height', 'colorSpace', 'channelDepth', 'compositing'],
-      expectedVersion >= 2 ? ['color', 'background'] : [])
+      ['color', 'background'])
     const color = canvas['color']
     if (color !== undefined && checker.object(color, '$.canvas.color')) {
       checker.exactKeys(color, '$.canvas.color', ['primaries', 'transfer', 'range'], ['matrix', 'bit_depth'])
@@ -297,11 +293,7 @@ export function validateImageDocumentShape(
     }
     checker.literal(canvas['colorSpace'], '$.canvas.colorSpace', 'srgb')
     checker.literal(canvas['channelDepth'], '$.canvas.channelDepth', 8)
-    if (expectedVersion >= 2) {
-      checker.oneOf(canvas['compositing'], '$.canvas.compositing', new Set(['premultiplied-alpha', 'linear-premultiplied-alpha']))
-    } else {
-      checker.literal(canvas['compositing'], '$.canvas.compositing', 'premultiplied-alpha')
-    }
+    checker.oneOf(canvas['compositing'], '$.canvas.compositing', new Set(['premultiplied-alpha', 'linear-premultiplied-alpha']))
   }
 
   if (checker.object(value['allocation'], '$.allocation')) {
@@ -317,12 +309,9 @@ export function validateImageDocumentShape(
   }
 
   checkIdList(checker, value['rootLayerIds'], '$.rootLayerIds', MAX_IMAGE_LAYERS)
-  checkRecord(checker, value['layers'], '$.layers', MAX_IMAGE_LAYERS,
-    (entryChecker, entry, path) => checkLayer(entryChecker, entry, path, expectedVersion))
-  checkRecord(checker, value['masks'], '$.masks', MAX_IMAGE_LAYERS * MAX_IMAGE_MASKS_PER_LAYER,
-    (entryChecker, entry, path) => checkMask(entryChecker, entry, path, expectedVersion))
-  checkRecord(checker, value['resources'], '$.resources', MAX_IMAGE_RESOURCES,
-    (entryChecker, entry, path) => checkResource(entryChecker, entry, path, expectedVersion))
+  checkRecord(checker, value['layers'], '$.layers', MAX_IMAGE_LAYERS, checkLayer)
+  checkRecord(checker, value['masks'], '$.masks', MAX_IMAGE_LAYERS * MAX_IMAGE_MASKS_PER_LAYER, checkMask)
+  checkRecord(checker, value['resources'], '$.resources', MAX_IMAGE_RESOURCES, checkResource)
   if (value['extensions'] !== undefined) checker.object(value['extensions'], '$.extensions')
   return checker.diagnostics
 }

@@ -5,6 +5,7 @@ import solid from 'vite-plugin-solid'
 import postcss from 'postcss'
 import components from '@dinkster/branding/components' with { type: 'json' }
 import { semanticTokensForTheme } from '@dinkster/core/tokens'
+import { productStrings } from './vite.config.js'
 
 const dist = new URL('./dist/', import.meta.url)
 const styles = (await readdir(new URL('assets/', dist))).filter((file) =>
@@ -46,14 +47,6 @@ await writeFile(
   new URL('about.html', dist),
   `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'"><link rel="stylesheet" href="./assets/${styles[0]}">${modulePreloads('src/about.tsx', './')}<title>Dinkster Desktop</title></head><body class="dinkster-root"><div id="about-root"></div><script type="module" src="./about.js"></script></body></html>\n`,
 )
-await writeFile(
-  new URL('desktop-library.html', dist),
-  `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'"><link rel="stylesheet" href="./assets/${styles[0]}">${modulePreloads('src/desktop-library.tsx', './')}<title>Projects | Dinkster Desktop</title></head><body class="dinkster-root" data-theme="dark"><div id="desktop-library-root"></div><script type="module" src="./desktop-library.js"></script></body></html>\n`,
-)
-await writeFile(
-  new URL('desktop-environments.html', dist),
-  `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'"><link rel="stylesheet" href="./assets/${styles[0]}">${modulePreloads('src/desktop-environments.tsx', './')}<title>Environments | Dinkster Desktop</title></head><body class="dinkster-root" data-theme="dark"><div id="desktop-environments-root"></div><script type="module" src="./desktop-environments.js"></script></body></html>\n`,
-)
 const { callbackTemplate } = await import(
   new URL('.callback/callback.js', dist).href
 )
@@ -88,7 +81,7 @@ await writeFile(
 await rm(new URL('.callback/', dist), { recursive: true })
 await build({
   configFile: false,
-  plugins: [solid()],
+  plugins: [solid(), productStrings()],
   build: {
     outDir: dist.pathname,
     emptyOutDir: false,
@@ -118,18 +111,19 @@ for (const node of postcss.parse(embeddedCss).nodes) {
   if (node.selector === ':root')
     chromeCss.append(
       node.clone({
-        selector: ':is(.dinkster-desktop-bar, [data-desktop-chrome])',
+        selector:
+          ':is(.dinkster-desktop-bar, [data-desktop-chrome], .dinkster-window-fallback)',
       }),
     )
   else if (node.selector === '[data-theme="light"]')
     chromeCss.append(
       node.clone({
         selector:
-          ':is(.dinkster-desktop-bar, [data-desktop-chrome])[data-theme="light"]',
+          ':is(.dinkster-desktop-bar, [data-desktop-chrome], .dinkster-window-fallback)[data-theme="light"]',
       }),
     )
   else if (
-    /\.dinkster-(?:desktop-bar|window-(?:chrome|identity|fallback|toolbar|action))\b/.test(
+    /\.(?:app-tooltip|dinkster-(?:desktop-bar|window-(?:chrome|identity|fallback|toolbar|action)))\b/.test(
       node.selector,
     )
   )

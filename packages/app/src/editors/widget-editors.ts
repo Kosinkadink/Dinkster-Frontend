@@ -1,21 +1,14 @@
 import type { WidgetRegistry } from '@dinkster/core'
 import { AssetWidgetEditor } from './AssetWidgetEditor.js'
-import { AudioRecordWidgetEditor } from './AudioRecordWidgetEditor.js'
 import { BoundingBoxWidgetEditor } from './BoundingBoxWidgetEditor.js'
-import { CameraAngleWidgetEditor } from './CameraAngleWidgetEditor.js'
 import { ColorWidgetEditor } from './ColorWidgetEditor.js'
-import { ColorsWidgetEditor } from './ColorsWidgetEditor.js'
 import { ComboWidgetEditor } from './ComboWidgetEditor.js'
-import { Load3dWidgetEditor } from './Load3dWidgetEditor.js'
-import { ImageCompareWidgetEditor } from './ImageCompareWidgetEditor.js'
 import { MultiComboWidgetEditor } from './MultiComboWidgetEditor.js'
 import { MarkdownWidgetEditor } from './MarkdownWidgetEditor.js'
-import { MountWidgetEditor } from './MountWidgetEditor.js'
-import { ResolutionWidgetEditor } from './ResolutionWidgetEditor.js'
-import { SaveTargetWidgetEditor } from './SaveTargetWidgetEditor.js'
+import { PainterWidgetEditor } from './PainterWidgetEditor.js'
 import { ScalarWidgetEditor } from './ScalarWidgetEditor.js'
-import { VideoEditWidgetEditor } from './VideoEditWidgetEditor.js'
-import { WebcamWidgetEditor } from './WebcamWidgetEditor.js'
+import type { EditAmender } from './edit-amenders.js'
+import { regionsAmender } from '../regions-edit.js'
 
 const coreWidgetEditors = new Map<string, unknown>([
   ['INT', ScalarWidgetEditor],
@@ -24,23 +17,27 @@ const coreWidgetEditors = new Map<string, unknown>([
   ['MARKDOWN', MarkdownWidgetEditor],
   ['LIST', ScalarWidgetEditor],
   ['COLOR', ColorWidgetEditor],
-  ['COLORS', ColorsWidgetEditor],
   ['COMBO', ComboWidgetEditor],
   ['MULTI_COMBO', MultiComboWidgetEditor],
   ['ASSET', AssetWidgetEditor],
-  ['AUDIO_RECORD', AudioRecordWidgetEditor],
-  ['WEBCAM', WebcamWidgetEditor],
-  ['LOAD_3D', Load3dWidgetEditor],
-  ['MOUNT', MountWidgetEditor],
-  ['VIDEO_EDIT', VideoEditWidgetEditor],
   ['BOUNDING_BOX', BoundingBoxWidgetEditor],
-  ['IMAGECOMPARE', ImageCompareWidgetEditor],
-  ['CAMERA_ANGLE_VIEW', CameraAngleWidgetEditor],
-  ['RESOLUTION_PREVIEW', ResolutionWidgetEditor],
-  ['SAVE_TARGET', SaveTargetWidgetEditor],
+  ['PAINTER', PainterWidgetEditor],
 ])
 
 export const coreEditorFor = (widgetType: string): unknown => coreWidgetEditors.get(widgetType)
+
+const editAmenders = new Map<string, EditAmender>([['REGIONS', regionsAmender]])
+
+/** What an editor kind adds to an edit that touches its parts, if it adds anything. */
+export const editAmenderFor = (widgetType: string): EditAmender | undefined => editAmenders.get(widgetType)
+export const hasEditAmenders = (): boolean => editAmenders.size > 0
+
+/** Register what an editor kind adds to an edit that touches its parts. */
+export function registerEditAmender(widgetType: string, amender: EditAmender): () => void {
+  if (editAmenders.has(widgetType)) throw new Error(`edit amender already registered for ${widgetType}`)
+  editAmenders.set(widgetType, amender)
+  return () => { if (editAmenders.get(widgetType) === amender) editAmenders.delete(widgetType) }
+}
 
 export function registerCoreWidgetEditors(registry: WidgetRegistry): void {
   for (const [widgetType, editor] of coreWidgetEditors) registry.registerEditor(widgetType, editor)

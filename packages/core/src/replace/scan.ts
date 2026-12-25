@@ -12,7 +12,7 @@
  * therefore a chain of one or more hops ending 'terminal' (no rule migrates
  * the final type), or stopped early: 'blocked' (a later hop failed to plan
  * - the planned prefix survives for review), 'cycle' (a hop would revisit a
- * type), or 'depth' (runaway chain).
+ * type). Each step must visit a new type or consume a one-shot migration.
  *
  * A scan item is `safe` when the chain is terminal and EVERY hop planned
  * with no warning or error. Informational migration archives remain safe.
@@ -26,10 +26,31 @@
 import { createTransactionBuilder } from '../commands/contract.js'
 import { REPLACE_COMMANDS } from '../commands/replace-commands.js'
 import type { Diagnostic } from '../diagnostics.js'
-import type { Json, WorkflowDocument } from '../format/document.js'
-import type { NodeSchema } from '../schema/model.js'
-import type { ReplacementRule } from './model.js'
-import { planReplacement, type NodeReplacePlan, type ReplacementSchemaResolver } from './plan.js'
+import { boundaryItems, type GraphDef, type Json, type JsonObject, type NodeData, type WorkflowDocument } from '../format/document.js'
+import { isWidgetTapRef } from '../ids.js'
+import { subgraphDefIdOf } from '../invariants.js'
+import { widgetValueOf } from '../schema/widget-value.js'
+import { applyUse, keyPosition, memberRowsOf } from '../schema/body.js'
+import { attachReplacementRules, type DecodedReplacementRules } from '../schema/dinkster-wire.js'
+import {
+  buildGraphConnectivity,
+  elabInputsOf,
+  elabOutputsOf,
+  elaborateInterface,
+  valueKeyOf,
+  type Connectivity,
+} from '../schema/elaborate.js'
+import {
+  inputsOf,
+  outputsOf,
+  scopeRowsOf,
+  type BodyRow,
+  type InputSpec,
+  type NodeSchema,
+  type OptionRow,
+} from '../schema/model.js'
+import { isSameTypeMigration, type InputFamilyMapping, type ReplacementRule } from './model.js'
+import { planReplacement, REPLACEMENT_SIGNATURE_EXT_KEY, sourceStateOf, type NodeReplacePlan, type ReplacementSchemaResolver } from './plan.js'
 import type { ReplacementRegistry } from './registry.js'
 
 export { replacementInvocation } from './plan.js'
@@ -53,6 +74,9 @@ export function registerSchemaRules(
   const diags: Diagnostic[] = []
   for (const schema of schemas) {
     for (const rule of schema.replacements ?? []) {
+      // Literal-only upgrades also reach promoted values on subgraph instances.
+      // They never replace the node or consume its wires.
+      if (toggleMigration(rule)) continue
       const rejected = registry.register('schema', rule)
       diags.push(
         ...rejected.map((d) => ({ ...d, message: `${d.message} (shipped by schema '${schema.type}')` })),
@@ -62,12 +86,266 @@ export function registerSchemaRules(
   return diags
 }
 
+function toggleMigration(rule: ReplacementRule) {
+  const branch = rule.cases[0]
+  if (!isSameTypeMigration(rule) || rule.fromVersion || rule.fromSignature || rule.cases.length !== 1 ||
+    !branch || (branch.when && branch.when.kind !== 'always')) return undefined
+  const fields = Object.entries(branch.inputs ?? {})
+  if (fields.length !== 1) return undefined
+  const [port, mapping] = fields[0]!
+  if (mapping.kind !== 'value' || mapping.input !== port || !rule.migration?.historicalInputs.includes(port) ||
+    mapping.transform?.kind !== 'enumRename' || !Object.values(mapping.transform.map).every(v => typeof v === 'boolean')) return undefined
+  return { port, map: mapping.transform.map }
+}
+
+/** Resolve saved overrides through the local definition, never the latest pack blueprint. */
+function promotedTarget(document: WorkflowDocument, node: NodeData, port: string) {
+  const seen = new Set<string>()
+  while (node.type.startsWith('#')) {
+    if (seen.has(node.type)) return undefined
+    seen.add(node.type)
+    const graph = document.graphs[subgraphDefIdOf(node.type)!]
+    const binding = boundaryItems(graph?.boundary, 'inputs').find(item => item.id === port && item.promoted)?.binds
+    if (!graph || binding?.kind !== 'port') return undefined
+    const target = graph.nodes[binding.node]
+    if (!target) return undefined
+    node = target
+    port = binding.port
+  }
+  return { type: node.type, port }
+}
+
+export function storedToggleReplacements(document: WorkflowDocument, schemas: ReadonlyMap<string, NodeSchema>) {
+  const changes: { graphId: string; nodeId: string; inputId: string; value: boolean }[] = []
+  for (const graph of Object.values(document.graphs)) {
+    for (const node of Object.values(graph.nodes)) {
+      for (const [inputId, raw] of Object.entries(node.values)) {
+        if (typeof raw !== 'string') continue
+        const target = promotedTarget(document, node, inputId)
+        if (!target) continue
+        for (const rule of schemas.get(target.type)?.replacements ?? []) {
+          if (rule.from !== target.type) continue
+          const migration = toggleMigration(rule)
+          if (migration?.port !== target.port) continue
+          const value = migration.map[raw]
+          if (typeof value === 'boolean') changes.push({ graphId: graph.id, nodeId: node.id, inputId, value })
+        }
+      }
+    }
+  }
+  return changes
+}
+
+function isDeclaredValueKey(
+  rows: readonly OptionRow[],
+  values: Readonly<Record<string, Json>>,
+  key: string,
+  shared?: ReadonlyMap<string, BodyRow>,
+): boolean {
+  for (const raw of scopeRowsOf(rows)) {
+    const row = raw.kind === 'use' ? (shared?.get(raw.id) === undefined ? undefined : applyUse(shared.get(raw.id)!, raw)) : raw
+    if (row === undefined || row.kind === 'row') continue
+    if (row.kind === 'input' || row.kind === 'state') {
+      if (key === row.id) return true
+    } else if (row.kind === 'described') {
+      if (key === row.id) return true
+      const entries = values[row.id]
+      if (Array.isArray(entries) && entries.some((entry) => typeof entry === 'object' && entry !== null && (entry as { id?: unknown }).id === key)) {
+        return true
+      }
+    } else if (row.kind === 'choice') {
+      if (!key.startsWith(`${row.id}.`)) continue
+      const rest = key.slice(row.id.length + 1)
+      const choiceShared = new Map(
+        scopeRowsOf(row.shared).flatMap((item) => ('id' in item && item.kind !== 'use' ? [[item.id, item] as const] : [])),
+      )
+      if (isDeclaredValueKey(row.shared, values, rest, choiceShared)) return true
+      for (const option of row.options) {
+        if (isDeclaredValueKey(option.rows, values, rest, choiceShared)) return true
+      }
+    } else if (row.kind === 'typeChoice') {
+      if (!key.startsWith(`${row.id}.`)) continue
+      const rest = key.slice(row.id.length + 1)
+      if (isDeclaredValueKey(row.rows, values, rest, shared)) return true
+      for (const variant of row.variants ?? []) {
+        if (isDeclaredValueKey(variant.rows, values, rest, shared)) return true
+      }
+    } else if (row.kind === 'group') {
+      if (!key.startsWith(`${row.id}.`)) continue
+      const afterGroup = key.slice(row.id.length + 1)
+      if (row.value !== undefined) {
+        if (row.value.kind === 'input' && keyPosition(row.keys, afterGroup) !== undefined) return true
+      } else if (row.member !== undefined) {
+        const dot = afterGroup.indexOf('.')
+        if (dot > 0) {
+          const memberKey = afterGroup.slice(0, dot)
+          const rest = afterGroup.slice(dot + 1)
+          if (keyPosition(row.keys, memberKey) !== undefined && isDeclaredValueKey(row.member, values, rest, shared)) return true
+        }
+      }
+    }
+  }
+  return false
+}
+
+function nodeMatchesCurrentSchema(
+  graph: GraphDef,
+  node: NodeData,
+  schema: NodeSchema,
+  connectivity: Connectivity,
+): boolean {
+  const elaborated = elaborateInterface(schema, node, connectivity)
+  if (elaborated.diagnostics.length > 0) return false
+  for (const key of Object.keys(node.values)) {
+    if (!isDeclaredValueKey(schema.body, node.values, key)) return false
+  }
+  const state = sourceStateOf(graph, node)
+  const tappedInputs = new Set<string>()
+  for (const link of Object.values(graph.links)) {
+    if (isWidgetTapRef(link.to) && link.to.node === node.id) tappedInputs.add(link.to.tap)
+  }
+  for (const key of tappedInputs) {
+    if (!isDeclaredValueKey(schema.body, node.values, key)) return false
+  }
+  const activeInputPorts = new Set<string>()
+  for (const input of elabInputsOf(elaborated)) {
+    const port = input.address.port
+    activeInputPorts.add(port)
+    const valueKey = valueKeyOf(input)
+    if (
+      schema.source !== 'subgraph' &&
+      input.derivedValue === undefined &&
+      input.spec.hidden !== true &&
+      input.spec.automatic === undefined &&
+      input.spec.widget?.default !== undefined &&
+      !Object.hasOwn(node.values, valueKey) &&
+      !state.linksIn.has(port) &&
+      !state.netsIn.has(port) &&
+      !state.boundaryInputs.has(port) &&
+      !tappedInputs.has(valueKey)
+    ) {
+      return false
+    }
+  }
+  for (const port of [...state.linksIn.keys(), ...state.netsIn.keys(), ...state.boundaryInputs]) {
+    if (!activeInputPorts.has(port)) return false
+  }
+  const activeOutputPorts = new Set(elabOutputsOf(elaborated).map((output) => output.address.port))
+  for (const port of state.connectedOutputs) {
+    if (!activeOutputPorts.has(port)) return false
+  }
+  return true
+}
+
+/**
+ * True when `document` holds at least one node whose type is in `sources` and
+ * is not already conforming to the current installed, non-deprecated schema.
+ */
+export function documentNeedsReplacementRules(
+  document: WorkflowDocument,
+  sources: ReadonlySet<string>,
+  schemas?: ReadonlyMap<string, NodeSchema>,
+): boolean {
+  for (const graph of Object.values(document.graphs)) {
+    let connectivityOf: ReturnType<typeof buildGraphConnectivity> | undefined
+    for (const node of Object.values(graph.nodes)) {
+      if (node.type.startsWith('#')) {
+        for (const [port, value] of Object.entries(node.values)) {
+          if (typeof value !== 'string') continue
+          const target = promotedTarget(document, node, port)
+          if (!target || !sources.has(target.type)) continue
+          const owner = schemas?.get(target.type)
+          if (owner && inputsOf(owner).some(input => input.id === target.port && widgetValueOf(input.widget) === 'toggle')) return true
+        }
+        continue
+      }
+      const schema = schemas?.get(node.type)
+      if (!sources.has(node.type)) {
+        if (schema === undefined) {
+          const metadata = node.ext?.['importer.comfyTranslation']
+          const translation = metadata !== null && typeof metadata === 'object' && !Array.isArray(metadata)
+            ? metadata as JsonObject : undefined
+          const inputs = node.ext?.['importer.inputs']
+          const snapshot = inputs !== null && typeof inputs === 'object' && !Array.isArray(inputs)
+            ? inputs as JsonObject : undefined
+          const sourceClass = translation?.['sourceClass'] ?? snapshot?.['type']
+          if (typeof sourceClass === 'string' && sources.has(sourceClass)) return true
+        }
+        continue
+      }
+      if (schema === undefined || schema.deprecated !== undefined || schema.signature === undefined) return true
+      const migrated = node.ext?.[REPLACEMENT_SIGNATURE_EXT_KEY]
+      const environmentSignature = document.environment?.nodes[node.type]?.signature
+      const signature =
+        typeof migrated === 'object' &&
+        migrated !== null &&
+        'type' in migrated &&
+        migrated.type === node.type &&
+        'signature' in migrated &&
+        'environmentSignature' in migrated &&
+        migrated['environmentSignature'] === (environmentSignature ?? null)
+          ? migrated['signature']
+          : environmentSignature
+      if (inputsOf(schema).some(input => typeof node.values[input.id] === 'string' && widgetValueOf(input.widget) === 'toggle')) return true
+      if (signature === schema.signature) continue
+      if (signature !== undefined) return true
+      connectivityOf ??= buildGraphConnectivity(graph)
+      if (!nodeMatchesCurrentSchema(graph, node, schema, connectivityOf(node.id))) return true
+    }
+  }
+  return false
+}
+
+/** True when a raw LiteGraph workflow or any of its subgraphs holds a node whose type is in `sources`. */
+export function litegraphNeedsReplacementRules(
+  workflow: unknown,
+  sources: ReadonlySet<string>,
+): boolean {
+  const seen = new Set<object>()
+  const visit = (candidate: unknown): boolean => {
+    if (typeof candidate !== 'object' || candidate === null || Array.isArray(candidate) || seen.has(candidate)) {
+      return false
+    }
+    seen.add(candidate)
+    const record = candidate as Record<string, unknown>
+    if (Array.isArray(record['nodes'])) {
+      for (const entry of record['nodes']) {
+        if (typeof entry === 'object' && entry !== null && !Array.isArray(entry)) {
+          const type = (entry as Record<string, unknown>)['type']
+          if (typeof type === 'string' && sources.has(type)) return true
+        }
+      }
+    }
+    const definitions = record['definitions']
+    if (typeof definitions === 'object' && definitions !== null && !Array.isArray(definitions)) {
+      const subgraphs = (definitions as Record<string, unknown>)['subgraphs']
+      if (Array.isArray(subgraphs) && subgraphs.some(visit)) return true
+    }
+    return false
+  }
+  return visit(workflow)
+}
+
+/**
+ * Fetch and attach external replacement rules only when `document` contains a
+ * node whose type can be migrated by `replacements.sources`.
+ */
+export async function resolveSchemasWithReplacementRules(
+  document: WorkflowDocument,
+  schemas: ReadonlyMap<string, NodeSchema>,
+  replacements: { readonly hash: string; readonly sources: ReadonlySet<string> } | undefined,
+  fetchRules: (hash: string) => Promise<DecodedReplacementRules>,
+): Promise<{ readonly schemas: ReadonlyMap<string, NodeSchema>; readonly diagnostics: readonly Diagnostic[] }> {
+  if (replacements === undefined || !documentNeedsReplacementRules(document, replacements.sources, schemas)) {
+    return { schemas, diagnostics: [] }
+  }
+  const decoded = await fetchRules(replacements.hash)
+  return { schemas: attachReplacementRules(schemas, decoded), diagnostics: decoded.diagnostics }
+}
+
 // ---------------------------------------------------------------------------
 // Document scan
 // ---------------------------------------------------------------------------
-
-/** A rule may chain this many hops before the scan calls it runaway. */
-export const REPLACEMENT_CHAIN_LIMIT = 8
 
 /** One planned migration step: rule matched, plan computed, zero errors. */
 export interface ReplacementChainHop {
@@ -84,8 +362,6 @@ export type ReplacementChainStatus =
   | 'blocked'
   /** The next hop would revisit an already-visited type. */
   | 'cycle'
-  /** REPLACEMENT_CHAIN_LIMIT hops planned and rules still apply. */
-  | 'depth'
 
 export interface ReplacementScanItem {
   readonly graphId: string
@@ -124,6 +400,8 @@ function planChain(
   sourceType: string,
   registry: ReplacementRegistry,
   resolve: ReplacementSchemaResolver,
+  schemas: readonly NodeSchema[],
+  initialRules: readonly ReplacementRule[] = registry.rulesFor(sourceType),
 ): ReplacementScanItem {
   const hops: ReplacementChainHop[] = []
   const diagnostics: Diagnostic[] = []
@@ -134,21 +412,18 @@ function planChain(
   let currentType = sourceType
   let status: ReplacementChainStatus = 'terminal'
   for (;;) {
-    const rules = registry.rulesFor(currentType).filter((rule) => !appliedSameTypeMigrations.has(rule))
+    const rules = (hops.length === 0 ? initialRules : registry.rulesFor(currentType))
+      .filter((rule) => !appliedSameTypeMigrations.has(rule))
     if (rules.length === 0) break
-    if (hops.length >= REPLACEMENT_CHAIN_LIMIT) {
-      status = 'depth'
-      break
-    }
     const failures: Diagnostic[] = []
     let hop: ReplacementChainHop | undefined
     for (const rule of rules) {
-      const out = planReplacement(scratch, graphId, nodeId, rule, resolve)
+      const out = planReplacement(scratch, graphId, nodeId, rule, resolve, schemas)
       if (out.plan) {
         hop = { rule, plan: out.plan, diagnostics: out.diagnostics }
         break
       }
-      if (rule.migration !== undefined) {
+      if (isSameTypeMigration(rule)) {
         if (out.diagnostics.length === 0) continue
         failures.push(...out.diagnostics)
         break
@@ -177,11 +452,19 @@ function planChain(
       })
       break
     }
-    const sameTypeMigration = hop.rule.migration !== undefined && hop.plan.to === currentType
+    const sameTypeMigration = hop.plan.to === currentType &&
+      (isSameTypeMigration(hop.rule) || hop.plan.targetSignature !== undefined)
     if (seen.has(hop.plan.to) && !sameTypeMigration) {
       // The looping hop is dropped, not applied: migrating back to a
       // visited type is churn, never progress.
       status = 'cycle'
+      break
+    }
+    // The next hop is planned against this hop's result. With no rule for its type there is no next hop to plan.
+    if (!sameTypeMigration && registry.rulesFor(hop.plan.to).length === 0) {
+      hops.push(hop)
+      diagnostics.push(...hop.diagnostics)
+      currentType = hop.plan.to
       break
     }
     const linksBefore = new Set(Object.keys(scratch.graphs[graphId]!.links))
@@ -190,7 +473,7 @@ function planChain(
       scratch,
       { plan: hop.plan } as unknown as Json,
       tx,
-      { kind: 'initial', schemaResolverFor: () => (type) => resolve(type, 'target') },
+      { kind: 'initial', schemaResolverFor: () => Object.assign((type: string) => resolve(type, 'target'), resolve) },
     )
     if (applyDiags.some((d) => d.severity === 'error')) {
       // Defensive: the plan was computed against this exact scratch state,
@@ -201,7 +484,7 @@ function planChain(
     }
     const nextScratch = tx.result().doc
     if (sameTypeMigration) {
-      const repeated = planReplacement(nextScratch, graphId, nodeId, hop.rule, resolve)
+      const repeated = planReplacement(nextScratch, graphId, nodeId, hop.rule, resolve, schemas)
       if (repeated.plan !== undefined) {
         status = 'blocked'
         diagnostics.push({
@@ -248,13 +531,75 @@ export function scanReplacements(
   document: WorkflowDocument,
   registry: ReplacementRegistry,
   resolve: ReplacementSchemaResolver,
+  schemas: Iterable<NodeSchema> = [],
 ): readonly ReplacementScanItem[] {
+  const available = [...schemas]
   const items: ReplacementScanItem[] = []
-  const sourceTypes = registry.sourceTypes()
   for (const [graphId, def] of Object.entries(document.graphs)) {
     for (const node of Object.values(def.nodes)) {
-      if (node.type.startsWith('#') || !sourceTypes.has(node.type)) continue
-      const item = planChain(document, graphId, node.id, node.type, registry, resolve)
+      if (node.type.startsWith('#')) continue
+      let rules = registry.rulesFor(node.type)
+      const metadata = node.ext?.['importer.comfyTranslation']
+      const translation = metadata !== null && typeof metadata === 'object' && !Array.isArray(metadata)
+        ? metadata as JsonObject : undefined
+      const inputs = node.ext?.['importer.inputs']
+      const snapshot = inputs !== null && typeof inputs === 'object' && !Array.isArray(inputs)
+        ? inputs as JsonObject : undefined
+      const sourceClass = translation?.['sourceClass'] ??
+        snapshot?.['type']
+      if (rules.length === 0 && resolve(node.type, 'target')?.type !== node.type && typeof sourceClass === 'string') {
+        // Only an imported node can recover through its recorded ComfyUI class.
+        rules = registry.rulesFor(sourceClass).filter((rule) =>
+          rule.fromVersion === undefined || node.ext?.['importer.comfyNodeType'] === rule.from &&
+            node.ext?.['importer.comfyNodeVersion'] === rule.fromVersion)
+          .map(({ fromVersion: _, ...rule }) => ({ ...rule, from: node.type }))
+        if (translation !== undefined && typeof snapshot?.['type'] === 'string' && snapshot['type'] !== sourceClass) {
+          // Conversion already consumed the ComfyUI interface. Its saved ports
+          // must not be interpreted as the original class's ports a second time.
+          const targets = new Set(rules.flatMap((rule) => rule.cases.map((candidate) => candidate.to)))
+          const target = targets.size === 1 ? resolve([...targets][0]!, 'target') : undefined
+          const sourceCase = rules.length === 1 && rules[0]!.cases.length === 1 ? rules[0]!.cases[0] : undefined
+          const state = sourceStateOf(def, node)
+          const labels = snapshot['labels']
+          const savedInputs = new Set([
+            ...Object.keys(node.values), ...state.linksIn.keys(), ...state.netsIn.keys(), ...state.boundaryInputs,
+            ...(labels !== null && typeof labels === 'object' && !Array.isArray(labels) ? Object.keys(labels) : []),
+          ])
+          const families: Record<string, InputFamilyMapping> = {}
+          for (const row of target === undefined ? [] : scopeRowsOf(target.body)) {
+            if (row.kind !== 'group' || row.value?.kind === 'output') continue
+            const rows = scopeRowsOf(memberRowsOf(row))
+            const template = rows.filter((input): input is InputSpec => input.kind === 'input')
+            if (template.length === 0 || template.length !== rows.length) continue
+            families[row.id] = { kind: 'copy', sourceFamily: row.id,
+              sourceTemplate: { inputs: template.map((input) => input.id) },
+              inputs: Object.fromEntries(template.map((input) => [input.id, { kind: 'copy', input: input.id }])),
+            }
+          }
+          rules = target === undefined ? [] : rules.map((rule) => ({ from: node.type,
+            ...(rule.fromSignature === undefined ? {} : { fromSignature: rule.fromSignature }),
+            cases: [{
+            to: target.type,
+            inputs: Object.fromEntries([...inputsOf(target), ...scopeRowsOf(target.body).filter((row) => row.kind === 'state')].map((input) =>
+              [input.id, savedInputs.has(input.id) ? { kind: 'copy' as const, input: input.id }
+                : sourceCase?.inputs?.[input.id] ?? { kind: 'copy' as const, input: input.id }])),
+            outputs: Object.fromEntries(outputsOf(target).map((output) =>
+              [output.id, state.connectedOutputs.has(output.id) ? output.id : sourceCase?.outputs?.[output.id] ?? output.id])),
+            inputFamilies: families,
+            outputFamilies: Object.fromEntries(scopeRowsOf(target.body)
+              .flatMap((row) => row.kind === 'group' && row.value?.kind === 'output'
+                ? [[row.id, { kind: 'copy' as const, sourceFamily: row.id }]] : [])),
+            slotVariants: Object.fromEntries(Object.entries(node.dynamic ?? {})
+              .flatMap(([path, state]) => state.selected === undefined ? [] : [[path, state.selected]])),
+          }] }))
+        }
+      }
+      if (rules.length === 0) continue
+      // Undecoded positional widgets cannot safely become replacement defaults.
+      const raw = node.ext?.['importer.rawWidgetValues']
+      if (node.ext?.['importer.unmarkedWidgets'] === true ||
+        translation === undefined && resolve(node.type, 'target') === undefined && Array.isArray(raw) && raw.length > 0) continue
+      const item = planChain(document, graphId, node.id, node.type, registry, resolve, available, rules)
       if (item.hops.length > 0 || item.diagnostics.length > 0 || item.status !== 'terminal') items.push(item)
     }
   }

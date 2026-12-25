@@ -2,7 +2,7 @@
 
 ## Local checks
 
-Install Node.js 22 and pnpm 10.31.0. Clone Dinkster beside this repository, or
+Install [Node.js and pnpm as described in the README](README.md). Clone Dinkster beside this repository, or
 set `DINKSTER_SOURCE_ROOT` to a Dinkster checkout, then run:
 
 ```sh

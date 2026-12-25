@@ -4,6 +4,7 @@ import { createRegistryPainter } from '../src/registry-painter.js'
 import { type WidgetPaintArgs } from '../src/renderer.js'
 import { defaultTokens } from '../src/tokens.js'
 import type { LayoutRow } from '../src/layout.js'
+import { numberRow } from './number-row.js'
 
 interface RectCall { readonly x: number; readonly width: number }
 interface TextCall { readonly text: string; readonly x: number; readonly align: string }
@@ -28,8 +29,8 @@ const row: Extract<LayoutRow, { kind: 'widget' }> = {
   kind: 'widget', y: 0, height: 24, inset: 9.5,
   inputId: 'seed', valueKey: 'seed', address: { port: 'seed' },
   label: 'seed', type: { kind: 'concrete', name: 'INT' },
-  viewId: 'core.number', rows: 1, controllerMode: 'randomize',
-  spec: { widgetType: 'INT', options: {}, default: 123456789 },
+  controllerMode: 'randomize',
+  ...numberRow({ widgetType: 'INT', options: {}, default: 123456789 }),
 }
 
 const kind: WidgetKind = {
@@ -52,8 +53,8 @@ const registry: WidgetRegistry = {
 }
 
 const args = (ctx: CanvasRenderingContext2D): WidgetPaintArgs => ({
-  ctx, row, value: 123456789, x: 0, y: 0, width: 160, rowHeight: 24,
-  connected: false, tokens: defaultTokens,
+  ctx, row, value: 123456789, x: 0, y: 0, width: 180, rowHeight: 24,
+  connected: false, tokens: { ...defaultTokens, widgetEditing: 'card' },
 })
 
 describe('controller chip geometry', () => {

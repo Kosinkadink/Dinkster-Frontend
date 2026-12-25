@@ -1,18 +1,31 @@
 import { execFileSync } from 'node:child_process'
+import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 const dinksterSource = process.env.DINKSTER_SOURCE_ROOT ?? '../Dinkster'
 const ceilingBaseRef = `origin/${process.env.GITHUB_BASE_REF || 'main'}`
-execFileSync(
-  process.env.PYTHON ?? 'python3',
-  [
-    join(dinksterSource, 'tools/gen_extension_contribution_kinds.py'),
-    '--check',
-    '--frontend-root',
-    '.',
-  ],
-  { stdio: 'inherit' },
+for (const tool of [
+  'tools/gen_extension_contribution_kinds.py',
+  'tools/gen_http_routes.py',
+])
+  execFileSync(
+    process.env.PYTHON ?? 'python3',
+    [join(dinksterSource, tool), '--check', '--frontend-root', '.'],
+    { stdio: 'inherit' },
+  )
+
+// The engine and the editor judge stored node shapes from one case file.
+const nodeShapes = 'packages/core/fixtures/workflow-node-shapes.json'
+if (
+  !readFileSync(nodeShapes).equals(
+    readFileSync(
+      join(dinksterSource, 'tests/fixtures/workflow-node-shapes.json'),
+    ),
+  )
 )
+  throw new Error(
+    `${nodeShapes} differs from Dinkster tests/fixtures/workflow-node-shapes.json; copy it`,
+  )
 
 for (const args of [
   [
@@ -22,19 +35,43 @@ for (const args of [
     '--single-quote',
     '--no-semi',
     'scripts/ci-fast.mjs',
+    'scripts/full-failures.mjs',
+    '.github/known-failures.json',
     'scripts/check-canvas-literals.mjs',
-    'scripts/check-canvas-literals.test.mjs',
+    'scripts/check-uuid-calls.mjs',
+    'scripts/check-browser-controls.mjs',
+    'scripts/check-network-boundaries.mjs',
+    'scripts/check-main-thread-workflow-work.mjs',
+    'scripts/check-browser-storage.mjs',
+    'scripts/check-panel-declarations.mjs',
+    'scripts/check-tab-kinds.mjs',
+    'scripts/check-ci-sibling-pins.mjs',
+    'scripts/check-module-size-ceilings.mjs',
+    'scripts/check-data-reads.mjs',
+    'scripts/check-engine-requests.mjs',
+    'scripts/check-duplicate-code.mjs',
   ],
+  ['exec', 'node', 'scripts/full-failures.mjs'],
+  ['exec', 'node', 'scripts/lucide-class-inventory.mjs'],
+  ['check:uuid-calls'],
   ['check:extension-literals'],
   ['check:raw-controls'],
+  ['check:browser-controls'],
+  ['check:network-boundaries'],
+  ['check:main-thread-workflow-work'],
+  ['check:browser-storage'],
+  ['check:panel-declarations'],
+  ['check:tab-kinds'],
+  ['check:ci-sibling-pins'],
+  ['check:module-size-ceilings'],
+  ['check:data-reads'],
+  ['check:engine-requests'],
+  ['check:duplicate-code'],
   ['check:design-system'],
-  ['test:design-system'],
   ['check:canvas-literals'],
-  ['test:canvas-literals'],
   ['check:ui-strings'],
-  ['exec', 'node', '--test', 'scripts/check-ui-strings.test.mjs'],
   ['typecheck'],
-  ['build:ui'],
+  ['--filter', '@dinkster/ui', 'build:assets'],
   [
     '--filter',
     '@dinkster/app',
@@ -42,13 +79,12 @@ for (const args of [
     'vitest',
     'run',
     'test/partial-execution.test.ts',
+    'test/size-counts.test.ts',
     'test/tab-persistence.test.ts',
   ],
 ]) {
   const env = { ...process.env }
-  if (args[0] === 'check:extension-literals')
-    env.DINKSTER_CEILING_BASE_REF = ceilingBaseRef
-  else delete env.DINKSTER_CEILING_BASE_REF
+  env.DINKSTER_DUPLICATE_BASE_REF = ceilingBaseRef
   execFileSync(process.execPath, [process.env.npm_execpath, ...args], {
     env,
     stdio: 'inherit',

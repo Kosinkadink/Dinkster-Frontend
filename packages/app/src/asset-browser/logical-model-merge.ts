@@ -2,7 +2,6 @@ import type { AssetRef } from '@dinkster/core'
 import type {
   IngestedLogicalModelDescription,
   LogicalModel,
-  LogicalModelDiagnostic,
   LogicalModelIngestionResult,
   LogicalModelSourceKind,
   LogicalModelVariant,
@@ -146,27 +145,10 @@ interface MutableModel {
   exactVariants: Map<string, Map<string, MutableVariant>>
 }
 
-const diagnostic = (
-  diagnostics: LogicalModelDiagnostic[],
-  code: string,
-  sourceId: string,
-  message: string,
-  logicalId?: string,
-  variantId?: string,
-): void => {
-  diagnostics.push({ code, sourceId, message, ...(logicalId !== undefined ? { logicalId } : {}), ...(variantId !== undefined ? { variantId } : {}) })
-}
-
-const sameCompatibility = (
-  left: VariantDescription['compatibility'],
-  right: VariantDescription['compatibility'],
-): boolean => left.status === right.status && left.reason === right.reason
-
 const mergeAvailabilityEvidence = (
   target: MutableVariant,
   incoming: VariantDescription,
   source: SourceRef,
-  diagnostics: LogicalModelDiagnostic[],
   order: number,
 ): void => {
   for (const provider of incoming.providers) target.providers.set(provider.sourceId, provider)
@@ -178,13 +160,6 @@ const mergeAvailabilityEvidence = (
       target.localRefs.set(source.sourceId, incoming.localRef)
       if (source.sourceKind === 'resolver') target.resolverLocalSources.add(source.sourceId)
     }
-  } else {
-    const localRef = target.localRefs.get(source.sourceId)
-    if (signal !== incoming.availability || (localRef === undefined) !== (incoming.localRef === undefined) ||
-      (localRef !== undefined && incoming.localRef !== undefined && JSON.stringify(localRef) !== JSON.stringify(incoming.localRef))) {
-      diagnostic(diagnostics, 'variant-metadata-conflict', source.sourceId,
-        'concrete variant has contradictory availability or localRef', incoming.logicalId, incoming.variantId)
-    }
   }
   target.sourceKinds.add(source.sourceKind)
 }
@@ -193,7 +168,6 @@ const mergeVariant = (
   target: MutableVariant,
   incoming: VariantDescription,
   source: SourceRef,
-  diagnostics: LogicalModelDiagnostic[],
   order: number,
 ): void => {
   target.variantIds.add(incoming.variantId)
@@ -205,13 +179,9 @@ const mergeVariant = (
     if (current === undefined) {
       Object.assign(target, { [key]: value })
       target.scalarOrders.set(key, order)
-    } else if (current !== value) {
-      diagnostic(diagnostics, 'variant-metadata-conflict', source.sourceId,
-        `concrete variant has contradictory ${key}`, incoming.logicalId, incoming.variantId)
-      if (order < (target.scalarOrders.get(key) ?? Number.POSITIVE_INFINITY)) {
-        Object.assign(target, { [key]: value })
-        target.scalarOrders.set(key, order)
-      }
+    } else if (current !== value && order < (target.scalarOrders.get(key) ?? Number.POSITIVE_INFINITY)) {
+      Object.assign(target, { [key]: value })
+      target.scalarOrders.set(key, order)
     }
   }
   scalar('dtype')
@@ -220,30 +190,23 @@ const mergeVariant = (
   scalar('format')
   scalar('size')
   if (target.digest === undefined && incoming.digest !== undefined) target.digest = incoming.digest
-  mergeAvailabilityEvidence(target, incoming, source, diagnostics, order)
-  if (!sameCompatibility(target.compatibility, incoming.compatibility)) {
-    diagnostic(diagnostics, 'variant-metadata-conflict', source.sourceId,
-      'concrete variant has contradictory compatibility', incoming.logicalId, incoming.variantId)
-    if (order < target.compatibilityOrder) {
-      target.compatibility = incoming.compatibility
-      target.compatibilityOrder = order
-    }
+  mergeAvailabilityEvidence(target, incoming, source, order)
+  if (order < target.compatibilityOrder &&
+    (target.compatibility.status !== incoming.compatibility.status || target.compatibility.reason !== incoming.compatibility.reason)) {
+    target.compatibility = incoming.compatibility
+    target.compatibilityOrder = order
   }
 }
 
 const combineVariants = (
   target: MutableVariant,
   source: MutableVariant,
-  diagnostics: LogicalModelDiagnostic[],
 ): void => {
   for (const variantId of source.variantIds) target.variantIds.add(variantId)
   if (source.variantId < target.variantId) target.variantId = source.variantId
   for (const key of ['dtype', 'precision', 'quantization', 'format', 'size'] as const) {
     if (source[key] === undefined) continue
     const sourceOrder = source.scalarOrders.get(key)!
-    const conflict = target[key] !== undefined && target[key] !== source[key]
-    if (conflict) diagnostic(diagnostics, 'variant-metadata-conflict', '<merged-source>',
-      `concrete variant has contradictory ${key}`, target.logicalId, target.variantId)
     if (target[key] === undefined || sourceOrder < (target.scalarOrders.get(key) ?? Number.POSITIVE_INFINITY)) {
       target[key] = source[key] as never
       target.scalarOrders.set(key, sourceOrder)
@@ -252,15 +215,9 @@ const combineVariants = (
   for (const [sourceId, provider] of source.providers) target.providers.set(sourceId, provider)
   for (const [sourceId, signal] of source.signals) {
     const current = target.signals.get(sourceId)
-    const currentRef = target.localRefs.get(sourceId)
     const incomingRef = source.localRefs.get(sourceId)
     const sourceOrder = source.factOrders.get(sourceId)!
     const targetOrder = target.factOrders.get(sourceId)
-    if (current !== undefined && (current !== signal || (currentRef === undefined) !== (incomingRef === undefined) ||
-      (currentRef !== undefined && incomingRef !== undefined && JSON.stringify(currentRef) !== JSON.stringify(incomingRef)))) {
-      diagnostic(diagnostics, 'variant-metadata-conflict', sourceId,
-        'concrete variant has contradictory availability or localRef', target.logicalId, target.variantId)
-    }
     if (current === undefined || targetOrder === undefined || sourceOrder < targetOrder) {
       target.signals.set(sourceId, signal)
       target.factOrders.set(sourceId, sourceOrder)
@@ -270,13 +227,10 @@ const combineVariants = (
       else target.resolverLocalSources.delete(sourceId)
     }
   }
-  if (!sameCompatibility(target.compatibility, source.compatibility)) {
-    diagnostic(diagnostics, 'variant-metadata-conflict', '<merged-source>',
-      'concrete variant has contradictory compatibility', target.logicalId, target.variantId)
-    if (source.compatibilityOrder < target.compatibilityOrder) {
-      target.compatibility = source.compatibility
-      target.compatibilityOrder = source.compatibilityOrder
-    }
+  if (source.compatibilityOrder < target.compatibilityOrder &&
+    (target.compatibility.status !== source.compatibility.status || target.compatibility.reason !== source.compatibility.reason)) {
+    target.compatibility = source.compatibility
+    target.compatibilityOrder = source.compatibilityOrder
   }
   target.conflicts.push(...source.conflicts)
   for (const sourceKind of source.sourceKinds) target.sourceKinds.add(sourceKind)
@@ -285,7 +239,6 @@ const combineVariants = (
 const newVariant = (
   incoming: VariantDescription,
   source: SourceRef,
-  diagnostics: LogicalModelDiagnostic[],
   order: number,
 ): MutableVariant => {
   const result: MutableVariant = {
@@ -303,7 +256,7 @@ const newVariant = (
     sourceKinds: new Set(),
     resolverLocalSources: new Set(),
   }
-  mergeVariant(result, incoming, source, diagnostics, order)
+  mergeVariant(result, incoming, source, order)
   return result
 }
 
@@ -349,11 +302,10 @@ const finalizeVariant = (variant: MutableVariant): LogicalModelVariant => {
 
 /**
  * Validate fixture-provided descriptions and group them without transport,
- * persistence, or guessed identity. Malformed descriptions are diagnosed and
- * excluded; a conflicting kind invalidates that logical model as a whole.
+ * persistence, or guessed identity. Malformed descriptions are excluded;
+ * a conflicting kind invalidates that logical model as a whole.
  */
 export function ingestLogicalModels(adapters: readonly unknown[]): LogicalModelIngestionResult {
-  const diagnostics: LogicalModelDiagnostic[] = []
   const occurrenceOrders = new WeakMap<VariantDescription, number>()
   let nextOccurrenceOrder = 0
   const models = new Map<string, MutableModel>()
@@ -373,35 +325,13 @@ export function ingestLogicalModels(adapters: readonly unknown[]): LogicalModelI
   const decoded: { source: SourceRef; descriptions: IngestedLogicalModelDescription[] }[] = []
   for (const rawAdapter of adapters) {
     const adapter = decodeAdapter(rawAdapter)
-    if (adapter === undefined) {
-      diagnostic(diagnostics, 'malformed-adapter', '<invalid-source>', 'adapter must be a plain exact-shape object')
-      continue
-    }
+    if (adapter === undefined) continue
     const source = decodeSource(adapter.source)
-    const fallbackSourceId = plainRecord(adapter.source) && typeof adapter.source['sourceId'] === 'string'
-      ? adapter.source['sourceId']
-      : '<invalid-source>'
-    if (source === undefined) {
-      diagnostic(diagnostics, validId(fallbackSourceId) ? 'malformed-source' : 'hostile-key', fallbackSourceId, 'adapter source is malformed')
-      continue
-    }
+    if (source === undefined) continue
     const descriptions: IngestedLogicalModelDescription[] = []
     for (const raw of adapter.descriptions) {
-      const rawLogicalId = plainRecord(raw) && typeof raw['logicalId'] === 'string' ? raw['logicalId'] : undefined
       const description = decodeDescription(raw)
-      if (description === undefined) {
-        let code = 'malformed-description'
-        if (rawLogicalId !== undefined && (!validId(rawLogicalId) || rawLogicalId.includes('\0'))) code = 'invalid-id'
-        else if (plainRecord(raw) && Array.isArray(raw['variants'])) {
-          const variants = raw['variants'].filter(plainRecord)
-          const ids = variants.map((entry) => entry['variantId'])
-          const keys = variants.map((entry) => JSON.stringify([entry['variantId'], entry['digest'] ?? null]))
-          if (ids.some((id) => typeof id === 'string' && id.includes('\0'))) code = 'invalid-id'
-          else if (new Set(keys).size !== keys.length) code = 'duplicate-id'
-        }
-        diagnostic(diagnostics, code, source.sourceId, 'logical model description is malformed', rawLogicalId)
-        continue
-      }
+      if (description === undefined) continue
       for (const variant of description.variants) occurrenceOrders.set(variant, nextOccurrenceOrder++)
       descriptions.push(description)
     }
@@ -410,14 +340,11 @@ export function ingestLogicalModels(adapters: readonly unknown[]): LogicalModelI
 
   const ensureModel = (
     description: IngestedLogicalModelDescription,
-    source: SourceRef,
     authoritative: boolean,
   ): MutableModel | undefined => {
     if (authoritative && invalidModels.has(description.logicalId)) return undefined
     let model = models.get(description.logicalId)
     if (model !== undefined && model.kind !== description.kind) {
-      diagnostic(diagnostics, 'conflicting-kind', source.sourceId,
-        'logical model descriptions disagree on kind', description.logicalId)
       if (authoritative) invalidateAuthoritativeModel(description.logicalId)
       return undefined
     }
@@ -449,12 +376,10 @@ export function ingestLogicalModels(adapters: readonly unknown[]): LogicalModelI
 
   for (const { source, descriptions } of decoded.filter((adapter) => adapter.source.sourceKind !== 'local-scan')) {
     for (const description of descriptions) {
-      const model = ensureModel(description, source, true)
+      const model = ensureModel(description, true)
       if (model === undefined) continue
       for (const incoming of description.variants) {
         if (incoming.digest !== undefined && conflictedDigests.has(incoming.digest)) {
-          diagnostic(diagnostics, 'digest-logical-conflict', source.sourceId,
-            'digest was quarantined after conflicting logical identity claims', incoming.logicalId, incoming.variantId)
           invalidateAuthoritativeModel(incoming.logicalId)
           break
         }
@@ -467,8 +392,6 @@ export function ingestLogicalModels(adapters: readonly unknown[]): LogicalModelI
           ? []
           : [...digestTargets].filter((target) => target.logicalId !== incoming.logicalId)
         if (conflictingTargets.length > 0) {
-          diagnostic(diagnostics, 'digest-logical-conflict', source.sourceId,
-            'one digest cannot identify variants under different logical models', incoming.logicalId, incoming.variantId)
           conflictedDigests.add(incoming.digest!)
           for (const target of conflictingTargets) invalidateAuthoritativeModel(target.logicalId)
           invalidateAuthoritativeModel(incoming.logicalId)
@@ -476,10 +399,10 @@ export function ingestLogicalModels(adapters: readonly unknown[]): LogicalModelI
         }
         let target = exact
         if (target === undefined) {
-          target = newVariant(incoming, source, diagnostics, occurrenceOrders.get(incoming)!)
+          target = newVariant(incoming, source, occurrenceOrders.get(incoming)!)
           model.variants.push(target)
         } else {
-          mergeVariant(target, incoming, source, diagnostics, occurrenceOrders.get(incoming)!)
+          mergeVariant(target, incoming, source, occurrenceOrders.get(incoming)!)
         }
         bucket.set(digestKey(incoming.digest), target)
         if (incoming.digest !== undefined) {
@@ -498,16 +421,13 @@ export function ingestLogicalModels(adapters: readonly unknown[]): LogicalModelI
       siblings.push(variant)
       byVariantId.set(variant.variantId, siblings)
     }
-    for (const [variantId, siblings] of byVariantId) {
+    for (const siblings of byVariantId.values()) {
       const digestless = siblings.filter((variant) => variant.digest === undefined)
       const concrete = siblings.filter((variant) => variant.digest !== undefined)
       if (digestless.length !== 1) continue
       if (concrete.length === 1) {
-        combineVariants(concrete[0]!, digestless[0]!, diagnostics)
+        combineVariants(concrete[0]!, digestless[0]!)
         model.variants.splice(model.variants.indexOf(digestless[0]!), 1)
-      } else if (concrete.length > 1) {
-        diagnostic(diagnostics, 'ambiguous-digestless-variant', '<merged-source>',
-          'digestless variant cannot identify one concrete sibling', model.logicalId, variantId)
       }
     }
   }
@@ -527,21 +447,21 @@ export function ingestLogicalModels(adapters: readonly unknown[]): LogicalModelI
             for (const alias of description.aliases) {
               if (!authoritativeModel.aliases.includes(alias)) authoritativeModel.aliases.push(alias)
             }
-            mergeAvailabilityEvidence(authoritativeTarget, incoming, source, diagnostics, occurrenceOrders.get(incoming)!)
+            mergeAvailabilityEvidence(authoritativeTarget, incoming, source, occurrenceOrders.get(incoming)!)
           }
           continue
         }
-        const model = ensureModel(description, source, false)
+        const model = ensureModel(description, false)
         if (model === undefined) continue
         const bucket = exactBucket(model, incoming.variantId)
         const key = `local:${digestKey(incoming.digest)}`
         let target = bucket.get(key)
         if (target === undefined) {
-          target = newVariant(incoming, source, diagnostics, occurrenceOrders.get(incoming)!)
+          target = newVariant(incoming, source, occurrenceOrders.get(incoming)!)
           model.variants.push(target)
           bucket.set(key, target)
         } else {
-          mergeVariant(target, incoming, source, diagnostics, occurrenceOrders.get(incoming)!)
+          mergeVariant(target, incoming, source, occurrenceOrders.get(incoming)!)
         }
       }
     }
@@ -573,5 +493,5 @@ export function ingestLogicalModels(adapters: readonly unknown[]): LogicalModelI
       return leftDigest < rightDigest ? -1 : leftDigest > rightDigest ? 1 : 0
     }),
   })).sort((left, right) => left.logicalId < right.logicalId ? -1 : left.logicalId > right.logicalId ? 1 : 0)
-  return { models: finalized, diagnostics }
+  return { models: finalized }
 }

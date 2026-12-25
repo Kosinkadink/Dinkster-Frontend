@@ -9,6 +9,7 @@ import {
 const schema: NodeSchema = {
   type: 'demo.paint',
   editorRole: 'demo.paint.editor',
+  hostRole: { name: 'demo.paint.host', parts: { image: 'image' } },
   displayName: 'Paint',
   description: 'Base description',
   category: 'demo',
@@ -16,7 +17,13 @@ const schema: NodeSchema = {
   pack: 'demo-pack',
   isOutputNode: false,
   searchTerms: ['base-term'],
-  items: [
+  validate: [
+    { check: { formula: 'color == "red"' }, message: 'Choose red, not blue.', fixLabel: 'Use red',
+      fix: [{ step: 'set', field: 'color', value: { value: 'red' } }] },
+    { check: { formula: 'true' }, message: 'No translation.', fixLabel: 'Keep the declared label', fix: [] },
+    { check: { formula: 'true' }, message: 'toString', fix: [] },
+  ],
+  body: [
     {
       kind: 'input',
       id: 'color',
@@ -31,20 +38,18 @@ const schema: NodeSchema = {
       },
     },
     {
-      kind: 'input',
+      kind: 'group',
       id: 'group',
-      type: { kind: 'wildcard' },
-      optional: false,
-      dynamic: {
-        kind: 'autogrow',
-        naming: { kind: 'prefix', prefix: 'item', max: 3 },
-        template: [{
-          kind: 'input',
-          id: 'caption',
-          displayName: 'Caption',
-          type: { kind: 'concrete', name: 'STRING' },
-          optional: true,
-        }],
+      keys: { kind: 'numbered', prefix: 'item', start: 1, pad: 0 },
+      grows: 'link',
+      minMembers: 0,
+      maxMembers: 3,
+      value: {
+        kind: 'input',
+        id: 'caption',
+        displayName: 'Caption',
+        type: { kind: 'concrete', name: 'STRING' },
+        optional: true,
       },
     },
     {
@@ -83,11 +88,62 @@ describe('pack locale catalogs', () => {
     expect(catalog.nodes?.['demo.paint']?.inputs?.['color']?.doc).toBe('RAW port help')
     expect(catalog.searchTerms?.['demo.paint']).toEqual(['malen', 'farbe'])
 
+    for (const table of ['inputs', 'outputs', 'combos']) {
+      for (const id of ['', '1model', 'model.port', 'model-port', 'model port', 'class', 'True']) {
+        const entry = table === 'combos' ? { red: 'Rot' } : { doc: 'Help' }
+        expect(() => decodePackLocaleCatalog({ nodes: { node: { [table]: { [id]: entry } } } }))
+          .toThrow('not a valid name')
+      }
+    }
+    for (const table of ['nodes', 'blueprints', 'guides', 'searchTerms']) {
+      for (const id of ['MODEL', '_model', 'a'.repeat(65)]) {
+        expect(() => decodePackLocaleCatalog({ [table]: { [id]: {} } })).toThrow('not a valid name')
+      }
+    }
+    for (const port of [{}, { doc: '' }, { doc: 7 }, { doc: 'Help', extra: true }, []]) {
+      expect(() => decodePackLocaleCatalog({ nodes: { node: { outputs: { MODEL: port } } } })).toThrow()
+    }
     expect(() => decodePackLocaleCatalog({ unknown: {} })).toThrow('unknown fields')
     expect(() => decodePackLocaleCatalog({ nodes: { node: {} } })).toThrow('must be non-empty')
     expect(() => decodePackLocaleCatalog({ guides: { guide: { title: 'Title', extra: true } } }))
       .toThrow('must contain only title')
     expect(() => decodePackLocaleCatalog({ searchTerms: { node: [] } })).toThrow('non-empty array')
+    for (const messages of [{ '': 'Empty source' }, { Text: '' }, { Text: 7 }, []]) {
+      expect(() => decodePackLocaleCatalog({ nodes: { node: { messages } } })).toThrow()
+    }
+    const source = 'A declared message can contain punctuation, spaces, and more than sixty-four characters.'
+    expect(decodePackLocaleCatalog({ nodes: { node: { messages: { [source]: 'Translated' } } } })
+      .nodes?.['node']?.messages?.[source]).toBe('Translated')
+  })
+
+  it('translates declared port identifiers exactly without changing stored IDs', () => {
+    const input = schema.body[0]!
+    const output = schema.body[2]!
+    if (input.kind !== 'input' || output.kind !== 'output') throw new Error('Expected fixture ports')
+    const longId = `_${'Mixed_'.repeat(12)}`
+    const declared: NodeSchema = { ...schema, body: [
+      { ...input, id: longId },
+      { ...output, id: 'MODEL' },
+      { ...output, id: 'model' },
+    ] }
+    const catalog = decodePackLocaleCatalog({ nodes: { 'demo.paint': {
+      inputs: { [longId]: { displayName: 'Translated input' } },
+      combos: { [longId]: { red: 'Rot' } },
+      outputs: { MODEL: { doc: 'Translated model help' }, model: { doc: 'Distinct lowercase help' } },
+    } } })
+    const localized = overlayPackLocales({
+      ...registry, schemas: new Map([[declared.type, declared]]),
+    }, new Map([['demo-pack', [catalog]]]))
+    expect(localized.resolve('demo.paint')?.body).toMatchObject([
+      { id: longId, displayName: 'Translated input', widget: { options: { options: [
+        { value: 'red', label: 'Rot' }, { value: 'blue', label: 'Base blue' },
+      ] } } },
+      { id: 'MODEL', tooltip: 'Translated model help' },
+      { id: 'model', tooltip: 'Distinct lowercase help' },
+    ])
+    expect(declared.body).toEqual([
+      { ...input, id: longId }, { ...output, id: 'MODEL' }, { ...output, id: 'model' },
+    ])
   })
 
   it('orders exact, base, related, and English catalogs without duplicate fetches', () => {
@@ -100,6 +156,7 @@ describe('pack locale catalogs', () => {
     const preferred = decodePackLocaleCatalog({
       nodes: { 'demo.paint': {
         displayName: 'Malen',
+        messages: { 'Choose red, not blue.': 'Rot statt Blau verwenden.' },
         inputs: {
           color: { displayName: 'Farbe' },
           caption: { displayName: 'Bildtext', doc: 'Beschriftung' },
@@ -113,6 +170,7 @@ describe('pack locale catalogs', () => {
     const fallback = decodePackLocaleCatalog({
       nodes: { 'demo.paint': {
         description: 'Fallback description',
+        messages: { 'Choose red, not blue.': 'Wrong fallback', 'Use red': 'Rot verwenden' },
         inputs: { color: { doc: 'Fallback color help' } },
         outputs: { image: { doc: 'Fallback image help' } },
         combos: { color: { blue: 'Blau' } },
@@ -122,12 +180,13 @@ describe('pack locale catalogs', () => {
     })
     const localized = overlayPackLocales(registry, new Map([['demo-pack', [preferred, fallback]]]))
     const translated = localized.resolve('legacy.paint')!
-    const color = translated.items[0]!
-    const group = translated.items[1]!
-    const image = translated.items[2]!
+    const color = translated.body[0]!
+    const group = translated.body[1]!
+    const image = translated.body[2]!
 
     expect(localized.hash).toBe(registry.hash)
     expect(localized.resolve.forEditorRole?.('demo.paint.editor')).toBe(translated)
+    expect(localized.resolve.forHostRole?.('demo.paint.host')).toBe(translated)
     expect(translated.displayName).toBe('Malen')
     expect(translated.description).toBe('Fallback description')
     expect(color).toMatchObject({ displayName: 'Farbe', tooltip: 'Fallback color help' })
@@ -135,11 +194,14 @@ describe('pack locale catalogs', () => {
       { value: 'red', label: 'Rot' },
       { value: 'blue', label: 'Blau' },
     ])
-    expect(group.kind === 'input' && group.dynamic?.kind === 'autogrow'
-      ? group.dynamic.template[0]
-      : undefined).toMatchObject({ displayName: 'Bildtext', tooltip: 'Beschriftung' })
+    expect(group.kind === 'group' ? group.value : undefined).toMatchObject({ displayName: 'Bildtext', tooltip: 'Beschriftung' })
     expect(image).toMatchObject({ displayName: 'Bild', tooltip: 'Fallback image help' })
     expect(translated.searchTerms).toEqual(['malen', 'base-term'])
+    expect(translated.validate).toEqual([
+      { ...schema.validate![0], message: 'Rot statt Blau verwenden.', fixLabel: 'Rot verwenden' },
+      schema.validate![1], schema.validate![2],
+    ])
+    expect(schema.validate![0]).toMatchObject({ message: 'Choose red, not blue.', fixLabel: 'Use red' })
     expect(localized.packs?.get('demo-pack')?.blueprints?.[0]).toMatchObject({
       id: 'starter', name: 'Start', description: 'Fallback blueprint', digest: 'sha256:raw',
     })

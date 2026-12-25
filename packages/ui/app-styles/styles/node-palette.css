@@ -1,0 +1,95 @@
+.node-palette {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  pointer-events: auto;
+}
+.node-palette > .dinkster-search { width: 100%; min-height: 0; max-height: inherit; }
+.node-palette .dinkster-search-row-title {
+  flex-shrink: 0;
+  max-width: calc(100% - var(--dinkster-space-16) - 2 * var(--dinkster-space-12));
+}
+.node-palette .dinkster-search-row-end { overflow: hidden; }
+.palette-layer.node-palette-layer {
+  position: fixed;
+  z-index: 30;
+  overflow: visible;
+  background: var(--dinkster-modal-backdrop);
+}
+
+.net-prompt {
+  position: absolute;
+  z-index: 10;
+  width: 200px;
+  background: var(--dinkster-surface-panel);
+  border: 1px solid var(--dinkster-border-subtle);
+  border-radius: var(--dinkster-radius-control);
+  overflow: hidden;
+}
+.net-prompt input {
+  width: 100%;
+  box-sizing: border-box;
+  background: var(--dinkster-surface-inset);
+  color: var(--dinkster-text-primary);
+  border: none;
+  font: var(--dinkster-type-canvas-size)/1.4 var(--dinkster-font-family);
+  padding: 6px 8px;
+  outline: none;
+}
+.net-prompt.canvas-title-prompt {
+  box-sizing: border-box;
+  transform-origin: top left;
+}
+/* The field covers exactly the title it renames, below the shared input height. */
+.canvas-title-prompt input {
+  display: block;
+  height: calc(var(--title-height) - 2px);
+  min-height: 0;
+  padding: 0;
+  font-size: var(--dinkster-canvas-title-size);
+  font-weight: 600;
+}
+.canvas-name-prompt input {
+  font-weight: var(--dinkster-weight-regular);
+  text-align: center;
+}
+
+.link-double-click-menu {
+  position: fixed;
+  z-index: 30;
+  min-width: 150px;
+  padding: 4px;
+  background: var(--dinkster-surface-panel);
+  border: 1px solid var(--dinkster-border-subtle);
+  border-radius: var(--dinkster-radius-control);
+  box-shadow: var(--dinkster-elevation-high);
+}
+.link-menu-layer { position: fixed; inset: 0; z-index: 29; outline: none; }
+.link-menu-heading { padding: var(--dinkster-space-8); color: var(--dinkster-text-muted); font-size: var(--dinkster-type-metadata-size); }
+.link-double-click-menu button { display: block; width: 100%; padding: 7px 9px; border: 0; background: transparent; color: var(--dinkster-text-primary); text-align: left; }
+.link-double-click-menu button:hover, .link-double-click-menu button:focus { background: var(--dinkster-interaction-hover); outline: none; }
+
+.palette-node-preview {
+  display: block;
+  max-width: 100%;
+  margin: 0 auto var(--dinkster-space-8);
+}
+
+.widget-editor input:where(:not(.product-text-input, .dinkster-visually-hidden)),
+.widget-editor textarea:where(:not(.product-text-area)),
+.widget-editor select {
+  box-sizing: border-box;
+  width: 100%;
+  padding: var(--dinkster-space-8);
+  color: var(--dinkster-text-primary);
+  background: var(--dinkster-surface-inset);
+  border: 1px solid var(--dinkster-border-subtle);
+  border-radius: var(--dinkster-radius-control);
+  font: inherit;
+  outline: none;
+  resize: none;
+}
+.widget-editor input:where(:not(.product-text-input)):where(:hover:not(:disabled)), .widget-editor textarea:where(:not(.product-text-area)):where(:hover:not(:disabled)), .widget-editor select:where(:hover:not(:disabled)) { border-color: var(--dinkster-border-hover); }
+.widget-editor input:where(:not(.product-text-input)):focus-visible,
+.widget-editor textarea:where(:not(.product-text-area)):focus-visible,
+.widget-editor select:focus-visible { outline: var(--dinkster-focus-ring-width) solid var(--dinkster-border-keyboard-focus); outline-offset: 2px; }

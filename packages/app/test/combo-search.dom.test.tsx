@@ -6,8 +6,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AppState, Tab } from '../src/app-state.js'
 import { COMBO_RENDER_CAP, comboMenuEntries, filterComboOptions } from '../src/combo-search.js'
 import { WidgetEditor, type WidgetEditorState } from '../src/WidgetEditor.js'
+import { provideRowListLookups, type RowListLookupState } from '../src/editors/InRowListEditor.js'
 import { createWidgetRegistry, registerCoreWidgets, widgetRegistrationDoors } from '@dinkster/widgets'
 import { coreCommandRegistry, DocumentStore, elabInputsOf, elaborateInterface, loadDocument, type NodeSchema } from '@dinkster/core'
+import { shortcutApp } from './fixtures/workflow-app.js'
 
 const options = [
   { value: 'dinkster.alpha', label: 'Alpha Model', info: 'Fast baseline', folder: 'Models/Fast' },
@@ -18,16 +20,8 @@ const options = [
 afterEach(() => {
   document.body.replaceChildren()
   vi.restoreAllMocks()
+  vi.useRealTimers()
 })
-
-const scrollSpy = () => {
-  Object.defineProperty(Element.prototype, 'scrollIntoView', {
-    configurable: true,
-    writable: true,
-    value: () => {},
-  })
-  return vi.spyOn(Element.prototype, 'scrollIntoView')
-}
 
 const flushMicrotasks = async (): Promise<void> => {
   await new Promise<void>((resolve) => queueMicrotask(resolve))
@@ -39,17 +33,19 @@ const mountEditor = (ed: WidgetEditorState, appOverrides: Partial<AppState> = {}
   const outside = document.createElement('button')
   document.body.append(root)
   document.body.append(outside)
-  const dispatchTo = vi.fn().mockReturnValue({ ok: true, diagnostics: [] })
+  const dispatchEditTo = vi.fn().mockReturnValue({ ok: true, diagnostics: [] })
   const onClose = vi.fn()
   const [open, setOpen] = createSignal(true)
   let clickAway: (() => void) | undefined
   const app = {
+    ...shortcutApp(),
     backendForTab: () => ({ protocol: 'v1', scopedClient: { remoteChoiceAuthority: () => 0 } }),
     backendsTick: { get: () => 0, subscribe: () => () => {} },
-    dispatchTo,
+    dispatchEditTo,
     widgetValueMutationGeneration: () => 0,
     widgetRegistry: { kind: () => undefined },
     widgetRegistryForTab: () => app.widgetRegistry,
+    engineOffReason: () => undefined,
     ...appOverrides,
   } as unknown as AppState
   const unmount = render(() => (
@@ -63,11 +59,11 @@ const mountEditor = (ed: WidgetEditorState, appOverrides: Partial<AppState> = {}
       />
     </Show>
   ), root)
-  return { root, outside, dispatchTo, onClose, unmount, clickAway: () => clickAway?.() }
+  return { root, outside, dispatchEditTo, onClose, unmount, clickAway: () => clickAway?.() }
 }
 
 const optionLabels = (root: ParentNode): string[] =>
-  [...root.querySelectorAll<HTMLElement>('.combo-option')].map((row) => row.textContent ?? '')
+  [...root.querySelectorAll<HTMLElement>('[role="option"][data-kind="option"]')].map((row) => row.textContent ?? '')
 
 const deferred = <T,>() => {
   let resolve!: (value: T) => void
@@ -80,7 +76,9 @@ const deferred = <T,>() => {
 }
 
 const editorState = (spec: WidgetEditorState['spec'], initial: WidgetEditorState['initial']): WidgetEditorState => ({
-  tab: {} as Tab,
+  tab: { store: new DocumentStore(loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'choice-test', root: 'g0',
+    graphs: { g0: { id: 'g0', name: 'Choices', nodes: { n0: { id: 'n0', type: 'Choices', values: { choice: initial ?? null } } },
+      links: {}, nets: {}, reroutes: {}, nextOrdinal: 1 } }, view: { graphs: {} } }).document!, coreCommandRegistry()) } as unknown as Tab,
   graphId: 'g0',
   target: { kind: 'input', nodeId: 'n0', valueKey: 'choice' },
   label: 'Choice',
@@ -91,7 +89,107 @@ const editorState = (spec: WidgetEditorState['spec'], initial: WidgetEditorState
 })
 
 describe('combo search', () => {
-  it.each([{ choices: [] }, { choices: [false, 0, 'duplicate', 'duplicate', ...Array.from({ length: 152 }, (_, index) => `entry${index}`)] }])('edits and reopens authored menus without changing selected values', async ({ choices }) => {
+  it.each([true, false])('stores each multi-choice click, follows undo and refuses a late refresh replacement with in-row placement=%s', async (inRow) => {
+    const loaded = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'checked-choices', root: 'g0',
+      graphs: { g0: { id: 'g0', name: 'Choices', nodes: { n0: { id: 'n0', type: 'Choices', values: { choice: ['Wood', 'Glass', 'Wood'] } } },
+        links: {}, nets: {}, reroutes: {}, nextOrdinal: 1 } }, view: { graphs: {} } })
+    const store = new DocumentStore(loaded.document!, coreCommandRegistry())
+    const refresh = deferred<readonly string[]>()
+    const remoteChoices = vi.fn().mockResolvedValueOnce(['Wood', 'Glass', 'Metal']).mockReturnValueOnce(refresh.promise)
+      .mockResolvedValueOnce(['Metal', 'Glass', 'Wood'])
+    const scopedClient = { remoteChoices, remoteChoiceAuthority: () => 0 }
+    const mounted = mountEditor({ ...editorState({ widgetType: 'MULTI_COMBO', options: {},
+      remote: { route: '/api/choices/materials', refreshButton: true, controlAfterRefresh: 'first' } }, ['Wood', 'Glass', 'Wood']),
+      tab: { store } as unknown as Tab,
+      ...(inRow ? { inRow: { look: 'flat-title' as const, nodeTop: 0, nodeBottom: 100, storedAtOpen: ['Wood', 'Glass', 'Wood'] } } : {}),
+    }, { backendForTab: () => ({ scopedClient }), dispatchEditTo: (_tab: Tab, command: Parameters<DocumentStore['dispatch']>[0]) => store.dispatch(command) } as unknown as Partial<AppState>)
+    const values = () => store.doc.graphs['g0']!.nodes['n0']!.values['choice']
+    const pick = async (name: string) => {
+      const option = [...mounted.root.querySelectorAll<HTMLElement>('[role="option"]')].find((option) => option.textContent === name)!
+      option.click()
+      await flushMicrotasks()
+    }
+    try {
+      await flushMicrotasks()
+      expect(mounted.root.querySelector('[role="listbox"]')?.getAttribute('aria-multiselectable')).toBe('true')
+      await pick('Wood')
+      expect(values()).toEqual(['Glass'])
+      expect(mounted.root.querySelector('[data-editor-surface="in-row-list"]')).not.toBeNull()
+      await pick('Metal')
+      expect(values()).toEqual(['Glass', 'Metal'])
+      store.undo()
+      expect(values()).toEqual(['Glass'])
+      expect([...mounted.root.querySelectorAll('[role="option"][aria-selected="true"]')].map((option) => option.textContent)).toEqual(['Glass'])
+      mounted.root.querySelector<HTMLButtonElement>('[data-action="refresh"]')!.click()
+      await pick('Wood')
+      expect(values()).toEqual(['Glass', 'Wood'])
+      refresh.resolve(['Metal', 'Glass', 'Wood'])
+      await flushMicrotasks()
+      expect(values()).toEqual(['Glass', 'Wood'])
+      mounted.root.querySelector<HTMLButtonElement>('[data-action="refresh"]')!.click()
+      await flushMicrotasks()
+      expect(values()).toEqual(['Metal'])
+      expect(mounted.root.querySelector('[data-editor-surface="in-row-list"]')).not.toBeNull()
+      mounted.clickAway()
+      expect(values()).toEqual(['Metal'])
+      expect(mounted.root.querySelector('[data-editor-surface="in-row-list"]')).toBeNull()
+    } finally { mounted.unmount() }
+  })
+
+  it.each(['COMBO', 'COLOR'])('keeps an open %s picker on its row when the node moves', async (widgetType) => {
+    vi.useFakeTimers()
+    const [rect, setRect] = createSignal({ x: 20, y: 20, width: 180, height: 24 })
+    const initial = widgetType === 'COLOR' ? '#336699' : 'one'
+    const mounted = mountEditor({
+      ...editorState({ widgetType, options: { options: ['one', 'two'] } }, initial),
+      get rect() { return rect() },
+      inRow: { look: 'flat-title', nodeTop: 0, nodeBottom: 100, storedAtOpen: initial },
+    }, { registryForTab: () => undefined })
+    await vi.advanceTimersByTimeAsync(100)
+    const field = mounted.root.querySelector<HTMLElement>('[data-testid="widget-editor"]')!
+    expect([field.style.left, field.style.top]).toEqual(['19px', '19px'])
+    setRect({ x: 80, y: 50, width: 180, height: 24 })
+    await flushMicrotasks()
+    expect(mounted.root.querySelector('[data-testid="widget-editor"]')).toBe(field)
+    expect([field.style.left, field.style.top]).toEqual(['79px', '49px'])
+    if (widgetType === 'COMBO')
+      expect([...field.querySelectorAll('[role="option"]')].map((option) => option.textContent)).toEqual(['one', 'two'])
+    else expect(field.querySelector<HTMLInputElement>('input')!.value).toBe('#336699')
+    mounted.unmount()
+  })
+
+  it('opens Repeat choices without a field or header and stores a keyboard pick as one undo', async () => {
+    const loaded = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'repeat-menu', root: 'g0',
+      graphs: {
+        g0: { id: 'g0', name: 'Root', nodes: { n0: { id: 'n0', type: '#body', values: { $times: 3 }, region: { kind: 'repeat', countPort: '$times' } } },
+          links: {}, nets: {}, reroutes: {}, nextOrdinal: 1 },
+        body: { id: 'body', name: 'Body', nodes: { source: { id: 'source', type: 'Source', values: {} } },
+          links: {}, nets: {}, reroutes: {}, nextOrdinal: 1,
+          boundary: { body: [{ kind: 'output', id: 'result', binds: { kind: 'port', node: 'source', port: 'result' } }] } },
+      }, view: { graphs: {} },
+    })
+    const store = new DocumentStore(loaded.document!, coreCommandRegistry())
+    const before = store.doc
+    const mounted = mountEditor({ ...editorState({ widgetType: 'COMBO', options: { options: [
+      { value: 'gather', label: 'collect into a list' }, { value: 'last', label: 'last value' },
+    ] } }, 'gather'), tab: { store } as unknown as Tab,
+      target: { kind: 'input', nodeId: 'n0', valueKey: 'choice', repeatPin: { side: 'out', port: 'result' } },
+    }, { dispatchEditTo: (_tab, command) => store.dispatch(command) })
+    await flushMicrotasks()
+    expect(mounted.root.querySelector('input')).toBeNull()
+    expect(mounted.root.querySelector('header')).toBeNull()
+    expect([...mounted.root.querySelectorAll('[role="option"]')].map((option) => option.textContent)).toEqual(['collect into a list', 'last value'])
+    const picker = mounted.root.querySelector<HTMLElement>('[role="combobox"]')!
+    picker.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
+    picker.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    await flushMicrotasks()
+    expect(store.doc.graphs.g0!.nodes.n0!.region?.outputRoles).toEqual({ result: { kind: 'last' } })
+    expect(store.undo()).toBe(true)
+    expect(store.doc).toEqual(before)
+    mounted.unmount()
+  })
+
+  it('edits ordered text choices as one undo without changing the saved value, and discards cancelled drafts', async () => {
     const loaded = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'authored-menu', root: 'g0',
       graphs: { g0: { id: 'g0', name: 'Menu', nodes: { n0: { id: 'n0', type: 'Menu', values: { choice: 'outside', index: 7 },
         dynamic: { extra: { members: ['option9'] } },
@@ -99,48 +197,57 @@ describe('combo search', () => {
     })
     const store = new DocumentStore(loaded.document!, coreCommandRegistry())
     const schema: NodeSchema = { type: 'Menu', displayName: 'Menu', category: 'test', source: 'v3', isOutputNode: false,
-      items: [{ kind: 'input', id: 'choice', type: { kind: 'concrete', name: 'COMBO' }, optional: false,
+      body: [{ kind: 'input', id: 'choice', type: { kind: 'concrete', name: 'COMBO' }, optional: false,
         widget: { widgetType: 'COMBO', editableOptions: true, options: { options: ['schema'] } },
       }],
     }
     const open = () => {
       const spec = elabInputsOf(elaborateInterface(schema, store.doc.graphs.g0!.nodes.n0!))[0]!.spec.widget!
       return mountEditor({ ...editorState(spec, 'outside'), tab: { store } as unknown as Tab,
-        target: { kind: 'input', nodeId: 'n0', valueKey: 'choice', optionsTarget: { construct: 'choice', ancestors: [] } },
-      }, { dispatchTo: (_tab, command) => { const outcome = store.dispatch(command); expect(outcome.ok).toBe(true); return outcome } })
+        target: { kind: 'input', nodeId: 'n0', valueKey: 'choice', optionsTarget: { construct: 'choice' } },
+      }, { dispatchEditTo: (_tab, command) => { const outcome = store.dispatch(command); expect(outcome.ok).toBe(true); return outcome } })
     }
-    for (const dismissal of ['cancel', 'outside']) {
-      const draft = open()
+    const edit = async (mounted: ReturnType<typeof mountEditor>) => {
       await flushMicrotasks()
+      ;[...mounted.root.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Edit options')!.click()
+      await flushMicrotasks()
+    }
+    const fields = (mounted: ReturnType<typeof mountEditor>) => [...mounted.root.querySelectorAll<HTMLInputElement>('.dinkster-text-list-row input')]
+    const change = (input: HTMLInputElement, value: string) => {
+      input.value = value
+      input.dispatchEvent(new InputEvent('input', { bubbles: true }))
+    }
+    for (const dismissal of ['cancel', 'outside', 'escape']) {
+      const draft = open()
+      await edit(draft)
       const before = structuredClone(store.doc)
-      const menu = draft.root.querySelector<HTMLTextAreaElement>('[data-testid="combo-menu-draft"]')!
-      menu.value = '["unapplied", false]'
-      menu.dispatchEvent(new InputEvent('input', { bubbles: true }))
-      const selected = draft.root.querySelector<HTMLInputElement>('[data-testid="combo-selected-draft"]')!
-      selected.value = '0'
-      selected.dispatchEvent(new InputEvent('input', { bubbles: true }))
+      change(fields(draft)[0]!, 'Unapplied')
       if (dismissal === 'cancel') draft.root.querySelector<HTMLButtonElement>('[data-testid="combo-menu-cancel"]')!.click()
+      else if (dismissal === 'escape') fields(draft)[0]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
       else draft.clickAway()
-      expect(draft.root.querySelector('[data-testid="combo-dropdown"]')).toBeNull()
+      await flushMicrotasks()
+      expect(optionLabels(draft.root)).toEqual(['schema'])
       expect(store.doc).toEqual(before)
       draft.unmount()
     }
     const mounted = open()
-    await flushMicrotasks()
-    const control = mounted.root.querySelector<HTMLTextAreaElement>('[data-testid="combo-menu-draft"]')!
-    expect(control).not.toBeNull()
-    for (const invalid of ['[null]', '[{}]', '[[1]]', '[1e999]', 'true', '[']) {
-      control.value = invalid
-      control.dispatchEvent(new InputEvent('input', { bubbles: true }))
-      const apply = mounted.root.querySelector<HTMLButtonElement>('[data-testid="combo-menu-apply"]')!
-      expect(apply.disabled).toBe(true)
-      apply.click()
-      expect(store.doc.graphs.g0!.nodes.n0!.dynamic?.choice).toBeUndefined()
+    await edit(mounted)
+    change(fields(mounted)[0]!, 'Landscape')
+    for (const value of ['Portrait', 'Landscape', '', '8']) {
+      const last = fields(mounted).at(-1)!
+      last.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+      await flushMicrotasks()
+      expect(document.activeElement).toBe(fields(mounted).at(-1))
+      change(fields(mounted).at(-1)!, value)
     }
-    control.value = JSON.stringify(choices)
-    control.dispatchEvent(new InputEvent('input', { bubbles: true }))
+    const handle = mounted.root.querySelector<HTMLButtonElement>('[aria-label="Move Portrait"]')!
+    handle.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }))
+    expect(fields(mounted).map((field) => field.value)).toEqual(['Portrait', 'Landscape', 'Landscape', '', '8'])
+    expect(mounted.root.querySelector<HTMLButtonElement>('[data-testid="combo-menu-apply"]')!.disabled).toBe(false)
     mounted.root.querySelector<HTMLButtonElement>('[data-testid="combo-menu-apply"]')!.click()
-    expect(store.doc.graphs.g0!.nodes.n0!.dynamic?.choice?.options).toEqual(choices)
+    await flushMicrotasks()
+    expect(store.doc.graphs.g0!.nodes.n0!.dynamic?.choice?.options).toEqual(['Portrait', 'Landscape', '8'])
+    expect(optionLabels(mounted.root)).toEqual(['Portrait', 'Landscape', '8'])
     expect(store.doc.graphs.g0!.nodes.n0!.values).toEqual({ choice: 'outside', index: 7 })
     expect(store.doc.graphs.g0!.nodes.n0!.dynamic?.extra?.members).toEqual(['option9'])
     expect(store.undo()).toBe(true)
@@ -148,14 +255,14 @@ describe('combo search', () => {
     expect(store.redo()).toBe(true)
     mounted.unmount()
     const reopened = open()
+    await edit(reopened)
+    expect(fields(reopened).map((field) => field.value)).toEqual(['Portrait', 'Landscape', '8'])
+    for (const button of [...reopened.root.querySelectorAll<HTMLButtonElement>('[aria-label^="Remove "]')]) button.click()
+    expect(reopened.root.querySelector<HTMLButtonElement>('[data-testid="combo-menu-apply"]')!.disabled).toBe(false)
+    reopened.root.querySelector<HTMLButtonElement>('[data-testid="combo-menu-apply"]')!.click()
     await flushMicrotasks()
-    expect(JSON.parse(reopened.root.querySelector<HTMLTextAreaElement>('[data-testid="combo-menu-draft"]')!.value)).toEqual(choices)
-    const selected = reopened.root.querySelector<HTMLInputElement>('[data-testid="combo-selected-draft"]')!
-    selected.value = 'false'
-    selected.dispatchEvent(new InputEvent('input', { bubbles: true }))
-    reopened.root.querySelector<HTMLButtonElement>('[data-testid="combo-selected-apply"]')!.click()
-    expect(store.doc.graphs.g0!.nodes.n0!.values.choice).toBe(false)
-    expect(store.doc.graphs.g0!.nodes.n0!.dynamic?.choice?.options).toEqual(choices)
+    expect(store.doc.graphs.g0!.nodes.n0!.dynamic?.choice?.options).toEqual([])
+    expect(store.doc.graphs.g0!.nodes.n0!.values.choice).toBe('outside')
     reopened.unmount()
   })
 
@@ -167,9 +274,10 @@ describe('combo search', () => {
       ...(kind === 'remote' ? { remote: { route: '/choices' } } : {}),
     }
     const ed = editorState(spec, kind === 'multi' ? ['schema'] : 'schema')
+    const scopedClient = { remoteChoiceAuthority: () => 0, remoteChoices: async () => ['schema'] }
     const mounted = mountEditor({ ...ed, target: { kind: 'input', nodeId: 'n0', valueKey: 'choice',
-      ...(kind === 'no-owner' ? {} : { optionsTarget: { construct: 'choice', ancestors: [] } }),
-    } }, { backendForTab: () => ({ scopedClient: { remoteChoiceAuthority: () => 0, remoteChoices: async () => ['schema'] } }) } as unknown as Partial<AppState>)
+      ...(kind === 'no-owner' ? {} : { optionsTarget: { construct: 'choice' } }),
+    } }, { backendForTab: () => ({ scopedClient }) } as unknown as Partial<AppState>)
     await flushMicrotasks()
     expect(mounted.root.querySelector('[data-testid="combo-authoring"]')).toBeNull()
     expect(optionLabels(mounted.root)).toEqual(['schema'])
@@ -181,42 +289,23 @@ describe('combo search', () => {
     const widgetRegistry = createWidgetRegistry()
     registerCoreWidgets(widgetRegistrationDoors(widgetRegistry))
     for (const [index, value] of choices.entries()) {
-      const mounted = mountEditor(editorState({ widgetType: 'COMBO', options: { options: choices } }, value), { widgetRegistry } as Partial<AppState>)
+      const mounted = mountEditor(editorState({ widgetType: 'COMBO', options: { options: choices } }, undefined), { widgetRegistry } as Partial<AppState>)
       await flushMicrotasks()
-      expect(mounted.root.querySelectorAll('.combo-option')[index]?.getAttribute('aria-selected')).toBe('true')
-      mounted.root.querySelectorAll<HTMLElement>('.combo-option')[index]!.click()
-      expect(mounted.dispatchTo).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+      mounted.root.querySelectorAll<HTMLElement>('[role="option"]')[index]!.click()
+      expect(mounted.dispatchEditTo).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
         command: 'node.setValue', params: expect.objectContaining({ value }),
       }))
       mounted.unmount()
     }
   })
 
-  it('MULTI_COMBO preserves order and duplicate multiplicity and commits empty arrays', async () => {
-    const mounted = mountEditor(editorState({
-      widgetType: 'MULTI_COMBO',
-      options: { options: ['alpha', 'beta'], chip: true },
-    }, ['beta', 'alpha', 'beta']))
-    await flushMicrotasks()
-
-    expect([...mounted.root.querySelectorAll<HTMLElement>('[data-testid="multi-combo-value"]')].map((row) => row.textContent)).toEqual(['beta', 'alpha', 'beta'])
-    expect(mounted.root.querySelector('[data-testid="multi-combo-dropdown"]')?.getAttribute('data-chip')).toBe('true')
-    mounted.root.querySelectorAll<HTMLElement>('[data-testid="multi-combo-option"]')[1]!.click()
-    expect([...mounted.root.querySelectorAll<HTMLElement>('[data-testid="multi-combo-value"]')].map((row) => row.textContent)).toEqual(['beta', 'alpha', 'beta', 'beta'])
-    mounted.root.querySelector<HTMLElement>('[data-testid="multi-combo-clear"]')!.click()
-    mounted.root.querySelector<HTMLElement>('[data-testid="multi-combo-apply"]')!.click()
-    expect(mounted.dispatchTo).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
-      command: 'node.setValue', params: expect.objectContaining({ value: [] }),
-    }))
-    mounted.unmount()
-  })
-
-  it('MULTI_COMBO keeps static OOV values visible and marks remote snapshot misses as warnings', async () => {
+  it('MULTI_COMBO keeps missing stored values visible without offering them as choices', async () => {
     const staticMounted = mountEditor(editorState({
       widgetType: 'MULTI_COMBO', options: { options: ['alpha'] },
     }, ['outside']))
     await flushMicrotasks()
-    expect(staticMounted.root.querySelector('[data-testid="multi-combo-value"]')?.getAttribute('data-oov')).toBe('error')
+    expect(staticMounted.root.textContent).toContain('outside')
+    expect(optionLabels(staticMounted.root)).toEqual(['alpha'])
     staticMounted.unmount()
 
     const request = deferred<readonly string[]>()
@@ -230,8 +319,9 @@ describe('combo search', () => {
     request.resolve(['remote-a'])
     await flushMicrotasks()
     await flushMicrotasks()
-    expect(remoteMounted.root.querySelector('[data-testid="multi-combo-dropdown"]')?.getAttribute('data-remote')).toBe('ready')
-    expect(remoteMounted.root.querySelector('[data-testid="multi-combo-value"]')?.getAttribute('data-oov')).toBe('warning')
+    expect(remoteMounted.root.querySelector('[data-lookup]')?.getAttribute('data-lookup')).toBe('ready')
+    expect(remoteMounted.root.textContent).toContain('outside')
+    expect(optionLabels(remoteMounted.root)).toEqual(['remote-a'])
     expect(remoteChoices).toHaveBeenCalledWith('/api/choices/providers', expect.objectContaining({ refresh: false }))
     remoteMounted.unmount()
   })
@@ -243,13 +333,12 @@ describe('combo search', () => {
       widgetType: 'MULTI_COMBO', options: { options: ['alpha'] },
     }, ['outside']), { widgetRegistry } as Partial<AppState>)
     await flushMicrotasks()
-    mounted.root.querySelector<HTMLElement>('[data-testid="multi-combo-option"]')!.click()
-    mounted.root.querySelector<HTMLElement>('[data-testid="multi-combo-apply"]')!.click()
+    mounted.root.querySelector<HTMLElement>('[role="option"]')!.click()
     await flushMicrotasks()
-    expect(mounted.dispatchTo).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+    expect(mounted.dispatchEditTo).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
       command: 'node.setValue', params: expect.objectContaining({ value: ['outside', 'alpha'] }),
     }))
-    expect(mounted.onClose).toHaveBeenCalledOnce()
+    expect(mounted.onClose).not.toHaveBeenCalled()
     mounted.unmount()
   })
 
@@ -270,65 +359,38 @@ describe('combo search', () => {
     try {
       initial.resolve(['old-a', 'old-b'])
       await vi.waitFor(() => expect(optionLabels(mounted.root)).toEqual(['old-a', 'old-b']))
-      mounted.root.querySelector<HTMLButtonElement>('[data-testid="multi-combo-refresh"]')!.click()
+      mounted.root.querySelector<HTMLButtonElement>('[data-action="refresh"]')!.click()
       refresh.resolve(['new-a'])
       await vi.waitFor(() => expect(optionLabels(mounted.root)).toEqual(['new-a']))
       expect(mounted.onClose).not.toHaveBeenCalled()
       completion.reject(new Error('Command transport unavailable'))
-      await vi.waitFor(() => expect(mounted.root.textContent).toContain('remote options stale'))
+      await vi.waitFor(() => expect(mounted.root.textContent).toContain('Refresh failed'))
       expect(optionLabels(mounted.root)).toEqual(['old-a', 'old-b'])
       expect(mounted.onClose).not.toHaveBeenCalled()
-      expect(mounted.root.querySelector('[data-testid="multi-combo-value"]')?.textContent).toBe('old-a')
+      expect(mounted.root.querySelector('[role="option"][data-saved="true"]')?.textContent).toBe('old-a')
     } finally { mounted.unmount() }
   })
 
-  it('MULTI_COMBO refresh policy commits one list and closes the synchronized editor', async () => {
+  it('MULTI_COMBO refresh policy commits one list and keeps the synchronized editor open', async () => {
     const initial = deferred<readonly string[]>()
     const refresh = deferred<readonly string[]>()
     const remoteChoices = vi.fn().mockReturnValueOnce(initial.promise).mockReturnValueOnce(refresh.promise)
     const scopedClient = { remoteChoices, remoteChoiceAuthority: () => 0 }
-    const tab = {
-      store: { doc: { graphs: { g0: { nodes: { n0: { values: { choice: ['old'] } } } } } } },
-    } as unknown as Tab
+    const tab = editorState(undefined, ['old']).tab
     const mounted = mountEditor({ ...editorState({
       widgetType: 'MULTI_COMBO', options: {},
       remote: { route: '/api/choices/models', refreshButton: true, controlAfterRefresh: 'last' },
     }, ['old']), tab }, { backendForTab: () => ({ scopedClient }) } as unknown as Partial<AppState>)
     initial.resolve(['old'])
     await flushMicrotasks()
-    mounted.root.querySelector<HTMLButtonElement>('[data-testid="multi-combo-refresh"]')!.click()
+    mounted.root.querySelector<HTMLButtonElement>('[data-action="refresh"]')!.click()
     refresh.resolve(['new-a', 'new-b'])
     await flushMicrotasks()
-    expect(mounted.dispatchTo).toHaveBeenCalledWith(tab, {
+    expect(mounted.dispatchEditTo).toHaveBeenCalledWith(tab, {
       command: 'node.setValue',
       params: { graphId: 'g0', nodeId: 'n0', inputId: 'choice', value: ['new-b'] },
     })
-    expect(mounted.onClose).toHaveBeenCalledOnce()
-    mounted.unmount()
-  })
-
-  it('MULTI_COMBO refresh policy preserves an intervening local draft edit', async () => {
-    const initial = deferred<readonly string[]>()
-    const refresh = deferred<readonly string[]>()
-    const remoteChoices = vi.fn().mockReturnValueOnce(initial.promise).mockReturnValueOnce(refresh.promise)
-    const scopedClient = { remoteChoices, remoteChoiceAuthority: () => 0 }
-    const tab = {
-      store: { doc: { graphs: { g0: { nodes: { n0: { values: { choice: ['old'] } } } } } } },
-    } as unknown as Tab
-    const mounted = mountEditor({ ...editorState({
-      widgetType: 'MULTI_COMBO', options: {},
-      remote: { route: '/api/choices/models', refreshButton: true, controlAfterRefresh: 'first' },
-    }, ['old']), tab }, { backendForTab: () => ({ scopedClient }) } as unknown as Partial<AppState>)
-    initial.resolve(['old', 'draft'])
-    await flushMicrotasks()
-    mounted.root.querySelector<HTMLButtonElement>('[data-testid="multi-combo-refresh"]')!.click()
-    mounted.root.querySelectorAll<HTMLButtonElement>('[data-testid="multi-combo-option"]')[1]!.click()
-    refresh.resolve(['new-a'])
-    await flushMicrotasks()
-    expect(mounted.dispatchTo).not.toHaveBeenCalled()
     expect(mounted.onClose).not.toHaveBeenCalled()
-    expect([...mounted.root.querySelectorAll<HTMLElement>('[data-testid="multi-combo-value"]')].map((row) => row.textContent))
-      .toEqual(['old', 'draft'])
     mounted.unmount()
   })
 
@@ -360,53 +422,6 @@ describe('combo search', () => {
     ])
   })
 
-  it('renders source-gated scrolling through WidgetEditor interactions', async () => {
-    const scrollIntoView = scrollSpy()
-    const values = Array.from({ length: 30 }, (_, index) => `option-${index}`)
-    const ed: WidgetEditorState = {
-      tab: {} as Tab,
-      graphId: 'g0',
-      target: { kind: 'input', nodeId: 'n0', valueKey: 'choice' },
-      label: 'Choice',
-      spec: { widgetType: 'COMBO', options: { options: values } },
-      multiline: false,
-      rect: { x: 20, y: 20, width: 180, height: 24 },
-      initial: values[20],
-    }
-    const root = document.createElement('div')
-    document.body.append(root)
-    const unmount = render(() => (
-      <WidgetEditor
-        app={{
-          backendForTab: () => ({ protocol: 'v1', scopedClient: { remoteChoiceAuthority: () => 0 } }),
-          backendsTick: { get: () => 0, subscribe: () => () => {} },
-        } as unknown as AppState}
-        ed={ed}
-        viewport={() => ({ x: 0, y: 0, scale: 1 })}
-        onClose={() => {}}
-      />
-    ), root)
-
-    await flushMicrotasks()
-    expect(root.querySelector('.combo-option.active')?.textContent).toBe(values[20])
-    expect(scrollIntoView).toHaveBeenCalledWith({ block: 'nearest' })
-
-    scrollIntoView.mockClear()
-    const option = root.querySelectorAll<HTMLElement>('.combo-option')[2]!
-    option.dispatchEvent(new MouseEvent('mouseenter'))
-    await flushMicrotasks()
-    expect(option.classList.contains('active')).toBe(true)
-    expect(scrollIntoView).not.toHaveBeenCalled()
-
-    const search = root.querySelector<HTMLInputElement>('[data-testid="combo-search"]')!
-    search.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }))
-    await flushMicrotasks()
-    expect(root.querySelector('.combo-option.active')?.textContent).toBe(values.at(-1))
-    expect(scrollIntoView).toHaveBeenCalledWith({ block: 'nearest' })
-
-    unmount()
-  })
-
   it('commits a static option selected in the DOM and preserves a numeric value', async () => {
     const mounted = mountEditor(editorState(
       { widgetType: 'COMBO', options: { options: ['alpha', [7, 'Seven']] } },
@@ -414,15 +429,15 @@ describe('combo search', () => {
     ))
     await flushMicrotasks()
 
-    const rows = mounted.root.querySelectorAll<HTMLElement>('.combo-option')
+    const rows = mounted.root.querySelectorAll<HTMLElement>('[role="option"]')
     expect([...rows].map((row) => row.textContent)).toEqual(['alpha', 'Seven'])
     rows[1]!.click()
 
-    expect(mounted.dispatchTo).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+    expect(mounted.dispatchEditTo).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
       command: 'node.setValue',
       params: expect.objectContaining({ value: 7 }),
     }))
-    expect(typeof mounted.dispatchTo.mock.calls[0]![1].params.value).toBe('number')
+    expect(typeof mounted.dispatchEditTo.mock.calls[0]![1].params.value).toBe('number')
     mounted.unmount()
   })
 
@@ -433,52 +448,16 @@ describe('combo search', () => {
         kind: 'input',
         nodeId: 'resize',
         valueKey: 'choice',
-        selector: { construct: 'choice', ancestors: [] },
+        selector: { construct: 'choice' },
       },
     })
     await flushMicrotasks()
 
-    mounted.root.querySelectorAll<HTMLButtonElement>('[data-testid="combo-option"]')[1]!.click()
+    mounted.root.querySelectorAll<HTMLButtonElement>('[role="option"]')[1]!.click()
 
-    expect(mounted.dispatchTo).toHaveBeenCalledWith(expect.anything(), {
+    expect(mounted.dispatchEditTo).toHaveBeenCalledWith(expect.anything(), {
       command: 'dynamic.selectOption',
       params: { graphId: 'g0', nodeId: 'resize', construct: 'choice', option: 'crop' },
-    })
-    mounted.unmount()
-  })
-
-  it('selects a DynamicCombo option on a forwarded ancestor occurrence', async () => {
-    const mounted = mountEditor({
-      ...editorState({ widgetType: 'COMBO', options: { options: ['fit', 'crop'] } }, 'fit'),
-      target: {
-        kind: 'input',
-        nodeId: 'derived-resize',
-        valueKey: 'choice',
-        selector: {
-          construct: 'derived-choice',
-          ancestors: [],
-          owner: {
-            graphId: 'root',
-            nodeId: 'wrapper',
-            construct: 'forwarded-choice',
-            ancestors: [{ construct: 'regions', member: 'left' }],
-          },
-        },
-      },
-    })
-    await flushMicrotasks()
-
-    mounted.root.querySelectorAll<HTMLButtonElement>('[data-testid="combo-option"]')[1]!.click()
-
-    expect(mounted.dispatchTo).toHaveBeenCalledWith(expect.anything(), {
-      command: 'dynamic.selectOption',
-      params: {
-        graphId: 'root',
-        nodeId: 'wrapper',
-        construct: 'forwarded-choice',
-        option: 'crop',
-        ancestors: [{ construct: 'regions', member: 'left' }],
-      },
     })
     mounted.unmount()
   })
@@ -494,102 +473,17 @@ describe('combo search', () => {
     await flushMicrotasks()
 
     expect(optionLabels(mounted.root)).toEqual(['plainRoot option'])
-    expect(mounted.root.querySelector('.combo-option-info')?.textContent).toBe('Root option')
-    mounted.root.querySelector<HTMLButtonElement>('[data-testid="combo-folder"]')!.click()
-    mounted.root.querySelector<HTMLButtonElement>('[data-testid="combo-folder"]')!.click()
+    expect(mounted.root.querySelector('.dinkster-canvas-list-detail')?.textContent).toBe('Root option')
+    mounted.root.querySelector<HTMLElement>('[role="option"][data-kind="folder"]')!.click()
+    mounted.root.querySelector<HTMLElement>('[role="option"][data-kind="folder"]')!.click()
     expect(optionLabels(mounted.root)).toEqual(['eulerEuler sampler'])
-    expect(mounted.root.querySelector('.combo-option-info')?.textContent).toBe('Euler sampler')
-    expect(mounted.root.querySelector('[data-testid="combo-folder-navigation"]')?.textContent).toContain('Solvers / Basic')
-    mounted.root.querySelector<HTMLButtonElement>('[data-testid="combo-option"]')!.click()
+    expect(mounted.root.querySelector('.dinkster-canvas-list-detail')?.textContent).toBe('Euler sampler')
+    expect(mounted.root.querySelector('[data-kind="back"]')).not.toBeNull()
+    mounted.root.querySelector<HTMLElement>('[role="option"][data-kind="option"]')!.click()
 
-    expect(mounted.dispatchTo).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+    expect(mounted.dispatchEditTo).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
       params: expect.objectContaining({ value: 'dinkster.euler' }),
     }))
-    mounted.unmount()
-  })
-
-  it('edits input-family labels by stable member id and selects the stable value', async () => {
-    const pending = deferred<ReturnType<DocumentStore['dispatch']>>()
-    const dispatchTo = vi.fn().mockReturnValueOnce(pending.promise).mockReturnValue({ ok: true, diagnostics: [] })
-    const mounted = mountEditor({
-      ...editorState({
-        widgetType: 'COMBO',
-        optionSource: { inputFamily: 'values' },
-        options: { options: [
-          { value: 'd0', label: 'Default' },
-          { value: '\u0000m7', label: 'Background' },
-          { value: '\u0000m2', label: 'Subject' },
-        ] },
-      }, '\u0000m7'),
-      target: {
-        kind: 'input',
-        nodeId: 'route',
-        valueKey: 'name',
-        inputFamilyOwner: {
-          graphId: 'root', nodeId: 'instance', construct: 'branches',
-          memberIds: { '\u0000m7': 'm7', '\u0000m2': 'm2' },
-        },
-      },
-    }, { dispatchTo })
-    await flushMicrotasks()
-
-    expect(mounted.root.querySelector('[data-testid="input-family-labels"]')?.textContent)
-      .toContain('Stable ID: m7')
-    expect(mounted.root.querySelector('[data-testid="input-family-label-d0"]')).toBeNull()
-    const label = mounted.root.querySelector<HTMLInputElement>('[data-testid="input-family-label-m7"]')!
-    label.value = 'Backdrop'
-    label.dispatchEvent(new InputEvent('input', { bubbles: true }))
-    mounted.root.querySelector<HTMLButtonElement>('[data-testid="input-family-label-apply"]')!.click()
-
-    expect(dispatchTo).toHaveBeenCalledWith(expect.anything(), {
-      command: 'dynamic.labelMembers',
-      params: {
-        graphId: 'root', nodeId: 'instance', construct: 'branches',
-        labels: { m7: 'Backdrop', m2: 'Subject' },
-      },
-    })
-    expect(mounted.root.querySelector('[inert]')).not.toBeNull()
-    pending.resolve({ ok: false, diagnostics: [{ severity: 'error', origin: 'command', code: 'refused', message: 'Labels refused' }] })
-    await flushMicrotasks()
-    expect(label.value).toBe('Backdrop')
-    expect(mounted.root.querySelector('[data-testid="widget-commit-error"]')?.textContent).toBe('Labels refused')
-    expect(mounted.onClose).not.toHaveBeenCalled()
-    mounted.root.querySelector<HTMLButtonElement>('[data-testid="input-family-label-apply"]')!.click()
-    await flushMicrotasks()
-    expect(mounted.root.querySelector('[data-testid="combo-dropdown"]')).toBeNull()
-    mounted.unmount()
-
-    const selection = mountEditor(editorState({
-      widgetType: 'COMBO',
-      optionSource: { inputFamily: 'values' },
-      options: { options: [{ value: 'm7', label: 'Backdrop' }, { value: 'm2', label: 'Subject' }] },
-    }, 'm7'))
-    await flushMicrotasks()
-    selection.root.querySelectorAll<HTMLButtonElement>('[data-testid="combo-option"]')[1]!.click()
-    expect(selection.dispatchTo).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
-      command: 'node.setValue',
-      params: expect.objectContaining({ value: 'm2' }),
-    }))
-    selection.unmount()
-  })
-
-  it('rejects duplicate input-family labels before dispatch', async () => {
-    const mounted = mountEditor(editorState({
-      widgetType: 'COMBO',
-      optionSource: { inputFamily: 'values' },
-      options: { options: [{ value: 'm0', label: 'First' }, { value: 'm1', label: 'Second' }] },
-    }, 'm0'))
-    await flushMicrotasks()
-
-    const label = mounted.root.querySelector<HTMLInputElement>('[data-testid="input-family-label-m1"]')!
-    label.value = 'First'
-    label.dispatchEvent(new InputEvent('input', { bubbles: true }))
-
-    expect(mounted.root.querySelector('[data-testid="input-family-label-error"]')?.textContent)
-      .toBe('Duplicate branch labels are not allowed')
-    expect(mounted.root.querySelector<HTMLButtonElement>('[data-testid="input-family-label-apply"]')!.disabled).toBe(true)
-    mounted.root.querySelector<HTMLButtonElement>('[data-testid="input-family-label-apply"]')!.click()
-    expect(mounted.dispatchTo).not.toHaveBeenCalled()
     mounted.unmount()
   })
 
@@ -599,12 +493,12 @@ describe('combo search', () => {
       options: { options: [{ value: 'dinkster.euler', label: 'euler', folder: 'Solvers' }] },
     }, 'dinkster.euler'))
     await flushMicrotasks()
-    const search = mounted.root.querySelector<HTMLInputElement>('[data-testid="combo-search"]')!
+    const search = mounted.root.querySelector<HTMLInputElement>('[role="combobox"]')!
     search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
     expect(optionLabels(mounted.root)).toEqual(['euler'])
     search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Backspace', bubbles: true }))
-    expect(mounted.root.querySelector('[data-testid="combo-folder"]')?.textContent).toContain('Solvers')
-    expect(mounted.dispatchTo).not.toHaveBeenCalled()
+    expect(mounted.root.querySelector('[role="option"][data-kind="folder"]')?.textContent).toContain('Solvers')
+    expect(mounted.dispatchEditTo).not.toHaveBeenCalled()
     mounted.unmount()
   })
 
@@ -612,45 +506,68 @@ describe('combo search', () => {
     const mounted = mountEditor(editorState({
       widgetType: 'MULTI_COMBO',
       options: { options: [{ value: 'dinkster.euler', label: 'euler' }] },
-    }, ['dinkster.euler']))
+    }, []))
     await flushMicrotasks()
-    expect(mounted.root.querySelector('[data-testid="multi-combo-value"]')?.textContent).toBe('euler')
-    mounted.root.querySelector<HTMLButtonElement>('[data-testid="multi-combo-option"]')!.click()
-    mounted.root.querySelector<HTMLButtonElement>('[data-testid="multi-combo-apply"]')!.click()
-    expect(mounted.dispatchTo).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
-      params: expect.objectContaining({ value: ['dinkster.euler', 'dinkster.euler'] }),
+    expect(mounted.root.querySelector('[role="option"]')?.textContent).toBe('euler')
+    mounted.root.querySelector<HTMLElement>('[role="option"]')!.click()
+    expect(mounted.dispatchEditTo).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+      params: expect.objectContaining({ value: ['dinkster.euler'] }),
     }))
     mounted.unmount()
   })
 
-  it('remote COMBO transitions loading static fallback to ready remote replacement', async () => {
+  it('remote COMBO distinguishes unknown options and retains answered options on reopening', async () => {
+    vi.useFakeTimers()
     const request = deferred<readonly string[]>()
-    const remoteChoices = vi.fn(() => request.promise)
+    const revisit = deferred<readonly string[]>()
+    const remoteChoices = vi.fn().mockReturnValueOnce(request.promise).mockReturnValueOnce(revisit.promise)
     const scopedClient = { remoteChoices, remoteChoiceAuthority: () => 0 }
-    const mounted = mountEditor(editorState({
+    const state = editorState({
       widgetType: 'COMBO',
       options: { options: ['static-fallback'] },
-      remote: { route: '/api/choices/models', refreshButton: true },
-    }, 'selected-oov'), {
+      remote: { route: '/api/choices/models', refreshButton: true, refreshMs: 1 },
+    }, 'selected-oov')
+    const app = {
       backendForTab: () => ({ scopedClient }),
       completeComboRefresh: () => {},
-    } as unknown as Partial<AppState>)
+    } as unknown as Partial<AppState>
+    const mounted = mountEditor(state, app)
 
-    expect(optionLabels(mounted.root)).toEqual(['selected-oov', 'static-fallback'])
-    expect(mounted.root.querySelector('.combo-status')?.textContent).toContain('loading')
+    expect(optionLabels(mounted.root)).toEqual([])
+    expect(mounted.root.textContent).not.toContain('Loading options')
+    await vi.advanceTimersByTimeAsync(199)
+    expect(mounted.root.textContent).not.toContain('Loading options')
+    await vi.advanceTimersByTimeAsync(1)
+    expect(mounted.root.textContent).toContain('Loading options...')
     request.resolve(['remote-b', 'remote-a'])
+    await vi.advanceTimersByTimeAsync(300)
     await flushMicrotasks()
-    expect(optionLabels(mounted.root)).toEqual(['selected-oov', 'remote-b', 'remote-a'])
+    expect(optionLabels(mounted.root)).toEqual(['remote-b', 'remote-a'])
     expect(remoteChoices).toHaveBeenCalledWith('/api/choices/models', expect.objectContaining({ refresh: false }))
     mounted.unmount()
+
+    const reopened = mountEditor(state, app)
+    expect(optionLabels(reopened.root)).toEqual(['remote-b', 'remote-a'])
+    const kept = reopened.root.querySelectorAll('[role="option"]')[1]
+    await vi.advanceTimersByTimeAsync(700)
+    expect(reopened.root.textContent).not.toContain('Loading options')
+    expect(reopened.root.textContent).not.toContain('Refreshing options')
+    revisit.resolve(['new', 'remote-b', 'remote-a'])
+    await flushMicrotasks()
+    expect(optionLabels(reopened.root)).toEqual(['new', 'remote-b', 'remote-a'])
+    expect(reopened.root.querySelectorAll('[role="option"]')[2]).toBe(kept)
+    expect(reopened.dispatchEditTo).not.toHaveBeenCalled()
+    reopened.unmount()
   })
 
   it.each([
-    ['COMBO', 'filtered', 'combo-search', 'remote-refresh', 'match'],
-    ['COMBO', 'unfiltered', 'combo-search', 'remote-refresh', ''],
-    ['MULTI_COMBO', 'filtered', 'multi-combo-search', 'multi-combo-refresh', 'match'],
-    ['MULTI_COMBO', 'unfiltered', 'multi-combo-search', 'multi-combo-refresh', ''],
-  ] as const)('remote %s keeps a valid highlight when %s refresh results shrink', async (widgetType, _kind, searchId, refreshId, query) => {
+    ['COMBO', 'filtered', 'match', ['match-a', 'match-b'], 'match-b'],
+    ['COMBO', 'unfiltered', '', ['match-a', 'match-b'], 'match-b'],
+    ['MULTI_COMBO', 'filtered', 'match', ['match-a', 'match-b'], 'match-b'],
+    ['MULTI_COMBO', 'unfiltered', '', ['match-a', 'match-b'], 'match-b'],
+    ['COMBO', 'retained', '', ['match-d', 'match-a'], 'match-d'],
+    ['MULTI_COMBO', 'retained', 'match', ['match-d', 'match-a'], 'match-d'],
+  ] as const)('remote %s keeps a valid highlight when %s refresh results shrink', async (widgetType, _kind, query, answer, expected) => {
     const initial = deferred<readonly string[]>()
     const refresh = deferred<readonly string[]>()
     const remoteChoices = vi.fn()
@@ -669,48 +586,105 @@ describe('combo search', () => {
 
     initial.resolve(['match-a', 'match-b', 'match-c', 'match-d'])
     await flushMicrotasks()
-    const search = mounted.root.querySelector<HTMLInputElement>(`[data-testid="${searchId}"]`)!
+    const search = mounted.root.querySelector<HTMLInputElement>('[role="combobox"]')!
     if (query !== '') {
       search.value = query
       search.dispatchEvent(new InputEvent('input', { bubbles: true }))
     }
     search.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }))
-    expect(mounted.root.querySelector('.combo-option.active')?.textContent).toBe('match-d')
+    expect(mounted.root.querySelector('[role="option"][data-active="true"]')?.textContent).toBe('match-d')
 
-    mounted.root.querySelector<HTMLButtonElement>(`[data-testid="${refreshId}"]`)!.click()
-    refresh.resolve(['match-a', 'match-b'])
+    mounted.root.querySelector<HTMLButtonElement>('[data-action="refresh"]')!.click()
+    refresh.resolve(answer)
     await flushMicrotasks()
 
-    const active = mounted.root.querySelector<HTMLElement>('.combo-option.active')
-    expect(active?.textContent).toBe('match-b')
-    expect(active?.getAttribute('aria-selected')).toBe('true')
+    const active = mounted.root.querySelector<HTMLElement>('[role="option"][data-active="true"]')
+    expect(active?.textContent).toBe(expected)
+    expect(search.getAttribute('aria-activedescendant')).toBe(active?.id)
     mounted.unmount()
   })
 
-  it('remote COMBO refresh failure becomes stale and preserves the last good remote list', async () => {
+  it('declared choices offer Refresh only after an answer and retain Default through empty and failed answers', async () => {
+    const [state, setState] = createSignal<RowListLookupState>({ kind: 'loading' })
+    provideRowListLookups(() => ({ state, refresh: () => setState({ kind: 'loading' }) }))
+    const mounted = mountEditor({ ...editorState({ widgetType: 'COMBO', options: {}, default: 'fallback' }, 'saved'),
+      inRow: { look: 'flat-title', nodeTop: 0, nodeBottom: 100, storedAtOpen: 'saved' },
+    })
+    try {
+      await flushMicrotasks()
+      const filter = mounted.root.querySelector('input')
+      expect(mounted.root.textContent).toContain('Loading options')
+      expect(mounted.root.querySelector('[data-action="refresh"]')).toBeNull()
+      setState({ kind: 'ready', options: [{ value: 'saved', label: 'Saved option' }], refreshing: false })
+      await flushMicrotasks()
+      expect(mounted.root.querySelector('[role="option"][aria-selected="true"]')?.textContent).toBe('Saved option')
+      expect(mounted.root.querySelector('[data-action="refresh"]')?.textContent).toBe('Refresh')
+      setState({ kind: 'ready', options: [], refreshing: false })
+      await flushMicrotasks()
+      expect(mounted.root.textContent).toContain('No options available')
+      expect(mounted.root.querySelector('.dinkster-canvas-side-controls')?.textContent).toBe('Defaultfallback')
+      expect(mounted.root.querySelector('.dinkster-canvas-side-messages')?.textContent).toContain('Savedsaved')
+      mounted.root.querySelector<HTMLButtonElement>('[data-action="refresh"]')!.click()
+      expect(mounted.root.querySelector('[data-action="refresh"]')).toBeNull()
+      setState({ kind: 'unavailable', reason: 'failed', refreshing: false })
+      await flushMicrotasks()
+      expect(mounted.root.querySelector('[data-action="retry"]')?.getAttribute('aria-label')).toBe('Retry')
+      expect(mounted.root.querySelector('.dinkster-canvas-side-controls')?.textContent).toBe('Defaultfallback')
+      expect(mounted.root.querySelector('input')).toBe(filter)
+      expect(mounted.dispatchEditTo).not.toHaveBeenCalled()
+      mounted.root.querySelector<HTMLButtonElement>('.dinkster-canvas-side-link')!.click()
+      await flushMicrotasks()
+      expect(mounted.dispatchEditTo).toHaveBeenCalledWith(expect.anything(), {
+        command: 'node.setValue', params: { graphId: 'g0', nodeId: 'n0', inputId: 'choice', value: 'fallback' },
+      })
+    } finally {
+      mounted.unmount()
+      provideRowListLookups(undefined)
+    }
+  })
+
+  it('remote choices use the in-row loading, refresh and retry path without changing the saved value', async () => {
+    vi.useFakeTimers()
     const first = deferred<readonly string[]>()
     const refresh = deferred<readonly string[]>()
     const remoteChoices = vi.fn()
       .mockReturnValueOnce(first.promise)
       .mockReturnValueOnce(refresh.promise)
     const scopedClient = { remoteChoices, remoteChoiceAuthority: () => 0 }
-    const mounted = mountEditor(editorState({
+    const mounted = mountEditor({ ...editorState({
       widgetType: 'COMBO',
       options: { options: ['static-fallback'] },
       remote: { route: '/api/choices/models', refreshButton: true },
-    }, 'remote-a'), {
+    }, 'remote-a'), inRow: { look: 'flat-title', nodeTop: 0, nodeBottom: 100, storedAtOpen: 'remote-a' } }, {
       backendForTab: () => ({ scopedClient }),
       prepareComboRefresh: () => undefined,
       completeComboRefresh: () => {},
     } as unknown as Partial<AppState>)
+    expect(mounted.root.textContent).not.toContain('Loading options')
+    await vi.advanceTimersByTimeAsync(200)
+    expect(mounted.root.textContent).toContain('Loading options')
+    expect(mounted.root.querySelector('[role="option"]')).toBeNull()
+    expect(mounted.root.querySelector('[data-editor-surface="popover"]')).toBeNull()
     first.resolve(['remote-a', 'remote-b'])
+    await vi.advanceTimersByTimeAsync(300)
     await flushMicrotasks()
 
-    mounted.root.querySelector<HTMLButtonElement>('[data-testid="remote-refresh"]')!.click()
+    mounted.root.querySelector<HTMLButtonElement>('[data-action="refresh"]')!.click()
+    expect(mounted.root.textContent).toContain('Refreshing options')
     refresh.reject(new Error('offline'))
     await flushMicrotasks()
-    expect(optionLabels(mounted.root)).toEqual(['remote-a', 'remote-b'])
-    expect(mounted.root.querySelector('.combo-status')?.textContent).toContain('stale')
+    expect([...mounted.root.querySelectorAll('[role="option"]')].map((option) => option.textContent)).toEqual(['remote-a', 'remote-b'])
+    expect(mounted.root.textContent).toContain('Refresh failed')
+    expect(mounted.root.querySelector('[data-action="retry"]')?.getAttribute('aria-label')).toBe('Retry')
+    expect(mounted.dispatchEditTo).not.toHaveBeenCalled()
+    const filter = mounted.root.querySelector<HTMLInputElement>('input')!
+    filter.value = 'remote-b'
+    filter.dispatchEvent(new InputEvent('input', { bubbles: true }))
+    filter.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+    await flushMicrotasks()
+    expect(mounted.dispatchEditTo).toHaveBeenCalledWith(expect.anything(), {
+      command: 'node.setValue', params: { graphId: 'g0', nodeId: 'n0', inputId: 'choice', value: 'remote-b' },
+    })
     mounted.unmount()
   })
 
@@ -741,16 +715,16 @@ describe('combo search', () => {
     } as unknown as Partial<AppState>)
     initial.resolve(['old'])
     await flushMicrotasks()
-    mounted.root.querySelector<HTMLButtonElement>('[data-testid="remote-refresh"]')!.click()
+    mounted.root.querySelector<HTMLButtonElement>('[data-action="refresh"]')!.click()
     refresh.resolve(['new-a', 'new-b', 'new-c'])
     await flushMicrotasks()
 
-    expect(optionLabels(mounted.root)).toEqual(['old', 'new-a', 'new-b', 'new-c'])
+    expect(optionLabels(mounted.root)).toEqual(['new-a', 'new-b', 'new-c'])
     expect(remoteChoices).toHaveBeenLastCalledWith('/api/choices/models', expect.objectContaining({
       refresh: true, timeoutMs: 3210, maxRetries: 1, refreshMs: 99,
     }))
-    expect(mounted.dispatchTo).toHaveBeenCalledTimes(1)
-    expect(mounted.dispatchTo).toHaveBeenCalledWith(tab, {
+    expect(mounted.dispatchEditTo).toHaveBeenCalledTimes(1)
+    expect(mounted.dispatchEditTo).toHaveBeenCalledWith(tab, {
       command: 'node.setValue',
       params: { graphId: 'g0', nodeId: 'n0', inputId: 'choice', value: expected },
     })
@@ -758,33 +732,30 @@ describe('combo search', () => {
     mounted.unmount()
   })
 
-  it.each([false, true])('manual refresh retains refusal and closes only accepted multi=%s', async (multi) => {
+  it.each([false, true])('manual refresh retains refusal and keeps the list open for multi=%s', async (multi) => {
     const outcome = deferred<ReturnType<DocumentStore['dispatch']>>()
-    const dispatchTo = vi.fn().mockReturnValueOnce(outcome.promise).mockReturnValue({ ok: true, diagnostics: [] })
+    const dispatchEditTo = vi.fn().mockReturnValueOnce(outcome.promise).mockReturnValue({ ok: true, diagnostics: [] })
     const remoteChoices = vi.fn().mockResolvedValue(['first', 'last'])
     const scopedClient = { remoteChoices, remoteChoiceAuthority: () => 0 }
-    const tab = { store: { doc: { graphs: { g0: { nodes: { n0: { values: { choice: 'old' } } } } } } } } as unknown as Tab
+    const tab = editorState(undefined, multi ? ['old'] : 'old').tab
     const mounted = mountEditor({ ...editorState({
       widgetType: multi ? 'MULTI_COMBO' : 'COMBO', options: {},
       remote: { route: '/api/choices/models', refreshButton: true, controlAfterRefresh: 'last' },
-    }, multi ? ['old'] : 'old'), tab }, { backendForTab: () => ({ scopedClient }), dispatchTo } as unknown as Partial<AppState>)
+    }, multi ? ['old'] : 'old'), tab }, { backendForTab: () => ({ scopedClient }), dispatchEditTo } as unknown as Partial<AppState>)
     await flushMicrotasks()
-    const refreshId = multi ? 'multi-combo-refresh' : 'remote-refresh'
-    mounted.root.querySelector<HTMLButtonElement>(`[data-testid="${refreshId}"]`)!.click()
+    mounted.root.querySelector<HTMLButtonElement>('[data-action="refresh"]')!.click()
     await flushMicrotasks()
     expect(mounted.root.querySelector('[inert]')).not.toBeNull()
     expect(mounted.onClose).not.toHaveBeenCalled()
     outcome.resolve({ ok: false, diagnostics: [{ severity: 'error', origin: 'command', code: 'refused', message: 'Refresh refused' }] })
     await flushMicrotasks()
-    expect(mounted.root.querySelector('[data-testid="widget-commit-error"]')?.textContent).toBe('Refresh refused')
-    if (multi) expect(mounted.root.querySelector('[data-testid="multi-combo-values"]')?.textContent).toBe('old')
-    mounted.root.querySelector<HTMLButtonElement>(`[data-testid="${refreshId}"]`)!.click()
+    expect(mounted.root.textContent).toContain('Refresh refused')
+    expect(tab.store.doc.graphs.g0!.nodes.n0!.values.choice).toEqual(multi ? ['old'] : 'old')
+    mounted.root.querySelector<HTMLButtonElement>('[data-action="refresh"]')!.click()
     await flushMicrotasks()
-    expect(mounted.onClose).toHaveBeenCalledTimes(multi ? 1 : 0)
-    if (!multi) {
-      expect(mounted.root.querySelector('[inert]')).toBeNull()
-      expect(mounted.root.querySelector('[data-testid="widget-commit-error"]')).toBeNull()
-    }
+    expect(mounted.onClose).not.toHaveBeenCalled()
+    expect(mounted.root.querySelector('[inert]')).toBeNull()
+    expect(mounted.root.textContent).not.toContain('Refresh refused')
     mounted.unmount()
   })
 
@@ -808,17 +779,17 @@ describe('combo search', () => {
     } as unknown as Partial<AppState>)
     initial.resolve(['automatic-a', 'automatic-b'])
     await flushMicrotasks()
-    expect(mounted.dispatchTo).not.toHaveBeenCalled()
+    expect(mounted.dispatchEditTo).not.toHaveBeenCalled()
 
-    mounted.root.querySelector<HTMLButtonElement>('[data-testid="remote-refresh"]')!.click()
+    mounted.root.querySelector<HTMLButtonElement>('[data-action="refresh"]')!.click()
     values.choice = 'user-edit'
     refresh.resolve(['new-a', 'new-b'])
     await flushMicrotasks()
-    expect(mounted.dispatchTo).not.toHaveBeenCalled()
+    expect(mounted.dispatchEditTo).not.toHaveBeenCalled()
     mounted.unmount()
   })
 
-  it('remote COMBO permanent initial failure is unavailable with fallback and authoritative OOV value', async () => {
+  it('remote COMBO initial failure offers no invented options and keeps the stored value', async () => {
     const remoteChoices = vi.fn(async () => { throw new Error('remote choices shape: duplicate string') })
     const scopedClient = { remoteChoices, remoteChoiceAuthority: () => 0 }
     const mounted = mountEditor(editorState({
@@ -830,13 +801,9 @@ describe('combo search', () => {
     } as unknown as Partial<AppState>)
     await flushMicrotasks()
 
-    expect(optionLabels(mounted.root)).toEqual(['selected-oov', 'static-fallback'])
-    expect(mounted.root.querySelector('.combo-status')?.textContent).toContain('unavailable')
-    const selected = mounted.root.querySelector<HTMLElement>('.combo-option')!
-    selected.click()
-    expect(mounted.dispatchTo).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
-      params: expect.objectContaining({ value: 'selected-oov' }),
-    }))
+    expect(optionLabels(mounted.root)).toEqual([])
+    expect(mounted.root.textContent).toContain('Could not load options')
+    expect(mounted.dispatchEditTo).not.toHaveBeenCalled()
     mounted.unmount()
   })
 
@@ -859,13 +826,13 @@ describe('combo search', () => {
     } as unknown as Partial<AppState>)
     try {
       if (phase === 'refresh') {
-        await vi.waitFor(() => expect(optionLabels(mounted.root)).toEqual(['selected', 'previous']))
-        mounted.root.querySelector<HTMLButtonElement>('[data-testid="remote-refresh"]')!.click()
+        await vi.waitFor(() => expect(optionLabels(mounted.root)).toEqual(['previous']))
+        mounted.root.querySelector<HTMLButtonElement>('[data-action="refresh"]')!.click()
       }
       state.tab = { ...state.tab, store: { doc } } as unknown as Tab
       pending.resolve(['fresh-b', 'fresh-a'])
-      await vi.waitFor(() => expect(optionLabels(mounted.root)).toEqual(['selected', 'fresh-b', 'fresh-a']))
-      expect(mounted.root.querySelector('[data-testid="combo-dropdown"]')?.getAttribute('data-remote')).toBe('ready')
+      await vi.waitFor(() => expect(optionLabels(mounted.root)).toEqual(['fresh-b', 'fresh-a']))
+      expect(mounted.root.querySelector('[data-lookup]')?.getAttribute('data-lookup')).toBe('ready')
     } finally { mounted.unmount() }
   })
 
@@ -885,12 +852,12 @@ describe('combo search', () => {
     } as unknown as Partial<AppState>)
     first.reject(new DOMException('schema generation changed', 'AbortError'))
     await flushMicrotasks()
-    expect(mounted.root.querySelector('.combo-status')?.textContent).toContain('unavailable')
+    expect(mounted.root.textContent).toContain('Could not load options')
 
-    mounted.root.querySelector<HTMLButtonElement>('[data-testid="remote-refresh"]')!.click()
+    mounted.root.querySelector<HTMLButtonElement>('[data-action="retry"]')!.click()
     await flushMicrotasks()
     await flushMicrotasks()
-    expect(optionLabels(mounted.root)).toEqual(['selected-oov', 'remote-after-invalidation'])
+    expect(optionLabels(mounted.root)).toEqual(['remote-after-invalidation'])
     expect(remoteChoices).toHaveBeenCalledTimes(2)
     mounted.unmount()
   })
@@ -918,18 +885,18 @@ describe('combo search', () => {
       completeComboRefresh: () => {},
     } as unknown as Partial<AppState>)
     await flushMicrotasks()
-    expect(optionLabels(mounted.root)).toEqual(['selected-oov', 'retired-remote'])
+    expect(optionLabels(mounted.root)).toEqual(['retired-remote'])
 
     authority += 1
     notify(authority)
     await flushMicrotasks()
-    expect(mounted.root.querySelector('[data-testid="combo-dropdown"]')?.getAttribute('data-remote')).toBe('static')
-    expect(optionLabels(mounted.root)).toEqual(['selected-oov', 'static-fallback'])
+    expect(mounted.root.querySelector('[data-lookup]')?.getAttribute('data-lookup')).toBe('unavailable')
+    expect(optionLabels(mounted.root)).toEqual([])
 
-    mounted.root.querySelector<HTMLButtonElement>('[data-testid="remote-refresh"]')!.click()
+    mounted.root.querySelector<HTMLButtonElement>('[data-action="retry"]')!.click()
     await flushMicrotasks()
-    expect(mounted.root.querySelector('.combo-status')?.textContent).toContain('unavailable')
-    expect(optionLabels(mounted.root)).toEqual(['selected-oov', 'static-fallback'])
+    expect(mounted.root.textContent).toContain('Could not load options')
+    expect(optionLabels(mounted.root)).toEqual([])
     mounted.unmount()
   })
 
@@ -939,30 +906,30 @@ describe('combo search', () => {
       'alpha',
     ))
     await flushMicrotasks()
-    const search = mounted.root.querySelector<HTMLInputElement>('[data-testid="combo-search"]')!
+    const search = mounted.root.querySelector<HTMLInputElement>('[role="combobox"]')!
 
     search.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
     search.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
     search.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }))
-    expect(mounted.root.querySelector('.combo-option.active')?.textContent).toBe('Seven')
+    expect(mounted.root.querySelector('[role="option"][data-active="true"]')?.textContent).toBe('Seven')
     search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
 
-    expect(mounted.dispatchTo).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+    expect(mounted.dispatchEditTo).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
       params: expect.objectContaining({ value: 7 }),
     }))
-    expect(typeof mounted.dispatchTo.mock.calls[0]![1].params.value).toBe('number')
+    expect(typeof mounted.dispatchEditTo.mock.calls[0]![1].params.value).toBe('number')
     mounted.unmount()
   })
 
   it('renders an empty static COMBO and Enter cannot commit a value', async () => {
     const mounted = mountEditor(editorState({ widgetType: 'COMBO', options: { options: [] } }, undefined))
     await flushMicrotasks()
-    expect(mounted.root.querySelector('.combo-status')?.textContent).toBe('No matching options')
+    expect(mounted.root.textContent).toContain('No options available')
 
-    mounted.root.querySelector<HTMLInputElement>('[data-testid="combo-search"]')!
+    mounted.root.querySelector<HTMLInputElement>('[role="combobox"]')!
       .dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
 
-    expect(mounted.dispatchTo).not.toHaveBeenCalled()
+    expect(mounted.dispatchEditTo).not.toHaveBeenCalled()
     expect(mounted.onClose).not.toHaveBeenCalled()
     mounted.unmount()
   })
@@ -977,7 +944,7 @@ describe('combo search', () => {
       const input = mounted.root.querySelector<HTMLInputElement>('.widget-editor input')!
       input.value = raw
       mounted.root.querySelector<HTMLButtonElement>('[data-testid="widget-editor-commit"]')!.click()
-      expect(mounted.dispatchTo).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+      expect(mounted.dispatchEditTo).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
         params: expect.objectContaining({ value: expected }),
       }))
       mounted.unmount()
@@ -991,12 +958,12 @@ describe('combo search', () => {
     const commit = mounted.root.querySelector<HTMLButtonElement>('[data-testid="widget-editor-commit"]')!
     input.value = 'Infinity'
     commit.click()
-    expect(mounted.dispatchTo).not.toHaveBeenCalled()
-    expect(mounted.root.querySelector('[data-testid="widget-editor-error"]')?.textContent).toBe('Enter a finite number.')
+    expect(mounted.dispatchEditTo).not.toHaveBeenCalled()
+    expect(mounted.root.querySelector('[data-testid="widget-editor-error"]')?.textContent).toBe('Enter a number.')
 
     input.value = '20.25'
     commit.click()
-    expect(mounted.dispatchTo).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+    expect(mounted.dispatchEditTo).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
       params: expect.objectContaining({ value: 20.25 }),
     }))
     mounted.unmount()
@@ -1008,12 +975,12 @@ describe('combo search', () => {
       ['[1,{"name":"two"},[3]]', [1, { name: 'two' }, [3]]],
     ] as const) {
       const state = { ...editorState(undefined, null), multiline: true }
-      const mounted = mountEditor({ ...state, target: { kind: 'valueSource', valueSourceId: 'v0' } })
+      const mounted = mountEditor(state)
       await flushMicrotasks()
       const textarea = mounted.root.querySelector<HTMLTextAreaElement>('.widget-editor textarea')!
       textarea.value = raw
       mounted.root.querySelector<HTMLButtonElement>('[data-testid="widget-editor-commit"]')!.click()
-      expect(mounted.dispatchTo).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+      expect(mounted.dispatchEditTo).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
         params: expect.objectContaining({ value: expected }),
       }))
       mounted.unmount()
@@ -1023,17 +990,15 @@ describe('combo search', () => {
 })
 
 describe('combo render window', () => {
-  const step = Math.floor(COMBO_RENDER_CAP / 2)
-
   it('caps rendered rows for a huge COMBO and keeps a deep initial value visible with paging rows', async () => {
     const values = Array.from({ length: 1000 }, (_, index) => `option-${index}`)
     const mounted = mountEditor(editorState({ widgetType: 'COMBO', options: { options: values } }, 'option-500'))
     await flushMicrotasks()
 
-    expect(mounted.root.querySelectorAll('.combo-option')).toHaveLength(COMBO_RENDER_CAP)
-    expect(mounted.root.querySelector('.combo-option.active')?.textContent).toBe('option-500')
-    expect(mounted.root.querySelector('[data-testid="combo-earlier"]')?.textContent).toBe('300 earlier options')
-    expect(mounted.root.querySelector('[data-testid="combo-more"]')?.textContent).toBe('400 more options - type to narrow')
+    expect(mounted.root.querySelectorAll('[role="option"]')).toHaveLength(COMBO_RENDER_CAP)
+    expect(mounted.root.querySelector('[role="option"][data-active="true"]')?.textContent).toBe('option-500')
+    expect([...mounted.root.querySelectorAll('.dinkster-canvas-list-page')].map((row) => row.textContent))
+      .toEqual(['300 earlier options', '400 more options - type to narrow'])
     mounted.unmount()
   })
 
@@ -1042,14 +1007,14 @@ describe('combo render window', () => {
     const mounted = mountEditor(editorState({ widgetType: 'COMBO', options: { options: values } }, 'option-500'))
     await flushMicrotasks()
 
-    mounted.root.querySelector<HTMLButtonElement>('[data-testid="combo-more"]')!.click()
+    mounted.root.querySelectorAll<HTMLButtonElement>('.dinkster-canvas-list-page')[1]!.click()
     await flushMicrotasks()
-    expect(mounted.root.querySelector('.combo-option.active')?.textContent).toBe('option-600')
+    expect(mounted.root.querySelector('[role="option"][data-active="true"]')?.textContent).toBe('option-600')
     expect(optionLabels(mounted.root)[0]).toBe('option-450')
 
-    mounted.root.querySelector<HTMLButtonElement>('[data-testid="combo-earlier"]')!.click()
+    mounted.root.querySelector<HTMLButtonElement>('.dinkster-canvas-list-page')!.click()
     await flushMicrotasks()
-    expect(mounted.root.querySelector('.combo-option.active')?.textContent).toBe('option-449')
+    expect(mounted.root.querySelector('[role="option"][data-active="true"]')?.textContent).toBe('option-449')
     expect(optionLabels(mounted.root)[0]).toBe('option-150')
     mounted.unmount()
   })
@@ -1058,16 +1023,16 @@ describe('combo render window', () => {
     const values = Array.from({ length: 1000 }, (_, index) => `option-${index}`)
     const mounted = mountEditor(editorState({ widgetType: 'COMBO', options: { options: values } }, 'option-500'))
     await flushMicrotasks()
-    const firstRow = mounted.root.querySelector<HTMLElement>('.combo-option')!
+    const firstRow = mounted.root.querySelector<HTMLElement>('[role="option"]')!
     expect(firstRow.textContent).toBe('option-300')
 
     // Re-anchoring on hover would rebuild the rows starting at option-150,
     // moving the list under the stationary pointer.
-    firstRow.dispatchEvent(new MouseEvent('mouseenter'))
+    firstRow.dispatchEvent(new PointerEvent('pointermove', { bubbles: true }))
     await flushMicrotasks()
-    expect(mounted.root.querySelector('.combo-option.active')?.textContent).toBe('option-300')
-    expect(mounted.root.querySelector<HTMLElement>('.combo-option')).toBe(firstRow)
-    expect(mounted.root.querySelector('[data-testid="combo-earlier"]')?.textContent).toBe('300 earlier options')
+    expect(mounted.root.querySelector('[role="option"][data-active="true"]')?.textContent).toBe('option-300')
+    expect(mounted.root.querySelector<HTMLElement>('[role="option"]')).toBe(firstRow)
+    expect(mounted.root.querySelector('.dinkster-canvas-list-page')?.textContent).toBe('300 earlier options')
     mounted.unmount()
   })
 
@@ -1075,15 +1040,14 @@ describe('combo render window', () => {
     const values = Array.from({ length: 1000 }, (_, index) => `option-${index}`)
     const mounted = mountEditor(editorState({ widgetType: 'COMBO', options: { options: values } }, 'option-500'))
     await flushMicrotasks()
-    const search = mounted.root.querySelector<HTMLInputElement>('[data-testid="combo-search"]')!
+    const search = mounted.root.querySelector<HTMLInputElement>('[role="combobox"]')!
 
     search.value = 'option-99'
     search.dispatchEvent(new Event('input', { bubbles: true }))
     await flushMicrotasks()
     // option-99 plus option-990 through option-999
-    expect(mounted.root.querySelectorAll('.combo-option')).toHaveLength(11)
-    expect(mounted.root.querySelector('[data-testid="combo-earlier"]')).toBeNull()
-    expect(mounted.root.querySelector('[data-testid="combo-more"]')).toBeNull()
+    expect(mounted.root.querySelectorAll('[role="option"]')).toHaveLength(11)
+    expect(mounted.root.querySelector('.dinkster-canvas-list-page')).toBeNull()
     mounted.unmount()
   })
 

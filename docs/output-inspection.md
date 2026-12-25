@@ -4,10 +4,10 @@ Runs combines execution rows and output previews. This workflow is the
 default scope and lists the active workflow's executions. Selecting a run
 also selects it in Log and in loop iteration inspection. All workflows shows
 browser queued/running runs followed by backend stored finished runs, retaining
-search, paging, open, resubmit, delete and guarded Clear finished actions. Clearing
+search, paging, open, resubmit, delete and immediate Clear finished actions. Clearing
 or deleting confirmed-absent stored records removes their finished runs from
 both scopes without clearing canvas results. Queued and running runs stay.
-Clear finished covers every workflow on that backend; its confirmation says
+Clear finished covers every workflow on that backend without asking;
 saved files stay, because history deletion removes records, not files. Legacy
 backends use browser execution history instead.
 
@@ -19,9 +19,10 @@ Details even when the run produced no images. Execution updates keep the
 same run's Details open and preserve media inspection state. The separate
 Outputs panel is removed.
 
-Runs does not invent artifact authority. Every media URL is resolved through that execution's
-backend by `assetUrlForExecution` or its values API, including retained
-routes for a removed owner.
+Runs binds file pictures to the execution owner's [asset view](in-node-preview.md#reading-a-preview)
+and asks that owner's values client for tensor renditions. A removed backend
+can still own historical runs. Reopened viewer tabs check saved digests on
+their original backend before attaching fresh views.
 
 Each output card preserves inventory order and shows the backend and execution
 identity, runtime node, output ID, one-based descriptor position, content-addressed

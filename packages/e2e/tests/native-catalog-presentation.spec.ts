@@ -1,11 +1,11 @@
 import { waitForWorkspaceReady } from './fixtures.js'
 /**
  * Native catalog presentation proofs. This spec intentionally imports the
- * Playwright base directly: the shared legacy fixture disables same-origin
+ * Visual base directly: the shared legacy fixture disables same-origin
  * /api/nodes and therefore cannot prove native catalog identity.
  */
 import type { NodeSchema } from '@dinkster/core'
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Page } from '../visual.js'
 
 const NATIVE_BACKEND = process.env['DINKSTER_NATIVE_BACKEND'] ?? 'http://127.0.0.1:8765'
 
@@ -17,9 +17,9 @@ async function openPalette(page: Page): Promise<void> {
 async function registerDuplicateName(page: Page): Promise<void> {
   await page.evaluate(() => {
     const app = window.__dinksterTest!.app
-    const original = app.backends.get()[0]!.registry.get()!.schemas.get('dinkster.utilities.preview_any') as NodeSchema
+    const original = app.backends.get()[0]!.registry.get()!.schemas.get('dinkster.utilities.preview') as NodeSchema
     // Canonical context is visible only for duplicate display names.
-    app.registerSchemas([{ ...original, type: 'CatalogPreviewText' }])
+    app.registerSchemas([{ ...original, type: 'CatalogPreview' }])
   })
 }
 
@@ -30,9 +30,8 @@ test.beforeEach(async ({ page, request }) => {
   test.skip(!direct.ok, `native backend is unavailable at ${NATIVE_BACKEND}`)
   const sameOrigin = await request.get('/api/nodes')
   expect(sameOrigin.ok()).toBe(true)
-  const payload = await sameOrigin.json() as { dinkster?: { schemaWire?: number }; nodes?: Record<string, unknown> }
-  expect(payload.dinkster?.schemaWire).toBe(1)
-  expect(payload.nodes?.['dinkster.utilities.preview_any']).toBeDefined()
+  const payload = await sameOrigin.json() as { nodes?: Record<string, unknown> }
+  expect(payload.nodes?.['dinkster.utilities.preview']).toBeDefined()
   expect(payload.nodes?.['dinkster.image.save_image']).toBeDefined()
 
   await page.goto('/')
@@ -44,15 +43,15 @@ test.beforeEach(async ({ page, request }) => {
 test('native palette exposes canonical accessible identity', async ({ page }) => {
   await registerDuplicateName(page)
   await openPalette(page)
-  await page.getByTestId('palette-search').fill('Preview as Text')
+  await page.getByTestId('palette-search').fill('Preview')
 
-  const native = page.locator('[data-node-type="dinkster.utilities.preview_any"]').getByRole('option')
+  const native = page.locator('[data-key="entry:dinkster.utilities.preview"]')
   await expect(native).toBeVisible()
-  await expect(native.locator('.search-result-row-detail')).toHaveText(
-    'dinkster-utilities - utilities - dinkster.utilities.preview_any',
+  await expect(native.locator('.dinkster-search-row-detail')).toHaveText(
+    'dinkster-utilities - utilities - dinkster.utilities.preview',
   )
   await expect(native).toHaveRole('option')
-  await expect(native).toHaveAccessibleName(/Preview as Text/)
+  await expect(native).toHaveAccessibleName(/^Preview /)
   await page.getByTestId('palette-search').press('ArrowDown')
   const activeId = await page.getByTestId('palette-search').getAttribute('aria-activedescendant')
   expect(activeId).not.toBeNull()

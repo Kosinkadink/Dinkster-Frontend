@@ -1,11 +1,15 @@
 import type { AssetBrowserItem } from './types.js'
+import { formatByteSize, t } from '@dinkster/core'
+import type { AppFailure } from '../request-failure.js'
+import type { UploadRefusal } from '@dinkster/client'
 
 /**
  * The asset picker's persisted grid/list mode key, shared across all its
  * embeddings and handed to the common collection surface as its modeKey.
- * The legacy 'tile' value is decoded as 'grid' by readCollectionViewMode.
  */
 export const VIEW_PREFERENCE_KEY = 'dinkster.assetBrowser.view.v1'
+
+export const missingAssetText = (name: string, backend: string): string => t('assets.missingOn', { name, backend })
 
 export function isBrowserPreviewable(item: Pick<AssetBrowserItem, 'kind' | 'mediaType' | 'digest' | 'availability'>): boolean {
   if ((item.availability !== undefined && item.availability !== 'available') || !item.digest || !item.mediaType || !item.mediaType.startsWith('image/')) return false
@@ -27,6 +31,17 @@ export function mediaKindForAccept(accept: readonly string[]): string | undefine
   return accept.every((value) => value.startsWith(`${family}/`)) ? `media/${family}` : undefined
 }
 
+export function assetKindMatches(actual: string, requested: string): boolean {
+  const canonical = (kind: string) => kind === 'model/upscale' ? 'model/upscaler' : kind
+  return requested.endsWith('/*') ? actual.startsWith(requested.slice(0, -1)) : canonical(actual) === canonical(requested)
+}
+
+/** Mixed media pickers narrow the catalog by MIME before sorting and paging. */
+export function pickerScope(kind: string | undefined, accept: readonly string[]) {
+  if (kind === 'media/video' && accept.includes('image/gif')) return { kind: 'media/*', accept }
+  return kind === undefined ? {} : { kind }
+}
+
 export function isCompatible(item: AssetBrowserItem, accept: readonly string[], kind?: string): boolean {
   if (item.folder || !item.digest || !item.mediaType) return false
   if (accept.length > 0 && !mediaAcceptsFile(accept, item.mediaType, item.name)) return false
@@ -39,7 +54,8 @@ export function isCompatible(item: AssetBrowserItem, accept: readonly string[], 
     const effectiveKind = item.kind ?? (
       ['image', 'audio', 'video'].includes(mediaFamily) ? `media/${mediaFamily}` : undefined
     )
-    if (!effectiveKind || (kind.endsWith('/*') ? !effectiveKind.startsWith(kind.slice(0, -1)) : effectiveKind !== kind)) return false
+    if (kind === 'media/video' && item.mediaType === 'image/gif' && accept.includes('image/gif')) return effectiveKind === 'media/image'
+    if (!effectiveKind || !assetKindMatches(effectiveKind, kind)) return false
   }
   return true
 }
@@ -55,6 +71,12 @@ export function isCompatible(item: AssetBrowserItem, accept: readonly string[], 
  */
 export function committableAssetRef(
   item: AssetBrowserItem,
+): CanonicalAssetRef | undefined {
+  return item.trash ? undefined : displayAssetRef(item)
+}
+
+export function displayAssetRef(
+  item: AssetBrowserItem,
 ): { digest: string; name: string; size: number; mediaType: string; virtualPath: string } | undefined {
   if ((item.availability !== undefined && item.availability !== 'available') || item.folder || !item.digest || !item.mediaType) return undefined
   if (typeof item.size !== 'number' || !Number.isSafeInteger(item.size) || item.size < 0) return undefined
@@ -62,7 +84,7 @@ export function committableAssetRef(
 }
 
 /** Canonical ASSET value shape derived from the existing commit gate. */
-export type CanonicalAssetRef = NonNullable<ReturnType<typeof committableAssetRef>>
+export type CanonicalAssetRef = NonNullable<ReturnType<typeof displayAssetRef>>
 
 /**
  * Host presentation of mount-source discovery. `undefined` sources mean the
@@ -78,9 +100,16 @@ export function assetSourcesStatus(sources: readonly unknown[] | undefined, erro
   return sources.length === 0 ? 'empty' : 'ready'
 }
 
-export function formatSize(size?: number): string {
-  if (size === undefined) return 'unknown'
-  if (size < 1024) return `${size} B`
-  if (size < 1048576) return `${(size / 1024).toFixed(size < 10240 ? 1 : 0)} KiB`
-  return `${(size / 1048576).toFixed(size < 10485760 ? 1 : 0)} MiB`
+/** Keyed guidance preserves the live admission refusal as its technical cause. */
+export function assetUploadFailure(file: Pick<File, 'name' | 'size'>, refusal: UploadRefusal): AppFailure {
+  if (refusal.code === 'uploads-unavailable') return { key: 'assets.import.uploadsUnavailable', retryable: false, cause: refusal }
+  const kind = refusal.kind
+  return {
+    key: kind === 'media/image' ? 'assets.import.limitImages' : kind === 'media/video' ? 'assets.import.limitVideos'
+      : kind === 'media/audio' ? 'assets.import.limitAudio' : kind === 'media/model3d' ? 'assets.import.limitModels'
+        : kind === 'data/latent' ? 'assets.import.limitLatents' : 'assets.import.limitFiles',
+    params: { name: file.name, size: formatByteSize(file.size), limit: formatByteSize(refusal.maxBytes ?? 0) },
+    retryable: false,
+    cause: refusal,
+  }
 }

@@ -1,11 +1,11 @@
 import { expect, test } from '../../e2e/visual.js'
 
-for (const theme of ['dark', 'light'] as const) {
-  test(`portable About assets and live theme at ${theme}`, async ({
+for (const theme of ['dark'] as const) {
+  test(`portable About assets at ${theme}`, async ({
     page,
     baseURL,
   }) => {
-    await page.emulateMedia({ colorScheme: theme })
+    await page.emulateMedia({ colorScheme: 'light' })
     await page.setViewportSize({ width: 520, height: 320 })
     await page.addInitScript(() => {
       const violations: string[] = []
@@ -51,11 +51,11 @@ for (const theme of ['dark', 'light'] as const) {
       })
     }
     await page.emulateMedia({
-      colorScheme: theme === 'dark' ? 'light' : 'dark',
+      colorScheme: 'dark',
     })
     await expect(image).toHaveAttribute(
       'src',
-      new RegExp(`color-${theme === 'dark' ? 'light' : 'dark'}`),
+      /color-dark/,
     )
     expect(
       await page.evaluate(

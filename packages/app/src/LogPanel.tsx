@@ -1,14 +1,15 @@
+import ScrollText from 'lucide-solid/icons/scroll-text'
+import type { PanelDescriptor } from './panels.js'
 import { createEffect, createMemo, createSignal, Show } from 'solid-js'
 import type { AppLogEntry } from './app-state.js'
 import { ActivityLog } from './ActivityLog.js'
 import { ExecutionLogPanel, type ExecutionLogPanelProps } from './ExecutionLogPanel.js'
-import { ProductButton } from './ProductControls.js'
 import { ProductSelect } from './ProductSelect.js'
 import { useAppMessage } from './locale.js'
 
 export function LogPanel(props: ExecutionLogPanelProps & {
   readonly entries: () => readonly AppLogEntry[]
-  readonly clearArmed: () => boolean
+  readonly dropped?: () => number
   readonly onClear: () => void
   readonly appScopeRequest?: () => number | undefined
 }) {
@@ -23,31 +24,42 @@ export function LogPanel(props: ExecutionLogPanelProps & {
     if (props.appScopeRequest?.() !== undefined) setScope('app')
   })
 
-  return (
-    <section class="combined-log" data-testid="log-panel">
-      <div class="execution-log-controls">
-        <ProductSelect
+  const scopeControl = () => <ProductSelect
           testId="log-scope"
           ariaLabel={message('log.field.scope')}
           selectedId={scope()}
           options={[
-            { id: 'run', label: message('log.scope.run'), value: 'run' },
             { id: 'app', label: message('log.scope.app'), value: 'app' },
+            { id: 'run', label: message('log.scope.run'), value: 'run' },
           ]}
           onSelect={(option) => setScope(option.value)}
         />
-        <Show when={scope() === 'app'}>
-          <ProductButton size="compact" variant="ghost" data-testid="logs-clear" onClick={props.onClear}>
-            {message('shell.action.clear')}
-          </ProductButton>
-        </Show>
-      </div>
+  return (
+    <section class="combined-log" data-testid="log-panel">
       <div class="combined-log-feed" hidden={scope() !== 'app'}>
-        <ActivityLog entries={props.entries} clearArmed={props.clearArmed} />
+        <ActivityLog entries={props.entries} {...(props.dropped === undefined ? {} : { dropped: props.dropped })} controls={() => <Show when={scope() === 'app'}>{scopeControl()}</Show>} onClear={props.onClear} />
       </div>
       <div class="combined-log-feed" hidden={scope() !== 'run'}>
-        <ExecutionLogPanel {...props} />
+        <ExecutionLogPanel {...props} historySource={() => scope() === 'run' ? props.historySource?.() : undefined} scopeControl={() => <Show when={scope() === 'run'}>{scopeControl()}</Show>} />
       </div>
     </section>
   )
+}
+
+export function logsPanel(context: {
+  message: (key: string) => string
+  component: PanelDescriptor['component']
+}): PanelDescriptor {
+  return {
+    id: 'logs',
+    get title() { return context.message('shell.panel.log.title') },
+    icon: ScrollText,
+    get description() { return context.message('shell.panel.log.description') },
+    get ariaLabel() { return context.message('shell.panel.log.title') },
+    placement: 'bottom',
+    allowedPlacements: ['dock', 'rail', 'bottom', 'floating', 'window'],
+    order: 20,
+    toggleTestId: 'logs-toggle',
+    component: context.component,
+  }
 }

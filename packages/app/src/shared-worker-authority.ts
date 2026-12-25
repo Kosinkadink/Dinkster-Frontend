@@ -5,6 +5,8 @@ import {
   isValidActorId,
   jsonSameValue,
   loadDocument,
+  isIntegerWidgetValue,
+  validateCollabServerOp,
   type CollabClientOp,
   type CollabConnectionEvent,
   type CollabServerOp,
@@ -25,8 +27,8 @@ export type WorkerRequest =
   | { readonly id: number; readonly kind: 'replace-authoritative'; readonly op: CollabClientOp; readonly document: unknown }
   | { readonly id: number; readonly kind: 'fetch-snapshot' }
   | { readonly id: number; readonly kind: 'fetch-ops'; readonly after: number }
-  | { readonly id: number; readonly kind: 'put-snapshot'; readonly revision: number; readonly document: unknown }
   | { readonly id: number; readonly kind: 'adopt-exclusive'; readonly op: CollabClientOp; readonly document: unknown }
+  | { readonly id: number; readonly kind: 'adopt-initial'; readonly op: CollabClientOp; readonly document: unknown }
   | { readonly id: number; readonly kind: 'presence'; readonly actorId: string; readonly payload: Json }
   | { readonly id: number; readonly kind: 'heartbeat' }
   | { readonly id: number; readonly kind: 'close' }
@@ -94,11 +96,13 @@ export class SharedWorkerDocumentAuthority {
       case 'adopt-exclusive':
         if (session.ports.size !== 1) return { kind: 'conflict' }
         return this.replaceAuthoritative(session, port, request.op, request.document)
+      case 'adopt-initial':
+        if (session.revision !== 0) return { kind: 'conflict' }
+        return this.replaceAuthoritative(session, port, request.op, request.document)
       case 'fetch-snapshot': return { revision: session.revision, document: session.document }
       case 'fetch-ops':
         if (!validRevision(request.after)) throw new Error('invalid revision')
         return { kind: 'ops', ops: session.ops.filter((op) => op.revision > request.after) }
-      case 'put-snapshot': return this.putSnapshot(session, request.revision, request.document)
       case 'presence':
         clone(request.payload)
         if (!isValidActorId(request.actorId)) throw new Error('invalid actor id')
@@ -170,7 +174,8 @@ export class SharedWorkerDocumentAuthority {
       if (
         replay.actorId !== op.actorId ||
         replay.baseRevision !== op.baseRevision ||
-        !jsonSameValue(replay.patch as unknown as Json, op.patch as unknown as Json)
+        !jsonSameValue(replay.patch as unknown as Json, op.patch as unknown as Json) ||
+        !jsonSameValue((replay.numericCorrections ?? []) as unknown as Json, (op.numericCorrections ?? []) as unknown as Json)
       ) return { kind: 'error', message: 'op id was already used for different content' }
       return { kind: 'accepted', op: { ...replay, replayed: true } }
     }
@@ -193,7 +198,17 @@ export class SharedWorkerDocumentAuthority {
       baseRevision: session.revision,
       revision: session.revision + 1,
       patch: clone(op.patch),
+      ...(op.numericCorrections === undefined ? {} : { numericCorrections: clone(op.numericCorrections) }),
       timestamp: Date.now(),
+    }
+    const invalid = validateCollabServerOp(accepted)
+    if (invalid !== null) return { kind: 'error', message: invalid }
+    for (const correction of accepted.numericCorrections ?? []) {
+      const { graphId, nodeId, valueKey } = correction.owner
+      const before = session.document.graphs[graphId]?.nodes[nodeId]?.values[valueKey]
+      const after = document.graphs[graphId]?.nodes[nodeId]?.values[valueKey]
+      if (!isIntegerWidgetValue(before) || !isIntegerWidgetValue(after) || before === after)
+        return { kind: 'error', message: 'numeric correction must change a stored number' }
     }
     session.document = document
     session.revision = accepted.revision
@@ -218,15 +233,6 @@ export class SharedWorkerDocumentAuthority {
       return { kind: 'error', message: error instanceof Error ? error.message : String(error) }
     }
     return this.postOp(session, op, port)
-  }
-
-  private putSnapshot(session: AuthoritySession, revision: number, raw: unknown): unknown {
-    if (!validRevision(revision) || revision !== session.revision) return { kind: 'conflict' }
-    const loaded = loadDocument(raw)
-    if (loaded.document === undefined || JSON.stringify(loaded.document) !== JSON.stringify(session.document)) {
-      return { kind: 'conflict' }
-    }
-    return { kind: 'ok' }
   }
 
   private broadcast(session: AuthoritySession, event: CollabConnectionEvent, except?: WorkerPortLike): void {

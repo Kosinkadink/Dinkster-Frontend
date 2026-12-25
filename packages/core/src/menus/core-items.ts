@@ -12,24 +12,34 @@ import type { NodeMode, PreviewMode } from '../format/document.js'
 import { isExposed } from '../format/exposed.js'
 import { isPreviewExposed } from '../format/exposed-previews.js'
 import { netViewPositions } from '../format/net-views.js'
-import { asDynamicMemberId, asNodeId, asPortId, samePortRef, type PortRef } from '../ids.js'
-import { subgraphDefIdOf } from '../invariants.js'
+import { asNodeId, asPortId, occurrenceKey, samePortRef, type PortRef } from '../ids.js'
+import { graphAtInstancePath, subgraphDefIdOf } from '../invariants.js'
+import { constructsAround } from '../schema/derive-boundary.js'
+import { boundaryFieldState } from '../commands/boundary-commands.js'
+import { buildGraphConnectivity, elabOutputsOf, elaborateInterface } from '../schema/elaborate.js'
 import { t } from '../i18n/index.js'
-import type { MenuContribution, MenuContext, MenuItem } from './contract.js'
+import type { MenuActionItem, MenuContribution, MenuContext, MenuItem } from './contract.js'
+import { boundaryItems } from '../format/document.js'
+import { buttonWriteFields } from '../actions/steps.js'
 
-/**
- * Menu-target port -> command PortRef params. The single place that maps a
- * clicked pin/stub to command identity, so dynamic member ids are never
- * silently dropped (hazard N6).
- */
-const portParams = (p: {
-  node: string
-  port: string
-  members?: readonly string[] | undefined
-}): { node: string; port: string; members?: string[] } => ({
+/** Menu-target port -> command PortRef params: the node and flattened port id. */
+const portParams = (p: { node: string; port: string }): { node: string; port: string } => ({
   node: p.node,
   port: p.port,
-  ...(p.members !== undefined && p.members.length > 0 ? { members: [...p.members] } : {}),
+})
+
+/**
+ * A disconnect from an input, batched with compacting the node it fed: a
+ * group member left with nothing plugged in goes in the same undo step, as
+ * it does when the wire is dragged off or deleted with the Delete key.
+ */
+const disconnectAndCompact = (
+  graphId: string,
+  nodeId: string,
+  disconnect: { command: string; params: { [key: string]: string | { node: string; port: string } } },
+) => ({
+  command: 'batch',
+  params: { invocations: [disconnect, { command: 'dynamic.compact', params: { graphId, nodeId } }] },
 })
 
 const NODE_MODES: readonly { mode: NodeMode; label: string; icon: string; command?: string }[] = [
@@ -63,7 +73,8 @@ const nodeMode: MenuContribution = {
     if (!def) return []
     const nodeIds = targetNodeIds(ctx, ctx.target.nodeId).filter((id) => def.nodes[id])
     if (nodeIds.length === 0) return []
-    const children = NODE_MODES.map(({ mode, label, icon, command }): MenuItem => {
+    const hasRepeat = nodeIds.some((id) => def.nodes[id]!.region !== undefined)
+    const children = NODE_MODES.filter(({ mode }) => mode !== 'bypassed' || !hasRepeat).map(({ mode, label, icon, command }): MenuItem => {
       const checked = nodeIds.every((id) => (def.nodes[id]!.mode ?? 'active') === mode)
       return {
         id: `core.node.mode.${mode}`,
@@ -120,45 +131,6 @@ const nodePreviews: MenuContribution = {
   },
 }
 
-const NODE_MIRROR_PREVIEW_MODES: readonly { value: boolean | null; label: string }[] = [
-  { value: null, label: 'Inherit' },
-  { value: true, label: 'On' },
-  { value: false, label: 'Off' },
-]
-
-const nodeMirrorPreviews: MenuContribution = {
-  id: 'core.node.mirrorPreviews',
-  targets: ['node'],
-  group: '20-mode',
-  order: 2,
-  resolve(ctx) {
-    if (ctx.target.kind !== 'node') return []
-    const def = ctx.doc.graphs[ctx.graphId]
-    if (!def) return []
-    // Capability gates the whole submenu: only node types whose schema
-    // declares a mirror this frontend can evaluate get the override, and a
-    // mixed selection acts on the capable nodes only. Without a capability
-    // source the menu stays hidden - an override on a node that can never
-    // estimate would be dead state.
-    const capable = ctx.mirrorCapable
-    if (capable === undefined) return []
-    const nodeIds = targetNodeIds(ctx, ctx.target.nodeId)
-      .filter((id) => def.nodes[id])
-      .filter((id) => capable(def.nodes[id]!.type))
-    if (nodeIds.length === 0) return []
-    const children = NODE_MIRROR_PREVIEW_MODES.map(({ value, label }): MenuItem => ({
-      id: `core.node.mirrorPreviews.${value === null ? 'inherit' : value ? 'on' : 'off'}`,
-      label,
-      checked: nodeIds.every((id) => (def.nodes[id]!.mirrorPreviews ?? null) === value),
-      action: {
-        kind: 'command',
-        invocation: { command: 'node.setMirrorPreviews', params: { graphId: ctx.graphId, nodeIds: [...nodeIds], mirrorPreviews: value } },
-      },
-    }))
-    return [{ id: 'core.node.mirrorPreviews', label: 'Mirror estimates', icon: 'eye', children }]
-  },
-}
-
 const nodeColor: MenuContribution = {
   id: 'core.node.color',
   targets: ['node'],
@@ -179,6 +151,7 @@ const nodeColor: MenuContribution = {
       return {
         id: `core.node.color.${label.toLowerCase()}`,
         label,
+        ...(color === null ? {} : { colorSwatch: color }),
         checked: nodeIds.every((id) => (viewNodes[id]?.color ?? null) === color),
         action: {
           kind: 'command',
@@ -199,7 +172,7 @@ const nodeMinimize: MenuContribution = {
   resolve(ctx) {
     if (ctx.target.kind !== 'node') return []
     const def = ctx.doc.graphs[ctx.graphId]
-    if (!def) return []
+    if (!def?.nodes[ctx.target.nodeId]) return []
     const nodeIds = targetNodeIds(ctx, ctx.target.nodeId).filter((id) => def.nodes[id])
     if (nodeIds.length === 0) return []
     const viewNodes = ctx.doc.view.graphs[ctx.graphId]?.nodes ?? {}
@@ -207,7 +180,7 @@ const nodeMinimize: MenuContribution = {
     return [{
       id: 'core.node.minimize',
       label: collapsed ? 'Restore' : 'Minimize',
-      icon: 'minimize-2',
+      icon: collapsed ? 'maximize-2' : 'minimize-2',
       ...(ctx.shortcuts?.['node.minimize'] === undefined
         ? {}
         : { shortcut: ctx.shortcuts['node.minimize'] }),
@@ -232,11 +205,19 @@ const nodeOpenSubgraph: MenuContribution = {
     if (!node) return []
     const defId = subgraphDefIdOf(node.type)
     if (!defId || !ctx.doc.graphs[defId]) return []
+    const open = ctx.doc.view.graphs[ctx.graphId]?.nodes[ctx.target.nodeId]?.frame?.open === true
     return [
+      {
+        id: 'core.node.toggleSubgraphFrame',
+        label: open ? 'Close' : 'Open in place',
+        icon: open ? 'panel-top-close' : 'group',
+        action: { kind: 'command', invocation: { command: 'view.setSubgraphFrame',
+          params: { graphId: ctx.graphId, nodeId: ctx.target.nodeId, open: !open } } },
+      },
       {
         id: 'core.node.openSubgraph',
         label: 'Open subgraph',
-        icon: 'folder-open',
+        icon: 'group',
         action: { kind: 'host', action: 'openSubgraph', params: { nodeId: ctx.target.nodeId } },
       },
     ]
@@ -320,6 +301,7 @@ const nodeRename: MenuContribution = {
     return [{
       id: 'core.node.rename',
       label: 'Rename...',
+      icon: 'pencil',
       action: { kind: 'host', action: 'renameNode', params: { nodeId: ctx.target.nodeId } },
     }]
   },
@@ -332,7 +314,7 @@ const nodeResetName: MenuContribution = {
   resolve(ctx) {
     if (ctx.target.kind !== 'node') return []
     const node = ctx.doc.graphs[ctx.graphId]?.nodes[ctx.target.nodeId]
-    if (!node || node.title === undefined || node.title === (ctx.nodeDisplayName ?? node.type)) return []
+    if (!node || subgraphDefIdOf(node.type) !== undefined || node.title === undefined || node.title === (ctx.nodeDisplayName ?? node.type)) return []
     return [{
       id: 'core.node.resetName',
       label: 'Reset name',
@@ -352,19 +334,24 @@ const nodeCompactDynamic: MenuContribution = {
     if (ctx.target.kind !== 'node') return []
     const def = ctx.doc.graphs[ctx.graphId]
     if (!def) return []
+    const connectivity = buildGraphConnectivity(def)
     const nodeIds = targetNodeIds(ctx, ctx.target.nodeId).filter((nodeId) => {
-      const dynamic = def.nodes[nodeId]?.dynamic
-      return Object.values(dynamic ?? {}).some((state) =>
-        (state.members?.length ?? 0) > 0 || Object.keys(state.memberState ?? {}).length > 0)
+      const node = def.nodes[nodeId]
+      if (node === undefined) return false
+      if (ctx.retainedOutputNodeIds?.includes(nodeId)) return true
+      if (Object.values(node.dynamic ?? {}).some((state) => (state.members?.length ?? 0) > 0)) return true
+      const schema = ctx.resolve?.(node.type)
+      return schema !== undefined && [...elabOutputsOf(elaborateInterface(schema, node, connectivity(node.id)))]
+        .some((output) => output.kept !== undefined)
     })
     if (nodeIds.length === 0) return []
     const invocations = nodeIds.map((nodeId) => ({
       command: 'dynamic.compact',
-      params: { graphId: ctx.graphId, nodeId },
+      params: { graphId: ctx.graphId, nodeId, clearRetainedOutputs: true },
     }))
     return [{
       id: 'core.node.compactDynamic',
-      label: nodeIds.length > 1 ? `Remove unused dynamic inputs from ${nodeIds.length} nodes` : 'Remove unused dynamic inputs',
+      label: nodeIds.length > 1 ? t('node.clearUnusedSlots.multiple', { count: nodeIds.length }) : t('node.clearUnusedSlots'),
       action: {
         kind: 'command',
         invocation: invocations.length === 1
@@ -423,10 +410,13 @@ const nodeQueueSelection: MenuContribution = {
     if (!def) return []
     const nodeIds = targetNodeIds(ctx, ctx.target.nodeId).filter((id) => def.nodes[id])
     if (nodeIds.length === 0) return []
+    if (nodeIds.every((id) => def.nodes[id]!.virtual === true && ctx.resolve?.(def.nodes[id]!.type)?.virtual === true)) return []
     return [
       {
         id: 'core.node.queueSelection',
-        label: 'Execute up to selection',
+        label: 'Run up to selection',
+        icon: 'circle-play',
+        keepWhenDisabled: true,
         action: { kind: 'host', action: 'queueSelection', params: { nodeIds: [...nodeIds] } },
       },
     ]
@@ -442,10 +432,11 @@ const linkDelete: MenuContribution = {
     const t = ctx.target
     // Net-derived noodles have synthetic ids; deletion removes the SINK.
     // (Nets are port-only, so a net noodle's consumer end is always a port.)
-    const invocation =
+    const disconnect =
       t.netId !== undefined && 'node' in t.to
         ? { command: 'net.disconnectInput', params: { graphId: ctx.graphId, to: portParams(t.to) } }
         : { command: 'link.disconnect', params: { graphId: ctx.graphId, linkId: t.linkId } }
+    const invocation = 'node' in t.to ? disconnectAndCompact(ctx.graphId, t.to.node, disconnect) : disconnect
     return [{ id: 'core.link.delete', label: 'Delete link', action: { kind: 'command', invocation } }]
   },
 }
@@ -469,7 +460,10 @@ const rerouteDissolve: MenuContribution = {
     if (ctx.target.kind !== 'reroute') return []
     const def = ctx.doc.graphs[ctx.graphId]
     if (!def) return []
-    const ids = targetRerouteIds(ctx, ctx.target.rerouteId).filter((id) => def.reroutes[id])
+    const target = ctx.target
+    const local = target.occurrenceOwner === undefined ? undefined : ctx.doc.occurrenceTopologies?.[occurrenceKey(target.occurrenceOwner)]?.reroutes
+    const ids = targetRerouteIds(ctx, target.rerouteId).filter((id) => def.reroutes[id] ||
+      local?.[id] !== undefined)
     if (ids.length === 0) return []
     return [
       {
@@ -498,203 +492,6 @@ const rerouteDissolve: MenuContribution = {
   },
 }
 
-// ---------------------------------------------------------------------------
-// Value sources: compact literal pills. Deletion rides the selection like
-// nodes do (the host's deleteSelection already cascades dependent links);
-// spec pinning lives in the app's badge popover because it needs schema
-// resolution, which MenuContext deliberately does not carry.
-// ---------------------------------------------------------------------------
-
-/** Selected value sources when the target rides the selection, else just the target. */
-function targetValueSourceIds(ctx: MenuContext, valueSourceId: string): readonly string[] {
-  return ctx.selection.valueSources.includes(valueSourceId) ? ctx.selection.valueSources : [valueSourceId]
-}
-
-const valueSourceDelete: MenuContribution = {
-  id: 'core.valueSource.delete',
-  targets: ['valueSource'],
-  group: '90-edit',
-  resolve(ctx) {
-    if (ctx.target.kind !== 'valueSource') return []
-    const def = ctx.doc.graphs[ctx.graphId]
-    if (!def) return []
-    const ids = targetValueSourceIds(ctx, ctx.target.valueSourceId).filter((id) => def.valueSources?.[id])
-    if (ids.length === 0) return []
-    return [
-      {
-        id: 'core.valueSource.delete',
-        label: ids.length > 1 ? `Delete ${ids.length} value sources` : 'Delete value source',
-        action: { kind: 'host', action: 'deleteSelection' },
-      },
-    ]
-  },
-}
-
-// ---------------------------------------------------------------------------
-// Selectors: policy switching, candidate management, rename, delete. All
-// semantic edits are commands; rename anchors a host popover (text entry is
-// a UI concern).
-// ---------------------------------------------------------------------------
-
-/** Selected selectors when the target rides the selection, else just the target. */
-function targetSelectorIds(ctx: MenuContext, selectorId: string): readonly string[] {
-  return ctx.selection.selectors.includes(selectorId) ? ctx.selection.selectors : [selectorId]
-}
-
-/** Display label for one candidate: explicit title, else its 1-based ordinal. */
-const candidateLabel = (c: { readonly id: string; readonly title?: string }, index: number): string =>
-  c.title ?? `${index + 1}`
-
-const selectorPolicy: MenuContribution = {
-  id: 'core.selector.policy',
-  targets: ['selector'],
-  group: '20-mode',
-  resolve(ctx) {
-    if (ctx.target.kind !== 'selector') return []
-    const sel = ctx.doc.graphs[ctx.graphId]?.selectors?.[ctx.target.selectorId]
-    if (!sel) return []
-    const selectorId = sel.id
-    const items: MenuItem[] = sel.candidates.map((c, i) => ({
-      id: `core.selector.policy.fixed.${c.id}`,
-      label: `Select: ${candidateLabel(c, i)}`,
-      checked: sel.policy.kind === 'fixed' && sel.policy.candidate === c.id,
-      action: {
-        kind: 'command',
-        invocation: {
-          command: 'selector.setPolicy',
-          params: { graphId: ctx.graphId, selectorId, policy: { kind: 'fixed', candidate: c.id } },
-        },
-      },
-    }))
-    items.push({
-      id: 'core.selector.policy.random',
-      label: 'Select: random',
-      checked: sel.policy.kind === 'random',
-      action: {
-        kind: 'command',
-        invocation: {
-          command: 'selector.setPolicy',
-          params: { graphId: ctx.graphId, selectorId, policy: { kind: 'random' } },
-        },
-      },
-    })
-    return items
-  },
-}
-
-const selectorAddCandidate: MenuContribution = {
-  id: 'core.selector.addCandidate',
-  targets: ['selector'],
-  group: '30-layout',
-  resolve(ctx) {
-    if (ctx.target.kind !== 'selector') return []
-    const sel = ctx.doc.graphs[ctx.graphId]?.selectors?.[ctx.target.selectorId]
-    if (!sel) return []
-    return [
-      {
-        id: 'core.selector.addCandidate',
-        label: 'Add branch',
-        action: {
-          kind: 'command',
-          invocation: {
-            command: 'selector.addCandidate',
-            params: { graphId: ctx.graphId, selectorId: sel.id },
-          },
-        },
-      },
-    ]
-  },
-}
-
-const selectorRemoveCandidate: MenuContribution = {
-  id: 'core.selector.removeCandidate',
-  targets: ['selector'],
-  group: '30-layout',
-  order: 1,
-  resolve(ctx) {
-    if (ctx.target.kind !== 'selector') return []
-    const sel = ctx.doc.graphs[ctx.graphId]?.selectors?.[ctx.target.selectorId]
-    // The last candidate is not removable: a selector is never candidate-less.
-    if (!sel || sel.candidates.length <= 1) return []
-    return sel.candidates.map((c, i) => ({
-      id: `core.selector.removeCandidate.${c.id}`,
-      label: `Remove branch ${candidateLabel(c, i)}`,
-      action: {
-        kind: 'command',
-        invocation: {
-          command: 'selector.removeCandidate',
-          params: { graphId: ctx.graphId, selectorId: sel.id, candidateId: c.id },
-        },
-      },
-    }))
-  },
-}
-
-const selectorRename: MenuContribution = {
-  id: 'core.selector.rename',
-  targets: ['selector'],
-  group: '30-layout',
-  order: 2,
-  resolve(ctx) {
-    if (ctx.target.kind !== 'selector') return []
-    const sel = ctx.doc.graphs[ctx.graphId]?.selectors?.[ctx.target.selectorId]
-    if (!sel) return []
-    return [
-      {
-        id: 'core.selector.rename',
-        label: 'Rename selector...',
-        action: { kind: 'host', action: 'renameSelector', params: { selectorId: sel.id } },
-      },
-    ]
-  },
-}
-
-const selectorDelete: MenuContribution = {
-  id: 'core.selector.delete',
-  targets: ['selector'],
-  group: '90-edit',
-  resolve(ctx) {
-    if (ctx.target.kind !== 'selector') return []
-    const def = ctx.doc.graphs[ctx.graphId]
-    if (!def) return []
-    const ids = targetSelectorIds(ctx, ctx.target.selectorId).filter((id) => def.selectors?.[id])
-    if (ids.length === 0) return []
-    return [
-      {
-        id: 'core.selector.delete',
-        label: ids.length > 1 ? `Delete ${ids.length} selectors` : 'Delete selector',
-        action: { kind: 'host', action: 'deleteSelection' },
-      },
-    ]
-  },
-}
-
-const canvasAddSelector: MenuContribution = {
-  id: 'core.canvas.addSelector',
-  targets: ['canvas'],
-  group: '10-nav',
-  order: 2,
-  resolve(ctx) {
-    if (ctx.target.kind !== 'canvas') return []
-    return [
-      {
-        id: 'core.canvas.addSelector',
-        label: 'Add selector',
-        action: {
-          kind: 'command',
-          invocation: {
-            command: 'selector.add',
-            params: {
-              graphId: ctx.graphId,
-              position: { x: Math.round(ctx.worldX), y: Math.round(ctx.worldY) },
-            },
-          },
-        },
-      },
-    ]
-  },
-}
-
 const linkAddReroute: MenuContribution = {
   id: 'core.link.addReroute',
   targets: ['link'],
@@ -704,7 +501,7 @@ const linkAddReroute: MenuContribution = {
     // Net noodles are synthetic (no real link to split); reroute a net by
     // materializing the link first (net.disconnectInput + link.connect).
     if (ctx.target.netId !== undefined) return []
-    if (!ctx.doc.graphs[ctx.graphId]?.links[ctx.target.linkId]) return []
+    if (ctx.target.boundary !== true && ctx.target.occurrenceOwner === undefined && !ctx.doc.graphs[ctx.graphId]?.links[ctx.target.linkId]) return []
     return [
       {
         id: 'core.link.addReroute',
@@ -745,7 +542,7 @@ const pinPromoteToNet: MenuContribution = {
       {
         id: 'core.pin.promoteToNet',
         label: 'Promote to named net...',
-        action: { kind: 'host', action: 'promoteToNet', params: { source: portParams({ node: t.nodeId, port: t.portId, members: t.members }) } },
+        action: { kind: 'host', action: 'promoteToNet', params: { source: portParams({ node: t.nodeId, port: t.portId }) } },
       },
     ]
   },
@@ -761,11 +558,10 @@ const pinConnectToNet: MenuContribution = {
     const t = ctx.target
     const def = ctx.doc.graphs[ctx.graphId]
     if (!def) return []
-    const to = portParams({ node: t.nodeId, port: t.portId, members: t.members })
+    const to = portParams({ node: t.nodeId, port: t.portId })
     const toRef: PortRef = {
       node: asNodeId(t.nodeId),
       port: asPortId(t.portId),
-      ...(t.members !== undefined && t.members.length > 0 ? { members: t.members.map(asDynamicMemberId) } : {}),
     }
     return Object.values(def.nets)
       .filter((net) => net.source.node !== t.nodeId) // self-loop: not offered
@@ -778,7 +574,7 @@ const pinConnectToNet: MenuContribution = {
           action: {
             kind: 'command',
             invocation: connected
-              ? { command: 'net.disconnectInput', params: { graphId: ctx.graphId, to } }
+              ? disconnectAndCompact(ctx.graphId, t.nodeId, { command: 'net.disconnectInput', params: { graphId: ctx.graphId, to } })
               : { command: 'net.connectInput', params: { graphId: ctx.graphId, netId: net.id, to } },
           },
         }
@@ -786,16 +582,15 @@ const pinConnectToNet: MenuContribution = {
   },
 }
 
-/** Shared net management items (noodle right-click and endpoint tags). */
+/** Shared net management items (wire right-click and endpoint labels). */
 function netManageItems(ctx: MenuContext, netId: string): MenuItem[] {
   if (ctx.features?.namedNets === false) return []
   const net = ctx.doc.graphs[ctx.graphId]?.nets[netId]
   if (!net) return []
   const view = ctx.doc.view.graphs[ctx.graphId]
   const collapsed = view?.collapsedNets?.includes(netId) ?? false
-  const guide = collapsed && (view?.guideNets?.includes(netId) ?? false)
-  const mode = !collapsed ? 'noodle' : guide ? 'guide' : 'tags'
-  const modeItem = (target: 'noodle' | 'tags' | 'guide', label: string): MenuItem => ({
+  const mode = collapsed ? 'tags' : 'noodle'
+  const modeItem = (target: 'noodle' | 'tags', label: string): MenuItem => ({
     id: `core.net.display.${target}`,
     label,
     checked: mode === target,
@@ -812,9 +607,8 @@ function netManageItems(ctx: MenuContext, netId: string): MenuItem[] {
       id: 'core.net.display',
       label: `Display for '${net.name}'`,
       children: [
-        modeItem('noodle', 'Noodles'),
-        modeItem('tags', 'Tags only'),
-        modeItem('guide', 'Tags + guide'),
+        modeItem('noodle', 'Show wires'),
+        modeItem('tags', 'Hide wires'),
       ],
     },
     {
@@ -856,9 +650,6 @@ const netStubResetPosition: MenuContribution = {
     const to: PortRef = {
       node: asNodeId(t.nodeId),
       port: asPortId(t.portId),
-      ...(t.members !== undefined && t.members.length > 0
-        ? { members: t.members.map(asDynamicMemberId) }
-        : {}),
     }
     const authored = netViewPositions(ctx.doc, ctx.graphId).some((view) =>
       view.netId === t.netId &&
@@ -877,7 +668,7 @@ const netStubResetPosition: MenuContribution = {
               netId: t.netId,
               role: t.role,
               ...(t.role === 'sink'
-                ? { to: portParams({ node: t.nodeId, port: t.portId, members: t.members }) }
+                ? { to: portParams({ node: t.nodeId, port: t.portId }) }
                 : {}),
             },
           },
@@ -901,7 +692,8 @@ const netStubDisconnect: MenuContribution = {
         label: 'Disconnect this input',
         action: {
           kind: 'command',
-          invocation: { command: 'net.disconnectInput', params: { graphId: ctx.graphId, to: portParams({ node: t.nodeId, port: t.portId, members: t.members }) } },
+          invocation: disconnectAndCompact(ctx.graphId, t.nodeId,
+            { command: 'net.disconnectInput', params: { graphId: ctx.graphId, to: portParams({ node: t.nodeId, port: t.portId }) } }),
         },
       },
     ]
@@ -970,34 +762,6 @@ const canvasCreateSubgraph: MenuContribution = {
 // text popover, so it is a host action too.
 // ---------------------------------------------------------------------------
 
-const canvasAddValueSource: MenuContribution = {
-  id: 'core.canvas.addValueSource',
-  targets: ['canvas'],
-  group: '10-nav',
-  order: 1,
-  resolve(ctx) {
-    if (ctx.target.kind !== 'canvas') return []
-    return [
-      {
-        id: 'core.canvas.addValueSource',
-        label: 'Add value source',
-        action: {
-          kind: 'command',
-          invocation: {
-            command: 'valueSource.add',
-            params: {
-              graphId: ctx.graphId,
-              position: { x: Math.round(ctx.worldX), y: Math.round(ctx.worldY) },
-              // Starts as a raw null literal; connecting it derives a spec.
-              value: null,
-            },
-          },
-        },
-      },
-    ]
-  },
-}
-
 const canvasAddGroup: MenuContribution = {
   id: 'core.canvas.addGroup',
   targets: ['canvas'],
@@ -1039,11 +803,11 @@ const nodeGroupSelection: MenuContribution = {
   group: '30-layout',
   resolve(ctx) {
     if (ctx.target.kind !== 'node') return []
-    const count = targetNodeIds(ctx, ctx.target.nodeId).length
     return [
       {
         id: 'core.node.groupSelection',
-        label: count > 1 ? `Group ${count} nodes` : 'Group node',
+        label: 'Group',
+        icon: 'square-dashed',
         action: { kind: 'host', action: 'groupSelection' },
       },
     ]
@@ -1084,6 +848,7 @@ const groupColor: MenuContribution = {
       children: COLOR_PRESETS.map(({ label, color }): MenuItem => ({
         id: `core.group.color.${label.toLowerCase()}`,
         label,
+        ...(color === null ? {} : { colorSwatch: color }),
         checked: (group.color ?? null) === color,
         action: {
           kind: 'command',
@@ -1118,6 +883,27 @@ const groupDelete: MenuContribution = {
   },
 }
 
+const lineToggle: MenuContribution = {
+  id: 'core.line.toggle',
+  targets: ['widget', 'line'],
+  group: '30-layout',
+  resolve(ctx) {
+    const target = ctx.target
+    const line = target.kind === 'line' ? target : target.kind === 'widget' ? target.line : undefined
+    if (line === undefined || !('nodeId' in target)) return []
+    if (!ctx.doc.graphs[ctx.graphId]?.nodes[target.nodeId]) return []
+    const folded = ctx.doc.view.graphs[ctx.graphId]?.nodes[target.nodeId]?.lines?.[line.key]?.folded ?? true
+    return [{
+      id: 'core.line.toggle',
+      label: folded ? 'Unfold line' : 'Fold line',
+      action: { kind: 'command', invocation: {
+        command: 'view.setLineFolded',
+        params: { graphId: ctx.graphId, nodeId: target.nodeId, lineKey: line.key, folded: !folded },
+      } },
+    }]
+  },
+}
+
 const sectionToggle: MenuContribution = {
   id: 'core.section.toggle',
   targets: ['section'],
@@ -1125,20 +911,44 @@ const sectionToggle: MenuContribution = {
   resolve(ctx) {
     if (ctx.target.kind !== 'section') return []
     const t = ctx.target
+    const graph = ctx.doc.graphs[ctx.graphId]
+    if (t.inputsPanel ? !graph?.boundary : !graph?.nodes[t.nodeId]) return []
+    const view = ctx.doc.view.graphs[ctx.graphId]
+    const owner = t.inputsPanel ? view?.inputsPanel : view?.nodes[t.nodeId]
+    let collapsed = owner?.sections?.[t.sectionId]?.collapsed ?? t.collapsedByDefault
+    if (collapsed === undefined) {
+      const node = graph?.nodes[t.nodeId]
+      const schema = node && ctx.resolve?.(node.type)
+      const section = node && schema && elaborateInterface(schema, node).items
+        .find(item => item.kind === 'section' && item.spec.id === t.sectionId)
+      collapsed = section?.kind === 'section' && section.spec.collapsedByDefault === true
+    }
     return [
       {
         id: 'core.section.toggle',
-        label: t.collapsed ? 'Expand section' : 'Collapse section',
+        label: collapsed ? 'Expand section' : 'Collapse section',
         action: {
           kind: 'command',
           invocation: {
             command: 'view.setSectionCollapsed',
-            params: { graphId: ctx.graphId, nodeId: t.nodeId, sectionId: t.sectionId, collapsed: !t.collapsed },
+            params: { graphId: ctx.graphId, ...(t.inputsPanel ? { inputsPanel: true } : { nodeId: t.nodeId }),
+              sectionId: t.sectionId, collapsed: !collapsed },
           },
         },
       },
     ]
   },
+}
+
+/** Keep the menu's original target and selection, but reverse the state accepted at invocation. */
+export function currentViewMenuItem(
+  item: MenuActionItem, ctx: MenuContext, sourcePath?: readonly string[],
+): MenuActionItem | undefined {
+  const toggle = [nodeMinimize, lineToggle, sectionToggle].find(entry => entry.id === item.id)
+  if (!toggle) return item
+  if (sourcePath && graphAtInstancePath(ctx.doc, sourcePath)?.id !== ctx.graphId) return undefined
+  const current = toggle.resolve(ctx)[0]
+  return current?.action === undefined ? undefined : current
 }
 
 /**
@@ -1165,7 +975,7 @@ const widgetExpose: MenuContribution = {
     return [
       {
         id: 'core.widget.expose.toggle',
-        label: exposed ? 'Remove from app view' : 'Expose in app view',
+        label: exposed ? 'Remove from app view' : 'Add to app view',
         checked: exposed,
         action: {
           kind: 'command',
@@ -1175,6 +985,64 @@ const widgetExpose: MenuContribution = {
           },
         },
       },
+    ]
+  },
+}
+
+/**
+ * Inside a subgraph, put a field on the subgraph node without a wire, or take
+ * it off again. A boundary wire has no menu of its own (boundary noodles are
+ * not hit-tested), so "Hide wire" lives here too.
+ */
+const widgetSubgraphNode: MenuContribution = {
+  id: 'core.widget.subgraphNode',
+  targets: ['widget'],
+  group: '85-expose',
+  resolve(ctx) {
+    if (ctx.target.kind !== 'widget') return []
+    const t = ctx.target
+    // A choice's own selector is shown with its whole construct.
+    if (t.synthetic === true || t.construct === true || t.address === undefined || ctx.graphId === ctx.doc.root) return []
+    const def = ctx.doc.graphs[ctx.graphId]
+    if (def?.nodes[t.nodeId] === undefined) return []
+    const target = portParams({ node: t.nodeId, port: t.address.port })
+    // A row of a construct shown whole is that construct's.
+    const wholly = [...(boundaryItems(def.boundary, 'inputs') ?? []), ...(boundaryItems(def.boundary, 'outputs') ?? [])]
+      .flatMap((item) => [item.binds, ...(item.alsoBinds ?? [])])
+      .find((binding) => binding.kind === 'construct' && binding.node === target.node && target.port.startsWith(`${binding.port}.`))
+    const node = def.nodes[t.nodeId]!
+    const schema = ctx.resolve?.(node.type)
+    const wholeLabel = schema && wholly?.kind === 'construct'
+      ? constructsAround(schema, wholly.port).at(-1)?.label : undefined
+    if (wholly?.kind === 'construct') return [{
+      id: 'core.widget.subgraphNode.show',
+      label: 'Show on subgraph node',
+      disabled: true,
+      keepWhenDisabled: true,
+      disabledReason: `This field is already shown as part of "${wholeLabel ?? wholly.port.replaceAll('_', ' ').toLowerCase()}". Remove that first.`,
+      action: { kind: 'command', invocation: { command: 'boundary.showOnSubgraphNode', params: { graphId: ctx.graphId, ...target } } },
+    }]
+    const state = boundaryFieldState(def, { node: asNodeId(target.node), port: asPortId(target.port) })
+    if (state.item === undefined) {
+      return state.driven || t.owner !== undefined ? [] : [{
+        id: 'core.widget.subgraphNode.show',
+        label: 'Show on subgraph node',
+        action: { kind: 'command', invocation: { command: 'boundary.showOnSubgraphNode', params: { graphId: ctx.graphId, ...target } } },
+      }]
+    }
+    if (state.field !== true) return []
+    const item = state.item
+    return [
+      {
+        id: 'core.widget.subgraphNode.remove',
+        label: 'Remove from subgraph node',
+        action: { kind: 'command', invocation: { command: 'boundary.unbind', params: { graphId: ctx.graphId, side: 'inputs', itemId: item.id, removeItem: true, ...target } } },
+      },
+      ...(item.wireHidden === true ? [] : [{
+        id: 'core.widget.subgraphNode.hideWire',
+        label: 'Hide wire',
+        action: { kind: 'command' as const, invocation: { command: 'boundary.setWireHidden', params: { graphId: ctx.graphId, itemId: item.id, hidden: true } } },
+      }]),
     ]
   },
 }
@@ -1189,7 +1057,7 @@ const nodePreviewExpose: MenuContribution = {
     const exposed = isPreviewExposed(ctx.doc, ctx.graphId, ctx.target.nodeId)
     return [{
       id: 'core.node.preview.expose.toggle',
-      label: exposed ? 'Remove from app view' : 'Promote to app view',
+      label: exposed ? 'Remove from app view' : 'Add to app view',
       checked: exposed,
       action: {
         kind: 'command',
@@ -1202,11 +1070,83 @@ const nodePreviewExpose: MenuContribution = {
   },
 }
 
+/**
+ * Inside a subgraph: show a whole group, choice, type choice or described row
+ * on the subgraph node, from any row in it or a group's add row. Each
+ * enclosing construct is offered once, outermost first, unless a row in it is
+ * already shown; one already shown whole is offered for removal instead.
+ */
+const showConstructOnSubgraphNode: MenuContribution = {
+  id: 'core.boundary.showWhole',
+  targets: ['widget', 'pin', 'growth'],
+  group: '85-expose',
+  resolve(ctx) {
+    const target = ctx.target
+    if (target.kind !== 'widget' && target.kind !== 'pin' && target.kind !== 'growth') return []
+    if (target.kind === 'widget' && target.synthetic === true) return []
+    const def = ctx.doc.graphs[ctx.graphId]
+    const node = def?.nodes[target.nodeId]
+    if (!def || !node || ctx.graphId === ctx.doc.root) return []
+    const schema = ctx.resolve?.(node.type)
+    if (schema === undefined) return []
+    const port = target.kind === 'widget' ? target.inputId : target.kind === 'pin' ? target.portId : target.construct
+    const shown = (['inputs', 'outputs'] as const).flatMap((side) => boundaryItems(def.boundary, side)
+      .flatMap((item) => [item.binds, ...(item.alsoBinds ?? [])].map((binding) => ({ item: item.id, side, binding }))))
+      .filter(({ binding }) => (binding.kind === 'port' || binding.kind === 'construct') && binding.node === node.id)
+      .map(({ item, side, binding }) => ({ item, side, port: (binding as { port: string }).port, whole: binding.kind === 'construct' }))
+    return constructsAround(schema, port).flatMap<MenuItem>((construct) => {
+      const whole = shown.find((other) => other.whole && other.port === construct.path)
+      if (whole !== undefined) {
+        return [{
+          id: `core.boundary.hideWhole.${construct.path}`,
+          label: `Remove ${construct.label} from subgraph node`,
+          action: {
+            kind: 'command' as const,
+            invocation: {
+              command: 'boundary.unbind',
+              params: { graphId: ctx.graphId, side: whole.side, itemId: whole.item, node: node.id, port: construct.path },
+            },
+          },
+        }]
+      }
+      const overlapping = shown.some((other) => other.port.startsWith(`${construct.path}.`) ||
+        (other.whole && construct.path.startsWith(`${other.port}.`)))
+      return [{
+        id: `core.boundary.showWhole.${construct.path}`,
+        label: `Show ${construct.label} on subgraph node`,
+        ...(overlapping ? { disabled: true, keepWhenDisabled: true,
+          disabledReason: `Part of "${construct.label}" is already shown on the subgraph node. Remove that first.` } : {}),
+        action: {
+          kind: 'command' as const,
+          invocation: {
+            command: 'boundary.showOnSubgraphNode',
+            params: { graphId: ctx.graphId, node: node.id, port: construct.path },
+          },
+        },
+      }]
+    })
+  },
+}
+
 export function coreMenuContributions(): readonly MenuContribution[] {
   return [
+    {
+      id: 'core.button.subgraphNode', targets: ['button'], group: '85-expose',
+      resolve(ctx) {
+        if (ctx.target.kind !== 'button' || ctx.graphId === ctx.doc.root) return []
+        const target = ctx.target
+        const node = ctx.doc.graphs[ctx.graphId]?.nodes[target.nodeId]
+        const schema = node === undefined ? undefined : ctx.resolve?.(node.type)
+        const button = schema === undefined || node === undefined ? undefined : elaborateInterface(schema, node).items
+          .find((row) => row.kind === 'button' && row.id === target.buttonId)
+        if (button?.kind !== 'button' || buttonWriteFields(button.spec) === undefined) return []
+        return [{ id: 'core.button.subgraphNode.show', label: 'Show on subgraph node',
+          action: { kind: 'host', action: 'showButtonOnSubgraph', params: { graphId: ctx.graphId, node: node!.id, button: target.buttonId } } }]
+      },
+    },
+    showConstructOnSubgraphNode,
     nodeMode,
     nodePreviews,
-    nodeMirrorPreviews,
     nodeColor,
     nodeMinimize,
     nodeOpenSubgraph,
@@ -1222,13 +1162,6 @@ export function coreMenuContributions(): readonly MenuContribution[] {
     linkDelete,
     linkAddReroute,
     rerouteDissolve,
-    valueSourceDelete,
-    selectorPolicy,
-    selectorAddCandidate,
-    selectorRemoveCandidate,
-    selectorRename,
-    selectorDelete,
-    canvasAddSelector,
     pinPromoteToNet,
     pinConnectToNet,
     linkNetManage,
@@ -1237,7 +1170,6 @@ export function coreMenuContributions(): readonly MenuContribution[] {
     netStubDisconnect,
     netDelete,
     canvasAddNode,
-    canvasAddValueSource,
     canvasAddGroup,
     canvasPaste,
     nodeGroupSelection,
@@ -1245,7 +1177,9 @@ export function coreMenuContributions(): readonly MenuContribution[] {
     groupColor,
     groupDelete,
     sectionToggle,
+    lineToggle,
     widgetExpose,
+    widgetSubgraphNode,
     nodePreviewExpose,
     canvasCreateSubgraph,
   ]

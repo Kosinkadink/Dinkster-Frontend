@@ -8,26 +8,78 @@
  */
 
 import {
+  formatByteSize,
   formatDate,
+  formatNumber,
   localCollectionSource,
+  t,
   type CollectionEntry,
   type CollectionSource,
-} from '@dinkster/core'
-import { HISTORY_STATES, type ExecutionState, type HistoryRunRecord, type LibraryRecord, type TemplateDescriptor } from '@dinkster/client'
-import { LIBRARY_SCOPE, WORKFLOW_LABEL, type AppState, type Backend } from './app-state.js'
-import { runAttributionLabel, type RunAttribution } from './run-attribution.js'
-import { RemoteTemplateCatalog, type RemoteTemplateDescriptor } from './template-catalog.js'
+} from "@dinkster/core";
+import {
+  HISTORY_STATES,
+  type ExecutionState,
+  type HistoryPage,
+  type HistoryRunRecord,
+  type LibraryRecord,
+  type TemplateDescriptor,
+} from "@dinkster/client";
+import {
+  BLUEPRINT_LABEL,
+  LIBRARY_SCOPE,
+  WORKFLOW_LABEL,
+  type AppState,
+  type Backend,
+} from "./app-state.js";
+import { activeProjectId } from "./projects.js";
+import {
+  RemoteTemplateCatalog,
+  type RemoteTemplateDescriptor,
+} from "./template-catalog.js";
+import { packDisplayName } from "./pack-display.js";
 
 const COLLECTION_DATE_OPTIONS: Intl.DateTimeFormatOptions = {
-  year: 'numeric',
-  month: 'numeric',
-  day: 'numeric',
-  hour: 'numeric',
-  minute: '2-digit',
-  second: '2-digit',
+  year: "numeric",
+  month: "numeric",
+  day: "numeric",
+};
+
+function backendCollectionSource(
+  source: CollectionSource,
+  backend: () => Pick<Backend, "connection"> | undefined,
+  scope: () => unknown = activeProjectId,
+): CollectionSource {
+  return {
+    ...source,
+    readIdentity: () => {
+      const connection = backend()?.connection;
+      return {
+        owner: connection ?? source,
+        key: JSON.stringify([connection?.principalGeneration.get(), scope()]),
+      };
+    },
+    get readRevision() {
+      return backend()?.connection.principalGeneration;
+    },
+  };
 }
 
-export const formatCollectionDate = (value: number): string => formatDate(value, COLLECTION_DATE_OPTIONS)
+export const formatCollectionDate = (value: number): string =>
+  formatDate(value, {
+    ...COLLECTION_DATE_OPTIONS,
+    hour: "numeric",
+    minute: "2-digit",
+  });
+
+export const formatCollectionRowDate = (value: number): string => {
+  const date = new Date(value);
+  const today = new Date();
+  return date.toDateString() === today.toDateString()
+    ? t("collection.date.today", {
+        time: formatDate(value, { hour: "numeric", minute: "2-digit" }),
+      })
+    : formatDate(value, COLLECTION_DATE_OPTIONS);
+};
 
 /**
  * Bind a remote page cursor to the backend that minted it. A keyset cursor
@@ -39,15 +91,22 @@ export const formatCollectionDate = (value: number): string => formatDate(value,
  * tick re-pages from the new backend) - instead of serving a foreign or
  * mixed-backend page.
  */
-const encodeOwnedCursor = (owner: string, cursor: string | undefined): string | undefined =>
-  cursor !== undefined ? JSON.stringify([owner, cursor]) : undefined
+const encodeOwnedCursor = (
+  owner: string,
+  cursor: string | undefined,
+): string | undefined =>
+  cursor !== undefined ? JSON.stringify([owner, cursor]) : undefined;
 
-const decodeOwnedCursor = (owner: string, cursor: string | undefined): string | undefined => {
-  if (cursor === undefined) return undefined
-  const [minted, raw] = JSON.parse(cursor) as [string, string]
-  if (minted !== owner) throw new Error('collection continuation belongs to another backend')
-  return raw
-}
+const decodeOwnedCursor = (
+  owner: string,
+  cursor: string | undefined,
+): string | undefined => {
+  if (cursor === undefined) return undefined;
+  const [minted, raw] = JSON.parse(cursor) as [string, string];
+  if (minted !== owner)
+    throw new Error("collection continuation belongs to another machine");
+  return raw;
+};
 
 /**
  * Derived-initials fallback for entries without a thumbnail: first letters
@@ -56,20 +115,18 @@ const decodeOwnedCursor = (owner: string, cursor: string | undefined): string | 
  * frontend-owned (the backend never synthesizes presentation).
  */
 export function initialsOf(title: string): string {
-  const parts = title.split(/[\s._-]+/).filter((w) => w.length > 0)
-  if (parts.length === 0) return '?'
-  if (parts.length === 1) return parts[0]!.slice(0, 2).toUpperCase()
-  return (parts[0]![0]! + parts[1]![0]!).toUpperCase()
+  const parts = title.split(/[\s._-]+/).filter((w) => w.length > 0);
+  if (parts.length === 0) return "?";
+  if (parts.length === 1) return parts[0]!.slice(0, 2).toUpperCase();
+  return (parts[0]![0]! + parts[1]![0]!).toUpperCase();
 }
 
 /**
  * Persisted list/grid mode for a collection surface. Each surface passes
  * its own storage key so preference scope is a host decision (the asset
  * picker deliberately shares one global key across all its embeddings).
- * The legacy asset-browser value 'tile' reads as 'grid' so a stored
- * preference survives the surface unification.
  */
-export type CollectionViewMode = 'grid' | 'list'
+export type CollectionViewMode = "grid" | "list";
 
 /**
  * Accessing the localStorage GLOBAL can itself throw (storage-blocked or
@@ -79,48 +136,38 @@ export type CollectionViewMode = 'grid' | 'list'
  */
 export function safeLocalStorage(): Storage | undefined {
   try {
-    return typeof localStorage === 'undefined' ? undefined : localStorage
+    return typeof localStorage === "undefined" ? undefined : localStorage;
   } catch {
-    return undefined
+    return undefined;
   }
 }
 
 export function readCollectionViewMode(
-  storage: Pick<Storage, 'getItem'> | undefined,
+  storage: Pick<Storage, "getItem"> | undefined,
   key: string,
   fallback: CollectionViewMode,
 ): CollectionViewMode {
   try {
-    const value = storage?.getItem(key)
-    if (value === 'grid' || value === 'list') return value
-    return value === 'tile' ? 'grid' : fallback
+    const value = storage?.getItem(key);
+    return value === "grid" || value === "list" ? value : fallback;
   } catch {
-    return fallback
+    return fallback;
   }
 }
 
 export function writeCollectionViewMode(
-  storage: Pick<Storage, 'setItem'> | undefined,
+  storage: Pick<Storage, "setItem"> | undefined,
   key: string,
   mode: CollectionViewMode,
 ): void {
   try {
-    storage?.setItem(key, mode)
+    storage?.setItem(key, mode);
   } catch {
     /* storage is optional */
   }
 }
 
-export function formatByteSize(bytes: number): string {
-  const units = ['B', 'KiB', 'MiB', 'GiB']
-  let value = bytes
-  let unit = 0
-  while (value >= 1024 && unit < units.length - 1) {
-    value /= 1024
-    unit += 1
-  }
-  return `${value >= 10 || Number.isInteger(value) ? value.toFixed(0) : value.toFixed(1)} ${units[unit]}`
-}
+export { formatByteSize } from "@dinkster/core";
 
 /**
  * Installed packs of the ACTIVE tab's backend: the packs table joined with
@@ -128,212 +175,421 @@ export function formatByteSize(bytes: number): string {
  * ETag-cached icon endpoint (descriptor presence is the only fetch signal).
  */
 export function packsSource(app: AppState): CollectionSource {
-  return localCollectionSource({
-    id: 'packs',
-    label: 'Packs',
-    corpus: (): CollectionEntry[] => {
-      const tab = app.tabs.get().find((t) => t.id === app.activeTabId.get())
-      const backend = tab ? app.backendForTab(tab) : app.backends.get()[0]
-      const reg = backend?.registry.get()
-      if (!reg?.packs) return []
-      const nodeCounts = new Map<string, number>()
-      for (const s of reg.schemas.values()) {
-        if (s.pack !== undefined) nodeCounts.set(s.pack, (nodeCounts.get(s.pack) ?? 0) + 1)
-      }
-      const entries: CollectionEntry[] = []
-      for (const [packId, info] of reg.packs) {
-        const count = nodeCounts.get(packId) ?? 0
-        const sourceKind = info.source?.split(':', 1)[0]
-        const assetCount = info.assets?.length ?? 0
-        entries.push({
-          id: packId,
-          title: info.displayName,
-          subtitle: packId,
-          badges: [
-            ...(info.abbr !== undefined ? [info.abbr] : []),
-            ...(info.version !== undefined ? [`v${info.version}`] : []),
-            ...(sourceKind !== undefined ? [sourceKind] : []),
-            `${count} node${count === 1 ? '' : 's'}`,
-            ...(assetCount > 0 ? [`${assetCount} asset${assetCount === 1 ? '' : 's'}`] : []),
-          ],
-          ...(info.icon !== undefined && backend !== undefined
-            ? { thumbRender: async (signal?: AbortSignal) => {
-                if (signal === undefined) throw new Error('Pack preview request unavailable')
-                const blob = await backend.connection.fetchPackIcon(packId, signal)
-                signal.throwIfAborted()
-                const url = URL.createObjectURL(blob)
-                signal.addEventListener('abort', () => URL.revokeObjectURL(url), { once: true })
-                return url
-              } }
-            : {}),
-          details: [
-            { label: 'pack id', text: packId },
-            ...(backend !== undefined ? [{ label: 'backend', text: backend.label }] : []),
-            { label: 'nodes', text: String(count) },
-            ...(assetCount > 0 ? [{ label: 'assets', text: String(assetCount) }] : []),
-            ...(info.assets ?? []).map((asset) => ({
-              label: `asset: ${asset.name}`,
-              text: [asset.kind, asset.size !== undefined ? formatByteSize(asset.size) : undefined].filter(Boolean).join(' - ') || asset.digest,
-            })),
-            ...(info.version !== undefined ? [{ label: 'version', text: info.version }] : []),
-            ...(info.source !== undefined ? [{ label: 'source', text: info.source }] : []),
-            ...(info.publisher !== undefined ? [{ label: 'publisher', text: info.publisher }] : []),
-            ...(info.artifactDigest !== undefined ? [{ label: 'digest', text: info.artifactDigest }] : []),
-          ],
-        })
-      }
-      return entries.sort((a, b) => a.title.localeCompare(b.title))
-    },
-  })
+  const backend = () => {
+    const tab = app.tabs.get().find((t) => t.id === app.activeTabId.get());
+    return tab ? app.backendForTab(tab) : app.backends.get()[0];
+  };
+  return backendCollectionSource(
+    localCollectionSource({
+      id: "packs",
+      label: t("collection.packs"),
+      fieldsOf: (entry) => [
+        { text: entry.title, weight: 3 },
+        { text: entry.id, weight: 1 },
+      ],
+      corpus: (): CollectionEntry[] => {
+        const current = backend();
+        const reg = current?.registry.get();
+        if (!reg?.packs) return [];
+        const nodeCounts = new Map<string, number>();
+        for (const s of reg.schemas.values()) {
+          const pack = s.pack ?? "core";
+          nodeCounts.set(pack, (nodeCounts.get(pack) ?? 0) + 1);
+        }
+        const entries: CollectionEntry[] = [];
+        for (const [packId, info] of reg.packs) {
+          const count = nodeCounts.get(packId) ?? 0;
+          if (count === 0) continue;
+          const assetCount = info.assets?.length ?? 0;
+          entries.push({
+            id: packId,
+            title: packDisplayName(packId, info.displayName),
+            diagnostics: JSON.stringify(
+              { ...info, packId, backend: current?.label },
+              null,
+              2,
+            ),
+            ...(info.icon !== undefined && current !== undefined
+              ? {
+                  thumbRender: async (signal?: AbortSignal) => {
+                    if (signal === undefined)
+                      throw new Error("Pack preview request unavailable");
+                    const blob = await current.connection.fetchPackIcon(
+                      packId,
+                      signal,
+                    );
+                    signal.throwIfAborted();
+                    const url = URL.createObjectURL(blob);
+                    signal.addEventListener(
+                      "abort",
+                      () => URL.revokeObjectURL(url),
+                      { once: true },
+                    );
+                    return url;
+                  },
+                }
+              : {}),
+            details: [
+              { label: t("collection.fact.nodes"), text: String(count) },
+              ...(assetCount > 0
+                ? [{ label: t("collection.fact.assets"), text: String(assetCount) }]
+                : []),
+              ...(info.assets ?? []).map((asset) => ({
+                label: t("collection.fact.asset", { name: asset.name }),
+                text: [
+                  asset.kind,
+                  asset.size !== undefined
+                    ? formatByteSize(asset.size)
+                    : undefined,
+                ]
+                  .filter(Boolean)
+                  .join(" - "),
+              })),
+              ...(info.version !== undefined
+                ? [{ label: t("collection.fact.version"), text: info.version }]
+                : []),
+              ...(info.publisher !== undefined
+                ? [{ label: t("collection.fact.publisher"), text: info.publisher }]
+                : []),
+            ],
+          });
+        }
+        return entries.sort((a, b) => a.title.localeCompare(b.title));
+      },
+    }),
+    backend,
+  );
 }
 
 /** Resolve template pack-local asset ids for display, preserving dangling ids defensively. */
-export function templateAssetLines(descriptor: TemplateDescriptor, backend: Backend | undefined): string[] {
-  const assets = backend?.registry.get()?.packs?.get(descriptor.pack)?.assets ?? []
-  const byId = new Map(assets.map((asset) => [asset.id, asset]))
+export function templateAssetLines(
+  descriptor: TemplateDescriptor,
+  backend: Pick<TemplateCollectionBackend, "registry"> | undefined,
+): string[] {
+  const assets =
+    backend?.registry.get()?.packs?.get(descriptor.pack)?.assets ?? [];
+  const byId = new Map(assets.map((asset) => [asset.id, asset]));
   return (descriptor.assets ?? []).map((id) => {
-    const asset = byId.get(id)
-    if (!asset) return id
-    return [asset.name, asset.kind, asset.size !== undefined ? formatByteSize(asset.size) : undefined].filter(Boolean).join(' - ')
-  })
+    const asset = byId.get(id);
+    if (!asset) return id;
+    return [
+      asset.name,
+      asset.kind,
+      asset.size !== undefined ? formatByteSize(asset.size) : undefined,
+    ]
+      .filter(Boolean)
+      .join(" - ");
+  });
 }
 
-export type TemplateCollectionRef =
-  | { readonly kind: 'local'; readonly pack: string; readonly id: string }
-  | { readonly kind: 'remote'; readonly template: RemoteTemplateDescriptor }
+export type TemplateCollectionRef = (
+  | {
+      readonly kind: "local";
+      readonly pack: string;
+      readonly id: string;
+      readonly template: TemplateDescriptor;
+    }
+  | { readonly kind: "remote"; readonly template: RemoteTemplateDescriptor }
+) & {
+  readonly packDisplayName?: string;
+  readonly models: readonly {
+    readonly name: string;
+    readonly here: boolean;
+    readonly size?: number;
+  }[];
+};
+
+/** A template's model family group: its declared family, else "No models" or "Other" by whether it needs models. */
+export const templateFamily = (
+  ref: TemplateCollectionRef,
+  message: (key: string) => string,
+): string =>
+  ref.template.family ??
+  message(
+    ref.models.length === 0
+      ? "templatesPage.noModels"
+      : "templateGallery.family.other",
+  );
+
+/** Family groups in display order: alphabetical, with "No models" last. */
+export const sortTemplateFamilies = (
+  families: Iterable<string>,
+  message: (key: string) => string,
+): string[] => {
+  const none = message("templatesPage.noModels");
+  return [...new Set(families)].sort((a, b) =>
+    a === none ? 1 : b === none ? -1 : a.localeCompare(b),
+  );
+};
+
+export type TemplateCollectionBackend = Pick<
+  Extract<Backend, { protocol: "dinkster" }>,
+  "id" | "label" | "connection"
+> & {
+  readonly registry: Pick<Backend["registry"], "get">;
+};
 
 const allLocalTemplates = async (
-  backend: Extract<Backend, { protocol: 'dinkster' }>,
+  backend: TemplateCollectionBackend,
 ): Promise<readonly TemplateDescriptor[]> => {
-  const templates: TemplateDescriptor[] = []
-  let cursor: string | undefined
+  const templates: TemplateDescriptor[] = [];
+  let cursor: string | undefined;
   do {
-    const page = await backend.connection.listTemplates({ limit: 200, ...(cursor === undefined ? {} : { cursor }) })
-    templates.push(...page.templates)
-    cursor = page.cursor
-  } while (cursor !== undefined)
-  return templates
+    const page = await backend.connection.api.catalog.templates({
+      limit: 200,
+      ...(cursor === undefined ? {} : { cursor }),
+    });
+    templates.push(...page.templates);
+    cursor = page.cursor;
+  } while (cursor !== undefined);
+  return templates;
+};
+
+const templateModels = (
+  template: TemplateDescriptor,
+  backend: TemplateCollectionBackend,
+): readonly string[] => [
+  ...new Set([
+    ...(template.models ?? []),
+    ...(template.assets ?? []).map(
+      (id) =>
+        backend.registry
+          .get()
+          ?.packs?.get(template.pack)
+          ?.assets?.find((asset) => asset.id === id)?.name ?? id,
+    ),
+  ]),
+];
+
+export const normalizeTemplateSearch = (value: string): string =>
+  value.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+
+export function templatesSource(
+  app: AppState,
+  resolveBackend = () => app.libraryBackend(),
+): CollectionSource {
+  return templateCollectionSource(resolveBackend, () =>
+    app.settings
+      .list()
+      .some((setting) => setting.id === "templates.registryUrl")
+      ? app.settings.get<string>("templates.registryUrl")
+      : "",
+  );
 }
 
-const templateModels = (template: TemplateDescriptor, backend: Backend): readonly string[] => [
-  ...(template.models ?? []),
-  ...templateAssetLines(template, backend).map((line) => line.split(' - ', 1)[0]!),
-]
-
-const normalizeTemplateSearch = (value: string): string => value
-  .toLowerCase()
-  .replace(/[^a-z0-9]+/g, '')
-
-export function templatesSource(app: AppState): CollectionSource {
-  return {
-    id: 'templates',
-    label: 'Templates',
-    filters: [{
-      id: 'pack',
-      label: 'Packs',
-      options: () => [...(app.libraryBackend()?.registry.get()?.packs ?? new Map())]
-        .map(([value, info]) => ({ value, label: info.displayName }))
-        .sort((a, b) => a.label.localeCompare(b.label)),
-    }],
-    page: async (req) => {
-      const backend = app.libraryBackend()
-      if (!backend) return { items: [], total: 0 }
-      const rawOffset = decodeOwnedCursor(backend.id, req.cursor)
-      const offset = rawOffset === undefined ? 0 : Number(rawOffset)
-      if (!Number.isSafeInteger(offset) || offset < 0) throw new Error('invalid template continuation')
-      const pack = req.filters?.['pack']
-      const registryUrl = app.settings.list().some((setting) => setting.id === 'templates.registryUrl')
-        ? app.settings.get<string>('templates.registryUrl') : ''
-      const catalog = new RemoteTemplateCatalog(registryUrl)
-      const [local, remote] = await Promise.all([allLocalTemplates(backend), catalog.list()])
-      const query = normalizeTemplateSearch(req.query.trim())
-      const templates = [
-        ...local.map((template) => ({ template, ref: { kind: 'local', pack: template.pack, id: template.id } as TemplateCollectionRef })),
-        ...remote.map((template) => ({ template, ref: { kind: 'remote', template } as TemplateCollectionRef })),
-      ].filter(({ template }) =>
-        (pack === undefined || pack === '' || template.pack === pack) &&
-        (query === '' || [template.id, template.name, template.description ?? '', template.family ?? '', ...(template.tags ?? [])]
-          .some((value) => normalizeTemplateSearch(value).includes(query))))
-      const modelNames = [...new Set(templates.flatMap(({ template }) => templateModels(template, backend)))]
-      const matches = modelNames.length > 0 ? await backend.connection.guessAssets(modelNames) : []
-      const held = new Map(matches.map((match) => [match.query, match.candidates.some((candidate) => candidate.held)]))
-      const nextOffset = offset + req.limit
-      const nextCursor = encodeOwnedCursor(
-        backend.id,
-        nextOffset < templates.length ? String(nextOffset) : undefined,
-      )
-      return {
-        owner: backend.id,
-        total: templates.length,
-        ...(nextCursor !== undefined ? { cursor: nextCursor } : {}),
-        items: templates.slice(offset, nextOffset).map(({ template, ref }) => {
-          const models = templateModels(template, backend)
-          const missing = models.filter((model) => !held.get(model))
-          const remoteTemplate = ref.kind === 'remote' ? ref.template : undefined
-          const thumbUrl = remoteTemplate === undefined ? undefined : catalog.thumbnailUrl(remoteTemplate)
-          return {
-            id: ref.kind === 'remote'
-              ? `remote/${template.pack}/${remoteTemplate!.version}/${template.id}`
-              : `${template.pack}/${template.id}`,
-            owner: backend.id,
-            title: template.name,
-            ...(template.description !== undefined ? { subtitle: template.description } : {}),
-            badges: [
-              template.family ?? template.pack,
-              ref.kind === 'remote' ? 'remote' : 'built-in',
-              ...(missing.length > 0 ? [`${missing.length} model${missing.length === 1 ? '' : 's'} missing`] : []),
-            ],
-            ...(thumbUrl === undefined ? {} : { thumbUrl }),
-            ...(remoteTemplate === undefined && template.thumbnail !== undefined ? {
-              thumbRender: async (signal?: AbortSignal) => {
-                if (signal === undefined) throw new Error('Template preview request unavailable')
-                const blob = await backend.connection.fetchTemplateThumbnail(template.pack, template.id, signal)
-                signal.throwIfAborted()
-                const url = URL.createObjectURL(blob)
-                signal.addEventListener('abort', () => URL.revokeObjectURL(url), { once: true })
-                return url
-              },
-            } : {}),
-            details: [
-              { label: 'template id', text: template.id },
-              { label: 'pack', text: template.pack },
-              ...(template.family !== undefined ? [{ label: 'family', text: template.family }] : []),
-              ...(remoteTemplate !== undefined ? [{ label: 'version', text: remoteTemplate.version }] : []),
-              { label: 'backend', text: backend.label },
-              { label: 'digest', text: template.digest },
-              ...(template.tags?.length ? [{ label: 'tags', text: template.tags.join(', ') }] : []),
-              ...templateAssetLines(template, backend).map((text) => ({ label: 'requires', text })),
-              ...models.map((model) => ({ label: held.get(model) ? 'model ready' : 'model missing', text: model })),
-            ],
-            actions: [{ id: 'open', label: 'Open template' }],
-            ref,
-          }
-        }),
-      }
+/** The same collection can be read from Projects without constructing an editor. */
+export function templateCollectionSource(
+  resolveBackend: () => TemplateCollectionBackend | undefined,
+  registryUrl: () => string,
+): CollectionSource {
+  return backendCollectionSource(
+    {
+      id: "templates",
+      label: t("collection.templates"),
+      filters: [
+        {
+          id: "pack",
+          label: t("collection.packs"),
+          options: () =>
+            [...(resolveBackend()?.registry.get()?.packs ?? new Map())]
+              .map(([value, info]) => ({ value, label: info.displayName }))
+              .sort((a, b) => a.label.localeCompare(b.label)),
+        },
+      ],
+      page: async (req) => {
+        const backend = resolveBackend();
+        if (!backend) return { items: [], total: 0 };
+        const rawOffset = decodeOwnedCursor(backend.id, req.cursor);
+        const offset = rawOffset === undefined ? 0 : Number(rawOffset);
+        if (!Number.isSafeInteger(offset) || offset < 0)
+          throw new Error("invalid template continuation");
+        const pack = req.filters?.["pack"];
+        const catalog = new RemoteTemplateCatalog(registryUrl());
+        const [local, remote, packNames] = await Promise.all([
+          allLocalTemplates(backend),
+          catalog.list(),
+          catalog.listPackNames(),
+        ]);
+        const query = normalizeTemplateSearch(req.query.trim());
+        const templates = [
+          ...local.map((template) => ({
+            template,
+            ref: {
+              kind: "local" as const,
+              pack: template.pack,
+              id: template.id,
+              template,
+            },
+          })),
+          ...remote.map((template) => ({
+            template,
+            ref: { kind: "remote" as const, template },
+          })),
+        ].filter(
+          ({ template }) =>
+            (pack === undefined || pack === "" || template.pack === pack) &&
+            (query === "" ||
+              [
+                template.id,
+                template.name,
+                template.description ?? "",
+                template.family ?? "",
+                ...(template.tags ?? []),
+              ].some((value) =>
+                normalizeTemplateSearch(value).includes(query),
+              )),
+        );
+        const modelNames = [
+          ...new Set(
+            templates.flatMap(({ template }) =>
+              templateModels(template, backend),
+            ),
+          ),
+        ];
+        const matches =
+          modelNames.length > 0
+            ? await backend.connection.guessAssets(modelNames)
+            : [];
+        const held = new Map(
+          matches.map((match) => [
+            match.query,
+            match.candidates.some((candidate) => candidate.held),
+          ]),
+        );
+        const nextOffset = offset + req.limit;
+        const nextCursor = encodeOwnedCursor(
+          backend.id,
+          nextOffset < templates.length ? String(nextOffset) : undefined,
+        );
+        return {
+          owner: backend.id,
+          total: templates.length,
+          ...(nextCursor !== undefined ? { cursor: nextCursor } : {}),
+          items: templates
+            .slice(offset, nextOffset)
+            .map(({ template, ref }) => {
+              const models = templateModels(template, backend);
+              const packName =
+                packNames.get(template.pack) ??
+                backend.registry.get()?.packs?.get(template.pack)?.displayName;
+              const assets =
+                backend.registry.get()?.packs?.get(template.pack)?.assets ?? [];
+              const declared = assets.filter((asset) =>
+                template.assets?.includes(asset.id),
+              );
+              const remoteTemplate =
+                ref.kind === "remote" ? ref.template : undefined;
+              const thumbUrl =
+                remoteTemplate === undefined
+                  ? undefined
+                  : catalog.thumbnailUrl(remoteTemplate);
+              return {
+                id:
+                  ref.kind === "remote"
+                    ? `remote/${template.pack}/${remoteTemplate!.version}/${template.id}`
+                    : `${template.pack}/${template.id}`,
+                owner: backend.id,
+                title: template.name,
+                ...(template.description === undefined
+                  ? {}
+                  : { description: template.description }),
+                ...(packName === undefined
+                  ? {}
+                  : { subtitle: t("collection.fromPack", { pack: packName }) }),
+                badges: template.tags ?? [],
+                diagnostics: JSON.stringify(
+                  { ...template, backend: backend.label },
+                  null,
+                  2,
+                ),
+                ...(thumbUrl === undefined ? {} : { thumbUrl }),
+                ...(remoteTemplate === undefined &&
+                template.thumbnail !== undefined
+                  ? {
+                      thumbRender: async (signal?: AbortSignal) => {
+                        if (signal === undefined)
+                          throw new Error(
+                            "Template preview request unavailable",
+                          );
+                        const blob =
+                          await backend.connection.fetchTemplateThumbnail(
+                            template.pack,
+                            template.id,
+                            signal,
+                          );
+                        signal.throwIfAborted();
+                        const url = URL.createObjectURL(blob);
+                        signal.addEventListener(
+                          "abort",
+                          () => URL.revokeObjectURL(url),
+                          { once: true },
+                        );
+                        return url;
+                      },
+                    }
+                  : {}),
+                details: [
+                  ...(template.family !== undefined
+                    ? [{ label: t("collection.fact.family"), text: template.family }]
+                    : []),
+                  ...(remoteTemplate !== undefined
+                    ? [{ label: t("collection.fact.version"), text: remoteTemplate.version }]
+                    : []),
+                  ...templateAssetLines(template, backend).map((text) => ({
+                    label: t("collection.fact.requires"),
+                    text,
+                  })),
+                  ...models.map((model) => ({
+                    label: t(held.get(model) ? "collection.fact.modelReady" : "collection.fact.modelMissing"),
+                    text: model,
+                  })),
+                ],
+                actions: [{ id: "open", label: t("collection.openTemplate") }],
+                ref: {
+                  ...ref,
+                  ...(packName === undefined
+                    ? {}
+                    : { packDisplayName: packName }),
+                  models: models.map((name) => {
+                    const size = declared.find(
+                      (asset) => asset.name === name,
+                    )?.size;
+                    return {
+                      name,
+                      here: held.get(name) === true,
+                      ...(size === undefined ? {} : { size }),
+                    };
+                  }),
+                } satisfies TemplateCollectionRef,
+              };
+            }),
+        };
+      },
     },
-  }
+    resolveBackend,
+    () => [activeProjectId(), registryUrl()],
+  );
 }
 
 /** Text-first display of one saved-workflow record. */
-const workflowEntry = (r: LibraryRecord, backend: Backend): CollectionEntry => ({
+const workflowEntry = (
+  r: LibraryRecord,
+  backend: Backend,
+): CollectionEntry => ({
   id: r.id,
   owner: backend.id,
   title: r.name,
-  subtitle: `Modified ${formatCollectionDate(r.modified * 1000)}`,
-  badges: [...r.labels.filter((l) => l !== WORKFLOW_LABEL), `rev ${r.revision}`],
+  kind: t("collection.workflowKind"),
+  subtitle: t("collection.modified", { date: formatCollectionRowDate(r.modified * 1000) }),
+  badges: r.labels.filter((l) => l !== WORKFLOW_LABEL),
+  diagnostics: JSON.stringify({ ...r, backend: backend.label }, null, 2),
   details: [
-    { label: 'workflow id', text: r.id },
-    { label: 'backend', text: backend.label },
-    { label: 'digest', text: r.digest },
-    { label: 'media type', text: r.mediaType },
-    { label: 'modified', text: formatCollectionDate(r.modified * 1000) },
-    { label: 'revision', text: String(r.revision) },
-    ...(r.folder !== undefined ? [{ label: 'folder', text: r.folder }] : []),
+    ...(r.folder !== undefined ? [{ label: t("collection.fact.folder"), text: r.folder }] : []),
   ],
   // 'copy-link' puts a shareable dinkster:// link on the clipboard; the
   // desktop shell opens such links into the right project and workflow.
-  actions: [{ id: 'copy-link', label: 'Copy link' }],
-})
+  actions: [{ id: "copy-link", label: t("collection.copyLink") }],
+});
 
 /**
  * Saved workflows from the active backend's scoped library - the first
@@ -342,152 +598,160 @@ const workflowEntry = (r: LibraryRecord, backend: Backend): CollectionEntry => (
  * loaded page. A V1 backend has no library surface; the source renders
  * its text-first empty state.
  */
-export function workflowsSource(app: AppState): CollectionSource {
-  return {
-    id: 'workflows',
-    label: 'Workflows',
-    page: async (req) => {
-      const backend = app.libraryBackend()
-      if (!backend) return { items: [], total: 0 }
-      const cursor = decodeOwnedCursor(backend.id, req.cursor)
-      const page = await backend.connection.listLibrary({
-        scope: LIBRARY_SCOPE,
-        query: req.query,
-        label: WORKFLOW_LABEL,
-        limit: req.limit,
-        ...(cursor !== undefined ? { cursor } : {}),
-      })
-      const nextCursor = encodeOwnedCursor(backend.id, page.cursor)
-      return {
-        owner: backend.id,
-        items: page.records.map((r) => workflowEntry(r, backend)),
-        ...(nextCursor !== undefined ? { cursor: nextCursor } : {}),
-      }
+export function workflowsSource(
+  app: AppState,
+  backendForPage = () => app.libraryBackend(),
+  project?: string,
+): CollectionSource {
+  return backendCollectionSource(
+    {
+      id: "workflows",
+      label: t("collection.workflows"),
+      page: async (req) => {
+        const backend = backendForPage();
+        if (!backend) return { items: [], total: 0 };
+        const cursor = decodeOwnedCursor(backend.id, req.cursor);
+        const page = await backend.connection.listLibrary({
+          scope: LIBRARY_SCOPE,
+          query: req.query,
+          label: WORKFLOW_LABEL,
+          limit: req.limit,
+          project: project ?? activeProjectId(),
+          ...(cursor !== undefined ? { cursor } : {}),
+        });
+        const nextCursor = encodeOwnedCursor(backend.id, page.cursor);
+        return {
+          owner: backend.id,
+          items: page.records.map((r) => workflowEntry(r, backend)),
+          ...(nextCursor !== undefined ? { cursor: nextCursor } : {}),
+        };
+      },
     },
-  }
+    backendForPage,
+    () => project ?? activeProjectId(),
+  );
 }
 
-const timeText = (epoch: number): string => formatCollectionDate(epoch * 1000)
-const localTimeText = (epoch: number): string => formatCollectionDate(epoch)
-const titleCase = (value: string): string => value[0]!.toUpperCase() + value.slice(1)
+/** One saved blueprint of this project; pack blueprints are not listed here. */
+const blueprintEntry = (
+  r: LibraryRecord,
+  backend: Backend,
+): CollectionEntry => ({
+  id: r.id,
+  owner: backend.id,
+  title: r.name,
+  subtitle: t("collection.modified", { date: formatCollectionRowDate(r.modified * 1000) }),
+  actions: [
+    { id: "rename", label: t("collection.rename"), icon: "pencil" },
+    { id: "remove", label: t("collection.remove"), icon: "trash-2" },
+  ],
+});
 
-const armReceiptBadges = (r: HistoryRunRecord): string[] => {
-  const counts = new Map<string, number>()
-  for (const receipt of r.nodeReceipts ?? []) {
-    if (receipt.executionArm === undefined) continue
-    counts.set(receipt.executionArm, (counts.get(receipt.executionArm) ?? 0) + 1)
-  }
-  return [...counts].map(([arm, count]) => `${count} ${arm === 'native' ? 'Native' : 'ComfyUI'}`)
+/** The open project's saved blueprints, newest first, paged by the engine like Workflows. */
+export function blueprintsSource(app: AppState): CollectionSource {
+  return backendCollectionSource(
+    {
+      id: "blueprints",
+      label: t("collection.blueprints"),
+      page: async (req) => {
+        const backend = app.libraryBackend();
+        if (!backend) return { items: [], total: 0 };
+        const cursor = decodeOwnedCursor(backend.id, req.cursor);
+        const page = await backend.connection.listLibrary({
+          scope: LIBRARY_SCOPE,
+          query: req.query,
+          label: BLUEPRINT_LABEL,
+          project: activeProjectId(),
+          limit: req.limit,
+          ...(cursor !== undefined ? { cursor } : {}),
+        });
+        const nextCursor = encodeOwnedCursor(backend.id, page.cursor);
+        return {
+          owner: backend.id,
+          items: page.records.map((r) => blueprintEntry(r, backend)),
+          ...(nextCursor !== undefined ? { cursor: nextCursor } : {}),
+        };
+      },
+    },
+    () => app.libraryBackend(),
+  );
 }
 
-const workerReceiptBadges = (r: HistoryRunRecord): string[] => {
-  const counts = new Map<string, number>()
-  for (const receipt of r.nodeReceipts ?? []) {
-    if (receipt.worker === undefined) continue
-    counts.set(receipt.worker, (counts.get(receipt.worker) ?? 0) + 1)
-  }
-  return [...counts].map(([worker, count]) => `${count} on ${worker}`)
-}
-
-const nodeExecutionText = (
-  disposition: string,
-  executionArm?: 'native' | 'comfyui',
-  worker?: string,
-  provider?: string,
-  pack?: string,
-): string => [
-  disposition,
-  ...(executionArm === undefined ? [] : [executionArm === 'native' ? 'Native' : 'ComfyUI']),
-  ...(provider === undefined ? [] : [`provider ${provider}`]),
-  ...(pack === undefined ? [] : [`pack ${pack}`]),
-  ...(worker === undefined ? [] : [worker]),
-].join(' - ')
-
-const attributionBadges = (attribution: RunAttribution): string[] => {
-  const label = runAttributionLabel(attribution)
-  return [
-    ...(label !== undefined ? [label] : []),
-    ...(attribution.kind === 'agent' ? ['agent'] : []),
-  ]
-}
-
-/**
- * The sweep phase of an interrupted record: 'running' means the server
- * died mid-execution, anything else means the job never started.
- */
-const interruptedPhaseText = (r: HistoryRunRecord): string =>
-  r.error?.['phase'] === 'running' ? 'was running' : 'never started'
-
+const timeText = (epoch: number): string => formatCollectionDate(epoch * 1000);
+const localTimeText = (epoch: number): string => formatCollectionDate(epoch);
 /** Text-first display of one durable run record. */
-const runEntry = (r: HistoryRunRecord, owner: string): CollectionEntry => ({
+const runEntry = (
+  r: HistoryRunRecord,
+  backend: Pick<Backend, "id" | "label">,
+): CollectionEntry => ({
   id: r.runId,
   ref: r,
-  owner,
-  title: `${titleCase(r.state)} run`,
-  subtitle: `${timeText(r.finishedAt)} - ${r.jobId}`,
-  badges: [
-    ...attributionBadges({ principalId: r.principalId, kind: r.principalKind }),
-    'Durable record',
-    r.state,
-    ...(r.state === 'interrupted' ? [interruptedPhaseText(r)] : []),
-    `${r.executed} run / ${r.cached} cached`,
-    ...armReceiptBadges(r),
-    ...workerReceiptBadges(r),
-    ...(r.skipped > 0 ? [`${r.skipped} skipped`] : []),
-    ...(r.sourceDocument !== undefined ? ['Source recorded'] : ['Source unavailable']),
-  ],
+  owner: backend.id,
+  title: r.workflowName ?? t(`collection.runTitle.${r.state}`),
+  subtitle: t(`collection.runSubtitle.${r.state}`, { date: formatCollectionRowDate(r.finishedAt * 1000) }),
+  diagnostics: JSON.stringify({ ...r, backend: backend.label }, null, 2),
   details: [
-    { label: 'run id', text: r.runId },
-    { label: 'job id', text: r.jobId },
-    { label: 'client', text: r.clientId },
-    ...(r.state === 'interrupted' ? [{ label: 'interrupted', text: interruptedPhaseText(r) }] : []),
-    { label: 'submitted', text: timeText(r.submittedAt) },
-    ...(r.startedAt !== undefined ? [{ label: 'started', text: timeText(r.startedAt) }] : []),
-    { label: 'finished', text: timeText(r.finishedAt) },
-    ...(r.sourceDocument !== undefined
-      ? [{ label: 'source document', text: r.sourceDocument }]
-      : [{ label: 'source document', text: 'none (unstamped submission)' }]),
-    ...(r.nodeReceipts ?? []).map((receipt) => ({
-      label: `node ${receipt.nodeId}`,
-      text: nodeExecutionText(receipt.disposition, receipt.executionArm, receipt.worker, receipt.provider, receipt.pack),
-    })),
-    ...(r.error?.message !== undefined ? [{ label: 'error', text: r.error.message }] : []),
+    { label: t("collection.fact.state"), text: t(`collection.runState.${r.state}`) },
+    ...(r.startedAt !== undefined
+      ? [{ label: t("collection.fact.started"), text: timeText(r.startedAt) }]
+      : []),
+    ...(r.startedAt === undefined
+      ? []
+      : [
+          {
+            label: t("collection.fact.duration"),
+            text: formatNumber(Math.max(0, r.finishedAt - r.startedAt), {
+              style: "unit",
+              unit: "second",
+              unitDisplay: "narrow",
+            }),
+          },
+        ]),
+    {
+      label: t("collection.fact.nodes"),
+      text: t("runs.chosen.nodesText", { ran: r.executed, cached: r.cached }),
+    },
   ],
   actions: [
     // Resubmission is a fresh submission of the exact producing document
     // through the normal compile/queue pipeline - never a resume. Only
     // stamped records can offer it: without sourceDocument there is
     // nothing to resubmit.
-    ...(r.state === 'interrupted' && r.sourceDocument !== undefined
-      ? [{ id: 'resubmit', label: 'Resubmit' }]
+    ...(r.state === "interrupted" && r.sourceDocument !== undefined
+      ? [{ id: "resubmit", label: t("collection.resubmit") }]
       : []),
-    ...(r.sourceDocument !== undefined ? [{ id: 'open', label: 'Open workflow' }] : []),
-    { id: 'delete', label: 'Delete record' },
+    ...(r.sourceDocument !== undefined
+      ? [{ id: "open", label: t("collection.openWorkflow") }]
+      : []),
+    { id: "delete", label: t("collection.deleteRecord") },
   ],
-})
+});
 
 export interface RunHistoryRow {
   /** Most recent record; the durable API orders records newest-first. */
-  readonly latest: HistoryRunRecord
+  readonly latest: HistoryRunRecord;
   /** Newest-first and consecutive, matching the history chronology. */
-  readonly members: readonly HistoryRunRecord[]
+  readonly members: readonly HistoryRunRecord[];
   /** Stable while newer members join: the oldest member anchors the row. */
-  readonly id: string
+  readonly id: string;
 }
 
 /** The durable record stays attached to grouped rows without loading job outputs. */
-export const historyRunOfEntry = (entry: CollectionEntry): HistoryRunRecord | undefined =>
-  typeof entry.ref === 'object' && entry.ref !== null && 'runId' in entry.ref
-    ? entry.ref as HistoryRunRecord : undefined
+export const historyRunOfEntry = (
+  entry: CollectionEntry,
+): HistoryRunRecord | undefined =>
+  typeof entry.ref === "object" && entry.ref !== null && "runId" in entry.ref
+    ? (entry.ref as HistoryRunRecord)
+    : undefined;
 
 /** Resolve the durable run id carried through a synthetic grouped row. */
 export const runIdOfEntry = (entry: CollectionEntry): string =>
-  historyRunOfEntry(entry)?.runId ?? entry.id
+  historyRunOfEntry(entry)?.runId ?? entry.id;
 
 const noOpIdentity = (record: HistoryRunRecord): string | undefined =>
-  record.state === 'completed' && record.executed === 0 && record.cached > 0
+  record.state === "completed" && record.executed === 0 && record.cached > 0
     ? record.sourceDocument
-    : undefined
+    : undefined;
 
 /**
  * Collapse consecutive successful all-cached runs of the exact same
@@ -502,40 +766,55 @@ const noOpIdentity = (record: HistoryRunRecord): string | undefined =>
  * closes the current group, so chronology and terminal-state boundaries
  * cannot be crossed.
  */
-export function groupNoOpHistoryRuns(records: readonly HistoryRunRecord[]): readonly RunHistoryRow[] {
-  const rows: RunHistoryRow[] = []
+export function groupNoOpHistoryRuns(
+  records: readonly HistoryRunRecord[],
+): readonly RunHistoryRow[] {
+  const rows: RunHistoryRow[] = [];
   for (const record of records) {
-    const identity = noOpIdentity(record)
-    const previous = rows.at(-1)
-    const previousIdentity = previous === undefined ? undefined : noOpIdentity(previous.latest)
-    if (previous !== undefined && identity !== undefined && identity === previousIdentity) {
-      const members = [...previous.members, record]
+    const identity = noOpIdentity(record);
+    const previous = rows.at(-1);
+    const previousIdentity =
+      previous === undefined ? undefined : noOpIdentity(previous.latest);
+    if (
+      previous !== undefined &&
+      identity !== undefined &&
+      identity === previousIdentity
+    ) {
+      const members = [...previous.members, record];
       rows[rows.length - 1] = {
         latest: previous.latest,
         members,
         id: `noop:${identity}:${record.runId}`,
-      }
+      };
     } else {
-      rows.push({ latest: record, members: [record], id: record.runId })
+      rows.push({ latest: record, members: [record], id: record.runId });
     }
   }
-  return rows
+  return rows;
 }
 
-const runRowEntry = (row: RunHistoryRow, owner: string): CollectionEntry => {
-  const latest = runEntry(row.latest, owner)
-  if (row.members.length === 1) return latest
+const runRowEntry = (
+  row: RunHistoryRow,
+  backend: Pick<Backend, "id" | "label">,
+): CollectionEntry => {
+  const latest = runEntry(row.latest, backend);
+  if (row.members.length === 1) return latest;
   return {
     ...latest,
     id: row.id,
-    badges: [...(latest.badges ?? []), 'No-op group', `${row.members.length} runs`],
+    subtitle: t("collection.groupedRunSubtitle", { date: formatCollectionRowDate(row.latest.finishedAt * 1000), count: row.members.length }),
+    diagnostics: JSON.stringify(
+      { ...row.latest, groupedRuns: row.members, backend: backend.label },
+      null,
+      2,
+    ),
     details: [
       ...(latest.details ?? []),
-      { label: 'grouped runs', text: String(row.members.length) },
+      { label: t("collection.fact.groupedRuns"), text: String(row.members.length) },
     ],
-    children: row.members.map((member) => runEntry(member, owner)),
-  }
-}
+    children: row.members.map((member) => runEntry(member, backend)),
+  };
+};
 
 /**
  * Map the search box onto the server's EXACT-match filter vocabulary -
@@ -547,12 +826,12 @@ const runRowEntry = (row: RunHistoryRow, owner: string): CollectionEntry => {
 export const runsFilterOf = (
   query: string,
 ): { state?: string; sourceDocument?: string } | undefined => {
-  const q = query.trim().toLowerCase()
-  if (q === '') return {}
-  if (/^blake3:[0-9a-f]{64}$/.test(q)) return { sourceDocument: q }
-  const states = HISTORY_STATES.filter((s) => s.startsWith(q))
-  return states.length === 1 ? { state: states[0]! } : undefined
-}
+  const q = query.trim().toLowerCase();
+  if (q === "") return {};
+  if (/^blake3:[0-9a-f]{64}$/.test(q)) return { sourceDocument: q };
+  const states = HISTORY_STATES.filter((s) => s.startsWith(q));
+  return states.length === 1 ? { state: states[0]! } : undefined;
+};
 
 /**
  * Durable terminal runs from the active backend's persistent history -
@@ -565,38 +844,49 @@ export const runsFilterOf = (
  * unreachable: selecting an entry would open a tab and close the panel.
  */
 export function runsSource(app: AppState): CollectionSource {
-  return {
-    id: 'runs',
-    label: 'Runs',
-    page: async (req) => {
-      const backend = app.libraryBackend()
-      if (!backend) return { items: [], total: 0 }
-      const cursor = decodeOwnedCursor(backend.id, req.cursor)
-      const filter = runsFilterOf(req.query)
-      if (filter === undefined) return { owner: backend.id, items: [], total: 0 }
-      const page = await backend.connection.listHistory({
-        scope: LIBRARY_SCOPE,
-        ...filter,
-        limit: req.limit,
-        ...(cursor !== undefined ? { cursor } : {}),
-      })
-      const nextCursor = encodeOwnedCursor(backend.id, page.cursor)
-      return {
-        owner: backend.id,
-        items: groupNoOpHistoryRuns(page.records).map((row) => runRowEntry(row, backend.id)),
-        ...(nextCursor !== undefined ? { cursor: nextCursor } : {}),
-      }
+  return backendCollectionSource(
+    {
+      id: "runs",
+      label: t("collection.runs"),
+      page: async (req) => {
+        const backend = app.libraryBackend();
+        if (!backend)
+          return { items: [], total: 0, disabledActions: ["clear"] };
+        const cursor = decodeOwnedCursor(backend.id, req.cursor);
+        const filter = runsFilterOf(req.query);
+        const listing: Promise<HistoryPage> =
+          filter === undefined
+            ? Promise.resolve({ records: [] })
+            : backend.connection.listHistory({
+                scope: LIBRARY_SCOPE,
+                ...filter,
+                limit: req.limit,
+                ...(cursor !== undefined ? { cursor } : {}),
+              });
+        // A query or continuation can hide every row without emptying the backend.
+        const corpus =
+          req.query.trim() === "" && cursor === undefined
+            ? listing
+            : backend.connection.listHistory({
+                scope: LIBRARY_SCOPE,
+                limit: 1,
+              });
+        const [page, unfiltered] = await Promise.all([listing, corpus]);
+        const nextCursor = encodeOwnedCursor(backend.id, page.cursor);
+        return {
+          owner: backend.id,
+          disabledActions: unfiltered.records.length === 0 ? ["clear"] : [],
+          items: groupNoOpHistoryRuns(page.records).map((row) =>
+            runRowEntry(row, backend),
+          ),
+          ...(filter === undefined ? { total: 0 } : {}),
+          ...(nextCursor !== undefined ? { cursor: nextCursor } : {}),
+        };
+      },
     },
-  }
+    () => app.libraryBackend(),
+  );
 }
-
-const historyBadges = (exec: ExecutionState, statusText: string): string[] => [
-  ...(exec.artifact === undefined ? ['External execution'] : ['Local snapshot']),
-  statusText,
-  ...(exec.artifact?.scope.kind === 'partial' ? ['Partial run'] : []),
-  ...(exec.artifact === undefined ? ['Snapshot unavailable'] : []),
-  ...(exec.errors.length > 0 ? [`${exec.errors.length} error${exec.errors.length === 1 ? '' : 's'}`] : []),
-]
 
 /**
  * Execution history from the shared store (newest first, all backends).
@@ -605,43 +895,73 @@ const historyBadges = (exec: ExecutionState, statusText: string): string[] => [
  */
 export function historySource(app: AppState): CollectionSource {
   return localCollectionSource({
-    id: 'history',
-    label: 'History',
+    id: "history",
+    label: t("collection.history"),
     corpus: (): CollectionEntry[] =>
       app.executionList().map((exec) => {
         // `queued` is a claim the store cannot back for an entry admitted
         // from mid-run chatter, so such an entry is labeled truthfully
         // until a run start confirms it.
         const statusText =
-          exec.status === 'queued' && app.store.isUnconfirmed(exec.ref) ? 'unconfirmed' : exec.status
+          exec.status === "queued" && app.store.isUnconfirmed(exec.ref)
+            ? "unconfirmed"
+            : exec.status;
         return {
           id: exec.key,
           title: app.tabTitleFor(exec.ref),
-          subtitle: `${localTimeText(exec.queuedAt)} - ${exec.ref.prompt}`,
-          badges: [
-            ...attributionBadges({
-              principalId: exec.submittedBy?.principalId,
-              kind: exec.submittedBy?.kind,
-            }),
-            ...historyBadges(exec, statusText),
-          ],
+          subtitle: t(`collection.runSubtitle.${statusText === "error" ? "failed" : statusText}`, { date: formatCollectionRowDate(exec.queuedAt) }),
+          diagnostics: JSON.stringify(
+            {
+              ...exec,
+              artifact:
+                exec.artifact === undefined
+                  ? undefined
+                  : {
+                      scope: exec.artifact.scope,
+                      lineage: exec.artifact.snapshot.lineage,
+                    },
+            },
+            null,
+            2,
+          ),
           details: [
-            { label: 'prompt', text: exec.ref.prompt },
-            { label: 'backend', text: exec.ref.connection },
-            { label: 'status', text: statusText },
-            { label: 'queued', text: localTimeText(exec.queuedAt) },
-            ...(exec.startedAt !== undefined ? [{ label: 'started', text: localTimeText(exec.startedAt) }] : []),
-            ...(exec.endedAt !== undefined ? [{ label: 'finished', text: localTimeText(exec.endedAt) }] : []),
-            ...(exec.artifact !== undefined
-              ? [{ label: 'source lineage', text: exec.artifact.snapshot.lineage }]
+            {
+              label: t("collection.fact.state"),
+              text: t(`collection.runState.${statusText === "error" ? "failed" : statusText}`),
+            },
+            ...(exec.startedAt !== undefined
+              ? [{ label: t("collection.fact.started"), text: localTimeText(exec.startedAt) }]
               : []),
-            ...Object.entries(exec.nodes).map(([nodeId, node]) => ({
-              label: `node ${nodeId}`,
-              text: nodeExecutionText(node.state, node.executionArm, node.worker, node.provider, node.pack),
-            })),
-            ...(exec.errors.length > 0 ? [{ label: 'errors', text: String(exec.errors.length) }] : []),
+            ...(exec.startedAt === undefined || exec.endedAt === undefined
+              ? []
+              : [
+                  {
+                    label: t("collection.fact.duration"),
+                    text: formatNumber(
+                      Math.max(0, (exec.endedAt - exec.startedAt) / 1000),
+                      { style: "unit", unit: "second", unitDisplay: "narrow" },
+                    ),
+                  },
+                ]),
+            ...(Object.values(exec.nodes).some(
+              (node) => node.state === "done" || node.state === "cached",
+            )
+              ? [
+                  {
+                    label: t("collection.fact.nodes"),
+                    text: t("runs.chosen.nodesText", {
+                      ran: Object.values(exec.nodes).filter(
+                        (node) => node.state === "done",
+                      ).length,
+                      cached: Object.values(exec.nodes).filter(
+                        (node) => node.state === "cached",
+                      ).length,
+                    }),
+                  },
+                ]
+              : []),
           ],
-        }
+        };
       }),
-  })
+  });
 }

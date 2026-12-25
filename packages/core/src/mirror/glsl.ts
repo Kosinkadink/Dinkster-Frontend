@@ -6,21 +6,25 @@
  * whose uniforms bind to the node's inputs by id: each image input binds as
  * `sampler2D u_<id>`, and each float/int/boolean/combo input binds as a
  * scalar uniform named by the input id (a combo binds as the index of the
- * stored value in the schema's declared options). This module derives those
- * bindings for every mirrored node in a graph: scalar values must be
+ * stored value in the schema's declared options). A required choice at the
+ * node's top scope binds as `int <choice id>`, the index of its chosen option
+ * among the options as declared, and the rows of the chosen option bind by
+ * their declared ids. This module derives those
+ * bindings for every mirrored node in one occurrence of a graph, tracing
+ * each input through the occurrence walker: scalar values must be
  * CLIENT-RESIDENT (stored widget values, widget-tap defaults, and
  * value-source literals - the same discipline expression estimates apply),
- * while each image input must trace to a producer output, returned as a
- * reference for the host to pair with locally available imagery. A mirror
- * scoped by `applies` (wire v30) additionally requires every named combo
- * to resolve to a covered option key, or the node derives no binding.
+ * while each image input must trace to a producer output, in whichever
+ * occurrence it lies, returned as a reference for the host to pair with
+ * locally available imagery. A mirror
+ * scoped by `applies` additionally requires every named choice to have a
+ * covered option key, or the node derives no binding.
  *
  * Bindings are presentation state only: they never feed compile, hashing,
  * or submission, and every failure yields "no binding" rather than an error.
  */
-import type { GraphDef, Json } from '../format/document.js'
-import { asPortId, portRefKey } from '../ids.js'
-import { buildRerouteIndex, traceEndpoint } from '../reroute.js'
+import type { Json } from '../format/document.js'
+import type { OccurrencePlace, OccurrenceWalker } from '../companion.js'
 import {
   buildGraphConnectivity,
   elabInputsOf,
@@ -28,8 +32,9 @@ import {
   valueKeyOf,
   type ElaboratedInput,
 } from '../schema/elaborate.js'
-import type { NodeSchema } from '../schema/model.js'
+import { scopeRowsOf, type ChoiceSpec, type NodeSchema } from '../schema/model.js'
 import { effectiveWidgetDefault } from '../schema/widget-defaults.js'
+import { widgetValueOf } from '../schema/widget-value.js'
 
 /** Whether this frontend can evaluate `schema`'s declared mirror on a GPU. */
 export const supportsGlslMirror = (schema: NodeSchema): boolean =>
@@ -44,11 +49,11 @@ export interface GlslScalarUniform {
   readonly value: number | boolean
 }
 
-/** One image uniform: `uniform sampler2D <name>` fed by `driver`'s output. */
+/** One image uniform: `uniform sampler2D <name>` fed by `driver`'s output in its own occurrence. */
 export interface GlslImageUniform {
   readonly name: string
   readonly inputId: string
-  readonly driver: { readonly node: string; readonly output: string }
+  readonly driver: OccurrencePlace & { readonly node: string; readonly output: string }
 }
 
 /** Everything a GPU runner needs to draw one node's estimate. */
@@ -70,7 +75,7 @@ const uniformKindOf = (item: ElaboratedInput): 'image' | 'float' | 'int' | 'bool
     case 'FLOAT': return 'float'
     case 'INT': return 'int'
     case 'BOOLEAN': return 'bool'
-    case 'COMBO': return item.spec.widget?.widgetType === 'COMBO' ? 'combo' : undefined
+    case 'COMBO': return widgetValueOf(item.spec.widget) === 'choice' ? 'combo' : undefined
     default: return undefined
   }
 }
@@ -115,139 +120,101 @@ const residentValueOf = (
 }
 
 /**
- * Derive glsl-mirror bindings for every node in `def` whose declared mirror
- * this frontend supports, whose image inputs all trace to producer outputs,
- * and whose scalar inputs all resolve to client-resident values. Pure
- * derivation over the definition; build per overlay pass, never store.
+ * Derive glsl-mirror bindings for every node of one occurrence of a graph
+ * whose declared mirror this frontend supports, whose image inputs all trace
+ * to producer outputs, and whose scalar inputs all resolve to client-resident
+ * values. Values are traced by the walker, so an input fed across a subgraph
+ * wall binds the same as one fed inside the graph, and an image driver names
+ * the occurrence its producer is in. Pure derivation; build per overlay pass,
+ * never store.
  */
-export function deriveGlslMirrorBindings(
-  def: GraphDef,
-  resolveSchema: (type: string) => NodeSchema | undefined,
-): GlslMirrorBindingMap {
+export function deriveGlslMirrorBindings(walker: OccurrenceWalker, place: OccurrencePlace): GlslMirrorBindingMap {
   const bindings = new Map<string, GlslMirrorBinding>()
-  let index: ReturnType<typeof buildRerouteIndex> | undefined
-  let connectivity: ReturnType<typeof buildGraphConnectivity> | undefined
-  const elaborated = new Map<string, readonly ElaboratedInput[]>()
-  const inputsOfNode = (nodeId: string): readonly ElaboratedInput[] | undefined => {
-    const cached = elaborated.get(nodeId)
-    if (cached) return cached
-    const node = def.nodes[nodeId]
-    const schema = node ? resolveSchema(node.type) : undefined
-    if (!node || !schema) return undefined
-    connectivity ??= buildGraphConnectivity(def)
-    const inputs = elabInputsOf(
-      elaborateInterface(schema, node, connectivity(node.id), { promoteGhosts: false }),
-    )
-    elaborated.set(nodeId, inputs)
-    return inputs
-  }
+  const def = walker.graphOf(place)
+  if (def === undefined) return bindings
+  const connectivity = buildGraphConnectivity(def)
 
-  for (const [nodeId, node] of Object.entries(def.nodes)) {
-    const schema = resolveSchema(node.type)
-    if (!schema || !supportsGlslMirror(schema)) continue
-    const inputs = inputsOfNode(nodeId)
-    if (!inputs) continue
+  for (const nodeId of Object.keys(def.nodes)) {
+    const held = walker.nodeOf({ ...place, nodeId })
+    if (held === undefined || !supportsGlslMirror(held.schema)) continue
+    const { node, schema } = held
+    const elaborated = elaborateInterface(schema, node, connectivity(node.id), { promoteGhosts: false })
+    const inputs = elabInputsOf(elaborated)
 
     const images: GlslImageUniform[] = []
     const scalars: GlslScalarUniform[] = []
-    // The mirror's applies scope (combo id -> covered option keys) is a
+    // The mirror's applies scope (choice id -> covered option keys) is a
     // soundness boundary, not a hint: outside it the shader computes a
-    // DIFFERENT operation than the backend would, so gating must fail
-    // closed. Every scoped combo must be seen among the elaborated inputs
-    // and resolve to a covered value, or the node estimates nothing.
+    // DIFFERENT operation than the backend would, so gating fails closed.
+    // Each scoped choice must have the key the run takes among its keys.
     const applies = schema.mirror?.applies
-    const appliesChecked = new Set<string>()
+    const chosen = elaborated.choices ?? {}
+    if (applies !== undefined && Object.entries(applies).some(([id, keys]) => {
+      const key = chosen[id]
+      return key === undefined || !keys.includes(key)
+    })) continue
     const usedNames = new Set<string>()
     let resolvable = true
+    // A missing uniform reads 0, the first option, so a choice on "none"
+    // has no sound binding.
+    const topChoices = scopeRowsOf(schema.body).filter((row): row is ChoiceSpec => row.kind === 'choice')
+    for (const choice of topChoices) {
+      const key = chosen[choice.id]
+      const selected = choice.options.findIndex((option) => option.key === key)
+      if (selected < 0) {
+        resolvable = false
+        break
+      }
+      usedNames.add(choice.id)
+      scalars.push({ name: choice.id, glslType: 'int', value: selected })
+    }
+    if (!resolvable) continue
     for (const item of inputs) {
-      // Items without an apiName (ghost members, beyond-cap members) never
-      // reach the prompt, so the backend never binds them as uniforms.
+      // A dropdown of a choice below the top scope has no declared uniform.
+      const origin = item.origin
+      if (origin.kind === 'selector' && !topChoices.some((choice) => choice.id === origin.construct)) {
+        resolvable = false
+        break
+      }
+      // Items without an apiName (ghost members, a choice's dropdown) never
+      // reach the prompt's inputs, so the backend never binds them as uniforms.
       if (item.apiName === undefined) continue
       const kind = uniformKindOf(item)
       const name = uniformNameOf(item)
-      // The uniform naming contract is by declared leaf id; a member-bearing
-      // address, an unmapped type, a nested id, or two inputs claiming the
-      // same uniform have no sound binding, so the node estimates nothing
-      // rather than guessing.
-      if (kind === undefined || name === undefined || usedNames.has(name) ||
-          (item.address.members?.length ?? 0) > 0) {
+      // The uniform naming contract is by declared leaf id; an unmapped type,
+      // a nested id, or two inputs claiming the same uniform have no sound
+      // binding, so the node estimates nothing rather than guessing.
+      if (kind === undefined || name === undefined || usedNames.has(name)) {
         resolvable = false
         break
       }
       usedNames.add(name)
 
-      index ??= buildRerouteIndex(def)
-      const key = portRefKey({
-        node: node.id,
-        port: asPortId(item.address.port),
-        ...(item.address.members ? { members: item.address.members } : {}),
-      })
-      const driver = index.inputDriverOf.get(key)
-
+      const arriving = walker.arrivingAt({ ...place, nodeId: node.id, inputId: item.address.port })
       if (kind === 'image') {
         // Mirrors model only the success path; an image the node would not
-        // receive from a producer (via a link or a net) leaves nothing
-        // sound to estimate.
-        const from = driver?.from ?? index.netSourceOf.get(key)
-        if (from === undefined) {
-          resolvable = false
-          break
-        }
-        const trace = traceEndpoint(def, from, index)
-        if (trace.kind !== 'output') {
+        // receive from a producer leaves nothing sound to estimate.
+        const from = arriving?.trace?.origin
+        if (from === undefined || !('output' in from)) {
           resolvable = false
           break
         }
         images.push({
           name: `u_${name}`,
           inputId: item.spec.id,
-          driver: { node: trace.ref.node, output: trace.ref.port },
+          driver: { graphId: from.graphId, instancePath: from.instancePath, node: from.node, output: from.output },
         })
         continue
       }
 
-      let value: Json | undefined
-      if (item.origin.kind === 'selector') {
-        // A DynamicCombo selector's value lives in node dynamic state,
-        // surfaced by elaboration as derivedValue - NEVER node.values, which
-        // can disagree with the branch that was actually materialized. A
-        // driven selector is not client-resident: estimate nothing.
-        if (driver !== undefined || index.netSourceOf.has(key)) {
-          resolvable = false
-          break
-        }
-        value = item.derivedValue
-      } else if (driver) {
-        const trace = traceEndpoint(def, driver.from, index)
-        if (trace.kind === 'valueSource') {
-          value = def.valueSources?.[trace.id]?.value
-        } else if (trace.kind === 'tapValue') {
-          const upstream = inputsOfNode(trace.node)
-          const tapped = upstream?.find(
-            (i) => (i.address.members?.length ?? 0) === 0 && i.address.port === trace.input,
-          )
-          const upstreamNode = def.nodes[trace.node]
-          if (tapped && upstreamNode) value = residentValueOf(upstreamNode.values, tapped)
-        }
-        // Producer outputs, nets-to-producers, selectors, cycles, undriven
-        // chains: not client-resident, fall through with no value.
-      } else if (index.netSourceOf.has(key)) {
-        // Net sources are producer outputs; never client-resident.
-      } else {
-        // Unconnected: usable only if the input itself is widget-backed.
-        value = residentValueOf(node.values, item)
-      }
+      // A wire brings a literal or nothing client-resident (a producer output,
+      // a cycle, an undriven chain); an unwired input is usable only when it
+      // is widget-backed.
+      const value = arriving === undefined ? residentValueOf(node.values, item)
+        : arriving.trace?.source.kind === 'literal' ? arriving.trace.source.value : undefined
 
       let uniform: GlslScalarUniform | undefined
       if (kind === 'combo') {
-        const covered = applies?.[name]
-        if (covered !== undefined) {
-          appliesChecked.add(name)
-          if (typeof value !== 'string' || !covered.includes(value)) {
-            resolvable = false
-            break
-          }
-        }
         const selected = comboIndexOf(item, value)
         if (selected !== undefined) uniform = { name, glslType: 'int', value: selected }
       } else if (kind === 'bool') {
@@ -263,12 +230,6 @@ export function deriveGlslMirrorBindings(
       scalars.push(uniform)
     }
 
-    // An applies key that never surfaced as an elaborated combo input could
-    // not be checked against its covered set, so the scope's soundness
-    // guarantee is unverifiable: derive nothing.
-    if (applies !== undefined && Object.keys(applies).some((key) => !appliesChecked.has(key))) {
-      continue
-    }
     if (!resolvable || images.length === 0) continue
     bindings.set(nodeId, { source: schema.mirror!.source!, images, scalars })
   }

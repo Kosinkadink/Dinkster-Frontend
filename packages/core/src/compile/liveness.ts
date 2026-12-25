@@ -4,10 +4,8 @@ import type { PortAddress } from '../schema/elaborate.js'
 
 export interface RoutedNode {
   readonly inputs: Readonly<Record<string, Json | readonly [string, number]>>
-  readonly selectorProjection?: {
-    readonly choice: boolean
-    readonly branches: { readonly false: string; readonly true: string }
-  }
+  /** A Switch whose pick is known: the member inputs it does not pick. */
+  readonly selectorProjection?: { readonly inactive: readonly string[] }
 }
 
 export interface DeliveryLiveness {
@@ -23,7 +21,7 @@ export type WouldRunEdges = ReadonlyMap<string, ReadonlyMap<string, ReadonlySet<
 export type RouteProjection = 'exact' | 'would-run' | 'spec'
 
 export type RoutedStep<TAt, TTerminal> =
-  | { readonly kind: 'recurse'; readonly at: TAt }
+  | { readonly kind: 'recurse'; readonly at: TAt; readonly mapTerminal?: (terminal: TTerminal) => TTerminal }
   | { readonly kind: 'terminal'; readonly terminal: TTerminal }
 
 export interface RoutedProjectionAdapter<TAt, THop, TTerminal> {
@@ -69,7 +67,11 @@ export function traverseRoutedProjection<TAt, THop, TTerminal>(
     const nextVisited = new Set(visited).add(key)
     for (const step of routed.steps) {
       if (step.kind === 'terminal') terminals.push(step.terminal)
-      else visit(step.at, nextVisited)
+      else {
+        const start = terminals.length
+        visit(step.at, nextVisited)
+        if (step.mapTerminal) for (let i = start; i < terminals.length; i++) terminals[i] = step.mapTerminal(terminals[i]!)
+      }
     }
   }
   visit(start, new Set())
@@ -88,7 +90,7 @@ export class LivenessDerivation {
   recordSuccessfulDestination(runtimeId: string, address: PortAddress): void {
     let addresses = this.#successful.get(runtimeId)
     if (!addresses) this.#successful.set(runtimeId, (addresses = new Map()))
-    addresses.set(portAddressKey(address.port, address.members), address)
+    addresses.set(portAddressKey(address.port), address)
   }
 
   derive(
@@ -100,12 +102,10 @@ export class LivenessDerivation {
       const node = nodes.get(id)
       if (!node) return []
       const projected = wouldRunEdges?.get(id)
-      const inactiveKey = node.selectorProjection?.choice === undefined
-        ? undefined
-        : node.selectorProjection.branches[String(!node.selectorProjection.choice) as 'false' | 'true']
+      const inactive = node.selectorProjection?.inactive ?? []
       const producers: string[] = []
       for (const [inputKey, value] of Object.entries(node.inputs)) {
-        if (inputKey === inactiveKey) continue
+        if (inactive.includes(inputKey)) continue
         const wouldRun = projected?.get(inputKey)
         if (wouldRun !== undefined) producers.push(...wouldRun)
         else if (Array.isArray(value) && typeof value[0] === 'string') producers.push(value[0])
@@ -131,7 +131,6 @@ export class LivenessDerivation {
       for (const [selectorId, node] of nodes) {
         const selector = node.selectorProjection
         if (!selector || !included.has(selectorId)) continue
-        const inactiveKey = selector.branches[String(!selector.choice) as 'false' | 'true']
         const projected = wouldRunEdges.get(selectorId)
         const directProducers = (key: string): readonly string[] => {
           const wouldRun = projected?.get(key)
@@ -139,7 +138,7 @@ export class LivenessDerivation {
           const value = node.inputs[key]
           return Array.isArray(value) && typeof value[0] === 'string' ? [value[0]] : []
         }
-        const inactive = closure(directProducers(inactiveKey))
+        const inactive = closure(selector.inactive.flatMap(directProducers))
         if (inactive.size === 0) continue
         // `included` is already the union of every selected branch and every
         // requested root cone. Subtracting it preserves both branch-shared

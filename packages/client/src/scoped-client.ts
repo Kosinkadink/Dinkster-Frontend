@@ -9,6 +9,8 @@
  */
 
 import type { Json, ScopedClient } from '@dinkster/core'
+import { fetchRequest, RequestFailure, requestFetch, requestFailure } from './request-failure.js'
+import { CatalogRoutes } from './routes/catalog.js'
 
 export interface ScopedClientConfig {
   /** HTTP base, no trailing slash. '' = same origin (dev proxy). */
@@ -170,7 +172,8 @@ async function readBoundedRemoteChoicesBody(response: Response): Promise<Uint8Ar
 }
 
 export function createScopedClient(config: ScopedClientConfig): RefreshableScopedClient {
-  const fetchFn = config.fetchFn ?? ((url: string, init?: RequestInit) => fetch(url, init))
+  const fetchFn = config.fetchFn === undefined ? fetchRequest : requestFetch(config.fetchFn)
+  const catalog = new CatalogRoutes({ baseUrl: config.baseUrl, fetchFn })
   const ttl = config.ttlMs ?? DEFAULT_TTL_MS
   const clock = config.clock ?? Date.now
   const sleep = config.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)))
@@ -233,18 +236,16 @@ export function createScopedClient(config: ScopedClientConfig): RefreshableScope
       }
       let response: Response
       try {
-        response = await fetchFn(`${config.baseUrl}${route}`, {
-          redirect: 'error',
-          signal: attemptController.signal,
-        })
+        response = await catalog.choices(REMOTE_CHOICES_ROUTE.exec(route)![1]!, attemptController.signal)
       } catch (error) {
         finishAttempt()
         if (controller.signal.aborted) throw abortError()
         if (timedOut) {
-          if (attempt >= maxRetries) throw attemptController.signal.reason
+          if (attempt >= maxRetries) throw error
         } else {
-          if (error instanceof DOMException && error.name === 'AbortError') throw abortError()
-          if (!(error instanceof TypeError) || attempt >= maxRetries) throw error
+          const cause = error instanceof RequestFailure ? error.cause : error
+          if (cause instanceof DOMException && cause.name === 'AbortError') throw abortError()
+          if (!(cause instanceof TypeError) || attempt >= maxRetries) throw error
         }
         const jitter = Math.floor(random() * Math.min(
           REMOTE_CHOICES_RETRY_CAP_MS,
@@ -257,7 +258,7 @@ export function createScopedClient(config: ScopedClientConfig): RefreshableScope
         finishAttempt()
         const retryable = RETRYABLE_REMOTE_CHOICES_STATUSES.has(response.status)
         if (!retryable || attempt >= maxRetries) {
-          throw new Error(`remote choices ${route}: HTTP ${response.status}`)
+          throw await requestFailure(response)
         }
         const jitter = Math.floor(random() * Math.min(
           REMOTE_CHOICES_RETRY_CAP_MS,
@@ -350,10 +351,12 @@ export function createScopedClient(config: ScopedClientConfig): RefreshableScope
         if (pending) return pending.promise
       }
       const token = Symbol(url)
+      const principal = remoteChoicePartition.principalGeneration
       const promise = (async () => {
         const res = await fetchFn(url)
-        if (!res.ok) throw new Error(`query ${route}: HTTP ${res.status}`)
+        if (!res.ok) throw await requestFailure(res)
         const value: unknown = await res.json()
+        if (principal !== remoteChoicePartition.principalGeneration) throw abortError()
         if (inFlight.get(url)?.token === token) cache.set(url, { value, at: clock() })
         return value
       })()
@@ -414,6 +417,10 @@ export function createScopedClient(config: ScopedClientConfig): RefreshableScope
         partition.principalGeneration === remoteChoicePartition.principalGeneration &&
         partition.schemaEpoch === remoteChoicePartition.schemaEpoch
       ) return
+      if (partition.principalGeneration !== remoteChoicePartition.principalGeneration) {
+        cache.clear()
+        inFlight.clear()
+      }
       remoteChoicePartition = partition
       remoteChoiceAuthority += 1
       remoteChoiceCache.clear()

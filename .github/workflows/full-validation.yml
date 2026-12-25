@@ -2,7 +2,7 @@ name: Full validation
 
 on:
   push:
-    branches: [main]
+    branches: [main, feature/node-declaration]
   schedule:
     - cron: "0 6-22/2 * * *"
       timezone: America/Los_Angeles
@@ -17,9 +17,6 @@ permissions:
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'push' && 'push' || 'durable' }}
   cancel-in-progress: false
-
-env:
-  DINKSTER_REF: 97523e2efba67d8fedf1de9f253130e7b80b2f0f
 
 jobs:
   validation-plan:
@@ -72,11 +69,14 @@ jobs:
         with:
           clean: true
           persist-credentials: false
+      - name: Read the pinned sibling revisions
+        run: jq -r 'to_entries[] | "\(.key)=\(.value)"' .github/ci-siblings.json >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
         with:
           clean: true
           persist-credentials: false
           repository: Kosinkadink/Dinkster
+          fetch-depth: 0
           ref: ${{ env.DINKSTER_REF }}
           path: .ci/Dinkster
       - uses: astral-sh/setup-uv@v5
@@ -118,11 +118,14 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      - name: Read the pinned sibling revisions
+        run: jq -r 'to_entries[] | "\(.key)=\(.value)"' .github/ci-siblings.json >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
         with:
           clean: true
           persist-credentials: false
           repository: Kosinkadink/Dinkster
+          fetch-depth: 0
           ref: ${{ env.DINKSTER_REF }}
           path: .ci/Dinkster
 
@@ -133,7 +136,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 26
+          node-version-file: .nvmrc
           cache: pnpm
           cache-dependency-path: pnpm-lock.yaml
 
@@ -154,6 +157,7 @@ jobs:
           "$DINKSTER_E2E_DINKSTER_PYTHON" scripts/gen-dinkster-streams-fixture.py > packages/core/fixtures/events/dinkster-streams.json
           git diff --exit-code -- packages/core/fixtures/dinkster-nodes.json packages/core/fixtures/events/dinkster-streams.json
       - run: pnpm exec prettier --check --single-quote --no-semi scripts/ci-fast.mjs
+      - run: pnpm check:ci-sibling-pins
       - run: pnpm check:extension-literals
       - run: pnpm typecheck
       - run: pnpm check:ui-strings
@@ -162,14 +166,30 @@ jobs:
           # Keep allocation-heavy performance gates on steady-state work
           # instead of timing young-generation garbage collection.
           NODE_OPTIONS: --max-semi-space-size=64
-      - run: pnpm --filter @dinkster/app build
+      - run: pnpm --filter @dinkster/e2e exec playwright install chromium
+      - name: Validate production startup over plain HTTP
+        run: pnpm --filter @dinkster/e2e exec playwright test --config=playwright.http.config.ts
+      - name: Build UI gallery
+        run: pnpm --filter @dinkster/ui build
+      - name: Validate canvas retained-frame equivalence
+        run: pnpm --filter @dinkster/ui exec playwright test --config=playwright.full.config.ts --trace=retain-on-failure
+      - name: Retain browser failure evidence
+        if: failure() || cancelled()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-failure-ci
+          path: |
+            packages/e2e/test-results/
+            packages/ui/test-results/
+          retention-days: 7
+          if-no-files-found: ignore
 
   e2e-suite:
     needs: [validation-plan, native-generation]
     if: needs.validation-plan.outputs.run-heavy == 'true'
     name: e2e (${{ matrix.name }})
     runs-on: ${{ fromJSON(vars.CI_RUNNERS).linux }}
-    timeout-minutes: 20
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.validation-plan.outputs.e2e-matrix) }}
@@ -180,11 +200,14 @@ jobs:
           clean: true
           persist-credentials: false
 
+      - name: Read the pinned sibling revisions
+        run: jq -r 'to_entries[] | "\(.key)=\(.value)"' .github/ci-siblings.json >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
         with:
           clean: true
           persist-credentials: false
           repository: Kosinkadink/Dinkster
+          fetch-depth: 0
           ref: ${{ env.DINKSTER_REF }}
           path: .ci/Dinkster
 
@@ -195,7 +218,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 26
+          node-version-file: .nvmrc
           cache: pnpm
           cache-dependency-path: pnpm-lock.yaml
 
@@ -212,24 +235,38 @@ jobs:
         if: matrix.project == 'native-startup'
       - run: pnpm --filter @dinkster/e2e exec playwright install chromium
       - uses: ./.github/actions/install-software-vulkan
-      - run: pnpm --filter @dinkster/e2e exec playwright test --config=playwright.hosted.config.ts --project=${{ matrix.project }} --workers=1 ${{ matrix.shard }} --reporter=line,json,./custom-widget-server-reporter.ts
+      - id: browser
+        run: pnpm --filter @dinkster/e2e exec playwright test --config=playwright.hosted.config.ts --project=${{ matrix.project }} --workers=1 --trace=retain-on-failure ${{ matrix.shard }} --reporter=line,json,./custom-widget-server-reporter.ts
         env:
+          # Playwright partitions by test count. Use per-file median browser timings
+          # to give the slower Assets and media ranges fewer tests.
+          PWTEST_SHARD_WEIGHTS: ${{ matrix.project == 'parallel-safe' && '13:17:17:18:16:19' || '' }}
           # Match the software Vulkan driver available on CPU-only runners.
           VK_DRIVER_FILES: /usr/share/vulkan/icd.d/lvp_icd.json
           PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ github.workspace }}/.ci/browser-results.json
+          DINKSTER_E2E_PROTOCOL_DIAGNOSTICS: "1"
           DINKSTER_E2E_DINKSTER_ROOT: ${{ github.workspace }}/.ci/Dinkster
           DINKSTER_E2E_PORT: "15410"
           DINKSTER_E2E_NATIVE_PORT: "15412"
           DINKSTER_E2E_USE_NATIVE: "1"
           DINKSTER_NATIVE_BACKEND: http://127.0.0.1:15412
+      # Runs after a failed browser case too, so one failure does not hide the other.
       - name: Prove the ordinary third-party pack contract
-        if: matrix.name == 'backend serial 1/2'
-        run: pnpm --filter @dinkster/e2e exec playwright test --config=playwright.extension-contract.config.ts --reporter=line,json
+        if: ${{ !cancelled() && steps.browser.conclusion != 'skipped' && matrix.name == 'backend serial 1/2' }}
+        run: pnpm --filter @dinkster/e2e exec playwright test --config=playwright.extension-contract.config.ts --trace=retain-on-failure --output=extension-test-results --reporter=line,json
         env:
           PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ github.workspace }}/.ci/extension-contract-results.json
           DINKSTER_E2E_DINKSTER_ROOT: ${{ github.workspace }}/.ci/Dinkster
           DINKSTER_E2E_PORT: "15420"
           DINKSTER_E2E_NATIVE_PORT: "15421"
+      - name: Identify unlisted failures without masking browser results
+        if: ${{ !cancelled() && steps.browser.conclusion != 'skipped' }}
+        run: |
+          reports=(.ci/browser-results.json)
+          if [[ '${{ matrix.name }}' == 'backend serial 1/2' ]]; then
+            reports+=(.ci/extension-contract-results.json)
+          fi
+          node scripts/full-failures.mjs "${reports[@]}"
       - name: Retain browser test timings
         if: always()
         uses: actions/upload-artifact@v4
@@ -249,11 +286,13 @@ jobs:
           retention-days: 7
           if-no-files-found: warn
       - name: Retain browser failure evidence
-        if: failure()
+        if: failure() || cancelled()
         uses: actions/upload-artifact@v4
         with:
           name: browser-failure-${{ strategy.job-index }}
-          path: packages/e2e/test-results/
+          path: |
+            packages/e2e/test-results/
+            packages/e2e/extension-test-results/
           retention-days: 7
           if-no-files-found: ignore
 
@@ -272,6 +311,9 @@ jobs:
     needs: [validation-plan, ci, e2e]
     runs-on: ${{ fromJSON(vars.CI_RUNNERS).linux }}
     timeout-minutes: 2
+    permissions:
+      actions: read
+      contents: read
     steps:
       - name: Record every lane result
         env:
@@ -298,3 +340,74 @@ jobs:
           if [ "$RUN_HEAVY" = false ]; then exit 0; fi
           test "$CI_RESULT" = success
           test "$E2E_RESULT" = success
+
+  report-health:
+    needs: [validation-plan, ci, e2e]
+    if: always() && github.workflow == 'Full validation' && (github.event_name == 'push' || github.event_name == 'schedule') && needs.validation-plan.outputs.run-heavy == 'true'
+    runs-on: ${{ fromJSON(vars.CI_RUNNERS).linux }}
+    timeout-minutes: 2
+    permissions:
+      issues: write
+    steps:
+      # Nothing blocks on this workflow, so a red branch is reported where
+      # people look: one open issue per branch, closed by the next green run.
+      - name: Keep one issue open while the branch is red
+        uses: actions/github-script@v7
+        env:
+          CI_RESULT: ${{ needs.ci.result }}
+          E2E_RESULT: ${{ needs.e2e.result }}
+        with:
+          script: |
+            const results = [process.env.CI_RESULT, process.env.E2E_RESULT];
+            const red = results.includes('failure');
+            if (!red && !results.every((result) => result === 'success')) return;
+            const branch = context.ref.replace('refs/heads/', '');
+            const title = `Full validation is red on ${branch}`;
+            const open = await github.paginate(github.rest.issues.listForRepo, {
+              ...context.repo,
+              state: 'open',
+              labels: 'full-validation',
+              per_page: 100,
+            });
+            const issue = open.find((item) => item.title === title && !item.pull_request);
+            const run = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+            if (!red) {
+              if (!issue) return;
+              await github.rest.issues.createComment({
+                ...context.repo,
+                issue_number: issue.number,
+                body: `Green at ${context.sha}: ${run}`,
+              });
+              await github.rest.issues.update({
+                ...context.repo,
+                issue_number: issue.number,
+                state: 'closed',
+              });
+              return;
+            }
+            const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRun, {
+              ...context.repo,
+              run_id: context.runId,
+              per_page: 100,
+            });
+            const failed = jobs.filter((job) => job.conclusion === 'failure' && job.name !== 'e2e').map((job) => job.name);
+            const line = `Red at ${context.sha}: ${run}\nFailed: ${failed.join(', ') || 'see the run'}`;
+            if (issue) {
+              await github.rest.issues.createComment({
+                ...context.repo,
+                issue_number: issue.number,
+                body: line,
+              });
+              return;
+            }
+            await github.rest.issues
+              .createLabel({ ...context.repo, name: 'full-validation', color: 'b60205' })
+              .catch((error) => {
+                if (error.status !== 422) throw error;
+              });
+            await github.rest.issues.create({
+              ...context.repo,
+              title,
+              labels: ['full-validation'],
+              body: `Full validation runs the broad browser sets after a change lands on ${branch}; pull request checks do not run them. This issue stays open while that run is red and closes on the next green run.\n\n${line}`,
+            });

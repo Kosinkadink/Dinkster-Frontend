@@ -83,13 +83,15 @@ describe('discoverBackend', () => {
     expect(seen).toEqual(['http://host:8188/supervisor/status', 'http://host:8188/api/nodes'])
   })
 
-  it('calls out SPA-HTML routing fallthrough as unrecognized, not a protocol', async () => {
-    // A dev server answering 200 text/html for every path must match
-    // nothing - this is the :5199/api/* fallthrough bug's signature.
-    const fetchFn = fakeFetch({}, html)
+  it.each([200, 502])('reports HTML with status %s without identifying the app', async (status) => {
+    const fetchFn = fakeFetch({}, () => new Response(html().body, {
+      status, headers: { 'Content-Type': 'text/html' },
+    }))
     const result = await discoverBackend('', { fetchFn })
     expect(result.kind).toBe('unrecognized')
-    if (result.kind === 'unrecognized') expect(result.detail).toContain('HTML')
+    if (result.kind === 'unrecognized') expect(result.detail).toBe(
+      `The machine returned HTML instead of an engine response. Check the machine's address. (/supervisor/status: ${status}; /api/nodes: ${status})`,
+    )
   })
 
   it('reports arbitrary JSON servers as unrecognized', async () => {
@@ -97,11 +99,11 @@ describe('discoverBackend', () => {
     expect((await discoverBackend('http://host', { fetchFn })).kind).toBe('unrecognized')
   })
 
-  it('reports unreachable when nothing answers, carrying the error detail', async () => {
+  it('reports unreachable when nothing answers, with a plain reason', async () => {
     const fetchFn = fakeFetch({})
     const result = await discoverBackend('http://down:1', { fetchFn })
     expect(result.kind).toBe('unreachable')
-    if (result.kind === 'unreachable') expect(result.detail).toContain('ECONNREFUSED')
+    if (result.kind === 'unreachable') expect(result.detail).toBe('The engine did not answer.')
   })
 
   it('is unrecognized (not unreachable) when only some probes fail transport', async () => {

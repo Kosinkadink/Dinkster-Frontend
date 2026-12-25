@@ -2,6 +2,7 @@ import {
   COLLAB_PROTOCOL_VERSION,
   connectSharedSession,
   jsonSameValue,
+  uuidv4,
   type CollabConnection,
   type CollabConnectionEvent,
   type CommandDefinition,
@@ -11,7 +12,7 @@ import {
   type WirePatchOp,
   type WorkflowDocument,
 } from '@dinkster/core'
-import { scopedSharedName } from './projects.js'
+import { documentAuthorityName } from './projects.js'
 import type { WorkerPortLike, WorkerRequest, WorkerResponse } from './shared-worker-authority.js'
 
 export type SharedWorkerPortFactory = (sessionId: string) => WorkerPortLike
@@ -24,7 +25,7 @@ type RequestWithoutId = WorkerRequest extends infer Request
 const browserPortFactory: SharedWorkerPortFactory = (sessionId) => {
   const worker = new SharedWorker(new URL('./shared-worker-entry.ts', import.meta.url), {
     type: 'module',
-    name: scopedSharedName(`dinkster-document-${sessionId}`),
+    name: documentAuthorityName(`dinkster-document-${sessionId}`),
   })
   return worker.port
 }
@@ -106,22 +107,25 @@ export class SharedWorkerCollabConnection implements CollabConnection {
   fetchOps(after: number): ReturnType<CollabConnection['fetchOps']> {
     return this.request({ kind: 'fetch-ops', after }) as ReturnType<CollabConnection['fetchOps']>
   }
-  putSnapshot(revision: number, document: WorkflowDocument): ReturnType<CollabConnection['putSnapshot']> {
-    return this.request({ kind: 'put-snapshot', revision, document }) as ReturnType<CollabConnection['putSnapshot']>
+  adoptExclusive(document: WorkflowDocument): Promise<boolean> {
+    return this.adopt(document, 'adopt-exclusive')
   }
-  async adoptExclusive(document: WorkflowDocument): Promise<boolean> {
+  adoptInitial(document: WorkflowDocument): Promise<boolean> {
+    return this.adopt(document, 'adopt-initial')
+  }
+  private async adopt(document: WorkflowDocument, kind: 'adopt-exclusive' | 'adopt-initial'): Promise<boolean> {
     const snapshot = this.snapshot
     if (snapshot === undefined) throw new Error('shared workspace snapshot is unavailable')
     const patch = replacementPatch(snapshot.document, document)
     if (patch.length === 0) return true
     const op = {
       protocolVersion: COLLAB_PROTOCOL_VERSION,
-      opId: `${this.actorId}#adopt#${globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`}`,
+      opId: `${this.actorId}#adopt#${uuidv4()}`,
       actorId: this.actorId,
       baseRevision: snapshot.revision,
       patch,
     }
-    const result = await this.request({ kind: 'adopt-exclusive', op, document }) as
+    const result = await this.request({ kind, op, document }) as
       | { kind: 'accepted'; op: { revision: number } }
       | { kind: 'conflict' }
       | { kind: 'error'; message: string }
@@ -138,7 +142,7 @@ export class SharedWorkerCollabConnection implements CollabConnection {
       if (patch.length === 0) return
       const op = {
         protocolVersion: COLLAB_PROTOCOL_VERSION,
-        opId: `${this.actorId}#replace#${globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`}`,
+        opId: `${this.actorId}#replace#${uuidv4()}`,
         actorId: this.actorId,
         baseRevision: snapshot.revision,
         patch,
@@ -228,6 +232,7 @@ export async function connectSharedWorkerSession(
   latestInitial?: () => WorkflowDocument | undefined,
   replaceAuthoritative = false,
   signal?: AbortSignal,
+  recoverInitial = false,
 ): Promise<SharedDocumentSession> {
   const connection = await SharedWorkerCollabConnection.open(sessionId, initial, portFactory, options?.actorId, signal)
   try {
@@ -238,7 +243,7 @@ export async function connectSharedWorkerSession(
         adopted = latest ?? initial
         await connection.replaceAuthoritative(adopted)
       }
-    }
+    } else if (recoverInitial) await connection.adoptInitial(initial)
     while (latestInitial) {
       const latest = latestInitial()
       if (latest === undefined || latest === adopted) break

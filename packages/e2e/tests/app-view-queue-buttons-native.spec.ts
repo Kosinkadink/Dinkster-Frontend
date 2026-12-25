@@ -1,5 +1,5 @@
 import { writeFileSync } from 'node:fs'
-import { expect, nativeAppViewTest as test } from './fixtures.js'
+import { expect, nativeAppViewTest as test, waitForWorkspaceReady } from './fixtures.js'
 import { requireBackendNodes } from './required-nodes.js'
 
 const nativeBackend = process.env['DINKSTER_NATIVE_BACKEND'] ?? 'http://127.0.0.1:8765'
@@ -16,8 +16,7 @@ test.beforeEach(async ({ page }, testInfo) => {
 
 test('an App View partial queue button completes against the native backend', async ({ page }, testInfo) => {
   await page.goto('/')
-  await expect.poll(() => page.evaluate(() => window.__dinksterTest?.app !== undefined),
-    { timeout: 15_000 }).toBe(true)
+  await waitForWorkspaceReady(page)
 
   const openDiagnostics = await page.evaluate(async () => {
     const app = window.__dinksterTest!.app
@@ -100,7 +99,7 @@ test('an App View partial queue button completes against the native backend', as
   }
 
   await page.getByTestId('views-switcher').click()
-  await page.getByRole('menuitemradio', { name: 'App view' }).click()
+  await page.getByRole('menuitemradio', { name: 'App', exact: true }).click()
   const queue = page.getByRole('button', { name: 'Generate base' })
   await expect(queue).toBeEnabled({ timeout: 15_000 })
   await expect(queue).toHaveAccessibleDescription('Ready')

@@ -1,0 +1,46 @@
+/* -- Boot indicator (pre-render discovery window) -------------------------- */
+/* Centered minimal indicator shown while discoverBackend() awaits. Appears
+   only after 150ms (no flash on fast boot) and is removed when the real app
+   renders. See docs/shell.md "Boot indicator". */
+.boot-indicator {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--dinkster-surface-canvas);
+  z-index: 99999;
+}
+.boot-indicator-inner {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  /* Keep the wordmark in place without the separate symbol above it. */
+  padding-top: 78px;
+}
+.boot-indicator-name {
+  font-size: var(--dinkster-type-title-size);
+  font-weight: var(--dinkster-weight-bold);
+  letter-spacing: 0.5px;
+  color: var(--dinkster-text-primary);
+  animation: dinkster-boot-pulse 1.4s ease-in-out infinite;
+}
+@keyframes dinkster-boot-pulse {
+  0%, 100% { opacity: 0.65; }
+  50% { opacity: 1; }
+}
+.boot-indicator-waiting {
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  margin-top: 14px;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  font-size: var(--dinkster-type-metadata-size);
+  color: var(--dinkster-text-secondary);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .boot-indicator-name { animation: none; }
+}

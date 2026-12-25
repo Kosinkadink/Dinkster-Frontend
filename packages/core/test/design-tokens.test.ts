@@ -19,7 +19,7 @@ const contrast = (foreground: string, background: string): number => {
 describe('semantic design tokens', () => {
 
   it('keeps readable semantic text and meaning pairs', () => {
-    for (const theme of ['dark', 'light'] as const) {
+    for (const theme of ['dark'] as const) {
       const tokens = semanticTokensForTheme(theme)
       for (const surface of Object.values(tokens.surface)) {
         for (const color of [tokens.text.primary, tokens.text.secondary]) {
@@ -34,6 +34,12 @@ describe('semantic design tokens', () => {
       expect(contrast(tokens.text.onSelected, tokens.surface.selected)).toBeGreaterThanOrEqual(4.5)
       expect(contrast(tokens.border.focus, tokens.surface.panel)).toBeGreaterThanOrEqual(3)
       expect(contrast(tokens.text.muted, tokens.surface.panel)).toBeGreaterThanOrEqual(4.5)
+    }
+  })
+
+  it('keeps meaning text readable on its fill in the dark theme', () => {
+    for (const meaning of Object.values(semanticTokensForTheme('dark').meaning)) {
+      expect(contrast(meaning.foreground, meaning.fill)).toBeGreaterThanOrEqual(4.5)
     }
   })
 

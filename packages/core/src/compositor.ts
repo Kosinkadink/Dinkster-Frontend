@@ -4,7 +4,7 @@ import type { Json } from './format/document.js'
 import { canonicalJson, sha256Hex } from './compile/hash.js'
 import { ownJson } from './format/json.js'
 import { loadImageDocument } from './image-document/migrate.js'
-import { orderedImageLayerIds, type ImageAffineTransform, type ImageDocument } from './image-document/model.js'
+import { imageIdentityTransform, orderedImageLayerIds, type ImageAffineTransform, type ImageDocument } from './image-document/model.js'
 
 export const COMPOSITOR_STATE_PREVIEW_CHANNEL = 'application/vnd.dinkster.compositor-state+json'
 export const COMPOSITOR_STATE_PREVIEW_STREAM = 'compositor-state'
@@ -411,7 +411,7 @@ export function applyCompositorCommands(document: ImageDocument, commands: reado
         const groupId = allocate('l')
         next.layers[groupId] = {
           id: groupId, kind: 'group', name: (command['name'] ?? 'Group') as Json,
-          visible: true, opacity: 65_535, transform: { a: 1_000_000, b: 0, c: 0, d: 1_000_000, tx: 0, ty: 0 },
+          visible: true, opacity: 65_535, transform: imageIdentityTransform() as unknown as Json,
           blendMode: 'normal', clipping: 'none', maskIds: [], childLayerIds: members,
         }
         const remaining = parent.filter((entry) => !members.includes(entry))
@@ -445,7 +445,7 @@ export function applyCompositorCommands(document: ImageDocument, commands: reado
         const maskId = allocate('m')
         next.masks[maskId] = {
           id: maskId, kind: 'raster', ownerLayerId: owner, enabled: true, invert: false, opacity: 65_535,
-          transform: { a: 1_000_000, b: 0, c: 0, d: 1_000_000, tx: 0, ty: 0 },
+          transform: imageIdentityTransform() as unknown as Json,
           combineMode: 'multiply', channel: 'alpha', ...mask as Record<string, Json>,
         }
         ;(next.layers[owner]!['maskIds'] as string[]).push(maskId)
@@ -481,15 +481,6 @@ export function compositorRecipeFingerprint(value: unknown): string | undefined 
 
 export function compositorStateOf(value: unknown): CompositorState | undefined {
   const state = record(value)
-  if (state && hasExactKeys(state, [
-    'background', 'canvas', 'document', 'documentDigest', 'inputs', 'layerStreams', 'layers', 'stale', 'version',
-  ])) {
-    const { document, documentDigest, layerStreams, stale, ...recipe } = state
-    if (!isConfiguredCompositorRecipe(recipe)) return undefined
-    const normalized = compositorStateOf({ version: 2, document, documentDigest, layerStreams, stale })
-    return normalized && canonicalJson(copyConfiguredCompositorRecipe(normalized) as unknown as Json) ===
-      canonicalJson(recipe as unknown as Json) ? normalized : undefined
-  }
   if (!state || !hasExactKeys(state, ['document', 'documentDigest', 'layerStreams', 'stale', 'version']) ||
       state['version'] !== 2 || typeof state['documentDigest'] !== 'string' ||
       !/^blake3:[0-9a-f]{64}$/.test(state['documentDigest']) || typeof state['stale'] !== 'boolean' ||

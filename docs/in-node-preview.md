@@ -1,12 +1,13 @@
 # In-node output previews
 
-Image, video, and audio previews render inside a node body. Before execution,
-a preview-capable node reserves one compact row that identifies the preview
-surface and its App View promotion action.
+Image, video, and audio previews render inside a node body under a "Preview"
+caption row. Every node that can show a preview has that row, before its first
+picture too, so a node that can preview always says so; a node that cannot
+shows nothing.
 
 Recorded string outputs also render automatically inside the producing node
 in the Standard view. This makes short text results visible immediately after
-execution without switching to the Data lens.
+execution without switching to the Results lens.
 
 Live compositor state and recorded previews load directly from their captured
 backend. No file list is recorded and no cleanup acknowledgment delays display.
@@ -17,8 +18,8 @@ Changed sources, cancellation and disposed viewers still prevent stale publicati
 The first available source wins:
 
 1. A live frame while the node is running.
-2. An executed image output, including native image assets and negotiated
-   recorded-value renditions.
+2. The selected saved file, then an executed image output, including native
+   image assets and negotiated recorded-value renditions.
 3. The first renderable final-output rendition whose schema explicitly marks
    `preview: true`, in schema/interface order.
 4. A producer image peek for a node without recorded execution presence.
@@ -46,13 +47,18 @@ falling back to an advertised `poster` when playback is unavailable. An
 original-only VIDEO shows unavailable rather than downloading the original:
 original encoded bytes do not apply pending lazy edits. App View labels bounded
 rendition downloads **Download preview**, independently of any color conversion.
-Live frame rings and animated WebP remain unchanged. Saved VIDEO artifacts
-never become original-file playback URLs; recorded values use renditions.
+Live frame rings and animated WebP remain separate from VIDEO values.
 
-Saved files may carry an associated display image, including a browser-readable
-preview of an EXR. The preview is fetched for display; Download still fetches the
-original saved file under its original filename. An unavailable preview does not
-remove that download or fetch the original as a display fallback. File metadata
+Save Image and Save Video display the file the run wrote, even when the node
+returns its input frames. Changing the frame rate does not retime a saved file.
+Saved video starts with a poster. A small player can reuse an existing lightweight
+copy; otherwise playback reads the original with the shared browser fallback.
+Frame inspection uses the saved file, not the input batch or the smaller copy.
+
+For PNG, JPEG, WebP, GIF and AVIF up to 16 MiB, the picture uses the original
+even when an associated preview exists. Larger files and other formats such as
+EXR use the associated image when available. Download keeps the original bytes
+and filename even when the associated image fails to load. File metadata
 is not an inline payload: large saved-file sizes and multiple nodes' file lists
 remain intact, and malformed optional previews do not discard valid saved files.
 Disposing a preview loader aborts its pending recorded-file and associated-image
@@ -61,36 +67,56 @@ longer accepts source loads or live-frame decodes, including stale callers that
 still hold its sources. This closes loader admission but does not settle already
 started shared renderers.
 
-Recorded artifacts, associated images, native renditions, model resources and
-picker thumbnails read directly from the selected source backend. Viewers and
-editors abort pending requests and revoke their own Blob URLs on disposal.
-Byte decoding does not acquire a cleanup receipt. File availability is checked
-by the actual read, not by a separately recorded file list.
+## Reading a preview
+
+Use `useAsset(connection, digest)` in a Solid computation or `assetView` in a
+loader. The connection belongs to the input or execution, even after a tab
+switch. A digest identifies content; it does not grant access. For example, a
+video tile can request a poster without reading the original:
+
+```ts
+const asset = assetView(connection, digest)
+if (!asset) return
+const poster = await asset.blob(signal, 'thumbnail')
+if (poster && asset.current() && !signal.aborted) showPoster(poster)
+```
+
+Clear displayed content on `asset.signal` abort and release owned Blob URLs
+when replaced or disposed. Check again after asynchronous decoding. Derive
+selectors with `assetRenditionUrl(asset.url, ...)` so the resolver retains
+the grant and its transport. Never construct, persist or probe an asset URL
+to decide access. The shared authority checks displayed digests in batches;
+availability describes byte presence, not permission. For retained values use
+the execution owner's [values client](client-renditions.md) instead.
 
 ## Video inspection
 
 Canvas and App View use the same video transport. It exposes play/pause,
 time scrub, zero-based frame index, effective fps, frame count, and duration.
 Comma and period step backward/forward one frame; the buttons do the same.
-Frame steps use the advertised `frame` PNG rendition with an integer selector;
-scrubs use a timestamp selector. Integer selectors follow actual effective VFR
-frame order, independently of fps. Stepping starts at zero after playback or
-a time seek, then advances from the last successfully inspected integer index.
-Step controls wait for that rendition before accepting another step.
-An indexed frame has unknown time; a timestamp seek has unknown frame index.
-The browser never converts between them using fps. Null duration/count/fps
+Frame steps use the shared `frame` PNG rendition with an explicit base selector
+and a signed `offset`. A base can be a timestamp or a valid zero-based index.
+The engine resolves the base in actual effective VFR frame order, then clamps
+the relative destination to the available pictures. An invalid ordinal base
+is an error even if its offset would point inside the video. Timestamp scrubs
+use the same selector without an offset. Neither request needs an exact count
+preflight or an intermediate timestamp PNG.
+Further steps compose while a picture is pending. The readout keeps the last
+confirmed position, with a separate stepping status, until a response supplies
+the selected index and presentation time. The browser never converts between
+them using fps. Null duration/count/fps
 remain explicitly unknown. Unadvertised frame parameters disable stepping.
 Counts retain `frame_count_kind`; estimated or unknown-quality counts never
 clamp navigation. Reported fps is informational, not a frame-navigation clock.
 
-Bounded frame/poster/thumbs/preview selectors are a pending backend contract,
-not shipped support in the published VIDEO runtime. These controls activate
-only for advertised renditions and parameters; a legacy kind-only declaration
-does not advertise selectors. Browser fixtures exercise that future surface.
-Without advertised bounded support, show unavailable. Never use original
-encoded bytes or full disassemble as a preview fallback.
+For retained values, enable controls only for advertised renditions and
+parameters. Never substitute the unedited original or disassemble the whole
+video for a missing selector. Compare opens with bounded pictures. Zoom or
+a committed seek requests both source-quality frames at their settled indices;
+an incomplete pair leaves the bounded comparison intact.
 
-Loop, mute, and autoplay default on and persist per node in `NodeViewState.video`.
+Loop and mute default on. Autoplay defaults off. All three preferences persist
+per node in `NodeViewState.video`.
 These preferences are undoable view commands, not workflow computation or
 source edits. Overview playback stays muted. Controls remain accessible from
 zoom 0.5 upward, including the 0.5-0.75 range; short panels scroll their
@@ -115,10 +141,17 @@ thumbnail results and errors remain bound to their source. Replacement or
 disposal cancels pending selection. Initial output enumeration uses the
 loader's cancellation lifetime.
 
-Selected VIDEO inputs show `Video input preview pending server route`.
-No jobless bounded input-rendition route is published in this frontend contract,
-so load-node inputs never fall back to original asset bytes or a local file.
-Remote-worker and cloud input playback needs that owner-published contract.
+For selected video files, `originalVideoPreview` requests a thumbnail, then
+frame zero if needed. Playback is deferred. `fileVideoSource` can reuse an
+existing smaller rendition without generating one on Play. If absent, the
+player can use the granted original and fall back to engine playback for an
+unsupported codec. GIF playback uses the video rendition.
+
+Use `applyMediaEdits` and `localVideoWindow` for before-run composition.
+Only a contiguous interval on a verified native clock can play locally with
+its crop and original audio. Retiming, skipped frames, unaligned cuts or an
+unusable clock need the engine's edited rendition. Local previews never
+change execution, original files or downloads.
 
 ## Recorded images
 
@@ -136,7 +169,10 @@ are omitted for a single image, live frame, selected-input preview, low zoom,
 offscreen node, or region too small to contain them. Wheel gestures over the
 controls continue to pan or zoom the canvas. Loading and unavailable pages
 retain the real current/total count in the caption; changing pages does not
-mutate the execution or document.
+mutate the execution or document. A refused batch, such as one from a backend
+that does not advertise the PNG batch parameter, is only its caption row: the
+row names the reason, screen readers announce it as an alert, and no paging
+controls appear.
 Paging and rendition updates retain focus on the active control, so repeated
 arrow-key navigation does not require refocusing the pager.
 
@@ -167,16 +203,32 @@ so the menu truthfully reflects that no previews will arrive.
 ## States and geometry
 
 The region is appended after the node's final row with the normal body inset.
-Before content exists, it is one 24-unit row. Right-click that row and choose
-**Promote to App View** to expose it before running the workflow. Active
-previews reserve a 180 world-unit media area plus a 22 world-unit caption strip.
-Images are centered and contain-fit without upscaling inside the media area;
-the caption never covers image pixels. The caption is always painted when a
-preview is present. Its first line shows expected provenance (`last resolved`
-or `estimated`) and `i/N` for lists; its second line shows decoded dimensions.
-Pending decodes show `loading preview...`;
-failed asset decodes show `preview unavailable`. Clearing the selected asset
-returns a capable node to its compact row. Stored AssetRefs naturally survive
+It starts with a 22 world-unit caption row: the word "Preview" in the label
+color, and at its right end, in the quieter color, what the region holds.
+Before content exists the row says `no picture yet`; while the first picture
+loads it says `loading...`, and after a failure `failed` (or the loader's own
+reason). Such a row has no arrow, nothing under it, and is ordinary node body.
+Right-click the caption row (or anywhere on the region) and choose **Promote to
+App View** to expose the preview, before running the workflow too.
+
+With a picture or a ready player, the caption row has an arrow before the word,
+the same disclosure arrow as a section row and the title bar's minimize arrow,
+and shows expected provenance (`last resolved` or `estimated`), `i/N` for
+lists, and decoded dimensions, joined by `|`. The picture's 180 world-unit
+media area sits under it; images are centered and contain-fit without
+upscaling, and the caption never covers image pixels. An executed output with
+host controls keeps its media area while it loads or after a failure, with the
+word centered in it, so a list's paging controls and a saved file's download
+stay.
+
+The whole caption row folds the preview: it highlights under the pointer like
+a closed box's row, and a click (a press and release without moving) folds or
+opens it. Folded, the row stays, with the arrow pointing right and a small
+picture before the size. Folding is view state with the node's layout
+(`view.setPreviewFolded`, `previewFolded`): it changes no value, run or cache
+key, undo treats it like any other layout change, and the stored size request
+opens the picture at the same size again. Clearing the selected asset returns a
+capable node to its "no picture yet" row. Stored AssetRefs naturally survive
 save, reload, and import because no separate preview state is persisted.
 
 An editable selected-input preview also has a passive screen-reader equivalent.
@@ -185,21 +237,29 @@ one, and reports loading, unavailable, or decoded natural dimensions. The
 equivalent is not focusable and is omitted when execution imagery wins source
 precedence or when the selected asset is cleared.
 
-The region is ordinary node body for selection, drag, resize, and hit testing.
-Only the executed-output paging controls add image-specific actions.
+Apart from the caption row's click, the region is ordinary node body for
+selection, drag, resize, and hit testing. Only the executed-output paging
+controls add image-specific actions.
 
-A minimized node keeps an always-visible one-row preview. Available image
-content is contain-fit into that row; otherwise it shows a compact loading,
-unavailable, or `Preview` label. Video/audio DOM transports and paging controls
-are omitted while minimized. Restoring the node returns its full preview and
-stored expanded size. See [Node minimization](node-minimization.md).
+A minimized node keeps the caption row, folded, while it has real content: a
+picture to paint, shown as the small picture and its size, or else a recorded
+text result, shown as the start of its first line. Without either (no preview
+yet, loading, unavailable, or a ready video or audio player) the node is only
+its title bar, with no second row. Clicking the caption opens the picture
+under it at the height it has on the open node, without restoring the node;
+again folds it. Minimized previews start folded: minimizing or restoring the
+node forgets an opened one (`minimizedPreviewOpen`), and restoring brings back
+the open node's own choice.
+Video/audio DOM transports and paging controls are omitted while minimized.
+Restoring the node returns its full preview and stored expanded size. See
+[Node minimization](node-minimization.md).
 
 Video is contain-fit and centered with shared playback controls at readable
 zoom. Audio uses a centered 64px transport row and starts paused. At zoom 0.75
 and above audio play/seek controls are interactive. From 0.5 through 0.75 audio
 becomes a noninteractive type/duration summary. Below 0.5 the canvas paints only the
 media type/count badge. At detail zoom, media DOM is confined to the media area
-while the canvas paints count and cached state in the caption below.
+while the canvas paints count and cached state in the caption row above.
 Media DOM is clipped to the canvas and removed when its node or projected region
 is offscreen. At most 24 visible audio/video roots and 24 output-pager roots are
 mounted; focused, playing, selected, and open-viewer roots receive retention
@@ -209,17 +269,28 @@ activation is consumed.
 Media loading and failure labels identify video or audio. Only 404, 406, and
 410 rendition refusals enter the bounded negative cache; transport and other
 HTTP failures remain retryable. A definitive miss from explicit preview
-intent retains the region as `Preview unavailable`. Disposing the host pauses
+intent leaves the caption row saying why the preview is unavailable. Disposing the host pauses
 media and revokes generated object URLs.
 
 ## Resizing
 
-Existing multiline `core.text` rows retain first claim on user-resize surplus.
-The compact row and active preview map the same stored size request, so preview
-appearance, removal, and zoom do not change multiline editor height. The media
-area grows beyond 180 only when there is no active `core.text` row; the 22-unit
-caption remains reserved in both cases. This preserves the existing preview
-budgets and multiline resize contract.
+The node's bottom edge sizes the preview. While the preview is open, a short
+bar marks it, the same bar a text box has, placed the same way: centered,
+inside the node between the preview and the node's bottom outline, its top 5
+units above that edge. It takes
+the accent color under the pointer and while dragged, and dragging anywhere
+along the edge between the corners changes only the node's height. The
+corners still resize both ways. Once pressed, the bar takes Arrow Up and Arrow
+Down: each press makes the picture 10 units shorter or taller, or an open text
+result one row, until Escape or a press elsewhere. A folded preview, a preview
+that is only its caption row, and a minimized node have no bar. An open text
+result has the same bar; it sizes the text region by the pixel, at least two rows.
+Multiline `core.text` rows keep their
+own heights in lines (see "Text box height" in `docs/widget-editors.md`), so
+the preview takes all of the node's resize surplus, down to its 40-unit floor
+plus the 22-unit caption. The caption-only row and the open preview map the same
+stored size request, so preview appearance, removal, and zoom change neither
+the text boxes nor the size the panel opens at.
 
 ## Local expression estimates
 
@@ -259,15 +330,21 @@ previews suppresses local estimates without discarding recorded images.
 
 ## Recorded text results
 
-A text result appears only when the Data lens recorded-output projection finds
+A text result appears only when the Results lens recorded-output projection finds
 exactly one unambiguous inline string output for the node. Numeric, Boolean,
 list, image, and arbitrary object values do not activate this region. Nodes
 with two or more string outputs are deliberately deferred because choosing one
-would be ambiguous. The full value remains available in the Data lens.
+would be ambiguous. The full value remains available in the Results lens.
 
-Text uses the same measured wrapping as multiline canvas text. A short result
-uses one row; wrapped results grow to their content and stop at six rows. When
-wrapping produces more rows, the final visible row is a `+N more` marker. A
+The result sits under the same "Preview" caption row as a picture, with the
+number of the string's own lines where a picture has its size (line breaks plus one, a final line break adding none, and "empty" for an empty string; like a size, it does not change with the node's width); the row folds it the
+same way, and folded it shows the start of the first line in place of a
+picture, upright and in the caption's quieter text color.
+Text uses the same measured wrapping as multiline canvas text. Without a size
+request the region fits the result, at least two rows and at most six. The
+node's bottom edge (see "Resizing") sizes it past that by the pixel, never
+below two rows; the text boxes keep their own heights. When the result has more
+rows than the region shows, the final visible row is a `+N more` marker. A
 live value that is no longer proven current after a document edit uses the
 existing stale companion vocabulary: semantic light blue text with a dotted
 underline. Frozen or currently proven values use the normal companion value

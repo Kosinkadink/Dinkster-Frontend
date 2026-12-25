@@ -55,8 +55,9 @@ Widget and preview code receives only its scoped client capability through
 `WidgetEnv`; raw theme or token objects are not part of the extension contract.
 Pack-defined schema widget descriptors retain their declared type and JSON
 parameters for `widgetKind` lookup. An active matching kind supplies its normal
-compact view and editor. Without one, the node remains usable through the raw
-value editor and Problems names the unavailable kind.
+compact view and editor. Without one, the node leaves the field out (an input
+keeps its pin), keeps its stored value, and its problem line and Problems name
+the field as not available in this version of Dinkster.
 
 Frontend API 1.1 adds three manifest-first doors that still render only this
 declarative host UI. `editor(id, kind)` registers a titled center-region
@@ -109,7 +110,10 @@ and semantic mode. It can return host-rendered badges, a node color, a title
 suffix, and a short status, or return nothing. It receives no document store,
 renderer, Canvas context, DOM, CSS, theme object, or callback capability.
 
-The host validates and copies every result before rendering. Badge and visible
+A badge is a tab above the node unless it asks for `placement: 'below'`; only
+core puts a mark in the title bar. A badge may name an `icon` from the set the
+canvas paints (Lucide names such as `info`), shown before its words. The host
+validates and copies every result before rendering. Badge and visible
 string counts and lengths are bounded, colors use `#RRGGBB` or `#RRGGBBAA`,
 unknown fields and non-plain objects fail closed, and extension badges cannot
 intercept pointer input. Contributions run in id order. Badges append in that

@@ -4,10 +4,10 @@ The schema uses the present-only `hasDocs: true` marker for documented nodes.
 The marker lets the canvas expose Help synchronously without putting
 documentation descriptors in the node catalog.
 
-Help is available from a documented node's context menu, palette preview, and
-the F1 command when exactly one documented node is selected. The full page
-opens in the Help panel; the node schema description remains the short search
-and palette summary.
+The Help panel follows the selected node without a shortcut. With no single
+documented node selected, it asks for a selection. Help is also available from
+a documented node's context menu, palette preview, and the F1 command. The
+node schema description remains the short search and palette summary.
 
 The panel queries `/api/docs` by pack and node type, selects an exact locale,
 language match, or the descriptor's default locale, and fetches the immutable
@@ -34,12 +34,10 @@ caption = "Map over a list"
 ```
 ````
 
-`asset` is required. `poster` and `caption` are optional. Videos expose native
-controls and never autoplay. Invalid media blocks render as ordinary code.
+`asset` is required. `poster` and `caption` are optional. Videos use the shared
+preview player and never autoplay. Invalid media blocks render as ordinary code.
 
-The shared parser also recognizes valid template-only `dinkster-example` blocks.
-They remain ordinary code in node help because only the Learn panel supplies a
-template-opening action. See [guide browsing](guide-browsing.md).
+`dinkster-example` blocks render as ordinary code, without template-opening actions.
 
 Parser tests cover raw HTML, unsafe links and assets, nested lists,
 unterminated fences, tables, media blocks, and escaped inline syntax. DOM tests

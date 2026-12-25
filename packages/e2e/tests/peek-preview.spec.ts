@@ -37,7 +37,7 @@ const activeDoc = (page: Page) =>
 /** Register the native server as a second backend (no tab targeting yet). */
 async function addNativeBackend(page: Page): Promise<void> {
   await page.getByTestId('status-connection').click()
-  await page.getByRole('button', { name: 'Add backend', exact: true }).click()
+  await page.getByRole('button', { name: 'Add machine', exact: true }).click()
   await page.getByTestId('backend-url-input').fill(NATIVE_BACKEND)
   await page.getByTestId('backend-add').click()
   await expect(page.getByTestId('tab-target')).toBeVisible()
@@ -105,7 +105,7 @@ async function queueAndComplete(page: Page): Promise<void> {
     }
   })
   await page.mouse.click(p.x, p.y, { button: 'right' })
-  await page.getByTestId('context-menu-item').filter({ hasText: 'Execute up to selection' }).click()
+  await page.locator('[data-item-id="core.node.queueSelection"]').click()
   const row = page.getByTestId('execution-row').first()
   await expect(row).toBeVisible({ timeout: 10_000 })
   await expect(row.locator('.execution-status')).toHaveText('Completed', { timeout: 30_000 })
@@ -187,7 +187,7 @@ test('a node wired after the run renders its producer\'s output before ever exec
   await page.locator('[data-item-id="core.canvas.addNode"]').click()
   await expect(page.getByTestId('node-palette')).toBeVisible()
   await page.getByTestId('palette-search').fill('Invert Image')
-  await page.locator('[data-node-type="dev.image.invert"]').click()
+  await page.locator('[data-key="entry:dev.image.invert"]').click()
   await expect(page.getByTestId('node-palette')).not.toBeVisible()
   await page.mouse.click(700, 500)
   const invId = await page.evaluate(() => {
@@ -197,10 +197,11 @@ test('a node wired after the run renders its producer\'s output before ever exec
 
   // Wire grad.image -> invert.image with a real pin drag.
   await drag(page, await pinPoint(page, 'grad', 'image'), await pinPoint(page, invId, 'image'))
-  const doc = await activeDoc(page)
-  const linked = Object.values(doc.graphs['g0']!.links).some((l) =>
-    'node' in l.to && l.to.node === invId && l.to.port === 'image')
-  expect(linked).toBe(true)
+  await expect.poll(async () => {
+    const doc = await activeDoc(page)
+    return Object.values(doc.graphs['g0']!.links).some((l) =>
+      'node' in l.to && l.to.node === invId && l.to.port === 'image')
+  }).toBe(true)
 
   // Producer fallback: the never-ran node shows the producer's recorded
   // output without a second queue (still exactly one execution).

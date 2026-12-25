@@ -14,12 +14,22 @@ sees and makes the same edits live. The sharer's undo/redo history follows
 the tab when the shared session adopts the same document, and the tab's
 revision remains monotonic across that session handoff.
 
+A shared workflow's name is the session title. Renaming the tab renames the
+session, and every participant's tab follows the new title with the effects
+of a rename, the same for the participant who renamed it: the tab's last run
+mark clears and the tab counts as changed since its last save. A participant the
+server lets view but not edit gets each local edit refused with a message, and
+the session stays live; when edit right is withdrawn while an edit is on its
+way, that edit is dropped the same way.
+
 Share, Join, and reload rejoin keep the existing local tab available until
 the session snapshot and its ordered catch-up operations are ready. A failed,
 closed, or stale attempt closes only its unadopted transport, preserves the
 local tab and history, and reports the failure through the existing action
-status. Reload keeps its membership record after a transient failure so it can
-retry. A changed tab, backend, session, or closure during the attempt rejects
+status. Unloading the page keeps the membership, so a reload rejoins it. When
+the machine cannot be reached during the reload, the tab shows a Problem saying
+it is waiting to rejoin, and it rejoins when that machine's connection comes
+back; edits made meanwhile are replaced by the shared version. A changed tab, backend, session, or closure during the attempt rejects
 that stale result; changing only the editor view does not.
 
 Successful adoption targets the session backend. Operations newer than the HTTP
@@ -229,42 +239,31 @@ alongside the server-stamped agent identity. Activity is ephemeral, untrusted
 display state, never authorization or an operation. A lost/revoked connection
 cannot promise delivery of a final activity frame. Unknown or invalid activity
 is ignored. The op envelope, revision model and `protocolVersion: 1` are unchanged.
+An agent sends presence through the same `PresenceChannel` (`@dinkster/client`)
+a browser uses, so a change of activity alone is sent at once, the heartbeat
+repeats the latest activity, and blurring the canvas keeps it; the headless
+example (`docs/examples/headless-collaboration`) reports each edit this way.
 
-## Checkpoint publication
+## Server snapshot
 
-Every connected shared session helps bound future join work by publishing
-client-materialized checkpoints. Publication never reads the optimistic
-document shown by the UI: it captures the session's separate authoritative
-`confirmed` document at exactly `confirmedRevision`, so pending local
-intentions cannot leak into a snapshot before the server orders them.
+The server owns the session snapshot: once more than 256 ops are retained,
+the append that crosses that bound folds all but the newest 128 into the
+snapshot in the same store transaction (Dinkster
+`packages/dinkster-collab/src/dinkster_collab/sessions.py`). Clients only read
+it. The join sequence is GET snapshot, GET retained ops after its revision,
+then the WS descriptor and replay.
 
-- A client becomes eligible after 200 confirmed ops beyond the last known
-  checkpoint, or after 20 confirmed ops once that checkpoint is 60 seconds
-  old. It waits a random 0-5 seconds and re-checks before PUT so peers do not
-  stampede the same revision.
-- The last-known checkpoint comes from the initial GET snapshot, reconnect
-  descriptors, conflict-resolution GETs, and this client's successful PUTs.
-  A newer observed checkpoint resets the op count and age.
-- There is at most one snapshot PUT in flight per session and at least 30
-  seconds between this client's successful publications. A 409
-  `snapshot-invalid` is a benign competing publisher: the client GETs the
-  current snapshot revision and resets its counters. A network failure waits
-  for newer confirmed work before another periodic attempt.
-- Disconnected and catching-up sessions do not publish. Close performs one
-  non-blocking, best-effort flush only when the threshold is already met, the
-  transport is connected, no PUT is in flight, and the confirmed document is
-  synchronously available.
-- Successful publications log the revision, folded-op count, and reason for
-  profiling catch-up improvements. The join sequence is unchanged: GET
-  snapshot, GET retained ops after its revision, then WS descriptor/replay.
-
-The pure cadence/counter state is in
-`core/src/commands/snapshot-publication-policy.ts`; SharedDocumentSession owns
-timers and I/O. Proving coverage is in
-`core/test/snapshot-publication-policy.test.ts` and the checkpoint publication
-cases in `core/test/shared-session.test.ts`. The gated two-client live spec in
-`client/test/collab-live.integration.test.ts` now authors a 200-op checkpoint
-and joins a third client from it; it is not run as part of this slice.
+- An op whose patch does not apply to the server's document is refused with
+  409 `patch-conflict`; the client's confirmed document has diverged, so it
+  resyncs from the snapshot and its pending intentions re-execute there.
+- A submitted op whose acknowledgment was lost and whose identity was folded
+  away before the client resynced can neither be confirmed nor refused: the
+  client drops that intention and reports `session.delivery-ambiguous` rather
+  than risk applying it twice.
+- The server and the editor judge stored node shapes alike; both read the case
+  file `packages/core/fixtures/workflow-node-shapes.json`, a byte-identical
+  copy of Dinkster `tests/fixtures/workflow-node-shapes.json` that
+  `pnpm ci:fast` compares.
 
 ## Lifecycle guarantees
 
@@ -311,12 +310,16 @@ While a shared tab is active on the canvas, every participant sees where
 the others are: a colored, labeled cursor per remote actor, colored rings
 around the nodes and reroute dots each has selected, a fainter ring on the
 node each is hovering, dashed ghost outlines where each is dragging nodes
-or reroutes mid-gesture, and a ghosted dashed noodle while each is pulling a
+or reroutes mid-gesture, and a faded solid noodle while each is pulling a
 link from a node socket or reroute,
 that actor's viewport rectangle on the minimap, and the participant list
 in the modal. Presence is ephemeral by contract (the platform pin: NEVER
 stored in shared document state) - the backend relays presence WS frames
-to other subscribers and never persists or echoes them.
+to other subscribers and never persists or echoes their cursor state. A
+server-owned `{v: 1, people: {actorId: identity}}` presence payload supplies
+names for the shared session, including the receiving actor. Guest identities
+carry `guestNumber` and the engine-wide `guestCount`; only session members'
+identities are disclosed, not the engine's other participants.
 
 - The payload schema is owned by the client transport
   (`client/src/presence-payload.ts`, `PRESENCE_VERSION = 1`) since the backend
@@ -370,7 +373,10 @@ to other subscribers and never persists or echoes them.
   Actor colors are a deterministic hash of the actor id, so every
   participant paints every actor the same color with no coordination.
   Participant rows and cursor labels prefer `identity.displayName`, with the
-  actor-id prefix as a fallback. Agents show a badge, owner, and harness.
+  localized Guest or Guest N as the unnamed human fallback. The engine assigns
+  one number across a guest's memberships, retains known numbers through
+  reconnects, and resets numbering only when no guest remains. Agents keep
+  their existing labels, badge, owner, and harness.
 - Agent setting proposals appear as cards in the collaboration panel. The
   browser resolves each proposal against its local settings registry and
   validates the proposed value before enabling Apply. Applying is an explicit
@@ -391,10 +397,10 @@ to other subscribers and never persists or echoes them.
   only when that remote actor's complete snapshot omits `drag`, the actor
   leaves, or the channel expires.
 - A remote noodle resolves its semantic origin against the receiving scene
-  and paints in that actor's deterministic color at reduced alpha with the
-  same short dash as other presence ghosts. It is paint-only: it never enters
-  the interaction overlay, hit testing, compatible-target calculation, or
-  drop handling. Missing scene origins are ignored.
+  and paints solid in that actor's deterministic color at reduced alpha; a
+  dashed wire means only that it may carry nothing. It is paint-only: it
+  never enters the interaction overlay, hit testing, compatible-target
+  calculation, or drop handling. Missing scene origins are ignored.
 - Remote viewports paint on the minimap only (each actor's `view` rect in
   their color, beneath the local viewport rectangle, never affecting fit
   bounds) - the main canvas stays uncluttered.

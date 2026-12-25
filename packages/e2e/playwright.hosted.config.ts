@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { accessSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { defineConfig } from '@playwright/test'
@@ -38,55 +39,71 @@ const generation = requiredDirectory('DINKSTER_E2E_GENERATION')
 const generationPython = resolve(generation, 'python/bin/python')
 accessSync(generationPython)
 const nativeLibrary = resolve(frontendRoot, '.ci/native-library')
-const nativeOutput = resolve(nativeLibrary, 'output')
-const nativeImports = resolve(nativeLibrary, 'imports')
+const nativeEngineState = resolve(frontendRoot, '.ci/native-engine-state')
+const peerEngineState = resolve(frontendRoot, '.ci/peer-engine-state')
 const nativeCheckpoints = resolve(nativeLibrary, 'checkpoints')
 if (argumentProject) {
-  // Reset mutable test state without changing the captured generation.
-  rmSync(nativeOutput, { recursive: true, force: true })
-  rmSync(nativeImports, { recursive: true, force: true })
-  rmSync(resolve(nativeLibrary, 'vault'), { recursive: true, force: true })
-  rmSync(resolve(nativeLibrary, 'project-folders.json'), { force: true })
-  rmSync(resolve(nativeLibrary, 'value-store'), {
-    recursive: true,
-    force: true,
-  })
-  rmSync(resolve(nativeLibrary, 'worker-state'), {
-    recursive: true,
-    force: true,
-  })
-  mkdirSync(nativeOutput, { recursive: true })
-  mkdirSync(nativeImports, { recursive: true })
+  // Migration metadata and engine bindings must reset with their record database.
+  for (const directory of [nativeLibrary, nativeEngineState, peerEngineState]) {
+    rmSync(directory, { recursive: true, force: true })
+  }
   mkdirSync(resolve(nativeLibrary, 'vault'), { recursive: true })
+  mkdirSync(nativeCheckpoints, { recursive: true })
   writeFileSync(
-    resolve(nativeLibrary, 'settings.json'),
-    JSON.stringify({ features: { templates: { enabled: true } } }),
+    resolve(nativeCheckpoints, 'audit-local-checkpoint.safetensors'),
+    'Dinkster hosted E2E checkpoint fixture\n',
   )
-  writeFileSync(
-    resolve(nativeLibrary, 'mounts.toml'),
-    `[settings]\noutput-mount = "output"\n\n[mounts.output]\npath = ${JSON.stringify(nativeOutput)}\nmode = "readwrite"\n\n[mounts.imports]\npath = ${JSON.stringify(nativeImports)}\nmode = "readwrite"\n\n[mounts.checkpoints]\npath = ${JSON.stringify(nativeCheckpoints)}\nmode = "read"\nkind = "model/checkpoint"\n`,
+  // The engine adds output and imports to the library's initial grants.
+  execFileSync(
+    generationPython,
+    [
+      '-c',
+      [
+        'import sys',
+        'from pathlib import Path',
+        'from dinkster_assets.mounts import MountConfiguration, MountDef',
+        'from dinkster_library import LibraryClient',
+        'from dinkster_store.library_lock import prepare_records',
+        'library, state = map(Path, sys.argv[1:])',
+        'environment, _ = prepare_records(library, state)',
+        'with LibraryClient(library) as helper:',
+        '    checkpoint = MountDef("checkpoints", library / "checkpoints", kind="model/checkpoint")',
+        '    MountConfiguration.load(helper).save([checkpoint])',
+        '    settings = helper.call("settings.get", environment=environment)["settings"]',
+        '    helper.call("settings.patch", environment=environment, revision=settings["revision"],',
+        '                patch={"features": {"templates": {"enabled": True}}})',
+      ].join('\n'),
+      nativeLibrary,
+      nativeEngineState,
+    ],
+    { stdio: 'pipe' },
   )
 }
-const checkpointFixture = resolve(
-  nativeCheckpoints,
-  'audit-local-checkpoint.safetensors',
-)
-mkdirSync(nativeCheckpoints, { recursive: true })
-writeFileSync(checkpointFixture, 'Dinkster hosted E2E checkpoint fixture\n')
 const frontendPort = port('DINKSTER_E2E_PORT', 5410)
 const nativePort = port('DINKSTER_E2E_NATIVE_PORT', 5412)
 const nativeFrontendPort = port(
   'DINKSTER_E2E_NATIVE_FRONTEND_PORT',
   frontendPort + 3,
 )
-const guidePort = port('DINKSTER_E2E_GUIDE_PORT', nativePort + 2)
-if (new Set([frontendPort, nativePort, nativeFrontendPort, guidePort]).size !== 4)
+const peerPort =
+  selectedProject === 'backend-serial'
+    ? port('DINKSTER_E2E_SHARED_LIBRARY_PEER_PORT', nativePort + 4)
+    : undefined
+const ports = [
+  frontendPort,
+  nativePort,
+  nativeFrontendPort,
+  ...(peerPort === undefined ? [] : [peerPort]),
+]
+if (new Set(ports).size !== ports.length)
   throw new Error('hosted E2E ports must differ')
 const nativeBackend = `http://127.0.0.1:${nativePort}`
 process.env['DINKSTER_NATIVE_BACKEND'] = nativeBackend
-process.env['DINKSTER_E2E_GUIDE_BACKEND'] = `http://127.0.0.1:${guidePort}`
 process.env['DINKSTER_E2E_NATIVE_FRONTEND'] =
   `http://127.0.0.1:${nativeFrontendPort}`
+if (peerPort !== undefined) {
+  process.env['DINKSTER_SHARED_LIBRARY_PEER'] = `http://127.0.0.1:${peerPort}`
+}
 
 export default defineConfig({
   ...baseConfig,
@@ -108,7 +125,10 @@ export default defineConfig({
         `--generation ${JSON.stringify(generation)}`,
         `--allow-origin http://127.0.0.1:${frontendPort}`,
         `--allow-origin http://127.0.0.1:${nativeFrontendPort}`,
+        `--trusted-upload-origin http://127.0.0.1:${frontendPort}`,
+        `--trusted-upload-origin http://127.0.0.1:${nativeFrontendPort}`,
         `--library-root ${JSON.stringify(nativeLibrary)}`,
+        `--engine-state-root ${JSON.stringify(nativeEngineState)}`,
         '--execution-cache-mode memory',
         '--allow-mount-changes',
         `--execution-python ${JSON.stringify(generationPython)}`,
@@ -119,33 +139,35 @@ export default defineConfig({
       reuseExistingServer: false,
       timeout: 180_000,
     },
-    {
-      command: [
-        JSON.stringify(generationPython),
-        '-m dinkster.serve',
-        '--host 127.0.0.1',
-        `--port ${guidePort}`,
-        '--no-default-packs',
-        `--pack ${JSON.stringify(resolve(frontendRoot, 'packages/e2e/fixtures/guide-pack/dinkster-pack.toml'))}`,
-        `--allow-origin http://127.0.0.1:${frontendPort}`,
-        `--allow-origin http://127.0.0.1:${nativeFrontendPort}`,
-        `--library-root ${JSON.stringify(resolve(frontendRoot, '.ci/guide-library'))}`,
-      ].join(' '),
-      cwd: dinksterRoot,
-      env: {
-        ...process.env, CUDA_VISIBLE_DEVICES: '',
-        PYTHONPATH: [resolve(frontendRoot, 'packages/e2e/fixtures/guide-pack'), process.env['PYTHONPATH']].filter(Boolean).join(':'),
-      },
-      url: `${process.env['DINKSTER_E2E_GUIDE_BACKEND']}/api/docs?kind=guide&limit=1`,
-      reuseExistingServer: false,
-      timeout: 180_000,
-    },
+    ...(peerPort === undefined
+      ? []
+      : [
+          {
+            command: [
+              JSON.stringify(generationPython),
+              '-m dinkster.serve',
+              '--host 127.0.0.1',
+              `--port ${peerPort}`,
+              `--generation ${JSON.stringify(generation)}`,
+              `--library-root ${JSON.stringify(nativeLibrary)}`,
+              `--engine-state-root ${JSON.stringify(peerEngineState)}`,
+              '--execution-cache-mode memory',
+              `--execution-python ${JSON.stringify(generationPython)}`,
+            ].join(' '),
+            cwd: dinksterRoot,
+            env: { ...process.env, CUDA_VISIBLE_DEVICES: '' },
+            url: `${process.env['DINKSTER_SHARED_LIBRARY_PEER']}/api/health`,
+            reuseExistingServer: false,
+            timeout: 180_000,
+          },
+        ]),
     {
       command: `pnpm --filter @dinkster/app dev --mode test --host 127.0.0.1 --port ${frontendPort} --strictPort`,
       cwd: frontendRoot,
       env: {
         ...process.env,
         DINKSTER_NATIVE_BACKEND: nativeBackend,
+        DINKSTER_TEST_CACHE_DIR: resolve(frontendRoot, `.ci/vite-${frontendPort}`),
       },
       url: `http://127.0.0.1:${frontendPort}`,
       reuseExistingServer: false,
@@ -157,6 +179,7 @@ export default defineConfig({
       env: {
         ...process.env,
         DINKSTER_NATIVE_BACKEND: nativeBackend,
+        DINKSTER_TEST_CACHE_DIR: resolve(frontendRoot, `.ci/vite-${nativeFrontendPort}`),
       },
       url: `http://127.0.0.1:${nativeFrontendPort}`,
       reuseExistingServer: false,

@@ -9,13 +9,17 @@
 
 import { boundarySceneId, type Scene } from './scene.js'
 import { canvasPaintTokens } from './tokens.js'
+import { t } from '@dinkster/core'
 
 export type CanvasIconName =
   | 'volume-x' | 'ban' | 'play' | 'play-to' | 'play-from' | 'play-between'
-  | 'trash-2' | 'circle' | 'ellipsis-vertical' | 'folder-open' | 'group' | 'ungroup' | 'boxes'
-  | 'sliders-horizontal' | 'panel-top-close' | 'panel-top-open'
+  | 'trash-2' | 'circle' | 'ring' | 'minus' | 'x' | 'ellipsis-vertical' | 'folder-open' | 'group' | 'ungroup' | 'subgraph'
+  | 'sliders-horizontal' | 'panel-top-close' | 'panel-top-open' | 'monitor' | 'server'
+  | 'link' | 'unlink' | 'arrow-left-right'
   | 'check' | 'clock' | 'database' | 'triangle-alert' | 'info'
-  | 'image' | 'palette' | 'chevron-right' | 'list' | 'list-checks' | 'spline'
+  | 'image' | 'audio-lines' | 'file' | 'palette' | 'chevron-right' | 'chevron-down' | 'list' | 'list-checks' | 'spline'
+  | 'circle-x' | 'list-tree' | 'scroll-text' | 'forward' | 'arrow-right' | 'archive' | 'unplug' | 'repeat' | 'lock' | 'key-round'
+  | 'mic' | 'camera' | 'box' | 'crop' | 'shapes' | 'columns-2' | 'folder-output' | 'film' | 'rotate-3d' | 'layers' | 'ruler'
 
 export interface ToolboxButton {
   /** Stable namespaced id ('core.mode.muted', 'core.delete'). */
@@ -45,20 +49,21 @@ export interface PartialExecutionAvailability {
   readonly fromOnwards?: string
 }
 
-/** Partial actions in semantic before -> between -> after order. */
+/** Partial actions in semantic before -> eligible range -> after order. */
 export function partialExecutionButtons(
   availability: PartialExecutionAvailability,
+  betweenEligible: boolean,
 ): readonly ToolboxButton[] {
   const button = (id: string, icon: NonNullable<ToolboxButton['icon']>, label: string, reason: string | undefined): ToolboxButton => ({
     id,
     icon,
     label,
-    ...(reason !== undefined ? { disabled: true, reason } : {}),
+    ...(reason !== undefined ? { reason } : {}),
   })
   return [
-    button('core.queueUpToHere', 'play-to', 'Execute up to', availability.upTo),
-    button('core.queueBetween', 'play-between', 'Execute between', availability.between),
-    button('core.queueFromHere', 'play-from', 'Execute from onwards', availability.fromOnwards),
+    button('core.queueUpToHere', 'play-to', t('canvas.hover.toolbox.upTo'), availability.upTo),
+    ...(betweenEligible ? [button('core.queueBetween', 'play-between', t('canvas.hover.toolbox.between'), availability.between)] : []),
+    button('core.queueFromHere', 'play-from', t('canvas.hover.toolbox.from'), availability.fromOnwards),
   ]
 }
 
@@ -135,7 +140,7 @@ export interface ToolboxLayout {
  * Chrome dimensions are specified in screen pixels and divided by camera
  * scale here because drawing and hit-testing both consume world coordinates.
  * Undefined when nothing renderable: no buttons, or the selection matches
- * no scene nodes (links/reroutes alone never grow a toolbox).
+ * no scene nodes or groups (links/reroutes alone never grow a toolbox).
  */
 export function toolboxLayout(
   scene: Scene,
@@ -144,9 +149,10 @@ export function toolboxLayout(
   scale: number,
   paintedOutlineTop?: number,
   clearanceScreenPx = TOOLBOX_GAP_FROM_SELECTION,
+  groupSelection?: ReadonlySet<string>,
 ): ToolboxLayout | undefined {
   const renderableRows = rows.filter((row) => row.some((entry) => entry.kind === 'button'))
-  if (renderableRows.length === 0 || selection.size === 0) return undefined
+  if (renderableRows.length === 0 || (!selection.size && !groupSelection?.size)) return undefined
   let minX = Infinity
   let maxX = -Infinity
   let outlineTop = Infinity
@@ -170,6 +176,12 @@ export function toolboxLayout(
       node.y - BOUNDARY_SELECTION_OUTLINE_OUTSET - SELECTION_OUTLINE_STROKE_WIDTH / 2,
     )
     selectedNodeCount++
+  }
+  if (groupSelection?.size) for (const group of scene.groups) {
+    if (!groupSelection.has(group.id)) continue
+    minX = Math.min(minX, group.x)
+    maxX = Math.max(maxX, group.x + group.width)
+    outlineTop = Math.min(outlineTop, group.y - canvasPaintTokens.group.selectionOutset)
   }
   if (minX === Infinity) return undefined
   if (selectedNodeCount >= 2) {

@@ -116,7 +116,7 @@ describe('peekCandidatesFor', () => {
   it('offers only explicit preview:true outputs in schema order', () => {
     const schema = {
       type: 'test.media',
-      items: [
+      body: [
         { kind: 'output', id: 'video', type: { kind: 'concrete', name: 'VIDEO' }, preview: true },
         { kind: 'output', id: 'unmarkedAudio', type: { kind: 'concrete', name: 'AUDIO' } },
         { kind: 'output', id: 'audio', type: { kind: 'concrete', name: 'AUDIO' }, preview: true },
@@ -133,7 +133,7 @@ describe('peekCandidatesFor', () => {
   it('carries model3d intent through concrete and asset-typed outputs', () => {
     const schema = {
       type: 'test.model3d',
-      items: [
+      body: [
         { kind: 'output', id: 'model', type: { kind: 'concrete', name: 'MODEL3D' }, preview: true },
         {
           kind: 'output',
@@ -197,8 +197,26 @@ const fakeValues = (script: {
 const transientOf = (e: unknown): boolean | undefined => (e as { transient?: boolean }).transient
 
 describe('fetchPeekRendition', () => {
+  it('returns empty media without asking for a picture rendition', async () => {
+    for (const descriptor of [
+      { typeId: 'IMAGE', fingerprint: 'empty-image', meta: { shape: [0, 64, 96, 3] } },
+      { typeId: 'MASK', fingerprint: 'empty-mask', meta: { shape: [0, 64, 96] } },
+      { typeId: 'VIDEO', fingerprint: 'empty-video', meta: { effective: { frame_count: 0 } } },
+      { typeId: 'list<IMAGE>', fingerprint: 'empty-list', length: 0 },
+      { typeId: 'list<list<IMAGE>>', fingerprint: 'empty-nested-list', length: 2 },
+    ]) {
+      const result = await fetchPeekRendition({
+        peek: async (query) => ({ available: true,
+          descriptor: query.element === undefined ? descriptor : { typeId: 'list<IMAGE>', fingerprint: 'inner', length: 0 },
+          renditions: [png] }),
+        rendition: async () => { throw new Error('An empty value has no picture to render') },
+      }, 'job', [{ node: 'preview', output: 'out' }])
+      expect(result.empty).toEqual(descriptor.length === 2 ? { ...descriptor, length: 0 } : descriptor)
+    }
+  })
+
   it('keeps camera and model metadata on the same runtime occurrence and refuses changed identities', async () => {
-    const schema = { type: 'test.model-preview', items: [
+    const schema = { type: 'test.model-preview', body: [
       { kind: 'output', id: 'model', type: { kind: 'concrete', name: 'FILE_3D_GLTF' }, preview: true },
       { kind: 'output', id: 'camera', type: { kind: 'concrete', name: 'LOAD3D_CAMERA' } },
       { kind: 'output', id: 'placement', type: { kind: 'concrete', name: 'LOAD3D_MODEL_INFO' } },
@@ -384,6 +402,41 @@ describe('fetchPeekRendition', () => {
       mime: 'audio/wav', count: 3,
     })
     expect(calls).toEqual(['peek:root', 'peek:0'])
+  })
+
+  it('steps a list of lists over every inner item, outer items first, and states its shape', async () => {
+    const nested = (leaf: 'MASK' | 'IMAGE', lengths: Record<string, number>) => {
+      const rendered: string[] = []
+      const values: PeekValues = {
+        peek: async (query) => {
+          const at = query.element?.join(',') ?? 'root'
+          return lengths[at] !== undefined
+            ? { available: true, descriptor: { typeId: `list<list<${leaf}>>`, fingerprint: at, length: lengths[at] }, renditions: [] }
+            : { available: true, descriptor: { typeId: leaf, fingerprint: at, meta: { shape: [1, 20, 30, 3] } }, renditions: [{ kind: 'png', mime: 'image/png', default: true }] }
+        },
+        rendition: async (query) => {
+          rendered.push(query.element!.join(','))
+          return { available: true, bytes: new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).buffer, mime: 'image/png', kind: 'png', fingerprint: rendered.at(-1)! }
+        },
+      }
+      return async (index: number) => {
+        const result = await fetchPeekRendition(values, 'job', [{ node: 'n', output: 'out' }], undefined, { batchIndex: index })
+        return { count: result.count, nesting: result.nesting, batchNesting: result.imageBatch?.nesting, item: rendered.at(-1) }
+      }
+    }
+    // Two outer lists holding one and three masks: four items in all.
+    const masks = nested('MASK', { root: 2, '0': 1, '1': 3 })
+    await expect(masks(0)).resolves.toMatchObject({ count: 4, nesting: { levels: [[2, 2], [1, 3]], typeId: 'MASK', starts: [1] } })
+    await expect(masks(1)).resolves.toMatchObject({ count: 4, item: '1,0' })
+    await expect(masks(3)).resolves.toMatchObject({ count: 4, item: '1,2' })
+    // An empty inner list hides nothing after it and counts in the shape.
+    const gaps = nested('MASK', { root: 3, '0': 0, '1': 2, '2': 0 })
+    await expect(gaps(0)).resolves.toMatchObject({ count: 2, item: '1,0', nesting: { levels: [[3, 3], [0, 2]] } })
+    await expect(gaps(1)).resolves.toMatchObject({ count: 2, item: '1,1' })
+    // Lists of lists of pictures state the same shape, for the cached batch too.
+    const images = nested('IMAGE', { root: 2, '0': 2, '1': 1 })
+    const shape = { levels: [[2, 2], [1, 2]], typeId: 'IMAGE', starts: [2] }
+    await expect(images(0)).resolves.toMatchObject({ count: 3, nesting: shape, batchNesting: shape })
   })
 
   it('skips unsupported MIME and falls back to the next renderable candidate', async () => {
