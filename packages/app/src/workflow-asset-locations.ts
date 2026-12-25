@@ -1,5 +1,6 @@
 import { asNodeId, buildGraphConnectivity, documentNodeResolver, effectiveOccurrenceTopology, effectiveWidgetDefault, elabInputsOf, elaborateInterface, occurrenceDynamicView, occurrenceKey, readWhenUnset, subgraphDefIdOf, valueKeyOf, widgetValueOf, type AssetRef, type ElaborateOptions, type Json, type LinkId, type SchemaResolver, type WorkflowDocument } from '@dinkster/core'
-import type { LookupAnswerState, NodeSchema } from '@dinkster/core'
+import { occurrenceWalker, type LookupAnswerState, type NodeSchema } from '@dinkster/core'
+import { mediaBeforeRun } from './media-before-run.js'
 import { lookupArgsJson, type LookupEntry } from '@dinkster/client'
 
 export interface WorkflowDependenciesInput {
@@ -23,10 +24,13 @@ export function workflowDependencies(input: WorkflowDependenciesInput): Workflow
   const resolve = Object.assign((type: string) => input.schemas.get(type), {
     typeDisplayNames: input.typeDisplayNames, typeAcceptance: () => input.typeAcceptance,
   })
+  const assets = workflowAssetOccurrences(input.document, resolve)
+  const exact = assets.some(item => item.asset.mediaType.startsWith('video/')) ? new Set<string>() : undefined
   const named = workflowNamedAssetOccurrences(input.document, resolve, (lookup, args) =>
-    input.lookupEntries.get(lookupArgsJson([lookup, args])) as LookupAnswerState | undefined)
+    input.lookupEntries.get(lookupArgsJson([lookup, args])) as LookupAnswerState | undefined, exact)
   return {
-    assets: workflowAssetOccurrences(input.document, resolve),
+    assets: exact?.size ? assets.map(item =>
+      exact.has(item.asset.digest) ? { ...item, exactFrames: true } : item) : assets,
     models: named.filter((field) => field.kind.startsWith('model/')),
     unresolvedFiles: named.filter((field) => !field.kind.startsWith('model/') && field.name.length > 0 && field.asset === undefined),
     wiredOccurrences: new Set(named.filter((field) => field.outputWired).map((field) =>
@@ -45,6 +49,7 @@ export function isAssetRef(value: unknown): value is AssetRef {
 const EXT_KEY = 'dinkster.assetLocations'
 
 export interface WorkflowAssetOccurrence {
+  readonly exactFrames?: boolean
   readonly graph: string
   readonly node: string
   readonly input: string
@@ -103,8 +108,10 @@ function workflowNamedAssetOccurrences(
   doc: WorkflowDocument,
   resolveSchema: SchemaResolver,
   lookupAnswers: ElaborateOptions['lookupAnswers'],
+  exact?: Set<string>,
 ): readonly WorkflowNamedAssetOccurrence[] {
   const resolve = documentNodeResolver(doc, resolveSchema)
+  const walker = exact && occurrenceWalker(doc, resolveSchema)
   const visit = (graphId: string, path: readonly string[], ancestors: ReadonlySet<string>): WorkflowNamedAssetOccurrence[] => {
     const graph = doc.graphs[graphId]
     if (graph === undefined || ancestors.has(graphId)) return []
@@ -130,9 +137,21 @@ function workflowNamedAssetOccurrences(
       const base = connectivity(node.id)
       const inputs = [...new Set([...(base.inputPorts?.() ?? []), ...(view.inputPorts.get(node.id) ?? [])])]
       const connected = { ...base, isInputConnected: (port: string) => inputs.includes(port), inputPorts: () => inputs }
-      return elabInputsOf(elaborateInterface(schema, node, connected, {
+      const frameInputs = new Set<string>()
+      const rows = elabInputsOf(elaborateInterface(schema, node, connected, {
         promoteGhosts: false, ...(lookupAnswers === undefined ? {} : { lookupAnswers }),
-      })).flatMap((item): WorkflowNamedAssetOccurrence[] => {
+        inputFacts: (inputId, fact) => {
+          if (fact === 'frames') frameInputs.add(inputId)
+          return undefined
+        },
+      }))
+      // Tracing a wire elaborates its producers. Do that outside the consumer's memoized reads.
+      if (walker && exact) for (const inputId of frameInputs) {
+        const value = connected.isInputConnected(inputId) ? undefined : node.values[inputId]
+        const asset = isAssetRef(value) ? value : mediaBeforeRun(walker, { graphId, instancePath: path, nodeId: node.id, inputId })?.asset
+        if (asset) exact.add(asset.digest)
+      }
+      return rows.flatMap((item): WorkflowNamedAssetOccurrence[] => {
         const widget = item.spec.widget
         const input = valueKeyOf(item)
         if (item.apiName === undefined || item.spec.sent === false || connected.isInputConnected(input) ||

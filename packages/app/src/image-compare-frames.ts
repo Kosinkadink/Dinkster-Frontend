@@ -5,7 +5,7 @@ import { assetView, useAsset } from './asset-view.js'
 import { useSignal } from './solid-adapter.js'
 import type { PreviewData } from '@dinkster/client'
 import { occurrencesForView, occurrenceWalker, parseTypedLiteralWire, type OccurrencePlace, type WidgetParts, type WorkflowDocument } from '@dinkster/core'
-import { applyMediaEdits, editedMediaUrl, mediaBeforeRun, type MediaBeforeRun, type MediaEdit } from './media-before-run.js'
+import { applyMediaEdits, editedMediaUrl, mediaBeforeRun, pictureFactsMode, videoSampleKey, type MediaBeforeRun, type MediaEdit } from './media-before-run.js'
 import { fileVideoInspection } from './video-preview.js'
 import { viewInstancePath, type AppState, type Tab } from './app-state.js'
 import { liveExactnessFor } from './companion-display.js'
@@ -36,9 +36,8 @@ async function fileVideo(app: AppState, tab: Tab, file: MediaBeforeRun, signal: 
   const { digest } = file.asset
   const view = assetView(backend.connection, digest)
   if (!view) return
-  await backend.fileFacts.ensure(digest)
+  const facts = await backend.fileFacts.picture(digest, pictureFactsMode(file.rendition, file.edits))
   if (signal.aborted || !view.current()) return
-  const facts = backend.fileFacts.displayRead(digest)
   if (!facts?.width || !facts.height || !facts.fps) return
   const media = applyMediaEdits({ ...facts, width: facts.width, height: facts.height,
     ...(facts.frames === undefined ? {} : { frameCount: facts.frames }) }, file.edits, true)
@@ -49,7 +48,8 @@ async function fileVideo(app: AppState, tab: Tab, file: MediaBeforeRun, signal: 
   const src = editedMediaUrl(view.url, media)
   const fetch = view.transport
   const inspection = fileVideoInspection({ width: media.width, height: media.height, fps: media.fps, duration,
-    ...(count === undefined ? {} : { frames: count }) }, { url: src, signal: view.signal, ...(fetch && { fetch }) })
+    ...(count === undefined ? {} : { frames: count }) }, { url: src, signal: view.signal,
+      sampleKey: videoSampleKey(view.url, facts, media, file.edits), ...(fetch && { fetch }) })
   return { src, video: true, media, duration, count, sourceFps: media.fps, inspection }
 }
 
@@ -151,7 +151,9 @@ export async function readImageCompareInput(app: AppState, tab: Tab, at: EditorI
     if (!current()) return []
     const frame = { channel: at.inputId, timestamp: 0, payload: {} }
     if (peek.available && peek.descriptor.typeId === 'AUDIO') {
-      return [{ ...frame, audio: audioPreview(values, query, peek.descriptor, peek.renditions) }]
+      // Compare draws both tracks from decoded samples. Don't wait for separate waveform images.
+      const windows = peek.renditions.filter((entry) => entry.kind === 'window')
+      return [{ ...frame, audio: audioPreview(values, query, peek.descriptor, windows) }]
     }
     if (peek.available && peek.descriptor.typeId === 'VIDEO') {
       const inspection = editorVideoInspection(source, peek)
@@ -312,20 +314,31 @@ export function maskOverlay(a: ImageBitmap, b: ImageBitmap, mode: CompareMode, f
   return canvas
 }
 
+export function compareSize(image: ComparePicture, pane: number, height: number, zoom: number) {
+  const scale = Math.min(pane / image.width, height / image.height) * zoom
+  return { width: image.width * scale, height: image.height * scale }
+}
+
+export function compareOffset(offset: number, size: number, visible: number) {
+  const limit = Math.max(0, (size - visible) / 2)
+  return Math.max(-limit, Math.min(limit, offset))
+}
+
 export function drawImageCompare(canvas: HTMLCanvasElement, images: Partial<Record<ImageCompareSide, ComparePicture>>, split: number, divider: { readonly color: string; readonly width: number },
-  view = { pair: false, zoom: 1, x: 0, y: 0 }): void {
+  view: { pair: boolean; zoom: number; x: number; y: number }): void {
   const context = canvas.getContext('2d')
   if (!context) return
   context.clearRect(0, 0, canvas.width, canvas.height)
   const pane = view.pair ? canvas.width / 2 : canvas.width
   const draw = (image: ComparePicture, start: number): void => {
-    const scale = Math.min(pane / image.width, canvas.height / image.height) * view.zoom
-    const width = image.width * scale; const height = image.height * scale
+    const { width, height } = compareSize(image, pane, canvas.height, view.zoom)
+    const x = compareOffset(view.x, width, pane)
+    const y = compareOffset(view.y, height, canvas.height)
     context.save()
     context.beginPath()
     context.rect(start, 0, pane, canvas.height)
     context.clip()
-    context.drawImage(image, start + (pane - width) / 2 + view.x * pane, (canvas.height - height) / 2 + view.y * canvas.height, width, height)
+    context.drawImage(image, start + (pane - width) / 2 + x, (canvas.height - height) / 2 + y, width, height)
     context.restore()
   }
   if (images.image_b) draw(images.image_b, canvas.width - pane)

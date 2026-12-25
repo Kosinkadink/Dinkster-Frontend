@@ -1,8 +1,14 @@
 import { mkdir } from 'node:fs/promises'
+import type { PermissionCategory } from '@dinkster/client'
 import { expect, test } from '../visual.js'
 
 test('auth-off principals retain permission toggles through the production decoder', async ({ page, request }, testInfo) => {
-  const categories = { edit: true, execute: true, read: true, assets: true, settings: false, queue: false, operate: false, share: false }
+  const categories = {
+    edit: true, execute: true, read: true, assets: true,
+    assetDelete: false, assetRestore: false, assetPurge: false,
+    settings: false, queue: false, operate: false, share: false,
+  } satisfies Record<PermissionCategory, boolean>
+  const keys = Object.keys(categories)
   await page.route('**/api/nodes*', (route) => route.fulfill({ json: { schemaVersion: 1, epoch: 1, dinkster: { version: 'fixture', schemaWire: 2 }, nodes: {} } }))
   await page.route('**/api/sessions?*', (route) => route.fulfill({ json: { sessions: [] } }))
   await page.route('**/supervisor/status', (route) => route.fulfill({ status: 502, body: 'no supervisor' }))
@@ -46,7 +52,7 @@ test('auth-off principals retain permission toggles through the production decod
     clientModule: `/@fs${new URL('../../client/src/dinkster-connection.ts', import.meta.url).pathname}`,
   })
   const controls = page.locator('#local-controls')
-  await expect(controls.getByTestId('agent-permission-toggle')).toHaveCount(16)
+  await expect(controls.getByTestId('agent-permission-toggle')).toHaveCount(keys.length * 2)
   await expect(controls.getByText('Built-in agent', { exact: true })).toBeVisible()
   await expect(controls.getByTestId('connect-agent')).toHaveCount(0)
   expect(delegationRequests).toBe(0)
@@ -54,19 +60,23 @@ test('auth-off principals retain permission toggles through the production decod
   await mkdir(evidence, { recursive: true })
   await page.evaluate(() => { document.documentElement.dataset['theme'] = 'dark' })
   const descriptions = controls.getByTestId('agent-permissions-capabilities').locator('li')
-  await expect(descriptions).toHaveCount(8)
-  await expect(descriptions.nth(0)).toHaveText('Edit documents: Create, edit and delete shared workflows.')
-  await expect(descriptions.nth(7)).toContainText('Change who can access workflows you own')
-  await expect(descriptions.nth(1)).toContainText('Cancel jobs and delete run history.')
-  await expect(descriptions.nth(1)).toContainText('Use stored secrets without revealing their values.')
-  await expect(descriptions.nth(2)).toContainText('Read cached data and trim the cache.')
-  await expect(descriptions.nth(6)).toContainText("only while the agent's owner is an operator")
-  await expect(descriptions.nth(6)).toContainText('does not override the other switches')
-  await expect(descriptions.nth(6)).toContainText('never allows person-only actions')
+  const description = (key: PermissionCategory) => descriptions.nth(keys.indexOf(key))
+  await expect(descriptions).toHaveCount(keys.length)
+  await expect(description('edit')).toHaveText('Edit documents: Create, edit and delete shared workflows.')
+  await expect(description('share')).toContainText('Change who can access workflows you own')
+  await expect(description('execute')).toContainText('Cancel jobs and delete run history.')
+  await expect(description('execute')).toContainText('Use stored secrets without revealing their values.')
+  await expect(description('read')).toContainText('Read cached data and trim the cache.')
+  await expect(description('assetDelete')).toContainText('This does not grant permanent deletion.')
+  await expect(description('assetRestore')).toContainText('without overwriting existing files.')
+  await expect(description('assetPurge')).toContainText('empty accessible Trash items.')
+  await expect(description('operate')).toContainText("only while the agent's owner is an operator")
+  await expect(description('operate')).toContainText('does not override the other switches')
+  await expect(description('operate')).toContainText('never allows person-only actions')
   for (const locale of ['en', 'zh']) {
     await page.evaluate((locale) => window.__dinksterTest!.app.settings.set('dinkster.locale', locale), locale)
-    await expect(descriptions.nth(6)).toContainText(locale === 'en' ? 'person-only actions' : '\u4ec5\u9650\u672c\u4eba\u6267\u884c\u7684\u64cd\u4f5c')
-    await expect(descriptions.nth(1)).toContainText(locale === 'en' ? 'Use stored secrets' : '\u4f7f\u7528\u5df2\u5b58\u50a8\u7684\u5bc6\u94a5')
+    await expect(description('operate')).toContainText(locale === 'en' ? 'person-only actions' : '\u4ec5\u9650\u672c\u4eba\u6267\u884c\u7684\u64cd\u4f5c')
+    await expect(description('execute')).toContainText(locale === 'en' ? 'Use stored secrets' : '\u4f7f\u7528\u5df2\u5b58\u50a8\u7684\u5bc6\u94a5')
     for (const width of [1440, 390]) {
       await page.setViewportSize({ width, height: 900 })
       expect(await controls.evaluate((host) => host.scrollWidth <= host.clientWidth)).toBe(true)
@@ -84,5 +94,13 @@ test('auth-off principals retain permission toggles through the production decod
   await expect.poll(() => changes).toEqual([{ operate: true }, { share: true }])
   await expect(sharing).toHaveAttribute('aria-checked', 'true')
   await expect(controls.getByRole('checkbox', { name: 'Manage sharing for All your agents', exact: true })).toHaveAttribute('aria-checked', 'false')
-  await expect(descriptions).toHaveCount(8)
+  const move = controls.getByRole('checkbox', { name: 'Move outputs to Trash for Built-in agent', exact: true })
+  await expect(move).toHaveAttribute('aria-checked', 'false')
+  await move.click()
+  await expect.poll(() => changes).toEqual([{ operate: true }, { share: true }, { assetDelete: true }])
+  await expect(move).toHaveAttribute('aria-checked', 'true')
+  for (const label of ['Restore outputs', 'Delete outputs permanently']) {
+    await expect(controls.getByRole('checkbox', { name: `${label} for Built-in agent`, exact: true })).toHaveAttribute('aria-checked', 'false')
+  }
+  await expect(descriptions).toHaveCount(keys.length)
 })

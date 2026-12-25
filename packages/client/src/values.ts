@@ -27,6 +27,7 @@ import { fetchRequest, RequestFailure, requestFetch, requestFailureReason } from
 import { ExecutionRoutes, type ExecutionValueQuery } from './routes/execution.js'
 import { parseResultAssetOffer, type ResultAssetOffer } from './result-asset-offer.js'
 import { routeFailure, routeLabel } from './http-endpoint.js'
+import { resolveVideoSource } from './media-resolver.js'
 
 // ---------------------------------------------------------------------------
 // Wire shapes (decoded, normalized)
@@ -54,6 +55,8 @@ export interface RenditionOptions {
   readonly rendererVersion?: string
   /** A zero-based frame index, or a timestamp such as "1.25s". */
   readonly frame?: number | `${number}s`
+  /** Relative decoded pictures, clamped after resolving the explicit frame base. */
+  readonly offset?: number
   readonly thumbs?: number
   readonly waveform?: { readonly width: number; readonly height: number }
   readonly window?: { readonly start: number; readonly duration: number }
@@ -103,7 +106,7 @@ export interface ValueRefusal {
 }
 
 export type ValuePeekResult =
-  | { readonly available: true; readonly descriptor: ValueDescriptor; readonly renditions: readonly RenditionInfo[]; readonly resultOffer?: ResultAssetOffer }
+  | { readonly available: true; readonly descriptor: ValueDescriptor; readonly renditions: readonly RenditionInfo[]; readonly resultOffer?: ResultAssetOffer; readonly playback?: 'original-or-preview-v1' }
   | ValueRefusal
 
 export type RenditionResult =
@@ -354,6 +357,7 @@ const RENDITION_CACHE_BYTES = 64 * 1024 * 1024
 interface NormalizedRenditionOptions {
   readonly batch?: string
   readonly frame?: string
+  readonly offset?: string
   readonly thumbs?: string
   readonly waveform?: string
   readonly window?: string
@@ -373,6 +377,7 @@ export class DinksterValuesClient {
   private readonly clientId: string
   private readonly execution: ExecutionRoutes
   private readonly lifetime: AbortSignal | undefined
+  private readonly sharedTransport: boolean
   /** Normalized selectors plus ETag (or advertised/legacy fallback) -> bytes. */
   private readonly renditionCache = new Map<string, CachedRendition>()
   private readonly pendingRenditions = new Map<string, {
@@ -390,11 +395,12 @@ export class DinksterValuesClient {
   private peekSequence = 0
   private peekEpoch = 0
 
-  constructor(opts: { baseUrl: string; clientId: string; fetchFn?: FetchLike; lifetime?: AbortSignal }) {
+  constructor(opts: { baseUrl: string; clientId: string; fetchFn?: FetchLike; lifetime?: AbortSignal; sharedTransport?: boolean }) {
     this.clientId = opts.clientId
     this.execution = new ExecutionRoutes({ baseUrl: opts.baseUrl,
       fetchFn: opts.fetchFn === undefined ? fetchRequest : requestFetch(opts.fetchFn) })
     this.lifetime = opts.lifetime
+    this.sharedTransport = opts.sharedTransport ?? opts.fetchFn === undefined
   }
 
   private query(query: ValueQuery, rendition?: string, options?: NormalizedRenditionOptions): ExecutionValueQuery {
@@ -430,6 +436,14 @@ export class DinksterValuesClient {
       frame = `${seconds}s`
     }
 
+    let offset: string | undefined
+    if (options.offset !== undefined) {
+      if (frame === undefined || !Number.isInteger(options.offset) || options.offset < -(2 ** 31) || options.offset >= 2 ** 31) {
+        return localRefusal('invalid-rendition', 'offset requires a frame and a signed 32-bit integer')
+      }
+      if (options.offset !== 0) offset = String(options.offset)
+    }
+
     let thumbs: string | undefined
     if (options.thumbs !== undefined) {
       if (!Number.isSafeInteger(options.thumbs) || options.thumbs <= 0) {
@@ -459,6 +473,7 @@ export class DinksterValuesClient {
     return {
       ...(batch !== undefined ? { batch } : {}),
       ...(frame !== undefined ? { frame } : {}),
+      ...(offset !== undefined ? { offset } : {}),
       ...(thumbs !== undefined ? { thumbs } : {}),
       ...(waveform !== undefined ? { waveform } : {}),
       ...(window !== undefined ? { window } : {}),
@@ -476,6 +491,7 @@ export class DinksterValuesClient {
     if (rendition !== undefined) params.set('rendition', rendition)
     if (options.batch !== undefined) params.set('batch', options.batch)
     if (options.frame !== undefined) params.set('frame', options.frame)
+    if (options.offset !== undefined) params.set('offset', options.offset)
     if (options.thumbs !== undefined) params.set('thumbs', options.thumbs)
     if (options.waveform !== undefined) params.set('waveform', options.waveform)
     if (options.window !== undefined) params.set('window', options.window)
@@ -527,6 +543,7 @@ export class DinksterValuesClient {
     }
     const renditions = renditionsOf(b['renditions'])
     const result: ValuePeekResult = { available: true, descriptor, renditions,
+      ...(b['playback'] === 'original-or-preview-v1' ? { playback: 'original-or-preview-v1' as const } : {}),
       ...(resultOffer === undefined ? {} : { resultOffer }) }
     if (signalAborted(options.signal)) return aborted()
     const cacheKeys = new Map<string, string>()
@@ -571,6 +588,52 @@ export class DinksterValuesClient {
     const value = await consume()
     this.lifetime?.throwIfAborted()
     return value
+  }
+
+  /** Result-scoped streaming never buffers an original or borrows an asset grant. */
+  async playback(query: ValueQuery, descriptor: ValueDescriptor, options: ValuePeekOptions & { readonly boundedOnly?: boolean } = {}): Promise<Awaited<ReturnType<typeof resolveVideoSource>> | undefined> {
+    const signal = AbortSignal.any([...(this.lifetime ? [this.lifetime] : []), ...(options.signal ? [options.signal] : [])])
+    const queryUrl = this.execution.valueUrl(this.query(query))
+    const reader = this.descriptorReaders.get(descriptor)
+    const current = () => {
+      signal.throwIfAborted()
+      if (reader?.queryUrl !== queryUrl || this.peekIdentity.get(queryUrl)?.identity !== reader.identity.identity) {
+        throw new Error('Obsolete result playback')
+      }
+    }
+    const params = { ...this.query(query, 'preview/pts-v1'),
+      ...(options.boundedOnly ? {} : { playback: 'original-or-preview-v1' }), fingerprint: descriptor.fingerprint }
+    const url = this.execution.valueUrl(params)
+    const transport: FetchLike = async (input, init) => {
+      current()
+      if (String(input) !== url) throw new Error('Playback request changed its result URL')
+      const headers: Record<string, string> = {}
+      new Headers(init?.headers).forEach((value, key) => { headers[key] = value })
+      const response = await this.execution.value(params, {
+        cache: 'no-store', signal: init?.signal ? AbortSignal.any([signal, init.signal]) : signal,
+        headers,
+      })
+      try {
+        current()
+        if (response.ok && (response.headers.get('X-Dinkster-Fingerprint') !== descriptor.fingerprint ||
+            response.headers.get('X-Dinkster-Type-Id') !== descriptor.typeId ||
+            !response.headers.get('Content-Type')?.startsWith('video/') ||
+            !['original', 'preview'].includes(response.headers.get('X-Dinkster-Rendition') ?? ''))) {
+          throw new Error('Playback response does not identify the requested VIDEO')
+        }
+        return response
+      } catch (error) { await response.body?.cancel(); throw error }
+    }
+    try {
+      current()
+      const native = this.sharedTransport && typeof location !== 'undefined' && new URL(url, location.href).origin === location.origin
+      const source = await resolveVideoSource(url, 'video/mp4', { signal, fetchFn: transport, native, streamOnly: !options.boundedOnly })
+      signal.addEventListener('abort', source.dispose, { once: true })
+      return { ...source, nativeSeek: true, dispose() { signal.removeEventListener('abort', source.dispose); source.dispose() } }
+    } catch {
+      signal.throwIfAborted()
+      return undefined
+    }
   }
 
   /**
@@ -676,9 +739,9 @@ export class DinksterValuesClient {
     const waveform = res.headers.get('X-Dinkster-Waveform') ?? undefined
     const frameIndex = res.headers.get('X-Dinkster-Frame-Index')
     const frameTime = res.headers.get('X-Dinkster-Frame-Time')
-    const framePosition = frameIndex !== null && frameTime !== null &&
-      Number.isSafeInteger(Number(frameIndex)) && Number(frameIndex) >= 0 && Number.isFinite(Number(frameTime))
-      ? { frameIndex: Number(frameIndex), frameTime: Number(frameTime) } : {}
+    const framePosition = frameTime !== null && frameTime.trim() !== '' && Number.isFinite(Number(frameTime)) && Number(frameTime) >= 0 &&
+      (frameIndex === null || frameIndex.trim() !== '' && Number.isSafeInteger(Number(frameIndex)) && Number(frameIndex) >= 0)
+      ? { ...(frameIndex === null ? {} : { frameIndex: Number(frameIndex) }), frameTime: Number(frameTime) } : {}
     const result: CachedRendition = {
       bytes,
       mime,

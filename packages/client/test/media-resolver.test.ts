@@ -37,7 +37,7 @@ describe('MediaResolver', () => {
     } finally { grant.abort(); fetch.mockRestore() }
   })
 
-  it('uses a complete blob without a credential bridge or native range support', async () => {
+  it('streams saved originals only with authorized ranges and buffers only the preview without a bridge', async () => {
     const url = granted('https://engine/api/assets/saved', '?scope=local')
     const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
     const create = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:video')
@@ -54,20 +54,32 @@ describe('MediaResolver', () => {
       expect(create).not.toHaveBeenCalled()
       streamed.dispose()
       expect(revoke).not.toHaveBeenCalled()
-      for (const authenticated of [false, true]) {
-        const response = new Response(new Uint8Array([1, 7, 3]))
-        const credentialed = vi.fn(async (_url: string, init?: RequestInit) => {
-          expect(new Headers(init?.headers).has('Range')).toBe(false)
-          return response
-        })
-        nativeFetch.mockResolvedValueOnce(response)
-        const resolved = await resolveVideoSource(url, 'video/webm', authenticated ? { fetchFn: credentialed } : undefined)
-        expect(resolved.src).toBe('blob:video')
-        expect(new Uint8Array(await (create.mock.calls.at(-1)![0] as Blob).arrayBuffer())).toEqual(new Uint8Array([1, 7, 3]))
-        if (authenticated) expect(credentialed).toHaveBeenCalledTimes(1)
-        resolved.dispose()
-      }
-      expect(revoke).toHaveBeenCalledTimes(2)
+      await expect(resolveVideoSource(url, 'video/webm', { native: false })).rejects.toThrow(/streaming/)
+      const cancel = vi.fn()
+      nativeFetch.mockResolvedValueOnce(new Response(new ReadableStream({ cancel })))
+      await expect(resolveVideoSource(url, 'video/webm')).rejects.toThrow(/byte-range/)
+      await vi.waitFor(() => expect(cancel).toHaveBeenCalled())
+      const grant = new AbortController()
+      const credentialed = vi.fn(async (_url: string) => new Response(null, { status: 403 }))
+      const canonical = 'https://engine/api/assets/private'
+      const asset = bindAsset(canonical, 'asset:private', grant.signal, credentialed)
+      const preview = assetRenditionUrl(asset.url, 'video')
+      await expect(resolveVideoSource(asset.url, 'video/webm', { fetchFn: asset.transport })).rejects.toThrow(/streaming/)
+      await expect(resolveVideoSource(asset.url, 'video/webm')).rejects.toThrow(/streaming/)
+      await expect(resolveVideoSource(asset.url, 'video/webm', { native: true, streamOnly: false })).rejects.toThrow(/streaming/)
+      expect(credentialed).not.toHaveBeenCalled()
+      await expect(resolveVideoSource(preview, 'video/mp4')).rejects.toThrow(/403/)
+      expect(create).not.toHaveBeenCalled()
+      credentialed.mockResolvedValueOnce(new Response('preview'))
+      const resolved = await resolveVideoSource(preview, 'video/mp4')
+      expect(await (create.mock.calls[0]![0] as Blob).text()).toBe('preview')
+      resolved.dispose()
+      expect(revoke).toHaveBeenCalledWith('blob:video')
+      grant.abort()
+      await expect(resolveVideoSource(asset.url, 'video/webm', { smallPreview: true })).rejects.toThrow()
+      await expect(resolveVideoSource(preview, 'video/mp4')).rejects.toThrow()
+      expect(credentialed.mock.calls.map(([target]) => target)).toEqual([`${canonical}/video`, `${canonical}/video`])
+      expect(nativeFetch).toHaveBeenCalledTimes(2)
     } finally { vi.restoreAllMocks() }
   })
 
@@ -248,24 +260,26 @@ describe('MediaResolver', () => {
     expect(cancelled).toBe(true)
   })
 
-  it('decodes PNG video frame renditions and rejects malformed headers', async () => {
+  it.each([true, false])('decodes PNG with confirmed time and optional proven ordinal (%s)', async (ordinal) => {
     const okFetch = async (url: string) => {
       expect(url).toContain('frame=2.5s')
+      expect(url).toContain('offset=-1')
       return new Response(new Uint8Array([1, 2, 3, 4]), {
         status: 200,
         headers: {
           'Content-Type': 'image/png',
-          'X-Dinkster-Frame-Index': '60',
+          ...(ordinal ? { 'X-Dinkster-Frame-Index': '60' } : {}),
           'X-Dinkster-Frame-Time': '2.5',
         },
       })
     }
     const result = await fetchVideoFrameRendition(assetRenditionUrl(granted('/api/assets/test'), 'video'), '2.5s', {
       fetchFn: okFetch,
+      offset: -1,
     })
     expect(result.available).toBe(true)
     if (result.available) {
-      expect(result.frameIndex).toBe(60)
+      expect(result.frameIndex).toBe(ordinal ? 60 : undefined)
       expect(result.frameTime).toBe(2.5)
       expect(result.bytes.byteLength).toBe(4)
     }

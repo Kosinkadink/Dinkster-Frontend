@@ -20,6 +20,7 @@ import X from 'lucide-solid/icons/x'
 import { assetCollectionSource, assetEntryOf, assetEntryPickable, assetItemOf } from '../asset-browser/collection-adapter.js'
 import { assetSourcesStatus, committableAssetRef, mediaKindForAccept, pickerScope, VIEW_PREFERENCE_KEY } from '../asset-browser/helpers.js'
 import { importAssetFile } from '../asset-browser/import-file.js'
+import { pickerAccept, transportCandidate } from '../file-drop.js'
 import { mountAssetSource, normalizeMountEntry } from '../asset-browser/mountAssetSource.js'
 import { createAssetSourceDiscovery, createDiscoveryWaiter } from '../asset-browser/asset-source-discovery.js'
 import type { LogicalModel, LogicalModelVariant } from '../asset-browser/logical-model.js'
@@ -31,6 +32,7 @@ import { createModelInventory } from '../asset-browser/model-inventory.js'
 import { PreviewDownload } from '../PreviewDownload.js'
 import { VideoPreview } from '../VideoPreview.js'
 import { VideoPlaybackMemory, fileVideoInspection, originalVideoPreview, type VideoNodePreview, type VideoPlaybackState } from '../video-preview.js'
+import { createAssetAudioPreferences, type MediaAudioPreferences } from '../media-audio-preferences.js'
 import { AudioRecorder } from '../AudioRecorder.js'
 import { AudioTransport } from '../AudioTransport.js'
 import { ProductActionFooter, ProductNotice } from '../ProductForm.js'
@@ -73,9 +75,10 @@ interface AssetPreview {
 function AssetVideoPreview(props: {
   readonly preview: AssetPreview
   readonly playback: VideoPlaybackState
+  readonly audioPreferences: MediaAudioPreferences
   readonly onDimensions: (dimensions: { width: number; height: number }) => void
 }) {
-  const [preferences, setPreferences] = createSolidSignal({ autoplay: false, muted: false, loop: false })
+  const [preferences, setPreferences] = createSolidSignal({ autoplay: false, muted: props.audioPreferences.muted, loop: false })
   const media = (): VideoNodePreview => {
     if (props.preview.remoteVideo) return props.preview.remoteVideo
     const videoInspection = fileVideoInspection(undefined,
@@ -87,7 +90,7 @@ function AssetVideoPreview(props: {
   }
   return <div class="asset-video-preview" data-testid="asset-video-preview">
     <VideoPreview media={media()} playback={props.playback} fallbackSrc={props.preview.fallbackSrc}
-      preferences={preferences()} onPreferences={setPreferences}
+      preferences={preferences()} onPreferences={setPreferences} audioPreferences={props.audioPreferences}
       onDimensions={(dimensions) => {
         if (dimensions.width > 0 && dimensions.height > 0) props.onDimensions(dimensions)
       }} />
@@ -313,6 +316,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
   let assetPreviewRequest = 0
   let assetPreviewAbort: AbortController | undefined
   const [previewRef, setPreviewRef] = createSolidSignal<AssetRef>()
+  const previewAudio = createMemo(on(() => previewRef()?.digest ?? assetPreview()?.src, () => createAssetAudioPreferences()))
   const replaceAssetPreview = (preview: AssetPreview, ownedUrl?: string): void => {
     assetPreview()?.remoteVideo?.image?.close()
     if (ownedAssetUrl !== undefined && ownedAssetUrl !== ownedUrl) URL.revokeObjectURL(ownedAssetUrl)
@@ -381,9 +385,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
     try {
       if (kind === 'video') {
         const url = asset.url
-        await backend.fileFacts.ensure(ref.digest)
-        signal.throwIfAborted()
-        const remoteVideo = await originalVideoPreview(url, ref.mediaType, backend.fileFacts.read(ref.digest),
+        const remoteVideo = await originalVideoPreview(url, ref.mediaType, backend.fileFacts.videoPreview(ref.digest),
           asset.transport, signal)
         if (!live || request !== assetPreviewRequest || signal.aborted || !asset.current() ||
           props.backend() !== backend || activeProjectId() !== project) { remoteVideo.image?.close(); return }
@@ -496,7 +498,8 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
     }
     if (!props.current()) return false
     setAssetError(undefined)
-    publishLocalAssetPreview(file)
+    if (transportCandidate(file)) clearAssetPreview()
+    else publishLocalAssetPreview(file)
     const current = (): boolean => live && !signal.aborted &&
       props.backend() === backend && activeProjectId() === project
     try {
@@ -911,6 +914,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
             </Show>
           }>
             {(ref) => <PickedFile entry={pickedEntry(ref())} assetAccess={assetAccess} measured={assetPreviewDims()} place={pickedPlace(ref())} path={pickedPath(ref())}
+              video={assetPreview()?.remoteVideo?.videoInspection}
               {...(assetPreview() !== undefined || assetPreviewFailed() ? { picture: <PickedPicture /> } : {})} />}
           </Show>
         </Show>
@@ -940,10 +944,10 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
               }} />
           </Show>
         }>
-          <AssetVideoPreview preview={preview()} playback={videoPlayback.for(JSON.stringify(['asset', preview().fallbackSrc ?? preview().src]))} onDimensions={setAssetPreviewDims} />
+          <AssetVideoPreview preview={preview()} playback={videoPlayback.for(JSON.stringify(['asset', preview().fallbackSrc ?? preview().src]))} audioPreferences={previewAudio()} onDimensions={setAssetPreviewDims} />
         </Show>
         }>
-          {(audio) => <Show when={props.visible !== false}><AudioTransport media={{ kind: 'audio', src: audio.src }} decodeWaveform /></Show>}
+          {(audio) => <Show when={props.visible !== false}><AudioTransport media={{ kind: 'audio', src: audio.src }} audioPreferences={previewAudio()} decodeWaveform /></Show>}
         </Show>
       )}
     </Show>
@@ -1161,7 +1165,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
         </div>
       </Show>}>
         <ProductFileInput ref={(element) => { assetUploadInput = element }} multiple={assetMulti}
-          accept={assetAccept().join(',')}
+          accept={pickerAccept(assetAccept())}
           disabled={assetUploading() || !connected() || !uploads() || usesLogicalModelSource()}
           onCancel={restoreAssetUploadFocus}
           onChange={(event) => {

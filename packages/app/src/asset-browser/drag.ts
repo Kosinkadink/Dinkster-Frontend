@@ -21,15 +21,32 @@ export interface AssetDrag {
 
 // Dragover protects payload bytes. Only this window's live source supplies a hover hint.
 let hoveringAsset: AssetDrag | undefined;
+let openTab: (() => void) | undefined;
 export const activeAssetDrag = (): AssetDrag | undefined => hoveringAsset;
 export const endAssetDrag = (): void => {
   hoveringAsset = undefined;
+  openTab = undefined;
 };
-export function startAssetDrag(transfer: DataTransfer, data: AssetDrag): void {
+export function startAssetDrag(transfer: DataTransfer, data: AssetDrag, tab?: () => void): void {
   hoveringAsset = data;
+  openTab = tab;
   transfer.clearData();
   transfer.setData(ASSET_DRAG_TYPE, JSON.stringify(data));
   transfer.effectAllowed = "copy";
+}
+
+/** Only the live sidebar owns the grant. Never reconstruct it from dropped text. */
+export function handleAssetTabDrag(event: DragEvent, project: string, baseUrl: string, focus: () => void): void {
+  const transfer = event.dataTransfer;
+  if (!transfer?.types.includes(ASSET_DRAG_TYPE) || !hoveringAsset || !openTab ||
+      hoveringAsset.project !== project || hoveringAsset.baseUrl !== baseUrl) return;
+  event.preventDefault();
+  transfer.dropEffect = "copy";
+  if (event.type !== "drop" || transfer.getData(ASSET_DRAG_TYPE) !== JSON.stringify(hoveringAsset)) return;
+  const open = openTab;
+  endAssetDrag();
+  focus();
+  open();
 }
 
 export function draggableMediaAsset(

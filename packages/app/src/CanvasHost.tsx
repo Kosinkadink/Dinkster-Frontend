@@ -1,3 +1,4 @@
+import { formatMediaDimensions } from './media-dimensions.js'
 import { batch, createEffect, createMemo, createSignal as createSolidSignal, mapArray, on, onCleanup, onMount, Show, For, Switch, Match, untrack } from "solid-js"
 import { productGeometry } from '@dinkster/ui'
 import { buildGraphConnectivity, currentViewMenuItem, type MenuContext, type NodeViewState } from "@dinkster/core"
@@ -112,7 +113,7 @@ import { assetView, captureValue, createModelIdentity, useAsset } from "./asset-
 import { CropSpace, TrimSpace, type MediaPictureSource } from "./InNodeMediaSpaces.js"
 import { ShapeSpace } from "./InNodeShapeSpace.js"
 import { RegionsSpace } from "./InNodeRegionsSpace.js"
-import { mediaBeforeRun, applyMediaEdits, editedMediaUrl, localVideoWindow, pointsBeforeRun, type PointsBeforeRun } from "./media-before-run.js"
+import { mediaBeforeRun, applyMediaEdits, editedMediaUrl, localVideoWindow, pictureFactsMode, videoSampleKey, pointsBeforeRun, type PointsBeforeRun } from "./media-before-run.js"
 import { openEditorPicture, producerValue, readEditorCurve, readEditorRegions } from "./in-node-editor-source.js"
 import { openLoad3dSource } from "./load3d-source.js"
 import { boundedVisibleOverlayKeys, mediaScreenRect, retainActiveOverlayKeys, type EditorWorldRect } from "./widget-editor-position.js"
@@ -1030,11 +1031,16 @@ export function CanvasHost(props: {
   );
   const outputImagePreviewFor = (key: string) =>
     outputImagePreviewByKey().get(key);
+  const playbackScopeFor = (id: string) => JSON.stringify([
+    "node", activeTabId(), activeTab() && currentGraphId(activeTab()!), id,
+  ]);
   const {
     outputViewerKey,
     setOutputViewerKey,
     setMediaViewerId,
     setMediaViewerIndex,
+    openMediaTab,
+    openOutputTab,
     viewers: outputViewers,
   } = createCanvasOutputViewers({
     props,
@@ -1044,6 +1050,7 @@ export function CanvasHost(props: {
     backendsTick,
     outputImagePreviewFor,
     mediaPreviewById,
+    playbackScopeFor,
   });
   const visibleMediaPreviewIds = createMemo(
     (): readonly string[] => {
@@ -1986,7 +1993,7 @@ export function CanvasHost(props: {
         )[0]?.status === "available"
       );
     },
-    fileFacts: (digest, ref) => previewFileFacts(props.app, activeTab(), digest, ref),
+    fileFacts: (digest, ref, mode) => previewFileFacts(props.app, activeTab(), digest, ref, mode),
     deferPeek: (id) => {
       if (peekVisible(id)) return false;
       deferredPeeks.add(id);
@@ -5728,8 +5735,7 @@ export function CanvasHost(props: {
               const y = worldY - hit.node.y - box.y;
               if (x >= 0 && y >= 0 && x < box.width && y < box.height) {
                 if (open) open(screenX, screenY, preview);
-                else singlePicture.open({ x: screenX, y: screenY, focus: canvasEl, pixels: preview.image,
-                  width: preview.width, height: preview.height, src: preview.src, download: preview.download });
+                else singlePicture.open({ x: screenX, y: screenY, focus: canvasEl, download: preview.download });
                 return;
               }
             }
@@ -9664,19 +9670,6 @@ export function CanvasHost(props: {
         else if (openController.tab !== tab)
           setControllerMenu({ ...openController, tab });
       }
-      const placement = armedPlacement;
-      if (
-        placement !== undefined &&
-        placement.tab !== tab &&
-        continuesAs(placement.tab, tab)
-      ) {
-        placement.unsubscribe();
-        armedPlacement = {
-          ...placement,
-          tab,
-          ...watchPlacementGraph(tab, placement.graphId),
-        };
-      }
       for (const follow of firstFileFollowers) follow(tab);
 
       if (key !== sceneKey) {
@@ -11465,7 +11458,6 @@ export function CanvasHost(props: {
       );
       setMediaPreviews(
         paintedPreviewNodes.flatMap((node) => {
-          if (node.layout.minimized) return [];
           const content = previews[node.id];
           const media =
             node.audioPreview === true &&
@@ -11519,8 +11511,14 @@ export function CanvasHost(props: {
       );
       const outputItems = paintedPreviewNodes.flatMap((node) => {
         if (node.layout.minimized) return [];
-        const output = model.executedImages[node.id];
         const content = model.previews[node.id];
+        const file = content?.file;
+        const output: ExecutedImagePreview | undefined = model.executedImages[node.id] ??
+          (file && content?.src && content.download && file.mediaType.startsWith('image/') && file.mediaType !== 'image/gif'
+            ? { key: `input:${node.id}`, index: 0, count: 1, images: [{
+                ...file, key: `input:${node.id}:${content.src}`, runtimeId: node.id, outputId: 'preview',
+                descriptorIndex: 0, kind: 'asset', media: content, url: content.src,
+              }] } : undefined);
         const preview = node.layout.preview;
         // A folded or pending preview is only its caption row. A refused
         // output keeps its pager there for the accessible reason alone. A
@@ -11550,7 +11548,7 @@ export function CanvasHost(props: {
                 (content.width ?? 0) > 0 &&
                 Number.isFinite(content.height) &&
                 (content.height ?? 0) > 0
-              ? `${Math.round(content.width!)} x ${Math.round(content.height!)}`
+              ? formatMediaDimensions(Math.round(content.width!), Math.round(content.height!))
               : undefined;
         const state =
           content?.state === "cached"
@@ -13460,8 +13458,17 @@ export function CanvasHost(props: {
       const entry = tab !== undefined ? collabTabs().get(tab.id) : undefined;
       const channel = entry?.presence;
       const graph = tab !== undefined ? currentGraphId(tab) : undefined;
-      if (armedPlacement && !armedPlacementIsCurrent(armedPlacement)) {
+      const placement = armedPlacement;
+      if (placement && !armedPlacementIsCurrent(placement)) {
         clearArmedPlacement();
+      } else if (placement && tab && placement.tab !== tab) {
+        // A click can arrive after session promotion but before its scene.
+        placement.unsubscribe();
+        armedPlacement = {
+          ...placement,
+          tab,
+          ...watchPlacementGraph(tab, placement.graphId),
+        };
       }
       if (boundChannel !== undefined && boundChannel !== channel)
         boundChannel.blur();
@@ -14783,9 +14790,7 @@ export function CanvasHost(props: {
       <For each={visibleMediaPreviewIds()}>
         {(id) => {
           const item = () => mediaPreviewById().get(id);
-          const playbackScope = () => JSON.stringify([
-            "node", activeTabId(), activeTab() && currentGraphId(activeTab()!), id,
-          ]);
+          const playbackScope = () => playbackScopeFor(id);
           let retainedItem = item()!;
           const currentItem = () => {
             const current = item();
@@ -14890,6 +14895,7 @@ export function CanvasHost(props: {
                             undefined
                         );
                       })()}
+                      onTab={currentItem().media.src ? index => openMediaTab(id, index) : undefined}
                       onOpen={
                         currentItem().media.src === undefined
                           ? undefined
@@ -15641,6 +15647,7 @@ export function CanvasHost(props: {
                 pictureSource()?.src,
                 pictureSource()?.media,
               ]),
+              JSON.stringify(["editor", pictureOwner()]),
             );
           let pictureKey: string | undefined;
           let pictureIdentity: string | undefined;
@@ -15952,9 +15959,8 @@ export function CanvasHost(props: {
               return;
             }
             if (!file) return;
-            void backend.fileFacts.ensure(source.asset.digest).then(() => {
+            void backend.fileFacts.picture(source.asset.digest, pictureFactsMode(source.rendition, source.edits)).then((facts) => {
               if (request !== pictureRequest || !file.current()) return;
-              const facts = backend.fileFacts.read(source.asset.digest);
               if (!facts?.width || !facts.height) return;
               const media = applyMediaEdits(
                 {
@@ -16001,6 +16007,7 @@ export function CanvasHost(props: {
                         {
                           url: renditionUrl,
                           signal: file.signal,
+                          sampleKey: videoSampleKey(url, facts, media, source.edits),
                           ...(file.transport && { fetch: file.transport }),
                           onRefresh: (listener) => {
                             const principal =
@@ -16897,7 +16904,7 @@ export function CanvasHost(props: {
                       (current().output.images.length === 0 &&
                         current().output.batch === undefined)
                         ? {}
-                        : { onOpen: () => setOutputViewerKey(key) })}
+                        : { onOpen: () => setOutputViewerKey(key), onTab: () => openOutputTab(key) })}
                     />
                   )}
                 </Show>

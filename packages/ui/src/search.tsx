@@ -309,6 +309,9 @@ export function ProductSearch(props: {
   const [groups, setGroups] = createStore<ProductSearchGroup[]>([])
   // Provider completions must not detach a result between pointer down and click.
   createEffect(() => setGroups(reconcile([...props.groups], { key: 'key' })))
+  // A provider refresh must also keep the focused tab mounted.
+  const [kindTabs, setKindTabs] = createStore<ProductSearchKind[]>([])
+  createEffect(() => setKindTabs(reconcile([...(props.kinds ?? [])], { key: 'id' })))
   const id = createUniqueId()
   const listId = `${id}-list`
   const optionId = (key: string) =>
@@ -658,7 +661,7 @@ export function ProductSearch(props: {
         <Show when={(props.kinds?.length ?? 0) > 0 || props.filters !== undefined}>
           <div class="dinkster-search-kinds">
             <div ref={tabs} role="tablist" aria-label={props.label} class="dinkster-search-tabs" on:wheel={scrollTabRow}>
-              <For each={props.kinds ?? []}>
+              <For each={kindTabs}>
                 {(kind, index) => (
                   <button
                     type="button"

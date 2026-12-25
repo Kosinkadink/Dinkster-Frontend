@@ -97,6 +97,7 @@ export function createBackendPanels(host: BackendPanelsHost) {
           const project = activeProjectId();
           return backend.protocol === "dinkster" ? (
             <AssetsBody
+              app={app}
               connection={backend.connection}
               fileFacts={backend.fileFacts}
               backendId={String(backend.id)}

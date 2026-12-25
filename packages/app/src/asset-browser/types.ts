@@ -11,6 +11,7 @@ export interface AssetBrowserItem {
   readonly availability?: 'available' | 'missing' | 'unavailable'
   readonly source: { readonly id: string; readonly label: string; readonly path?: string }
   readonly virtualPath?: string
+  readonly trash?: { expiry: string; restore?: () => void; purge?: () => void }
   readonly folder?: boolean
   readonly childCount?: number
   readonly details?: readonly { readonly label: string; readonly text: string }[]
