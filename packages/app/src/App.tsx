@@ -666,7 +666,7 @@ export function App(props: {
   /** Under the always-on process: the projects page and project switches stay in this page. */
   shell?: Pick<
     ShellNavigation,
-    "openProject" | "showProjects" | "setEditorProjectName" | "recovery"
+    "openProject" | "showProjects" | "setEditorProjectName" | "recovery" | "runTarget"
   > &
     Partial<Pick<ShellNavigation, "projectDeleted">>;
 }) {
@@ -685,6 +685,7 @@ export function App(props: {
       ? homeRecovery.dismissLibraryError()
       : standaloneLibraryErrors?.dismiss();
   app.homeRecovery = homeRecovery;
+  app.projectRunTarget = props.shell?.runTarget;
   onCleanup(() => app.dispose());
   const browserWindowContext: DesktopWindowContext = { id: "primary", kind: "primary" };
   const windowHost = desktopBridge();
@@ -2725,17 +2726,18 @@ export function App(props: {
       const root = tab.store.doc.graphs[tab.store.doc.root];
       return root !== undefined && Object.keys(root.nodes).length === 0;
     };
-    // Keep raw kinds and stored values off the first frame, without remounting
-    // an established canvas when its engine later reconnects.
+    // Wait while schemas load, but allow unresolved portable work when no
+    // engine is available. Keep an established canvas mounted on reconnect.
     const nodeTablesReady = createMemo((ready: boolean) => {
       backendsTick();
       const tab = activeEditorTab();
+      const status = tab === undefined ? undefined : app.backendForTab(tab).schemaState.get().status;
       return (
         ready ||
         !props.awaitNodeTables ||
         (tab !== undefined &&
-          (app.registryForTab(tab) ?? app.keptRegistryForTab(tab)) !==
-            undefined)
+          ((app.registryForTab(tab) ?? app.keptRegistryForTab(tab)) !== undefined ||
+            status === "waiting" || status === "error"))
       );
     }, false);
     const templatesEnabled = (): boolean => {
@@ -4391,6 +4393,12 @@ export function App(props: {
                               machineControl={(canQueue) => <RunMachineMenu app={app} tab={tab()} canQueue={canQueue} />}
                               runControl={(runButton) => (
                                 <Show
+                                  when={(backendsTick(), props.shell?.runTarget !== undefined &&
+                                    tab().execution === undefined &&
+                                    app.backendForTab(tab()).id === "local" &&
+                                    props.shell.runTarget.expectedEnvironmentId() === undefined)}
+                                  fallback={
+                                <Show
                                   when={
                                     (backendsTick(),
                                     tab().execution === undefined
@@ -4450,6 +4458,12 @@ export function App(props: {
                                       {runButton()}
                                     </EngineRunControl>
                                   )}
+                                </Show>
+                                  }
+                                >
+                                  <SharedProductButton density="panel" onClick={() => props.shell!.showProjects()}>
+                                    {message("projects.run.select")}
+                                  </SharedProductButton>
                                 </Show>
                               )}
                               hideRunList={

@@ -168,7 +168,7 @@ describe("the one app shell", () => {
     document.body.replaceChildren();
   });
 
-  it("returns to the editor when a replacement installation becomes compatible", async () => {
+  it("preserves the mounted editor when another client changes installation", async () => {
     let replacementReady = false;
     const reads = new Map([
       [
@@ -207,7 +207,8 @@ describe("the one app shell", () => {
       open: { root: "/replacement", engine: "main" },
     });
     window.dispatchEvent(new Event("focus"));
-    await vi.waitFor(() => expect(view.editors).toEqual(["film", "film"]));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(view.editors).toEqual(["film"]);
     await vi.waitFor(() => expect(view.shell.opening()).toBeUndefined());
     expect(view.shell.view()).toEqual({ kind: "editor", projectId: "film" });
     expect(view.text("failed")).toBe("");
@@ -702,16 +703,36 @@ describe("the one app shell", () => {
     expect(view.shell.opening()?.requiresEditorUpdate).toBeUndefined();
   });
 
-  it.each([null, 403, 500])(
+  it("opens portable work without starting or replacing an engine when the preference is unavailable", async () => {
+    const reads = new Map<string, () => Promise<Response>>([
+      [
+        "/supervisor/projects/film/installation",
+        async () =>
+          Response.json({ root: null, preferredEnvironmentId: "missing" }),
+      ],
+    ]);
+    const view = mount(
+      {
+        role: "home",
+        state: "ready",
+        open: { root: "/developed", engine: "main" },
+      },
+      reads,
+    );
+    view.shell.openProject("film");
+    await vi.waitFor(() => expect(view.editors).toEqual(["film"]));
+    expect(view.opened).toEqual([]);
+    expect(view.navigated).toEqual([]);
+    expect(view.shell.opening()).toBeUndefined();
+  });
+
+  it.each([403, 500])(
     "does not claim a missing editor from an absent or refused project binding (%s)",
     async (status) => {
       const reads = new Map<string, () => Promise<Response>>([
         [
           "/supervisor/projects/film/installation",
-          async () =>
-            status === null
-              ? Response.json({ root: null })
-              : new Response("{}", { status }),
+          async () => new Response("{}", { status }),
         ],
       ]);
       const view = mount(undefined, reads);
@@ -1105,21 +1126,21 @@ describe("the one app shell", () => {
       window.dispatchEvent(new Event("focus"));
 
       await vi.advanceTimersByTimeAsync(50);
-      expect(installationReads).toBe(1);
+      expect(installationReads).toBe(0);
       expect(view.page()).toBeNull();
       expect(view.shell.view()).toEqual({ kind: "editor", projectId: "film" });
 
       await vi.advanceTimersByTimeAsync(2000);
-      expect(installationReads).toBe(2);
+      expect(installationReads).toBe(0);
       expect(view.page()).toBeNull();
       expect(view.shell.view()).toEqual({ kind: "editor", projectId: "film" });
 
       await vi.advanceTimersByTimeAsync(2000);
-      expect(installationReads).toBe(3);
+      expect(installationReads).toBe(0);
       expect(view.page()).toBeNull();
       expect(view.shell.view()).toEqual({ kind: "editor", projectId: "film" });
       expect(view.shell.opening()).toBeUndefined();
-      expect(view.editors).toEqual(["film", "film"]);
+      expect(view.editors).toEqual(["film"]);
     } finally {
       view.dispose();
       vi.useRealTimers();
