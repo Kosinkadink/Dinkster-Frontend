@@ -117,10 +117,10 @@ export function createPreviewMenu(showAsset?: ShowAsset, selection?: () => Targe
       const entries: { item: MenuItem; sep: boolean }[] = []
       const actions = new Map<string, () => unknown>()
       const action = (id: string, label: string, disabled = false): MenuActionItem => ({ id, label, disabled, action: { kind: 'host', action: id } })
-      const add = (id: string, label: string, invoke: (() => unknown) | undefined, sep = false, disabled = false) => {
+      const add = (id: string, label: string, invoke: (() => unknown) | undefined, sep = false, disabled = false, disabledReason?: string) => {
         if (!invoke) return
         actions.set(id, invoke)
-        entries.push({ item: action(id, label, disabled), sep: sep && entries.length > 0 })
+        entries.push({ item: { ...action(id, label, disabled), ...(disabledReason && { disabledReason }) }, sep: sep && entries.length > 0 })
       }
       add('viewer', message('media.viewer'), item.open)
       add('tab', message('media.tab'), item.tab)
@@ -155,7 +155,7 @@ export function createPreviewMenu(showAsset?: ShowAsset, selection?: () => Targe
       }
       const reveal = showAsset ?? library?.showAsset
       if (file?.digest && reveal && !item.inAssets) add('assets', message(file.previewOnly ? 'media.original' : 'preview.showAssets'), () => reveal(file.digest!, file.name), true)
-      item.destructive?.forEach((row, index) => add(`manage${index}`, row.label, row.onSelect, index === 0, row.disabled))
+      item.destructive?.forEach((row, index) => add(`manage${index}`, row.label, row.onSelect, index === 0, row.disabled, row.disabledReason))
       const invoke = async (id: string) => {
         if (signal.aborted || item.current?.() === false) return
         try {
@@ -166,7 +166,8 @@ export function createPreviewMenu(showAsset?: ShowAsset, selection?: () => Targe
           if (!controller.signal.aborted) failure.show(item.focus, message(id === 'browser' ? 'media.openFailed' : id === 'copy' ? 'viewer.copyFailed' : 'request.downloadFailed'))
         }
       }
-      return <Portal mount={document.fullscreenElement ?? item.focus.closest('dialog') ?? document.body}><ProductCascadingMenu anchor={item} entries={entries}
+      const mount = document.fullscreenElement ?? item.focus.closest('dialog, [data-tooltip-root]') ?? document.body
+      return <Portal mount={mount}><ProductCascadingMenu anchor={item} entries={entries}
         onClose={reason => { close(); if (reason === 'escape') item.focus.focus({ preventScroll: true }) }}
         onInvoke={({ id }) => { close(); item.focus.focus({ preventScroll: true }); void invoke(id) }} /></Portal>
     }}</Show>
