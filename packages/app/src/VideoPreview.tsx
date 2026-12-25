@@ -2,7 +2,7 @@ import { formatMediaDimensions } from './media-dimensions.js'
 import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, useContext } from 'solid-js'
 import { containRect, type NodePreview } from '@dinkster/canvas'
 import { fetchMediaBlob, type RenditionResult } from '@dinkster/client'
-import { CanvasItemStrip, formatMediaClock, formatMediaTimestamp, ProductFieldError, ProductIconButton, ProductImage, ProductNotice } from '@dinkster/ui'
+import { CanvasItemStrip, ProductFieldError, ProductIconButton, ProductImage, ProductNotice } from '@dinkster/ui'
 import ChevronLeft from 'lucide-solid/icons/chevron-left'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
 import Pause from 'lucide-solid/icons/pause'
@@ -143,29 +143,10 @@ export function VideoPreview(props: {
     frameRequest?.abort()
     frameRequest = undefined
   }, (base, offset) => void requestFrame(inspection()!, base, offset))
-  const approximateCount = () => !['exact', 'header', 'decoded'].includes(inspection()?.frameCountKind ?? '')
-  const frameReadout = (frame: number) => {
-    const count = inspection()?.frameCount
-    return count === undefined
-      ? message('videoPreview.frame', { frame: frame + 1 })
-      : message(approximateCount() ? 'videoPreview.frameOfAbout' : 'videoPreview.frameOf', { frame: frame + 1, count })
-  }
   const canSelectFrame = () => inspection()?.canSelectFrame === true && !busy()
   // Without frame pictures from the engine, a known frame rate steps the video element itself.
   const localFps = () => inspection()?.canSelectFrame === true ? undefined : inspection()?.fps
   const frameAt = (time: number, fps: number) => Math.max(0, Math.min(Math.floor(time * fps + 1e-6), lastFrame()))
-  const pausedDetail = () => {
-    if (playing() || boundedPreview() || buffering() || steps.target()) return
-    if (inspecting() && shownFrame() !== undefined) return formatMediaTimestamp(position())
-    const fps = inspection()?.fps
-    if (!fps) return
-    // A nominal rate cannot identify an exact frame on a variable-rate timeline.
-    const count = inspection()?.frameCount
-    const frame = frameAt(position(), fps) + 1
-    if (!count) return message('videoPreview.estimatedFrame', { frame })
-    if (approximateCount()) return message('videoPreview.estimatedPair', { frame, count })
-    return message('videoPreview.estimatedFrameOf', { frame: Math.min(frame, count), count })
-  }
   const stepAvailable = () => canSelectFrame() || (localFps() !== undefined && !busy())
   // The frame on show while stepping; otherwise the playback time decides the ends.
   const steppedFrame = () => inspecting() ? indexedFrame() ?? shownFrame() : undefined
@@ -429,7 +410,7 @@ export function VideoPreview(props: {
   createEffect(on([local.ready, buffering, playing], ([ready, waiting, play]) => {
     if (!motion() || !ready || !waiting || !play) return
     local.setRate(playbackRate)
-    local.scrubTime(position())
+    if (inspecting() || local.position() !== position()) local.scrubTime(position())
     setInspecting(false); setShownFrame(undefined); releaseFrame()
     setBuffering(false)
     void local.play().catch(() => {})
@@ -726,7 +707,9 @@ export function VideoPreview(props: {
   })
   createEffect(() => {
     const known = inspection()
-    props.onDownload?.(known?.download ? known.download(known.index) : props.media.download)
+    const original = known?.download ? known.download(known.index) : props.media.download
+    const poster = props.appView && mime() === 'image/png' && !decodeFailed() ? src() : undefined
+    props.onDownload?.(original ?? (poster ? { src: poster, name: 'preview.png', previewOnly: true } : undefined))
   })
   const showThumbs = async (): Promise<void> => {
     setHovering(true)
@@ -1037,8 +1020,8 @@ export function VideoPreview(props: {
             value={local.display() ?? display() ?? position()} disabled={busy() || total() <= 0} onInput={(value) => seek(`${value}s`)} />
           <VideoControls playing={playing()} disabled={!canPlay() || busy()} target={steps.target()}
             fullscreen={fullscreen()} onFullscreen={document.fullscreenEnabled ? toggleFullscreen : undefined}
-            detail={pausedDetail()}
-            time={inspecting() && shownFrame() !== undefined ? frameReadout(shownFrame()!) : `${inspecting() ? formatMediaTimestamp(position()) : formatMediaClock(position(), total())} / ${formatMediaClock(total(), total())}`}
+            position={position()} duration={total()} precise={inspecting()} frame={inspecting() ? shownFrame() : undefined}
+            inspection={!inspecting() && (boundedPreview() || buffering()) ? undefined : inspection()}
             onPlayPause={togglePlayback}
             step={{
               timingKnown: inspection()?.canSelectFrame === true || inspection()?.fps !== undefined ? true : rendered() === undefined ? undefined : false,

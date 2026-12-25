@@ -176,7 +176,8 @@ export function createPreviewMenu(showAsset?: ShowAsset, selection?: () => Targe
           if (!controller.signal.aborted) failure.show(item.focus, message(id === 'browser' ? 'media.openFailed' : id === 'copy' ? 'viewer.copyFailed' : 'request.downloadFailed'))
         }
       }
-      return <Portal mount={document.fullscreenElement ?? item.focus.closest('dialog') ?? document.body}><ProductCascadingMenu anchor={item} entries={rows()}
+      const mount = document.fullscreenElement ?? item.focus.closest('dialog, [data-tooltip-root]') ?? document.body
+      return <Portal mount={mount}><ProductCascadingMenu anchor={item} entries={rows()}
         onClose={reason => { close(); if (reason === 'escape') item.focus.focus({ preventScroll: true }) }}
         onInvoke={({ id }) => { close(); item.focus.focus({ preventScroll: true }); void invoke(id) }} /></Portal>
     }}</Show>

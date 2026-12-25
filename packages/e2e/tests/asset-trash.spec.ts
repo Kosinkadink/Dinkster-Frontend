@@ -132,6 +132,9 @@ test('Trash acts on the selected output and restores without replacing another f
   await more.click()
   await expect(move).toBeDisabled()
   await expect(move).toHaveAccessibleDescription(/cannot verify/)
+  await move.hover()
+  await expect(page.getByTestId('app-tooltip')).toContainText(/cannot verify/)
+  await page.screenshot({ path: testInfo.outputPath('unverified.png'), animations: 'disabled' })
   await page.keyboard.press('Escape')
   retained = true
   await selected.click()
