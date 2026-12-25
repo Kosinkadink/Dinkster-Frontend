@@ -36,7 +36,7 @@ import { audioPreview } from './audio-preview.js'
 import { anyKindPreviewOutput, drawnAsMedia, loadValuePreview, nestedListFacts, valueViewOf } from './value-preview.js'
 import { file3dViewOptions, loadFile3dPreview } from './file3d-preview.js'
 import type { Model3dLoadOptions } from './model3d-viewer.js'
-import { applyMediaEdits, editedMediaUrl, localVideoWindow, pictureFactsMode, type MediaEdit } from './media-before-run.js'
+import { applyMediaEdits, editedMediaUrl, localVideoWindow, pictureFactsMode, videoSampleKey, type MediaEdit } from './media-before-run.js'
 import { decodeRgbImage } from './rgb-image.js'
 import type { AppFailure } from './request-failure.js'
 import type { FileFactsMode } from './file-facts.js'
@@ -1420,7 +1420,8 @@ export function createPreviewLoader(deps: {
               ...(media.fps === undefined ? {} : { fps: media.fps }),
               ...(duration === undefined ? {} : { duration: Math.min(duration, 120) }),
               ...(count === undefined ? {} : { frames: count }) },
-            { url: renditionUrl, ...(imageInput?.authority && { signal: imageInput.authority }), ...(videoFetch === undefined ? {} : { fetch: videoFetch }) })!
+            { url: renditionUrl, sampleKey: videoSampleKey(url, facts, media, edits),
+              ...(imageInput?.authority && { signal: imageInput.authority }), ...(videoFetch === undefined ? {} : { fetch: videoFetch }) })!
             const frame = poster ? await videoInspection.request('frame', { frame: 0, ...(signal && { signal }) }) : undefined
             if (frame && !frame.available) return { kind: 'video', status: 'unavailable' }
             return { kind: 'video', mime: 'video/mp4', src: renditionUrl,

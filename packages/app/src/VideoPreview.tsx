@@ -1,6 +1,6 @@
 import { For, Show, createEffect, createMemo, createSignal, on, onCleanup } from 'solid-js'
 import { containRect, type NodePreview } from '@dinkster/canvas'
-import { fetchMediaBlob } from '@dinkster/client'
+import { fetchMediaBlob, type RenditionResult } from '@dinkster/client'
 import { CanvasItemStrip, formatMediaClock, formatMediaTimestamp, ProductFieldError, ProductIconButton, ProductImage, ProductNotice } from '@dinkster/ui'
 import ChevronLeft from 'lucide-solid/icons/chevron-left'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
@@ -69,6 +69,7 @@ export function VideoPreview(props: {
   let playback: VideoPlaybackState | undefined
   let pictureSource: string | undefined
   let frameImage: HTMLImageElement | undefined
+  let frameMemory: { inspection: VideoInspection; result: RenditionResult; url: string } | undefined
   const [retainedPicture, setRetainedPicture] = createSignal<VideoTransportPicture>()
   // Cleanup cannot refresh a departing editor's stale preference computations.
   let playbackPreferences = DEFAULT_VIDEO_PREFERENCES
@@ -248,6 +249,7 @@ export function VideoPreview(props: {
   const clearFrame = (): void => {
     if (frame()) URL.revokeObjectURL(frame()!)
     frameImage = undefined
+    frameMemory = undefined
     setFrame(undefined)
     setIndexedFrame(undefined)
   }
@@ -426,6 +428,7 @@ export function VideoPreview(props: {
     rememberPicture()
     setMotion(undefined)
     playback = retainedPlayback()
+    const carried = playback?.continueSample?.(videoInspectionOf(props.media))
     pictureSource = source()
     setRetainedPicture(playback?.restorePicture?.(pictureSource ?? ''))
     restoring = playback?.current
@@ -486,11 +489,12 @@ export function VideoPreview(props: {
     setBusy(saved !== undefined && !onDemand())
     if (onDemand()) {
       const resume = restoring?.playing ?? autoplay()
+      const opening = restoring === undefined
       restoring = undefined
       if (resume) void play()
       else if (inspection() && (edited() || position() > 0)) {
         setFramePending(true)
-        void requestFrame(inspection()!, `${position()}s`)
+        void requestFrame(inspection()!, carried ?? (opening && inspection()?.poster ? 0 : `${position()}s`), 0, opening)
       }
     } else if (saved) loadVideo()
     const index = props.initialIndex ?? restoring?.index
@@ -601,7 +605,7 @@ export function VideoPreview(props: {
       }, 110)
     } else void requestFrame(source, selector, delta)
   }
-  const requestFrame = async (source: VideoInspection, selector: number | `${number}s`, offset = 0): Promise<void> => {
+  const requestFrame = async (source: VideoInspection, selector: number | `${number}s`, offset = 0, opening = false): Promise<void> => {
     queuedScrub = undefined
     clearTimeout(scrubTimer)
     scrubTimer = undefined
@@ -615,7 +619,12 @@ export function VideoPreview(props: {
     // Relative steps belong to the queued timestamp, not to an earlier sample.
     const obsolete = () => controller.signal.aborted || frameRequest !== controller || (queuedScrub !== undefined && steps.target() !== undefined)
     try {
-      const result = await source.request('frame', { frame: selector, ...(offset ? { offset } : {}), signal: controller.signal })
+      const sample = typeof selector === 'number' ? source.sample?.(selector + offset) : undefined
+      const cached = sample && playback?.restoreSample?.(sample)
+      if (cached) setRetainedPicture(cached)
+      const result = cached?.rendition ?? await (opening && source.poster
+        ? source.poster(source.index, controller.signal)
+        : source.request('frame', { frame: selector, ...(offset ? { offset } : {}), signal: controller.signal }))
       if (obsolete()) return
       if (steps.target() && result.available && result.frameTime !== undefined) {
         steps.resolve(result.frameIndex, result.frameTime)
@@ -626,7 +635,9 @@ export function VideoPreview(props: {
       }
       if (frame()) URL.revokeObjectURL(frame()!)
       frameImage = undefined
-      setFrame(URL.createObjectURL(new Blob([result.bytes], { type: result.mime })))
+      const url = URL.createObjectURL(new Blob([result.bytes], { type: result.mime }))
+      frameMemory = { inspection: source, result, url }
+      setFrame(url)
       setIndexedFrame(result.frameIndex)
       if (!queuedScrub) {
         setShownFrame(result.frameIndex)
@@ -943,7 +954,16 @@ export function VideoPreview(props: {
         <Show when={retainedPicture()}>{(picture) => <ProductImage place="viewer" src={undefined} image={picture().image}
           sourceBox={picture().sourceBox} alt={props.ariaLabel ?? message('videoPreview.preview')} />}</Show>
         <Show when={frame()}>{(url) => <span class="video-preview-frame"><ProductImage place="viewer" loading="eager" draggable src={url()} alt={indexedFrame() === undefined ? message('videoPreview.preview') : message('videoPreview.frameImage', { frame: indexedFrame()! })}
-          onLoad={(event) => { frameImage = event.currentTarget; setRetainedPicture(undefined) }} onError={() => { releaseFrame(); setError('frame') }} /></span>}</Show>
+          onLoad={(event) => {
+            const remembered = frameMemory
+            if (remembered?.url !== (event.currentTarget.currentSrc || event.currentTarget.src)) return
+            frameImage = event.currentTarget
+            const result = remembered?.result
+            const sample = result?.available && result.frameIndex !== undefined ? remembered?.inspection.sample?.(result.frameIndex) : undefined
+            if (sample && result) playback?.rememberSample?.(sample, { image: frameImage,
+              sourceBox: { x: 0, y: 0, width: frameImage.naturalWidth, height: frameImage.naturalHeight }, revision: 0, rendition: result }, remembered?.inspection.sample?.(0))
+            setRetainedPicture(undefined)
+          }} onError={() => { releaseFrame(); setError('frame') }} /></span>}</Show>
         <Show when={!steps.target() && (buffering() || framePending())}><span class="video-preview-buffering" role="status">{message('videoPreview.loading')}</span></Show>
         <Show when={hovering() && thumbs()}>{(url) => <div class="video-preview-thumbs"><ProductImage place="viewer" loading="eager" draggable src={url()} alt={message('videoPreview.thumbnails', { count: inspection()?.thumbnailCount ?? 0 })} onError={releaseThumbs} /><Show when={thumbColor()}>{(label) => <span>{message('videoPreview.thumbnailColor', { transform: label() })}</span>}</Show></div>}</Show>
         <div class="video-preview-controls" on:gotpointercapture={() => setCaptured(true)}

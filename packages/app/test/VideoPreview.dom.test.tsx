@@ -9,6 +9,7 @@ import { AppPreviewSurface } from '../src/AppPreviewSurface.js'
 import { createPreviewLoader } from '../src/node-previews.js'
 import { VideoPlaybackMemory, createVideoTransport, fileVideoInspection, videoInspectionFor, type VideoInspection, type VideoNodePreview, type VideoTransport } from '../src/video-preview.js'
 import { fetchPeekRendition } from '../src/peek-preview.js'
+import { applyMediaEdits, videoSampleKey, type MediaEdit } from '../src/media-before-run.js'
 
 const disposers: (() => void)[] = []
 afterEach(() => {
@@ -31,6 +32,60 @@ function mount(inspection: VideoInspection) {
   disposers.push(dispose)
   return { root, dispose, setMedia }
 }
+
+it('shares opening reads and kept count-edit samples without sharing changed targets or revoked access', async () => {
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ drawImage() {} } as unknown as CanvasRenderingContext2D)
+  vi.spyOn(HTMLImageElement.prototype, 'decode').mockImplementation(async function (this: HTMLImageElement) {
+    Object.defineProperties(this, { naturalWidth: { value: 60 }, naturalHeight: { value: 40 } })
+  })
+  const grant = new AbortController(), reply = deferred<void>()
+  const facts = { width: 60, height: 40, frames: 120, frameCount: 120, fps: 12, duration: 10, unevenFrames: 0 }
+  const request = vi.fn(async (url: string) => {
+    await reply.promise
+    const index = Number(new URL(url, 'http://test').searchParams.get('frame'))
+    return new Response(new Uint8Array([1]), { headers: {
+      'Content-Type': 'image/png', 'X-Dinkster-Frame-Index': String(index), 'X-Dinkster-Frame-Time': String(index / 12),
+    } })
+  })
+  const [clip, setClip] = createSignal({ start: 24, count: 84 })
+  const inspection = () => {
+    const edits: MediaEdit[] = [{ kind: 'trim', unit: 'frames', start: clip().start, length: clip().count }]
+    const media = applyMediaEdits(facts, edits, true)
+    if (typeof media === 'string') throw new Error(media)
+    return fileVideoInspection({ ...facts, frames: clip().count, duration: clip().count / 12 }, {
+      url: `/video-${clip().start}-${clip().count}`, fetch: request, signal: grant.signal,
+      sampleKey: videoSampleKey('/immutable', facts, media, edits),
+    })!
+  }
+  const memory = new VideoPlaybackMemory(), viewers: VideoTransport[] = []
+  const View = (props: { id: string }) => {
+    viewers.push(createVideoTransport({
+      source: () => ({ src: `/video-${clip().start}-${clip().count}`, sourceFps: 12, fps: 12,
+        sourceBox: { x: 0, y: 0, width: 60, height: 40 }, inspection: inspection() }),
+      playback: () => memory.for(`${props.id}-${clip().start}-${clip().count}`, props.id), inspectAt: () => 0,
+    }))
+    return null
+  }
+  disposers.push(render(() => <><View id="output" /><View id="editor" /></>, document.createElement('div')))
+  await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(1))
+  reply.resolve()
+  await vi.waitFor(() => expect(viewers.map(view => view.confirmedFrame())).toEqual([0, 0]))
+  viewers[0]!.seek(8)
+  await vi.waitFor(() => expect(viewers.map(view => view.confirmedFrame())).toEqual([8, 0]))
+  expect(request).toHaveBeenCalledTimes(2)
+  setClip({ start: 24, count: 41 })
+  await vi.waitFor(() => expect(viewers.map(view => view.confirmedFrame())).toEqual([8, 0]))
+  expect(request).toHaveBeenCalledTimes(2)
+  expect(viewers.map(view => view.picture()?.sourceBox.width)).toEqual([60, 60])
+  setClip({ start: 25, count: 41 })
+  await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(3))
+  await vi.waitFor(() => expect(viewers.map(view => view.confirmedFrame())).toEqual([0, 0]))
+  grant.abort()
+  setClip({ start: 24, count: 40 })
+  await vi.waitFor(() => expect(viewers.every(view => view.error() !== undefined)).toBe(true))
+  expect(viewers.every(view => view.picture() === undefined)).toBe(true)
+  expect(request).toHaveBeenCalledTimes(3)
+})
 
 it('restores the last paused picture before a returning editor reloads, without reusing it after an edit', async () => {
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ drawImage() {} } as unknown as CanvasRenderingContext2D)
