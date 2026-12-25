@@ -255,7 +255,7 @@ export function TrimSpace(props: MediaSpaceProps & { thumbnailCache?: CanvasThum
         picture={video.source() ? video.transport.picture : undefined}
         thumbnailCache={props.thumbnailCache} thumbnailSource={source().thumbnailSource}
         frames={source().media.frames} sourceFps={source().sourceFps} fps={fps()}
-        {...((!source().local || video.transport.ready()) && !video.transport.playing() && { onThumbnails: setThumbnails })}
+        onThumbnails={(!source().local || video.transport.ready()) && !video.transport.playing() ? setThumbnails : undefined}
         onError={() => setFailed(true)} />}</Show>
     </CanvasEditorPicture>
     <CanvasEditorControls measured={props.measured}><Show when={props.source}>

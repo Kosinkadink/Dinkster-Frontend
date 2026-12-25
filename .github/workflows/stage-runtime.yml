@@ -1,4 +1,4 @@
-name: Attest private workflow runtime
+name: Build private workflow runtime
 on:
   push:
     branches: [feature/node-declaration, main]
@@ -18,34 +18,18 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version-file: .nvmrc
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
       - run: python scripts/build_workflow_parts.py runtime --output dist
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: runtime-${{ matrix.os }}
           path: dist/*.whl
           if-no-files-found: error
-  attest:
-    needs: build
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      id-token: write
-      attestations: write
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: runtime-*
-          merge-multiple: true
-          path: dist
-      - uses: actions/attest-build-provenance@v3
-        with:
-          subject-path: dist/*.whl

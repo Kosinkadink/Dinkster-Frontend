@@ -1,4 +1,4 @@
-name: Attest development editor and compiler
+name: Build development editor and compiler
 on:
   push:
     branches: [main]
@@ -10,17 +10,17 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 0
           persist-credentials: false
       - name: Check declaration source
         if: startsWith(github.ref, 'refs/tags/node-declaration-preview-')
         run: git merge-base --is-ancestor HEAD origin/feature/node-declaration
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v5
         with:
           version: 11.28.8
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version-file: .nvmrc
       - run: pnpm install --frozen-lockfile
@@ -36,23 +36,8 @@ jobs:
                               dev=True, site=Path('packages/site/dist'))
           build_workflow_parts.build(Path('dist'), False, True)
           PY
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: editor
           path: dist/*.whl
           if-no-files-found: error
-  attest:
-    needs: build
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      id-token: write
-      attestations: write
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: editor
-          path: dist
-      - uses: actions/attest-build-provenance@v3
-        with:
-          subject-path: dist/*.whl
