@@ -1,4 +1,4 @@
-import { expect, selectProductOption, nativeTest as test, waitForWorkspaceReady, type Page, type Request } from './fixtures.js'
+import { expect, openFileDetails, selectProductOption, nativeTest as test, waitForWorkspaceReady, type Page, type Request } from './fixtures.js'
 import { mkdir } from 'node:fs/promises'
 
 interface AssetValue {
@@ -346,8 +346,10 @@ test('native picker references stage exact identity and never copy on errors or 
   for (const mode of ['not-resolvable', 'not-native-file', 'unsupported-backend']) {
     await page.evaluate((mode) => { (window as unknown as { nativePickerMode: string }).nativePickerMode = mode }, mode)
     await editor.locator('input[type=file]').setInputFiles({ name: 'selected.png', mimeType: 'image/png', buffer: WIDE_PNG })
-    await expect(editor).toContainText('imports/selected.png')
     await expect(editor.getByTestId('asset-upload-trigger')).toBeEnabled()
+    const details = await openFileDetails(editor.getByTestId('asset-picked-file'))
+    await expect(details.getByRole('button', { name: 'imports/selected.png', exact: true })).toBeVisible()
+    await page.keyboard.press('Escape')
     expect(await value(page)).toEqual(mounted)
   }
   expect(await page.evaluate(() => (window as unknown as { pickerUploads: number }).pickerUploads)).toBe(3)
@@ -364,7 +366,10 @@ test('native picker references stage exact identity and never copy on errors or 
     await openAsset(page)
     await expect(editor.getByTestId('asset-upload-trigger')).toBeEnabled()
     await expect(editor.getByTestId('asset-selection-summary')).toContainText('mounted.png')
-    await expect(editor).not.toContainText('imports/selected.png')
+    const details = await openFileDetails(editor.getByTestId('asset-picked-file'))
+    await expect(details.getByRole('button', { name: '/studio/input/nested/mounted.png', exact: true })).toBeVisible()
+    await expect(details).not.toContainText('imports/selected.png')
+    await page.keyboard.press('Escape')
     await editor.getByTestId('asset-apply').click()
     await expect(editor).not.toBeVisible()
     expect(await value(page)).toEqual(mounted)

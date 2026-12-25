@@ -726,7 +726,9 @@ export function VideoPreview(props: {
   })
   createEffect(() => {
     const known = inspection()
-    props.onDownload?.(known?.download ? known.download(known.index) : props.media.download)
+    const original = known?.download ? known.download(known.index) : props.media.download
+    const poster = props.appView && mime() === 'image/png' && !decodeFailed() ? src() : undefined
+    props.onDownload?.(original ?? (poster ? { src: poster, name: 'preview.png', previewOnly: true } : undefined))
   })
   const showThumbs = async (): Promise<void> => {
     setHovering(true)
