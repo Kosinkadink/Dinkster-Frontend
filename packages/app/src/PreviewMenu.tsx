@@ -71,7 +71,7 @@ export function createPreviewMenu(showAsset?: ShowAsset, selection?: () => Targe
   const trigger = (event: MouseEvent | KeyboardEvent, focus = event.currentTarget as HTMLElement, item?: Target) => {
     event.preventDefault()
     event.stopPropagation()
-    if (event.type === 'click' && target()?.focus === focus) { close(); return }
+    if (event.type === 'click' && target()?.focus === focus) { close(); focus.focus({ preventScroll: true }); return }
     const bounds = focus.getBoundingClientRect()
     const pointer = event instanceof MouseEvent && event.type === 'contextmenu'
     const selected = item ?? { ...player?.(), ...selection?.() }
@@ -80,6 +80,10 @@ export function createPreviewMenu(showAsset?: ShowAsset, selection?: () => Targe
   }
   const More = () => <ProductIconButton icon={Ellipsis} label={message('assets.more')}
     aria-haspopup="menu" aria-expanded={!!target()}
+    onPointerDown={event => {
+      // Keep focusout from dismissing the menu before the same click toggles it.
+      if (event.button === 0 && target()?.focus === event.currentTarget) event.preventDefault()
+    }}
     onClick={event => trigger(event)} onKeyDown={event => { if (menuKey(event)) trigger(event) }} />
   const menu = () => <>
     <failure.Notice />
