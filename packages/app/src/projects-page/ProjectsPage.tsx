@@ -1685,8 +1685,7 @@ export function ProjectsView(props: {
       );
     const softwarePage = createPageLoad<
       | {
-          readonly channel?: string | null;
-          readonly build: { readonly version: string } | null;
+          readonly build: { readonly version: string; readonly channel?: string | null } | null;
         }
       | undefined
     >();
@@ -1695,8 +1694,7 @@ export function ProjectsView(props: {
       if (!root) return async () => undefined;
       return dataRead<ReturnType<typeof softwarePage.value>>("", "installation-facts", [root], () =>
         supervisorApi("").installations.facts<{
-          readonly channel?: string | null;
-          readonly build: { readonly version: string } | null;
+          readonly build: { readonly version: string; readonly channel?: string | null } | null;
         }>(root),
       );
     });
@@ -1795,7 +1793,7 @@ export function ProjectsView(props: {
                 softwarePage.value()?.build?.version ??
                 message("projects.facts.versionUnknown"),
               channel:
-                softwarePage.value()?.channel ??
+                softwarePage.value()?.build?.channel ??
                 message("projects.facts.channelUnknown"),
             })
           : bindingPage.value()?.preferredEnvironmentId
@@ -1903,6 +1901,15 @@ export function ProjectsView(props: {
                             ]),
                       ]}
                     />
+                    <Show when={(installations()?.all.length ?? 0) > 0}>
+                      <ProductMenu
+                        label={message("projects.run.once")}
+                        items={(installations()?.all ?? []).map((row) => ({
+                          label: row.name,
+                          onSelect: () => props.shell.openProject(project().id, row, project().name),
+                        }))}
+                      />
+                    </Show>
                     <Show
                       when={openFailure() !== undefined}
                       fallback={

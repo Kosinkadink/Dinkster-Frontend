@@ -129,6 +129,20 @@ it('restores Run only after both the supervisor and catalog recover', async () =
   } finally { app.dispose() }
 })
 
+it('refuses a managed Home run without an explicitly selected target while keeping the document', async () => {
+  const { app, backend, root } = await fixture(true)
+  try {
+    backend.supervisor.set({ protocol: 1, role: 'home', state: 'ready' })
+    const tab = app.activeTab()!
+    const original = tab.store.doc
+    await app.queue(tab)
+    expect(app.problems.get().find((problem) => problem.code === 'submit.targetRequired')?.message)
+      .toBe('Choose Run once or Remember here in Projects before running.')
+    expect(root.textContent).toContain('Choose Run once or Remember here in Projects before running.')
+    expect(tab.store.doc).toBe(original)
+  } finally { app.dispose() }
+})
+
 it('keeps recovery storage failures in Problems until the edit is protected', async () => {
   const { app, root } = await fixture(true)
   try {

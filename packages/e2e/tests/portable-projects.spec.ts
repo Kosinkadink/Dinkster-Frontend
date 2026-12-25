@@ -51,6 +51,9 @@ test("portable projects retain unresolved work without an engine and remember on
   let available = true;
   let bindingWrites = 0;
   let engineStarts = 0;
+  let engineRoot: string | undefined;
+  let actualEnvironmentId = "explicit-environment";
+  const submissions: Record<string, unknown>[] = [];
   let record = {
     id: "saved",
     scope: "local",
@@ -106,7 +109,10 @@ test("portable projects retain unresolved work without an engine and remember on
         },
       });
     }
-    if (url.pathname === "/supervisor/engine") engineStarts++;
+    if (url.pathname === "/supervisor/engine") {
+      engineStarts++;
+      engineRoot = route.request().postDataJSON().root;
+    }
     if (url.pathname === "/supervisor/installations")
       return route.fulfill({
         json: {
@@ -120,7 +126,7 @@ test("portable projects retain unresolved work without an engine and remember on
       });
     if (url.pathname === "/supervisor/installations/facts")
       return route.fulfill({
-        json: { channel: "stable", build: { version: "0.0.24" } },
+        json: { environmentId: actualEnvironmentId, build: { version: "0.0.24", channel: "stable" } },
       });
     if (url.pathname === "/supervisor/setup/active")
       return route.fulfill({ json: { activeJob: null } });
@@ -129,7 +135,8 @@ test("portable projects retain unresolved work without an engine and remember on
         protocol: 1,
         role: "home",
         homeId: "portable-home",
-        state: "stopped",
+        state: engineRoot ? "ready" : "stopped",
+        ...(engineRoot ? { open: { root: engineRoot, engine: "main" } } : {}),
         installations: 2,
         projectsFolder: "/projects",
       },
@@ -138,6 +145,13 @@ test("portable projects retain unresolved work without an engine and remember on
   await page.route("**/api/**", async (route) => {
     const url = new URL(route.request().url());
     const path = url.pathname;
+    if (path === "/api/jobs" && route.request().method() === "POST") {
+      const body = route.request().postDataJSON();
+      submissions.push(body);
+      return body.expectedEnvironmentId !== actualEnvironmentId
+        ? route.fulfill({ status: 409, json: { error: "environment-changed" } })
+        : route.fulfill({ status: 202, json: { clientId: body.clientId, jobId: body.jobId, state: "queued" } });
+    }
     if (path === "/api/principals")
       return route.fulfill({
         json: [
@@ -180,7 +194,10 @@ test("portable projects retain unresolved work without an engine and remember on
     if (path.startsWith("/api/projects/portable/outputs"))
       return route.fulfill({ json: { assets: [], cursor: null } });
     if (path === "/api/nodes")
-      return route.fulfill({
+      return engineRoot ? route.fulfill({ json: {
+        schemaVersion: 1, epoch: 1, dinkster: { version: "portable-test", schemaWire: 2 },
+        nodes: { "missing.special": { schemaVersion: 2, version: 1, displayName: "Special", outputNode: true, idempotent: false, body: [] } },
+      } }) : route.fulfill({
         status: 503,
         json: { error: "engine-not-ready", state: "stopped" },
       });
@@ -318,4 +335,28 @@ test("portable projects retain unresolved work without an engine and remember on
     "Choose before running",
   );
   await page.screenshot({ path: testInfo.outputPath("create-unselected.png") });
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await page.getByRole("button", { name: "Run once", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Nightly experiments", exact: true }).click();
+  await expect(page.getByTestId("app-shell")).toHaveAttribute("data-view", "editor");
+  await expect(page.getByTestId("queue-button")).toBeEnabled();
+  expect(preference).toBe("stable-id");
+  expect(bindingWrites).toBe(1);
+  actualEnvironmentId = "replacement-environment";
+  await page.getByTestId("queue-button").click();
+  await expect.poll(() => submissions.length).toBe(1);
+  expect(submissions[0]!.expectedEnvironmentId).toBe("explicit-environment");
+  await expect(page.getByRole("button", { name: "Select run target", exact: true })).toBeVisible();
+  await expect(page.getByText("The run target changed. Reselect an installation before running again.", { exact: true }).first()).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath("environment-changed.png") });
+  await page.getByRole("button", { name: "Select run target", exact: true }).click();
+  await page.getByRole("button", { name: "Run once", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Nightly experiments", exact: true }).click();
+  await expect(page.getByTestId("queue-button")).toBeEnabled();
+  await page.getByTestId("queue-button").click();
+  await expect.poll(() => submissions.length).toBe(2);
+  expect(submissions[1]!.expectedEnvironmentId).toBe("replacement-environment");
+  expect(preference).toBe("stable-id");
+  expect(bindingWrites).toBe(1);
+  await page.screenshot({ path: testInfo.outputPath("run-once-reselected.png") });
 });

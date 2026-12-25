@@ -666,7 +666,7 @@ export function App(props: {
   /** Under the always-on process: the projects page and project switches stay in this page. */
   shell?: Pick<
     ShellNavigation,
-    "openProject" | "showProjects" | "setEditorProjectName" | "recovery"
+    "openProject" | "showProjects" | "setEditorProjectName" | "recovery" | "runTarget"
   > &
     Partial<Pick<ShellNavigation, "projectDeleted">>;
 }) {
@@ -685,6 +685,7 @@ export function App(props: {
       ? homeRecovery.dismissLibraryError()
       : standaloneLibraryErrors?.dismiss();
   app.homeRecovery = homeRecovery;
+  app.projectRunTarget = props.shell?.runTarget;
   onCleanup(() => app.dispose());
   const browserWindowContext: DesktopWindowContext = { id: "primary", kind: "primary" };
   const windowHost = desktopBridge();
@@ -4392,6 +4393,12 @@ export function App(props: {
                               machineControl={(canQueue) => <RunMachineMenu app={app} tab={tab()} canQueue={canQueue} />}
                               runControl={(runButton) => (
                                 <Show
+                                  when={(backendsTick(), props.shell?.runTarget !== undefined &&
+                                    tab().execution === undefined &&
+                                    app.backendForTab(tab()).id === "local" &&
+                                    props.shell.runTarget.expectedEnvironmentId() === undefined)}
+                                  fallback={
+                                <Show
                                   when={
                                     (backendsTick(),
                                     tab().execution === undefined
@@ -4451,6 +4458,12 @@ export function App(props: {
                                       {runButton()}
                                     </EngineRunControl>
                                   )}
+                                </Show>
+                                  }
+                                >
+                                  <SharedProductButton density="panel" onClick={() => props.shell!.showProjects()}>
+                                    {message("projects.run.select")}
+                                  </SharedProductButton>
                                 </Show>
                               )}
                               hideRunList={

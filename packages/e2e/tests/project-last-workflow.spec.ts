@@ -133,6 +133,8 @@ test("Projects counts only this browser and person recoverable unsaved workflows
   let homeId = "home-1";
   await page.route("**/supervisor/**", (route) => {
     const path = new URL(route.request().url()).pathname;
+    if (path === "/supervisor/installations/facts")
+      return route.fulfill({ json: { environmentId: "selected-test-environment", build: null } });
     const project = entries.find(
       (candidate) =>
         path === `/supervisor/projects/${candidate.id}/installation`,
@@ -351,6 +353,8 @@ for (const scenario of [
     await page.route("**/supervisor/**", async (route) => {
       const path = new URL(route.request().url()).pathname;
       if (!reachable) return route.abort("connectionrefused");
+      if (path === "/supervisor/installations/facts")
+        return route.fulfill({ json: { environmentId: "selected-test-environment", build: null } });
       const project = projects.find(
         (candidate) =>
           path === `/supervisor/projects/${candidate.id}/installation`,
@@ -967,6 +971,8 @@ for (const mode of ["pan-only", "edited", "stopped-then-failed"] as const) {
     await page.routeWebSocket("**/api/events?*", () => {});
     await page.route("**/supervisor/**", (route) => {
       const path = new URL(route.request().url()).pathname;
+      if (path === "/supervisor/installations/facts")
+        return route.fulfill({ json: { environmentId: "selected-test-environment", build: null } });
       const project = projects.find(
         (candidate) =>
           path === `/supervisor/projects/${candidate.id}/installation`,

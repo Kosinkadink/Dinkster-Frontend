@@ -804,6 +804,10 @@ export class AppState {
 
   readonly queueRefusal = createSignal<Tab | undefined>(undefined);
   homeRecovery: HomeRecovery | undefined;
+  projectRunTarget: {
+    readonly expectedEnvironmentId: () => string | undefined;
+    clear(): void;
+  } | undefined;
   readonly frozenEditRefusal = createSignal<
     { readonly tabId: string } | undefined
   >(undefined);
@@ -13892,7 +13896,11 @@ export class AppState {
   }
 
   private refuseQueue(tab: Tab, diagnostics: readonly Diagnostic[]): void {
-    this.replaceProblems(tab.id, diagnostics);
+    this.replaceProblems(tab.id, diagnostics.map((problem) => {
+      if (problem.code !== "submit.environmentChanged") return problem;
+      this.projectRunTarget?.clear();
+      return appDiagnostic(problem.severity, problem.origin, problem.code, "projects.run.changed", {}, problem);
+    }));
     this.queueRefusal.set(tab);
   }
 
@@ -14380,6 +14388,12 @@ export class AppState {
   ): Promise<void> {
     if (this.disposed || isFrozenTab(tab)) return; // read-only views never queue
     this.queueRefusal.set(undefined);
+    const managedTarget = this.backendForTab(tab).id === "local" ? this.projectRunTarget : undefined;
+    const expectedEnvironmentId = managedTarget?.expectedEnvironmentId();
+    if ((managedTarget !== undefined || this.backendForTab(tab).supervisor.get()?.role === "home") && expectedEnvironmentId === undefined) {
+      this.refuseQueue(tab, [appDiagnostic("error", "validation", "submit.targetRequired", "projects.run.choose")]);
+      return;
+    }
     const recovery =
       this.backendForTab(tab).id === "local"
         ? this.homeRecovery?.state()
@@ -14581,6 +14595,7 @@ export class AppState {
         return;
       lease.markPosted();
       const submitted = await backend.connection.submit(result.artifact, {
+        ...(expectedEnvironmentId === undefined ? {} : { expectedEnvironmentId }),
         ...(sourceDocument === undefined
           ? {}
           : { sourceDocument: sourceDocument.sourceDocument }),
@@ -14766,7 +14781,7 @@ export class AppState {
       },
       onRejected: (diagnostics) => {
         if (tabLive())
-          this.replaceProblems(tab.id, [
+          this.refuseQueue(tab, [
             ...artifact.diagnostics,
             ...diagnostics,
           ]);
