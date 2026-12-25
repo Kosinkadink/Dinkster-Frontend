@@ -2725,17 +2725,18 @@ export function App(props: {
       const root = tab.store.doc.graphs[tab.store.doc.root];
       return root !== undefined && Object.keys(root.nodes).length === 0;
     };
-    // Keep raw kinds and stored values off the first frame, without remounting
-    // an established canvas when its engine later reconnects.
+    // Wait while schemas load, but allow unresolved portable work when no
+    // engine is available. Keep an established canvas mounted on reconnect.
     const nodeTablesReady = createMemo((ready: boolean) => {
       backendsTick();
       const tab = activeEditorTab();
+      const status = tab === undefined ? undefined : app.backendForTab(tab).schemaState.get().status;
       return (
         ready ||
         !props.awaitNodeTables ||
         (tab !== undefined &&
-          (app.registryForTab(tab) ?? app.keptRegistryForTab(tab)) !==
-            undefined)
+          ((app.registryForTab(tab) ?? app.keptRegistryForTab(tab)) !== undefined ||
+            status === "waiting" || status === "error"))
       );
     }, false);
     const templatesEnabled = (): boolean => {

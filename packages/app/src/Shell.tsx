@@ -206,8 +206,9 @@ export function Shell(props: {
       (current.kind === "editor" ? current.projectId : undefined);
     const resolved =
       projectId !== undefined
-        ? ((await readProjectInstallation(projectId)) ?? installation)
+        ? await readProjectInstallation(projectId)
         : installation;
+    if (!sameInstallation(resolved, installation) || resolved === undefined) return;
     openInstallation = resolved;
     if (editorInstallation !== undefined) editorInstallation = resolved;
     await registerEngine({
@@ -673,6 +674,9 @@ export function Shell(props: {
         return;
       }
     }
+    // Home serves portable work even when this machine has no chosen engine.
+    if (installation === undefined)
+      return openHere(projectId, undefined, run, projectName);
     let frontend =
       installation === undefined
         ? undefined
@@ -823,16 +827,10 @@ export function Shell(props: {
     try {
       const installation = await readProjectInstallation(current.projectId);
       if (run !== attempt || view() !== current) return;
-      if (
-        installation === undefined ||
-        !sameInstallation(openInstallation, installation)
-      ) {
-        facts = undefined;
-        void open(current.projectId, installation);
-      } else {
-        openInstallation = installation;
-        if (editorInstallation !== undefined) editorInstallation = installation;
-      }
+      // Another client can remember a different run target. Keep this editor's
+      // drafts mounted; only an explicit open or run may start that target.
+      if (sameInstallation(openInstallation, installation))
+        editorInstallation = installation;
     } catch {
       // An unreachable Home is not a changed project. Keep its mounted editor and drafts.
     }
