@@ -838,6 +838,16 @@ it('steps saved files with decoded positions instead of their average frame rate
     await vi.advanceTimersByTimeAsync(51)
     expect(native.currentTime).toBe(0.08)
     expect(native.paused).toBe(false)
+    // The browser reports a rounded clock while finishing the wrap. Another
+    // seek here would restart decoding before the next picture can advance.
+    native.currentTime = 0.079
+    native.dispatchEvent(new Event('timeupdate'))
+    native.dispatchEvent(new Event('seeked'))
+    expect(native.currentTime).toBe(0.079)
+    expect(transport.position()).toBe(0.08)
+    native.currentTime = 0.14
+    native.dispatchEvent(new Event('timeupdate'))
+    expect(transport.position()).toBe(0.14)
     transport.pause()
   } finally { vi.useRealTimers() }
   lastFrame = undefined

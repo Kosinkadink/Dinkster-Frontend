@@ -315,6 +315,7 @@ export function createVideoTransport(options: {
     let retryInspection: (() => void) | undefined
     let rangeRead: AbortController | undefined
     const frameTimes = new Map<string, { index: number | undefined; time: number }>()
+    let earliest = Infinity
     let loading = true, closed = false, initialized = false, revision = 0, request: number | undefined, fallback: string | undefined
     let boundaryTimer: ReturnType<typeof setTimeout> | undefined
     const clearBoundary = () => { clearTimeout(boundaryTimer); boundaryTimer = undefined }
@@ -385,8 +386,8 @@ export function createVideoTransport(options: {
       setPosition(source.inspection?.canSelectFrame ? time(at) : at / source.fps)
       if (element.readyState >= 1) {
         const timestamp = offset() + (target ?? time(at))
-        // Native seeks truncate to microseconds, including the source window offset.
-        element.currentTime = local ? Math.ceil(timestamp * 1e6) / 1e6 : timestamp
+        // Native seeks truncate fractional seconds to microseconds. Stay inside the frame.
+        element.currentTime = local && !Number.isInteger(timestamp) ? timestamp + 1e-6 : timestamp
       }
       remember()
     }
@@ -603,7 +604,8 @@ export function createVideoTransport(options: {
       }
       rangeRead = new AbortController()
       const { signal } = rangeRead
-      const show = changed && !keep
+      const opening = !changed && !initialized && !wanted && start > 0 && (saved?.position ?? 0) === 0
+      const show = opening || changed && !keep
       const frameTime = async (selector: number | `${number}s`, offset = 0, picture = false) => {
         signal.throwIfAborted()
         const key = `${selector}:${offset}`
@@ -613,6 +615,7 @@ export function createVideoTransport(options: {
         signal.throwIfAborted()
         if (!result.available || result.frameTime === undefined) throw new Error('Video range timing unavailable')
         const timing = { index: result.frameIndex, time: result.frameTime }
+        earliest = Math.min(earliest, timing.time)
         frameTimes.set(key, timing)
         return { ...timing, result }
       }
@@ -620,12 +623,16 @@ export function createVideoTransport(options: {
       const firstSelector = seconds ? `${start}s` as const : start
       const lastSelector = seconds || !Number.isFinite(end) ? `${Math.max(seconds ? start : 0, upper - 1e-6)}s` as const : Math.max(start, end - 1)
       const showFirst = show && (!useLast || firstSelector === lastSelector)
-      const first = frameTime(firstSelector, 0, showFirst).then(sample =>
+      // A time read selects the picture at or before the cut. Once a predecessor
+      // is known, request its successor directly, including an exact cut on a PTS.
+      const before = start - start * Number.EPSILON
+      const first = (seconds && earliest < start ? frameTime(`${before}s`, 1, showFirst) : frameTime(firstSelector, 0, showFirst)).then(sample =>
         seconds && sample.time < start ? frameTime(`${sample.time}s`, 1, showFirst) : sample)
       const last = firstSelector === lastSelector ? first : frameTime(lastSelector, 0, show && useLast)
       // The boundary response already carries the paused picture. Only playback
       // and the kept count need the other edge and the successor timestamp.
       const selector = useLast ? lastSelector : firstSelector
+      if (opening) initialized = true
       if (show) void requestFrame(selector, 0, (useLast ? last : first).then(sample => {
         if (!sample.result || seconds && (sample.time < start || sample.time >= end)) throw new Error('Video range contains no frames')
         return sample.result
@@ -669,8 +676,11 @@ export function createVideoTransport(options: {
             if (element.paused) void play().catch(() => {})
           }
           else { seek(Math.max(start, end - 1)); pause() }
-        } else if (timedRange ? timestamp < timedRange.start - 1e-6 : at < start) seek(start)
-        else {
+        } else if (timedRange ? timestamp < timedRange.start - 1e-6 : at < start) {
+          // A rounded native clock may still read just before the requested start
+          // on seeked and timeupdate. Repeating that seek prevents the clock advancing.
+          if (position() !== (timedRange?.start ?? start / source.fps)) seek(start)
+        } else {
           // The moving ruler is approximate; paused inspection and stepping use decoded indexes.
           setFrame(clamp(at))
           setPosition(timestamp)
