@@ -192,6 +192,7 @@ export class VideoPlaybackMemory {
 export interface VideoTransportSource {
   readonly src: string
   readonly local?: LocalVideoWindow | undefined
+  readonly editorClock?: { ticks: number; duration: number; width: number; height: number } | undefined
   readonly file?: VideoNodePreview['videoSource']
   readonly fallbackSrc?: string
   readonly sourceBox: { readonly x: number; readonly y: number; readonly width: number; readonly height: number }
@@ -311,9 +312,12 @@ export function createVideoTransport(options: {
     let local = initialSelector === undefined ? source.local : undefined
     let resolved: Awaited<ReturnType<typeof resolveVideoSource>> | undefined
     let sourceBox = source.sourceBox
-    const offset = () => local?.offset ?? 0
+    const editor = source.editorClock
+    const stamp = (index: number) => editor ? Math.round(index / source.fps * editor.ticks) / editor.ticks : index / source.fps
+    let cropOffset: number | undefined
+    const offset = () => local?.offset ?? cropOffset ?? 0
     const clock = () => element.currentTime - offset()
-    const mapped = () => source.frames !== undefined && !playable && !local
+    const mapped = () => source.frames !== undefined && !playable && !local && cropOffset === undefined
     let inspected: { index: number | undefined; time: number; image: HTMLImageElement } | undefined
     let inspectionRequest: AbortController | undefined, inspectionUrl: string | undefined
     let scrubRequest: `${number}s` | undefined, queuedScrub: `${number}s` | undefined
@@ -382,7 +386,7 @@ export function createVideoTransport(options: {
     const time = (at: number) => local ? at / source.fps : inspected?.index === at ? inspected.time
       : timedRange && at === bounds().start ? timedRange.start
       : timedRange && at === bounds().end - 1 ? timedRange.last
-      : ((playable === undefined ? source.frames?.[at] ?? at : at) + 0.5) / rate()
+      : ((mapped() ? source.frames?.[at] ?? at : at) + 0.5) / rate()
     remember = () => {
       if (playback !== undefined) playback.current = { index: saved?.index ?? 0, position: position(),
         ...(source.inspection?.canSelectFrame && inspected?.index === undefined
@@ -408,7 +412,7 @@ export function createVideoTransport(options: {
       if (element.readyState >= 1) {
         const timestamp = offset() + (target ?? time(at))
         // Native seeks truncate fractional seconds to microseconds. Stay inside the frame.
-        element.currentTime = local && !Number.isInteger(timestamp) ? timestamp + 1e-6 : timestamp
+        element.currentTime = (local || cropOffset !== undefined) && !Number.isInteger(timestamp) ? timestamp + 1e-6 : timestamp
       }
       remember()
     }
@@ -632,10 +636,14 @@ export function createVideoTransport(options: {
       }
       rangeRead = new AbortController()
       const { signal } = rangeRead
-      const opening = !changed && !initialized && !wanted && (seconds ? saved?.position ?? 0 : initialFrame) < start
+      const opening = !changed && !initialized && !wanted && (seconds ? (saved?.position ?? 0) < start
+        : initialFrame < start || range !== undefined && initialFrame === start && !saved?.position)
       const show = opening || changed && !keep
       const frameTime = async (selector: number | `${number}s`, offset = 0, picture = false) => {
         signal.throwIfAborted()
+        // The file probe checked every packet against this tick grid. Only fetch pixels we show.
+        if (editor && !source.frames && typeof selector === 'number' && !picture && !offset)
+          return { index: selector, time: stamp(selector), result: undefined }
         const key = `${selector}:${offset}`
         const cached = frameTimes.get(key)
         if (cached && !picture) return { ...cached, result: undefined }
@@ -669,6 +677,7 @@ export function createVideoTransport(options: {
         return sample.result
       }))
       const finish = seconds || !Number.isFinite(end) || end === count ? Promise.resolve(upper)
+        : count !== undefined ? frameTime(end).then(next => next.time)
         : last.then((last) => frameTime(`${last.time}s`, 1).then((next) => next.time > last.time ? next.time : duration))
       boundsReady = Promise.all([first, last, finish]).then(([lower, last, upper]) => {
         if (closed || signal.aborted) return
@@ -740,7 +749,7 @@ export function createVideoTransport(options: {
     const present: VideoFrameRequestCallback = (_now, metadata) => {
       // An excluded picture can arrive early or survive a seek. Never paint it or let it restart a loop.
       const timestamp = metadata.mediaTime - offset()
-      const outside = !options.previewRange?.() && (local || wanted && preferences.loop) &&
+      const outside = !options.previewRange?.() && (local || cropOffset !== undefined || wanted && preferences.loop) &&
         (timestamp < (timedRange?.start ?? bounds().start / rate()) - 1e-6 || timestamp >= loopEnd() - 1e-6)
       sync(outside ? clock() : timestamp)
       if (!outside && !element.seeking) {
@@ -756,6 +765,15 @@ export function createVideoTransport(options: {
       element.playbackRate = playable === undefined ? source.fps / source.sourceFps : 1
     }
     const failed = (cause: unknown) => { if (!closed) { setError(cause); pause(); setReady(false) } }
+    const playbackFailed = (cause: unknown) => {
+      // A failed Play does not invalidate a decoded still. Leave it available for retry.
+      if (!picture()) { failed(cause); return }
+      pause()
+      if (playable && loading) {
+        playable = undefined
+        setPending(false)
+      }
+    }
     const inspectionFailed = (cause: unknown) => {
       // An unanswered frame read says nothing about the pixels already shown.
       if (cause instanceof RequestFailure && (cause.status === undefined || cause.status >= 500)) return
@@ -773,27 +791,48 @@ export function createVideoTransport(options: {
       try { await element.play() } catch (cause) {
         // A quick Pause can reject the earlier play promise after playback has resumed.
         if (closed || started !== intent) return
-        failed(cause); throw cause
+        playbackFailed(cause)
+        throw cause
       }
     }
     play = async () => {
       intent++
       wanted = true
       cancelInspection()
+      // Crop already has the original stream. Play a contiguous Trim in place rather
+      // than waiting for a second, fully encoded file. Keep exact paused reads.
+      const frames = source.frames
+      if (mapped() && editor && frames?.length && timedRange && !options.range && !loading && fallback === undefined
+        && element.videoWidth === editor.width && element.videoHeight === editor.height
+        && coversVideoTimeline(element.duration, editor.duration, source.fps)
+        && frames.every((index, i) => index === frames[0]! + i)) {
+        // The first kept picture may be slightly after the cut. Align both edges to
+        // source ticks independently: rounding the duration can include the next picture.
+        cropOffset = stamp(frames[0]!) - timedRange.start
+        timedRange.end = stamp(frames[0]! + frames.length) - cropOffset
+      }
       if (mapped()) {
         if (options.resolvePlayback === undefined) {
           const cause = new Error('Mapped video needs a playable rendition with matching audio')
           failed(cause); throw cause
         }
+        setPending(true)
         resolving ??= options.resolvePlayback(source, controller.signal).then((result) => {
-          if (closed) return
-          playable = result; loading = true; setReady(false); setPicture(undefined)
+          if (closed || !wanted) return
+          playable = result; loading = true; setReady(false)
           element.pause(); element.src = result.src; configure(); element.load()
-        }).catch((cause) => { resolving = undefined; failed(cause); throw cause })
+        }).catch((cause) => {
+          if (!closed && wanted) playbackFailed(cause)
+          throw cause
+        }).finally(() => {
+          resolving = undefined
+          if (!closed && !inspectionRequest && !playable) setPending(false)
+        })
         await resolving
       }
-      if (closed) return
+      if (closed || !wanted) return
       if (loading && error() !== undefined) throw error()
+      if (loading && playable) return
       const { start: lower, end } = bounds()
       if (end <= lower) { pause(); return }
       setError(undefined); applyRange(); remember()
@@ -841,11 +880,11 @@ export function createVideoTransport(options: {
         // Audio padding may outlast the picture, but a short video is not a complete timeline.
         if (count !== undefined && (!Number.isFinite(element.duration)
           || !coversVideoTimeline(element.duration, count / source.fps, source.fps))) {
-          failed(new Error('Video rendition does not cover the incoming timeline')); return
+          playbackFailed(new Error('Video rendition does not cover the incoming timeline')); return
         }
         if (![box.x, box.y, box.width, box.height].every(Number.isFinite) || box.x < 0 || box.y < 0
           || box.width <= 0 || box.height <= 0 || box.x + box.width > element.videoWidth || box.y + box.height > element.videoHeight) {
-          failed(new Error('Video rendition picture is outside its returned pixels')); return
+          playbackFailed(new Error('Video rendition picture is outside its returned pixels')); return
         }
       }
       if (local && resolved) setSampling({ src: resolved.src, sourceBox })
@@ -879,7 +918,8 @@ export function createVideoTransport(options: {
     element.onended = () => sync()
     element.onerror = () => {
       if (resolved?.smaller) { void openFile(false); return }
-      local = undefined; boundsKey = ''; timedRange = undefined
+      if (playable && loading) { playbackFailed(element.error); return }
+      local = undefined; cropOffset = undefined; boundsKey = ''; timedRange = undefined
       if (source.fallbackSrc === undefined || fallback !== undefined || playable !== undefined) { failed(element.error); return }
       fallback = ''
       void fetchMediaBlob(source.fallbackSrc, {
