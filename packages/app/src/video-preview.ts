@@ -314,9 +314,10 @@ export function createVideoTransport(options: {
     let sourceBox = source.sourceBox
     const editor = source.editorClock
     const stamp = (index: number) => editor ? Math.round(index / source.fps * editor.ticks) / editor.ticks : index / source.fps
-    const offset = () => local?.offset ?? 0
+    let cropOffset: number | undefined
+    const offset = () => local?.offset ?? cropOffset ?? 0
     const clock = () => element.currentTime - offset()
-    const mapped = () => source.frames !== undefined && !playable && !local
+    const mapped = () => source.frames !== undefined && !playable && !local && cropOffset === undefined
     let inspected: { index: number | undefined; time: number; image: HTMLImageElement } | undefined
     let inspectionRequest: AbortController | undefined, inspectionUrl: string | undefined
     let scrubRequest: `${number}s` | undefined, queuedScrub: `${number}s` | undefined
@@ -385,7 +386,7 @@ export function createVideoTransport(options: {
     const time = (at: number) => local ? at / source.fps : inspected?.index === at ? inspected.time
       : timedRange && at === bounds().start ? timedRange.start
       : timedRange && at === bounds().end - 1 ? timedRange.last
-      : ((playable === undefined ? source.frames?.[at] ?? at : at) + 0.5) / rate()
+      : ((mapped() ? source.frames?.[at] ?? at : at) + 0.5) / rate()
     remember = () => {
       if (playback !== undefined) playback.current = { index: saved?.index ?? 0, position: position(),
         ...(source.inspection?.canSelectFrame && inspected?.index === undefined
@@ -411,7 +412,7 @@ export function createVideoTransport(options: {
       if (element.readyState >= 1) {
         const timestamp = offset() + (target ?? time(at))
         // Native seeks truncate fractional seconds to microseconds. Stay inside the frame.
-        element.currentTime = local && !Number.isInteger(timestamp) ? timestamp + 1e-6 : timestamp
+        element.currentTime = (local || cropOffset !== undefined) && !Number.isInteger(timestamp) ? timestamp + 1e-6 : timestamp
       }
       remember()
     }
@@ -748,7 +749,7 @@ export function createVideoTransport(options: {
     const present: VideoFrameRequestCallback = (_now, metadata) => {
       // An excluded picture can arrive early or survive a seek. Never paint it or let it restart a loop.
       const timestamp = metadata.mediaTime - offset()
-      const outside = !options.previewRange?.() && (local || wanted && preferences.loop) &&
+      const outside = !options.previewRange?.() && (local || cropOffset !== undefined || wanted && preferences.loop) &&
         (timestamp < (timedRange?.start ?? bounds().start / rate()) - 1e-6 || timestamp >= loopEnd() - 1e-6)
       sync(outside ? clock() : timestamp)
       if (!outside && !element.seeking) {
@@ -801,11 +802,14 @@ export function createVideoTransport(options: {
       // Crop already has the original stream. Play a contiguous Trim in place rather
       // than waiting for a second, fully encoded file. Keep exact paused reads.
       const frames = source.frames
-      if (mapped() && editor && frames?.length && !options.range && !loading && fallback === undefined
+      if (mapped() && editor && frames?.length && timedRange && !options.range && !loading && fallback === undefined
         && element.videoWidth === editor.width && element.videoHeight === editor.height
         && coversVideoTimeline(element.duration, editor.duration, source.fps)
         && frames.every((index, i) => index === frames[0]! + i)) {
-        local = { ...editor, sourceDuration: editor.duration, offset: stamp(frames[0]!), duration: frames.length / source.fps, box: sourceBox }
+        // The first kept picture may be slightly after the cut. Align both edges to
+        // source ticks independently: rounding the duration can include the next picture.
+        cropOffset = stamp(frames[0]!) - timedRange.start
+        timedRange.end = stamp(frames[0]! + frames.length) - cropOffset
       }
       if (mapped()) {
         if (options.resolvePlayback === undefined) {
@@ -915,7 +919,7 @@ export function createVideoTransport(options: {
     element.onerror = () => {
       if (resolved?.smaller) { void openFile(false); return }
       if (playable && loading) { playbackFailed(element.error); return }
-      local = undefined; boundsKey = ''; timedRange = undefined
+      local = undefined; cropOffset = undefined; boundsKey = ''; timedRange = undefined
       if (source.fallbackSrc === undefined || fallback !== undefined || playable !== undefined) { failed(element.error); return }
       fallback = ''
       void fetchMediaBlob(source.fallbackSrc, {
