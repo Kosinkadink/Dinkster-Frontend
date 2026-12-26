@@ -237,20 +237,20 @@ it('shows the kept frame before the far cut resolves and ignores a superseded cu
     url: '/source/video', signal: new AbortController().signal, fetch: async (url) => {
       const params = new URL(url, 'http://engine').searchParams
       const frame = params.get('frame')!
-      const index = (frame.endsWith('s') ? Math.round(parseFloat(frame) * 24) : Number(frame)) + Number(params.get('offset'))
+      const index = (frame.endsWith('s') ? Math.floor(parseFloat(frame) * 24) : Number(frame)) + Number(params.get('offset'))
       if (index === 49) { started = true; await held }
       return new Response(new Uint8Array([index]), { headers: {
         'Content-Type': 'image/png', 'X-Dinkster-Frame-Index': String(index), 'X-Dinkster-Frame-Time': String(index / 24),
       } })
     },
   })!
-  const [range, setRange] = createSignal({ start: 0, end: 144 })
+  const [range, setRange] = createSignal<{ start: number; end: number; unit?: 'seconds' }>({ start: 7, end: 144 })
   const transport = createRoot((stop) => {
     dispose = stop
     return createVideoTransport({ source: () => ({ src: '/source.mp4', sourceBox: source.media.box, fps: 24, sourceFps: 24, inspection }),
       playback: () => undefined, range })
   })
-  await vi.waitFor(() => expect(transport.confirmedFrame()).toBe(0))
+  await vi.waitFor(() => expect(transport.confirmedFrame()).toBe(7))
   setRange({ start: 17, end: 49 })
   try {
     await vi.waitFor(() => expect(started).toBe(true))
@@ -261,9 +261,17 @@ it('shows the kept frame before the far cut resolves and ignores a superseded cu
     expect(transport.picture()).toBe(picture)
     await vi.waitFor(() => expect(transport.rangeFrameCount()).toBe(24))
     expect(transport.picture()?.image).toBe(picture!.image)
+    // The excluded picture at 49 is still blocked. A cut between frames
+    // must show the first kept picture without waiting for that read.
+    setRange({ unit: 'seconds', start: 49.25 / 24, end: 4 })
+    await vi.waitFor(() => expect(transport.confirmedFrame()).toBe(50))
+    // A ruler click before the new end resolves still selects the first kept picture.
+    setRange({ unit: 'seconds', start: 12.25 / 24, end: 49.5 / 24 })
+    transport.seekTime(12.25 / 24)
   } finally { release() }
-  setRange({ start: 23, end: 41 })
-  await vi.waitFor(() => expect(transport.confirmedFrame()).toBe(23))
+  await vi.waitFor(() => expect(transport.confirmedFrame()).toBe(13))
+  setRange({ start: 53, end: 71 })
+  await vi.waitFor(() => expect(transport.confirmedFrame()).toBe(53))
   expect(transport.rangeFrameCount()).toBe(18)
 })
 
@@ -298,8 +306,17 @@ it('counts decoded kept frames at both trim edges instead of multiplying seconds
   await vi.waitFor(() => expect(element.textContent).toContain('keeps 0.19 s to 1.09 s, 6 frames'))
   setValues({ start_time: 0.20, duration: 0.81 })
   await vi.waitFor(() => expect(element.textContent).toContain('keeps 0.20 s to 1.01 s, 4 frames'))
+  const playhead = () => element.querySelector('.dinkster-trim-playhead')!.getAttribute('x1')
+  const cut = () => element.querySelector('.dinkster-trim-kept')!.getAttribute('x')
+  await vi.waitFor(() => expect(element.textContent).toContain('0:00.230'))
+  expect(playhead()).toBe(cut())
   setValues({ start_time: 0.19, duration: 0.82 })
   await vi.waitFor(() => expect(element.textContent).toContain('keeps 0.19 s to 1.01 s, 5 frames'))
+  // Expanding the range keeps the current picture, which is no longer first.
+  expect(playhead()).not.toBe(cut())
+  element.querySelector<HTMLButtonElement>('[aria-label="Previous frame"]')!.click()
+  await vi.waitFor(() => expect(element.textContent).toContain('0:00.190'))
+  expect(playhead()).toBe(cut())
   setValues({ start_time: 0.19, duration: 0 })
   await vi.waitFor(() => expect(element.textContent).toContain('keeps 0.19 s to the end, 10 frames'))
   setValues({ start_time: 0.65, duration: 0.18 })

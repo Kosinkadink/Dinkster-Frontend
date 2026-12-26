@@ -221,7 +221,7 @@ export interface VideoTransport {
   readonly frame: Accessor<number>
   readonly confirmedFrame: Accessor<number | undefined>
   readonly position: Accessor<number>
-  /** Moving ruler in the editor's units, absent while paused. */
+  /** Visual ruler override in the editor's units, independent of the media clock. */
   readonly display: Accessor<number | undefined>
   readonly playing: Accessor<boolean>
   readonly volume: Accessor<number>
@@ -275,7 +275,15 @@ export function createVideoTransport(options: {
   const [ready, setReady] = createSignal(false), [error, setError] = createSignal<unknown>()
   let video: HTMLVideoElement | undefined
   const [sampling, setSampling] = createSignal<VideoPlayableSource>()
-  const [display, setDisplay] = createSignal<number>()
+  const [moving, setMoving] = createSignal<number>()
+  const [firstTime, setFirstTime] = createSignal<number>()
+  // A native seek can land a microsecond either side of the decoded timestamp.
+  const firstPicture = (time: number) => Math.abs(time - (firstTime() ?? Infinity)) <= 1e-6
+  const display = () => {
+    const range = options.range?.()
+    if (range?.unit === 'seconds' && !playing() && !options.previewRange?.() && firstPicture(position())) return range.start
+    return moving()
+  }
   let controls: { volume(value: number): void; muted(value: boolean): void; loop(value: boolean): void } | undefined
   let remember = () => {}, pause = () => {}, applyRange = () => {}
   let inspect: (selector: number | `${number}s`, delta?: number) => Promise<void> = async () => {}
@@ -283,6 +291,7 @@ export function createVideoTransport(options: {
   let play: () => Promise<void> = async () => { throw new Error('No video source') }
   createEffect(on([source, playback], ([source, playback]) => {
     setPicture(undefined); setReady(false); setPending(false); setError(undefined); setPlaying(false); setConfirmedFrame(undefined)
+    setFirstTime(undefined)
     setRangeFrameCount(undefined)
     if (source === undefined) return
     const carried = playback?.continueSample?.(source.inspection)
@@ -315,6 +324,7 @@ export function createVideoTransport(options: {
     let retryInspection: (() => void) | undefined
     let rangeRead: AbortController | undefined
     const frameTimes = new Map<string, { index: number | undefined; time: number }>()
+    let earliest = Infinity
     let loading = true, closed = false, initialized = false, revision = 0, request: number | undefined, fallback: string | undefined
     let boundaryTimer: ReturnType<typeof setTimeout> | undefined
     const clearBoundary = () => { clearTimeout(boundaryTimer); boundaryTimer = undefined }
@@ -327,12 +337,19 @@ export function createVideoTransport(options: {
       return result
     }
     let openingFrame: ReturnType<typeof readFrame> | undefined
-    setFrame(saved?.frame ?? Math.max(0, Math.floor((saved?.position ?? 0) * source.fps)))
+    const initialFrame = saved?.frame ?? Math.max(0, Math.floor((saved?.position ?? 0) * source.fps))
+    setFrame(initialFrame)
     setPosition(saved?.position ?? 0)
     const rate = () => playable === undefined ? source.sourceFps : source.fps
+    let presented: number | undefined
     const project = (time: number) => {
       const range = options.range?.()
       if (!range) return time
+      // The first included sample can be later than the cut. Anchor only that
+      // picture, not a nominal frame's worth of nearby timestamps.
+      if (firstPicture(presented ?? time)) return range.start
+      // A picture callback can arrive before the media clock catches up.
+      if (presented !== undefined) time = Math.max(presented, time)
       if (range.unit === 'seconds') return Math.max(range.start, Math.min(range.end, time))
       // Use the decoded interval, including the last frame's entire span, even for sparse video.
       const first = timedRange?.start ?? range.start / rate()
@@ -340,7 +357,10 @@ export function createVideoTransport(options: {
       const progress = end > first ? Math.max(0, Math.min(1, (time - first) / (end - first))) : 0
       return range.start + progress * (range.end - range.start)
     }
-    watchVideoDisplay(() => playing() ? element : undefined, (time) => setDisplay(time === undefined ? undefined : project(time - offset())))
+    watchVideoDisplay(() => playing() ? element : undefined, (time) => {
+      if (time === undefined) setMoving(undefined)
+      else if (!element.seeking) setMoving(project(time - offset()))
+    })
     const bounds = () => {
       if (timedRange?.firstIndex !== undefined && timedRange.lastIndex !== undefined) return { start: timedRange.firstIndex, end: timedRange.lastIndex + 1 }
       const inspection = source.inspection
@@ -349,7 +369,7 @@ export function createVideoTransport(options: {
           : element.ended ? Math.ceil(element.currentTime * rate()) : Infinity)
       const range = options.range?.()
       // Average fps cannot bound decoded ordinals on a variable-rate timeline.
-      if (range?.unit === 'seconds' && inspection?.canSelectFrame) return { start: 0, end: count }
+      if (range?.unit === 'seconds' && inspection?.canSelectFrame) return { start: timedRange?.firstIndex ?? 0, end: count }
       const scale = range?.unit === 'seconds' ? source.fps : 1
       return { start: Math.max(0, Math.min(count, Math.ceil((range?.start ?? 0) * scale))),
         end: Math.max(0, Math.min(count, range === undefined ? count : Math.ceil(range.end * scale))) }
@@ -373,6 +393,7 @@ export function createVideoTransport(options: {
     const paint = () => {
       if (closed || (inspected === undefined && (loading || element.seeking || element.readyState < 2 || inspectionRequest !== undefined
         || source.inspection?.canSelectFrame && timedRange === undefined))) return
+      if (playing() && options.range?.()) setMoving(project(clock()))
       shownKey = pictureKey(); shownPosition = inspected?.time ?? position(); shownFrame = inspected?.index ?? frame()
       setPicture(inspected === undefined
         ? { image: element, sourceBox: playable?.sourceBox ?? sourceBox, revision: ++revision }
@@ -381,12 +402,13 @@ export function createVideoTransport(options: {
     const seek = (value: number, target?: number) => {
       const at = clamp(value)
       setFrame(at)
-      setAtFirst(at <= bounds().start); setAtLast(at >= bounds().end - 1)
       setPosition(source.inspection?.canSelectFrame ? time(at) : at / source.fps)
+      setAtFirst(firstTime() === undefined ? at <= bounds().start : firstPicture(position()))
+      setAtLast(at >= bounds().end - 1)
       if (element.readyState >= 1) {
         const timestamp = offset() + (target ?? time(at))
-        // Native seeks truncate to microseconds, including the source window offset.
-        element.currentTime = local ? Math.ceil(timestamp * 1e6) / 1e6 : timestamp
+        // Native seeks truncate fractional seconds to microseconds. Stay inside the frame.
+        element.currentTime = local && !Number.isInteger(timestamp) ? timestamp + 1e-6 : timestamp
       }
       remember()
     }
@@ -430,6 +452,8 @@ export function createVideoTransport(options: {
         openingFrame = undefined
         if (!opening && !boundary) await boundsReady
         if (pending.signal.aborted || closed || rangeFailed) return
+        // A ruler click can precede the decoded bounds. Map it only once they are known.
+        if (selector === scrubRequest) selector = `${rulerTime(parseFloat(selector))}s`
         const result = await (boundary ?? opening ?? readFrame({ frame: selector, ...(delta ? { offset: delta } : {}), signal: pending.signal }))
         if (pending.signal.aborted || closed || scrubbing || queuedScrub !== undefined && steps.target()) return
         if (queuedScrub === undefined && !scrubbing && result.available && result.frameTime !== undefined) {
@@ -458,8 +482,10 @@ export function createVideoTransport(options: {
         if (queuedScrub === undefined && !scrubbing) {
           if (result.frameIndex !== undefined) seek(result.frameIndex)
           else {
+            // Only a native, unretimed window has a known time-to-frame mapping.
+            if (local) setFrame(clamp(Math.round(result.frameTime * source.fps)))
             setPosition(result.frameTime)
-            setAtFirst(result.frameTime <= (timedRange?.start ?? 0))
+            setAtFirst(firstPicture(result.frameTime) || result.frameTime === 0)
             setAtLast(timedRange !== undefined && result.frameTime >= timedRange.last)
             remember()
           }
@@ -496,11 +522,11 @@ export function createVideoTransport(options: {
     const rulerTime = (value: number) => {
       const range = options.range?.()
       if (!timedRange || range?.unit !== 'seconds' || options.previewRange?.()) return value
-      if (value <= range.start) return timedRange.start
+      if (value <= timedRange.start) return timedRange.start
       return value >= range.end - 1 / source.fps ? timedRange.last : value
     }
     seekTime = (time) => {
-      const selector = `${rulerTime(time)}s` as const
+      const selector = `${time}s` as const
       if (!source.inspection?.canSelectFrame) { void inspect(selector); return }
       pause()
       scrubbing = false
@@ -587,6 +613,8 @@ export function createVideoTransport(options: {
       boundsKey = key
       rangeFailed = false
       timedRange = undefined
+      presented = undefined
+      setFirstTime(undefined)
       setRangeFrameCount(undefined)
       if (local && count !== undefined) {
         const firstIndex = seconds ? Math.ceil(start * source.fps - 1e-6) : start
@@ -594,6 +622,7 @@ export function createVideoTransport(options: {
         if (lastIndex >= firstIndex) {
           timedRange = { start: firstIndex / source.fps, last: lastIndex / source.fps,
             end: seconds ? end : end / source.fps, firstIndex, lastIndex }
+          setFirstTime(timedRange.start)
           setRangeFrameCount(lastIndex - firstIndex + 1)
           setPending(false)
           if (keep) { setAtFirst(at <= firstIndex); setAtLast(at >= lastIndex) }
@@ -603,7 +632,8 @@ export function createVideoTransport(options: {
       }
       rangeRead = new AbortController()
       const { signal } = rangeRead
-      const show = changed && !keep
+      const opening = !changed && !initialized && !wanted && (seconds ? saved?.position ?? 0 : initialFrame) < start
+      const show = opening || changed && !keep
       const frameTime = async (selector: number | `${number}s`, offset = 0, picture = false) => {
         signal.throwIfAborted()
         const key = `${selector}:${offset}`
@@ -613,6 +643,7 @@ export function createVideoTransport(options: {
         signal.throwIfAborted()
         if (!result.available || result.frameTime === undefined) throw new Error('Video range timing unavailable')
         const timing = { index: result.frameIndex, time: result.frameTime }
+        earliest = Math.min(earliest, timing.time)
         frameTimes.set(key, timing)
         return { ...timing, result }
       }
@@ -620,12 +651,19 @@ export function createVideoTransport(options: {
       const firstSelector = seconds ? `${start}s` as const : start
       const lastSelector = seconds || !Number.isFinite(end) ? `${Math.max(seconds ? start : 0, upper - 1e-6)}s` as const : Math.max(start, end - 1)
       const showFirst = show && (!useLast || firstSelector === lastSelector)
-      const first = frameTime(firstSelector, 0, showFirst).then(sample =>
-        seconds && sample.time < start ? frameTime(`${sample.time}s`, 1, showFirst) : sample)
+      // A time read selects the picture at or before the cut. Once a predecessor
+      // is known, request its successor directly, including an exact cut on a PTS.
+      const before = start - start * Number.EPSILON
+      const first = (seconds && earliest < start ? frameTime(`${before}s`, 1, showFirst) : frameTime(firstSelector, 0, showFirst)).then(sample =>
+        seconds && sample.time < start ? frameTime(`${sample.time}s`, 1, showFirst) : sample).then(sample => {
+          if (!closed && !signal.aborted) setFirstTime(sample.time)
+          return sample
+        })
       const last = firstSelector === lastSelector ? first : frameTime(lastSelector, 0, show && useLast)
       // The boundary response already carries the paused picture. Only playback
       // and the kept count need the other edge and the successor timestamp.
       const selector = useLast ? lastSelector : firstSelector
+      if (opening) initialized = true
       if (show) void requestFrame(selector, 0, (useLast ? last : first).then(sample => {
         if (!sample.result || seconds && (sample.time < start || sample.time >= end)) throw new Error('Video range contains no frames')
         return sample.result
@@ -666,15 +704,20 @@ export function createVideoTransport(options: {
           if (preferences.loop && wanted && end > start) {
             // Loop to the boundary, not the midpoint used to inspect a single frame.
             seek(start, timedRange?.start ?? start / rate())
+            // seeked can paint before the next frame callback replaces the old timestamp.
+            if (presented !== undefined) presented = timedRange?.start
             if (element.paused) void play().catch(() => {})
           }
           else { seek(Math.max(start, end - 1)); pause() }
-        } else if (timedRange ? timestamp < timedRange.start - 1e-6 : at < start) seek(start)
-        else {
+        } else if (timedRange ? timestamp < timedRange.start - 1e-6 : at < start) {
+          // A rounded native clock may still read just before the requested start
+          // on seeked and timeupdate. Repeating that seek prevents the clock advancing.
+          if (position() !== (timedRange?.start ?? start / source.fps)) seek(start)
+        } else {
           // The moving ruler is approximate; paused inspection and stepping use decoded indexes.
           setFrame(clamp(at))
           setPosition(timestamp)
-          setAtFirst(timedRange ? timestamp <= timedRange.start : at <= start)
+          setAtFirst(timedRange ? firstPicture(timestamp) : at <= start)
           setAtLast(timedRange ? timestamp >= timedRange.last : at >= end - 1)
         }
       }
@@ -700,7 +743,10 @@ export function createVideoTransport(options: {
       const outside = !options.previewRange?.() && (local || wanted && preferences.loop) &&
         (timestamp < (timedRange?.start ?? bounds().start / rate()) - 1e-6 || timestamp >= loopEnd() - 1e-6)
       sync(outside ? clock() : timestamp)
-      if (!outside && !element.seeking) paint()
+      if (!outside && !element.seeking) {
+        if (playing() && options.range?.()) presented = timestamp
+        paint()
+      }
       if (!closed) request = element.requestVideoFrameCallback?.(present)
     }
     const configure = () => {
@@ -753,6 +799,7 @@ export function createVideoTransport(options: {
       setError(undefined); applyRange(); remember()
       await boundsReady
       if (closed || !wanted || error() !== undefined) return
+      presented = undefined
       if (inspected !== undefined) {
         element.currentTime = offset() + Math.max(timedRange?.start ?? 0, inspected.time)
         inspected = undefined
