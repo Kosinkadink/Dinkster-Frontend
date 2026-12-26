@@ -255,6 +255,8 @@ it('maps original frame inspection to one native playable timeline and retains s
   expect(transport.ready()).toBe(false)
   await expect(transport.play()).rejects.toThrow('Edited video unavailable')
   expect(transport.playing()).toBe(false)
+  expect(transport.error()).toBeUndefined()
+  expect(transport.picture()?.image).toBe(original)
   expect(original.src).toContain('/original.mp4')
   unavailable = false
   await transport.play()
