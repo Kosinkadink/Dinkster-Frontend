@@ -456,21 +456,21 @@ export function InstallationsView(props: {
             onDismiss={() => setDeveloping(undefined)} />}</Show>
         </Show>
       </ProductPageLoad>
-      <Show when={updating()} keyed>{(target) => <InstallationUpdate {...target} jobs={jobs} onDismiss={() => setUpdating(undefined)} />}</Show>
-      <Show when={repairing()} keyed>{(target) => <InstallationRepair {...target} jobs={jobs} onDismiss={() => setRepairing(undefined)} />}</Show>
-      <Show when={restoring()} keyed>{(target) => <InstallationRestore root={target.root} name={target.name} entry={target.entry} time={target.time} jobs={jobs}
-        onDismiss={() => setRestoring(undefined)} />}</Show>
-      <Show when={moving()} keyed>{(target) => <InstallationMove root={target.root} name={target.name} jobs={jobs}
-        onDismiss={() => setMoving(undefined)} />}</Show>
-      <Show when={removing()} keyed>{(target) => <InstallationRemove root={target.root} name={target.name} running={target.running} jobs={jobs}
-        onDismiss={() => setRemoving(undefined)} />}</Show>
-      <Show when={renaming()} keyed>{(target) => <RenameDialog title={message('installations.rename.title')} name={target.name}
-        onDismiss={() => setRenaming(undefined)} onSave={async (name) => {
-          await supervisorApi('').installations.rename(target.root, name)
-          dataChanged(source().readIdentity?.().owner ?? source(), 'installations')
-          await refresh()
-        }} />}</Show>
     </ProductProjectsView>
+    <Show when={updating()} keyed>{(target) => <InstallationUpdate {...target} jobs={jobs} onDismiss={() => setUpdating(undefined)} />}</Show>
+    <Show when={repairing()} keyed>{(target) => <InstallationRepair {...target} jobs={jobs} onDismiss={() => setRepairing(undefined)} />}</Show>
+    <Show when={restoring()} keyed>{(target) => <InstallationRestore root={target.root} name={target.name} entry={target.entry} time={target.time} jobs={jobs}
+      onDismiss={() => setRestoring(undefined)} />}</Show>
+    <Show when={moving()} keyed>{(target) => <InstallationMove root={target.root} name={target.name} jobs={jobs}
+      onDismiss={() => setMoving(undefined)} />}</Show>
+    <Show when={removing()} keyed>{(target) => <InstallationRemove root={target.root} name={target.name} running={target.running} jobs={jobs}
+      onDismiss={() => setRemoving(undefined)} />}</Show>
+    <Show when={renaming()} keyed>{(target) => <RenameDialog title={message('installations.rename.title')} name={target.name}
+      onDismiss={() => setRenaming(undefined)} onSave={async (name) => {
+        await supervisorApi('').installations.rename(target.root, name)
+        dataChanged(source().readIdentity?.().owner ?? source(), 'installations')
+        await refresh()
+      }} />}</Show>
     <ProductToast notification={notification()} onDismiss={() => setNotification(undefined)} />
   </>
 }

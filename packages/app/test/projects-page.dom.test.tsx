@@ -2799,7 +2799,7 @@ it("offers the planned channel update beside its version and submits only that r
       return Response.json({
         host: { kind: "local" },
         build: {
-          version: "0.0.19",
+          version: release === "installed-release" ? "0.0.18" : "0.0.19",
           variant: "linux-cpu",
           label: "CPU only",
           source: "published",
@@ -2865,15 +2865,18 @@ it("offers the planned channel update beside its version and submits only that r
     bumpRevision();
     await vi.advanceTimersByTimeAsync(0);
     expect(button("Update to 0.0.19")).toBeUndefined();
+    expect(button("Update")).toBeUndefined();
     baseId = "installed-base";
     unavailable = true;
     bumpRevision();
     await vi.advanceTimersByTimeAsync(0);
     expect(button("Update to 0.0.19")).toBeUndefined();
+    expect(button("Update")).toBeUndefined();
     unavailable = false;
     bumpRevision();
     await vi.advanceTimersByTimeAsync(0);
-    const update = button("Update to 0.0.19")!;
+    const update = button("Update")!;
+    expect(button("Update to 0.0.19")).toBeUndefined();
     changedOffer = true;
     update.click();
     await vi.advanceTimersByTimeAsync(0);
@@ -2884,6 +2887,7 @@ it("offers the planned channel update beside its version and submits only that r
     await vi.advanceTimersByTimeAsync(0);
     expect(posts).toBe(1);
     expect(button("Update to 0.0.19")).toBeUndefined();
+    expect(button("Update")).toBeUndefined();
     expect(rows()[0]).toContain("Updating");
   } finally {
     dispose();
