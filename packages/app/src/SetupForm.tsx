@@ -302,6 +302,18 @@ export function SetupForm(props: {
             <Show when={setup.plan()}><PlanProblem /></Show>
             </div>
           }</ProductField>
+          <Show when={setup.plan()}>
+            <ProductField label={message('setup.channel')} layout="responsive">{() =>
+              <Show when={canChange() && !busy()} fallback={<span>{message(`setup.channel.${setupJobActive(setup.job()) ? setup.job()!.channel : plan().channel}`)}</span>}>
+                <div><ProductSegmented label={message('setup.channel')} value={plan().channel} options={[
+                  { value: 'stable', label: message('setup.channel.stable') },
+                  { value: 'nightly', label: message('setup.channel.nightly') },
+                ]} onChange={(channel) => {
+                  if (channel === 'stable' || channel === 'nightly') void setup.refresh({ root: plan().root, channel })
+                }} /></div>
+              </Show>
+            }</ProductField>
+          </Show>
           </Show>
           <Show when={host() === 'wsl' && preparation.unresolvedStart()}><p class="dinkster-description">{message('wsl.unknownStart')}</p></Show>
           </div>

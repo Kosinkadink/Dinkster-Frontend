@@ -1,15 +1,17 @@
 import { render } from 'solid-js/web'
 import { createSignal } from 'solid-js'
 import { syntheticWorkflow, t } from '@dinkster/core'
-import { fetchMediaBlob, uuidv4 } from '@dinkster/client'
+import { fetchMediaBlob } from '@dinkster/client'
 import { setCanvasMediaBlobLoader } from '@dinkster/ui'
 import { App } from './App.js'
 import { projectsPage, Shell, type ShellNavigation } from './Shell.js'
-import { readHomeStatus, readInstallationFrontends, readProjectInstallation, type HomeStatus } from './shell-route.js'
-import { AppState, isFrozenTab } from './app-state.js'
+import { readHomeStatus, readInstallationFrontends, readProjectInstallation } from './shell-route.js'
+import { AppState } from './app-state.js'
 import { createAppState, currentProjectPerson, restoreProjectEditor } from './project-editor.js'
 import { createBootIndicatorElement, startBootIndicator } from './boot-indicator.js'
-import { desktopBridge } from './desktop-bridge.js'
+import { desktopBridge, type DesktopInfo } from './desktop-bridge.js'
+import { engineProjectRead } from './engine-reads.js'
+import { listenForUpdateRestart } from './update-restart.js'
 import { bindLocale } from './locale.js'
 import { AppProductStringsProvider } from './product-strings.js'
 import { sharedShellSession } from './shell-session.js'
@@ -32,6 +34,7 @@ initializeProjectScope(projectIdFromSearch(globalThis.location?.search ?? ''))
 // waiting on after 3s, and is removed the
 // moment the real app renders. See docs/shell.md "Boot indicator".
 const root = document.getElementById('root')!
+const editors = new Set<AppState>()
 // The page starts on the frame colour (index.html); the first drawn content fades in.
 const revealRoot = (): void => {
   requestAnimationFrame(() => root.classList.add('root-shown'))
@@ -101,6 +104,7 @@ async function bootstrap(): Promise<void> {
     ? { context: await desktop.windowContext(), layout: await desktop.windowLayout() }
     : undefined
   const home = await homeRead
+  if (desktop) listenForUpdateRestart(desktop, editors)
   if (home !== undefined && projectsPage !== undefined) {
     const [initialProject, frontends] = home.libraryPause !== undefined
       ? [undefined, undefined]
@@ -110,14 +114,14 @@ async function bootstrap(): Promise<void> {
     render(() => <AppProductStringsProvider><Shell home={home} session={shellSession} page={projectsPage!}
       {...(initialProject !== undefined ? { initialProject } : {})}
       {...(frontends !== undefined ? { initialFrontends: frontends } : {})}
-      onContentReady={hideBoot} mountEditor={async (projectId, host, shell, projectName, onFrame, currentHome) => {
-      const dispose = await startProjectEditor(host, projectId, desktopLocale, desktopWindow, currentHome?.state === 'ready' ? currentHome : await readHomeStatus(), shell, projectName, onFrame)
+      onContentReady={hideBoot} mountEditor={async (projectId, host, shell, projectName, onFrame) => {
+      const dispose = await startProjectEditor(host, projectId, desktopLocale, desktopWindow, shell, projectName, onFrame)
       return dispose
     }} /></AppProductStringsProvider>, root)
     revealRoot()
     return
   }
-  if (validProjectId(project)) await startProjectEditor(root, project, desktopLocale, desktopWindow, home)
+  if (validProjectId(project)) await startProjectEditor(root, project, desktopLocale, desktopWindow)
   else {
     await initializeWorkspace(projectIdFromSearch(location.search), desktopWindow?.context.id)
     await startEditor(root, desktopLocale, desktopWindow, undefined)
@@ -126,82 +130,34 @@ async function bootstrap(): Promise<void> {
   revealRoot()
 }
 
-/** A cold editor cannot read a person's recovery until its engine identifies them. */
+/** Home identifies the person and serves saved work even without an engine. */
 async function startProjectEditor(
   host: HTMLElement,
   projectId: string,
   desktopLocale: string | undefined,
   desktopWindow: Parameters<typeof App>[0]['desktopWindow'],
-  home: HomeStatus | undefined,
   shell?: ShellNavigation,
   projectName?: string,
   onFrame?: (dispose: () => void) => void,
 ): Promise<() => void> {
   await initializeWorkspace(projectId, desktopWindow?.context.id)
-  if (home === undefined || home.state === 'ready') {
-    const person = await currentProjectPerson()
-    initializeProjectScope(projectId, person)
-    return (await startEditor(host, desktopLocale, desktopWindow, shell, projectName, await createAppState(), { restoreProject: true, ...(onFrame ? { onFrame } : {}) })).dispose
-  }
-  initializeProjectScope(projectId, `opening-${uuidv4()}`)
-  const pending = await createAppState()
-  const original = pending.activeTab()!
-  let current = pending
-  let disposeEditor = (await startEditor(host, desktopLocale, desktopWindow, shell, projectName, pending, { shareWorkspace: false })).dispose
-  let disposed = false
-  let restoring = false
-  let restored = false
-  const backend = pending.backends.get().find((candidate) => candidate.connection === pending.connection)!
-  const restore = (): void => {
-    if (disposed || restoring || restored || backend.supervisor.get()?.state !== 'ready') return
-    restoring = true
-    void (async () => {
-      const person = await currentProjectPerson()
-      if (disposed) return
-      const untouched = pending.tabs.get().length === 1 && pending.activeTab() === original && original.store.revision === 0
-      const drafts = untouched ? [] : pending.tabs.get().filter((tab) => !isFrozenTab(tab))
-        .map((tab) => ({ id: tab.id, title: tab.title, document: tab.store.doc }))
-      const active = pending.activeTabId.get()
-      disposeEditor()
-      initializeProjectScope(projectId, person)
-      current = await createAppState()
-      restored = true
-      try {
-        await restoreProjectEditor(current)
-      } catch (error) {
-        if (disposed) return
-        // A worker failure must not strand the cold editor or its typed work.
-        console.warn('Shared project recovery unavailable', error)
-        current = await createAppState()
+  const person = await currentProjectPerson()
+  initializeProjectScope(projectId, person)
+  const editor = await startEditor(host, desktopLocale, desktopWindow, shell, projectName, await createAppState(), { restoreProject: true, ...(onFrame ? { onFrame } : {}) })
+  const desktop = desktopBridge()
+  if (desktop?.reportUpdateHealth) {
+    void desktop.info().then(async info => {
+      const update = (info as DesktopInfo)?.update
+      if (update?.state !== 'health-required' || !update.healthAttempt) return
+      const project = await engineProjectRead(sharedShellSession().connection, projectId)()
+      await editor.app.enableWorkspaceAuthority()
+      await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
+      if (project.id === projectId && editors.has(editor.app) && !editor.app.disposed && host.isConnected) {
+        await desktop.reportUpdateHealth?.({ protocol: 1, attempt: update.healthAttempt, projectId })
       }
-      if (disposed) return
-      const recovered = current.tabs.get()
-      const recoveredActive = current.activeTabId.get()
-      for (const tab of drafts) {
-        if (disposed) return
-        await current.openDocument(tab.document, tab.title)
-      }
-      if (disposed) return
-      if (drafts.length > 0) {
-        const ids = new Set(drafts.map((tab) => tab.id))
-        current.tabs.set([...current.tabs.get().filter((tab) => ids.has(tab.id)), ...recovered.filter((tab) => !ids.has(tab.id))])
-        current.activeTabId.set(current.tabs.get().some((tab) => tab.id === active) ? active : recoveredActive)
-      }
-      current.flushPersistTabs(true)
-      const editor = await startEditor(host, desktopLocale, desktopWindow, shell, projectName, current, { stillWanted: () => !disposed })
-      if (disposed) editor.dispose()
-      else disposeEditor = editor.dispose
-    })().catch((error: unknown) => console.warn('Project recovery could not finish', error))
-      .finally(() => { restoring = false })
+    }).catch(() => { /* An unconfirmed update stays pending until a successful open. */ })
   }
-  const unsubscribe = pending.backendsTick.subscribe(restore)
-  restore()
-  return () => {
-    disposed = true
-    unsubscribe()
-    disposeEditor()
-    current.dispose()
-  }
+  return editor.dispose
 }
 
 /** Build one project's editor into ``host``; the returned disposer ends it. */
@@ -212,21 +168,16 @@ async function startEditor(
   shell: ShellNavigation | undefined,
   projectName?: string,
   app: AppState | undefined = undefined,
-  options: { readonly shareWorkspace?: boolean; readonly stillWanted?: () => boolean; readonly restoreProject?: boolean; readonly onFrame?: (dispose: () => void) => void } = {},
+  options: { readonly restoreProject?: boolean; readonly onFrame?: (dispose: () => void) => void } = {},
 ): Promise<{ readonly app: AppState; readonly dispose: () => void }> {
   app ??= await createAppState()
-  if (options.shareWorkspace !== false) app.deferPendingEditsUntilWorkspace()
+  app.deferPendingEditsUntilWorkspace()
   const disposeLocale = bindLocale(app.settings, document.documentElement, navigator.language, desktopLocale)
   // Browser tests reach the app as soon as it exists; they wait for
   // readiness through it, not for the kept node tables below.
   if (import.meta.env.MODE === 'test') {
     window.__dinksterTest = { app, semanticDerivations: 0, syntheticWorkflow }
     app.pages.register((await import('../test/fixtures/note-document.js')).testNotes)
-  }
-  if (options.stillWanted?.() === false) {
-    disposeLocale()
-    app.dispose()
-    return { app, dispose: () => {} }
   }
   const [projectOpening, setProjectOpening] = createSignal(options.restoreProject === true)
   let disposed = false
@@ -251,9 +202,11 @@ async function startEditor(
     {...(desktopWindow ? { desktopWindow } : {})}
     {...(shell ? { shell } : {})}
   />, host)
+  editors.add(app)
   const dispose = (): void => {
     if (disposed) return
     disposed = true
+    editors.delete(app)
     disposeRender()
     disposeLocale()
   }
@@ -261,7 +214,7 @@ async function startEditor(
   hideBoot()
   revealRoot()
   void Promise.all([started, opening]).then(() => {
-    if (!disposed && options.shareWorkspace !== false) return app.enableWorkspaceAuthority()
+    if (!disposed) return app.enableWorkspaceAuthority()
   }).catch((error: unknown) => {
     console.warn('Shared editing could not start', error)
   })

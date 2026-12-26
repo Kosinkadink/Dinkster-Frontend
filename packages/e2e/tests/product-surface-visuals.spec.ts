@@ -3968,7 +3968,7 @@ test("Projects page preserves names, rename drafts and per-project actions", asy
         records.set(entry.id, renamed);
         return renamed;
       },
-      projectInstallation: async () => installation.root,
+      projectInstallation: async () => ({ root: installation.root, preferredEnvironmentId: "studio" }),
       selectInstallation: async (entry: ReturnType<typeof project>) => entry,
       installations: async () => ({
         all: [installation],

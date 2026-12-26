@@ -22,6 +22,7 @@ import { useSignal } from './solid-adapter.js'
 import { productFieldIds } from './ProductForm.js'
 import { ProductNumberInput } from '@dinkster/ui'
 import { LibraryStorageSettings } from './LibraryStorageSettings.js'
+import { DesktopUpdateSettings } from './DesktopUpdateSettings.js'
 import { MachineTrustSettings } from './MachineTrustSettings.js'
 import { copyText, createPageLoad, PageLoadError, ProductPageLoad, ProductButton, ProductShortcutBindings, ProductShortcutText, productShortcutKeys, ProductSwitch, ProductSelect, ProductTextInput, ProductSettingRow, ProductSettingsPage, ProductSettingsSection, ProductToast, ProductSearchText, productSearchMarks, type ProductSearchGroup } from '@dinkster/ui'
 import { dataRead, dataChanged } from './data-invalidation.js'
@@ -586,6 +587,7 @@ export function SettingsDialog(props: {
           <For each={visible().filter((d) => location(d).section === section)}>{(d) => settingRow(d)}</For>
           <Show when={group() === 'general' && section === 'workspace' && props.settings.list().some((d) => layoutIds.has(d.id))}><div class="dinkster-setting-row"><div class="dinkster-setting-copy"><label for="settings-reset-layout">{message('settingsPage.panelLayout')}</label></div><div class="dinkster-setting-control"><ProductButton icon={RotateCcw} id="settings-reset-layout" onClick={() => { for (const d of props.settings.list()) if (layoutIds.has(d.id)) props.settings.reset(d.id) }}>{message('settingsPage.resetLayout')}</ProductButton></div></div></Show>
         </ProductSettingsSection>}</For>
+        <Show when={group() === 'general'}><DesktopUpdateSettings /></Show>
         <Show when={group() === 'shortcuts'}><For each={shortcutGroups()}>{(area) => <ProductSettingsSection title={sectionLabel('shortcuts', area.id)}><For each={area.commands}>{(command) => keybindingRow(command)}</For></ProductSettingsSection>}</For></Show>
         <Show when={group() === 'storage'}>
           <Show when={props.onOpenStorage}><p class="dinkster-settings-note">{message('storageSettings.mounts')} <ProductButton density="panel" icon={FolderOpen} onClick={() => props.onOpenStorage?.()}>{message('storageSettings.openStorage')}</ProductButton></p></Show>

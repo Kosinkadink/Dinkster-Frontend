@@ -804,6 +804,10 @@ export class AppState {
 
   readonly queueRefusal = createSignal<Tab | undefined>(undefined);
   homeRecovery: HomeRecovery | undefined;
+  projectRunTarget: {
+    readonly expectedEnvironmentId: () => string | undefined;
+    clear(): void;
+  } | undefined;
   readonly frozenEditRefusal = createSignal<
     { readonly tabId: string } | undefined
   >(undefined);
@@ -1051,6 +1055,7 @@ export class AppState {
     }
   };
   disposed = false;
+  updatePending = false;
   private readonly admittedWorkflowCandidates = new WeakSet<WorkflowDocument>();
   private readonly unsubscribePackLocale: () => void;
   private readonly unsubscribeAppView: () => void;
@@ -3115,6 +3120,7 @@ export class AppState {
   async prepareForReload(): Promise<void> {
     this.flushPersistTabs(true);
     await Promise.allSettled([
+      ...this.tabs.get().map((tab) => this.backgroundEdits.get(tab.store)),
       ...this.saveChains.values(),
       this.workspaceOperationSubmission,
     ]);
@@ -11507,10 +11513,19 @@ export class AppState {
     // refreshed), so overlapping saves can neither duplicate records nor
     // race each other's optimistic-concurrency tokens.
     const previous = this.saveChains.get(tabId) ?? Promise.resolve(true);
-    const chained = previous.then(
-      () => this.saveWorkflowNow(tabId),
-      () => this.saveWorkflowNow(tabId),
-    );
+    const editing = this.backgroundEdits.get(requested.store);
+    const save = async () => {
+      if (editing && !(await editing).ok) return false;
+      if (
+        this.disposed ||
+        !this.tabs
+          .get()
+          .some((tab) => tab.id === tabId && tab.store === requested.store)
+      )
+        return false;
+      return this.saveWorkflowNow(tabId);
+    };
+    const chained = previous.then(save, save);
     this.saveChains.set(tabId, chained);
     try {
       return await chained;
@@ -13892,7 +13907,11 @@ export class AppState {
   }
 
   private refuseQueue(tab: Tab, diagnostics: readonly Diagnostic[]): void {
-    this.replaceProblems(tab.id, diagnostics);
+    this.replaceProblems(tab.id, diagnostics.map((problem) => {
+      if (problem.code !== "submit.environmentChanged") return problem;
+      this.projectRunTarget?.clear();
+      return appDiagnostic(problem.severity, problem.origin, problem.code, "projects.run.changed", {}, problem);
+    }));
     this.queueRefusal.set(tab);
   }
 
@@ -14378,8 +14397,14 @@ export class AppState {
     requiredRootNodes: readonly string[] = [],
     allHere = false,
   ): Promise<void> {
-    if (this.disposed || isFrozenTab(tab)) return; // read-only views never queue
+    if (this.disposed || this.updatePending || isFrozenTab(tab)) return;
     this.queueRefusal.set(undefined);
+    const managedTarget = this.backendForTab(tab).id === "local" ? this.projectRunTarget : undefined;
+    const expectedEnvironmentId = managedTarget?.expectedEnvironmentId();
+    if ((managedTarget !== undefined || this.backendForTab(tab).supervisor.get()?.role === "home") && expectedEnvironmentId === undefined) {
+      this.refuseQueue(tab, [appDiagnostic("error", "validation", "submit.targetRequired", "projects.run.choose")]);
+      return;
+    }
     const recovery =
       this.backendForTab(tab).id === "local"
         ? this.homeRecovery?.state()
@@ -14579,8 +14604,10 @@ export class AppState {
       // once the current document has entered the unsupported combination.
       if (this.wire15ModeChangeBlocksSubmission(tab, scope, compiledDocument))
         return;
+      if (this.updatePending) return;
       lease.markPosted();
       const submitted = await backend.connection.submit(result.artifact, {
+        ...(expectedEnvironmentId === undefined ? {} : { expectedEnvironmentId }),
         ...(sourceDocument === undefined
           ? {}
           : { sourceDocument: sourceDocument.sourceDocument }),
@@ -14766,7 +14793,7 @@ export class AppState {
       },
       onRejected: (diagnostics) => {
         if (tabLive())
-          this.replaceProblems(tab.id, [
+          this.refuseQueue(tab, [
             ...artifact.diagnostics,
             ...diagnostics,
           ]);

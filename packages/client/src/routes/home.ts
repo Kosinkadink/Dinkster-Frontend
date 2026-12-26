@@ -3,6 +3,15 @@ import {
   type RouteMethods,
   type SupervisorTransport,
 } from '../http-endpoint.js'
+import type { LibraryProject } from '../dinkster-wire.js'
+
+/** A machine-local choice, separate from the portable project's run history. */
+export interface ProjectInstallationChoice {
+  readonly project: LibraryProject
+  readonly preferredEnvironmentId: string | null
+  readonly root: string | null
+  readonly installationId?: string
+}
 
 /**
  * Home's own routes: the open engine, a project's installation and Files
@@ -39,29 +48,27 @@ export class HomeRoutes implements RouteMethods<'home'> {
     })
   }
 
-  /** The installation the project opens in; `root` is null when it has none. */
+  /** The local preference; a missing or unchosen installation has no root. */
   async projectInstallation(
     project: string,
-  ): Promise<{ readonly root: string | null; readonly installationId?: unknown }> {
+  ): Promise<ProjectInstallationChoice> {
     const response = await callRoute(this.transport, 'home', 'projectInstallation', {
       params: { project },
       cache: 'no-store',
     })
-    return (await response.json()) as {
-      readonly root: string | null
-      readonly installationId?: unknown
-    }
+    return (await response.json()) as ProjectInstallationChoice
   }
 
-  /** Choose the installation the project opens in, at the project's revision. */
+  /** Remember a local run target without changing the project or its revision. */
   async setProjectInstallation(
     project: string,
     choice: { readonly root: string; readonly revision: number },
-  ): Promise<void> {
-    await callRoute(this.transport, 'home', 'setProjectInstallation', {
+  ): Promise<ProjectInstallationChoice> {
+    const response = await callRoute(this.transport, 'home', 'setProjectInstallation', {
       params: { project },
       body: choice,
     })
+    return (await response.json()) as ProjectInstallationChoice
   }
 
   /**
