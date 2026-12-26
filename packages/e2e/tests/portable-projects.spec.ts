@@ -318,6 +318,11 @@ test("portable projects retain unresolved work without an engine and remember on
       exact: true,
     }),
   ).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath("unavailable.png") });
+  const wide = page.viewportSize()!;
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole("option").filter({ hasText: project.name }).click();
+  await expect(remember).toBeVisible();
   await page
     .getByRole("button", { name: "Retry", exact: true })
     .first()
@@ -327,7 +332,8 @@ test("portable projects retain unresolved work without an engine and remember on
       exact: true,
     }),
   ).toBeVisible();
-  await page.screenshot({ path: testInfo.outputPath("unavailable.png") });
+  await page.screenshot({ path: testInfo.outputPath("narrow.png") });
+  await page.setViewportSize(wide);
   expect(preference).toBe("stable-id");
   expect(bindingWrites).toBe(1);
   await page.getByRole("button", { name: "New", exact: true }).click();
