@@ -91,7 +91,7 @@ export function RunSquare(props: {
       <span class="run-row-thumbnail-icon" data-status={props.status}><ProductIcon icon={props.icon} /></span>
     }>{(image) => (
       <Show when={!failed()} fallback={<ProductImageUnavailable />}>
-        <ViewerImage image={image} place="run" alt="" onError={() => setFailed(true)} />
+        <ViewerImage image={image} place="run" thumbnail={128} alt="" onError={() => setFailed(true)} />
       </Show>
     )}</Show>
     <Show when={(props.more ?? 0) > 0}>

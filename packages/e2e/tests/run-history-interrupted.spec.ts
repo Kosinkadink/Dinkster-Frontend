@@ -191,7 +191,8 @@ test('visible stored rows load details once and keep image/video thumbnails when
   await mockProjectPacks(page)
   await installFixture(page, records)
   await page.route('/api/models/downloads*', (route) => route.fulfill({ json: { instance: 'thumbnail-fixture', jobs: [] } }))
-  await page.route((url) => url.pathname === `/api/assets/${encodeURIComponent(image.digest)}`, (route) =>
+  const still = `/api/assets/${encodeURIComponent(image.digest)}`
+  await page.route((url) => url.pathname === `${still}/thumbnail`, (route) =>
     route.fulfill({ path: join(import.meta.dirname, '../fixtures/media-overlay/with_metadata.png'), contentType: 'image/png' }))
   const movie = `/api/assets/${encodeURIComponent(video.digest)}`
   const movies: string[] = []
@@ -202,7 +203,7 @@ test('visible stored rows load details once and keep image/video thumbnails when
   await page.route((url) => url.pathname === `${movie}/thumbnail`, (route) =>
     route.fulfill({ path: join(import.meta.dirname, '../fixtures/media-overlay/visible-2s.png'), contentType: 'image/png' }))
   let missingRequests = 0
-  await page.route((url) => url.pathname === `/api/assets/${encodeURIComponent(missing.digest)}`, (route) => {
+  await page.route((url) => url.pathname === `/api/assets/${encodeURIComponent(missing.digest)}/thumbnail`, (route) => {
     missingRequests++
     return route.fulfill({ status: 404 })
   })
@@ -221,6 +222,12 @@ test('visible stored rows load details once and keep image/video thumbnails when
     await expect(picture).toHaveJSProperty('naturalWidth', width)
   }
   await expectThumbnail(row('Image output'), 1)
+  const dragged = await row('Image output').locator('img.run-thumbnail').evaluate((element) => {
+    const dataTransfer = new DataTransfer()
+    element.dispatchEvent(new DragEvent('dragstart', { bubbles: true, dataTransfer }))
+    return dataTransfer.getData('text/uri-list')
+  })
+  expect(new URL(dragged).pathname).toBe(still)
   await expectThumbnail(row('Video output'), 320)
   expect(movies).toEqual([])
   await expect.poll(() => missingRequests).toBe(1)
@@ -277,7 +284,7 @@ test('visible stored rows load details once and keep image/video thumbnails when
     const path = new URL(route.request().url()).pathname
     if (path.endsWith('/api/nodes')) return route.fulfill({ json: nativeTable })
     if (path.endsWith('/api/history')) return route.fulfill({ json: { records } })
-    if (path.endsWith(`/api/assets/${encodeURIComponent(image.digest)}`)) return route.fulfill({
+    if (path.endsWith(`${still}/thumbnail`)) return route.fulfill({
       path: join(import.meta.dirname, '../fixtures/media-overlay/visible-2s.png'), contentType: 'image/png',
     })
     if (path.endsWith(`${movie}/thumbnail`)) return route.fulfill({

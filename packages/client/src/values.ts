@@ -46,11 +46,14 @@ export interface ValuePeekOptions {
   readonly signal?: AbortSignal
 }
 
+export type ThumbnailSize = 128 | 256 | 512
+
 export interface RenditionOptions {
   /** Exact admitted descriptor whose reader owns this request, including cache hits. */
   readonly descriptor?: ValueDescriptor
   /** Tensor batch index, independent of ValueQuery.element list descent. */
   readonly batch?: number
+  readonly size?: ThumbnailSize
   /** Advertised provider version, used only for local cache identity. */
   readonly rendererVersion?: string
   /** A zero-based frame index, or a timestamp such as "1.25s". */
@@ -356,6 +359,7 @@ const RENDITION_CACHE_BYTES = 64 * 1024 * 1024
 
 interface NormalizedRenditionOptions {
   readonly batch?: string
+  readonly size?: string
   readonly frame?: string
   readonly offset?: string
   readonly thumbs?: string
@@ -411,6 +415,11 @@ export class DinksterValuesClient {
       outputId: query.outputId,
       ...Object.fromEntries(DinksterValuesClient.selectorParams(query, rendition, options)),
     }
+  }
+
+  /** Drag and open use the selected original, never the display blob. */
+  imageUrl(query: ValueQuery, batch: number): string {
+    return this.execution.valueUrl(this.query(query, 'png', { batch: String(batch) }))
   }
 
   private static renditionOptions(options: RenditionOptions): NormalizedRenditionOptions | ValueRefusal {
@@ -472,6 +481,7 @@ export class DinksterValuesClient {
 
     return {
       ...(batch !== undefined ? { batch } : {}),
+      ...(options.size !== undefined ? { size: String(options.size) } : {}),
       ...(frame !== undefined ? { frame } : {}),
       ...(offset !== undefined ? { offset } : {}),
       ...(thumbs !== undefined ? { thumbs } : {}),
@@ -490,6 +500,7 @@ export class DinksterValuesClient {
     if (query.element !== undefined && query.element.length > 0) params.set('element', query.element.join(','))
     if (rendition !== undefined) params.set('rendition', rendition)
     if (options.batch !== undefined) params.set('batch', options.batch)
+    if (options.size !== undefined) params.set('size', options.size)
     if (options.frame !== undefined) params.set('frame', options.frame)
     if (options.offset !== undefined) params.set('offset', options.offset)
     if (options.thumbs !== undefined) params.set('thumbs', options.thumbs)
