@@ -16,12 +16,18 @@ def node_distribution(root: Path) -> tuple[str, str, str, Path]:
     ]))
     if runtime != (root / ".nvmrc").read_text().strip():
         raise ValueError("Use the Node version in .nvmrc")
-    platform = {"linux-x64": "manylinux_2_28_x86_64", "win32-x64": "win_amd64",
-                "darwin-arm64": "macosx_13_0_arm64"}[target]
-    name = "workflow.exe" if target == "win32-x64" else "workflow"
-    license_dir = Path(node).parent if target == "win32-x64" else Path(node).parent.parent
+    platform = {
+        "linux-x64": "manylinux_2_28_x86_64",
+        "linux-arm64": "manylinux_2_28_aarch64",
+        "win32-x64": "win_amd64",
+        "win32-arm64": "win_arm64",
+        "darwin-arm64": "macosx_13_0_arm64",
+    }[target]
+    windows = target.startswith("win32-")
+    name = "workflow.exe" if windows else "workflow"
+    license_dir = Path(node).parent if windows else Path(node).parent.parent
     license_file = license_dir / "LICENSE"
-    if not license_file.exists() and target == "win32-x64":
+    if not license_file.exists() and windows:
         license_file = license_dir / "LICENSE.txt"
     return node, platform, name, license_file
 
