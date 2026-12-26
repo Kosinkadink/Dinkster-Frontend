@@ -26,6 +26,9 @@ test('library pause wait notices keep existing content in place, surface bounded
     if (url.pathname === '/supervisor/installations') {
       return route.fulfill({ json: { installations: [{ root, name: 'Nightly', frontend: { wire: 2, selected: null, available: true } }] } })
     }
+    if (url.pathname === '/supervisor/installations/facts') {
+      return route.fulfill({ json: { environmentId: 'nightly-id', build: null } })
+    }
     if (url.pathname === '/supervisor/engine') {
       const target = JSON.parse(route.request().postData() ?? '{}') as { root: string; engine: string }
       status = { ...status, open: target }
