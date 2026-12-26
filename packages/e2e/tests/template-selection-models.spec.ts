@@ -64,6 +64,9 @@ for (const missingIndices of [[0, 1, 2, 3], [2], [3]]) {
     await page.route('/api/assets/access', (route) => route.fulfill({ json: {
       assets: route.request().postDataJSON().digests.map((digest: string) => ({ digest, status: 'available' })),
     } }))
+    await page.route('/api/assets/*/metadata*', (route) => route.fulfill({ json: {
+      digest: decodeURIComponent(new URL(route.request().url()).pathname.split('/')[3]!), metadata: { facts: {} },
+    } }))
     await page.route('/api/assets/availability*', (route) => {
       const digests = new URL(route.request().url()).searchParams.getAll('digest')
       return route.fulfill({ json: { assets: digests.map((digest: string) => ({
@@ -129,6 +132,7 @@ for (const missingIndices of [[0, 1, 2, 3], [2], [3]]) {
     await page.getByRole('tab', { name: 'Selection-backed model review, unsaved changes', exact: true }).click()
     await expect(problems.getByRole('button', { name: 'Download', exact: true })).toHaveCount(missing.length)
     await expect(problems).not.toContainText('ordinary-choice')
+    await expect(problems).not.toContainText('The engine could not read this file.')
     await capture('editor-ready')
     expect(starts).toEqual([])
     expect(await page.evaluate(() => window.__dinksterTest!.app.store.executions.get().size)).toBe(0)
