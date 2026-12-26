@@ -69,6 +69,12 @@ export interface WslJob {
 
 export interface DesktopInfo {
   readonly appVersion: string
+  readonly automaticInstall?: boolean
+  readonly tools?: {
+    readonly runningVersion: string
+    readonly state: 'idle' | 'checking' | 'downloading' | 'ready' | 'current' | 'installing' | 'blocked' | 'failed' | 'adopted'
+    readonly version?: string
+  }
   readonly update: {
     readonly state: 'idle' | 'checking' | 'available' | 'downloading' | 'ready' | 'current' | 'installing' | 'blocked' | 'failed' | 'health-required'
     readonly healthAttempt?: string
@@ -103,6 +109,9 @@ export interface DinksterDesktopBridge {
   onInfo?(listener: (info: DesktopInfo) => void): () => void
   checkForUpdates?(): Promise<void>
   installUpdate?(): Promise<void>
+  setAutomaticInstall?(enabled: boolean): Promise<void>
+  checkForToolsUpdates?(): Promise<void>
+  installToolsUpdate?(): Promise<void>
   reportUpdateHealth?(health: {protocol: 1; attempt: string; projectId: string}): Promise<void>
   onUpdateRestart?(listener: (request: UpdateRestart) => void): () => void
   replyUpdateRestart?(reply: Pick<UpdateRestart, 'protocol' | 'attempt'> & {

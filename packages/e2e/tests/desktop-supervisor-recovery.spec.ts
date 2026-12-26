@@ -501,34 +501,39 @@ test('with no engine open the status bar and Run say so until an engine opens', 
   await expect(page.getByTestId('status-bar')).not.toContainText('Loading nodes')
 })
 
-test('editor setup stays actionable above canvas controls while short windows scroll', async ({ page }, testInfo) => {
-  await page.route('**/supervisor/**', (route) => {
-    const path = new URL(route.request().url()).pathname
-    if (path === '/supervisor/status' || path === '/supervisor/engine') return route.fulfill({ json: { protocol: 1, role: 'home', state: 'stopped', installations: 0 } })
-    if (path === '/supervisor/installations') return route.fulfill({ json: { installations: [] } })
-    if (path === '/supervisor/projects/default/installation') return route.fulfill({ json: { root: '/installs/bookshop' } })
-    if (path === '/supervisor/folders/places') return route.fulfill({ json: { places: [] } })
-    if (path === '/supervisor/setup') return route.fulfill({ json: { plan: {
-      id: 'setup', root: '/installs/nightly', channel: 'nightly', variant: 'cpu',
-      buildLabel: 'CPU only', buildReason: 'Works on this computer', engineRelease: '1.0', baseId: 'base',
-      detectedCards: [], choices: [], gpus: [], graphicsVendor: null,
-      downloadBytes: 3.4e9, runtimeDownloadBytes: null, freeBytes: 182e9, refusal: null,
-      buildDetails: { python: '3.12', pytorch: '2.9', graphicsLibrary: null, dinkster: '1.0' },
-    }, activeJob: null } })
-    return route.fulfill({ json: { activeJob: null } })
-  })
-  await page.route('**/api/**', (route) => {
-    const path = new URL(route.request().url()).pathname
-    if (path === '/api/projects/default') return route.fulfill({ json: { project: {
-      id: 'default', name: 'Bookshop diorama', created: '2026-01-01T00:00:00Z', revision: 1, deleted: false,
-    } } })
-    if (path === '/api/nodes') return route.fulfill({ json: { schemaVersion: 1, epoch: 1, dinkster: { version: 'setup-test', schemaWire: 2 }, nodes: {} } })
-    return route.fulfill({ json: { items: [], cursor: null } })
-  })
-  await page.routeWebSocket('**/api/events?*', () => {})
-  for (const [width, height] of [[900, 700], [640, 480], [641, 480]] as const) {
+for (const [width, height] of [[900, 700], [640, 480], [641, 480]] as const) {
+  test(`editor setup stays actionable above canvas controls while short windows scroll at ${width}`, async ({ page }, testInfo) => {
+    let statusReads = 0
+    await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' })
+    await page.route('**/supervisor/**', (route) => {
+      const path = new URL(route.request().url()).pathname
+      // The standalone bootstrap does not know Home; its empty editor discovers it later.
+      if (path === '/supervisor/status' && statusReads++ === 0) return route.fulfill({ status: 404 })
+      if (path === '/supervisor/status' || path === '/supervisor/engine') return route.fulfill({ json: { protocol: 1, role: 'home', state: 'stopped', installations: 0 } })
+      if (path === '/supervisor/installations') return route.fulfill({ json: { installations: [] } })
+      if (path === '/supervisor/projects/default/installation') return route.fulfill({ json: { root: '/installs/bookshop' } })
+      if (path === '/supervisor/folders/places') return route.fulfill({ json: { places: [] } })
+      if (path === '/supervisor/setup') return route.fulfill({ json: { plan: {
+        id: 'setup', root: '/installs/nightly', channel: 'nightly', variant: 'cpu',
+        buildLabel: 'CPU only', buildReason: 'Works on this computer', engineRelease: '1.0', baseId: 'base',
+        detectedCards: [], choices: [], gpus: [], graphicsVendor: null,
+        downloadBytes: 3.4e9, runtimeDownloadBytes: null, freeBytes: 182e9, refusal: null,
+        buildDetails: { python: '3.12', pytorch: '2.9', graphicsLibrary: null, dinkster: '1.0' },
+      }, activeJob: null } })
+      return route.fulfill({ json: { activeJob: null } })
+    })
+    await page.route('**/api/**', (route) => {
+      const path = new URL(route.request().url()).pathname
+      if (path === '/api/projects/default') return route.fulfill({ json: { project: {
+        id: 'default', name: 'Bookshop diorama', created: '2026-01-01T00:00:00Z', revision: 1, deleted: false,
+      } } })
+      if (path === '/api/nodes') return route.fulfill({ json: { schemaVersion: 1, epoch: 1, dinkster: { version: 'setup-test', schemaWire: 2 }, nodes: {} } })
+      return route.fulfill({ json: { items: [], cursor: null } })
+    })
+    await page.routeWebSocket('**/api/events?*', () => {})
     await page.setViewportSize({ width, height })
-    await page.goto('/?dinksterProject=default')
+    await page.goto('/')
+    await expect(page.getByRole('group', { name: 'Minimap and zoom', exact: true })).toBeVisible()
     const form = page.getByTestId('setup-form')
     await form.getByText('Details', { exact: true }).click()
     await page.locator('.editor-first-run-setup').evaluate((element) => { element.scrollTop = 0 })
@@ -542,14 +547,17 @@ test('editor setup stays actionable above canvas controls while short windows sc
     expect(box.y).toBeGreaterThanOrEqual(toolbar.y + toolbar.height)
     expect(box.y + box.height).toBeLessThanOrEqual(controls.y)
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
-    await page.mouse.wheel(0, 1000)
-    // Observe asynchronous wheel delivery before positioning the action.
-    await expect.poll(() => page.locator('.editor-first-run-setup').evaluate((element) => element.scrollTop)).toBeGreaterThan(0)
+    // Deliver wheel input before reading the resulting scroll position.
+    await expect.poll(async () => {
+      await page.mouse.wheel(0, 1000)
+      await page.evaluate(() => new Promise(requestAnimationFrame))
+      return page.locator('.editor-first-run-setup').evaluate((element) => element.scrollTop)
+    }).toBeGreaterThan(0)
     await form.getByRole('button', { name: 'Set up', exact: true }).evaluate((button) => button.scrollIntoView({ block: 'center' }))
     await expect(form.getByRole('button', { name: 'Set up', exact: true })).toBeInViewport()
     await form.getByRole('button', { name: 'Set up', exact: true }).click({ trial: true })
     await page.screenshot({ path: testInfo.outputPath(`editor-setup-${width}.png`) })
-    await page.getByTestId('engine-run-control').click({ trial: true })
+    await page.getByRole('button', { name: 'Run Untitled', exact: true }).click({ trial: true })
     await page.getByTestId('canvas-fit-view').click({ trial: true })
-  }
-})
+  })
+}

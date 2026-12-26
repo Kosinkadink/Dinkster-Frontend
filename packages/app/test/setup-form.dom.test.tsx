@@ -929,6 +929,20 @@ it('offers the editor form only after a confirmed empty supervisor and leaves it
   expect(document.querySelector('[data-testid="setup-form"]')).toBeNull()
 })
 
+it.each([false, true])('opens project setup only when explicitly requested: %s', async (requested) => {
+  vi.useFakeTimers()
+  const previous = location.href
+  history.replaceState(null, '', '/?dinksterProject=default')
+  const fetch = vi.fn(async () => answer({ plan, activeJob: null }))
+  vi.stubGlobal('fetch', fetch)
+  try {
+    dispose = render(() => <EditorFirstRunSetup backendUrl="" requested={requested} />, document.body)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(Boolean(document.querySelector('[data-testid="setup-form"]'))).toBe(requested)
+    if (!requested) expect(fetch).not.toHaveBeenCalled()
+  } finally { history.replaceState(null, '', previous) }
+})
+
 it('uses the Desktop native picker and reviews the returned folder before starting', async () => {
   vi.useFakeTimers()
   vi.stubGlobal('dinksterDesktop', {
