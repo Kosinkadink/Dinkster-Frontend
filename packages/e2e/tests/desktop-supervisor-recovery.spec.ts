@@ -1,7 +1,34 @@
-import { expect, test } from '../visual.js'
+import { expect, test, type Page } from '../visual.js'
 import { evidencePath } from './evidence-output.js'
 
-test('first-run setup shows its complete form without an inner scroll box', async ({ page }, testInfo) => {
+interface RecoveryProject {
+  id: string
+  name: string
+  created: string
+  revision: number
+  deleted: boolean
+}
+
+// Home serves these reads independently of engine readiness.
+function homeLibraryRead(path: string, projects: readonly RecoveryProject[]) {
+  if (path === '/api/principals') return [{ principalId: 'local', kind: 'person', categories: {}, self: true }]
+  if (path === '/api/library') return { records: [], cursor: null }
+  if (path === '/api/projects') return { items: projects, cursor: null }
+  const project = projects.find(project => path === `/api/projects/${project.id}`)
+  if (project) return { project }
+  if (projects.some(project => path === `/api/projects/${project.id}/needs`)) return { packs: [], extra: [], unknown: [] }
+  if (projects.some(project => path === `/api/projects/${project.id}/opened`)) return {}
+  return undefined
+}
+
+async function installationIdentity(page: Page) {
+  await page.route('**/supervisor/installations/facts?*', route => {
+    const root = new URL(route.request().url()).searchParams.get('root')
+    return route.fulfill({ json: { root, environmentId: root, host: { kind: 'local' }, current: 1, build: null, engines: [] } })
+  })
+}
+
+test('explicit installation setup shows its complete form without an inner scroll box', async ({ page }, testInfo) => {
   await page.route('**/supervisor/**', (route) => {
     const path = new URL(route.request().url()).pathname
     if (path === '/supervisor/status') return route.fulfill({ json: { protocol: 1, role: 'home', state: 'stopped', installations: 0 } })
@@ -18,11 +45,15 @@ test('first-run setup shows its complete form without an inner scroll box', asyn
     } })
     return route.fulfill({ json: { activeJob: null } })
   })
-  await page.route('**/api/**', (route) => route.fulfill({ json: { items: [], cursor: null } }))
+  await page.route('**/api/**', (route) => route.fulfill({ json: homeLibraryRead(new URL(route.request().url()).pathname, []) ?? { items: [], cursor: null } }))
   for (const [width, height] of [[1440, 900], [900, 700]] as const) {
     await page.setViewportSize({ width, height })
     await page.goto('/')
-    const firstRun = page.getByTestId('projects-first-run')
+    // An empty Home library offers Projects; installation setup is an explicit action.
+    await expect(page.getByTestId('setup-form')).toHaveCount(0)
+    await page.getByTestId('projects-place-installations').click()
+    await page.getByRole('button', { name: 'Set up', exact: true }).click()
+    const firstRun = page.getByTestId('setup-form')
     const start = firstRun.getByRole('button', { name: 'Set up', exact: true })
     await expect(start).toBeInViewport()
     await expect(firstRun.getByText('Details', { exact: true })).toBeInViewport()
@@ -30,7 +61,7 @@ test('first-run setup shows its complete form without an inner scroll box', asyn
     await page.screenshot({ path: testInfo.outputPath(`setup-complete-${width}.png`) })
   }
   await page.setViewportSize({ width: 640, height: 480 })
-  await page.getByTestId('projects-first-run').getByText('Details', { exact: true }).click()
+  await page.getByTestId('setup-form').getByText('Details', { exact: true }).click()
   await page.mouse.move(320, 240)
   await page.mouse.wheel(0, 1000)
   await expect(page.getByRole('button', { name: 'Set up', exact: true })).toBeInViewport()
@@ -39,6 +70,7 @@ test('first-run setup shows its complete form without an inner scroll box', asyn
 
 test('a sandbox refusal opens its installation without changing settings and hides navigation when unavailable', async ({ page }) => {
   const root = '/installs/Nightly'
+  const project = { id: 'default', name: 'Bookshop diorama', created: '2026-01-01T00:00:00Z', revision: 1, deleted: false }
   const reason = { code: 'sandbox-unavailable', detail: 'bubblewrap is missing' }
   let status: Record<string, unknown> = { protocol: 1, role: 'home', state: 'failed', open: { root, engine: 'main' }, reason }
   const writes: string[] = []
@@ -48,12 +80,12 @@ test('a sandbox refusal opens its installation without changing settings and hid
   await page.route('**/supervisor/**', (route) => {
     const url = new URL(route.request().url())
     if (url.pathname === '/supervisor/status') return route.fulfill({ json: status })
-    if (url.pathname === '/supervisor/projects/default/installation') return route.fulfill({ json: { root } })
+    if (url.pathname === '/supervisor/projects/default/installation') return route.fulfill({ json: { root, project, preferredEnvironmentId: root } })
     if (url.pathname === '/supervisor/installations') return route.fulfill({ json: {
       installations: [{ root: '/installs/Stable' }, { root }],
     } })
     if (url.pathname.endsWith('/facts')) return route.fulfill({ json: {
-      root: url.searchParams.get('root'), host: { kind: 'local' }, current: 1,
+      root: url.searchParams.get('root'), environmentId: url.searchParams.get('root'), host: { kind: 'local' }, current: 1,
       build: { version: '0.0.19', variant: 'linux-cpu', label: 'CPU only' }, engines: [],
     } })
     if (url.pathname.endsWith('/history')) return route.fulfill({ json: { current: null, history: [] } })
@@ -65,9 +97,8 @@ test('a sandbox refusal opens its installation without changing settings and hid
   })
   await page.route('**/api/**', (route) => {
     const path = new URL(route.request().url()).pathname
-    if (path === '/api/projects/default') return route.fulfill({ json: { project: {
-      id: 'default', name: 'Bookshop diorama', created: '2026-01-01T00:00:00Z', revision: 1, deleted: false,
-    } } })
+    const home = homeLibraryRead(path, [project])
+    if (home !== undefined) return route.fulfill({ json: home })
     if (path === '/api/nodes') return route.fulfill({ json: {
       schemaVersion: 1, epoch: 1, dinkster: { version: 'navigation-test', schemaWire: 2 }, nodes: {},
     } })
@@ -119,17 +150,17 @@ test('project opening retains its failure, retry and log actions across engine s
   await page.route('**/supervisor/installations', route => route.fulfill({ json: {
     installations: [{ root, frontend: { wire: 2, selected: null, available: true } }],
   } }))
-  await page.route(`**/supervisor/projects/${project.id}/installation`, route => route.fulfill({ json: { root } }))
+  await page.route(`**/supervisor/projects/${project.id}/installation`, route => route.fulfill({ json: { root, project, preferredEnvironmentId: root } }))
   await page.route('**/supervisor/setup**', route => route.fulfill({ json: { activeJob: null } }))
   await page.route('**/supervisor/engine', route => failure === 'start'
     ? route.abort('connectionrefused')
     : route.fulfill({ status: 500, json: { error: 'engine-failed', message: 'Engine exited before becoming ready' } }))
   await page.route('**/supervisor/engine/log', route => route.fulfill({ json: { available: true, truncated: false, text: 'Engine startup: requested device is unavailable' } }))
+  await installationIdentity(page)
   await page.route('**/api/**', route => {
     const path = new URL(route.request().url()).pathname
-    if (path === '/api/projects') return route.fulfill({ json: { items: [project], cursor: null } })
-    if (path === `/api/projects/${project.id}`) return route.fulfill({ json: { project } })
-    if (path === `/api/projects/${project.id}/needs`) return route.fulfill({ json: { packs: [], extra: [], unknown: [] } })
+    const home = homeLibraryRead(path, [project])
+    if (home !== undefined) return route.fulfill({ json: home })
     return route.fulfill({ status: 503, json: { error: 'engine-not-ready', state: 'stopped' } })
   })
   await page.goto('/')
@@ -154,6 +185,33 @@ test('project opening retains its failure, retry and log actions across engine s
   }
 })
 
+test('a Home identity refusal keeps the project closed until a successful retry', async ({ page }) => {
+  const project = { id: 'scene-refused', name: 'Private sketchbook', created: '2026-01-01T00:00:00Z', revision: 1, deleted: false }
+  let refused = true
+  await page.route('**/supervisor/status', route => route.fulfill({ json: { protocol: 1, role: 'home', state: 'stopped', installations: 0 } }))
+  await page.route('**/supervisor/installations', route => route.fulfill({ json: { installations: [] } }))
+  await page.route(`**/supervisor/projects/${project.id}/installation`, route => route.fulfill({ json: { project, root: null, preferredEnvironmentId: null } }))
+  await page.route('**/supervisor/setup**', route => route.fulfill({ json: { activeJob: null } }))
+  await page.route('**/api/**', route => {
+    const path = new URL(route.request().url()).pathname
+    if (path === '/api/principals' && refused) return route.fulfill({ status: 403, json: { error: 'forbidden', message: 'Home identity is unavailable' } })
+    const home = homeLibraryRead(path, [project])
+    return home !== undefined ? route.fulfill({ json: home })
+      : route.fulfill({ status: 503, json: { error: 'engine-not-ready', state: 'stopped' } })
+  })
+  await page.goto('/')
+  await page.getByTestId('projects-open').click()
+  await expect(page.getByRole('alert').filter({ hasText: `Could not open ${project.name}.` })).toBeVisible()
+  await expect(page.getByTestId('app-shell')).toHaveAttribute('data-view', 'projects')
+  await expect(page.getByTestId('graph-canvas')).toHaveCount(0)
+  await expect(page.getByTestId('projects-open')).toHaveText('Retry')
+  refused = false
+  await page.getByTestId('projects-open').click()
+  await expect(page.getByTestId('app-shell')).toHaveAttribute('data-view', 'editor')
+  await expect(page.locator('.dinkster-project-name')).toHaveText(project.name)
+  await expect(page.getByTestId('graph-canvas')).toBeVisible()
+})
+
 test('Projects and editor discovery do not plan setup for inactive jobs', async ({ page }) => {
   const project = { id: 'default', name: 'Bookshop diorama', created: '2026-01-01T00:00:00Z', revision: 1, deleted: false }
   let retained: null | { state: string } = null
@@ -163,7 +221,7 @@ test('Projects and editor discovery do not plan setup for inactive jobs', async 
   await page.route('**/supervisor/status', (route) => route.fulfill({ json: {
     protocol: 1, role: 'home', state: 'stopped', installations: 1,
   } }))
-  await page.route('**/supervisor/projects/default/installation', (route) => route.fulfill({ json: { root: '/installs/bookshop' } }))
+  await page.route('**/supervisor/projects/default/installation', (route) => route.fulfill({ json: { root: '/installs/bookshop', project, preferredEnvironmentId: '/installs/bookshop' } }))
   await page.route('**/supervisor/engine', (route) => route.fulfill({ json: {
     protocol: 1, role: 'home', state: 'stopped', open: { root: '/installs/bookshop', engine: 'main' },
   } }))
@@ -177,10 +235,11 @@ test('Projects and editor discovery do not plan setup for inactive jobs', async 
     }
     return route.fulfill({ json: { activeJob: retained } })
   })
+  await installationIdentity(page)
   await page.route('**/api/**', (route) => {
     const path = new URL(route.request().url()).pathname
-    if (path === '/api/projects') return route.fulfill({ json: { items: [project], cursor: null } })
-    if (path === '/api/projects/default') return route.fulfill({ json: { project } })
+    const home = homeLibraryRead(path, [project])
+    if (home !== undefined) return route.fulfill({ json: home })
     return route.fulfill({ status: 503, json: { error: 'engine-not-ready', state: 'stopped' } })
   })
   try {
@@ -230,13 +289,14 @@ test('the native bridge opens Home without owning engine startup and retains its
     installations: [{ root: '/installs/native', frontend: { wire: 2, selected: null, available: true } }],
   } }))
   await page.route(`**/supervisor/projects/${project.id}/installation`, (route) => route.fulfill({ json: {
-    root: '/installs/native',
+    root: '/installs/native', project, preferredEnvironmentId: '/installs/native',
   } }))
   await page.route('**/supervisor/setup**', (route) => route.fulfill({ json: { activeJob: null } }))
+  await installationIdentity(page)
   await page.route('**/api/**', (route) => {
     const path = new URL(route.request().url()).pathname
-    if (path === '/api/projects') return route.fulfill({ json: { items: [project], cursor: null } })
-    if (path === `/api/projects/${project.id}`) return route.fulfill({ json: { project } })
+    const home = homeLibraryRead(path, [project])
+    if (home !== undefined) return route.fulfill({ json: home })
     return route.fulfill({ status: 503, json: { error: 'engine-not-ready', state: 'stopped' } })
   })
 
@@ -287,7 +347,7 @@ test('the native bridge opens Home without owning engine startup and retains its
 })
 
 for (const initialState of ['stopped', 'starting'] as const) {
-  test(`project opening keeps its authoritative name with an initially ${initialState} engine refusing project reads`, async ({ page }) => {
+  test(`project opening keeps its authoritative name while an initially ${initialState} engine refuses execution reads`, async ({ page }) => {
     let state: string = initialState
     const root = '/installs/nightly'
     const projects = ['Bookshop diorama', 'Mountain lanterns'].map((name, index) => ({
@@ -303,22 +363,18 @@ for (const initialState of ['stopped', 'starting'] as const) {
       installations: [{ root, frontend: { wire: 2, selected: null, available: true } }],
     } }))
     for (const project of projects) {
-      await page.route(`**/supervisor/projects/${project.id}/installation`, (route) => route.fulfill({ json: { root } }))
+      await page.route(`**/supervisor/projects/${project.id}/installation`, (route) => route.fulfill({ json: { root, project, preferredEnvironmentId: root } }))
     }
     await page.route('**/supervisor/engine', (route) => {
       state = 'starting'
       return route.fulfill({ json: { protocol: 1, role: 'home', state, open: { root, engine: 'main' } } })
     })
     await page.route('**/supervisor/setup**', (route) => route.fulfill({ json: { activeJob: null } }))
+    await installationIdentity(page)
     await page.route('**/api/**', (route) => {
       const path = new URL(route.request().url()).pathname
-      const project = projects.find((project) => path === `/api/projects/${project.id}`)
-      if (path === '/api/projects') return route.fulfill({ json: { items: projects, cursor: null } })
-      if (project && state !== 'starting') return route.fulfill({ json: { project } })
-      if (path === '/api/principals' && state === 'ready') return route.fulfill({ json: [
-        { principalId: 'local', kind: 'person', categories: {}, self: true },
-      ] })
-      if (path === '/api/library' && state === 'ready') return route.fulfill({ json: { records: [], cursor: null } })
+      const home = homeLibraryRead(path, projects)
+      if (home !== undefined) return route.fulfill({ json: home })
       if (path === '/api/nodes' && state === 'ready') return route.fulfill({ json: {
         schemaVersion: 1, epoch: 1, dinkster: { version: 'cold-open', schemaWire: 2 }, nodes: {},
       } })
@@ -339,7 +395,9 @@ for (const initialState of ['stopped', 'starting'] as const) {
     await page.getByRole('button', { name: 'Open', exact: true }).click()
     await expect(page.getByTestId('app-shell')).toHaveAttribute('data-view', 'editor')
     await expect(page.locator('html')).toHaveAttribute('data-editor-project-names', '["Bookshop diorama"]')
-    expect(await page.evaluate(async () => (await fetch('/api/projects/scene-0')).status)).toBe(503)
+    // Project metadata stays available; engine-only reads still refuse until ready.
+    expect(await page.evaluate(async () => (await fetch('/api/projects/scene-0')).json())).toEqual({ project: projects[0] })
+    expect(await page.evaluate(async () => (await fetch('/api/nodes')).status)).toBe(503)
     await expect(page.getByTestId('app-shell-page')).toHaveCount(0)
     await page.screenshot({ path: evidencePath('issue-1424', 'cold-open-named.png') })
 
@@ -452,18 +510,23 @@ test('a post-ready engine death surfaces restart and returns to ready', async ({
 })
 
 test('with no engine open the status bar and Run say so until an engine opens', async ({ page }) => {
-  let status: Record<string, unknown> = { protocol: 1, state: 'stopped', role: 'home', installations: 1 }
-  await page.route('**/supervisor/status', (route) => route.fulfill({ json: status }))
-  await page.route('**/supervisor/installations', (route) => route.fulfill({ json: { installations: [{ root: '/installs/a' }] } }))
-  await page.route('**/supervisor/projects/default/installation', (route) => route.fulfill({ json: { root: '/installs/a' } }))
-  await page.route('**/supervisor/engine', (route) => route.fulfill({ json: status }))
-  await page.route('**/supervisor/setup**', (route) => route.fulfill({ json: { activeJob: null } }))
-  await page.route('**/api/**', (route) => route.fulfill({ status: 503, json: { error: 'engine-not-ready', state: 'stopped', status: '/supervisor/status' } }))
-  await page.route('**/api/projects/default', (route) => route.fulfill({ json: { project: {
+  const project = {
     id: 'default', uid: '48bb018e-5b17-4e68-bd81-c6412c4bcd72', name: 'Bookshop diorama',
     created: '2026-01-01T00:00:00Z', revision: 1, deleted: false,
     packs: { extra: [] }, environment: null, accountProject: null,
-  } } }))
+  }
+  let status: Record<string, unknown> = { protocol: 1, state: 'stopped', role: 'home', installations: 1 }
+  await page.route('**/supervisor/status', (route) => route.fulfill({ json: status }))
+  await page.route('**/supervisor/installations', (route) => route.fulfill({ json: { installations: [{ root: '/installs/a' }] } }))
+  await page.route('**/supervisor/projects/default/installation', (route) => route.fulfill({ json: { root: '/installs/a', project, preferredEnvironmentId: '/installs/a' } }))
+  await page.route('**/supervisor/engine', (route) => route.fulfill({ json: status }))
+  await page.route('**/supervisor/setup**', (route) => route.fulfill({ json: { activeJob: null } }))
+  await installationIdentity(page)
+  await page.route('**/api/**', (route) => {
+    const home = homeLibraryRead(new URL(route.request().url()).pathname, [project])
+    return home !== undefined ? route.fulfill({ json: home })
+      : route.fulfill({ status: 503, json: { error: 'engine-not-ready', state: status.state, status: '/supervisor/status' } })
+  })
   await page.addInitScript(() => {
     const firstShell = new MutationObserver(() => {
       if (!document.querySelector('[data-testid="library-toggle"]')) return
@@ -538,15 +601,18 @@ for (const [width, height] of [[900, 700], [640, 480], [641, 480]] as const) {
     await form.getByText('Details', { exact: true }).click()
     await page.locator('.editor-first-run-setup').evaluate((element) => { element.scrollTop = 0 })
     await page.screenshot({ path: testInfo.outputPath(`editor-setup-${width}-expanded.png`) })
-    const box = await page.locator('.editor-first-run-setup').boundingBox()
-    const card = await page.locator('.editor-first-run-setup .setup-host').boundingBox()
-    const toolbar = await page.locator('.canvas-stage-toolbar').boundingBox()
-    const controls = await page.getByRole('group', { name: 'Minimap and zoom', exact: true }).boundingBox()
-    if (!box || !card || !toolbar || !controls) throw new Error('Missing editor setup scroll area or canvas controls')
-    expect(box.y).toBe(card.y)
-    expect(box.y).toBeGreaterThanOrEqual(toolbar.y + toolbar.height)
-    expect(box.y + box.height).toBeLessThanOrEqual(controls.y)
-    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+    // Catalog arrival may replace the canvas; all regions must settle together.
+    await expect(async () => {
+      const box = await page.locator('.editor-first-run-setup').boundingBox()
+      const card = await page.locator('.editor-first-run-setup .setup-host').boundingBox()
+      const toolbar = await page.locator('.canvas-stage-toolbar').boundingBox()
+      const controls = await page.getByRole('group', { name: 'Minimap and zoom', exact: true }).boundingBox()
+      if (!box || !card || !toolbar || !controls) throw new Error('Missing editor setup scroll area or canvas controls')
+      expect(box.y).toBe(card.y)
+      expect(box.y).toBeGreaterThanOrEqual(toolbar.y + toolbar.height)
+      expect(box.y + box.height).toBeLessThanOrEqual(controls.y)
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+    }).toPass({ timeout: 5000 })
     // Deliver wheel input before reading the resulting scroll position.
     await expect.poll(async () => {
       await page.mouse.wheel(0, 1000)
