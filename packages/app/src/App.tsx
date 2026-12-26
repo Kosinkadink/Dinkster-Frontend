@@ -2768,7 +2768,7 @@ export function App(props: {
             />
           </Show>
         </div>
-        <Show when={empty() && !catalogSetupRequested()}>
+        <Show when={empty() && !props.shell && !catalogSetupRequested()}>
           <EditorFirstRunSetup
             backendUrl={activeBackend().baseUrl}
             onStatusChange={(status) => {
