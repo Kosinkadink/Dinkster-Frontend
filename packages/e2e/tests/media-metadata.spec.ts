@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises'
-import { expect, executionDetails, mockProjectPacks, waitForWorkspaceReady, nativeAppViewTest as test } from './fixtures.js'
+import { expect, executionDetails, mockOutputImages, mockProjectPacks, waitForWorkspaceReady, nativeAppViewTest as test } from './fixtures.js'
 
 const descriptors = {
   image: { typeId: 'comfy.IMAGE', fingerprint: 'image-source', meta: { channels: { layout: 'rgba', alpha: 'straight' }, dtype: 'float32', color: { primaries: 1, transfer: 13, range: 2 }, storage_dtype: 'fp32' } },
@@ -34,7 +34,7 @@ test(`shows transparent pixels without changing source bytes, server conversion 
     context.fillRect(140, 70, 120, 90)
     return canvas.toDataURL('image/png').split(',')[1]!
   })
-  await page.route('**/api/assets/*', (route) => route.fulfill({ contentType: 'image/png', body: Buffer.from(png, 'base64') }))
+  await mockOutputImages(page, (route) => route.fulfill({ contentType: 'image/png', body: Buffer.from(png, 'base64') }))
   const requests: string[] = []
   const descriptor = video ? descriptors.video : descriptors.image
   await page.route('**/api/values?*', (route) => {

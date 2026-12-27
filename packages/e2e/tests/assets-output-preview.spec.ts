@@ -1,7 +1,7 @@
 import { mkdirSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { expect } from '../visual.js'
-import { executionDetails, expectRunFailure, nativeTest as test, mockProjectPacks, waitForWorkspaceReady, type Page } from './fixtures.js'
+import { executionDetails, expectRunFailure, nativeTest as test, mockOutputImages, mockProjectPacks, waitForWorkspaceReady, type Page } from './fixtures.js'
 
 const proofDir = resolve(import.meta.dirname, '../../../.amp/in/artifacts/native-output-preview')
 const longIdentityName = `middle-${'complete-identity-'.repeat(6)}.png`
@@ -18,8 +18,7 @@ async function mockBackend(page: Page): Promise<void> {
   await page.route('/api/nodes*', (route) => route.fulfill({ json: {
     schemaVersion: 1, epoch: 1, dinkster: { version: 'output-proof', schemaWire: 2 }, nodes: {},
   } }))
-  await page.route('**/api/assets/*', async (route) => {
-    const digest = decodeURIComponent(new URL(route.request().url()).pathname.split('/').at(-1)!)
+  await mockOutputImages(page, async (route, digest) => {
     if (digest === `blake3:${'c'.repeat(64)}`) {
       void route.fulfill({ status: 404, body: 'missing proof image' })
       return
