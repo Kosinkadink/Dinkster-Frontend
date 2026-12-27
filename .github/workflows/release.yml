@@ -1,6 +1,12 @@
 name: Versioned frontend release
 
 on:
+  workflow_dispatch:
+    inputs:
+      editor_sha256:
+        description: Approved SHA256 of the frozen 0.1.2 editor wheel
+        required: true
+        type: string
   pull_request:
     paths:
       - .github/workflows/release.yml
@@ -21,7 +27,33 @@ permissions:
   contents: read
 
 jobs:
+  publish-editor:
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.repository == 'Kosinkadink/Dinkster-Frontend' &&
+      github.ref == 'refs/heads/main' && github.run_attempt == '1' &&
+      inputs.editor_sha256 == 'a7c62f8ae2a413271b1a48e20598689107fe4d7e5eaa458d8aad24dab24379f9'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: pypi-dinkster-frontend
+    concurrency: pypi-dinkster-frontend
+    permissions:
+      id-token: write
+    steps:
+      - name: Verify the retained editor from af001a87 without rebuilding its random build ID
+        run: |
+          set -euo pipefail
+          mkdir dist
+          wheel=dinkster_frontend-0.1.2-py3-none-any.whl
+          curl --fail --silent --show-error --retry 3 --proto '=https' \
+            "https://raw.githubusercontent.com/Kosinkadink/Dinkster-Frontend/5bfdb01cdf804ed9cb56b0c8f14b2197f6d4f337/$wheel" -o "dist/$wheel"
+          test "$(stat -c %s "dist/$wheel")" = 11890716
+          echo "a7c62f8ae2a413271b1a48e20598689107fe4d7e5eaa458d8aad24dab24379f9  dist/$wheel" | sha256sum -c -
+          test "$(curl -sS --proto '=https' -o /dev/null -w '%{http_code}' https://pypi.org/pypi/dinkster-frontend/0.1.2/json)" = 404
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086
+
   companion:
+    if: github.event_name == 'pull_request'
     strategy:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
@@ -69,6 +101,7 @@ jobs:
           if-no-files-found: error
 
   build:
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
