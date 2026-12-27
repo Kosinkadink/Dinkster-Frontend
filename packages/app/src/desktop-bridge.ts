@@ -67,6 +67,34 @@ export interface WslJob {
   readonly error?: string
 }
 
+export interface DesktopInfo {
+  readonly appVersion: string
+  readonly automaticInstall?: boolean
+  readonly tools?: {
+    readonly runningVersion: string
+    readonly state: 'idle' | 'checking' | 'downloading' | 'ready' | 'current' | 'installing' | 'blocked' | 'failed' | 'adopted'
+    readonly version?: string
+  }
+  readonly update: {
+    readonly state: 'idle' | 'checking' | 'available' | 'downloading' | 'ready' | 'current' | 'installing' | 'blocked' | 'failed' | 'health-required'
+    readonly healthAttempt?: string
+    readonly detail: string
+    readonly version?: string
+    readonly releaseNotes?: string
+    readonly downloadedBytes?: number
+    readonly totalBytes?: number
+  }
+}
+
+export interface UpdateRestart {
+  readonly protocol: 1
+  readonly attempt: string
+  readonly phase: 'prepare' | 'confirm' | 'save' | 'commit' | 'abort'
+  readonly offerSha256: string
+  readonly version: string
+  readonly deadline: string
+}
+
 export interface DinksterDesktopBridge {
   wslStatus?(): Promise<WslStatus>
   prepareWsl?(): Promise<WslJob>
@@ -78,6 +106,19 @@ export interface DinksterDesktopBridge {
   saveFile?(bytes: Uint8Array, suggestedName: string): Promise<DesktopSaveResult>
   locale(): Promise<string>
   info(): Promise<unknown>
+  onInfo?(listener: (info: DesktopInfo) => void): () => void
+  checkForUpdates?(): Promise<void>
+  installUpdate?(): Promise<void>
+  setAutomaticInstall?(enabled: boolean): Promise<void>
+  checkForToolsUpdates?(): Promise<void>
+  installToolsUpdate?(): Promise<void>
+  reportUpdateHealth?(health: {protocol: 1; attempt: string; projectId: string}): Promise<void>
+  onUpdateRestart?(listener: (request: UpdateRestart) => void): () => void
+  replyUpdateRestart?(reply: Pick<UpdateRestart, 'protocol' | 'attempt'> & {
+    phase: Exclude<UpdateRestart['phase'], 'abort'>
+    documentRevision: string
+    result: 'ready' | 'dirty' | 'blocked' | 'saved' | 'save-all' | 'later'
+  }): Promise<void>
   fileCapabilities(backendUrl: string): Promise<{ readonly nativeFolderChoice: boolean; readonly reveal: boolean; readonly resolvePath?: boolean; readonly importFile?: boolean; readonly importProgress?: boolean }>
   chooseDirectory(backendUrl: string): Promise<string | undefined>
   revealFile?(backendUrl: string, asset: { readonly digest: string; readonly scope: 'local'; readonly project: string }, location?: { readonly storage: 'vault' } | { readonly storage: 'mount'; readonly virtualPath: string }): Promise<{ readonly mode: 'selected' | 'folder' }>

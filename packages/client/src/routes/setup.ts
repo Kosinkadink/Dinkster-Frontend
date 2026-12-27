@@ -33,12 +33,16 @@ export class SetupRoutes implements RouteMethods<'setup'> {
     return json(callRoute(this.transport, 'setup', 'planSetup', { query, ...read(options) }))
   }
 
-  planUpdate<T>(root: string, options: Options = {}): Promise<T> {
-    return json(callRoute(this.transport, 'setup', 'planUpdate', { query: { root }, ...read(options) }))
+  planUpdate<T>(root: string, channel?: 'stable' | 'nightly', options: Options = {}): Promise<T> {
+    return json(callRoute(this.transport, 'setup', 'planUpdate', { query: channel ? { root, channel } : { root }, ...read(options) }))
   }
 
   planCheck<T>(root: string, options: Options = {}): Promise<T> {
     return json(callRoute(this.transport, 'setup', 'planCheck', { query: { root }, ...read(options) }))
+  }
+
+  planRepair<T>(root: string, options: Options = {}): Promise<T> {
+    return json(callRoute(this.transport, 'setup', 'planRepair', { query: { root }, ...read(options) }))
   }
 
   planCleanup<T>(root: string, options: Options = {}): Promise<T> {
@@ -77,6 +81,10 @@ export class SetupRoutes implements RouteMethods<'setup'> {
 
   startCheck<T>(planId: string, options: Options = {}): Promise<T> {
     return json(callRoute(this.transport, 'setup', 'startCheck', { body: { planId }, ...sent(options) }))
+  }
+
+  startRepair<T>(planId: string, options: Options = {}): Promise<T> {
+    return json(callRoute(this.transport, 'setup', 'startRepair', { body: { planId }, ...sent(options) }))
   }
 
   startCleanup<T>(planId: string, options: Options = {}): Promise<T> {

@@ -76,6 +76,7 @@ import { setSupervisorSocketOpen, subscribeSupervisorStatus } from "./shell-rout
 import { applySupervisorProbe } from "./supervisor-poll.js"
 import { loadWorkerCatalogOnDemand, syncWorkerCatalogReadiness } from "./worker-catalog-controller.js"
 import { portableWorkflow, RunMachines, workerFor, type MachinePlan } from "./run-machines.js"
+import { ExecutionSettings } from "./execution-settings.js"
 import { CommandRegistry, KeybindingRegistry, SettingsRegistry, SETTINGS_STORAGE_KEY, type AppCommand } from "./settings.js"
 import { createActionHost, type ButtonPlace } from "./button-presses.js"
 import { ProblemFixes, problemFixKey } from "./problem-fixes.js"
@@ -247,6 +248,7 @@ export class AppState {
   }
   readonly placementStatus = createSignal<string | undefined>(undefined);
   readonly machines = new RunMachines();
+  readonly executionSettings = new ExecutionSettings();
   readonly toastNotifications = createSignal<readonly AppToastItem[]>([]);
   private toastSequence = 0;
   readonly settingsOpenRequest = createSignal<
@@ -804,6 +806,10 @@ export class AppState {
 
   readonly queueRefusal = createSignal<Tab | undefined>(undefined);
   homeRecovery: HomeRecovery | undefined;
+  projectRunTarget: {
+    readonly expectedEnvironmentId: () => string | undefined;
+    clear(): void;
+  } | undefined;
   readonly frozenEditRefusal = createSignal<
     { readonly tabId: string } | undefined
   >(undefined);
@@ -1051,6 +1057,7 @@ export class AppState {
     }
   };
   disposed = false;
+  updatePending = false;
   private readonly admittedWorkflowCandidates = new WeakSet<WorkflowDocument>();
   private readonly unsubscribePackLocale: () => void;
   private readonly unsubscribeAppView: () => void;
@@ -3115,6 +3122,7 @@ export class AppState {
   async prepareForReload(): Promise<void> {
     this.flushPersistTabs(true);
     await Promise.allSettled([
+      ...this.tabs.get().map((tab) => this.backgroundEdits.get(tab.store)),
       ...this.saveChains.values(),
       this.workspaceOperationSubmission,
     ]);
@@ -11507,10 +11515,19 @@ export class AppState {
     // refreshed), so overlapping saves can neither duplicate records nor
     // race each other's optimistic-concurrency tokens.
     const previous = this.saveChains.get(tabId) ?? Promise.resolve(true);
-    const chained = previous.then(
-      () => this.saveWorkflowNow(tabId),
-      () => this.saveWorkflowNow(tabId),
-    );
+    const editing = this.backgroundEdits.get(requested.store);
+    const save = async () => {
+      if (editing && !(await editing).ok) return false;
+      if (
+        this.disposed ||
+        !this.tabs
+          .get()
+          .some((tab) => tab.id === tabId && tab.store === requested.store)
+      )
+        return false;
+      return this.saveWorkflowNow(tabId);
+    };
+    const chained = previous.then(save, save);
     this.saveChains.set(tabId, chained);
     try {
       return await chained;
@@ -13287,6 +13304,7 @@ export class AppState {
     this.compilePreviews,
     this.workflowChecks,
     this.machines,
+    this.executionSettings,
   ];
   /** Compile against the tab's TARGET backend: its registry, its identity. */
   compileTab(
@@ -13295,6 +13313,7 @@ export class AppState {
     choices?: readonly SelectorChoice[],
     placement?: Readonly<Record<string, string>>,
     machines?: MachinePlan,
+    executionBypass?: CompileInput['executionBypass'],
   ): CompileResult | undefined {
     // Same registry read compileInputForTab makes (signals are synchronous):
     // captured here so the retained-registry association below is exact.
@@ -13304,6 +13323,7 @@ export class AppState {
     const result = prepareWorkflow({
       ...input,
       document: portableWorkflow(input.document),
+      executionBypass,
       ...(machines && { workerForOccurrence: (occurrence) => workerFor(machines, occurrence) }),
       ...(placement === undefined ? {} : { placement }),
     }, choices);
@@ -13712,6 +13732,7 @@ export class AppState {
         scope: registration.scope,
         connection,
         schemaHash: registry.hash,
+        executionBypass: registration.artifact.executionBypass,
         listCountChoices: registration.artifact.listCountChoices ?? {},
         candidateOverride: ({ graph, selector, candidates }) => {
           const selected = choices.get(JSON.stringify([graph, selector]));
@@ -13814,6 +13835,7 @@ export class AppState {
     );
     const current = compile({
       ...input,
+      executionBypass: plan.artifact.executionBypass,
       candidateOverride: ({ graph, selector, candidates }) => {
         const selected = choices.get(JSON.stringify([graph, selector]));
         return selected !== undefined && candidates.includes(selected)
@@ -13892,7 +13914,11 @@ export class AppState {
   }
 
   private refuseQueue(tab: Tab, diagnostics: readonly Diagnostic[]): void {
-    this.replaceProblems(tab.id, diagnostics);
+    this.replaceProblems(tab.id, diagnostics.map((problem) => {
+      if (problem.code !== "submit.environmentChanged") return problem;
+      this.projectRunTarget?.clear();
+      return appDiagnostic(problem.severity, problem.origin, problem.code, "projects.run.changed", {}, problem);
+    }));
     this.queueRefusal.set(tab);
   }
 
@@ -14378,8 +14404,14 @@ export class AppState {
     requiredRootNodes: readonly string[] = [],
     allHere = false,
   ): Promise<void> {
-    if (this.disposed || isFrozenTab(tab)) return; // read-only views never queue
+    if (this.disposed || this.updatePending || isFrozenTab(tab)) return;
     this.queueRefusal.set(undefined);
+    const managedTarget = this.backendForTab(tab).id === "local" ? this.projectRunTarget : undefined;
+    const expectedEnvironmentId = managedTarget?.expectedEnvironmentId();
+    if ((managedTarget !== undefined || this.backendForTab(tab).supervisor.get()?.role === "home") && expectedEnvironmentId === undefined) {
+      this.refuseQueue(tab, [appDiagnostic("error", "validation", "submit.targetRequired", "projects.run.choose")]);
+      return;
+    }
     const recovery =
       this.backendForTab(tab).id === "local"
         ? this.homeRecovery?.state()
@@ -14421,9 +14453,10 @@ export class AppState {
     const machines = (allHere && selected) || (!selected && pending)
       ? { worker: selected?.worker ?? "local", overrides: new Map() }
       : selected;
+    const executionBypass = this.executionSettings.get(tab, coordinator);
     const prepared: { result: CompileResult | undefined; models?: readonly ModelDownloadRequirement[] } | undefined = typeof Worker === "undefined"
-      ? { result: this.compileTab(tab, scope, undefined, undefined, machines) }
-      : await this.compilePreviews.queuedCompile(tab, scope, machines);
+      ? { result: this.compileTab(tab, scope, undefined, undefined, machines, executionBypass) }
+      : await this.compilePreviews.queuedCompile(tab, scope, machines, executionBypass);
     let result = prepared?.result;
     if (!result || !registry) return;
     if (!result.ok) {
@@ -14524,7 +14557,7 @@ export class AppState {
       }
       if (capturedDocument !== compiledDocument) {
         compiledDocument = capturedDocument;
-        result = this.compileTab(tab, scope, choices, undefined, machines);
+        result = this.compileTab(tab, scope, choices, undefined, machines, executionBypass);
         if (result === undefined || lease.signal.aborted) return;
         if (!result.ok) {
           this.refuseQueue(
@@ -14579,8 +14612,10 @@ export class AppState {
       // once the current document has entered the unsupported combination.
       if (this.wire15ModeChangeBlocksSubmission(tab, scope, compiledDocument))
         return;
+      if (this.updatePending) return;
       lease.markPosted();
       const submitted = await backend.connection.submit(result.artifact, {
+        ...(expectedEnvironmentId === undefined ? {} : { expectedEnvironmentId }),
         ...(sourceDocument === undefined
           ? {}
           : { sourceDocument: sourceDocument.sourceDocument }),
@@ -14766,7 +14801,7 @@ export class AppState {
       },
       onRejected: (diagnostics) => {
         if (tabLive())
-          this.replaceProblems(tab.id, [
+          this.refuseQueue(tab, [
             ...artifact.diagnostics,
             ...diagnostics,
           ]);

@@ -1305,6 +1305,8 @@ export class DinksterConnection {
   private prepareSubmission(
     artifact: CompileArtifact,
     options?: {
+      /** Captured at explicit selection; every retry keeps this exact target. */
+      readonly expectedEnvironmentId?: string;
       /**
        * blake3:<64 hex> asset digest of the producing workflow document
        * (uploaded via uploadAsset). Advisory reproduction record: echoed on
@@ -1456,6 +1458,7 @@ export class DinksterConnection {
     const jobId = this.jobIdFactory();
     const body = {
       clientId: this.clientId,
+      ...(options?.expectedEnvironmentId === undefined ? {} : { expectedEnvironmentId: options.expectedEnvironmentId }),
       ...(this.project !== undefined ? { project: this.project } : {}),
       jobId,
       targets,
@@ -4034,6 +4037,12 @@ async function rejectionDetails(
 }> {
   if (res.status === undefined) throw res;
   const payload = record(res.body) ? res.body : undefined;
+  if (res.status === 409 && payload?.["error"] === "environment-changed") {
+    return {
+      diagnostics: [diag("error", "validation", "submit.environmentChanged",
+        "The run target changed. Reselect an installation before running again.")],
+    };
+  }
   if (
     res.status === 409 &&
     payload?.["error"] === "model-license-required" &&

@@ -27,14 +27,14 @@ jobs:
     runs-on: ${{ fromJSON(vars.CI_RUNNERS)[((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) || inputs.simulate-fork) && 'forkLinux' || 'linux'] }}
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           clean: true
           fetch-depth: 0
           persist-credentials: false
       - name: Read the pinned sibling revisions
         run: jq -r 'to_entries[] | "\(.key)=\(.value)"' .github/ci-siblings.json >> "$GITHUB_ENV"
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           clean: true
           persist-credentials: false
@@ -42,14 +42,14 @@ jobs:
           fetch-depth: 0
           ref: ${{ env.DINKSTER_REF }}
           path: .ci/Dinkster
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v5
         with:
           version: 11.28.8
           dest: ${{ runner.tool_cache }}/setup-pnpm
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version-file: .nvmrc
           cache: pnpm
@@ -70,15 +70,15 @@ jobs:
       CUDA_VISIBLE_DEVICES: ""
       DINKSTER_ACCELERATOR: cpu
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           clean: true
           persist-credentials: false
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v5
         with:
           version: 11.28.8
           dest: ${{ runner.tool_cache }}/setup-pnpm
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version-file: .nvmrc
           cache: pnpm
@@ -97,13 +97,13 @@ jobs:
       DINKSTER_ACCELERATOR: cpu
       UV_TORCH_BACKEND: cpu
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           clean: true
           persist-credentials: false
       - name: Read the pinned sibling revisions
         run: jq -r 'to_entries[] | "\(.key)=\(.value)"' .github/ci-siblings.json >> "$GITHUB_ENV"
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           clean: true
           persist-credentials: false
@@ -111,18 +111,19 @@ jobs:
           fetch-depth: 0
           ref: ${{ env.DINKSTER_REF }}
           path: .ci/Dinkster
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v5
         with:
           version: 11.28.8
           dest: ${{ runner.tool_cache }}/setup-pnpm
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version-file: .nvmrc
           cache: pnpm
           cache-dependency-path: pnpm-lock.yaml
-      - uses: astral-sh/setup-uv@v5
+      - uses: astral-sh/setup-uv@v7
         with:
           python-version: "3.12"
+          activate-environment: true
       - run: pnpm install --frozen-lockfile
       - uses: ./.github/actions/prepare-native-generation
       - run: pnpm --filter @dinkster/e2e exec playwright install chromium
@@ -135,7 +136,7 @@ jobs:
           DINKSTER_E2E_USE_NATIVE: "1"
       - name: Retain native startup evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: native-startup
           path: |
@@ -150,15 +151,15 @@ jobs:
     runs-on: ${{ fromJSON(vars.CI_RUNNERS)[((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) || inputs.simulate-fork) && 'forkLinux' || 'linux'] }}
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           clean: true
           persist-credentials: false
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v5
         with:
           version: 11.28.8
           dest: ${{ runner.tool_cache }}/setup-pnpm
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version-file: .nvmrc
           cache: pnpm
@@ -180,7 +181,7 @@ jobs:
         run: pnpm --filter @dinkster/e2e exec playwright test --config=playwright.http.config.ts
       - name: Retain browser failure evidence
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: visual-failure
           path: |
@@ -215,19 +216,19 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           clean: true
           persist-credentials: false
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v5
         with:
           version: 11.28.8
           dest: ${{ runner.tool_cache }}/setup-pnpm
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version-file: .nvmrc
           cache: pnpm
@@ -237,7 +238,7 @@ jobs:
       - name: Archive the bundle
         id: archive
         run: echo "name=$(python3 scripts/bundle_artifact.py --output .ci/bundle)" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: ${{ steps.archive.outputs.name }}
           path: .ci/bundle/

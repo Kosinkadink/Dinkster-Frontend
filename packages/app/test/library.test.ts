@@ -457,15 +457,18 @@ describe("saveWorkflow", () => {
     });
     expect(patch).not.toHaveBeenCalled();
 
-    const edit = await app.dispatchTo(tab, {
+    const edit = app.dispatchEditInBackground(tab, {
       command: "node.move",
-      params: { graphId: "g0", positions: { n0: { x: 25, y: 25 } } },
+      params: { graphId: "g0", positions: { n0: { x: 25, y: 73 } } },
     });
-    expect(edit.ok).toBe(true);
-    expect(app.isTabDirty(tab.id)).toBe(true);
 
-    // Second save: the linked tab PATCHES with the revision from create.
+    // Ctrl+S immediately after pointer-up must include the move still in the worker.
     expect(await app.saveWorkflow(tab.id)).toBe(true);
+    expect((await edit).ok).toBe(true);
+    expect(
+      JSON.parse(String(upload.mock.calls[1]![0])).view.graphs.g0.nodes.n0
+        .position,
+    ).toEqual({ x: 25, y: 73 });
     expect(app.isTabDirty(tab.id)).toBe(false);
     expect(patch).toHaveBeenCalledWith("r1", {
       scope: LIBRARY_SCOPE,

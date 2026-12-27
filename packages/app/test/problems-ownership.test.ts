@@ -516,16 +516,22 @@ describe('workflow model presence', () => {
     expect(app.store.executions.get().size).toBe(0)
   })
 
-  it('checks active flattened model fields, not dormant choices, media, selections or digest references', async () => {
+  it('reviews selection-backed model files without treating source choices as model names', async () => {
     vi.spyOn(DinksterConnection.prototype, 'checkAssetAvailability').mockResolvedValue([
       { digest: 'blake3:' + 'a'.repeat(64), status: 'missing' },
+      { digest: 'blake3:' + 'b'.repeat(64), status: 'missing' },
     ])
+    const selectedFile = { digest: 'blake3:' + 'b'.repeat(64), name: 'selected.safetensors', size: 17,
+      mediaType: 'application/octet-stream', virtualPath: 'models/selected.safetensors' }
     const { backend, tab } = await setup({ 'files.model': 'active.safetensors', media: 'picture.png', selection: 'baked-in',
+      selectedFile,
       digest: { digest: 'blake3:' + 'a'.repeat(64), name: 'stored.safetensors', size: 1, mediaType: 'application/octet-stream', virtualPath: 'models/stored.safetensors' },
       'mode.offline': 'dormant.safetensors',
     }, [
       { kind: 'group', id: 'files', value: field('file'), keys: { kind: 'named', names: ['model'] }, grows: 'button', minMembers: 1, maxMembers: 1 }, field('media', 'media/image'),
       { ...field('selection', 'model/vae'), widget: { ...field('selection').widget!, selection: true } }, field('digest'),
+      { ...field('selectedFile', 'model/vae'), type: { kind: 'union', names: ['ASSET', 'COMBO'] },
+        widget: { ...field('selectedFile', 'model/vae').widget!, selection: true } },
       { kind: 'choice', id: 'mode', shared: [], required: true, options: [{ key: 'online', label: 'Online', rows: [] }, { key: 'offline', label: 'Offline', rows: [field('offline')] }], default: 'online' },
     ])
     await vi.waitFor(() => expect(models(tab).filter((entry) => entry.code === 'model.availability.missing')).toHaveLength(1))
@@ -540,6 +546,7 @@ describe('workflow model presence', () => {
     expect(app.assetConsent.get()?.models?.map((entry) => entry.requirement)).toEqual([
       { name: 'active.safetensors', kind: 'model/checkpoint' },
       { name: 'stored.safetensors', kind: 'model/checkpoint', asset: tab.store.doc.graphs['g0']!.nodes['n0']!.values['digest'] },
+      { name: 'selected.safetensors', kind: 'model/vae', asset: selectedFile },
     ])
     expect(app.assetConsent.get()?.retry).toBeUndefined()
     expect(app.store.executions.get().size).toBe(0)

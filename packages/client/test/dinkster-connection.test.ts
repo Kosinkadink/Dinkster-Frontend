@@ -6006,7 +6006,7 @@ describe("submit", () => {
     ).toBe(false);
   });
 
-  it("keeps placement unchanged when a missing-assets submission is retried", async () => {
+  it("keeps placement and the selected environment unchanged on asset consent retries", async () => {
     let posts = 0;
     const { conn, requests } = submitHarness(
       (url, init) =>
@@ -6034,18 +6034,20 @@ describe("submit", () => {
     );
     await conn.fetchSchemas();
     const placement = { n1: "render-box" };
+    const options = { placement, expectedEnvironmentId: "selected-environment" };
     const first = await conn.submit(
       {
         ...chainArtifact(),
         schemaHash: buildDinksterRegistry(C0, placementNodesPayload).hash,
       },
-      { placement },
+      options,
     );
     expect(first.ok).toBe(false);
     if (first.ok || !("retryWithAssets" in first))
       throw new Error("expected an assets-missing retry");
 
     placement.n1 = "changed-after-submit";
+    options.expectedEnvironmentId = "another-environment";
     expect((await first.retryWithAssets([`blake3:${"a".repeat(64)}`])).ok).toBe(
       true,
     );
@@ -6059,6 +6061,20 @@ describe("submit", () => {
       { n1: "render-box" },
       { n1: "render-box" },
     ]);
+    expect(bodies.map((body) => body["expectedEnvironmentId"])).toEqual([
+      "selected-environment", "selected-environment",
+    ]);
+  });
+
+  it("requires reselection after an environment mismatch without retrying", async () => {
+    const { conn, requests } = submitHarness((url, init) =>
+      nodesRoute(url) ?? (url.endsWith("/api/jobs") && init?.method === "POST"
+        ? jsonResponse(409, { error: "environment-changed" }) : undefined));
+    await conn.fetchSchemas();
+    const result = await conn.submit(chainArtifact(), { expectedEnvironmentId: "selected-environment" });
+    expect(result).toMatchObject({ ok: false, diagnostics: [{ code: "submit.environmentChanged" }] });
+    expect(result).not.toHaveProperty("retryWithAssets");
+    expect(requests.filter((request) => request.init?.method === "POST")).toHaveLength(1);
   });
 
   it("reports a license refusal without review data or a retry", async () => {

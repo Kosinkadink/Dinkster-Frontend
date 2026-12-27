@@ -298,8 +298,15 @@ The production feed is intentionally unwired while Dinkster remains private; the
 management dialog reports that state without contacting the placeholder URL in
 the packaged manifest. Set `DINKSTER_UPDATE_FEED_URL` to an HTTPS URL, or a
 loopback HTTP URL for local testing, to enable checks. The update includes both
-the shell and its pinned engine manifest. Downloaded updates are installed only
-after the user chooses **Restart and install**. The current unsigned-installer
+the shell and its pinned engine manifest. Settings offers **Restart to update**
+for a queued Desktop update. **Later** keeps that update queued. Automatic
+installation is opt-in and off by default; when enabled, it applies only to a
+queued Desktop update on the next normal startup, never on quit. The separate
+Stable shared Home tools row shows running and offered versions and offers
+**Check for updates**. A ready Home tools update restarts only on request,
+through the same unsaved-work restart participant as Desktop. Neither control
+changes project installations. Optional controls are hidden when the Desktop
+bridge does not support them. The current unsigned-installer
 policy also applies to updates; signing can be added through electron-builder's
 standard credentials without changing this flow.
 

@@ -17,6 +17,7 @@ export type WorkflowTaskKind =
   | 'scopeClosure'
   | 'selectionScopes'
   | 'queueCompile'
+  | 'executionSettings'
   | 'adjustmentNotice'
   | 'problemFields'
   | 'displayCompanion'
