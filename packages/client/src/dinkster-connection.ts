@@ -1311,7 +1311,7 @@ export class DinksterConnection {
 
   // -- Job submission -----------------------------------------------------------
 
-  private prepareSubmission(
+  prepareSubmission(
     artifact: CompileArtifact,
     options?: {
       /** Captured at explicit selection; every retry keeps this exact target. */

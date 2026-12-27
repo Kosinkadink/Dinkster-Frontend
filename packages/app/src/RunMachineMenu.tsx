@@ -5,6 +5,7 @@ import Monitor from 'lucide-solid/icons/monitor'
 import Server from 'lucide-solid/icons/server'
 import Network from 'lucide-solid/icons/network'
 import type { AppState, Backend, Tab } from './app-state.js'
+import type { RunKey } from './desktop-bridge.js'
 import { useAppMessage } from './locale.js'
 import { useSignal } from './solid-adapter.js'
 import { workerFor, type RemoteProject } from './run-machines.js'
@@ -41,6 +42,10 @@ export function RunMachineMenu(props: { app: AppState; tab: Tab; canQueue: boole
   const { app } = props
   const backends = useSignal(app.backendsTick)
   const changes = useSignal(app.machines.changed)
+  const authorized = useSignal(app.machines.destinations)
+  const signed = () => (changes(), app.machines.signedTarget(props.tab.id))
+  const job = () => (changes(), app.machines.sharedJob(props.tab.id))
+  const [detail, setDetail] = createSignal<{ key: RunKey; lines: string[] }>()
   const compiled = useSignal(app.compilePreviews.comparisonCompilesChanged)
   const backend = createMemo(() => (backends(), app.backendForTab(props.tab)))
   const connections = useSignal(app.backends)
@@ -51,6 +56,24 @@ export function RunMachineMenu(props: { app: AppState; tab: Tab; canQueue: boole
   const discover = () => {
     refresh()
     const current = ++request
+    // Reauthorize every time the menu opens. Never show an earlier lookup while waiting.
+    setDetail(undefined)
+    const key = job()
+    if (key) void app.machines.sharedReceipt(props.tab.id, key).then(receipt => {
+      if (current !== request || key !== job()) return
+      const state = receipt?.state
+      const lines = [state === 'completed' || state === 'queued' || state === 'running'
+        ? message('machines.receipt', { state: message(`execution.status.${state}`) })
+        : message('machines.resultUnavailable')]
+      if (state === 'completed' && receipt?.outputs) {
+        for (const [target, ports] of Object.entries(receipt.outputs)) {
+          for (const [port, value] of Object.entries(ports)) {
+            lines.push(message('machines.output', { target, port, value: String(value) }))
+          }
+        }
+      }
+      setDetail({ key, lines })
+    })
     setProjects(new Map())
     for (const home of homes()) {
       if (home.supervisor.get()?.state !== 'ready') continue
@@ -67,14 +90,15 @@ export function RunMachineMenu(props: { app: AppState; tab: Tab; canQueue: boole
   const doc = createMemo(() => useSignal(props.tab.store.document))
   const plan = createMemo(() => {
     changes(); workers()
-    const current = app.machines.plan(props.tab, backend()) ?? (homes().length || app.machines.unavailable.has(props.tab.id) ? { worker: 'local', overrides: new Map() } : undefined)
+    const current = app.machines.plan(props.tab, backend()) ?? (homes().length || authorized().length || signed() !== undefined || app.machines.unavailable.has(props.tab.id) ? { worker: 'local', overrides: new Map() } : undefined)
     if (current?.overrides.size) doc()()
     return current
   })
   const name = (worker: string) => worker === 'auto' ? message('machines.auto') : worker === 'local'
     ? backend().id === 'local' ? message('machines.local') : backend().label
     : worker
-  const ready = (worker: string) => worker === 'auto' || workers().some((w) => w.name === worker && w.status === 'connected')
+  const ready = (worker: string) => worker === 'auto' || workers().some((w) => w.name === worker && w.status === 'connected') ||
+    (authorized().length > 0 && worker === 'local' && backend().workerCatalog.get().status === 'unsupported' && backend().connection.status.get() === 'connected')
   const destinations = createMemo(() => {
     const current = plan()
     if (!current) return []
@@ -90,6 +114,10 @@ export function RunMachineMenu(props: { app: AppState; tab: Tab; canQueue: boole
   })
   const label = () => {
     backends(); changes()
+    const row = signed()
+    if (row === null) return message('machines.unavailable', { worker: message('machines.default') })
+    if (row?.saved) return message('machines.sharedName', { name: row.saved.name })
+    if (row) return message('machines.signedDestination', { home: row.homeLabel, installation: row.installationLabel, project: row.name })
     const missing = app.machines.unavailable.get(props.tab.id) ?? destinations().find(worker => worker !== 'local' && !ready(worker))
     if (missing) return message('machines.unavailable', { worker: missing })
     const worker = destinations().length > 1 ? message('machines.mixed', { count: destinations().length }) : name(destinations()[0] ?? 'local')
@@ -103,7 +131,7 @@ export function RunMachineMenu(props: { app: AppState; tab: Tab; canQueue: boole
     const rows: (ProductMenuItem | 'separator' | { note: string })[] = workers().map(({ name: worker, status }) => ({
       label: name(worker),
       labelContent: <span class="run-machine-row"><MachineIcon worker={worker} ready={status === 'connected'} />{name(worker)}</span>,
-      selected: worker === current.worker,
+      selected: signed() === undefined && worker === current.worker,
       ...(status !== 'connected' && { disabled: true, disabledReason: message('machines.offline') }),
       onSelect: () => app.machines.choose(props.tab, backend(), worker),
     }))
@@ -135,12 +163,37 @@ export function RunMachineMenu(props: { app: AppState; tab: Tab; canQueue: boole
       }
       for (const project of list ?? []) rows.push({
         label: message('machines.project', { name: project.name, id: project.id }),
-        selected: other === backend() && app.machines.project(props.tab, other)?.uid === project.uid,
+        selected: signed() === undefined && other === backend() && app.machines.project(props.tab, other)?.uid === project.uid,
         onSelect: () => {
           app.machines.bind(props.tab, other, project)
           app.setTabTarget(props.tab.id, other.id)
         },
       })
+    }
+    for (const row of authorized()) {
+      if (row.saved) continue
+      rows.push({ note: message('machines.outputs', { home: row.homeLabel, installation: row.installationLabel }) })
+      rows.push({
+        label: message('machines.project', { name: row.name, id: row.id }),
+        selected: signed() === row,
+        onSelect: () => app.machines.selectSigned(props.tab, row),
+      })
+    }
+    const shared = authorized().filter(row => row.saved)
+    if (shared.length) rows.push('separator', { note: message('machines.shared') })
+    for (const row of shared) {
+      const { name, owner, revision } = row.saved!
+      rows.push({
+        label: name,
+        description: message('machines.sharedOwner', { owner, revision, home: row.homeLabel, installation: row.installationLabel }),
+        selected: signed() === row,
+        onSelect: () => app.machines.selectSigned(props.tab, row),
+      })
+      if (signed() === row && job()) {
+        const result = detail()
+        const lines = result && result.key === job() ? result.lines : [message('machines.checkingResult')]
+        for (const note of lines) rows.push({ note })
+      }
     }
     return rows
   })
@@ -154,7 +207,8 @@ export function RunMachineMenu(props: { app: AppState; tab: Tab; canQueue: boole
       <ProductMenu label={label()} title={label()} triggerTestId="run-machine" menuTestId="run-machines"
         heading={message('machines.default')} align="end" items={items()} onOpen={discover}
         labelContent={<span class="run-machine-row">
-          <MachineIcon worker={destinations()[0]!} mixed={destinations().length > 1} ready={destinations().every(ready)} />
+          <MachineIcon worker={signed() !== undefined ? 'remote' : destinations()[0]!} mixed={destinations().length > 1}
+            ready={signed() === undefined ? destinations().every(ready) : !!signed()} />
           <span class="run-machine-name">{label()}</span>
         </span>} />
     </div>

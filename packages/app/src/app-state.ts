@@ -3,7 +3,7 @@ import { blueprintReplacements, planBlueprintReplacements } from "./blueprint-re
 import { BlueprintIcon } from "@dinkster/ui"
 import { classifyLibraryChange, PresenceChannel, RequestFailure, routeLabel } from "@dinkster/client"
 import { assetView } from "./asset-content.js"
-import { desktopSaveBridge } from "./desktop-bridge.js"
+import { desktopSaveBridge, type RunDestinationRow } from "./desktop-bridge.js"
 import { pathsOverlap } from "./adjustment-replay.js"
 import { answerListCountValueEdits } from "./list-count-offers.js"
 import { shapePairEdit } from "./shape-pair-edit.js"
@@ -6764,7 +6764,7 @@ export class AppState {
     const tab = this.tabs.get().find((t) => t.id === tabId);
     const backend = this.backendFor(id);
     if (!tab || isFrozenTab(tab) || !backend) return;
-    this.machines.unavailable.delete(tabId);
+    this.machines.direct(tabId);
     this.tabTargets.update((m) => new Map(m).set(tabId, id));
     // The new target's schemas now interpret the document: re-arm the
     // stored-value migration (idempotent; see storedValueMigrationPending). The tick
@@ -14404,6 +14404,16 @@ export class AppState {
       : undefined;
   }
 
+  private async queueSigned(tab: Tab, row: RunDestinationRow, body?: Parameters<RunMachines["submitSigned"]>[2]) {
+    const state = await this.machines.submitSigned(tab, row, body);
+    if (!state || this.disposed || !this.tabs.get().includes(tab) || this.machines.signedTarget(tab.id) !== row) return;
+    if (state === "queued" || state === "running" || state === "completed") {
+      this.showTransientStatus(t(row.saved ? "machines.sharedReceipt" : "machines.receipt", { state: t(`execution.status.${state}`) }));
+    } else {
+      this.refuseQueue(tab, [appDiagnostic("error", "validation", "submit.remoteRun", state === "unknown" ? "machines.unconfirmed" : "request.runSubmitFailed")]);
+    }
+  }
+
   async queue(
     tab: Tab,
     scope: ExecutionScope = { kind: "full" },
@@ -14413,15 +14423,25 @@ export class AppState {
     if (this.disposed || this.updatePending || isFrozenTab(tab)) return;
     this.queueRefusal.set(undefined);
     const destination = this.backendForTab(tab);
+    const signed = this.machines.signedTarget(tab.id);
+    // A shared revision runs as saved. Never settle, capture or compile the editor's graph for it.
+    if (signed?.saved) {
+      if (!this.tabs.get().includes(tab)) return;
+      if (scope.kind !== "full" || allHere || requiredRootNodes.length) {
+        this.refuseQueue(tab, [appDiagnostic("error", "validation", "submit.destinationRequired", "machines.sharedFullOnly")]);
+        return;
+      }
+      return this.queueSigned(tab, signed);
+    }
     const selection = this.machines.selection(tab, destination);
     const managedTarget = destination.id === "local" ? this.projectRunTarget : undefined;
     const remoteProject = this.machines.project(tab, destination);
     const expectedEnvironmentId = remoteProject?.destination.environmentId ?? managedTarget?.expectedEnvironmentId();
-    if (this.machines.unavailable.has(tab.id) || (destination.id !== "local" && !remoteProject)) {
+    if (signed === null || (!signed && (this.machines.unavailable.has(tab.id) || (destination.id !== "local" && !remoteProject)))) {
       this.refuseQueue(tab, [appDiagnostic("error", "validation", "submit.destinationRequired", "machines.chooseProject")]);
       return;
     }
-    if ((managedTarget !== undefined || destination.supervisor.get()?.role === "home") && expectedEnvironmentId === undefined) {
+    if (!signed && (managedTarget !== undefined || destination.supervisor.get()?.role === "home") && expectedEnvironmentId === undefined) {
       this.refuseQueue(tab, [appDiagnostic("error", "validation", "submit.targetRequired", "projects.run.choose")]);
       return;
     }
@@ -14458,11 +14478,11 @@ export class AppState {
     if (portableWorkflow(compiledDocument) !== compiledDocument)
       this.showTransientStatus(t("machines.imported"), { tone: "info" });
     const coordinator = this.backendForTab(tab);
-    if (coordinator !== destination) return;
+    if (coordinator !== destination || this.machines.signedTarget(tab.id) !== signed) return;
     const selected = this.machines.plan(tab, coordinator);
     const catalog = coordinator.workerCatalog.get();
     // A slow or failed catalog read must not leave the scheduler free to pick a remote.
-    const pending = registry?.graphFeatures?.includes(DINKSTER_GRAPH_FEATURE_PLACEMENT) &&
+    const pending = !signed && registry?.graphFeatures?.includes(DINKSTER_GRAPH_FEATURE_PLACEMENT) &&
       (catalog.status !== "ready" || !catalog.workers.length);
     const machines = (allHere && selected) || (!selected && pending)
       ? { worker: selected?.worker ?? "local", overrides: new Map() }
@@ -14472,7 +14492,7 @@ export class AppState {
       ? { result: this.compileTab(tab, scope, undefined, undefined, machines, executionBypass) }
       : await this.compilePreviews.queuedCompile(tab, scope, machines, executionBypass);
     let result = prepared?.result;
-    if (!result || !registry) return;
+    if (!result || !registry || this.machines.signedTarget(tab.id) !== signed) return;
     if (!result.ok) {
       // Queueing refreshes THIS tab's Problems entries (compile results
       // supersede open-time/previous-queue entries); other tabs' entries
@@ -14595,6 +14615,20 @@ export class AppState {
       // producing document (environment stamp inside) as a content-addressed
       // asset, so history can answer "which document made this run".
       const backend = this.backendForTab(tab);
+      if (this.machines.signedTarget(tab.id) !== signed) return;
+      if (signed) {
+        // Native owns this job. Do not upload a source document or attach
+        // remote results to the editor's local execution store.
+        if (this.updatePending || backend !== destination || !this.tabs.get().includes(tab) || tab.store.doc !== compiledDocument) return;
+        const submission = backend.connection.prepareSubmission(result.artifact);
+        if (!submission.ok) {
+          this.refuseQueue(tab, submission.diagnostics);
+          return;
+        }
+        lease.markPosted();
+        await this.queueSigned(tab, signed, submission.body);
+        return;
+      }
       const originalWorkflow =
         result.artifact.snapshot.ext?.["importer.comfyWorkflow"];
       const originalPrompt =
@@ -14626,7 +14660,7 @@ export class AppState {
       // once the current document has entered the unsupported combination.
       if (this.wire15ModeChangeBlocksSubmission(tab, scope, compiledDocument))
         return;
-      if (this.updatePending || backend !== destination || this.machines.selection(tab, backend) !== selection || this.machines.project(tab, backend) !== remoteProject) return;
+      if (this.updatePending || backend !== destination || this.machines.signedTarget(tab.id) !== undefined || this.machines.selection(tab, backend) !== selection || this.machines.project(tab, backend) !== remoteProject) return;
       lease.markPosted();
       const submitted = await backend.connection.submit(result.artifact, {
         ...(remoteProject ? { remoteProject } : {}),
@@ -14650,7 +14684,7 @@ export class AppState {
           // Exact-object check after the await: a closed/replaced tab's late
           // assetsMissing response must not install a consent dialog for a
           // dead session (or clobber one the replacement tab installed).
-          if (!this.tabs.get().includes(tab) || this.machines.selection(tab, backend) !== selection || this.machines.project(tab, backend) !== remoteProject) return;
+          if (!this.tabs.get().includes(tab) || this.machines.signedTarget(tab.id) !== undefined || this.machines.selection(tab, backend) !== selection || this.machines.project(tab, backend) !== remoteProject) return;
           this.openAssetConsent(
             tab,
             submitted,
@@ -14790,6 +14824,7 @@ export class AppState {
       // the same document safety gates before every retry stage.
       beforeRetry: () =>
         activeProjectId() === project &&
+        this.machines.signedTarget(tab.id) === undefined &&
         this.machines.selection(tab, backend) === selection &&
         (backend.id === "local" || (destination !== undefined && this.machines.project(tab, backend) === destination)) &&
         tabLive() &&
