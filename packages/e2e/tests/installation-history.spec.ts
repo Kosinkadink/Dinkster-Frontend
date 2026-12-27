@@ -43,7 +43,8 @@ test('installation history expands independently of review and restore', async (
         name: id.split(':').pop(), selected: !selected.length || selected.includes(id) }))
       return route.fulfill({ json: { activeJob: null, plan: {
         id: selected.join(',') || 'all', root, version: '0.0.26', sourceChannel: 'stable', channel: 'stable', stale: false, refusal: null,
-        choices, restartRequired: true, impact: { projects: [{ name: 'Portraits' }, { name: 'Test clips' }] },
+        choices, restartRequired: true, impact: selected.length ? null : { projects: [{ name: 'Portraits' }, { name: 'Test clips' }] },
+        downloadEstimate: { kind: 'unknown', bytes: null }, downloadBytes: 12000000,
         components: [
           { kind: 'engine', choiceId: 'runtime', current: { version: '0.0.25' }, target: { version: '0.0.26' }, changed: true },
           { kind: 'editor', choiceId: 'runtime', current: { version: '0.1.2' }, target: { version: '0.1.3' }, changed: true },
@@ -99,6 +100,8 @@ test('installation history expands independently of review and restore', async (
   await expect(dialog.getByRole('table')).toContainText('Video pack')
   await expect(dialog.getByRole('table')).not.toContainText('0.0.26')
   await expect(dialog.getByRole('table')).not.toContainText('0.1.3')
+  await expect(dialog).toContainText('Could not check which projects use this installation')
+  await expect(dialog).toContainText('Download size unknown')
   await page.screenshot({ path: testInfo.outputPath('review-packs.png') })
   expect(writes).toEqual([])
   await dialog.getByRole('button', { name: 'Download and install' }).click()

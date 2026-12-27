@@ -22,6 +22,7 @@ export interface UpdateReview {
     channel: Channel
     stale: boolean
     downloadBytes: number | null
+    downloadEstimate?: { bytes: number | null }
     downgrade: boolean
     refusal: { message: string } | null
     choices?: { id: string; kind: 'runtime' | 'pack'; name: string; selected: boolean }[]
@@ -67,6 +68,7 @@ export function InstallationUpdate(props: {
   if (props.review) void page.load(async () => props.review!)
   else void read()
   const plan = () => page.value()?.plan
+  const downloadBytes = () => plan()?.downloadEstimate ? plan()!.downloadEstimate!.bytes : plan()?.downloadBytes
   const switching = () => plan()?.channel !== plan()?.sourceChannel
   const picked = () => selection() ?? plan()?.choices?.filter((choice) => choice.selected).map((choice) => choice.id)
   const changed = () => switching() || Boolean(plan() && availableUpdates(plan()!))
@@ -123,10 +125,10 @@ export function InstallationUpdate(props: {
         { label: message('installations.update.after'), cell: (row) => identity(row.target) },
       ]} />
       <Show when={offer().restartRequired}><p class="dinkster-description">{message('installations.update.restart', { name: props.name })}</p></Show>
-      <Show when={changed()}><p class="dinkster-description">{offer().downloadBytes == null ? message('installations.update.unknown')
-        : message('installations.update.bytes', { size: formatByteSize(offer().downloadBytes!) })}</p></Show>
-      <Show when={switching() || offer().impact?.projects}>
-        <Show when={offer().impact?.projects} fallback={<ProductNotice tone="warning">{message('installations.update.noImpact')}</ProductNotice>}>
+      <Show when={changed()}><p class="dinkster-description">{downloadBytes() == null ? message('installations.update.unknown')
+        : message('installations.update.bytes', { size: formatByteSize(downloadBytes()!) })}</p></Show>
+      <Show when={switching() || offer().impact?.projects || (offer().choices && changed())}>
+        <Show when={offer().impact?.projects} fallback={<ProductNotice tone="warning">{message(switching() ? 'installations.update.noImpact' : 'installations.restore.impactUnknown')}</ProductNotice>}>
           {(projects) => <p class="dinkster-description">{message('installations.update.projects', { count: projects().length })}
             {projects().length ? ': ' : ''}{projects().map((project) => project.fallback ? message('installations.update.fallback', { name: project.name }) : project.name).join(', ')}
           </p>}
