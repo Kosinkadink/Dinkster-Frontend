@@ -5,7 +5,7 @@ import Monitor from 'lucide-solid/icons/monitor'
 import Server from 'lucide-solid/icons/server'
 import Network from 'lucide-solid/icons/network'
 import type { AppState, Backend, Tab } from './app-state.js'
-import type { RunKey } from './desktop-bridge.js'
+import type { RunDestinationRow, RunKey } from './desktop-bridge.js'
 import { useAppMessage } from './locale.js'
 import { useSignal } from './solid-adapter.js'
 import { workerFor, type RemoteProject } from './run-machines.js'
@@ -44,7 +44,7 @@ export function RunMachineMenu(props: { app: AppState; tab: Tab; canQueue: boole
   const changes = useSignal(app.machines.changed)
   const authorized = useSignal(app.machines.destinations)
   const signed = () => (changes(), app.machines.signedTarget(props.tab.id))
-  const job = () => (changes(), app.machines.sharedJob(props.tab.id))
+  const job = () => (changes(), app.machines.signedJob(props.tab.id))
   const [detail, setDetail] = createSignal<{ key: RunKey; lines: string[] }>()
   const compiled = useSignal(app.compilePreviews.comparisonCompilesChanged)
   const backend = createMemo(() => (backends(), app.backendForTab(props.tab)))
@@ -59,7 +59,7 @@ export function RunMachineMenu(props: { app: AppState; tab: Tab; canQueue: boole
     // Reauthorize every time the menu opens. Never show an earlier lookup while waiting.
     setDetail(undefined)
     const key = job()
-    if (key) void app.machines.sharedReceipt(props.tab.id, key).then(receipt => {
+    if (key) void app.machines.signedReceipt(props.tab.id, key).then(receipt => {
       if (current !== request || key !== job()) return
       const state = receipt?.state
       const lines = [state === 'completed' || state === 'queued' || state === 'running'
@@ -170,22 +170,12 @@ export function RunMachineMenu(props: { app: AppState; tab: Tab; canQueue: boole
         },
       })
     }
-    for (const row of authorized()) {
-      if (row.saved) continue
-      rows.push({ note: message('machines.outputs', { home: row.homeLabel, installation: row.installationLabel }) })
+    const addDestination = (row: RunDestinationRow) => {
+      const { saved, homeLabel: home, installationLabel: installation } = row
+      if (!saved) rows.push({ note: message('machines.outputs', { home, installation }) })
       rows.push({
-        label: message('machines.project', { name: row.name, id: row.id }),
-        selected: signed() === row,
-        onSelect: () => app.machines.selectSigned(props.tab, row),
-      })
-    }
-    const shared = authorized().filter(row => row.saved)
-    if (shared.length) rows.push('separator', { note: message('machines.shared') })
-    for (const row of shared) {
-      const { name, owner, revision } = row.saved!
-      rows.push({
-        label: name,
-        description: message('machines.sharedOwner', { owner, revision, home: row.homeLabel, installation: row.installationLabel }),
+        label: saved ? saved.name : message('machines.project', { name: row.name, id: row.id }),
+        ...(saved && { description: message('machines.sharedOwner', { owner: saved.owner, revision: saved.revision, home, installation }) }),
         selected: signed() === row,
         onSelect: () => app.machines.selectSigned(props.tab, row),
       })
@@ -195,6 +185,10 @@ export function RunMachineMenu(props: { app: AppState; tab: Tab; canQueue: boole
         for (const note of lines) rows.push({ note })
       }
     }
+    for (const row of authorized()) if (!row.saved) addDestination(row)
+    const shared = authorized().filter(row => row.saved)
+    if (shared.length) rows.push('separator', { note: message('machines.shared') })
+    for (const row of shared) addDestination(row)
     return rows
   })
   return <Show when={plan()} fallback={<Show when={connections().length > 1}>

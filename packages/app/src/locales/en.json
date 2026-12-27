@@ -152,6 +152,7 @@
   "machines.default": "Run destination",
   "machines.signedDestination": "{home} / {installation} / {project}",
   "machines.receipt": "Remote run: {state}",
+  "machines.ownerReceipt": "Remote run: {state}. Open the Run destination menu to check the result.",
   "machines.shared": "Shared workflows",
   "machines.sharedName": "Shared: {name}",
   "machines.sharedOwner": "By {owner} · Revision {revision} · {home} / {installation}",

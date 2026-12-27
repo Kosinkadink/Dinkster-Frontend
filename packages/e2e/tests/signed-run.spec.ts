@@ -32,7 +32,8 @@ test('Run keeps the exact signed-in project, recovers a lost reply and never fal
         async submit(input: unknown) { calls.push(input); throw Error('Lost acknowledgement') },
         async lookup(input: { clientId: string; jobId: string }) {
           calls.push(input)
-          return { clientId: input.clientId, jobId: input.jobId, state: 'completed' }
+          return { clientId: input.clientId, jobId: input.jobId, state: 'completed',
+            outputs: { model: { file: 'mounts/renders/sunset_00001.png' } } }
         },
       },
     } })
@@ -64,11 +65,17 @@ test('Run keeps the exact signed-in project, recovers a lost reply and never fal
     clientId: uuid, jobId: uuid, targets: ['model'],
     graph: { nodes: { model: { nodeType: 'OfflineModel', inputs: {} } } } })
   expect(lookup).toEqual({ handle: submit.handle, id: submit.id, uid: submit.uid, clientId: submit.clientId, jobId: submit.jobId })
+  expect(await calls()).toHaveLength(2)
+  await picker.click()
+  await expect(menu).toContainText('model.file: mounts/renders/sunset_00001.png')
+  expect(await calls()).toEqual([submit, lookup, lookup])
   await page.evaluate(() => Reflect.get(window, 'revoke')())
+  await expect(menu).not.toContainText('sunset_00001.png')
   await expect(picker).toContainText('unavailable')
+  await page.keyboard.press('Escape')
   await page.getByTestId('queue-button').click()
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.problems.get().map(p => p.code))).toContain('submit.destinationRequired')
-  expect(await calls()).toHaveLength(2)
+  expect(await calls()).toHaveLength(3)
   expect(posts).toEqual([])
   await picker.click()
   await expect(menu).not.toContainText('Office')
