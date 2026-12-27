@@ -3924,6 +3924,8 @@
   "installations.restore.restart": "Restores all recorded software together and restarts {name} only. Desktop and the installation manager stay unchanged.",
   "installations.restore.local": "All required software is available locally.",
   "installations.restore.missing": "Unavailable for an exact restore: {name}",
+  "installations.restore.liveSource": "This version used a live folder. Its contents can change, so Dinkster cannot restore it exactly.",
+  "installations.restore.packSource": "The archive for {name} was not kept. Dinkster cannot verify an exact restore without downloading it.",
   "installations.restore.substitution": "An exact restore is unavailable. Review the proposed replacements before restoring.",
   "installations.restore.impactUnknown": "Could not check which projects use this installation.",
   "installations.restore.currentUnknown": "Cannot restore until the current software can be verified.",

@@ -11,6 +11,7 @@ test('installation history expands independently of review and restore', async (
     } },
   }))
   const writes: string[] = []
+  let unavailable = false
   let offers = ['runtime']
   await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' })
   await page.route('**/supervisor/**', route => {
@@ -24,6 +25,10 @@ test('installation history expands independently of review and restore', async (
     if (path.endsWith('/history')) return route.fulfill({ json: { current: 3, history } })
     if (path.endsWith('/restore')) {
       const id = Number(new URL(route.request().url()).searchParams.get('entry'))
+      if (unavailable) return route.fulfill({ json: { plan: { exact: false, alternatives: [],
+        availability: { availableLocally: false, downloadRequired: [], unavailableExact: [
+          { kind: 'pack-source', pack: 'Video pack', artifact: 'video.zip', error: 'private diagnostic' },
+        ] } } } })
       const availability = { availableLocally: id === 2, unavailableExact: [],
         downloadRequired: id === 2 ? [] : [{ artifact: 'video-1.0.0.zip', size: 12000000 }] }
       return route.fulfill({ json: { plan: { exact: true, restartRequired: true, availability,
@@ -118,6 +123,13 @@ test('installation history expands independently of review and restore', async (
   await expect(dialog).toContainText('used by 2 projects')
   await expect(dialog).toContainText('Portraits')
   await page.screenshot({ path: testInfo.outputPath('restore-download.png') })
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  unavailable = true
+  await restores.last().click()
+  await expect(dialog).toContainText('The archive for Video pack was not kept')
+  await expect(dialog).not.toContainText('private diagnostic')
+  await expect(dialog.getByRole('button', { name: /restore/i })).toHaveCount(0)
+  await page.screenshot({ path: testInfo.outputPath('restore-unavailable.png') })
   await dialog.getByRole('button', { name: 'Cancel' }).click()
   await review.click()
   await expect(dialog).toContainText('0.0.26')

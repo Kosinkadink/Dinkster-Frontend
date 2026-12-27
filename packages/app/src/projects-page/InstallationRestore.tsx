@@ -254,7 +254,7 @@ export type RecordedSoftware = readonly {
 interface Availability {
   availableLocally: boolean
   downloadRequired: readonly { artifact: string; size?: number | null }[]
-  unavailableExact: readonly { artifact: string; error?: string }[]
+  unavailableExact: readonly { kind: string; artifact: string; pack?: string }[]
 }
 
 interface RestorePlan {
@@ -448,16 +448,20 @@ export function InstallationRestore(props: {
   const button = () => <ProductButton icon={ArchiveRestore} fill="solid" disabled={disabled()} onClick={() => { void restore() }}>{message(downloads().length ? 'installations.restore.download' : 'installations.restore.apply')}</ProductButton>
   return <ProductDialog title={message('installations.restore.dialogTitle', { time: time() })} pending={props.jobs.changing()} onDismiss={props.onDismiss} size="wide"
     action={!view() || restorable() ? button() : undefined}>
-    <p class="dinkster-description">{projects() === null
-      ? message('installations.restore.explanation', { name: props.name })
-      : message('installations.restore.explanationUsed', { name: props.name, count: projects()! })}</p>
-    <Show when={plan()?.nextUpdateChannel ?? channel()}>{(saved) => <p class="dinkster-description">{message('installations.restore.channel', { channel: message(`setup.channel.${saved()}`) })}</p>}</Show>
-    <Show when={plan()?.restartRequired}><p class="dinkster-description">{message('installations.restore.restart', { name: props.name })}</p></Show>
+    <Show when={restorable()}>
+      <p class="dinkster-description">{projects() === null
+        ? message('installations.restore.explanation', { name: props.name })
+        : message('installations.restore.explanationUsed', { name: props.name, count: projects()! })}</p>
+      <Show when={plan()?.nextUpdateChannel ?? channel()}>{(saved) => <p class="dinkster-description">{message('installations.restore.channel', { channel: message(`setup.channel.${saved()}`) })}</p>}</Show>
+      <Show when={plan()?.restartRequired}><p class="dinkster-description">{message('installations.restore.restart', { name: props.name })}</p></Show>
+    </Show>
     <Show when={plan()?.affectedProjects === null}><ProductNotice tone="warning">{message('installations.restore.impactUnknown')}</ProductNotice></Show>
     <Show when={plan()?.affectedProjects?.length}><p class="dinkster-description">{plan()?.affectedProjects?.map((project) => project.name).join(', ')}</p></Show>
     <Show when={plan()?.currentSoftware === null}><ProductNotice tone="warning">{message('installations.restore.currentUnknown')}</ProductNotice></Show>
     <For each={plan()?.availability?.unavailableExact}>{(item) => <ProductNotice tone="warning">
-      {message('installations.restore.missing', { name: item.artifact })}
+      {item.kind === 'live source' ? message('installations.restore.liveSource')
+        : item.kind === 'pack-source' ? message('installations.restore.packSource', { name: item.pack ?? item.artifact })
+          : message('installations.restore.missing', { name: item.artifact })}
     </ProductNotice>}</For>
     <Show when={restorable() && !plan()?.exact}><ProductNotice tone="warning">{message('installations.restore.substitution')}</ProductNotice></Show>
     <Show when={restorable() && availability()?.availableLocally}><p class="dinkster-description">{message('installations.restore.local')}</p></Show>

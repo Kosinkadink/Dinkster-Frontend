@@ -3924,6 +3924,8 @@
   "installations.restore.restart": "将一起恢复所有已记录的软件，仅重启 {name}。桌面应用和安装管理器保持不变。",
   "installations.restore.local": "所需软件均已在本地。",
   "installations.restore.missing": "无法完全恢复，缺少：{name}",
+  "installations.restore.liveSource": "此版本使用了实时文件夹。其内容可能发生变化，因此 Dinkster 无法完全恢复此版本。",
+  "installations.restore.packSource": "未保留 {name} 的归档文件。Dinkster 需要下载该文件才能验证是否可以完全恢复。",
   "installations.restore.substitution": "无法完全恢复。请在恢复前查看建议的替代版本。",
   "installations.restore.impactUnknown": "无法检查哪些项目使用此安装。",
   "installations.restore.currentUnknown": "验证当前软件后才能恢复。",
