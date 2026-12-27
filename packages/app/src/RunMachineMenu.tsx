@@ -5,6 +5,7 @@ import Monitor from 'lucide-solid/icons/monitor'
 import Server from 'lucide-solid/icons/server'
 import Network from 'lucide-solid/icons/network'
 import type { AppState, Backend, Tab } from './app-state.js'
+import type { RunKey } from './desktop-bridge.js'
 import { useAppMessage } from './locale.js'
 import { useSignal } from './solid-adapter.js'
 import { workerFor, type RemoteProject } from './run-machines.js'
@@ -43,6 +44,8 @@ export function RunMachineMenu(props: { app: AppState; tab: Tab; canQueue: boole
   const changes = useSignal(app.machines.changed)
   const authorized = useSignal(app.machines.destinations)
   const signed = () => (changes(), app.machines.signedTarget(props.tab.id))
+  const job = () => (changes(), app.machines.sharedJob(props.tab.id))
+  const [detail, setDetail] = createSignal<{ key: RunKey; lines: string[] }>()
   const compiled = useSignal(app.compilePreviews.comparisonCompilesChanged)
   const backend = createMemo(() => (backends(), app.backendForTab(props.tab)))
   const connections = useSignal(app.backends)
@@ -53,6 +56,24 @@ export function RunMachineMenu(props: { app: AppState; tab: Tab; canQueue: boole
   const discover = () => {
     refresh()
     const current = ++request
+    // Reauthorize every time the menu opens. Never show an earlier lookup while waiting.
+    setDetail(undefined)
+    const key = job()
+    if (key) void app.machines.sharedReceipt(props.tab.id, key).then(receipt => {
+      if (current !== request || key !== job()) return
+      const state = receipt?.state
+      const lines = [state === 'completed' || state === 'queued' || state === 'running'
+        ? message('machines.receipt', { state: message(`execution.status.${state}`) })
+        : message('machines.resultUnavailable')]
+      if (state === 'completed' && receipt?.outputs) {
+        for (const [target, ports] of Object.entries(receipt.outputs)) {
+          for (const [port, value] of Object.entries(ports)) {
+            lines.push(message('machines.output', { target, port, value: String(value) }))
+          }
+        }
+      }
+      setDetail({ key, lines })
+    })
     setProjects(new Map())
     for (const home of homes()) {
       if (home.supervisor.get()?.state !== 'ready') continue
@@ -95,6 +116,7 @@ export function RunMachineMenu(props: { app: AppState; tab: Tab; canQueue: boole
     backends(); changes()
     const row = signed()
     if (row === null) return message('machines.unavailable', { worker: message('machines.default') })
+    if (row?.saved) return message('machines.sharedName', { name: row.saved.name })
     if (row) return message('machines.signedDestination', { home: row.homeLabel, installation: row.installationLabel, project: row.name })
     const missing = app.machines.unavailable.get(props.tab.id) ?? destinations().find(worker => worker !== 'local' && !ready(worker))
     if (missing) return message('machines.unavailable', { worker: missing })
@@ -149,12 +171,29 @@ export function RunMachineMenu(props: { app: AppState; tab: Tab; canQueue: boole
       })
     }
     for (const row of authorized()) {
+      if (row.saved) continue
       rows.push({ note: message('machines.outputs', { home: row.homeLabel, installation: row.installationLabel }) })
       rows.push({
         label: message('machines.project', { name: row.name, id: row.id }),
         selected: signed() === row,
         onSelect: () => app.machines.selectSigned(props.tab, row),
       })
+    }
+    const shared = authorized().filter(row => row.saved)
+    if (shared.length) rows.push('separator', { note: message('machines.shared') })
+    for (const row of shared) {
+      const { name, owner, revision } = row.saved!
+      rows.push({
+        label: name,
+        description: message('machines.sharedOwner', { owner, revision, home: row.homeLabel, installation: row.installationLabel }),
+        selected: signed() === row,
+        onSelect: () => app.machines.selectSigned(props.tab, row),
+      })
+      if (signed() === row && job()) {
+        const result = detail()
+        const lines = result && result.key === job() ? result.lines : [message('machines.checkingResult')]
+        for (const note of lines) rows.push({ note })
+      }
     }
     return rows
   })

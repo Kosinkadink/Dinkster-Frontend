@@ -75,3 +75,66 @@ test('Run keeps the exact signed-in project, recovers a lost reply and never fal
   await menu.getByText('This computer', { exact: true }).click()
   await expect(picker).toBeHidden()
 })
+
+test('shared Run sends only the saved choice and rechecks the latest result when reopened', async ({ page }) => {
+  const local: string[] = []
+  page.on('request', request => {
+    if (request.method() === 'POST' && /\/api\/(jobs|project-runs|assets)$/.test(request.url())) local.push(request.url())
+  })
+  await page.routeWebSocket('**/api/events?*', () => {})
+  await page.route('**/supervisor/status', route => route.fulfill({ status: 404 }))
+  await page.route('/api/nodes*', route => route.fulfill({ json: {
+    schemaVersion: 1, epoch: 1, dinkster: { version: 'test', schemaWire: 2 }, packs: {}, nodes: {},
+  } }))
+  await page.addInitScript(() => {
+    const calls: unknown[] = []
+    let revoked = false
+    Object.assign(window, { calls, dinksterDesktop: { remoteRuns: {
+      listDestinations: async () => ({ items: revoked ? [] : [{
+        handle: 'guest', id: 'film', uid: 'chosen', name: 'Film project', homeLabel: 'Studio', installationLabel: 'CPU',
+        saved: { name: 'Guest render', owner: '@alice', record: 'a'.repeat(32), revision: 3 },
+      }] }),
+      onChanged(listener: () => void) {
+        Object.assign(window, { revoke() { revoked = true; listener() } })
+        return () => {}
+      },
+      async submit(key: object) { calls.push(key); return { ...key, state: 'queued' } },
+      async lookup(key: object) {
+        calls.push(key)
+        return { ...key, state: 'completed', outputs: { a: { out: '<b>Guest result 417</b>', count: 0, ok: false } } }
+      },
+    } } })
+  })
+  await page.goto('/')
+  await waitForWorkspaceReady(page)
+  const picker = page.getByTestId('run-machine')
+  const menu = page.getByTestId('run-machines')
+  const run = page.getByTestId('queue-button')
+  const calls = () => page.evaluate(() => Reflect.get(window, 'calls'))
+  await picker.click()
+  await expect(menu).toContainText('Shared workflows')
+  await expect(menu).toContainText('@alice')
+  await expect(menu).not.toContainText('Film project')
+  await menu.getByText('Guest render', { exact: true }).click()
+  await expect(picker).toHaveText('Shared: Guest render')
+  await expect(run).toHaveAccessibleName('Run Guest render')
+  await run.click()
+  await expect.poll(calls).toHaveLength(1)
+  const [key] = await calls()
+  expect(key).toEqual({ handle: 'guest', id: 'film', uid: 'chosen', clientId: expect.any(String), jobId: expect.any(String) })
+  await picker.click()
+  await expect(menu).toContainText('a.out: <b>Guest result 417</b>')
+  await expect(menu).toContainText('a.count: 0')
+  await expect(menu).toContainText('a.ok: false')
+  await page.keyboard.press('Escape')
+  await picker.click()
+  await expect.poll(calls).toEqual([key, key, key])
+  await page.evaluate(() => Reflect.get(window, 'revoke')())
+  await expect(menu).not.toContainText('Guest result')
+  await expect(picker).toContainText('unavailable')
+  await page.keyboard.press('Escape')
+  await run.click()
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.problems.get().map(p => p.code))).toContain('submit.destinationRequired')
+  expect(await calls()).toHaveLength(3)
+  expect(local).toEqual([])
+})

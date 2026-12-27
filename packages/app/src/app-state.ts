@@ -3,7 +3,7 @@ import { blueprintReplacements, planBlueprintReplacements } from "./blueprint-re
 import { BlueprintIcon } from "@dinkster/ui"
 import { classifyLibraryChange, PresenceChannel, RequestFailure, routeLabel } from "@dinkster/client"
 import { assetView } from "./asset-content.js"
-import { desktopSaveBridge } from "./desktop-bridge.js"
+import { desktopSaveBridge, type RunDestinationRow } from "./desktop-bridge.js"
 import { pathsOverlap } from "./adjustment-replay.js"
 import { answerListCountValueEdits } from "./list-count-offers.js"
 import { shapePairEdit } from "./shape-pair-edit.js"
@@ -14404,6 +14404,16 @@ export class AppState {
       : undefined;
   }
 
+  private async queueSigned(tab: Tab, row: RunDestinationRow, body?: Parameters<RunMachines["submitSigned"]>[2]) {
+    const state = await this.machines.submitSigned(tab, row, body);
+    if (!state || this.disposed || !this.tabs.get().includes(tab) || this.machines.signedTarget(tab.id) !== row) return;
+    if (state === "queued" || state === "running" || state === "completed") {
+      this.showTransientStatus(t(row.saved ? "machines.sharedReceipt" : "machines.receipt", { state: t(`execution.status.${state}`) }));
+    } else {
+      this.refuseQueue(tab, [appDiagnostic("error", "validation", "submit.remoteRun", state === "unknown" ? "machines.unconfirmed" : "request.runSubmitFailed")]);
+    }
+  }
+
   async queue(
     tab: Tab,
     scope: ExecutionScope = { kind: "full" },
@@ -14414,6 +14424,15 @@ export class AppState {
     this.queueRefusal.set(undefined);
     const destination = this.backendForTab(tab);
     const signed = this.machines.signedTarget(tab.id);
+    // A shared revision runs as saved. Never settle, capture or compile the editor's graph for it.
+    if (signed?.saved) {
+      if (!this.tabs.get().includes(tab)) return;
+      if (scope.kind !== "full" || allHere || requiredRootNodes.length) {
+        this.refuseQueue(tab, [appDiagnostic("error", "validation", "submit.destinationRequired", "machines.sharedFullOnly")]);
+        return;
+      }
+      return this.queueSigned(tab, signed);
+    }
     const selection = this.machines.selection(tab, destination);
     const managedTarget = destination.id === "local" ? this.projectRunTarget : undefined;
     const remoteProject = this.machines.project(tab, destination);
@@ -14607,13 +14626,7 @@ export class AppState {
           return;
         }
         lease.markPosted();
-        const state = await this.machines.submitSigned(tab, signed, submission.body);
-        if (this.disposed || !this.tabs.get().includes(tab) || this.machines.signedTarget(tab.id) !== signed) return;
-        if (state === "queued" || state === "running" || state === "completed") {
-          this.showTransientStatus(t("machines.receipt", { state: t(`execution.status.${state}`) }));
-        } else {
-          this.refuseQueue(tab, [appDiagnostic("error", "validation", "submit.remoteRun", state === "unknown" ? "machines.unconfirmed" : "request.runSubmitFailed")]);
-        }
+        await this.queueSigned(tab, signed, submission.body);
         return;
       }
       const originalWorkflow =

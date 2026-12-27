@@ -1,11 +1,11 @@
 import {
   asNodeId, createSignal, occurrenceKey, parseOccurrenceKey, subgraphDefIdOf,
-  type GraphDef, type NodeData, type Occurrence, type WorkflowDocument,
+  type GraphDef, type Json, type NodeData, type Occurrence, type WorkflowDocument,
 } from '@dinkster/core'
 import { uuidv4 } from '@dinkster/client'
 import type { TabLifecycle } from './app-state-piece.js'
 import type { Backend, Tab } from './app-state.js'
-import type { RemoteRuns, RunDestinationRow } from './desktop-bridge.js'
+import type { RemoteRuns, RunDestinationRow, RunKey } from './desktop-bridge.js'
 
 export type RemoteProject = NonNullable<NonNullable<Parameters<Backend['connection']['submit']>[1]>['remoteProject']> & {
   readonly name: string
@@ -78,6 +78,7 @@ export class RunMachines implements TabLifecycle {
   readonly destinations = createSignal<readonly RunDestinationRow[]>([])
   // A revoked choice must not silently become a local run.
   private readonly signed = new Map<string, RunDestinationRow | null>()
+  private readonly sharedJobs = new Map<string, RunKey>()
   private session?: { bridge: RemoteRuns; clientId: string }
 
   connect(bridge: RemoteRuns): () => void {
@@ -85,19 +86,26 @@ export class RunMachines implements TabLifecycle {
       // The editor's direct client ID can contain a private backend URL.
       const session = { bridge, clientId: uuidv4() }
       this.session = session
+      this.sharedJobs.clear()
       for (const id of this.signed.keys()) this.signed.set(id, null)
       this.destinations.set([])
       this.changed.update(value => value + 1)
       void bridge.listDestinations().then(({ items }) => {
         if (session !== this.session) return
-        this.destinations.set(items.filter(row => [row.handle, row.id, row.uid, row.name, row.homeLabel, row.installationLabel]
-          .every(value => typeof value === 'string' && value.trim() !== '')).map(row => ({ ...row })))
+        this.destinations.set(items.filter(row => {
+          const { saved } = row
+          if (saved !== undefined && (!saved || !saved.owner?.trim() || !saved.name?.trim() || !saved.record ||
+            !Number.isSafeInteger(saved.revision) || saved.revision < 1)) return false
+          return [row.handle, row.id, row.uid, row.name, row.homeLabel, row.installationLabel]
+            .every(value => typeof value === 'string' && value.trim() !== '')
+        }).map(row => ({ ...row })))
       }).catch(() => {})
     }
     const unsubscribe = bridge.onChanged(refresh)
     refresh()
     return () => {
       this.signed.clear()
+      this.sharedJobs.clear()
       this.destinations.set([])
       delete this.session
       unsubscribe()
@@ -108,6 +116,7 @@ export class RunMachines implements TabLifecycle {
 
   selectSigned(tab: Tab, row: RunDestinationRow): void {
     if (!this.destinations.get().includes(row)) return
+    if (this.signed.get(tab.id) !== row) this.sharedJobs.delete(tab.id)
     this.unavailable.delete(tab.id)
     this.signed.set(tab.id, row)
     this.changed.update(value => value + 1)
@@ -115,20 +124,34 @@ export class RunMachines implements TabLifecycle {
 
   direct(id: string): void {
     this.unavailable.delete(id)
+    this.sharedJobs.delete(id)
     if (this.signed.delete(id)) this.changed.update(value => value + 1)
   }
 
-  async submitSigned(tab: Tab, row: RunDestinationRow, body: Pick<Parameters<RemoteRuns['submit']>[0], 'jobId' | 'graph' | 'targets'>) {
+  sharedJob(id: string) { return this.sharedJobs.get(id) }
+
+  async sharedReceipt(id: string, key: RunKey) {
+    if (this.sharedJobs.get(id) !== key) return
+    const receipt = await this.session?.bridge.lookup(key).catch(() => undefined)
+    if (this.sharedJobs.get(id) === key && receipt?.clientId === key.clientId && receipt.jobId === key.jobId) return receipt
+  }
+
+  async submitSigned(tab: Tab, row: RunDestinationRow, body?: { jobId: string; graph: Json; targets: readonly string[] }) {
     const session = this.session
-    const current = () => this.signed.get(tab.id) === row && this.session === session
-    if (!session || !current()) return
+    if (!session || this.signed.get(tab.id) !== row || (row.saved ? body !== undefined : !body)) return
     const { bridge, clientId } = session
     const { handle, id, uid } = row
-    const { jobId, graph, targets } = body
+    const jobId = body?.jobId ?? uuidv4()
     const key = { handle, id, uid, clientId, jobId }
+    if (row.saved) {
+      this.sharedJobs.set(tab.id, key)
+      this.changed.update(value => value + 1)
+    }
+    const current = () => this.signed.get(tab.id) === row && this.session === session &&
+      (!row.saved || this.sharedJobs.get(tab.id) === key)
     const state = (receipt: Awaited<ReturnType<RemoteRuns['lookup']>> | undefined) =>
       receipt?.clientId === clientId && receipt.jobId === jobId ? receipt.state : undefined
-    const admitted = state(await bridge.submit({ ...key, graph, targets }).catch(() => undefined))
+    const admitted = state(await bridge.submit(body ? { ...key, graph: body.graph, targets: body.targets } : key).catch(() => undefined))
     if (!current()) return
     if (admitted && admitted !== 'unknown') return admitted
     const recovered = state(await bridge.lookup(key).catch(() => undefined))

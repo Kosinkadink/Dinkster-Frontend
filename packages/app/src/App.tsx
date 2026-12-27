@@ -4358,6 +4358,7 @@ export function App(props: {
                                 title: tab().title,
                                 lineage: tab().store.doc.lineage,
                               }}
+                              runTitle={(machineChanges(), app.machines.signedTarget(tab().id)?.saved?.name)}
                               executions={paneWorkflowExecutions()}
                               missingAssets={paneMissingAssets()}
                               canQueue={

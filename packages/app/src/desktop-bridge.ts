@@ -117,18 +117,19 @@ export interface RunDestinationRow {
   readonly id: string
   readonly uid: string
   readonly name: string
+  readonly saved?: { readonly name: string; readonly owner: string; readonly record: string; readonly revision: number }
 }
 
-type RunKey = Pick<RunDestinationRow, 'handle' | 'id' | 'uid'> & { readonly clientId: string; readonly jobId: string }
+export type RunKey = Pick<RunDestinationRow, 'handle' | 'id' | 'uid'> & { readonly clientId: string; readonly jobId: string }
 type RunReceipt = Pick<RunKey, 'clientId' | 'jobId'> & {
   readonly state: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled' | 'refused' | 'unknown'
 }
 
-/** Execution-only capability. Native rechecks ownership, installation and non-paid admission. */
+/** Native binds the handle to either owner execution or a single shared revision. */
 export interface RemoteRuns {
   listDestinations(): Promise<{ readonly items: readonly RunDestinationRow[] }>
-  submit(input: RunKey & { readonly graph: Json; readonly targets: readonly string[] }): Promise<RunReceipt>
-  lookup(input: RunKey): Promise<RunReceipt>
+  submit(input: RunKey & ({ readonly graph: Json; readonly targets: readonly string[] } | { graph?: never; targets?: never })): Promise<RunReceipt>
+  lookup(input: RunKey): Promise<RunReceipt & { outputs?: Record<string, Record<string, string | number | boolean | null>> }>
   onChanged(listener: () => void): () => void
 }
 
