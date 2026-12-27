@@ -133,8 +133,20 @@ export interface RemoteRuns {
   onChanged(listener: () => void): () => void
 }
 
+export interface WorkflowOverview {
+  nodes: { label: string; x: number; y: number }[]
+  links: { from: number; to: number }[]
+}
+
 export interface DinksterDesktopBridge {
   readonly remoteRuns?: RemoteRuns
+  readonly remoteProjects?: {
+    listHomes(): Promise<{ homes: { handle: string; label: string; installationLabel?: string; inspectionProject?: string; state: 'ready' | 'offline' | 'revoked' }[] }>
+    inspectWorkflow(input: { handle: string }): Promise<WorkflowOverview>
+    checkInspection(input: { handle: string }): Promise<boolean>
+    onInspectionInterrupted(listener: () => void): () => void
+    onHomesChanged(listener: () => void): () => void
+  }
   wslStatus?(): Promise<WslStatus>
   prepareWsl?(): Promise<WslJob>
   wslProjectRoot?(id: string): Promise<string>
