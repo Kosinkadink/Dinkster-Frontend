@@ -33,7 +33,7 @@ it('keeps checks metadata-only and requires manager review before download and r
   const native = desktop(current)
   let revision = () => 0
   dispose = render(() => <UpdatesView installations={value => { revision = value; return null }} />, document.body)
-  await vi.waitFor(() => expect(button('Review')).toBeDefined())
+  // Check can be clicked before the initial Desktop inventory resolves.
   expect(button('Download and restart')).toBeUndefined()
   button('Check for updates').click()
   await vi.waitFor(() => expect(button('Review').disabled).toBe(false))

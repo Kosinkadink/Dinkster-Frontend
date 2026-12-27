@@ -31,20 +31,22 @@ export function UpdatesView(props: {
   const [toast, setToast] = createSignal<{ message: string }>()
   const [revision, setRevision] = createSignal(0)
   const [names, setNames] = createSignal<readonly string[]>([])
+  let initialInfo: Promise<void> | undefined
   if (bridge?.onInfo) {
     onCleanup(bridge.onInfo(setInfo))
-    void bridge.info().then(
+    initialInfo = bridge.info().then(
       (value) => {
         if (!info() && (value as DesktopInfo)?.update)
           setInfo(value as DesktopInfo)
       },
-      () =>
+      () => {
         setFailure({
           key: 'desktopUpdate.failed',
           retry: () => {
             void check()
           },
-        }),
+        })
+      },
     )
   }
   const act = async (
@@ -73,6 +75,13 @@ export function UpdatesView(props: {
   const check = () =>
     act(async () => {
       setRevision((value) => value + 1)
+      if (!info() && bridge) {
+        await initialInfo
+        if (!info()) {
+          const latest = (await bridge.info()) as DesktopInfo
+          if (!info() && latest?.update) setInfo(latest)
+        }
+      }
       const tools = info()?.tools
       const checkManager =
         tools?.ownership === 'owned' && !tools.restartBlockedReason
