@@ -17,7 +17,8 @@ test('installation history expands independently of review and restore', async (
     const path = new URL(route.request().url()).pathname
     if (route.request().method() !== 'GET') writes.push(path)
     if (path === '/supervisor/status') return route.fulfill({ json: { protocol: 1, role: 'home', state: 'stopped', installations: 1 } })
-    if (path === '/supervisor/installations') return route.fulfill({ json: { installations: [{ root, name: 'Main' }] } })
+    if (path === '/supervisor/installations') return route.fulfill({ json: { installations: [{ root, name: 'Main', installationId: 'main' },
+      { root: '/installs/retained', name: 'Retained release', installationId: 'main' }] } })
     if (path.endsWith('/facts')) return route.fulfill({ json: { root, environmentId: root, host: { kind: 'local' }, current: 3,
       build: { version: '0.0.25', source: 'published', channel: 'stable', variant: 'linux-cpu', label: 'CPU only' }, engines: [] } })
     if (path.endsWith('/history')) return route.fulfill({ json: { current: 3, history } })
@@ -63,6 +64,7 @@ test('installation history expands independently of review and restore', async (
   await page.getByTestId('projects-page').getByTestId('updates-navigation').click()
   const review = page.getByRole('button', { name: '3 updates available' })
   await expect(page.getByRole('button', { name: '1 update available' })).toBeVisible()
+  await expect(page.getByText('Retained release', { exact: true })).toHaveCount(0)
   await page.getByRole('button', { name: 'History', exact: true }).click()
   await expect(page.getByRole('list', { name: 'History' })).toBeVisible()
   offers = ['runtime', 'pack:Video', 'pack:Image']

@@ -440,6 +440,16 @@ export function InstallationsView(props: {
       ? <ProductRetryButton pending={jobs.page.pending()} onClick={() => jobs.refresh()} /> : undefined} />}</Show>
 
   const [history, setHistory] = createSignal<string>()
+  // Installation IDs belong to one manager's inventory, not to individual engines.
+  const installations = createMemo(() => {
+    const inventory = page.value()
+    const rows = new Map<string, PageInstallation>()
+    for (const row of inventory?.all ?? []) {
+      const id = inventory?.installationIds?.get(row.root) ?? row.root
+      if (!rows.has(id) || row.root === inventory?.open?.root) rows.set(id, row)
+    }
+    return [...rows.entries()]
+  })
   const JobErrors = () => <>
     <Show when={!restoring() && !moving() && !developing() && !removing() && jobs.error()}>{(error) => <ProductErrorBanner onDismiss={jobs.dismissError}>{error()}</ProductErrorBanner>}</Show>
     <Show when={maintenanceJob()?.id !== dismissedJob() && maintenanceJob()?.error}>{(error) =>
@@ -458,10 +468,10 @@ export function InstallationsView(props: {
           <Show when={page.value()?.all.length} fallback={<ProductPanelMessage tone="empty" message={message('installations.empty')} />}>
             <ProductPanel fill="quiet">
               <ProductList label={message('projects.place.installations')} variant="plain">
-                <For each={page.value()?.all}>{(row) => <InstallationSoftware root={row.root}
+                <For each={installations()}>{([id, row]) => <InstallationSoftware root={row.root}
                   revision={(revisions().get(row.root) ?? 0) + readRevision()() + (props.updatesRevision ?? 0)}
-                  disabled={!actionsAvailable()} overview={{ name: row.name, history: history() === row.root,
-                    toggle: () => setHistory(history() === row.root ? undefined : row.root),
+                  disabled={!actionsAvailable()} overview={{ name: row.name, history: history() === id,
+                    toggle: () => setHistory(history() === id ? undefined : id),
                     status: setupJobActive(jobFor(row.root)) ? rowDetail(row) : undefined }}
                   onUpdate={(review) => setUpdating({ root: row.root, name: row.name, review })}
                   onRestore={(entry, time) => setRestoring({ root: row.root, name: row.name, entry, time })} />}</For>
