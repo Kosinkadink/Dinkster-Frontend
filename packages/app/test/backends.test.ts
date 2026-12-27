@@ -18,6 +18,7 @@ import { historicalSchemas } from './historical-schemas.js'
 import { createWorkflowApp } from './fixtures/workflow-app.js'
 import { problemDisplay } from '../src/problem-display.js'
 import { machineOccurrence } from '../src/run-machines.js'
+import { executionRows } from '../src/execution-settings.js'
 import { DinksterConnection } from '@dinkster/client'
 import { savedWorkflow } from '../src/saved-workflow.js'
 
@@ -888,6 +889,55 @@ describe('addBackend / removeBackend', () => {
   })
 
 
+
+  it('reviews each instance independently and restores authored settings without changing the document', async () => {
+    const backend = app.backends.get()[0]!
+    const schemas = new Map(historicalSchemas)
+    for (const [type, editorRole] of [['Place', 'execution.placement'], ['Attention', 'execution.approximation']] as const)
+      schemas.set(type, { ...schemas.get('ImageInvert')!, type, editorRole })
+    registryFor(backend)
+    backend.registry.set({ ...backend.registry.get()!, schemas, resolve: type => schemas.get(type) })
+    const doc = JSON.parse(readFileSync(join(root, 'fixtures/workflows/exec-subgraph.json'), 'utf8'))
+    const { g0, g1 } = doc.graphs
+    g0.nodes.n2 = { ...g0.nodes.n0, id: 'n2' }
+    g0.nodes.n3 = { ...g0.nodes.n1, id: 'n3' }
+    g0.links.l4 = { id: 'l4', from: { node: 'n2', port: 'image' }, to: { node: 'n3', port: 'images' } }
+    g0.nextOrdinal = 5
+    let previous = 'n0'
+    for (const [id, type] of [['n1', 'Place'], ['n2', 'Attention'], ['n3', 'ImageInvert']] as const) {
+      g1.nodes[id] = { id, type, values: {} }
+      const link = `l${id}`
+      g1.links[link] = { id: link, from: { node: previous, port: 'out0' }, to: { node: id, port: 'image' } }
+      previous = id
+    }
+    g1.nextOrdinal = 4
+    g1.boundary.body[1].binds.node = previous
+    expect(await app.openDocument(doc, 'Nested', backend)).toEqual([])
+    const tab = app.activeTab()!
+    const original = structuredClone(tab.store.doc)
+    const submit = vi.spyOn(backend.connection, 'submit').mockResolvedValue({ ok: false, diagnostics: [] })
+    const run = async () => {
+      submit.mockClear()
+      await app.queue(tab)
+      expect(submit).toHaveBeenCalledTimes(1)
+      return submit.mock.calls[0]![0].prompt
+    }
+    const workflow = await run()
+    expect(workflow['n0.n2']!.inputs['image']).toEqual(['n0.n1', 0])
+    const rows = executionRows({ document: tab.store.doc, schemas })
+    app.executionSettings.set(tab, backend, [rows.find(row => row.path === 'n0.n1')!.key])
+    const reviewed = await run()
+    expect(reviewed['n0.n2']!.inputs['image']).toEqual(['n0.n0', 0])
+    expect(reviewed['n2.n2']!.inputs['image']).toEqual(['n2.n1', 0])
+    app.executionSettings.set(tab, backend, 'local')
+    expect(app.executionSettings.get(basic, backend)).toBeUndefined()
+    const local = await run()
+    expect(local['n0.n3']!.inputs['image']).toEqual(['n0.n0', 0])
+    expect(local['n2.n3']!.inputs['image']).toEqual(['n2.n0', 0])
+    app.executionSettings.set(tab, backend, undefined)
+    expect(await run()).toEqual(workflow)
+    expect(tab.store.doc).toEqual(original)
+  })
 
   it('queues only authorized machine choices and keeps one-shot runs and exports independent', async () => {
     const backend = app.backends.get()[0]!

@@ -76,6 +76,7 @@ import { setSupervisorSocketOpen, subscribeSupervisorStatus } from "./shell-rout
 import { applySupervisorProbe } from "./supervisor-poll.js"
 import { loadWorkerCatalogOnDemand, syncWorkerCatalogReadiness } from "./worker-catalog-controller.js"
 import { portableWorkflow, RunMachines, workerFor, type MachinePlan } from "./run-machines.js"
+import { ExecutionSettings } from "./execution-settings.js"
 import { CommandRegistry, KeybindingRegistry, SettingsRegistry, SETTINGS_STORAGE_KEY, type AppCommand } from "./settings.js"
 import { createActionHost, type ButtonPlace } from "./button-presses.js"
 import { ProblemFixes, problemFixKey } from "./problem-fixes.js"
@@ -247,6 +248,7 @@ export class AppState {
   }
   readonly placementStatus = createSignal<string | undefined>(undefined);
   readonly machines = new RunMachines();
+  readonly executionSettings = new ExecutionSettings();
   readonly toastNotifications = createSignal<readonly AppToastItem[]>([]);
   private toastSequence = 0;
   readonly settingsOpenRequest = createSignal<
@@ -13302,6 +13304,7 @@ export class AppState {
     this.compilePreviews,
     this.workflowChecks,
     this.machines,
+    this.executionSettings,
   ];
   /** Compile against the tab's TARGET backend: its registry, its identity. */
   compileTab(
@@ -13310,6 +13313,7 @@ export class AppState {
     choices?: readonly SelectorChoice[],
     placement?: Readonly<Record<string, string>>,
     machines?: MachinePlan,
+    executionBypass?: CompileInput['executionBypass'],
   ): CompileResult | undefined {
     // Same registry read compileInputForTab makes (signals are synchronous):
     // captured here so the retained-registry association below is exact.
@@ -13319,6 +13323,7 @@ export class AppState {
     const result = prepareWorkflow({
       ...input,
       document: portableWorkflow(input.document),
+      executionBypass,
       ...(machines && { workerForOccurrence: (occurrence) => workerFor(machines, occurrence) }),
       ...(placement === undefined ? {} : { placement }),
     }, choices);
@@ -13727,6 +13732,7 @@ export class AppState {
         scope: registration.scope,
         connection,
         schemaHash: registry.hash,
+        executionBypass: registration.artifact.executionBypass,
         listCountChoices: registration.artifact.listCountChoices ?? {},
         candidateOverride: ({ graph, selector, candidates }) => {
           const selected = choices.get(JSON.stringify([graph, selector]));
@@ -13829,6 +13835,7 @@ export class AppState {
     );
     const current = compile({
       ...input,
+      executionBypass: plan.artifact.executionBypass,
       candidateOverride: ({ graph, selector, candidates }) => {
         const selected = choices.get(JSON.stringify([graph, selector]));
         return selected !== undefined && candidates.includes(selected)
@@ -14446,9 +14453,10 @@ export class AppState {
     const machines = (allHere && selected) || (!selected && pending)
       ? { worker: selected?.worker ?? "local", overrides: new Map() }
       : selected;
+    const executionBypass = this.executionSettings.get(tab, coordinator);
     const prepared: { result: CompileResult | undefined; models?: readonly ModelDownloadRequirement[] } | undefined = typeof Worker === "undefined"
-      ? { result: this.compileTab(tab, scope, undefined, undefined, machines) }
-      : await this.compilePreviews.queuedCompile(tab, scope, machines);
+      ? { result: this.compileTab(tab, scope, undefined, undefined, machines, executionBypass) }
+      : await this.compilePreviews.queuedCompile(tab, scope, machines, executionBypass);
     let result = prepared?.result;
     if (!result || !registry) return;
     if (!result.ok) {
@@ -14549,7 +14557,7 @@ export class AppState {
       }
       if (capturedDocument !== compiledDocument) {
         compiledDocument = capturedDocument;
-        result = this.compileTab(tab, scope, choices, undefined, machines);
+        result = this.compileTab(tab, scope, choices, undefined, machines, executionBypass);
         if (result === undefined || lease.signal.aborted) return;
         if (!result.ok) {
           this.refuseQueue(
