@@ -27,7 +27,8 @@ test('installation history expands independently of review and restore', async (
       const availability = { availableLocally: id === 2, unavailableExact: [],
         downloadRequired: id === 2 ? [] : [{ artifact: 'video-1.0.0.zip', size: 12000000 }] }
       return route.fulfill({ json: { plan: { exact: true, restartRequired: true, availability,
-        affectedProjects: [{ name: 'Portraits' }, { name: 'Test clips' }],
+        ...(id === 2 ? { affectedProjects: null, affectedProjectsError: 'library is missing' }
+          : { affectedProjects: [{ name: 'Portraits' }, { name: 'Test clips' }] }),
         alternatives: [{ planId: `restore-${id}`, approval: 'snapshot', snapshot: history[id - 1]!.snapshot, availability }],
       } } })
     }
@@ -104,6 +105,9 @@ test('installation history expands independently of review and restore', async (
   const restores = list.getByRole('button', { name: 'Restore', exact: true })
   await restores.first().click()
   await expect(dialog).toContainText('available locally')
+  await expect(dialog).toContainText('Could not check which projects use this installation')
+  await expect(dialog).not.toContainText('used by')
+  await expect(dialog.getByRole('button', { name: 'Restore', exact: true })).toBeEnabled()
   await expect(dialog.getByRole('table')).toContainText('1.0.2')
   await expect(dialog.getByRole('table')).toContainText('1.0.1')
   await page.screenshot({ path: testInfo.outputPath('restore-local.png') })
@@ -111,6 +115,7 @@ test('installation history expands independently of review and restore', async (
   await restores.last().click()
   await expect(dialog.getByRole('button', { name: 'Download and restore' })).toBeEnabled()
   await expect(dialog).toContainText('video-1.0.0.zip')
+  await expect(dialog).toContainText('used by 2 projects')
   await expect(dialog).toContainText('Portraits')
   await page.screenshot({ path: testInfo.outputPath('restore-download.png') })
   await dialog.getByRole('button', { name: 'Cancel' }).click()

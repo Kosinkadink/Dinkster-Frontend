@@ -431,12 +431,19 @@ export function InstallationRestore(props: {
     setOutcome(unconfirmed ? 'unconfirmed' : current.plan.alternatives.map((row) => row.approval).join() === reviewed ? 'refused' : 'changed')
   }
   void page.load(read)
-  const [projects, setProjects] = createSignal<number | null>(null)
+  const [usage, setUsage] = createSignal<number | null>(null)
+  const projects = () => {
+    const affected = plan()?.affectedProjects
+    return affected === undefined ? usage() : affected?.length ?? null
+  }
   const [channel, setChannel] = createSignal<SetupJob['channel']>()
   void request(() => supervisorApi('').installations.facts<{ build: { channel?: SetupJob['channel'] } | null }>(props.root, log))
     .then((facts) => setChannel(facts.build?.channel), () => undefined)
-  void request(() => supervisorApi('').installations.usage<{ projects: number | null }>(props.root, log))
-    .then((usage) => setProjects(usage.projects), () => undefined)
+  createEffect(() => {
+    if (!plan() || plan()?.affectedProjects !== undefined) return
+    void request(() => supervisorApi('').installations.usage<{ projects: number | null }>(props.root, log))
+      .then((result) => setUsage(result.projects), () => undefined)
+  })
   const time = () => new Date(props.time).toLocaleString(locale().tag, { dateStyle: 'medium', timeStyle: 'short' })
   const button = () => <ProductButton icon={ArchiveRestore} fill="solid" disabled={disabled()} onClick={() => { void restore() }}>{message(downloads().length ? 'installations.restore.download' : 'installations.restore.apply')}</ProductButton>
   return <ProductDialog title={message('installations.restore.dialogTitle', { time: time() })} pending={props.jobs.changing()} onDismiss={props.onDismiss} size="wide"
