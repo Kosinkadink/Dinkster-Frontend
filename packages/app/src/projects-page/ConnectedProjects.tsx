@@ -13,6 +13,7 @@ import { readHomeStatus } from '../shell-route.js'
 import { useSignal } from '../solid-adapter.js'
 
 type Rows = (ProductMenuItem | { note: string })[]
+const inspectionLifetime = 3000
 
 export function ConnectedProjects(props: {
   local: DinksterConnection
@@ -24,9 +25,58 @@ export function ConnectedProjects(props: {
   const [offers, setOffers] = createSignal<Rows>([])
   const [inspection, setInspection] = createSignal<{ project: string; graph?: WorkflowOverview; failed?: boolean }>()
   let generation = 0
-  const dismiss = () => { generation++; setInspection(undefined) }
+  let stopInspection: (() => void) | undefined
+  const dismiss = () => {
+    generation++
+    stopInspection?.()
+    stopInspection = undefined
+    setInspection(undefined)
+  }
   const remote = desktopBridge()?.remoteProjects
-  if (remote?.inspectWorkflow) {
+  if (remote?.checkInspection && remote.onInspectionInterrupted) {
+    const inspect = (handle: string, project: string) => {
+      dismiss()
+      if (document.hidden) return
+      const pending = generation
+      const events = new AbortController()
+      const unsubscribe = remote.onInspectionInterrupted(dismiss)
+      for (const event of ['offline', 'online', 'pagehide']) window.addEventListener(event, dismiss, { signal: events.signal })
+      for (const event of ['visibilitychange', 'freeze', 'resume']) document.addEventListener(event, dismiss, { signal: events.signal })
+
+      // Count time in flight against freshness. A stalled check cannot extend the previous deadline.
+      let deadline = Date.now() + inspectionLifetime
+      let expiry = setTimeout(dismiss, inspectionLifetime)
+      let renewal: ReturnType<typeof setTimeout> | undefined
+      stopInspection = () => {
+        clearTimeout(expiry)
+        clearTimeout(renewal)
+        events.abort()
+        unsubscribe()
+      }
+      const renew = async () => {
+        if (pending !== generation) return
+        const started = Date.now()
+        if (started >= deadline || document.hidden) return dismiss()
+        const current = await remote.checkInspection({ handle }).catch(() => false)
+        if (pending !== generation) return
+        if (!current || Date.now() >= deadline || document.hidden) return dismiss()
+        deadline = started + inspectionLifetime
+        clearTimeout(expiry)
+        expiry = setTimeout(dismiss, deadline - Date.now())
+        renewal = setTimeout(renew, inspectionLifetime / 2)
+      }
+      setInspection({ project })
+      void remote.inspectWorkflow({ handle }).then(graph => {
+        if (pending !== generation) return
+        if (Date.now() >= deadline || document.hidden) return dismiss()
+        setInspection({ project, graph })
+        renewal = setTimeout(renew, Math.max(0, deadline - Date.now() - inspectionLifetime / 2))
+      }).catch(() => {
+        if (pending !== generation) return
+        dismiss()
+        setInspection({ project, failed: true })
+      })
+    }
     const refreshOffers = () => {
       dismiss()
       setOffers([])
@@ -38,15 +88,7 @@ export function ConnectedProjects(props: {
           if (state !== 'ready' || !project) continue
           rows.push({ note: installationLabel ? `${label} / ${installationLabel}` : label }, {
             label: message('machines.inspect', { project }),
-            onSelect: () => {
-              const pending = ++generation
-              setInspection({ project })
-              void remote.inspectWorkflow({ handle }).then(graph => {
-                if (pending === generation) setInspection({ project, graph })
-              }).catch(() => {
-                if (pending === generation) setInspection({ project, failed: true })
-              })
-            },
+            onSelect: () => inspect(handle, project),
           })
         }
         setOffers(rows)
