@@ -4376,7 +4376,7 @@ export function App(props: {
                               }
                               machineControl={(canQueue) => <>
                                 <ExecutionSettingsControl app={app} tab={tab()} />
-                                <RunMachineMenu app={app} tab={tab()} canQueue={canQueue} />
+                                <RunMachineMenu app={app} tab={tab()} canQueue={canQueue()} />
                               </>}
                               runControl={(runButton) => (
                                 <Show
