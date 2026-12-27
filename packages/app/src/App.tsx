@@ -284,6 +284,7 @@ import type { AppTab } from "./app-page-tabs.js";
 import { WorkflowQueueControl } from "./WorkflowQueueControl.js";
 import { EngineRunControl } from "./EngineRunControl.js";
 import { RunMachineMenu } from "./RunMachineMenu.js";
+import { ExecutionSettingsControl } from "./ExecutionSettingsControl.js";
 import {
   RunActivityControl,
   runAge,
@@ -4390,7 +4391,10 @@ export function App(props: {
                                     localUpdating(),
                                 ))
                               }
-                              machineControl={(canQueue) => <RunMachineMenu app={app} tab={tab()} canQueue={canQueue} />}
+                              machineControl={(canQueue) => <>
+                                <ExecutionSettingsControl app={app} tab={tab()} />
+                                <RunMachineMenu app={app} tab={tab()} canQueue={canQueue} />
+                              </>}
                               runControl={(runButton) => (
                                 <Show
                                   when={(backendsTick(), props.shell?.runTarget !== undefined &&

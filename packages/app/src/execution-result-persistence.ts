@@ -31,6 +31,7 @@ export interface PersistedCompileProof {
   readonly schemaHash: string
   readonly digest: string
   readonly choices?: readonly SelectorChoice[]
+  readonly executionBypass?: readonly string[]
   readonly listCountChoices?: CompileArtifact['listCountChoices']
 }
 
@@ -60,6 +61,7 @@ const string = (value: unknown): value is string => typeof value === 'string' &&
 const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value)
 const bytesOf = (value: string): number => new TextEncoder().encode(value).byteLength
 
+export const validExecutionBypass = (value: unknown): boolean => value === undefined || Array.isArray(value) && value.every(string)
 export const validListCountChoices = (value: unknown): boolean => value === undefined || record(value) &&
   Object.values(value).every(counts => record(counts) && Object.values(counts).every(count =>
     typeof count === 'number' && Number.isSafeInteger(count) && count >= 0))
@@ -80,6 +82,7 @@ function compactProof(proof: Omit<PersistedCompileProof, 'digest'>): PersistedCo
   return {
     revision, semanticHash, scope, connection, schemaHash,
     ...(choices === undefined ? {} : { choices }),
+    ...(proof.executionBypass === undefined ? {} : { executionBypass: proof.executionBypass }),
     ...(listCountChoices === undefined ? {} : { listCountChoices }),
     digest: sha256Hex(canonicalJson(proof)),
   }
@@ -102,6 +105,7 @@ export function persistedCompileProof(artifact: CompileArtifact): PersistedCompi
     ...(projected.dinksterTargets === undefined ? {} : { dinksterTargets: projected.dinksterTargets }),
     ...(projected.partialTargets === undefined ? {} : { partialTargets: projected.partialTargets }),
     provenance: projected.provenance,
+    ...(projected.executionBypass === undefined ? {} : { executionBypass: projected.executionBypass }),
     ...(projected.choices === undefined ? {} : { choices: projected.choices }),
     ...(projected.listCountChoices === undefined ? {} : { listCountChoices: projected.listCountChoices }),
   }
@@ -125,7 +129,7 @@ function decodeResult(value: unknown): PersistedExecutionResult | undefined {
     !string(ref['connection']) || !string(ref['prompt']) ||
     !Number.isSafeInteger(proof['revision']) || !string(proof['semanticHash']) ||
     !string(proof['connection']) || !string(proof['schemaHash']) ||
-    !record(proof['scope']) || !validListCountChoices(proof['listCountChoices']) ||
+    !record(proof['scope']) || !validListCountChoices(proof['listCountChoices']) || !validExecutionBypass(proof['executionBypass']) ||
     !record(submittedBy) || !string(submittedBy['principalId']) ||
     (submittedBy['kind'] !== 'human' && submittedBy['kind'] !== 'agent')) return undefined
   const result = value as unknown as PersistedExecutionResult

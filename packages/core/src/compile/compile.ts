@@ -70,7 +70,7 @@ import { occurrenceWalker, type OccurrencePlace } from '../companion.js'
 import { subgraphDefIdOf } from '../invariants.js'
 import { buildRerouteIndex, rerouteDriverOf, rerouteInputTargets, traceEndpointAll, type RerouteIndex, type TraceVia } from '../reroute.js'
 import { effectivePrimitiveSpec, explicitPrimitiveDefault, explicitPrimitiveLimits, primitiveOf, withPrimitiveValue, type EffectivePrimitiveSpec, type FedField, type PrimitiveShape } from '../primitive.js'
-import { buildBypassCandidates, matchBypassInput } from './bypass.js'
+import { buildBypassCandidates, executionRoles, executionSettingKey, matchBypassInput, safeExecutionSetting } from './bypass.js'
 import { deriveBoundarySchema, type SchemaResolver } from '../schema/derive-boundary.js'
 import {
   buildGraphConnectivity,
@@ -827,6 +827,8 @@ export interface CompileInput {
   readonly inputFacts?: (place: OccurrencePlace, nodeId: string, path: string) => ReturnType<NonNullable<ElaborateOptions['inputFacts']>>
   /** Resolve the authorized machine for each included occurrence before validation. */
   readonly workerForOccurrence?: (occurrence: Occurrence) => string
+  /** Queue-only: all declared settings, or individual unchecked occurrences. */
+  readonly executionBypass?: 'local' | readonly string[] | undefined
   /** Submission-only worker hints, keyed by document path. */
   readonly placement?: Readonly<Record<string, string>>
 }
@@ -1058,6 +1060,11 @@ function compileImpl(
   const doc = input.document
   const queryingSources = 'query' in input
   const options = queryingSources ? undefined : input
+  const bypass = options?.executionBypass
+  const unchecked = bypass === 'local' || !bypass ? undefined : new Set(bypass)
+  const bypassedSettings = new Map<string, string>()
+  const skippedAt = (path: readonly NodeId[], node: NodeId) =>
+    bypassedSettings.size > 0 && bypassedSettings.has(occurrenceKey({ instancePath: path, node }))
   const scope: ExecutionScope = queryingSources ? { kind: 'full' } : input.scope
   const sourceConsumers: FedConsumer[] = []
   const resolve = documentResolver(doc, input.resolve)
@@ -1651,7 +1658,7 @@ function compileImpl(
     if ((node.mode ?? 'active') === 'muted') return markMuted(defId, node)
     // A field read keeps descending to its declaration even when execution
     // bypasses that occurrence. Connections still use bypass passthrough.
-    if (node.mode === 'bypassed' && !readField) return 'bypassed'
+    if (!readField && (node.mode === 'bypassed' || skippedAt(path, node.id))) return 'bypassed'
     const childId = subgraphDefIdOf(node.type)
     if (childId !== undefined) {
       const child = graphOf(childId)
@@ -1811,7 +1818,7 @@ function compileImpl(
       return undefined
     }
     if ((node.mode ?? 'active') === 'muted') return markMuted(defId, node)
-    if (node.mode === 'bypassed') return { bypass: { path, defId, ref } }
+    if (node.mode === 'bypassed' || skippedAt(path, node.id)) return { bypass: { path, defId, ref } }
     const childId = subgraphDefIdOf(node.type)
     if (childId !== undefined) {
       const child = graphOf(childId)
@@ -2111,6 +2118,8 @@ function compileImpl(
     const outputIndex = elab.outputIndexByAddr.get(address)
     if (!output || outputIndex === undefined) return undefined
     const candidates = buildBypassCandidates(elab.inputs, (input) => {
+      // Never substitute a wired setting (e.g. GPU count) for the payload at a wildcard consumer.
+      if (skippedAt(at.path, node.id) && input !== elab.inputs[0]) return undefined
       const driver = driverOfInput(at.path, at.defId, at.ref.node, input.address)
       return driver === undefined ? undefined : { driver, input }
     })
@@ -2329,7 +2338,7 @@ function compileImpl(
             if (!requested || !elab.outputIndexByAddr.has(portAddressKey(bypass.ref.port))) {
               sink.push(diag('error', 'compile', 'compile.port.unknownOutput', `${node.type}.${portAddressKey(bypass.ref.port)}: bypass output is not wireable`, { anchor: anchorOf(bypass.path, bypass.ref.node) }))
             } else {
-              sink.push(diag('warning', 'compile', 'compile.bypass.unrouted', `${node.type}.${requested.spec.id}: bypass has no matching driven input`, { anchor: anchorOf(bypass.path, bypass.ref.node),
+              sink.push(diag(skippedAt(bypass.path, node.id) ? 'error' : 'warning', 'compile', 'compile.bypass.unrouted', `${node.type}.${requested.spec.id}: bypass has no matching driven input`, { anchor: anchorOf(bypass.path, bypass.ref.node),
                 data: { output: requested.spec.id, outputName: requested.spec.displayName ?? requested.spec.id },
               }))
             }
@@ -2343,7 +2352,8 @@ function compileImpl(
     if (projection === 'exact' && result.hops.length > 0 && result.terminals.some((terminal) => terminal.kind === 'muted' || terminal.kind === 'dropped')) {
       const first = result.hops[0]!
       const dead = result.terminals.find((terminal) => terminal.kind === 'muted' || terminal.kind === 'dropped')!
-      sink.push(diag('warning', 'compile', 'compile.bypass.structuralRouteDropped', `${first.at.ref.node}.${first.input.spec.id}: selected bypass route has no value`, {
+      const required = result.hops.some(hop => bypassedSettings.has(hop.occurrenceKey))
+      sink.push(diag(required ? 'error' : 'warning', 'compile', 'compile.bypass.structuralRouteDropped', `${first.at.ref.node}.${first.input.spec.id}: selected bypass route has no value`, {
         anchor: anchorOf(first.at.path, first.at.ref.node),
         data: { reason: dead.reason, inputIndex: first.inputIndex, output: first.output.spec.id, route: result.hops.map((hop) => hop.occurrenceKey) },
       }))
@@ -2522,6 +2532,15 @@ function compileImpl(
       const occ: Occurrence = { instancePath: path, node: node.id }
       const runtimeId = occurrenceKey(occ)
       const elab = elabAt(ctx, node, schema)
+      if (bypass !== undefined && executionRoles.some(role => schema.editorRole === role)) {
+        const key = executionSettingKey(runtimeId, schema)
+        if (bypass === 'local' || unchecked?.has(key)) {
+          if (!safeExecutionSetting(schema, elab.inputs, elab.outputs)) {
+            diags.push(diag('error', 'compile', 'compile.bypass.unsafeSetting', `${node.type}: no unique typed passthrough`, { anchor: { occurrence: occ } }))
+          } else bypassedSettings.set(runtimeId, key)
+          continue
+        }
+      }
       const authoredOptions = new Map<string, readonly string[]>()
       for (const input of elab.inputs) {
         const widget = input.spec.widget
@@ -4238,6 +4257,7 @@ function compileImpl(
     ...(partialTargets ? { partialTargets: deepFreeze(structuredClone(partialTargets)) } : {}),
     provenance,
     ...(selectorChoices.length > 0 ? { choices: deepFreeze(structuredClone(selectorChoices)) } : {}),
+    ...(bypassedSettings.size ? { executionBypass: Object.freeze([...bypassedSettings.values()]) } : {}),
     ...(Object.keys(listCountChoices).length > 0 ? { listCountChoices: deepFreeze(structuredClone(listCountChoices)) } : {}),
     ...(() => {
       const taps = automaticTaps.filter((tap) => included.has(tap.receiverRuntimeId))

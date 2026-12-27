@@ -1053,6 +1053,7 @@ const OWN_SENTENCES: Readonly<Record<string, string>> = {
   'compile.value.assetSourceUnsupported': 'problemBox.fileSourceLost',
   'compile.value.additionalInputType': 'problemBox.extraInputNeedsType',
   'compile.bypass.cycle': 'problemBox.bypassLoop',
+  'compile.bypass.unsafeSetting': 'problemBox.unsafeSetting',
   'compile.bypass.structuralRouteDropped': 'problemBox.bypassPathNoValue',
   'compile.switch.noChooser': 'problemBox.randomPickUnavailable',
   'compile.scope.inactiveAncestor': 'problemBox.insideInactiveSubgraph',
