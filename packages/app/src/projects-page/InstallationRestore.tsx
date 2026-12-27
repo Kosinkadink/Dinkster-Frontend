@@ -239,7 +239,7 @@ export function createInstallationJobs(onTerminal: (job: SetupJob) => void) {
   return { page, refresh, blocked, changing, unresolved, error, refusal, refusals, dismissError: () => setError(undefined), start, cancel }
 }
 
-interface Snapshot {
+export interface Snapshot {
   readonly engine: { readonly version: string }
   readonly metadata?: Readonly<Record<string, string>>
 }
@@ -266,7 +266,7 @@ const parsed = <T,>(text: string | undefined): T | undefined => {
   try { return text === undefined ? undefined : JSON.parse(text) as T } catch { return undefined }
 }
 
-function software(snapshot: Snapshot): Software {
+export function software(snapshot: Snapshot): Software {
   const metadata = snapshot.metadata ?? {}
   const pieces = new Map<string, string>([['dinkster', snapshot.engine.version]])
   const packages = new Map<string, string>()
@@ -276,10 +276,10 @@ function software(snapshot: Snapshot): Software {
     if (name && version) packages.set(name.toLowerCase().replaceAll('_', '-'), version)
   }
   const python = parsed<{ python?: unknown }>(metadata['base-manifest.json'])?.python
-  for (const [piece, value] of [['editor', packages.get('dinkster-frontend')], ['python', python], ['pytorch', packages.get('torch')]] as const) {
+  for (const [piece, value] of [['editor', packages.get('dinkster-frontend')], ['compiler', packages.get('dinkster-workflow')], ['python', python], ['pytorch', packages.get('torch')]] as const) {
     if (typeof value === 'string') pieces.set(piece, value)
   }
-  for (const name of ['dinkster', 'dinkster-frontend', 'torch']) packages.delete(name)
+  for (const name of ['dinkster', 'dinkster-frontend', 'dinkster-workflow', 'torch']) packages.delete(name)
   for (const row of parsed<{ packs?: readonly { pack?: unknown; version?: unknown }[] }>(metadata['dinkster.lock'])?.packs ?? []) {
     if (typeof row.pack !== 'string' || typeof row.version !== 'string') continue
     pieces.set(`pack:${row.pack}`, row.version)
@@ -288,7 +288,17 @@ function software(snapshot: Snapshot): Software {
   return { pieces, packages }
 }
 
-const pieceOrder = ['dinkster', 'editor', 'python', 'pytorch']
+export function usePieceName() {
+  const message = useAppMessage()
+  return (key: string) => {
+    if (key === 'compiler') return message('installations.update.compiler')
+    if (!key.startsWith('pack:')) return message(`installations.restore.piece.${key}`)
+    const words = key.slice('pack:'.length).replace(/^dinkster-/, '').replaceAll('-', ' ')
+    return message('installations.restore.piece.pack', { name: words.charAt(0).toUpperCase() + words.slice(1) })
+  }
+}
+
+const pieceOrder = ['dinkster', 'editor', 'compiler', 'python', 'pytorch']
 const byVersion = (left: string | undefined, right: string | undefined) => (left ?? '').localeCompare(right ?? '', undefined, { numeric: true })
 
 interface Change {
@@ -365,11 +375,7 @@ export function InstallationRestore(props: {
     const packages = [...names].filter((name) => current.now?.packages.get(name) !== after.software.packages.get(name)).length
     return packages ? [...rows, { key: 'other', now: undefined, after: undefined, packages }] : rows
   })
-  const pieceName = (key: string) => {
-    if (!key.startsWith('pack:')) return message(`installations.restore.piece.${key}`)
-    const words = key.slice('pack:'.length).replace(/^dinkster-/, '').replaceAll('-', ' ')
-    return message('installations.restore.piece.pack', { name: words.charAt(0).toUpperCase() + words.slice(1) })
-  }
+  const pieceName = usePieceName()
   const restorable = () => Boolean(view()?.alternatives.length && changes().length)
   const disabled = () => !restorable() || !selected() || page.pending() || Boolean(page.error()) || props.jobs.changing() || props.jobs.blocked()
   let before: string | undefined

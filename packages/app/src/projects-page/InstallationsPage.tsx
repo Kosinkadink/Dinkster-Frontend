@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, createUniqueId, For, on, Show, untrack, type JSX } from 'solid-js'
+import { createEffect, createMemo, createSignal, createUniqueId, For, on, Show, type JSX } from 'solid-js'
 import Ellipsis from 'lucide-solid/icons/ellipsis'
 import Square from 'lucide-solid/icons/square'
 import ExternalLink from 'lucide-solid/icons/external-link'
@@ -23,6 +23,7 @@ import {
   ProductProjectRows,
   ProductProjectSection,
   ProductProjectsView,
+  ProductTable,
   ProductToast,
   useProductStrings,
 } from '@dinkster/ui'
@@ -35,7 +36,7 @@ import { SetupForm, type SetupStatus } from '../SetupForm.js'
 import { pageLoadFailure } from '../request-failure.js'
 import type { EngineState, PageInstallation, ProjectsSource } from './ProjectsPage.js'
 import { InstallationSandbox } from './InstallationSandbox.js'
-import { createInstallationJobs, InstallationRepair, InstallationRestore } from './InstallationRestore.js'
+import { createInstallationJobs, InstallationRepair, InstallationRestore, software, usePieceName, type Snapshot } from './InstallationRestore.js'
 import { installationComponent, InstallationUpdate, type UpdateReview } from './InstallationUpdate.js'
 import { InstallationMove } from './InstallationMove.js'
 import { InstallationDevelopment } from './InstallationDevelopment.js'
@@ -97,12 +98,13 @@ interface InstallationHistory {
     readonly generation: number
     readonly reason: string
     readonly timestamp: string
-    readonly snapshot: { readonly engine: { readonly version: string } }
+    readonly snapshot: Snapshot
   }[]
 }
 
-function SelectedInstallationHistory(props: { readonly root: string; readonly revision?: number | undefined; readonly onRestore: (entry: number, time: string) => void; readonly disabled: boolean }) {
+function SelectedInstallationHistory(props: { readonly root: string; readonly revision?: number | undefined; readonly onRestore: (entry: number, time: string) => void; readonly disabled: boolean; readonly action?: JSX.Element }) {
   const message = useAppMessage()
+  const pieceName = usePieceName()
   const locale = useSignal(activeLocale)
   const page = createPageLoad<InstallationHistory>()
   const read = createMemo(() => dataRead('', 'installation-history', [props.root], async () => {
@@ -114,6 +116,25 @@ function SelectedInstallationHistory(props: { readonly root: string; readonly re
   }, { live: false }))
   const refresh = () => { void page.load(read()) }
   createEffect(() => { void props.revision; refresh() })
+  const timeline = createMemo(() => {
+    let previous: ReadonlyMap<string, string> | undefined
+    return new Map((page.value()?.history ?? []).map((entry) => {
+      const { pieces } = software(entry.snapshot)
+      const before = previous
+      previous = pieces
+      const rows = [...new Set([...pieces.keys(), ...before?.keys() ?? []])].map((key) => {
+        const from = before?.get(key)
+        const to = pieces.get(key)
+        return { key, from, to, changed: before !== undefined && from !== to }
+      })
+      const changed = rows.filter((row) => row.changed)
+      return [entry, { rows, changed }] as const
+    }))
+  })
+  const versions = (row: { from: string | undefined; to: string | undefined; changed: boolean }) => {
+    const absent = message('installations.restore.notInstalled')
+    return row.changed ? `${row.from ?? absent} \u2192 ${row.to ?? absent}` : row.to
+  }
   const title = (entry: InstallationHistory['history'][number]) => {
     if (entry.buildKind === 'development') return message('installations.history.development')
     const reason = entry.kind === 'import' ? 'import' : entry.reason
@@ -124,14 +145,30 @@ function SelectedInstallationHistory(props: { readonly root: string; readonly re
 
   return <ProductPageLoad page={page} read={read()} loadingLabel={message('installations.history.loading')}>
     {() => <Show when={page.value()?.history.length}>
-      <ProductProjectSection title={message('installations.history.title')}>
+      <ProductProjectSection title={message('installations.history.title')} aside={props.action}>
         <ProductPanel fill="quiet">
           <ProductList variant="plain" label={message('installations.history.title')}>
-            <For each={[...(page.value()?.history ?? [])].reverse()}>{(entry) => <ProductListRow title={title(entry)}
-              description={<time dateTime={entry.timestamp}>{new Date(entry.timestamp).toLocaleString(locale().tag, { dateStyle: 'medium', timeStyle: 'short' })}</time>}
-              trailing={entry.kind !== 'import' && entry.generation === page.value()?.current ? message('installations.history.current') : undefined}
-              action={entry.kind !== 'import' && entry.generation === page.value()?.current ? undefined : <Show when={!props.disabled && !page.pending() && !page.error()}><ProductButton density="panel" icon={ArchiveRestore}
-                onClick={() => props.onRestore(entry.id, entry.timestamp)}>{message('installations.restore.title')}</ProductButton></Show>} />}</For>
+            <For each={[...timeline().keys()].reverse()}>{(entry) => {
+              const [expanded, setExpanded] = createSignal(false)
+              const current = () => entry.kind !== 'import' && entry.generation === page.value()?.current
+              const changes = () => timeline().get(entry)!.changed
+              const label = () => entry.reason === 'update' && !entry.buildKind && changes().length && changes()[0]?.key !== 'dinkster'
+                ? message('installations.history.softwareUpdated') : title(entry)
+              return <ProductListRow title={label()} expanded={expanded()} onToggle={setExpanded}
+                description={<>
+                  <Show when={changes()[0]}>{(row) => <>{pieceName(row().key)} {versions(row())}
+                    {changes().length > 1 ? ` ${message('installations.history.more', { count: changes().length - 1 })}` : ''}{' \u00b7 '}</>}</Show>
+                  <time dateTime={entry.timestamp}>{new Date(entry.timestamp).toLocaleString(locale().tag, { dateStyle: 'medium', timeStyle: 'short' })}</time>
+                </>}
+                trailing={current() ? message('installations.history.current') : undefined}
+                action={<Show when={!current() && !props.disabled && !page.pending() && !page.error()}><ProductButton density="panel" icon={ArchiveRestore}
+                  onClick={() => props.onRestore(entry.id, entry.timestamp)}>{message('installations.restore.title')}</ProductButton></Show>}>
+                <ProductTable variant="quiet" label={label()} rows={timeline().get(entry)!.rows} columns={[
+                  { label: message('installations.restore.software'), cell: (row) => pieceName(row.key) },
+                  { label: message('installations.version'), cell: versions },
+                ]} />
+              </ProductListRow>
+            }}</For>
           </ProductList>
         </ProductPanel>
       </ProductProjectSection>
@@ -139,7 +176,16 @@ function SelectedInstallationHistory(props: { readonly root: string; readonly re
   </ProductPageLoad>
 }
 
-function SelectedInstallationFacts(props: { readonly root: string; readonly revision?: number | undefined; readonly openFolder: boolean; readonly disabled: boolean; readonly onUpdate: (review: UpdateReview) => void }) {
+function InstallationSoftware(props: {
+  root: string
+  revision: number
+  disabled: boolean
+  onUpdate: (review: UpdateReview) => void
+  onRestore: (entry: number, time: string) => void
+  overview?: { name: string; history: boolean; toggle: () => void; status?: string | undefined }
+  openFolder?: boolean
+  children?: JSX.Element
+}) {
   const message = useAppMessage()
   const strings = useProductStrings()
   const bridge = desktopBridge()
@@ -148,7 +194,8 @@ function SelectedInstallationFacts(props: { readonly root: string; readonly revi
   const update = createPageLoad<UpdateReview>()
   const [folderError, setFolderError] = createSignal<string>()
   const [openingFolder, setOpeningFolder] = createSignal(false)
-  const copyModels = bridge?.copyWslModels && bridge.wslJob && bridge.cancelWslJob
+  const overview = props.overview !== undefined
+  const copyModels = !overview && bridge?.copyWslModels && bridge.wslJob && bridge.cancelWslJob
     ? <WslModelCopy bridge={bridge} disabled={props.disabled} /> : undefined
   const openFolder = async () => {
     setOpeningFolder(true)
@@ -178,23 +225,42 @@ function SelectedInstallationFacts(props: { readonly root: string; readonly revi
       throw pageLoadFailure(failure, message('installations.sizeFailed'), message('request.access.installationSize'))
     }
   }, { live: false }))
-  const loadUpdate = () => {
-    void update.load(async () => {
-      return await supervisorApi('').setup.planUpdate(props.root)
-    })
-  }
-  const refresh = () => {
-    void page.load(read())
-    void space.load(readSpace())
-    if (untrack(() => page.value())?.build?.source === 'published') loadUpdate()
-  }
-  createEffect(() => { void props.revision; refresh() })
-  createEffect(on(() => page.value(), (facts) => {
-    if (facts?.build?.source !== 'published') return
-    loadUpdate()
-  }))
-
   const facts = page.value
+  createEffect(() => {
+    void props.revision
+    void page.load(read())
+    if (!overview) void space.load(readSpace())
+  })
+  createEffect(() => {
+    if (!page.pending() && !page.error() && facts()?.build?.source === 'published') {
+      void update.load(() => supervisorApi('').setup.planUpdate<UpdateReview>(props.root))
+    }
+  })
+  const available = createMemo(() => {
+    const review = update.value()
+    if (facts()?.build?.source !== 'published' || page.pending() || page.error() || update.pending() || update.error()
+      || !review || review.plan.root !== props.root || review.plan.stale !== false || review.plan.refusal !== null
+      || setupJobActive(review.activeJob)) return 0
+    return review.plan.components?.filter((row) => installationComponent(row) && row.changed).length ?? 0
+  })
+  const ReviewAction = () => <Show when={!props.disabled && available() > 0}>
+    <ProductButton density="panel" intent="add" icon={CircleArrowUp} onClick={() => props.onUpdate(update.value()!)}>
+      {message(available() === 1 ? 'installations.update.one' : 'installations.update.many', { count: available() })}
+    </ProductButton>
+  </Show>
+  const History = () => <SelectedInstallationHistory root={props.root} revision={props.revision} disabled={props.disabled}
+    action={<ReviewAction />} onRestore={props.onRestore} />
+  if (props.overview) return <ProductListRow title={props.overview.name} description={<>
+      {facts()?.build?.channel ? `${message(`setup.channel.${facts()!.build!.channel}`)} \u00b7 ` : ''}
+      {props.overview.status ?? (page.pending() || update.pending() ? message('setup.checking') : page.error() || update.error() ? message('installations.update.failed')
+        : facts()?.build?.source !== 'published' ? facts()?.build?.label ?? message('installations.noSelectedBuild')
+        : update.value()?.plan.refusal?.message ?? (update.value()?.plan.stale ? message('installations.update.cached')
+          : available() || setupJobActive(update.value()?.activeJob) ? facts()?.build?.version : message('installations.update.same')))}
+    </>} action={<>
+      <ProductButton density="panel" aria-expanded={props.overview.history} onClick={props.overview.toggle}>{message('installations.history.title')}</ProductButton>
+      <ReviewAction />
+    </>} status={<Show when={props.overview.history}><SelectedInstallationHistory root={props.root} revision={props.revision}
+      disabled={props.disabled} onRestore={props.onRestore} /></Show>} />
   const FactProblem = () => <Show when={page.error()}>
     {(error) => <ProductInlineProblem message={error().message} retryPresentation="text"
       onRetry={!(error() instanceof PageLoadError) || (error() as PageLoadError).retryable ? () => { void page.load(read()) } : undefined}
@@ -220,14 +286,7 @@ function SelectedInstallationFacts(props: { readonly root: string; readonly revi
   const secondaryFacts = createMemo(() => [
         ...(facts()?.build?.channel ? [{ label: message('installations.update.channel'), value: message(`setup.channel.${facts()!.build!.channel}`) }] : []),
         { label: message('installations.version'), reserveAction: true, value: <FactValue>{(facts) => facts.build?.version ?? message('installations.noSelectedBuild')}</FactValue>,
-          action: <Show when={facts()?.build?.source === 'published' && !props.disabled && !page.pending() && !page.error()
-            && !update.pending() && !update.error() && !update.value()?.plan.refusal && !setupJobActive(update.value()?.activeJob)
-            && update.value() && !update.value()!.plan.stale && update.value()!.plan.components?.some((row) => installationComponent(row) && row.changed)}>
-            <ProductButton density="panel" icon={CircleArrowUp}
-              onClick={() => props.onUpdate(update.value()!)}>{facts()?.build?.version === update.value()!.plan.version
-                ? message('installations.update.action')
-                : message('installations.update.to', { version: update.value()!.plan.version })}</ProductButton>
-          </Show> },
+          action: <ReviewAction /> },
         { label: message('installations.size'), value: <ProductPageAnswer page={space} arrival="none" fallback={
           <Show when={space.error()} fallback={<span class="dinkster-project-fact-detail" role="status">{message('installations.sizeLoading')}</span>}><SpaceProblem /></Show>
         }>{(result) => <>{result.space.allocatedBytes === null ? message('installations.sizeUnknown') : formatByteSize(result.space.allocatedBytes)}{' '}<SpaceProblem /></>}</ProductPageAnswer>,
@@ -240,11 +299,20 @@ function SelectedInstallationFacts(props: { readonly root: string; readonly revi
       [...primaryFacts(), ...(copyModels ? [modelCopyFact()] : [])], secondaryFacts(),
     ]} />
     </div>
+    {props.children}
+    <History />
   </>
 }
 
+type InstallationSource = Pick<ProjectsSource, 'installations' | 'readIdentity' | 'readRevision'>
+
+export function InstallationUpdates(props: { source: InstallationSource; refreshRevision: number }) {
+  return <InstallationsView source={props.source} updatesRevision={props.refreshRevision} />
+}
+
 export function InstallationsView(props: {
-  readonly source: Pick<ProjectsSource, 'installations' | 'readIdentity' | 'readRevision'>
+  readonly source: InstallationSource
+  readonly updatesRevision?: number
   readonly installationRoot?: string | undefined
   readonly onEngine?: (engine: { state?: EngineState; open?: PageInstallation; notSetUp: boolean }) => void
   readonly onSetupStatusChange?: (status: SetupStatus | undefined) => void
@@ -301,7 +369,11 @@ export function InstallationsView(props: {
     if (job.operation === 'move' && job.state === 'completed' && job.installation && chosen() === job.root) {
       setChosen(job.installation.root)
     }
-    if (job.state === 'completed') setNotification({ message: `${job.root}: ${jobStatus(job)}` })
+    if (job.state === 'completed') {
+      const name = page.value()?.all.find((row) => row.root === job.root)?.name || job.root
+      setNotification({ message: job.operation === 'update' || job.operation === 'restore'
+        ? message(`installations.${job.operation}.success`, { name }) : `${job.root}: ${jobStatus(job)}` })
+    }
     void refresh()
   })
   const maintenanceJob = () => {
@@ -311,7 +383,7 @@ export function InstallationsView(props: {
   const jobFor = (root: string) => maintenanceJob()?.root === root ? maintenanceJob() : undefined
   const rowDetail = (row: PageInstallation) => {
     const job = jobFor(row.root)
-    if (!job) return stateLabel(row)
+    if (!job || (job.state === 'completed' && (job.operation === 'update' || job.operation === 'restore'))) return stateLabel(row)
     const value = job.progress
     const status = jobStatus(job)
     if (job.operation === 'move' && setupJobActive(job) && value) {
@@ -350,7 +422,7 @@ export function InstallationsView(props: {
       setEngineChanging(false)
     }
   }
-  createEffect(() => { read(); void refresh() })
+  createEffect(() => { void props.updatesRevision; void refresh() })
   createEffect(() => {
     const found = page.value()
     if (found) props.onEngine?.({
@@ -364,7 +436,38 @@ export function InstallationsView(props: {
     action={!(error() instanceof PageLoadError) || (error() as PageLoadError).retryable
       ? <ProductRetryButton pending={jobs.page.pending()} onClick={() => jobs.refresh()} /> : undefined} />}</Show>
 
+  const [history, setHistory] = createSignal<string>()
+  const JobErrors = () => <>
+    <Show when={!restoring() && !moving() && !developing() && !removing() && jobs.error()}>{(error) => <ProductErrorBanner onDismiss={jobs.dismissError}>{error()}</ProductErrorBanner>}</Show>
+    <Show when={maintenanceJob()?.id !== dismissedJob() && maintenanceJob()?.error}>{(error) =>
+      <ProductErrorBanner onDismiss={() => setDismissedJob(maintenanceJob()?.id)}>{maintenanceJob()?.operation === 'restore'
+        ? error().message
+        : maintenanceJob()?.operation === 'move' && (error().code === 'library-busy' || isLibraryPauseErrorText(error().detail)) && error().detail
+        ? error().detail!
+        : `${maintenanceJob()!.root}: ${jobStatus(maintenanceJob()!)}`}</ProductErrorBanner>}</Show>
+  </>
   return <>
+    <Show when={props.updatesRevision === undefined} fallback={
+      <ProductProjectSection title={message('projects.place.installations')}>
+        <JobsReadFailure />
+        <JobErrors />
+        <ProductPageLoad page={page} read={read()} loadingLabel={message('installations.loading')}>
+          <Show when={page.value()?.all.length} fallback={<ProductPanelMessage tone="empty" message={message('installations.empty')} />}>
+            <ProductPanel fill="quiet">
+              <ProductList label={message('projects.place.installations')} variant="plain">
+                <For each={page.value()?.all}>{(row) => <InstallationSoftware root={row.root}
+                  revision={(revisions().get(row.root) ?? 0) + readRevision()() + (props.updatesRevision ?? 0)}
+                  disabled={!actionsAvailable()} overview={{ name: row.name, history: history() === row.root,
+                    toggle: () => setHistory(history() === row.root ? undefined : row.root),
+                    status: setupJobActive(jobFor(row.root)) ? rowDetail(row) : undefined }}
+                  onUpdate={(review) => setUpdating({ root: row.root, name: row.name, review })}
+                  onRestore={(entry, time) => setRestoring({ root: row.root, name: row.name, entry, time })} />}</For>
+              </ProductList>
+            </ProductPanel>
+          </Show>
+        </ProductPageLoad>
+      </ProductProjectSection>
+    }>
     <ProductProjectsView
       narrowPanel={page.error() && !page.value() || showSetup() || developing() || narrowDetail() ? 'detail' : 'list'}
       back={{ label: message('projects.place.installations'), disabled: Boolean(developing()) && jobs.changing(), onSelect: () => { setDeveloping(undefined); setSettingUp(false); setNarrowDetail(false) } }}
@@ -395,13 +498,7 @@ export function InstallationsView(props: {
       <ProductPageLoad page={page} read={read()} loadingLabel={message('installations.loading')} arrival="fade">
         <Show when={!selected() || showSetup() || developing()}><JobsReadFailure /></Show>
         <Show when={engineError()}>{(error) => <ProductErrorBanner onDismiss={() => setEngineError(undefined)}>{error()}</ProductErrorBanner>}</Show>
-        <Show when={!restoring() && !moving() && !developing() && !removing() && jobs.error()}>{(error) => <ProductErrorBanner onDismiss={jobs.dismissError}>{error()}</ProductErrorBanner>}</Show>
-        <Show when={maintenanceJob()?.id !== dismissedJob() && maintenanceJob()?.error}>{(error) =>
-          <ProductErrorBanner onDismiss={() => setDismissedJob(maintenanceJob()?.id)}>{maintenanceJob()?.operation === 'restore'
-            ? error().message
-            : maintenanceJob()?.operation === 'move' && (error().code === 'library-busy' || isLibraryPauseErrorText(error().detail)) && error().detail
-            ? error().detail!
-            : `${maintenanceJob()!.root}: ${jobStatus(maintenanceJob()!)}`}</ProductErrorBanner>}</Show>
+        <JobErrors />
         <Show when={!showSetup()} fallback={
           <SetupForm surface="projects" initialHost={setupHost()} onStatusChange={props.onSetupStatusChange} onInstallation={(installation) => {
             setChosen(installation.root)
@@ -441,15 +538,15 @@ export function InstallationsView(props: {
                       onClick={() => { void changeEngine(installation(), 'stop') }}>{message('installations.stop.action')}</ProductButton></Show>
                   </Show>} />
                 <JobsReadFailure />
-                <SelectedInstallationFacts root={root} revision={(revisions().get(root) ?? 0) + readRevision()()} openFolder={page.value()?.openFolder === true}
+                <InstallationSoftware root={root} revision={(revisions().get(root) ?? 0) + readRevision()()} openFolder={page.value()?.openFolder === true}
                   disabled={engineChanging() || page.pending() || Boolean(page.error()) || jobs.blocked()}
-                  onUpdate={(review) => setUpdating({ root, name: installation().name, review })} />
+                  onUpdate={(review) => setUpdating({ root, name: installation().name, review })}
+                  onRestore={(entry, time) => setRestoring({ root, name: installation().name, entry, time })}>
                 <InstallationSandbox root={root} engine={installation().engine}
                   onSetupWsl={canSetupWsl() && actionsAvailable() ? () => { setSetupHost('wsl'); setSettingUp(true); setNarrowDetail(true) } : undefined}
                   restartDisabled={engineChanging() || page.pending() || Boolean(page.error()) || jobs.blocked()}
                   onRestart={canStop(installation()) ? () => changeEngine(installation(), 'restart') : undefined} />
-                <SelectedInstallationHistory root={root} revision={(revisions().get(root) ?? 0) + readRevision()()} disabled={engineChanging() || jobs.blocked()}
-                  onRestore={(entry, time) => setRestoring({ root, name: installation().name, entry, time })} />
+                </InstallationSoftware>
               </>}</Show>
             </div>}
           </Show>}>{(target) => <InstallationDevelopment root={target.root} name={target.name} jobs={jobs}
@@ -457,6 +554,7 @@ export function InstallationsView(props: {
         </Show>
       </ProductPageLoad>
     </ProductProjectsView>
+    </Show>
     <Show when={updating()} keyed>{(target) => <InstallationUpdate {...target} jobs={jobs} onDismiss={() => setUpdating(undefined)} />}</Show>
     <Show when={repairing()} keyed>{(target) => <InstallationRepair {...target} jobs={jobs} onDismiss={() => setRepairing(undefined)} />}</Show>
     <Show when={restoring()} keyed>{(target) => <InstallationRestore root={target.root} name={target.name} entry={target.entry} time={target.time} jobs={jobs}

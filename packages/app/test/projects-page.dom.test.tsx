@@ -19,7 +19,7 @@ import {
   type ProjectCreation,
 } from "@dinkster/client";
 import "../src/locale.js";
-import { InstallationsView } from "../src/projects-page/InstallationsPage.js";
+import { InstallationUpdates, InstallationsView } from "../src/projects-page/InstallationsPage.js";
 import { InstallationSandbox } from "../src/projects-page/InstallationSandbox.js";
 import { readImportProjects } from "../src/ProjectImportDialog.js";
 import {
@@ -410,7 +410,10 @@ it("shows recorded history newest first and keeps current generations, imports a
     kind,
     buildKind,
     timestamp: `2026-11-${10 + id}T12:34:00Z`,
-    snapshot: { engine: { version } },
+    snapshot: { engine: { version }, metadata: {
+      "installed-wheels.json": JSON.stringify({ wheels: [{ filename: "torch-2.9.0-linux.whl" }] }),
+      "dinkster.lock": JSON.stringify({ packs: [{ pack: "dinkster-image", version: `1.${id}` }] }),
+    } },
   });
   const nightlyHistory = {
     current: 4,
@@ -542,6 +545,11 @@ it("shows recorded history newest first and keeps current generations, imports a
     row.textContent?.includes("Restored to 0.3.0"),
   );
   expect(unchangedHistory).toBeDefined();
+  expect(unchangedHistory!.textContent).toContain("0.2.0 \u2192 0.3.0 +1 more");
+  unchangedHistory!.querySelector<HTMLButtonElement>("button[aria-expanded]")!.click();
+  expect(unchangedHistory!.querySelector("table")?.textContent).toContain("Image pack1.2 \u2192 1.3");
+  expect(unchangedHistory!.querySelector("table")?.textContent).toContain("PyTorch2.9.0");
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
   nightlyHistory.history[1]!.reason = "rollback";
   bumpRevision();
   await settle();
@@ -2783,7 +2791,7 @@ const menuItem = (label: string) =>
     (item) => item.textContent === label,
   ) as HTMLElement | undefined;
 
-it("offers the planned channel update beside its version and submits only that reviewed plan", async () => {
+it.each(["installations", "updates"])("reviews the offered plan from %s before submitting it once", async (surface) => {
   vi.useFakeTimers();
   let release = "installed-release";
   let baseId = "installed-base";
@@ -2845,38 +2853,36 @@ it("offers the planned channel update beside its version and submits only that r
       Response.json({ sandboxPacks: false, available: true, detail: "" })
     );
   });
-  const dispose = render(
-    () => (
-      <InstallationsView
-        source={{
-          readRevision: testRevision,
-          installations: async () => ({ all: [stable], engine: "stopped" }),
-        }}
-      />
-    ),
-    document.body,
-  );
+  const source = { readRevision: testRevision, installations: async () => ({ all: [stable], engine: "stopped" as const }) };
+  const dispose = render(() => surface === "updates"
+    ? <InstallationUpdates source={source} refreshRevision={0} />
+    : <InstallationsView source={source} />, document.body);
   try {
     await vi.advanceTimersByTimeAsync(0);
-    expect(button("Update to 0.0.19")).toBeDefined();
+    expect(button("1 update available")).toBeDefined();
     expect(posts).toBe(0);
     release = "channel-release";
     baseId = "channel-base";
     bumpRevision();
     await vi.advanceTimersByTimeAsync(0);
-    expect(button("Update to 0.0.19")).toBeUndefined();
+    expect(button("1 update available")).toBeUndefined();
+    if (surface === "updates") {
+      button("History")!.click();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(button("History")?.getAttribute("aria-expanded")).toBe("true");
+      expect(posts).toBe(0);
+    }
     expect(button("Update")).toBeUndefined();
     baseId = "installed-base";
     unavailable = true;
     bumpRevision();
     await vi.advanceTimersByTimeAsync(0);
-    expect(button("Update to 0.0.19")).toBeUndefined();
+    expect(button("1 update available")).toBeUndefined();
     expect(button("Update")).toBeUndefined();
     unavailable = false;
     bumpRevision();
     await vi.advanceTimersByTimeAsync(0);
-    const update = button("Update")!;
-    expect(button("Update to 0.0.19")).toBeUndefined();
+    const update = button("1 update available")!;
     changedOffer = true;
     update.click();
     await vi.advanceTimersByTimeAsync(0);
@@ -2886,9 +2892,9 @@ it("offers the planned channel update beside its version and submits only that r
     apply.click();
     await vi.advanceTimersByTimeAsync(0);
     expect(posts).toBe(1);
-    expect(button("Update to 0.0.19")).toBeUndefined();
+    expect(button("1 update available")).toBeUndefined();
     expect(button("Update")).toBeUndefined();
-    expect(rows()[0]).toContain("Updating");
+    expect(document.body.textContent).toContain("Updating");
   } finally {
     dispose();
   }
@@ -4911,7 +4917,8 @@ it.each(["found", "unconfirmed"] as const)(
       job = Object.assign({}, job, { state: "completed", error: null });
       restored = true;
       await vi.advanceTimersByTimeAsync(750);
-      expect(selections()[0]!.textContent).toContain("Restore completed");
+      expect(selections()[0]!.textContent).not.toContain("Restore completed");
+      expect([...document.querySelectorAll(".dinkster-toast")].map((toast) => toast.textContent).filter(Boolean)).toEqual(["Stable restored"]);
       selections()[0]!.click();
       await vi.advanceTimersByTimeAsync(0);
       expect(document.body.textContent).toContain("1.7-restored");
@@ -5438,12 +5445,13 @@ it.each([
         result: result ? { status: result } : undefined,
       });
       await vi.advanceTimersByTimeAsync(750);
-      expect(selections()[0]!.textContent).toContain(outcome);
+      if (operation === "update") expect(selections()[0]!.textContent).not.toContain(outcome);
+      else expect(selections()[0]!.textContent).toContain(outcome);
       expect(
         [...document.querySelectorAll(".dinkster-toast")]
           .map((toast) => toast.textContent)
           .filter(Boolean),
-      ).toEqual([`${stable.root}: ${outcome}`]);
+      ).toEqual([operation === "update" ? "Stable updated" : `${stable.root}: ${outcome}`]);
       expect(
         document.querySelector(".projects-page-detail")?.textContent,
       ).toContain("2.4-refreshed");
