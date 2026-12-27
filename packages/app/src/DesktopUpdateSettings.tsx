@@ -1,100 +1,390 @@
-import { createSignal, onCleanup, Show } from 'solid-js'
+import { createEffect, createSignal, For, Show } from 'solid-js'
 import RotateCw from 'lucide-solid/icons/rotate-cw'
-import RefreshCw from 'lucide-solid/icons/refresh-cw'
+import Download from 'lucide-solid/icons/download'
 import { formatByteSize } from '@dinkster/core'
-import { ProductButton, ProductDisclosure, ProductErrorBanner, ProductProgress, ProductSettingsSection, ProductSwitch } from '@dinkster/ui'
+import {
+  ProductButton,
+  ProductDialog,
+  ProductDisclosure,
+  ProductErrorBanner,
+  ProductList,
+  ProductListRow,
+  ProductLoading,
+  ProductNotice,
+  ProductProgress,
+  ProductSettingsSection,
+  ProductSwitch,
+} from '@dinkster/ui'
 import { desktopBridge, type DesktopInfo } from './desktop-bridge.js'
 import { useAppMessage } from './locale.js'
 
-export function DesktopUpdateSettings() {
+export function DesktopUpdateSettings(props: {
+  readonly info: DesktopInfo | undefined
+  readonly pending: boolean
+  readonly act: (
+    action: () => Promise<void>,
+    success?: string,
+    failure?: string,
+  ) => Promise<void>
+  readonly onInfo: (info: DesktopInfo) => void
+  readonly onCheck: () => void
+}) {
   const bridge = desktopBridge()
-  if (!bridge?.onInfo || !bridge.checkForUpdates) return null
   const message = useAppMessage()
-  const [info, setInfo] = createSignal<DesktopInfo>()
-  const [pending, setPending] = createSignal(false)
-  const [failed, setFailed] = createSignal<'desktop' | 'tools' | 'automatic'>()
-  const [later, setLater] = createSignal<string>()
+  const [review, setReview] = createSignal<NonNullable<DesktopInfo['tools']>>()
+  const [dismissed, setDismissed] = createSignal<string>()
+  const info = () => props.info
   const update = () => info()?.update
   const tools = () => info()?.tools
-  const restartAvailable = () => bridge.onUpdateRestart && bridge.replyUpdateRestart
-  const receive = (next: DesktopInfo) => {
-    setInfo(next)
-    setFailed(next.tools?.state === 'failed' ? 'tools' : next.update.state === 'failed' ? 'desktop' : undefined)
-  }
-  onCleanup(bridge.onInfo(receive))
-  void bridge.info().then((initial) => {
-    if (!info() && (initial as DesktopInfo)?.update) receive(initial as DesktopInfo)
-  }, () => { if (!info()) setFailed('desktop') })
-  const busy = () => pending() || ['checking', 'downloading', 'installing', 'health-required'].includes(update()?.state ?? '') || ['checking', 'downloading', 'installing'].includes(tools()?.state ?? '')
-  const act = async (kind: 'desktop' | 'tools' | 'automatic', action: () => Promise<void>) => {
-    if (busy()) return
-    setPending(true)
-    setFailed(undefined)
-    try {
-      await action()
-    } catch { setFailed(kind) }
-    finally { setPending(false) }
-  }
+  const busy = () =>
+    props.pending ||
+    ['checking', 'downloading', 'installing', 'health-required'].includes(
+      update()?.state ?? '',
+    ) ||
+    ['checking', 'downloading', 'installing'].includes(tools()?.state ?? '')
+  const restartAvailable = () =>
+    bridge?.onUpdateRestart && bridge.replyUpdateRestart
+  const warning = () =>
+    update()?.lastCheckError || tools()?.lastCheckError
+      ? 'updatesHub.offline'
+      : ['failed', 'blocked', 'health-required'].includes(update()?.state ?? '')
+        ? `desktopUpdate.${update()!.state}`
+        : ['failed', 'blocked'].includes(tools()?.state ?? '')
+          ? `desktopUpdate.tools.${tools()!.state}`
+          : undefined
+  const warningIdentity = () =>
+    `${warning()}:${update()?.checkedAt}:${tools()?.checkedAt}`
   const progress = () => {
-    const { downloadedBytes, totalBytes } = update()!
-    return downloadedBytes != null && totalBytes && totalBytes > 0
-      ? Math.min(1, Math.max(0, downloadedBytes / totalBytes)) : undefined
+    const offer = update()
+    return offer?.downloadedBytes != null &&
+      offer.totalBytes &&
+      offer.totalBytes > 0
+      ? Math.min(1, Math.max(0, offer.downloadedBytes / offer.totalBytes))
+      : undefined
   }
-  return <ProductSettingsSection title={message('desktopUpdate.title')}>
-    <Show when={failed()}>{(kind) => <ProductErrorBanner onDismiss={() => setFailed(undefined)}>{message(kind() === 'tools' ? 'desktopUpdate.tools.failed' : kind() === 'automatic' ? 'desktopUpdate.automaticFailed' : 'desktopUpdate.failed')}</ProductErrorBanner>}</Show>
-    <div class="dinkster-setting-row">
-      <div class="dinkster-setting-copy">
-        <Show when={info()}>{(current) => <strong>{message('desktopUpdate.installed', { version: current().appVersion })}</strong>}</Show>
-        <Show when={update()}>{(offer) => <>
-          <Show when={offer().state !== 'failed'}>
-            <p role="status">{message(`desktopUpdate.${offer().state}`, { version: offer().version ?? '' })}</p>
+  const preferences = [
+    {
+      id: 'automaticChecks',
+      label: 'updatesHub.automaticChecks',
+      description: 'updatesHub.checkDescription',
+      save: bridge?.setAutomaticChecks,
+    },
+    {
+      id: 'automaticDownload',
+      label: 'updatesHub.automaticDownload',
+      description: 'updatesHub.downloadDescription',
+      save: bridge?.setAutomaticDownload,
+    },
+    {
+      id: 'automaticInstall',
+      label: 'desktopUpdate.automatic',
+      description: 'desktopUpdate.automaticDescription',
+      save: bridge?.setAutomaticInstall,
+    },
+  ] as const
+  createEffect(() => {
+    if (
+      review() &&
+      (review()!.offerSha256 !== tools()?.offerSha256 ||
+        !['available', 'ready', 'blocked', 'failed'].includes(
+          tools()?.state ?? '',
+        ))
+    )
+      setReview(undefined)
+  })
+  return (
+    <>
+      <Show when={!bridge}>
+        <ProductSettingsSection title={message('updatesHub.host')}>
+          <ProductNotice>{message('updatesHub.browserHost')}</ProductNotice>
+        </ProductSettingsSection>
+      </Show>
+      <Show when={bridge?.onInfo && bridge.checkForUpdates}>
+        <Show
+          when={info()}
+          fallback={<ProductLoading label={message('updatesHub.loading')} />}
+        >
+          <Show when={warning() && dismissed() !== warningIdentity()}>
+            <ProductErrorBanner
+              onDismiss={() => setDismissed(warningIdentity())}
+              action={
+                <ProductButton disabled={props.pending} onClick={props.onCheck}>
+                  {message('updatesHub.retry')}
+                </ProductButton>
+              }
+            >
+              {message(warning()!)}
+            </ProductErrorBanner>
           </Show>
-          <Show when={offer().state === 'downloading'}>
-            <ProductProgress label={message('desktopUpdate.downloading')} value={progress()} />
-            <Show when={offer().downloadedBytes != null}><p>{offer().totalBytes
-              ? message('desktopUpdate.bytes', { done: formatByteSize(offer().downloadedBytes!), total: formatByteSize(offer().totalBytes!) })
-              : formatByteSize(offer().downloadedBytes!)}</p></Show>
+          <ProductSettingsSection title={message('updatesHub.computer')}>
+            <ProductList variant="plain" label={message('updatesHub.computer')}>
+              <ProductListRow
+                title={message('desktopUpdate.installed', {
+                  version: info()?.appVersion ?? '',
+                })}
+                description={
+                  <>
+                    <Show
+                      when={
+                        update() &&
+                        !['failed', 'blocked', 'health-required'].includes(
+                          update()!.state,
+                        )
+                      }
+                    >
+                      <span role="status">
+                        {message(`desktopUpdate.${update()!.state}`, {
+                          version: update()?.version ?? '',
+                        })}
+                      </span>
+                    </Show>
+                    <Show
+                      when={
+                        update()?.state === 'available' &&
+                        update()?.totalBytes != null
+                      }
+                    >
+                      <span> {formatByteSize(update()!.totalBytes!)}</span>
+                    </Show>
+                    <Show when={tools()?.state === 'bundled'}>
+                      <span>
+                        {' '}
+                        {message('updatesHub.bundledManager', {
+                          version: tools()?.version ?? '',
+                        })}
+                      </span>
+                    </Show>
+                  </>
+                }
+                action={
+                  <>
+                    <Show
+                      when={
+                        update()?.state === 'available' &&
+                        update()?.offerSha256 &&
+                        bridge?.downloadUpdate
+                      }
+                    >
+                      <ProductButton
+                        icon={Download}
+                        disabled={busy()}
+                        onClick={() => {
+                          const offer = update()!.offerSha256!
+                          void props.act(() => bridge!.downloadUpdate!(offer))
+                        }}
+                      >
+                        {message('updatesHub.download')}
+                      </ProductButton>
+                    </Show>
+                    <Show
+                      when={
+                        update()?.state === 'ready' &&
+                        bridge?.installUpdate &&
+                        restartAvailable()
+                      }
+                    >
+                      <ProductButton
+                        disabled={busy()}
+                        onClick={() =>
+                          void props.act(
+                            async () => {},
+                            message('updatesHub.savedForLater'),
+                          )
+                        }
+                      >
+                        {message('desktopUpdate.later')}
+                      </ProductButton>
+                      <ProductButton
+                        icon={RotateCw}
+                        fill="solid"
+                        disabled={busy()}
+                        onClick={() =>
+                          void props.act(() => bridge!.installUpdate!())
+                        }
+                      >
+                        {message('desktopUpdate.restart')}
+                      </ProductButton>
+                    </Show>
+                  </>
+                }
+              />
+            </ProductList>
+            <Show when={update()?.state === 'downloading'}>
+              <ProductProgress
+                label={message('desktopUpdate.downloading')}
+                value={progress()}
+              />
+              <Show when={update()?.downloadedBytes != null}>
+                <p class="dinkster-description">
+                  {update()?.totalBytes
+                    ? message('desktopUpdate.bytes', {
+                        done: formatByteSize(update()!.downloadedBytes!),
+                        total: formatByteSize(update()!.totalBytes!),
+                      })
+                    : formatByteSize(update()!.downloadedBytes!)}
+                </p>
+              </Show>
+            </Show>
+            <Show when={update()?.releaseNotes}>
+              {(notes) => (
+                <ProductDisclosure title={message('desktopUpdate.notes')}>
+                  <p>{notes()}</p>
+                </ProductDisclosure>
+              )}
+            </Show>
+            <Show when={tools()?.state !== 'bundled' && tools()}>
+              {(current) => (
+                <ProductList
+                  variant="plain"
+                  label={message('desktopUpdate.tools.title')}
+                >
+                  <ProductListRow
+                    title={message('desktopUpdate.tools.title')}
+                    description={
+                      <>
+                        <Show when={current().runningVersion}>
+                          {(version) => (
+                            <span>
+                              {message('desktopUpdate.tools.running', {
+                                version: version(),
+                              })}{' '}
+                            </span>
+                          )}
+                        </Show>
+                        <Show when={current().version}>
+                          {(version) => (
+                            <span>
+                              {message('desktopUpdate.tools.offered', {
+                                version: version(),
+                              })}{' '}
+                            </span>
+                          )}
+                        </Show>
+                        <Show
+                          when={
+                            !['failed', 'blocked'].includes(current().state)
+                          }
+                        >
+                          <span>
+                            {message(`desktopUpdate.tools.${current().state}`)}
+                          </span>
+                        </Show>
+                      </>
+                    }
+                    action={
+                      <Show
+                        when={
+                          ['available', 'ready', 'blocked'].includes(
+                            current().state,
+                          ) &&
+                          current().offerSha256 &&
+                          bridge?.downloadAndRestartToolsUpdate &&
+                          restartAvailable()
+                        }
+                      >
+                        <ProductButton
+                          disabled={busy()}
+                          onClick={() => setReview({ ...current() })}
+                        >
+                          {message('updatesHub.review')}
+                        </ProductButton>
+                      </Show>
+                    }
+                  />
+                </ProductList>
+              )}
+            </Show>
+          </ProductSettingsSection>
+          <ProductDisclosure title={message('updatesHub.preferences')}>
+            <For each={preferences.filter((preference) => preference.save)}>
+              {(preference) => (
+                <div class="dinkster-setting-row">
+                  <div class="dinkster-setting-copy">
+                    <label for={`desktop-${preference.id}`}>
+                      {message(preference.label)}
+                    </label>
+                    <p id={`desktop-${preference.id}-description`}>
+                      {message(preference.description)}
+                    </p>
+                  </div>
+                  <div class="dinkster-setting-control">
+                    <ProductSwitch
+                      id={`desktop-${preference.id}`}
+                      label={message(preference.label)}
+                      aria-describedby={`desktop-${preference.id}-description`}
+                      checked={info()?.[preference.id] === true}
+                      disabled={!info() || props.pending}
+                      onChange={(enabled) =>
+                        void props.act(
+                          async () => {
+                            await preference.save!(enabled)
+                            if (info())
+                              props.onInfo({
+                                ...info()!,
+                                [preference.id]: enabled,
+                              })
+                          },
+                          message('updatesHub.preferencesSaved'),
+                          'desktopUpdate.automaticFailed',
+                        )
+                      }
+                    />
+                  </div>
+                </div>
+              )}
+            </For>
+            <p class="dinkster-description">{message('updatesHub.approval')}</p>
+          </ProductDisclosure>
+          <Show when={review()}>
+            {(offer) => (
+              <ProductDialog
+                size="confirmation"
+                title={message('updatesHub.managerReview')}
+                dismissLabel={message('updatesHub.cancel')}
+                onDismiss={() => setReview(undefined)}
+                action={
+                  <ProductButton
+                    icon={Download}
+                    fill="solid"
+                    disabled={
+                      busy() || offer().offerSha256 !== tools()?.offerSha256
+                    }
+                    onClick={() => {
+                      const identity = offer().offerSha256!
+                      setReview(undefined)
+                      void props.act(() =>
+                        bridge!.downloadAndRestartToolsUpdate!(identity),
+                      )
+                    }}
+                  >
+                    {message('updatesHub.downloadRestart')}
+                  </ProductButton>
+                }
+              >
+                <p>
+                  {message('updatesHub.managerVersions', {
+                    current: offer().runningVersion,
+                    version: offer().version ?? '',
+                  })}
+                </p>
+                <Show when={offer().detail}>
+                  <p>{offer().detail}</p>
+                </Show>
+                <Show when={offer().totalBytes != null}>
+                  <p>
+                    {message('updatesHub.downloadSize', {
+                      size: formatByteSize(offer().totalBytes!),
+                    })}
+                  </p>
+                </Show>
+                <ProductNotice>
+                  {message('updatesHub.managerScope')}
+                </ProductNotice>
+              </ProductDialog>
+            )}
           </Show>
-          <Show when={offer().releaseNotes}>{(notes) => <ProductDisclosure title={message('desktopUpdate.notes')}><p>{notes()}</p></ProductDisclosure>}</Show>
-        </>}</Show>
-      </div>
-      <div class="dinkster-setting-control">
-        <Show when={update()?.state === 'ready' && bridge.installUpdate && restartAvailable() && later() !== update()?.version}
-          fallback={<ProductButton icon={RefreshCw} disabled={busy()} onClick={() => void act('desktop', async () => { setLater(undefined); await bridge.checkForUpdates!() })}>{message('desktopUpdate.check')}</ProductButton>}>
-          <ProductButton disabled={busy()} onClick={() => setLater(update()?.version)}>{message('desktopUpdate.later')}</ProductButton>
-          <ProductButton icon={RotateCw} disabled={busy()} onClick={() => void act('desktop', () => bridge.installUpdate!())}>{message('desktopUpdate.restart')}</ProductButton>
         </Show>
-      </div>
-    </div>
-    <Show when={bridge.setAutomaticInstall}>
-      <div class="dinkster-setting-row">
-        <div class="dinkster-setting-copy">
-          <label for="desktop-automatic-install">{message('desktopUpdate.automatic')}</label>
-          <p id="desktop-automatic-install-description">{message('desktopUpdate.automaticDescription')}</p>
-        </div>
-        <div class="dinkster-setting-control">
-          <ProductSwitch id="desktop-automatic-install" label={message('desktopUpdate.automatic')} aria-describedby="desktop-automatic-install-description" checked={info()?.automaticInstall === true} disabled={!info() || busy()} onChange={(enabled) => void act('automatic', async () => {
-            await bridge.setAutomaticInstall!(enabled)
-            setInfo((current) => current && { ...current, automaticInstall: enabled })
-          })} />
-        </div>
-      </div>
-    </Show>
-    <Show when={tools() && bridge.checkForToolsUpdates}>
-      <div class="dinkster-setting-row">
-        <div class="dinkster-setting-copy">
-          <strong>{message('desktopUpdate.tools.title')}</strong>
-          <Show when={tools()!.runningVersion}>{(version) => <p>{message('desktopUpdate.tools.running', { version: version() })}</p>}</Show>
-          <Show when={tools()!.version}>{(version) => <p>{message('desktopUpdate.tools.offered', { version: version() })}</p>}</Show>
-          <Show when={tools()!.state !== 'failed'}><p role="status">{message(`desktopUpdate.tools.${tools()!.state}`)}</p></Show>
-        </div>
-        <div class="dinkster-setting-control">
-          <ProductButton icon={RefreshCw} disabled={busy() || tools()!.state === 'adopted'} onClick={() => void act('tools', () => bridge.checkForToolsUpdates!())}>{message('desktopUpdate.check')}</ProductButton>
-          <Show when={tools()!.state === 'ready' && bridge.installToolsUpdate && restartAvailable()}>
-            <ProductButton icon={RotateCw} disabled={busy()} onClick={() => void act('tools', () => bridge.installToolsUpdate!())}>{message('desktopUpdate.restart')}</ProductButton>
-          </Show>
-        </div>
-      </div>
-    </Show>
-  </ProductSettingsSection>
+      </Show>
+    </>
+  )
 }
