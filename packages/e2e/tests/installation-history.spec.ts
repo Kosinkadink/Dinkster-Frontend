@@ -20,14 +20,38 @@ test('installation history expands independently of review and restore', async (
     if (path.endsWith('/facts')) return route.fulfill({ json: { root, environmentId: root, host: { kind: 'local' }, current: 3,
       build: { version: '0.0.25', source: 'published', channel: 'stable', variant: 'linux-cpu', label: 'CPU only' }, engines: [] } })
     if (path.endsWith('/history')) return route.fulfill({ json: { current: 3, history } })
+    if (path.endsWith('/restore')) {
+      const id = Number(new URL(route.request().url()).searchParams.get('entry'))
+      const availability = { availableLocally: id === 2, unavailableExact: [],
+        downloadRequired: id === 2 ? [] : [{ artifact: 'video-1.0.0.zip', size: 12000000 }] }
+      return route.fulfill({ json: { plan: { exact: true, restartRequired: true, availability,
+        affectedProjects: [{ name: 'Portraits' }, { name: 'Test clips' }],
+        alternatives: [{ planId: `restore-${id}`, approval: 'snapshot', snapshot: history[id - 1]!.snapshot, availability }],
+      } } })
+    }
     if (path.endsWith('/space')) return route.fulfill({ json: { space: { allocatedBytes: 42424242 } } })
     if (path.endsWith('/usage')) return route.fulfill({ json: { projects: 2 } })
     if (path.endsWith('/sandbox/readiness')) return route.fulfill({ json: { sandboxPacks: false, available: true } })
     if (path.endsWith('/packs')) return route.fulfill({ json: { available: true, packs: [] } })
-    if (path.endsWith('/update')) return route.fulfill({ json: { activeJob: null, plan: {
-      id: 'main', root, version: '0.0.26', sourceChannel: 'stable', channel: 'stable', stale: false, refusal: null,
-      components: [{ kind: 'engine', name: 'dinkster', current: { version: '0.0.25' }, target: { version: '0.0.26' }, changed: true }],
-    } } })
+    if (path.endsWith('/update')) {
+      if (route.request().method() === 'POST') {
+        writes.push(route.request().postDataJSON().planId)
+        return route.fulfill({ json: { id: 'change', root, operation: 'update', state: 'running' } })
+      }
+      const selected = new URL(route.request().url()).searchParams.getAll('selected')
+      const choices = ['runtime', 'pack:Video', 'pack:Image'].map(id => ({ id, kind: id === 'runtime' ? 'runtime' : 'pack',
+        name: id.split(':').pop(), selected: !selected.length || selected.includes(id) }))
+      return route.fulfill({ json: { activeJob: null, plan: {
+        id: selected.join(',') || 'all', root, version: '0.0.26', sourceChannel: 'stable', channel: 'stable', stale: false, refusal: null,
+        choices, restartRequired: true, impact: { projects: [{ name: 'Portraits' }, { name: 'Test clips' }] },
+        components: [
+          { kind: 'engine', choiceId: 'runtime', current: { version: '0.0.25' }, target: { version: '0.0.26' }, changed: true },
+          { kind: 'editor', choiceId: 'runtime', current: { version: '0.1.2' }, target: { version: '0.1.3' }, changed: true },
+          { kind: 'tools', application: 'launcher', target: { version: '0.0.99' }, changed: true },
+          ...['Video', 'Image'].map(name => ({ kind: 'pack', name, choiceId: `pack:${name}`, current: { version: '1.0.2' }, target: { version: '1.0.3' }, changed: true })),
+        ],
+      } } })
+    }
     return route.fulfill({ json: { activeJob: null } })
   })
   await page.route('**/api/**', route => route.fulfill({ json: new URL(route.request().url()).pathname === '/api/principals'
@@ -42,7 +66,7 @@ test('installation history expands independently of review and restore', async (
   await event.click()
   await expect(list.getByRole('table')).toContainText('0.1.2')
   await expect(page.getByRole('dialog')).toHaveCount(0)
-  const review = page.getByRole('button', { name: '1 update available' })
+  const review = page.getByRole('button', { name: '3 updates available' })
   for (const width of [1440, 900, 390]) {
     await page.setViewportSize({ width, height: 900 })
     if (!await event.isVisible()) await page.locator('[data-project-selection]').first().click()
@@ -51,7 +75,33 @@ test('installation history expands independently of review and restore', async (
     await waitForProductFonts(page)
     await page.screenshot({ path: testInfo.outputPath(`history-${width}.png`) })
   }
+  const dialog = page.getByRole('dialog')
+  const restores = list.getByRole('button', { name: 'Restore', exact: true })
+  await restores.first().click()
+  await expect(dialog).toContainText('available locally')
+  await expect(dialog.getByRole('table')).toContainText('1.0.2')
+  await expect(dialog.getByRole('table')).toContainText('1.0.1')
+  await page.screenshot({ path: testInfo.outputPath('restore-local.png') })
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  await restores.last().click()
+  await expect(dialog.getByRole('button', { name: 'Download and restore' })).toBeEnabled()
+  await expect(dialog).toContainText('video-1.0.0.zip')
+  await expect(dialog).toContainText('Portraits')
+  await page.screenshot({ path: testInfo.outputPath('restore-download.png') })
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
   await review.click()
-  await expect(page.getByRole('dialog')).toContainText('0.0.26')
+  await expect(dialog).toContainText('0.0.26')
+  await expect(dialog).not.toContainText('0.0.99')
+  await dialog.getByRole('button', { name: 'Download and install' }).scrollIntoViewIfNeeded()
+  await page.screenshot({ path: testInfo.outputPath('review-390.png') })
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await dialog.getByText('Installation software and required packs', { exact: true }).click()
+  await expect(dialog.getByRole('table')).toContainText('Video pack')
+  await expect(dialog.getByRole('table')).not.toContainText('0.0.26')
+  await expect(dialog.getByRole('table')).not.toContainText('0.1.3')
+  await page.screenshot({ path: testInfo.outputPath('review-packs.png') })
   expect(writes).toEqual([])
+  await dialog.getByRole('button', { name: 'Download and install' }).click()
+  await expect(dialog).toHaveCount(0)
+  expect(writes).toEqual(['/supervisor/installations/update', 'pack:Video,pack:Image'])
 })

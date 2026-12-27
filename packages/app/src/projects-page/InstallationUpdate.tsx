@@ -1,9 +1,9 @@
-import { For, Show } from 'solid-js'
+import { createSignal, For, Show } from 'solid-js'
 import CircleArrowUp from 'lucide-solid/icons/circle-arrow-up'
 import { formatByteSize } from '@dinkster/core'
 import { supervisorApi } from '@dinkster/client'
 import {
-  createPageLoad, ProductButton, ProductDialog, ProductInlineProblem, ProductLoading,
+  createPageLoad, ProductButton, ProductCheckbox, ProductDialog, ProductInlineProblem, ProductLoading,
   ProductNotice, ProductPath, ProductProjectSection, ProductRetryButton, ProductSegmented, ProductTable,
 } from '@dinkster/ui'
 import { useAppMessage } from '../locale.js'
@@ -24,13 +24,20 @@ export interface UpdateReview {
     downloadBytes: number | null
     downgrade: boolean
     refusal: { message: string } | null
-    components: { kind: 'engine' | 'base' | 'editor' | 'compiler' | 'tools' | 'pack'; name: string; current: Identity; target: Identity; changed: boolean; application?: 'launcher' | 'installation' }[]
+    choices?: { id: string; kind: 'runtime' | 'pack'; name: string; selected: boolean }[]
+    restartRequired?: boolean
+    components: { kind: 'engine' | 'base' | 'editor' | 'compiler' | 'tools' | 'pack'; name: string; current: Identity; target: Identity; changed: boolean; application?: 'launcher' | 'installation'; choiceId?: string | null }[]
     impact: { projects: { name: string; fallback: boolean }[] } | null
   }
 }
 
-export function installationComponent(row: UpdateReview['plan']['components'][number]) {
+function installationComponent(row: UpdateReview['plan']['components'][number]) {
   return row.kind !== 'tools' && row.application !== 'launcher'
+}
+
+export function availableUpdates(plan: UpdateReview['plan']) {
+  // Earlier Home versions offer only one atomic installation update.
+  return plan.choices?.length ?? Number(Boolean(plan.components?.some((row) => installationComponent(row) && row.changed)))
 }
 
 export function InstallationUpdate(props: {
@@ -42,14 +49,29 @@ export function InstallationUpdate(props: {
 }) {
   const message = useAppMessage()
   const page = createPageLoad<UpdateReview>()
-  const read = (channel?: Channel) => page.load(() => supervisorApi('').setup.planUpdate<UpdateReview>(props.root, channel, { logDetail: true }))
+  const [selection, setSelection] = createSignal<string[]>()
+  const read = (channel?: Channel, selected?: string[]) => {
+    setSelection(selected)
+    if (selected?.length === 0) return
+    return page.load(async () => {
+      const review = await supervisorApi('').setup.planUpdate<UpdateReview>(props.root, channel, { logDetail: true, ...(selected ? { selected } : {}) })
+      if (selected) {
+        const accepted = review.plan.choices?.filter((item) => item.selected)
+        if (review.plan.channel !== channel || accepted?.length !== selected.length || !accepted.every((item) => selected.includes(item.id))) {
+          throw new Error(message('installations.update.failed'))
+        }
+      }
+      return review
+    })
+  }
   if (props.review) void page.load(async () => props.review!)
   else void read()
   const plan = () => page.value()?.plan
   const switching = () => plan()?.channel !== plan()?.sourceChannel
-  const changed = () => switching() || plan()?.components?.some((row) => installationComponent(row) && row.changed)
+  const picked = () => selection() ?? plan()?.choices?.filter((choice) => choice.selected).map((choice) => choice.id)
+  const changed = () => switching() || Boolean(plan() && availableUpdates(plan()!))
   const blocked = () => page.pending() || page.error() || props.jobs.blocked() || setupJobActive(page.value()?.activeJob)
-    || !changed() || plan()?.root !== props.root || plan()?.stale !== false || plan()?.refusal !== null
+    || (!switching() && picked()?.length === 0) || !changed() || plan()?.root !== props.root || plan()?.stale !== false || plan()?.refusal !== null
     || !plan()?.components?.length || (switching() && !plan()?.impact?.projects)
   const apply = async () => {
     if (blocked()) return
@@ -57,14 +79,14 @@ export function InstallationUpdate(props: {
     props.onDismiss()
   }
   const identity = (value: Identity) => value?.version ?? value?.digest?.split(':').pop()?.slice(0, 12) ?? '-'
-  return <ProductDialog title={message('installations.update.title', { name: props.name })} pending={props.jobs.changing()} onDismiss={props.onDismiss} growth="down"
+  return <ProductDialog title={message('installations.update.title', { name: props.name })} pending={props.jobs.changing()} onDismiss={props.onDismiss} size="wide"
     action={<ProductButton icon={CircleArrowUp} fill="solid" disabled={Boolean(blocked())} onClick={() => { void apply() }}>
-      {message(switching() ? 'installations.update.switch' : 'installations.update.apply')}
+      {message(switching() ? 'installations.update.switch' : plan()?.choices ? 'installations.update.download' : 'installations.update.apply')}
     </ProductButton>}>
     <ProductPath value={props.root} />
     <Show when={page.pending()}><ProductLoading label={message('setup.checking')} /></Show>
     <Show when={!page.pending() && (page.error() || !plan()?.components)}>
-      <ProductInlineProblem message={plan()?.refusal?.message ?? message('installations.update.failed')} onRetry={() => read()} />
+      <ProductInlineProblem message={plan()?.refusal?.message ?? message('installations.update.failed')} onRetry={() => read(plan()?.channel, selection())} />
     </Show>
     <Show when={!page.pending() && !page.error() && plan()?.components && plan()}>{(offer) => <>
       <ProductProjectSection title={message('installations.update.current', { channel: message(`setup.channel.${offer().sourceChannel}`) })}>
@@ -77,26 +99,39 @@ export function InstallationUpdate(props: {
       </ProductProjectSection>
       <Show when={offer().refusal}>{(problem) => <ProductNotice tone="warning">{problem().message}</ProductNotice>}</Show>
       <Show when={offer().stale}><ProductNotice tone="warning" action={
-        <ProductRetryButton pending={page.pending()} onClick={() => read(offer().channel)} />
+        <ProductRetryButton pending={page.pending()} onClick={() => read(offer().channel, selection())} />
       }>{message('installations.update.cached')}</ProductNotice></Show>
       <Show when={!offer().stale && !offer().refusal && !changed()}><p>{message('installations.update.same')}</p></Show>
       <Show when={offer().downgrade}><ProductNotice tone="warning">{message('installations.update.older')}</ProductNotice></Show>
-      <ProductTable variant="quiet" label={message('installations.update.changes')} rows={offer().components.filter(installationComponent)} columns={[
+      <Show when={!switching() && offer().choices?.length}>
+        <ProductProjectSection title={message('installations.update.choose')}>
+          <For each={offer().choices}>{(choice) => <ProductCheckbox
+            label={choice.kind === 'runtime' ? message('installations.update.runtime') : message('installations.update.pack', { name: choice.name })}
+            checked={picked()?.includes(choice.id) ?? false} disabled={props.jobs.changing() || offer().stale || Boolean(offer().refusal)}
+            onChange={(event) => {
+              const ids = picked() ?? []
+              void read(offer().channel, event.currentTarget.checked ? [...ids, choice.id] : ids.filter((id) => id !== choice.id))
+            }} />}</For>
+          <Show when={!picked()?.length}><p>{message('installations.update.select')}</p></Show>
+        </ProductProjectSection>
+      </Show>
+      <Show when={switching() || picked()?.length !== 0}>
+      <ProductTable variant="quiet" label={message('installations.update.changes')} rows={offer().components.filter((row) => installationComponent(row)
+        && (!offer().choices || switching() || row.choiceId && picked()?.includes(row.choiceId)))} columns={[
         { label: message('installations.restore.software'), cell: (row) => message(`installations.update.${row.kind}`, { name: row.name }) },
         { label: message('installations.restore.now'), cell: (row) => identity(row.current) },
         { label: message('installations.update.after'), cell: (row) => identity(row.target) },
       ]} />
-      <For each={offer().components.filter((row) => row.kind === 'tools' && row.target)}>{(row) =>
-        <p class="dinkster-description">{message('installations.update.tools', { version: identity(row.target) })}</p>}
-      </For>
-      <Show when={changed()}><p>{offer().downloadBytes == null ? message('installations.update.unknown')
+      <Show when={offer().restartRequired}><p class="dinkster-description">{message('installations.update.restart', { name: props.name })}</p></Show>
+      <Show when={changed()}><p class="dinkster-description">{offer().downloadBytes == null ? message('installations.update.unknown')
         : message('installations.update.bytes', { size: formatByteSize(offer().downloadBytes!) })}</p></Show>
-      <Show when={switching()}>
+      <Show when={switching() || offer().impact?.projects}>
         <Show when={offer().impact?.projects} fallback={<ProductNotice tone="warning">{message('installations.update.noImpact')}</ProductNotice>}>
-          {(projects) => <ProductProjectSection title={message('installations.update.projects', { count: projects().length })}>
-            <For each={projects()}>{(project) => <p>{project.fallback ? message('installations.update.fallback', { name: project.name }) : project.name}</p>}</For>
-          </ProductProjectSection>}
+          {(projects) => <p class="dinkster-description">{message('installations.update.projects', { count: projects().length })}
+            {projects().length ? ': ' : ''}{projects().map((project) => project.fallback ? message('installations.update.fallback', { name: project.name }) : project.name).join(', ')}
+          </p>}
         </Show>
+      </Show>
       </Show>
     </>}</Show>
   </ProductDialog>

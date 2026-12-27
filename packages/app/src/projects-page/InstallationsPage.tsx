@@ -36,8 +36,8 @@ import { SetupForm, type SetupStatus } from '../SetupForm.js'
 import { pageLoadFailure } from '../request-failure.js'
 import type { EngineState, PageInstallation, ProjectsSource } from './ProjectsPage.js'
 import { InstallationSandbox } from './InstallationSandbox.js'
-import { createInstallationJobs, InstallationRepair, InstallationRestore, software, usePieceName, type Snapshot } from './InstallationRestore.js'
-import { installationComponent, InstallationUpdate, type UpdateReview } from './InstallationUpdate.js'
+import { createInstallationJobs, InstallationRepair, InstallationRestore, software, usePieceName, type RecordedSoftware, type Snapshot } from './InstallationRestore.js'
+import { availableUpdates, InstallationUpdate, type UpdateReview } from './InstallationUpdate.js'
 import { InstallationMove } from './InstallationMove.js'
 import { InstallationDevelopment } from './InstallationDevelopment.js'
 import { InstallationRemove } from './InstallationRemove.js'
@@ -99,6 +99,7 @@ interface InstallationHistory {
     readonly reason: string
     readonly timestamp: string
     readonly snapshot: Snapshot
+    readonly software?: RecordedSoftware
   }[]
 }
 
@@ -119,7 +120,7 @@ function SelectedInstallationHistory(props: { readonly root: string; readonly re
   const timeline = createMemo(() => {
     let previous: ReadonlyMap<string, string> | undefined
     return new Map((page.value()?.history ?? []).map((entry) => {
-      const { pieces } = software(entry.snapshot)
+      const { pieces } = software(entry.snapshot, entry.software)
       const before = previous
       previous = pieces
       const rows = [...new Set([...pieces.keys(), ...before?.keys() ?? []])].map((key) => {
@@ -244,7 +245,7 @@ function InstallationSoftware(props: {
     if (facts()?.build?.source !== 'published' || page.pending() || page.error() || update.pending() || update.error()
       || !review || review.plan.root !== props.root || review.plan.stale !== false || review.plan.refusal !== null
       || setupJobActive(review.activeJob)) return 0
-    return review.plan.components?.filter((row) => installationComponent(row) && row.changed).length ?? 0
+    return availableUpdates(review.plan)
   })
   const ReviewAction = () => <Show when={!props.disabled && available() > 0}>
     <ProductButton density="panel" intent="add" icon={CircleArrowUp} onClick={() => props.onUpdate(update.value()!)}>
