@@ -110,6 +110,7 @@ export interface ShellNavigation {
   showProjects(options?: {
     readonly newProject?: boolean;
     readonly installationRoot?: string;
+    readonly place?: "updates" | "installations";
   }): void;
   returnToEditor(): void;
   cancelOpening(): void;
@@ -803,6 +804,7 @@ export function Shell(props: {
       push({
         kind: "projects",
         newProject: options?.newProject === true,
+        ...(options?.place ? { place: options.place } : {}),
         ...(options?.installationRoot
           ? { installationRoot: options.installationRoot }
           : {}),

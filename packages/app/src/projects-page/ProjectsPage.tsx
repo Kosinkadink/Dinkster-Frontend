@@ -158,7 +158,9 @@ import "@dinkster/ui/styles.css";
 import { byProjectTime, formatWhen, projectTime } from "./project-facts.js";
 import { WorkflowPicture } from "./workflow-picture.js";
 import { EngineLogDialog } from "../EngineRunControl.js";
-import { InstallationsView } from "./InstallationsPage.js";
+import { InstallationUpdates, InstallationsView } from "./InstallationsPage.js";
+import { UpdatesView } from "../UpdatesView.js";
+import { UpdatesNavigation } from "../UpdatesNavigation.js";
 import { RenameDialog } from "./RenameDialog.js";
 import { DeleteProjectDialog } from "./DeleteProjectDialog.js";
 import { failureMessage, pageLoadFailure } from "../request-failure.js";
@@ -292,6 +294,7 @@ export interface ProjectsPageShell {
         readonly kind: "projects";
         readonly newProject: boolean;
         readonly installationRoot?: string;
+        readonly place?: "updates" | "installations";
       }
     | { readonly kind: "editor"; readonly projectId: string };
   readonly opening: () => ProjectOpening | undefined;
@@ -306,6 +309,7 @@ export interface ProjectsPageShell {
   showProjects(options?: {
     readonly newProject?: boolean;
     readonly installationRoot?: string;
+    readonly place?: "updates" | "installations";
   }): void;
   returnToEditor(): void;
   cancelOpening(): void;
@@ -562,7 +566,7 @@ export function processSource(
   };
 }
 
-type Place = "projects" | "installations";
+type Place = "projects" | "installations" | "updates";
 
 const PLACES = [
   ["projects", LayoutGrid],
@@ -613,12 +617,20 @@ export function ProjectsPage(props: { readonly shell: ProjectsPageShell }) {
     allowInInput: true,
   });
   const [place, setPlace] = createSignal<Place>("projects");
+  const openUpdates = () => {
+    closeSettings();
+    props.shell.showProjects({ place: "updates" });
+    setPlace("updates");
+  };
   const installationRoot = () => {
     const view = props.shell.view();
     return view.kind === "projects" ? view.installationRoot : undefined;
   };
   createEffect(() => {
-    if (installationRoot()) setPlace("installations");
+    const view = props.shell.view();
+    if (view.kind === "projects" && view.place) setPlace(view.place);
+    else if (installationRoot()) setPlace("installations");
+    else setPlace("projects");
   });
   const [count, setCount] = createSignal<number>();
   const [setupStatus, setSetupStatus] = createSignal<SetupStatus>();
@@ -726,7 +738,7 @@ export function ProjectsPage(props: { readonly shell: ProjectsPageShell }) {
           </>
         }
         search={<></>}
-        actions={<></>}
+        actions={<UpdatesNavigation onOpen={openUpdates} current={place() === "updates"} />}
       />
       <div class="body">
         <IconBar
@@ -744,7 +756,10 @@ export function ProjectsPage(props: { readonly shell: ProjectsPageShell }) {
                 tooltip={message(`projects.place.${id}`)}
                 pressed={place() === id}
                 testId={`projects-place-${id}`}
-                onActivate={() => setPlace(id)}
+                onActivate={() => {
+                  props.shell.showProjects(id === "projects" ? undefined : { place: id });
+                  setPlace(id);
+                }}
               />
             )}
           </For>
@@ -820,6 +835,11 @@ export function ProjectsPage(props: { readonly shell: ProjectsPageShell }) {
                 onEngine={setEngine}
                 onSetupStatusChange={setSetupStatus}
               />
+            </Match>
+            <Match when={place() === "updates"}>
+              <UpdatesView installations={(revision, onInventory) => (
+                <InstallationUpdates source={source} refreshRevision={revision()} onInventory={onInventory} />
+              )} />
             </Match>
           </Switch>
         </div>
@@ -950,6 +970,7 @@ export function ProjectsPage(props: { readonly shell: ProjectsPageShell }) {
           <SettingsDialog
             autofocusSearch
             onClose={closeSettings}
+            onOpenUpdates={openUpdates}
             settings={settings}
             commands={commands}
             keybindings={keybindings}

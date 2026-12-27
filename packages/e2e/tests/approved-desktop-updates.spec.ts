@@ -2,8 +2,10 @@ import { expect, test, type Page } from '../visual.js'
 interface DesktopInfo {
   appVersion: string
   automaticInstall?: boolean
-  update: { state: string; version?: string; detail: string }
-  tools?: { state: string; runningVersion: string; version?: string }
+  automaticChecks?: boolean
+  automaticDownload?: boolean
+  update: { state: string; version?: string; detail: string; offerSha256?: string; checkedAt?: string; lastCheckError?: string; downloadedBytes?: number; totalBytes?: number; releaseNotes?: string }
+  tools?: { ownership: 'owned' | 'external'; state: string; runningVersion: string; version?: string; offerSha256?: string; detail?: string; lastRestartError?: string; restartBlockedReason?: string }
 }
 
 declare global {
@@ -57,10 +59,17 @@ test('an existing empty project opens without setup and still permits explicitly
   await page.screenshot({ path: testInfo.outputPath('explicit-project-setup-dark.png') })
 })
 
-test('Desktop and Stable Home tools keep separate explicit actions and Desktop-only startup opt-in', async ({ page }, testInfo) => {
+test('toolbar and Settings share Updates with metadata-only checks and separate download consent', async ({ page }, testInfo) => {
   await emptyHome(page)
+  await page.route('**/supervisor/installations', route => route.fulfill({ json: { installations: [
+    { root: '/installs/main', installationId: 'main', name: 'Main' },
+    { root: '/installs/previous', installationId: 'main', name: 'Previous release' },
+    { root: '/installs/experimental', installationId: 'experimental', name: 'Experimental' },
+  ] } }))
   await page.addInitScript(() => {
-    let current: DesktopInfo = { appVersion: '1.0.0', update: { state: 'ready', version: '1.1.0', detail: '' }, tools: { state: 'idle', runningVersion: '2.0.0' } }
+    let current: DesktopInfo = { appVersion: '1.0.0', automaticChecks: true, automaticDownload: true, automaticInstall: false,
+      update: { state: 'available', version: '1.1.0', detail: '', offerSha256: 'app-offer', checkedAt: '2026-12-27T08:00:00Z', totalBytes: 248000000, releaseNotes: 'Improves restart recovery.' },
+      tools: { ownership: 'owned', state: 'available', runningVersion: '2.0.0', version: '2.1.0', offerSha256: 'manager-offer', detail: 'Adds support for restarting after an update without losing the open project.' } }
     const calls: string[] = []
     const listeners = new Set<(value: DesktopInfo) => void>()
     const publish = (patch: Partial<DesktopInfo>) => { current = { ...current, ...patch }; for (const listener of listeners) listener(current) }
@@ -72,53 +81,127 @@ test('Desktop and Stable Home tools keep separate explicit actions and Desktop-o
       connectionCredentials: async () => ({ custody: false, profiles: [] }),
       onInfo: (listener: (value: DesktopInfo) => void) => { listeners.add(listener); return () => listeners.delete(listener) },
       checkForUpdates: async () => { calls.push('desktop-check') },
+      downloadUpdate: async (offer: string) => { calls.push(`download:${offer}`); publish({ update: { ...current.update, state: 'downloading', downloadedBytes: 62000000 } }) },
       installUpdate: async () => { calls.push('desktop-install') },
       setAutomaticInstall: async (enabled: boolean) => { calls.push(`automatic:${enabled}`); publish({ automaticInstall: enabled }) },
-      checkForToolsUpdates: async () => { calls.push('tools-check'); publish({ tools: { state: 'checking', runningVersion: '2.0.0' } }) },
-      installToolsUpdate: async () => { calls.push('tools-install'); publish({ tools: { state: 'blocked', runningVersion: '2.0.0', version: '2.1.0' } }) },
+      setAutomaticChecks: async (enabled: boolean) => { calls.push(`checks:${enabled}`); publish({ automaticChecks: enabled }) },
+      setAutomaticDownload: async (enabled: boolean) => { calls.push(`auto-download:${enabled}`); publish({ automaticDownload: enabled }) },
+      checkForToolsUpdates: async () => {
+        calls.push('tools-check')
+        if (current.update.lastCheckError) throw new Error('private diagnostic')
+      },
+      downloadAndRestartToolsUpdate: async (offer: string) => {
+        calls.push(`tools-install:${offer}`)
+        publish({ tools: { ...current.tools!, state: 'blocked', lastRestartError: 'private diagnostic' } })
+        throw new Error('private diagnostic')
+      },
       onUpdateRestart: () => () => {}, replyUpdateRestart: async () => {},
     })
     Reflect.set(window, 'updateTest', { calls, publish })
   })
   await page.goto('/?dinksterProject=default')
-  await page.getByTestId('settings-button').click()
-  const section = page.getByRole('region', { name: 'Desktop updates', exact: true })
-  await expect(section).toBeVisible()
-  const toggle = section.getByRole('switch', { name: 'Install queued Desktop updates on startup', exact: true })
+  await expect(page.getByTestId('graph-canvas')).toBeVisible()
+  await page.getByTestId('app-shell').getByTestId('updates-navigation').click()
+  await expect(page.getByTestId('projects-page').getByRole('heading', { name: 'Updates', exact: true })).toBeVisible()
+  await page.getByTestId('projects-page').getByRole('button', { name: 'Portable sketchbook', exact: true }).click()
+  await expect(page.getByTestId('graph-canvas')).toBeVisible()
+  const viewport = page.viewportSize()!
+  await page.setViewportSize({ width: 390, height: 900 })
+  await expect(page.getByTestId('app-shell').getByTestId('updates-navigation')).toHaveCount(0)
+  await page.getByTestId('dinkster-menu-button').click()
+  await page.screenshot({ path: testInfo.outputPath('updates-menu-narrow-dark.png') })
+  await page.locator('[data-item-id="updates"]').click()
+  await expect(page.getByTestId('projects-page').getByRole('heading', { name: 'Updates', exact: true })).toBeVisible()
+  await page.setViewportSize(viewport)
+  await page.getByTestId('projects-page').getByRole('button', { name: 'Portable sketchbook', exact: true }).click()
+  await page.getByTestId('app-shell-editor').getByTestId('settings-button').click()
+  await page.getByRole('button', { name: 'Open Updates', exact: true }).click()
+  const hub = page.getByTestId('projects-page')
+  await expect(hub.getByRole('heading', { name: 'Updates', exact: true })).toBeVisible()
+  await expect(hub.getByTestId('updates-navigation')).toHaveAttribute('aria-pressed', 'true')
+  await expect(page).toHaveURL(/updates/)
+  await hub.getByText('Update preferences', { exact: true }).click()
+  const toggle = hub.getByRole('switch', { name: 'Install ready app updates on next startup', exact: true })
   await expect(toggle).toHaveAttribute('aria-checked', 'false')
-  const tools = section.locator('.dinkster-setting-row').filter({ hasText: 'Shared Home tools (Stable)' })
-  await expect(tools).toContainText('Running version 2.0.0')
-  await expect(tools.getByRole('button', { name: 'Restart to update', exact: true })).toHaveCount(0)
-  await section.screenshot({ path: testInfo.outputPath('updates-default-off-dark.png') })
-  await section.getByRole('button', { name: 'Later', exact: true }).click()
-  await expect(section).toContainText('Version 1.1.0 is ready.')
-  await expect(section.getByRole('button', { name: 'Restart to update', exact: true })).toHaveCount(0)
+  await expect(hub.getByRole('switch', { name: 'Check automatically every 30 minutes', exact: true })).toHaveAttribute('aria-checked', 'true')
+  await page.screenshot({ path: testInfo.outputPath('updates-default-dark.png') })
   expect(await page.evaluate(() => window.updateTest.calls)).toEqual([])
+  await hub.getByRole('button', { name: 'Check for updates', exact: true }).click()
+  await expect(hub.getByRole('status').filter({ hasText: 'App and manager check complete' })).toBeVisible()
+  expect(await page.evaluate(() => window.updateTest.calls)).toEqual(['desktop-check', 'tools-check'])
+  await hub.getByRole('button', { name: 'Download', exact: true }).click()
+  await expect(hub.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '0.25')
+  await page.screenshot({ path: testInfo.outputPath('updates-downloading-dark.png') })
+  await page.evaluate(() => window.updateTest.publish({ update: { state: 'ready', version: '1.1.0', detail: '', checkedAt: '2026-12-27T08:00:00Z' }, tools: { ownership: 'owned', state: 'bundled', runningVersion: '2.0.0', version: '2.1.0' } }))
+  await expect(hub.getByText('Includes installation manager 2.1.0. No separate download is needed.', { exact: true })).toBeVisible()
+  await expect(hub.getByRole('button', { name: 'Review', exact: true })).toHaveCount(0)
+  await page.screenshot({ path: testInfo.outputPath('updates-ready-bundled-dark.png') })
+  await hub.getByRole('button', { name: 'Later', exact: true }).click()
+  await expect(hub.getByRole('status').filter({ hasText: 'Update saved for later' })).toBeVisible()
+  await expect(hub.getByRole('button', { name: 'Restart to update', exact: true })).toBeVisible()
   await toggle.click()
   await expect(toggle).toHaveAttribute('aria-checked', 'true')
-  await tools.getByRole('button', { name: 'Check for updates', exact: true }).click()
-  await expect(tools).toContainText('Checking for Home tools updates...')
-  await expect(toggle).toBeDisabled()
-  await page.evaluate(() => window.updateTest.publish({ tools: { state: 'ready', runningVersion: '2.0.0', version: '2.1.0' } }))
-  await expect(tools.getByRole('button', { name: 'Restart to update', exact: true })).toBeEnabled()
-  await expect(tools).toContainText('Offered version 2.1.0')
-  expect(await page.evaluate(() => window.updateTest.calls)).toEqual(['automatic:true', 'tools-check'])
-  await section.screenshot({ path: testInfo.outputPath('updates-tools-ready-dark.png') })
-  await tools.getByRole('button', { name: 'Restart to update', exact: true }).click()
-  await expect(tools).toContainText('Home tools restart paused.')
-  await expect(page.getByTestId('app-shell')).toBeVisible()
-  await section.screenshot({ path: testInfo.outputPath('updates-tools-blocked-dark.png') })
-  expect(await page.evaluate(() => window.updateTest.calls)).toEqual(['automatic:true', 'tools-check', 'tools-install'])
-  await page.evaluate(() => window.updateTest.publish({ tools: { state: 'failed', runningVersion: '2.0.0', version: '2.1.0' } }))
-  await expect(section.getByRole('alert')).toContainText('Home tools could not update.')
-  await page.setViewportSize({ width: 800, height: 800 })
-  await section.screenshot({ path: testInfo.outputPath('updates-tools-failed-dark.png') })
-  await toggle.click()
-  await expect(toggle).toHaveAttribute('aria-checked', 'false')
-  expect(await page.evaluate(() => window.updateTest.calls)).toEqual(['automatic:true', 'tools-check', 'tools-install', 'automatic:false'])
-  await page.evaluate(() => window.updateTest.publish({ tools: { state: 'adopted', runningVersion: '' } }))
-  await expect(tools).toContainText('Home was started outside Desktop')
-  await expect(tools).not.toContainText('Running version')
-  await expect(tools.getByRole('button', { name: 'Check for updates' })).toBeDisabled()
-  await section.screenshot({ path: testInfo.outputPath('updates-tools-adopted-dark.png') })
+  await hub.getByRole('switch', { name: 'Check automatically every 30 minutes', exact: true }).click()
+  await expect(hub.getByRole('switch', { name: 'Check automatically every 30 minutes', exact: true })).toHaveAttribute('aria-checked', 'false')
+  await hub.getByRole('switch', { name: 'Download desktop app updates automatically', exact: true }).click()
+  await expect(hub.getByRole('switch', { name: 'Download desktop app updates automatically', exact: true })).toHaveAttribute('aria-checked', 'false')
+  await page.evaluate(() => window.updateTest.publish({ tools: { ownership: 'owned', state: 'available', runningVersion: '2.0.0', version: '2.2.0', offerSha256: 'independent-offer', detail: 'Adds safe restart recovery.' } }))
+  await hub.getByRole('button', { name: 'Review', exact: true }).click()
+  const review = page.getByRole('dialog', { name: 'Update installation manager', exact: true })
+  await expect(review).toContainText('Adds safe restart recovery.')
+  await expect(review).toContainText('Shared by Main and Experimental.')
+  await expect(review).toContainText('engines and node packs stay unchanged')
+  await page.screenshot({ path: testInfo.outputPath('updates-manager-review-dark.png') })
+  await review.getByRole('button', { name: 'Download and restart', exact: true }).click()
+  await expect(hub.getByRole('alert')).toContainText('Manager restart paused.')
+  await expect(hub.getByRole('button', { name: 'Review', exact: true })).toBeEnabled()
+  await expect(hub).not.toContainText('private diagnostic')
+  expect(await page.evaluate(() => window.updateTest.calls)).toEqual(['desktop-check', 'tools-check', 'download:app-offer', 'automatic:true', 'checks:false', 'auto-download:false', 'tools-install:independent-offer'])
+  await page.screenshot({ path: testInfo.outputPath('updates-manager-blocked-dark.png') })
+  await page.evaluate(() => window.updateTest.publish({ update: { state: 'ready', version: '1.1.0', detail: '', checkedAt: '2026-12-27T08:00:00Z', lastCheckError: 'private diagnostic' } }))
+  await expect(hub.getByRole('alert')).toContainText('Showing saved results')
+  await hub.getByRole('button', { name: 'Try again', exact: true }).click()
+  await expect(hub.getByRole('button', { name: 'Check for updates', exact: true })).toBeEnabled()
+  await expect(hub.getByRole('alert')).toHaveCount(1)
+  await expect(hub).not.toContainText('private diagnostic')
+  await page.setViewportSize({ width: 600, height: 800 })
+  await page.screenshot({ path: testInfo.outputPath('updates-offline-narrow-dark.png') })
+  await page.evaluate(() => window.updateTest.publish({ tools: { ownership: 'external', state: 'adopted', runningVersion: '', restartBlockedReason: 'Started outside Desktop' } }))
+  await hub.getByRole('button', { name: 'Check for updates', exact: true }).click()
+  expect(await page.evaluate(() => window.updateTest.calls.slice(-1))).toEqual(['desktop-check'])
+  await expect(hub).toContainText('The manager was started outside Desktop')
+  await expect(hub.getByRole('button', { name: 'Review', exact: true })).toHaveCount(0)
+  await page.screenshot({ path: testInfo.outputPath('updates-manager-external-dark.png') })
+  await page.evaluate(() => window.updateTest.publish({ update: { state: 'current', detail: '' }, tools: { ownership: 'owned', state: 'idle', runningVersion: '2.0.0', restartBlockedReason: 'Development build' } }))
+  await expect(hub).toContainText('Manager updates require an installed copy')
+  await page.screenshot({ path: testInfo.outputPath('updates-manager-development-dark.png') })
+  await hub.getByTestId('projects-place-projects').click()
+  await expect(page).not.toHaveURL(/updates/)
+  await hub.getByTestId('updates-navigation').click()
+  await expect(hub.getByRole('heading', { name: 'Updates', exact: true })).toBeVisible()
+  await page.reload()
+  await expect(hub.getByRole('heading', { name: 'Updates', exact: true })).toBeVisible()
+})
+
+test('browser Updates keeps Desktop actions on the host and shares the Settings destination', async ({ page }, testInfo) => {
+  await emptyHome(page)
+  await page.goto('/')
+  const hub = page.getByTestId('projects-page')
+  await hub.getByTestId('updates-navigation').click()
+  await expect(hub).toContainText('on the host that started Dinkster')
+  await expect(hub.getByRole('switch')).toHaveCount(0)
+  await expect(hub.getByRole('button', { name: 'Download', exact: true })).toHaveCount(0)
+  await expect(hub.getByRole('button', { name: 'Restart to update', exact: true })).toHaveCount(0)
+  await page.screenshot({ path: testInfo.outputPath('updates-browser-dark.png') })
+  await hub.getByTestId('settings-button').click()
+  await page.getByRole('button', { name: 'Open Updates', exact: true }).click()
+  await expect(hub.getByRole('heading', { name: 'Updates', exact: true })).toBeVisible()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await hub.getByTestId('projects-place-installations').click()
+  await expect(page).toHaveURL(/installations/)
+  await page.reload()
+  await expect(hub.getByTestId('projects-place-installations')).toHaveAttribute('aria-pressed', 'true')
+  await hub.getByTestId('updates-navigation').click()
+  await page.goBack()
+  await expect(hub.getByTestId('projects-place-installations')).toHaveAttribute('aria-pressed', 'true')
 })
