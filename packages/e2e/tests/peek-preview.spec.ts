@@ -17,7 +17,7 @@
  * and a plain dinkster-serve no longer composes them. Skips loudly when no
  * backend answers. A reachable backend missing required dev nodes fails.
  */
-import { expect, selectProductOption, test, waitForWorkspaceReady, type Page } from './fixtures.js'
+import { expect, test, waitForWorkspaceReady, type Page } from './fixtures.js'
 import { requireBackendNodes } from './required-nodes.js'
 
 
@@ -34,23 +34,7 @@ const decodedPreview = (page: Page, nodeId: string) =>
 const activeDoc = (page: Page) =>
   page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc)
 
-/** Register the native server as a second backend (no tab targeting yet). */
-async function addNativeBackend(page: Page): Promise<void> {
-  await page.getByTestId('status-connection').click()
-  await page.getByRole('button', { name: 'Add machine', exact: true }).click()
-  await page.getByTestId('backend-url-input').fill(NATIVE_BACKEND)
-  await page.getByTestId('backend-add').click()
-  await expect(page.getByTestId('tab-target')).toBeVisible()
-}
-
-/**
- * Open a document holding one dev.image.gradient node ('grad') and target
- * ITS tab at the native backend. Schema registries are per backend and the
- * scene resolves through the ACTIVE tab's target, so the target must be set
- * on the freshly opened tab (a new tab defaults to Local). Waits for the
- * native schema: the node materializes its INT widget rows only once
- * dev.image.gradient is decodable.
- */
+/** The primary Vite origin already proxies the native engine. */
 async function openGradientDoc(page: Page): Promise<void> {
   await page.evaluate(async () => {
     await window.__dinksterTest!.app.openDocument({
@@ -68,7 +52,6 @@ async function openGradientDoc(page: Page): Promise<void> {
     const tab = window.__dinksterTest!.app.activeTab()
     return tab !== undefined && 'status' in tab.store && tab.store.doc.lineage === 'peek-preview-e2e'
   })).toBe(true)
-  await selectProductOption(page, page.getByTestId('tab-target'), NATIVE_BACKEND)
   await expect.poll(() => page.evaluate(() => {
     const app = window.__dinksterTest!.app
     const tab = app.activeTab()
@@ -158,7 +141,6 @@ test.beforeEach(async ({ page }, testInfo) => {
   requireBackendNodes(served!, ['dev.image.gradient', 'dev.image.invert'], testInfo)
   await page.goto('/')
   await waitForWorkspaceReady(page)
-  await addNativeBackend(page)
   await openGradientDoc(page)
 })
 
