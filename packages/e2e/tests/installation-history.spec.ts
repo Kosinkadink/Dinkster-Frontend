@@ -11,6 +11,7 @@ test('installation history expands independently of review and restore', async (
     } },
   }))
   const writes: string[] = []
+  let offers = ['runtime']
   await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' })
   await page.route('**/supervisor/**', route => {
     const path = new URL(route.request().url()).pathname
@@ -39,7 +40,7 @@ test('installation history expands independently of review and restore', async (
         return route.fulfill({ json: { id: 'change', root, operation: 'update', state: 'running' } })
       }
       const selected = new URL(route.request().url()).searchParams.getAll('selected')
-      const choices = ['runtime', 'pack:Video', 'pack:Image'].map(id => ({ id, kind: id === 'runtime' ? 'runtime' : 'pack',
+      const choices = offers.map(id => ({ id, kind: id === 'runtime' ? 'runtime' : 'pack',
         name: id.split(':').pop(), selected: !selected.length || selected.includes(id) }))
       return route.fulfill({ json: { activeJob: null, plan: {
         id: selected.join(',') || 'all', root, version: '0.0.26', sourceChannel: 'stable', channel: 'stable', stale: false, refusal: null,
@@ -61,9 +62,10 @@ test('installation history expands independently of review and restore', async (
   await page.goto('/')
   await page.getByTestId('projects-page').getByTestId('updates-navigation').click()
   const review = page.getByRole('button', { name: '3 updates available' })
-  await expect(review).toBeVisible()
+  await expect(page.getByRole('button', { name: '1 update available' })).toBeVisible()
   await page.getByRole('button', { name: 'History', exact: true }).click()
   await expect(page.getByRole('list', { name: 'History' })).toBeVisible()
+  offers = ['runtime', 'pack:Video', 'pack:Image']
   await page.getByRole('button', { name: 'Check for updates', exact: true }).click()
   await expect(review).toBeVisible()
   await expect(page.getByRole('list', { name: 'History' })).toBeVisible()
