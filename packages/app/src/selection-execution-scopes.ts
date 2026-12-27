@@ -55,6 +55,7 @@ export interface SelectionScopesInput {
 export type ComparisonCompileInput = Omit<SelectionScopesInput, 'nodeIds'>
 export interface QueueCompileInput extends ComparisonCompileInput {
   readonly scope: ExecutionScope
+  readonly executionBypass?: CompileInput['executionBypass']
   readonly machines: MachinePlan | undefined
 }
 
@@ -63,6 +64,7 @@ export function queueCompile(input: QueueCompileInput, read: (query: ViewRead) =
   const { machines } = input
   const result = prepareWorkflow({
     ...compileInput, inputFacts, scope: input.scope, document: portableWorkflow(input.document),
+    executionBypass: input.executionBypass,
     ...(machines && { workerForOccurrence: (occurrence) => workerFor(machines, occurrence) }),
     // The worker may repeat the compile as file facts arrive. Roll once for each selector.
     pickCandidate: ({ graph, selector, count }) => (read({

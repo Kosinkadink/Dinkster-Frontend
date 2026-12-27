@@ -15992,6 +15992,11 @@ export function CanvasHost(props: {
                   ? {
                       fallbackSrc: assetRenditionUrl(url, "video"),
                       local: localVideoWindow(facts, media, source.edits),
+                      // Only the editor can trade sub-frame audio alignment for immediate playback.
+                      editorClock: facts.unevenFrames === 0 && facts.startTime === 0 && facts.tickRate && facts.duration
+                        && source.edits.every(edit => edit.kind === "trim" || edit.kind === "crop")
+                        ? { ticks: facts.tickRate, duration: facts.duration, width: facts.width, height: facts.height }
+                        : undefined,
                       file: fileVideoSource(url, source.asset.mediaType, file.transport, file.signal),
                       inspection: fileVideoInspection(
                         {

@@ -26,6 +26,10 @@ Loading and request failures are shown without substituting a local project list
 - **Open in new window** (desktop) opens an additional workspace window bound to the
   chosen project. In the browser it opens a new tab on that project.
 
+Existing projects open for editing without starting installation setup, even
+with an empty workflow and no available engine. Explicitly requested setup and
+the standalone editor's first-run setup remain available.
+
 The page's existing ProductMenu owns project actions. The Account link dialog
 keeps its existing controls and layout.
 

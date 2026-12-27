@@ -632,9 +632,7 @@ describe('submission-owned extension world lifetime', () => {
   beforeEach(async () => {
     vi.stubGlobal('location', { protocol: 'http:', host: 'test' })
     app = createWorkflowApp(null)
-    const added = app.addBackend('/lease', 'Lease', false, 'dinkster', false)
-    if (!added || added.protocol !== 'dinkster') throw new Error('expected native backend')
-    backend = added
+    backend = app.backends.get()[0]!
     vi.spyOn(backend, 'refreshDiagnostics').mockImplementation(() => {})
     vi.spyOn(backend.connection, 'uploadAsset').mockResolvedValue('blake3:source')
     vi.spyOn(backend.connection.api.models, "planDownload").mockResolvedValue({ name: 'held.safetensors', kind: 'model/checkpoint', status: 'local' })

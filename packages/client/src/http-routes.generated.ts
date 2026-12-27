@@ -68,6 +68,7 @@ export const ENGINE_ROUTES = {
     journal: { method: 'GET', path: '/api/runs/{runId}/journal' },
     stream: { method: 'GET', path: '/api/events' },
     submit: { method: 'POST', path: '/api/jobs' },
+    submitProject: { method: 'POST', path: '/api/project-runs' },
     value: { method: 'GET', path: '/api/values' },
   },
   identity: {
@@ -254,6 +255,7 @@ export const SUPERVISOR_ROUTES = {
     planDevelopment: { method: 'POST', path: '/supervisor/installations/development/plan' },
     planMove: { method: 'POST', path: '/supervisor/installations/move/plan' },
     planRemove: { method: 'POST', path: '/supervisor/installations/remove/plan' },
+    planRepair: { method: 'GET', path: '/supervisor/installations/repair' },
     planRestore: { method: 'GET', path: '/supervisor/installations/restore' },
     planSetup: { method: 'GET', path: '/supervisor/setup' },
     planUpdate: { method: 'GET', path: '/supervisor/installations/update' },
@@ -263,6 +265,7 @@ export const SUPERVISOR_ROUTES = {
     startDevelopment: { method: 'POST', path: '/supervisor/installations/development' },
     startMove: { method: 'POST', path: '/supervisor/installations/move' },
     startRemove: { method: 'POST', path: '/supervisor/installations/remove' },
+    startRepair: { method: 'POST', path: '/supervisor/installations/repair' },
     startRestore: { method: 'POST', path: '/supervisor/installations/restore' },
     startSetup: { method: 'POST', path: '/supervisor/setup' },
     startUpdate: { method: 'POST', path: '/supervisor/installations/update' },

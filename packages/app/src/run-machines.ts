@@ -5,6 +5,12 @@ import {
 import type { TabLifecycle } from './app-state-piece.js'
 import type { Backend, Tab } from './app-state.js'
 
+export type RemoteProject = NonNullable<NonNullable<Parameters<Backend['connection']['submit']>[1]>['remoteProject']> & {
+  readonly name: string
+  readonly generation: number
+  readonly root: string
+}
+
 /** Names from a document are preferences, never authority to use a machine. */
 export function portableWorkflow(doc: WorkflowDocument): WorkflowDocument {
   let graphs: Record<string, GraphDef> | undefined
@@ -64,25 +70,48 @@ function subgraph(doc: WorkflowDocument, occurrence: Occurrence) {
 /** Keep approvals in this window, scoped to one workflow session and coordinator. */
 export class RunMachines implements TabLifecycle {
   readonly changed = createSignal(0)
-  private readonly plans = new Map<string, { backend: Backend; plan: MachinePlan }>()
+  private readonly plans = new Map<string, Map<Backend, MachinePlan>>()
+  readonly unavailable = new Map<string, string>()
+  private readonly projects = new Map<string, { backend: Backend; project: RemoteProject }>()
+
+  bind(tab: Tab, backend: Backend, project: RemoteProject): void {
+    this.projects.set(tab.id, { backend, project })
+    this.changed.set(this.changed.get() + 1)
+  }
+
+  project(tab: Tab, backend: Backend): RemoteProject | undefined {
+    const entry = this.projects.get(tab.id)
+    if (entry?.backend !== backend) return
+    const { project } = entry
+    const status = backend.supervisor.get()
+    if (status?.state === 'ready' && status.homeId === project.destination.homeId &&
+        status.open?.root === project.root &&
+        project.generation === backend.connection.principalGeneration.get()) return project
+  }
 
   sessionReleased(id: string): void {
-    if (this.plans.delete(id)) this.changed.set(this.changed.get() + 1)
+    this.unavailable.delete(id)
+    const removed = this.projects.delete(id)
+    if (this.plans.delete(id) || removed) this.changed.set(this.changed.get() + 1)
   }
 
   principalChanged(tab: Tab): void { this.sessionReleased(tab.id) }
 
+  selection(tab: Tab, backend: Backend): MachinePlan | undefined {
+    return this.plans.get(tab.id)?.get(backend)
+  }
+
   plan(tab: Tab, backend: Backend): MachinePlan | undefined {
-    const entry = this.plans.get(tab.id)
-    if (entry?.backend === backend) {
-      if (!entry.plan.overrides.size) return entry.plan
-      const overrides = new Map(entry.plan.overrides)
+    const plan = this.selection(tab, backend)
+    if (plan) {
+      if (!plan.overrides.size) return plan
+      const overrides = new Map(plan.overrides)
       for (const [key, choice] of overrides) {
         const current = subgraph(tab.store.doc, parseOccurrenceKey(key))
         if (current?.definition !== choice.definition) overrides.delete(key)
         else if (current.title !== choice.title) overrides.set(key, { ...choice, ...current })
       }
-      return { ...entry.plan, overrides }
+      return { ...plan, overrides }
     }
     const catalog = backend.workerCatalog.get()
     return catalog.status === 'ready' && catalog.workers.length > 1 ? initial : undefined
@@ -100,7 +129,10 @@ export class RunMachines implements TabLifecycle {
         overrides.set(key, { worker, ...target })
       }
     }
-    this.plans.set(tab.id, { backend, plan: { worker: occurrence ? plan.worker : worker!, overrides } })
+    const plans = this.plans.get(tab.id) ?? new Map<Backend, MachinePlan>()
+    plans.set(backend, { worker: occurrence ? plan.worker : worker!, overrides })
+    this.plans.set(tab.id, plans)
+    if (!occurrence) this.unavailable.delete(tab.id)
     this.changed.set(this.changed.get() + 1)
   }
 }

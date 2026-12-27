@@ -3,6 +3,7 @@ import { lookupArgsJson } from '@dinkster/client'
 import { setLocale, type ActionViewHost } from '@dinkster/core'
 import { adjustmentNoticeStatus, type AdjustmentNoticeInput } from './adjustment-replay.js'
 import { displayCompanionSources, type DisplayCompanionInput } from './display-companion-sources.js'
+import { executionRows, type ExecutionSettingsInput } from './execution-settings.js'
 import { problemFields, type ProblemFieldsInput } from './problem-fields.js'
 import {
   availabilityStands,
@@ -358,6 +359,12 @@ export class WorkflowThreadServer {
         }
         case 'problemFields': {
           const result = problemFields(task.input as ProblemFieldsInput)
+          this.removeTask(task.id)
+          this.post({ id: task.id, result })
+          return
+        }
+        case 'executionSettings': {
+          const result = executionRows(task.input as ExecutionSettingsInput)
           this.removeTask(task.id)
           this.post({ id: task.id, result })
           return

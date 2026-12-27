@@ -26,7 +26,7 @@ async function openProjects(page: Page): Promise<void> {
       source: {
         ...processSource(connection),
         installations: async () => ({ all: [{ root: '/studio', engine: 'main', name: 'Studio' }] }),
-        projectInstallation: async () => '/studio',
+        projectInstallation: async () => ({ root: '/studio', preferredEnvironmentId: 'studio' }),
         listWorkflows: async () => [], listOutputs: async () => [],
         outputAvailability: async () => [], definitions: async () => undefined,
         usage: async () => ({ outputs: 0, bytes: 0 }),

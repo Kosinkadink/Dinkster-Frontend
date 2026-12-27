@@ -408,6 +408,15 @@ import {
 
 export type { BlueprintFailure };
 
+interface RunDestination {
+  readonly homeId: string;
+  readonly selection: string;
+  readonly principalId: string;
+  readonly ownerId: string;
+  readonly environmentId: string;
+  readonly snapshot: string;
+}
+
 export class DinksterConnection {
   readonly id: ConnectionId;
   readonly baseUrl: string;
@@ -1305,6 +1314,13 @@ export class DinksterConnection {
   private prepareSubmission(
     artifact: CompileArtifact,
     options?: {
+      /** Captured at explicit selection; every retry keeps this exact target. */
+      readonly expectedEnvironmentId?: string;
+      readonly remoteProject?: {
+        readonly id: string;
+        readonly uid: string;
+        readonly destination: RunDestination;
+      };
       /**
        * blake3:<64 hex> asset digest of the producing workflow document
        * (uploaded via uploadAsset). Advisory reproduction record: echoed on
@@ -1456,7 +1472,12 @@ export class DinksterConnection {
     const jobId = this.jobIdFactory();
     const body = {
       clientId: this.clientId,
-      ...(this.project !== undefined ? { project: this.project } : {}),
+      ...(options?.expectedEnvironmentId === undefined ? {} : { expectedEnvironmentId: options.expectedEnvironmentId }),
+      ...(options?.remoteProject ? {
+        project: options.remoteProject.id,
+        expectedProjectUid: options.remoteProject.uid,
+        destination: options.remoteProject.destination,
+      } : this.project !== undefined ? { project: this.project } : {}),
       jobId,
       targets,
       graph: graph as unknown as Json,
@@ -1505,33 +1526,48 @@ export class DinksterConnection {
     const principal = this.principalRequests.signal;
     const post = async (
       acquireAssets?: readonly string[],
-      jobId = body.jobId,
+      workerTransfers?: readonly string[],
     ): Promise<DinksterSubmitResult> => {
+      const jobId = body.jobId;
       principal.throwIfAborted();
       let res: Response;
       try {
-        res = await this.api.execution.submit({
+        const submission = {
           ...body,
           jobId,
           ...(acquireAssets !== undefined ? { acquireAssets } : {}),
-        });
+          ...(workerTransfers?.length ? { workerTransfers } : {}),
+        };
+        res = options?.remoteProject
+          ? await this.api.execution.submitProject(submission)
+          : await this.api.execution.submit(submission);
       } catch (error) {
-        if (!(error instanceof RequestFailure) || error.status === undefined)
-          throw error;
-        const rejection = await rejectionDetails(error, artifact);
-        if (error.status === 401 || error.status === 403) {
-          for (const problem of rejection.diagnostics)
-            this.emitProblem(problem);
+        // A lost acknowledgement is not permission to enqueue a second run.
+        if (options?.remoteProject && error instanceof RequestFailure && error.status === undefined) {
+          principal.throwIfAborted();
+          const recovered = await this.api.execution.job(body.clientId, jobId);
+          if (!recovered.ok) throw error;
+          res = recovered;
+        } else {
+          if (!(error instanceof RequestFailure) || error.status === undefined)
+            throw error;
+          const rejection = await rejectionDetails(error, artifact);
+          if (error.status === 401 || error.status === 403) {
+            for (const problem of rejection.diagnostics)
+              this.emitProblem(problem);
+          }
+          const missing = rejection.assetsMissing;
+          if (missing !== undefined) {
+            const reviews = new Set(missing.assets.flatMap(a => a.worker && a.review ? [a.review] : []));
+            return {
+              ok: false,
+              diagnostics: rejection.diagnostics,
+              assetsMissing: missing,
+              retryWithAssets: (ids) => post(ids.filter(id => !reviews.has(id)), ids.filter(id => reviews.has(id))),
+            };
+          }
+          return { ok: false, diagnostics: rejection.diagnostics };
         }
-        if (rejection.assetsMissing !== undefined) {
-          return {
-            ok: false,
-            diagnostics: rejection.diagnostics,
-            assetsMissing: rejection.assetsMissing,
-            retryWithAssets: (digests) => post(digests, jobId),
-          };
-        }
-        return { ok: false, diagnostics: rejection.diagnostics };
       }
       // jobRef (Dinkster 258382e): server-assigned global job identity on the
       // 202 body. Same value as runId (promoted run_id); a rerun of the same
@@ -3498,7 +3534,7 @@ export class DinksterConnection {
 
   async activeEnvironment(
     signal?: AbortSignal,
-  ): Promise<{ readonly id: string; readonly snapshot: string } | null> {
+  ): Promise<{ readonly id: string; readonly snapshot: string; readonly runDestination?: RunDestination } | null> {
     const res = await this.api.projectEnvironment.active(signal);
     const payload: unknown = await res.json();
     if (
@@ -3519,7 +3555,13 @@ export class DinksterConnection {
       !/^[1-9][0-9]*$/.test(row["snapshot"])
     )
       throw new Error("Malformed active environment");
-    return { id: row["id"], snapshot: row["snapshot"] };
+    const target = (payload as Record<string, unknown>)["runDestination"] as Partial<RunDestination> | undefined;
+    const environment = { id: row["id"], snapshot: row["snapshot"] };
+    if (target && target.environmentId === environment.id && target.snapshot === environment.snapshot &&
+        [target.homeId, target.selection, target.principalId, target.ownerId].every((v) => typeof v === "string" && v.length > 0)) {
+      return { ...environment, runDestination: target as RunDestination };
+    }
+    return environment;
   }
 
   /** One page of live projects. */
@@ -4034,6 +4076,12 @@ async function rejectionDetails(
 }> {
   if (res.status === undefined) throw res;
   const payload = record(res.body) ? res.body : undefined;
+  if (res.status === 409 && payload?.["error"] === "environment-changed") {
+    return {
+      diagnostics: [diag("error", "validation", "submit.environmentChanged",
+        "The run target changed. Reselect an installation before running again.")],
+    };
+  }
   if (
     res.status === 409 &&
     payload?.["error"] === "model-license-required" &&
