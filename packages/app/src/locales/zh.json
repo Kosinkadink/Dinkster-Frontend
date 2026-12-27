@@ -152,6 +152,7 @@
   "machines.default": "运行目标",
   "machines.signedDestination": "{home} / {installation} / {project}",
   "machines.receipt": "远程运行：{state}",
+  "machines.ownerReceipt": "远程运行：{state}。打开运行目标菜单查看结果。",
   "machines.shared": "共享工作流",
   "machines.sharedName": "共享：{name}",
   "machines.sharedOwner": "所有者 {owner} · 修订版 {revision} · {home} / {installation}",

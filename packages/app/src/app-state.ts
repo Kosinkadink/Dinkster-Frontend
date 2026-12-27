@@ -14408,7 +14408,7 @@ export class AppState {
     const state = await this.machines.submitSigned(tab, row, body);
     if (!state || this.disposed || !this.tabs.get().includes(tab) || this.machines.signedTarget(tab.id) !== row) return;
     if (state === "queued" || state === "running" || state === "completed") {
-      this.showTransientStatus(t(row.saved ? "machines.sharedReceipt" : "machines.receipt", { state: t(`execution.status.${state}`) }));
+      this.showTransientStatus(t(row.saved ? "machines.sharedReceipt" : "machines.ownerReceipt", { state: t(`execution.status.${state}`) }));
     } else {
       this.refuseQueue(tab, [appDiagnostic("error", "validation", "submit.remoteRun", state === "unknown" ? "machines.unconfirmed" : "request.runSubmitFailed")]);
     }
