@@ -143,9 +143,11 @@ function SelectedInstallationHistory(props: { readonly root: string; readonly re
     return label === key ? message('installations.history.recorded', { version: entry.snapshot.engine.version }) : label
   }
 
-  return <ProductPageLoad page={page} read={read()} loadingLabel={message('installations.history.loading')}>
+  return <>
+    <Show when={!page.value()?.history.length}>{props.action}</Show>
+    <ProductPageLoad page={page} read={read()} loadingLabel={message('installations.history.loading')}>
     {() => <Show when={page.value()?.history.length}>
-      <ProductProjectSection title={message('installations.history.title')} aside={props.action}>
+      <ProductProjectSection title={message('installations.history.title')} aside={props.action} asideAfterTitle>
         <ProductPanel fill="quiet">
           <ProductList variant="plain" label={message('installations.history.title')}>
             <For each={[...timeline().keys()].reverse()}>{(entry) => {
@@ -173,7 +175,8 @@ function SelectedInstallationHistory(props: { readonly root: string; readonly re
         </ProductPanel>
       </ProductProjectSection>
     </Show>}
-  </ProductPageLoad>
+    </ProductPageLoad>
+  </>
 }
 
 function InstallationSoftware(props: {
@@ -285,8 +288,7 @@ function InstallationSoftware(props: {
     get visible() { return facts()?.host.kind === 'wsl' }, note: copyModels, noteAlign: 'value' as const }))
   const secondaryFacts = createMemo(() => [
         ...(facts()?.build?.channel ? [{ label: message('installations.update.channel'), value: message(`setup.channel.${facts()!.build!.channel}`) }] : []),
-        { label: message('installations.version'), reserveAction: true, value: <FactValue>{(facts) => facts.build?.version ?? message('installations.noSelectedBuild')}</FactValue>,
-          action: <ReviewAction /> },
+        { label: message('installations.version'), value: <FactValue>{(facts) => facts.build?.version ?? message('installations.noSelectedBuild')}</FactValue> },
         { label: message('installations.size'), value: <ProductPageAnswer page={space} arrival="none" fallback={
           <Show when={space.error()} fallback={<span class="dinkster-project-fact-detail" role="status">{message('installations.sizeLoading')}</span>}><SpaceProblem /></Show>
         }>{(result) => <>{result.space.allocatedBytes === null ? message('installations.sizeUnknown') : formatByteSize(result.space.allocatedBytes)}{' '}<SpaceProblem /></>}</ProductPageAnswer>,
