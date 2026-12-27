@@ -104,6 +104,22 @@ async function bootstrap(): Promise<void> {
     ? { context: await desktop.windowContext(), layout: await desktop.windowLayout() }
     : undefined
   const home = await homeRead
+  const params = new URLSearchParams(location.search)
+  if (params.has('dinksterHome') || params.has('dinksterUid')) {
+    const original = home?.homeId && home.homeId === params.get('dinksterHome') && validProjectId(project)
+      ? await engineProjectRead(shellSession.connection, project)().catch(() => undefined) : undefined
+    if (!original?.uid || original.uid !== params.get('dinksterUid')) {
+      bindLocale(shellSession.settings, document.documentElement, navigator.language, desktopLocale)
+      hideBoot()
+      root.textContent = t('machines.changed')
+      revealRoot()
+      return
+    }
+    const url = new URL(location.href)
+    url.searchParams.delete('dinksterHome')
+    url.searchParams.delete('dinksterUid')
+    history.replaceState(history.state, '', url)
+  }
   if (desktop) listenForUpdateRestart(desktop, editors)
   if (home !== undefined && projectsPage !== undefined) {
     const [initialProject, frontends] = home.libraryPause !== undefined

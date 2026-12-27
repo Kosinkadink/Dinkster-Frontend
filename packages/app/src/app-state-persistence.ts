@@ -986,9 +986,9 @@ export function decodePersistedBackends(
   }
 }
 
-export function readPersistedBackends(): readonly PersistedBackend[] | undefined {
+export function readPersistedBackends(scope?: { projectId: string; personId: string }): readonly PersistedBackend[] | undefined {
   try {
-    const raw = globalThis.localStorage?.getItem(backendsKey()) ?? null;
+    const raw = globalThis.localStorage?.getItem(scopedStorageKey(BACKENDS_KEY, scope)) ?? null;
     return raw === null ? [] : decodePersistedBackends(raw);
   } catch {
     return undefined;

@@ -68,6 +68,7 @@ export const ENGINE_ROUTES = {
     journal: { method: 'GET', path: '/api/runs/{runId}/journal' },
     stream: { method: 'GET', path: '/api/events' },
     submit: { method: 'POST', path: '/api/jobs' },
+    submitProject: { method: 'POST', path: '/api/project-runs' },
     value: { method: 'GET', path: '/api/values' },
   },
   identity: {

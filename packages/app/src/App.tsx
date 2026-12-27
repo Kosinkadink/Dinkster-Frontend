@@ -208,7 +208,6 @@ import {
   problemFixMessage,
 } from "./problem-fixes.js";
 import { useSelectionContext } from "./selection-context.js";
-import { ProductSelect } from "./ProductSelect.js";
 import {
   createAreaNavigation,
   type NavigationDirection,
@@ -3675,12 +3674,6 @@ export function App(props: {
       const tab = paneTab();
       return tab && isPageTab(tab) ? tab : undefined;
     };
-    const paneTarget = (): Backend | undefined => {
-      backendsTick();
-      tabTargets();
-      const tab = paneActiveTab();
-      return tab && !isFrozenTab(tab) ? app.backendForTab(tab) : undefined;
-    };
     const [singlePaneMinimap, setSinglePaneMinimap] = createSolidSignal<boolean>();
     const host: EditorHostContext = {
       tabId: () => group().activeTabId,
@@ -4089,28 +4082,6 @@ export function App(props: {
               });
             }}
           />
-          <Show when={multiBackend() && paneTarget()}>
-            {(target) => (
-              <ProductSelect
-                context="tab-target"
-                testId="tab-target"
-                dataAttributes={{
-                  "data-tooltip-label": message("shell.workflow.queueBackend"),
-                }}
-                ariaLabel={message("shell.workflow.queueBackend")}
-                selectedId={target().id}
-                options={backends().map((backend) => ({
-                  id: backend.id,
-                  label: backend.label,
-                  value: backend.id,
-                }))}
-                onSelect={(option) => {
-                  const tab = paneActiveTab();
-                  if (tab) app.setTabTarget(tab.id, option.value);
-                }}
-              />
-            )}
-          </Show>
         </div>
         <div
           id={splitPanelDomId(p.groupId)}

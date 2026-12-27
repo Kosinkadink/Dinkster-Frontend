@@ -1345,7 +1345,7 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-select-trigger:disabled { color: var(--dinkster-text-disabled); cursor: default; }
 .dinkster-select-trigger[data-select-context='app-view-control'] { width: 100%; }
 .dinkster-select-trigger[data-select-context='app-layout-role'] { margin-right: auto; }
-.dinkster-select-trigger[data-select-context='tab-target'] { font-size: var(--dinkster-type-canvas-size); margin-right: var(--dinkster-space-8); }
+.dinkster-select-trigger[data-select-context='tab-target'] { font-size: var(--dinkster-type-canvas-size); min-width: 0; }
 .dinkster-select-trigger:is([data-select-context='collection-filter'], [data-select-context='collection-source-select']) { min-width: 9rem; }
 .asset-editor .dinkster-select-trigger[data-select-context='asset-source-select'] { flex: 1; min-width: 0; box-sizing: border-box; height: var(--dinkster-input-primary-height); }
 .asset-editor .collection-toolbar .dinkster-select-trigger { width: auto; min-width: 120px; flex: 0 1 180px; }
@@ -2475,6 +2475,7 @@ button.dinkster-row-main { cursor: pointer; }
 /* Run, its runs list and the cancel X are one outlined bar of shared buttons: Run on the opaque accent fill, the list and X on the neutral fill. */
 .workflow-queue-control {
   position: relative;
+  max-width: 100%;
   font-size: var(--dinkster-type-body-size);
   line-height: normal;
   display: flex;
@@ -2483,8 +2484,9 @@ button.dinkster-row-main { cursor: pointer; }
   margin-left: auto;
 }
 /* The panel color under the bar keeps the canvas from showing through the neutral fill; the outline is the other floating canvas controls' outline. */
-.workflow-queue-buttons { position: relative; display: flex; align-items: stretch; width: fit-content; border-radius: var(--dinkster-radius-control); outline: var(--dinkster-border-width) solid var(--dinkster-border-subtle); background: var(--dinkster-surface-panel); box-shadow: var(--dinkster-elevation-low); }
-.run-machine, .run-machine > .dinkster-menu-anchor { display: flex; align-items: stretch; }
+.workflow-queue-buttons { position: relative; display: flex; align-items: stretch; width: fit-content; max-width: 100%; border-radius: var(--dinkster-radius-control); outline: var(--dinkster-border-width) solid var(--dinkster-border-subtle); background: var(--dinkster-surface-panel); box-shadow: var(--dinkster-elevation-low); }
+.run-machine, .run-machine > .dinkster-menu-anchor { display: flex; align-items: stretch; min-width: 0; }
+.run-machine :is(.dinkster-menu-trigger, .dinkster-menu-label, .run-machine-row) { min-width: 0; max-width: 100%; }
 .run-machine .dinkster-menu-trigger { padding-inline: var(--dinkster-space-8); border-start-end-radius: 0; border-end-end-radius: 0; }
 .workflow-queue-buttons:has(.run-machine) [data-testid='queue-button'] { border-start-start-radius: 0; border-end-start-radius: 0; }
 .run-machine-row { display: inline-flex; align-items: center; gap: var(--dinkster-space-8); vertical-align: middle; white-space: nowrap; }
@@ -2492,9 +2494,7 @@ button.dinkster-row-main { cursor: pointer; }
 .menu-icon:has(.dinkster-connection-dot) { position: relative; }
 :is(.run-machine-icon, .menu-icon) .dinkster-connection-dot { position: absolute; right: 0; bottom: 0; transform: translate(25%, 25%); outline: var(--dinkster-border-width) solid var(--dinkster-surface-panel); }
 .run-machine-icon[data-ready='false'] .dinkster-connection-dot, .menu-item[data-disabled] .dinkster-connection-dot { background: var(--dinkster-text-muted); }
-.run-machine-name { max-width: min(24vw, 18ch); overflow: hidden; text-overflow: ellipsis; transition: max-width var(--dinkster-motion-fast) var(--dinkster-motion-easing); }
-.run-machine[data-mixed='false'] [aria-expanded='false'] .run-machine-name { max-width: 0; }
-.run-machine[data-mixed='false'] [aria-expanded='false'] .run-machine-row { gap: 0; }
+.run-machine-name { max-width: min(24vw, 28ch); overflow: hidden; text-overflow: ellipsis; }
 .run-machine .dinkster-menu-trigger[aria-expanded='false'] > .dinkster-icon { display: none; }
 .workflow-run-missing { position: absolute; top: calc(100% + var(--dinkster-space-8)); right: 0; width: max-content; border-radius: var(--dinkster-radius-control); outline: var(--dinkster-border-width) solid var(--dinkster-border-subtle); background: var(--dinkster-surface-panel); box-shadow: var(--dinkster-elevation-low); }
 .workflow-run-missing .dinkster-button { white-space: nowrap; color: var(--dinkster-text-primary); }

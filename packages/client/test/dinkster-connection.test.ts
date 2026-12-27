@@ -6006,6 +6006,26 @@ describe("submit", () => {
     ).toBe(false);
   });
 
+  it("recovers a lost guarded acknowledgement by reading the same job without replaying it", async () => {
+    const { conn, requests } = submitHarness((url) => {
+      if (url.endsWith("/api/project-runs")) throw new TypeError("connection lost");
+      if (url.endsWith("/api/jobs/cid/job-fixed"))
+        return jsonResponse(200, { clientId: "cid", jobId: "job-fixed", state: "completed", jobRef: "original" });
+      return nodesRoute(url);
+    }, "source");
+    await conn.fetchSchemas();
+    const destination = { homeId: "studio", selection: "5", principalId: "person", ownerId: "person", environmentId: "engine", snapshot: "2" };
+    const result = await conn.submit(chainArtifact(), {
+      expectedEnvironmentId: "engine", remoteProject: { id: "film", uid: "original-film", destination },
+    });
+    expect(result).toMatchObject({ ok: true, jobRef: "original" });
+    const posts = requests.filter(request => request.init?.method === "POST");
+    expect(posts).toHaveLength(1);
+    expect(JSON.parse(posts[0]!.init!.body as string)).toMatchObject({
+      project: "film", expectedProjectUid: "original-film", expectedEnvironmentId: "engine", destination,
+    });
+  });
+
   it("keeps placement and the selected environment unchanged on asset consent retries", async () => {
     let posts = 0;
     const { conn, requests } = submitHarness(

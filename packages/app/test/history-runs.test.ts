@@ -95,8 +95,7 @@ afterEach(() => {
 })
 
 /** A native backend with live schemas and an open tab targeted at it. */
-async function nativeSetup(): Promise<{ backend: Extract<Backend, { protocol: 'dinkster' }>; tab: Tab }> {
-  const added = app.addBackend('http://native:8000', 'Native', false, 'dinkster')
+async function nativeSetup(added = app.addBackend('http://native:8000', 'Native', false, 'dinkster')): Promise<{ backend: Extract<Backend, { protocol: 'dinkster' }>; tab: Tab }> {
   if (!added || added.protocol !== 'dinkster') throw new Error('addBackend rejected')
   vi.spyOn(added.connection.api.identity, 'authority').mockResolvedValue({
     principalId: 'history-user', local: false, grants: { local: ['history:read', 'jobs:cancel'] }, sessionId: null,
@@ -374,7 +373,7 @@ describe('resubmitRunWorkflow', () => {
     })
 
   it('reopens the producing document and queues a FRESH submission through the normal pipeline', async () => {
-    const { backend } = (await nativeSetup())
+    const { backend } = await nativeSetup(app.backends.get()[0]!)
     vi.spyOn(backend.connection, 'getHistoryRun').mockResolvedValue(interrupted({ workflowName: 'Interrupted workflow' }))
     vi.spyOn(backend.connection, 'fetchAssetText').mockResolvedValue(JSON.stringify(CHAIN_DOC))
     vi.spyOn(backend.connection, 'uploadAsset').mockResolvedValue('blake3:' + 'c'.repeat(64))
@@ -388,7 +387,7 @@ describe('resubmitRunWorkflow', () => {
   })
 
   it('a compile refusal keeps the reopened tab and its problems without submitting', async () => {
-    const { backend } = (await nativeSetup())
+    const { backend } = await nativeSetup(app.backends.get()[0]!)
     // The producing document opens cleanly but its executed output depends
     // on a node type this backend does not resolve, so the queue refuses.
     const IMAGE = { kind: 'concrete', types: ['comfy.IMAGE'] }
