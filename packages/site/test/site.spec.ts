@@ -71,6 +71,39 @@ async function open(
   await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
 }
 
+test('visible account choices send the selected ID and lock during checkout', async ({
+  page,
+}) => {
+  const model = structuredClone(profile)
+  model.screen.blocks = [
+    { t: 'h1', text: 'Billing' },
+    {
+      t: 'select',
+      kind: 'radio',
+      id: 'credit-pack',
+      label: 'Credit pack',
+      options: ['$20 in credits for $19', '$5 in credits for $5'],
+      values: ['credit_2000', 'credit_500'],
+      value: 'credit_500',
+    },
+    { t: 'button', text: 'Buy credits', press: 'opens' },
+  ]
+  await open(page, model)
+  const group = page.getByRole('radiogroup', { name: 'Credit pack' })
+  const selected = group.getByRole('radio', { name: '$5 in credits for $5' })
+  await expect(selected).toBeChecked()
+  await selected.press('ArrowLeft')
+  await expect(group.getByRole('radio').first()).toBeChecked()
+  expect(await page.evaluate('window.changed')).toEqual({
+    id: 'credit-pack',
+    value: 'credit_2000',
+  })
+  await page.getByRole('button', { name: 'Buy credits' }).click()
+  await expect(selected).toBeDisabled()
+  await page.evaluate('window.finish()')
+  await expect(selected).toBeEnabled()
+})
+
 test('the only sign-in method keeps Unlink disabled and aligned with Link', async ({
   page,
 }) => {

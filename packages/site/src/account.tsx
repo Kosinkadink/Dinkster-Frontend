@@ -32,6 +32,7 @@ import {
   ProductSection,
   ProductStatusPill,
   ProductQrCode,
+  ProductRadio,
   ProductSelect,
   ProductShell,
   ProductTextInput,
@@ -461,6 +462,28 @@ export function accountView(options: AccountViewOptions) {
           </ProductField>
         )
       case 'select':
+        if (item.kind === 'radio') {
+          return (
+            <div
+              class="dinkster-account-choices"
+              role="radiogroup"
+              aria-label={label()}
+            >
+              <For each={item.values}>
+                {(value, index) => (
+                  <ProductRadio
+                    name={item.id}
+                    label={item.options?.[index()] ?? value}
+                    value={value}
+                    checked={item.value === value}
+                    disabled={!!pending()}
+                    onChange={() => change(item.id!, value)}
+                  />
+                )}
+              </For>
+            </div>
+          )
+        }
         return (
           <ProductField label={label()}>
             {(attributes) => (
