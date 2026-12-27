@@ -81,7 +81,10 @@ test('toolbar and Settings share Updates with metadata-only checks and separate 
       setAutomaticInstall: async (enabled: boolean) => { calls.push(`automatic:${enabled}`); publish({ automaticInstall: enabled }) },
       setAutomaticChecks: async (enabled: boolean) => { calls.push(`checks:${enabled}`); publish({ automaticChecks: enabled }) },
       setAutomaticDownload: async (enabled: boolean) => { calls.push(`auto-download:${enabled}`); publish({ automaticDownload: enabled }) },
-      checkForToolsUpdates: async () => { calls.push('tools-check') },
+      checkForToolsUpdates: async () => {
+        calls.push('tools-check')
+        if (current.update.lastCheckError) throw new Error('private diagnostic')
+      },
       downloadAndRestartToolsUpdate: async (offer: string) => { calls.push(`tools-install:${offer}`); publish({ tools: { ...current.tools!, state: 'blocked' } }) },
       onUpdateRestart: () => () => {}, replyUpdateRestart: async () => {},
     })
@@ -136,6 +139,9 @@ test('toolbar and Settings share Updates with metadata-only checks and separate 
   await page.screenshot({ path: testInfo.outputPath('updates-manager-blocked-dark.png') })
   await page.evaluate(() => window.updateTest.publish({ update: { state: 'ready', version: '1.1.0', detail: '', checkedAt: '2026-12-27T08:00:00Z', lastCheckError: 'private diagnostic' } }))
   await expect(hub.getByRole('alert')).toContainText('Showing saved results')
+  await hub.getByRole('button', { name: 'Try again', exact: true }).click()
+  await expect(hub.getByRole('button', { name: 'Check for updates', exact: true })).toBeEnabled()
+  await expect(hub.getByRole('alert')).toHaveCount(1)
   await expect(hub).not.toContainText('private diagnostic')
   await page.setViewportSize({ width: 600, height: 800 })
   await page.screenshot({ path: testInfo.outputPath('updates-offline-narrow-dark.png') })

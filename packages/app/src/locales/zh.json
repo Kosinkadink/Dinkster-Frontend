@@ -639,6 +639,7 @@
   "updatesHub.notChecked": "尚未检查",
   "updatesHub.loading": "正在读取更新状态",
   "updatesHub.offline": "无法检查新版本。显示已保存的结果和上次成功检查的时间。请检查网络连接后重试。",
+  "updatesHub.firstCheckFailed": "无法检查新版本。请检查网络连接后重试。当前软件仍可使用。",
   "updatesHub.actionFailed": "无法完成更新操作。请检查网络连接后重试。当前软件仍可使用。",
   "settingsPage.section.view": "视图",
   "settingsPage.section.minimap": "小地图",

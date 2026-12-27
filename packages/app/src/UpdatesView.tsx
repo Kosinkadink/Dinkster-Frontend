@@ -69,7 +69,7 @@ export function UpdatesView(props: {
   const check = () =>
     act(async () => {
       setRevision((value) => value + 1)
-      await Promise.all([
+      const results = await Promise.allSettled([
         bridge?.checkForUpdates?.(),
         bridge?.checkForToolsUpdates?.(),
       ])
@@ -78,12 +78,15 @@ export function UpdatesView(props: {
         if (latest?.update) {
           setInfo(latest)
           if (
-            !latest.update.lastCheckError &&
-            !latest.tools?.lastCheckError &&
-            latest.update.state !== 'failed' &&
-            latest.tools?.state !== 'failed'
+            latest.update.lastCheckError ||
+            latest.tools?.lastCheckError ||
+            latest.update.state === 'failed' ||
+            latest.tools?.state === 'failed'
           )
-            setToast({ message: message('updatesHub.checked') })
+            return
+          for (const result of results)
+            if (result.status === 'rejected') throw result.reason
+          setToast({ message: message('updatesHub.checked') })
         }
       }
     })
@@ -137,6 +140,7 @@ export function UpdatesView(props: {
       </Show>
       <DesktopUpdateSettings
         info={info()}
+        revision={revision()}
         pending={pending()}
         act={act}
         onInfo={setInfo}

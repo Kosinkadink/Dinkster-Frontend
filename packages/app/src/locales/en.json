@@ -639,6 +639,7 @@
   "updatesHub.notChecked": "Not checked yet",
   "updatesHub.loading": "Reading update status",
   "updatesHub.offline": "Could not check for new versions. Showing saved results and the last successful check time. Check your connection and try again.",
+  "updatesHub.firstCheckFailed": "Could not check for new versions. Check your connection and try again. Your current software stays available.",
   "updatesHub.actionFailed": "Could not complete the update action. Check your connection and try again. Your current software stays available.",
   "settingsPage.section.view": "View",
   "settingsPage.section.minimap": "Minimap",

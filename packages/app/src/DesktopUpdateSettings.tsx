@@ -20,6 +20,7 @@ import { useAppMessage } from './locale.js'
 
 export function DesktopUpdateSettings(props: {
   readonly info: DesktopInfo | undefined
+  readonly revision: number
   readonly pending: boolean
   readonly act: (
     action: () => Promise<void>,
@@ -46,14 +47,16 @@ export function DesktopUpdateSettings(props: {
     bridge?.onUpdateRestart && bridge.replyUpdateRestart
   const warning = () =>
     update()?.lastCheckError || tools()?.lastCheckError
-      ? 'updatesHub.offline'
+      ? update()?.checkedAt || tools()?.checkedAt
+        ? 'updatesHub.offline'
+        : 'updatesHub.firstCheckFailed'
       : ['failed', 'blocked', 'health-required'].includes(update()?.state ?? '')
         ? `desktopUpdate.${update()!.state}`
         : ['failed', 'blocked'].includes(tools()?.state ?? '')
           ? `desktopUpdate.tools.${tools()!.state}`
           : undefined
   const warningIdentity = () =>
-    `${warning()}:${update()?.checkedAt}:${tools()?.checkedAt}`
+    `${props.revision}:${warning()}:${update()?.checkedAt}:${tools()?.checkedAt}`
   const progress = () => {
     const offer = update()
     return offer?.downloadedBytes != null &&
