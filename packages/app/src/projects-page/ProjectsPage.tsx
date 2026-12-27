@@ -2239,7 +2239,7 @@ export function ProjectsView(props: {
                               !pictureFailed() ? (
                                 <ViewerImage
                                   image={picture()!}
-                                  rendition="thumbnail"
+                                  thumbnail={128}
                                   place="collection"
                                   alt=""
                                   onError={() => setPictureFailed(true)}

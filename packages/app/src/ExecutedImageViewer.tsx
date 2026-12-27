@@ -1,7 +1,7 @@
 import { formatMediaDimensions } from './media-dimensions.js'
 import { batch, createEffect, createMemo, createSignal as createSolidSignal, For, onCleanup, onMount, Show, untrack, type JSX } from 'solid-js'
 import { productGeometry } from '@dinkster/ui'
-import { assetRenditionUrl, fetchMediaBlob, type ConnectionStatus, type DinksterConnection, type ExecutionState, type SchemaRegistry } from '@dinkster/client'
+import { assetRenditionUrl, fetchMediaBlob, type ConnectionStatus, type DinksterConnection, type ExecutionState, type SchemaRegistry, type ThumbnailSize } from '@dinkster/client'
 import { savedAssetViews } from './asset-content.js'
 import { documentIdentityOf, documentResolver, t } from '@dinkster/core'
 import { COMPARISON_A, COMPARISON_B } from '@dinkster/core/display-tokens'
@@ -89,7 +89,8 @@ const clamp = (value: number, count: number): number => Math.max(0, Math.min(Mat
 export function ViewerImage(props: {
   readonly image: ExecutedImage
   readonly place?: 'run' | 'collection'
-  readonly rendition?: 'bytes' | 'thumbnail'
+  readonly thumbnail?: ThumbnailSize | undefined
+  readonly dragSource?: string
   readonly alt: string
   readonly fit?: boolean
   /** Draws the transparency checker behind the picture. */
@@ -124,10 +125,10 @@ export function ViewerImage(props: {
     const load = async () => {
       if (controller.signal.aborted) return
       const result = image.asset !== undefined
-        ? await image.asset.blob(controller.signal, props.rendition ?? (image.mediaType.startsWith('video/') ? 'thumbnail' : 'bytes')).then(async (blob) => blob
+        ? await image.asset.blob(controller.signal, props.thumbnail || image.mediaType.startsWith('video/') ? 'thumbnail' : 'bytes').then(async (blob) => blob
           ? { available: true as const, bytes: await blob.arrayBuffer(), mime: !blob.type || blob.type === 'application/octet-stream' ? image.mediaType : blob.type }
           : undefined)
-        : await image.load?.(controller.signal)
+        : await image.load?.(controller.signal, props.thumbnail)
       if (controller.signal.aborted || image.asset?.current() === false) return
       if (result === undefined) { props.onError(); return }
       if (!result.available) { props.onError(`${result.reason}: ${result.error}`); return }
@@ -152,7 +153,7 @@ export function ViewerImage(props: {
     <Show when={!ready()}><span class="output-image-pending" aria-hidden="true" /></Show>
     <Show when={url()}>
       <ProductImage place={props.place ?? 'viewer'} src={url()} alt={props.alt} fit={props.fit} checker={props.checker} placement={props.placement}
-        loading="eager" draggable fallback={<></>}
+        loading="eager" draggable dragSource={props.dragSource ?? (props.thumbnail ? props.image.url : undefined)} fallback={<></>}
         onLoad={(event) => { setReady(true); props.onLoad?.(event.currentTarget) }} onError={() => props.onError()} />
     </Show>
     <Show when={color()}>{(label) => <span class="output-preview-color">{message('preview.displayColor', { color: label() })}</span>}</Show>
@@ -734,7 +735,7 @@ export function ResultStrip(props: {
                 onClick={() => props.onChoose(index)}>
                 <Show when={kindOf(item().mediaType) === 'picture'} fallback={<ProductIcon icon={kindIcon(kindOf(item().mediaType))} />}>
                   <Show when={!props.failure?.(item())} fallback={<ProductImageUnavailable />}>
-                    <ViewerImage image={tile()} rendition={props.compact && tile() !== item() ? 'thumbnail' : 'bytes'} alt="" checker onLoad={(element) => {
+                    <ViewerImage image={tile()} thumbnail={fallback() === item().key ? undefined : 128} dragSource={item().url} alt="" checker onLoad={(element) => {
                       if (props.compact && tile().load) rememberStripThumbnail(props.imageAt, item().key, element)
                       props.onLoad?.(item(), element)
                     }} onError={(reason) => {

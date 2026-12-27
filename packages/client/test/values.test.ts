@@ -181,19 +181,20 @@ describe('rendition: bytes and immutable cache', () => {
       },
     })
 
-  it('shares a declared frame between tiles without letting one unmount cancel the other', async () => {
+  it('shares only the same batch and size without letting one tile cancel the other', async () => {
     const { client, urls } = harness(url => url.includes('rendition=')
-      ? renditionResponse('batch', 'png')
-      : jsonResponse(200, { available: true, descriptor: { typeId: 'IMAGE', fingerprint: 'batch' }, renditions: [{ kind: 'png', mime: 'image/png' }] }))
+      ? renditionResponse('batch', 'thumbnail')
+      : jsonResponse(200, { available: true, descriptor: { typeId: 'IMAGE', fingerprint: 'batch' }, renditions: [{ kind: 'thumbnail', mime: 'image/png', parameters: ['batch', 'size'] }] }))
     expect((await client.peek(Q)).available).toBe(true)
     const controller = new AbortController()
-    const first = client.rendition(Q, 'png', { signal: controller.signal, batch: 1 })
-    const second = client.rendition(Q, 'png', { batch: 1 })
-    const other = client.rendition(Q, 'png', { batch: 2 })
+    const first = client.rendition(Q, 'thumbnail', { signal: controller.signal, batch: 1, size: 128 })
+    const second = client.rendition(Q, 'thumbnail', { batch: 1, size: 128 })
+    const other = client.rendition(Q, 'thumbnail', { batch: 2, size: 128 })
+    const large = client.rendition(Q, 'thumbnail', { batch: 1, size: 512 })
     controller.abort()
     expect(await first).toMatchObject({ available: false, reason: 'aborted' })
-    expect((await second).available && (await other).available).toBe(true)
-    expect(urls).toHaveLength(3)
+    expect((await second).available && (await other).available && (await large).available).toBe(true)
+    expect(urls.slice(1).map(url => new URL(url).searchParams.get('size'))).toEqual(['128', '128', '512'])
   })
 
   it('fetches raw bytes with rendition metadata from headers', async () => {
