@@ -73,6 +73,9 @@ export interface DesktopInfo {
   readonly automaticChecks?: boolean
   readonly automaticDownload?: boolean
   readonly tools?: {
+    readonly ownership: 'owned' | 'external'
+    readonly restartBlockedReason?: string
+    readonly lastRestartError?: string
     readonly runningVersion: string
     readonly state: 'idle' | 'checking' | 'available' | 'bundled' | 'downloading' | 'ready' | 'current' | 'installing' | 'blocked' | 'failed' | 'adopted'
     readonly version?: string

@@ -5,7 +5,7 @@ interface DesktopInfo {
   automaticChecks?: boolean
   automaticDownload?: boolean
   update: { state: string; version?: string; detail: string; offerSha256?: string; checkedAt?: string; lastCheckError?: string; downloadedBytes?: number; totalBytes?: number; releaseNotes?: string }
-  tools?: { state: string; runningVersion: string; version?: string; offerSha256?: string; detail?: string }
+  tools?: { ownership: 'owned' | 'external'; state: string; runningVersion: string; version?: string; offerSha256?: string; detail?: string; lastRestartError?: string; restartBlockedReason?: string }
 }
 
 declare global {
@@ -64,7 +64,7 @@ test('toolbar and Settings share Updates with metadata-only checks and separate 
   await page.addInitScript(() => {
     let current: DesktopInfo = { appVersion: '1.0.0', automaticChecks: true, automaticDownload: true, automaticInstall: false,
       update: { state: 'available', version: '1.1.0', detail: '', offerSha256: 'app-offer', checkedAt: '2026-12-27T08:00:00Z', totalBytes: 248000000, releaseNotes: 'Improves restart recovery.' },
-      tools: { state: 'available', runningVersion: '2.0.0', version: '2.1.0', offerSha256: 'manager-offer', detail: 'Adds support for restarting after an update without losing the open project.' } }
+      tools: { ownership: 'owned', state: 'available', runningVersion: '2.0.0', version: '2.1.0', offerSha256: 'manager-offer', detail: 'Adds support for restarting after an update without losing the open project.' } }
     const calls: string[] = []
     const listeners = new Set<(value: DesktopInfo) => void>()
     const publish = (patch: Partial<DesktopInfo>) => { current = { ...current, ...patch }; for (const listener of listeners) listener(current) }
@@ -85,7 +85,11 @@ test('toolbar and Settings share Updates with metadata-only checks and separate 
         calls.push('tools-check')
         if (current.update.lastCheckError) throw new Error('private diagnostic')
       },
-      downloadAndRestartToolsUpdate: async (offer: string) => { calls.push(`tools-install:${offer}`); publish({ tools: { ...current.tools!, state: 'blocked' } }) },
+      downloadAndRestartToolsUpdate: async (offer: string) => {
+        calls.push(`tools-install:${offer}`)
+        publish({ tools: { ...current.tools!, state: 'blocked', lastRestartError: 'private diagnostic' } })
+        throw new Error('private diagnostic')
+      },
       onUpdateRestart: () => () => {}, replyUpdateRestart: async () => {},
     })
     Reflect.set(window, 'updateTest', { calls, publish })
@@ -114,7 +118,7 @@ test('toolbar and Settings share Updates with metadata-only checks and separate 
   await hub.getByRole('button', { name: 'Download', exact: true }).click()
   await expect(hub.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '0.25')
   await page.screenshot({ path: testInfo.outputPath('updates-downloading-dark.png') })
-  await page.evaluate(() => window.updateTest.publish({ update: { state: 'ready', version: '1.1.0', detail: '', checkedAt: '2026-12-27T08:00:00Z' }, tools: { state: 'bundled', runningVersion: '2.0.0', version: '2.1.0' } }))
+  await page.evaluate(() => window.updateTest.publish({ update: { state: 'ready', version: '1.1.0', detail: '', checkedAt: '2026-12-27T08:00:00Z' }, tools: { ownership: 'owned', state: 'bundled', runningVersion: '2.0.0', version: '2.1.0' } }))
   await expect(hub.getByText('Includes installation manager 2.1.0. No separate download is needed.', { exact: true })).toBeVisible()
   await expect(hub.getByRole('button', { name: 'Review', exact: true })).toHaveCount(0)
   await page.screenshot({ path: testInfo.outputPath('updates-ready-bundled-dark.png') })
@@ -127,7 +131,7 @@ test('toolbar and Settings share Updates with metadata-only checks and separate 
   await expect(hub.getByRole('switch', { name: 'Check automatically every 30 minutes', exact: true })).toHaveAttribute('aria-checked', 'false')
   await hub.getByRole('switch', { name: 'Download desktop app updates automatically', exact: true }).click()
   await expect(hub.getByRole('switch', { name: 'Download desktop app updates automatically', exact: true })).toHaveAttribute('aria-checked', 'false')
-  await page.evaluate(() => window.updateTest.publish({ tools: { state: 'available', runningVersion: '2.0.0', version: '2.2.0', offerSha256: 'independent-offer', detail: 'Adds safe restart recovery.' } }))
+  await page.evaluate(() => window.updateTest.publish({ tools: { ownership: 'owned', state: 'available', runningVersion: '2.0.0', version: '2.2.0', offerSha256: 'independent-offer', detail: 'Adds safe restart recovery.' } }))
   await hub.getByRole('button', { name: 'Review', exact: true }).click()
   const review = page.getByRole('dialog', { name: 'Update installation manager', exact: true })
   await expect(review).toContainText('Adds safe restart recovery.')
@@ -135,6 +139,8 @@ test('toolbar and Settings share Updates with metadata-only checks and separate 
   await page.screenshot({ path: testInfo.outputPath('updates-manager-review-dark.png') })
   await review.getByRole('button', { name: 'Download and restart', exact: true }).click()
   await expect(hub.getByRole('alert')).toContainText('Manager restart paused.')
+  await expect(hub.getByRole('button', { name: 'Review', exact: true })).toBeEnabled()
+  await expect(hub).not.toContainText('private diagnostic')
   expect(await page.evaluate(() => window.updateTest.calls)).toEqual(['desktop-check', 'tools-check', 'download:app-offer', 'automatic:true', 'checks:false', 'auto-download:false', 'tools-install:independent-offer'])
   await page.screenshot({ path: testInfo.outputPath('updates-manager-blocked-dark.png') })
   await page.evaluate(() => window.updateTest.publish({ update: { state: 'ready', version: '1.1.0', detail: '', checkedAt: '2026-12-27T08:00:00Z', lastCheckError: 'private diagnostic' } }))
@@ -145,10 +151,15 @@ test('toolbar and Settings share Updates with metadata-only checks and separate 
   await expect(hub).not.toContainText('private diagnostic')
   await page.setViewportSize({ width: 600, height: 800 })
   await page.screenshot({ path: testInfo.outputPath('updates-offline-narrow-dark.png') })
-  await page.evaluate(() => window.updateTest.publish({ tools: { state: 'adopted', runningVersion: '' } }))
+  await page.evaluate(() => window.updateTest.publish({ tools: { ownership: 'external', state: 'adopted', runningVersion: '', restartBlockedReason: 'Started outside Desktop' } }))
+  await hub.getByRole('button', { name: 'Check for updates', exact: true }).click()
+  expect(await page.evaluate(() => window.updateTest.calls.slice(-1))).toEqual(['desktop-check'])
   await expect(hub).toContainText('The manager was started outside Desktop')
   await expect(hub.getByRole('button', { name: 'Review', exact: true })).toHaveCount(0)
   await page.screenshot({ path: testInfo.outputPath('updates-manager-external-dark.png') })
+  await page.evaluate(() => window.updateTest.publish({ update: { state: 'current', detail: '' }, tools: { ownership: 'owned', state: 'idle', runningVersion: '2.0.0', restartBlockedReason: 'Development build' } }))
+  await expect(hub).toContainText('Manager updates require an installed copy')
+  await page.screenshot({ path: testInfo.outputPath('updates-manager-development-dark.png') })
   await hub.getByTestId('projects-place-projects').click()
   await expect(page).not.toHaveURL(/updates/)
   await hub.getByTestId('updates-navigation').click()

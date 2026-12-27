@@ -37,6 +37,8 @@ export function DesktopUpdateSettings(props: {
   const info = () => props.info
   const update = () => info()?.update
   const tools = () => info()?.tools
+  const managerEligible = () =>
+    tools()?.ownership === 'owned' && !tools()?.restartBlockedReason
   const busy = () =>
     props.pending ||
     ['checking', 'downloading', 'installing', 'health-required'].includes(
@@ -88,7 +90,8 @@ export function DesktopUpdateSettings(props: {
   createEffect(() => {
     if (
       review() &&
-      (review()!.offerSha256 !== tools()?.offerSha256 ||
+      (!managerEligible() ||
+        review()!.offerSha256 !== tools()?.offerSha256 ||
         !['available', 'ready', 'blocked', 'failed'].includes(
           tools()?.state ?? '',
         ))
@@ -245,7 +248,12 @@ export function DesktopUpdateSettings(props: {
                     title={message('desktopUpdate.tools.title')}
                     description={
                       <>
-                        <Show when={current().runningVersion}>
+                        <Show
+                          when={
+                            current().ownership === 'owned' &&
+                            current().runningVersion
+                          }
+                        >
                           {(version) => (
                             <span>
                               {message('desktopUpdate.tools.running', {
@@ -269,7 +277,17 @@ export function DesktopUpdateSettings(props: {
                           }
                         >
                           <span>
-                            {message(`desktopUpdate.tools.${current().state}`)}
+                            {current().ownership === 'external'
+                              ? message('desktopUpdate.tools.adopted')
+                              : current().restartBlockedReason
+                                ? message(
+                                    update()?.state === 'health-required'
+                                      ? 'desktopUpdate.health-required'
+                                      : 'desktopUpdate.tools.installedOnly',
+                                  )
+                                : message(
+                                    `desktopUpdate.tools.${current().state}`,
+                                  )}
                           </span>
                         </Show>
                       </>
@@ -277,6 +295,7 @@ export function DesktopUpdateSettings(props: {
                     action={
                       <Show
                         when={
+                          managerEligible() &&
                           ['available', 'ready', 'blocked'].includes(
                             current().state,
                           ) &&
@@ -350,14 +369,26 @@ export function DesktopUpdateSettings(props: {
                     icon={Download}
                     fill="solid"
                     disabled={
-                      busy() || offer().offerSha256 !== tools()?.offerSha256
+                      busy() ||
+                      !managerEligible() ||
+                      offer().offerSha256 !== tools()?.offerSha256
                     }
                     onClick={() => {
                       const identity = offer().offerSha256!
                       setReview(undefined)
-                      void props.act(() =>
-                        bridge!.downloadAndRestartToolsUpdate!(identity),
-                      )
+                      void props.act(async () => {
+                        try {
+                          await bridge!.downloadAndRestartToolsUpdate!(identity)
+                        } catch (error) {
+                          const latest = (await bridge!.info()) as DesktopInfo
+                          props.onInfo(latest)
+                          if (
+                            !latest.tools?.lastRestartError ||
+                            latest.tools.state !== 'blocked'
+                          )
+                            throw error
+                        }
+                      })
                     }}
                   >
                     {message('updatesHub.downloadRestart')}

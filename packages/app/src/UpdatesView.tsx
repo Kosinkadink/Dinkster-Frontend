@@ -69,9 +69,12 @@ export function UpdatesView(props: {
   const check = () =>
     act(async () => {
       setRevision((value) => value + 1)
+      const tools = info()?.tools
+      const checkManager =
+        tools?.ownership === 'owned' && !tools.restartBlockedReason
       const results = await Promise.allSettled([
         bridge?.checkForUpdates?.(),
-        bridge?.checkForToolsUpdates?.(),
+        checkManager && bridge?.checkForToolsUpdates?.(),
       ])
       if (bridge) {
         const latest = (await bridge.info()) as DesktopInfo
@@ -86,7 +89,7 @@ export function UpdatesView(props: {
             return
           for (const result of results)
             if (result.status === 'rejected') throw result.reason
-          setToast({ message: message('updatesHub.checked') })
+          if (checkManager) setToast({ message: message('updatesHub.checked') })
         }
       }
     })
