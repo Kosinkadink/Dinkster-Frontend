@@ -99,6 +99,7 @@ import { boundaryPanel } from "./BoundaryPanel.js";
 import { nodeHelpPanel } from "./help/NodeHelpPanel.js";
 import { problemsPanel } from "./ProblemsPanel.js";
 import { settingsPanel } from "./SettingsDialog.js";
+import { UpdatesNavigation } from "./UpdatesNavigation.js";
 import { projectImportPanel } from "./ProjectImportDialog.js";
 import { subgraphDefinitionsPanel } from "./SubgraphDefinitionsDialog.js";
 import { collabPanel } from "./CollabPanel.js";
@@ -2470,6 +2471,10 @@ export function App(props: {
         app.modalPanel.set("");
         openStorage();
       }}
+      onOpenUpdates={() => {
+        app.modalPanel.set("");
+        openUpdates();
+      }}
       accountMachinesUrl={
         account.status()?.signedIn ? account.status()?.machinesUrl : undefined
       }
@@ -3453,6 +3458,13 @@ export function App(props: {
           newProject: focusNewProject,
         }).toString(),
       );
+  };
+  const openUpdates = (): void => {
+    if (!props.projectOpening) app.flushPersistTabs(true);
+    if (props.shell) props.shell.showProjects({ place: "updates" });
+    else window.location.assign(urlForView(new URL(window.location.href), {
+      kind: "projects", newProject: false, place: "updates",
+    }).toString());
   };
   // The account lives in the left bar. While that bar is hidden the Dinkster menu
   // carries it as one row that opens the left bar button's menu, so Settings stays in view.
@@ -4745,6 +4757,7 @@ export function App(props: {
               }
               actions={(narrow) => (
                 <>
+                  <UpdatesNavigation onOpen={openUpdates} />
                   <RunActivityControl
                     executions={(executions(), app.executionList())}
                     title={(entry) => app.tabTitleFor(entry.ref)}

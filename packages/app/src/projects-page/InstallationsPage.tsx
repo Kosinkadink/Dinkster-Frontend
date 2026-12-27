@@ -254,16 +254,16 @@ function InstallationSoftware(props: {
   </Show>
   const History = () => <SelectedInstallationHistory root={props.root} revision={props.revision} disabled={props.disabled}
     action={<ReviewAction />} onRestore={props.onRestore} />
-  if (props.overview) return <ProductListRow title={props.overview.name} description={<>
+  if (props.overview) return <ProductListRow dataAttributes={{ 'data-environment': '' }} title={props.overview.name} description={<>
       {facts()?.build?.channel ? `${message(`setup.channel.${facts()!.build!.channel}`)} \u00b7 ` : ''}
       {props.overview.status ?? (page.pending() || update.pending() ? message('setup.checking') : page.error() || update.error() ? message('installations.update.failed')
         : facts()?.build?.source !== 'published' ? facts()?.build?.label ?? message('installations.noSelectedBuild')
         : update.value()?.plan.refusal?.message ?? (update.value()?.plan.stale ? message('installations.update.cached')
           : available() || setupJobActive(update.value()?.activeJob) ? facts()?.build?.version : message('installations.update.same')))}
-    </>} action={<>
+    </>} action={<div class="dinkster-actions">
       <ProductButton density="panel" aria-expanded={props.overview.history} onClick={props.overview.toggle}>{message('installations.history.title')}</ProductButton>
       <ReviewAction />
-    </>} status={<Show when={props.overview.history}><SelectedInstallationHistory root={props.root} revision={props.revision}
+    </div>} status={<Show when={props.overview.history}><SelectedInstallationHistory root={props.root} revision={props.revision}
       disabled={props.disabled} onRestore={props.onRestore} /></Show>} />
   const FactProblem = () => <Show when={page.error()}>
     {(error) => <ProductInlineProblem message={error().message} retryPresentation="text"

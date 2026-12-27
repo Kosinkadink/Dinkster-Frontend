@@ -70,10 +70,17 @@ export interface WslJob {
 export interface DesktopInfo {
   readonly appVersion: string
   readonly automaticInstall?: boolean
+  readonly automaticChecks?: boolean
+  readonly automaticDownload?: boolean
   readonly tools?: {
     readonly runningVersion: string
-    readonly state: 'idle' | 'checking' | 'downloading' | 'ready' | 'current' | 'installing' | 'blocked' | 'failed' | 'adopted'
+    readonly state: 'idle' | 'checking' | 'available' | 'bundled' | 'downloading' | 'ready' | 'current' | 'installing' | 'blocked' | 'failed' | 'adopted'
     readonly version?: string
+    readonly detail?: string
+    readonly totalBytes?: number
+    readonly offerSha256?: string
+    readonly checkedAt?: string
+    readonly lastCheckError?: string
   }
   readonly update: {
     readonly state: 'idle' | 'checking' | 'available' | 'downloading' | 'ready' | 'current' | 'installing' | 'blocked' | 'failed' | 'health-required'
@@ -83,6 +90,10 @@ export interface DesktopInfo {
     readonly releaseNotes?: string
     readonly downloadedBytes?: number
     readonly totalBytes?: number
+    readonly offerSha256?: string
+    readonly toolsManifestSha256?: string
+    readonly checkedAt?: string
+    readonly lastCheckError?: string
   }
 }
 
@@ -108,10 +119,13 @@ export interface DinksterDesktopBridge {
   info(): Promise<unknown>
   onInfo?(listener: (info: DesktopInfo) => void): () => void
   checkForUpdates?(): Promise<void>
+  downloadUpdate?(offerSha256: string): Promise<void>
   installUpdate?(): Promise<void>
+  setAutomaticChecks?(enabled: boolean): Promise<void>
+  setAutomaticDownload?(enabled: boolean): Promise<void>
   setAutomaticInstall?(enabled: boolean): Promise<void>
   checkForToolsUpdates?(): Promise<void>
-  installToolsUpdate?(): Promise<void>
+  downloadAndRestartToolsUpdate?(offerSha256: string): Promise<void>
   reportUpdateHealth?(health: {protocol: 1; attempt: string; projectId: string}): Promise<void>
   onUpdateRestart?(listener: (request: UpdateRestart) => void): () => void
   replyUpdateRestart?(reply: Pick<UpdateRestart, 'protocol' | 'attempt'> & {
