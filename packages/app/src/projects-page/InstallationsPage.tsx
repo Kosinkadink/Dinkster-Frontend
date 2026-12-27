@@ -309,13 +309,14 @@ function InstallationSoftware(props: {
 
 type InstallationSource = Pick<ProjectsSource, 'installations' | 'readIdentity' | 'readRevision'>
 
-export function InstallationUpdates(props: { source: InstallationSource; refreshRevision: number }) {
-  return <InstallationsView source={props.source} updatesRevision={props.refreshRevision} />
+export function InstallationUpdates(props: { source: InstallationSource; refreshRevision: number; onInventory?: (names: readonly string[]) => void }) {
+  return <InstallationsView source={props.source} updatesRevision={props.refreshRevision} onInventory={props.onInventory} />
 }
 
 export function InstallationsView(props: {
   readonly source: InstallationSource
   readonly updatesRevision?: number
+  readonly onInventory?: ((names: readonly string[]) => void) | undefined
   readonly installationRoot?: string | undefined
   readonly onEngine?: (engine: { state?: EngineState; open?: PageInstallation; notSetUp: boolean }) => void
   readonly onSetupStatusChange?: (status: SetupStatus | undefined) => void
@@ -450,6 +451,7 @@ export function InstallationsView(props: {
     }
     return [...rows.entries()]
   })
+  createEffect(() => props.onInventory?.(installations().map(([, row]) => row.name)))
   const JobErrors = () => <>
     <Show when={!restoring() && !moving() && !developing() && !removing() && jobs.error()}>{(error) => <ProductErrorBanner onDismiss={jobs.dismissError}>{error()}</ProductErrorBanner>}</Show>
     <Show when={maintenanceJob()?.id !== dismissedJob() && maintenanceJob()?.error}>{(error) =>

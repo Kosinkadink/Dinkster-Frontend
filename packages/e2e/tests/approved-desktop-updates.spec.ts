@@ -61,6 +61,11 @@ test('an existing empty project opens without setup and still permits explicitly
 
 test('toolbar and Settings share Updates with metadata-only checks and separate download consent', async ({ page }, testInfo) => {
   await emptyHome(page)
+  await page.route('**/supervisor/installations', route => route.fulfill({ json: { installations: [
+    { root: '/installs/main', installationId: 'main', name: 'Main' },
+    { root: '/installs/previous', installationId: 'main', name: 'Previous release' },
+    { root: '/installs/experimental', installationId: 'experimental', name: 'Experimental' },
+  ] } }))
   await page.addInitScript(() => {
     let current: DesktopInfo = { appVersion: '1.0.0', automaticChecks: true, automaticDownload: true, automaticInstall: false,
       update: { state: 'available', version: '1.1.0', detail: '', offerSha256: 'app-offer', checkedAt: '2026-12-27T08:00:00Z', totalBytes: 248000000, releaseNotes: 'Improves restart recovery.' },
@@ -100,6 +105,15 @@ test('toolbar and Settings share Updates with metadata-only checks and separate 
   await expect(page.getByTestId('projects-page').getByRole('heading', { name: 'Updates', exact: true })).toBeVisible()
   await page.getByTestId('projects-page').getByRole('button', { name: 'Portable sketchbook', exact: true }).click()
   await expect(page.getByTestId('graph-canvas')).toBeVisible()
+  const viewport = page.viewportSize()!
+  await page.setViewportSize({ width: 390, height: 900 })
+  await expect(page.getByTestId('app-shell').getByTestId('updates-navigation')).toHaveCount(0)
+  await page.getByTestId('dinkster-menu-button').click()
+  await page.screenshot({ path: testInfo.outputPath('updates-menu-narrow-dark.png') })
+  await page.locator('[data-item-id="updates"]').click()
+  await expect(page.getByTestId('projects-page').getByRole('heading', { name: 'Updates', exact: true })).toBeVisible()
+  await page.setViewportSize(viewport)
+  await page.getByTestId('projects-page').getByRole('button', { name: 'Portable sketchbook', exact: true }).click()
   await page.getByTestId('app-shell-editor').getByTestId('settings-button').click()
   await page.getByRole('button', { name: 'Open Updates', exact: true }).click()
   const hub = page.getByTestId('projects-page')
@@ -135,6 +149,7 @@ test('toolbar and Settings share Updates with metadata-only checks and separate 
   await hub.getByRole('button', { name: 'Review', exact: true }).click()
   const review = page.getByRole('dialog', { name: 'Update installation manager', exact: true })
   await expect(review).toContainText('Adds safe restart recovery.')
+  await expect(review).toContainText('Shared by Main and Experimental.')
   await expect(review).toContainText('engines and node packs stay unchanged')
   await page.screenshot({ path: testInfo.outputPath('updates-manager-review-dark.png') })
   await review.getByRole('button', { name: 'Download and restart', exact: true }).click()

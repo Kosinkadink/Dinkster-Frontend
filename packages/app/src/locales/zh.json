@@ -627,6 +627,7 @@
   "updatesHub.cancel": "取消",
   "updatesHub.downloadRestart": "下载并重启",
   "updatesHub.managerScope": "所有安装共享此安装管理器。此操作仅重启管理器，不会更改引擎或节点包。",
+  "updatesHub.managerShared": "由 {names} 共享。此操作仅重启管理器，不会更改引擎或节点包。",
   "updatesHub.automaticChecks": "每 30 分钟自动检查",
   "updatesHub.checkDescription": "打开后以及使用期间每 30 分钟检查版本信息，每台主机仅执行一次。手动检查绝不会下载软件。",
   "updatesHub.automaticDownload": "自动下载桌面应用更新",

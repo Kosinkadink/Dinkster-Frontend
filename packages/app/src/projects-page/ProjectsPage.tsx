@@ -836,8 +836,8 @@ export function ProjectsPage(props: { readonly shell: ProjectsPageShell }) {
               />
             </Match>
             <Match when={place() === "updates"}>
-              <UpdatesView installations={(revision) => (
-                <InstallationUpdates source={source} refreshRevision={revision()} />
+              <UpdatesView installations={(revision, onInventory) => (
+                <InstallationUpdates source={source} refreshRevision={revision()} onInventory={onInventory} />
               )} />
             </Match>
           </Switch>

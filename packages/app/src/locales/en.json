@@ -627,6 +627,7 @@
   "updatesHub.cancel": "Cancel",
   "updatesHub.downloadRestart": "Download and restart",
   "updatesHub.managerScope": "The installation manager is shared by your installations. This restarts the manager only; engines and node packs stay unchanged.",
+  "updatesHub.managerShared": "Shared by {names}. This restarts the manager only; engines and node packs stay unchanged.",
   "updatesHub.automaticChecks": "Check automatically every 30 minutes",
   "updatesHub.checkDescription": "Checks version metadata after opening and every 30 minutes while in use, once per host. Manual checks never download software.",
   "updatesHub.automaticDownload": "Download desktop app updates automatically",

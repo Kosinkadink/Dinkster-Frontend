@@ -20,6 +20,7 @@ import { useAppMessage } from './locale.js'
 
 export function DesktopUpdateSettings(props: {
   readonly info: DesktopInfo | undefined
+  readonly installations: string
   readonly revision: number
   readonly pending: boolean
   readonly act: (
@@ -412,7 +413,9 @@ export function DesktopUpdateSettings(props: {
                   </p>
                 </Show>
                 <ProductNotice>
-                  {message('updatesHub.managerScope')}
+                  {props.installations
+                    ? message('updatesHub.managerShared', { names: props.installations })
+                    : message('updatesHub.managerScope')}
                 </ProductNotice>
               </ProductDialog>
             )}

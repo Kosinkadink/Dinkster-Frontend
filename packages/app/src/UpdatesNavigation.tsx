@@ -1,12 +1,13 @@
-import { createSignal, onCleanup } from 'solid-js'
+import { createSignal, onCleanup, Show } from 'solid-js'
 import CircleArrowUp from 'lucide-solid/icons/circle-arrow-up'
-import { ProductButton } from '@dinkster/ui'
+import { ProductButton, ProductWindowAction } from '@dinkster/ui'
 import { desktopBridge, type DesktopInfo } from './desktop-bridge.js'
 import { useAppMessage } from './locale.js'
 
 export function UpdatesNavigation(props: {
   readonly onOpen: () => void
   readonly current?: boolean
+  readonly toolbar?: boolean
 }) {
   const message = useAppMessage()
   const bridge = desktopBridge()
@@ -26,13 +27,25 @@ export function UpdatesNavigation(props: {
       ? message('updatesHub.restartReady')
       : message('updatesHub.title')
   return (
-    <ProductButton
-      icon={CircleArrowUp}
-      aria-pressed={props.current}
-      data-testid="updates-navigation"
-      onClick={() => props.onOpen()}
+    <Show
+      when={props.toolbar}
+      fallback={
+        <ProductButton
+          icon={CircleArrowUp}
+          aria-pressed={props.current}
+          data-testid="updates-navigation"
+          onClick={() => props.onOpen()}
+        >
+          {label()}
+        </ProductButton>
+      }
     >
-      {label()}
-    </ProductButton>
+      <ProductWindowAction
+        icon={CircleArrowUp}
+        label={label()}
+        data-testid="updates-navigation"
+        onClick={() => props.onOpen()}
+      />
+    </Show>
   )
 }

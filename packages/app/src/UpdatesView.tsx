@@ -14,7 +14,10 @@ import { useAppMessage } from './locale.js'
 import { useSignal } from './solid-adapter.js'
 
 export function UpdatesView(props: {
-  readonly installations: (refreshRevision: () => number) => JSX.Element
+  readonly installations: (
+    refreshRevision: () => number,
+    onInventory: (names: readonly string[]) => void,
+  ) => JSX.Element
 }) {
   const message = useAppMessage()
   const locale = useSignal(activeLocale)
@@ -27,6 +30,7 @@ export function UpdatesView(props: {
   }>()
   const [toast, setToast] = createSignal<{ message: string }>()
   const [revision, setRevision] = createSignal(0)
+  const [names, setNames] = createSignal<readonly string[]>([])
   if (bridge?.onInfo) {
     onCleanup(bridge.onInfo(setInfo))
     void bridge.info().then(
@@ -143,6 +147,7 @@ export function UpdatesView(props: {
       </Show>
       <DesktopUpdateSettings
         info={info()}
+        installations={new Intl.ListFormat(locale().tag).format(names())}
         revision={revision()}
         pending={pending()}
         act={act}
@@ -151,7 +156,7 @@ export function UpdatesView(props: {
           void check()
         }}
       />
-      {props.installations(revision)}
+      {props.installations(revision, setNames)}
       <ProductToast
         notification={toast()}
         onDismiss={() => setToast(undefined)}

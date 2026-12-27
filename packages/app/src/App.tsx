@@ -4534,6 +4534,7 @@ export function App(props: {
     );
   };
 
+  const [narrowToolbar, setNarrowToolbar] = createSolidSignal(false);
   const appMenu = () => (
     <DinksterAppMenu
       commands={app.commands}
@@ -4548,7 +4549,12 @@ export function App(props: {
         app.backendsTick,
         ...(app.activeTab() ? [app.activeTab()!.store.document] : []),
       ]}
-      account={accountMenuActions}
+      account={() => [
+        ...accountMenuActions(),
+        ...(narrowToolbar()
+          ? [{ id: "updates", label: message("updatesHub.title"), run: openUpdates }]
+          : []),
+      ]}
     />
   );
 
@@ -4684,6 +4690,7 @@ export function App(props: {
             <ProductWindowToolbar
               title={message("shell.applicationControls")}
               platform="linux"
+              onNarrowChange={setNarrowToolbar}
               service={servicesLabel()}
               serviceKind={servicesKind()}
               brand={
@@ -4757,7 +4764,9 @@ export function App(props: {
               }
               actions={(narrow) => (
                 <>
-                  <UpdatesNavigation onOpen={openUpdates} />
+                  <Show when={!narrow()}>
+                    <UpdatesNavigation onOpen={openUpdates} toolbar />
+                  </Show>
                   <RunActivityControl
                     executions={(executions(), app.executionList())}
                     title={(entry) => app.tabTitleFor(entry.ref)}
