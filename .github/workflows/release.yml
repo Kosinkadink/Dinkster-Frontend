@@ -38,15 +38,21 @@ jobs:
     environment: pypi-dinkster-frontend
     concurrency: pypi-dinkster-frontend
     permissions:
+      contents: read
       id-token: write
     steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: Kosinkadink/Dinkster-Frontend
+          ref: 5bfdb01cdf804ed9cb56b0c8f14b2197f6d4f337
+          persist-credentials: false
       - name: Verify the retained editor from af001a87 without rebuilding its random build ID
         run: |
           set -euo pipefail
           mkdir dist
           wheel=dinkster_frontend-0.1.2-py3-none-any.whl
-          curl --fail --silent --show-error --retry 3 --proto '=https' \
-            "https://raw.githubusercontent.com/Kosinkadink/Dinkster-Frontend/5bfdb01cdf804ed9cb56b0c8f14b2197f6d4f337/$wheel" -o "dist/$wheel"
+          test "$(git ls-files)" = "$wheel"
+          mv "$wheel" dist/
           test "$(stat -c %s "dist/$wheel")" = 11890716
           echo "a7c62f8ae2a413271b1a48e20598689107fe4d7e5eaa458d8aad24dab24379f9  dist/$wheel" | sha256sum -c -
           test "$(curl -sS --proto '=https' -o /dev/null -w '%{http_code}' https://pypi.org/pypi/dinkster-frontend/0.1.2/json)" = 404
