@@ -109,7 +109,17 @@ export interface UpdateRestart {
   readonly deadline: string
 }
 
+export interface WorkflowOverview {
+  nodes: { label: string; x: number; y: number }[]
+  links: { from: number; to: number }[]
+}
+
 export interface DinksterDesktopBridge {
+  readonly remoteProjects?: {
+    listHomes(): Promise<{ homes: { handle: string; label: string; installationLabel?: string; inspectionProject?: string; state: 'ready' | 'offline' | 'revoked' }[] }>
+    inspectWorkflow(input: { handle: string }): Promise<WorkflowOverview>
+    onHomesChanged(listener: () => void): () => void
+  }
   wslStatus?(): Promise<WslStatus>
   prepareWsl?(): Promise<WslJob>
   wslProjectRoot?(id: string): Promise<string>

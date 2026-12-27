@@ -1,7 +1,9 @@
 import { createEffect, createSignal, onCleanup, Show } from 'solid-js'
 import { asConnectionId } from '@dinkster/core'
 import { DinksterConnection } from '@dinkster/client'
-import { ProductMenu, type ProductMenuItem } from '@dinkster/ui'
+import { CanvasEditorPicture, ProductDialog, ProductErrorBanner, ProductMenu, ProductNotice, type ProductMenuItem } from '@dinkster/ui'
+import { desktopBridge, type WorkflowOverview } from '../desktop-bridge.js'
+import { WorkflowOverviewCanvas } from './WorkflowOverviewCanvas.js'
 import { readPersistedBackends } from '../app-state-persistence.js'
 import { engineProjectsRead } from '../engine-reads.js'
 import { useAppMessage } from '../locale.js'
@@ -19,6 +21,41 @@ export function ConnectedProjects(props: {
   const message = useAppMessage()
   const principal = useSignal(props.local.principalGeneration)
   const [groups, setGroups] = createSignal(new Map<string, Rows>())
+  const [offers, setOffers] = createSignal<Rows>([])
+  const [inspection, setInspection] = createSignal<{ project: string; graph?: WorkflowOverview; failed?: boolean }>()
+  let generation = 0
+  const dismiss = () => { generation++; setInspection(undefined) }
+  const remote = desktopBridge()?.remoteProjects
+  if (remote?.inspectWorkflow) {
+    const refreshOffers = () => {
+      dismiss()
+      setOffers([])
+      const current = generation
+      void remote.listHomes().then(({ homes }) => {
+        if (current !== generation) return
+        const rows: Rows = []
+        for (const { handle, label, installationLabel, inspectionProject: project, state } of homes) {
+          if (state !== 'ready' || !project) continue
+          rows.push({ note: installationLabel ? `${label} / ${installationLabel}` : label }, {
+            label: message('machines.inspect', { project }),
+            onSelect: () => {
+              const pending = ++generation
+              setInspection({ project })
+              void remote.inspectWorkflow({ handle }).then(graph => {
+                if (pending === generation) setInspection({ project, graph })
+              }).catch(() => {
+                if (pending === generation) setInspection({ project, failed: true })
+              })
+            },
+          })
+        }
+        setOffers(rows)
+      }).catch(() => {})
+    }
+    const unsubscribe = remote.onHomesChanged(refreshOffers)
+    refreshOffers()
+    onCleanup(() => { unsubscribe(); dismiss() })
+  }
   const [revision, refresh] = createSignal(0)
   createEffect(() => {
     principal(); revision()
@@ -69,8 +106,21 @@ export function ConnectedProjects(props: {
   const update = () => refresh(n => n + 1)
   window.addEventListener('focus', update)
   onCleanup(() => window.removeEventListener('focus', update))
-  return <Show when={groups().size}>
-    <ProductMenu label={message('machines.browse')} triggerTestId="connected-projects"
-      items={[...groups().values()].flat()} />
-  </Show>
+  return <>
+    <Show when={groups().size || offers().length}>
+      <ProductMenu label={message('machines.browse')} triggerTestId="connected-projects"
+        items={[...groups().values()].flat().concat(offers())} />
+    </Show>
+    <Show when={inspection()}>
+      {view => <ProductDialog title={message('machines.overview', { project: view().project })}
+        size="wide" onDismiss={dismiss} testId="workflow-inspection">
+        <Show when={!view().failed} fallback={<ProductErrorBanner onDismiss={dismiss}>{message('machines.unavailable')}</ProductErrorBanner>}>
+          <ProductNotice>{message('machines.readOnly')}</ProductNotice>
+          <CanvasEditorPicture loading={!view().graph}>
+            <Show when={view().graph} keyed>{graph => <WorkflowOverviewCanvas graph={graph} />}</Show>
+          </CanvasEditorPicture>
+        </Show>
+      </ProductDialog>}
+    </Show>
+  </>
 }
