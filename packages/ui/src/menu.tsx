@@ -669,6 +669,7 @@ export function ProductMenu(props: {
   title?: string
   items: readonly MenuEntry[]
   heading?: string | undefined
+  onOpen?: () => void
   ref?: ((control: { open: () => void }) => void) | undefined
   identity?: MenuIdentity
   icon?: LucideIcon
@@ -701,6 +702,7 @@ export function ProductMenu(props: {
     <Menu
       triggerName={props.triggerName ?? props.label}
       menuName={props.label}
+      onOpen={props.onOpen}
       items={props.items}
       identity={props.identity}
       iconOnly={props.iconOnly}

@@ -173,6 +173,7 @@ import {
   type SettingsRegistry,
 } from "../settings.js";
 import { sharedShellSession, type ShellSession } from "../shell-session.js";
+import { ConnectedProjects } from "./ConnectedProjects.js";
 import {
   readProjectPageFlag,
   writeProjectPageFlag,
@@ -2881,6 +2882,7 @@ export function ProjectsView(props: {
                   newLabel={message("projects.action.new")}
                   onNew={() => props.shell.showProjects({ newProject: true })}
                 />
+                <ConnectedProjects local={(props.shell.session ?? sharedShellSession()).connection} projects={live()} />
                 <ProductPageLoad
                   page={page}
                   read={pageRead()}

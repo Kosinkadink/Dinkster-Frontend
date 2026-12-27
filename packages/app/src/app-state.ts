@@ -4597,6 +4597,9 @@ export class AppState {
     clearExecutionResults(id);
     this.backends.set(list.filter((b) => b !== entry));
     this.tabTargets.update((m) => {
+      for (const [tabId, target] of m) {
+        if (target === id) this.machines.unavailable.set(tabId, entry.label);
+      }
       const next = new Map([...m].filter(([, target]) => target !== id));
       return next.size === m.size ? m : next;
     });
@@ -6761,6 +6764,7 @@ export class AppState {
     const tab = this.tabs.get().find((t) => t.id === tabId);
     const backend = this.backendFor(id);
     if (!tab || isFrozenTab(tab) || !backend) return;
+    this.machines.unavailable.delete(tabId);
     this.tabTargets.update((m) => new Map(m).set(tabId, id));
     // The new target's schemas now interpret the document: re-arm the
     // stored-value migration (idempotent; see storedValueMigrationPending). The tick
@@ -14002,6 +14006,8 @@ export class AppState {
                 ) === index,
             );
     if (captures.length === 0 && models.length === 0) return undefined;
+    if (backend.id !== "local")
+      throw new AppFailureError({ key: "capture.remoteHome", retryable: false });
     return (async () => {
       // Every picture taken for the run is saved as a byte upload.
       if (!backend.connection.uploadAdmission("media/image").uploads)
@@ -14406,9 +14412,16 @@ export class AppState {
   ): Promise<void> {
     if (this.disposed || this.updatePending || isFrozenTab(tab)) return;
     this.queueRefusal.set(undefined);
-    const managedTarget = this.backendForTab(tab).id === "local" ? this.projectRunTarget : undefined;
-    const expectedEnvironmentId = managedTarget?.expectedEnvironmentId();
-    if ((managedTarget !== undefined || this.backendForTab(tab).supervisor.get()?.role === "home") && expectedEnvironmentId === undefined) {
+    const destination = this.backendForTab(tab);
+    const selection = this.machines.selection(tab, destination);
+    const managedTarget = destination.id === "local" ? this.projectRunTarget : undefined;
+    const remoteProject = this.machines.project(tab, destination);
+    const expectedEnvironmentId = remoteProject?.destination.environmentId ?? managedTarget?.expectedEnvironmentId();
+    if (this.machines.unavailable.has(tab.id) || (destination.id !== "local" && !remoteProject)) {
+      this.refuseQueue(tab, [appDiagnostic("error", "validation", "submit.destinationRequired", "machines.chooseProject")]);
+      return;
+    }
+    if ((managedTarget !== undefined || destination.supervisor.get()?.role === "home") && expectedEnvironmentId === undefined) {
       this.refuseQueue(tab, [appDiagnostic("error", "validation", "submit.targetRequired", "projects.run.choose")]);
       return;
     }
@@ -14445,6 +14458,7 @@ export class AppState {
     if (portableWorkflow(compiledDocument) !== compiledDocument)
       this.showTransientStatus(t("machines.imported"), { tone: "info" });
     const coordinator = this.backendForTab(tab);
+    if (coordinator !== destination) return;
     const selected = this.machines.plan(tab, coordinator);
     const catalog = coordinator.workerCatalog.get();
     // A slow or failed catalog read must not leave the scheduler free to pick a remote.
@@ -14596,7 +14610,7 @@ export class AppState {
                 : {}),
             }
           : undefined;
-      const sourceDocument = await this.workflowChecks.sourceDocumentFor(tab, backend);
+      const sourceDocument = remoteProject ? undefined : await this.workflowChecks.sourceDocumentFor(tab, backend);
       // The name the run is recorded under, as the tab read when it was sent.
       const workflowName = tab.title;
       if (lease.signal.aborted) return;
@@ -14612,15 +14626,16 @@ export class AppState {
       // once the current document has entered the unsupported combination.
       if (this.wire15ModeChangeBlocksSubmission(tab, scope, compiledDocument))
         return;
-      if (this.updatePending) return;
+      if (this.updatePending || backend !== destination || this.machines.selection(tab, backend) !== selection || this.machines.project(tab, backend) !== remoteProject) return;
       lease.markPosted();
       const submitted = await backend.connection.submit(result.artifact, {
+        ...(remoteProject ? { remoteProject } : {}),
         ...(expectedEnvironmentId === undefined ? {} : { expectedEnvironmentId }),
         ...(sourceDocument === undefined
           ? {}
           : { sourceDocument: sourceDocument.sourceDocument }),
         workflowName,
-        ...(exportSnapshot !== undefined ? { exportSnapshot } : {}),
+        ...(!remoteProject && exportSnapshot !== undefined ? { exportSnapshot } : {}),
         // Overrides come from the artifact snapshot (the exact document
         // that compiled), layered global < workflow < node.
         previews: resolvePreviewPolicy(
@@ -14635,7 +14650,7 @@ export class AppState {
           // Exact-object check after the await: a closed/replaced tab's late
           // assetsMissing response must not install a consent dialog for a
           // dead session (or clobber one the replacement tab installed).
-          if (!this.tabs.get().includes(tab)) return;
+          if (!this.tabs.get().includes(tab) || this.machines.selection(tab, backend) !== selection || this.machines.project(tab, backend) !== remoteProject) return;
           this.openAssetConsent(
             tab,
             submitted,
@@ -14741,6 +14756,8 @@ export class AppState {
     // retried submit that reached the server still installs its run, but a
     // closed/replaced tab owns no further diagnostics.
     const project = activeProjectId();
+    const selection = this.machines.selection(tab, backend);
+    const destination = this.machines.project(tab, backend);
     const tabLive = (): boolean => this.tabs.get().includes(tab);
     // The whole retry conversation is owner-checked - a superseded
     // chain (newer submit claimed the dialog, or the user dismissed it)
@@ -14773,6 +14790,8 @@ export class AppState {
       // the same document safety gates before every retry stage.
       beforeRetry: () =>
         activeProjectId() === project &&
+        this.machines.selection(tab, backend) === selection &&
+        (backend.id === "local" || (destination !== undefined && this.machines.project(tab, backend) === destination)) &&
         tabLive() &&
         this.backendForTab(tab) === backend &&
         this.backends.get().includes(backend) &&

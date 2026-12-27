@@ -2492,9 +2492,7 @@ button.dinkster-row-main { cursor: pointer; }
 .menu-icon:has(.dinkster-connection-dot) { position: relative; }
 :is(.run-machine-icon, .menu-icon) .dinkster-connection-dot { position: absolute; right: 0; bottom: 0; transform: translate(25%, 25%); outline: var(--dinkster-border-width) solid var(--dinkster-surface-panel); }
 .run-machine-icon[data-ready='false'] .dinkster-connection-dot, .menu-item[data-disabled] .dinkster-connection-dot { background: var(--dinkster-text-muted); }
-.run-machine-name { max-width: min(24vw, 18ch); overflow: hidden; text-overflow: ellipsis; transition: max-width var(--dinkster-motion-fast) var(--dinkster-motion-easing); }
-.run-machine[data-mixed='false'] [aria-expanded='false'] .run-machine-name { max-width: 0; }
-.run-machine[data-mixed='false'] [aria-expanded='false'] .run-machine-row { gap: 0; }
+.run-machine-name { max-width: min(24vw, 28ch); overflow: hidden; text-overflow: ellipsis; }
 .run-machine .dinkster-menu-trigger[aria-expanded='false'] > .dinkster-icon { display: none; }
 .workflow-run-missing { position: absolute; top: calc(100% + var(--dinkster-space-8)); right: 0; width: max-content; border-radius: var(--dinkster-radius-control); outline: var(--dinkster-border-width) solid var(--dinkster-border-subtle); background: var(--dinkster-surface-panel); box-shadow: var(--dinkster-elevation-low); }
 .workflow-run-missing .dinkster-button { white-space: nowrap; color: var(--dinkster-text-primary); }
