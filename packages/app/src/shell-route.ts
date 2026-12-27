@@ -86,6 +86,7 @@ export type ShellView =
       readonly kind: "projects";
       readonly newProject: boolean;
       readonly installationRoot?: string;
+      readonly place?: "updates" | "installations";
     }
   | { readonly kind: "editor"; readonly projectId: string };
 
@@ -522,6 +523,8 @@ export function viewFromUrl(url: URL): ShellView {
     kind: "projects",
     newProject: url.searchParams.has(NEW_PROJECT_PARAM),
     ...(installationRoot ? { installationRoot } : {}),
+    ...(url.searchParams.has("updates") ? { place: "updates" as const }
+      : url.searchParams.has("installations") ? { place: "installations" as const } : {}),
   };
 }
 
@@ -531,8 +534,11 @@ export function urlForView(current: URL, view: ShellView): URL {
   url.searchParams.delete(PROJECT_URL_PARAM);
   url.searchParams.delete(NEW_PROJECT_PARAM);
   url.searchParams.delete(INSTALLATION_PARAM);
+  url.searchParams.delete("updates");
+  url.searchParams.delete("installations");
   if (view.kind === "editor")
     url.searchParams.set(PROJECT_URL_PARAM, view.projectId);
+  else if (view.place) url.searchParams.set(view.place, "");
   else if (view.installationRoot)
     url.searchParams.set(INSTALLATION_PARAM, view.installationRoot);
   else if (view.newProject) url.searchParams.set(NEW_PROJECT_PARAM, "");

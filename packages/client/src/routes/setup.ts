@@ -33,8 +33,9 @@ export class SetupRoutes implements RouteMethods<'setup'> {
     return json(callRoute(this.transport, 'setup', 'planSetup', { query, ...read(options) }))
   }
 
-  planUpdate<T>(root: string, channel?: 'stable' | 'nightly', options: Options = {}): Promise<T> {
-    return json(callRoute(this.transport, 'setup', 'planUpdate', { query: channel ? { root, channel } : { root }, ...read(options) }))
+  planUpdate<T>(root: string, channel?: 'stable' | 'nightly', options: Options & { selected?: readonly string[] } = {}): Promise<T> {
+    const query = { root, ...(channel ? { channel } : {}), ...(options.selected ? { selected: options.selected } : {}) }
+    return json(callRoute(this.transport, 'setup', 'planUpdate', { query, ...read(options) }))
   }
 
   planCheck<T>(root: string, options: Options = {}): Promise<T> {
