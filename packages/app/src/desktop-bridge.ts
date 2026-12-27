@@ -1,4 +1,4 @@
-import type { AssetRef } from '@dinkster/core'
+import type { AssetRef, Json } from '@dinkster/core'
 import { uuidv4 } from '@dinkster/client'
 import { AppFailureError } from './request-failure.js'
 
@@ -109,7 +109,31 @@ export interface UpdateRestart {
   readonly deadline: string
 }
 
+/** Native pins the handle to one session, grant, Home, installation and project. */
+export interface RunDestinationRow {
+  readonly handle: string
+  readonly homeLabel: string
+  readonly installationLabel: string
+  readonly id: string
+  readonly uid: string
+  readonly name: string
+}
+
+type RunKey = Pick<RunDestinationRow, 'handle' | 'id' | 'uid'> & { readonly clientId: string; readonly jobId: string }
+type RunReceipt = Pick<RunKey, 'clientId' | 'jobId'> & {
+  readonly state: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled' | 'refused' | 'unknown'
+}
+
+/** Execution-only capability. Native rechecks ownership, installation and non-paid admission. */
+export interface RemoteRuns {
+  listDestinations(): Promise<{ readonly items: readonly RunDestinationRow[] }>
+  submit(input: RunKey & { readonly graph: Json; readonly targets: readonly string[] }): Promise<RunReceipt>
+  lookup(input: RunKey): Promise<RunReceipt>
+  onChanged(listener: () => void): () => void
+}
+
 export interface DinksterDesktopBridge {
+  readonly remoteRuns?: RemoteRuns
   wslStatus?(): Promise<WslStatus>
   prepareWsl?(): Promise<WslJob>
   wslProjectRoot?(id: string): Promise<string>

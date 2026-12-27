@@ -41,6 +41,8 @@ export function RunMachineMenu(props: { app: AppState; tab: Tab; canQueue: boole
   const { app } = props
   const backends = useSignal(app.backendsTick)
   const changes = useSignal(app.machines.changed)
+  const authorized = useSignal(app.machines.destinations)
+  const signed = () => (changes(), app.machines.signedTarget(props.tab.id))
   const compiled = useSignal(app.compilePreviews.comparisonCompilesChanged)
   const backend = createMemo(() => (backends(), app.backendForTab(props.tab)))
   const connections = useSignal(app.backends)
@@ -67,14 +69,15 @@ export function RunMachineMenu(props: { app: AppState; tab: Tab; canQueue: boole
   const doc = createMemo(() => useSignal(props.tab.store.document))
   const plan = createMemo(() => {
     changes(); workers()
-    const current = app.machines.plan(props.tab, backend()) ?? (homes().length || app.machines.unavailable.has(props.tab.id) ? { worker: 'local', overrides: new Map() } : undefined)
+    const current = app.machines.plan(props.tab, backend()) ?? (homes().length || authorized().length || signed() !== undefined || app.machines.unavailable.has(props.tab.id) ? { worker: 'local', overrides: new Map() } : undefined)
     if (current?.overrides.size) doc()()
     return current
   })
   const name = (worker: string) => worker === 'auto' ? message('machines.auto') : worker === 'local'
     ? backend().id === 'local' ? message('machines.local') : backend().label
     : worker
-  const ready = (worker: string) => worker === 'auto' || workers().some((w) => w.name === worker && w.status === 'connected')
+  const ready = (worker: string) => worker === 'auto' || workers().some((w) => w.name === worker && w.status === 'connected') ||
+    (authorized().length > 0 && worker === 'local' && backend().workerCatalog.get().status === 'unsupported' && backend().connection.status.get() === 'connected')
   const destinations = createMemo(() => {
     const current = plan()
     if (!current) return []
@@ -90,6 +93,9 @@ export function RunMachineMenu(props: { app: AppState; tab: Tab; canQueue: boole
   })
   const label = () => {
     backends(); changes()
+    const row = signed()
+    if (row === null) return message('machines.unavailable', { worker: message('machines.default') })
+    if (row) return message('machines.signedDestination', { home: row.homeLabel, installation: row.installationLabel, project: row.name })
     const missing = app.machines.unavailable.get(props.tab.id) ?? destinations().find(worker => worker !== 'local' && !ready(worker))
     if (missing) return message('machines.unavailable', { worker: missing })
     const worker = destinations().length > 1 ? message('machines.mixed', { count: destinations().length }) : name(destinations()[0] ?? 'local')
@@ -103,7 +109,7 @@ export function RunMachineMenu(props: { app: AppState; tab: Tab; canQueue: boole
     const rows: (ProductMenuItem | 'separator' | { note: string })[] = workers().map(({ name: worker, status }) => ({
       label: name(worker),
       labelContent: <span class="run-machine-row"><MachineIcon worker={worker} ready={status === 'connected'} />{name(worker)}</span>,
-      selected: worker === current.worker,
+      selected: signed() === undefined && worker === current.worker,
       ...(status !== 'connected' && { disabled: true, disabledReason: message('machines.offline') }),
       onSelect: () => app.machines.choose(props.tab, backend(), worker),
     }))
@@ -135,11 +141,19 @@ export function RunMachineMenu(props: { app: AppState; tab: Tab; canQueue: boole
       }
       for (const project of list ?? []) rows.push({
         label: message('machines.project', { name: project.name, id: project.id }),
-        selected: other === backend() && app.machines.project(props.tab, other)?.uid === project.uid,
+        selected: signed() === undefined && other === backend() && app.machines.project(props.tab, other)?.uid === project.uid,
         onSelect: () => {
           app.machines.bind(props.tab, other, project)
           app.setTabTarget(props.tab.id, other.id)
         },
+      })
+    }
+    for (const row of authorized()) {
+      rows.push({ note: message('machines.outputs', { home: row.homeLabel, installation: row.installationLabel }) })
+      rows.push({
+        label: message('machines.project', { name: row.name, id: row.id }),
+        selected: signed() === row,
+        onSelect: () => app.machines.selectSigned(props.tab, row),
       })
     }
     return rows
@@ -154,7 +168,8 @@ export function RunMachineMenu(props: { app: AppState; tab: Tab; canQueue: boole
       <ProductMenu label={label()} title={label()} triggerTestId="run-machine" menuTestId="run-machines"
         heading={message('machines.default')} align="end" items={items()} onOpen={discover}
         labelContent={<span class="run-machine-row">
-          <MachineIcon worker={destinations()[0]!} mixed={destinations().length > 1} ready={destinations().every(ready)} />
+          <MachineIcon worker={signed() !== undefined ? 'remote' : destinations()[0]!} mixed={destinations().length > 1}
+            ready={signed() === undefined ? destinations().every(ready) : !!signed()} />
           <span class="run-machine-name">{label()}</span>
         </span>} />
     </div>

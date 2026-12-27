@@ -2,8 +2,10 @@ import {
   asNodeId, createSignal, occurrenceKey, parseOccurrenceKey, subgraphDefIdOf,
   type GraphDef, type NodeData, type Occurrence, type WorkflowDocument,
 } from '@dinkster/core'
+import { uuidv4 } from '@dinkster/client'
 import type { TabLifecycle } from './app-state-piece.js'
 import type { Backend, Tab } from './app-state.js'
+import type { RemoteRuns, RunDestinationRow } from './desktop-bridge.js'
 
 export type RemoteProject = NonNullable<NonNullable<Parameters<Backend['connection']['submit']>[1]>['remoteProject']> & {
   readonly name: string
@@ -73,6 +75,65 @@ export class RunMachines implements TabLifecycle {
   private readonly plans = new Map<string, Map<Backend, MachinePlan>>()
   readonly unavailable = new Map<string, string>()
   private readonly projects = new Map<string, { backend: Backend; project: RemoteProject }>()
+  readonly destinations = createSignal<readonly RunDestinationRow[]>([])
+  // A revoked choice must not silently become a local run.
+  private readonly signed = new Map<string, RunDestinationRow | null>()
+  private session?: { bridge: RemoteRuns; clientId: string }
+
+  connect(bridge: RemoteRuns): () => void {
+    const refresh = () => {
+      // The editor's direct client ID can contain a private backend URL.
+      const session = { bridge, clientId: uuidv4() }
+      this.session = session
+      for (const id of this.signed.keys()) this.signed.set(id, null)
+      this.destinations.set([])
+      this.changed.update(value => value + 1)
+      void bridge.listDestinations().then(({ items }) => {
+        if (session !== this.session) return
+        this.destinations.set(items.filter(row => [row.handle, row.id, row.uid, row.name, row.homeLabel, row.installationLabel]
+          .every(value => typeof value === 'string' && value.trim() !== '')).map(row => ({ ...row })))
+      }).catch(() => {})
+    }
+    const unsubscribe = bridge.onChanged(refresh)
+    refresh()
+    return () => {
+      this.signed.clear()
+      this.destinations.set([])
+      delete this.session
+      unsubscribe()
+    }
+  }
+
+  signedTarget(id: string) { return this.signed.get(id) }
+
+  selectSigned(tab: Tab, row: RunDestinationRow): void {
+    if (!this.destinations.get().includes(row)) return
+    this.unavailable.delete(tab.id)
+    this.signed.set(tab.id, row)
+    this.changed.update(value => value + 1)
+  }
+
+  direct(id: string): void {
+    this.unavailable.delete(id)
+    if (this.signed.delete(id)) this.changed.update(value => value + 1)
+  }
+
+  async submitSigned(tab: Tab, row: RunDestinationRow, body: Pick<Parameters<RemoteRuns['submit']>[0], 'jobId' | 'graph' | 'targets'>) {
+    const session = this.session
+    const current = () => this.signed.get(tab.id) === row && this.session === session
+    if (!session || !current()) return
+    const { bridge, clientId } = session
+    const { handle, id, uid } = row
+    const { jobId, graph, targets } = body
+    const key = { handle, id, uid, clientId, jobId }
+    const state = (receipt: Awaited<ReturnType<RemoteRuns['lookup']>> | undefined) =>
+      receipt?.clientId === clientId && receipt.jobId === jobId ? receipt.state : undefined
+    const admitted = state(await bridge.submit({ ...key, graph, targets }).catch(() => undefined))
+    if (!current()) return
+    if (admitted && admitted !== 'unknown') return admitted
+    const recovered = state(await bridge.lookup(key).catch(() => undefined))
+    if (current()) return recovered ?? 'unknown'
+  }
 
   bind(tab: Tab, backend: Backend, project: RemoteProject): void {
     this.projects.set(tab.id, { backend, project })
@@ -90,18 +151,26 @@ export class RunMachines implements TabLifecycle {
   }
 
   sessionReleased(id: string): void {
-    this.unavailable.delete(id)
+    this.direct(id)
     const removed = this.projects.delete(id)
     if (this.plans.delete(id) || removed) this.changed.set(this.changed.get() + 1)
   }
 
-  principalChanged(tab: Tab): void { this.sessionReleased(tab.id) }
+  principalChanged(tab: Tab): void {
+    const signed = this.signed.has(tab.id)
+    this.sessionReleased(tab.id)
+    if (signed) {
+      this.signed.set(tab.id, null)
+      this.changed.update(value => value + 1)
+    }
+  }
 
   selection(tab: Tab, backend: Backend): MachinePlan | undefined {
     return this.plans.get(tab.id)?.get(backend)
   }
 
   plan(tab: Tab, backend: Backend): MachinePlan | undefined {
+    if (this.signed.has(tab.id)) return
     const plan = this.selection(tab, backend)
     if (plan) {
       if (!plan.overrides.size) return plan
@@ -118,6 +187,7 @@ export class RunMachines implements TabLifecycle {
   }
 
   choose(tab: Tab, backend: Backend, worker: string | undefined, occurrence?: Occurrence): void {
+    if (!occurrence) this.direct(tab.id)
     const plan = this.plan(tab, backend) ?? initial
     const overrides = new Map(plan.overrides)
     if (occurrence) {
@@ -132,7 +202,6 @@ export class RunMachines implements TabLifecycle {
     const plans = this.plans.get(tab.id) ?? new Map<Backend, MachinePlan>()
     plans.set(backend, { worker: occurrence ? plan.worker : worker!, overrides })
     this.plans.set(tab.id, plans)
-    if (!occurrence) this.unavailable.delete(tab.id)
     this.changed.set(this.changed.get() + 1)
   }
 }

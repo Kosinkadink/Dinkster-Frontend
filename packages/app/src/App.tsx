@@ -690,6 +690,10 @@ export function App(props: {
   onCleanup(() => app.dispose());
   const browserWindowContext: DesktopWindowContext = { id: "primary", kind: "primary" };
   const windowHost = desktopBridge();
+  const machineChanges = useSignal(app.machines.changed);
+  const native = window.dinksterDesktop;
+  if (native && "remoteRuns" in native && native.remoteRuns)
+    onCleanup(app.machines.connect(native.remoteRuns));
   const [managedContext] = createSolidSignal(
     props.desktopWindow?.context ?? browserWindowContext,
   );
@@ -4380,7 +4384,7 @@ export function App(props: {
                               </>}
                               runControl={(runButton) => (
                                 <Show
-                                  when={(backendsTick(), props.shell?.runTarget !== undefined &&
+                                  when={(backendsTick(), machineChanges(), app.machines.signedTarget(tab().id) === undefined && props.shell?.runTarget !== undefined &&
                                     tab().execution === undefined &&
                                     app.backendForTab(tab()).id === "local" &&
                                     props.shell.runTarget.expectedEnvironmentId() === undefined)}

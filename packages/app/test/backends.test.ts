@@ -1085,6 +1085,31 @@ describe('backend protocols', () => {
 })
 
 describe('per-tab backend targeting (view state)', () => {
+  it('discards late discovery and admission after a signed-in installation changes', async () => {
+    const row = { handle: 'old', homeLabel: 'Studio', installationLabel: 'CPU', name: 'Film', id: 'film', uid: 'one' }
+    let changed!: () => void
+    let finish!: (value: { items: typeof row[] }) => void
+    const first = new Promise<{ items: typeof row[] }>(resolve => { finish = resolve })
+    const listDestinations = vi.fn().mockReturnValueOnce(first).mockResolvedValue({ items: [{ ...row, handle: 'current' }] })
+    const lookup = vi.fn()
+    const disconnect = app.machines.connect({
+      listDestinations, lookup, onChanged(listener) { changed = listener; return () => {} },
+      async submit() { changed(); throw Error('Installation changed') },
+    })
+    changed()
+    await Promise.resolve()
+    finish({ items: [row] })
+    await first
+    const [current] = app.machines.destinations.get()
+    expect(current?.handle).toBe('current')
+    app.machines.selectSigned(basic, current!)
+    await app.machines.submitSigned(basic, current!, { jobId: 'job', graph: {}, targets: ['output'] })
+    expect(lookup).not.toHaveBeenCalled()
+    await app.queue(basic)
+    expect(app.problems.get().map(problem => problem.code)).toContain('submit.destinationRequired')
+    disconnect()
+  })
+
   it('setTabTarget switches the tab; other tabs stay on default', () => {
     const other = app.tabs.get().find((tab) => tab.id !== basic.id)!
     const b = addOffline('http://other:8188')
