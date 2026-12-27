@@ -8,7 +8,7 @@
  * than one exists, and outputs always route through the execution's OWN
  * backend - including after that backend is removed.
  */
-import { expect, executionDetails, selectProductOption, test, type Page } from './fixtures.js'
+import { expect, executionDetails, productOption, test, type Page } from './fixtures.js'
 
 
 const secondBackend = process.env['DINKSTER_E2E_HOME']
@@ -79,7 +79,12 @@ test('an engine without Home admission can connect but cannot receive a project 
   await page.getByTestId('backend-url-input').fill(`${engine}/`)
   await page.getByTestId('backend-add').click()
   await expect(rows).toHaveCount(2)
-  await selectProductOption(page, page.getByTestId('tab-target'), engine)
+  // Connection updates can arrive between opening the picker and choosing a machine.
+  const target = page.getByTestId('tab-target')
+  await target.click()
+  await page.evaluate(() => window.__dinksterTest!.app.backendsTick.update(tick => tick + 1))
+  await (await productOption(page, engine)).click()
+  await expect(target).toHaveAttribute('data-selected-id', engine)
   const posts: string[] = []
   page.on('request', request => {
     if (request.method() === 'POST' && /\/api\/(jobs|project-runs)$/.test(request.url())) posts.push(request.url())
