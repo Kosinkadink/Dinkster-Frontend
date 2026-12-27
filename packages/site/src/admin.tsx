@@ -457,7 +457,7 @@ export function adminView(options: AdminOptions) {
                   known={
                     <div class="dinkster-stack">
                       <ProductNotice>
-                        QA environment - test accounts and data. Not production.
+                        QA environment - test accounts and data.
                       </ProductNotice>
                       <ProductNotice>
                         Changes require two-step sign-in and a recent second
