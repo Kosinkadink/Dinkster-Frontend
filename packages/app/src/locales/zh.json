@@ -181,7 +181,7 @@
   "machines.inspect": "查看 {project} 中已选的工作流",
   "machines.overview": "{project} · 工作流概览",
   "machines.readOnly": "只读根图。已隐藏参数值、媒体和子图。",
-  "machines.unavailable": "此工作流已无法查看。",
+  "machines.inspectionUnavailable": "此工作流已无法查看。",
   "machines.changed": "此 Home 或项目已更改。请返回项目列表重新选择。",
   "machines.offline": "离线",
   "machines.mixed": "混合 ({count})",

@@ -156,7 +156,7 @@ export function ConnectedProjects(props: {
     <Show when={inspection()}>
       {view => <ProductDialog title={message('machines.overview', { project: view().project })}
         size="wide" onDismiss={dismiss} testId="workflow-inspection">
-        <Show when={!view().failed} fallback={<ProductErrorBanner onDismiss={dismiss}>{message('machines.unavailable')}</ProductErrorBanner>}>
+        <Show when={!view().failed} fallback={<ProductErrorBanner onDismiss={dismiss}>{message('machines.inspectionUnavailable')}</ProductErrorBanner>}>
           <ProductNotice>{message('machines.readOnly')}</ProductNotice>
           <CanvasEditorPicture loading={!view().graph}>
             <Show when={view().graph} keyed>{graph => <WorkflowOverviewCanvas graph={graph} />}</Show>

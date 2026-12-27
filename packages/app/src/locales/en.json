@@ -181,7 +181,7 @@
   "machines.inspect": "View selected workflow in {project}",
   "machines.overview": "{project} · Workflow overview",
   "machines.readOnly": "Read-only root graph. Values, media and subgraphs are hidden.",
-  "machines.unavailable": "This workflow is no longer available for inspection.",
+  "machines.inspectionUnavailable": "This workflow is no longer available for inspection.",
   "machines.changed": "This Home or project has changed. Return to Projects and choose it again.",
   "machines.offline": "Offline",
   "machines.mixed": "Mixed ({count})",
