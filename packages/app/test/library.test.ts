@@ -124,16 +124,10 @@ afterEach(() => {
 });
 
 /** A native backend with live schemas, plus the CHAIN_DOC tab targeted at it. */
-async function nativeSetup(): Promise<{
+async function nativeSetup(added = app.addBackend("http://native:8000", "Native", false, "dinkster")): Promise<{
   backend: Extract<Backend, { protocol: "dinkster" }>;
   tab: Tab;
 }> {
-  const added = app.addBackend(
-    "http://native:8000",
-    "Native",
-    false,
-    "dinkster",
-  );
   if (!added || added.protocol !== "dinkster")
     throw new Error("addBackend rejected");
   added.registry.set(buildDinksterRegistry(added.id, nodesPayload));
@@ -973,7 +967,7 @@ describe("sourceDocument stamp on queue", () => {
   });
 
   it("submits retained import provenance unchanged after native edits and export/reopen", async () => {
-    const { backend } = await nativeSetup();
+    const { backend } = await nativeSetup(app.backends.get()[0]!);
     vi.spyOn(backend.connection, "uploadAsset").mockResolvedValue(DIGEST);
     const submit = vi.spyOn(backend.connection, "submit").mockResolvedValue({
       ok: true,
@@ -1048,7 +1042,7 @@ describe("sourceDocument stamp on queue", () => {
   });
 
   it("stamps submissions and uploads once per unchanged document", async () => {
-    const { backend, tab } = await nativeSetup();
+    const { backend, tab } = await nativeSetup(app.backends.get()[0]!);
     const upload = vi
       .spyOn(backend.connection, "uploadAsset")
       .mockResolvedValue(DIGEST);
@@ -1077,7 +1071,7 @@ describe("sourceDocument stamp on queue", () => {
   it.each(["known", "opaque", "edited"] as const)(
     "submits the uploaded source snapshot with typed or opaque file values: %s",
     async (scenario) => {
-      const { backend } = await nativeSetup();
+      const { backend } = await nativeSetup(app.backends.get()[0]!);
       const registry = backend.registry.get()!;
       const source: NodeSchema = {
         type: "SourceAsset",
@@ -1174,8 +1168,8 @@ describe("sourceDocument stamp on queue", () => {
     },
   );
 
-  it("does not reuse a retained source stamp on another backend with the same schemas", async () => {
-    const { backend, tab } = await nativeSetup();
+  it("never uploads or forwards a source stamp to a different Home with the same schemas", async () => {
+    const { backend, tab } = await nativeSetup(app.backends.get()[0]!);
     vi.spyOn(backend.connection, "uploadAsset").mockResolvedValue(DIGEST);
     vi.spyOn(backend.connection, "submit").mockResolvedValue({
       ok: true,
@@ -1199,16 +1193,18 @@ describe("sourceDocument stamp on queue", () => {
       execution: { connection: other.id, prompt: asPromptId("second-stamp") },
     });
     app.setTabTarget(tab.id, other.id);
+    const destination = { homeId: "studio", selection: "7", principalId: "user", ownerId: "owner", environmentId: "studio-env", snapshot: "1" };
+    other.supervisor.set({ protocol: 1, role: "home", state: "ready", homeId: destination.homeId, open: { root: "/studio", engine: "main" } });
+    app.machines.bind(tab, other, { id: "film", uid: "other-film", name: "Film", root: "/studio", generation: other.connection.principalGeneration.get(), destination });
     await app.queueSelection(tab, ["n1"]);
-    expect(upload).toHaveBeenCalledTimes(1);
-    expect(submit).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.objectContaining({ sourceDocument: DIGEST2 }),
-    );
+    expect(upload).not.toHaveBeenCalled();
+    expect(submit.mock.calls[0]![1]?.remoteProject).toMatchObject({ uid: "other-film", destination });
+    expect(submit.mock.calls[0]![1]).not.toHaveProperty("sourceDocument");
+    expect(submit.mock.calls[0]![1]).not.toHaveProperty("exportSnapshot");
   });
 
   it("AP4: a same-lineage replacement never reuses the old session sourceDocument digest", async () => {
-    const { backend, tab } = await nativeSetup();
+    const { backend, tab } = await nativeSetup(app.backends.get()[0]!);
     const upload = vi
       .spyOn(backend.connection, "uploadAsset")
       .mockResolvedValue(DIGEST);
@@ -1243,7 +1239,7 @@ describe("sourceDocument stamp on queue", () => {
   });
 
   it("a failed upload degrades to an unstamped submission, never a blocked queue", async () => {
-    const { backend, tab } = await nativeSetup();
+    const { backend, tab } = await nativeSetup(app.backends.get()[0]!);
     vi.spyOn(backend.connection, "uploadAsset").mockRejectedValue(
       new Error("no library"),
     );

@@ -2379,19 +2379,8 @@ describe("lifecycle races", () => {
         },
       }),
     );
-    const backendA = appA.addBackend(
-      "http://collab",
-      "collab",
-      false,
-      "dinkster",
-    );
-    if (!backendA || backendA.protocol !== "dinkster")
-      throw new Error("native backend setup failed");
-    for (const backend of appA.backends.get()) {
-      backend.registry.set(
-        buildDinksterRegistry(asConnectionId(backend.id), nodesPayload),
-      );
-    }
+    const backendA = appA.backends.get()[0]!;
+    backendA.registry.set(buildDinksterRegistry(backendA.id, nodesPayload));
     const appB = makeApp(server);
     expect(
       await appA.openDocument(
