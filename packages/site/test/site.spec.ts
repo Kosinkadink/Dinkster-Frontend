@@ -159,7 +159,7 @@ test('administration waits for answers and retains controls while refreshing', a
   }))
   await page.goto('/admin-fixture')
   await expect(page.getByRole('heading', { name: 'Accounts', exact: true })).toBeVisible()
-  await expect(page.getByText('QA environment - test accounts and data. Not production.')).toBeVisible()
+  await expect(page.getByText('QA environment - test accounts and data.', { exact: true })).toBeVisible()
   await expect(page.getByText('No accounts yet')).toHaveCount(0)
   await page.clock.runFor(199)
   await expect(page.getByRole('status').filter({ hasText: 'Loading accounts' })).toHaveCount(0)
