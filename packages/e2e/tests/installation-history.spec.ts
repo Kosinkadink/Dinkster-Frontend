@@ -49,7 +49,8 @@ test('installation history expands independently of review and restore', async (
           { kind: 'engine', choiceId: 'runtime', current: { version: '0.0.25' }, target: { version: '0.0.26' }, changed: true },
           { kind: 'editor', choiceId: 'runtime', current: { version: '0.1.2' }, target: { version: '0.1.3' }, changed: true },
           { kind: 'tools', application: 'launcher', target: { version: '0.0.99' }, changed: true },
-          ...['Video', 'Image'].map(name => ({ kind: 'pack', name, choiceId: `pack:${name}`, current: { version: '1.0.2' }, target: { version: '1.0.3' }, changed: true })),
+          { kind: 'pack', name: 'Video', choiceId: 'pack:Video', current: { version: '1.0.2' }, target: { version: '1.0.3' }, changed: true },
+          { kind: 'pack', name: 'Image', choiceId: 'pack:Image', current: { version: '1.0.2' }, target: { version: '1.0.2' }, changed: true, dependenciesChanged: true },
         ],
       } } })
     }
@@ -117,6 +118,7 @@ test('installation history expands independently of review and restore', async (
   await page.setViewportSize({ width: 1440, height: 900 })
   await dialog.getByText('Installation software and required packs', { exact: true }).click()
   await expect(dialog.getByRole('table')).toContainText('Video pack')
+  await expect(dialog.getByRole('table')).toContainText('1.0.2 with updated dependencies')
   await expect(dialog.getByRole('table')).not.toContainText('0.0.26')
   await expect(dialog.getByRole('table')).not.toContainText('0.1.3')
   await expect(dialog).toContainText('Could not check which projects use this installation')

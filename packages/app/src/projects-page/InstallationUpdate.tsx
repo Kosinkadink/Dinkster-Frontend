@@ -27,7 +27,7 @@ export interface UpdateReview {
     refusal: { message: string } | null
     choices?: { id: string; kind: 'runtime' | 'pack'; name: string; selected: boolean }[]
     restartRequired?: boolean
-    components: { kind: 'engine' | 'base' | 'editor' | 'compiler' | 'tools' | 'pack'; name: string; current: Identity; target: Identity; changed: boolean; application?: 'launcher' | 'installation'; choiceId?: string | null }[]
+    components: { kind: 'engine' | 'base' | 'editor' | 'compiler' | 'tools' | 'pack'; name: string; current: Identity; target: Identity; changed: boolean; dependenciesChanged?: boolean; application?: 'launcher' | 'installation'; choiceId?: string | null }[]
     impact: { projects: { name: string; fallback: boolean }[] } | null
   }
 }
@@ -80,7 +80,11 @@ export function InstallationUpdate(props: {
     await props.jobs.start({ operation: 'update', planId: plan()!.id })
     props.onDismiss()
   }
-  const identity = (value: Identity) => value?.version ?? value?.digest?.split(':').pop()?.slice(0, 12) ?? '-'
+  const identity = (value: Identity, other: Identity) => {
+    const digest = value?.digest?.split(':').pop()?.slice(0, 12)
+    return value?.version && value.version === other?.version && digest && value.digest !== other.digest
+      ? `${value.version} (${digest})` : value?.version ?? digest ?? '-'
+  }
   return <ProductDialog title={message('installations.update.title', { name: props.name })} pending={props.jobs.changing()} onDismiss={props.onDismiss} size="wide"
     action={<ProductButton icon={CircleArrowUp} fill="solid" disabled={Boolean(blocked())} onClick={() => { void apply() }}>
       {message(switching() ? 'installations.update.switch' : plan()?.choices ? 'installations.update.download' : 'installations.update.apply')}
@@ -121,8 +125,9 @@ export function InstallationUpdate(props: {
       <ProductTable variant="quiet" label={message('installations.update.changes')} rows={offer().components.filter((row) => installationComponent(row)
         && (!offer().choices || switching() || row.choiceId && picked()?.includes(row.choiceId)))} columns={[
         { label: message('installations.restore.software'), cell: (row) => message(`installations.update.${row.kind}`, { name: row.name }) },
-        { label: message('installations.restore.now'), cell: (row) => identity(row.current) },
-        { label: message('installations.update.after'), cell: (row) => identity(row.target) },
+        { label: message('installations.restore.now'), cell: (row) => identity(row.current, row.target) },
+        { label: message('installations.update.after'), cell: (row) => row.dependenciesChanged && row.current?.version === row.target?.version
+          ? message('installations.update.dependencies', { version: identity(row.target, row.current) }) : identity(row.target, row.current) },
       ]} />
       <Show when={offer().restartRequired}><p class="dinkster-description">{message('installations.update.restart', { name: props.name })}</p></Show>
       <Show when={changed()}><p class="dinkster-description">{downloadBytes() == null ? message('installations.update.unknown')

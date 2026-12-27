@@ -3858,6 +3858,7 @@
   "installations.update.download": "下载并安装",
   "installations.update.restart": "仅重启 {name}。当前软件将保留在历史记录中。",
   "installations.update.pack": "{name} 节点包",
+  "installations.update.dependencies": "{version}（依赖项已更新）",
   "installations.update.bytes": "下载大小：{size}",
   "installations.update.unknown": "下载大小未知",
   "installations.update.noImpact": "确定受影响的项目后才能切换通道。",

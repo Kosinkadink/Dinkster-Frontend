@@ -3858,6 +3858,7 @@
   "installations.update.download": "Download and install",
   "installations.update.restart": "Restarts {name} only. Your current software stays available in History.",
   "installations.update.pack": "{name} pack",
+  "installations.update.dependencies": "{version} with updated dependencies",
   "installations.update.bytes": "Download: {size}",
   "installations.update.unknown": "Download size unknown",
   "installations.update.noImpact": "Cannot switch channels until the affected projects are known.",
