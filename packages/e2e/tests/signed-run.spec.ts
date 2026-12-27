@@ -1,4 +1,4 @@
-import { expect, nativeTest as test, waitForWorkspaceReady } from './fixtures.js'
+import { expect, mockProjectPacks, nativeTest as test, waitForWorkspaceReady } from './fixtures.js'
 
 test('Run keeps the exact signed-in project, recovers a lost reply and never falls back after revocation', async ({ page }) => {
   const posts: string[] = []
@@ -8,6 +8,7 @@ test('Run keeps the exact signed-in project, recovers a lost reply and never fal
   await page.routeWebSocket('**/api/events?*', () => {})
   await page.route('**/supervisor/status', route => route.fulfill({ status: 404 }))
   await page.route('/api/diagnostics*', route => route.fulfill({ json: { diagnostics: [] } }))
+  await mockProjectPacks(page, ['test'])
   await page.route('/api/nodes*', route => route.fulfill({ json: {
     schemaVersion: 1, epoch: 1, dinkster: { version: 'test', schemaWire: 2 },
     packs: { test: { displayName: 'Test' } }, nodes: { OfflineModel: {
