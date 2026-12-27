@@ -30,6 +30,7 @@ const runOrder = (executions: readonly ExecutionState[]) => {
 
 export function WorkflowQueueControl(props: {
   readonly owner: WorkflowQueueOwner
+  readonly runTitle?: string | undefined
   readonly executions: readonly ExecutionState[]
   readonly canQueue: boolean
   readonly missingAssets?: { readonly files: number; readonly models: number; readonly open: () => void } | undefined
@@ -55,7 +56,7 @@ export function WorkflowQueueControl(props: {
       intent="add"
       icon={Play}
       data-testid="queue-button"
-      aria-label={message('queue.runNamed', { title: props.owner.title })}
+      aria-label={message('queue.runNamed', { title: props.runTitle ?? props.owner.title })}
       data-tooltip-label={props.blockedReason ?? message('command.workflow.queue')}
       data-tooltip-shortcut={props.blockedReason === undefined ? 'Ctrl+Enter' : undefined}
       disabled={!props.canQueue}

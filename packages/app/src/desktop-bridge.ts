@@ -109,7 +109,44 @@ export interface UpdateRestart {
   readonly deadline: string
 }
 
+/** Native pins the handle to one session, grant, Home, installation and project. */
+export interface RunDestinationRow {
+  readonly handle: string
+  readonly homeLabel: string
+  readonly installationLabel: string
+  readonly id: string
+  readonly uid: string
+  readonly name: string
+  readonly saved?: { readonly name: string; readonly owner: string; readonly record: string; readonly revision: number }
+}
+
+export type RunKey = Pick<RunDestinationRow, 'handle' | 'id' | 'uid'> & { readonly clientId: string; readonly jobId: string }
+type RunReceipt = Pick<RunKey, 'clientId' | 'jobId'> & {
+  readonly state: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled' | 'refused' | 'unknown'
+}
+
+/** Native binds the handle to either owner execution or a single shared revision. */
+export interface RemoteRuns {
+  listDestinations(): Promise<{ readonly items: readonly RunDestinationRow[] }>
+  submit(input: RunKey & ({ readonly graph: object; readonly targets: readonly string[] } | { graph?: never; targets?: never })): Promise<RunReceipt>
+  lookup(input: RunKey): Promise<RunReceipt & { outputs?: Record<string, Record<string, string | number | boolean | null>> }>
+  onChanged(listener: () => void): () => void
+}
+
+export interface WorkflowOverview {
+  nodes: { label: string; x: number; y: number }[]
+  links: { from: number; to: number }[]
+}
+
 export interface DinksterDesktopBridge {
+  readonly remoteRuns?: RemoteRuns
+  readonly remoteProjects?: {
+    listHomes(): Promise<{ homes: { handle: string; label: string; installationLabel?: string; inspectionProject?: string; state: 'ready' | 'offline' | 'revoked' }[] }>
+    inspectWorkflow(input: { handle: string }): Promise<WorkflowOverview>
+    checkInspection(input: { handle: string }): Promise<boolean>
+    onInspectionInterrupted(listener: () => void): () => void
+    onHomesChanged(listener: () => void): () => void
+  }
   wslStatus?(): Promise<WslStatus>
   prepareWsl?(): Promise<WslJob>
   wslProjectRoot?(id: string): Promise<string>
