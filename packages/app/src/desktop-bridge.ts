@@ -1,4 +1,4 @@
-import type { AssetRef, Json } from '@dinkster/core'
+import type { AssetRef } from '@dinkster/core'
 import { uuidv4 } from '@dinkster/client'
 import { AppFailureError } from './request-failure.js'
 
@@ -128,7 +128,7 @@ type RunReceipt = Pick<RunKey, 'clientId' | 'jobId'> & {
 /** Native binds the handle to either owner execution or a single shared revision. */
 export interface RemoteRuns {
   listDestinations(): Promise<{ readonly items: readonly RunDestinationRow[] }>
-  submit(input: RunKey & ({ readonly graph: Json; readonly targets: readonly string[] } | { graph?: never; targets?: never })): Promise<RunReceipt>
+  submit(input: RunKey & ({ readonly graph: object; readonly targets: readonly string[] } | { graph?: never; targets?: never })): Promise<RunReceipt>
   lookup(input: RunKey): Promise<RunReceipt & { outputs?: Record<string, Record<string, string | number | boolean | null>> }>
   onChanged(listener: () => void): () => void
 }

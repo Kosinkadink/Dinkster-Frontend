@@ -143,7 +143,12 @@ export class RunMachines implements TabLifecycle {
     const { handle, id, uid } = row
     const jobId = body?.jobId ?? uuidv4()
     const key = { handle, id, uid, clientId, jobId }
-    if (row.saved) {
+    let input: Parameters<RemoteRuns['submit']>[0] = key
+    if (body) {
+      const { graph, targets } = body
+      if (!graph || typeof graph !== 'object' || Array.isArray(graph)) return 'refused'
+      input = { ...key, graph, targets }
+    } else {
       this.sharedJobs.set(tab.id, key)
       this.changed.update(value => value + 1)
     }
@@ -151,7 +156,7 @@ export class RunMachines implements TabLifecycle {
       (!row.saved || this.sharedJobs.get(tab.id) === key)
     const state = (receipt: Awaited<ReturnType<RemoteRuns['lookup']>> | undefined) =>
       receipt?.clientId === clientId && receipt.jobId === jobId ? receipt.state : undefined
-    const admitted = state(await bridge.submit(body ? { ...key, graph: body.graph, targets: body.targets } : key).catch(() => undefined))
+    const admitted = state(await bridge.submit(input).catch(() => undefined))
     if (!current()) return
     if (admitted && admitted !== 'unknown') return admitted
     const recovered = state(await bridge.lookup(key).catch(() => undefined))
