@@ -638,9 +638,6 @@ export function ResultStrip(props: {
   readonly shown: number
   readonly compared?: { readonly a: number; readonly b: number } | undefined
   readonly title?: (image: ExecutedImage) => string
-  readonly failure?: (image: ExecutedImage) => string | undefined
-  readonly onLoad?: (image: ExecutedImage, element: HTMLImageElement) => void
-  readonly onError?: (image: ExecutedImage, message?: string) => void
   readonly onChoose: (index: number) => void
 }) {
   const message = useAppMessage()
@@ -712,6 +709,7 @@ export function ResultStrip(props: {
             equals: (a, b) => a?.key === b?.key && a?.asset === b?.asset && (a?.asset !== undefined || a?.url === b?.url),
           })
           const [fallback, setFallback] = createSolidSignal<string>()
+          const [failed, setFailed] = createSolidSignal<ExecutedImage>()
           const tile = createMemo<ExecutedImage>(() => {
             const item = image()!
             if (props.compact && item?.load && fallback() !== item.key) {
@@ -734,13 +732,12 @@ export function ResultStrip(props: {
                 data-mark={mark()}
                 onClick={() => props.onChoose(index)}>
                 <Show when={kindOf(item().mediaType) === 'picture'} fallback={<ProductIcon icon={kindIcon(kindOf(item().mediaType))} />}>
-                  <Show when={!props.failure?.(item())} fallback={<ProductImageUnavailable />}>
+                  <Show when={failed() !== item()} fallback={<ProductImageUnavailable />}>
                     <ViewerImage image={tile()} thumbnail={fallback() === item().key ? undefined : 128} dragSource={item().url} alt="" checker onLoad={(element) => {
                       if (props.compact && tile().load) rememberStripThumbnail(props.imageAt, item().key, element)
-                      props.onLoad?.(item(), element)
-                    }} onError={(reason) => {
+                    }} onError={() => {
                       if (tile() !== item()) setFallback(item().key)
-                      else props.onError?.(item(), reason)
+                      else setFailed(item())
                     }} />
                   </Show>
                 </Show>
@@ -1115,7 +1112,7 @@ export function ViewerBody(props: ViewerResults & {
       <Show when={count() > 1}>
         <ResultStrip count={count()} imageAt={imageAt} shown={index()} title={title}
           compared={compare() === undefined ? undefined : { a: index(), b: compare()!.b }}
-          failure={failure} onLoad={recordSize} onError={(image, reason) => markFailed(image, reason)} onChoose={choose} />
+          onChoose={choose} />
       </Show>
     </div>
   )
