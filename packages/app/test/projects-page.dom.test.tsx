@@ -19,6 +19,7 @@ import {
   type ProjectCreation,
 } from "@dinkster/client";
 import "../src/locale.js";
+import { ConnectedProjects } from "../src/projects-page/ConnectedProjects.js";
 import { InstallationUpdates, InstallationsView } from "../src/projects-page/InstallationsPage.js";
 import { InstallationSandbox } from "../src/projects-page/InstallationSandbox.js";
 import { readImportProjects } from "../src/ProjectImportDialog.js";
@@ -2790,6 +2791,39 @@ const menuItem = (label: string) =>
   [...document.querySelectorAll('[role="menuitem"]')].find(
     (item) => item.textContent === label,
   ) as HTMLElement | undefined;
+
+it("expires the visible overview even when its Home stops answering", async () => {
+  vi.useFakeTimers();
+  let reply!: (current: boolean) => void;
+  const stalled = new Promise<boolean>((resolve) => { reply = resolve; });
+  vi.stubGlobal("dinksterDesktop", {
+    locale: async () => "en",
+    info: async () => ({}),
+    remoteProjects: {
+      listHomes: async () => ({ homes: [{ handle: "selected", label: "Studio", state: "ready", inspectionProject: "film" }] }),
+      onHomesChanged: () => () => {},
+      onInspectionInterrupted: () => () => {},
+      inspectWorkflow: async () => ({ nodes: [{ label: "Preview", x: 1, y: 2 }], links: [] }),
+      checkInspection: () => stalled,
+    },
+  });
+  const local = new DinksterConnection({ id: asConnectionId("local"), baseUrl: "", clientId: "shell" });
+  const dispose = render(() => <ConnectedProjects local={local} projects={undefined} />, document.body);
+  try {
+    await vi.advanceTimersByTimeAsync(0);
+    document.querySelector<HTMLButtonElement>('[data-testid="connected-projects"]')!.click();
+    menuItem("View selected workflow in film")!.click();
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(document.querySelector('canvas[aria-label="Preview"]')).not.toBeNull();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(document.querySelector('[data-testid="workflow-inspection"]')).toBeNull();
+    reply(true);
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(document.querySelector('[data-testid="workflow-inspection"]')).toBeNull();
+  } finally {
+    dispose();
+  }
+});
 
 it.each(["installations", "updates"])("reviews the offered plan from %s before submitting it once", async (surface) => {
   vi.useFakeTimers();

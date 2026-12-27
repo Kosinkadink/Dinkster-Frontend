@@ -118,6 +118,8 @@ export interface DinksterDesktopBridge {
   readonly remoteProjects?: {
     listHomes(): Promise<{ homes: { handle: string; label: string; installationLabel?: string; inspectionProject?: string; state: 'ready' | 'offline' | 'revoked' }[] }>
     inspectWorkflow(input: { handle: string }): Promise<WorkflowOverview>
+    checkInspection(input: { handle: string }): Promise<boolean>
+    onInspectionInterrupted(listener: () => void): () => void
     onHomesChanged(listener: () => void): () => void
   }
   wslStatus?(): Promise<WslStatus>
