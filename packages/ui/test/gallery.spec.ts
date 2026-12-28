@@ -2873,6 +2873,12 @@ test("secret dialog keeps its title and Close fixed without revealing the combin
       for (const namesFirst of [false, true]) {
         await page.setViewportSize({ width, height: 900 });
         await page.goto("/#secrets");
+        // The gallery's media-query listener applies density after a resize.
+        // Measure read-driven geometry only once that typography is in place.
+        await expect(page.locator("html")).toHaveAttribute(
+          "data-density",
+          width === 390 ? "site" : "app",
+        );
         await page.evaluate(async () => {
           const fixtureUrl = "/secret-dialog.js";
           const fixture = (await import(
