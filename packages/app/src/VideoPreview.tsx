@@ -5,6 +5,7 @@ import { fetchMediaBlob, type RenditionResult } from '@dinkster/client'
 import { CanvasItemStrip, ProductFieldError, ProductIconButton, ProductImage, ProductNotice } from '@dinkster/ui'
 import ChevronLeft from 'lucide-solid/icons/chevron-left'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
+import Info from 'lucide-solid/icons/info'
 import Pause from 'lucide-solid/icons/pause'
 import Play from 'lucide-solid/icons/play'
 import { ProductIcon, ProductSlider } from '@dinkster/ui'
@@ -14,6 +15,16 @@ import { createPreviewMenu, menuKey, PlayerMenu, type ShowAsset } from './Previe
 import { useAppMessage } from './locale.js'
 import { createVideoTransport, DEFAULT_VIDEO_PREFERENCES, videoInspectionOf, watchVideoDisplay, type VideoInspection, type VideoNodePreview, type VideoPlaybackState, type VideoPreferences, type VideoTransportPicture, type VideoTransportSource } from './video-preview.js'
 import type { MediaAudioPreferences } from './media-audio-preferences.js'
+
+function StillFrameNotice() {
+  const message = useAppMessage()
+  return <div class="video-preview-still" role="status" aria-label={message('videoPreview.stillFrame')}>
+    <ProductIcon icon={Info} />
+    <span>{message('videoPreview.stillFrame')}</span>
+    <span>{message('videoPreview.stillFrameCompact')}</span>
+    <span>{message('videoPreview.stillFrameNarrow')}</span>
+  </div>
+}
 
 export function VideoPreview(props: {
   readonly showAsset?: ShowAsset | undefined
@@ -924,8 +935,9 @@ export function VideoPreview(props: {
               <ProductImage place="viewer" src={poster()} alt={props.ariaLabel ?? message('videoPreview.preview')} checker
                 placement={placement()} onLoad={(event) => { image = event.currentTarget; measure() }} />
             </div>
-            <ProductNotice tone={inspection()?.notice === undefined ? 'error' : 'info'}>{message(inspection()?.notice === undefined
-              ? 'videoPreview.cannotPlay' : 'videoPreview.stillFrame')}</ProductNotice>
+            <Show when={inspection()?.notice !== undefined} fallback={<ProductNotice tone="error">{message('videoPreview.cannotPlay')}</ProductNotice>}>
+              <StillFrameNotice />
+            </Show>
           </>
         }
         }</Show>
@@ -935,7 +947,7 @@ export function VideoPreview(props: {
         }>
           <div class="video-preview-picture"><ProductImage place="viewer" src={savedPoster()} image={props.media.image}
             alt={props.ariaLabel ?? message('videoPreview.preview')} onError={() => setSavedPoster(undefined)} /></div>
-          <ProductNotice tone="info">{message('videoPreview.stillFrame')}</ProductNotice>
+          <StillFrameNotice />
         </Show>
       </Show>}>
       <div ref={pictureArea} class="video-preview-picture"

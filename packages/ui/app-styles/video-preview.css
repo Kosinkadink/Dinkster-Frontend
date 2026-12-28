@@ -1,6 +1,19 @@
 .video-preview { position: relative; display: flex; flex-direction: column; width: 100%; height: 100%; min-height: 0; color: var(--dinkster-text-primary); background: var(--dinkster-surface-canvas); font: 11px/1.35 var(--dinkster-font-family); pointer-events: auto; }
 .video-preview[data-unavailable="true"]:not([data-poster="true"]):not([data-refused="true"]) { height: auto; align-items: flex-start; background: transparent; }
 .video-preview-picture { position: relative; flex: 1 1 auto; min-height: 30px; overflow: hidden; }
+.video-preview-still {
+  container: still / inline-size; display: flex; flex: none; align-items: center; justify-content: center;
+  box-sizing: border-box; height: var(--dinkster-space-32); border-top: var(--dinkster-border-width) solid var(--dinkster-border-subtle);
+  background: var(--dinkster-surface-quiet); font-size: var(--dinkster-type-body-size); white-space: nowrap;
+}
+.video-preview-still > .dinkster-icon { flex: none; margin-right: var(--dinkster-space-8); color: var(--dinkster-info-foreground); }
+.video-preview-still > span { display: none; }
+@container still (width > 310px) { .video-preview-still > span:first-of-type { display: block; } }
+@container still (157px < width <= 310px) { .video-preview-still > span:nth-of-type(2) { display: block; } }
+@container still (width <= 157px) {
+  .video-preview-still > .dinkster-icon { margin-right: var(--dinkster-space-4); }
+  .video-preview-still > span:last-of-type { display: block; }
+}
 .video-preview-picture > .app-preview-status { position: absolute; inset: 0; display: grid; place-items: center; padding: var(--dinkster-space-8); text-align: center; }
 .video-preview-picture > .collection-image > video, .video-preview-picture > .collection-image > img, .video-preview-frame img, .video-preview-picture > canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
 .video-preview-picture > .collection-image > canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
