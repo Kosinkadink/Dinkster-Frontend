@@ -56,6 +56,7 @@ export function buildDinksterRegistry(
     }
   }
   const server = serverInfoFromDinksterWire(raw);
+  const consent = "runConsent" in raw ? raw.runConsent : undefined;
   const replacementsHeader = replacementsHeaderFromDinksterWire(raw);
   const graphFeatures = graphFeaturesFromDinksterWire(raw);
   const mergeableTypes = mergeableTypesFromDinksterWire(raw);
@@ -98,6 +99,12 @@ export function buildDinksterRegistry(
     unreadableNodes,
     packs,
     typeDisplayNames,
+    ...(consent && typeof consent === "object" &&
+    "identityOrigin" in consent && typeof consent.identityOrigin === "string" &&
+    "nodeTypes" in consent && Array.isArray(consent.nodeTypes) &&
+    consent.nodeTypes.every((type) => typeof type === "string")
+      ? { runConsent: { identityOrigin: consent.identityOrigin, nodeTypes: new Set<string>(consent.nodeTypes) } }
+      : {}),
     ...(server !== undefined ? { server } : {}),
     ...(graphFeatures !== undefined ? { graphFeatures } : {}),
     ...(mergeableTypes !== undefined ? { mergeableTypes } : {}),

@@ -11,6 +11,7 @@ import type { ExecutionSubmitter } from './execution-store.js'
 
 export interface SchemaRegistry {
   readonly connection: ConnectionId
+  readonly runConsent?: { readonly identityOrigin: string; readonly nodeTypes: ReadonlySet<string> }
   /** Content hash of the raw schema payload; compiles record it. */
   readonly hash: string
   readonly schemas: ReadonlyMap<string, NodeSchema>

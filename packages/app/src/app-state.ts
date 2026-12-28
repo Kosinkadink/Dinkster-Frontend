@@ -1,4 +1,5 @@
 import { importTranslations } from "./import-translations.js"
+import { runApproval } from "./run-approval.js"
 import { blueprintReplacements, planBlueprintReplacements } from "./blueprint-replacements.js"
 import { BlueprintIcon } from "@dinkster/ui"
 import { classifyLibraryChange, PresenceChannel, RequestFailure, routeLabel } from "@dinkster/client"
@@ -14433,6 +14434,8 @@ export class AppState {
       }
       return this.queueSigned(tab, signed);
     }
+    const project = activeProjectId();
+    const principalRevision = destination.connection.principalGeneration.get();
     const selection = this.machines.selection(tab, destination);
     const managedTarget = destination.id === "local" ? this.projectRunTarget : undefined;
     const remoteProject = this.machines.project(tab, destination);
@@ -14663,6 +14666,20 @@ export class AppState {
       if (this.updatePending || backend !== destination || this.machines.signedTarget(tab.id) !== undefined || this.machines.selection(tab, backend) !== selection || this.machines.project(tab, backend) !== remoteProject) return;
       lease.markPosted();
       const submitted = await backend.connection.submit(result.artifact, {
+        ...(registry.runConsent && backend.id === "local" && !remoteProject ? {
+          pairRun: runApproval(backend.connection, this.store, lease.signal, () =>
+            !this.disposed && !this.updatePending && this.activeTab() === tab &&
+            tab.store.doc === compiledDocument && this.registryForTab(tab) === registry &&
+            activeProjectId() === project && backend.connection.principalGeneration.get() === principalRevision &&
+            this.machines.signedTarget(tab.id) === undefined &&
+            this.backendForTab(tab) === backend && this.machines.selection(tab, backend) === selection &&
+            this.machines.project(tab, backend) === remoteProject && !this.machines.unavailable.has(tab.id) &&
+            this.projectRunTarget?.expectedEnvironmentId() === expectedEnvironmentId,
+          () => {
+            if (!this.disposed && this.tabs.get().includes(tab))
+              this.refuseQueue(tab, [appDiagnostic("error", "validation", "submit.approvalFailed", "runApproval.unavailable")]);
+          }),
+        } : {}),
         ...(remoteProject ? { remoteProject } : {}),
         ...(expectedEnvironmentId === undefined ? {} : { expectedEnvironmentId }),
         ...(sourceDocument === undefined
@@ -14732,6 +14749,10 @@ export class AppState {
       // unless the tab is gone (exact object), in which case there is no
       // session left to own the report.
       if (!this.tabs.get().includes(tab)) return;
+      if (e instanceof AppFailureError) {
+        this.refuseQueue(tab, [failureDiagnostic(e.failure, e.failure.key, tab.id)]);
+        return;
+      }
       this.problems.report(tab.id, [
         {
           severity: "error",
