@@ -129,6 +129,7 @@ export * from "./ui/tokens.js";
 export * from "./ui/motion.js";
 export * from "./ui/contribution.js";
 export * from "./extensions/manifest.js";
+export * from "./extensions/partner-generation.js";
 export * from "./extensions/host.js";
 export * from "./menus/contract.js";
 export * from "./menus/core-items.js";

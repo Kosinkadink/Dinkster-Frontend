@@ -34,6 +34,10 @@ export function widgetInputValueCommand(
   value: Json,
 ): CommandInvocation {
   const owner = target.familyOwner
+  if (target.generatePolicy) return {
+    command: 'node.setGeneratePolicy',
+    params: { graphId, nodeId: target.nodeId, policy: value === 'onChange' ? null : value },
+  }
   if (target.repeatBinding === true) return {
     command: 'region.setBinding', params: { graphId: owner?.graphId ?? graphId,
       nodeId: owner?.nodeId ?? target.nodeId, binding: String(value) },

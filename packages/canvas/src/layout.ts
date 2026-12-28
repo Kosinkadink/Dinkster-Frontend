@@ -37,6 +37,7 @@ import {
   numberWidgetUnit,
   normalizedComboOptions,
   numericStepConstraints,
+  partnerGenerationTypes,
   resettableWidgetsOf,
   widgetLooksOf,
   resolveWidgetRepresentation,
@@ -328,6 +329,7 @@ export type LayoutRow = (
       /** A Repeat pin's choice edits its contract, not a node value. */
       readonly repeatPin?: { readonly side: 'in' | 'out'; readonly port: string }
       readonly repeatBinding?: true
+      readonly generatePolicy?: true
       /** The drawn label. */
       readonly label: string
       /** The full name, when the drawn label is shorter: a row inside its member's box. */
@@ -1989,6 +1991,18 @@ export function layoutNode(
         } })
       }
     }
+  }
+  if (partnerGenerationTypes.has(node.type)) {
+    const key = '$generatePolicy'
+    pending.push({ kind: 'widget', boxes: [], widget: {
+      inputId: key, valueKey: key, address: { port: key }, label: translate('canvas.generate.label'),
+      type: { kind: 'concrete', name: 'COMBO' }, viewId: 'core.select', rows: 1,
+      socketless: true, unsent: true, generatePolicy: true, derivedValue: node.generatePolicy ?? 'onChange',
+      spec: { widgetType: 'COMBO', default: 'onChange', fitOptions: true, options: { options: [
+        { value: 'onChange', label: translate('canvas.generate.onChange') },
+        { value: 'everyRun', label: translate('canvas.generate.everyRun') },
+      ] } },
+    } })
   }
   for (const [id, counts] of portsHeld) held.set(id, (held.get(id) ?? 0) + Math.max(counts.inputs, counts.outputs))
 

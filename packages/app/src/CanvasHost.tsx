@@ -12284,6 +12284,7 @@ export function CanvasHost(props: {
                 },
               }
             : {}),
+          ...(hit.row.generatePolicy === true ? { generatePolicy: true as const } : {}),
           ...(hit.row.repeatBinding === true
             ? { repeatBinding: true as const }
             : {}),

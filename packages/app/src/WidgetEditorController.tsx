@@ -76,6 +76,7 @@ export type EditorTarget =
         }[]
       }
       readonly repeatBinding?: true
+      readonly generatePolicy?: true
       /** Ghost/min-fill widget: batch dynamic.materialize with the write. */
       readonly materialize?: readonly MaterializeFrame[]
       /** Derived occurrence values persist on this owner. */

@@ -132,13 +132,17 @@ test('partner labels follow resolution and duration without running a job or reu
     const renderer = window.__dinksterTest!.renderer!
     const vp = renderer.getViewport()
     const node = renderer.getScene().nodes.find(node => node.id === 'n2')!
-    return { x: (node.x + node.layout.width / 2) * vp.scale + vp.x, y: (node.y + node.layout.headerHeight / 2) * vp.scale + vp.y }
+    const row = node.layout.rows.find(row => row.kind === 'widget' && row.label === 'Generate')!
+    return { x: (node.x + node.layout.width / 2) * vp.scale + vp.x, y: (node.y + row.y + row.height / 2) * vp.scale + vp.y }
   })
   const beforePolicy = reads.length
-  await canvas.click({ position, button: 'right' })
-  await page.locator('[data-item-id="core.node.generate"]').hover()
-  await expect(page.locator('[data-item-id="core.node.generate.onChange"]')).toHaveAttribute('data-checked', '')
-  await page.locator('[data-item-id="core.node.generate.everyRun"]').click()
+  await canvas.click({ position })
+  await expect(page.getByText('When inputs change', { exact: true }).first()).toBeVisible()
+  await page.getByText('Every run', { exact: true }).first().click()
+  await expect.poll(graphEntry).toEqual({ ...original, generatePolicy: 'everyRun' })
+  await page.keyboard.press('Control+z')
+  await expect.poll(graphEntry).toEqual(original)
+  await page.keyboard.press('Control+Shift+z')
   await expect.poll(graphEntry).toEqual({ ...original, generatePolicy: 'everyRun' })
   expect(reads).toHaveLength(beforePolicy)
   await openPrice('n1', '$0.048 per image')
