@@ -401,6 +401,7 @@ test("saved workflow tiles open the clicked record in a cold or existing editor"
   });
   const assertOpened = async (name: string) => {
     await expect(page.getByTestId("graph-canvas")).toBeVisible();
+    await expect(page.getByTestId("app-shell-page")).toHaveCount(0);
     await expect(page.locator(".tab.active")).toContainText(name);
     await expect
       .poll(() =>
