@@ -448,6 +448,24 @@ it('defers the original when Frames keeps the whole clip and keeps a changed win
   } finally { l.dispose(); vi.unstubAllGlobals() }
 })
 
+it('plays a long Trim on the original clock past the encoded preview limit', async () => {
+  const loader = createPreviewLoader({
+    assetUrlForExecution: () => '', assetUrlForInput: mediaUrl,
+    inputVideoAvailable: async () => true,
+    fileFacts: async () => ({ width: 1920, height: 1080, frames: 44817, fps: 30, duration: 1493.9, nativeClock: 1 }),
+    onDecoded: () => {},
+  })
+  try {
+    const output = loader.inputAssetSource!('clip', 'video/mp4', 'video', [
+      { kind: 'trim', unit: 'time', start: 417.87, length: 272.23 },
+    ])!
+    await expect(output.load()).resolves.toMatchObject({
+      videoSource: { local: { window: { offset: 417.87, duration: 272.23, firstPicture: expect.closeTo(0.03) } } },
+      videoInspection: { duration: 272.23, frameCount: 8166 },
+    })
+  } finally { loader.dispose() }
+})
+
 it('leaves an uncomputable before-run trim empty instead of marking its source unavailable', async () => {
   const l = createPreviewLoader({
     assetUrlForExecution: () => '/asset',

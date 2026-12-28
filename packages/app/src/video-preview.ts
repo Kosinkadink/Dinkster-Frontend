@@ -383,7 +383,7 @@ export function createVideoTransport(options: {
       return Math.max(start, Math.min(Math.max(start, end - 1), Math.floor(value)))
     }
     // A rounded-down boundary can decode the previous frame; seek inside its span.
-    const time = (at: number) => local ? at / source.fps : inspected?.index === at ? inspected.time
+    const time = (at: number) => local ? at / source.fps + (local.firstPicture ?? 0) : inspected?.index === at ? inspected.time
       : timedRange && at === bounds().start ? timedRange.start
       : timedRange && at === bounds().end - 1 ? timedRange.last
       : ((mapped() ? source.frames?.[at] ?? at : at) + 0.5) / rate()
@@ -397,6 +397,8 @@ export function createVideoTransport(options: {
     const paint = () => {
       if (closed || (inspected === undefined && (loading || element.seeking || element.readyState < 2 || inspectionRequest !== undefined
         || source.inspection?.canSelectFrame && timedRange === undefined))) return
+      // A seek to the audio cut can still expose the preceding, excluded picture.
+      if (local?.firstPicture !== undefined && clock() < local.firstPicture - 1e-6) return
       if (playing() && options.range?.()) setMoving(project(clock()))
       shownKey = pictureKey(); shownPosition = inspected?.time ?? position(); shownFrame = inspected?.index ?? frame()
       setPicture(inspected === undefined
@@ -712,7 +714,7 @@ export function createVideoTransport(options: {
       }
       if (!mapped()) {
         // Media timestamps round to microseconds; a frame boundary must not seek back to itself.
-        const at = Math.floor((timestamp + 1e-6) * rate()), { start, end } = bounds()
+        const at = Math.floor((timestamp - (local?.firstPicture ?? 0) + 1e-6) * rate()), { start, end } = bounds()
         if ((timedRange ? timestamp >= timedRange.end - 1e-6 : at >= end) || element.ended) {
           if (preferences.loop && wanted && end > start) {
             // Loop to the boundary, not the midpoint used to inspect a single frame.
@@ -754,7 +756,7 @@ export function createVideoTransport(options: {
       // An excluded picture can arrive early or survive a seek. Never paint it or let it restart a loop.
       const timestamp = metadata.mediaTime - offset()
       const outside = !options.previewRange?.() && (local || cropOffset !== undefined || wanted && preferences.loop) &&
-        (timestamp < (timedRange?.start ?? bounds().start / rate()) - 1e-6 || timestamp >= loopEnd() - 1e-6)
+        (timestamp < (local?.firstPicture ?? timedRange?.start ?? bounds().start / rate()) - 1e-6 || timestamp >= loopEnd() - 1e-6)
       sync(outside ? clock() : timestamp)
       if (!outside && !element.seeking) {
         if (playing() && options.range?.()) presented = timestamp
@@ -892,7 +894,11 @@ export function createVideoTransport(options: {
         }
       }
       if (local && resolved) setSampling({ src: resolved.src, sourceBox })
-      loading = false; seek(frame())
+      if (local?.firstPicture !== undefined) {
+        const count = bounds().end
+        timedRange = { start: 0, end: local.duration, last: time(count - 1), firstIndex: 0, lastIndex: count - 1 }
+      }
+      loading = false; seek(frame(), timedRange && !frame() ? timedRange.start : undefined)
       if (!inspectionRequest) setPending(false)
       applyRange()
       setReady(!mapped())
