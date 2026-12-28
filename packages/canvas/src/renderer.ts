@@ -4549,7 +4549,7 @@ export class CanvasRenderer {
             !(pin.direction === 'in' ? connected : this.connectedOutputPins.has(`${node.id}\u0000${pin.portId}`)))) ctx.globalAlpha *= reveal
         if (pin.ghost) ctx.globalAlpha *= GHOST_ALPHA
         // The wire through the wall runs under both of its pins.
-        if (!pin.ghost && pin.innerX !== undefined && (pin.repeatChoice === undefined || pin.repeatChoice.choices.length < 2)) {
+        if (!pin.ghost && pin.innerX !== undefined && (pin.repeatChoice === undefined || pin.repeatChoice.choices.length === 0)) {
           ctx.beginPath()
           ctx.strokeStyle = pinColorOf(t, pin.wallType ?? pin.innerType ?? pin.type)
           ctx.lineWidth = canvasPaintTokens.link.stroke
@@ -6929,6 +6929,10 @@ export class CanvasRenderer {
       ctx.fillStyle = this.openRows[sceneNode.id] === row.valueKey ? t.colors.buttonFillPressed
         : hovered ? t.colors.buttonFillHover : t.colors.buttonFill
       ctx.fillRect(x, rowY, width, row.height)
+      const stroke = canvasPaintTokens.region.stroke
+      ctx.strokeStyle = hovered ? t.colors.buttonLitEdge : t.colors.boxOutline
+      ctx.lineWidth = stroke
+      ctx.strokeRect(x + stroke / 2, rowY + stroke / 2, width - stroke, row.height - stroke)
       paintRepeatChoice(ctx, pin.repeatChoice!.value, x, y, width, pinColorOf(t, pin.wallType ?? pin.innerType ?? pin.type))
       return
     }

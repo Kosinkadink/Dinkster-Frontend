@@ -8,7 +8,7 @@
 
 import { sceneNodeTarget, type Hit, type OccurrenceMutationPlanner, type Scene } from '@dinkster/canvas'
 import { enclosingGroupBounds, t } from '@dinkster/core'
-import { boundaryItems, catalogTypesCompatible, constructsOf, coreCommandRegistry, createTransactionBuilder, deriveBoundarySchema, effectiveOccurrenceTopology, elabInputsOf, elabOutputsOf, elaborateInterface, executeCommand, isPortEndpoint, occurrenceDynamicView, subgraphDefIdOf, typesCompatible, widgetRepresentationsOf, type BoundaryBinding, type CommandInvocation, type Json, type LinkEndpoint, type MenuContext, type MenuItem, type MenuRegistry, type MenuTarget, type NodeSchema, type ResolvedMenuGroup, type SchemaResolver, type WidgetLooks, type WidgetSpec, type WorkflowDocument } from '@dinkster/core'
+import { boundaryItems, repeatCarryPairs, constructsOf, coreCommandRegistry, createTransactionBuilder, effectiveOccurrenceTopology, executeCommand, isPortEndpoint, subgraphDefIdOf, widgetRepresentationsOf, type BoundaryBinding, type CommandInvocation, type Json, type LinkEndpoint, type MenuContext, type MenuItem, type MenuRegistry, type MenuTarget, type NodeSchema, type ResolvedMenuGroup, type SchemaResolver, type WidgetLooks, type WidgetSpec, type WorkflowDocument } from '@dinkster/core'
 
 /** Where and on what the menu opened; anchored in canvas-pane CSS px. */
 export interface MenuAnchor {
@@ -288,51 +288,22 @@ export function carriedPairMenuGroup(input: {
   readonly resolve: SchemaResolver
   readonly disabled: boolean
 }): ResolvedMenuGroup | undefined {
-  const node = input.document.graphs[input.graphId]?.nodes[input.nodeId]
-  const region = node?.region
-  if (node === undefined || region === undefined) return undefined
-  const bodyId = subgraphDefIdOf(node.type)
-  const body = bodyId === undefined ? undefined : input.document.graphs[bodyId]
-  if (body === undefined || input.side === 'in' &&
-      (region.elementPorts?.includes(input.port) || region.countPort === input.port)) return undefined
-  const schema = deriveBoundarySchema(body, input.resolve).schema
-  if (schema === undefined) return undefined
-  const elab = elaborateInterface(schema, node)
-  const connected = occurrenceDynamicView(input.document, input.resolve, input.instancePath).inputPorts.get(node.id) ?? []
-  const wireless = new Set(boundaryItems(body.boundary, 'inputs')
-    .filter((item) => item.wireHidden === true && !connected.includes(item.id)).map((item) => item.id))
-  const existing = input.side === 'in'
-    ? Object.entries(region.outputRoles ?? {}).find(([, role]) => role.kind === 'state' && role.statePort === input.port)
-    : Object.entries(region.outputRoles ?? {}).find(([id, role]) => id === input.port && role.kind === 'state')
-  const partner = existing?.[1].kind === 'state' ? input.side === 'in' ? existing[0] : existing[1].statePort : undefined
-  const inputs = elabInputsOf(elab).map((pin) => pin.spec)
-    .filter((pin) => !region.elementPorts?.includes(pin.id) && pin.id !== region.countPort &&
-      (!wireless.has(pin.id) || input.side === 'out' && pin.id === partner))
-  const outputs = elabOutputsOf(elab).map((pin) => pin.spec).filter((pin) => pin.id !== region.untilOutput)
-  const action = (inputId: string, outputId: string, carried: boolean) => ({ kind: 'command' as const, invocation: {
-    command: 'region.setCarriedPair', params: { graphId: input.graphId, nodeId: input.nodeId, inputId, outputId, carried },
-  } })
-  const unpair = existing?.[1].kind === 'state' ? {
-    id: 'core.repeat.carry', label: t('canvas.menu.carryToNextRound'), checked: true, disabled: input.disabled,
-    action: action(existing[1].statePort, existing[0], false),
-  } : undefined
-  const target = (input.side === 'in' ? inputs : outputs).find((pin) => pin.id === input.port)
-  if (target === undefined) return unpair === undefined ? undefined : { group: '41-repeat-carry', items: [unpair] }
-  const candidates = (input.side === 'in' ? outputs : inputs).filter((pin) => {
-    if (pin.id === partner) return true
-    const from = input.side === 'in' ? pin.type : target.type
-    const to = input.side === 'in' ? target.type : pin.type
-    return (input.scene.typeAcceptance === undefined ? undefined : catalogTypesCompatible(from, to, input.scene.typeAcceptance))
-      ?? typesCompatible(from, to)
-  }).map((pin): MenuItem => ({
-    id: `core.repeat.carry.${pin.id}`, label: pin.displayName ?? pin.id, disabled: input.disabled,
-    checked: pin.id === partner,
-    action: action(input.side === 'in' ? input.port : pin.id, input.side === 'out' ? input.port : pin.id, pin.id !== partner),
+  const pairs = repeatCarryPairs({ ...input,
+    ...(input.scene.typeAcceptance === undefined ? {} : { typeAcceptance: input.scene.typeAcceptance }) })
+    .filter((pair) => (input.side === 'in' ? pair.inputId : pair.outputId) === input.port)
+  const candidates = pairs.map((pair): MenuItem => ({
+    id: `core.repeat.carry.${input.side === 'in' ? pair.outputId : pair.inputId}`,
+    label: input.side === 'in' ? pair.outputLabel : pair.inputLabel,
+    disabled: input.disabled, checked: pair.paired,
+    repeatChoice: { value: 'state', type: pair.type },
+    action: { kind: 'command', invocation: { command: 'region.setCarriedPair', params: {
+      graphId: input.graphId, nodeId: input.nodeId, inputId: pair.inputId, outputId: pair.outputId, carried: !pair.paired,
+    } } },
   }))
-  if (unpair !== undefined && (candidates.length <= 1 || !candidates.some((pin) => pin.checked)))
-    return { group: '41-repeat-carry', items: [unpair] }
   if (candidates.length === 0) return undefined
-  return { group: '41-repeat-carry', items: [{ id: 'core.repeat.carry', label: t('canvas.menu.carryToNextRound'), disabled: input.disabled,
+  return { group: '41-repeat-carry', items: [{ id: 'core.repeat.carry',
+    label: candidates.length === 1 ? t('canvas.repeat.carryToInput', { input: candidates[0]!.label }) : t('canvas.menu.carryToNextRound'), disabled: input.disabled,
+    checked: pairs.some((pair) => pair.paired), repeatChoice: { value: 'state', type: pairs[0]!.type },
     ...(candidates.length === 1 ? { action: candidates[0]!.action! } : { children: candidates }),
   }] }
 }

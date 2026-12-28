@@ -176,6 +176,8 @@ interface MenuItemBase {
   readonly colorSwatch?: string
   /** Socket kind shown before the label using its shared type presentation. */
   readonly socketType?: TypeExpr
+  /** Loop role glyph and the body-facing socket type. */
+  readonly repeatChoice?: { readonly value: string; readonly type: TypeExpr }
   /** Optional visible keybinding display string. */
   readonly shortcut?: string
   /** Optional right-aligned secondary text, such as a current keybinding. */
