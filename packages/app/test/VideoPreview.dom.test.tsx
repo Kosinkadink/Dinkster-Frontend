@@ -1024,6 +1024,37 @@ it('replaces a superseded scrub without waiting for its obsolete picture', async
   } finally { vi.useRealTimers() }
 })
 
+it('keeps the original audible until the smaller decoder is ready and cancels the handoff on pause', async () => {
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 360, 320))
+  vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => {})
+  const root = document.createElement('div')
+  document.body.append(root)
+  let offer!: (url: string) => void
+  const load = async () => ({ src: '/original.mp4', mime: 'video/mp4', dispose() {} })
+  const media: VideoNodePreview = { kind: 'video', src: '/original.mp4',
+    videoInspection: fileVideoInspection({ width: 1920, height: 1080, duration: 130 }, { url: '/frames' })!,
+    videoSource: { deferred: true, load, fallback: load, windows: (_, __, ready) => {
+      offer = ready
+      return { require() {}, update() {}, dispose() {} }
+    } } }
+  disposers.push(render(() => <VideoPreview media={media} preferences={{ autoplay: false, muted: false, loop: false }} />, root))
+  root.querySelector<HTMLButtonElement>('[aria-label="Play video"]')!.click()
+  await vi.waitFor(() => expect(offer).toBeDefined())
+  const original = root.querySelector('video')!
+  Object.defineProperties(original, { duration: { value: 130 }, videoWidth: { value: 1920 } })
+  original.dispatchEvent(new Event('loadedmetadata'))
+  offer('blob:smaller')
+  expect(original.isConnected).toBe(true)
+  expect(original.paused).toBe(false)
+  expect(original.getAttribute('src')).toBe('/original.mp4')
+  expect(original.muted).toBe(false)
+  expect(original.volume).toBe(1)
+  expect(root.querySelector<HTMLVideoElement>('video[src="blob:smaller"]')!.volume).toBeCloseTo(0)
+  root.querySelector<HTMLButtonElement>('[aria-label="Pause video"]')!.click()
+  expect([...root.querySelectorAll('video')]).toEqual([original])
+  expect(root.querySelector('[aria-label="Play video"]')).not.toBeNull()
+})
+
 it('finishes repeated paused seeks without buffering motion when the original is unavailable', async () => {
   vi.spyOn(URL, 'createObjectURL').mockReturnValueOnce('blob:first').mockReturnValue('blob:next')
   vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
