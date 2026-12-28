@@ -130,7 +130,7 @@ test(`shows transparent pixels without changing source bytes, server conversion 
   }
   await page.getByTestId('app-preview-row').screenshot({ path: testInfo.outputPath('transparent-app-view.png') })
   if (video) {
-    await expect(page.getByTestId('app-preview-row').getByText('The preview cannot play this video. Showing a still frame.', { exact: true })).toBeVisible()
+    await expect(page.getByTestId('app-preview-row').getByRole('status', { name: 'Playback unavailable. Showing a still frame.' })).toBeVisible()
     await expect(page.getByTestId('app-preview-row').locator('.video-preview-picture')).toHaveCSS('background-image', 'none')
   }
   expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.revision)).toBe(revision)
