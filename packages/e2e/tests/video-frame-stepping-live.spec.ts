@@ -122,6 +122,15 @@ test('multiple real videos stay still across refresh and reopen until Play or ex
   // A remounted player can paint its retained frame on a canvas before metadata arrives.
   const posters = await controls.evaluateAll((nodes) => nodes.map((node) => !node.querySelector('video')))
   expect(posters).toHaveLength(2)
+  // Crossing the edge and immediately reversing must not restart the player.
+  expect(await controls.first().evaluate(player => {
+    const renderer = window.__dinksterTest!.renderer!
+    const viewport = renderer.getViewport()
+    renderer.setViewport({ x: -400, y: 0, scale: 0.8 })
+    const inactive = player.isConnected && player.closest('[inert]') !== null
+    renderer.setViewport(viewport)
+    return inactive && player.isConnected && player.closest('[inert]') === null
+  })).toBe(true)
   await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: -10000, y: -10000, scale: 0.8 }))
   await expect(controls).toHaveCount(0)
   await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 0.8 }))
