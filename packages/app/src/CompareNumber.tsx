@@ -8,6 +8,7 @@ import { resolveTypedNumber } from './widget-commit.js'
 /** Local inspection values use the same number rules as fields without creating graph inputs. */
 export function CompareNumber(props: {
   label: string
+  unit?: string
   value: number
   min: number
   max: number

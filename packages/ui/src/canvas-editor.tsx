@@ -430,6 +430,8 @@ export function CanvasEditorButtons(props: {
  */
 export function CanvasEditorNumber(props: {
   label: string
+  /** Display-only suffix; editing and parsing keep the bare number. */
+  unit?: string
   /** No value shows no number; the steppers then do nothing. */
   value: number | undefined
   min?: number
@@ -486,7 +488,7 @@ export function CanvasEditorNumber(props: {
           finish()
         }
       }}>
-      <CanvasClosedRow label={props.label} value={format(props.value)} onOpen={begin} onStep={step}
+      <CanvasClosedRow label={props.label} value={format(props.value) + (props.value === undefined ? '' : props.unit ?? '')} onOpen={begin} onStep={step}
         {...(props.draggable ? { onDragStart: () => {
           const start = props.value ?? 0
           let previous = 0
@@ -508,6 +510,7 @@ export function CanvasEditorNumber(props: {
           side={props.side?.(text, (value) => { store(value); setOpen(false) })}
           label={props.label}
           value={text()}
+          {...(props.unit === undefined ? {} : { unit: props.unit })}
           inputLabel={props.label}
           inputInvalid={!!error()}
           inputDescribedBy={error() ? errorId : undefined}
