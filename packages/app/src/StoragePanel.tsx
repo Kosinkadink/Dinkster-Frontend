@@ -1216,18 +1216,19 @@ export function StorageFolders(props: {
         color: placeColor(index),
       };
     });
-  const removalQuestion = (id: string, model: boolean, name: string) => (
+  // Read changing details inside the confirmation so refreshes keep its open choices.
+  const removalQuestion = (id: () => string, model: boolean, name: () => string) => (
     <ProductConfirmation
       title={message(
         leaving()?.saving
           ? "storagePanel.stopSavingTitle"
           : "projectFolders.removeTitle",
-        { folder: name },
+        { folder: name() },
       )}
       consequence={
         !model &&
-        id === settings()?.outputMount &&
-        replacements(id).length === 0
+        id() === settings()?.outputMount &&
+        replacements(id()).length === 0
           ? ""
           : message(
               leaving()?.saving
@@ -1246,8 +1247,8 @@ export function StorageFolders(props: {
       pending={busy()}
       disabled={
         !model &&
-        id === settings()?.outputMount &&
-        !replacements(id).some((row) => row.id === replacement())
+        id() === settings()?.outputMount &&
+        !replacements(id()).some((row) => row.id === replacement())
       }
       onCancel={() => {
         setError("");
@@ -1256,7 +1257,7 @@ export function StorageFolders(props: {
       onConfirm={leave}
     >
       <Show
-        when={!model && id === settings()?.outputMount}
+        when={!model && id() === settings()?.outputMount}
         fallback={
           <Show when={error()}>
             <ProductFieldError>
@@ -1264,14 +1265,14 @@ export function StorageFolders(props: {
                 leaving()?.saving
                   ? "storagePanel.accessFailed"
                   : "storagePanel.stopFailed",
-                { folder: name, reason: error() },
+                { folder: name(), reason: error() },
               )}
             </ProductFieldError>
           </Show>
         }
       >
         <Show
-          when={replacements(id).length > 0}
+          when={replacements(id()).length > 0}
           fallback={
             <p class="dinkster-description">
               {message("storagePanel.noReplacement")}
@@ -1286,7 +1287,7 @@ export function StorageFolders(props: {
                     leaving()?.saving
                       ? "storagePanel.accessFailed"
                       : "storagePanel.stopFailed",
-                    { folder: name, reason: error() },
+                    { folder: name(), reason: error() },
                   )
                 : ""
             }
@@ -1302,7 +1303,7 @@ export function StorageFolders(props: {
                     value: "",
                     disabled: true,
                   },
-                  ...replacements(id).map((row) => ({
+                  ...replacements(id()).map((row) => ({
                     label: placeName({ mount: row }),
                     value: row.id,
                   })),
@@ -2056,8 +2057,8 @@ export function StorageFolders(props: {
       >
         <li class="dinkster-row" data-model-location={location().id}>
           {removalId() === undefined
-            ? removalQuestion(location().id, true, removalName())
-            : removalQuestion(removalId()!, false, removalName())}
+            ? removalQuestion(() => location().id, true, removalName)
+            : removalQuestion(() => removalId()!, false, removalName)}
         </li>
       </Show>
     );
@@ -2138,7 +2139,7 @@ export function StorageFolders(props: {
         }
       >
         <li class="dinkster-row" data-mount-id={mount().id}>
-          {removalQuestion(mount().id, false, placeName(place()))}
+          {removalQuestion(() => mount().id, false, () => placeName(place()))}
         </li>
       </Show>
     );
