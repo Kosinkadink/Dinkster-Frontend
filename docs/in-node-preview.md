@@ -52,7 +52,7 @@ Live frame rings and animated WebP remain separate from VIDEO values.
 Save Image and Save Video display the file the run wrote, even when the node
 returns its input frames. Changing the frame rate does not retime a saved file.
 Saved video starts with a poster. A small player can reuse an existing lightweight
-copy; otherwise playback reads the original with the shared browser fallback.
+copy or start on the original while the engine prepares smaller playback windows.
 Frame inspection uses the saved file, not the input batch or the smaller copy.
 
 For PNG, JPEG, WebP, GIF and AVIF up to 16 MiB, the picture uses the original
@@ -143,9 +143,12 @@ loader's cancellation lifetime.
 
 For selected video files, `originalVideoPreview` requests a thumbnail, then
 frame zero if needed. Playback is deferred. `fileVideoSource` can reuse an
-existing smaller rendition without generating one on Play. If absent, the
-player can use the granted original and fall back to engine playback for an
-unsupported codec. GIF playback uses the video rendition.
+existing smaller rendition. For larger sources, small players request four-second
+windows during motion with at most two windows ahead. Trim and Crop can share
+the same source intervals while retaining their own boundaries and framing.
+If the browser cannot play the original, MediaSource can start directly at the
+requested window. A partial preview cannot replace a longer clock. GIF playback
+uses the video rendition.
 
 Use `applyMediaEdits` and `localVideoWindow` for before-run composition.
 Only a contiguous interval on a verified native clock can play locally with

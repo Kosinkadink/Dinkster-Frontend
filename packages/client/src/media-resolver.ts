@@ -238,6 +238,144 @@ const fragmentedMp4Codec = (initialization: Uint8Array): string => {
   return `video/mp4; codecs="${video}${hasAac ? ', mp4a.40.2' : ''}"`
 }
 
+/** One decoder timeline per player. The engine shares identical trim requests and
+ * publishes them atomically, so neither grants nor object URLs cross players. */
+export function videoWindows(url: string, fetchFn: FetchLike | undefined, signal: AbortSignal,
+  duration: number, switchTo: (src: string) => void, failed: () => void) {
+  const transport = resolveTransport(fetchFn)
+  const span = 4
+  const overlap = 0.125
+  const previous = assetReadContext(url)?.location.query.edits?.[0]
+  const edits = previous ? JSON.parse(previous) : []
+  const media = new MediaSource()
+  const src = URL.createObjectURL(media)
+  let buffer: SourceBuffer | undefined
+  let audio = false
+  let request: AbortController | undefined
+  let active = false, attached = false, closed = false, time = 0, end = duration, required = false
+  let appending: number | undefined
+  const pending = new Map<number, Uint8Array<ArrayBuffer>>()
+  const dispose = () => {
+    closed = true
+    request?.abort()
+    pending.clear()
+    URL.revokeObjectURL(src)
+    signal.removeEventListener('abort', dispose)
+  }
+  const fail = () => { if (!closed) { dispose(); failed() } }
+  const append = () => {
+    if (closed || media.readyState === 'closed' || buffer?.updating) return
+    const first = pending.entries().next().value
+    if (!first) return
+    const [start, bytes] = first
+    try {
+      if (!buffer) {
+        media.duration = duration
+        const codec = fragmentedMp4Codec(initializationSegment(bytes)!)
+        audio = codec.includes('mp4a')
+        buffer = media.addSourceBuffer(codec)
+        buffer.onerror = fail
+        buffer.onupdateend = () => {
+          if (closed) return
+          if (appending !== undefined && !covered(appending)) { fail(); return }
+          appending = undefined
+          append(); pump()
+        }
+      }
+      // Keep the seek destination and a short history, including a nearby loop start.
+      const ranges = buffer.buffered
+      if (ranges.length && ranges.start(0) < time - 3 * span) {
+        buffer.remove(0, Math.floor(time / span - 2) * span)
+        return
+      }
+      if (ranges.length && ranges.end(ranges.length - 1) > time + 4 * span) {
+        buffer.remove(Math.ceil(time / span + 2) * span, Infinity)
+        return
+      }
+      buffer.timestampOffset = start
+      // At a join retain the previous audio through the new encoder's priming
+      // and first packet. A direct seek needs the new window's first keyframe.
+      buffer.appendWindowStart = audio && start && covered(start - span) ? start + 0.01 : start
+      appending = start
+      pending.delete(start)
+      buffer.appendBuffer(bytes)
+    } catch { fail() }
+  }
+  const covered = (start: number) => {
+    if (pending.has(start)) return true
+    const ranges = buffer?.buffered
+    for (let i = 0; ranges && i < ranges.length; i++) {
+      if (ranges.start(i) <= start + 0.05 && ranges.end(i) >= Math.min(start + span, duration) - 0.05) return true
+    }
+    return false
+  }
+  let requested = -1
+  const pump = () => {
+    if (!active || closed || appending !== undefined || buffer?.updating) return
+    const current = Math.floor(Math.min(time, end - 1e-6) / span) * span
+    const next = current + span
+    // If production cannot keep pace, return once to the playable original
+    // instead of stalling at successive joins. A seek has no current coverage.
+    if (!required && attached && next < end && next - time < 0.4 && covered(current) && !covered(next)) {
+      fail(); return
+    }
+    // Keep one whole window in reserve before handing off a moving original.
+    const start = [current, next, next + span].find(at => at < end && !covered(at))
+    if (request && requested !== start) { request.abort(); request = undefined }
+    if (!attached && covered(current) && (required || next >= end || covered(next))) {
+      attached = true
+      switchTo(src)
+    }
+    if (start === undefined && buffer && media.readyState === 'open' && covered(Math.floor((duration - 1e-6) / span) * span)) {
+      media.endOfStream()
+    }
+    if (request || start === undefined) return
+    const controller = request = new AbortController()
+    requested = start
+    const query = { edits: JSON.stringify([...edits, { trim: { start_time: start, duration: span + overlap } }]) }
+    void (async () => {
+      const response = await transport(assetRenditionUrl(url, 'video', query), {
+        headers: { Accept: FRAGMENTED_MP4_MEDIA_TYPE }, redirect: 'error', cache: 'no-store', signal: controller.signal,
+      })
+      if (!response.ok || response.redirected || !fragmentedMp4Response(response.headers.get('content-type'))) {
+        await response.body?.cancel(); throw new Error('Video window unavailable')
+      }
+      const reader = response.body!.getReader()
+      const chunks: Uint8Array<ArrayBuffer>[] = []
+      let size = 0
+      for (;;) {
+        const { value, done } = await reader.read()
+        if (done) break
+        size += value.byteLength
+        if (size > FRAGMENTED_MP4_MAX_BYTES) { await reader.cancel(); throw new Error('Oversized video window') }
+        chunks.push(value)
+      }
+      if (controller.signal.aborted) return
+      const bytes = new Uint8Array(size)
+      let offset = 0
+      for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength }
+      if (!endsFragmentedMp4(bytes.subarray(-8))) throw new Error('Incomplete video window')
+      if (start + span <= time && start + span < end) { request = undefined; pump(); return }
+      pending.set(start, bytes)
+      request = undefined
+      append(); pump()
+    })().catch(() => { if (!controller.signal.aborted) fail() })
+  }
+  media.onsourceopen = append
+  signal.addEventListener('abort', dispose, { once: true })
+  return {
+    dispose,
+    require() { required = true; pump() },
+    update(position: number, playing: boolean, until = duration) {
+      if (closed) return
+      time = Math.max(0, position); active = playing; end = Math.min(duration, until)
+      if (!playing) { request?.abort(); request = undefined; return }
+      for (const start of pending.keys()) if ((start + span <= time && start + span < end) || start > time + 2 * span) pending.delete(start)
+      pump()
+    },
+  }
+}
+
 export async function resolveFragmentedVideoSource(
   url: string,
   options?: {
