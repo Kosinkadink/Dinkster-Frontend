@@ -32,7 +32,9 @@ export function ConnectedProjects(props: {
     stopInspection = undefined
     setInspection(undefined)
   }
-  const remote = desktopBridge()?.remoteProjects
+  const desktop = desktopBridge()
+  const [openError, setOpenError] = createSignal<string>()
+  const remote = desktop?.remoteProjects
   if (remote?.checkInspection && remote.onInspectionInterrupted) {
     const inspect = (handle: string, project: string) => {
       dismiss()
@@ -143,11 +145,21 @@ export function ConnectedProjects(props: {
         const rows = await engineProjectsRead(remote)()
         const items = rows.flatMap(({ name, id, uid }) => {
           if (!uid) return []
+          const label = message('machines.project', { name, id })
+          if (desktop) return [{ label, description: message('machines.openOriginal'), onSelect: () => {
+            setOpenError(undefined)
+            if (!desktop.openConnectedOriginal) {
+              setOpenError(message('machines.updateDesktop'))
+              return
+            }
+            void desktop.openConnectedOriginal({ origin: baseUrl, homeId, projectId: id, uid })
+              .catch(() => setOpenError(message('machines.openFailed')))
+          } }]
           const original = new URL(baseUrl)
           original.searchParams.set(PROJECT_URL_PARAM, id)
           original.searchParams.set('dinksterHome', homeId)
           original.searchParams.set('dinksterUid', uid)
-          return [{ label: message('machines.project', { name, id }), onSelect: () => {
+          return [{ label, onSelect: () => {
             window.open(original.href, '_blank', 'noopener,noreferrer')
           } }]
         })
@@ -159,6 +171,9 @@ export function ConnectedProjects(props: {
   window.addEventListener('focus', update)
   onCleanup(() => window.removeEventListener('focus', update))
   return <>
+    <Show when={openError()}>
+      <ProductErrorBanner onDismiss={() => setOpenError(undefined)}>{openError()}</ProductErrorBanner>
+    </Show>
     <Show when={hosts().size || offers().length}>
       <ProductMenu label={message('machines.browse')} triggerTestId="connected-projects"
         heading={hosts().size ? message('machines.browse') : undefined}

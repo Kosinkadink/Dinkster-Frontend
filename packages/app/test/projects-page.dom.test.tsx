@@ -2794,7 +2794,12 @@ const menuItem = (label: string) =>
     (item) => item.textContent === label,
   ) as HTMLElement | undefined;
 
-it("rechecks the only connected Home when reopening Projects after it goes offline", async () => {
+it.each(["browser", "Desktop"])("opens the connected original and rechecks an offline Home in %s", async (host) => {
+  const handoff = vi.fn().mockRejectedValue(new Error("Unavailable"));
+  const popup = vi.spyOn(window, "open").mockReturnValue(null);
+  if (host === "Desktop") vi.stubGlobal("dinksterDesktop", {
+    locale: async () => "en", info: async () => ({}), openConnectedOriginal: handoff,
+  });
   const scope = { projectId: "film", personId: "local" };
   localStorage.setItem(scopedStorageKey(BACKENDS_KEY, scope), JSON.stringify({
     v: 1, backends: [{ baseUrl: "http://studio.test", label: "Studio", protocol: "dinkster" }],
@@ -2816,11 +2821,20 @@ it("rechecks the only connected Home when reopening Projects after it goes offli
     const trigger = document.querySelector<HTMLButtonElement>('[data-testid="connected-projects"]')!;
     trigger.click();
     await settle();
-    expect(menuItem("Sunset (film)")).toBeDefined();
-    trigger.click();
+    const item = document.querySelector<HTMLElement>('[role="menuitem"]')!;
+    expect(item.textContent).toContain("Sunset (film)");
+    item.click();
+    await settle();
+    if (host === "Desktop") {
+      expect(handoff).toHaveBeenCalledWith({ origin: "http://studio.test", projectId: "film", homeId: "studio", uid: "3be99434-5b3c-49a6-8a0d-806f91c92e0e" });
+      expect(popup).not.toHaveBeenCalled();
+      expect(document.body.textContent).toContain("Could not open the original in your browser");
+    } else {
+      expect(popup).toHaveBeenCalledWith("http://studio.test/?dinksterProject=film&dinksterHome=studio&dinksterUid=3be99434-5b3c-49a6-8a0d-806f91c92e0e", "_blank", "noopener,noreferrer");
+    }
     online = false;
     trigger.click();
-    expect(menuItem("Sunset (film)")).toBeUndefined();
+    expect(document.querySelector('[role="menu"]')?.textContent).not.toContain("Sunset (film)");
     await settle();
     expect(document.querySelector('[role="menu"]')?.textContent).toContain("Offline");
     trigger.click();
