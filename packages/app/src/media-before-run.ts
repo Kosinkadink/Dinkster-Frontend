@@ -254,6 +254,8 @@ export interface EditedMedia {
   readonly frames: readonly number[] | undefined
   /** The rate the kept frames play at; undefined when not known. */
   readonly fps: number | undefined
+  /** Audio cuts on the original clock, before rounding to kept pictures. */
+  readonly sourceTrim?: { offset: number; duration: number }
   /** Canonical VIDEO operations for the same edit, rendered by the engine. */
   readonly videoEdits?: readonly Json[]
 }
@@ -265,6 +267,7 @@ export function editedMediaUrl(url: string, media: EditedMedia): string {
 export interface LocalVideoWindow {
   readonly offset: number
   readonly duration: number
+  readonly firstPicture?: number
   readonly sourceDuration: number
   readonly width: number
   readonly height: number
@@ -273,8 +276,14 @@ export interface LocalVideoWindow {
 
 /** A native audio clock can only follow one contiguous, unretimed source interval. */
 export function localVideoWindow(facts: Partial<Record<'nativeClock' | 'frames' | 'duration' | 'fps' | 'width' | 'height', number>>,
-  media: EditedMedia, edits: readonly MediaEdit[]): LocalVideoWindow | undefined {
+  media: EditedMedia, edits: readonly MediaEdit[], surface: 'editor' | 'output' = 'editor'): LocalVideoWindow | undefined {
   if (facts.nativeClock !== 1) return
+  // Only the output transport tracks the audio cut separately from the first picture.
+  if (surface === 'output' && media.sourceTrim) {
+    const pictures = contiguousVideoWindow(facts, media, [])
+    if (!pictures) return
+    return { ...pictures, ...media.sourceTrim, firstPicture: pictures.offset - media.sourceTrim.offset }
+  }
   return contiguousVideoWindow(facts, media, edits)
 }
 
@@ -597,7 +606,10 @@ export function applyMediaEdits(facts: { readonly width: number; readonly height
   const frames = current()
   if (typeof frames === 'string') return frames
   if (frames.length === 0) return 'the edits keep no frames'
-  return { width: size.width, height: size.height, box, frames, fps, ...rendition }
+  return { width: size.width, height: size.height, box, frames, fps, ...rendition,
+    ...(video && held && !base && { sourceTrim: {
+      offset: Number(held.start[0]) / Number(held.start[1]), duration: Number(held.length[0]) / Number(held.length[1]),
+    } }) }
 }
 
 /** Where a wired Points value comes from: a value known now, or the node output a finished run holds. */
