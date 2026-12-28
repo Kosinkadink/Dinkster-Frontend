@@ -3,7 +3,7 @@ import { blueprintReplacements, planBlueprintReplacements } from "./blueprint-re
 import { BlueprintIcon } from "@dinkster/ui"
 import { classifyLibraryChange, PresenceChannel, RequestFailure, routeLabel } from "@dinkster/client"
 import { assetView } from "./asset-content.js"
-import { desktopSaveBridge } from "./desktop-bridge.js"
+import { desktopSaveBridge, type RunDestinationRow } from "./desktop-bridge.js"
 import { pathsOverlap } from "./adjustment-replay.js"
 import { answerListCountValueEdits } from "./list-count-offers.js"
 import { shapePairEdit } from "./shape-pair-edit.js"
@@ -76,6 +76,7 @@ import { setSupervisorSocketOpen, subscribeSupervisorStatus } from "./shell-rout
 import { applySupervisorProbe } from "./supervisor-poll.js"
 import { loadWorkerCatalogOnDemand, syncWorkerCatalogReadiness } from "./worker-catalog-controller.js"
 import { portableWorkflow, RunMachines, workerFor, type MachinePlan } from "./run-machines.js"
+import { ExecutionSettings } from "./execution-settings.js"
 import { CommandRegistry, KeybindingRegistry, SettingsRegistry, SETTINGS_STORAGE_KEY, type AppCommand } from "./settings.js"
 import { createActionHost, type ButtonPlace } from "./button-presses.js"
 import { ProblemFixes, problemFixKey } from "./problem-fixes.js"
@@ -247,6 +248,7 @@ export class AppState {
   }
   readonly placementStatus = createSignal<string | undefined>(undefined);
   readonly machines = new RunMachines();
+  readonly executionSettings = new ExecutionSettings();
   readonly toastNotifications = createSignal<readonly AppToastItem[]>([]);
   private toastSequence = 0;
   readonly settingsOpenRequest = createSignal<
@@ -804,6 +806,10 @@ export class AppState {
 
   readonly queueRefusal = createSignal<Tab | undefined>(undefined);
   homeRecovery: HomeRecovery | undefined;
+  projectRunTarget: {
+    readonly expectedEnvironmentId: () => string | undefined;
+    clear(): void;
+  } | undefined;
   readonly frozenEditRefusal = createSignal<
     { readonly tabId: string } | undefined
   >(undefined);
@@ -1051,6 +1057,7 @@ export class AppState {
     }
   };
   disposed = false;
+  updatePending = false;
   private readonly admittedWorkflowCandidates = new WeakSet<WorkflowDocument>();
   private readonly unsubscribePackLocale: () => void;
   private readonly unsubscribeAppView: () => void;
@@ -3115,6 +3122,7 @@ export class AppState {
   async prepareForReload(): Promise<void> {
     this.flushPersistTabs(true);
     await Promise.allSettled([
+      ...this.tabs.get().map((tab) => this.backgroundEdits.get(tab.store)),
       ...this.saveChains.values(),
       this.workspaceOperationSubmission,
     ]);
@@ -4589,6 +4597,9 @@ export class AppState {
     clearExecutionResults(id);
     this.backends.set(list.filter((b) => b !== entry));
     this.tabTargets.update((m) => {
+      for (const [tabId, target] of m) {
+        if (target === id) this.machines.unavailable.set(tabId, entry.label);
+      }
       const next = new Map([...m].filter(([, target]) => target !== id));
       return next.size === m.size ? m : next;
     });
@@ -6753,6 +6764,7 @@ export class AppState {
     const tab = this.tabs.get().find((t) => t.id === tabId);
     const backend = this.backendFor(id);
     if (!tab || isFrozenTab(tab) || !backend) return;
+    this.machines.direct(tabId);
     this.tabTargets.update((m) => new Map(m).set(tabId, id));
     // The new target's schemas now interpret the document: re-arm the
     // stored-value migration (idempotent; see storedValueMigrationPending). The tick
@@ -11507,10 +11519,19 @@ export class AppState {
     // refreshed), so overlapping saves can neither duplicate records nor
     // race each other's optimistic-concurrency tokens.
     const previous = this.saveChains.get(tabId) ?? Promise.resolve(true);
-    const chained = previous.then(
-      () => this.saveWorkflowNow(tabId),
-      () => this.saveWorkflowNow(tabId),
-    );
+    const editing = this.backgroundEdits.get(requested.store);
+    const save = async () => {
+      if (editing && !(await editing).ok) return false;
+      if (
+        this.disposed ||
+        !this.tabs
+          .get()
+          .some((tab) => tab.id === tabId && tab.store === requested.store)
+      )
+        return false;
+      return this.saveWorkflowNow(tabId);
+    };
+    const chained = previous.then(save, save);
     this.saveChains.set(tabId, chained);
     try {
       return await chained;
@@ -13287,6 +13308,7 @@ export class AppState {
     this.compilePreviews,
     this.workflowChecks,
     this.machines,
+    this.executionSettings,
   ];
   /** Compile against the tab's TARGET backend: its registry, its identity. */
   compileTab(
@@ -13295,6 +13317,7 @@ export class AppState {
     choices?: readonly SelectorChoice[],
     placement?: Readonly<Record<string, string>>,
     machines?: MachinePlan,
+    executionBypass?: CompileInput['executionBypass'],
   ): CompileResult | undefined {
     // Same registry read compileInputForTab makes (signals are synchronous):
     // captured here so the retained-registry association below is exact.
@@ -13304,6 +13327,7 @@ export class AppState {
     const result = prepareWorkflow({
       ...input,
       document: portableWorkflow(input.document),
+      executionBypass,
       ...(machines && { workerForOccurrence: (occurrence) => workerFor(machines, occurrence) }),
       ...(placement === undefined ? {} : { placement }),
     }, choices);
@@ -13712,6 +13736,7 @@ export class AppState {
         scope: registration.scope,
         connection,
         schemaHash: registry.hash,
+        executionBypass: registration.artifact.executionBypass,
         listCountChoices: registration.artifact.listCountChoices ?? {},
         candidateOverride: ({ graph, selector, candidates }) => {
           const selected = choices.get(JSON.stringify([graph, selector]));
@@ -13814,6 +13839,7 @@ export class AppState {
     );
     const current = compile({
       ...input,
+      executionBypass: plan.artifact.executionBypass,
       candidateOverride: ({ graph, selector, candidates }) => {
         const selected = choices.get(JSON.stringify([graph, selector]));
         return selected !== undefined && candidates.includes(selected)
@@ -13892,7 +13918,11 @@ export class AppState {
   }
 
   private refuseQueue(tab: Tab, diagnostics: readonly Diagnostic[]): void {
-    this.replaceProblems(tab.id, diagnostics);
+    this.replaceProblems(tab.id, diagnostics.map((problem) => {
+      if (problem.code !== "submit.environmentChanged") return problem;
+      this.projectRunTarget?.clear();
+      return appDiagnostic(problem.severity, problem.origin, problem.code, "projects.run.changed", {}, problem);
+    }));
     this.queueRefusal.set(tab);
   }
 
@@ -13976,6 +14006,8 @@ export class AppState {
                 ) === index,
             );
     if (captures.length === 0 && models.length === 0) return undefined;
+    if (backend.id !== "local")
+      throw new AppFailureError({ key: "capture.remoteHome", retryable: false });
     return (async () => {
       // Every picture taken for the run is saved as a byte upload.
       if (!backend.connection.uploadAdmission("media/image").uploads)
@@ -14372,14 +14404,47 @@ export class AppState {
       : undefined;
   }
 
+  private async queueSigned(tab: Tab, row: RunDestinationRow, body?: Parameters<RunMachines["submitSigned"]>[2]) {
+    const state = await this.machines.submitSigned(tab, row, body);
+    if (!state || this.disposed || !this.tabs.get().includes(tab) || this.machines.signedTarget(tab.id) !== row) return;
+    if (state === "queued" || state === "running" || state === "completed") {
+      this.showTransientStatus(t(row.saved ? "machines.sharedReceipt" : "machines.ownerReceipt", { state: t(`execution.status.${state}`) }));
+    } else {
+      this.refuseQueue(tab, [appDiagnostic("error", "validation", "submit.remoteRun", state === "unknown" ? "machines.unconfirmed" : "request.runSubmitFailed")]);
+    }
+  }
+
   async queue(
     tab: Tab,
     scope: ExecutionScope = { kind: "full" },
     requiredRootNodes: readonly string[] = [],
     allHere = false,
   ): Promise<void> {
-    if (this.disposed || isFrozenTab(tab)) return; // read-only views never queue
+    if (this.disposed || this.updatePending || isFrozenTab(tab)) return;
     this.queueRefusal.set(undefined);
+    const destination = this.backendForTab(tab);
+    const signed = this.machines.signedTarget(tab.id);
+    // A shared revision runs as saved. Never settle, capture or compile the editor's graph for it.
+    if (signed?.saved) {
+      if (!this.tabs.get().includes(tab)) return;
+      if (scope.kind !== "full" || allHere || requiredRootNodes.length) {
+        this.refuseQueue(tab, [appDiagnostic("error", "validation", "submit.destinationRequired", "machines.sharedFullOnly")]);
+        return;
+      }
+      return this.queueSigned(tab, signed);
+    }
+    const selection = this.machines.selection(tab, destination);
+    const managedTarget = destination.id === "local" ? this.projectRunTarget : undefined;
+    const remoteProject = this.machines.project(tab, destination);
+    const expectedEnvironmentId = remoteProject?.destination.environmentId ?? managedTarget?.expectedEnvironmentId();
+    if (signed === null || (!signed && (this.machines.unavailable.has(tab.id) || (destination.id !== "local" && !remoteProject)))) {
+      this.refuseQueue(tab, [appDiagnostic("error", "validation", "submit.destinationRequired", "machines.chooseProject")]);
+      return;
+    }
+    if (!signed && (managedTarget !== undefined || destination.supervisor.get()?.role === "home") && expectedEnvironmentId === undefined) {
+      this.refuseQueue(tab, [appDiagnostic("error", "validation", "submit.targetRequired", "projects.run.choose")]);
+      return;
+    }
     const recovery =
       this.backendForTab(tab).id === "local"
         ? this.homeRecovery?.state()
@@ -14413,19 +14478,21 @@ export class AppState {
     if (portableWorkflow(compiledDocument) !== compiledDocument)
       this.showTransientStatus(t("machines.imported"), { tone: "info" });
     const coordinator = this.backendForTab(tab);
+    if (coordinator !== destination || this.machines.signedTarget(tab.id) !== signed) return;
     const selected = this.machines.plan(tab, coordinator);
     const catalog = coordinator.workerCatalog.get();
     // A slow or failed catalog read must not leave the scheduler free to pick a remote.
-    const pending = registry?.graphFeatures?.includes(DINKSTER_GRAPH_FEATURE_PLACEMENT) &&
+    const pending = !signed && registry?.graphFeatures?.includes(DINKSTER_GRAPH_FEATURE_PLACEMENT) &&
       (catalog.status !== "ready" || !catalog.workers.length);
     const machines = (allHere && selected) || (!selected && pending)
       ? { worker: selected?.worker ?? "local", overrides: new Map() }
       : selected;
+    const executionBypass = this.executionSettings.get(tab, coordinator);
     const prepared: { result: CompileResult | undefined; models?: readonly ModelDownloadRequirement[] } | undefined = typeof Worker === "undefined"
-      ? { result: this.compileTab(tab, scope, undefined, undefined, machines) }
-      : await this.compilePreviews.queuedCompile(tab, scope, machines);
+      ? { result: this.compileTab(tab, scope, undefined, undefined, machines, executionBypass) }
+      : await this.compilePreviews.queuedCompile(tab, scope, machines, executionBypass);
     let result = prepared?.result;
-    if (!result || !registry) return;
+    if (!result || !registry || this.machines.signedTarget(tab.id) !== signed) return;
     if (!result.ok) {
       // Queueing refreshes THIS tab's Problems entries (compile results
       // supersede open-time/previous-queue entries); other tabs' entries
@@ -14524,7 +14591,7 @@ export class AppState {
       }
       if (capturedDocument !== compiledDocument) {
         compiledDocument = capturedDocument;
-        result = this.compileTab(tab, scope, choices, undefined, machines);
+        result = this.compileTab(tab, scope, choices, undefined, machines, executionBypass);
         if (result === undefined || lease.signal.aborted) return;
         if (!result.ok) {
           this.refuseQueue(
@@ -14548,6 +14615,20 @@ export class AppState {
       // producing document (environment stamp inside) as a content-addressed
       // asset, so history can answer "which document made this run".
       const backend = this.backendForTab(tab);
+      if (this.machines.signedTarget(tab.id) !== signed) return;
+      if (signed) {
+        // Native owns this job. Do not upload a source document or attach
+        // remote results to the editor's local execution store.
+        if (this.updatePending || backend !== destination || !this.tabs.get().includes(tab) || tab.store.doc !== compiledDocument) return;
+        const submission = backend.connection.prepareSubmission(result.artifact);
+        if (!submission.ok) {
+          this.refuseQueue(tab, submission.diagnostics);
+          return;
+        }
+        lease.markPosted();
+        await this.queueSigned(tab, signed, submission.body);
+        return;
+      }
       const originalWorkflow =
         result.artifact.snapshot.ext?.["importer.comfyWorkflow"];
       const originalPrompt =
@@ -14563,7 +14644,7 @@ export class AppState {
                 : {}),
             }
           : undefined;
-      const sourceDocument = await this.workflowChecks.sourceDocumentFor(tab, backend);
+      const sourceDocument = remoteProject ? undefined : await this.workflowChecks.sourceDocumentFor(tab, backend);
       // The name the run is recorded under, as the tab read when it was sent.
       const workflowName = tab.title;
       if (lease.signal.aborted) return;
@@ -14579,13 +14660,16 @@ export class AppState {
       // once the current document has entered the unsupported combination.
       if (this.wire15ModeChangeBlocksSubmission(tab, scope, compiledDocument))
         return;
+      if (this.updatePending || backend !== destination || this.machines.signedTarget(tab.id) !== undefined || this.machines.selection(tab, backend) !== selection || this.machines.project(tab, backend) !== remoteProject) return;
       lease.markPosted();
       const submitted = await backend.connection.submit(result.artifact, {
+        ...(remoteProject ? { remoteProject } : {}),
+        ...(expectedEnvironmentId === undefined ? {} : { expectedEnvironmentId }),
         ...(sourceDocument === undefined
           ? {}
           : { sourceDocument: sourceDocument.sourceDocument }),
         workflowName,
-        ...(exportSnapshot !== undefined ? { exportSnapshot } : {}),
+        ...(!remoteProject && exportSnapshot !== undefined ? { exportSnapshot } : {}),
         // Overrides come from the artifact snapshot (the exact document
         // that compiled), layered global < workflow < node.
         previews: resolvePreviewPolicy(
@@ -14600,7 +14684,7 @@ export class AppState {
           // Exact-object check after the await: a closed/replaced tab's late
           // assetsMissing response must not install a consent dialog for a
           // dead session (or clobber one the replacement tab installed).
-          if (!this.tabs.get().includes(tab)) return;
+          if (!this.tabs.get().includes(tab) || this.machines.signedTarget(tab.id) !== undefined || this.machines.selection(tab, backend) !== selection || this.machines.project(tab, backend) !== remoteProject) return;
           this.openAssetConsent(
             tab,
             submitted,
@@ -14706,6 +14790,8 @@ export class AppState {
     // retried submit that reached the server still installs its run, but a
     // closed/replaced tab owns no further diagnostics.
     const project = activeProjectId();
+    const selection = this.machines.selection(tab, backend);
+    const destination = this.machines.project(tab, backend);
     const tabLive = (): boolean => this.tabs.get().includes(tab);
     // The whole retry conversation is owner-checked - a superseded
     // chain (newer submit claimed the dialog, or the user dismissed it)
@@ -14738,6 +14824,9 @@ export class AppState {
       // the same document safety gates before every retry stage.
       beforeRetry: () =>
         activeProjectId() === project &&
+        this.machines.signedTarget(tab.id) === undefined &&
+        this.machines.selection(tab, backend) === selection &&
+        (backend.id === "local" || (destination !== undefined && this.machines.project(tab, backend) === destination)) &&
         tabLive() &&
         this.backendForTab(tab) === backend &&
         this.backends.get().includes(backend) &&
@@ -14766,7 +14855,7 @@ export class AppState {
       },
       onRejected: (diagnostics) => {
         if (tabLive())
-          this.replaceProblems(tab.id, [
+          this.refuseQueue(tab, [
             ...artifact.diagnostics,
             ...diagnostics,
           ]);

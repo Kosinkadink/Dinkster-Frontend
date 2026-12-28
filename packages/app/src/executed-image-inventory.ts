@@ -1,7 +1,7 @@
-import { defaultRenditionOf, type ExecutionState, type RenditionResult, type ValueDescriptor } from '@dinkster/client'
+import { defaultRenditionOf, type ExecutionState, type RenditionResult, type ThumbnailSize, type ValueDescriptor } from '@dinkster/client'
 import { parseAssetTypeId } from '@dinkster/core'
 import type { NodePreview } from '@dinkster/canvas'
-import { imageBatchCount, type ListNesting, type PeekValues } from './peek-preview.js'
+import { imageBatchCount, imageThumbnail, type ListNesting, type PeekValues } from './peek-preview.js'
 import type { AssetView } from './asset-view.js'
 
 export interface ExecutedImageBatch {
@@ -26,7 +26,7 @@ export interface ExecutedImage {
   readonly descriptor?: ValueDescriptor
   readonly listPath?: readonly number[]
   readonly batchIndex?: number
-  readonly load?: (signal: AbortSignal) => Promise<RenditionResult>
+  readonly load?: (signal: AbortSignal, size?: ThumbnailSize) => Promise<RenditionResult>
   readonly name?: string
   readonly digest?: string
   readonly virtualPath?: string
@@ -136,17 +136,20 @@ export function executedImageInventory(
             key: `${execution.key}:rendition:${runtimeId}:${outputId}:${listPath.join('.')}:${batchIndex}`,
             runtimeId, outputId, descriptorIndex: 0, batchIndex,
             ...(listPath.length === 0 ? {} : { listPath }),
-            url: '', kind: 'rendition', mediaType: 'image/png',
-            load: async (signal) => {
+            get url() { return values.imageUrl?.(query, batchIndex) ?? '' },
+            kind: 'rendition', mediaType: 'image/png',
+            load: async (signal, size) => {
               const peek = await values.peek(query, { signal })
               if (!peek.available) return peek
-              const rendition = defaultRenditionOf(peek.renditions.filter((item) =>
-                item.mime === 'image/png' && (count === 1 || item.parameters?.includes('batch') === true)))
+              const thumbnail = size && imageThumbnail(peek.renditions)
+              const rendition = thumbnail ?? defaultRenditionOf(peek.renditions.filter((item) =>
+                item.kind !== 'thumbnail' && item.mime === 'image/png' && (count === 1 || item.parameters?.includes('batch') === true)))
               if (rendition === undefined) return {
                 available: false, status: 406, reason: 'no-rendition', error: 'No PNG rendition supports this image batch.',
               }
               return values.rendition(query, rendition.kind, {
                 signal, descriptor: peek.descriptor,
+                ...(thumbnail && size ? { size } : {}),
                 ...(rendition.parameters?.includes('batch') === true ? { batch: batchIndex } : {}),
                 ...(rendition.version === undefined ? {} : { rendererVersion: rendition.version }),
               })

@@ -4,6 +4,8 @@ import ChevronDown from 'lucide-solid/icons/chevron-down'
 import X from 'lucide-solid/icons/x'
 import PanelLeft from 'lucide-solid/icons/panel-left'
 import Settings from 'lucide-solid/icons/settings'
+import House from 'lucide-solid/icons/house'
+import { ProductDialog, ProductErrorBanner } from '@dinkster/ui'
 import { ProductCascadingMenu, ProductIconButton, ProductMenu, productGeometry } from '@dinkster/ui'
 import { ProductButton } from './ProductControls.js'
 import { menuFlat } from './menu-target.js'
@@ -106,12 +108,21 @@ export function IconBar(props: {
   readonly onSettings: () => void
 }) {
   const message = useAppMessage()
+  const bridge = window.dinksterDesktop
+  const open = bridge && 'openHomeSetup' in bridge && bridge.openHomeSetup
+  const [failed, setFailed] = createSignal(false)
   return (
     <nav class="left-sidebar" aria-label={message('shell.primaryNavigation')} data-tooltip-session="left-rail" hidden={props.hidden}>
       <Show when={props.logo}>{(logo) => <div class="sidebar-logo">{logo()()}</div>}</Show>
       <div class="sidebar-toggle-stack">
         <div class="sidebar-toggle-group" data-testid="dock-toggle-group">{props.children}</div>
       </div>
+      <Show when={open} keyed>{(launch) => <ActivityBarButton icon={House} label={message('homeSetup.title')}
+        accessibleName={message('homeSetup.title')} tooltip={message('homeSetup.title')} pressed={undefined}
+        onActivate={() => { void launch().catch(() => setFailed(true)) }} />}</Show>
+      <Show when={failed()}><ProductDialog title={message('homeSetup.title')} onDismiss={() => setFailed(false)}>
+        <ProductErrorBanner onDismiss={() => setFailed(false)}>{message('homeSetup.openFailed')}</ProductErrorBanner>
+      </ProductDialog></Show>
       <div class="sidebar-account">{props.account}</div>
       <ActivityBarButton
         icon={Settings}

@@ -32,6 +32,7 @@ import {
   ProductSection,
   ProductStatusPill,
   ProductQrCode,
+  ProductRadio,
   ProductSelect,
   ProductShell,
   ProductTextInput,
@@ -54,6 +55,7 @@ export interface AccountControl {
   disabled?: boolean | string
   changed_fields?: string[]
   provider?: string
+  providerName?: string
   [key: string]: unknown
 }
 interface Conditional {
@@ -278,6 +280,8 @@ export function accountView(options: AccountViewOptions) {
       </Show>
     </Show>
   )
+  const actionNote = (control: AccountControl) =>
+    !control.providerName && typeof control.disabled === 'string'
   const rows = (
     items: () => AccountRow[],
     label: () => string,
@@ -288,15 +292,28 @@ export function accountView(options: AccountViewOptions) {
         {(row) => (
           <ProductListRow
             dataAttributes={{ 'data-account-row': '' }}
-            title={row.label}
+            title={
+              <>
+                {row.label}
+                <Show
+                  when={row.actions.some(
+                    (control) =>
+                      control.providerName &&
+                      typeof control.disabled === 'string',
+                  )}
+                >
+                  <ProductStatusPill tone="neutral">
+                    Only method
+                  </ProductStatusPill>
+                </Show>
+              </>
+            }
             description={row.detail}
             status={
-              row.actions.some(
-                (control) => typeof control.disabled === 'string',
-              ) ? (
+              row.actions.some(actionNote) ? (
                 <For each={row.actions}>
                   {(control) => (
-                    <Show when={typeof control.disabled === 'string'}>
+                    <Show when={actionNote(control)}>
                       <span class="dinkster-description">
                         {control.disabled}
                       </span>
@@ -311,7 +328,7 @@ export function accountView(options: AccountViewOptions) {
                   {(control) => (
                     <div class="dinkster-stack">
                       {action(control)}
-                      <Show when={typeof control.disabled === 'string'}>
+                      <Show when={actionNote(control)}>
                         <span class="dinkster-description">
                           {control.disabled}
                         </span>
@@ -445,6 +462,28 @@ export function accountView(options: AccountViewOptions) {
           </ProductField>
         )
       case 'select':
+        if (item.kind === 'radio') {
+          return (
+            <div
+              class="dinkster-account-choices"
+              role="radiogroup"
+              aria-label={label()}
+            >
+              <For each={item.values}>
+                {(value, index) => (
+                  <ProductRadio
+                    name={item.id}
+                    label={item.options?.[index()] ?? value}
+                    value={value}
+                    checked={item.value === value}
+                    disabled={!!pending()}
+                    onChange={() => change(item.id!, value)}
+                  />
+                )}
+              </For>
+            </div>
+          )
+        }
         return (
           <ProductField label={label()}>
             {(attributes) => (

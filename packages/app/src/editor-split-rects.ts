@@ -125,9 +125,9 @@ export interface SplitDropTarget {
 
 /**
  * Which group pane and drop zone a dragged tab at (x, y) points at. Edge
- * bands claim the outer third of the width, then the outer quarter of the
- * height (capped so tall panes keep a wide center); everything else is the
- * center (move-into-group) zone.
+ * bands claim the outer thirds on both axes; corners use the nearest edge
+ * normalized to the pane size (horizontal wins ties). The middle third on
+ * both axes is the center (move-into-group) zone.
  */
 export function splitDropTargetAt(
   rects: SplitRegionRects,
@@ -137,13 +137,15 @@ export function splitDropTargetAt(
   for (const pane of rects.groups) {
     const { rect } = pane
     if (x < rect.x || x >= rect.x + rect.width || y < rect.y || y >= rect.y + rect.height) continue
-    const bandX = rect.width / 3
-    const bandY = Math.min(rect.height / 4, 160)
-    if (x < rect.x + bandX) return { groupId: pane.id, zone: 'left' }
-    if (x >= rect.x + rect.width - bandX) return { groupId: pane.id, zone: 'right' }
-    if (y < rect.y + bandY) return { groupId: pane.id, zone: 'top' }
-    if (y >= rect.y + rect.height - bandY) return { groupId: pane.id, zone: 'bottom' }
-    return { groupId: pane.id, zone: 'center' }
+    const nx = (x - rect.x) / rect.width
+    const ny = (y - rect.y) / rect.height
+    const horizontal = nx < 1 / 3 || nx >= 2 / 3
+    const vertical = ny < 1 / 3 || ny >= 2 / 3
+    if (!horizontal && !vertical)
+      return { groupId: pane.id, zone: 'center' }
+    if (vertical && (!horizontal || Math.min(ny, 1 - ny) < Math.min(nx, 1 - nx)))
+      return { groupId: pane.id, zone: ny < 0.5 ? 'top' : 'bottom' }
+    return { groupId: pane.id, zone: nx < 0.5 ? 'left' : 'right' }
   }
   return undefined
 }

@@ -54,6 +54,8 @@ const PERSON_ONLY_ACTIONS: Readonly<Record<typeof PERSON_ONLY_ROUTES[number], st
   'identity.accountSignInCode': 'agentPermissions.personOnly.account',
   'identity.cancelAccountSignIn': 'agentPermissions.personOnly.account',
   'identity.deleteSecret': 'agentPermissions.personOnly.secrets',
+  'identity.homeSetup': 'agentPermissions.personOnly.home',
+  'identity.remoteProjects': 'agentPermissions.personOnly.home',
   'identity.signOutAccount': 'agentPermissions.personOnly.account',
   'identity.startAccountSignIn': 'agentPermissions.personOnly.account',
   'identity.stopMachineTrust': 'agentPermissions.personOnly.machines',

@@ -28,8 +28,26 @@
  */
 
 import { atomNamesOf, typesCompatible } from '../schema/type-relations.js'
-import type { ElaboratedInput } from '../schema/elaborate.js'
-import type { TypeExpr } from '../schema/model.js'
+import type { ElaboratedInput, ElaboratedOutput } from '../schema/elaborate.js'
+import type { NodeSchema, TypeExpr } from '../schema/model.js'
+
+export const executionRoles = ['execution.placement', 'execution.strategy', 'execution.approximation'] as const
+
+/** A different kind of node at the same address must not inherit a review decision. */
+export function executionSettingKey(runtimeId: string, schema: NodeSchema): string {
+  return JSON.stringify([runtimeId, schema.type, schema.editorRole])
+}
+
+/** Settings forward their first required input to their sole, same-typed output. */
+export function safeExecutionSetting(schema: NodeSchema, inputs: readonly ElaboratedInput[], outputs: readonly ElaboratedOutput[]): boolean {
+  const payload = inputs[0]
+  const output = outputs[0]
+  const type = output?.spec.type
+  return !schema.isOutputNode && !schema.mayExpandGraph && !schema.selector && outputs.length === 1 &&
+    output?.wireable !== false && type?.kind === 'concrete' && payload?.apiName !== undefined &&
+    !payload.spec.optional && payload.spec.type.kind === 'concrete' && payload.spec.type.name === type.name &&
+    !inputs.slice(1).some(({ spec }) => spec.type.kind === 'concrete' && spec.type.name === type.name)
+}
 
 export interface BypassCandidate<D> {
   /** Position among the node's wireable inputs (interface order). */

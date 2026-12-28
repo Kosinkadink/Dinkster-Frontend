@@ -1,6 +1,6 @@
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { executionDetails, expect, mockProjectPacks, nativeTest as test, waitForWorkspaceReady, type Page } from './fixtures.js'
+import { executionDetails, expect, mockOutputImages, mockProjectPacks, nativeTest as test, waitForWorkspaceReady, type Page } from './fixtures.js'
 
 const proofDir = process.env['DINKSTER_LOOP_UI_PROOF_DIR']
 if (proofDir !== undefined) mkdirSync(proofDir, { recursive: true })
@@ -11,8 +11,7 @@ async function mockBackend(page: Page): Promise<void> {
   await page.route('/api/nodes*', (route) => route.fulfill({ json: {
     schemaVersion: 1, epoch: 1, dinkster: { version: 'loop-proof', schemaWire: 2 }, nodes: {},
   } }))
-  await page.route('**/api/assets/*', async (route) => {
-    const digest = decodeURIComponent(new URL(route.request().url()).pathname.split('/').at(-1)!)
+  await mockOutputImages(page, async (route, digest) => {
     const filename = digest === `blake3:${'a'.repeat(64)}` ? 'item-1.png'
       : digest === `blake3:${'b'.repeat(64)}` ? 'item-2.png' : 'nested-item.png'
     const color = filename === 'item-1.png' ? '#2563eb' : '#9333ea'

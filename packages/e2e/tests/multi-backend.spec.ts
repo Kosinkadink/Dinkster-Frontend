@@ -1,6 +1,6 @@
 /**
  * Multi-backend execution through one shared store. The hosted harness exposes
- * the same native server through two frontend origins, so these tests
+ * the same native server through Vite and a managed Home, so these tests
  * exercise two real connections with distinct connection ids/base urls.
  *
  * Contract under test: tab targeting is per-tab view state, executions are
@@ -8,12 +8,20 @@
  * than one exists, and outputs always route through the execution's OWN
  * backend - including after that backend is removed.
  */
-import { expect, executionDetails, selectProductOption, test, type Page } from './fixtures.js'
+import { expect, executionDetails, productOption, test, type Page } from './fixtures.js'
 
 
-const secondBackend = process.env['DINKSTER_E2E_NATIVE_FRONTEND']
-if (!secondBackend) throw new Error('DINKSTER_E2E_NATIVE_FRONTEND must identify the second native frontend')
+const secondBackend = process.env['DINKSTER_E2E_HOME']
+if (!secondBackend) throw new Error('Use the hosted backend-serial harness or set DINKSTER_E2E_HOME to the test Home')
 const secondBackendLabel = new URL(secondBackend).host
+
+async function chooseProject(page: Page): Promise<void> {
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.backends.get()[1]?.workerCatalog.get().status)).toBe('ready')
+  await page.getByRole('button', { name: 'Machines', pressed: true, exact: true }).click()
+  await expect(page.getByTestId('backend-row').first()).toBeHidden()
+  await page.getByTestId('run-machine').click()
+  await page.getByText('Default (default)', { exact: true }).click({ timeout: 5000 })
+}
 
 /** Queue the active tab and wait until a new row reaches 'completed'. */
 async function queueAndComplete(page: Page, expectedRows: number): Promise<void> {
@@ -27,10 +35,10 @@ async function queueAndComplete(page: Page, expectedRows: number): Promise<void>
 }
 
 /** Add the second origin through the panel UI and wait for schemas. */
-async function addSecondBackend(page: Page): Promise<void> {
+async function addSecondBackend(page: Page, url = secondBackend!): Promise<void> {
   await page.getByTestId('status-connection').click()
   await page.getByRole('button', { name: 'Add machine', exact: true }).click()
-  await page.getByTestId('backend-url-input').fill(secondBackend!)
+  await page.getByTestId('backend-url-input').fill(url)
   await page.getByTestId('backend-add').click()
   const rows = page.getByTestId('backend-row')
   await expect(rows).toHaveCount(2)
@@ -58,8 +66,9 @@ test('single backend omits targeting and execution groups but keeps its connecti
   await expect(page.getByTestId('backend-remove')).toHaveCount(0)
 })
 
-test('adding a backend connects it and reveals per-tab targeting', async ({ page }) => {
-  await addSecondBackend(page)
+test('an engine without Home admission can connect but cannot receive a project run', async ({ page }) => {
+  const engine = process.env['DINKSTER_E2E_NATIVE_FRONTEND']!
+  await addSecondBackend(page, engine)
   const rows = page.getByTestId('backend-row')
   await expect(rows.nth(1)).toHaveAttribute('data-status', 'connected', { timeout: 15_000 })
   // Targeting appears while the connection item keeps the active backend label.
@@ -67,9 +76,22 @@ test('adding a backend connects it and reveals per-tab targeting', async ({ page
   await expect(page.getByTestId('status-connection').locator('.status-connection-name')).toHaveText('Local')
   // Duplicate registration is rejected (still 2 rows).
   await page.getByRole('button', { name: 'Add machine', exact: true }).click()
-  await page.getByTestId('backend-url-input').fill(`${secondBackend}/`)
+  await page.getByTestId('backend-url-input').fill(`${engine}/`)
   await page.getByTestId('backend-add').click()
   await expect(rows).toHaveCount(2)
+  // Connection updates can arrive between opening the picker and choosing a machine.
+  const target = page.getByTestId('tab-target')
+  await target.click()
+  await page.evaluate(() => window.__dinksterTest!.app.backendsTick.update(tick => tick + 1))
+  await (await productOption(page, engine)).click()
+  await expect(target).toHaveAttribute('data-selected-id', engine)
+  const posts: string[] = []
+  page.on('request', request => {
+    if (request.method() === 'POST' && /\/api\/(jobs|project-runs)$/.test(request.url())) posts.push(request.url())
+  })
+  await page.getByTestId('queue-button').click()
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.problems.get().map(p => p.code))).toContain('submit.destinationRequired')
+  expect(posts).toEqual([])
 })
 
 test('tab targets are per tab; runs group by backend with distinct connections', async ({
@@ -78,14 +100,15 @@ test('tab targets are per tab; runs group by backend with distinct connections',
   await addSecondBackend(page)
 
   // Retarget the active tab; the other tab must stay on default.
-  await selectProductOption(page, page.getByTestId('tab-target'), secondBackend!)
+  await chooseProject(page)
   const targets = await page.evaluate(() => [...window.__dinksterTest!.app.tabTargets.get().values()])
   expect(targets).toEqual([secondBackend])
   await expect(page.getByTestId('status-connection').locator('.status-connection-name')).toHaveText(secondBackendLabel)
 
   // Queue on the second origin, then retarget back to default and queue again.
   await queueAndComplete(page, 1)
-  await selectProductOption(page, page.getByTestId('tab-target'), 'local')
+  await page.getByTestId('run-machine').click()
+  await page.getByTestId('run-machines').getByText('Local', { exact: true }).click()
   await queueAndComplete(page, 2)
 
   // Same server, same workflow - but two DISTINCT connection identities.
@@ -106,7 +129,7 @@ test('frozen views route outputs through the run backend, surviving removal', as
     if (url.pathname === '/api/values' && url.searchParams.has('rendition')) renditionUrls.push(url.href)
   })
   await addSecondBackend(page)
-  await selectProductOption(page, page.getByTestId('tab-target'), secondBackend!)
+  await chooseProject(page)
   await queueAndComplete(page, 1)
   const run = await page.evaluate(() => [...window.__dinksterTest!.app.store.executions.get().values()][0]!.ref)
   expect(run.connection).toBe(secondBackend)
@@ -146,7 +169,7 @@ test('frozen views route outputs through the run backend, surviving removal', as
     expect(url.searchParams.get('jobId')).toBe(run.prompt)
     expect(['n0', 'n1']).toContain(url.searchParams.get('nodeId'))
   }
-  // Live tabs fall back to the default backend.
+  // Removing the connection clears its mapping, not permission to reroute.
   const targets = await page.evaluate(() => window.__dinksterTest!.app.tabTargets.get().size)
   expect(targets).toBe(0)
 })

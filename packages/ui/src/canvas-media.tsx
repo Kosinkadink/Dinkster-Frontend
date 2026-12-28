@@ -326,7 +326,7 @@ export function CanvasMediaPicture(props: {
   inset?: number
   thumbnailCache?: CanvasThumbnailCache | undefined
   thumbnailSource?: string | undefined
-  onThumbnails?: (frames: readonly string[]) => void
+  onThumbnails?: ((frames: readonly string[]) => void) | undefined
   onError?: () => void; onFrame?: (index: number) => void
 }) {
   let currentFrame = 0
