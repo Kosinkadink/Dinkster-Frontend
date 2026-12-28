@@ -336,8 +336,8 @@ test('backend and runtime management remains truthful and usable across wide, na
   await expect(saved.getByRole('button', { name: 'Retry', exact: true })).toBeVisible()
   const farm = page.getByTestId('backend-row').filter({ hasText: 'Render farm with a long descriptive backend name' })
   const maintenance = page.getByTestId('backend-row').filter({ hasText: 'Maintenance backend' })
-  await expect(farm.locator('button[aria-controls]')).toContainText('Reconnecting')
-  await expect(maintenance.locator('button[aria-controls]')).toContainText('Not connected')
+  await expect(farm.locator('button[aria-controls]')).toContainText('Engine failed')
+  await expect(maintenance.locator('button[aria-controls]')).toContainText('No engine is running')
   await farm.locator('button[aria-controls]').click()
   await expect(farm.locator('button[aria-controls]')).toHaveAttribute('aria-expanded', 'true')
   await page.evaluate(() => {

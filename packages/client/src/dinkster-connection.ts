@@ -612,6 +612,15 @@ export class DinksterConnection {
         : {}),
       ...(config.scheduleFn ? { scheduleFn: config.scheduleFn } : {}),
       ...(config.cancelFn ? { cancelFn: config.cancelFn } : {}),
+      onClose: () => {
+        // Browsers hide a refused upgrade's HTTP status. After a failed open,
+        // let this engine retire an expired browser binding before the next
+        // retry. Never replay the user's request or replace a token login.
+        if (config.token === undefined && config.actorKind !== "agent" &&
+            this.status.get() !== "connected") {
+          void this.api.identity.account().catch(() => undefined);
+        }
+      },
       onData: (data) => this.handleWsData(data),
       onResumed: () => {
         for (const listener of [...this.resumedListeners]) listener();

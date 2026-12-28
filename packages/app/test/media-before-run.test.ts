@@ -12,6 +12,12 @@ const walkerOf = (graph: GraphDef, resolve: (type: string) => NodeSchema | undef
 const root = { graphId: 'g0', instancePath: [] }
 
 describe('media before a run', () => {
+  it('keeps a late cut without expanding the source clock into an array', () => {
+    const facts = { width: 16, height: 16, fps: 25, tickRate: 90000, frameCount: 2 ** 32 }
+    expect(applyMediaEdits(facts, [{ kind: 'trim', unit: 'time', start: -0.08, length: 0 }]))
+      .toMatchObject({ frames: [2 ** 32 - 2, 2 ** 32 - 1] })
+  })
+
   it('uses a native clock only for proven contiguous pictures with the same audio timing', () => {
     const facts = { width: 1280, height: 720, frames: 240, fps: 24, duration: 10, nativeClock: 1 }
     const fit = { kind: 'frames', start: 12, count: 120, pick: { kind: 'every-nth', nth: 1 }, fps: 0, width: 576, height: 384 } as const

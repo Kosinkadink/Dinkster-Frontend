@@ -1,5 +1,5 @@
 import { assetRenditionUrl } from '@dinkster/client'
-import { allRowsOf, asNodeId, asPortId, buildGraphConnectivity, elaborateInterface, elabInputsOf, elabOutputsOf, isAssetRefValue, mirroredInput, parseTypedLiteralWire, type AssetRef, type CompanionSource, type ElaboratedEditor, type Json, type OccurrenceNode, type OccurrencePlace, type OccurrenceWalker, type OutputRepresents, valueKeyOf } from '@dinkster/core'
+import { allRowsOf, asNodeId, asPortId, buildGraphConnectivity, elaborateInterface, elabInputsOf, elabOutputsOf, isAssetRefValue, mirroredInput, parseTypedLiteralWire, type AssetRef, type CompanionSource, type ElaboratedEditor, type ElaboratedInterface, type Json, type OccurrenceNode, type OccurrencePlace, type OccurrenceWalker, type OutputRepresents, valueKeyOf } from '@dinkster/core'
 
 /**
  * The picture of a file chosen upstream, before any run: a node whose output
@@ -59,6 +59,8 @@ export interface MediaEditorParts {
  */
 export interface MediaPassThrough {
   readonly source: string
+  /** A folded output may reuse a picture, but must not prepare one. */
+  readonly deferFoldedOutput?: boolean
   readonly edit: (parts: MediaEditorParts) => MediaEdit | null | undefined
 }
 
@@ -69,6 +71,12 @@ let pictures = new WeakMap<OccurrenceWalker, Map<string, MediaBeforeRun | undefi
 
 /** The declared editor's existing media transform, shared by pictures and facts. */
 export const mediaPassThroughOf = (widgetType: string): MediaPassThrough | undefined => passThroughs.get(widgetType)
+
+/** Both current outputs and retained run pictures obey the editor's folded policy. */
+export function deferFoldedMediaOutput(elaborated: ElaboratedInterface | undefined, folded: boolean | undefined): boolean {
+  return folded === true && elaborated?.items.some(item => item.kind === 'editor' &&
+    item.inactiveOption !== true && mediaPassThroughOf(item.widget.widgetType)?.deferFoldedOutput) === true
+}
 
 /** Lets a node whose editor has this widget type pass the picture of a chosen file through itself. */
 export function registerMediaPassThrough(widgetType: string, through: MediaPassThrough): () => void {
@@ -85,6 +93,7 @@ const number = (value: Json | undefined): number | undefined => typeof value ===
 
 registerMediaPassThrough('TRIM', {
   source: 'video',
+  deferFoldedOutput: true,
   edit: ({ field, choice }) => {
     const unit = choice('unit') === 'frames' ? 'frames' : 'time'
     const start = number(field(unit === 'frames' ? 'start_frame' : 'start_time'))
@@ -95,6 +104,7 @@ registerMediaPassThrough('TRIM', {
 
 registerMediaPassThrough('CROP', {
   source: 'input',
+  deferFoldedOutput: true,
   edit: ({ field, choice }) => {
     const setBy = choice('set_by') ?? 'edges'
     if (setBy !== 'rectangle' && setBy !== 'edges') return undefined
@@ -371,14 +381,17 @@ const roundHalfEven = (value: number): number => {
  * NumPy's `RandomState(seed % (2**32 - 1)).choice(length, count, replace=False)`, sorted.
  */
 export function pickFrames(length: number, pick: FramePick): number[] {
-  const all = Array.from({ length }, (_, index) => index)
-  if (pick.kind === 'every-nth') return all.filter((index) => index % Math.max(1, Math.floor(pick.nth)) === 0)
+  if (pick.kind === 'every-nth') {
+    const step = Math.max(1, Math.floor(pick.nth))
+    return Array.from({ length: Math.ceil(length / step) }, (_, index) => index * step)
+  }
   const count = Math.min(length, Math.max(0, Math.floor(pick.count)))
   if (pick.kind === 'evenly-spaced') {
     return count === 1 ? [Math.floor(length / 2)] : Array.from({ length: count }, (_, index) => roundHalfEven(index * (length - 1) / (count - 1)))
   }
   // MT19937 seeded with one 32-bit word, then the first `count` of a
   // permutation by NumPy's legacy shuffle with masked rejection sampling.
+  const all = Array.from({ length }, (_, index) => index)
   const modulus = 4294967295n
   const state = new Uint32Array(624)
   state[0] = Number(((BigInt(Math.trunc(pick.seed)) % modulus) + modulus) % modulus)
@@ -482,15 +495,31 @@ export function applyMediaEdits(facts: { readonly width: number; readonly height
   let held: { start: Ratio; length: Ratio } | undefined
   let changed = false
   const unknownLength = 'the length of the video is not known before a run'
-  const baseFrames = (): number[] | string => base ?? (sourceCount === undefined ? unknownLength : Array.from({ length: sourceCount }, (_, index) => index))
-  const current = (): number[] | string => {
-    const frames = baseFrames()
-    if (held === undefined || typeof frames === 'string') return frames
+  // Bound retained index arrays, not the source clock or the position of a cut.
+  const indexBytes = 64 * 1024 * 1024
+  const tooMany = 'the frame selection is too large to preview before a run'
+  const current = () => {
+    const length = base?.length ?? sourceCount
+    if (length === undefined || !Number.isSafeInteger(length)) return unknownLength
+    if (held === undefined) return { start: 0, length }
     const rate = pictureRate(fps!)
     const start = held.start
     const end = plus(start, held.length)
     const time = (index: number): Ratio => ratio(BigInt(index) * rate[1], rate[0])
-    if (facts.tickRate === undefined || base !== undefined) return frames.filter((_, index) => !below(time(index), start) && below(time(index), end))
+    // Presentation times are monotone, including when multiple pictures share a tick.
+    const boundary = (before: (index: number) => boolean) => {
+      let lo = 0, hi = length
+      while (lo < hi) {
+        const mid = Math.floor((lo + hi) / 2)
+        if (before(mid)) lo = mid + 1
+        else hi = mid
+      }
+      return lo
+    }
+    if (facts.tickRate === undefined || base !== undefined) {
+      const first = boundary((index) => below(time(index), start))
+      return { start: first, length: boundary((index) => below(time(index), end)) - first }
+    }
     // The engine compares stream ticks from where the stream starts: each
     // bound truncated to a tick, each frame at its own tick as the encoder
     // stamps it.
@@ -500,7 +529,9 @@ export function applyMediaEdits(facts: { readonly width: number; readonly height
     const first = tick(start)
     const last = tick(end)
     const startTick = floorOf(plus(times(origin, ticks), half))
-    return frames.filter((_, index) => { const at = startTick + floorOf(plus(times(time(index), ticks), half)); return at >= first && at < last })
+    const at = (index: number) => startTick + floorOf(plus(times(time(index), ticks), half))
+    const from = boundary((index) => at(index) < first)
+    return { start: from, length: boundary((index) => at(index) < last) - from }
   }
   const trim = (start: number, length: number): string | undefined => {
     if (start === 0 && length === 0) return undefined
@@ -551,23 +582,27 @@ export function applyMediaEdits(facts: { readonly width: number; readonly height
       if (failed !== undefined) return failed
       if (startTime !== 0 || length !== 0) videoEdits.push({ trim: { start_time: startTime, duration: length } })
     } else {
-      let before = current()
+      const before = current()
       if (typeof before === 'string') return before
       const count = edit.pick.kind === 'every-nth' ? edit.count * Math.max(1, Math.floor(edit.pick.nth)) : edit.count
       if (edit.start !== 0 || (count !== 0 && count !== before.length) || (edit.fps !== 0 && edit.fps !== fps)
         || edit.pick.kind !== 'every-nth' || edit.pick.nth !== 1) {
         videoEdits.push({ frames: { start_frame: edit.start, frame_count: count, pick: edit.pick, fps: edit.fps } })
       }
-      if (edit.fps > 0) {
-        const rate = fps!
-        const sampled = Math.ceil(before.length * edit.fps / rate)
-        before = Array.from({ length: sampled }, (_, index) => before[Math.min(before.length - 1, Math.floor(index * rate / edit.fps))] as number)
-        fps = edit.fps
-      }
-      const window = before.slice(edit.start, count > 0 ? edit.start + count : undefined)
-      const picked = pickFrames(window.length, edit.pick)
-      base = picked.map((index) => window[index] as number)
-      fps = edit.pick.kind === 'every-nth' ? fps! / Math.max(1, Math.floor(edit.pick.nth)) : window.length > 0 ? fps! * picked.length / window.length : fps
+      const rate = fps!
+      const sampled = edit.fps > 0 ? Math.ceil(before.length * edit.fps / rate) : before.length
+      const length = Math.max(0, Math.min(count || sampled, sampled - edit.start))
+      const kept = edit.pick.kind === 'every-nth' ? Math.ceil(length / Math.max(1, Math.floor(edit.pick.nth))) : Math.min(length, edit.pick.count)
+      const permutation = edit.pick.kind === 'random' ? length : 0
+      if (!Number.isSafeInteger(length) || ((base?.length ?? 0) + permutation + 2 * kept) * 8 > indexBytes) return tooMany
+      const picked = pickFrames(length, edit.pick)
+      base = picked.map((index) => {
+        const at = edit.start + index
+        const source = before.start + (edit.fps > 0 ? Math.min(before.length - 1, Math.floor(at * rate / edit.fps)) : at)
+        return base?.[source] ?? source
+      })
+      if (edit.fps > 0) fps = edit.fps
+      fps = edit.pick.kind === 'every-nth' ? fps! / Math.max(1, Math.floor(edit.pick.nth)) : length > 0 ? fps! * picked.length / length : fps
       baseDuration = fps !== undefined && fps > 0 ? ratio(BigInt(base.length) * pictureRate(fps)[1], pictureRate(fps)[0]) : undefined
       held = undefined
       changed = true
@@ -603,9 +638,12 @@ export function applyMediaEdits(facts: { readonly width: number; readonly height
   }
   const rendition = video ? { videoEdits } : {}
   if (!changed) return { width: size.width, height: size.height, box, frames: undefined, fps, ...rendition }
-  const frames = current()
-  if (typeof frames === 'string') return frames
-  if (frames.length === 0) return 'the edits keep no frames'
+  const span = current()
+  if (typeof span === 'string') return span
+  if (span.length === 0) return 'the edits keep no frames'
+  if (span.length * 8 > indexBytes) return tooMany
+  const frames = base === undefined ? Array.from({ length: span.length }, (_, i) => span.start + i)
+    : held === undefined ? base : base.slice(span.start, span.start + span.length)
   return { width: size.width, height: size.height, box, frames, fps, ...rendition,
     ...(video && held && !base && { sourceTrim: {
       offset: Number(held.start[0]) / Number(held.start[1]), duration: Number(held.length[0]) / Number(held.length[1]),

@@ -37,7 +37,7 @@ import { audioPreview } from './audio-preview.js'
 import { anyKindPreviewOutput, drawnAsMedia, loadValuePreview, nestedListFacts, valueViewOf } from './value-preview.js'
 import { file3dViewOptions, loadFile3dPreview } from './file3d-preview.js'
 import type { Model3dLoadOptions } from './model3d-viewer.js'
-import { applyMediaEdits, editedMediaUrl, localVideoWindow, pictureFactsMode, videoSampleKey, type MediaEdit } from './media-before-run.js'
+import { applyMediaEdits, deferFoldedMediaOutput, editedMediaUrl, localVideoWindow, pictureFactsMode, videoSampleKey, type MediaEdit } from './media-before-run.js'
 import { decodeRgbImage } from './rgb-image.js'
 import type { AppFailure } from './request-failure.js'
 import type { FileFactsMode } from './file-facts.js'
@@ -215,7 +215,7 @@ export interface PreviewLoader {
    * DEFINITIVE peek failures are negative-cached, transient transport
    * failures stay retryable.
    */
-  resolve(source: PreviewSource, nodeId?: string): NodePreview | undefined
+  resolve(source: PreviewSource, nodeId?: string, cachedOnly?: boolean): NodePreview | undefined
   /** Keep a warm input only while its replacement is actually loading. */
   keepDecoded?(source: PreviewSource, replacement: PreviewSource): NodePreview | undefined
   /**
@@ -543,6 +543,9 @@ export function deriveNodePreviewSurface(args: {
     return pending.stale ? { text: loaded, stale: true } : { text: loaded }
   }
   const elaborated = args.elaborated ?? (args.schema === undefined ? undefined : elaborateInterface(args.schema, { values: {} }))
+  const cachedOnly = deferFoldedMediaOutput(elaborated, args.folded)
+  // Reuse the open surface's identity; a separate poster key would require new work.
+  const folded = cachedOnly ? false : args.folded
   const outputs = elaborated === undefined ? [] : elabOutputsOf(elaborated)
     .filter((item) => item.kept === undefined && item.wireable !== false).map((item) => item.spec)
   const textOutputs = outputs.filter((output) =>
@@ -640,7 +643,7 @@ export function deriveNodePreviewSurface(args: {
       if (run !== undefined) {
         const values = args.values
         const owned = candidates.filter(candidate => owner(candidate.node) === run)
-        itemSource = (index) => args.loader.peekSource(values, run, owned, args.nodeId, index, args.folded)
+        itemSource = (index) => args.loader.peekSource(values, run, owned, args.nodeId, index, folded)
         const peek = itemSource(args.outputIndex?.(args.outputKey))
         source = peek ?? source
         const first = owned[0]
@@ -661,7 +664,7 @@ export function deriveNodePreviewSurface(args: {
   const unavailableVideo = selected?.mediaKind === 'video' &&
     !args.frozen && !args.running && source !== undefined && args.loader.unavailable?.(source) === true
   if (selected !== undefined && (source === undefined || (representedOutputId !== undefined && retainedSource) || unavailableVideo)) {
-    const inputSource = args.loader.inputAssetSource?.(selected.digest, selected.mediaType, selected.mediaKind, selected.edits, selected.rendition, args.folded)
+    const inputSource = args.loader.inputAssetSource?.(selected.digest, selected.mediaType, selected.mediaKind, selected.edits, selected.rendition, folded)
     if (inputSource !== undefined) {
       selectedAsset = selected
       if (representedOutputId === undefined) {
@@ -678,7 +681,8 @@ export function deriveNodePreviewSurface(args: {
     const text = resolveRecordedText()
     return text === null ? {} : { text }
   }
-  const decoded = args.loader.resolve(source.thumbnailAt ? { ...source, cancellationKey: args.outputKey } : source, args.nodeId)
+  const decoded = args.loader.resolve(source.thumbnailAt ? { ...source, cancellationKey: args.outputKey } : source, args.nodeId, cachedOnly)
+  if (cachedOnly && !decoded?.image) return {}
   // Keep requesting the result above. Only the current selection, including
   // edits and access scope, can bridge the wait; it is never an executed value.
   if (waitingForOwnVideo && selected && !selectedAsset && !decoded && !args.loader.unavailable?.(source) && source.current?.() !== false) {
@@ -759,7 +763,7 @@ export function deriveNodePreviewSurface(args: {
   // A live frame that belongs to a ring animates: the canvas cycles the
   // ring's decoded slots at fps while its running-node frame loop runs.
   const animation =
-    args.running && exec !== undefined && source.runtimeId !== undefined && source.key.startsWith('frame:')
+    !cachedOnly && args.running && exec !== undefined && source.runtimeId !== undefined && source.key.startsWith('frame:')
       ? ringAnimationFor(exec, source.runtimeId, args.loader)
       : undefined
   const animatedPreview = animation === undefined ? base : { ...base, animation }
@@ -1849,8 +1853,12 @@ export function createPreviewLoader(deps: {
       if (!current(source) || !cache.has(source.key) || !requestPicture(source.key)) return undefined
       return cache.get(source.key)
     },
-    resolve(source, nodeId) {
+    resolve(source, nodeId, cachedOnly = false) {
       if (!current(source)) return undefined
+      if (cachedOnly) {
+        const decoded = cache.get(source.key)
+        return decoded?.image && requestPicture(source.key) ? decoded : undefined
+      }
       const cancellationKey = source.cancellationKey ?? source.key
       const prior = requests.get(cancellationKey)
       if (prior !== undefined && prior.key !== source.key) {

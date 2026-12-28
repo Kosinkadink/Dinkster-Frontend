@@ -521,7 +521,7 @@ test('chosen video has no duplicate picture outside its fitted player at fractio
 test('refused video renditions show plain wording with or without a poster while supported videos keep playing', async ({ page }, testInfo) => {
   const reason = 'video cannot be represented by the browser preview codec'
   const notice = 'The preview cannot play this video.'
-  const stillFrame = `${notice} Showing a still frame.`
+  const stillFrame = 'Playback unavailable. Showing a still frame.'
   let posterAvailable = true
   const silent = readFileSync(resolve(fixtureDir, 'visible-2s.webm'))
   const supportedAv = readFileSync(resolve(fixtureDir, 'supported-audio-video.mp4'))
@@ -556,7 +556,10 @@ test('refused video renditions show plain wording with or without a poster while
   const preview = page.locator('.node-media-overlay[data-node-id="mp4"]')
   await expect(preview).toBeVisible()
   await expect(preview.locator('img')).toBeVisible()
-  await expect(preview).toContainText(stillFrame)
+  const footer = preview.getByRole('status', { name: stillFrame })
+  await expect(footer).toHaveCSS('height', '32px')
+  await expect(footer).toHaveText(stillFrame, { useInnerText: true })
+  expect((await footer.boundingBox())!.width).toEqual((await preview.locator('.video-preview-picture').boundingBox())!.width)
   await expect(preview).not.toContainText(reason)
   await expect(preview).not.toContainText('This video could not be played.')
   await expect(preview.locator('video')).toHaveCount(0)
@@ -647,12 +650,13 @@ test('refused video renditions show plain wording with or without a poster while
   await expect.poll(() => list.locator('video').evaluate((video: HTMLVideoElement) => video.ended)).toBe(true)
   await list.getByRole('button', { name: 'Next video', exact: true }).click()
   await expect(list.locator('img')).toBeVisible()
-  await expect(list).toContainText(stillFrame)
+  await expect(list.getByRole('status', { name: stillFrame })).toBeVisible()
   await expect(list).not.toContainText(reason)
   await expect(list.locator('video')).toHaveCount(0)
   await page.screenshot({ path: testInfo.outputPath('refused-video-list-dark.png'), animations: 'disabled' })
   await list.getByRole('button', { name: 'Next video', exact: true }).click()
   await expect.poll(() => list.locator('video').evaluate((video: HTMLVideoElement) => video.videoWidth)).toBeGreaterThan(0)
+  await expect(list.getByRole('status', { name: stillFrame })).toHaveCount(0)
   await expect(list).not.toContainText(reason)
   const navigation = list.getByRole('group', { name: 'Video outputs', exact: true })
   const goodNavigation = await navigation.boundingBox()
