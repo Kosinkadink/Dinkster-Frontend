@@ -9,6 +9,7 @@
  */
 
 import type { NodeMode, PreviewMode } from '../format/document.js'
+import { partnerGenerationTypes } from '../extensions/partner-generation.js'
 import { isExposed } from '../format/exposed.js'
 import { isPreviewExposed } from '../format/exposed-previews.js'
 import { netViewPositions } from '../format/net-views.js'
@@ -128,6 +129,26 @@ const nodePreviews: MenuContribution = {
       },
     }))
     return [{ id: 'core.node.previews', label: 'Live previews', icon: 'eye', children }]
+  },
+}
+
+const nodeGenerate: MenuContribution = {
+  id: 'core.node.generate',
+  targets: ['node'],
+  group: '20-mode',
+  order: 2,
+  resolve(ctx) {
+    if (ctx.target.kind !== 'node') return []
+    const nodeId = ctx.target.nodeId
+    const node = ctx.doc.graphs[ctx.graphId]?.nodes[nodeId]
+    if (!node || !partnerGenerationTypes.has(node.type)) return []
+    const children = [null, 'everyRun'].map((policy): MenuItem => ({
+      id: `core.node.generate.${policy ?? 'onChange'}`,
+      label: policy === null ? t('canvas.generate.onChange') : t('canvas.generate.everyRun'),
+      checked: (node.generatePolicy ?? null) === policy,
+      action: { kind: 'command', invocation: { command: 'node.setGeneratePolicy', params: { graphId: ctx.graphId, nodeId, policy } } },
+    }))
+    return [{ id: 'core.node.generate', label: t('canvas.generate.label'), children }]
   },
 }
 
@@ -1147,6 +1168,7 @@ export function coreMenuContributions(): readonly MenuContribution[] {
     showConstructOnSubgraphNode,
     nodeMode,
     nodePreviews,
+    nodeGenerate,
     nodeColor,
     nodeMinimize,
     nodeOpenSubgraph,

@@ -47,25 +47,44 @@ export function createNodePrices(repaint: () => void) {
         stop = dataRevision(connection, 'node-estimate').subscribe(refresh)
       }
       const next = new Map<string, DisplayPrice>()
-      const badge = (glyph: string): NodeBadge => ({ id: 'core.price', glyph, color, interactive: false, neutralGround: true })
+      const badge = (glyph: string, selection = glyph, detail = glyph): NodeBadge => ({
+        id: 'core.price', icon: 'coins', glyph, color, neutralGround: true,
+        price: { selection, exact: t('canvas.price.paid', { detail }) },
+      })
       return {
         price(node: SceneNode, schema: NodeSchema) {
           const type = schema.type
           if (!type.startsWith('dinkster.remote.')) return
-          const input = inputsOf(schema).find(row => row.id === 'resolution')
+          const inputs = inputsOf(schema)
+          const input = inputs.find(row => row.id === 'resolution')
           if (!input) return
+          const outputs = outputsOf(schema)
+          const single = outputs.length === 1 ? outputs[0] : undefined
+          const asset = single && !single.isList && !single.optional && single.type.kind === 'asset' ? single.type.element : undefined
+          const kind = asset?.kind === 'concrete' ? asset.name : undefined
+          const seconds = kind === 'VIDEO' ? inputs.find(row => row.id === 'duration') : undefined
           const graph = doc.graphs[node.source?.graphId ?? graphId]
           const connected = graph && buildGraphConnectivity(graph)(node.node.id)
-          if (connected?.isInputConnected(input.id) || connected?.isInputBound?.(input.id)) return badge(t('canvas.price.linked'))
+          const linked = (id: string) => connected?.isInputConnected(id) || connected?.isInputBound?.(id)
+          if (linked(input.id) || (seconds && linked(seconds.id))) return badge(t('canvas.price.linked'))
           const version = (schema.ext?.['dinkster'] as { version?: number } | undefined)?.version
-          const resolution = Object.hasOwn(node.node.values, input.id) ? node.node.values[input.id] : input.widget?.default
+          const value = (row: typeof input) => Object.hasOwn(node.node.values, row.id) ? node.node.values[row.id] : row.widget?.default
+          const resolution = value(input)
+          let duration: number | undefined
+          if (seconds) {
+            const selected = value(seconds)
+            const { min, max } = seconds.widget?.options ?? {}
+            if (typeof selected !== 'number' || !Number.isSafeInteger(selected) || selected <= 0 ||
+              (typeof min === 'number' && selected < min) || (typeof max === 'number' && selected > max)) return badge(t('canvas.price.unavailable'))
+            duration = selected
+          }
           if (!connected || schema.unavailableReason || !version || !input.widget || typeof resolution !== 'string' ||
             !normalizedComboOptions(input.widget).some(option => option.value === resolution)) return badge(t('canvas.price.unavailable'))
-          const params = [connection.principalGeneration.get(), type, version, resolution]
+          const params = [connection.principalGeneration.get(), type, version, resolution, duration]
           const key = JSON.stringify(params)
           let price = next.get(key) ?? current.get(key)
           if (!price) {
-            const read = dataRead(connection, 'node-estimate', params, () => connection.api.catalog.estimate(type, version, resolution),
+            const read = dataRead(connection, 'node-estimate', params, () => connection.api.catalog.estimate(type, version, resolution, duration),
               { shared: () => false, live: false })
             const pending: DisplayPrice = {}
             price = pending
@@ -76,21 +95,13 @@ export function createNodePrices(repaint: () => void) {
             })
           }
           next.set(key, price)
-          if (price.amount === undefined) return badge(t('canvas.price.pending'))
-          if (price.amount === null) return badge(t('canvas.price.unavailable'))
-          const outputs = outputsOf(schema)
-          const single = outputs.length === 1 ? outputs[0] : undefined
-          const asset = single && !single.isList && !single.optional && single.type.kind === 'asset' ? single.type.element : undefined
-          const kind = asset?.kind === 'concrete' ? asset.name : undefined
+          if (price.amount === undefined) return badge(t('canvas.price.pending'), key)
+          if (price.amount === null) return badge(t('canvas.price.unavailable'), key)
           const output = kind === 'IMAGE' ? 'image' : kind === 'VIDEO' ? 'video' : 'generation'
           const digits = price.amount.padStart(9, '0')
           const fraction = digits.slice(-8).replace(/0+$/, '').padEnd(2, '0')
           const exact = t(`canvas.price.${output}`, { amount: `$${digits.slice(0, -8)}.${fraction}` })
-          return {
-            id: 'core.price', color, neutralGround: true,
-            glyph: t(`canvas.price.${output}`, { amount: dollars(price.amount) }),
-            price: { selection: key, exact },
-          } satisfies NodeBadge
+          return badge(t(`canvas.price.${output}`, { amount: dollars(price.amount) }), key, exact)
         },
         finish() { current = next },
       }

@@ -5431,7 +5431,7 @@ export class CanvasRenderer {
       const neutral = badge.neutralGround === true || badge.id === MUTED_BADGE.id
       const frame = neutral ? t.colors.label : color
       const ground = title ? t.colors.nodeHeader : t.colors.canvasBackground
-      const neutralWords = tintHex(t.colors.title, color, paint.textMix)
+      const neutralWords = badge.price ? t.colors.paid : tintHex(t.colors.title, color, paint.textMix)
       const words = badge.pressed ? t.colors.pressedIcon : neutralWords
       ctx.save()
       ctx.globalAlpha = 1

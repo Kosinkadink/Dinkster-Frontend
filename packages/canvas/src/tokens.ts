@@ -5,6 +5,7 @@
 
 import { activeLocale, CANVAS_ATTACHED_MAX_WIDTH, canvasSemanticTokens, DIM_FILL_SHARE, semanticDesignTokens, semanticTokensForTheme, canonicalTypeIdOf, IMAGE_OPACITY_MAX, parseAssetTypeId, parseListTypeId, parseStreamTypeId, productMotion, productMotionProgress, recordTypeLabel, typeExprFromTypeId, typeAtomDisplayLabel, typeDisplayAliases, t, type NodeRunState, type TypeExpr, type TypeDisplayNames } from '@dinkster/core'
 
+import { brandColors } from '@dinkster/core'
 export { typeDisplayAliases } from '@dinkster/core'
 
 /** Fixed paint geometry shared with layout and hit testing. */
@@ -1025,6 +1026,7 @@ export interface DesignTokens {
     readonly error: string
     /** The dot before a row's value that could not be worked out, so its default is used. */
     readonly warningMark: string
+    readonly paid: string
   }
   /** Data-type -> pin/link color. Unknown types get a stable hashed hue. */
   readonly typeColors: Readonly<Record<string, string>>
@@ -1224,6 +1226,7 @@ export function canvasColorsForTheme(theme: 'dark' | 'light'): DesignTokens['col
     companionEstimate: tokens.meaning.success.foreground,
     error: tokens.meaning.danger.border,
     warningMark: tokens.meaning.warning.border,
+    paid: theme === 'dark' ? brandColors.yellow.$value : '#704900',
     boxOutline: tokens.border.box,
     boxInnerOutline: theme === 'dark' ? '#2E3338' : '#E1E5E9',
     boxHover: theme === 'dark' ? '#22262B' : tokens.surface.raised,

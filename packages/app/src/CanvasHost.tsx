@@ -5200,14 +5200,10 @@ export function CanvasHost(props: {
           const vp = renderer.getViewport();
           setBadgePopover({
             lifetime: {},
-            owner: JSON.stringify([
-              tab.id,
-              tab.store.doc.lineage,
-              currentGraphId(tab),
-              viewInstancePath(tab),
-            ]),
+            owner: JSON.stringify([tab.id, tab.store.doc.lineage, currentGraphId(tab), viewInstancePath(tab)]),
             x: rect.x * vp.scale + vp.x,
             y: (rect.y + rect.height) * vp.scale + vp.y + 6,
+            priceAnchor: { above: rect.y * vp.scale + vp.y - 6, right: (rect.x + rect.width) * vp.scale + vp.x + 6 },
             nodeId: node.id,
             badge,
           });
@@ -10598,7 +10594,7 @@ export function CanvasHost(props: {
         props.app.settings.get<boolean>("execution.mirrorPreviews") === true;
       const displayBackend = props.app.backendForTab(tab);
       const fileFacts = frozen ? undefined : displayBackend.fileFacts;
-      const estimates = prices.begin(displayBackend.connection, tab.store.doc, gid, renderer.getDesignTokens().colors.title);
+      const estimates = prices.begin(displayBackend.connection, tab.store.doc, gid, renderer.getDesignTokens().colors.paid);
       const model = deriveSceneOverlays({
         scene,
         companionSources: (def, path, defaults, producerValue) => {
@@ -11771,7 +11767,7 @@ export function CanvasHost(props: {
             .map((target) => target.nodeId)
             .filter((id) => def.nodes[id])
         : [];
-      if (!tab || isReadOnlyTab(tab) || !def) {
+      if (!tab || isReadOnlyTab(tab) || !def || badgePopover()?.badge.price) {
         renderer.setToolbox([]);
         return;
       }

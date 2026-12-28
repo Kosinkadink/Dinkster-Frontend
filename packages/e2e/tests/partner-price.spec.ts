@@ -1,15 +1,19 @@
+import { promptToDinksterGraph } from '@dinkster/client'
+import type { NodeId, Prompt } from '@dinkster/core'
 import { expect, mockProjectPacks, nativeTest as test, waitForWorkspaceReady } from './fixtures.js'
 
-test('partner labels follow the selected resolution without running a job or reusing a stale price', async ({ page, baseURL }) => {
+test('partner labels follow resolution and duration without running a job or reusing a stale price', async ({ page, baseURL }) => {
   const image = 'dinkster.remote.nanobanana3.image'
   const video = 'dinkster.remote.kling45.video'
   const pair = 'dinkster.remote.example.pair'
   const combo = { kind: 'concrete', types: ['COMBO'] }
+  const integer = { kind: 'concrete', types: ['INT'] }
   const generation = (displayName: string, options: string[], output: string) => ({
     displayName, pack: 'remote', version: 1, idempotent: false, ioBound: true,
     body: [
       { kind: 'input', id: 'prompt', type: { kind: 'concrete', types: ['STRING'] }, widget: { type: 'STRING', multiline: true } },
       { kind: 'input', id: 'resolution', type: combo, required: false, default: options[0], widget: { type: 'COMBO', options } },
+      ...(output === 'video' ? [{ kind: 'input', id: 'duration', type: integer, required: false, default: 5, widget: { type: 'NUMBER', min: 3, max: 45, step: 1 } }] : []),
       { kind: 'output', id: output, preview: true, type: { kind: 'asset', element: { kind: 'concrete', types: [output.toUpperCase()] } } },
     ],
   })
@@ -35,7 +39,7 @@ test('partner labels follow the selected resolution without running a job or reu
       [image]: generation('Nano Banana 3', ['1K', '2K', '4K'], 'image'),
       [video]: generation('Kling 4.5', ['480p', '1080p'], 'video'),
       [pair]: multiple,
-      Source: { displayName: 'Resolution', body: [{ kind: 'output', id: 'value', type: combo }] },
+      Source: { displayName: 'Source', body: [{ kind: 'output', id: 'value', type: combo }, { kind: 'output', id: 'seconds', type: integer }] },
     },
   } }))
   await page.route('/api/nodes/estimate?*', async route => {
@@ -45,12 +49,14 @@ test('partner labels follow the selected resolution without running a job or reu
     const resolution = query.get('resolution')
     expect(request.method()).toBe('GET')
     expect(request.postData()).toBeNull()
-    expect([...query.keys()].sort()).toEqual(['nodeType', 'resolution', 'schemaVersion'])
+    const duration = nodeType === video ? Number(query.get('duration')) : undefined
+    expect([...query.keys()].sort()).toEqual([...(nodeType === video ? ['duration'] : []), 'nodeType', 'resolution', 'schemaVersion'])
     expect(query.get('schemaVersion')).toBe('1')
-    reads.push(`${nodeType}:${resolution}`)
+    reads.push(`${nodeType}:${resolution}${duration === undefined ? '' : `:${duration}`}`)
     if (resolution === '2K') await held
-    const amountUc = nodeType === video ? '155000000' : resolution === '2K' ? '7200000' : rate
-    await route.fulfill({ json: { nodeType, schemaVersion: 1, settings: { resolution }, amountUc,
+    const amountUc = nodeType === video ? (duration === 7 ? '217000000' : '155000000') : resolution === '2K' ? '7200000' : rate
+    const settings = { resolution, duration: duration === 8 ? '8' : duration }
+    await route.fulfill({ json: { nodeType, schemaVersion: 1, settings, amountUc,
       unavailableReason: amountUc === null ? 'not_listed' : null } })
   })
   page.on('request', request => {
@@ -64,23 +70,24 @@ test('partner labels follow the selected resolution without running a job or reu
     app.settings.set('execution.reviewUpgrades', true)
     await app.openDocument({ nodes: [
       { id: 1, type: image, pos: [100, 120], widgets_values: ['A sunset', '1K'] },
-      { id: 2, type: video, pos: [470, 120], widgets_values: ['Ocean waves', '1080p'] },
+      { id: 2, type: video, pos: [470, 200], widgets_values: ['Ocean waves', '1080p'] },
       { id: 3, type: image, pos: [100, 520], widgets_values: ['Trees', '1K'] },
       { id: 4, type: 'Source', pos: [470, 520] },
       { id: 5, type: pair, pos: [820, 120], widgets_values: ['Trees', '1K'] },
     ], links: [] }, 'Estimates')
   }, { image, video, pair })
   const label = (id = 'n1') => page.evaluate(id => window.__dinksterTest!.renderer!.getBadges()[id]?.find(b => b.id === 'core.price')?.glyph, id)
-  const select = (value: string) => page.evaluate(value => {
+  const select = (value: string | number) => page.evaluate(value => {
     const tab = window.__dinksterTest!.app.activeTab()!
-    const result = tab.store.dispatch({ command: 'node.setValue', params: { graphId: tab.store.doc.root, nodeId: 'n1', inputId: 'resolution', value } })
+    const field = typeof value === 'number' ? { nodeId: 'n2', inputId: 'duration' } : { nodeId: 'n1', inputId: 'resolution' }
+    const result = tab.store.dispatch({ command: 'node.setValue', params: { graphId: tab.store.doc.root, ...field, value } })
     if (!result.ok) throw Error(JSON.stringify(result.diagnostics))
   }, value)
   await expect.poll(label).toBe('$0.048 per image')
   await expect.poll(() => label('n2')).toBe('$1.55 per video')
   expect(await label('n3')).toBe('$0.048 per image')
   await expect.poll(() => label('n5')).toBe('$0.048 per generation')
-  expect(reads.sort()).toEqual([`${image}:1K`, `${video}:1080p`, `${pair}:1K`].sort())
+  expect(reads.sort()).toEqual([`${image}:1K`, `${video}:1080p:5`, `${pair}:1K`].sort())
   const canvas = page.getByTestId('graph-canvas')
   const details = page.getByRole('dialog', { name: 'Estimated price (USD)' })
   const openPrice = async (id: string, expected: string) => {
@@ -95,10 +102,45 @@ test('partner labels follow the selected resolution without running a job or reu
     await canvas.click({ position })
     await expect(details).toContainText(expected)
     expect(reads).toHaveLength(count)
+    return position
   }
-  await openPrice('n2', '$1.55 per video')
+  const click = await openPrice('n2', 'Paid use: $1.55 per video')
+  const box = (await details.boundingBox())!
+  expect(box.y + box.height).toBeLessThan((await canvas.boundingBox())!.y + click.y)
   await page.keyboard.press('Escape')
   await expect(details).toHaveCount(0)
+  await select(8)
+  await expect.poll(() => label('n2')).toBe('Price unavailable')
+  await select(7)
+  await expect.poll(() => label('n2')).toBe('$2.17 per video')
+  const graphEntry = async () => {
+    const prompt = await page.evaluate(() => {
+      const app = window.__dinksterTest!.app
+      const tab = app.activeTab()!
+      const node = 'n2' as NodeId
+      const result = app.compileTab(tab, { kind: 'partial', targets: [{ instancePath: [], node }] })
+      if (!result?.ok) throw Error(JSON.stringify(result?.diagnostics))
+      return result.artifact.prompt as Prompt
+    })
+    const result = promptToDinksterGraph(prompt, () => undefined)
+    if (!result.ok) throw Error(JSON.stringify(result.diagnostics))
+    return result.graph.nodes['n2']
+  }
+  const original = await graphEntry()
+  expect(original).toEqual({ nodeType: video, inputs: { prompt: 'Ocean waves', resolution: '1080p', duration: 7 } })
+  const position = await page.evaluate(() => {
+    const renderer = window.__dinksterTest!.renderer!
+    const vp = renderer.getViewport()
+    const node = renderer.getScene().nodes.find(node => node.id === 'n2')!
+    return { x: (node.x + node.layout.width / 2) * vp.scale + vp.x, y: (node.y + node.layout.headerHeight / 2) * vp.scale + vp.y }
+  })
+  const beforePolicy = reads.length
+  await canvas.click({ position, button: 'right' })
+  await page.locator('[data-item-id="core.node.generate"]').hover()
+  await expect(page.locator('[data-item-id="core.node.generate.onChange"]')).toHaveAttribute('data-checked', '')
+  await page.locator('[data-item-id="core.node.generate.everyRun"]').click()
+  await expect.poll(graphEntry).toEqual({ ...original, generatePolicy: 'everyRun' })
+  expect(reads).toHaveLength(beforePolicy)
   await openPrice('n1', '$0.048 per image')
   await select('2K')
   await expect.poll(() => reads.includes(`${image}:2K`)).toBe(true)
@@ -138,6 +180,10 @@ test('partner labels follow the selected resolution without running a job or reu
   rate = null
   await refresh()
   await expect.poll(label).toBe('Price unavailable')
+  await openPrice('n1', 'Paid use: Price unavailable')
+  await page.keyboard.press('Escape')
+  await nav.focus()
+  await expect(nav.getByRole('option', { name: /Node: Nano Banana 3,.*Paid use: Price unavailable/ }).first()).toBeVisible()
   const count = reads.length
   await page.evaluate(() => {
     const tab = window.__dinksterTest!.app.activeTab()!
@@ -145,8 +191,13 @@ test('partner labels follow the selected resolution without running a job or reu
       graphId: tab.store.doc.root, from: { node: 'n4', port: 'value' }, to: { node: 'n1', port: 'resolution' },
     } })
     if (!result.ok) throw Error(JSON.stringify(result.diagnostics))
+    const linked = tab.store.dispatch({ command: 'link.connect', params: {
+      graphId: tab.store.doc.root, from: { node: 'n4', port: 'seconds' }, to: { node: 'n2', port: 'duration' },
+    } })
+    if (!linked.ok) throw Error(JSON.stringify(linked.diagnostics))
   })
   await expect.poll(label).toBe('Price from input')
+  await expect.poll(() => label('n2')).toBe('Price from input')
   expect(reads).toHaveLength(count)
   expect(unexpected).toEqual([])
 })

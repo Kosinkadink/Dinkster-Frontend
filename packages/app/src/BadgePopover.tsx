@@ -11,7 +11,7 @@
  */
 
 import { ProductScrollbar, productGeometry } from '@dinkster/ui'
-import { For, Show } from 'solid-js'
+import { createSignal, For, Show } from 'solid-js'
 import type { NodeBadge } from '@dinkster/canvas'
 import Check from 'lucide-solid/icons/check'
 import { replacementGuidance, type DeprecationBadgeInfo, type SubgraphBadgeInfo } from './badge-info.js'
@@ -24,6 +24,7 @@ import { useAppMessage } from './locale.js'
 export interface BadgeAnchor {
   readonly x: number
   readonly y: number
+  readonly priceAnchor?: { above: number; right: number }
   readonly nodeId: string
   readonly badge: NodeBadge
 }
@@ -38,6 +39,21 @@ export function BadgePopover(props: {
   onClose: () => void
 }) {
   const message = useAppMessage()
+  const [position, setPosition] = createSignal({ x: props.anchor.x, y: props.anchor.y })
+  const place = (el: HTMLElement) => {
+    const { badge, priceAnchor, x, y } = props.anchor
+    const pane = el.offsetParent
+    if (badge.price && priceAnchor && pane) {
+      const toolbar = parseFloat(getComputedStyle(el).getPropertyValue('--canvas-toolbar-bottom')) || 0
+      const top = priceAnchor.above - el.offsetHeight
+      const beside = top < toolbar && priceAnchor.right + el.offsetWidth <= pane.clientWidth
+      setPosition({
+        x: beside ? priceAnchor.right : Math.max(0, Math.min(x, pane.clientWidth - el.offsetWidth)),
+        y: top >= toolbar ? top : Math.max(toolbar, Math.min(beside ? priceAnchor.above : y, pane.clientHeight - el.offsetHeight)),
+      })
+    }
+    el.focus()
+  }
   return (
     <div
       class="badge-popover"
@@ -52,8 +68,8 @@ export function BadgePopover(props: {
         event.stopPropagation()
         props.onClose()
       }}
-      ref={(el) => queueMicrotask(() => el.focus())}
-      use:productGeometry={{ left: `${props.anchor.x}px`, top: `${props.anchor.y}px` }}
+      ref={(el) => queueMicrotask(() => place(el))}
+      use:productGeometry={{ left: `${position().x}px`, top: `${position().y}px` }}
       onFocusOut={(e) => {
         // Stay open while focus moves within the popover (buttons).
         if (!e.currentTarget.contains(e.relatedTarget as Node | null)) props.onClose()
