@@ -3,8 +3,13 @@ name: Versioned frontend release
 on:
   workflow_dispatch:
     inputs:
-      editor_sha256:
-        description: Approved SHA256 of the frozen 0.1.2 editor wheel
+      project:
+        description: Publish the verified 0.1.3 compiler triplet or editor
+        required: true
+        type: choice
+        options: [dinkster-workflow, dinkster-frontend]
+      inventory_sha256:
+        description: Approved SHA256 of the frozen Desktop qualification inventory
         required: true
         type: string
   pull_request:
@@ -27,16 +32,17 @@ permissions:
   contents: read
 
 jobs:
-  publish-editor:
+  publish:
     if: >-
       github.event_name == 'workflow_dispatch' &&
       github.repository == 'Kosinkadink/Dinkster-Frontend' &&
-      github.ref == 'refs/heads/main' && github.run_attempt == '1' &&
-      inputs.editor_sha256 == 'a7c62f8ae2a413271b1a48e20598689107fe4d7e5eaa458d8aad24dab24379f9'
+      github.ref == 'refs/heads/main' && github.ref_protected && github.run_attempt == '1' &&
+      (inputs.project == 'dinkster-workflow' || inputs.project == 'dinkster-frontend') &&
+      inputs.inventory_sha256 == '124fe21813caaf5d5bec7bc425ced4bb0b8ae91a178c65125bdcdb3959f4b0cd'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    environment: pypi-dinkster-frontend
-    concurrency: pypi-dinkster-frontend
+    environment: ${{ inputs.project == 'dinkster-workflow' && 'pypi-dinkster-workflow' || 'pypi-dinkster-frontend' }}
+    concurrency: pypi-${{ inputs.project }}
     permissions:
       contents: read
       id-token: write
@@ -44,18 +50,27 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: Kosinkadink/Dinkster-Frontend
-          ref: 5bfdb01cdf804ed9cb56b0c8f14b2197f6d4f337
+          ref: 2311b48ecd679f37ec2becafccd39a5c4a0bdbe5
           persist-credentials: false
-      - name: Verify the retained editor from af001a87 without rebuilding its random build ID
+      - name: Verify the retained editor and native compilers without rebuilding
+        env:
+          PROJECT: ${{ inputs.project }}
         run: |
           set -euo pipefail
+          test "$(git ls-files | wc -l)" = 4
+          sha256sum -c - <<'SUMS'
+          4a29196b8faed6818720e3f519d7565129ad2fff4d8f76bf3b27886396c546d3  dinkster_frontend-0.1.3-py3-none-any.whl
+          5a50a22c7e070989cfa21431fb2a03beaee262fae02b7bdbde1afce5015f0384  dinkster_workflow-0.1.3-py3-none-macosx_13_0_arm64.whl
+          2644178137333a04554b0b4930c348848c3ff4528dabb2f1db3f4aac6ec81fdc  dinkster_workflow-0.1.3-py3-none-manylinux_2_28_x86_64.whl
+          bd2dbb6734ee924a7802cd0c98bd7ff7f4710ddfd89088474656133492fabb01  dinkster_workflow-0.1.3-py3-none-win_amd64.whl
+          SUMS
           mkdir dist
-          wheel=dinkster_frontend-0.1.2-py3-none-any.whl
-          test "$(git ls-files)" = "$wheel"
-          mv "$wheel" dist/
-          test "$(stat -c %s "dist/$wheel")" = 11890716
-          echo "a7c62f8ae2a413271b1a48e20598689107fe4d7e5eaa458d8aad24dab24379f9  dist/$wheel" | sha256sum -c -
-          test "$(curl -sS --proto '=https' -o /dev/null -w '%{http_code}' https://pypi.org/pypi/dinkster-frontend/0.1.2/json)" = 404
+          case "$PROJECT" in
+            dinkster-workflow) mv dinkster_workflow-0.1.3-*.whl dist/ ;;
+            dinkster-frontend) mv dinkster_frontend-0.1.3-py3-none-any.whl dist/ ;;
+            *) exit 1 ;;
+          esac
+          test "$(curl -sS --proto '=https' -o /dev/null -w '%{http_code}' "https://pypi.org/pypi/$PROJECT/0.1.3/json")" = 404
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086
 
   companion:
