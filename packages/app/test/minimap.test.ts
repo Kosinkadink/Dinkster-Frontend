@@ -94,7 +94,7 @@ function harness(opts?: {
     setViewport,
     onViewportChange: (listener: () => void) => { viewportListener = listener; return vi.fn() },
   } as unknown as CanvasRenderer
-  vi.stubGlobal('window', { devicePixelRatio: opts?.dpr ?? 1 })
+  vi.stubGlobal('window', Object.assign(new EventTarget(), { devicePixelRatio: opts?.dpr ?? 1 }))
   const handle = setupMinimap({
     canvas: canvas as unknown as HTMLCanvasElement,
     mainCanvas: { clientWidth: 800, clientHeight: 600 } as HTMLCanvasElement,
