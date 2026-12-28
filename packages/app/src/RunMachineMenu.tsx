@@ -1,4 +1,4 @@
-import { Show, createMemo, createSignal, onCleanup, onMount } from 'solid-js'
+import { Show, createEffect, createMemo, createSignal, onCleanup, onMount } from 'solid-js'
 import { occurrenceKey, parseOccurrenceKey, type Occurrence } from '@dinkster/core'
 import { ProductCascadingMenu, ProductIcon, ProductMenu, type ProductMenuItem } from '@dinkster/ui'
 import Monitor from 'lucide-solid/icons/monitor'
@@ -44,7 +44,8 @@ export function RunMachineMenu(props: { app: AppState; tab: Tab; canQueue: boole
   const changes = useSignal(app.machines.changed)
   const authorized = useSignal(app.machines.destinations)
   const signed = () => (changes(), app.machines.signedTarget(props.tab.id))
-  const job = () => (changes(), app.machines.signedJob(props.tab.id))
+  const [open, setOpen] = createSignal(false)
+  const job = createMemo(() => open() ? (changes(), app.machines.signedJob(props.tab.id)) : undefined)
   const [detail, setDetail] = createSignal<{ key: RunKey; lines: string[] }>()
   const compiled = useSignal(app.compilePreviews.comparisonCompilesChanged)
   const backend = createMemo(() => (backends(), app.backendForTab(props.tab)))
@@ -53,14 +54,16 @@ export function RunMachineMenu(props: { app: AppState; tab: Tab; canQueue: boole
   const [projects, setProjects] = createSignal(new Map<Backend, readonly RemoteProject[] | null>())
   let request = 0
   const refresh = () => { if (backend().registry.get()) void app.refreshBackendWorkers(backend()) }
-  const discover = () => {
-    refresh()
-    const current = ++request
-    // Reauthorize every time the menu opens. Never show an earlier lookup while waiting.
-    setDetail(undefined)
+  createEffect(() => {
     const key = job()
-    if (key) void app.machines.signedReceipt(props.tab.id, key).then(receipt => {
-      if (current !== request || key !== job()) return
+    setDetail(undefined)
+    if (!key) return
+    const id = props.tab.id
+    let active = true
+    let timer: number | undefined
+    const check = async () => {
+      const receipt = await app.machines.signedReceipt(id, key)
+      if (!active || key !== job()) return
       const state = receipt?.state
       const lines = [state === 'completed' || state === 'queued' || state === 'running'
         ? message('machines.receipt', { state: message(`execution.status.${state}`) })
@@ -73,7 +76,18 @@ export function RunMachineMenu(props: { app: AppState; tab: Tab; canQueue: boole
         }
       }
       setDetail({ key, lines })
+      if (state === 'queued' || state === 'running') timer = window.setTimeout(check, 1000)
+    }
+    void check()
+    onCleanup(() => {
+      active = false
+      clearTimeout(timer)
     })
+  })
+  const discover = () => {
+    setOpen(true)
+    refresh()
+    const current = ++request
     setProjects(new Map())
     for (const home of homes()) {
       if (home.supervisor.get()?.state !== 'ready') continue
@@ -199,7 +213,7 @@ export function RunMachineMenu(props: { app: AppState; tab: Tab; canQueue: boole
   </Show>}>
     <div class="run-machine">
       <ProductMenu label={label()} title={label()} triggerTestId="run-machine" menuTestId="run-machines"
-        heading={message('machines.default')} align="end" items={items()} onOpen={discover}
+        heading={message('machines.default')} align="end" items={items()} onOpen={discover} onClose={() => setOpen(false)}
         labelContent={<span class="run-machine-row">
           <MachineIcon worker={signed() !== undefined ? 'remote' : destinations()[0]!} mixed={destinations().length > 1}
             ready={signed() === undefined ? destinations().every(ready) : !!signed()} />

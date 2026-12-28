@@ -84,7 +84,7 @@ test('Run keeps the exact signed-in project, recovers a lost reply and never fal
   await expect(picker).toBeHidden()
 })
 
-test('shared Run sends only the saved choice and rechecks the latest result when reopened', async ({ page }) => {
+test('shared Run follows the saved job while open and discards stale results', async ({ page }) => {
   const local: string[] = []
   page.on('request', request => {
     if (request.method() === 'POST' && /\/api\/(jobs|project-runs|assets)$/.test(request.url())) local.push(request.url())
@@ -97,6 +97,7 @@ test('shared Run sends only the saved choice and rechecks the latest result when
   await page.addInitScript(() => {
     const calls: unknown[] = []
     let revoked = false
+    let lookups = 0
     Object.assign(window, { calls, dinksterDesktop: { remoteRuns: {
       listDestinations: async () => ({ items: revoked ? [] : [{
         handle: 'guest', id: 'film', uid: 'chosen', name: 'Film project', homeLabel: 'Studio', installationLabel: 'CPU',
@@ -106,9 +107,20 @@ test('shared Run sends only the saved choice and rechecks the latest result when
         Object.assign(window, { revoke() { revoked = true; listener() } })
         return () => {}
       },
-      async submit(key: object) { calls.push(key); return { ...key, state: 'queued' } },
+      async submit(key: object) {
+        calls.push({ submit: key })
+        await new Promise<void>(resolve => Object.assign(window, { admit: resolve }))
+        return { ...key, state: 'queued' }
+      },
       async lookup(key: object) {
         calls.push(key)
+        lookups++
+        if (lookups === 1) return { ...key, state: 'queued' }
+        if (lookups === 2 || lookups === 6) return { ...key, state: 'running' }
+        if (lookups === 4) {
+          await new Promise<void>(resolve => Object.assign(window, { finishOld: resolve }))
+          return { ...key, state: 'completed', outputs: { a: { out: 'Stale result' } } }
+        }
         return { ...key, state: 'completed', outputs: { a: { out: '<b>Guest result 417</b>', count: 0, ok: false } } }
       },
     } } })
@@ -128,21 +140,46 @@ test('shared Run sends only the saved choice and rechecks the latest result when
   await expect(run).toHaveAccessibleName('Run Guest render')
   await run.click()
   await expect.poll(calls).toHaveLength(1)
-  const [key] = await calls()
+  const [{ submit: key }] = await calls()
   expect(key).toEqual({ handle: 'guest', id: 'film', uid: 'chosen', clientId: expect.any(String), jobId: expect.any(String) })
+  await page.clock.install()
+  await page.clock.pauseAt(new Date(Date.now() + 500))
   await picker.click()
+  await expect(menu).toBeVisible()
+  expect(await calls()).toHaveLength(1)
+  await page.evaluate(() => Reflect.get(window, 'admit')())
+  await expect(menu).toContainText('Remote run: Queued')
+  await page.clock.fastForward(2000)
+  await expect(menu).toContainText('Remote run: Running')
+  await page.clock.fastForward(2000)
   await expect(menu).toContainText('a.out: <b>Guest result 417</b>')
   await expect(menu).toContainText('a.count: 0')
   await expect(menu).toContainText('a.ok: false')
+  await page.clock.fastForward(5000)
   await page.keyboard.press('Escape')
   await picker.click()
-  await expect.poll(calls).toEqual([key, key, key])
+  await expect(menu).toContainText('Checking the latest run')
+  await expect(menu).not.toContainText('Guest result')
+  await page.keyboard.press('Escape')
+  await picker.click()
+  await expect(menu).toContainText('Guest result 417')
+  await page.evaluate(() => Reflect.get(window, 'finishOld')())
+  await expect(menu).toContainText('Guest result 417')
+  await expect(menu).not.toContainText('Stale result')
+  await page.keyboard.press('Escape')
+  await picker.click()
+  await expect(menu).toContainText('Remote run: Running')
+  await page.keyboard.press('Escape')
+  await page.clock.fastForward(5000)
+  expect(await calls()).toHaveLength(7)
+  await picker.click()
+  await expect(menu).toContainText('Guest result 417')
   await page.evaluate(() => Reflect.get(window, 'revoke')())
   await expect(menu).not.toContainText('Guest result')
   await expect(picker).toContainText('unavailable')
   await page.keyboard.press('Escape')
   await run.click()
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.problems.get().map(p => p.code))).toContain('submit.destinationRequired')
-  expect(await calls()).toHaveLength(3)
+  expect(await calls()).toEqual([{ submit: key }, key, key, key, key, key, key, key])
   expect(local).toEqual([])
 })

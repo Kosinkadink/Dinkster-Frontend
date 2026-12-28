@@ -127,6 +127,7 @@ function Menu(props: {
   filter?: { label: string; placeholder?: string } | undefined
   onTrigger?: (() => void) | undefined
   onOpen?: (() => void) | undefined
+  onClose?: (() => void) | undefined
   children: JSX.Element
 }) {
   const strings = useProductStrings()
@@ -352,6 +353,7 @@ function Menu(props: {
       window.removeEventListener('resize', dismiss)
       document.removeEventListener('scroll', scroll, true)
       document.removeEventListener('pointerdown', outside)
+      props.onClose?.()
     })
   })
   const triggerAttributes = {
@@ -670,6 +672,7 @@ export function ProductMenu(props: {
   items: readonly MenuEntry[]
   heading?: string | undefined
   onOpen?: () => void
+  onClose?: () => void
   ref?: ((control: { open: () => void }) => void) | undefined
   identity?: MenuIdentity
   icon?: LucideIcon
@@ -703,6 +706,7 @@ export function ProductMenu(props: {
       triggerName={props.triggerName ?? props.label}
       menuName={props.label}
       onOpen={props.onOpen}
+      onClose={props.onClose}
       items={props.items}
       identity={props.identity}
       iconOnly={props.iconOnly}
