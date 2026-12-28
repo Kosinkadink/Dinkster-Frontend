@@ -150,16 +150,20 @@ function ComparePictures(props: CompareProps) {
       for (const image of Object.values(images)) image.close()
     }
     onCleanup(close)
-    // Resolve by the actual indexes of the settled pair, including variable-rate endpoints.
+    // Resolve the settled pair's decoded identity, including variable-rate endpoints.
     const reads = IMAGE_COMPARE_SIDES.map(async (side) => {
       const video = shown(side)?.video, preview = selected?.images[side]
       if (!video?.inspection || !preview) return
       const { width, height } = video.media
       if (width === preview.width && height === preview.height) return
-      const frame = players[side].transport.frame()
+      const player = players[side].transport
+      const index = player.confirmedFrame(), time = player.position()
+      // Fast timestamp seeks can return pixels without a decoded ordinal.
+      const frame = index ?? `${time}s` as const
       const result = await video.inspection.request('frame', { frame, signal }, true)
       if (signal.aborted) return
-      if (!result.available || result.frameIndex !== frame || result.mime !== 'image/png') throw new Error('Frame unavailable')
+      if (!result.available || (index === undefined ? result.frameTime !== time : result.frameIndex !== index)
+        || result.mime !== 'image/png') throw new Error('Frame unavailable')
       const image = await createImageBitmap(new Blob([result.bytes], { type: result.mime }))
       if (signal.aborted || image.width !== width || image.height !== height) {
         image.close()
@@ -396,6 +400,7 @@ function ComparePictures(props: CompareProps) {
             <CompareNumber
               initial={100}
               label={message('inNodeCompare.zoom')}
+              unit="%"
               value={zoom()}
               min={100}
               max={1600}

@@ -1756,7 +1756,7 @@
   "inNodeEditor.pictureHeight": "图片高度",
   "inNodeCompare.divider": "分割线 (%)",
   "inNodeCompare.view": "视图",
-  "inNodeCompare.zoom": "缩放 (%)",
+  "inNodeCompare.zoom": "缩放",
   "inNodeCompare.wipe": "滑动对比",
   "inNodeCompare.pair": "并排",
   "inNodeCompare.blink": "交替显示",
