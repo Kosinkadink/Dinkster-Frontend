@@ -93,7 +93,7 @@ import { hitTestBadge, SUBGRAPH_BADGE, type BadgeHit, type BadgeRect, type NodeB
 import { controllerChipContains } from './controller-chip.js'
 import { subgraphMarkRect } from './registry-painter.js'
 import { hitTestToolbox, insideToolbox, type ToolboxButtonRect } from './toolbox.js'
-import { hitTest, hitTestRerouteRevealZone, hoveredNodeAt, pinPosition, previewEdgeShown, PIN_HIT_RADIUS, type Hit, type HitOptions, type ResizeHandle } from './hit.js'
+import { frameWireTarget, hitTest, hitTestRerouteRevealZone, hoveredNodeAt, pinPosition, previewEdgeShown, PIN_HIT_RADIUS, type Hit, type HitOptions, type ResizeHandle } from './hit.js'
 import { canvasPaintTokens, IN_NODE_EDITORS, type DesignTokens } from './tokens.js'
 import { BOUNDARY_ADD_SLOT, clampTextBoxLines, memberRemovalAt, memberSpans, multilineWidgetHeight, projectPictureHeight, projectTextBoxLines, sectionSubgraphMarkRect, type LayoutRow, type MemberGrip, type PinLayout } from './layout.js'
 import { PointerTrace, type PointerTraceEntry, type PointerTraceReason } from './pointer-trace.js'
@@ -413,16 +413,22 @@ function routeCommandForScene(
       } }
     }
   }
-  if (command === 'link.connect' && document !== undefined && object(params.from) && object(params.to) &&
-      params.to.port === BOUNDARY_ADD_SLOT) {
+  if (command === 'link.connect' && object(params.from) && object(params.to) &&
+      (params.to.port === BOUNDARY_ADD_SLOT || params.from.port === BOUNDARY_ADD_SLOT)) {
+    // Keep scoped ids until the document is available to allocate the new socket.
+    if (document === undefined) return invocation
     const { from, to } = params
-    const frame = scene.nodes.find((node) => node.id === to.node)
+    const input = to.port === BOUNDARY_ADD_SLOT
+    const side = input ? 'inputs' : 'outputs'
+    const fixed = input ? from : to
+    const frame = scene.nodes.find((node) => node.id === (input ? to : from).node)
     const graph = frame?.frame === undefined ? undefined : document.graphs[frame.frame.graphId]
-    const type = sceneEndpointType(scene, from)
+    const port = String(fixed.port ?? fixed.tap ?? 'value')
+    const pin = scene.nodes.find((node) => node.id === fixed.node)?.layout.pins.find((pin) =>
+      pin.direction === (input ? 'out' : 'in') && (fixed.tap === undefined ? pin.portId === port : pin.address.port === port && pin.widgetTap))
+    const outerType = input ? sceneEndpointType(scene, from) : pin?.type
+    const type = frame?.regionKind !== undefined && outerType?.kind === 'list' ? outerType.element : outerType
     if (frame?.frame !== undefined && graph !== undefined && type !== undefined) {
-      const port = String(from.port ?? from.tap ?? 'value')
-      const pin = scene.nodes.find((node) => node.id === from.node)?.layout.pins.find((pin) =>
-        pin.direction === 'out' && (from.tap === undefined ? pin.portId === port : pin.address.port === port && pin.widgetTap))
       const items = [...boundaryItems(graph.boundary, 'inputs'), ...boundaryItems(graph.boundary, 'outputs')]
       const taken = [...items, ...boundaryButtons(graph.boundary)]
       let id = port
@@ -432,12 +438,16 @@ function routeCommandForScene(
       for (let suffix = 2; items.some((item) => (item.displayName ?? item.id) === displayName); suffix++) displayName = `${label} ${suffix}`
       const item: BoundaryItem = { id, displayName, binds: { kind: 'unbound', type } }
       const next = { ...document, graphs: { ...document.graphs, [graph.id]: { ...graph,
-        boundary: withBoundaryItems(graph.boundary, 'inputs', [...boundaryItems(graph.boundary, 'inputs'), item]),
+        boundary: withBoundaryItems(graph.boundary, side, [...boundaryItems(graph.boundary, side), item]),
       } } }
-      const connect = commandForScene(scene, { command, params: { ...params, to: { ...params.to, port: id } } }, next, addedSources, growFrames)
+      const connect = commandForScene(scene, { command, params: { ...params,
+        ...input ? { to: { ...to, port: id } } : { from: { ...from, port: id } },
+      } }, next, addedSources, growFrames)
       return { command: 'batch', params: { invocations: [
-        { command: 'boundary.addItem', params: { graphId: graph.id, side: 'inputs', kind: 'unbound',
+        { command: 'boundary.addItem', params: { graphId: graph.id, side, kind: 'unbound',
           itemId: id, displayName, type: type as unknown as Json } },
+        ...!input && frame.regionKind !== undefined && outerType?.kind !== 'list' ? [{ command: 'region.setOutputRole',
+          params: { ...sceneNodeTarget(scene, frame), outputId: id, role: 'last' } }] : [],
         ...connect.command === 'batch' && object(connect.params) && Array.isArray(connect.params.invocations)
           ? connect.params.invocations : [connect as unknown as Json],
         ...growFrames(scene, next, new Set(scene.nodes.filter((node) =>
@@ -1919,7 +1929,6 @@ type Gesture =
       readonly minH: number
       /** Difference between visible height and the document size request. */
       readonly heightOffset: number
-      readonly previewHeight?: number
       moved: boolean
     }
   | {
@@ -2420,11 +2429,9 @@ export class InteractionController {
         g.kind === 'pan' ||
         (idResolved &&
           scene.graphId === this.gestureGraphId &&
-          (g.kind !== 'resize' || scene.nodes.some((node) =>
-            node.id === g.nodeId && node.x === g.start.x && node.y === g.start.y &&
-            node.layout.width === g.start.width && node.layout.height === g.start.height &&
-            node.layout.minWidth === g.minW && node.layout.minHeight === g.minH,
-          )))
+          // Remeasured controls can change natural size as the resize preview
+          // unwraps them. The gesture still owns its captured edges until release.
+          (g.kind !== 'resize' || scene.nodes.some((node) => node.id === g.nodeId)))
       if (!survives) {
         // Cancellation publishes the pruned overlay.
         this.cancelGesture('scene-replaced')
@@ -3322,7 +3329,6 @@ export class InteractionController {
           minW: west ? hit.node.frame?.minWidthFromWest ?? l.minWidth : l.minWidth,
           minH: north ? hit.node.frame?.minHeightFromNorth ?? l.minHeight : l.minHeight,
           heightOffset: l.resizeHeightOffset ?? 0,
-          ...(l.preview === undefined ? {} : { previewHeight: l.preview.height - (l.resizeHeightOffset ?? 0) }),
           moved: false,
         }
         return
@@ -5179,6 +5185,7 @@ export class InteractionController {
         const closedBox = explicitPin ? undefined : this.closedBoxDropCandidate(wire, scene, hit)
         const nodeCandidate = explicitPin ?? closedBox ?? (bodyNode ? this.bodyDropCandidate(wire, scene, bodyNode, fieldRow) : undefined)
         const candidate = nodeCandidate ?? boundaryCandidate
+        const wall = candidate === undefined ? frameWireTarget(scene, hit, w, wire) : undefined
         const dropRow = nodeCandidate && !explicitPin && landsOnRow(nodeCandidate, fieldRow) ? fieldRow : undefined
         this.canvas.style.cursor = fieldRow !== undefined && candidate === undefined ? 'not-allowed' : ''
         if (!bodyNode) {
@@ -5202,6 +5209,7 @@ export class InteractionController {
           // other body drop outlines the node whose ranked slot it takes.
           ...(bodyNode && dropRow ? { dropRow: { nodeId: bodyNode.id, valueKey: dropRow.valueKey } } : {}),
           ...(bodyNode && nodeCandidate && !dropRow ? { bodyDropNode: bodyNode.id } : {}),
+          ...(wall && { bodyDropNode: wall.frame.id }),
           ...(boundaryBody && boundaryCandidate ? { bodyDropNode: boundarySceneId(boundaryBody.side) } : {}),
           // The closed row names the field the wire would reach.
           ...(closedBox && hit.kind === 'section'
@@ -5809,7 +5817,8 @@ export class InteractionController {
         // Same-graph rebuilds mid-drag keep the gesture alive, so the node
         // may have been deleted underneath it: commit only if it survived
         // (matching how move commits skip vanished ids).
-        if (g.moved && scene.nodes.some((n) => n.id === g.nodeId)) {
+        const node = scene.nodes.find((n) => n.id === g.nodeId)
+        if (g.moved && node) {
           // Round to whole world units: manual sizes are user-visible document
           // state and sub-pixel float noise has no meaning there.
           const bounds = resizedNodeBounds(
@@ -5826,10 +5835,14 @@ export class InteractionController {
           // into the node position.
           const x = g.handle.includes('w') ? g.anchorX - width : g.anchorX
           const y = g.handle.includes('n') ? g.anchorY - visibleHeight : g.anchorY
+          // The preview absorbs any change in the body's measured height,
+          // keeping the captured outer bounds when controls unwrap mid-drag.
+          const previewHeight = node.layout.preview === undefined ? undefined
+            : node.layout.preview.height - (node.layout.resizeHeightOffset ?? 0) + visibleHeight - node.layout.height
           this.host.dispatch({
             command: 'view.setNodeSize',
             params: { graphId: scene.graphId, nodeId: g.nodeId, size: { width, height }, position: { x, y },
-              ...(g.previewHeight === undefined ? {} : { previewHeight: Math.max(1, Math.round(g.previewHeight + visibleHeight - g.start.height)) }) },
+              ...(previewHeight === undefined ? {} : { previewHeight: Math.max(1, Math.round(previewHeight)) }) },
           })
         }
         this.idlePointer = { clientX, clientY }
@@ -6754,25 +6767,17 @@ export class InteractionController {
       g.intoPort ??
       (g.intoReroute !== undefined ? { reroute: g.intoReroute } : undefined)
     if (!dropEnd) {
-      const enteringFrame = g.seeking === 'in' && fixedFrom !== undefined && g.moved
-        ? scene.nodes.filter((node) => node.frame !== undefined &&
-          Math.abs(w.x - node.x) <= PIN_HIT_RADIUS &&
-          w.y > node.y + node.layout.headerHeight && w.y < node.y + node.layout.height &&
-          (hit.kind === 'empty' || (hit.kind === 'body' || hit.kind === 'resize') && hit.node.id === node.id))
-          .sort((a, b) => b.frame!.depth - a.frame!.depth)[0]
-        : undefined
-      if (enteringFrame !== undefined && linkDropDestination(scene, w, fixedFrom).frameId === enteringFrame.id) {
+      const wall = frameWireTarget(scene, hit, w, g)
+      if (wall && !wall.inside) {
+        const slot = { node: wall.frame.id, port: BOUNDARY_ADD_SLOT }
         dispatch(composeBatch(scene.graphId, [g.fixedMaterialize], [{ command: 'link.connect', params: {
-          graphId: scene.graphId, from: fixedFrom!, to: { node: enteringFrame.id, port: BOUNDARY_ADD_SLOT },
+          graphId: scene.graphId, from: fixedFrom ?? slot, to: fixedInto ?? slot,
         } }]))
         return
       }
       const junction = g.fromReroute === undefined ? undefined : scene.reroutes.find((dot) => dot.id === g.fromReroute)
-      const junctionFrame = scene.nodes.find((node) => node.id === junction?.source?.frameId)
-      if (g.moved && junction?.source !== undefined && junctionFrame?.frame !== undefined &&
-          Math.abs(w.x - junctionFrame.x - junctionFrame.layout.width) <= PIN_HIT_RADIUS &&
-          w.y > junctionFrame.y + junctionFrame.layout.headerHeight && w.y < junctionFrame.y + junctionFrame.layout.height &&
-          (hit.kind === 'empty' || (hit.kind === 'body' || hit.kind === 'resize') && hit.node.id === junctionFrame.id) &&
+      const frame = wall?.frame
+      if (junction?.source !== undefined && frame !== undefined &&
           (this.rerouteOutputEndpoint(scene, junction.id) !== undefined || this.rerouteBoundarySource(scene, junction.id) !== undefined)) {
         const endpoint = this.rerouteOutputEndpoint(scene, junction.id)
         const source = endpoint && scene.nodes.find((node) => node.id === endpoint.node)?.source
@@ -6786,7 +6791,7 @@ export class InteractionController {
         }
         const entering = this.rerouteBoundarySource(scene, junction.id)!
         const sourceItem = entering.from.kind === 'port' ? entering.from.port : 'value'
-        const pin = junctionFrame.layout.pins.find((pin) => pin.portId === sourceItem)
+        const pin = frame.layout.pins.find((pin) => pin.portId === sourceItem)
         this.host.dispatch({ command: 'boundary.addItem', params: {
           graphId: junction.source.graphId, side: 'outputs', kind: 'unbound', displayName: pin?.label ?? sourceItem,
           type: g.anchorType as unknown as Json, viaReroute: junction.source.id,
@@ -6795,13 +6800,8 @@ export class InteractionController {
       }
       const fixed = g.seeking === 'in' ? g.fromPort ?? g.fromTap : g.intoPort
       const source = fixed && scene.nodes.find((node) => node.id === fixed.node)?.source
-      const frame = source && scene.nodes.find((node) => node.id === source.frameId)
       const side = g.seeking === 'in' ? 'outputs' : 'inputs'
-      const wallX = frame && (side === 'inputs' ? frame.x : frame.x + frame.layout.width)
-      if (g.moved && fixed !== undefined && source !== undefined && frame?.frame !== undefined &&
-          wallX !== undefined && Math.abs(w.x - wallX) <= PIN_HIT_RADIUS &&
-          w.y > frame.y + frame.layout.headerHeight && w.y < frame.y + frame.layout.height &&
-          (hit.kind === 'empty' || (hit.kind === 'body' || hit.kind === 'resize') && hit.node.id === frame.id)) {
+      if (fixed !== undefined && source !== undefined && frame?.frame !== undefined) {
         if (side === 'inputs' && this.restoreBoundaryInput(scene, undefined, fixed, frame, pin)) return
         dispatch(composeBatch(scene.graphId, [g.fixedMaterialize], [{
           command: 'boundary.addItem',

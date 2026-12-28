@@ -32,6 +32,41 @@ import {
 /** World-space pin grab radius (generous: pins are small targets). */
 export const PIN_HIT_RADIUS: number = canvasPaintTokens.hit.pinRadius
 
+/** Only blank surfaces take a new socket. Pins, loop controls and fields own their hits. */
+export function frameWireTarget(scene: Scene, hit: Hit, point: { x: number; y: number },
+  wire: { moved: boolean; fromPort?: { node: string }; fromTap?: { node: string }; intoPort?: { node: string }; fromReroute?: string },
+) {
+  if (!wire.moved || !(hit.kind === 'body' || hit.kind === 'resize' || hit.kind === 'empty' ||
+    hit.kind === 'header' && !hit.minimize)) return
+  const fixed = wire.fromPort ?? wire.fromTap ?? wire.intoPort
+  if (fixed === undefined && wire.fromReroute === undefined || !scenePaintOrder(scene).hasFrames) return
+  const candidates = hit.kind === 'empty' ? scenePaintOrder(scene).nodes : [hit.node]
+  for (let i = candidates.length - 1; i >= 0; i--) {
+    const frame = candidates[i]!
+    if (frame.frame === undefined || fixed?.node === frame.id) continue
+    const x = point.x - frame.x, y = point.y - frame.y
+    const { width, height, headerHeight } = frame.layout
+    if (y < 0 || y > height || x < -PIN_HIT_RADIUS || x > width + PIN_HIT_RADIUS) continue
+    const owner = fixed === undefined ? scene.reroutes.find(dot => dot.id === wire.fromReroute)?.source?.frameId
+      : scene.nodes.find(node => node.id === fixed.node)?.source?.frameId
+    const inside = owner === frame.id
+    if (frame.regionKind !== undefined && x >= 0 && x <= width) {
+      const { wallWidth, footHeight } = canvasPaintTokens.region
+      if (x > wallWidth && x < width - wallWidth && y > headerHeight + frame.frame.stripHeight && y < height - footHeight) continue
+    } else {
+      // Plain frames and the outer grab margin retain their directional edges.
+      if (y <= headerHeight || y >= height || (!inside && wire.intoPort !== undefined)) continue
+      const edge = inside && wire.intoPort === undefined ? width : 0
+      if (Math.abs(x - edge) > PIN_HIT_RADIUS) continue
+    }
+    // A descendant cannot be treated as a source outside its own ancestor.
+    let parent = owner
+    while (parent !== undefined && parent !== frame.id) parent = scene.nodes.find(node => node.id === parent)?.source?.frameId
+    if (!inside && parent === frame.id) return
+    return { frame, inside }
+  }
+}
+
 /** Screen-space extent of each corner resize target. */
 export const RESIZE_HIT_SIZE = canvasPaintTokens.hit.resizeSize
 

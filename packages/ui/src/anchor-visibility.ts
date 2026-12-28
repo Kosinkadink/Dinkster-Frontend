@@ -12,14 +12,16 @@ export function visibleAnchor(element: HTMLElement) {
     const clipsY = /^(auto|scroll|hidden|clip)$/.test(style.overflowY)
     if (clipsX || clipsY) {
       const bounds = parent.getBoundingClientRect()
-      const zoom = parent.currentCSSZoom || 1
+      // Client sizes are untransformed; clipping must use viewport pixels too.
+      const scaleX = bounds.width / (parent.offsetWidth || 1)
+      const scaleY = bounds.height / (parent.offsetHeight || 1)
       if (clipsX) {
-        left = Math.max(left, bounds.left + parent.clientLeft * zoom)
-        right = Math.min(right, bounds.left + parent.clientLeft * zoom + parent.clientWidth * zoom)
+        left = Math.max(left, bounds.left + parent.clientLeft * scaleX)
+        right = Math.min(right, bounds.left + (parent.clientLeft + parent.clientWidth) * scaleX)
       }
       if (clipsY) {
-        top = Math.max(top, bounds.top + parent.clientTop * zoom)
-        bottom = Math.min(bottom, bounds.top + parent.clientTop * zoom + parent.clientHeight * zoom)
+        top = Math.max(top, bounds.top + parent.clientTop * scaleY)
+        bottom = Math.min(bottom, bounds.top + (parent.clientTop + parent.clientHeight) * scaleY)
       }
     }
     // Top-layer surfaces escape their DOM ancestors' clipping.

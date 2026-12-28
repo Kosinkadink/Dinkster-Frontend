@@ -1,5 +1,5 @@
 import { render } from 'solid-js/web'
-import { createSignal } from 'solid-js'
+import { createEffect, createRoot, createSignal, onCleanup } from 'solid-js'
 import { syntheticWorkflow, t } from '@dinkster/core'
 import { fetchMediaBlob } from '@dinkster/client'
 import { setCanvasMediaBlobLoader } from '@dinkster/ui'
@@ -170,19 +170,34 @@ async function startProjectEditor(
   initializeProjectScope(projectId, person)
   const editor = await startEditor(host, desktopLocale, desktopWindow, shell, projectName, await createAppState(), { restoreProject: true, ...(onFrame ? { onFrame } : {}) })
   const desktop = desktopBridge()
-  if (desktop?.reportUpdateHealth) {
-    void desktop.info().then(async info => {
-      const update = (info as DesktopInfo)?.update
-      if (update?.state !== 'health-required' || !update.healthAttempt) return
-      const project = await engineProjectRead(sharedShellSession().connection, projectId)()
-      await editor.app.enableWorkspaceAuthority()
-      await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
-      if (project.id === projectId && editors.has(editor.app) && !editor.app.disposed && host.isConnected) {
-        await desktop.reportUpdateHealth?.({ protocol: 1, attempt: update.healthAttempt, projectId })
-      }
-    }).catch(() => { /* An unconfirmed update stays pending until a successful open. */ })
-  }
-  return editor.dispose
+  if (!desktop?.reportUpdateHealth) return editor.dispose
+  // Updates keeps this editor mounted. A report interrupted by navigation needs
+  // a fresh authority check when the project becomes current again.
+  return createRoot(stop => {
+    createEffect(() => {
+      const view = shell?.view()
+      if (view && (view.kind !== 'editor' || view.projectId !== projectId || shell?.opening())) return
+      let active = true
+      onCleanup(() => { active = false })
+      void desktop.info().then(async info => {
+        if (!active) return
+        const update = (info as DesktopInfo)?.update
+        if (update?.state !== 'health-required' || !update.healthAttempt) return stop()
+        const project = await engineProjectRead(sharedShellSession().connection, projectId)()
+        if (!active || project.id !== projectId) return
+        await editor.app.enableWorkspaceAuthority()
+        await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
+        if (active && editors.has(editor.app) && !editor.app.disposed && host.isConnected) {
+          await desktop.reportUpdateHealth?.({ protocol: 1, attempt: update.healthAttempt, projectId })
+          stop()
+        }
+      }).catch(() => { /* Only a new project activation may retry a refused report. */ })
+    })
+    return () => {
+      stop()
+      editor.dispose()
+    }
+  })
 }
 
 /** Build one project's editor into ``host``; the returned disposer ends it. */

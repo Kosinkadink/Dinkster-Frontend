@@ -278,11 +278,16 @@ export function createVideoTransport(options: {
   const [sampling, setSampling] = createSignal<VideoPlayableSource>()
   const [moving, setMoving] = createSignal<number>()
   const [firstTime, setFirstTime] = createSignal<number>()
+  const [lastTime, setLastTime] = createSignal<number>()
   // A native seek can land a microsecond either side of the decoded timestamp.
   const firstPicture = (time: number) => Math.abs(time - (firstTime() ?? Infinity)) <= 1e-6
   const display = () => {
     const range = options.range?.()
-    if (range?.unit === 'seconds' && !playing() && !options.previewRange?.() && firstPicture(position())) return range.start
+    if (range && !playing() && !options.previewRange?.()) {
+      if (firstPicture(position())) return range.start
+      // The right cut is exclusive; anchor its last included picture without seeking beyond it.
+      if (Math.abs(position() - (lastTime() ?? Infinity)) <= 1e-6) return range.end
+    }
     return moving()
   }
   let controls: { volume(value: number): void; muted(value: boolean): void; loop(value: boolean): void } | undefined
@@ -293,6 +298,7 @@ export function createVideoTransport(options: {
   createEffect(on([source, playback], ([source, playback]) => {
     setPicture(undefined); setReady(false); setPending(false); setError(undefined); setPlaying(false); setConfirmedFrame(undefined)
     setFirstTime(undefined)
+    setLastTime(undefined)
     setRangeFrameCount(undefined)
     if (source === undefined) return
     const carried = playback?.continueSample?.(source.inspection)
@@ -383,7 +389,7 @@ export function createVideoTransport(options: {
       return Math.max(start, Math.min(Math.max(start, end - 1), Math.floor(value)))
     }
     // A rounded-down boundary can decode the previous frame; seek inside its span.
-    const time = (at: number) => local ? at / source.fps : inspected?.index === at ? inspected.time
+    const time = (at: number) => local ? at / source.fps + (local.firstPicture ?? 0) : inspected?.index === at ? inspected.time
       : timedRange && at === bounds().start ? timedRange.start
       : timedRange && at === bounds().end - 1 ? timedRange.last
       : ((mapped() ? source.frames?.[at] ?? at : at) + 0.5) / rate()
@@ -397,6 +403,8 @@ export function createVideoTransport(options: {
     const paint = () => {
       if (closed || (inspected === undefined && (loading || element.seeking || element.readyState < 2 || inspectionRequest !== undefined
         || source.inspection?.canSelectFrame && timedRange === undefined))) return
+      // A seek to the audio cut can still expose the preceding, excluded picture.
+      if (local?.firstPicture !== undefined && clock() < local.firstPicture - 1e-6) return
       if (playing() && options.range?.()) setMoving(project(clock()))
       shownKey = pictureKey(); shownPosition = inspected?.time ?? position(); shownFrame = inspected?.index ?? frame()
       setPicture(inspected === undefined
@@ -623,6 +631,7 @@ export function createVideoTransport(options: {
       timedRange = undefined
       presented = undefined
       setFirstTime(undefined)
+      setLastTime(undefined)
       setRangeFrameCount(undefined)
       if (local && count !== undefined) {
         const firstIndex = seconds ? Math.ceil(start * source.fps - 1e-6) : start
@@ -631,6 +640,7 @@ export function createVideoTransport(options: {
           timedRange = { start: firstIndex / source.fps, last: lastIndex / source.fps,
             end: seconds ? end : end / source.fps, firstIndex, lastIndex }
           setFirstTime(timedRange.start)
+          setLastTime(timedRange.last)
           setRangeFrameCount(lastIndex - firstIndex + 1)
           setPending(false)
           if (keep) { setAtFirst(at <= firstIndex); setAtLast(at >= lastIndex) }
@@ -687,6 +697,7 @@ export function createVideoTransport(options: {
         if (closed || signal.aborted) return
         if (lower.time >= upper || lower.time > last.time) throw new Error('Video range contains no frames')
         timedRange = { start: lower.time, last: last.time, end: upper, firstIndex: lower.index, lastIndex: last.index }
+        setLastTime(last.time)
         setRangeFrameCount(last.index !== undefined && lower.index !== undefined ? last.index - lower.index + 1 : undefined)
         if (inspected) {
           setAtFirst(inspected.time <= lower.time); setAtLast(inspected.time >= last.time)
@@ -712,7 +723,7 @@ export function createVideoTransport(options: {
       }
       if (!mapped()) {
         // Media timestamps round to microseconds; a frame boundary must not seek back to itself.
-        const at = Math.floor((timestamp + 1e-6) * rate()), { start, end } = bounds()
+        const at = Math.floor((timestamp - (local?.firstPicture ?? 0) + 1e-6) * rate()), { start, end } = bounds()
         if ((timedRange ? timestamp >= timedRange.end - 1e-6 : at >= end) || element.ended) {
           if (preferences.loop && wanted && end > start) {
             // Loop to the boundary, not the midpoint used to inspect a single frame.
@@ -754,7 +765,7 @@ export function createVideoTransport(options: {
       // An excluded picture can arrive early or survive a seek. Never paint it or let it restart a loop.
       const timestamp = metadata.mediaTime - offset()
       const outside = !options.previewRange?.() && (local || cropOffset !== undefined || wanted && preferences.loop) &&
-        (timestamp < (timedRange?.start ?? bounds().start / rate()) - 1e-6 || timestamp >= loopEnd() - 1e-6)
+        (timestamp < (local?.firstPicture ?? timedRange?.start ?? bounds().start / rate()) - 1e-6 || timestamp >= loopEnd() - 1e-6)
       sync(outside ? clock() : timestamp)
       if (!outside && !element.seeking) {
         if (playing() && options.range?.()) presented = timestamp
@@ -892,7 +903,11 @@ export function createVideoTransport(options: {
         }
       }
       if (local && resolved) setSampling({ src: resolved.src, sourceBox })
-      loading = false; seek(frame())
+      if (local?.firstPicture !== undefined) {
+        const count = bounds().end
+        timedRange = { start: 0, end: local.duration, last: time(count - 1), firstIndex: 0, lastIndex: count - 1 }
+      }
+      loading = false; seek(frame(), timedRange && !frame() ? timedRange.start : undefined)
       if (!inspectionRequest) setPending(false)
       applyRange()
       setReady(!mapped())

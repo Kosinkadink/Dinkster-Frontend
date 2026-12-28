@@ -938,9 +938,10 @@ it('edits and moves shared inner nodes through their frame without moving the bo
   expect(store.doc.graphs.body!.nodes.inner!.values.amount).toBe(7)
 })
 
-it('wires a value dropped anywhere on a Repeat frame times field to that field', () => {
+it('distinguishes Repeat band drops in either direction from the times field', () => {
   const schema: NodeSchema = { type: 'Amount', displayName: 'Amount', category: 'test', source: 'v3', isOutputNode: false,
-    body: [{ kind: 'output', id: 'out', type: { kind: 'concrete', name: 'INT' } }] }
+    body: [{ kind: 'input', id: 'value', type: { kind: 'concrete', name: 'INT' }, optional: false },
+      { kind: 'output', id: 'out', type: { kind: 'concrete', name: 'INT' } }] }
   const document = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'repeat-times-drop', root: 'root', graphs: {
     root: { id: 'root', name: 'Root', nextOrdinal: 1, nets: {}, reroutes: {}, links: {}, nodes: {
       source: { id: 'source', type: 'Amount', values: {} },
@@ -950,7 +951,7 @@ it('wires a value dropped anywhere on a Repeat frame times field to that field',
       inner: { id: 'inner', type: 'Amount', values: {} },
     }, boundary: { body: [{ kind: 'output', id: 'result', binds: { kind: 'port', node: 'inner', port: 'out' } }] } },
   }, view: { graphs: {
-    root: { nodes: { source: { position: { x: 0, y: 0 } }, frame: { position: { x: 300, y: 180 }, frame: { open: true } } } },
+    root: { nodes: { source: { position: { x: 0, y: 0 } }, frame: { position: { x: 300, y: 180 }, frame: { open: true, height: 320 } } } },
     body: { nodes: { inner: { position: { x: 40, y: 30 } } } },
   } } }).document!
   const store = new DocumentStore(document, coreCommandRegistry())
@@ -960,6 +961,29 @@ it('wires a value dropped anywhere on a Repeat frame times field to that field',
   const source = scene.nodes.find((node) => node.id === 'source')!
   const output = source.layout.pins.find((pin) => pin.direction === 'out')!
   const frame = scene.nodes.find((node) => node.id === 'frame')!
+  const inner = scene.nodes.find(node => node.source?.nodeId === 'inner')!
+  for (const node of [inner, source]) {
+    const input = node.layout.pins.find(pin => pin.direction === 'in')!
+    const x = frame.x + canvasPaintTokens.region.wallWidth - 3, y = frame.y + frame.layout.height / 2
+    harness.fire('pointerdown', node.x, node.y + input.y)
+    harness.fire('pointermove', x, y)
+    expect(harness.renderer.getOverlay().bodyDropNode).toBe(frame.id)
+    harness.fire('pointerup', x, y)
+    if (node === inner) {
+      expect(boundaryItems(store.doc.graphs.body!.boundary, 'inputs')).toMatchObject([
+        { binds: { kind: 'port', node: 'inner', port: 'value' } },
+      ])
+    } else {
+      expect(Object.values(store.doc.graphs.root!.links)).toMatchObject([
+        { from: { node: 'frame', port: 'value' }, to: { node: 'source', port: 'value' } },
+      ])
+      expect(store.doc.graphs.root!.nodes.frame!.region?.outputRoles?.value?.kind).toBe('last')
+    }
+    expect(store.undo()).toBe(true)
+    expect(store.doc.graphs.body!.boundary).toEqual(document.graphs.body!.boundary)
+    expect(store.doc.graphs.root!.nodes.frame!.region).toEqual(document.graphs.root!.nodes.frame!.region)
+    expect(store.doc.graphs.root!.links).toEqual({})
+  }
   const times = frame.layout.rows.find((row): row is Extract<LayoutRow, { kind: 'widget' }> => row.kind === 'widget' && row.inputId === '$times')!
   const x = frame.x + times.inset + times.width! / 2, y = frame.y + times.y + times.height / 2
   harness.fire('pointerdown', source.x + source.layout.width, source.y + output.y)
@@ -5737,16 +5761,26 @@ describe('gesture ownership and cancellation', () => {
     expect(harness.dispatched).toEqual([])
   })
 
-  it('a node resize survives a same-graph scene replacement but not its node vanishing', () => {
-    const harness = interactionHarness(interactionScene())
+  it.each([false, true])('a node resize preserves its outer bounds through remeasurement (preview: %s)', (preview) => {
+    const initial = interactionScene()
+    const harness = interactionHarness({ ...initial, nodes: initial.nodes.map((node) => node.id === 'n1' && preview
+      ? { ...node, layout: { ...node.layout, preview: { x: 0, y: 20, width: 100, height: 20 } } } : node) })
     harness.fire('pointerdown', 110, 54) // n1 SE corner handle
     harness.fire('pointermove', 120, 64)
-    harness.replaceScene({ ...interactionScene() })
+    const remeasured = interactionScene()
+    // An editor readout unwraps while the pointer is held, changing natural height.
+    harness.replaceScene({ ...remeasured, nodes: remeasured.nodes.map((node) => node.id === 'n1'
+      ? { ...node, layout: { ...node.layout, height: 40, minHeight: 40,
+        ...(preview ? { preview: { x: 0, y: 16, width: 100, height: 20 } } : {}) } } : node) })
+    expect(harness.overlays.at(-1)).toHaveProperty('resizePreview', {
+      nodeId: 'n1', x: 10, y: 10, width: 110, height: 54,
+    })
     harness.fire('pointerup', 140, 84)
     expect(harness.dispatched).toEqual([
       expect.objectContaining({
         command: 'view.setNodeSize',
-        params: expect.objectContaining({ graphId: 'g0', nodeId: 'n1' }),
+        params: { graphId: 'g0', nodeId: 'n1', size: { width: 130, height: 74 }, position: { x: 10, y: 10 },
+          ...(preview ? { previewHeight: 54 } : {}) },
       }),
     ])
 

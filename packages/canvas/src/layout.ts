@@ -2989,7 +2989,7 @@ export function layoutBoundaryNode(
   const boxes: LayoutBox[] = []
   const trees: { first: number; last: number; width: number }[] = []
   const addRepeatMark = (port: string, choice: PinLayout['repeatChoice'], centerY: number) => {
-    if (choice === undefined || choice.choices.length < 2) return
+    if (choice === undefined || choice.choices.length === 0) return
     const roleSide = side === 'inputs' ? 'in' : 'out'
     const key = `$repeat:${roleSide}:${port}`
     rows.push({ kind: 'widget', inputId: key, valueKey: key, address: { port }, label: '', rows: 1,
@@ -3008,7 +3008,7 @@ export function layoutBoundaryNode(
     if (slot.tree !== undefined && direction === 'out') {
       const tree = slot.tree
       const markedPorts = new Set(slot.pinless === true ? [] : tree.pins
-        .filter((pin) => (pin.repeatChoice?.choices.length ?? 0) > 1).map((pin) => pin.address.port))
+        .filter((pin) => (pin.repeatChoice?.choices.length ?? 0) > 0).map((pin) => pin.address.port))
       if (slot.pinless !== true)
         for (const pin of tree.pins) addRepeatMark(pin.address.port, pin.repeatChoice, pin.y + y)
       const first = rows.length
@@ -3110,14 +3110,14 @@ export function layoutBoundaryNode(
     if (row.kind !== 'ports') continue
     const slot = row.input ?? row.output
     if (!slot) continue
-    const marked = (slots.find((item) => item.id === slot.portId)?.repeatChoice?.choices.length ?? 0) > 1
+    const marked = (slots.find((item) => item.id === slot.portId)?.repeatChoice?.choices.length ?? 0) > 0
     width = Math.max(width, Math.min(tokens.nodeMinWidth, measure(slot.label, 'label')) + tokens.pinRadius * 2 + canvasPaintTokens.node.portLabelPadding + tokens.padX * 2 + (marked ? canvasPaintTokens.region.wallWidth : 0))
   }
   width = Math.min(width, tokens.nodeMaxAutoWidth)
   // Shared-line cells already have their ordinary node widths. Keep that
   // floor so the panel's hit bounds contain every copied field.
   const minWidth = Math.max(tokens.nodeMinWidth, ...slots.map((slot) => slot.tree === undefined ? 0
-    : slot.tree.width + (slot.tree.pins.some((pin) => (pin.repeatChoice?.choices.length ?? 0) > 1)
+    : slot.tree.width + (slot.tree.pins.some((pin) => (pin.repeatChoice?.choices.length ?? 0) > 0)
       ? canvasPaintTokens.region.wallWidth : 0)))
   width = Math.max(width, minWidth)
   for (let index = 0; index < rows.length; index++) {

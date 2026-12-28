@@ -2,12 +2,10 @@ import { Show, createEffect, createMemo, createSignal, on, onCleanup, untrack, t
 import { matchesCommandKey } from '../settings.js'
 import { createStore, reconcile } from 'solid-js/store'
 import { effectiveWidgetDefault, formatWidgetValue, jsonSameValue, type Json } from '@dinkster/core'
-import { defaultTokens, presentedType } from '@dinkster/canvas'
 import {
   createPageLoad,
   CanvasListSideLink,
   CanvasRowList,
-  ProductRepeatChoiceLabel,
   CanvasSidePart,
   canvasListLayout,
   canvasListBox,
@@ -96,9 +94,7 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps 
   const host = props.editor
   const ed = host.ed
   const spec = ed.spec!
-  const repeatPin = ed.target.kind === 'input' ? ed.target.repeatPin : undefined
-  const label = ed.label || repeatPin?.side || ''
-  const repeatColor = repeatPin === undefined ? undefined : presentedType(defaultTokens, repeatPin.type ?? { kind: 'wildcard' }).color
+  const label = ed.label
   const multi = props.multiple === true
   const inRow: NonNullable<typeof ed.inRow> = ed.inRow ?? {
     look: 'original',
@@ -129,14 +125,7 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps 
     onCleanup(connection.principalGeneration.subscribe(loadMounts))
   }
 
-  const carryChoices = repeatPin?.carryChoices
-  const declared = carryChoices === undefined ? comboOptions(spec) : [
-    ...comboOptions(spec).filter((option) => option.value !== 'state'),
-    ...carryChoices.map((choice) => ({ value: choice.value,
-      label: carryChoices.length === 1 ? message('canvas.repeat.carryToInput', { input: choice.label }) : choice.label,
-      ...(carryChoices.length > 1 ? { folder: message('canvas.menu.carryToNextRound') } : {}),
-    })),
-  ]
+  const declared = comboOptions(spec)
   const [authoredOptions, setAuthoredOptions] = createSignal<readonly ComboOption[]>()
   // A press's Pick updates its list in place so retry keeps the filter and focus.
   const pickList = ed.target.kind === 'local' ? ed.target.list : undefined
@@ -178,7 +167,7 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps 
     try { await lookup.refresh() }
     finally { setRetryState(undefined) }
   }
-  const stored = carryChoices?.find((choice) => choice.selected)?.value ?? (mount ? ed.initial ?? '' : ed.initial)
+  const stored = mount ? ed.initial ?? '' : ed.initial
   const options = createMemo<readonly ComboOption[]>(() => {
     if (mount) {
       const settings = mountSettings()
@@ -260,12 +249,6 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps 
     return {
       key: `option:${mount || remote !== undefined ? JSON.stringify(option.value) : index}`,
       label: option.label,
-      ...(repeatPin === undefined ? {} : {
-        labelContent: <ProductRepeatChoiceLabel value={String(option.value)} label={option.label} color={repeatColor!}
-          shape={option.value === 'element' ||
-            (option.value === 'last' || String(option.value).startsWith('state:')) && repeatPin.type?.kind !== 'list'
-            ? 'circle' : 'diamond'} />,
-      }),
       ...(mount && option.info !== undefined ? { suffix: option.info } : {}),
       ...(parts.length > 0 ? { detail: parts.join(' / ') } : {}),
       ...(isStored(option) ? { saved: true } : {}),
@@ -365,7 +348,7 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps 
   // The declared default, stored by its link even when the current options
   // do not hold it: a choice the person makes, checked like any other.
   // A press's Pick has nothing stored and no default.
-  const defaultValue = repeatPin !== undefined || mount || (inRow.recordSelectionDepth ?? 0) > 0 || ed.target.kind === 'local' && stored === undefined
+  const defaultValue = mount || (inRow.recordSelectionDepth ?? 0) > 0 || ed.target.kind === 'local' && stored === undefined
     ? undefined : effectiveWidgetDefault(spec)
   const storeDefault = (): void => {
     if (defaultValue === undefined) return
@@ -379,7 +362,7 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps 
     ...(status()?.action !== undefined ? [{ kind: 'action' as const, id: status()!.action!.id }] : []),
     ...actions().map((action) => ({ kind: 'action' as const, id: action.id })),
     ...(defaultValue === undefined || placement().sideHidden ? [] : [{ kind: 'default' as const }]),
-    ...(repeatPin === undefined ? [{ kind: 'filter' as const }] : []),
+    { kind: 'filter' as const },
   ]
   const sameZone = (a: Zone, b: Zone): boolean => a.kind === b.kind && (a.kind !== 'action' || (b.kind === 'action' && a.id === b.id))
   // An action that goes away once used, such as Clear filter, gives the keyboard back to the list.
@@ -572,7 +555,7 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps 
       bounds(),
       sideSize(),
     )
-    const screen = canvasListBox(repeatPin === undefined ? row.screen : { ...row.screen, width: 0 }, bounds(), opening()?.heading ?? headingSize(), Math.max(1, row.scale))
+    const screen = canvasListBox(row.screen, bounds(), opening()?.heading ?? headingSize(), Math.max(1, row.scale))
     const layout = canvasListLayout(screen, bounds(), listSize(), sideSize(), row.scale, row.node, opening()?.layout)
     return {
       ...row,
@@ -617,7 +600,6 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps 
         data-lookup={lookupState()?.kind ?? 'static'}
       >
         <CanvasRowList
-          filter={repeatPin === undefined}
           look={inRow.look}
           rowWidth={placement().rowWidth}
           rowScale={placement().rowScale}

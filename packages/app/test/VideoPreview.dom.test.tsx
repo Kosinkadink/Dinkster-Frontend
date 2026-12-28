@@ -877,6 +877,35 @@ it('steps saved files with decoded positions instead of their average frame rate
     expect(transport.position()).toBe(0.14)
     transport.pause()
   } finally { vi.useRealTimers() }
+  setRange({ start: 0.09, end: 0.9, unit: 'seconds' })
+  transport.seekTime(0.09)
+  await vi.waitFor(() => expect(transport.position()).toBe(0.31))
+  expect(transport.display()).toBe(0.09)
+  transport.scrubTime(0.9)
+  expect(native.currentTime).toBe(0.36)
+  expect(transport.display()).toBe(0.9)
+  transport.seekTime(0.9)
+  await vi.waitFor(() => expect(transport.pending()).toBe(false))
+  expect(transport.frame()).toBe(3)
+  expect(transport.position()).toBe(0.36)
+  expect(transport.display()).toBe(0.9)
+  setRange({ start: 0.09, end: 0.96, unit: 'seconds' })
+  await vi.waitFor(() => expect(transport.rangeFrameCount()).toBe(3))
+  expect(transport.position()).toBe(0.36)
+  expect(transport.display()).toBeUndefined()
+  setRange({ start: 1, end: 4, unit: 'frames' })
+  await vi.waitFor(() => expect(transport.rangeFrameCount()).toBe(3))
+  transport.scrubTime(0.9)
+  expect(native.currentTime).toBe(0.36)
+  expect(transport.display()).toBe(4)
+  transport.seek(3)
+  await vi.waitFor(() => expect(transport.pending()).toBe(false))
+  expect(transport.frame()).toBe(3)
+  expect(transport.position()).toBe(0.36)
+  expect(transport.display()).toBe(4)
+  transport.step(-1)
+  await vi.waitFor(() => expect(transport.position()).toBe(0.31))
+  expect(transport.display()).toBeUndefined()
   lastFrame = undefined
   setRange(undefined)
   for (const count of [24, 1]) {
@@ -1275,6 +1304,34 @@ it.each(['disposal', 'replacement'] as const)('cancels output selection on %s be
   await expect(selected.mock.results[0]!.value).rejects.toThrow()
   expect(requests.slice(requestCount)).toEqual([])
   expect(root.textContent).not.toContain('Video 2 unavailable')
+})
+
+it('keeps the poster warning until local playback starts and reports the next failed step', async () => {
+  const inspection = fileVideoInspection({ fps: 10, frames: 20, duration: 2 }, {
+    url: '/edited.mp4', fetch: async () => new Response(null, { status: 422 }),
+  })!
+  const { root, setMedia } = mount(inspection)
+  const window = { offset: 0, duration: 2, sourceDuration: 2, width: 64, height: 32, box: { x: 0, y: 0, width: 64, height: 32 } }
+  const load = async () => ({ src: '/original.mp4', mime: 'video/mp4', dispose() {} })
+  vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(function (this: HTMLVideoElement) {
+    if (!this.getAttribute('src')) return
+    Object.defineProperties(this, { duration: { value: 2 }, videoWidth: { value: 64 }, videoHeight: { value: 32 } })
+    this.dispatchEvent(new Event('loadedmetadata'))
+  })
+  const starting = deferred<HTMLMediaElement>()
+  vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(async function (this: HTMLMediaElement) { starting.resolve(this) })
+  setMedia({ kind: 'video', src: 'edited', videoInspection: inspection, videoSource: {
+    edited: true, load, fallback: load, local: { window, original: { load, fallback: load } },
+  } })
+  const warning = () => root.querySelector('[role="alert"]')?.textContent
+  await vi.waitFor(() => expect(warning()).toBe('This frame could not be shown.'))
+  root.querySelector<HTMLButtonElement>('[aria-label="Play video"]')!.click()
+  const video = await starting.promise
+  expect(warning()).toBe('This frame could not be shown.')
+  video.dispatchEvent(new Event('play'))
+  expect(warning()).toBeUndefined()
+  root.querySelector<HTMLButtonElement>('[aria-label="Next frame"]')!.click()
+  await vi.waitFor(() => expect(warning()).toBe('This frame could not be shown.'))
 })
 
 it('keeps failures scoped to the unusable video or frame and reports editor playback failure once', async () => {

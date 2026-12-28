@@ -63,6 +63,7 @@ import {
   portAddressKey,
   portRefKey,
   repeatPinChoices,
+  repeatCarryPairs,
   resolveBoundaryRoute,
   resolveOccurrenceLinkEndpoint,
   resolveWidgetRepresentation,
@@ -3561,13 +3562,17 @@ function buildSceneWithPrimitives(
     const derived = input.resolve(`#${def.id}`)
     const derivedInputs = derived ? inputsOf(derived) : []
     const derivedOutputs = derived ? outputsOf(derived) : []
+    const carryPairs = ownerGraph === undefined || ownerNode === undefined || input.occurrence === undefined ? []
+      : repeatCarryPairs({ document: input.document, graphId: ownerGraph.id, nodeId: ownerNode.id,
+          instancePath: input.occurrence.owner.instancePath, resolve: input.resolve,
+          ...(typeAcceptance === undefined ? {} : { typeAcceptance }) })
     const enteringChoice = (port: string, type: TypeExpr | undefined): PinLayout['repeatChoice'] => {
       if (ownerNode?.region === undefined) return undefined
       const incoming = ownerGraph === undefined || input.occurrence === undefined ? undefined
         : projectionSolver.incomingCardinalityOf(ownerGraph.id, input.occurrence.owner.instancePath, ownerNode.id, port)
       const repeatType: TypeExpr | undefined = incoming === 'list'
         ? { kind: 'list', element: type ?? { kind: 'wildcard' } } : incoming === 'scalar' ? undefined : type
-      return repeatPinChoices(ownerNode.region, 'in', port, repeatType)
+      return repeatPinChoices(ownerNode.region, 'in', port, repeatType, carryPairs.some((pair) => pair.inputId === port))
     }
 
     // Field rows: each input the subgraph node outside shows as a field
@@ -4435,6 +4440,8 @@ function projectSubgraphFrames(
   if (scene.nodes.some((node) => node.node.region !== undefined)) scene = { ...scene, nodes: scene.nodes.map((node) => {
     const region = node.node.region
     if (region === undefined) return node
+    const carryPairs = repeatCarryPairs({ document: input.document, ...sceneNodeTarget(scene, node), resolve: input.resolve,
+      ...(scene.typeAcceptance === undefined ? {} : { typeAcceptance: scene.typeAcceptance }) })
     return { ...node, layout: { ...node.layout,
       rows: node.layout.rows.map((row) => row.kind === 'widget' && row.inputId === '$lists'
         ? { ...row, repeatBinding: true as const, derivedValue: region.binding ?? 'zip' } : row),
@@ -4445,7 +4452,8 @@ function projectSubgraphFrames(
         link.to.node === node.id && link.to.port === pin.portId)?.fromType
       const type = pin.direction === 'in' ? entering ?? pin.type
         : (role === 'gather' || role === 'compact') && pin.type.kind === 'list' ? pin.type.element : pin.type
-      return { ...pin, repeatChoice: repeatPinChoices(region, pin.direction, pin.portId, type) }
+      return { ...pin, repeatChoice: repeatPinChoices(region, pin.direction, pin.portId, type,
+        carryPairs.some((pair) => pin.direction === 'in' ? pair.inputId === pin.portId : pair.outputId === pin.portId)) }
     }) } }
   }) }
   const open = scene.nodes.filter((node) => node.isSubgraph &&
@@ -4679,7 +4687,7 @@ function projectSubgraphFrames(
       ...layout.pins.map((pin) => pin.y + verticalPad + returnRoom))
     layout.height = Math.max(layout.height, layout.minHeight)
     layout.rows = layout.pins.flatMap((pin): LayoutRow[] => {
-      if (pin.repeatChoice === undefined || pin.repeatChoice.choices.length < 2) return []
+      if (pin.repeatChoice === undefined || pin.repeatChoice.choices.length === 0) return []
       const width = wallWidth - canvasPaintTokens.region.markInset * 2
       const key = `$repeat:${pin.direction}:${pin.portId}`
       return [{ kind: 'widget', inputId: key, valueKey: key, address: pin.address, label: '', rows: 1,

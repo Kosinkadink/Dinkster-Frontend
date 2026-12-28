@@ -276,6 +276,15 @@ test('compares real completed image batches in the node with independent keyboar
 
 for (const kind of ['images', 'masks', 'overlay', 'videos', 'reference', 'audio'])
   test(`adaptive ${kind}`, async ({ page }, info) => {
+    if (kind === 'reference') {
+      // Fast file seeks can identify the decoded picture by timestamp alone.
+      await page.route(/\/api\/values\?.*rendition=frame/, async (route) => {
+        const response = await route.fetch()
+        const headers = { ...response.headers() }
+        delete headers['x-dinkster-frame-index']
+        await route.fulfill({ response, headers })
+      })
+    }
     await page.goto('/')
     await waitForWorkspaceReady(page)
     await page.evaluate(async (kind) => {
@@ -289,7 +298,7 @@ for (const kind of ['images', 'masks', 'overlay', 'videos', 'reference', 'audio'
       for (const id of ['a', 'b']) {
         const first = id === 'a'
         if (kind === 'videos' || kind === 'reference') {
-          const size = kind === 'videos' ? { width: 1152, height: 768 } : { width: 96, height: 64 }
+          const size = { width: 1152, height: 768 }
           nodes[id] = {
             id,
             type: 'dinkster.image.empty_image',
@@ -463,7 +472,7 @@ for (const kind of ['images', 'masks', 'overlay', 'videos', 'reference', 'audio'
           await page.mouse.up()
         }
         await drag(zoom, 0.5, 16)
-        await expect(zoom).toContainText('200')
+        await expect(zoom).toContainText('200%')
         await drag(canvas, 0.5, 25)
         await expect(divider).toContainText('60')
         await drag(canvas, 0.2, 500)
@@ -474,9 +483,11 @@ for (const kind of ['images', 'masks', 'overlay', 'videos', 'reference', 'audio'
           return c.getContext('2d')!.getImageData(c.width / 3, c.height / 2, 1, 1).data[3]
         })).toBe(255)
         await canvas.dblclick()
-        await expect(zoom).toContainText('100')
+        await expect(zoom).toContainText('100%')
         await choose('View', 'Side by side')
         await zoom.click()
+        await expect(page.getByRole('textbox', { name: 'Zoom', exact: true })).toHaveValue('100')
+        await expect(page.locator('.dinkster-canvas-field-unit')).toHaveText('%')
         await page.keyboard.press('ControlOrMeta+A')
         await page.keyboard.type('200')
         await page.keyboard.press('Enter')
@@ -542,6 +553,10 @@ for (const kind of ['images', 'masks', 'overlay', 'videos', 'reference', 'audio'
           })
         await expect.poll(colors).toEqual([[255, 0, 0], kind === 'videos' ? [0, 255, 0] : [237, 170, 66]])
         await capture('time')
+        if (kind === 'reference') {
+          await expect.poll(() => detail).toEqual(['av:1'])
+          await expect.poll(colors).toEqual([[255, 0, 0], [237, 170, 66]])
+        }
         if (kind === 'videos') {
           await expect.poll(() => detail.sort()).toEqual(['av:1', 'bv:1'])
           const divider = editor.getByRole('button', { name: /^wipe divider/ })

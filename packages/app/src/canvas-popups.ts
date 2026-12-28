@@ -159,7 +159,6 @@ export type Opener = keyof typeof OPENER_CLOSES;
 /** The canvas state the popup rules read. */
 export interface CanvasPopupsHost {
   readonly canvas: () => HTMLCanvasElement;
-  readonly viewport: Accessor<{ x: number; y: number; scale: number }>;
   readonly refusal: {
     /** A gesture refusal is showing, with or without a reader. */
     readonly reading: () => boolean;
@@ -312,24 +311,6 @@ export function createCanvasPopups(host: CanvasPopupsHost) {
         exclusive: true,
         decide: (event) => {
           const active = host.editor.current()!;
-          if (
-            active.target.kind === "input" &&
-            active.target.repeatPin !== undefined &&
-            !dismissBlocked()
-          ) {
-            const viewport = host.viewport();
-            const canvas = host.canvas().getBoundingClientRect();
-            const x =
-              (event.clientX - canvas.left - viewport.x) / viewport.scale;
-            const y = (event.clientY - canvas.top - viewport.y) / viewport.scale;
-            if (
-              x >= active.rect.x &&
-              x <= active.rect.x + active.rect.width &&
-              y >= active.rect.y &&
-              y <= active.rect.y + active.rect.height
-            )
-              return "dismiss";
-          }
           const onNumberName = isInside(
             event,
             '.widget-in-row-field:is([data-editor-mode="INT"], [data-editor-mode="FLOAT"]) .dinkster-canvas-field-label',
