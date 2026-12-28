@@ -2,8 +2,8 @@ import { readFileSync } from 'node:fs'
 import { expect, nativeTest as test, waitForWorkspaceReady } from './fixtures.js'
 import { serveSavedVideo } from './saved-video.js'
 
-test('node preview Info keeps its anchor and controls while reading file details', async ({ page }, testInfo) => {
-  if (testInfo.project.use.browserName === 'chromium') {
+test('node preview Info keeps its anchor and controls while reading file details', async ({ page, browserName }, testInfo) => {
+  if (browserName === 'chromium') {
     await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
   }
   const png = readFileSync(new URL('../fixtures/media-overlay/visible-2s.png', import.meta.url))
