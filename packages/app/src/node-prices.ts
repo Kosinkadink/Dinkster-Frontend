@@ -1,6 +1,6 @@
 import type { NodeBadge, SceneNode } from '@dinkster/canvas'
 import type { DinksterConnection } from '@dinkster/client'
-import { buildGraphConnectivity, inputsOf, normalizedComboOptions, outputsOf, t, type NodeSchema, type WorkflowDocument } from '@dinkster/core'
+import { buildGraphConnectivity, inputsOf, nanoBanana3, normalizedComboOptions, outputsOf, seedance26, t, type NodeSchema, type WorkflowDocument } from '@dinkster/core'
 import { dataChanged, dataRead, dataRevision } from './data-invalidation.js'
 
 // Only the badge rounds: one thousandth of a dollar is 100,000 uc.
@@ -52,7 +52,7 @@ export function createNodePrices(repaint: () => void) {
         price: { selection, exact: t('canvas.price.paid', { detail }) },
       })
       return {
-        price(node: SceneNode, schema: NodeSchema) {
+        price(node: SceneNode, schema: NodeSchema, count: (port: string) => number | undefined) {
           const type = schema.type
           if (!type.startsWith('dinkster.remote.')) return
           const inputs = inputsOf(schema)
@@ -66,10 +66,18 @@ export function createNodePrices(repaint: () => void) {
           const graph = doc.graphs[node.source?.graphId ?? graphId]
           const connected = graph && buildGraphConnectivity(graph)(node.node.id)
           const linked = (id: string) => connected?.isInputConnected(id) || connected?.isInputBound?.(id)
-          if (linked(input.id) || (seconds && linked(seconds.id))) return badge(t('canvas.price.linked'))
+          const masked = type === nanoBanana3 && linked('mask')
+          if (type === nanoBanana3) {
+            const images = count('images')
+            if (masked ? !linked('images') || (images !== undefined && images !== 1) : images !== undefined && images > 14)
+              return badge(t('canvas.price.unavailable'))
+          }
+          if (type === seedance26 && ((linked('reference_images') && (linked('first_frame') || linked('last_frame'))) ||
+            (count('reference_images') ?? 0) > 30 || (count('reference_audios') ?? 0) > 10)) return badge(t('canvas.price.unavailable'))
+          if ((!masked && linked(input.id)) || (seconds && linked(seconds.id))) return badge(t('canvas.price.linked'))
           const version = (schema.ext?.['dinkster'] as { version?: number } | undefined)?.version
           const value = (row: typeof input) => Object.hasOwn(node.node.values, row.id) ? node.node.values[row.id] : row.widget?.default
-          const resolution = value(input)
+          const resolution = masked ? '1K' : value(input)
           let duration: number | undefined
           if (seconds) {
             const selected = value(seconds)

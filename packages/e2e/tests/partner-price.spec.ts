@@ -33,13 +33,23 @@ test('partner labels follow resolution and duration without running a job or reu
   await mockProjectPacks(page, ['remote'])
   const multiple = generation('Two outputs', ['1K'], 'image')
   multiple.body.push({ ...multiple.body[2]!, id: 'other' })
+  const nano = generation('Nano Banana 3', ['1K', '2K', '4K'], 'image')
+  const asset = (name: string) => ({ kind: 'asset', element: { kind: 'concrete', types: [name] } })
+  const references = { kind: 'section', id: 'references', label: 'References', collapsed: true, rows: [
+    { kind: 'input', id: 'images', type: asset('IMAGE'), required: false, acceptsList: true },
+    { kind: 'input', id: 'mask', type: asset('MASK'), required: false },
+  ] }
   await page.route('/api/nodes*', route => route.fulfill({ json: {
     schemaVersion: 1, epoch: 1, dinkster: { version: 'test', schemaWire: 2 }, packs: { remote: { displayName: 'Partner' } },
     nodes: {
-      [image]: generation('Nano Banana 3', ['1K', '2K', '4K'], 'image'),
+      [image]: { ...nano, body: [...nano.body, references] },
       [video]: generation('Kling 4.5', ['480p', '1080p'], 'video'),
       [pair]: multiple,
-      Source: { displayName: 'Source', body: [{ kind: 'output', id: 'value', type: combo }, { kind: 'output', id: 'seconds', type: integer }] },
+      Source: { displayName: 'Source', body: [
+        { kind: 'output', id: 'value', type: combo }, { kind: 'output', id: 'seconds', type: integer },
+        { kind: 'output', id: 'image', type: asset('IMAGE') }, { kind: 'output', id: 'mask', type: asset('MASK') },
+        { kind: 'output', id: 'pair', type: { kind: 'list', element: asset('IMAGE') }, listCount: 2 },
+      ] },
     },
   } }))
   await page.route('/api/nodes/estimate?*', async route => {
@@ -158,6 +168,31 @@ test('partner labels follow resolution and duration without running a job or reu
   await old
   await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
   expect(await label()).toBe('$0.15/image')
+  const connect = (port: string) => page.evaluate(port => {
+    const tab = window.__dinksterTest!.app.activeTab()!
+    const result = tab.store.dispatch({ command: 'link.connect', params: {
+      graphId: tab.store.doc.root, from: { node: 'n4', port }, to: { node: 'n1', port: port === 'mask' ? 'mask' : 'images' },
+    } })
+    if (!result.ok) throw Error(JSON.stringify(result.diagnostics))
+  }, port)
+  await connect('pair')
+  await connect('mask')
+  await expect.poll(label).toBe('Price unavailable')
+  await page.keyboard.press('Control+z')
+  await expect.poll(label).toBe('$0.15/image')
+  await page.keyboard.press('Control+z')
+  await connect('mask')
+  await expect.poll(label).toBe('Price unavailable')
+  await connect('image')
+  await expect.poll(label).toBe('$0.048/image')
+  await page.evaluate(() => {
+    const tab = window.__dinksterTest!.app.activeTab()!
+    const graphId = tab.store.doc.root
+    const linkId = Object.entries(tab.store.doc.graphs[graphId]!.links).find(([, link]) => 'port' in link.to && link.to.port === 'mask')![0]
+    const result = tab.store.dispatch({ command: 'link.disconnect', params: { graphId, linkId } })
+    if (!result.ok) throw Error(JSON.stringify(result.diagnostics))
+  })
+  await expect.poll(label).toBe('$0.15/image')
   const refresh = () => page.evaluate(() => window.dispatchEvent(new Event('focus')))
   rate = '333334'
   await refresh()
