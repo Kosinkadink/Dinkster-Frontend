@@ -10,7 +10,6 @@ import {
   type JSX,
 } from "solid-js";
 import {
-  noEngineOpen,
   type MemoryStatus,
   type MountSettings,
 } from "@dinkster/client";
@@ -30,7 +29,6 @@ import Download from "lucide-solid/icons/download";
 import Server from "lucide-solid/icons/server";
 import TriangleAlert from "lucide-solid/icons/triangle-alert";
 import {
-  backendConnectionStatus,
   type AppState,
   type Backend,
   type Tab,
@@ -50,7 +48,7 @@ import { useAppMessage } from "./locale.js";
 import type { PanelIndicator } from "./panels.js";
 import { useSignal } from "./solid-adapter.js";
 import type { SetupStatus } from "./SetupForm.js";
-import type { HomeRecovery } from "./home-recovery.js";
+import { machineStatus } from "./home-recovery.js";
 import { engineMountSettingsRead } from "./engine-reads.js";
 import {
   FRONTEND_BUILD,
@@ -255,8 +253,6 @@ function MemoryItem(props: {
 }
 
 export function StatusBar(props: {
-  readonly recovery?: HomeRecovery | undefined;
-  readonly updating?: (() => boolean) | undefined;
   readonly app: AppState;
   readonly backend: () => Backend;
   readonly tab: () => Tab | undefined;
@@ -312,8 +308,8 @@ export function StatusBar(props: {
       (state === "starting" ||
         (state === "ready" && props.app.workflowCatalogPending(tab)) ||
         (backend.id === "local" &&
-          props.recovery !== undefined &&
-          props.recovery.state() !== "ready"))
+          props.app.homeRecovery !== undefined &&
+          props.app.homeRecovery.state() !== "ready"))
     );
   };
   const run = createMemo(() => {
@@ -368,12 +364,14 @@ export function StatusBar(props: {
     backendTick();
     const own = props.backend().supervisor.get()?.libraryPause;
     return props.backend().id === "local"
-      ? (props.recovery?.libraryPause() ?? own)
+      ? (props.app.homeRecovery?.libraryPause() ?? own)
       : own;
   };
-  const isUpdating = () =>
-    props.backend().id === "local" &&
-    (props.updating?.() ?? props.recovery?.updating() ?? false);
+  const connection = () => {
+    backendTick();
+    return machineStatus(props.backend(), props.app.homeRecovery);
+  };
+  const isUpdating = () => connection() === "updating";
   const olderPage = () => {
     backendTick();
     installBuildAssetFailureListeners();
@@ -381,7 +379,7 @@ export function StatusBar(props: {
   };
   const showNewVersion = () => {
     if (isUpdating() || props.backend().id !== "local") return false;
-    const served = props.recovery?.frontendBuild();
+    const served = props.app.homeRecovery?.frontendBuild();
     if (
       FRONTEND_BUILD !== "development" &&
       served !== undefined &&
@@ -400,28 +398,11 @@ export function StatusBar(props: {
       location.reload();
     }
   };
-  const connection = () => {
-    backendTick();
-    if (isUpdating()) return "updating";
-    if (
-      props.backend().id === "local" &&
-      props.recovery &&
-      props.recovery.state() !== "ready"
-    )
-      return props.recovery.state();
-    const supervisor = props.backend().supervisor.get();
-    if (libraryPause() !== undefined) return "starting";
-    if (noEngineOpen(supervisor) || supervisor?.state === "stopped")
-      return "no-engine";
-    if (supervisor?.state === "starting" || supervisor?.state === "failed")
-      return supervisor.state;
-    return backendConnectionStatus(props.backend());
-  };
   const connectionWords = () => {
     if (isUpdating()) return message("shell.status.updating");
     if (connection() === "restarting")
       return message("shell.status.restarting");
-    if (props.backend().id === "local" && props.recovery?.state() === "failed")
+    if (props.backend().id === "local" && props.app.homeRecovery?.state() === "failed")
       return message("shell.opening.notAnswering");
     const pause = libraryPause();
     if (pause !== undefined)
@@ -528,8 +509,8 @@ export function StatusBar(props: {
             data-recovery={
               !isUpdating() &&
               props.backend().id === "local" &&
-              props.recovery?.state() !== "ready"
-                ? props.recovery?.state()
+              props.app.homeRecovery?.state() !== "ready"
+                ? props.app.homeRecovery?.state()
                 : undefined
             }
             aria-label={connectionLabel()}
@@ -547,8 +528,8 @@ export function StatusBar(props: {
                 !isUpdating() &&
                 !enginePending() &&
                 libraryPause() === undefined &&
-                (!props.recovery ||
-                  props.recovery.state() === "ready" ||
+                (!props.app.homeRecovery ||
+                  props.app.homeRecovery.state() === "ready" ||
                   props.backend().id !== "local") &&
                 (props.setupStatus?.() !== undefined ||
                   connection() !== "connected")

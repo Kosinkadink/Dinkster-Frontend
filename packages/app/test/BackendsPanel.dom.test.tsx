@@ -35,6 +35,7 @@ describe('BackendsPanel', () => {
   it('localizes engine failure reasons, retains full diagnostics in Log and omits redundant state detail', () => {
     const { app, root } = mount()
     const backend = app.backends.get()[0]!
+    ;(backend.connection.status as Signal<ConnectionStatus>).set('connected')
     const engine = () => [...root.querySelectorAll('dt')].find((label) => label.textContent === 'Engine')!.nextElementSibling!
     backend.supervisor.set({ protocol: 1, state: 'ready', detail: 'Engine healthy' })
     expect(engine().textContent).toBe('Ready')
@@ -258,7 +259,7 @@ describe('BackendsPanel', () => {
     const extra = app.addBackend('http://example.test/a/long/backend/path', label, false, 'dinkster')!
     ;(extra.connection.status as Signal<ConnectionStatus>).set('reconnecting')
     extra.schemaState.set({ status: 'error', failure: { key: 'catalog.nodesUnavailable', retryable: true, cause: new Error('catalog decode refused at node 418') } })
-    extra.supervisor.set({ protocol: 1, state: 'failed', detail: 'worker exited', engine: { exitCode: 2 } })
+    extra.supervisor.set({ protocol: 1, state: 'ready' })
 
     expect(root.querySelectorAll('[data-testid="backend-row"]')).toHaveLength(2)
     const local = root.querySelector('[data-connection="local"]')!
@@ -270,6 +271,8 @@ describe('BackendsPanel', () => {
     expect(toggle.textContent).toContain('Reconnecting')
     expect(toggle.getAttribute('aria-expanded')).toBe('false')
     toggle.click()
+    expect(card.textContent).not.toContain('Ready')
+    expect(card.textContent).not.toContain('Engine not connected')
     expect(card.querySelector('.dinkster-facts code')?.textContent).toBe(extra.baseUrl)
     expect(root.querySelector('[data-testid="model-settings"]')).toBeNull()
     expect(root.querySelector('[data-testid="output-mount-settings"]')).toBeNull()
@@ -330,7 +333,7 @@ describe('BackendsPanel', () => {
     registerCatalog('de-DE', {
       'backendsPanel.action.restarting': '[RESTARTING]',
       'backendsPanel.action.restart': '[RESTART ENGINE]',
-      'backendsPanel.connection.reconnecting': '[RECONNECTING]',
+      'shell.engine.failed': '[ENGINE FAILED]',
       'backendsPanel.engine.failure.start': '[COULD NOT START]',
       'backendsPanel.notice.schemaFailed': '[SCHEMA FAILED: {message}]',
       'backendsPanel.title': '[BACKEND CONNECTIONS]',
@@ -360,7 +363,7 @@ describe('BackendsPanel', () => {
     expect(root.querySelector(`[data-connection="${backend.id}"]`)).toBe(card)
     expect(document.activeElement).toBe(input)
     expect(input.value).toBe('http://entered.example.test:7000/raw')
-    expect(card.textContent).toContain('[RECONNECTING]')
+    expect(card.textContent).toContain('[ENGINE FAILED]')
     expect(card.textContent).not.toContain('raw.schema.failure')
     expect(card.textContent).toContain('[COULD NOT START]')
     expect(card.textContent).not.toContain('raw.engine.detail')
