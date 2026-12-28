@@ -14662,11 +14662,26 @@ export class AppState {
         return;
       if (this.updatePending || backend !== destination || this.machines.signedTarget(tab.id) !== undefined || this.machines.selection(tab, backend) !== selection || this.machines.project(tab, backend) !== remoteProject) return;
       lease.markPosted();
+      let approvedDocument = compiledDocument;
+      const matchesApproval = (doc: WorkflowDocument) => {
+        if (doc === approvedDocument) return true;
+        if (!sameExecutionDocument(approvedDocument, doc)) return false;
+        // Preview layout is incidental, but widget looks can enable dynamic prompts.
+        for (const id in doc.graphs) {
+          const before = approvedDocument.view.graphs[id]?.nodes;
+          const after = doc.view.graphs[id]?.nodes;
+          if (before === after) continue;
+          for (const node in doc.graphs[id]!.nodes)
+            if (before?.[node]?.views !== after?.[node]?.views) return false;
+        }
+        approvedDocument = doc;
+        return true;
+      };
       const submitted = await backend.connection.submit(result.artifact, {
         ...(registry.runConsent && backend.id === "local" && !remoteProject ? {
           pairRun: runApproval(backend.connection, this.store, lease.signal, () =>
             !this.disposed && !this.updatePending && this.activeTab() === tab &&
-            tab.store.doc === compiledDocument && this.registryForTab(tab) === registry &&
+            matchesApproval(tab.store.doc) && this.registryForTab(tab) === registry &&
             activeProjectId() === project && backend.connection.principalGeneration.get() === principalRevision &&
             this.machines.signedTarget(tab.id) === undefined &&
             this.backendForTab(tab) === backend && this.machines.selection(tab, backend) === selection &&

@@ -15,7 +15,8 @@ test('Run pairs only the admitted job and the original approval window', async (
     runConsent: { nodeTypes: ['Sample'], identityOrigin },
     nodes: { Sample: {
       schemaVersion: 2, nodeType: 'Sample', displayName: 'Sample', category: 'test',
-      body: [], outputNode: true, signature: 'sample',
+      body: [{ kind: 'input', id: 'prompt', required: true, type: { kind: 'concrete', types: ['STRING'] },
+        default: 'first', widget: { type: 'STRING', multiline: false } }], outputNode: true, signature: 'sample',
     } },
   } }))
   await page.route('**/api/assets', route => route.fulfill({ json: { digest: `blake3:${'d'.repeat(64)}` } }))
@@ -52,7 +53,7 @@ test('Run pairs only the admitted job and the original approval window', async (
     await window.__dinksterTest!.app.openDocument({
       format: 'dinkster-workflow', formatVersion: 1, lineage: 'approval', root: 'g0',
       graphs: { g0: { id: 'g0', name: 'root', nodes: { output: { id: 'output', type: 'Sample', values: {} } }, links: {}, nets: {}, reroutes: {}, nextOrdinal: 2 } },
-      view: { graphs: { g0: { nodes: {} } } },
+      view: { graphs: { g0: { nodes: { output: { position: { x: 50, y: 100 } } } } } },
     } as never, 'Sample workflow')
   })
   const run = page.getByTestId('queue-button')
@@ -60,6 +61,13 @@ test('Run pairs only the admitted job and the original approval window', async (
   await run.click()
   const popup = await opened
   await popup.waitForURL(`${identityOrigin}/account/run`)
+  expect(await page.evaluate(() => {
+    const store = window.__dinksterTest!.app.activeTab()!.store
+    store.dispatch({ command: 'view.initializePreviewSize', params: {
+      graphId: 'g0', nodeId: 'output', size: { width: 320, height: 440 }, previewHeight: 234,
+    } })
+    return store.doc.view.graphs.g0!.nodes.output?.previewHeight
+  })).toBe(234)
   await run.click()
   await popup.evaluate(({ editor, challenge }) => {
     onmessage = event => {
@@ -78,4 +86,19 @@ test('Run pairs only the admitted job and the original approval window', async (
   await expect(popup.locator('body')).toHaveText(JSON.stringify({ type: 'dinkster-confirmed' }))
   await popup.close()
   await expect.poll(() => requests).toEqual(['browser', 'submit', 'confirm', 'conditional cancel'])
+
+  const input = { graphId: 'g0', nodeId: 'output', inputId: 'prompt' }
+  for (const edit of [
+    { command: 'node.setValue', params: { ...input, value: 'second' } },
+    { command: 'view.setWidgetRepresentation', params: { ...input, representation: 'multiline' } },
+  ]) {
+    const start = requests.length
+    const next = page.waitForEvent('popup')
+    await run.click()
+    const pending = await next
+    await pending.waitForURL(`${identityOrigin}/account/run`)
+    expect(await page.evaluate(change => window.__dinksterTest!.app.activeTab()!.store.dispatch(change).ok, edit)).toBe(true)
+    await expect.poll(() => pending.isClosed()).toBe(true)
+    await expect.poll(() => requests.slice(start)).toEqual(['browser', 'submit', 'conditional cancel'])
+  }
 })
