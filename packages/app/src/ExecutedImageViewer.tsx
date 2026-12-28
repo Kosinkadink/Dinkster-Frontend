@@ -17,7 +17,7 @@ import { MediaInfo } from './MediaInfo.js'
 import SquareSplitHorizontal from 'lucide-solid/icons/square-split-horizontal'
 import X from 'lucide-solid/icons/x'
 import type { LucideIcon } from 'lucide-solid'
-import type { NodePreview } from '@dinkster/canvas'
+import { wheelZoomFactor, type NodePreview } from '@dinkster/canvas'
 import { resolveNodeOccurrence } from './problem-display.js'
 import { ProductModalSurface as ModalSurface } from '@dinkster/ui'
 import { executedImageLabel, isPlayableMedia, type ExecutedImage, type ExecutedImageBatch } from './executed-image-inventory.js'
@@ -949,7 +949,7 @@ export function ViewerBody(props: ViewerResults & {
     const before = paneScale(pane, image)
     if (before === undefined || !(before > 0)) return
     event.preventDefault()
-    const after = Math.max(0.02, Math.min(32, before * Math.exp(-event.deltaY * 0.0015)))
+    const after = Math.max(0.02, Math.min(32, before * wheelZoomFactor(event, 0.0015)))
     const rect = pane.getBoundingClientRect()
     const cx = event.clientX - (rect.left + rect.width / 2)
     const cy = event.clientY - (rect.top + rect.height / 2)

@@ -20,7 +20,7 @@ import type { Viewport } from './renderer.js'
 import { linkControlOffset } from './hit.js'
 import { wireSegments, type WireStyle } from './wire-route.js'
 import { canvasPaintTokens, typeColor, type DesignTokens } from './tokens.js'
-import { wheelZoomScale } from './zoom.js'
+import { clampScale, wheelZoomFactor, type ZoomWheel } from './zoom.js'
 import { paintIconNodes, type IconNode } from './icons.js'
 
 const paint = canvasPaintTokens.minimap
@@ -181,10 +181,10 @@ export function minimapWheelViewport(
   viewport: Viewport,
   canvasWidth: number,
   canvasHeight: number,
-  deltaY: number,
+  input: ZoomWheel,
 ): Viewport {
   const world = minimapToWorld(t, mx, my)
-  const scale = wheelZoomScale(viewport.scale, deltaY)
+  const scale = clampScale(viewport.scale * wheelZoomFactor(input))
   return {
     x: canvasWidth / 2 - world.x * scale,
     y: canvasHeight / 2 - world.y * scale,

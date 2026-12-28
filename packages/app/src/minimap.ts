@@ -343,7 +343,7 @@ export function setupMinimapSurface<Scene>(deps: {
         vp,
         vp.canvasWidth,
         vp.canvasHeight,
-        e.deltaY,
+        e,
       ),
     );
   };

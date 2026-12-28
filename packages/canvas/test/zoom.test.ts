@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { MAX_SCALE, MIN_SCALE, wheelNavigationViewport, wheelZoomScale } from '../src/zoom.js'
+import { MAX_SCALE, MIN_SCALE, wheelNavigationViewport } from '../src/zoom.js'
 
 describe('wheelNavigationViewport', () => {
   it('keeps the default cursor-anchored zoom behavior and ignores horizontal delta', () => {
@@ -14,7 +14,7 @@ describe('wheelNavigationViewport', () => {
       pageHeight: 480,
       ctrlKey: false,
     }
-    const scale = wheelZoomScale(viewport.scale, input.deltaY)
+    const scale = viewport.scale * Math.exp(-120 * 0.0012)
 
     expect(wheelNavigationViewport(viewport, input, 'zoom')).toEqual({
       x: input.screenX - ((input.screenX - viewport.x) / viewport.scale) * scale,

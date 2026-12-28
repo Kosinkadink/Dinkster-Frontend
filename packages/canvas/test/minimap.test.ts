@@ -144,12 +144,13 @@ describe('minimapTransform', () => {
     const world = { x: 1750, y: 700 }
     const mx = world.x * t.scale + t.offsetX
     const my = world.y * t.scale + t.offsetY
-    const next = minimapWheelViewport(t, mx, my, { x: 20, y: -30, scale: 1 }, 800, 600, -100)
+    const wheel = { deltaY: -100, deltaMode: 0, ctrlKey: false }
+    const next = minimapWheelViewport(t, mx, my, { x: 20, y: -30, scale: 1 }, 800, 600, wheel)
 
     expect(next.scale).toBeCloseTo(Math.exp(0.12))
     expect((400 - next.x) / next.scale).toBeCloseTo(world.x)
     expect((300 - next.y) / next.scale).toBeCloseTo(world.y)
-    expect(minimapWheelViewport(t, mx, my, next, 800, 600, -100).scale).toBeCloseTo(Math.exp(0.24))
+    expect(minimapWheelViewport(t, mx, my, next, 800, 600, wheel).scale).toBeCloseTo(Math.exp(0.24))
   })
 })
 

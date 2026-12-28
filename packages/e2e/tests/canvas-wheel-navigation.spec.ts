@@ -87,6 +87,15 @@ test('smooth wheel zoom accumulates input, yields to manual navigation and persi
   await page.clock.runFor(116)
   expect((await viewport(page)).scale).toBeCloseTo(start.scale * Math.exp(200 * 0.0012), 10)
   await setViewport(page, start)
+  for (let i = 0; i < 10; i++) {
+    await wheel(page, { ...point, deltaX: 0, deltaY: -100 * Math.log(1.02), ctrlKey: true })
+    await page.clock.runFor(16)
+  }
+  await page.clock.runFor(120)
+  const pinched = await viewport(page)
+  expect(pinched.scale).toBeCloseTo(start.scale * 1.02 ** 10, 8)
+  expect((point.screenX - pinched.x) / pinched.scale).toBeCloseTo((point.screenX - start.x) / start.scale, 8)
+  await setViewport(page, start)
   await page.getByTestId('graph-canvas').evaluate((canvas) => (canvas as HTMLCanvasElement).focus())
   await page.keyboard.press('Shift+Digit1')
   await wheel(page, { ...point, deltaX: 0, deltaY: -120 })

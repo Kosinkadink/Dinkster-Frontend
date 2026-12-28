@@ -35,8 +35,14 @@ export function clampScale(scale: number): number {
   return Math.min(MAX_SCALE, Math.max(MIN_SCALE, scale))
 }
 
-export function wheelZoomScale(scale: number, deltaY: number): number {
-  return clampScale(scale * Math.exp(-deltaY * 0.0012))
+export type ZoomWheel = Pick<WheelNavigationInput, 'deltaY' | 'deltaMode' | 'ctrlKey'>
+
+export function wheelZoomFactor({ deltaY, deltaMode, ctrlKey }: ZoomWheel, sensitivity = 0.0012): number {
+  // Trackpad pinches arrive as Ctrl+pixel wheel events with deltaY = -100 * ln(scale).
+  // Limit the boost to one wheel notch so physical Ctrl+wheel stays predictable.
+  const wheel = Math.abs(deltaY) * sensitivity
+  const step = ctrlKey && deltaMode === 0 ? Math.max(wheel, Math.min(Math.abs(deltaY) / 100, 100 * sensitivity)) : wheel
+  return Math.exp(-Math.sign(deltaY) * step)
 }
 
 /** Apply one wheel event using the selected graph/image navigation policy. */
@@ -52,7 +58,7 @@ export function wheelNavigationViewport(
       scale: viewport.scale,
     }
   }
-  const scale = wheelZoomScale(viewport.scale, input.deltaY)
+  const scale = clampScale(viewport.scale * wheelZoomFactor(input))
   return {
     x: input.screenX - ((input.screenX - viewport.x) / viewport.scale) * scale,
     y: input.screenY - ((input.screenY - viewport.y) / viewport.scale) * scale,
