@@ -403,7 +403,11 @@ export function createVideoTransport(options: {
         ? { image: element, sourceBox: playable?.sourceBox ?? sourceBox, revision: ++revision }
         : { image: inspected.image, sourceBox: { x: 0, y: 0, width: inspected.image.naturalWidth, height: inspected.image.naturalHeight }, revision: ++revision })
     }
+    let recoveryTimer: ReturnType<typeof setTimeout> | undefined
+    let retried = false
     const seek = (value: number, target?: number) => {
+      clearTimeout(recoveryTimer)
+      retried = false
       const at = clamp(value)
       setFrame(at)
       setPosition(source.inspection?.canSelectFrame ? time(at) : at / source.fps)
@@ -904,11 +908,30 @@ export function createVideoTransport(options: {
     }
     element.onloadeddata = paint
     element.onseeked = () => { sync(); paint(); scheduleBoundary() }
+    // Firefox can finish a loop seek, then wait on an already buffered frame for
+    // 15 seconds. Re-seek the stopped clock once, without skipping a picture.
+    element.onwaiting = () => {
+      if (!options.range || !preferences.loop || retried || element.paused || element.seeking || element.readyState !== 2) return
+      const at = element.currentTime, started = intent
+      clearTimeout(recoveryTimer)
+      recoveryTimer = setTimeout(() => {
+        if (started !== intent || !wanted || !preferences.loop || element.paused || element.seeking
+          || element.readyState !== 2 || element.currentTime !== at) return
+        const buffered = element.buffered
+        for (let i = 0; i < buffered.length; i++) {
+          if (buffered.start(i) <= at && buffered.end(i) >= at + 1 / rate()) {
+            retried = true
+            element.currentTime = at
+            break
+          }
+        }
+      }, 200)
+    }
     element.ontimeupdate = () => {
       sync()
       scheduleBoundary()
     }
-    element.onplay = () => { setPlaying(true); remember(); scheduleBoundary() }
+    element.onplay = () => { retried = false; setPlaying(true); remember(); scheduleBoundary() }
     element.onratechange = scheduleBoundary
     element.onpause = () => {
       // A queued pause from the previous end can arrive after the loop has restarted.
@@ -967,6 +990,8 @@ export function createVideoTransport(options: {
       resolved?.dispose()
       stopRefresh?.()
       clearBoundary()
+      clearTimeout(recoveryTimer)
+      element.onwaiting = null
       cancelInspection()
       setStepping(undefined)
       if (inspectionUrl) URL.revokeObjectURL(inspectionUrl)
