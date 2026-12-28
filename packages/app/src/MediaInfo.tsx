@@ -1,5 +1,5 @@
 import { formatMediaDimensions } from './media-dimensions.js'
-import { createSignal, Show, type JSX } from 'solid-js'
+import { createEffect, createSignal, onCleanup, Show, type JSX } from 'solid-js'
 import Info from 'lucide-solid/icons/info'
 import { ProductDisclosure, ProductIconButton, ProductPath, ProductPointerChoice } from '@dinkster/ui'
 import { MediaFacts, mediaFormat } from './AssetMedia.js'
@@ -19,9 +19,12 @@ export function MediaInfo(props: {
   place?: string | undefined
   digest?: string | undefined
   children?: JSX.Element
+  onOpenChange?: (open: boolean) => void
 }) {
   const message = useAppMessage()
   const [anchor, setAnchor] = createSignal<HTMLElement>()
+  createEffect(() => props.onOpenChange?.(anchor() !== undefined))
+  onCleanup(() => props.onOpenChange?.(false))
   const source = () => props.source && (props.source.width !== props.dimensions?.width || props.source.height !== props.dimensions?.height) ? props.source : undefined
   const savedIn = () => {
     if (props.place) return props.place
@@ -31,7 +34,7 @@ export function MediaInfo(props: {
   return <>
     <ProductIconButton icon={Info} label={message('assets.info')} aria-expanded={!!anchor()} aria-haspopup="dialog"
       onClick={event => setAnchor(anchor() ? undefined : event.currentTarget)} />
-    <Show when={anchor()} keyed>{button => <ProductPointerChoice anchor={button} aria-label={message('assets.info')}
+    <Show when={anchor()} keyed>{button => <ProductPointerChoice anchor={button} aria-label={message('assets.info')} data-native-text-scope
       message={<div class="asset-rail-details" data-testid="asset-rail-details">
         <dl>
           <dt>{message('viewer.fact.name')}</dt><dd>{props.name}</dd>

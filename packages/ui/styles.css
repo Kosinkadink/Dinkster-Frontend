@@ -735,6 +735,7 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-pointer-choice {
   position: fixed;
   z-index: 30;
+  pointer-events: auto;
   display: grid;
   gap: var(--dinkster-space-8);
   width: max-content;
