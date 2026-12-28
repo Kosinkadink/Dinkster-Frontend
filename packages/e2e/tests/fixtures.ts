@@ -5,6 +5,7 @@ import {
   type APIRequestContext,
   type Locator,
   type Page,
+  type Route,
   type TestInfo,
 } from '../visual.js'
 import seedBasic from '../../core/fixtures/workflows/seed-basic.json' with { type: 'json' }
@@ -13,6 +14,14 @@ import components from '../../../branding/tokens/dinkster-components.json' with 
 
 const nativeCatalogBackend = process.env['DINKSTER_NATIVE_BACKEND'] ?? 'http://127.0.0.1:8765'
 let nativeCatalogAvailable: Promise<boolean> | undefined
+
+export function mockOutputImages(page: Page, respond: (route: Route, digest: string) => Promise<void>) {
+  const path = /^\/api\/assets\/([^/]+)(?:\/thumbnail)?$/
+  return page.route((url) => path.test(url.pathname), (route) => {
+    const digest = path.exec(new URL(route.request().url()).pathname)![1]!
+    return respond(route, decodeURIComponent(digest))
+  })
+}
 
 export async function mockProjectPacks(page: Page, packs: readonly string[] = []): Promise<void> {
   const project = {
@@ -161,6 +170,13 @@ export async function expectRunFailure(row: Locator, detail: string): Promise<vo
   await row.getByRole('button', { name: /^More for / }).click()
   await page.getByRole('menuitem', { name: 'Copy details', exact: true }).click()
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toContain(detail)
+}
+
+export async function openFileDetails(selection: Locator): Promise<Locator> {
+  await selection.getByRole('button', { name: 'Info', exact: true }).click()
+  const info = selection.getByRole('dialog', { name: 'Info', exact: true })
+  await info.getByText('File details', { exact: true }).click()
+  return info
 }
 
 /** Opens a finished run's Details menu action or a pending run's Details fold. */

@@ -24,6 +24,7 @@ interface AssetReadOptions {
     readonly scope?: string | readonly string[]
     readonly edits?: string | readonly string[]
     readonly frame?: string | readonly string[]
+    readonly offset?: string | readonly string[]
     readonly size?: string | readonly string[]
   }
 }
@@ -91,7 +92,7 @@ function assetLocation(url: string):
 export function assetRenditionUrl(
   source: string,
   rendition: Exclude<AssetRendition, 'bytes'>,
-  query: { readonly edits?: string; readonly frame?: string; readonly playback?: string } = {},
+  query: { readonly edits?: string; readonly frame?: string; readonly offset?: string; readonly playback?: string } = {},
 ): string {
   const location = assetLocation(source)
   if (location === undefined) {
@@ -142,18 +143,25 @@ export function bindAsset(canonical: string, key: string, signal: AbortSignal, f
   return { url, transport }
 }
 
+export function assetReadContext(url: string) {
+  const location = assetLocation(url)
+  if (!location) return undefined
+  const key = url.split('#')[1]
+  const grant = grants.get(`${assetUrl(location.baseUrl, location.digest)}#${key}`)?.deref()
+  return { location, grant, transport: grant && transports.get(grant) }
+}
+
 /** Generic media readers still use the area client for declared asset resources. */
 export function requestAssetUrl(
   url: string,
   init: Parameters<FetchLike>[1],
   fetchFn: FetchLike,
 ): Promise<Response> | undefined {
-  const location = assetLocation(url)
-  if (location === undefined) return undefined
-  const key = url.split('#')[1]
-  const grant = grants.get(`${assetUrl(location.baseUrl, location.digest)}#${key}`)?.deref()
+  const context = assetReadContext(url)
+  if (!context) return undefined
+  const { location, grant, transport } = context
   if (!grant) return Promise.reject(AbortSignal.abort().reason)
-  fetchFn = transports.get(grant) ?? protectedReader(grant, fetchFn)
+  fetchFn = transport ?? protectedReader(grant, fetchFn)
   const headers: Record<string, string> = {}
   new Headers(init?.headers).forEach((value, key) => {
     headers[key] = value
@@ -175,7 +183,7 @@ export class AssetsRoutes implements RouteMethods<'assets'> {
   constructor(private readonly transport: RouteTransport) {}
 
   async access(digests: readonly string[], signal: AbortSignal): Promise<Set<string>> {
-    digests = digests.filter(d => /^blake3:[0-9a-f]{64}$/.test(d))
+    digests = digests.filter(d => /^(?:blake3:[0-9a-f]{64}|trash:[a-z0-9][a-z0-9-]{0,63}:[0-9a-f]{32})$/.test(d))
     if (!digests.length) return new Set()
     const response = await callRoute(this.transport, 'assets', 'access', {
       body: { scope: 'local', digests }, signal,

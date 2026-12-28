@@ -111,6 +111,7 @@ export class ExecutionResults extends AppStatePiece<ExecutionResultsHost> {
       scope: result.proof.scope,
       connection: backend.id,
       schemaHash: registry.hash,
+      executionBypass: result.proof.executionBypass,
       listCountChoices: result.proof.listCountChoices ?? {},
       candidateOverride: ({ graph, selector, candidates }) => {
         const choice = choices.get(JSON.stringify([graph, selector]));

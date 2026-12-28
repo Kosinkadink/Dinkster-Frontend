@@ -57,13 +57,26 @@ test('marks a server-unknown in-flight execution lost after reconnect', async ({
 
 test('a run queued right before a drop still converges to completed', async ({ page }) => {
   await expect(page.getByTestId('queue-button')).toBeEnabled({ timeout: 15_000 })
+  // A click starts compilation. Drop synchronously on the first in-flight state,
+  // before a fast job can finish and after there is a run to reconcile.
+  const dropped = await page.evaluateHandle(() => {
+    const { store, connection } = window.__dinksterTest!.app
+    const result = { prompt: '' }
+    const stop = store.executions.subscribe(() => {
+      const run = [...store.executions.get().values()].find(e => e.status === 'queued' || e.status === 'running')
+      if (!run) return
+      stop()
+      result.prompt = run.ref.prompt
+      connection.simulateConnectionLoss()
+    })
+    return result
+  })
   await page.getByTestId('queue-button').click()
-  // Kill the transport while the run is (likely) in flight. Whether the run
-  // finishes during the gap (history replay) or after reconnect (live events
-  // resume - same clientId re-associates the session), it must complete.
-  await page.evaluate(() => window.__dinksterTest!.app.connection.simulateConnectionLoss())
   const row = page.getByTestId('execution-row').first()
   await expect(row).toBeVisible({ timeout: 10_000 })
+  const { prompt } = await dropped.jsonValue()
+  expect(prompt).not.toBe('')
   await expect(page.getByTestId('status-connection')).toHaveAttribute('data-state', 'connected', { timeout: 15_000 })
   await expect(row.locator('.execution-status')).toHaveText('Completed', { timeout: 30_000 })
+  expect((await executionByPrompt(page, prompt))?.status).toBe('completed')
 })

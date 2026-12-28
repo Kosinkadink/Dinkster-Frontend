@@ -210,6 +210,7 @@ export function ProductWindowToolbar(props: {
   /** Controls drawn just left of the search action, which stays centred. */
   navigation?: JSX.Element
   actions: JSX.Element | ((narrow: Accessor<boolean>) => JSX.Element)
+  onNarrowChange?: (narrow: boolean) => void
   service?: string | undefined
   serviceKind?: 'qa' | 'custom' | undefined
   account?: JSX.Element
@@ -220,6 +221,7 @@ export function ProductWindowToolbar(props: {
   let search!: HTMLDivElement
   let navigation: HTMLDivElement | undefined
   const [narrow, setNarrow] = createSignal(false)
+  createEffect(() => props.onNarrowChange?.(narrow()))
   onMount(() => {
     const observer = new ResizeObserver(() => {
       const frame = host.getBoundingClientRect()

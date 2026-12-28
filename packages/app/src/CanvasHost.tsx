@@ -1,3 +1,4 @@
+import { formatMediaDimensions } from './media-dimensions.js'
 import { batch, createEffect, createMemo, createSignal as createSolidSignal, mapArray, on, onCleanup, onMount, Show, For, Switch, Match, untrack } from "solid-js"
 import { productGeometry } from '@dinkster/ui'
 import { buildGraphConnectivity, currentViewMenuItem, type MenuContext, type NodeViewState } from "@dinkster/core"
@@ -100,7 +101,7 @@ import { activeProjectId } from "./projects.js"
 import { palettePreviewLayout, placementSchemaKey } from "./palette-node-preview.js"
 import { ProductButton } from "./ProductControls.js"
 import { CanvasSemanticNavigator, buildCanvasSemanticItems, type CanvasSemanticItem, type CanvasSemanticSource, type CanvasSemanticTarget } from "./CanvasSemanticNavigator.js"
-import { AudioRecordSpace, CAMERA_ANGLE_PARTS, CameraAngleSpace, createAudioRecorders, createMountedEditorKeys, CurveSpace, editorSpaceItems, latestCurveHistogram, NodeEditorSpaceOverlay, SaveTargetSpace, WebcamSpace, wiredEditorSummaries, type EditorSpaceItem, type EditorWires } from "./InNodeEditorSpaces.js"
+import { AudioRecordSpace, CAMERA_ANGLE_PARTS, CameraAngleSpace, createAudioRecorders, createMountedOverlayKeys, CurveSpace, editorSpaceItems, latestCurveHistogram, NodeEditorSpaceOverlay, SaveTargetSpace, WebcamSpace, wiredEditorSummaries, type EditorSpaceItem, type EditorWires } from "./InNodeEditorSpaces.js"
 import { Load3dSpace } from "./InNodeLoad3dSpace.js"
 import { ImageCompareSpace } from "./InNodeImageCompareSpace.js"
 import { TemporaryWireViewer, type TemporaryWireTarget } from "./TemporaryWireViewer.js"
@@ -112,7 +113,7 @@ import { assetView, captureValue, createModelIdentity, useAsset } from "./asset-
 import { CropSpace, TrimSpace, type MediaPictureSource } from "./InNodeMediaSpaces.js"
 import { ShapeSpace } from "./InNodeShapeSpace.js"
 import { RegionsSpace } from "./InNodeRegionsSpace.js"
-import { mediaBeforeRun, applyMediaEdits, editedMediaUrl, localVideoWindow, pictureFactsMode, pointsBeforeRun, type PointsBeforeRun } from "./media-before-run.js"
+import { mediaBeforeRun, applyMediaEdits, editedMediaUrl, localVideoWindow, pictureFactsMode, videoSampleKey, pointsBeforeRun, type PointsBeforeRun } from "./media-before-run.js"
 import { openEditorPicture, producerValue, readEditorCurve, readEditorRegions } from "./in-node-editor-source.js"
 import { openLoad3dSource } from "./load3d-source.js"
 import { boundedVisibleOverlayKeys, mediaScreenRect, retainActiveOverlayKeys, type EditorWorldRect } from "./widget-editor-position.js"
@@ -878,9 +879,15 @@ export function CanvasHost(props: {
     { equals: sameStringKeys },
   );
   const detailedEditors = createMemo(() => settledEditorViewport().scale >= detailMinScale());
-  const mountedEditorKeys = createMountedEditorKeys(visibleEditorSpaceKeys, (key) =>
-    detailedEditors() && editorSpaceByKey().get(key)?.row.viewId === "core.imageCompare",
-  );
+  // A short reversal can reuse a decoder. A jump to another region should release it.
+  const panMargin = 512;
+  const mountedEditorKeys = createMountedOverlayKeys(visibleEditorSpaceKeys, (key) => {
+    const item = editorSpaceByKey().get(key);
+    if (!detailedEditors() || !item) return false;
+    if (item.row.viewId === "core.imageCompare") return true;
+    return (item.row.viewId === "core.trim" || item.row.viewId === "core.crop") &&
+      mediaScreenRect(item.node, item.space, settledEditorViewport(), canvasClientRect(), item.paintScale, panMargin) !== undefined;
+  }, 3);
   // 3D views pressed while still, most recent first: each takes a live place ahead of the views by distance.
   const [wokenModelViews, setWokenModelViews] = createSolidSignal<
     readonly string[]
@@ -1030,11 +1037,16 @@ export function CanvasHost(props: {
   );
   const outputImagePreviewFor = (key: string) =>
     outputImagePreviewByKey().get(key);
+  const playbackScopeFor = (id: string) => JSON.stringify([
+    "node", activeTabId(), activeTab() && currentGraphId(activeTab()!), id,
+  ]);
   const {
     outputViewerKey,
     setOutputViewerKey,
     setMediaViewerId,
     setMediaViewerIndex,
+    openMediaTab,
+    openOutputTab,
     viewers: outputViewers,
   } = createCanvasOutputViewers({
     props,
@@ -1044,6 +1056,7 @@ export function CanvasHost(props: {
     backendsTick,
     outputImagePreviewFor,
     mediaPreviewById,
+    playbackScopeFor,
   });
   const visibleMediaPreviewIds = createMemo(
     (): readonly string[] => {
@@ -1065,6 +1078,11 @@ export function CanvasHost(props: {
     [],
     { equals: sameStringKeys },
   );
+  const mountedMediaIds = createMountedOverlayKeys(visibleMediaPreviewIds, (id) => {
+    const item = mediaPreviewById().get(id);
+    return detailedEditors() && item?.media.kind === "video" && !item.loading && item.opacity > 0 &&
+      mediaScreenRect(item.node, item.preview, settledEditorViewport(), canvasClientRect(), item.paintScale, panMargin) !== undefined;
+  }, 2);
   const valuePreviewById = createMemo(
     () => new Map(valuePreviews().map((item) => [item.id, livePreview(item)])),
   );
@@ -5728,8 +5746,7 @@ export function CanvasHost(props: {
               const y = worldY - hit.node.y - box.y;
               if (x >= 0 && y >= 0 && x < box.width && y < box.height) {
                 if (open) open(screenX, screenY, preview);
-                else singlePicture.open({ x: screenX, y: screenY, focus: canvasEl, pixels: preview.image,
-                  width: preview.width, height: preview.height, src: preview.src, download: preview.download });
+                else singlePicture.open({ x: screenX, y: screenY, focus: canvasEl, download: preview.download });
                 return;
               }
             }
@@ -11505,8 +11522,14 @@ export function CanvasHost(props: {
       );
       const outputItems = paintedPreviewNodes.flatMap((node) => {
         if (node.layout.minimized) return [];
-        const output = model.executedImages[node.id];
         const content = model.previews[node.id];
+        const file = content?.file;
+        const output: ExecutedImagePreview | undefined = model.executedImages[node.id] ??
+          (file && content?.src && content.download && file.mediaType.startsWith('image/') && file.mediaType !== 'image/gif'
+            ? { key: `input:${node.id}`, index: 0, count: 1, images: [{
+                ...file, key: `input:${node.id}:${content.src}`, runtimeId: node.id, outputId: 'preview',
+                descriptorIndex: 0, kind: 'asset', media: content, url: content.src,
+              }] } : undefined);
         const preview = node.layout.preview;
         // A folded or pending preview is only its caption row. A refused
         // output keeps its pager there for the accessible reason alone. A
@@ -11536,7 +11559,7 @@ export function CanvasHost(props: {
                 (content.width ?? 0) > 0 &&
                 Number.isFinite(content.height) &&
                 (content.height ?? 0) > 0
-              ? `${Math.round(content.width!)} x ${Math.round(content.height!)}`
+              ? formatMediaDimensions(Math.round(content.width!), Math.round(content.height!))
               : undefined;
         const state =
           content?.state === "cached"
@@ -14775,12 +14798,10 @@ export function CanvasHost(props: {
           />
         )}
       </Show>
-      <For each={visibleMediaPreviewIds()}>
+      <For each={mountedMediaIds()}>
         {(id) => {
           const item = () => mediaPreviewById().get(id);
-          const playbackScope = () => JSON.stringify([
-            "node", activeTabId(), activeTab() && currentGraphId(activeTab()!), id,
-          ]);
+          const playbackScope = () => playbackScopeFor(id);
           let retainedItem = item()!;
           const currentItem = () => {
             const current = item();
@@ -14797,6 +14818,7 @@ export function CanvasHost(props: {
                   editorViewport(),
                   canvasClientRect(),
                   current.paintScale,
+                  current.media.kind === "video" && !current.loading ? panMargin : 0,
                 );
           };
           const covers = createMemo(() => nodeCovers(id), [], {
@@ -14835,6 +14857,7 @@ export function CanvasHost(props: {
                     <NodeMediaOverlay
                       showAsset={props.showAsset}
                       ownerId={id}
+                      offscreen={!visibleMediaPreviewIds().includes(id)}
                       media={
                         currentItem().media as NodePreview & {
                           readonly kind: "video" | "audio";
@@ -14885,6 +14908,7 @@ export function CanvasHost(props: {
                             undefined
                         );
                       })()}
+                      onTab={currentItem().media.src ? index => openMediaTab(id, index) : undefined}
                       onOpen={
                         currentItem().media.src === undefined
                           ? undefined
@@ -15636,6 +15660,7 @@ export function CanvasHost(props: {
                 pictureSource()?.src,
                 pictureSource()?.media,
               ]),
+              JSON.stringify(["editor", pictureOwner()]),
             );
           let pictureKey: string | undefined;
           let pictureIdentity: string | undefined;
@@ -15980,6 +16005,11 @@ export function CanvasHost(props: {
                   ? {
                       fallbackSrc: assetRenditionUrl(url, "video"),
                       local: localVideoWindow(facts, media, source.edits),
+                      // Only the editor can trade sub-frame audio alignment for immediate playback.
+                      editorClock: facts.unevenFrames === 0 && facts.startTime === 0 && facts.tickRate && facts.duration
+                        && source.edits.every(edit => edit.kind === "trim" || edit.kind === "crop")
+                        ? { ticks: facts.tickRate, duration: facts.duration, width: facts.width, height: facts.height }
+                        : undefined,
                       file: fileVideoSource(url, source.asset.mediaType, file.transport, file.signal),
                       inspection: fileVideoInspection(
                         {
@@ -15995,6 +16025,7 @@ export function CanvasHost(props: {
                         {
                           url: renditionUrl,
                           signal: file.signal,
+                          sampleKey: videoSampleKey(url, facts, media, source.edits),
                           ...(file.transport && { fetch: file.transport }),
                           onRefresh: (listener) => {
                             const principal =
@@ -16389,6 +16420,7 @@ export function CanvasHost(props: {
             };
           };
           const keepPicture = () => {
+            if (item()?.row.viewId === "core.trim" || item()?.row.viewId === "core.crop") return true;
             if (item()?.row.viewId !== "core.imageCompare") return false;
             const { image_a, image_b } = comparisonFrames();
             return ![image_a, image_b].some((frames: readonly CompareFrame[]) => frames[0]?.audio);
@@ -16891,7 +16923,7 @@ export function CanvasHost(props: {
                       (current().output.images.length === 0 &&
                         current().output.batch === undefined)
                         ? {}
-                        : { onOpen: () => setOutputViewerKey(key) })}
+                        : { onOpen: () => setOutputViewerKey(key), onTab: () => openOutputTab(key) })}
                     />
                   )}
                 </Show>

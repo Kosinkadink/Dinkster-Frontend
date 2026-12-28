@@ -36,19 +36,7 @@ const NATIVE_BACKEND =
   process.env["DINKSTER_NATIVE_BACKEND"] ?? "http://127.0.0.1:8765";
 test.use({ seedWorkflows: false });
 
-/** Register the native server as a second backend (no tab targeting yet). */
-async function addNativeBackend(page: Page): Promise<void> {
-  await page.getByTestId("status-connection").click();
-  await page.getByRole("button", { name: "Add machine", exact: true }).click();
-  await page.getByTestId("backend-url-input").fill(NATIVE_BACKEND);
-  await page.getByTestId("backend-add").click();
-}
-
-/**
- * Open a document holding one dev.image.gradient node ('grad') and target
- * ITS tab at the native backend (schema registries are per backend and
- * resolve through the ACTIVE tab's target).
- */
+/** Only the owning Home stamps the producing document into history. */
 async function openGradientDoc(page: Page): Promise<void> {
   await page.evaluate(async () => {
     await window.__dinksterTest!.app.openDocument(
@@ -94,11 +82,6 @@ async function openGradientDoc(page: Page): Promise<void> {
       }),
     )
     .toBe(true);
-  await selectProductOption(
-    page,
-    page.getByTestId("tab-target"),
-    NATIVE_BACKEND,
-  );
   await expect
     .poll(() =>
       page.evaluate(() => {
@@ -278,7 +261,6 @@ test.beforeEach(async ({ page }, testInfo) => {
   requireBackendNodes(served!, ["dev.image.gradient"], testInfo);
   await page.goto("/");
   await waitForWorkspaceReady(page);
-  await addNativeBackend(page);
   await openGradientDoc(page);
 });
 
@@ -409,25 +391,26 @@ test("a run's row is named after the workflow it was queued under, through a ren
   ).toBeVisible();
 
   // A record kept before names were stored keeps its state as its name.
-  await page.route("**/api/history?*", async (route) => {
-    const response = await route.fetch();
-    const body = (await response.json()) as {
-      records: Record<string, unknown>[];
-    };
-    await route.fulfill({
-      response,
-      json: {
-        ...body,
-        records: body.records.map(
-          ({ workflowName: _name, ...record }) => record,
-        ),
+  const unnamed = crypto.randomUUID();
+  const submitted = await page.request.post(`${NATIVE_BACKEND}/api/jobs`, {
+    data: {
+      clientId: "history",
+      jobId: unnamed,
+      project: "default",
+      targets: ["grad"],
+      graph: {
+        nodes: {
+          grad: { nodeType: "dev.image.gradient", inputs: { width: 13, height: 7 } },
+        },
       },
-    });
+    },
   });
+  expect(submitted.status()).toBe(202);
+  await expect.poll(async () => (await durableRecords()).find(record => record.jobId === unnamed)?.state).toBe("completed");
   await page.reload();
   await waitForWorkspaceReady(page);
   await openRuns(page);
-  await expect(entryFor(page, jobId).locator(".run-row-name")).toHaveText(
+  await expect(entryFor(page, unnamed).locator(".run-row-name")).toHaveText(
     "Completed run",
   );
 });

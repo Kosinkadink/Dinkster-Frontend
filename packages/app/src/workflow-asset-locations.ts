@@ -155,9 +155,11 @@ function workflowNamedAssetOccurrences(
         const widget = item.spec.widget
         const input = valueKeyOf(item)
         if (item.apiName === undefined || item.spec.sent === false || connected.isInputConnected(input) ||
-            widgetValueOf(item.spec.widget) !== 'file' || widget?.selection === true || widget?.place === true || widget === undefined) return []
+            widgetValueOf(item.spec.widget) !== 'file' || widget?.place === true || widget === undefined) return []
         const value = item.derivedValue ?? node.values[input] ?? item.automatic?.value ?? effectiveWidgetDefault(widget)
         const asset = isAssetRef(value) ? value : undefined
+        // Source selections can hold a file or a file-free choice. Only the file is a requirement.
+        if (widget.selection === true && asset === undefined) return []
         const name = asset?.name ?? value
         if (typeof name !== 'string') return []
         const valid = !widget.kind?.startsWith('model/') || (name.length > 0 && name.length <= 4096 && !/[\\\x00-\x1f\x7f]/.test(name) && !/^[A-Za-z]:/.test(name) &&

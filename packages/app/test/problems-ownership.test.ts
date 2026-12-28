@@ -254,8 +254,7 @@ const CHAIN_DOC = {
 }
 
 /** A native backend with live schemas, plus the CHAIN_DOC tab targeted at it. */
-async function nativeSetup(): Promise<{ backend: Extract<Backend, { protocol: 'dinkster' }>; tab: Tab }> {
-  const added = app.addBackend('http://native:8000', 'Native', false, 'dinkster')
+async function nativeSetup(added = app.addBackend('http://native:8000', 'Native', false, 'dinkster')): Promise<{ backend: Extract<Backend, { protocol: 'dinkster' }>; tab: Tab }> {
   if (!added || added.protocol !== 'dinkster') throw new Error('addBackend rejected')
   added.registry.set(buildDinksterRegistry(added.id, nodesPayload))
   expect((await app.openDocument(CHAIN_DOC, 'Chain'))).toEqual([])
@@ -330,8 +329,8 @@ describe('workflow model presence', () => {
     kind: 'input', id, optional: false, type: { kind: 'concrete', name: 'ASSET' },
     widget: { widgetType: 'ASSET', kind, options: {} },
   })
-  const setup = async (values: Record<string, Json>, body: NodeSchema['body'] = Object.keys(values).map((id) => field(id))) => {
-    const { backend } = await nativeSetup()
+  const setup = async (values: Record<string, Json>, body: NodeSchema['body'] = Object.keys(values).map((id) => field(id)), target?: Backend) => {
+    const { backend } = await nativeSetup(target)
     vi.spyOn(backend.connection.status, 'get').mockReturnValue('connected')
     vi.spyOn(backend.connection, 'guessAssets').mockResolvedValue([])
     const schema: NodeSchema = { type: 'ModelLoader', displayName: 'Load model', category: 'test', source: 'v3', isOutputNode: false, body }
@@ -351,7 +350,7 @@ describe('workflow model presence', () => {
   it('keeps the submitted model kind when schemas change before a missing-asset response', async () => {
     const asset = { digest: 'blake3:' + 'b'.repeat(64), name: 'exact.safetensors', size: 731,
       mediaType: 'application/octet-stream', virtualPath: 'models/exact.safetensors' }
-    const { backend, tab } = await setup({ model: asset }, [field('model', 'model/vae')])
+    const { backend, tab } = await setup({ model: asset }, [field('model', 'model/vae')], app.backends.get()[0]!)
     vi.spyOn(backend.connection, 'uploadAsset').mockResolvedValue('blake3:' + 'c'.repeat(64))
     const submit = deferred<unknown>()
     const submitSpy = vi.spyOn(backend.connection, 'submit').mockReturnValue(submit.promise as never)
@@ -516,16 +515,22 @@ describe('workflow model presence', () => {
     expect(app.store.executions.get().size).toBe(0)
   })
 
-  it('checks active flattened model fields, not dormant choices, media, selections or digest references', async () => {
+  it('reviews selection-backed model files without treating source choices as model names', async () => {
     vi.spyOn(DinksterConnection.prototype, 'checkAssetAvailability').mockResolvedValue([
       { digest: 'blake3:' + 'a'.repeat(64), status: 'missing' },
+      { digest: 'blake3:' + 'b'.repeat(64), status: 'missing' },
     ])
+    const selectedFile = { digest: 'blake3:' + 'b'.repeat(64), name: 'selected.safetensors', size: 17,
+      mediaType: 'application/octet-stream', virtualPath: 'models/selected.safetensors' }
     const { backend, tab } = await setup({ 'files.model': 'active.safetensors', media: 'picture.png', selection: 'baked-in',
+      selectedFile,
       digest: { digest: 'blake3:' + 'a'.repeat(64), name: 'stored.safetensors', size: 1, mediaType: 'application/octet-stream', virtualPath: 'models/stored.safetensors' },
       'mode.offline': 'dormant.safetensors',
     }, [
       { kind: 'group', id: 'files', value: field('file'), keys: { kind: 'named', names: ['model'] }, grows: 'button', minMembers: 1, maxMembers: 1 }, field('media', 'media/image'),
       { ...field('selection', 'model/vae'), widget: { ...field('selection').widget!, selection: true } }, field('digest'),
+      { ...field('selectedFile', 'model/vae'), type: { kind: 'union', names: ['ASSET', 'COMBO'] },
+        widget: { ...field('selectedFile', 'model/vae').widget!, selection: true } },
       { kind: 'choice', id: 'mode', shared: [], required: true, options: [{ key: 'online', label: 'Online', rows: [] }, { key: 'offline', label: 'Offline', rows: [field('offline')] }], default: 'online' },
     ])
     await vi.waitFor(() => expect(models(tab).filter((entry) => entry.code === 'model.availability.missing')).toHaveLength(1))
@@ -540,6 +545,7 @@ describe('workflow model presence', () => {
     expect(app.assetConsent.get()?.models?.map((entry) => entry.requirement)).toEqual([
       { name: 'active.safetensors', kind: 'model/checkpoint' },
       { name: 'stored.safetensors', kind: 'model/checkpoint', asset: tab.store.doc.graphs['g0']!.nodes['n0']!.values['digest'] },
+      { name: 'selected.safetensors', kind: 'model/vae', asset: selectedFile },
     ])
     expect(app.assetConsent.get()?.retry).toBeUndefined()
     expect(app.store.executions.get().size).toBe(0)
@@ -1050,7 +1056,7 @@ describe('late async results and dead owners', () => {
   })
 
   it('reconciles kept group warnings after Run, Undo and Redo without losing unrelated run problems', async () => {
-    const { backend } = await nativeSetup()
+    const { backend } = await nativeSetup(app.backends.get()[0]!)
     backend.registry.set(buildDinksterRegistry(backend.id, { ...nodesPayload, nodes: {
       ...(nodesPayload.nodes as Record<string, object>),
       CreateList: { schemaVersion: DINKSTER_SCHEMA_WIRE_VERSION, body: [
@@ -1111,7 +1117,7 @@ describe('late async results and dead owners', () => {
   })
 
   it('blocks a stale wire-15 artifact before POST when mode changes during source upload', async () => {
-    const { backend, tab } = (await nativeSetup())
+    const { backend, tab } = await nativeSetup(app.backends.get()[0]!)
     const clean = app.compileTab(tab, {
       kind: 'partial', targets: [{ instancePath: [], node: asNodeId('n1') }],
     })
@@ -1145,7 +1151,7 @@ describe('late async results and dead owners', () => {
   })
 
   it('blocks a retired session artifact before POST even when its revision is unchanged', async () => {
-    const { backend, tab } = (await nativeSetup())
+    const { backend, tab } = await nativeSetup(app.backends.get()[0]!)
     const upload = deferred<string>()
     const uploadSpy = vi.spyOn(backend.connection, 'uploadAsset').mockReturnValue(upload.promise)
     const submitSpy = vi.spyOn(backend.connection, 'submit')
@@ -1159,7 +1165,7 @@ describe('late async results and dead owners', () => {
   })
 
   it('blocks a retired session captured-body retry before transport', async () => {
-    const { backend, tab } = (await nativeSetup())
+    const { backend, tab } = await nativeSetup(app.backends.get()[0]!)
     vi.spyOn(backend.connection, 'uploadAsset').mockResolvedValue('blake3:' + 'a'.repeat(64))
     vi.spyOn(backend.connection.api.models, "planDownload").mockResolvedValue({ name: 'held.safetensors', kind: 'model/checkpoint', status: 'local' })
     vi.spyOn(backend.connection.api.models, "downloads").mockResolvedValue({ instance: 'test', jobs: [] })
@@ -1186,7 +1192,7 @@ describe('late async results and dead owners', () => {
   })
 
   it('a submit rejection retains compile warnings alongside validation errors', async () => {
-    const { backend, tab } = (await nativeSetup())
+    const { backend, tab } = await nativeSetup(app.backends.get()[0]!)
     vi.spyOn(backend.connection, 'uploadAsset').mockResolvedValue('blake3:' + 'a'.repeat(64))
     const compiled = app.compileTab(tab, {
       kind: 'partial', targets: [{ instancePath: [], node: asNodeId('n1') }],
@@ -1222,7 +1228,7 @@ describe('late async results and dead owners', () => {
   })
 
   it('a queue rejection landing after a same-lineage replacement does not clobber it', async () => {
-    const { backend, tab } = (await nativeSetup())
+    const { backend, tab } = await nativeSetup(app.backends.get()[0]!)
     vi.spyOn(backend.connection, 'uploadAsset').mockResolvedValue('blake3:' + 'a'.repeat(64))
     const submit = deferred<{ ok: false; diagnostics: readonly unknown[] }>()
     const submitSpy = vi.spyOn(backend.connection, 'submit').mockReturnValue(submit.promise as never)
@@ -1239,7 +1245,7 @@ describe('late async results and dead owners', () => {
   })
 
   it('a late assetsMissing response never installs a consent dialog for a dead session', async () => {
-    const { backend, tab } = (await nativeSetup())
+    const { backend, tab } = await nativeSetup(app.backends.get()[0]!)
     vi.spyOn(backend.connection, 'uploadAsset').mockResolvedValue('blake3:' + 'a'.repeat(64))
     const submit = deferred<unknown>()
     const submitSpy = vi.spyOn(backend.connection, 'submit').mockReturnValue(submit.promise as never)

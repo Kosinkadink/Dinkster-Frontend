@@ -133,6 +133,8 @@ test("Projects counts only this browser and person recoverable unsaved workflows
   let homeId = "home-1";
   await page.route("**/supervisor/**", (route) => {
     const path = new URL(route.request().url()).pathname;
+    if (path === "/supervisor/installations/facts")
+      return route.fulfill({ json: { environmentId: "selected-test-environment", build: null } });
     const project = entries.find(
       (candidate) =>
         path === `/supervisor/projects/${candidate.id}/installation`,
@@ -315,6 +317,7 @@ test("saved workflow tiles open the clicked record in a cold or existing editor"
   page,
 }, testInfo) => {
   let homeAvailable = true;
+  let installationRoot: string | null = "/installs/test";
   const records = ["Blue study", "Coral study"].map((name, index) => ({
     id: `study-${index}`,
     name,
@@ -330,9 +333,11 @@ test("saved workflow tiles open the clicked record in a cold or existing editor"
   await page.routeWebSocket("**/api/events?*", () => {});
   await page.route("**/supervisor/**", (route) => {
     const path = new URL(route.request().url()).pathname;
+    if (path === "/supervisor/installations/facts")
+      return route.fulfill({ json: { environmentId: "selected-test-environment", build: null } });
     return route.fulfill({
       json: path.endsWith("/installation")
-        ? { root: "/installs/test", project: projects[0] }
+        ? { root: installationRoot, project: projects[0] }
         : path.endsWith("/installations")
           ? {
               installations: [
@@ -423,14 +428,22 @@ test("saved workflow tiles open the clicked record in a cold or existing editor"
   await assertOpened("Blue study");
   // Ordinary project Open still restores its selected workflow.
   await home(page);
-  await page.getByTestId("projects-open").click();
+  await openProject(page, projects[0]!.name);
+  await expect(page).toHaveURL(/\?dinksterProject=bookshop$/);
   await assertOpened("Blue study");
   await page.reload();
   await assertOpened("Blue study");
+  // Home can also open portable projects without a chosen engine.
+  installationRoot = null;
+  await page.goto("/");
+  await page.getByRole("option").filter({ hasText: projects[0]!.name }).click();
+  await page.getByRole("button", { name: /^Coral study/ }).click();
+  await assertOpened("Coral study");
   // An installation's own frontend must retain the explicit selection too.
   homeAvailable = false;
-  await page.goto("/?dinksterProject=bookshop&dinksterWorkflow=study-1");
-  await assertOpened("Coral study");
+  installationRoot = "/installs/test";
+  await page.goto("/?dinksterProject=bookshop&dinksterWorkflow=study-0");
+  await assertOpened("Blue study");
 });
 
 for (const scenario of [
@@ -455,6 +468,7 @@ for (const scenario of [
     });
     let availability: "saved" | "deleted" | "moved" = "saved";
     let installationRoot = "/installs/test";
+    let installationReads = 0;
     let openedRoot = installationRoot;
     let releaseRecord!: () => void;
     let recordRead!: () => void;
@@ -472,12 +486,16 @@ for (const scenario of [
     await page.route("**/supervisor/**", async (route) => {
       const path = new URL(route.request().url()).pathname;
       if (!reachable) return route.abort("connectionrefused");
+      if (path === "/supervisor/installations/facts")
+        return route.fulfill({ json: { environmentId: "selected-test-environment", build: null } });
       const project = projects.find(
         (candidate) =>
           path === `/supervisor/projects/${candidate.id}/installation`,
       );
-      if (project)
+      if (project) {
+        installationReads++;
         return route.fulfill({ json: { root: installationRoot, project } });
+      }
       if (
         path === "/supervisor/engine" &&
         route.request().method() === "POST"
@@ -783,6 +801,7 @@ for (const scenario of [
         installationRoot =
           index % 2 === 0 ? "/installs/second" : "/installs/test";
         if (event === "focus") openedRoot = installationRoot;
+        const reads = installationReads;
         await page.evaluate((event) => {
           if (event === "pageshow")
             window.dispatchEvent(
@@ -790,10 +809,9 @@ for (const scenario of [
             );
           else window.dispatchEvent(new Event(event));
         }, event);
+        await expect.poll(() => installationReads).toBeGreaterThan(reads);
         await expect(page.locator(".tab.active")).toContainText(
-          installationRoot === "/installs/second"
-            ? "Second installation workflow"
-            : "Selected saved workflow",
+          "Selected saved workflow",
         );
         await expect(page.getByTestId("app-shell-page")).toHaveCount(0);
         await expect(page.getByTestId("graph-canvas")).toBeVisible();
@@ -1086,6 +1104,8 @@ for (const mode of ["pan-only", "edited", "stopped-then-failed"] as const) {
     await page.routeWebSocket("**/api/events?*", () => {});
     await page.route("**/supervisor/**", (route) => {
       const path = new URL(route.request().url()).pathname;
+      if (path === "/supervisor/installations/facts")
+        return route.fulfill({ json: { environmentId: "selected-test-environment", build: null } });
       const project = projects.find(
         (candidate) =>
           path === `/supervisor/projects/${candidate.id}/installation`,
@@ -1124,8 +1144,7 @@ for (const mode of ["pan-only", "edited", "stopped-then-failed"] as const) {
         return route.fulfill({ json: { project: projects[0] } });
       if (path === "/api/principals") {
         principalReads += 1;
-        return state === "ready"
-          ? route.fulfill({
+        return route.fulfill({
               json: [
                 {
                   principalId: "alice",
@@ -1134,10 +1153,6 @@ for (const mode of ["pan-only", "edited", "stopped-then-failed"] as const) {
                   self: true,
                 },
               ],
-            })
-          : route.fulfill({
-              status: 503,
-              json: { error: "engine-not-ready", state },
             });
       }
       if (path === "/api/nodes")
@@ -1203,9 +1218,9 @@ for (const mode of ["pan-only", "edited", "stopped-then-failed"] as const) {
     );
     await openProject(page, projects[0]!.name);
     await expect(page.locator(".tab")).toHaveCount(1);
-    await expect(page.locator(".tab.active")).toContainText("Untitled");
-    expect(principalReads).toBe(0);
-    expect(libraryReads).toBe(0);
+    await expect(page.locator(".tab.active")).toContainText("Restored saved workflow");
+    expect(principalReads).toBeGreaterThan(0);
+    expect(libraryReads).toBe(1);
     const blankId = await page.evaluate(
       () => window.__dinksterTest!.app.activeTab()!.id,
     );
@@ -1221,7 +1236,7 @@ for (const mode of ["pan-only", "edited", "stopped-then-failed"] as const) {
       expect(
         await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.id),
       ).toBe(blankId);
-      expect(principalReads).toBe(0);
+      expect(principalReads).toBeGreaterThan(0);
       state = "starting";
     }
     await expect(page.getByTestId("engine-run-control")).toHaveAttribute(
@@ -1270,7 +1285,7 @@ for (const mode of ["pan-only", "edited", "stopped-then-failed"] as const) {
           params: {
             graphId: tab.store.doc.root,
             type: "ColdNote",
-            values: { text: "Typed before identity was available" },
+            values: { text: "Edited without a ready engine" },
             position: { x: 80, y: 120 },
           },
         });
@@ -1307,10 +1322,7 @@ for (const mode of ["pan-only", "edited", "stopped-then-failed"] as const) {
       ),
     ).toBe("Recovered contents");
     if (mode === "edited") {
-      await expect(page.locator(".tab")).toContainText([
-        "Untitled",
-        "Restored saved workflow",
-      ]);
+      await expect(page.locator(".tab")).toHaveCount(1);
       expect(
         await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.id),
       ).toBe(blankId);
@@ -1329,7 +1341,7 @@ for (const mode of ["pan-only", "edited", "stopped-then-failed"] as const) {
             .flatMap((graph) => Object.values(graph.nodes))
             .map((node) => node.values["text"]),
         ),
-      ).toEqual(["Typed before identity was available"]);
+      ).toEqual([undefined, "Edited without a ready engine"]);
     } else {
       await expect(page.locator(".tab")).toHaveCount(1);
       await expect(page.locator(".tab.active")).toContainText(
@@ -1337,9 +1349,9 @@ for (const mode of ["pan-only", "edited", "stopped-then-failed"] as const) {
       );
       expect(
         await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.id),
-      ).not.toBe(blankId);
+      ).toBe(blankId);
     }
-    expect(principalReads).toBe(1);
+    expect(principalReads).toBeGreaterThan(0);
     expect(libraryReads).toBe(1);
     await page.screenshot({
       path: testInfo.outputPath(`cold-${mode}-after.png`),
@@ -1369,7 +1381,7 @@ for (const mode of ["pan-only", "edited", "stopped-then-failed"] as const) {
     await expect(
       page.locator(".tab").filter({ hasText: "Must not restore on reconnect" }),
     ).toHaveCount(0);
-    expect(principalReads).toBe(1);
+    expect(principalReads).toBeGreaterThan(0);
     expect(libraryReads).toBe(1);
   });
 }

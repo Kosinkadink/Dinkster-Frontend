@@ -133,6 +133,8 @@ export interface CompileArtifact {
   readonly provenance: Provenance
   /** Selector/random choices resolved during compile. */
   readonly choices?: readonly SelectorChoice[]
+  /** Occurrences bypassed for this run, independent of the authored snapshot. */
+  readonly executionBypass?: readonly string[]
   /** Lower count estimates used without changing the saved workflow. */
   readonly listCountChoices?: ListCountChoices
   /**
@@ -197,6 +199,7 @@ export interface WorkspaceCompileArtifact {
   readonly partialTargets?: readonly string[]
   readonly provenance: WorkspaceProvenance
   readonly choices?: readonly SelectorChoice[]
+  readonly executionBypass?: readonly string[]
   readonly listCountChoices?: ListCountChoices
   readonly automaticTaps?: readonly AutomaticTap[]
   readonly diagnostics: readonly Diagnostic[]
@@ -231,6 +234,7 @@ export function projectWorkspaceCompileArtifact(artifact: CompileArtifact): Work
     ...(artifact.dinksterTargets === undefined ? {} : { dinksterTargets: artifact.dinksterTargets }),
     ...(artifact.partialTargets === undefined ? {} : { partialTargets: artifact.partialTargets }),
     provenance,
+    ...(artifact.executionBypass === undefined ? {} : { executionBypass: artifact.executionBypass }),
     ...(artifact.listCountChoices === undefined ? {} : { listCountChoices: artifact.listCountChoices }),
     ...(artifact.choices === undefined ? {} : {
       choices: artifact.choices.map((choice) => ({

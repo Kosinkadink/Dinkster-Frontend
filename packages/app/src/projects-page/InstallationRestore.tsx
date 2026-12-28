@@ -1,10 +1,11 @@
-import { createEffect, createMemo, createSignal, onCleanup, onMount, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from 'solid-js'
 import ArchiveRestore from 'lucide-solid/icons/archive-restore'
+import Wrench from 'lucide-solid/icons/wrench'
 import X from 'lucide-solid/icons/x'
 import {
-  createPageLoad, ProductButton, ProductDialog, ProductPageLoad, ProductPanelMessage, ProductSelect, ProductTable, ProductTableNote,
+  createPageLoad, ProductButton, ProductDialog, ProductNotice, ProductPageLoad, ProductPanelMessage, ProductPath, ProductSelect, ProductTable, ProductTableNote,
 } from '@dinkster/ui'
-import { activeLocale } from '@dinkster/core'
+import { activeLocale, formatByteSize } from '@dinkster/core'
 import { RequestFailure, supervisorApi } from '@dinkster/client'
 import type { SetupJob } from '../setup-job.js'
 import { setupJobActive } from '../setup-job.js'
@@ -50,7 +51,7 @@ async function request<T>(send: () => Promise<T>, onRefusal?: (refused: PlanRefu
   }
 }
 
-type Operation = 'restore' | 'remove' | 'update' | 'check' | 'cleanup' | 'move' | 'development'
+type Operation = Exclude<SetupJob['operation'], 'setup' | undefined>
 
 function startJob(operation: Operation, planId: string): Promise<SetupJob> {
   switch (operation) {
@@ -58,10 +59,40 @@ function startJob(operation: Operation, planId: string): Promise<SetupJob> {
     case 'remove': return setup.startRemove(planId, log)
     case 'update': return setup.startUpdate(planId, log)
     case 'check': return setup.startCheck(planId, log)
+    case 'repair': return setup.startRepair(planId, log)
     case 'cleanup': return setup.startCleanup(planId, log)
     case 'move': return setup.startMove(planId, log)
     case 'development': return setup.startDevelopment(planId, log)
   }
+}
+
+export function InstallationRepair(props: {
+  root: string; name: string; jobs: ReturnType<typeof createInstallationJobs>; onDismiss: () => void
+}) {
+  const message = useAppMessage()
+  type Review = { plan: { id: string; root: string; version: string; approval: string }; activeJob: SetupJob | null }
+  const page = createPageLoad<Review>()
+  const read = async () => {
+    const review = await request(() => setup.planRepair<Review>(props.root, log))
+    if (review.plan.root !== props.root || !review.plan.id || !review.plan.version || !review.plan.approval || setupJobActive(review.activeJob)) {
+      throw new Error(message('installations.repair.unavailable'))
+    }
+    return review
+  }
+  void page.load(read)
+  const disabled = () => !page.value() || page.pending() || Boolean(page.error()) || props.jobs.blocked()
+  const repair = async () => {
+    if (disabled()) return
+    await props.jobs.start({ operation: 'repair', planId: page.value()!.plan.id })
+    props.onDismiss()
+  }
+  return <ProductDialog title={message('installations.repair.title', { name: props.name })} pending={props.jobs.changing()} onDismiss={props.onDismiss}
+    action={<ProductButton icon={Wrench} fill="solid" disabled={disabled()} onClick={() => { void repair() }}>{message('installations.repair.action')}</ProductButton>}>
+    <ProductPath value={props.root} />
+    <ProductPageLoad page={page} read={read} loadingLabel={message('setup.checking')}>
+      {(review) => <p>{message('installations.repair.detail', { version: review.plan.version })}</p>}
+    </ProductPageLoad>
+  </ProductDialog>
 }
 
 /** The page observes process-owned work independently of the selected detail or review. */
@@ -112,8 +143,8 @@ export function createInstallationJobs(onTerminal: (job: SetupJob) => void) {
     }
   })
   const blocked = () => changing() || unresolved() || page.pending() || Boolean(page.error()) || setupJobActive(page.value())
-  async function start(target: { readonly operation: 'restore' | 'remove' | 'update'; readonly planId: string } | {
-    readonly operation: 'update' | 'check' | 'cleanup'; readonly root: string
+  async function start(target: { readonly operation: 'restore' | 'remove' | 'update' | 'repair'; readonly planId: string } | {
+    readonly operation: 'check' | 'cleanup'; readonly root: string
   } | {
     readonly operation: 'move'; readonly root: string; readonly destination: string
   } | DevelopmentSources & {
@@ -137,7 +168,6 @@ export function createInstallationJobs(onTerminal: (job: SetupJob) => void) {
               const { operation: _, ...form } = target
               return setup.planDevelopment(form, log)
             }
-            case 'update': return setup.planUpdate(target.root, log)
             case 'check': return setup.planCheck(target.root, log)
             case 'cleanup': return setup.planCleanup(target.root, log)
           }
@@ -209,14 +239,33 @@ export function createInstallationJobs(onTerminal: (job: SetupJob) => void) {
   return { page, refresh, blocked, changing, unresolved, error, refusal, refusals, dismissError: () => setError(undefined), start, cancel }
 }
 
-interface Snapshot {
+export interface Snapshot {
   readonly engine: { readonly version: string }
   readonly metadata?: Readonly<Record<string, string>>
 }
 
+export type RecordedSoftware = readonly {
+  kind: 'engine' | 'editor' | 'compiler' | 'base' | 'pack'
+  name: string
+  version: string | null
+  digest: string | null
+}[]
+
+interface Availability {
+  availableLocally: boolean
+  downloadRequired: readonly { artifact: string; size?: number | null }[]
+  unavailableExact: readonly { kind: string; artifact: string; pack?: string }[]
+}
+
 interface RestorePlan {
   readonly exact: boolean
-  readonly alternatives: readonly { readonly planId: string; readonly approval: string; readonly snapshot: Snapshot }[]
+  readonly restartRequired?: boolean
+  readonly nextUpdateChannel?: SetupJob['channel']
+  readonly affectedProjects?: readonly { name: string }[] | null
+  readonly currentSoftware?: RecordedSoftware | null
+  readonly requestedSoftware?: RecordedSoftware
+  readonly availability?: Availability
+  readonly alternatives: readonly { readonly planId: string; readonly approval: string; readonly snapshot: Snapshot; software?: RecordedSoftware; availability?: Availability }[]
 }
 
 interface RestoreCheck {
@@ -236,7 +285,7 @@ const parsed = <T,>(text: string | undefined): T | undefined => {
   try { return text === undefined ? undefined : JSON.parse(text) as T } catch { return undefined }
 }
 
-function software(snapshot: Snapshot): Software {
+export function software(snapshot: Snapshot, recorded?: RecordedSoftware): Software {
   const metadata = snapshot.metadata ?? {}
   const pieces = new Map<string, string>([['dinkster', snapshot.engine.version]])
   const packages = new Map<string, string>()
@@ -246,19 +295,35 @@ function software(snapshot: Snapshot): Software {
     if (name && version) packages.set(name.toLowerCase().replaceAll('_', '-'), version)
   }
   const python = parsed<{ python?: unknown }>(metadata['base-manifest.json'])?.python
-  for (const [piece, value] of [['editor', packages.get('dinkster-frontend')], ['python', python], ['pytorch', packages.get('torch')]] as const) {
+  for (const [piece, value] of [['editor', packages.get('dinkster-frontend')], ['compiler', packages.get('dinkster-workflow')], ['python', python], ['pytorch', packages.get('torch')]] as const) {
     if (typeof value === 'string') pieces.set(piece, value)
   }
-  for (const name of ['dinkster', 'dinkster-frontend', 'torch']) packages.delete(name)
+  for (const name of ['dinkster', 'dinkster-frontend', 'dinkster-workflow', 'torch']) packages.delete(name)
   for (const row of parsed<{ packs?: readonly { pack?: unknown; version?: unknown }[] }>(metadata['dinkster.lock'])?.packs ?? []) {
     if (typeof row.pack !== 'string' || typeof row.version !== 'string') continue
     pieces.set(`pack:${row.pack}`, row.version)
     packages.delete(row.pack)
   }
+  for (const row of recorded ?? []) {
+    const key = row.kind === 'engine' ? 'dinkster' : row.kind === 'pack' ? `pack:${row.name}` : row.kind
+    const digest = row.digest?.split(':').pop()?.slice(0, 12)
+    const version = row.kind === 'base' && digest ? `${row.version ?? row.name} (${digest})` : row.version ?? digest
+    if (version) pieces.set(key, version)
+  }
   return { pieces, packages }
 }
 
-const pieceOrder = ['dinkster', 'editor', 'python', 'pytorch']
+export function usePieceName() {
+  const message = useAppMessage()
+  return (key: string) => {
+    if (key === 'compiler' || key === 'base') return message(`installations.update.${key}`)
+    if (!key.startsWith('pack:')) return message(`installations.restore.piece.${key}`)
+    const words = key.slice('pack:'.length).replace(/^dinkster-/, '').replaceAll('-', ' ')
+    return message('installations.restore.piece.pack', { name: words.charAt(0).toUpperCase() + words.slice(1) })
+  }
+}
+
+const pieceOrder = ['dinkster', 'editor', 'compiler', 'base', 'python', 'pytorch']
 const byVersion = (left: string | undefined, right: string | undefined) => (left ?? '').localeCompare(right ?? '', undefined, { numeric: true })
 
 interface Change {
@@ -301,9 +366,9 @@ export function InstallationRestore(props: {
   const view = createMemo(() => {
     const check = page.value()
     if (!check) return undefined
-    const now = check.now && software(check.now)
-    const recorded = check.recorded && software(check.recorded)
-    const alternatives = check.plan.alternatives.map((alternative) => ({ alternative, software: software(alternative.snapshot) }))
+    const now = check.plan.currentSoftware !== null && check.now ? software(check.now, check.plan.currentSoftware) : undefined
+    const recorded = check.recorded && software(check.recorded, check.plan.requestedSoftware)
+    const alternatives = check.plan.alternatives.map((alternative) => ({ alternative, software: software(alternative.snapshot, alternative.software) }))
     const keys = [...new Set([now, recorded, ...alternatives.map((row) => row.software)].flatMap((side) => side ? [...side.pieces.keys()] : []))]
       .sort((left, right) => {
         const rank = (key: string) => key.startsWith('pack:') ? pieceOrder.length : pieceOrder.indexOf(key)
@@ -335,13 +400,13 @@ export function InstallationRestore(props: {
     const packages = [...names].filter((name) => current.now?.packages.get(name) !== after.software.packages.get(name)).length
     return packages ? [...rows, { key: 'other', now: undefined, after: undefined, packages }] : rows
   })
-  const pieceName = (key: string) => {
-    if (!key.startsWith('pack:')) return message(`installations.restore.piece.${key}`)
-    const words = key.slice('pack:'.length).replace(/^dinkster-/, '').replaceAll('-', ' ')
-    return message('installations.restore.piece.pack', { name: words.charAt(0).toUpperCase() + words.slice(1) })
-  }
+  const pieceName = usePieceName()
   const restorable = () => Boolean(view()?.alternatives.length && changes().length)
+  const plan = () => page.value()?.plan
+  const availability = () => selected()?.alternative.availability
+  const downloads = () => availability()?.downloadRequired ?? []
   const disabled = () => !restorable() || !selected() || page.pending() || Boolean(page.error()) || props.jobs.changing() || props.jobs.blocked()
+    || Boolean(availability()?.unavailableExact.length) || plan()?.currentSoftware === null
   let before: string | undefined
   const started = () => {
     const job = props.jobs.page.value()
@@ -366,16 +431,46 @@ export function InstallationRestore(props: {
     setOutcome(unconfirmed ? 'unconfirmed' : current.plan.alternatives.map((row) => row.approval).join() === reviewed ? 'refused' : 'changed')
   }
   void page.load(read)
-  const [projects, setProjects] = createSignal<number | null>(null)
-  void request(() => supervisorApi('').installations.usage<{ projects: number | null }>(props.root, log))
-    .then((usage) => setProjects(usage.projects), () => undefined)
+  const [usage, setUsage] = createSignal<number | null>(null)
+  const projects = () => {
+    const affected = plan()?.affectedProjects
+    return affected === undefined ? usage() : affected?.length ?? null
+  }
+  const [channel, setChannel] = createSignal<SetupJob['channel']>()
+  void request(() => supervisorApi('').installations.facts<{ build: { channel?: SetupJob['channel'] } | null }>(props.root, log))
+    .then((facts) => setChannel(facts.build?.channel), () => undefined)
+  createEffect(() => {
+    if (!plan() || plan()?.affectedProjects !== undefined) return
+    void request(() => supervisorApi('').installations.usage<{ projects: number | null }>(props.root, log))
+      .then((result) => setUsage(result.projects), () => undefined)
+  })
   const time = () => new Date(props.time).toLocaleString(locale().tag, { dateStyle: 'medium', timeStyle: 'short' })
-  const button = () => <ProductButton icon={ArchiveRestore} fill="solid" disabled={disabled()} onClick={() => { void restore() }}>{message('installations.restore.apply')}</ProductButton>
-  return <ProductDialog title={message('installations.restore.dialogTitle', { time: time() })} pending={props.jobs.changing()} onDismiss={props.onDismiss} growth="down"
+  const button = () => <ProductButton icon={ArchiveRestore} fill="solid" disabled={disabled()} onClick={() => { void restore() }}>{message(downloads().length ? 'installations.restore.download' : 'installations.restore.apply')}</ProductButton>
+  return <ProductDialog title={message('installations.restore.dialogTitle', { time: time() })} pending={props.jobs.changing()} onDismiss={props.onDismiss} size="wide"
     action={!view() || restorable() ? button() : undefined}>
-    <p class="dinkster-description">{projects() === null
-      ? message('installations.restore.explanation', { name: props.name })
-      : message('installations.restore.explanationUsed', { name: props.name, count: projects()! })}</p>
+    <Show when={restorable()}>
+      <p class="dinkster-description">{projects() === null
+        ? message('installations.restore.explanation', { name: props.name })
+        : message('installations.restore.explanationUsed', { name: props.name, count: projects()! })}</p>
+      <Show when={plan()?.nextUpdateChannel ?? channel()}>{(saved) => <p class="dinkster-description">{message('installations.restore.channel', { channel: message(`setup.channel.${saved()}`) })}</p>}</Show>
+      <Show when={plan()?.restartRequired}><p class="dinkster-description">{message('installations.restore.restart', { name: props.name })}</p></Show>
+    </Show>
+    <Show when={plan()?.affectedProjects === null}><ProductNotice tone="warning">{message('installations.restore.impactUnknown')}</ProductNotice></Show>
+    <Show when={plan()?.affectedProjects?.length}><p class="dinkster-description">{plan()?.affectedProjects?.map((project) => project.name).join(', ')}</p></Show>
+    <Show when={plan()?.currentSoftware === null}><ProductNotice tone="warning">{message('installations.restore.currentUnknown')}</ProductNotice></Show>
+    <For each={plan()?.availability?.unavailableExact}>{(item) => <ProductNotice tone="warning">
+      {item.kind === 'live source' ? message('installations.restore.liveSource')
+        : item.kind === 'pack-source' ? message('installations.restore.packSource', { name: item.pack ?? item.artifact })
+          : message('installations.restore.missing', { name: item.artifact })}
+    </ProductNotice>}</For>
+    <Show when={restorable() && !plan()?.exact}><ProductNotice tone="warning">{message('installations.restore.substitution')}</ProductNotice></Show>
+    <Show when={restorable() && availability()?.availableLocally}><p class="dinkster-description">{message('installations.restore.local')}</p></Show>
+    <Show when={restorable() && downloads().length}>
+      <ProductTable variant="quiet" label={message('installations.restore.required')} rows={downloads()} columns={[
+        { label: message('installations.restore.required'), cell: (row) => row.artifact },
+        { label: message('installations.size'), cell: (row) => row.size == null ? message('installations.restore.unknown') : formatByteSize(row.size) },
+      ]} />
+    </Show>
     <Show when={!page.error() && !page.pending() && restorable() && outcome()}>{(line) => <ProductPanelMessage tone="error" message={message(`installations.restore.outcome.${line()}`)} />}</Show>
     <ProductPageLoad page={page} read={read} loadingLabel={message('installations.restore.loading')}>
       {() => <Show when={view()?.alternatives.length} fallback={<ProductPanelMessage tone="error" message={message('installations.restore.unavailable')} />}>

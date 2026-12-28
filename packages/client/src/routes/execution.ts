@@ -21,6 +21,10 @@ export class ExecutionRoutes implements RouteMethods<'execution'> {
     return callRoute(this.transport, 'execution', 'checkWorkflow', { body })
   }
 
+  submitProject(body: Parameters<ExecutionRoutes['submit']>[0]): Promise<Response> {
+    return callRoute(this.transport, 'execution', 'submitProject', { body })
+  }
+
   submit(body: {
     readonly clientId: string
     readonly jobId: string
@@ -79,6 +83,7 @@ export class ExecutionRoutes implements RouteMethods<'execution'> {
     options: {
       readonly cache?: RequestCache
       readonly signal?: AbortSignal
+      readonly headers?: Readonly<Record<string, string>>
     } = {},
   ): Promise<Response> {
     return callRoute(this.transport, 'execution', 'value', {

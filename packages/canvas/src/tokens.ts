@@ -23,7 +23,7 @@ export const canvasPaintTokens = {
   attachedMaxWidth: CANVAS_ATTACHED_MAX_WIDTH,
   imageOpacityScale: IMAGE_OPACITY_MAX,
   editor: {
-    imageCompare: { initialSplit: 50, percentScale: 100, dividerColor: '#ffffff', dividerWidth: 2 },
+    imageCompare: { initialSplit: 50, percentScale: 100, dividerColor: '#ffffff', dividerWidth: 2, dividerHitRadius: 8 },
     boundingBox: { outsideColor: '#00000080', strokeColor: '#ffffff', strokeMinWidth: 1, strokeImageScale: 300 },
     painter: { defaultDimension: 512, initialColor: '#ffffff', backgroundColor: '#000000', initialBrushSize: 24 },
   },

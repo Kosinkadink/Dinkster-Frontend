@@ -439,17 +439,18 @@ export function CanvasEditorNumber(props: {
   precision?: number
   format?: (value: number | undefined, editing: boolean) => string
   parse?: (text: string) => number | undefined
-  draggable?: boolean
+  draggable?: boolean | ((start: number, distance: number, fast: boolean) => number)
+  side?: (text: () => string, reset: (value: number) => void) => JSX.Element
   invalidMessage?: string
   onChange?: (value: number) => void
 }) {
   const [open, setOpen] = createSignal(false)
   const [text, setText] = createSignal('')
-  const [width, setWidth] = createSignal(0)
   const [invalid, setInvalid] = createSignal(false)
   const errorId = createUniqueId()
   const error = () => invalid() ? props.invalidMessage : undefined
   let slot!: HTMLDivElement
+  const placement = props.side ? editorFieldPlacement(() => slot, open) : undefined
   const format = (value: number | undefined, editing = false) => props.format ? props.format(value, editing) : value === undefined ? '' : value.toFixed(props.precision ?? 0)
   const parse = (text: string) => props.parse ? props.parse(text) : Number(text)
   const clamp = (value: number) => Math.min(props.max ?? Infinity, Math.max(props.min ?? -Infinity, value))
@@ -475,8 +476,6 @@ export function CanvasEditorNumber(props: {
     if (Number.isFinite(next)) setText(format(next, true))
   }
   const begin = () => {
-    // The open field is the row's field grown by one pixel on every side.
-    setWidth(slot.offsetWidth + 2)
     setText(format(props.value, true))
     setOpen(true)
   }
@@ -488,12 +487,25 @@ export function CanvasEditorNumber(props: {
         }
       }}>
       <CanvasClosedRow label={props.label} value={format(props.value)} onOpen={begin} onStep={step}
-        {...(props.draggable ? { onDrag: (steps: number) => store((props.value ?? 0) + steps * (props.step ?? 1)) } : {})} />
+        {...(props.draggable ? { onDragStart: () => {
+          const start = props.value ?? 0
+          let previous = 0
+          return (distance: number, fast: boolean) => {
+            if (typeof props.draggable === 'function') {
+              const value = props.draggable(start, distance, fast)
+              if (value !== props.value) store(value)
+              return
+            }
+            const steps = Math.trunc(distance / 4)
+            if (steps !== previous) store((props.value ?? 0) + (steps - previous) * (props.step ?? 1))
+            previous = steps
+          }
+        } } : {})} />
       <Show when={open()}>
         <CanvasRowField
           look="flat-title"
-          rowWidth={width()}
-          place="right"
+          {...(placement?.() ?? { rowWidth: slot.offsetWidth + 2, place: 'right' as const })}
+          side={props.side?.(text, (value) => { store(value); setOpen(false) })}
           label={props.label}
           value={text()}
           inputLabel={props.label}
@@ -533,29 +545,14 @@ function editorBounds(anchor: HTMLElement) {
 }
 
 /** Lift the same input above the foldout clip without losing selection, tab order or the host's event handlers. */
-export function CanvasEditorString(props: {
-  label: string
-  value: string
-  readOnly: boolean
-  problemId?: string | undefined
-  side: JSX.Element
-  inputRef: (input: HTMLInputElement) => void
-  onInput: (text: string) => void
-}) {
-  let slot!: HTMLDivElement
+function editorFieldPlacement(anchorSlot: () => HTMLDivElement, editing: () => boolean) {
   let field!: HTMLDivElement
-  let input!: HTMLInputElement
-  const [focused, setFocused] = createSignal(false)
   const [size, setSize] = createSignal<CanvasSideSize>({ width: 0, height: 0 })
   const [width, setWidth] = createSignal(0)
   const [scale, setScale] = createSignal(1)
   const [layout, setLayout] = createSignal<ReturnType<typeof canvasSideLayout>>()
-  const editing = () => focused() && !props.readOnly
   createEffect(() => {
-    input.readOnly = props.readOnly
-    input.tabIndex = props.readOnly ? -1 : 0
-  })
-  createEffect(() => {
+    const slot = anchorSlot()
     const open = editing()
     const place = () => {
       if (!open || !slot.offsetWidth) { setWidth(slot.offsetWidth); return }
@@ -594,6 +591,32 @@ export function CanvasEditorString(props: {
       setLayout(undefined)
     })
   })
+  return () => ({
+    ref: (element: HTMLDivElement) => { field = element },
+    rowWidth: width(), rowScale: scale(), zoomed: scale() > 1,
+    place: 'right' as const, sideTop: 0, ...layout(),
+    onSideSize: setSize,
+  })
+}
+
+export function CanvasEditorString(props: {
+  label: string
+  value: string
+  readOnly: boolean
+  problemId?: string | undefined
+  side: JSX.Element
+  inputRef: (input: HTMLInputElement) => void
+  onInput: (text: string) => void
+}) {
+  let slot!: HTMLDivElement
+  let input!: HTMLInputElement
+  const [focused, setFocused] = createSignal(false)
+  const editing = () => focused() && !props.readOnly
+  const placement = editorFieldPlacement(() => slot, editing)
+  createEffect(() => {
+    input.readOnly = props.readOnly
+    input.tabIndex = props.readOnly ? -1 : 0
+  })
   return <div class="dinkster-canvas-editor-string" ref={slot}
     onFocusIn={() => setFocused(true)} onFocusOut={() => setFocused(false)}
     onMouseDown={(event) => {
@@ -601,14 +624,11 @@ export function CanvasEditorString(props: {
       event.preventDefault()
       input.focus()
     }}>
-    <CanvasRowField ref={(element) => { field = element }} look="flat-title" rowWidth={width()} rowScale={scale()} zoomed={scale() > 1}
+    <CanvasRowField {...placement()} look="flat-title"
       label={props.label} inputLabel={props.label} value={props.value}
       inputRef={(element) => { input = element; props.inputRef(element) }}
       inputInvalid={props.problemId !== undefined} inputDescribedBy={props.problemId}
-      onInput={props.onInput} place={layout()?.place ?? 'right'} sideTop={layout()?.sideTop ?? 0}
-      {...(layout()?.sideLeft === undefined ? {} : { sideLeft: layout()!.sideLeft! })}
-      {...(layout()?.sideMaxHeight === undefined ? {} : { sideMaxHeight: layout()!.sideMaxHeight! })}
-      onSideSize={setSize} side={editing() ? props.side : undefined} />
+      onInput={props.onInput} side={editing() ? props.side : undefined} />
   </div>
 }
 

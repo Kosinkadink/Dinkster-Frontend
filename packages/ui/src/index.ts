@@ -1,4 +1,5 @@
 export * from "./about.js";
+export * from "./panel-navigation.js";
 export * from "./byte-size.js";
 export * from "./media-clock.js";
 export * from "./color-input.js";

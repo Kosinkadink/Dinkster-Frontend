@@ -64,7 +64,9 @@ export function AssetOptionsMenu(props: {
   readonly more?: readonly ProductMenuItem[]
 }) {
   const message = useAppMessage()
-  return <ProductMenu label={message('assets.options')} icon={SlidersHorizontal} iconOnly align="end" items={[
+  return <ProductMenu heading={message('assets.order.heading')}
+    label={message(props.subfolders !== undefined || props.more?.length ? 'assets.order.options' : 'assets.order.label')}
+    icon={SlidersHorizontal} iconOnly align="end" items={[
     ...ASSET_SORTS.map((sort) => ({ label: message(`assets.order.${sort}`), selected: props.sort === sort, onSelect: () => props.onSort(sort) })),
     ...(props.subfolders === undefined ? [] : ['separator' as const, {
       label: message('assets.subfolders.include'), checked: props.subfolders, onSelect: () => props.onSubfolders?.(!props.subfolders),

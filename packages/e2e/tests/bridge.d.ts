@@ -360,12 +360,18 @@ interface DinksterTestBridge {
       | undefined,
   ): void;
   app: {
+    modelDownloads: {
+      storageOpenRequest: {
+        set(request: { id: string; hiddenModels: boolean }): void;
+      };
+    };
     shell: {
       activityBarVisible: { set(visible: boolean): void };
       rightWidth: { set(width: number): void };
     };
     store: {
       executions: {
+        subscribe(listener: () => void): () => void;
         get(): Map<
           string,
           {
@@ -416,6 +422,7 @@ interface DinksterTestBridge {
     connection: {
       readonly id: import("@dinkster/core").ConnectionId;
       status: { get(): string };
+      onLibraryChanged: import("@dinkster/client").DinksterConnection["onLibraryChanged"];
       simulateConnectionLoss(): void;
     };
     registry: { set(value: import("@dinkster/client").SchemaRegistry): void };

@@ -393,14 +393,12 @@ it("replaces Assets backend ownership and rejects pending old file locations whe
     ].find((row) => row.textContent?.includes(name))!;
   await vi.waitFor(() => expect(select(first.name)).toBeDefined());
   select(first.name).click();
+  host.querySelector<HTMLButtonElement>('.asset-selection-actions [aria-label="Info"]')!.click();
   const locationPath = () =>
     host.querySelector<HTMLButtonElement>(
       ".asset-file-location-path .dinkster-path-field > button",
     );
   const copyLocation = async () => {
-    host.querySelector<HTMLDetailsElement>(
-      '[data-testid="asset-rail-details"] details',
-    )!.open = true;
     locationPath()!.click();
     await vi.waitFor(() =>
       expect(
@@ -432,6 +430,7 @@ it("replaces Assets backend ownership and rejects pending old file locations whe
   expect(select(first.name)).toBeUndefined();
   expect(host.querySelector('[data-testid="asset-file-location"]')).toBeNull();
   select(current.name).click();
+  host.querySelector<HTMLButtonElement>('.asset-selection-actions [aria-label="Info"]')!.click();
   await vi.waitFor(() => expect(locationPath()).not.toBeNull());
   resolveOld([{ storage: "vault", path: "/old/output/delayed.bin" }]);
   await pending;

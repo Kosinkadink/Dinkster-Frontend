@@ -19,7 +19,8 @@ import {
   type ProjectCreation,
 } from "@dinkster/client";
 import "../src/locale.js";
-import { InstallationsView } from "../src/projects-page/InstallationsPage.js";
+import { ConnectedProjects } from "../src/projects-page/ConnectedProjects.js";
+import { InstallationUpdates, InstallationsView } from "../src/projects-page/InstallationsPage.js";
 import { InstallationSandbox } from "../src/projects-page/InstallationSandbox.js";
 import { readImportProjects } from "../src/ProjectImportDialog.js";
 import {
@@ -221,7 +222,7 @@ it.each(["projects", "installations"] as const)(
         expect(document.body.textContent).toContain("Feature branch"),
       );
       if (page === "projects") {
-        button("Change")!.click();
+        button("Remember here")!.click();
         await vi.waitFor(() =>
           expect(document.body.textContent).toContain("Nightly"),
         );
@@ -279,7 +280,10 @@ function source(projects: readonly LibraryProject[]): ProjectsSource {
       projectFoldersRevision: 1,
     }),
     deleteProject: async () => ({ deleted: true }),
-    projectInstallation: async (id) => bindings.get(id) ?? stable.root,
+    projectInstallation: async (id) => ({
+      root: bindings.get(id) ?? stable.root,
+      preferredEnvironmentId: "stable",
+    }),
     selectInstallation: async (entry, root) => {
       bindings.set(entry.id, root);
       return { ...entry, revision: entry.revision + 1 };
@@ -407,7 +411,10 @@ it("shows recorded history newest first and keeps current generations, imports a
     kind,
     buildKind,
     timestamp: `2026-11-${10 + id}T12:34:00Z`,
-    snapshot: { engine: { version } },
+    snapshot: { engine: { version }, metadata: {
+      "installed-wheels.json": JSON.stringify({ wheels: [{ filename: "torch-2.9.0-linux.whl" }] }),
+      "dinkster.lock": JSON.stringify({ packs: [{ pack: "dinkster-image", version: `1.${id}` }] }),
+    } },
   });
   const nightlyHistory = {
     current: 4,
@@ -539,6 +546,11 @@ it("shows recorded history newest first and keeps current generations, imports a
     row.textContent?.includes("Restored to 0.3.0"),
   );
   expect(unchangedHistory).toBeDefined();
+  expect(unchangedHistory!.textContent).toContain("0.2.0 \u2192 0.3.0 +1 more");
+  unchangedHistory!.querySelector<HTMLButtonElement>("button[aria-expanded]")!.click();
+  expect(unchangedHistory!.querySelector("table")?.textContent).toContain("Image pack1.2 \u2192 1.3");
+  expect(unchangedHistory!.querySelector("table")?.textContent).toContain("PyTorch2.9.0");
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
   nightlyHistory.history[1]!.reason = "rollback";
   bumpRevision();
   await settle();
@@ -1988,7 +2000,7 @@ it("shows slow loading at 200 ms and retains it for at least 300 ms", async () =
   await vi.advanceTimersByTimeAsync(1);
   expect(
     document.querySelector('[data-testid="projects-first-run"]'),
-  ).not.toBeNull();
+  ).toBeNull();
   expect(loading("Loading projects...")).toBeUndefined();
 });
 
@@ -2371,7 +2383,9 @@ it("loads Default details and distinguishes missing output bytes from installati
       }
       if (path === "/api/assets/availability") return availabilityRead();
       if (path.endsWith("/thumbnail"))
-        return new Response(new Uint8Array([1]), { headers: { "content-type": "image/png" } });
+        return new Response(new Uint8Array([1]), {
+          headers: { "content-type": "image/png" },
+        });
       return Response.json(
         path === "/supervisor/status"
           ? { state: "stopped" }
@@ -2627,7 +2641,10 @@ it.each([false, true])(
       ),
     };
     const data = source(projects);
-    data.projectInstallation = async () => nightly.root;
+    data.projectInstallation = async () => ({
+      root: nightly.root,
+      preferredEnvironmentId: "nightly",
+    });
     render(
       () => <ProjectsView shell={navigation} source={data} />,
       document.body,
@@ -2684,10 +2701,12 @@ it("keeps outputs hidden for one project only, across page loads", async () => {
   const data: ProjectsSource = {
     ...base,
     asset: (digest) => ({
-      key: digest, url: '', transport: undefined,
+      key: digest,
+      url: "",
+      transport: undefined,
       signal: new AbortController().signal,
       current: () => true,
-      blob: async () => new Blob(['picture'], { type: 'image/png' }),
+      blob: async () => new Blob(["picture"], { type: "image/png" }),
       bytes: async () => undefined,
     }),
     listOutputs: async (id) =>
@@ -2773,7 +2792,40 @@ const menuItem = (label: string) =>
     (item) => item.textContent === label,
   ) as HTMLElement | undefined;
 
-it("offers the planned channel update beside its version and submits only that reviewed plan", async () => {
+it("expires the visible overview even when its Home stops answering", async () => {
+  vi.useFakeTimers();
+  let reply!: (current: boolean) => void;
+  const stalled = new Promise<boolean>((resolve) => { reply = resolve; });
+  vi.stubGlobal("dinksterDesktop", {
+    locale: async () => "en",
+    info: async () => ({}),
+    remoteProjects: {
+      listHomes: async () => ({ homes: [{ handle: "selected", label: "Studio", state: "ready", inspectionProject: "film" }] }),
+      onHomesChanged: () => () => {},
+      onInspectionInterrupted: () => () => {},
+      inspectWorkflow: async () => ({ nodes: [{ label: "Preview", x: 1, y: 2 }], links: [] }),
+      checkInspection: () => stalled,
+    },
+  });
+  const local = new DinksterConnection({ id: asConnectionId("local"), baseUrl: "", clientId: "shell" });
+  const dispose = render(() => <ConnectedProjects local={local} projects={undefined} />, document.body);
+  try {
+    await vi.advanceTimersByTimeAsync(0);
+    document.querySelector<HTMLButtonElement>('[data-testid="connected-projects"]')!.click();
+    menuItem("View selected workflow in film")!.click();
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(document.querySelector('canvas[aria-label="Preview"]')).not.toBeNull();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(document.querySelector('[data-testid="workflow-inspection"]')).toBeNull();
+    reply(true);
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(document.querySelector('[data-testid="workflow-inspection"]')).toBeNull();
+  } finally {
+    dispose();
+  }
+});
+
+it.each(["installations", "updates"])("reviews the offered plan from %s before submitting it once", async (surface) => {
   vi.useFakeTimers();
   let release = "installed-release";
   let baseId = "installed-base";
@@ -2789,7 +2841,7 @@ it("offers the planned channel update beside its version and submits only that r
       return Response.json({
         host: { kind: "local" },
         build: {
-          version: "0.0.19",
+          version: release === "installed-release" ? "0.0.18" : "0.0.19",
           variant: "linux-cpu",
           label: "CPU only",
           source: "published",
@@ -2817,6 +2869,11 @@ it("offers the planned channel update beside its version and submits only that r
         : Response.json({
             plan: {
               id: changedOffer ? "different-update" : "reviewed-update",
+              root: stable.root,
+              sourceChannel: "stable",
+              channel: "stable",
+              stale: false,
+              components: [{ kind: "base", current: {digest: baseId}, target: {digest: "channel-base"}, changed: baseId !== "channel-base" }],
               version: changedOffer ? "0.0.20" : "0.0.19",
               engineRelease: "channel-release",
               baseId: "channel-base",
@@ -2830,42 +2887,48 @@ it("offers the planned channel update beside its version and submits only that r
       Response.json({ sandboxPacks: false, available: true, detail: "" })
     );
   });
-  const dispose = render(
-    () => (
-      <InstallationsView
-        source={{
-          readRevision: testRevision,
-          installations: async () => ({ all: [stable], engine: "stopped" }),
-        }}
-      />
-    ),
-    document.body,
-  );
+  const source = { readRevision: testRevision, installations: async () => ({ all: [stable], engine: "stopped" as const }) };
+  const dispose = render(() => surface === "updates"
+    ? <InstallationUpdates source={source} refreshRevision={0} />
+    : <InstallationsView source={source} />, document.body);
   try {
     await vi.advanceTimersByTimeAsync(0);
-    expect(button("Update to 0.0.19")).toBeDefined();
+    expect(button("1 update available")).toBeDefined();
     expect(posts).toBe(0);
     release = "channel-release";
     baseId = "channel-base";
     bumpRevision();
     await vi.advanceTimersByTimeAsync(0);
-    expect(button("Update to 0.0.19")).toBeUndefined();
+    expect(button("1 update available")).toBeUndefined();
+    if (surface === "updates") {
+      button("History")!.click();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(button("History")?.getAttribute("aria-expanded")).toBe("true");
+      expect(posts).toBe(0);
+    }
+    expect(button("Update")).toBeUndefined();
     baseId = "installed-base";
     unavailable = true;
     bumpRevision();
     await vi.advanceTimersByTimeAsync(0);
-    expect(button("Update to 0.0.19")).toBeUndefined();
+    expect(button("1 update available")).toBeUndefined();
+    expect(button("Update")).toBeUndefined();
     unavailable = false;
     bumpRevision();
     await vi.advanceTimersByTimeAsync(0);
-    const update = button("Update to 0.0.19")!;
+    const update = button("1 update available")!;
     changedOffer = true;
     update.click();
-    update.click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(posts).toBe(0);
+    const apply = button("Apply update")!;
+    apply.click();
+    apply.click();
     await vi.advanceTimersByTimeAsync(0);
     expect(posts).toBe(1);
-    expect(button("Update to 0.0.19")).toBeUndefined();
-    expect(rows()[0]).toContain("Updating");
+    expect(button("1 update available")).toBeUndefined();
+    expect(button("Update")).toBeUndefined();
+    expect(document.body.textContent).toContain("Updating");
   } finally {
     dispose();
   }
@@ -3002,7 +3065,7 @@ it("keeps the chosen installation, starting contents and one project identity ac
   expect(
     rows().filter((row) => row?.startsWith("My revised film")),
   ).toHaveLength(1);
-  expect(await data.projectInstallation(saved!.id)).toBe(nightly.root);
+  expect((await data.projectInstallation(saved!.id)).root).toBe(nightly.root);
   expect(
     localStorage.getItem(`dinkster.p.${saved!.id}.projectsPage.runsOn`),
   ).toBeNull();
@@ -3265,21 +3328,23 @@ it("offers the selected project window and account actions and omits unavailable
   const connection = {
     principalGeneration: createCoreSignal(0),
     getProject,
-    api: { identity: {
-    account: async () => ({
-      available: true,
-      signedIn: false,
-      canStartSignIn: true,
-      signInUnavailableReason: null,
-      profile: null,
-      signIn: "idle" as const,
-    }),
-    accountProjects: async () => ({
-      issuer: "https://identity.test",
-      projects: [],
-    }),
-    linkAccountProject: vi.fn(),
-    } },
+    api: {
+      identity: {
+        account: async () => ({
+          available: true,
+          signedIn: false,
+          canStartSignIn: true,
+          signInUnavailableReason: null,
+          profile: null,
+          signIn: "idle" as const,
+        }),
+        accountProjects: async () => ({
+          issuer: "https://identity.test",
+          projects: [],
+        }),
+        linkAccountProject: vi.fn(),
+      },
+    },
   };
   const [available, setAvailable] = createSignal(true);
   const openWindow = vi.fn();
@@ -3584,7 +3649,7 @@ it("offers no Delete for the default project", async () => {
   ).toEqual(["Rename"]);
 });
 
-it("does not open a project when the process cannot say which installation it runs on", async () => {
+it("allows editing when installations cannot be read without choosing a run target", async () => {
   const [view, setView] = createSignal<ReturnType<ProjectsPageShell["view"]>>({
     kind: "projects",
     newProject: false,
@@ -3611,8 +3676,8 @@ it("does not open a project when the process cannot say which installation it ru
   const open = document.querySelector<HTMLButtonElement>(
     '[data-testid="projects-open"]',
   )!;
-  expect(open.disabled).toBe(true);
-  expect(open.getAttribute("aria-hidden")).toBe("true");
+  expect(open.disabled).toBe(false);
+  expect(open.getAttribute("aria-hidden")).toBeNull();
   expect(document.body.textContent).not.toContain("No installation");
   expect(document.querySelector('[role="alert"]')?.textContent).toBe(
     "Could not read installations.Retry",
@@ -3624,10 +3689,10 @@ it("does not open a project when the process cannot say which installation it ru
     "#new-project-runs-on",
   )!;
   expect(choice.disabled).toBe(true);
-  expect(choice.textContent).toBe("Could not read installations");
+  expect(choice.textContent).toBe("Choose before running");
 });
 
-it("offers setup for each selected project and offers Open only after setup completes", async () => {
+it("offers setup without preventing opening projects before setup completes", async () => {
   let found: readonly PageInstallation[] = [];
   let settingUp = false;
   const navigation = shell();
@@ -3660,7 +3725,11 @@ it("offers setup for each selected project and offers Open only after setup comp
       .click();
     await settle();
     expect(document.querySelector("dialog")).toBeNull();
-    expect(document.querySelector('[data-testid="projects-open"]')).toBeNull();
+    expect(
+      document.querySelector<HTMLButtonElement>(
+        '[data-testid="projects-open"]',
+      )!.disabled,
+    ).toBe(false);
     expect(
       document.querySelector('[aria-label="Project actions"]'),
     ).not.toBeNull();
@@ -3670,7 +3739,10 @@ it("offers setup for each selected project and offers Open only after setup comp
   bumpRevision();
   await settle();
   expect(button("Set up Dinkster")).not.toBeUndefined();
-  expect(document.querySelector('[data-testid="projects-open"]')).toBeNull();
+  expect(
+    document.querySelector<HTMLButtonElement>('[data-testid="projects-open"]')!
+      .disabled,
+  ).toBe(false);
   settingUp = false;
   bumpRevision();
   await settle();
@@ -3690,7 +3762,7 @@ it.each([
   { registered: true, libraryUnavailable: false },
   { registered: true, libraryUnavailable: true },
 ])(
-  "keeps setup visible until an installation is complete (%j)",
+  "keeps an empty library accessible before installation setup (%j)",
   async ({ registered, libraryUnavailable }) => {
     let found: readonly PageInstallation[] = registered ? [stable] : [];
     let settingUp = registered;
@@ -3709,14 +3781,20 @@ it.each([
       document.body,
     );
     await settle();
-    expect(
-      document.querySelector('[data-testid="setup-form"]')?.textContent,
-    ).toContain("NVIDIA graphics card build");
-    expect(
-      document.querySelector('[data-testid="setup-form"]')?.textContent,
-    ).toContain("/install/nightly");
+    if (libraryUnavailable) {
+      expect(
+        document.querySelector('[data-testid="setup-form"]')?.textContent,
+      ).toContain("NVIDIA graphics card build");
+      expect(
+        document.querySelector('[data-testid="setup-form"]')?.textContent,
+      ).toContain("/install/nightly");
+      expect(counted).not.toHaveBeenCalled();
+    } else {
+      expect(button("New")).not.toBeUndefined();
+      expect(document.querySelector('[data-testid="setup-form"]')).toBeNull();
+      expect(counted).toHaveBeenLastCalledWith(0);
+    }
     expect(rows()).toEqual([]);
-    expect(counted).not.toHaveBeenCalled();
     found = [stable];
     settingUp = false;
     bumpRevision();
@@ -3889,7 +3967,7 @@ it("shows unlabeled workflows across library pages without including tagged non-
   ).toEqual(["Imported scene", "Copied scene"]);
 });
 
-it("keeps projects readable without an installation, but cannot open an editor from a workflow tile", async () => {
+it("opens projects and workflow tiles without an installation while retaining read errors", async () => {
   const navigation = shell();
   const deleted = {
     ...project("p-old", "Old storyboard", hoursAgo(48)),
@@ -3906,7 +3984,10 @@ it("keeps projects readable without an installation, but cannot open an editor f
         finishInstallations = resolve;
       }),
     projectInstallation: () =>
-      new Promise<string | null>((_resolve, reject) => {
+      new Promise<{
+        root: string | null;
+        preferredEnvironmentId: string | null;
+      }>((_resolve, reject) => {
         failBinding = reject;
       }),
     listWorkflows: async () => [
@@ -3945,18 +4026,25 @@ it("keeps projects readable without an installation, but cannot open an editor f
   expect(document.querySelector("h2")?.textContent).toBe("Film grain tests");
   expect(document.querySelector('[data-testid="setup-form"]')).toBeNull();
   expect(runsOn().textContent).toContain("Set up Dinkster");
-  expect(document.querySelector('[data-testid="projects-open"]')).toBeNull();
+  expect(
+    document.querySelector<HTMLButtonElement>('[data-testid="projects-open"]')!
+      .disabled,
+  ).toBe(false);
   const tile = document.querySelector<HTMLButtonElement>(".dinkster-tile")!;
-  expect(tile.disabled).toBe(true);
-  expect(tile.getAttribute("data-tooltip-label")).toBe("No installation yet");
+  expect(tile.disabled).toBe(false);
   tile.click();
-  expect(navigation.openProject).not.toHaveBeenCalled();
+  expect(navigation.openProject).toHaveBeenCalledWith(
+    "p-film",
+    undefined,
+    "Film grain tests",
+    "w1",
+  );
   expect(button("Restore")).toBeUndefined();
   failBinding(new Error("Binding unavailable"));
   await settle();
   expect(runsOn().textContent).toContain("No installation");
   expect(runsOn().querySelector('[role="alert"]')).toBeNull();
-  expect(tile.getAttribute("data-tooltip-label")).toBe("No installation yet");
+  expect(tile.disabled).toBe(false);
 });
 
 it("keeps failed, empty and deleted-only project lists distinct without a detail message", async () => {
@@ -4864,7 +4952,8 @@ it.each(["found", "unconfirmed"] as const)(
       job = Object.assign({}, job, { state: "completed", error: null });
       restored = true;
       await vi.advanceTimersByTimeAsync(750);
-      expect(selections()[0]!.textContent).toContain("Restore completed");
+      expect(selections()[0]!.textContent).not.toContain("Restore completed");
+      expect([...document.querySelectorAll(".dinkster-toast")].map((toast) => toast.textContent).filter(Boolean)).toEqual(["Stable restored"]);
       selections()[0]!.click();
       await vi.advanceTimersByTimeAsync(0);
       expect(document.body.textContent).toContain("1.7-restored");
@@ -5204,6 +5293,7 @@ it("shows one message at a time: a failed or empty check, then what a restore do
 
 it.each([
   ["update", "Update", "Updating", undefined, "Update completed"],
+  ["repair", "Repair", "Repairing", undefined, "Repair completed"],
   ["check", "Check", "Checking", "clean", "Check completed - no changes found"],
   ["check", "Check", "Checking", "drift", "Check completed - changes found"],
   [
@@ -5344,11 +5434,28 @@ it.each([
       expect(reads).toBe(1);
       finishReview(
         Response.json({
-          plan: { id: `stable-${operation}`, root: stable.root },
+          plan: { id: `stable-${operation}`, root: stable.root, ...(operation === "update" ? {
+            sourceChannel: "stable", channel: "nightly", stale: false, refusal: null,
+            components: [{kind: "editor", current: {version: "2"}, target: {version: "1"}, changed: true}],
+            downgrade: true, impact: { projects: [{name: "Film", fallback: true}] },
+          } : operation === "repair" ? { version: "2.3", approval: "reviewed" } : {}) },
           activeJob: null,
         }),
       );
       await vi.advanceTimersByTimeAsync(0);
+      if (operation === "repair") {
+        expect(posts).toBe(0);
+        expect(document.body.textContent).toContain("Rebuild version 2.3");
+        button("Repair")!.click();
+        await vi.advanceTimersByTimeAsync(0);
+      }
+      if (operation === "update") {
+        expect(posts).toBe(0);
+        expect(document.body.textContent).toContain("Film (no local preference)");
+        expect(document.body.textContent).toContain("installs older software");
+        button("Switch channel and update")!.click();
+        await vi.advanceTimersByTimeAsync(0);
+      }
       expect(posts).toBe(1);
       expect(selections()[0]!.textContent).toContain(`${running} - 33%`);
       expect(
@@ -5373,12 +5480,13 @@ it.each([
         result: result ? { status: result } : undefined,
       });
       await vi.advanceTimersByTimeAsync(750);
-      expect(selections()[0]!.textContent).toContain(outcome);
+      if (operation === "update") expect(selections()[0]!.textContent).not.toContain(outcome);
+      else expect(selections()[0]!.textContent).toContain(outcome);
       expect(
         [...document.querySelectorAll(".dinkster-toast")]
           .map((toast) => toast.textContent)
           .filter(Boolean),
-      ).toEqual([`${stable.root}: ${outcome}`]);
+      ).toEqual([operation === "update" ? "Stable updated" : `${stable.root}: ${outcome}`]);
       expect(
         document.querySelector(".projects-page-detail")?.textContent,
       ).toContain("2.4-refreshed");

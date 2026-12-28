@@ -30,6 +30,7 @@ import {
   probeNoCorsOrigin,
   recordProjectOpened,
   selectSupervisorEngine,
+  supervisorApi,
   RequestFailure,
   requestFailure,
   routeFailure,
@@ -89,6 +90,10 @@ export interface ProjectOpening {
 export interface ShellNavigation {
   readonly session?: ShellSession;
   readonly recovery?: HomeRecovery;
+  readonly runTarget?: {
+    readonly expectedEnvironmentId: Accessor<string | undefined>;
+    clear(): void;
+  };
   readonly view: Accessor<ShellView>;
   readonly opening: Accessor<ProjectOpening | undefined>;
   /** The project the page shows selected: the open or opening one. */
@@ -106,6 +111,7 @@ export interface ShellNavigation {
   showProjects(options?: {
     readonly newProject?: boolean;
     readonly installationRoot?: string;
+    readonly place?: "updates" | "installations";
   }): void;
   returnToEditor(): void;
   cancelOpening(): void;
@@ -207,8 +213,9 @@ export function Shell(props: {
       (current.kind === "editor" ? current.projectId : undefined);
     const resolved =
       projectId !== undefined
-        ? ((await readProjectInstallation(projectId)) ?? installation)
+        ? await readProjectInstallation(projectId)
         : installation;
+    if (!sameInstallation(resolved, installation) || resolved === undefined) return;
     openInstallation = resolved;
     if (editorInstallation !== undefined) editorInstallation = resolved;
     await registerEngine({
@@ -226,6 +233,19 @@ export function Shell(props: {
   const [opening, setOpening] = createSignal<ProjectOpening>();
   const [editorProject, setEditorProject] = createSignal<string>();
   const [editorProjectName, setEditorProjectName] = createSignal<string>();
+  const [expectedEnvironmentId, setExpectedEnvironmentId] = createSignal<string>();
+  const captureRunTarget = async (installation: ShellInstallation | undefined): Promise<void> => {
+    const selectionAttempt = attempt;
+    setExpectedEnvironmentId(undefined);
+    if (!installation) return;
+    try {
+      const facts = await supervisorApi("").installations.facts<{ environmentId?: string | null }>(installation.root);
+      if (selectionAttempt === attempt && typeof facts.environmentId === "string" && facts.environmentId !== "")
+        setExpectedEnvironmentId(facts.environmentId);
+    } catch {
+      // Unreadable identity blocks running, never portable editing or saving.
+    }
+  };
   const [notification, setNotification] = createSignal<{
     readonly message: string;
     readonly tone: "info";
@@ -557,6 +577,8 @@ export function Shell(props: {
         ).name;
         if (run !== attempt) return;
       }
+      await captureRunTarget(installation);
+      if (run !== attempt) return;
       if (installation !== undefined)
         await openInstallationEngine(installation, run);
       const waitedAfter = await waitLibraryPause(run);
@@ -644,6 +666,8 @@ export function Shell(props: {
       (installation === undefined ||
         sameInstallation(editorInstallation, installation))
     ) {
+      if (installation !== undefined) await captureRunTarget(installation);
+      if (run !== attempt) return;
       setOpening(undefined);
       push({ kind: "editor", projectId, ...(workflowId ? { workflowId } : {}) });
       delete editorHost.dataset["stage"];
@@ -678,6 +702,9 @@ export function Shell(props: {
         return;
       }
     }
+    // Home serves portable work even when this machine has no chosen engine.
+    if (installation === undefined)
+      return openHere(projectId, undefined, run, projectName, workflowId);
     let frontend =
       installation === undefined
         ? undefined
@@ -770,6 +797,7 @@ export function Shell(props: {
           tone: "info",
         });
     },
+    runTarget: { expectedEnvironmentId, clear: () => setExpectedEnvironmentId(undefined) },
     openProject: (projectId, installation, projectName, workflowId) =>
       void open(projectId, installation, projectName, workflowId),
     returnToEditor: () => {
@@ -782,6 +810,7 @@ export function Shell(props: {
       push({
         kind: "projects",
         newProject: options?.newProject === true,
+        ...(options?.place ? { place: options.place } : {}),
         ...(options?.installationRoot
           ? { installationRoot: options.installationRoot }
           : {}),
@@ -830,16 +859,10 @@ export function Shell(props: {
     try {
       const installation = await readProjectInstallation(current.projectId);
       if (run !== attempt || view() !== current) return;
-      if (
-        installation === undefined ||
-        !sameInstallation(openInstallation, installation)
-      ) {
-        facts = undefined;
-        void open(current.projectId, installation, undefined, current.workflowId);
-      } else {
-        openInstallation = installation;
-        if (editorInstallation !== undefined) editorInstallation = installation;
-      }
+      // Another client can remember a different run target. Keep this editor's
+      // drafts mounted; only an explicit open or run may start that target.
+      if (sameInstallation(openInstallation, installation))
+        editorInstallation = installation;
     } catch {
       // An unreachable Home is not a changed project. Keep its mounted editor and drafts.
     }

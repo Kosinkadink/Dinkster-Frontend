@@ -1,3 +1,4 @@
+import { formatMediaDimensions } from './media-dimensions.js'
 import { createEffect, createMemo, createSignal, For, onCleanup, Show } from 'solid-js'
 import {
   asNodeId,
@@ -250,7 +251,7 @@ export function GlslEditor(props: {
                 onChange={(value) => setOutput(Number(value) as 0 | 1 | 2 | 3)}
                 options={[0, 1, 2, 3].map((index) => ({ value: String(index), label: `fragColor${index}` }))}
               /></label>
-              <Show when={state()}>{(value) => <span>{message('preview.dimensions', { width: value().width, height: value().height })}</span>}</Show>
+              <Show when={state()}>{(value) => <span>{formatMediaDimensions(value().width, value().height)}</span>}</Show>
             </div>
             <div class="glsl-preview-viewport" data-testid="glsl-preview">
               <Show when={result()?.ok} fallback={

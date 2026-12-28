@@ -11,10 +11,12 @@ import { MediaVolume } from './MediaVolume.js'
 import { audioNumber } from './audio-preview.js'
 import { useAppMessage } from './locale.js'
 import { failureMessage } from './request-failure.js'
+import type { MediaAudioPreferences } from './media-audio-preferences.js'
 
 /** Shared Canvas/App transport. Its gain, loop and playhead are never graph values. */
 export function AudioTransport(props: {
   readonly media: NodePreview
+  readonly audioPreferences?: MediaAudioPreferences | undefined
   readonly interactive?: boolean
   readonly row?: boolean
   readonly decodeWaveform?: boolean
@@ -44,6 +46,13 @@ export function AudioTransport(props: {
   const [batch, setBatch] = createSignal(0)
   const [loop, setLoop] = createSignal(false)
   const [gain, setGain] = createSignal(1)
+  const [muted, setMuted] = createSignal(false)
+  const changeVolume = (value: number) => {
+    if (value > 0) setGain(value)
+    setMuted(value <= 0)
+    if (element) { element.volume = gain(); element.muted = muted() }
+    props.audioPreferences?.setVolume(value)
+  }
   createEffect(() => {
     if (!playing()) return
     let frame: number
@@ -135,6 +144,8 @@ export function AudioTransport(props: {
   }
   createEffect(on(createMemo(() => props.media.audio?.identity ?? props.media.src), () => {
     const media = props.media
+    const audio = props.audioPreferences
+    if (audio !== undefined) { setGain(audio.level); setMuted(audio.muted) }
     let current = true
     let detach: (() => void) | undefined
     onCleanup(() => { current = false; detach?.() })
@@ -236,7 +247,7 @@ export function AudioTransport(props: {
   return <div class="audio-transport" classList={{ interactive: props.interactive !== false }} data-row={props.row ? '' : undefined}
     onFocusIn={() => { focused = true; active() }}
     onFocusOut={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) { focused = false; active() } }}>
-    <audio ref={element} src={src()} preload="metadata" onError={() => {
+    <audio ref={element} src={src()} muted={muted()} preload="metadata" onError={() => {
       if (src()) setFailure(message('audioPreview.cannotPlay'))
     }}
       onLoadedMetadata={() => { setNativeDuration(Number.isFinite(element?.duration) ? element!.duration : 0); if (element) element.volume = gain(); if (resume) { resume = false; void play() } }}
@@ -267,7 +278,7 @@ export function AudioTransport(props: {
             </div>
           </Show>
           <ProductIconButton data-toggle="" fill="outline" label={message('audioPreview.loop')} icon={Repeat} disabled={!src()} aria-pressed={loop()} onClick={() => setLoop(!loop())} />
-          <MediaVolume value={gain()} disabled={!src()} onInput={(value) => { setGain(value); if (element) element.volume = value }} />
+          <MediaVolume value={muted() ? 0 : gain()} unmutedValue={gain()} disabled={!src()} onInput={changeVolume} />
         </Show>
       </div>
     </Show>

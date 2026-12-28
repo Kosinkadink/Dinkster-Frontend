@@ -2,7 +2,7 @@ import { asConnectionId, asNodeId, asPromptId, uuidv4, regionOutputMetadataOf, i
 export type { SelectionExecutionScopes } from "./selection-execution-scopes.js";
 import type { AssetConsentRequest, ImportAssetReference } from "./dialog-requests.js"
 import { scopedStorageKey } from "./projects.js"
-import { validListCountChoices } from "./execution-result-persistence.js"
+import { validExecutionBypass, validListCountChoices } from "./execution-result-persistence.js"
 import { t } from "@dinkster/core"
 import { JSON_FILE_EXTENSION } from "@dinkster/core/display-tokens"
 
@@ -205,6 +205,7 @@ export const decodeWorkspaceRegistration = (
   if (
     scope === undefined ||
     choices === undefined ||
+    !validExecutionBypass(rawArtifact["executionBypass"]) ||
     !validListCountChoices(rawArtifact["listCountChoices"]) ||
     validateDocumentShape(rawArtifact["snapshot"]).length > 0
   )

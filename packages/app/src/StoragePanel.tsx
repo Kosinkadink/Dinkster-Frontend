@@ -2,6 +2,7 @@ import type { ComponentProps } from "solid-js";
 import FolderOpen from "lucide-solid/icons/folder-open";
 import type { PanelDescriptor, SurfaceContext } from "./panels.js";
 import {
+  batch,
   createEffect,
   createMemo,
   createSignal,
@@ -55,6 +56,7 @@ import {
   ProductMenu,
   ProductNotice,
   ProductPanelMessage,
+  ProductPanelNavigation,
   ProductProgress,
   ProductSelect,
   ProductToast,
@@ -506,8 +508,10 @@ export function StorageFolders(props: {
     fromModels() && (editing() === "model" || editing() === "add-model");
   const close = (page: NonNullable<ReturnType<typeof editing>>) => {
     const back = nested();
-    setFromModels(false);
-    setEditing(back ? "models" : undefined);
+    batch(() => {
+      setFromModels(false);
+      setEditing(back ? "models" : undefined);
+    });
     if (page !== "order") {
       dataChanged(props.connection, folderData, { notify: false });
       void load();
@@ -2340,9 +2344,74 @@ export function StorageFolders(props: {
         <Show when={settings() && !settings()!.mountChangesAllowed}>
           <ProductNotice>{message("projectFolders.disabled")}</ProductNotice>
         </Show>
-        <Show
-          when={editing()}
-          fallback={
+        <ProductPanelNavigation
+          forward={!!editing()}
+          detail={() => {
+            const editorPage = (editor: () => keyof typeof pageTitles) => (
+              <PanelPage
+                title={message(pageTitles[editor()])}
+                from={message(nested() ? pageTitles.models : "storagePanel.title")}
+                onBack={() => close(editor())}
+              >
+                <Show when={editor() === "order"}>{orderPage()}</Show>
+                <Show when={editor() === "model" || editor() === "add-model"}>
+                  <ModelSettings
+                    variant="storage"
+                    connection={props.connection}
+                    backendUrl={props.backendUrl}
+                    editLocation={editor() === "model" ? editModel() : undefined}
+                    onFailure={props.onFailure}
+                    onCancel={() => close(editor())}
+                    onChanged={() => close(editor())}
+                  />
+                </Show>
+                <Show when={editor() === "folders"}>
+                  <MountFolderForm
+                    variant="storage"
+                    connection={props.connection}
+                    backendUrl={props.backendUrl}
+                    onFailure={props.onFailure}
+                    onCancel={() => setEditing(undefined)}
+                    onGranted={() => {
+                      setEditing(undefined);
+                      dataChanged(props.connection, mountData, { notify: false });
+                      void load();
+                    }}
+                  />
+                </Show>
+              </PanelPage>
+            );
+            const editor = () => editing()!;
+            return (
+              <Show when={editing() === "models" || nested()} fallback={editorPage(editor)}>
+                <ProductPanelNavigation forward={nested()} detail={() => editorPage(editor)}>
+                  <PanelPage title={message(pageTitles.models)} from={message("storagePanel.title")} onBack={() => close("models")}>
+                    <ModelSettings
+                      connection={props.connection}
+                      providerConnection={props.connection}
+                      visibilityConnection={props.connection}
+                      backendUrl={props.backendUrl}
+                      focusHiddenModels={props.focus?.hiddenModels === true}
+                      onChanged={() => {
+                        dataChanged(props.connection, folderData, { notify: false });
+                        void load();
+                      }}
+                      onAddFolder={() => {
+                        setFromModels(true);
+                        setEditing("add-model");
+                      }}
+                      onEditFolder={(id) => {
+                        setFromModels(true);
+                        setEditModel(id);
+                        setEditing("model");
+                      }}
+                    />
+                  </PanelPage>
+                </ProductPanelNavigation>
+              </Show>
+            );
+          }}
+        >
             <>
               <Show
                 when={
@@ -2461,76 +2530,7 @@ export function StorageFolders(props: {
                 </ProductDisclosure>
               </Show>
             </>
-          }
-        >
-          {(editor) => (
-            <PanelPage
-              title={message(pageTitles[editor()])}
-              from={message(
-                nested() ? pageTitles.models : "storagePanel.title",
-              )}
-              onBack={() => close(editor())}
-            >
-              <Show when={editor() === "order"}>{orderPage()}</Show>
-              <Show when={editor() === "model"}>
-                <ModelSettings
-                  variant="storage"
-                  connection={props.connection}
-                  backendUrl={props.backendUrl}
-                  editLocation={editModel()}
-                  onFailure={props.onFailure}
-                  onCancel={() => close("model")}
-                  onChanged={() => close("model")}
-                />
-              </Show>
-              <Show when={editor() === "add-model"}>
-                <ModelSettings
-                  variant="storage"
-                  connection={props.connection}
-                  backendUrl={props.backendUrl}
-                  onFailure={props.onFailure}
-                  onChanged={() => close("add-model")}
-                />
-              </Show>
-              <Show when={editor() === "models"}>
-                <ModelSettings
-                  connection={props.connection}
-                  providerConnection={props.connection}
-                  visibilityConnection={props.connection}
-                  backendUrl={props.backendUrl}
-                  focusHiddenModels={props.focus?.hiddenModels === true}
-                  onChanged={() => {
-                    dataChanged(props.connection, folderData, { notify: false });
-                    void load();
-                  }}
-                  onAddFolder={() => {
-                    setFromModels(true);
-                    setEditing("add-model");
-                  }}
-                  onEditFolder={(id) => {
-                    setFromModels(true);
-                    setEditModel(id);
-                    setEditing("model");
-                  }}
-                />
-              </Show>
-              <Show when={editor() === "folders"}>
-                <MountFolderForm
-                  variant="storage"
-                  connection={props.connection}
-                  backendUrl={props.backendUrl}
-                  onFailure={props.onFailure}
-                  onCancel={() => setEditing(undefined)}
-                  onGranted={() => {
-                    setEditing(undefined);
-                    dataChanged(props.connection, mountData, { notify: false });
-                    void load();
-                  }}
-                />
-              </Show>
-            </PanelPage>
-          )}
-        </Show>
+        </ProductPanelNavigation>
       </Show>
       <Show when={deleting()}>
         {(selection) => (

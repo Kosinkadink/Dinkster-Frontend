@@ -106,8 +106,8 @@ const isDocumentEntry = (entry: unknown): entry is DocumentEntry =>
 /** Pages share tab order and selection, but never need a workflow document. */
 export function createPageTabHost<T extends WorkflowTabItem>(state: {
   readonly tabs: Accessor<readonly (T | PageTab)[]>
-  /** `restoring` tabs already have their place in the saved editor layout. */
-  readonly setTabs: (tabs: readonly (T | PageTab)[], restoring?: true) => void
+  /** Only a foreground open needs placement. Restored tabs keep their saved slots. */
+  readonly setTabs: (tabs: readonly (T | PageTab)[], openedId?: string) => void
   readonly activeId: Accessor<string>
   readonly setActiveId: (id: string) => void
   /** Titles of open documents that will not come back after a reload. */
@@ -268,7 +268,7 @@ export function createPageTabHost<T extends WorkflowTabItem>(state: {
     })
     if (restored.length > 0)
       batch(() => {
-        state.setTabs([...state.tabs(), ...restored], true)
+        state.setTabs([...state.tabs(), ...restored])
         if (active !== undefined) state.setActiveId(active)
       })
     record()
@@ -341,7 +341,7 @@ export function createPageTabHost<T extends WorkflowTabItem>(state: {
     }
     const added = tab
     batch(() => {
-      state.setTabs([...state.tabs(), added])
+      state.setTabs([...state.tabs(), added], activate ? added.id : undefined)
       if (activate) state.setActiveId(added.id)
     })
     record()

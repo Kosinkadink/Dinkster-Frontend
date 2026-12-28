@@ -1,5 +1,5 @@
 import { createSignal, For, Show } from 'solid-js'
-import { DIMENSION_SEPARATOR } from '@dinkster/core/display-tokens'
+import { formatMediaDimensions } from '../media-dimensions.js'
 import { formatDate, formatRelativeTime, type CollectionEntry } from '@dinkster/core'
 import AudioLines from 'lucide-solid/icons/audio-lines'
 import Box from 'lucide-solid/icons/box'
@@ -41,7 +41,7 @@ export function AssetEntryContent(props: { readonly entry: CollectionEntry; read
     <AssetImage entry={props.entry} assetAccess={(digest) => props.assetAccess(digest)} place="collection" alt="" fallback={<AssetEntryFallback entry={props.entry} />}
       onError={() => setDimensions(undefined)} onLoad={(event) => {
         const image = event.currentTarget
-        if (image.naturalWidth > 0 && image.naturalHeight > 0) setDimensions(`${image.naturalWidth} ${DIMENSION_SEPARATOR} ${image.naturalHeight}`)
+        if (image.naturalWidth > 0 && image.naturalHeight > 0) setDimensions(formatMediaDimensions(image.naturalWidth, image.naturalHeight))
       }} />
     <div class="collection-text">
       <div class="asset-entry-heading">

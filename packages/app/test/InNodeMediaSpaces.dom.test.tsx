@@ -1,10 +1,10 @@
 import { CanvasRegions } from '@dinkster/ui'
-import { createSignal } from 'solid-js'
+import { createRoot, createSignal } from 'solid-js'
 import { render } from 'solid-js/web'
 import { afterEach, expect, it, vi } from 'vitest'
 import { CropSpace, TrimSpace, type MediaPictureSource } from '../src/InNodeMediaSpaces.js'
 import { ShapeSpace } from '../src/InNodeShapeSpace.js'
-import { fileVideoInspection } from '../src/video-preview.js'
+import { createVideoTransport, fileVideoInspection } from '../src/video-preview.js'
 
 let dispose: (() => void) | undefined
 afterEach(() => { dispose?.(); document.body.replaceChildren(); vi.restoreAllMocks() })
@@ -52,8 +52,9 @@ it('retains derived pictures across unanswered frame reads and clears a genuine 
     url: '/source/video?edits=[]',
     onRefresh: (listener) => { refreshes.add(listener); return () => { refreshes.delete(listener) } },
     fetch: async (url) => {
-      const frame = new URL(url, 'http://engine').searchParams.get('frame')!
-      const index = frame.endsWith('s') ? Math.floor(Number(frame.slice(0, -1)) * 24) : Number(frame)
+      const params = new URL(url, 'http://engine').searchParams
+      const frame = params.get('frame')!
+      const index = Math.max(0, Math.min(143, (frame.endsWith('s') ? Math.floor(Number(frame.slice(0, -1)) * 24) : Number(frame)) + Number(params.get('offset') ?? 0)))
       const response = status === 200 ? new Response(new Uint8Array([1]), { headers: {
         'Content-Type': 'image/png', 'X-Dinkster-Frame-Index': String(index), 'X-Dinkster-Frame-Time': String(index / 24),
       } }) : new Response(JSON.stringify({ error: status === 502 ? 'engine-unreachable' : 'asset-not-found' }), { status })
@@ -82,7 +83,7 @@ it('retains derived pictures across unanswered frame reads and clears a genuine 
     .toEqual({ disabled: false, unavailable: false }))
   status = 200
   for (const refresh of refreshes) refresh()
-  await vi.waitFor(() => expect(element.textContent).toContain('0:05.9 / 0:06.0'))
+  await vi.waitFor(() => expect(element.textContent).toContain('Frame 144'))
   expect(element.textContent).not.toContain('Picture unavailable')
   status = 404
   setStart(2)
@@ -166,8 +167,9 @@ it('previews both outward trim edges natively and restores committed bounds on c
   const inspection = fileVideoInspection({ fps: 24, frames: 48, duration: 2 }, {
     url: '/source/video', fetch: async (url) => {
       reads++
-      const selector = new URL(url, 'http://engine').searchParams.get('frame')!
-      const index = Math.max(0, Math.min(47, selector.endsWith('s') ? Math.floor(parseFloat(selector) * 24) : Number(selector)))
+      const params = new URL(url, 'http://engine').searchParams
+      const selector = params.get('frame')!
+      const index = Math.max(0, Math.min(47, (selector.endsWith('s') ? Math.floor(parseFloat(selector) * 24) : Number(selector)) + Number(params.get('offset') ?? 0)))
       return new Response(new Uint8Array([index]), { headers: {
         'Content-Type': 'image/png', 'X-Dinkster-Frame-Index': String(index), 'X-Dinkster-Frame-Time': String(index / 24),
       } })
@@ -224,6 +226,55 @@ it('keeps the released trim range until acceptance, including a cancelled follow
   expect(start()).toBe(0)
 })
 
+it('shows the kept frame before the far cut resolves and ignores a superseded cut', async () => {
+  vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(function (this: HTMLMediaElement) {
+    if (this.getAttribute('src')) this.dispatchEvent(new Event('loadedmetadata'))
+  })
+  vi.spyOn(HTMLImageElement.prototype, 'decode').mockResolvedValue(undefined)
+  let release!: () => void, started = false
+  const held = new Promise<void>(resolve => { release = resolve })
+  const inspection = fileVideoInspection({ fps: 24, frames: 144, duration: 6 }, {
+    url: '/source/video', signal: new AbortController().signal, fetch: async (url) => {
+      const params = new URL(url, 'http://engine').searchParams
+      const frame = params.get('frame')!
+      const index = (frame.endsWith('s') ? Math.floor(parseFloat(frame) * 24) : Number(frame)) + Number(params.get('offset'))
+      if (index === 49) { started = true; await held }
+      return new Response(new Uint8Array([index]), { headers: {
+        'Content-Type': 'image/png', 'X-Dinkster-Frame-Index': String(index), 'X-Dinkster-Frame-Time': String(index / 24),
+      } })
+    },
+  })!
+  const [range, setRange] = createSignal<{ start: number; end: number; unit?: 'seconds' }>({ start: 7, end: 144 })
+  const transport = createRoot((stop) => {
+    dispose = stop
+    return createVideoTransport({ source: () => ({ src: '/source.mp4', sourceBox: source.media.box, fps: 24, sourceFps: 24, inspection }),
+      playback: () => undefined, range })
+  })
+  await vi.waitFor(() => expect(transport.confirmedFrame()).toBe(7))
+  setRange({ start: 17, end: 49 })
+  try {
+    await vi.waitFor(() => expect(started).toBe(true))
+    await vi.waitFor(() => expect(transport.confirmedFrame()).toBe(17))
+    const picture = transport.picture()
+    expect(picture).toBeDefined()
+    setRange({ start: 17, end: 41 })
+    expect(transport.picture()).toBe(picture)
+    await vi.waitFor(() => expect(transport.rangeFrameCount()).toBe(24))
+    expect(transport.picture()?.image).toBe(picture!.image)
+    // The excluded picture at 49 is still blocked. A cut between frames
+    // must show the first kept picture without waiting for that read.
+    setRange({ unit: 'seconds', start: 49.25 / 24, end: 4 })
+    await vi.waitFor(() => expect(transport.confirmedFrame()).toBe(50))
+    // A ruler click before the new end resolves still selects the first kept picture.
+    setRange({ unit: 'seconds', start: 12.25 / 24, end: 49.5 / 24 })
+    transport.seekTime(12.25 / 24)
+  } finally { release() }
+  await vi.waitFor(() => expect(transport.confirmedFrame()).toBe(13))
+  setRange({ start: 53, end: 71 })
+  await vi.waitFor(() => expect(transport.confirmedFrame()).toBe(53))
+  expect(transport.rangeFrameCount()).toBe(18)
+})
+
 it('counts decoded kept frames at both trim edges instead of multiplying seconds by average fps', async () => {
   const times = [0, 0.04, 0.19, 0.23, 0.51, 0.60, 0.94, 1.01, 1.30, 1.34, 1.80, 2]
   vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(function (this: HTMLMediaElement) {
@@ -236,8 +287,10 @@ it('counts decoded kept frames at both trim edges instead of multiplying seconds
   vi.spyOn(HTMLImageElement.prototype, 'decode').mockResolvedValue(undefined)
   const inspection = fileVideoInspection({ fps: 12 / 2.1, frames: 12, duration: 2.1 }, {
     url: '/source/video', fetch: async (url) => {
-      const selector = new URL(url, 'http://engine').searchParams.get('frame')!
-      const index = selector.endsWith('s') ? times.filter((time) => time <= Number(selector.slice(0, -1))).length - 1 : Number(selector)
+      const params = new URL(url, 'http://engine').searchParams
+      const selector = params.get('frame')!
+      const base = selector.endsWith('s') ? times.filter((time) => time <= Number(selector.slice(0, -1))).length - 1 : Number(selector)
+      const index = Math.max(0, Math.min(times.length - 1, base + Number(params.get('offset') ?? 0)))
       return new Response(new Uint8Array([index]), { headers: {
         'Content-Type': 'image/png', 'X-Dinkster-Frame-Index': String(index), 'X-Dinkster-Frame-Time': String(times[index]),
       } })
@@ -253,8 +306,17 @@ it('counts decoded kept frames at both trim edges instead of multiplying seconds
   await vi.waitFor(() => expect(element.textContent).toContain('keeps 0.19 s to 1.09 s, 6 frames'))
   setValues({ start_time: 0.20, duration: 0.81 })
   await vi.waitFor(() => expect(element.textContent).toContain('keeps 0.20 s to 1.01 s, 4 frames'))
+  const playhead = () => element.querySelector('.dinkster-trim-playhead')!.getAttribute('x1')
+  const cut = () => element.querySelector('.dinkster-trim-kept')!.getAttribute('x')
+  await vi.waitFor(() => expect(element.textContent).toContain('0:00.230'))
+  expect(playhead()).toBe(cut())
   setValues({ start_time: 0.19, duration: 0.82 })
   await vi.waitFor(() => expect(element.textContent).toContain('keeps 0.19 s to 1.01 s, 5 frames'))
+  // Expanding the range keeps the current picture, which is no longer first.
+  expect(playhead()).not.toBe(cut())
+  element.querySelector<HTMLButtonElement>('[aria-label="Previous frame"]')!.click()
+  await vi.waitFor(() => expect(element.textContent).toContain('0:00.190'))
+  expect(playhead()).toBe(cut())
   setValues({ start_time: 0.19, duration: 0 })
   await vi.waitFor(() => expect(element.textContent).toContain('keeps 0.19 s to the end, 10 frames'))
   setValues({ start_time: 0.65, duration: 0.18 })

@@ -60,13 +60,10 @@ const CHAIN_DOC = {
 
 /** A native backend with live schemas, plus the CHAIN_DOC tab targeted at it. */
 async function nativeSetup(): Promise<{ backend: Extract<Backend, { protocol: 'dinkster' }>; tab: Tab }> {
-  const added = app.addBackend('http://native:8000', 'Native', false, 'dinkster')
-  if (!added || added.protocol !== 'dinkster') throw new Error('addBackend rejected')
-  added.registry.set(buildDinksterRegistry(added.id, nodesPayload))
+  const backend = app.backends.get()[0]!
+  backend.registry.set(buildDinksterRegistry(backend.id, nodesPayload))
   expect((await app.openDocument(CHAIN_DOC, 'Chain'))).toEqual([])
-  const tab = app.activeTab()!
-  app.setTabTarget(tab.id, added.id)
-  return { backend: added, tab }
+  return { backend, tab: app.activeTab()! }
 }
 
 describe('live preview policy on submit', () => {

@@ -159,10 +159,11 @@ test('preview activation survives native Escape close retirement', async ({ page
   const image = readFileSync(new URL('../fixtures/media-overlay/with_metadata.png', import.meta.url))
   await page.route('**/api/assets/*', (route) => route.fulfill({ contentType: 'image/png', body: image }))
   await completeRunA(page, true)
-  const open = page.locator('[data-testid="node-output-pager"] .node-output-open').first()
+  const open = page.locator('[data-testid="node-output-pager"] button[aria-haspopup="menu"]').first()
   const viewer = page.getByTestId('output-viewer')
   await page.getByTestId('graph-canvas').hover({ position: { x: 200, y: 200 } })
   await open.click()
+  await page.getByRole('menuitem', { name: 'Open in viewer' }).click()
   await expect(viewer).toBeVisible()
   for (let cycle = 0; cycle < 5; cycle++) {
     for (const activation of ['click', 'Space', 'Enter']) {
@@ -181,6 +182,7 @@ test('preview activation survives native Escape close retirement', async ({ page
       await expect(open).toBeFocused()
       if (activation === 'click') await open.click()
       else await page.keyboard.press(activation)
+      await page.getByRole('menuitem', { name: 'Open in viewer' }).click()
       await closing!.evaluate((dialog) => dialog.dispatchEvent(new Event('close')))
       await expect(viewer).toBeVisible()
       await expect(viewer).toHaveCount(1)
@@ -196,7 +198,7 @@ test('hand panning starts over an image preview control without opening its view
   const image = readFileSync(new URL('../fixtures/media-overlay/with_metadata.png', import.meta.url))
   await page.route('**/api/assets/*', (route) => route.fulfill({ contentType: 'image/png', body: image }))
   await completeRunA(page, true)
-  const open = page.locator('[data-testid="node-output-pager"] .node-output-open').first()
+  const open = page.locator('[data-testid="node-output-pager"] button[aria-haspopup="menu"]').first()
   await expect(open).toBeAttached()
   await page.getByTestId('graph-canvas').hover({ position: { x: 200, y: 200 } })
   const viewport = () => page.evaluate(() => window.__dinksterTest!.renderer!.getViewport())
@@ -233,6 +235,7 @@ test('hand panning starts over an image preview control without opening its view
   }
   // Keyboard activation must survive while pan-click suppression is armed.
   await open.press('Space')
+  await page.getByRole('menuitem', { name: 'Open in viewer' }).press('Enter')
   await expect(page.getByRole('dialog')).toBeVisible()
 })
 

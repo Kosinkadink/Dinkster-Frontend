@@ -24,5 +24,5 @@ export function placeButtonDropdown(
     if (rect.bottom <= input.anchor.top) bounds.top = Math.max(bounds.top, rect.bottom)
     else if (rect.top >= input.anchor.bottom) bounds.bottom = Math.min(bounds.bottom, rect.top)
   }
-  return placeFloatingSurface({ ...input, bounds, preferredHeight: Math.min(input.surface.height, preferredHeight) })
+  return placeFloatingSurface({ ...input, bounds, preferredHeight: Math.min(input.surface.height, preferredHeight * (surface.currentCSSZoom || 1)) })
 }

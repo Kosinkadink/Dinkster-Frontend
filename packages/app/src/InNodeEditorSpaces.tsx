@@ -181,22 +181,24 @@ export function wiredEditorSummaries(nodes: readonly {
   }))
 }
 
-/** Keep at most two recently panned-out comparisons within the existing DOM budget.
- * Their live source checks still invalidate changed inputs during the grace period. */
-export function createMountedEditorKeys(visible: Accessor<readonly string[]>, offscreenCompare: (key: string) => boolean) {
+/** Keep recently panned-out pictures within the DOM budget, behind visible items.
+ * Live source checks still invalidate changed inputs during the grace period. */
+export function createMountedOverlayKeys(visible: Accessor<readonly string[]>, retain: (key: string) => boolean, spare: number) {
   const [expired, expire] = createSignal(0)
   const deadlines = new Map<string, number>()
   return createMemo((previous: readonly string[]) => {
     const keys = visible()
     const now = performance.now()
     expired()
-    const retained = previous.filter(key => !keys.includes(key) && offscreenCompare(key) && (deadlines.get(key) ?? Infinity) > now)
-      .slice(0, Math.min(2, CANVAS_MEDIA_DOM_LIMIT - keys.length))
+    const retained = previous.filter(key => !keys.includes(key) && retain(key) && (deadlines.get(key) ?? Infinity) > now)
+      .slice(0, Math.min(spare, CANVAS_MEDIA_DOM_LIMIT - keys.length))
     for (const key of deadlines.keys()) if (!retained.includes(key)) deadlines.delete(key)
     if (!retained.length) return keys
     for (const key of retained) if (!deadlines.has(key)) deadlines.set(key, now + 2000)
     const timer = setTimeout(() => expire(n => n + 1), Math.ceil(Math.min(...deadlines.values()) - now))
     onCleanup(() => clearTimeout(timer))
+    // Moving an existing video in the DOM can interrupt playback.
+    if (previous.length === keys.length + retained.length && keys.every(key => previous.includes(key))) return previous
     return [...keys, ...retained]
   }, [])
 }

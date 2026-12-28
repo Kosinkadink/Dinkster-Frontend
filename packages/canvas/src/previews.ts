@@ -77,6 +77,8 @@ export interface NodeValueRegion {
 
 /** Decoded content or an explicit pending/unavailable placeholder. */
 export interface NodePreview {
+  readonly file?: { name: string; size?: number; virtualPath?: string; mediaType: string; digest: string }
+  readonly sourceSize?: { width: number; height: number }
   readonly kind?: 'image' | 'video' | 'audio' | 'model3d' | 'value'
   /** The displayed output's kind, including media represented by an empty value row. */
   readonly typeId?: string
@@ -89,6 +91,8 @@ export interface NodePreview {
   readonly animation?: NodePreviewAnimation
   /** Host-owned DOM media source. Canvas only paints its region/status. */
   readonly src?: string
+  /** A transient playback URL can outlive its preview cache entry in a viewer. */
+  readonly sourceLease?: { readonly retain: () => () => void; readonly release: () => void; readonly authority: AbortSignal | undefined }
   readonly mime?: string
   /** Original model format and host-owned, explicitly granted sidecar URLs. */
   readonly model3d?: {
@@ -115,10 +119,11 @@ export interface NodePreview {
   }
   /** Server-declared display conversion, never applied to the source value. */
   readonly colorTransform?: string
-  /** Downloadable recorded output. Live frames and selected inputs omit it. */
+  /** The export name may be a suggestion. Only file facts identify a saved source. */
   readonly download?: {
     readonly src: string
     readonly name: string
+    readonly file?: NodePreview['file']
     readonly authority?: AbortSignal | undefined
     readonly digest?: string
     readonly mediaType?: string

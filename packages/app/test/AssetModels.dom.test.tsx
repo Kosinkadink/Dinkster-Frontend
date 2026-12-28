@@ -27,7 +27,7 @@ const choose = (trigger: Element | null | undefined, label: string) => {
   item.click()
 }
 const choosePlace = (root: Element, label: string) => choose(root.querySelector('.asset-place .dinkster-menu-trigger'), label)
-const chooseOption = (root: Element, label: string) => choose(root.querySelector('button[aria-label="Options"]'), label)
+const chooseOption = (root: Element, label: string) => choose(root.querySelector('button[aria-label="Sort and options"]'), label)
 const chooseRowAction = (root: Element, name: string, label: string) => choose(root.querySelector(`button[aria-label="Actions: ${name}"]`), label)
 const openType = (root: Element, label: string) => [...root.querySelectorAll<HTMLButtonElement>('[data-testid="asset-folder"]')]
   .find((row) => row.querySelector('.asset-folder-name')?.textContent === label)!.click()

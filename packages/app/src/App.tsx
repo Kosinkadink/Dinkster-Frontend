@@ -99,6 +99,7 @@ import { boundaryPanel } from "./BoundaryPanel.js";
 import { nodeHelpPanel } from "./help/NodeHelpPanel.js";
 import { problemsPanel } from "./ProblemsPanel.js";
 import { settingsPanel } from "./SettingsDialog.js";
+import { UpdatesNavigation } from "./UpdatesNavigation.js";
 import { projectImportPanel } from "./ProjectImportDialog.js";
 import { subgraphDefinitionsPanel } from "./SubgraphDefinitionsDialog.js";
 import { collabPanel } from "./CollabPanel.js";
@@ -207,7 +208,6 @@ import {
   problemFixMessage,
 } from "./problem-fixes.js";
 import { useSelectionContext } from "./selection-context.js";
-import { ProductSelect } from "./ProductSelect.js";
 import {
   createAreaNavigation,
   type NavigationDirection,
@@ -240,6 +240,7 @@ import {
 import { NodeInstallPrompt } from "./NodeInstallPrompt.js";
 import { ProjectNeedsPrompt } from "./ProjectNeedsPrompt.js";
 import { HostUiProviderHost } from "./host-ui.js";
+import { MediaLibrary } from './PreviewMenu.js'
 import {
   activePanelIndicator,
   ActivityBarButton,
@@ -277,11 +278,13 @@ import {
   workflowTabDomId,
   workflowTabIcon,
 } from "./WorkflowTabs.js";
+import { handleAssetTabDrag } from "./asset-browser/drag.js";
 import { isPageTab, PageTabPanel } from "./page-tabs.js";
 import type { AppTab } from "./app-page-tabs.js";
 import { WorkflowQueueControl } from "./WorkflowQueueControl.js";
 import { EngineRunControl } from "./EngineRunControl.js";
 import { RunMachineMenu } from "./RunMachineMenu.js";
+import { ExecutionSettingsControl } from "./ExecutionSettingsControl.js";
 import {
   RunActivityControl,
   runAge,
@@ -664,7 +667,7 @@ export function App(props: {
   /** Under the always-on process: the projects page and project switches stay in this page. */
   shell?: Pick<
     ShellNavigation,
-    "openProject" | "showProjects" | "setEditorProjectName" | "recovery"
+    "openProject" | "showProjects" | "setEditorProjectName" | "recovery" | "runTarget"
   > &
     Partial<Pick<ShellNavigation, "projectDeleted" | "view">>;
 }) {
@@ -683,9 +686,14 @@ export function App(props: {
       ? homeRecovery.dismissLibraryError()
       : standaloneLibraryErrors?.dismiss();
   app.homeRecovery = homeRecovery;
+  app.projectRunTarget = props.shell?.runTarget;
   onCleanup(() => app.dispose());
   const browserWindowContext: DesktopWindowContext = { id: "primary", kind: "primary" };
   const windowHost = desktopBridge();
+  const machineChanges = useSignal(app.machines.changed);
+  const native = window.dinksterDesktop;
+  if (native && "remoteRuns" in native && native.remoteRuns)
+    onCleanup(app.machines.connect(native.remoteRuns));
   const [managedContext] = createSolidSignal(
     props.desktopWindow?.context ?? browserWindowContext,
   );
@@ -869,6 +877,8 @@ export function App(props: {
   const shellTabs = useSignal(app.pages.changed);
   onMount(() => {
     if (managedContext().kind === "primary") app.pages.restoreDocuments();
+    const initialLayout = app.editorSplits.layout.get();
+    const initialWorkflow = app.activeTab()?.id;
     void restoreViewerTabs(app.pages, (id, backendUrl) => {
       const backend = app.backends
         .get()
@@ -877,6 +887,20 @@ export function App(props: {
         connection: backend.connection,
         videoFacts: (digest) => backend.fileFacts.videoPreview(digest),
       };
+    }).then(() => {
+      // Workflow recovery can only select a workflow. Once viewers are
+      // available, honor the saved selection in that same pane unless the
+      // user has already chosen a tab or changed the layout.
+      if (
+        app.disposed || managedContext().kind !== "primary" ||
+        !initialWorkflow || app.activeTabId.get() !== initialWorkflow ||
+        app.editorSplits.layout.get() !== initialLayout
+      ) return;
+      const owner = layoutGroups(initialLayout.root).find((group) =>
+        group.tabIds.includes(initialWorkflow),
+      );
+      const selected = windowTabs().find((tab) => tab.id === owner?.activeTabId);
+      if (selected && isViewerTab(selected)) app.activeTabId.set(selected.id);
     });
   });
   const settingsRequest = useSignal(app.settingsOpenRequest);
@@ -2475,6 +2499,10 @@ export function App(props: {
         app.modalPanel.set("");
         openStorage();
       }}
+      onOpenUpdates={() => {
+        app.modalPanel.set("");
+        openUpdates();
+      }}
       accountMachinesUrl={
         account.status()?.signedIn ? account.status()?.machinesUrl : undefined
       }
@@ -2732,17 +2760,18 @@ export function App(props: {
       const root = tab.store.doc.graphs[tab.store.doc.root];
       return root !== undefined && Object.keys(root.nodes).length === 0;
     };
-    // Keep raw kinds and stored values off the first frame, without remounting
-    // an established canvas when its engine later reconnects.
+    // Wait while schemas load, but allow unresolved portable work when no
+    // engine is available. Keep an established canvas mounted on reconnect.
     const nodeTablesReady = createMemo((ready: boolean) => {
       backendsTick();
       const tab = activeEditorTab();
+      const status = tab === undefined ? undefined : app.backendForTab(tab).schemaState.get().status;
       return (
         ready ||
         !props.awaitNodeTables ||
         (tab !== undefined &&
-          (app.registryForTab(tab) ?? app.keptRegistryForTab(tab)) !==
-            undefined)
+          ((app.registryForTab(tab) ?? app.keptRegistryForTab(tab)) !== undefined ||
+            status === "waiting" || status === "error"))
       );
     }, false);
     const templatesEnabled = (): boolean => {
@@ -2773,7 +2802,7 @@ export function App(props: {
             />
           </Show>
         </div>
-        <Show when={empty() && !catalogSetupRequested()}>
+        <Show when={empty() && !props.shell && !catalogSetupRequested()}>
           <EditorFirstRunSetup
             backendUrl={activeBackend().baseUrl}
             onStatusChange={(status) => {
@@ -3458,6 +3487,13 @@ export function App(props: {
         }).toString(),
       );
   };
+  const openUpdates = (): void => {
+    if (!props.projectOpening) app.flushPersistTabs(true);
+    if (props.shell) props.shell.showProjects({ place: "updates" });
+    else window.location.assign(urlForView(new URL(window.location.href), {
+      kind: "projects", newProject: false, place: "updates",
+    }).toString());
+  };
   // The account lives in the left bar. While that bar is hidden the Dinkster menu
   // carries it as one row that opens the left bar button's menu, so Settings stays in view.
   const accountMenuActions = (): readonly AppMenuAction[] => {
@@ -3469,7 +3505,7 @@ export function App(props: {
           id: "account",
           label: message("shell.account.signingIn"),
           children: [
-            ...(account.authorizationUrl() === undefined
+            ...(!account.canOpenSignInPage()
               ? []
               : [
                   {
@@ -3667,12 +3703,6 @@ export function App(props: {
       const tab = paneTab();
       return tab && isPageTab(tab) ? tab : undefined;
     };
-    const paneTarget = (): Backend | undefined => {
-      backendsTick();
-      tabTargets();
-      const tab = paneActiveTab();
-      return tab && !isFrozenTab(tab) ? app.backendForTab(tab) : undefined;
-    };
     const [singlePaneMinimap, setSinglePaneMinimap] = createSolidSignal<boolean>();
     const host: EditorHostContext = {
       tabId: () => group().activeTabId,
@@ -3795,6 +3825,36 @@ export function App(props: {
       if (!paneFocused())
         updateSplitLayout((layout) => focusGroup(layout, p.groupId));
     };
+    const newWorkflow = () => app.createWorkflow(p.groupId);
+    const assetTabDrag = (event: DragEvent) => handleAssetTabDrag(event, activeProjectId(),
+      (paneActiveTab() ? app.backendForTab(paneActiveTab()!) : activeBackend()).baseUrl, focusPane);
+    const stageDrag = (event: DragEvent) => {
+      if (event.defaultPrevented) return;
+      const tab = paneTab();
+      if (tab) {
+        if (isViewerTab(tab)) assetTabDrag(event);
+        return;
+      }
+      const transfer = event.dataTransfer;
+      if (!transfer?.types.includes("Files")) return;
+      event.preventDefault();
+      if (event.type === "dragover") {
+        transfer.dropEffect = "copy";
+        return;
+      }
+      if (transfer.files.length !== 1) {
+        app.showTransientStatus(message("workflow.dropExactlyOne"), {
+          tone: "error", persistent: true,
+        });
+        return;
+      }
+      const file = transfer.files[0];
+      if (file)
+        void app.importWorkflowDrop(
+          file,
+          () => !paneTab() && document.querySelector('[aria-modal="true"]') === null,
+        );
+    };
     onMount(() => {
       // Minimap gestures stop propagation; focus before any control handles them.
       sectionElement.addEventListener("pointerdown", focusPane, true);
@@ -3819,7 +3879,7 @@ export function App(props: {
         onFocusIn={focusPane}
         ref={sectionElement}
       >
-        <div class="tab-strip">
+        <div class="tab-strip" onDragOver={assetTabDrag} onDrop={assetTabDrag}>
           <WorkflowTabs
             tabs={groupTabs()}
             {...(shellTabs().some(isPageTab)
@@ -3925,7 +3985,7 @@ export function App(props: {
                 : undefined
             }
             onPointerDown={(event, tab) => beginTabDrag(tab, event, p.groupId)}
-            onNew={() => app.createWorkflow()}
+            onNew={newWorkflow}
             newItems={[
               {
                 label: message("templatesEntry.blank"),
@@ -3935,7 +3995,7 @@ export function App(props: {
                   return documentKeys("workflow.new");
                 },
                 onSelect: () => {
-                  app.commands.get("workflow.new")!.run();
+                  void newWorkflow();
                 },
               },
               {
@@ -4051,28 +4111,6 @@ export function App(props: {
               });
             }}
           />
-          <Show when={multiBackend() && paneTarget()}>
-            {(target) => (
-              <ProductSelect
-                context="tab-target"
-                testId="tab-target"
-                dataAttributes={{
-                  "data-tooltip-label": message("shell.workflow.queueBackend"),
-                }}
-                ariaLabel={message("shell.workflow.queueBackend")}
-                selectedId={target().id}
-                options={backends().map((backend) => ({
-                  id: backend.id,
-                  label: backend.label,
-                  value: backend.id,
-                }))}
-                onSelect={(option) => {
-                  const tab = paneActiveTab();
-                  if (tab) app.setTabTarget(tab.id, option.value);
-                }}
-              />
-            )}
-          </Show>
         </div>
         <div
           id={splitPanelDomId(p.groupId)}
@@ -4083,32 +4121,8 @@ export function App(props: {
             paneTab() ? workflowTabDomId(paneTab()!.id) : undefined
           }
           tabindex="0"
-          onDragOver={(event) => {
-            if (paneTab() || !event.dataTransfer?.types.includes("Files"))
-              return;
-            event.preventDefault();
-            event.dataTransfer.dropEffect = "copy";
-          }}
-          onDrop={(event) => {
-            if (paneTab() || !event.dataTransfer?.types.includes("Files"))
-              return;
-            event.preventDefault();
-            if (event.dataTransfer.files.length !== 1) {
-              app.showTransientStatus(
-                message("workflow.dropExactlyOne"),
-                { tone: "error", persistent: true },
-              );
-              return;
-            }
-            const file = event.dataTransfer.files[0];
-            if (file)
-              void app.importWorkflowDrop(
-                file,
-                () =>
-                  !paneTab() &&
-                  document.querySelector('[aria-modal="true"]') === null,
-              );
-          }}
+          onDragOver={stageDrag}
+          onDrop={stageDrag}
         >
           <Show
             when={panePage()}
@@ -4369,6 +4383,7 @@ export function App(props: {
                                 title: tab().title,
                                 lineage: tab().store.doc.lineage,
                               }}
+                              runTitle={(machineChanges(), app.machines.signedTarget(tab().id)?.saved?.name)}
                               executions={paneWorkflowExecutions()}
                               missingAssets={paneMissingAssets()}
                               canQueue={
@@ -4389,8 +4404,17 @@ export function App(props: {
                                     localUpdating(),
                                 ))
                               }
-                              machineControl={(canQueue) => <RunMachineMenu app={app} tab={tab()} canQueue={canQueue} />}
+                              machineControl={(canQueue) => <>
+                                <ExecutionSettingsControl app={app} tab={tab()} />
+                                <RunMachineMenu app={app} tab={tab()} canQueue={canQueue()} />
+                              </>}
                               runControl={(runButton) => (
+                                <Show
+                                  when={(backendsTick(), machineChanges(), app.machines.signedTarget(tab().id) === undefined && props.shell?.runTarget !== undefined &&
+                                    tab().execution === undefined &&
+                                    app.backendForTab(tab()).id === "local" &&
+                                    props.shell.runTarget.expectedEnvironmentId() === undefined)}
+                                  fallback={
                                 <Show
                                   when={
                                     (backendsTick(),
@@ -4452,6 +4476,12 @@ export function App(props: {
                                     </EngineRunControl>
                                   )}
                                 </Show>
+                                  }
+                                >
+                                  <SharedProductButton density="panel" onClick={() => props.shell!.showProjects()}>
+                                    {message("projects.run.select")}
+                                  </SharedProductButton>
+                                </Show>
                               )}
                               hideRunList={
                                 (app.backendForTab(tab()).id !== "local" ||
@@ -4505,6 +4535,7 @@ export function App(props: {
     );
   };
 
+  const [narrowToolbar, setNarrowToolbar] = createSolidSignal(false);
   const appMenu = () => (
     <DinksterAppMenu
       commands={app.commands}
@@ -4519,12 +4550,18 @@ export function App(props: {
         app.backendsTick,
         ...(app.activeTab() ? [app.activeTab()!.store.document] : []),
       ]}
-      account={accountMenuActions}
+      account={() => [
+        ...accountMenuActions(),
+        ...(narrowToolbar()
+          ? [{ id: "updates", label: message("updatesHub.title"), run: openUpdates }]
+          : []),
+      ]}
     />
   );
 
   return (
     <AppProductStringsProvider>
+      <MediaLibrary.Provider value={{ backend: activeBackend, showAsset }}>
       <ProductSpellcheckProvider enabled={textSpellcheck()}>
         <Show
           when={nativePanelDescriptor()}
@@ -4654,6 +4691,7 @@ export function App(props: {
             <ProductWindowToolbar
               title={message("shell.applicationControls")}
               platform="linux"
+              onNarrowChange={setNarrowToolbar}
               service={servicesLabel()}
               serviceKind={servicesKind()}
               brand={
@@ -4727,6 +4765,9 @@ export function App(props: {
               }
               actions={(narrow) => (
                 <>
+                  <Show when={!narrow()}>
+                    <UpdatesNavigation onOpen={openUpdates} toolbar />
+                  </Show>
                   <RunActivityControl
                     executions={(executions(), app.executionList())}
                     title={(entry) => app.tabTitleFor(entry.ref)}
@@ -5275,6 +5316,7 @@ export function App(props: {
           </For>
         </Show>
       </ProductSpellcheckProvider>
+      </MediaLibrary.Provider>
     </AppProductStringsProvider>
   );
 }

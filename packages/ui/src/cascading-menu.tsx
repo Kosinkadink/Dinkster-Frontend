@@ -436,9 +436,11 @@ export function ProductCascadingMenu(props: {
                         data-disabled={entry().item.disabled === true ? '' : undefined}
                         data-testid="context-menu-item"
                         data-item-id={entry().item.id}
+                        data-role={entry().item.intent}
                         id={`context-menu-item-${depth}-${index}`}
                         role="menuitem"
                         aria-disabled={entry().item.disabled === true}
+                        aria-description={entry().item.disabled ? entry().item.disabledReason : undefined}
                         data-tooltip-label={entry().item.disabled === true ? entry().item.disabledReason : undefined}
                         aria-haspopup={entry().item.children !== undefined ? 'menu' : undefined}
                         aria-expanded={hasChildren() ? openPath()[depth] === entry().item : undefined}

@@ -4,7 +4,7 @@
  * recursive descriptor decode, structured refusal mapping (open reason
  * vocabulary), immutable rendition byte caching, and failure tolerance.
  */
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { defaultRenditionOf, DinksterValuesClient, imageAssetRefsOf, type FetchLike } from '../src/index.js'
 
 const jsonResponse = (status: number, body: unknown): Response =>
@@ -29,6 +29,65 @@ const OK_SCALAR = {
   descriptor: { typeId: 'INT', fingerprint: 'fp-int', meta: {}, value: 42 },
   renditions: [],
 }
+
+it('streams only the exact result through its own transport without buffering originals', async () => {
+  vi.stubGlobal('location', new URL('http://test/'))
+  const create = vi.spyOn(URL, 'createObjectURL')
+  const lifetime = new AbortController()
+  const reads: string[] = []
+  let cancelled = 0
+  let full = false
+  let fingerprint = 'video-one'
+  const fetchFn: FetchLike = async (url, init) => {
+    const query = new URL(url).searchParams
+    if (!query.has('rendition')) return jsonResponse(200, {
+      available: true, descriptor: { typeId: 'VIDEO', fingerprint, meta: {} },
+      renditions: [{ kind: 'preview', mime: 'video/mp4', version: 'pts-v1' }],
+      playback: 'original-or-preview-v1',
+    })
+    reads.push(url)
+    expect(query.get('fingerprint')).toBe('video-one')
+    expect(query.get('element')).toBe('2,1')
+    expect(new Headers(init?.headers).get('Range')).toBe('bytes=0-0')
+    return new Response(new ReadableStream({ cancel() { cancelled++ } }), {
+      status: full ? 200 : 206,
+      headers: { 'Content-Type': 'video/webm', 'Content-Range': 'bytes 0-0/99000',
+        'X-Dinkster-Type-Id': 'VIDEO', 'X-Dinkster-Fingerprint': fingerprint,
+        'X-Dinkster-Rendition': 'original' },
+    })
+  }
+  const query = { ...Q, element: [2, 1] }
+  const client = new DinksterValuesClient({ baseUrl: 'http://test', clientId: 'client-1', fetchFn,
+    sharedTransport: true, lifetime: lifetime.signal })
+  try {
+    const peek = await client.peek(query)
+    if (!peek.available) throw new Error(peek.error)
+    const source = await client.playback(query, peek.descriptor)
+    expect(source?.mime).toBe('video/webm')
+    expect(source?.src).toBe(reads[0])
+    expect(source?.nativeSeek).toBe(true)
+    source?.dispose()
+    full = true
+    expect(await client.playback(query, peek.descriptor)).toBeUndefined()
+    expect(cancelled).toBe(2)
+    expect(create).not.toHaveBeenCalled()
+    const custom = new DinksterValuesClient({ baseUrl: 'http://test', clientId: 'client-1', fetchFn })
+    const customPeek = await custom.peek(query)
+    if (!customPeek.available) throw new Error(customPeek.error)
+    expect(await custom.playback(query, customPeek.descriptor)).toBeUndefined()
+    expect(reads).toHaveLength(2)
+    fingerprint = 'video-two'
+    await client.peek(query)
+    expect(await client.playback(query, peek.descriptor)).toBeUndefined()
+    expect(reads).toHaveLength(2)
+    lifetime.abort()
+    await expect(client.playback(query, peek.descriptor)).rejects.toThrow()
+  } finally {
+    lifetime.abort()
+    create.mockRestore()
+    vi.unstubAllGlobals()
+  }
+})
 
 describe('peek: descriptor decode', () => {
 
@@ -122,19 +181,20 @@ describe('rendition: bytes and immutable cache', () => {
       },
     })
 
-  it('shares a declared frame between tiles without letting one unmount cancel the other', async () => {
+  it('shares only the same batch and size without letting one tile cancel the other', async () => {
     const { client, urls } = harness(url => url.includes('rendition=')
-      ? renditionResponse('batch', 'png')
-      : jsonResponse(200, { available: true, descriptor: { typeId: 'IMAGE', fingerprint: 'batch' }, renditions: [{ kind: 'png', mime: 'image/png' }] }))
+      ? renditionResponse('batch', 'thumbnail')
+      : jsonResponse(200, { available: true, descriptor: { typeId: 'IMAGE', fingerprint: 'batch' }, renditions: [{ kind: 'thumbnail', mime: 'image/png', parameters: ['batch', 'size'] }] }))
     expect((await client.peek(Q)).available).toBe(true)
     const controller = new AbortController()
-    const first = client.rendition(Q, 'png', { signal: controller.signal, batch: 1 })
-    const second = client.rendition(Q, 'png', { batch: 1 })
-    const other = client.rendition(Q, 'png', { batch: 2 })
+    const first = client.rendition(Q, 'thumbnail', { signal: controller.signal, batch: 1, size: 128 })
+    const second = client.rendition(Q, 'thumbnail', { batch: 1, size: 128 })
+    const other = client.rendition(Q, 'thumbnail', { batch: 2, size: 128 })
+    const large = client.rendition(Q, 'thumbnail', { batch: 1, size: 512 })
     controller.abort()
     expect(await first).toMatchObject({ available: false, reason: 'aborted' })
-    expect((await second).available && (await other).available).toBe(true)
-    expect(urls).toHaveLength(3)
+    expect((await second).available && (await other).available && (await large).available).toBe(true)
+    expect(urls.slice(1).map(url => new URL(url).searchParams.get('size'))).toEqual(['128', '128', '512'])
   })
 
   it('fetches raw bytes with rendition metadata from headers', async () => {
@@ -269,15 +329,19 @@ describe('rendition: bytes and immutable cache', () => {
     const element = await client.rendition({ ...Q, element: [1] }, 'preview')
     const frame = await client.rendition(Q, 'preview', { frame: 1 })
     const window = await client.rendition(Q, 'preview', { window: { start: 1, duration: 2 } })
+    const shifted = await client.rendition(Q, 'preview', { frame: 1, offset: -1 })
     const elementAgain = await client.rendition({ ...Q, element: [1] }, 'preview')
-    const frameAgain = await client.rendition(Q, 'preview', { frame: 1 })
+    const frameAgain = await client.rendition(Q, 'preview', { frame: 1, offset: 0 })
     const windowAgain = await client.rendition(Q, 'preview', { window: { start: 1, duration: 2 } })
+    const shiftedAgain = await client.rendition(Q, 'preview', { frame: 1, offset: -1 })
 
-    expect(urls).toHaveLength(3)
+    expect(urls).toHaveLength(4)
     const byte = (result: Awaited<ReturnType<DinksterValuesClient['rendition']>>): number | undefined =>
       result.available ? new Uint8Array(result.bytes)[0] : undefined
-    expect([element, frame, window].map(byte)).toEqual([1, 2, 3])
-    expect([elementAgain, frameAgain, windowAgain].map(byte)).toEqual([1, 2, 3])
+    expect([element, frame, window, shifted].map(byte)).toEqual([1, 2, 3, 4])
+    expect([elementAgain, frameAgain, windowAgain, shiftedAgain].map(byte)).toEqual([1, 2, 3, 4])
+    expect(await client.rendition(Q, 'frame', { offset: 1 })).toMatchObject({ available: false, reason: 'invalid-rendition' })
+    expect(await client.rendition(Q, 'frame', { frame: 1, offset: 0.5 })).toMatchObject({ available: false, reason: 'invalid-rendition' })
   })
 
   it('does not alias distinct jobs or outputs', async () => {

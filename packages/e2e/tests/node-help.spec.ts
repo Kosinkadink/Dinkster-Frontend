@@ -116,6 +116,7 @@ test('documented node context Help renders its immutable Markdown page', async (
   await expect(panel.locator('article')).toHaveAttribute('lang', 'en')
   await expect(panel.locator('.dinkster-markdown')).toContainText('Add the two integer inputs.')
   await expect(panel.getByRole('img', { name: 'Addition diagram' })).toBeVisible()
+  await panel.locator('.video-preview-picture').hover()
   await panel.getByRole('button', { name: 'Play video', exact: true }).click()
   await expect(panel.getByRole('button', { name: 'Pause video', exact: true })).toBeVisible()
   await panel.getByRole('button', { name: 'Pause video', exact: true }).click()

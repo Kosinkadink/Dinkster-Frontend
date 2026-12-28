@@ -64,7 +64,8 @@ for (const locale of ['en', 'zh'] as const) test(`Storage uses folder codes, nev
       locations: [{ ...location, enabled: true, active: true, mounts: ['model-grant'], ...(rootFailed ? { readError: 'ENOTDIR private root diagnostic', readErrorCode: 'permission-denied' } : {}) }],
       revision: 'one', project: 'default', changesAllowed: true, restartRequired: false, pendingRemovals: [] } })
     : route.fulfill({ status: 400, json: { error: 'invalid-request', folderErrorCode: 'permission-denied', message: 'ENOTDIR private model diagnostic' } }))
-  await page.route('**/api/models/inspect*', (route) => route.fulfill({ json: { path: '/new-models', knownKinds: [], children: { status: 'available', entries: [] } } }))
+  await page.route('**/api/models/inspect*', (route) => route.fulfill({ json: { path: '/new-models', knownKinds: ['model/checkpoint'],
+    children: { status: 'available', entries: [{ name: 'checkpoints', kinds: ['model/checkpoint'], state: 'available' }] } } }))
   await page.route('**/api/mounts/*/retry', (route) => {
     const id = route.request().url().split('/').at(-2)!
     mounts = mounts.map((row) => row.id === id ? { id: row.id, mode: row.mode, state: 'ready' } : row)
@@ -128,6 +129,7 @@ for (const locale of ['en', 'zh'] as const) test(`Storage uses folder codes, nev
   await panel.getByRole('button', { name: text['storagePanel.add'], exact: true }).click()
   await page.getByRole('menuitem', { name: text['storagePanel.addModelFolder'], exact: true }).click()
   await panel.getByRole('textbox', { name: text['storagePanel.mountFolder'], exact: true }).fill('/new-models')
+  await expect(panel).toContainText(text['storagePanel.foundInside'].replace('{names}', 'checkpoints'))
   await panel.getByRole('button', { name: text['storagePanel.addFolder'], exact: true }).click()
   await expect(panel.getByRole('alert')).toContainText(denied)
   await panel.screenshot({ path: testInfo.outputPath(`folder-model-${locale}.png`) })
@@ -176,6 +178,7 @@ test('Storage keeps plain folder problems and logs the detail until retry succee
 })
 
 test('Storage shows engine file and byte reading progress on model folders and mounts', async ({ page }, testInfo) => {
+  await page.route('/supervisor/folders/places', route => route.fulfill({ json: { places: [] } }))
   await page.goto('/')
   await waitForWorkspaceReady(page)
   await page.evaluate(() => {
@@ -328,6 +331,18 @@ test('Storage shows engine file and byte reading progress on model folders and m
   await panel.screenshot({ path: testInfo.outputPath('storage-mount-read-only-dark.png') })
   await panel.getByRole('button', { name: 'Cancel', exact: true }).click()
   await expect(panel.locator('.storage-places-heading')).toBeVisible()
+  await page.evaluate(() => {
+    const app = window.__dinksterTest!.app
+    const backend = app.backends.get().find(row => row.protocol === 'dinkster')!
+    app.modelDownloads.storageOpenRequest.set({ id: backend.id, hiddenModels: true })
+  })
+  const addModel = panel.getByRole('button', { name: 'Add a model folder', exact: true })
+  await addModel.click()
+  const back = panel.getByRole('button', { name: 'Back to Model management' })
+  await expect(back).toBeFocused()
+  await back.click()
+  await expect(addModel).toBeFocused()
+  await panel.getByRole('button', { name: 'Back to Storage' }).click()
   await panel.getByRole('button', { name: 'Add', exact: true }).click()
   await page.getByRole('menuitem', { name: 'Add a model folder', exact: true }).click()
   await expect(panel.getByRole('heading', { name: 'Add a model folder', exact: true })).toBeVisible()

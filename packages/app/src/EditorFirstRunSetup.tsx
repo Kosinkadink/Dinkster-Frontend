@@ -4,11 +4,11 @@ import { createPageLoad, ProductScrollbar } from '@dinkster/ui'
 import { SetupForm, type SetupStatus } from './SetupForm.js'
 import { setupInProgress } from './setup-job.js'
 import { readHomeStatus } from './shell-route.js'
+import { PROJECT_URL_PARAM } from './projects.js'
 
 /**
- * The empty editor and catalog recovery share the process-owned setup flow.
- * The automatic check runs without a loading sign: the empty canvas keeps its
- * hint until the check offers setup.
+ * Standalone first run and explicitly requested catalog recovery share setup.
+ * Opening a project never implies permission to set up an installation.
  */
 export function EditorFirstRunSetup(props: {
   readonly backendUrl: string
@@ -19,6 +19,7 @@ export function EditorFirstRunSetup(props: {
   const [completed, setCompleted] = createSignal(false)
   const firstRun = createPageLoad<boolean>()
   const read = async (backendUrl: string) => {
+    if (new URLSearchParams(location.search).has(PROJECT_URL_PARAM)) return false
     const url = new URL(backendUrl || '/', location.href)
     if (url.origin !== location.origin || url.pathname.replace(/\/$/, '') !== '') return false
     try {

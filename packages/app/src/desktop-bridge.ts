@@ -67,7 +67,89 @@ export interface WslJob {
   readonly error?: string
 }
 
+export interface DesktopInfo {
+  readonly appVersion: string
+  readonly automaticInstall?: boolean
+  readonly automaticChecks?: boolean
+  readonly automaticDownload?: boolean
+  readonly tools?: {
+    readonly ownership: 'owned' | 'external'
+    readonly restartBlockedReason?: string
+    readonly lastRestartError?: string
+    readonly runningVersion: string
+    readonly state: 'idle' | 'checking' | 'available' | 'bundled' | 'downloading' | 'ready' | 'current' | 'installing' | 'blocked' | 'failed' | 'adopted'
+    readonly version?: string
+    readonly detail?: string
+    readonly totalBytes?: number
+    readonly offerSha256?: string
+    readonly checkedAt?: string
+    readonly lastCheckError?: string
+  }
+  readonly update: {
+    readonly state: 'idle' | 'checking' | 'available' | 'downloading' | 'ready' | 'current' | 'installing' | 'blocked' | 'failed' | 'health-required'
+    readonly healthAttempt?: string
+    readonly detail: string
+    readonly version?: string
+    readonly releaseNotes?: string
+    readonly downloadedBytes?: number
+    readonly totalBytes?: number
+    readonly offerSha256?: string
+    readonly toolsManifestSha256?: string
+    readonly checkedAt?: string
+    readonly lastCheckError?: string
+  }
+}
+
+export interface UpdateRestart {
+  readonly protocol: 1
+  readonly attempt: string
+  readonly phase: 'prepare' | 'confirm' | 'save' | 'commit' | 'abort'
+  readonly offerSha256: string
+  readonly version: string
+  readonly deadline: string
+}
+
+/** Native pins the handle to one session, grant, Home, installation and project. */
+export interface RunDestinationRow {
+  readonly handle: string
+  readonly homeLabel: string
+  readonly installationLabel: string
+  readonly id: string
+  readonly uid: string
+  readonly name: string
+  readonly saved?: { readonly name: string; readonly owner: string; readonly record: string; readonly revision: number }
+}
+
+export type RunKey = Pick<RunDestinationRow, 'handle' | 'id' | 'uid'> & { readonly clientId: string; readonly jobId: string }
+type RunReceipt = Pick<RunKey, 'clientId' | 'jobId'> & {
+  readonly state: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled' | 'refused' | 'unknown'
+}
+
+/** Native binds the handle to either owner execution or a single shared revision. */
+export interface RemoteRuns {
+  listDestinations(): Promise<{ readonly items: readonly RunDestinationRow[] }>
+  submit(input: RunKey & ({ readonly graph: object; readonly targets: readonly string[] } | { graph?: never; targets?: never })): Promise<RunReceipt>
+  lookup(input: RunKey): Promise<RunReceipt & { outputs?: Record<string, Record<string, string | number | boolean | null>> }>
+  onChanged(listener: () => void): () => void
+}
+
+export interface WorkflowOverview {
+  nodes: { label: string; x: number; y: number }[]
+  links: { from: number; to: number }[]
+}
+
 export interface DinksterDesktopBridge {
+  openAccountSignIn?(): Promise<void>
+  readonly remoteRuns?: RemoteRuns
+  readonly remoteProjects?: {
+    listHomes(): Promise<{ homes: { handle: string; label: string; installationLabel?: string; inspectionProject?: string; state: 'ready' | 'offline' | 'revoked' }[] }>
+    inspectWorkflow(input: { handle: string }): Promise<WorkflowOverview>
+    checkInspection(input: { handle: string }): Promise<boolean>
+    onInspectionInterrupted(listener: () => void): () => void
+    onHomesChanged(listener: () => void): () => void
+  }
+  openHomeSetup?(): Promise<void>
+  signInHomeSetup?(): Promise<void>
   wslStatus?(): Promise<WslStatus>
   prepareWsl?(): Promise<WslJob>
   wslProjectRoot?(id: string): Promise<string>
@@ -78,6 +160,22 @@ export interface DinksterDesktopBridge {
   saveFile?(bytes: Uint8Array, suggestedName: string): Promise<DesktopSaveResult>
   locale(): Promise<string>
   info(): Promise<unknown>
+  onInfo?(listener: (info: DesktopInfo) => void): () => void
+  checkForUpdates?(): Promise<void>
+  downloadUpdate?(offerSha256: string): Promise<void>
+  installUpdate?(): Promise<void>
+  setAutomaticChecks?(enabled: boolean): Promise<void>
+  setAutomaticDownload?(enabled: boolean): Promise<void>
+  setAutomaticInstall?(enabled: boolean): Promise<void>
+  checkForToolsUpdates?(): Promise<void>
+  downloadAndRestartToolsUpdate?(offerSha256: string): Promise<void>
+  reportUpdateHealth?(health: {protocol: 1; attempt: string; projectId: string}): Promise<void>
+  onUpdateRestart?(listener: (request: UpdateRestart) => void): () => void
+  replyUpdateRestart?(reply: Pick<UpdateRestart, 'protocol' | 'attempt'> & {
+    phase: Exclude<UpdateRestart['phase'], 'abort'>
+    documentRevision: string
+    result: 'ready' | 'dirty' | 'blocked' | 'saved' | 'save-all' | 'later'
+  }): Promise<void>
   fileCapabilities(backendUrl: string): Promise<{ readonly nativeFolderChoice: boolean; readonly reveal: boolean; readonly resolvePath?: boolean; readonly importFile?: boolean; readonly importProgress?: boolean }>
   chooseDirectory(backendUrl: string): Promise<string | undefined>
   revealFile?(backendUrl: string, asset: { readonly digest: string; readonly scope: 'local'; readonly project: string }, location?: { readonly storage: 'vault' } | { readonly storage: 'mount'; readonly virtualPath: string }): Promise<{ readonly mode: 'selected' | 'folder' }>

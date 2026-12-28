@@ -94,13 +94,17 @@ the execution owner's [values client](client-renditions.md) instead.
 Canvas and App View use the same video transport. It exposes play/pause,
 time scrub, zero-based frame index, effective fps, frame count, and duration.
 Comma and period step backward/forward one frame; the buttons do the same.
-Frame steps use the advertised `frame` PNG rendition with an integer selector;
-scrubs use a timestamp selector. Integer selectors follow actual effective VFR
-frame order, independently of fps. Stepping starts at zero after playback or
-a time seek, then advances from the last successfully inspected integer index.
-Step controls wait for that rendition before accepting another step.
-An indexed frame has unknown time; a timestamp seek has unknown frame index.
-The browser never converts between them using fps. Null duration/count/fps
+Frame steps use the shared `frame` PNG rendition with an explicit base selector
+and a signed `offset`. A base can be a timestamp or a valid zero-based index.
+The engine resolves the base in actual effective VFR frame order, then clamps
+the relative destination to the available pictures. An invalid ordinal base
+is an error even if its offset would point inside the video. Timestamp scrubs
+use the same selector without an offset. Neither request needs an exact count
+preflight or an intermediate timestamp PNG.
+Further steps compose while a picture is pending. The readout keeps the last
+confirmed position, with a separate stepping status, until a response supplies
+the selected index and presentation time. The browser never converts between
+them using fps. Null duration/count/fps
 remain explicitly unknown. Unadvertised frame parameters disable stepping.
 Counts retain `frame_count_kind`; estimated or unknown-quality counts never
 clamp navigation. Reported fps is informational, not a frame-navigation clock.

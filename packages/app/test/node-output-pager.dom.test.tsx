@@ -59,7 +59,9 @@ describe('NodeOutputPager', () => {
     expect(active).toHaveBeenLastCalledWith(true)
     previousButton.click()
     root.querySelector<HTMLButtonElement>('[aria-label="Next image for Save Image"]')!.click()
-    root.querySelector<HTMLButtonElement>('[aria-label="Open image 2 of 3 for Save Image"]')!.click()
+    root.querySelector<HTMLButtonElement>('[aria-label="More"]')!.click()
+    const action = [...document.querySelectorAll('[role=menuitem]')].find(row => row.textContent === 'Open in viewer')!
+    action.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
     expect(previous).toHaveBeenCalledOnce()
     expect(next).toHaveBeenCalledOnce()
     expect(open).toHaveBeenCalledOnce()
@@ -94,12 +96,12 @@ describe('NodeOutputPager', () => {
       vi.advanceTimersByTime(100)
       setPlay({ frameRate: 8 })
       vi.advanceTimersByTime(25)
-      expect(root.querySelector('[aria-label="Open image 2 of 9 for Batch"]')).not.toBeNull()
+      expect(root.querySelector('[aria-label="Image 2 of 9 for Batch"]')).not.toBeNull()
       setPlay({ frameRate: 4 })
       vi.advanceTimersByTime(249)
-      expect(root.querySelector('[aria-label="Open image 2 of 9 for Batch"]')).not.toBeNull()
+      expect(root.querySelector('[aria-label="Image 2 of 9 for Batch"]')).not.toBeNull()
       vi.advanceTimersByTime(1)
-      expect(root.querySelector('[aria-label="Open image 3 of 9 for Batch"]')).not.toBeNull()
+      expect(root.querySelector('[aria-label="Image 3 of 9 for Batch"]')).not.toBeNull()
     } finally {
       dispose()
       root.remove()
@@ -181,9 +183,9 @@ describe('NodeOutputPager', () => {
       />
     ), root)
 
-    const download = root.querySelector<HTMLAnchorElement>('a[download="result.png"]')
-    expect(download?.href).toBe('blob:recorded-image')
-    expect(root.querySelector('button')).toBeNull()
+    root.querySelector<HTMLButtonElement>('[aria-label="More"]')!.click()
+    expect(document.querySelector('.context-menu-cascade')?.textContent).toContain('Download image')
+    expect(root.querySelector('.node-output-page-previous, .node-output-page-next')).toBeNull()
     dispose()
   })
 })
@@ -212,9 +214,9 @@ describe('NodeMediaOverlay', () => {
     ), root)
 
     const video = root.querySelector('video')!
-    const download = root.querySelector<HTMLAnchorElement>('.node-output-heading-download')!
-    expect(download.getAttribute('href')).toBe('blob:bounded-preview')
-    expect(download.download).toBe('preview.webm')
+    root.querySelector<HTMLButtonElement>('[aria-label="More"]')!.click()
+    expect(document.querySelector('.context-menu-cascade')?.textContent).toContain('Download edited video preview')
+    expect(document.querySelector('.context-menu-cascade')?.textContent).not.toContain('Copy frame')
     expect(root.querySelector('.node-media-count')).toBeNull()
     video.focus()
     expect(active).toHaveBeenLastCalledWith(true)

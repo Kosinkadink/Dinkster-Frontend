@@ -32,6 +32,7 @@ import X from 'lucide-solid/icons/x'
 import { initialsOf, readCollectionViewMode, safeLocalStorage, writeCollectionViewMode, type CollectionViewMode } from './collections.js'
 import { Icon } from './Icon.js'
 import { useAppMessage } from './locale.js'
+import { menuKey } from './PreviewMenu.js'
 import { ProductSelect } from './ProductSelect.js'
 import { ProductButton } from './ProductControls.js'
 import { ProductEmptyState } from './ProductSurfaces.js'
@@ -92,6 +93,7 @@ export function CollectionPanel(props: {
   readonly sort?: CollectionPageRequest['sort']
   /** Optional entry activation (open frozen view, insert blueprint, ...). */
   readonly onActivate?: (sourceId: string, entry: CollectionEntry) => void
+  readonly contextMenu?: (entry: CollectionEntry, event: MouseEvent | KeyboardEvent, row: HTMLElement, owner?: string) => void
   /** Hosts own the transfer format; collections only expose the row gesture. */
   readonly drag?: {
     readonly enabled: (entry: CollectionEntry, owner?: string) => boolean
@@ -721,6 +723,10 @@ export function CollectionPanel(props: {
     if (!row || target !== row) return
     const rows = navigableItems()
     let index = rows.findIndex((e) => e.id === row.dataset['entry'])
+    if (index >= 0 && props.contextMenu && menuKey(event)) {
+      props.contextMenu(rows[index]!, event, row, pageOwner())
+      return
+    }
     if (index < 0) index = rows.findIndex((e) => e.id === selectedId())
     if (event.key === 'Enter') {
       const entry = rows[index]
@@ -809,6 +815,7 @@ export function CollectionPanel(props: {
       data-testid="collection-entry"
       data-entry={p.entry.id}
       role="option"
+      onContextMenu={(event) => props.contextMenu?.(p.entry, event, event.currentTarget, pageOwner())}
       draggable={props.drag?.enabled(p.entry, pageOwner()) === true}
       onDragStart={(event) => {
         if (!props.drag) return

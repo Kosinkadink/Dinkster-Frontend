@@ -19,6 +19,14 @@ import { invalidateOnConnectionLifecycle, invalidateOnLibraryChanged, invalidate
 import type { DinksterDesktopBridge } from '../src/desktop-bridge.js'
 import '../src/locale.js'
 
+function openInfo(root: HTMLElement) {
+  vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue([new DOMRect(20, 20, 100, 24)] as unknown as DOMRectList)
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(20, 20, 100, 24))
+  vi.spyOn(document.documentElement, 'clientWidth', 'get').mockReturnValue(800)
+  vi.spyOn(document.documentElement, 'clientHeight', 'get').mockReturnValue(600)
+  root.querySelector<HTMLButtonElement>('[aria-label="Info"]')!.click()
+}
+
 beforeEach(() => {
   vi.stubGlobal('IntersectionObserver', class {
     constructor(private callback: IntersectionObserverCallback) {}
@@ -75,7 +83,7 @@ const choose = (trigger: Element | null, label: string) => {
   item.click()
 }
 const choosePlace = (root: Element, label: string) => choose(root.querySelector('.asset-place .dinkster-menu-trigger'), label)
-const chooseOption = (root: Element, label: string) => choose(root.querySelector('button[aria-label="Options"]'), label)
+const chooseOption = (root: Element, label: string) => choose(root.querySelector('button[aria-label="Sort and options"]'), label)
 const folderRows = (root: Element) => [...root.querySelectorAll<HTMLButtonElement>('[data-testid="asset-folder"]')]
 const folderRow = (root: Element, name: string) => folderRows(root).find((row) => row.querySelector('.asset-folder-name')?.textContent === name)
 
@@ -422,7 +430,7 @@ describe('Assets dock body', () => {
     const dispose = render(() => <AssetsBody connection={connection} backendId="native" />, root)
     const facts = (selector: string) => [...root.querySelectorAll(selector)].map((node) => node.textContent)
     try {
-      await vi.waitFor(() => expect(facts('.asset-card-fact')).toEqual(['1024 x 256', '320 x 800', '1920 x 1080']))
+      await vi.waitFor(() => expect(facts('.asset-card-fact')).toEqual(['1024\u00d7256', '320\u00d7800', '1920\u00d71080']))
       expect(facts('.asset-picture-length')).toEqual(['1:12'])
       const duration = root.querySelector('.asset-card .dinkster-visually-hidden')!
       expect(duration.textContent).toBe('1:12')
@@ -430,12 +438,12 @@ describe('Assets dock body', () => {
       expect(root.querySelectorAll('.asset-card img')).toHaveLength(3)
       expect(root.querySelector('[data-testid="asset-selection-summary"]')).toBeNull()
       root.querySelector<HTMLInputElement>('input[type="radio"][value="list"]')!.click()
-      await vi.waitFor(() => expect(facts('.asset-row-facts')).toEqual(['1024 x 256', '320 x 800', '1920 x 1080, 1:12']))
+      await vi.waitFor(() => expect(facts('.asset-row-facts')).toEqual(['1024\u00d7256', '320\u00d7800', '1920\u00d71080, 1:12']))
       const times = [...root.querySelectorAll<HTMLTimeElement>('.asset-row time')].map((node) => node.dateTime)
       expect(times).toEqual(['2023-11-14T22:13:20.000Z', '1970-01-01T00:00:00.000Z'])
       root.querySelector('.asset-row img')!.dispatchEvent(new Event('error'))
       await vi.waitFor(() => expect(root.querySelectorAll('.asset-row img')).toHaveLength(2))
-      expect(facts('.asset-row-facts')).toEqual(['1024 x 256', '320 x 800', '1920 x 1080, 1:12'])
+      expect(facts('.asset-row-facts')).toEqual(['1024\u00d7256', '320\u00d7800', '1920\u00d71080, 1:12'])
     } finally { dispose() }
   })
 
@@ -459,9 +467,9 @@ describe('Assets dock body', () => {
       click('Search with subfolders')
       await vi.waitFor(() => expect(root.textContent).toContain('Search all mounts'))
       expect(place(root)).toBe('Outputs')
-      root.querySelector<HTMLButtonElement>('button[aria-label="Options"]')!.click()
+      root.querySelector<HTMLButtonElement>('button[aria-label="Sort and options"]')!.click()
       expect([...document.querySelectorAll('.dinkster-menu-item[aria-checked="true"]')].map((item) => item.textContent?.trim())).toContain('Include subfolders')
-      root.querySelector<HTMLButtonElement>('button[aria-label="Options"]')!.click()
+      root.querySelector<HTMLButtonElement>('button[aria-label="Sort and options"]')!.click()
       click('Search all mounts')
       await vi.waitFor(() => expect(root.textContent).toContain('distant.bin'))
       expect(search.value).toBe('distant')
@@ -594,7 +602,8 @@ describe('Assets dock body', () => {
           const image = root.querySelector<HTMLImageElement>('.asset-preview')!
           Object.defineProperties(image, { naturalWidth: { value: 640 }, naturalHeight: { value: 480 } })
           image.dispatchEvent(new Event('load'))
-          expect(root.querySelector('[data-testid="asset-preview-caption"]')?.textContent).toBe('640 x 480')
+          expect(root.querySelector('[data-testid="asset-preview-caption"]')?.textContent).toBe('640\u00d7480')
+          openInfo(root)
           const details = root.querySelector('[data-testid="asset-rail-details"]')!
           expect(details.textContent).toContain('PNG image')
           expect(details.textContent).toContain('mounts/input/a.png')
@@ -719,7 +728,7 @@ describe('Assets dock body', () => {
     try {
       await vi.waitFor(() => expect(root.textContent).toContain('Loading assets'))
       expect(root.querySelector('[data-testid="collection-search"]')).not.toBeNull()
-      expect(root.querySelector('button[aria-label="Options"]')).not.toBeNull()
+      expect(root.querySelector('button[aria-label="Sort files"]')).not.toBeNull()
       expect(root.querySelector('.asset-place .dinkster-menu-trigger')).not.toBeNull()
       setCurrent(second)
       await vi.waitFor(() => expect(place(root)).toBe('second'))
@@ -892,20 +901,16 @@ describe('Shared asset selection', () => {
     const root = document.createElement('div'); document.body.append(root)
     const dispose = render(() => <AssetEntrySelection entry={assetEntryOf(item)} adapters={[]} backendId="remote" connection={connection} backendUrl="http://remote.test:3639" backendLabel="Render workstation" />, root)
     try {
+      openInfo(root)
       await vi.waitFor(() => expect(root.textContent).toContain('/server/output/kept.bin'))
       expect(root.textContent).not.toContain('not necessarily this computer')
       expect(root.querySelector('[data-testid="asset-rail-details"]')?.textContent).toContain('output-job')
       expect(root.textContent).not.toContain('Copy path')
-      const terms = [...root.querySelectorAll('details dt')].map((term) => term.textContent)
-      expect(terms.indexOf('File location')).toBe(terms.indexOf('Virtual path') + 1)
-      expect(terms.indexOf('Checksum')).toBe(terms.indexOf('File location') + 1)
-      root.querySelector('details')!.open = true
-      vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue([new DOMRect(20, 20, 100, 24)] as unknown as DOMRectList)
-      vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(20, 20, 100, 24))
-      vi.spyOn(document.documentElement, 'clientWidth', 'get').mockReturnValue(800)
-      vi.spyOn(document.documentElement, 'clientHeight', 'get').mockReturnValue(600)
+      const terms = [...root.querySelectorAll('.asset-rail-details dt')].map((term) => term.textContent)
+      expect(terms.indexOf('Checksum')).toBe(terms.indexOf('Virtual path') + 1)
+      expect(terms.indexOf('File location')).toBe(terms.indexOf('Checksum') + 1)
       root.querySelector<HTMLButtonElement>('.asset-file-location-path .dinkster-path-field > button')!.click()
-      root.querySelector<HTMLButtonElement>('[role="dialog"] button')!.click()
+      root.querySelector<HTMLButtonElement>('[data-path] button')!.click()
       await vi.waitFor(() => expect(copy).toHaveBeenCalledWith('/server/output/kept.bin'))
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
       const button = [...root.querySelectorAll('button')].find((button) => button.textContent === 'Show in folder')

@@ -17,14 +17,27 @@ test('a dropped video shows its poster before facts and a second drop repairs a 
   })
   const canvas = page.getByTestId('graph-canvas')
   const clip = readFileSync(new URL('../fixtures/media-overlay/portrait.webm', import.meta.url))
-  await canvas.evaluate((element, bytes) => {
+  const upload = page.waitForResponse('**/assets/media?*')
+  const grant = await canvas.evaluateHandle((element, bytes) => {
+    const change = { seen: false }
+    const stop = window.__dinksterTest!.app.connection.onLibraryChanged(kinds => {
+      if (!kinds?.includes('grant')) return
+      change.seen = true
+      stop()
+    })
     const transfer = new DataTransfer()
     transfer.items.add(new File([Uint8Array.from(bytes)], 'drop-recovery.webm', { type: 'video/webm' }))
     element.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, clientX: 350, clientY: 230, dataTransfer: transfer }))
+    return change
   }, [...clip])
   const warnings = () => page.evaluate(() => window.__dinksterTest!.app.problems.get().filter(p => p.code === 'asset.facts.failed').length)
   try {
     await expect(page.locator('.video-preview[data-poster=true]')).toBeVisible()
+    // A new upload triggers an availability retry. Consume it while facts are
+    // pending; a reused upload (200) publishes no new grant.
+    if ((await upload).status() === 201) {
+      await expect.poll(() => grant.evaluate(change => change.seen)).toBe(true)
+    }
     await expect.poll(() => reads).toEqual(['video-preview'])
     expect(await warnings()).toBe(0)
   } finally { release() }
@@ -109,6 +122,15 @@ test('multiple real videos stay still across refresh and reopen until Play or ex
   // A remounted player can paint its retained frame on a canvas before metadata arrives.
   const posters = await controls.evaluateAll((nodes) => nodes.map((node) => !node.querySelector('video')))
   expect(posters).toHaveLength(2)
+  // Crossing the edge and immediately reversing must not restart the player.
+  expect(await controls.first().evaluate(player => {
+    const renderer = window.__dinksterTest!.renderer!
+    const viewport = renderer.getViewport()
+    renderer.setViewport({ x: -400, y: 0, scale: 0.8 })
+    const inactive = player.isConnected && player.closest('[inert]') !== null
+    renderer.setViewport(viewport)
+    return inactive && player.isConnected && player.closest('[inert]') === null
+  })).toBe(true)
   await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: -10000, y: -10000, scale: 0.8 }))
   await expect(controls).toHaveCount(0)
   await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 0.8 }))
@@ -130,6 +152,7 @@ test('multiple real videos stay still across refresh and reopen until Play or ex
     await still()
     if (view === 'App') await page.screenshot({ path: info.outputPath('paused-multiple-app.png') })
     if (view === 'Graph') await expect(page.locator('html')).not.toHaveAttribute('data-played', 'true')
+    await controls.first().hover()
     await controls.first().getByRole('button', { name: 'Play video', exact: true }).click()
     await expect.poll(() => controls.first().locator('video').evaluate((v) => (v as HTMLVideoElement).currentTime)).toBeGreaterThan(0.1)
     await expectStill(controls.nth(1))
@@ -206,19 +229,20 @@ test('real video frame stepping follows playback, seeking and editor switches an
   const readout = controls.getByTestId('video-timing')
   const next = controls.getByRole('button', { name: 'Next frame', exact: true })
   const previous = controls.getByRole('button', { name: 'Previous frame', exact: true })
+  await controls.hover()
   await controls.getByRole('button', { name: 'Play video', exact: true }).click()
   await expect(video).toHaveJSProperty('videoWidth', 320)
   await expect.poll(() => video.evaluate((v) => (v as HTMLVideoElement).currentTime)).toBeGreaterThan(0.3)
   await controls.getByRole('button', { name: 'Pause video', exact: true }).click()
   await next.click()
-  await expect(readout).toContainText(/frame \d+/)
+  await expect(readout).toContainText(/Frame \d+/)
   await controls.screenshot({ path: info.outputPath('after-playback-selection.png') })
-  const first = Number((await readout.innerText()).match(/frame (\d+)/)![1])
+  const first = Number((await readout.innerText()).match(/Frame (\d+)/)![1])
   expect.soft(first).toBeGreaterThan(1)
   await next.click()
-  await expect(readout).toContainText(`frame ${first + 1} of`)
+  await expect(readout).toContainText(`Frame ${first + 1} /`)
   await previous.click()
-  await expect(readout).toContainText(`frame ${first} of`)
+  await expect(readout).toContainText(`Frame ${first} /`)
 
   // This fixture has 60 frames at 30 fps, with millisecond container PTS.
   const box = (await slider.boundingBox())!
@@ -226,7 +250,7 @@ test('real video frame stepping follows playback, seeking and editor switches an
   await page.mouse.down()
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 6 })
   await page.mouse.up()
-  await expect.soft(readout).toContainText('frame 31 of')
+  await expect.soft(readout).toContainText('Frame 31 /')
   await expect(slider).toHaveAttribute('aria-valuenow', '1')
   await video.evaluate((element) => {
     const observe: VideoFrameRequestCallback = (_now, metadata) => {
@@ -237,7 +261,7 @@ test('real video frame stepping follows playback, seeking and editor switches an
   })
   await next.click()
   await controls.screenshot({ path: info.outputPath('real-video-selected-frame.png') })
-  await expect(readout).toContainText('frame 32 of')
+  await expect(readout).toContainText('Frame 32 /')
   await expect(slider).toHaveAttribute('aria-valuenow', '1.033')
   expect(await video.evaluate((v) => (v as HTMLVideoElement).currentTime)).toBeCloseTo(1.033, 5)
   await expect(controls.locator('.video-preview-frame')).toBeVisible()
@@ -248,19 +272,29 @@ test('real video frame stepping follows playback, seeking and editor switches an
 
   await slider.focus()
   await page.keyboard.press('Home')
-  await expect(readout).toContainText('frame 1 of')
+  await expect(readout).toContainText('Frame 1 /')
   await expect(previous).toBeDisabled()
   await controls.focus()
   await page.keyboard.press(',')
-  await expect(readout).toContainText('frame 1 of')
+  await expect(readout).toContainText('Frame 1 /')
   await expect(slider).toHaveAttribute('aria-valuenow', '0')
   await controls.screenshot({ path: info.outputPath('real-video-first-frame.png') })
   await slider.focus()
   await page.keyboard.press('End')
-  await expect(readout).toContainText('frame 60 of')
-  // This container's count is estimated, so indexed stepping stays available beyond it.
-  await next.click()
-  await expect(readout).toContainText('frame 60 of')
+  // A timestamp seek confirms the last PTS without proving its absolute ordinal.
+  await expect(readout).toHaveText('0:01.967 / 0:02.0')
+  await expect(slider).toHaveAttribute('aria-valuenow', '1.967')
+  // The estimated count is not a bound; a relative step clamps at the decoded end.
+  const [lastFrame] = await Promise.all([
+    page.waitForResponse((response) => {
+      const url = new URL(response.url())
+      return url.pathname === '/api/values' && url.searchParams.get('offset') === '1'
+    }),
+    next.click(),
+  ])
+  expect(lastFrame.ok()).toBe(true)
+  await expect(readout).toHaveText('0:01.967 / 0:02.0')
+  await expect(slider).toHaveAttribute('aria-valuenow', '1.967')
   await expect(next).toBeEnabled()
   await controls.screenshot({ path: info.outputPath('real-video-last-frame.png') })
   await controls.getByRole('button', { name: 'Play video', exact: true }).click()
@@ -319,11 +353,12 @@ test('real video frame stepping follows playback, seeking and editor switches an
     expect(picture.time).toBeCloseTo(time, 5)
     expect(Math.max(...picture.pixel.map((value, index) => Math.abs(value - color[index]!)))).toBeLessThanOrEqual(10)
   }
+  await controls.hover()
   await previous.click()
-  await expect(readout).toContainText('frame 1 of')
+  await expect(readout).toContainText('Frame 1 /')
   await expect(slider).toHaveAttribute('aria-valuenow', '0.12')
   await next.click()
-  await expect(readout).toContainText('frame 2 of')
+  await expect(readout).toContainText('Frame 2 /')
   await expect(slider).toHaveAttribute('aria-valuenow', '0.46')
   await expect(video).toHaveJSProperty('currentTime', 0.46)
   await controls.screenshot({ path: info.outputPath('trimmed-video-selected-frame.png') })

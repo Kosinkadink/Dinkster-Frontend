@@ -7,6 +7,7 @@ export const METADATA_INSPECTION_UNSUPPORTED = 'Metadata inspection is unsupport
 const cache = new Map<string, unknown>()
 export async function loadAssetMetadata(backendId: string, source: AssetSourceAdapter, item: AssetBrowserItem, signal?: AbortSignal): Promise<unknown | undefined> {
   if (!item.digest || !source.loadMetadata) return undefined
+  if (item.trash) return source.loadMetadata(item, signal)
   const key = `${backendId}:${item.digest}`
   if (cache.has(key)) return cache.get(key)
   const result = await source.loadMetadata(item, signal)

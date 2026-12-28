@@ -98,7 +98,7 @@ import { canvasPaintTokens, IN_NODE_EDITORS, type DesignTokens } from './tokens.
 import { BOUNDARY_ADD_SLOT, clampTextBoxLines, memberRemovalAt, memberSpans, multilineWidgetHeight, projectPictureHeight, projectTextBoxLines, sectionSubgraphMarkRect, type LayoutRow, type MemberGrip, type PinLayout } from './layout.js'
 import { PointerTrace, type PointerTraceEntry, type PointerTraceReason } from './pointer-trace.js'
 import { touchNavViewport } from './touch-nav.js'
-import { wheelNavigationViewport, type WheelNavigationMode } from './zoom.js'
+import { trackControlKey, wheelNavigationViewport, type WheelNavigationMode } from './zoom.js'
 import {
   boundaryTargetKey,
   dropTargetKey,
@@ -2113,7 +2113,8 @@ export class InteractionController {
       e.preventDefault()
       e.stopImmediatePropagation()
     }
-    const onWheel = (e: WheelEvent) => this.onWheel(e)
+    const controlKey = trackControlKey(window)
+    const onWheel = (e: WheelEvent) => this.onWheel(e, controlKey.isDown())
     const onPointerDown = (e: PointerEvent) => {
       this.pointerTrace.recordPointer(e, false)
       // A press that contradicts the active gesture's held button recovers
@@ -2470,6 +2471,7 @@ export class InteractionController {
     window.addEventListener('blur', onBlur)
     this.detach = () => {
       this.clearPendingDragMove()
+      controlKey.dispose()
       detachScene()
       surface.removeEventListener('pointerdown', onNavigationDown, true)
       surface.removeEventListener('click', onNavigationClick, true)
@@ -7218,7 +7220,7 @@ export class InteractionController {
     }
   }
 
-  private onWheel(e: WheelEvent): void {
+  private onWheel(e: WheelEvent, controlKeyDown: boolean): void {
     e.preventDefault()
     // A scroll with no buttons held while a mouse-typed gesture is active
     // proves the release was dropped: recover before navigating. Mouse-typed
@@ -7237,6 +7239,7 @@ export class InteractionController {
       pageWidth: this.canvas.clientWidth,
       pageHeight: this.canvas.clientHeight,
       ctrlKey: e.ctrlKey,
+      controlKeyDown,
     }
     const update = (viewport: ReturnType<CanvasRenderer['getViewport']>) => wheelNavigationViewport(viewport, input, mode)
     if (mode === 'zoom' || e.ctrlKey) {

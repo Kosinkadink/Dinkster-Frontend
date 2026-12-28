@@ -143,21 +143,21 @@ describe('selected asset preview qualification', () => {
 
   it('accepts one image AssetRef and the first element of a nonempty list', () => {
     expect(selectedPreviewAssetForNode(node(image('1')), previewRegistry.previewRendererFor)).toEqual({
-      digest: `blake3:${'1'.repeat(64)}`, name: 'image.png', count: 1, mediaType: 'image/png', mediaKind: 'image',
+      digest: `blake3:${'1'.repeat(64)}`, name: 'image.png', size: 10, virtualPath: 'image.png', count: 1, mediaType: 'image/png', mediaKind: 'image',
     })
     expect(selectedPreviewAssetForNode(node([image('2'), image('3')]), previewRegistry.previewRendererFor)).toEqual({
-      digest: `blake3:${'2'.repeat(64)}`, name: 'image.png', count: 2, mediaType: 'image/png', mediaKind: 'image',
+      digest: `blake3:${'2'.repeat(64)}`, name: 'image.png', size: 10, virtualPath: 'image.png', count: 2, mediaType: 'image/png', mediaKind: 'image',
     })
   })
 
   it('dispatches image, video and audio MIME channels and rejects unregistered assets', () => {
     const previewRendererFor = vi.fn(previewRegistry.previewRendererFor)
     expect(selectedPreviewAssetForNode(node({ ...image('4'), name: 'clip.webm', mediaType: 'video/webm' }), previewRendererFor)).toEqual({
-      digest: `blake3:${'4'.repeat(64)}`, name: 'clip.webm', count: 1, mediaType: 'video/webm', mediaKind: 'video',
+      digest: `blake3:${'4'.repeat(64)}`, name: 'clip.webm', size: 10, virtualPath: 'image.png', count: 1, mediaType: 'video/webm', mediaKind: 'video',
     })
     expect(previewRendererFor).toHaveBeenCalledWith('video/webm')
     expect(selectedPreviewAssetForNode(node({ ...image('5'), name: 'sound.wav', mediaType: 'audio/wav' }), previewRendererFor)).toEqual({
-      digest: `blake3:${'5'.repeat(64)}`, name: 'sound.wav', count: 1, mediaType: 'audio/wav', mediaKind: 'audio',
+      digest: `blake3:${'5'.repeat(64)}`, name: 'sound.wav', size: 10, virtualPath: 'image.png', count: 1, mediaType: 'audio/wav', mediaKind: 'audio',
     })
     expect(selectedPreviewAssetForNode(node({ ...image('6'), mediaType: 'text/plain' }), previewRendererFor)).toBeUndefined()
   })
@@ -519,7 +519,8 @@ describe('selected image asset overlay', () => {
       loader: { ...noLoader, inputAssetSource, resolve: () => decoded },
     })
     expect(ready.previews.video).toEqual({ ...decoded, count: 1,
-      download: { src: decoded.src, name: 'clip.webm', digest: videoDigest },
+      file: { digest: videoDigest, name: 'clip.webm', size: 4043, mediaType: 'video/webm', virtualPath: 'clip.webm', count: 1, mediaKind: 'video' },
+      download: { src: decoded.src, name: 'clip.webm', digest: videoDigest, mediaType: 'video/webm' },
     })
     expect(ready.selectedInputPreviews).toEqual({})
   })

@@ -20,6 +20,47 @@ import {
   type RouteMethods,
   type RouteTransport,
 } from '../http-endpoint.js'
+import { fetchRequest } from '../request-failure.js'
+
+type Project = { project: string; uid: string }
+type Revision = { record: string; revision: number }
+export interface HomeSetupStatus {
+  dedicated: boolean
+  signedIn: boolean
+  pending: boolean
+  enabled: boolean
+  enrollment: string | null
+  allowedUid: string | null
+  approved: (Project & Revision & { outputId: string }) | null
+}
+export interface HomeRunReview {
+  challenge: string
+  outputId: string
+  nodes: string[]
+  targetChoices: string[]
+}
+export interface HomeShares {
+  teams: { id: string; name: string }[]
+  shares: (Revision & { id: string; label: string; team: string; project: string })[]
+}
+export type HomeSetupWrite =
+  | { operation: 'enable' | 'revoke' | 'withdraw-run' | 'sign-out' }
+  | { operation: 'enroll'; name: string }
+  | ({ operation: 'allow-project' } & Project)
+  | ({ operation: 'approve-run'; challenge: string; outputId: string; targets: string[] } & Project & Revision)
+  | ({ operation: 'share'; uid: string; team: string; email: string } & Revision)
+  | { operation: 'unshare'; shareId: string }
+
+interface HomeReads {
+  status: HomeSetupStatus
+  projects: { projects: (Project & { name: string })[] }
+  workflows: { workflows: (Revision & { name: string })[] }
+  'pending-run': HomeRunReview
+  shares: HomeShares
+}
+type HomeRead = { operation: 'status' | 'projects' | 'shares' }
+  | ({ operation: 'workflows' } & Project)
+  | ({ operation: 'pending-run' } & Project & Revision)
 
 /** Account and secret authority belongs to this engine and its current principal. */
 export class IdentityRoutes implements RouteMethods<'identity'> {
@@ -38,6 +79,24 @@ export class IdentityRoutes implements RouteMethods<'identity'> {
     ) => void = () => {},
     private readonly onSecretChanged: () => void = () => {},
   ) {}
+
+  async remoteProjects(body: { operation: string; handle?: string; cursor?: string }, signal?: AbortSignal): Promise<unknown> {
+    const response = await callRoute(this.transport, 'identity', 'remoteProjects', {
+      body, cache: 'no-store', redirect: 'error', ...(signal ? { signal } : {}),
+    })
+    return response.json()
+  }
+
+  async homeSetup<T extends HomeRead | HomeSetupWrite>(body: T, signal: AbortSignal): Promise<
+    T extends HomeRead ? HomeReads[T['operation']] : { ok: true }
+  > {
+    if (this.transport.baseUrl) throw new Error('Home setup requires the local origin')
+    // Never attach an engine credential or follow a redirect with operator data.
+    const response = await callRoute({ baseUrl: '', fetchFn: fetchRequest }, 'identity', 'homeSetup', {
+      body, signal, cache: 'no-store', redirect: 'error',
+    })
+    return response.json()
+  }
 
   async wsTicket(): Promise<{ ticket: string }> {
     const res = await callRoute(this.transport, 'identity', 'wsTicket', {})

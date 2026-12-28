@@ -102,7 +102,7 @@ export async function bridgeVideo(
       }
       const headers: Record<string, string> = {
         'Cache-Control': 'no-store',
-        'Content-Type': mime,
+        'Content-Type': response.headers.get('Content-Type') ?? mime,
       }
       for (const name of ['Content-Length', 'Content-Range', 'Accept-Ranges']) {
         const value = response.headers.get(name)

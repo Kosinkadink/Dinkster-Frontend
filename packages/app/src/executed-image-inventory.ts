@@ -1,7 +1,7 @@
-import { defaultRenditionOf, type ExecutionState, type RenditionResult, type ValueDescriptor } from '@dinkster/client'
+import { defaultRenditionOf, type ExecutionState, type RenditionResult, type ThumbnailSize, type ValueDescriptor } from '@dinkster/client'
 import { parseAssetTypeId } from '@dinkster/core'
 import type { NodePreview } from '@dinkster/canvas'
-import { imageBatchCount, type ListNesting, type PeekValues } from './peek-preview.js'
+import { imageBatchCount, imageThumbnail, type ListNesting, type PeekValues } from './peek-preview.js'
 import type { AssetView } from './asset-view.js'
 
 export interface ExecutedImageBatch {
@@ -15,6 +15,7 @@ export interface ExecutedImageBatch {
 
 export interface ExecutedImage {
   readonly asset?: AssetView
+  readonly size?: number
   readonly key: string
   readonly runtimeId: string
   readonly outputId: string
@@ -25,7 +26,7 @@ export interface ExecutedImage {
   readonly descriptor?: ValueDescriptor
   readonly listPath?: readonly number[]
   readonly batchIndex?: number
-  readonly load?: (signal: AbortSignal) => Promise<RenditionResult>
+  readonly load?: (signal: AbortSignal, size?: ThumbnailSize) => Promise<RenditionResult>
   readonly name?: string
   readonly digest?: string
   readonly virtualPath?: string
@@ -35,6 +36,7 @@ export interface ExecutedImage {
 
 interface MediaAssetRef {
   readonly digest: string
+  readonly size?: number
   readonly mediaType: string
   readonly name?: string
   readonly virtualPath?: string
@@ -64,7 +66,9 @@ function mediaAssetRefsInOrder(descriptor: unknown): readonly MediaAssetRef[] {
     ) {
       const name = typeof meta?.['name'] === 'string' ? meta['name'] : undefined
       const virtualPath = typeof meta?.['virtualPath'] === 'string' ? meta['virtualPath'] : undefined
-      refs.push({ digest, mediaType, ...(name === undefined ? {} : { name }), ...(virtualPath === undefined ? {} : { virtualPath }) })
+      const size = meta?.['size']
+      refs.push({ digest, mediaType, ...(typeof size === 'number' && size >= 0 && Number.isSafeInteger(size) && { size }),
+        ...(name === undefined ? {} : { name }), ...(virtualPath === undefined ? {} : { virtualPath }) })
     }
     const elements = item['elements']
     if (Array.isArray(elements)) {
@@ -132,17 +136,20 @@ export function executedImageInventory(
             key: `${execution.key}:rendition:${runtimeId}:${outputId}:${listPath.join('.')}:${batchIndex}`,
             runtimeId, outputId, descriptorIndex: 0, batchIndex,
             ...(listPath.length === 0 ? {} : { listPath }),
-            url: '', kind: 'rendition', mediaType: 'image/png',
-            load: async (signal) => {
+            get url() { return values.imageUrl?.(query, batchIndex) ?? '' },
+            kind: 'rendition', mediaType: 'image/png',
+            load: async (signal, size) => {
               const peek = await values.peek(query, { signal })
               if (!peek.available) return peek
-              const rendition = defaultRenditionOf(peek.renditions.filter((item) =>
-                item.mime === 'image/png' && (count === 1 || item.parameters?.includes('batch') === true)))
+              const thumbnail = size && imageThumbnail(peek.renditions)
+              const rendition = thumbnail ?? defaultRenditionOf(peek.renditions.filter((item) =>
+                item.kind !== 'thumbnail' && item.mime === 'image/png' && (count === 1 || item.parameters?.includes('batch') === true)))
               if (rendition === undefined) return {
                 available: false, status: 406, reason: 'no-rendition', error: 'No PNG rendition supports this image batch.',
               }
               return values.rendition(query, rendition.kind, {
                 signal, descriptor: peek.descriptor,
+                ...(thumbnail && size ? { size } : {}),
                 ...(rendition.parameters?.includes('batch') === true ? { batch: batchIndex } : {}),
                 ...(rendition.version === undefined ? {} : { rendererVersion: rendition.version }),
               })
@@ -158,10 +165,7 @@ export function executedImageInventory(
           descriptorIndex,
           url: options.assetUrlForExecution(execution.ref, ref.digest),
           kind: 'asset',
-          mediaType: ref.mediaType,
-          digest: ref.digest,
-          ...(ref.name === undefined ? {} : { name: ref.name }),
-          ...(ref.virtualPath === undefined ? {} : { virtualPath: ref.virtualPath }),
+          ...ref,
         })
       }
     }
@@ -175,7 +179,7 @@ export function executedImageInventory(
       runtimeId: artifact.nodeId, outputId: 'saved file', descriptorIndex: index,
       url: options.assetUrlForExecution(execution.ref, artifact.digest),
       kind: 'artifact', mediaType: artifact.mediaType, digest: artifact.digest,
-      name: artifact.name, virtualPath: artifact.virtualPath,
+      name: artifact.name, virtualPath: artifact.virtualPath, size: artifact.size,
     })
   }
   return images
@@ -194,7 +198,7 @@ export function executedMediaItems(
     runtimeId: file.nodeId, outputId: 'saved file', descriptorIndex: index,
     url: assetUrlForExecution(execution.ref, file.digest),
     kind: 'artifact', mediaType: file.mediaType, digest: file.digest,
-    name: file.name, virtualPath: file.virtualPath,
+    name: file.name, virtualPath: file.virtualPath, size: file.size,
   }))
 }
 

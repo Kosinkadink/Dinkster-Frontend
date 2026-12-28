@@ -1553,6 +1553,8 @@ export interface MissingAsset {
   readonly status: "missing" | "failed";
   readonly sources: readonly string[];
   readonly fetchable: boolean;
+  readonly worker?: string;
+  readonly review?: string;
   readonly destination?: string;
   readonly disabledLocations?: readonly string[];
   readonly detail?: string;
@@ -2345,6 +2347,7 @@ export function parseAssetsMissingRejection(
       !Array.isArray(asset["sources"]) ||
       !asset["sources"].every((source) => typeof source === "string") ||
       typeof asset["fetchable"] !== "boolean" ||
+      (asset["worker"] !== undefined && typeof asset["worker"] !== "string") ||
       (asset["destination"] !== undefined &&
         typeof asset["destination"] !== "string") ||
       (asset["disabledLocations"] !== undefined &&
@@ -2371,6 +2374,8 @@ export function parseAssetsMissingRejection(
       status: asset["status"],
       sources: asset["sources"] as string[],
       fetchable: asset["fetchable"],
+      ...(typeof asset["worker"] === "string" ? { worker: asset["worker"] } : {}),
+      ...(typeof asset["review"] === "string" ? { review: asset["review"] } : {}),
       ...(typeof asset["destination"] === "string"
         ? { destination: asset["destination"] }
         : {}),

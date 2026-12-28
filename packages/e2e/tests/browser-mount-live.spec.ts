@@ -255,7 +255,9 @@ test("Storage grants a read-only model mount and the asset picker browses it", a
     const fixture = browse.getByRole("option", { name: fixtureName });
     await expect(fixture).toBeVisible({ timeout: 15_000 });
     await fixture.click();
-    await expect(editor.getByTestId("asset-picked-file")).toContainText(fixtureName);
+    const picked = editor.getByTestId("asset-picked-file");
+    await picked.getByRole("button", { name: "Info", exact: true }).click();
+    await expect(picked.getByRole("dialog", { name: "Info" }).getByText(fixtureName, { exact: true })).toBeVisible();
     await expect(editor.getByTestId("asset-picked-place")).toHaveText(`in ${mountId}`);
 
     await page.screenshot({
