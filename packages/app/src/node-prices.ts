@@ -53,8 +53,7 @@ export function createNodePrices(repaint: () => void) {
           const type = schema.type
           if (!type.startsWith('dinkster.remote.')) return
           const input = inputsOf(schema).find(row => row.id === 'resolution')
-          const output = outputsOf(schema)[0]?.id
-          if (!input || (output !== 'image' && output !== 'video')) return
+          if (!input) return
           const graph = doc.graphs[node.source?.graphId ?? graphId]
           const connected = graph && buildGraphConnectivity(graph)(node.node.id)
           if (connected?.isInputConnected(input.id) || connected?.isInputBound?.(input.id)) return badge(t('canvas.price.linked'))
@@ -79,6 +78,11 @@ export function createNodePrices(repaint: () => void) {
           next.set(key, price)
           if (price.amount === undefined) return badge(t('canvas.price.pending'))
           if (price.amount === null) return badge(t('canvas.price.unavailable'))
+          const outputs = outputsOf(schema)
+          const single = outputs.length === 1 ? outputs[0] : undefined
+          const asset = single && !single.isList && !single.optional && single.type.kind === 'asset' ? single.type.element : undefined
+          const kind = asset?.kind === 'concrete' ? asset.name : undefined
+          const output = kind === 'IMAGE' ? 'image' : kind === 'VIDEO' ? 'video' : 'generation'
           const digits = price.amount.padStart(9, '0')
           const fraction = digits.slice(-8).replace(/0+$/, '').padEnd(2, '0')
           const exact = t(`canvas.price.${output}`, { amount: `$${digits.slice(0, -8)}.${fraction}` })

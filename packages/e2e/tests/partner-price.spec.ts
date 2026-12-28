@@ -3,6 +3,7 @@ import { expect, mockProjectPacks, nativeTest as test, waitForWorkspaceReady } f
 test('partner labels follow the selected resolution without running a job or reusing a stale price', async ({ page, baseURL }) => {
   const image = 'dinkster.remote.nanobanana3.image'
   const video = 'dinkster.remote.kling45.video'
+  const pair = 'dinkster.remote.example.pair'
   const combo = { kind: 'concrete', types: ['COMBO'] }
   const generation = (displayName: string, options: string[], output: string) => ({
     displayName, pack: 'remote', version: 1, idempotent: false, ioBound: true,
@@ -26,11 +27,14 @@ test('partner labels follow the selected resolution without running a job or reu
   await page.route('/supervisor/**', route => route.fulfill({ status: 404 }))
   await page.route('/api/**', route => route.fulfill({ status: 503 }))
   await mockProjectPacks(page, ['remote'])
+  const multiple = generation('Two outputs', ['1K'], 'image')
+  multiple.body.push({ ...multiple.body[2]!, id: 'other' })
   await page.route('/api/nodes*', route => route.fulfill({ json: {
     schemaVersion: 1, epoch: 1, dinkster: { version: 'test', schemaWire: 2 }, packs: { remote: { displayName: 'Partner' } },
     nodes: {
       [image]: generation('Nano Banana 3', ['1K', '2K', '4K'], 'image'),
       [video]: generation('Kling 4.5', ['480p', '1080p'], 'video'),
+      [pair]: multiple,
       Source: { displayName: 'Resolution', body: [{ kind: 'output', id: 'value', type: combo }] },
     },
   } }))
@@ -54,8 +58,8 @@ test('partner labels follow the selected resolution without running a job or reu
   })
   await page.setViewportSize({ width: 1600, height: 950 })
   await page.goto('/')
-  await waitForWorkspaceReady(page, 3)
-  await page.evaluate(async ({ image, video }) => {
+  await waitForWorkspaceReady(page, 4)
+  await page.evaluate(async ({ image, video, pair }) => {
     const app = window.__dinksterTest!.app
     app.settings.set('execution.reviewUpgrades', true)
     await app.openDocument({ nodes: [
@@ -63,8 +67,9 @@ test('partner labels follow the selected resolution without running a job or reu
       { id: 2, type: video, pos: [470, 120], widgets_values: ['Ocean waves', '1080p'] },
       { id: 3, type: image, pos: [100, 520], widgets_values: ['Trees', '1K'] },
       { id: 4, type: 'Source', pos: [470, 520] },
+      { id: 5, type: pair, pos: [820, 120], widgets_values: ['Trees', '1K'] },
     ], links: [] }, 'Estimates')
-  }, { image, video })
+  }, { image, video, pair })
   const label = (id = 'n1') => page.evaluate(id => window.__dinksterTest!.renderer!.getBadges()[id]?.find(b => b.id === 'core.price')?.glyph, id)
   const select = (value: string) => page.evaluate(value => {
     const tab = window.__dinksterTest!.app.activeTab()!
@@ -74,7 +79,8 @@ test('partner labels follow the selected resolution without running a job or reu
   await expect.poll(label).toBe('$0.048 per image')
   await expect.poll(() => label('n2')).toBe('$1.55 per video')
   expect(await label('n3')).toBe('$0.048 per image')
-  expect(reads.sort()).toEqual([`${image}:1K`, `${video}:1080p`].sort())
+  await expect.poll(() => label('n5')).toBe('$0.048 per generation')
+  expect(reads.sort()).toEqual([`${image}:1K`, `${video}:1080p`, `${pair}:1K`].sort())
   const canvas = page.getByTestId('graph-canvas')
   const details = page.getByRole('dialog', { name: 'Estimated price (USD)' })
   const openPrice = async (id: string, expected: string) => {
