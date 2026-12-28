@@ -2623,7 +2623,6 @@ export function CanvasHost(props: {
 
   const popups = createCanvasPopups({
     canvas: () => canvasEl,
-    viewport: editorViewport,
     refusal: {
       reading: () => gestureRefusal() !== undefined,
       element: () => refusalElement,
@@ -4734,6 +4733,7 @@ export function CanvasHost(props: {
       const view = doc.view.graphs[graphId];
       return (inputsPanel ? view?.inputsPanel : view?.nodes[nodeId]) ?? {};
     }
+    let openCanvasContextMenu: (hit: Hit, worldX: number, worldY: number, screenX: number, screenY: number) => void;
     controller = editorPictureHeights = new InteractionController(
       canvasEl,
       renderer,
@@ -5722,7 +5722,7 @@ export function CanvasHost(props: {
             linkDropPaletteGhost(context, worldX, worldY),
           );
         },
-        onContextMenu: (hit, worldX, worldY, screenX, screenY) => {
+        onContextMenu: openCanvasContextMenu = (hit, worldX, worldY, screenX, screenY) => {
           const tab = activeTab();
           if (!tab) return;
           if (hit.kind === 'body' && hit.node.layout.preview) {
@@ -5886,6 +5886,7 @@ export function CanvasHost(props: {
                   }
                 : undefined;
           const carryRegistry = props.app.registryForTab(tab);
+          const loopItems: ResolvedMenuGroup["items"][number][] = [];
           if (carryTarget !== undefined && carryRegistry !== undefined) {
             const group = carriedPairMenuGroup({
               ...carryTarget,
@@ -5894,19 +5895,21 @@ export function CanvasHost(props: {
               resolve: documentResolver(tab.store.doc, carryRegistry.resolve),
               disabled: isReadOnlyTab(tab),
             });
-            if (group !== undefined) additionalGroups.push(group);
+            if (group !== undefined) loopItems.push(...group.items);
           }
           if (
             repeatPin?.repeatChoice !== undefined &&
             carryTarget !== undefined &&
-            repeatPin.repeatChoice.choices.length > 1
+            repeatPin.repeatChoice.choices.length > 0
           ) {
             additionalGroups.push({
               group: "40-repeat-choice",
-              items: repeatPin.repeatChoice.choices.filter((choice) => choice.value !== "state").map((choice) => ({
+              items: [...repeatPin.repeatChoice.choices.filter((choice) => choice.value !== "state").map((choice) => ({
                 id: `core.repeat.${choice.value}`,
                 label: choice.label,
                 checked: choice.value === repeatPin.repeatChoice!.value,
+                disabled: isReadOnlyTab(tab),
+                repeatChoice: { value: choice.value, type: repeatPin.wallType ?? repeatPin.innerType ?? repeatPin.type },
                 action: {
                   kind: "command" as const,
                   invocation: {
@@ -5924,8 +5927,10 @@ export function CanvasHost(props: {
                     },
                   },
                 },
-              })),
+              })), ...loopItems],
             });
+          } else if (loopItems.length > 0) {
+            additionalGroups.push({ group: "40-repeat-choice", items: loopItems });
           }
           if (
             hit.kind === "pin" &&
@@ -6225,13 +6230,19 @@ export function CanvasHost(props: {
     );
     const unsubscribeDetailScale =
       renderer.onDetailMinScaleChange(setDetailMinScale);
-    // Fields draw open rows themselves; a Repeat mark keeps its pressed face.
+    // A loop control keeps its pressed face while the shared menu is open.
     createEffect(() => {
       const ed = editor();
+      const m = menu();
+      const target = m?.target;
+      const nodeId = m?.nodeSceneId ?? (target?.kind === "pin" ? target.nodeId : undefined);
+      const row = target?.kind === "pin" && m?.groups.some((group) => group.group === "40-repeat-choice")
+        ? rowNodeOf(nodeId!)?.node.layout.rows.find((row) => row.kind === "widget" &&
+            row.repeatPin?.port === target.portId && row.repeatPin.side === target.direction)
+        : undefined;
       renderer.setOpenRow(
-        ed?.target.kind === "input" &&
-          (ed.target.repeatPin !== undefined ||
-            (ed.inRow !== undefined && ed !== rowHandedOff()))
+        row?.kind === "widget" ? { nodeId: nodeId!, valueKey: row.valueKey } : ed?.target.kind === "input" &&
+          ed.inRow !== undefined && ed !== rowHandedOff()
           ? { nodeId: ed.target.nodeId, valueKey: ed.target.valueKey }
           : undefined,
       );
@@ -7332,7 +7343,7 @@ export function CanvasHost(props: {
       if (
         (item.id.startsWith("core.member.") ||
           item.id.startsWith("core.widget.representation.") ||
-          item.id.startsWith("core.repeat.carry") ||
+          item.id.startsWith("core.repeat.") ||
           item.id === "core.widget.histogramVisibility" ||
           item.id === "core.region.until.disconnect") &&
         refuseFrozenEdit()
@@ -11953,6 +11964,16 @@ export function CanvasHost(props: {
       const tab = activeTab();
       if (!tab) return;
       if (hit.row.inert) return;
+      if (hit.row.repeatPin !== undefined) {
+        const x = hit.node.x + hit.row.inset + hit.width / 2;
+        const y = hit.node.y + hit.row.y + hit.row.height / 2;
+        const viewport = renderer.getViewport();
+        const rect = canvasEl.getBoundingClientRect();
+        openCanvasContextMenu(hit, x, y,
+          caret?.x ?? rect.x + viewport.x + x * viewport.scale,
+          caret?.y ?? rect.y + viewport.y + y * viewport.scale);
+        return;
+      }
       if (hit.row.readOnly || hit.row.disabled) {
         focusEditorRow({ nodeId: hit.node.id, valueKey: hit.row.valueKey });
         return;
@@ -12182,50 +12203,8 @@ export function CanvasHost(props: {
       }
 
       const tokens = renderer.getDesignTokens();
-      const inRow =
-        hit.row.repeatPin === undefined && editsInRow(tab, hit.node, hit.row);
-      const repeatPin = hit.row.repeatPin;
-      const wallType =
-        repeatPin === undefined
-          ? undefined
-          : (() => {
-              const pin = hit.node.layout.pins.find(
-                (pin) =>
-                  (hit.bnode?.side === "inputs"
-                    ? pin.address.port
-                    : pin.portId) === repeatPin.port &&
-                  pin.direction ===
-                    (hit.bnode?.side === "inputs"
-                      ? "out"
-                      : hit.bnode?.side === "outputs"
-                        ? "in"
-                        : repeatPin.side),
-              );
-              return pin?.wallType ?? pin?.innerType ?? pin?.type;
-            })();
+      const inRow = editsInRow(tab, hit.node, hit.row);
       const rowLookups = rowLookupsOf(tab, hit.node.id, hit.row.inputId);
-      const carryChoices = (() => {
-        if (repeatPin?.side !== "out") return undefined;
-        const registry = props.app.registryForTab(tab);
-        if (registry === undefined) return [];
-        const group = carriedPairMenuGroup({
-          document: tab.store.doc, scene: renderer.getScene(),
-          graphId: valueGraphId, nodeId: valueNodeId,
-          instancePath: valueOwner.instancePath, side: "out", port: repeatPin.port,
-          resolve: documentResolver(tab.store.doc, registry.resolve), disabled: false,
-        });
-        const item = group?.items[0];
-        return (item?.children ?? (item === undefined ? [] : [item])).flatMap((choice) => {
-          if (choice.action?.kind !== "command") return [];
-          const params = choice.action.invocation.params as JsonObject;
-          const inputId = String(params["inputId"]);
-          return [{ value: `state:${inputId}`,
-            label: choice === item ? inputId : choice.label,
-            selected: choice.checked === true,
-            invocation: { command: "region.setCarriedPair", params: { ...params, carried: true } },
-          }];
-        });
-      })();
       const fieldInsetY = tokens.rowGeometry.fieldInsetY;
       const inputItem = schema?.body.find(
         (item) => item.kind === "input" && item.id === hit.row.inputId,
@@ -12279,15 +12258,6 @@ export function CanvasHost(props: {
               ? Object.values(hit.row.parts.writes)[0]!
               : hit.row.valueKey,
           ...(hit.row.parts !== undefined ? { parts: hit.row.parts } : {}),
-          ...(hit.row.repeatPin !== undefined
-            ? {
-                repeatPin: {
-                  ...hit.row.repeatPin,
-                  ...(wallType === undefined ? {} : { type: wallType }),
-                  ...(carryChoices === undefined ? {} : { carryChoices }),
-                },
-              }
-            : {}),
           ...(hit.row.repeatBinding === true
             ? { repeatBinding: true as const }
             : {}),

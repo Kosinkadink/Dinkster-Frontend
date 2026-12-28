@@ -10,6 +10,7 @@ import { cardinalityOf, semanticDesignTokens, type MenuActionItem, type MenuItem
 import { ArrowLeftRight, Ban, Check, CirclePlay, Copy, CopyPlus, Eye, FolderOpen, Group, Icon as LucideBaseIcon, Maximize2, Minimize2, Palette, Pencil, Repeat, SlidersHorizontal, SquareDashed, Trash2, Ungroup, VolumeX, type IconNode, type LucideIcon } from 'lucide-solid'
 import { defaultTokens, presentedType, SUBGRAPH_ICON } from '@dinkster/canvas'
 import { BlueprintIcon, ProductSearchTypeLabel } from './search.js'
+import { ProductRepeatChoiceLabel } from './canvas-list.js'
 import { createProductMenuPresence } from './motion.js'
 import { ProductScrollbar } from './scroll.js'
 import { placeFloatingSurface, type FloatingSurfacePlacement } from '@dinkster/core/floating-surface'
@@ -472,10 +473,15 @@ export function ProductCascadingMenu(props: {
                           </span>
                         </Show>
                         <span class="menu-label">
-                          <Show when={entry().item.socketType} fallback={entry().item.label}>{(type) =>
+                          <Show when={entry().item.repeatChoice} fallback={<Show when={entry().item.socketType} fallback={entry().item.label}>{(type) =>
                             <ProductSearchTypeLabel label={entry().item.label} direction="takes"
                               color={presentedType(defaultTokens, type()).color}
                               shape={cardinalityOf(type()) === 'list' ? 'diamond' : 'circle'} />
+                          }</Show>}>{(choice) =>
+                            <ProductRepeatChoiceLabel label={entry().item.label} value={choice().value}
+                              color={presentedType(defaultTokens, choice().type).color}
+                              shape={choice().value === 'element' || cardinalityOf(choice().type) !== 'list' &&
+                                !['gather', 'compact', 'flatten'].includes(choice().value) ? 'circle' : 'diamond'} />
                           }</Show>
                           <Show when={entry().item.description}>
                             <span class="menu-description">{entry().item.description}</span>

@@ -457,7 +457,7 @@ it('offers hidden Repeat fields only for the clicked occurrence delivery and kee
     scene: buildScene({ document: doc, graphId: 'container', resolve, tokens: defaultTokens, measure: (text) => text.length * 6,
       occurrence: { owner: { instancePath: [], node: asNodeId(occurrence) }, plannerAvailable: true },
       widgetMeasure: measureNumbers() }), graphId: 'container', nodeId: 'loop', side: 'out', port: 'next', resolve, disabled: false })?.items[0]
-  expect(menu(document, 'first')?.label).toBe('Carry to next round')
+  expect(menu(document, 'first')?.label).toBe('Carry to next round: value')
   expect(menu(document, 'second')).toBeUndefined()
   const linked = loadDocument({ ...document, occurrenceTopologies: { first: {
     owner: { instancePath: [], node: 'first' }, bodyGraph: 'container', nextOrdinal: 1, links: {},
@@ -467,7 +467,7 @@ it('offers hidden Repeat fields only for the clicked occurrence delivery and kee
   } } } })
   expect(linked.diagnostics).toEqual([])
   expect(menu(linked.document!, 'first')).toBeUndefined()
-  expect(menu(linked.document!, 'second')?.label).toBe('Carry to next round')
+  expect(menu(linked.document!, 'second')?.label).toBe('Carry to next round: value')
   const { occurrenceTopologies: _topologies, ...unwired } = document
   const projected = loadDocument({ ...unwired, graphs: { ...document.graphs,
     root: { ...document.graphs.root!, nodes: { ...document.graphs.root!.nodes,
@@ -478,7 +478,7 @@ it('offers hidden Repeat fields only for the clicked occurrence delivery and kee
     ] } },
   } })
   expect(projected.diagnostics).toEqual([])
-  expect(menu(projected.document!, 'first')?.label).toBe('Carry to next round')
+  expect(menu(projected.document!, 'first')?.label).toBe('Carry to next round: value')
   expect(menu(projected.document!, 'second')).toBeUndefined()
   const store = new DocumentStore(document, coreCommandRegistry())
   expect(store.dispatch({ command: 'region.setCarriedPair', params: { graphId: 'container', nodeId: 'loop', inputId: 'value', outputId: 'next', carried: true } }).ok).toBe(true)

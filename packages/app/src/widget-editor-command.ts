@@ -38,16 +38,6 @@ export function widgetInputValueCommand(
     command: 'region.setBinding', params: { graphId: owner?.graphId ?? graphId,
       nodeId: owner?.nodeId ?? target.nodeId, binding: String(value) },
   }
-  if (target.repeatPin !== undefined) {
-    const carry = target.repeatPin.carryChoices?.find((choice) => choice.value === value)
-    if (carry !== undefined) return carry.invocation
-    const { side, port } = target.repeatPin
-    return {
-      command: side === 'in' ? 'region.setPortRole' : 'region.setOutputRole',
-      params: { graphId: owner?.graphId ?? graphId, nodeId: owner?.nodeId ?? target.nodeId,
-        ...(side === 'in' ? { side: 'input', portId: port } : { outputId: port }), role: String(value) },
-    }
-  }
   if (target.selector === undefined) {
     return withMaterializeFrames(owner?.graphId ?? graphId, owner?.nodeId ?? target.nodeId, target.materialize, {
       command: 'node.setValue',
