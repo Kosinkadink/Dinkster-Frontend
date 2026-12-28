@@ -1,6 +1,6 @@
 import type { NodeBadge, SceneNode } from '@dinkster/canvas'
 import type { DinksterConnection } from '@dinkster/client'
-import { buildGraphConnectivity, inputsOf, nanoBanana3, normalizedComboOptions, outputsOf, seedance26, t, type NodeSchema, type WorkflowDocument } from '@dinkster/core'
+import { buildGraphConnectivity, inputsOf, nanoBanana3, nanoMaskResolution, normalizedComboOptions, outputsOf, seedance26, t, type NodeSchema, type WorkflowDocument } from '@dinkster/core'
 import { dataChanged, dataRead, dataRevision } from './data-invalidation.js'
 
 // Only the badge rounds: one thousandth of a dollar is 100,000 uc.
@@ -51,6 +51,7 @@ export function createNodePrices(repaint: () => void) {
         id: 'core.price', icon: 'coins', glyph, color, neutralGround: true,
         price: { selection, exact: t('canvas.price.paid', { detail }) },
       })
+      const invalid = (reason: string) => badge(t('canvas.price.unavailable'), reason, reason)
       return {
         price(node: SceneNode, schema: NodeSchema, count: (port: string) => number | undefined) {
           const type = schema.type
@@ -69,15 +70,18 @@ export function createNodePrices(repaint: () => void) {
           const masked = type === nanoBanana3 && linked('mask')
           if (type === nanoBanana3) {
             const images = count('images')
-            if (masked ? !linked('images') || (images !== undefined && images !== 1) : images !== undefined && images > 14)
-              return badge(t('canvas.price.unavailable'))
+            if (masked && (!linked('images') || (images !== undefined && images !== 1))) return invalid(t('canvas.price.maskImage'))
+            if (images !== undefined && images > 14) return invalid(t('canvas.price.imageLimit', { limit: 14 }))
           }
-          if (type === seedance26 && ((linked('reference_images') && (linked('first_frame') || linked('last_frame'))) ||
-            (count('reference_images') ?? 0) > 30 || (count('reference_audios') ?? 0) > 10)) return badge(t('canvas.price.unavailable'))
+          if (type === seedance26) {
+            if (linked('reference_images') && (linked('first_frame') || linked('last_frame'))) return invalid(t('canvas.price.frameMix'))
+            if ((count('reference_images') ?? 0) > 30) return invalid(t('canvas.price.imageLimit', { limit: 30 }))
+            if ((count('reference_audios') ?? 0) > 10) return invalid(t('canvas.price.audioLimit'))
+          }
           if ((!masked && linked(input.id)) || (seconds && linked(seconds.id))) return badge(t('canvas.price.linked'))
           const version = (schema.ext?.['dinkster'] as { version?: number } | undefined)?.version
           const value = (row: typeof input) => Object.hasOwn(node.node.values, row.id) ? node.node.values[row.id] : row.widget?.default
-          const resolution = masked ? '1K' : value(input)
+          const resolution = masked ? nanoMaskResolution : value(input)
           let duration: number | undefined
           if (seconds) {
             const selected = value(seconds)

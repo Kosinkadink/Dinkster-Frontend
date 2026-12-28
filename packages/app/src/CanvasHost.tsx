@@ -12805,9 +12805,9 @@ export function CanvasHost(props: {
           : panelWire.value === undefined
             ? { value: null, state: "unknown" as const }
             : { value: panelWire.value });
-      const storedValue = Object.hasOwn(node.node.values, row.valueKey)
+      const storedValue = row.derivedValue ?? (Object.hasOwn(node.node.values, row.valueKey)
         ? node.node.values[row.valueKey]
-        : declared;
+        : declared);
       const stored = formatReadOnlyWidgetValue(storedValue, row.spec);
       const optionsState =
         node.elaborated === undefined

@@ -34,6 +34,8 @@ import {
   isUpstreamSpec,
   lineKeyOf,
   materializeFramesOf,
+  nanoBanana3,
+  nanoMaskResolution,
   numberWidgetUnit,
   normalizedComboOptions,
   numericStepConstraints,
@@ -1961,7 +1963,9 @@ export function layoutNode(
           : {}),
         ...(spec.optional ? { optional: true } : {}),
         ...(isUpstreamSpec(spec.automatic) ? { upstreamSetting: true as const } : {}),
-        ...(item.derivedValue !== undefined ? { derivedValue: item.derivedValue } : {}),
+        ...(node.type === nanoBanana3 && spec.id === 'resolution' && isConnected('in', 'mask')
+          ? { derivedValue: nanoMaskResolution }
+          : item.derivedValue !== undefined ? { derivedValue: item.derivedValue } : {}),
         ...(item.automatic !== undefined ? { automatic: item.automatic } : {}),
         ...(item.automaticIfEmptied !== undefined ? { automaticIfEmptied: item.automaticIfEmptied } : {}),
         ...(item.readOnly ? { readOnly: true as const } : {}),

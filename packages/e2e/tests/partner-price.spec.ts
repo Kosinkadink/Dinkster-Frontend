@@ -178,6 +178,8 @@ test('partner labels follow resolution and duration without running a job or reu
   await connect('pair')
   await connect('mask')
   await expect.poll(label).toBe('Price unavailable')
+  await openPrice('n1', 'A mask requires exactly one reference image.')
+  await page.keyboard.press('Escape')
   await page.keyboard.press('Control+z')
   await expect.poll(label).toBe('$0.15/image')
   await page.keyboard.press('Control+z')
@@ -185,6 +187,12 @@ test('partner labels follow resolution and duration without running a job or reu
   await expect.poll(label).toBe('Price unavailable')
   await connect('image')
   await expect.poll(label).toBe('$0.048/image')
+  const resolution = () => page.evaluate(() => {
+    const node = window.__dinksterTest!.renderer!.getScene().nodes.find(node => node.id === 'n1')!
+    const row = node.layout.rows.find(row => row.kind === 'widget' && row.inputId === 'resolution')!
+    return [row.kind === 'widget' && (row.derivedValue ?? node.node.values['resolution']), node.node.values['resolution']]
+  })
+  await expect.poll(resolution).toEqual(['1K', '4K'])
   await page.evaluate(() => {
     const tab = window.__dinksterTest!.app.activeTab()!
     const graphId = tab.store.doc.root
@@ -193,6 +201,7 @@ test('partner labels follow resolution and duration without running a job or reu
     if (!result.ok) throw Error(JSON.stringify(result.diagnostics))
   })
   await expect.poll(label).toBe('$0.15/image')
+  await expect.poll(resolution).toEqual(['4K', '4K'])
   const refresh = () => page.evaluate(() => window.dispatchEvent(new Event('focus')))
   rate = '333334'
   await refresh()
