@@ -1,5 +1,74 @@
 import { readFileSync } from 'node:fs'
-import { expect, test } from '../visual.js'
+import { expect, test, waitForProductFonts } from '../visual.js'
+
+test('shared video buttons stay fixed through playback and time and frame digit changes', async ({ page }) => {
+  await page.route('**/api/**', route => route.fulfill({ status: 404 }))
+  await page.route('**/supervisor/status', route => route.fulfill({ status: 502 }))
+  await page.routeWebSocket('**/api/events?*', () => {})
+  await page.goto('/')
+  const main = await (await page.request.get('/src/main.tsx')).text()
+  const renderModule = main.match(/from "([^"]*solid-js_web[^"]*)"/)?.[1]
+  expect(renderModule).toBeDefined()
+  await page.addStyleTag({ content: '#controls-proof { position:fixed;inset:40px;z-index:1000 }' })
+  await page.evaluate(async (renderModule) => {
+    const { render } = await import(renderModule)
+    const playerModule = '/src/VideoControls.tsx'
+    const { VideoControls } = await import(playerModule)
+    const stringsModule = '/src/product-strings.tsx'
+    const { AppProductStringsProvider } = await import(stringsModule)
+    const solidModule = '/node_modules/.vite/deps/solid-js.js'
+    const { createSignal } = await import(solidModule)
+    const host = document.createElement('section')
+    host.id = 'controls-proof'
+    host.className = 'dinkster-root video-preview video-preview-controls'
+    document.body.append(host)
+    const [playing, setPlaying] = createSignal(false)
+    const [position, setPosition] = createSignal(9.9)
+    const [frame, setFrame] = createSignal(undefined as number | undefined)
+    host.addEventListener('position', (event) => setPosition((event as CustomEvent<number>).detail))
+    render(() => AppProductStringsProvider({ get children() { return VideoControls({
+      get playing() { return playing() }, get precise() { return !playing() },
+      get position() { return position() }, get frame() { return frame() },
+      duration: 1493.9, inspection: { index: 0, count: 1, fps: 30, frameCount: 44817, frameCountKind: 'header', canSelectFrame: false },
+      disabled: false, target: undefined, loop: false, unmutedVolume: 1,
+      onPlayPause() { setPlaying(!playing()); setFrame(undefined) }, onLoop() {},
+      step: { timingKnown: true, previousDisabled: false, nextDisabled: false,
+        onStep() { setFrame(Math.floor(position() * 30)) } },
+    }) } }), host)
+  }, new URL(renderModule!, page.url()).href)
+  const host = page.locator('#controls-proof')
+  const buttons = () => host.locator('button').evaluateAll(elements => elements.map(element => {
+    const box = element.getBoundingClientRect()
+    return { x: box.x, y: box.y, width: box.width, height: box.height }
+  }))
+  await waitForProductFonts(page)
+  for (const width of [260, 340, 390, 640]) {
+    await host.evaluate(async (element, width) => {
+      element.style.width = `${width}px`
+      // ResizeObserver schedules the shared measurement into the next frame.
+      await new Promise<void>(resolve => {
+        const observer = new ResizeObserver(() => {
+          observer.disconnect()
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+        })
+        observer.observe(element)
+      })
+    }, width)
+    if (width === 260 || width === 640)
+      await expect(host.locator('.media-player-row')).toHaveAttribute('data-stacked', String(width === 260))
+    const before = await buttons()
+    for (const position of [9.9, 59.99, 600.02, 1493.8]) {
+      await host.evaluate((element, position) => element.dispatchEvent(new CustomEvent('position', { detail: position })), position)
+      await host.getByRole('button', { name: 'Play video', exact: true }).click()
+      await expect.poll(buttons).toEqual(before)
+      await host.getByRole('button', { name: 'Pause video', exact: true }).click()
+      await expect.poll(buttons).toEqual(before)
+      await host.getByRole('button', { name: 'Next frame', exact: true }).click()
+      await expect(host.getByTestId('video-timing')).toContainText('Frame')
+      await expect.poll(buttons).toEqual(before)
+    }
+  }
+})
 
 test('timeline seeks retain play or pause intent through dragging and delayed video loading', async ({ page, request }, info) => {
   await page.route('**/api/**', route => route.fulfill({ status: 404 }))
