@@ -291,6 +291,11 @@ export function autoConnectTarget(
   seeking: 'in' | 'out',
 ): AutoConnectTarget | undefined {
   const knownAnchor = hasKnownLinkDropAnchorType(anchorType)
+  // Declared types can rule a node out without elaborating every widget and
+  // dynamic form. Unresolved projections must still reach the fresh interface.
+  if (knownAnchor && ![...bodyTypes(schema, seeking === 'in' ? 'input' : 'output')].some((type) =>
+    !hasKnownLinkDropAnchorType(type) || (seeking === 'in'
+      ? typesCompatible(anchorType, type) : typesCompatible(type, anchorType)))) return undefined
   const values = defaultValuesOf(schema) as Record<string, Json>
   const { items, diagnostics } = elaborateInterface(schema, {
     values,

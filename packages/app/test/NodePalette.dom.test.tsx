@@ -3,7 +3,7 @@ import { createMemo, createSignal, type JSX } from 'solid-js'
 import { ProductRecoveryNotice } from '@dinkster/ui'
 import { render } from 'solid-js/web'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { loadDocument, registerCatalog, setLocale, typeDisplayNamesForCatalog, type TypeDisplayNames, type WidgetRegistry, builtInWidgetLooks } from '@dinkster/core'
+import { countWork, loadDocument, registerCatalog, setLocale, typeDisplayNamesForCatalog, type TypeDisplayNames, type WidgetRegistry, builtInWidgetLooks } from '@dinkster/core'
 import { buildScene, defaultTokens } from '@dinkster/canvas'
 import { NodePalette, type PaletteAnchor, type PaletteEntry } from '../src/NodePalette.js'
 import { replacementSearchRequirements } from '../src/replacement-selection.js'
@@ -443,6 +443,10 @@ describe('NodePalette shared search', () => {
       expect(rows(view.root).map((row) => row.dataset.key)).toEqual(['entry:image', 'entry:blueprint:p/b'])
       expect(rows(view.root)[0]!.textContent).toContain('into picture')
       expect(view.root.querySelector('[aria-label="Input: image (IMAGE)"]')).toBeTruthy()
+      const { counts } = countWork(() => view.search('Image node'))
+      expect(rows(view.root).map((row) => row.dataset.key)).toEqual(['entry:image'])
+      expect(counts.interfaceRequests).toBe(0)
+      view.search('')
       button(view.root, 'Remove connection constraint').click()
       expect(remove).toHaveBeenCalledOnce()
       expect(commit).not.toHaveBeenCalled()

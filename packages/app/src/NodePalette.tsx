@@ -14,7 +14,7 @@ import {
   hintsMatchPortFilters, isDeprecated, parseSearchFilters, typeProblemWords,
   createNodeSearch, schemaForEditorRole, schemaInputTypes, schemaMatchesLinkDrop,
   schemaMatchesPortFilters, schemaOutputTypes, semanticDesignTokens, parseAssetTypeId, parseListTypeId, parseStreamTypeId, typeExprFromTypeId, typeIdOwner, typeListOwners,
-  type GraphDef, type Json, type NodeData, type NodeSchema, type PackBlueprintDescriptor, type SearchAction, type TypeExpr, type TypeDisplayNames, type WidgetRegistry,
+  type AutoConnectTarget, type GraphDef, type Json, type NodeData, type NodeSchema, type PackBlueprintDescriptor, type SearchAction, type TypeExpr, type TypeDisplayNames, type WidgetRegistry,
 } from '@dinkster/core'
 import { placeFloatingSurface } from '@dinkster/core/floating-surface'
 import {
@@ -196,12 +196,30 @@ export function NodePalette(props: {
     setCurrent(undefined)
     setRequirements(initialRequirements())
   }))
+  // Compatibility depends on the catalog and wire, not on the typed query.
+  // Reuse the chosen target for row labels rather than elaborating it again.
+  const linkDropMatches = createMemo(() => {
+    const drop = props.anchor.linkDrop
+    const found = new Map<PaletteEntry, AutoConnectTarget | true>()
+    if (drop === undefined) return found
+    const targets = new Map<NodeSchema, AutoConnectTarget | undefined>()
+    for (const entry of entries()) {
+      if (entry.install !== undefined) continue
+      if (entry.kind === 'utility') { found.set(entry, true); continue }
+      if (entry.schema !== undefined) {
+        if (!targets.has(entry.schema)) targets.set(entry.schema, autoConnectTarget(entry.schema, drop.anchorType, drop.seeking))
+        const target = targets.get(entry.schema)
+        if (target !== undefined) found.set(entry, target)
+      } else if (paletteEntryMatchesLinkDrop(entry, drop)) found.set(entry, true)
+    }
+    return found
+  })
   const matches = createMemo(() => {
     const filters = parseSearchFilters(query())
     const pool = entries().filter((entry) => {
       if (props.replacement !== undefined && (entry.schema === undefined || entry.preset !== undefined || entry.install !== undefined || entry.kind === 'utility' || entry.kind === 'blueprint')) return false
       const drop = props.anchor.linkDrop
-      if (drop !== undefined && !paletteEntryMatchesLinkDrop(entry, drop)) return false
+      if (drop !== undefined && !linkDropMatches().has(entry)) return false
       const splice = props.anchor.splice
       if (splice !== undefined && (!hasKnownLinkDropAnchorType(splice.fromType) || !hasKnownLinkDropAnchorType(splice.toType) ||
         entry.install !== undefined || (entry.kind !== 'utility' &&
@@ -245,7 +263,8 @@ export function NodePalette(props: {
   const row = (entry: PaletteEntry): ProductSearchRow => {
     const drop = props.anchor.linkDrop
     const losses = props.replacement?.losses(entry)
-    const target = drop !== undefined && entry.schema !== undefined ? autoConnectTarget(entry.schema, drop.anchorType, drop.seeking) : undefined
+    const match = linkDropMatches().get(entry)
+    const target = match === true ? undefined : match
     const identity = paletteEntryIdentity(entry, duplicates()).visible ?? (entry.placementLabel ? entry.category : undefined)
     const detail = entry.install !== undefined ? message('search.notInstalled') :
       target !== undefined ? [identity, message(drop!.seeking === 'in' ? 'palette.connection.into' : 'palette.connection.from', { port: target.label })].filter(Boolean).join(' - ') :
