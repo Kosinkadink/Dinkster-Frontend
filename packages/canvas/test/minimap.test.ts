@@ -144,7 +144,7 @@ describe('minimapTransform', () => {
     const world = { x: 1750, y: 700 }
     const mx = world.x * t.scale + t.offsetX
     const my = world.y * t.scale + t.offsetY
-    const wheel = { deltaY: -100, deltaMode: 0, ctrlKey: false }
+    const wheel = { deltaY: -100, deltaMode: 0, ctrlKey: false, controlKeyDown: false }
     const next = minimapWheelViewport(t, mx, my, { x: 20, y: -30, scale: 1 }, 800, 600, wheel)
 
     expect(next.scale).toBeCloseTo(Math.exp(0.12))

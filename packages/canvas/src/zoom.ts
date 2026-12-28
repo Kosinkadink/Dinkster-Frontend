@@ -19,6 +19,7 @@ export interface WheelNavigationInput {
   readonly pageWidth: number
   readonly pageHeight: number
   readonly ctrlKey: boolean
+  readonly controlKeyDown: boolean
 }
 
 const DOM_DELTA_LINE = 1
@@ -35,14 +36,35 @@ export function clampScale(scale: number): number {
   return Math.min(MAX_SCALE, Math.max(MIN_SCALE, scale))
 }
 
-export type ZoomWheel = Pick<WheelNavigationInput, 'deltaY' | 'deltaMode' | 'ctrlKey'>
+export type ZoomWheel = Pick<WheelNavigationInput, 'deltaY' | 'deltaMode' | 'ctrlKey' | 'controlKeyDown'>
 
-export function wheelZoomFactor({ deltaY, deltaMode, ctrlKey }: ZoomWheel, sensitivity = 0.0012): number {
+export function wheelZoomFactor({ deltaY, deltaMode, ctrlKey, controlKeyDown }: ZoomWheel, sensitivity = 0.0012): number {
   // Trackpad pinches arrive as Ctrl+pixel wheel events with deltaY = -100 * ln(scale).
-  // Limit the boost to one wheel notch so physical Ctrl+wheel stays predictable.
-  const wheel = Math.abs(deltaY) * sensitivity
-  const step = ctrlKey && deltaMode === 0 ? Math.max(wheel, Math.min(Math.abs(deltaY) / 100, 100 * sensitivity)) : wheel
-  return Math.exp(-Math.sign(deltaY) * step)
+  // A linear exponent preserves scale when the browser batches gesture events.
+  const pinch = ctrlKey && deltaMode === 0 && !controlKeyDown
+  return Math.exp(-deltaY * (pinch ? 0.01 : sensitivity))
+}
+
+/** Wheel ctrlKey alone cannot distinguish a pinch from a held Control key. */
+export function trackControlKey(target: Window) {
+  let down = false
+  const update = (event: KeyboardEvent | PointerEvent) => { down = event.ctrlKey }
+  const clear = () => { down = false }
+  target.addEventListener('keydown', update, true)
+  target.addEventListener('keyup', update, true)
+  target.addEventListener('pointerdown', update, true)
+  target.addEventListener('pointermove', update, true)
+  target.addEventListener('blur', clear)
+  return {
+    isDown: () => down,
+    dispose() {
+      target.removeEventListener('keydown', update, true)
+      target.removeEventListener('keyup', update, true)
+      target.removeEventListener('pointerdown', update, true)
+      target.removeEventListener('pointermove', update, true)
+      target.removeEventListener('blur', clear)
+    },
+  }
 }
 
 /** Apply one wheel event using the selected graph/image navigation policy. */
