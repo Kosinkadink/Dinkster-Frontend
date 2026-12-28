@@ -1,5 +1,5 @@
 import { assetRenditionUrl } from '@dinkster/client'
-import { allRowsOf, asNodeId, asPortId, buildGraphConnectivity, elaborateInterface, elabInputsOf, elabOutputsOf, isAssetRefValue, mirroredInput, parseTypedLiteralWire, type AssetRef, type CompanionSource, type ElaboratedEditor, type Json, type OccurrenceNode, type OccurrencePlace, type OccurrenceWalker, type OutputRepresents, valueKeyOf } from '@dinkster/core'
+import { allRowsOf, asNodeId, asPortId, buildGraphConnectivity, elaborateInterface, elabInputsOf, elabOutputsOf, isAssetRefValue, mirroredInput, parseTypedLiteralWire, type AssetRef, type CompanionSource, type ElaboratedEditor, type ElaboratedInterface, type Json, type OccurrenceNode, type OccurrencePlace, type OccurrenceWalker, type OutputRepresents, valueKeyOf } from '@dinkster/core'
 
 /**
  * The picture of a file chosen upstream, before any run: a node whose output
@@ -59,6 +59,8 @@ export interface MediaEditorParts {
  */
 export interface MediaPassThrough {
   readonly source: string
+  /** A folded output may reuse a picture, but must not prepare one. */
+  readonly deferFoldedOutput?: boolean
   readonly edit: (parts: MediaEditorParts) => MediaEdit | null | undefined
 }
 
@@ -69,6 +71,12 @@ let pictures = new WeakMap<OccurrenceWalker, Map<string, MediaBeforeRun | undefi
 
 /** The declared editor's existing media transform, shared by pictures and facts. */
 export const mediaPassThroughOf = (widgetType: string): MediaPassThrough | undefined => passThroughs.get(widgetType)
+
+/** Both current outputs and retained run pictures obey the editor's folded policy. */
+export function deferFoldedMediaOutput(elaborated: ElaboratedInterface | undefined, folded: boolean | undefined): boolean {
+  return folded === true && elaborated?.items.some(item => item.kind === 'editor' &&
+    item.inactiveOption !== true && mediaPassThroughOf(item.widget.widgetType)?.deferFoldedOutput) === true
+}
 
 /** Lets a node whose editor has this widget type pass the picture of a chosen file through itself. */
 export function registerMediaPassThrough(widgetType: string, through: MediaPassThrough): () => void {
@@ -85,6 +93,7 @@ const number = (value: Json | undefined): number | undefined => typeof value ===
 
 registerMediaPassThrough('TRIM', {
   source: 'video',
+  deferFoldedOutput: true,
   edit: ({ field, choice }) => {
     const unit = choice('unit') === 'frames' ? 'frames' : 'time'
     const start = number(field(unit === 'frames' ? 'start_frame' : 'start_time'))
@@ -95,6 +104,7 @@ registerMediaPassThrough('TRIM', {
 
 registerMediaPassThrough('CROP', {
   source: 'input',
+  deferFoldedOutput: true,
   edit: ({ field, choice }) => {
     const setBy = choice('set_by') ?? 'edges'
     if (setBy !== 'rectangle' && setBy !== 'edges') return undefined

@@ -5,7 +5,7 @@ import { buildGraphConnectivity, currentViewMenuItem, type MenuContext, type Nod
 import { planPresetInsertion } from "@dinkster/core"
 import { ModelProfileSuggestions } from "./ModelProfileSuggestions.js"
 import { applyNodePreset, presetMenu } from "./node-presets.js"
-import { editorUnfoldedByDefault, memberSpans, type WireStyle } from "@dinkster/canvas"
+import { editorUnfoldedByDefault, memberSpans, previewFoldedOf, type WireStyle } from "@dinkster/canvas"
 import { assetRenditionUrl, classifyLibraryChange, fetchMediaBlob, type BlueprintFailure, type ExecutionLogEntry, type ExecutionState, type LookupClient, type PresenceChannel, type PresenceLinkDrag } from "@dinkster/client"
 import { sceneNodeTarget, sceneValueTarget, slotSpecialization, buildScene, groupItemGeometry, GROUP_HEADER_HEIGHT, boundarySceneId, CanvasRenderer, canvasColorsForTheme, canvasTypePaintForTheme, canvasPaintTokens, createRegistryPainter, widgetValueText, defaultTokens, presentedType, sceneEndId, netNameRect, hitTest, hoveredNodeAt, InteractionController, commandForScene, linkDropDestination, placementDestination, frameInsertionGrowthCommands, frameShellInsertionCommand, boundaryFieldNode, nodesInGroup, partialExecutionButtons, splitPreviewRect, previewCaptionParts, toolboxButton, toolboxSeparator, updateSceneNodePositions, retainFrameSceneInput, memberAt, memberRemovalAt, rowSideEdges, IN_NODE_EDITORS, type Hit, type GhostLink, type PlacementGhost, type LinkDoubleClickContext, type LinkDropContext, type WireDropPin, type CompanionMap, type EditorSummaryMap, type PresenceActor, type StoredValueRow, type LayoutRow, type ReplacementSocket, type Scene, type SceneLinkEnd, type SceneNode, type ScopeHighlight, type ToolboxRow, type WheelNavigationMode, type WidgetMeasure, type NodePreview, type NodeValueContent, type OccurrenceMutationPlanner, type ButtonPaint, type ButtonPaintMap, type NodeBadge, BUTTON_CANCEL_ZONE, outputRowKey, problemBoxPlacement } from "@dinkster/canvas"
 import { resultBadge } from "./data-lens.js"
@@ -113,7 +113,7 @@ import { assetView, captureValue, createModelIdentity, useAsset } from "./asset-
 import { CropSpace, TrimSpace, type MediaPictureSource } from "./InNodeMediaSpaces.js"
 import { ShapeSpace } from "./InNodeShapeSpace.js"
 import { RegionsSpace } from "./InNodeRegionsSpace.js"
-import { mediaBeforeRun, applyMediaEdits, editedMediaUrl, localVideoWindow, pictureFactsMode, videoSampleKey, pointsBeforeRun, type PointsBeforeRun } from "./media-before-run.js"
+import { mediaBeforeRun, applyMediaEdits, deferFoldedMediaOutput, editedMediaUrl, localVideoWindow, pictureFactsMode, videoSampleKey, pointsBeforeRun, type PointsBeforeRun } from "./media-before-run.js"
 import { openEditorPicture, producerValue, readEditorCurve, readEditorRegions } from "./in-node-editor-source.js"
 import { openLoad3dSource } from "./load3d-source.js"
 import { boundedVisibleOverlayKeys, mediaScreenRect, retainActiveOverlayKeys, type EditorWorldRect } from "./widget-editor-position.js"
@@ -11208,7 +11208,7 @@ export function CanvasHost(props: {
         const decoded = previewLoader.resolve({
           ...last.source,
           cancellationKey: last.source.key,
-        });
+        }, node.id, deferFoldedMediaOutput(node.elaborated, previewFoldedOf(node)));
         if (decoded === undefined || decoded.status !== undefined) continue;
         const {
           animation: _animation,

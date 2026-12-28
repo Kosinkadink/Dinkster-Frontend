@@ -1426,6 +1426,46 @@ describe('deriveNodePreviewSurface frame-ring animation', () => {
     outputKey: 'n1',
   })
 
+  it.each(['TRIM', 'CROP'].flatMap(widgetType => [false, true].map(file => [widgetType, file] as const)))(
+    'loads %s output only when open and reuses only its current still (file: %s)', async (widgetType, file) => {
+      const l = loader()
+      const schema: NodeSchema = { type: 'test.edit', displayName: 'Edit', category: 'test', source: 'v3', isOutputNode: false, body: [
+        { kind: 'editor', id: 'edit', widget: { widgetType, options: {} } },
+        { kind: 'output', id: 'video', type: { kind: 'concrete', name: 'VIDEO' }, preview: true },
+      ] }
+      let revision = 0
+      let allowed = true
+      const load = vi.fn(async () => ({ kind: 'video' as const, image: {} as CanvasImageSource, width: 17, height: 29 }))
+      l.sourceFor = () => file ? undefined : { key: `output:${revision}`, current: () => allowed, load }
+      l.inputAssetSource = (_digest, _type, _kind, _edits, _rendition, folded) => ({
+        key: `file:${revision}:${folded}`, current: () => allowed, load,
+      })
+      const args = { ...surfaceArgs(exec({}), l, false), schema, folded: true,
+        ...(file && { selectedAsset: { digest: 'clip', mediaType: 'video/mp4', mediaKind: 'video' as const,
+          name: 'clip.mp4', count: 1, outputId: 'video' } }),
+      }
+      try {
+        const cold = deriveNodePreviewSurface(args)
+        await flush()
+        expect(load).not.toHaveBeenCalled()
+        expect(cold).toEqual({})
+        deriveNodePreviewSurface({ ...args, folded: false })
+        await vi.waitFor(() => expect(deriveNodePreviewSurface(args).preview?.width).toBe(17))
+        expect(load).toHaveBeenCalledTimes(1)
+        revision++
+        expect(deriveNodePreviewSurface(args)).toEqual({})
+        await flush()
+        expect(load).toHaveBeenCalledTimes(1)
+        // Another open consumer still prepares the new output independently.
+        deriveNodePreviewSurface({ ...args, folded: false, nodeId: 'consumer', schema: undefined })
+        await vi.waitFor(() => expect(deriveNodePreviewSurface(args).preview?.height).toBe(29))
+        expect(load).toHaveBeenCalledTimes(2)
+        allowed = false
+        expect(deriveNodePreviewSurface(args)).toEqual({})
+      } finally { l.dispose() }
+    },
+  )
+
   it('keeps only the current warm video input while its own result loads', async () => {
     let offscreen = true
     const l = createPreviewLoader({
