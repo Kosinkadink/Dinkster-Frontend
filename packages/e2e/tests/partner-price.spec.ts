@@ -83,10 +83,10 @@ test('partner labels follow resolution and duration without running a job or reu
     const result = tab.store.dispatch({ command: 'node.setValue', params: { graphId: tab.store.doc.root, ...field, value } })
     if (!result.ok) throw Error(JSON.stringify(result.diagnostics))
   }, value)
-  await expect.poll(label).toBe('$0.048 per image')
-  await expect.poll(() => label('n2')).toBe('$1.55 per video')
-  expect(await label('n3')).toBe('$0.048 per image')
-  await expect.poll(() => label('n5')).toBe('$0.048 per generation')
+  await expect.poll(label).toBe('$0.048/image')
+  await expect.poll(() => label('n2')).toBe('$1.55/video')
+  expect(await label('n3')).toBe('$0.048/image')
+  await expect.poll(() => label('n5')).toBe('$0.048/generation')
   expect(reads.sort()).toEqual([`${image}:1K`, `${video}:1080p:5`, `${pair}:1K`].sort())
   const canvas = page.getByTestId('graph-canvas')
   const details = page.getByRole('dialog', { name: 'Estimated price (USD)' })
@@ -112,7 +112,7 @@ test('partner labels follow resolution and duration without running a job or reu
   await select(8)
   await expect.poll(() => label('n2')).toBe('Price unavailable')
   await select(7)
-  await expect.poll(() => label('n2')).toBe('$2.17 per video')
+  await expect.poll(() => label('n2')).toBe('$2.17/video')
   const graphEntry = async () => {
     const prompt = await page.evaluate(() => {
       const app = window.__dinksterTest!.app
@@ -148,16 +148,16 @@ test('partner labels follow resolution and duration without running a job or reu
   await expect(details).toHaveCount(0)
   rate = '15000000'
   await select('4K')
-  await expect.poll(label).toBe('$0.15 per image')
+  await expect.poll(label).toBe('$0.15/image')
   const old = page.waitForEvent('requestfinished', request => request.url().includes('resolution=2K'))
   release()
   await old
   await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
-  expect(await label()).toBe('$0.15 per image')
+  expect(await label()).toBe('$0.15/image')
   const refresh = () => page.evaluate(() => window.dispatchEvent(new Event('focus')))
   rate = '333334'
   await refresh()
-  await expect.poll(label).toBe('$0.003 per image')
+  await expect.poll(label).toBe('$0.003/image')
   await openPrice('n1', '$0.00333334 per image')
   await canvas.click({ position: { x: 40, y: 300 } })
   await expect(details).toHaveCount(0)
@@ -175,7 +175,7 @@ test('partner labels follow resolution and duration without running a job or reu
   ] as const) {
     rate = uc
     await refresh()
-    await expect.poll(label).toBe(`${price} per image`)
+    await expect.poll(label).toBe(`${price}/image`)
   }
   rate = null
   await refresh()

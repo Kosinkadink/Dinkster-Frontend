@@ -101,7 +101,7 @@ export function createNodePrices(repaint: () => void) {
           const digits = price.amount.padStart(9, '0')
           const fraction = digits.slice(-8).replace(/0+$/, '').padEnd(2, '0')
           const exact = t(`canvas.price.${output}`, { amount: `$${digits.slice(0, -8)}.${fraction}` })
-          return badge(t(`canvas.price.${output}`, { amount: dollars(price.amount) }), key, exact)
+          return badge(t(`canvas.price.compact.${output}`, { amount: dollars(price.amount) }), key, exact)
         },
         finish() { current = next },
       }
