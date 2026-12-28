@@ -79,7 +79,7 @@ import { fileRowLiteralType, occurrenceWalker, type OccurrencePlace } from "@din
 import { NodeCatalogRecovery } from "./NodeCatalogRecovery.js"
 import { ProductCascadingMenu } from "@dinkster/ui"
 import { ancestorPromotionMenuGroup, canvasMenuContext, carriedPairMenuGroup, curveHistogramMenuGroup, memberRemovalInvocation, menuFlat, menuTargetOf, previewCapabilityOf, regionControlMenuGroup, resolveNodeMenuGroups, selectionGroupInvocation, selectionLifecycleMenuGroups, selectionOnSurface, selectionSurfaces, widgetMenuTarget, widgetRepresentationAddress, widgetRepresentationMenuGroup, type MenuAnchor } from "./menu-target.js"
-import { BadgePopover, type BadgeAnchor } from "./BadgePopover.js"
+import { BadgePopover, badgePosition, type BadgeAnchor } from "./BadgePopover.js"
 import { nodeHeaderTooltipImmediate, type TooltipController } from "./tooltips.js"
 import { deprecationBadgeInfo, replacementGuidance, subgraphBadgeInfo } from "./badge-info.js"
 import { configuredWorkers, SubgraphMachineMenu, type MachineAnchor } from "./RunMachineMenu.js"
@@ -5201,9 +5201,7 @@ export function CanvasHost(props: {
           setBadgePopover({
             lifetime: {},
             owner: JSON.stringify([tab.id, tab.store.doc.lineage, currentGraphId(tab), viewInstancePath(tab)]),
-            x: rect.x * vp.scale + vp.x,
-            y: (rect.y + rect.height) * vp.scale + vp.y + 6,
-            priceAnchor: { above: rect.y * vp.scale + vp.y - 6, right: (rect.x + rect.width) * vp.scale + vp.x + 6 },
+            ...badgePosition(rect, vp, badge.price ? node : undefined),
             nodeId: node.id,
             badge,
           });
@@ -9801,8 +9799,7 @@ export function CanvasHost(props: {
                   graphId,
                   viewInstancePath(tab),
                 ]),
-                x: rect.x * vp.scale + vp.x,
-                y: (rect.y + rect.height) * vp.scale + vp.y + 6,
+                ...badgePosition(rect, vp),
                 nodeId: node.id,
                 badge: rect.badge,
               });
@@ -11328,12 +11325,8 @@ export function CanvasHost(props: {
             .getNodeBadgeLayout(node)
             .find((entry) => entry.badge.id === anchor.badge.id);
         if (!rect || rect.badge.price?.selection !== anchor.badge.price?.selection) return undefined;
-        const vp = renderer.getViewport();
-        if (
-          anchor.x !== rect.x * vp.scale + vp.x ||
-          anchor.y !== (rect.y + rect.height) * vp.scale + vp.y + 6
-        )
-          return undefined;
+        const { x, y } = badgePosition(rect, renderer.getViewport());
+        if (anchor.x !== x || anchor.y !== y) return undefined;
         return { ...anchor, badge: rect.badge };
       });
       setSemanticSource({

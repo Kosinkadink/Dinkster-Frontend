@@ -158,7 +158,18 @@ test('partner labels follow resolution and duration without running a job or reu
   rate = '333334'
   await refresh()
   await expect.poll(label).toBe('$0.003/image')
+  const pane = (await canvas.boundingBox())!
+  const left = await page.evaluate(width => {
+    const renderer = window.__dinksterTest!.renderer!
+    const node = renderer.getScene().nodes.find(node => node.id === 'n1')!
+    const x = width - node.layout.width - 35
+    renderer.setViewport({ x: x - node.x, y: 105 - node.y, scale: 1 })
+    return x
+  }, pane.width)
   await openPrice('n1', '$0.00333334 per image')
+  const fallback = (await details.boundingBox())!
+  expect(fallback.x).toBeGreaterThanOrEqual(pane.x)
+  expect(fallback.x + fallback.width).toBeLessThan(pane.x + left)
   await canvas.click({ position: { x: 40, y: 300 } })
   await expect(details).toHaveCount(0)
   const nav = page.getByTestId('canvas-semantic-navigator')

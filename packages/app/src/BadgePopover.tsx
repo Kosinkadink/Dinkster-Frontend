@@ -12,7 +12,7 @@
 
 import { ProductScrollbar, productGeometry } from '@dinkster/ui'
 import { createSignal, For, Show } from 'solid-js'
-import type { NodeBadge } from '@dinkster/canvas'
+import type { BadgeRect, NodeBadge, SceneNode, Viewport } from '@dinkster/canvas'
 import Check from 'lucide-solid/icons/check'
 import { replacementGuidance, type DeprecationBadgeInfo, type SubgraphBadgeInfo } from './badge-info.js'
 import type { NodeProblemKind } from './problem-display.js'
@@ -24,9 +24,22 @@ import { useAppMessage } from './locale.js'
 export interface BadgeAnchor {
   readonly x: number
   readonly y: number
-  readonly priceAnchor?: { above: number; right: number }
+  readonly priceAnchor?: { above: number; right: number; left: number; below: number } | undefined
   readonly nodeId: string
   readonly badge: NodeBadge
+}
+
+export function badgePosition(rect: BadgeRect, vp: Viewport, node?: SceneNode) {
+  return {
+    x: rect.x * vp.scale + vp.x,
+    y: (rect.y + rect.height) * vp.scale + vp.y + 6,
+    priceAnchor: node ? {
+      above: rect.y * vp.scale + vp.y - 6,
+      right: (node.x + node.layout.width) * vp.scale + vp.x + 6,
+      left: node.x * vp.scale + vp.x - 6,
+      below: (node.y + node.layout.height) * vp.scale + vp.y + 6,
+    } : undefined,
+  }
 }
 
 export function BadgePopover(props: {
@@ -41,15 +54,18 @@ export function BadgePopover(props: {
   const message = useAppMessage()
   const [position, setPosition] = createSignal({ x: props.anchor.x, y: props.anchor.y })
   const place = (el: HTMLElement) => {
-    const { badge, priceAnchor, x, y } = props.anchor
+    const { badge, priceAnchor, x } = props.anchor
     const pane = el.offsetParent
     if (badge.price && priceAnchor && pane) {
       const toolbar = parseFloat(getComputedStyle(el).getPropertyValue('--canvas-toolbar-bottom')) || 0
-      const top = priceAnchor.above - el.offsetHeight
-      const beside = top < toolbar && priceAnchor.right + el.offsetWidth <= pane.clientWidth
-      setPosition({
-        x: beside ? priceAnchor.right : Math.max(0, Math.min(x, pane.clientWidth - el.offsetWidth)),
-        y: top >= toolbar ? top : Math.max(toolbar, Math.min(beside ? priceAnchor.above : y, pane.clientHeight - el.offsetHeight)),
+      const { width, height } = el.getBoundingClientRect()
+      const aligned = Math.max(0, Math.min(x, pane.clientWidth - width))
+      const top = priceAnchor.above - height
+      const side = priceAnchor.right + width <= pane.clientWidth ? priceAnchor.right : priceAnchor.left - width
+      if (top >= toolbar) setPosition({ x: aligned, y: top })
+      else setPosition({
+        x: side >= 0 ? side : aligned,
+        y: Math.max(toolbar, Math.min(side >= 0 ? priceAnchor.above : priceAnchor.below, pane.clientHeight - height)),
       })
     }
     el.focus()
