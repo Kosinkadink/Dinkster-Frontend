@@ -544,14 +544,14 @@ it('defers poster-backed saved video until Play or seek while retaining autoplay
   }
 })
 
-it.each([true, false])('keeps the original download and requires a decoded fallback picture (playable: %s)', async (playable) => {
+it.each([true, false, 'partial'])('keeps the original download and requires a complete decoded fallback (playable: %s)', async (playable) => {
   vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => {})
   const root = document.createElement('div')
   document.body.append(root)
   let download: VideoNodePreview['download']
   const original = { src: '/saved.mkv', name: 'saved.mkv' }
   const media: VideoNodePreview = { kind: 'video', src: original.src, mime: 'video/x-matroska', download: original,
-    videoInspection: fileVideoInspection({ duration: 130, fps: 1 })!,
+    videoInspection: fileVideoInspection({ duration: playable === 'partial' ? 130 : 120, fps: 1 })!,
     videoSource: {
       load: async () => ({ src: '/saved.mkv', mime: 'video/x-matroska', dispose() {} }),
       fallback: async () => ({ src: 'blob:short-preview', mime: 'video/mp4', dispose() {} }),
@@ -560,6 +560,12 @@ it.each([true, false])('keeps the original download and requires a decoded fallb
     onDownload={(next) => { download = next }} />, root))
   await vi.waitFor(() => expect(root.querySelector('video')?.getAttribute('src')).toBe('/saved.mkv'))
   root.querySelector('video')!.dispatchEvent(new Event('error'))
+  if (playable === 'partial') {
+    await vi.waitFor(() => expect(root.textContent).toContain('The preview cannot play this video.'))
+    expect(root.querySelector('video, [aria-label="Video position"]')).toBeNull()
+    expect(download).toBe(original)
+    return
+  }
   await vi.waitFor(() => expect(root.querySelector('video')?.getAttribute('src')).toBe('blob:short-preview'))
   const video = root.querySelector('video')!
   Object.defineProperties(video, {

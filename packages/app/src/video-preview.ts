@@ -1,6 +1,6 @@
 import type { NodePreview } from '@dinkster/canvas'
 import type { DinksterValuesClient, RenditionOptions, RenditionResult } from '@dinkster/client'
-import { assetRenditionUrl, fetchMediaBlob, fetchVideoFrameRendition, RequestFailure, resolveFragmentedVideoSource, resolveVideoSource, type FetchLike } from '@dinkster/client'
+import { assetRenditionUrl, fetchMediaBlob, fetchVideoFrameRendition, RequestFailure, resolveFragmentedVideoSource, resolveVideoSource, videoWindows, type FetchLike } from '@dinkster/client'
 import type { NodeViewState } from '@dinkster/core'
 import { createEffect, createMemo, createSignal, on, onCleanup, type Accessor } from 'solid-js'
 import { fetchPeekRendition, type PeekCandidate } from './peek-preview.js'
@@ -317,6 +317,9 @@ export function createVideoTransport(options: {
     let playable: VideoPlayableSource | undefined, resolving: Promise<void> | undefined
     let local = initialSelector === undefined ? source.local : undefined
     let resolved: Awaited<ReturnType<typeof resolveVideoSource>> | undefined
+    let windows: ReturnType<typeof videoWindows> | undefined
+    let windowed = false, nativeFailed = false
+    let resumeAt: number | undefined
     let sourceBox = source.sourceBox
     const editor = source.editorClock
     const stamp = (index: number) => editor ? Math.round(index / source.fps * editor.ticks) / editor.ticks : index / source.fps
@@ -428,7 +431,7 @@ export function createVideoTransport(options: {
       }
       remember()
     }
-    pause = () => { intent++; wanted = false; clearBoundary(); element.pause(); setPlaying(false); remember() }
+    pause = () => { intent++; wanted = false; windows?.update(0, false); clearBoundary(); element.pause(); setPlaying(false); remember() }
     const cancelRead = () => {
       clearTimeout(scrubTimer)
       scrubRequest = undefined; queuedScrub = undefined; scrubbing = false
@@ -800,8 +803,36 @@ export function createVideoTransport(options: {
       retryInspection = undefined
       retry()
     })
+    const switchStream = (url: string, proxy: boolean) => {
+      // Replacing src rejects an outstanding play promise for the old decoder.
+      intent++
+      resumeAt = nativeFailed ? offset() + position() : element.currentTime
+      windowed = proxy; loading = true; clearBoundary()
+      sourceBox = source.sourceBox
+      element.src = url; element.load()
+    }
+    const abandonWindows = () => {
+      windows?.dispose()
+      if (nativeFailed) failed(new Error('Video window unavailable'))
+      else if (windowed && resolved) switchStream(resolved.src, false)
+    }
+    const demand = () => {
+      if (!wanted || !local || !source.file?.windows || resolved?.smaller || loading) return
+      if (!nativeFailed && Math.max(local.width, local.height) <= 1024) return
+      windows ??= source.file.windows(controller.signal, local.sourceDuration, url => switchStream(url, true), abandonWindows)
+      if (nativeFailed) windows.require()
+      windows.update(nativeFailed && !windowed ? offset() + position() : element.currentTime, true, offset() + (timedRange?.end ?? local.duration))
+    }
+    const unavailableFile = (cause: unknown) => {
+      if (!local || !source.file?.windows || nativeFailed) { failed(cause); return }
+      nativeFailed = true; loading = false
+      applyRange(); setReady(true)
+      if (!wanted && source.inspection?.canSelectFrame && !picture()) void inspect(`${position()}s`)
+      else demand()
+    }
     const start = async () => {
       if (!wanted || loading || closed) return
+      if (nativeFailed && !windowed) { demand(); return }
       const started = intent
       try { await element.play() } catch (cause) {
         // A quick Pause can reject the earlier play promise after playback has resumed.
@@ -869,18 +900,19 @@ export function createVideoTransport(options: {
       resolved?.dispose(); resolved = undefined
       sourceBox = source.sourceBox
       try {
-        const file = await source.file!.load(controller.signal, () => {}, () => failed(element.error), small)
+        const file = await source.file!.load(controller.signal, () => {}, () => unavailableFile(element.error), small)
         if (closed) { file.dispose(); return }
         resolved = file
         element.src = file.src; element.load()
-      } catch (cause) { failed(cause) }
+      } catch (cause) { unavailableFile(cause) }
     }
     element.onloadedmetadata = () => {
-      if (local && resolved?.smaller) {
+      if (local && (windowed || resolved?.smaller)) {
         const sx = element.videoWidth / local.width, sy = element.videoHeight / local.height
         if (!coversVideoTimeline(element.duration, local.sourceDuration, source.fps) || !sx || !sy
           || Math.abs(sx - sy) * Math.min(local.width, local.height) > 2) {
-          void openFile(false); return
+          if (windowed) abandonWindows(); else void openFile(false)
+          return
         }
         const { x, y, width, height } = source.sourceBox
         sourceBox = { x: x * sx, y: y * sy, width: width * sx, height: height * sy }
@@ -902,12 +934,14 @@ export function createVideoTransport(options: {
           playbackFailed(new Error('Video rendition picture is outside its returned pixels')); return
         }
       }
-      if (local && resolved) setSampling({ src: resolved.src, sourceBox })
+      if (local && resolved && !windowed) setSampling({ src: resolved.src, sourceBox })
       if (local?.firstPicture !== undefined) {
         const count = bounds().end
         timedRange = { start: 0, end: local.duration, last: time(count - 1), firstIndex: 0, lastIndex: count - 1 }
       }
-      loading = false; seek(frame(), timedRange && !frame() ? timedRange.start : undefined)
+      loading = false
+      if (resumeAt !== undefined) { element.currentTime = resumeAt; resumeAt = undefined }
+      else seek(frame(), timedRange && !frame() ? timedRange.start : undefined)
       if (!inspectionRequest) setPending(false)
       applyRange()
       setReady(!mapped())
@@ -944,18 +978,22 @@ export function createVideoTransport(options: {
     }
     element.ontimeupdate = () => {
       sync()
+      demand()
       scheduleBoundary()
     }
-    element.onplay = () => { retried = false; setPlaying(true); remember(); scheduleBoundary() }
+    element.onseeking = demand
+    element.onplay = () => { retried = false; setPlaying(true); remember(); scheduleBoundary(); demand() }
     element.onratechange = scheduleBoundary
     element.onpause = () => {
       // A queued pause from the previous end can arrive after the loop has restarted.
-      if (!element.paused) return
-      clearBoundary(); if (!loading && !element.ended) wanted = false; setPlaying(false); remember()
+      if (!element.paused || loading) return
+      clearBoundary(); if (!element.ended) wanted = false; setPlaying(false); remember()
     }
     element.onended = () => sync()
     element.onerror = () => {
+      if (windowed) { abandonWindows(); return }
       if (resolved?.smaller) { void openFile(false); return }
+      if (local && source.file?.windows) { unavailableFile(element.error); return }
       if (playable && loading) { playbackFailed(element.error); return }
       local = undefined; cropOffset = undefined; boundsKey = ''; timedRange = undefined
       if (source.fallbackSrc === undefined || fallback !== undefined || playable !== undefined) { failed(element.error); return }
@@ -1067,6 +1105,7 @@ export type VideoNodePreview = NodePreview & {
     readonly deferred?: boolean
     readonly edited?: boolean
     readonly local?: { window: LocalVideoWindow; original: NonNullable<VideoNodePreview['videoSource']> }
+    windows?(signal: AbortSignal, duration: number, switchTo: (src: string) => void, failed: () => void): ReturnType<typeof videoWindows>
     load(signal: AbortSignal, onProgress: () => void, onFailure: () => void, smallPreview?: boolean): ReturnType<typeof resolveVideoSource>
     fallback(signal: AbortSignal): ReturnType<typeof resolveVideoSource>
     poster?(signal: AbortSignal): Promise<Blob>
@@ -1078,6 +1117,9 @@ export const videoInspectionOf = (preview: NodePreview): VideoInspection | undef
 export function editedVideoSource(url: string, fetchFn?: FetchLike): NonNullable<VideoNodePreview['videoSource']> {
   return {
     edited: true,
+    ...(typeof MediaSource !== 'undefined' && {
+      windows: (signal, duration, switchTo, failed) => videoWindows(url, fetchFn, signal, duration, switchTo, failed),
+    }),
     load: (signal, onProgress, onFailure) => resolveFragmentedVideoSource(url, { fetchFn, signal, onProgress, onFailure }),
     fallback: (signal) => resolveVideoSource(url, 'video/mp4', { fetchFn, signal }),
   }
@@ -1087,6 +1129,9 @@ export function fileVideoSource(url: string, mime: string, fetchFn?: FetchLike, 
   const lifetime = (signal: AbortSignal) => accessSignal ? AbortSignal.any([signal, accessSignal]) : signal
   const playback = (signal: AbortSignal) => resolveVideoSource(assetRenditionUrl(url, 'video'), 'video/mp4', { fetchFn, signal: lifetime(signal) })
   return {
+    ...(mime !== 'image/gif' && typeof MediaSource !== 'undefined' && {
+      windows: (signal, duration, switchTo, failed) => videoWindows(url, fetchFn, lifetime(signal), duration, switchTo, failed),
+    }),
     load: mime === 'image/gif' ? playback : (signal, _, __, smallPreview = false) => resolveVideoSource(url, mime, { fetchFn, signal: lifetime(signal), smallPreview }),
     fallback: playback,
     poster: async (signal) => (await fetchMediaBlob(assetRenditionUrl(url, 'thumbnail'), { fetchFn, signal: lifetime(signal) })).blob,
