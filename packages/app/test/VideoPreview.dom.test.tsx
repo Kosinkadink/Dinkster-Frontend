@@ -1024,6 +1024,27 @@ it('replaces a superseded scrub without waiting for its obsolete picture', async
   } finally { vi.useRealTimers() }
 })
 
+it('finishes repeated paused seeks without buffering motion when the original is unavailable', async () => {
+  vi.spyOn(URL, 'createObjectURL').mockReturnValueOnce('blob:first').mockReturnValue('blob:next')
+  vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+  const inspection: VideoInspection = {
+    index: 0, count: 1, duration: 130, canSelectFrame: true,
+    request: async (_, { frame }) => ({ available: true, bytes: new ArrayBuffer(1), mime: 'image/png',
+      fingerprint: 'picture', kind: 'frame', frameTime: Number.parseFloat(String(frame)) }),
+    select: async () => { throw new Error('No second video') },
+  }
+  const { root, setMedia } = mount(inspection)
+  const load = async () => { throw new Error('Original unavailable') }
+  setMedia({ kind: 'video', src: 'saved', videoInspection: inspection, videoSource: { deferred: true, load, fallback: load,
+    windows: () => ({ require() {}, update() {}, dispose() {} }) } })
+  const slider = root.querySelector('[aria-label="Video position"]')!
+  for (const [key, picture] of [['End', 'blob:first'], ['PageDown', 'blob:next']] as const) {
+    slider.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }))
+    await vi.waitFor(() => expect(root.querySelector('.video-preview-frame img')?.getAttribute('src')).toBe(picture))
+    expect(root.textContent).not.toContain('Loading video...')
+  }
+})
+
 it('holds the edited picture through a seek and applies rapid steps to the requested frame', async () => {
   vi.spyOn(URL, 'createObjectURL').mockReturnValueOnce('blob:first').mockReturnValue('blob:next')
   vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})

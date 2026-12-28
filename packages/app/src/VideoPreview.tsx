@@ -633,9 +633,9 @@ export function VideoPreview(props: {
       if (video && !edited()) video.currentTime = Number.isFinite(video.duration) ? Math.min(time, video.duration) : time
       const fps = localFps()
       if (fps !== undefined) setShownFrame(frameAt(time, fps))
-      if (!edited() && !video && onDemand()) {
+      if (!edited() && !video && onDemand() && !sourceRequest) {
         setBuffering(true)
-        if (!sourceRequest) loadVideo()
+        loadVideo()
       }
     }
     const source = inspection()
