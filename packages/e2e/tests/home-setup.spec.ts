@@ -29,6 +29,7 @@ test('Home setup uses only operator metadata and retires stale approval without 
   let shared = false
   let stale = true
   let wrongOwner = false
+  let offline = false
   await page.exposeFunction('startOperator', () => { state.pending = true })
   await page.addInitScript(() => Object.assign(window, { dinksterDesktop: { signInHomeSetup: () => Reflect.get(window, 'startOperator')() } }))
   await page.route(/\/(api|supervisor)\//, route => {
@@ -41,6 +42,7 @@ test('Home setup uses only operator metadata and retires stale approval without 
     expect(request.headers()['authorization']).toBeUndefined()
     const body = request.postDataJSON()
     if (wrongOwner && body.operation === 'status') return route.fulfill({ status: 403, json: { error: 'home-owner-required' } })
+    if (offline && body.operation === 'projects') return route.fulfill({ status: 409, json: { error: 'home-setup-changed' } })
     switch (body.operation) {
       case 'status': return route.fulfill({ json: state.signedIn ? state : { ...state, enrollment: null, allowedUid: null, approved: null } })
       case 'projects': return route.fulfill({ json: { projects: [{ ...project, name: 'Film' }] } })
@@ -123,8 +125,15 @@ test('Home setup uses only operator metadata and retires stale approval without 
   await button('Grant run access').click()
   await expect(page.getByText('s***@example.test')).toBeVisible()
   await capture('shared')
+  offline = true
+  await page.evaluate(() => window.dispatchEvent(new Event('offline')))
+  await expect(button('Stop remote runs')).toBeEnabled()
+  await expect(button('Revoke Home access')).toBeEnabled()
+  await expect(page.locator('body')).not.toContainText('Sunset')
+  await capture('offline')
+  offline = false
   wrongOwner = true
-  await button('Refresh').click()
+  await page.evaluate(() => window.dispatchEvent(new Event('online')))
   await expect(page.getByRole('alert')).toContainText('Sign in as the owner')
   await expect(page.locator('body')).not.toContainText('s***@example.test')
   await expect(button('Sign in')).toBeVisible()

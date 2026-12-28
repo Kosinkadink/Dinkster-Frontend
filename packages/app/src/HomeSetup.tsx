@@ -6,7 +6,6 @@ import {
   RequestFailure,
   type HomeRunReview,
   type HomeSetupWrite,
-  type HomeShares,
 } from '@dinkster/client'
 import { Check, House, LogIn, RotateCw, Unlink, UserMinus } from 'lucide-solid'
 import { ProductAccountMenu } from '@dinkster/ui'
@@ -55,18 +54,23 @@ export function HomeSetup() {
     const status = await api.homeSetup({ operation: 'status' }, signal)
     if (status.dedicated !== true || typeof status.signedIn !== 'boolean') throw new Error('Not a dedicated Home')
     if (!status.signedIn || status.pending || !status.enrollment) return { status }
-    const { projects } = await api.homeSetup({ operation: 'projects' }, signal)
+    // Status is local. Even listing projects needs a fresh identity check online.
+    const unavailable = (error: unknown) => {
+      if (error instanceof RequestFailure && (error.status === 401 || error.status === 403)) throw error
+      return undefined
+    }
+    const projects = (await api.homeSetup({ operation: 'projects' }, signal).catch(unavailable))?.projects
+    if (!projects) return { status }
     const allowed = projects.find((row) => row.uid === status.allowedUid)
     const workflows = allowed
-      ? (await api.homeSetup({ operation: 'workflows', project: allowed.project, uid: allowed.uid }, signal)).workflows
+      ? (
+          await api
+            .homeSetup({ operation: 'workflows', project: allowed.project, uid: allowed.uid }, signal)
+            .catch(unavailable)
+        )?.workflows
       : []
-    let grants: HomeShares | undefined
-    try {
-      grants = await api.homeSetup({ operation: 'shares' }, signal)
-    } catch (error) {
-      // A disconnected relay must not prevent the owner from withdrawing approval locally.
-      if (error instanceof RequestFailure && (error.status === 401 || error.status === 403)) throw error
-    }
+    if (!workflows) return { status }
+    const grants = await api.homeSetup({ operation: 'shares' }, signal).catch(unavailable)
     return { status, projects, allowed, workflows, grants }
   }
   const [state, setState] = createSignal<Awaited<ReturnType<typeof read>>>()
@@ -177,15 +181,16 @@ export function HomeSetup() {
     }
   }
   onMount(() => {
-    const focus = () => {
+    const recheck = () => {
       void refresh()
     }
-    window.addEventListener('focus', focus)
+    const events = ['focus', 'offline', 'online'] as const
+    for (const event of events) window.addEventListener(event, recheck)
     void refresh()
     onCleanup(() => {
       controller.abort()
       clearTimeout(timer)
-      window.removeEventListener('focus', focus)
+      for (const event of events) window.removeEventListener(event, recheck)
     })
   })
   const revoke = () => (
@@ -247,20 +252,25 @@ export function HomeSetup() {
                   </ProductButton>
                 </div>
               </Match>
-              <Match when={!status.signedIn}>
-                <p class="dinkster-description">{message(status.enabled ? 'homeSetup.owner' : 'homeSetup.intro')}</p>
-                <Show when={signIn} fallback={<p class="dinkster-description">{message('homeSetup.desktop')}</p>}>
-                  <div>
-                    <ProductButton
-                      icon={LogIn}
-                      disabled={busy()}
-                      intent="add"
-                      fill="solid"
-                      onClick={() => void refresh('sign-in')}
-                    >
-                      {message('shell.account.signIn')}
-                    </ProductButton>
-                  </div>
+              <Match when={!status.signedIn || (status.enrollment && !projects)}>
+                <Show
+                  when={!status.signedIn}
+                  fallback={<p class="dinkster-description">{message('homeSetup.unavailable')}</p>}
+                >
+                  <p class="dinkster-description">{message(status.enabled ? 'homeSetup.owner' : 'homeSetup.intro')}</p>
+                  <Show when={signIn} fallback={<p class="dinkster-description">{message('homeSetup.desktop')}</p>}>
+                    <div>
+                      <ProductButton
+                        icon={LogIn}
+                        disabled={busy()}
+                        intent="add"
+                        fill="solid"
+                        onClick={() => void refresh('sign-in')}
+                      >
+                        {message('shell.account.signIn')}
+                      </ProductButton>
+                    </div>
+                  </Show>
                 </Show>
                 <Show when={status.enabled}>
                   <ProductPanel fill="quiet">
