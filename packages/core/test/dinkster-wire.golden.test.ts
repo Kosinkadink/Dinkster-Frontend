@@ -4,6 +4,7 @@ import { importLitegraph, resolveImportedAssetLiterals } from '../src/format/imp
 import { asConnectionId, asGraphDefId, asLineageId, asNodeId } from '../src/ids.js'
 import { DINKSTER_SCHEMA_WIRE_VERSION, parseDinksterNodes, parseDinksterSchema } from '../src/schema/dinkster-wire.js'
 import { inputsOf, outputsOf } from '../src/schema/model.js'
+import { admittedInputType, typesCompatible } from '../src/schema/type-relations.js'
 import { PRIMITIVE_SCHEMAS, withPrimitives } from './fixtures/primitive-schemas.js'
 import { elabInputsOf, elaborateInterface } from '../src/schema/elaborate.js'
 import utilitySeed from '../fixtures/utility-seed-declaration.json'
@@ -15,6 +16,28 @@ const SELECTION_DEFAULTS: Record<string, string> = {
 }
 
 describe('Dinkster schema wire', () => {
+  it('admits native references only on matching host-enabled partner inputs', () => {
+    const pack = 'dinkster-nodes-remote'
+    const node = 'dinkster.remote.seedance26.video'
+    const rows = ['first_frame', 'last_frame', 'reference_images', 'reference_audios'].map(id => ({
+      kind: 'input', id, acceptsList: id.startsWith('reference_'),
+      type: { kind: 'asset', element: concrete(id === 'reference_audios' ? 'AUDIO' : 'IMAGE') },
+    }))
+    const body = [{ kind: 'section', id: 'references', rows }]
+    const admission = { first_frame: 'IMAGE', last_frame: 'MASK', reference_images: 'IMAGE', reference_audios: 'AUDIO' }
+    const read = (nativeAssetInputs: unknown, owner = pack, type = node) =>
+      inputsOf(parseDinksterSchema(type, { pack: owner, body, nativeAssetInputs }).schema!)
+    const image = { kind: 'concrete', name: 'IMAGE' } as const
+    const [first, last, images, audio] = read(admission)
+    expect(typesCompatible(image, first!.type)).toBe(true)
+    expect(typesCompatible({ kind: 'asset', element: image }, first!.type)).toBe(true)
+    expect(typesCompatible({ kind: 'list', element: image }, admittedInputType(images!.type, images!.acceptsList, 'list'))).toBe(true)
+    expect(typesCompatible({ kind: 'concrete', name: 'AUDIO' }, audio!.type)).toBe(false)
+    for (const input of [last, read(undefined)[0], read(admission, 'foreign')[0], read(admission, pack, 'other')[0]]) {
+      expect(typesCompatible(image, input!.type)).toBe(false)
+    }
+  })
+
   it('keeps nodes with engine precision requirements in the executable catalog', () => {
     const input = { kind: 'input', id: 'image', type: concrete('IMAGE') }
     const choice = { kind: 'typeChoice', id: 'source', required: true,
