@@ -3,10 +3,14 @@ import type { DinksterConnection } from '@dinkster/client'
 import { buildGraphConnectivity, inputsOf, normalizedComboOptions, outputsOf, t, type NodeSchema, type WorkflowDocument } from '@dinkster/core'
 import { dataChanged, dataRead, dataRevision } from './data-invalidation.js'
 
-// One USD is 100,000,000 uc. Keep all significant digits without rounding through a float.
+// Only the badge rounds: one thousandth of a dollar is 100,000 uc.
 function dollars(uc: string): string {
-  const digits = uc.padStart(9, '0')
-  return `${digits.slice(0, -8)}.${digits.slice(-8).replace(/0+$/, '').padEnd(2, '0')}`
+  const amount = BigInt(uc)
+  if (amount < 100_000n) return '<$0.001'
+  if (amount > 99_900_000_000n) return '>$999'
+  const mills = (amount + 50_000n) / 100_000n
+  const fraction = String(mills % 1000n).padStart(3, '0').replace(/0$/, '')
+  return `$${mills / 1000n}.${fraction}`
 }
 
 interface DisplayPrice {
@@ -75,8 +79,7 @@ export function createNodePrices(repaint: () => void) {
           next.set(key, price)
           if (price.amount === undefined) return badge(t('canvas.price.pending'))
           if (price.amount === null) return badge(t('canvas.price.unavailable'))
-          const amount = dollars(price.amount)
-          return badge(t(`canvas.price.${output}${amount.length > 7 ? 'Compact' : ''}`, { amount }))
+          return badge(t(`canvas.price.${output}`, { amount: dollars(price.amount) }))
         },
         finish() { current = next },
       }

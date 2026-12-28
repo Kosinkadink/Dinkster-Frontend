@@ -86,10 +86,21 @@ test('partner labels follow the selected resolution without running a job or reu
   await old
   await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
   expect(await label()).toBe('$0.15 per image')
-  rate = '333334'
   const refresh = () => page.evaluate(() => window.dispatchEvent(new Event('focus')))
-  await refresh()
-  await expect.poll(label).toBe('$0.00333334/image')
+  for (const [uc, price] of [
+    ['333334', '$0.003'],
+    ['99999', '<$0.001'],
+    ['100000', '$0.001'],
+    ['349999', '$0.003'],
+    ['350000', '$0.004'],
+    ['99950000', '$1.00'],
+    ['99900000000', '$999.00'],
+    ['99900000001', '>$999'],
+  ] as const) {
+    rate = uc
+    await refresh()
+    await expect.poll(label).toBe(`${price} per image`)
+  }
   rate = null
   await refresh()
   await expect.poll(label).toBe('Price unavailable')
