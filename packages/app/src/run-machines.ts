@@ -78,7 +78,7 @@ export class RunMachines implements TabLifecycle {
   readonly destinations = createSignal<readonly RunDestinationRow[]>([])
   // A revoked choice must not silently become a local run.
   private readonly signed = new Map<string, RunDestinationRow | null>()
-  private readonly signedJobs = new Map<string, RunKey>()
+  private readonly signedJobs = new Map<string, { key?: RunKey }>()
   private session?: { bridge: RemoteRuns; clientId: string }
 
   connect(bridge: RemoteRuns): () => void {
@@ -128,12 +128,12 @@ export class RunMachines implements TabLifecycle {
     if (this.signed.delete(id)) this.changed.update(value => value + 1)
   }
 
-  signedJob(id: string) { return this.signedJobs.get(id) }
+  signedJob(id: string) { return this.signedJobs.get(id)?.key }
 
   async signedReceipt(id: string, key: RunKey) {
-    if (this.signedJobs.get(id) !== key) return
+    if (this.signedJob(id) !== key) return
     const receipt = await this.session?.bridge.lookup(key).catch(() => undefined)
-    if (this.signedJobs.get(id) === key && receipt?.clientId === key.clientId && receipt.jobId === key.jobId) return receipt
+    if (this.signedJob(id) === key && receipt?.clientId === key.clientId && receipt.jobId === key.jobId) return receipt
   }
 
   async submitSigned(tab: Tab, row: RunDestinationRow, body?: { jobId: string; graph: Json; targets: readonly string[] }) {
@@ -149,16 +149,20 @@ export class RunMachines implements TabLifecycle {
       if (!graph || typeof graph !== 'object' || Array.isArray(graph)) return 'refused'
       input = { ...key, graph, targets }
     }
-    this.signedJobs.set(tab.id, key)
+    // Invalidate the previous result immediately, but don't race admission with a menu lookup.
+    const job: { key?: RunKey } = {}
+    this.signedJobs.set(tab.id, job)
     this.changed.update(value => value + 1)
-    const current = () => this.signedJobs.get(tab.id) === key
+    const current = () => this.signedJobs.get(tab.id) === job
     const state = (receipt: Awaited<ReturnType<RemoteRuns['lookup']>> | undefined) =>
       receipt?.clientId === clientId && receipt.jobId === jobId ? receipt.state : undefined
     const admitted = state(await bridge.submit(input).catch(() => undefined))
     if (!current()) return
-    if (admitted && admitted !== 'unknown') return admitted
-    const recovered = state(await bridge.lookup(key).catch(() => undefined))
-    if (current()) return recovered ?? 'unknown'
+    const result = admitted && admitted !== 'unknown' ? admitted : state(await bridge.lookup(key).catch(() => undefined))
+    if (!current()) return
+    job.key = key
+    this.changed.update(value => value + 1)
+    return result ?? 'unknown'
   }
 
   bind(tab: Tab, backend: Backend, project: RemoteProject): void {
