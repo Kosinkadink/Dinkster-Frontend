@@ -76,6 +76,7 @@ const DATA_DOMAINS = {
   "git-refs": { on: [] },
   "run-log": { on: ["reconnect", "library-authority"] },
   "remote-choices": { on: [] },
+  "home-setup": { on: ["home-restart"] },
   "workflow-search": { on: ["reconnect", "library-authority", "library-view", "library-additions"] },
   "collab-sessions": { on: ["reconnect"] },
   "model-presence": {

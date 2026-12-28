@@ -12,7 +12,7 @@ import { createBootIndicatorElement, startBootIndicator } from './boot-indicator
 import { desktopBridge, type DesktopInfo } from './desktop-bridge.js'
 import { engineProjectRead } from './engine-reads.js'
 import { listenForUpdateRestart } from './update-restart.js'
-import { bindLocale } from './locale.js'
+import { bindLocale, bindPersistedLocale } from './locale.js'
 import { AppProductStringsProvider } from './product-strings.js'
 import { sharedShellSession } from './shell-session.js'
 import { initializeProjectScope, initializeWorkspace, projectIdFromSearch, PROJECT_URL_PARAM, validProjectId } from './projects.js'
@@ -27,7 +27,8 @@ setCanvasMediaBlobLoader((url, signal) =>
   fetchMediaBlob(url, { signal, errorMessage: 'Video rendition unavailable' }).then((r) => r.blob),
 )
 
-initializeProjectScope(projectIdFromSearch(globalThis.location?.search ?? ''))
+const homeSetup = new URLSearchParams(location.search).get('homeSetup') === '1'
+if (!homeSetup) initializeProjectScope(projectIdFromSearch(globalThis.location?.search ?? ''))
 
 // Show a minimal centered indicator while fonts and window context load.
 // It appears only after 150ms (no flash on a fast boot), names what it is
@@ -50,7 +51,7 @@ const hideBoot = startBootIndicator({
   },
   onShowMessage: () => {
     const indicator = bootIndicator
-    if (!indicator) return
+    if (!indicator || homeSetup) return
     indicator.showWaitingMessage()
     bootMessageRead = new AbortController()
     const signal = bootMessageRead.signal
@@ -84,6 +85,14 @@ declare global {
 }
 
 async function bootstrap(): Promise<void> {
+  if (homeSetup) {
+    const { HomeSetup } = await import('./HomeSetup.js')
+    bindPersistedLocale(undefined, document.documentElement, navigator.language)
+    hideBoot()
+    render(() => <AppProductStringsProvider><HomeSetup /></AppProductStringsProvider>, root)
+    revealRoot()
+    return
+  }
   const shellSession = sharedShellSession()
   const project = new URLSearchParams(location.search).get(PROJECT_URL_PARAM)
   const homeRead = projectsPage === undefined ? undefined : readHomeStatus()

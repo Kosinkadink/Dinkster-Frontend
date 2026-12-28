@@ -148,6 +148,8 @@ export interface DinksterDesktopBridge {
     onInspectionInterrupted(listener: () => void): () => void
     onHomesChanged(listener: () => void): () => void
   }
+  openHomeSetup?(): Promise<void>
+  signInHomeSetup?(): Promise<void>
   wslStatus?(): Promise<WslStatus>
   prepareWsl?(): Promise<WslJob>
   wslProjectRoot?(id: string): Promise<string>
