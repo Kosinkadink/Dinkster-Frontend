@@ -206,6 +206,60 @@ test('dragging a tab moves it into a pane center or splits at a pane edge', asyn
   expect(await stripTitles(first)).toEqual(['Basic'])
 })
 
+for (const scenario of [
+  { name: 'wide top', width: 1800, height: 1000, nested: false, nx: 0.3, ny: 0.28, zone: 'top' },
+  { name: 'tall bottom', width: 1000, height: 1500, nested: false, nx: 0.7, ny: 0.8, zone: 'bottom' },
+  { name: 'nested top', width: 1800, height: 1100, nested: true, nx: 0.3, ny: 0.28, zone: 'top' },
+] as const) {
+  test(`a ${scenario.name} corner previews and drops into the nearest normalized half`, async ({ page }) => {
+    await page.setViewportSize({ width: scenario.width, height: scenario.height })
+    let target = groups(page)
+    let title = 'Subgraph'
+    if (scenario.nested) {
+      await contextMenuAction(target, title, 'workflow.splitRight')
+      target = groupById(page, 'group-2')
+      await target.getByTestId('new-tab').click()
+      await page.getByRole('menuitem', { name: 'Blank workflow', exact: true }).click()
+      title = 'Untitled'
+    }
+    const pane = (await target.boundingBox())!
+    const from = (await tabIn(target, title).locator('.tab-select').boundingBox())!
+    const point = { x: pane.x + pane.width * scenario.nx, y: pane.y + pane.height * scenario.ny }
+    // These vertical targets extend past the old fixed 160px cap.
+    expect(Math.min(point.y - pane.y, pane.y + pane.height - point.y)).toBeGreaterThan(160)
+    await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(from.x + from.width / 2 + 8, from.y + from.height / 2)
+    await page.mouse.move(point.x, point.y, { steps: 5 })
+    const preview = page.getByTestId('split-drop-preview')
+    await expect(preview).toBeVisible()
+    const highlight = (await preview.boundingBox())!
+    expect(highlight.x).toBeCloseTo(pane.x, 0)
+    expect(highlight.width).toBeCloseTo(pane.width, 0)
+    expect(highlight.height).toBeCloseTo(pane.height / 2, 0)
+    expect(highlight.y).toBeCloseTo(pane.y + (scenario.zone === 'bottom' ? pane.height / 2 : 0), 0)
+    if (process.env['DINKSTER_CAPTURE_ISSUE_2934'] === '1') {
+      await page.screenshot({ path: evidencePath('issue-2934', `${scenario.name}-preview.png`), animations: 'disabled' })
+    }
+    await page.mouse.up()
+    await expect(preview).toHaveCount(0)
+    await expect(groups(page)).toHaveCount(scenario.nested ? 3 : 2)
+    const created = groupById(page, scenario.nested ? 'group-3' : 'group-2')
+    const remaining = groupById(page, scenario.nested ? 'group-2' : 'group-1')
+    expect(await stripTitles(created)).toEqual([title])
+    const dropped = (await created.boundingBox())!
+    const sibling = (await remaining.boundingBox())!
+    expect(dropped.x).toBeCloseTo(pane.x, 0)
+    expect(dropped.width).toBeCloseTo(pane.width, 0)
+    if (scenario.zone === 'top') expect(dropped.y + dropped.height).toBeLessThanOrEqual(sibling.y)
+    else expect(sibling.y + sibling.height).toBeLessThanOrEqual(dropped.y)
+    await expect(created).toHaveAttribute('data-focused', 'true')
+    if (process.env['DINKSTER_CAPTURE_ISSUE_2934'] === '1') {
+      await page.screenshot({ path: evidencePath('issue-2934', `${scenario.name}-drop.png`), animations: 'disabled' })
+    }
+  })
+}
+
 test('the split survives reload and repairs itself when a tab closes', async ({
   page,
   context,

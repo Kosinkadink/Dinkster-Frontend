@@ -856,6 +856,22 @@ it('steps saved files with decoded positions instead of their average frame rate
     expect(native.currentTime).toBe(0.079)
     expect(transport.position()).toBe(0.08)
     expect(transport.display()).toBe(0.08)
+    // A completed seek can leave the decoder waiting with the next frame buffered.
+    Object.defineProperty(native, 'buffered', { configurable: true, value: { length: 1, start: () => 0, end: () => 0.96 } })
+    const seeks = vi.spyOn(native, 'currentTime', 'set')
+    for (let wrap = 0; wrap < 2; wrap++) {
+      native.currentTime = 0.36
+      native.dispatchEvent(new Event('timeupdate'))
+      native.dispatchEvent(new Event('seeked'))
+      seeks.mockClear()
+      native.dispatchEvent(new Event('waiting'))
+      await vi.advanceTimersByTimeAsync(250)
+      expect(seeks).toHaveBeenCalledWith(0.08)
+      native.dispatchEvent(new Event('waiting'))
+      await vi.advanceTimersByTimeAsync(250)
+      expect(seeks).toHaveBeenCalledTimes(1)
+    }
+    seeks.mockRestore()
     native.currentTime = 0.14
     native.dispatchEvent(new Event('timeupdate'))
     expect(transport.position()).toBe(0.14)

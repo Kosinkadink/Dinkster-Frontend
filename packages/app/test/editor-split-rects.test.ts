@@ -104,7 +104,7 @@ describe('splitRatioAtPointer', () => {
 
 describe('splitDropTargetAt', () => {
   const rects = computeSplitRects(split(group('g1'), group('g2')), region)
-  // g1 pane: 0..400 wide, 600 tall; bands: x is the outer third (< 133.3 or >= 266.7), y = min(150, 160) = 150
+  // g1 pane: 0..400 wide, 600 tall; both axes use outer thirds.
 
   it('resolves edge bands, center, and the containing pane', () => {
     expect(splitDropTargetAt(rects, 120, 300)).toEqual({ groupId: 'g1', zone: 'left' })
@@ -113,8 +113,9 @@ describe('splitDropTargetAt', () => {
     expect(splitDropTargetAt(rects, 200, 460)).toEqual({ groupId: 'g1', zone: 'bottom' })
     expect(splitDropTargetAt(rects, 140, 300)).toEqual({ groupId: 'g1', zone: 'center' })
     expect(splitDropTargetAt(rects, 260, 300)).toEqual({ groupId: 'g1', zone: 'center' })
-    expect(splitDropTargetAt(rects, 200, 160)).toEqual({ groupId: 'g1', zone: 'center' })
-    expect(splitDropTargetAt(rects, 200, 440)).toEqual({ groupId: 'g1', zone: 'center' })
+    expect(splitDropTargetAt(rects, 200, 200)).toEqual({ groupId: 'g1', zone: 'center' })
+    expect(splitDropTargetAt(rects, 200, 399)).toEqual({ groupId: 'g1', zone: 'center' })
+    expect(splitDropTargetAt(rects, 200, 400)).toEqual({ groupId: 'g1', zone: 'bottom' })
     expect(splitDropTargetAt(rects, 606, 300)).toEqual({ groupId: 'g2', zone: 'center' })
   })
 
@@ -125,6 +126,39 @@ describe('splitDropTargetAt', () => {
     expect(splitDropTargetAt(wide, 750, 450)).toEqual({ groupId: 'g1', zone: 'center' })
   })
 
+  it('uses proportional thirds and the nearest normalized edge in offset wide and tall panes', () => {
+    for (const [width, height] of [
+      [1500, 900],
+      [600, 1500],
+    ] as const) {
+      const pane = { x: 137, y: 83, width, height }
+      const offset = computeSplitRects(group('offset'), pane)
+      for (const [nx, ny, zone] of [
+        [0.3, 0.2, 'top'],
+        [0.7, 0.8, 'bottom'],
+        [0.2, 0.3, 'left'],
+        [0.8, 0.7, 'right'],
+        [0.5, 0.32, 'top'],
+        [0.5, 0.68, 'bottom'],
+        [0.5, 1 / 3, 'center'],
+        [0.5, 2 / 3, 'bottom'],
+        [1 / 3, 2 / 3, 'bottom'],
+        [2 / 3, 1 / 3, 'right'],
+        [0.32, 0.5, 'left'],
+        [0.68, 0.5, 'right'],
+        [0.2, 0.2, 'left'],
+        [0.5, 0.5, 'center'],
+      ] as const) {
+        expect(splitDropTargetAt(offset, pane.x + pane.width * nx, pane.y + pane.height * ny)).toEqual({
+          groupId: 'offset',
+          zone,
+        })
+      }
+      expect(splitDropTargetAt(offset, pane.x - 1, pane.y)).toBeUndefined()
+      expect(splitDropTargetAt(offset, pane.x + pane.width, pane.y)).toBeUndefined()
+      expect(splitDropTargetAt(offset, pane.x, pane.y + pane.height)).toBeUndefined()
+    }
+  })
 })
 
 describe('drop previews and operations', () => {
@@ -137,5 +171,4 @@ describe('drop previews and operations', () => {
     expect(splitDropPreviewRect(pane, 'bottom')).toEqual({ x: 100, y: 100, width: 200, height: 50 })
     expect(splitDropPreviewRect(pane, 'center')).toEqual(pane)
   })
-
 })
