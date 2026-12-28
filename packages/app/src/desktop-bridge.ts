@@ -139,7 +139,7 @@ export interface WorkflowOverview {
 }
 
 export interface DinksterDesktopBridge {
-  openAccountSignIn?(reopen: boolean): Promise<void>
+  openAccountSignIn?(): Promise<void>
   readonly remoteRuns?: RemoteRuns
   readonly remoteProjects?: {
     listHomes(): Promise<{ homes: { handle: string; label: string; installationLabel?: string; inspectionProject?: string; state: 'ready' | 'offline' | 'revoked' }[] }>

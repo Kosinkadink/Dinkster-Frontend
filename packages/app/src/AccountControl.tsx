@@ -128,14 +128,22 @@ export function createAccountSession(connection: Accessor<AccountConnection>, ba
     canOpenSignInPage: () => reopen() !== undefined,
     machineSignIn,
     signInCode,
-    signIn() {
+    signIn: function signIn() {
+      if (changing) return
       const native = desktopBridge()?.openAccountSignIn
       const identity = connection().api.identity
       request(async () => {
         if (native) {
+          if (pending()) {
+            // A machine's browser link works once. Retire its code and request first.
+            const current = generation
+            setSignInCode(undefined)
+            const stopped = await identity.cancelAccountSignIn()
+            if (current !== generation || stopped.signedIn || stopped.signIn !== 'idle') return { ...stopped, reopen: signIn }
+          }
           // Even if the OS browser failed to launch, the pending request needs Cancel.
-          await native(false).catch(report)
-          return { ...await identity.account(), reopen: () => { void native(true).catch(report) } }
+          await native().catch(report)
+          return { ...await identity.account(), reopen: signIn }
         }
         const started = await identity.startAccountSignIn()
         return { ...started, reopen: () => { window.open(started.authorizationUrl, '_blank', 'noopener') } }
@@ -158,11 +166,13 @@ export function createAccountSession(connection: Accessor<AccountConnection>, ba
     },
     requestSignInCode() {
       const selected = connection()
+      if (changing) return
+      const current = generation
       setSignInCode(undefined)
       selected.api.identity.accountSignInCode().then((code) => {
-        if (connection() === selected && machineSignIn() === 'waiting') setSignInCode({ code })
+        if (current === generation && machineSignIn() === 'waiting') setSignInCode({ code })
       }, () => {
-        if (connection() === selected && machineSignIn() === 'waiting') setSignInCode({ failed: true })
+        if (current === generation && machineSignIn() === 'waiting') setSignInCode({ failed: true })
       })
     },
   }
@@ -204,7 +214,7 @@ export function MachineSignInDialog(props: { readonly session: AccountSession })
         <footer class="dinkster-dialog-actions">
           <Show when={state() === 'waiting' && props.session.canOpenSignInPage()}>
             <div class="dinkster-dialog-secondary-action">
-              <ProductButton density="panel" icon={ExternalLink} onClick={() => props.session.openSignInPage()}>{message('shell.account.openPageAgain')}</ProductButton>
+              <ProductButton density="panel" icon={ExternalLink} onClick={() => props.session.openSignInPage()}>{desktopBridge()?.openAccountSignIn ? message('shell.account.signInAgain') : message('shell.account.openPageAgain')}</ProductButton>
             </div>
           </Show>
           <div class="dinkster-dialog-primary-actions">
@@ -239,7 +249,7 @@ export function AccountControl(props: { readonly session: AccountSession; readon
             rail={props.rail ?? false}
             onSignIn={() => props.session.signIn()}
             onCancel={() => props.session.cancelSignIn()}
-            onOpenSignInPage={props.session.canOpenSignInPage() ? () => props.session.openSignInPage() : undefined}
+            onOpenSignInPage={!desktopBridge()?.openAccountSignIn && props.session.canOpenSignInPage() ? () => props.session.openSignInPage() : undefined}
           />
         }
       >
