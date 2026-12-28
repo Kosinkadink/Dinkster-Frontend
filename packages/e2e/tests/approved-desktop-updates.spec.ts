@@ -59,6 +59,45 @@ test('an existing empty project opens without setup and still permits explicitly
   await page.screenshot({ path: testInfo.outputPath('explicit-project-setup-dark.png') })
 })
 
+test('returning from Updates retries confirmation for the retained project', async ({ page }) => {
+  await emptyHome(page)
+  const root = '/installs/main'
+  await page.route('**/supervisor/status', route => route.fulfill({ json: {
+    protocol: 1, role: 'home', state: 'ready', open: { root, engine: 'main' }, installations: 1,
+  } }))
+  await page.addInitScript(() => {
+    const context = { id: 'primary', kind: 'primary' }
+    const calls: string[] = []
+    let release!: () => void
+    const gate = new Promise<void>(resolve => { release = resolve })
+    Reflect.set(window, 'updateTest', { calls, publish: () => release() })
+    Reflect.set(window, 'dinksterDesktop', {
+      locale: async () => 'en', windowContext: async () => context, windowLayout: async () => ({ windows: [context] }),
+      onWindowLayout: () => () => {}, takeDeepLinks: async () => [], onDeepLinkPending: () => () => {},
+      connectionCredentials: async () => ({ custody: false, profiles: [] }),
+      info: async () => ({ appVersion: '1.1.0', update: { state: 'health-required', healthAttempt: 'pending' } }),
+      reportUpdateHealth: async ({ projectId, attempt }: { projectId: string; attempt: string }) => {
+        calls.push('validating')
+        await gate
+        if (new URLSearchParams(location.search).get('dinksterProject') !== projectId) {
+          calls.push('refused')
+          throw new Error('The project is no longer current')
+        }
+        calls.push(`${projectId}:${attempt}`)
+      },
+    })
+  })
+  const calls = () => page.evaluate(() => window.updateTest.calls)
+  await page.goto('/?dinksterProject=default')
+  await expect.poll(calls).toEqual(['validating'])
+  await page.getByTestId('app-shell-editor').getByTestId('updates-navigation').click()
+  await expect(page).toHaveURL(/updates/)
+  await page.evaluate(() => window.updateTest.publish({}))
+  await expect.poll(calls).toEqual(['validating', 'refused'])
+  await page.getByTestId('projects-page').getByRole('button', { name: 'Portable sketchbook', exact: true }).click()
+  await expect.poll(calls).toEqual(['validating', 'refused', 'validating', 'default:pending'])
+})
+
 test('toolbar and Settings share Updates with metadata-only checks and separate download consent', async ({ page }, testInfo) => {
   await emptyHome(page)
   await page.route('**/supervisor/installations', route => route.fulfill({ json: { installations: [
