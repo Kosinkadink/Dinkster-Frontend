@@ -417,6 +417,7 @@ export function VideoPreview(props: {
   }))
   createEffect(on(local.playing, active => {
     if (!motion() || buffering() || local.error()) return
+    if (active && error() === 'frame') setError(undefined)
     setPlaying(active); props.onActiveChange?.(focused || active)
   }))
   createEffect(on(local.position, time => {
