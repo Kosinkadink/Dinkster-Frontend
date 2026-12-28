@@ -47,9 +47,9 @@ async function openProjects(page: Page): Promise<void> {
 }
 
 async function accountFixture(page: Page) {
-  const state = { available: true, signedIn: true, revision: 7, uid: '7b42c8d9-2f8b-4ce9-9d87-82fc78a31457',
+  const state = { available: true, signedIn: true, name: 'Film', revision: 7, uid: '7b42c8d9-2f8b-4ce9-9d87-82fc78a31457',
     link: null as { issuer: string; id: string; displayName?: string } | null, refuse: false, writes: 0, wait: undefined as Promise<void> | undefined }
-  const project = () => ({ id: 'default', uid: state.uid, name: 'Film', created: '2026-01-01T00:00:00Z', revision: state.revision,
+  const project = () => ({ id: 'default', uid: state.uid, name: state.name, created: '2026-01-01T00:00:00Z', revision: state.revision,
     deleted: false, environment: null, accountProject: state.link })
   const sibling = { ...project(), id: 'sibling', name: 'Other project', accountProject: null }
   await page.route(/\/api\/(?!library\/retention(?:s\/|-clients(?:\?|$)))/, (route) => route.fulfill({ status: 404 }))
@@ -85,7 +85,7 @@ async function accountFixture(page: Page) {
     await page.getByRole('button', { name: 'Project actions', exact: true }).click()
     await page.getByRole('menuitem', { name: 'Account link', exact: true }).click()
     const dialog = page.getByRole('dialog', { name: 'Account link', exact: true })
-    await expect(dialog.getByText('Film', { exact: true })).toBeVisible()
+    await expect(dialog.getByText(state.name, { exact: true })).toBeVisible()
     return dialog
   }
   return { state, sibling, open }
@@ -170,6 +170,17 @@ test('refuses a replaced project and retries save failure without discarding the
   await page.goto('/?dinksterProject=default')
   const dialog = await open()
   await chooseOption(dialog.getByRole('combobox'), 'Film cloud')
+  const refresh = async () => page.evaluate(async () => {
+    const path = '/src/data-invalidation.ts'
+    const { dataChanged } = await import(path)
+    dataChanged(window.__dinksterTest!.app.backends.get()[0]!.connection, 'projects')
+  })
+  state.name = 'Film renamed'
+  await refresh()
+  await expect(page.getByTestId('projects-content')).toContainText('Film renamed')
+  await page.screenshot({ path: info.outputPath('same-project-refresh.png') })
+  await expect(dialog).toBeVisible()
+  await expect(dialog.getByRole('combobox')).toHaveText('Film cloud')
   state.uid = 'ffffffff-ffff-4fff-bfff-ffffffffffff'
   await dialog.getByRole('button', { name: 'Save', exact: true }).click()
   await expect(dialog.getByRole('alert')).toContainText('Could not save.')
@@ -183,8 +194,22 @@ test('refuses a replaced project and retries save failure without discarding the
   await expect(dialog.getByRole('alert')).toContainText('Could not save.')
   expect(state.writes).toBe(1)
   await expect(dialog).not.toContainText('do-not-show-private-detail')
+  state.name = 'Film updated again'
+  await refresh()
+  await expect(page.getByTestId('projects-content')).toContainText(state.name)
+  await expect(dialog.getByRole('alert')).toContainText('Could not save.')
+  await expect(dialog.getByRole('combobox')).toHaveText('Film cloud')
+  await page.screenshot({ path: info.outputPath('same-project-refused-refresh.png') })
   state.refuse = false
   await dialog.getByRole('button', { name: 'Retry', exact: true }).click()
+  await expect(dialog).toHaveCount(0)
+  expect(state.writes).toBe(2)
+  await open()
+  await chooseOption(dialog.getByRole('combobox'), 'Not linked')
+  await page.route('/api/projects?*', (route) => route.fulfill({ json: { items: [
+    { id: 'sibling', name: 'Other project', revision: 1, created: '2026-01-01T00:00:00Z', deleted: false },
+  ], cursor: null } }))
+  await refresh()
   await expect(dialog).toHaveCount(0)
   expect(state.writes).toBe(2)
 })
