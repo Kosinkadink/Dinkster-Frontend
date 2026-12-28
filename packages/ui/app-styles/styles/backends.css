@@ -61,8 +61,8 @@
 .backends-panel[data-stacked-rows] .backend-row-identity { flex-direction: column; align-items: stretch; }
 .backends-panel[data-stacked-rows] .backend-row-summary { overflow-wrap: anywhere; }
 .backend-state-dot { flex: none; width: var(--dinkster-space-8); height: var(--dinkster-space-8); margin-top: calc((var(--dinkster-type-body-line) - var(--dinkster-space-8)) / 2); border: var(--dinkster-border-width) solid var(--dinkster-success-foreground); border-radius: var(--dinkster-radius-capsule); background: var(--dinkster-success-foreground); }
-.backend-state-dot[data-status='disconnected'] { border-color: var(--dinkster-text-muted); background: transparent; }
-.backend-state-dot:is([data-status='connecting'], [data-problem]) { border-color: var(--dinkster-warning-foreground); background: var(--dinkster-warning-foreground); }
+.backend-state-dot:is([data-status='disconnected'], [data-status='no-engine']) { border-color: var(--dinkster-text-muted); background: transparent; }
+.backend-state-dot:not([data-status='connected'], [data-status='disconnected'], [data-status='no-engine']), .backend-state-dot[data-problem] { border-color: var(--dinkster-warning-foreground); background: var(--dinkster-warning-foreground); }
 .backend-row-summary[data-problem] { color: var(--dinkster-warning-foreground); }
 .backend-add-form { display: grid; gap: var(--dinkster-space-12); padding: var(--dinkster-space-12); border-radius: var(--dinkster-radius-control); background: var(--dinkster-surface-raised); }
 .backend-add-form > .dinkster-actions { justify-content: flex-end; flex-wrap: nowrap; }

@@ -27,11 +27,26 @@ const executionByPrompt = (page: Page, prompt: string) =>
     return undefined
   }, prompt)
 
-test('recovers the connection after a socket drop', async ({ page }) => {
+test('recovers live events and keeps the draft when a restart invalidates the browser binding', async ({ page }) => {
+  const editor = await page.evaluateHandle(async () => {
+    const app = window.__dinksterTest!.app
+    const tab = app.activeTab()!
+    await app.renameTab(tab.id, 'Unsaved draft')
+    return app
+  })
+  await page.context().addCookies([{
+    name: 'dinkster_account', value: 'expired-test-binding', url: page.url(), httpOnly: true, sameSite: 'Strict',
+  }])
+  const refused = await page.request.get('/memory/status')
+  expect(refused.status()).toBe(401)
+  expect(await refused.json()).toMatchObject({ error: 'account-session-ended' })
   await page.evaluate(() => window.__dinksterTest!.app.connection.simulateConnectionLoss())
   // 500ms backoff makes the intermediate state observable.
   await expect(page.getByTestId('status-connection')).toHaveAttribute('data-state', 'reconnecting')
   await expect(page.getByTestId('status-connection')).toHaveAttribute('data-state', 'connected', { timeout: 15_000 })
+  expect((await page.request.get('/memory/status')).ok()).toBe(true)
+  expect(await page.evaluate(app => window.__dinksterTest!.app === app, editor)).toBe(true)
+  await expect(page.getByRole('tab', { name: 'Unsaved draft, unsaved changes' })).toHaveAttribute('aria-selected', 'true')
 })
 
 test('marks a server-unknown in-flight execution lost after reconnect', async ({ page }) => {

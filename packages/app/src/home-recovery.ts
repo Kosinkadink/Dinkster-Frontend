@@ -1,5 +1,6 @@
 import { createSignal, onCleanup, type Accessor } from "solid-js";
-import { matchRoute, RequestFailure, subscribeRequestOutcomes } from "@dinkster/client";
+import { matchRoute, noEngineOpen, RequestFailure, subscribeRequestOutcomes } from "@dinkster/client";
+import type { Backend } from "./app-state.js";
 import { t } from "@dinkster/core";
 import { invalidateOnHomeStatus } from "./data-invalidation.js";
 import {
@@ -28,6 +29,19 @@ export interface HomeRecovery {
   observeStatus(status: HomeStatus | undefined): void;
   read<T>(work: () => Promise<T>): Promise<T>;
   retry(): Promise<void>;
+}
+
+/** A public supervisor can be ready while this browser still has no live events. */
+export function machineStatus(backend: Backend, recovery?: HomeRecovery) {
+  const home = backend.id === "local" ? recovery : undefined;
+  const supervisor = backend.supervisor.get();
+  if (home?.updating() ?? supervisor?.updating) return "updating";
+  const state = home?.state();
+  if (state && state !== "ready") return state;
+  if (home?.libraryPause() ?? supervisor?.libraryPause) return "starting";
+  if (noEngineOpen(supervisor) || supervisor?.state === "stopped") return "no-engine";
+  if (supervisor?.state === "starting" || supervisor?.state === "failed") return supervisor.state;
+  return backend.connection.status.get();
 }
 
 const LIBRARY_ERROR_CODES = new Set([

@@ -685,7 +685,6 @@ export function App(props: {
     homeRecovery
       ? homeRecovery.dismissLibraryError()
       : standaloneLibraryErrors?.dismiss();
-  app.homeRecovery = homeRecovery;
   app.projectRunTarget = props.shell?.runTarget;
   onCleanup(() => app.dispose());
   const browserWindowContext: DesktopWindowContext = { id: "primary", kind: "primary" };
@@ -971,6 +970,7 @@ export function App(props: {
     }
     return true;
   });
+  app.homeRecovery = homeRecovery && { ...homeRecovery, updating: localUpdating };
   const recoveryProblemsOwner = Symbol("engine-recovery");
   createEffect(() => {
     app.replaceProblems(
@@ -5219,8 +5219,6 @@ export function App(props: {
               backend={activeBackend}
               tab={activeTab}
               problems={problemsIndicator}
-              recovery={homeRecovery}
-              updating={localUpdating}
               setupStatus={setupStatus}
               visible={statusBarVisible}
               placement={placementStatus}
