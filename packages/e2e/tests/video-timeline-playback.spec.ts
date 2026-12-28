@@ -8,15 +8,16 @@ test('shared video buttons stay fixed through playback and time and frame digit 
   await page.goto('/')
   const main = await (await page.request.get('/src/main.tsx')).text()
   const renderModule = main.match(/from "([^"]*solid-js_web[^"]*)"/)?.[1]
+  const solidModule = main.match(/from "([^"]*\/solid-js\.js[^"]*)"/)?.[1]
   expect(renderModule).toBeDefined()
+  expect(solidModule).toBeDefined()
   await page.addStyleTag({ content: '#controls-proof { position:fixed;inset:40px;z-index:1000 }' })
-  await page.evaluate(async (renderModule) => {
+  await page.evaluate(async ({ renderModule, solidModule }) => {
     const { render } = await import(renderModule)
     const playerModule = '/src/VideoControls.tsx'
     const { VideoControls } = await import(playerModule)
     const stringsModule = '/src/product-strings.tsx'
     const { AppProductStringsProvider } = await import(stringsModule)
-    const solidModule = '/node_modules/.vite/deps/solid-js.js'
     const { createSignal } = await import(solidModule)
     const host = document.createElement('section')
     host.id = 'controls-proof'
@@ -35,7 +36,7 @@ test('shared video buttons stay fixed through playback and time and frame digit 
       step: { timingKnown: true, previousDisabled: false, nextDisabled: false,
         onStep() { setFrame(Math.floor(position() * 30)) } },
     }) } }), host)
-  }, new URL(renderModule!, page.url()).href)
+  }, { renderModule: new URL(renderModule!, page.url()).href, solidModule: new URL(solidModule!, page.url()).href })
   const host = page.locator('#controls-proof')
   const buttons = () => host.locator('button').evaluateAll(elements => elements.map(element => {
     const box = element.getBoundingClientRect()
